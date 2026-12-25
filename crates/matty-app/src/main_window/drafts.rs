@@ -19,7 +19,7 @@ use crate::ui::toast::Notice;
 const UNDO_DRAFTS: Duration = Duration::from_secs(8);
 use crate::composer_draft::{DraftBook, DraftKey, DraftSave, Kept};
 use crate::drafts::{Draft, DraftsModel};
-use crate::{clock, drafts, settings, t, threads, transcript};
+use crate::{clock, drafts, popout, settings, t, threads, transcript};
 
 /// The book drops empty drafts, so even an entry with only files is newer work.
 fn restore_deleted_draft(key: DraftKey, kept: Kept, cx: &mut App) -> Option<DraftSave> {
@@ -112,7 +112,12 @@ impl MainWindow {
     }
 
     /// Shows what the book has for `key` in the composers it can be in.
-    fn refresh_composers(&mut self, key: &DraftKey, window: &mut Window, cx: &mut Context<Self>) {
+    pub(super) fn refresh_composers(
+        &mut self,
+        key: &DraftKey,
+        window: &mut Window,
+        cx: &mut Context<Self>,
+    ) {
         if key.is_thread() {
             let detail = self.threads.read(cx).detail().clone();
             for pane in [self.right_pane.clone(), detail] {
@@ -125,6 +130,7 @@ impl MainWindow {
                 view.update(cx, |view, cx| view.refresh_draft(window, cx));
             }
         }
+        popout::refresh_draft(key, cx);
     }
 
     /// Sync's copy of a draft changed on its own: on another device, or in
@@ -140,7 +146,7 @@ impl MainWindow {
         window: &mut Window,
         cx: &mut Context<Self>,
     ) {
-        if draft.is_none() && self.composer_shows(&key, cx) {
+        if draft.is_none() && (self.composer_shows(&key, cx) || popout::shows_draft(&key, cx)) {
             return;
         }
         self.draft_stored(key, draft, window, cx);

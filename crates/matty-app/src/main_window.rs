@@ -4187,6 +4187,12 @@ impl MainWindow {
                     .update(cx, |pane, cx| pane.set_thread(thread, cx));
             }
         }
+        if let Some(root) = update.thread_failed.take()
+            && !self.threads_open
+        {
+            self.right_pane
+                .update(cx, |pane, cx| pane.thread_failed(root, cx));
+        }
         if let Some(model) = update.threads.take() {
             let (unread, mentions) = (model.unread(), model.mentions());
             let my_id: SharedString = self
@@ -4194,8 +4200,11 @@ impl MainWindow {
                 .as_ref()
                 .map(|live| live.my_id().to_string().into())
                 .unwrap_or_default();
+            let team = self.live.as_ref().and_then(|live| live.team());
+            let team = team.unwrap_or_default().to_owned();
             self.threads.update(cx, |view, cx| {
                 view.set_my_id(my_id);
+                view.set_team(team);
                 view.set_model(model, cx)
             });
             self.sidebar.update(cx, |sidebar, cx| {

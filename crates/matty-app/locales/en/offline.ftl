@@ -9,6 +9,8 @@ offline-notice = { $refused } Try again when you're back online.
 offline-dialog = You're offline. Try again when you're back online.
 # The same when the server refused it: what did not happen, then why.
 refused-notice = { $refused } { $reason }
+# $names is a list of people, such as "Ada and Sam"; everyone else was added.
+refused-add-members = Couldn't add { $names }. { $reason }
 # On the notice for an edit the server refused: copies what the user wrote.
 refused-copy-text = Copy my text
 refused-dismiss = Dismiss

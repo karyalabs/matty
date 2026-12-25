@@ -2586,6 +2586,7 @@ impl State {
                     newest,
                     more,
                     failed,
+                    ..
                 } if team_id == self.team => {
                     self.followed = Followed {
                         threads,

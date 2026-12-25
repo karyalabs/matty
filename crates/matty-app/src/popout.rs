@@ -38,6 +38,7 @@ use gpui_kit::{
 
 use crate::actions::{self, CloseWindow};
 use crate::channel::{ChannelEvent, ChannelView};
+use crate::composer_draft::{DraftBook, DraftKey};
 use crate::interactive_dialog::InteractiveDialogView;
 use crate::live::{Live, Update};
 use crate::main_window::ConnectionState;
@@ -317,6 +318,47 @@ pub fn requests(cx: &mut App) -> Entity<Requests> {
     let requests = cx.new(|_| Requests);
     pop_outs(cx).requests = Some(requests.clone());
     requests
+}
+
+/// Counts `window` among the open pop-outs, as [`open`] does.
+#[cfg(test)]
+pub(crate) fn opened_for_tests(window: WindowHandle<PopOutView>, cx: &mut App) {
+    pop_outs(cx).windows.push(window);
+}
+
+/// Shows what the book has for `key` in the pop-outs whose composer holds
+/// it. Files stay out: a window sends only those it knows from its own sync.
+pub(crate) fn refresh_draft(key: &DraftKey, cx: &mut App) {
+    if DraftBook::get(cx, key).is_some_and(|kept| !kept.uploads.is_empty()) {
+        return;
+    }
+    for (handle, ..) in open_windows(cx) {
+        handle
+            .update(cx, |pop_out, window, cx| {
+                if pop_out.draft_key(cx).as_ref() != Some(key) {
+                    return;
+                }
+                match &pop_out.content {
+                    Content::Channel(view) => {
+                        view.update(cx, |view, cx| view.refresh_draft(window, cx))
+                    }
+                    Content::Thread(pane) => {
+                        pane.update(cx, |pane, cx| pane.refresh_draft(window, cx))
+                    }
+                }
+            })
+            .ok();
+    }
+}
+
+/// Whether a pop-out's composer holds `key`'s draft with something in it.
+pub(crate) fn shows_draft(key: &DraftKey, cx: &App) -> bool {
+    open_windows(cx).iter().any(|(handle, ..)| {
+        handle.read(cx).is_ok_and(|pop_out| match &pop_out.content {
+            Content::Channel(view) => view.read(cx).shows_draft(key, cx),
+            Content::Thread(pane) => pane.read(cx).shows_draft(key, cx),
+        })
+    })
 }
 
 /// Whether the window the user is in is a pop-out.
@@ -738,7 +780,7 @@ impl EventEmitter<PaneEvent> for PopOutView {}
 
 impl PopOutView {
     /// The draft its composer holds, a channel's or a thread's.
-    pub(crate) fn draft_key(&self, cx: &App) -> Option<crate::composer_draft::DraftKey> {
+    pub(crate) fn draft_key(&self, cx: &App) -> Option<DraftKey> {
         match &self.content {
             Content::Channel(view) => view.read(cx).draft_key(),
             Content::Thread(view) => view.read(cx).draft_key(),
@@ -1283,6 +1325,9 @@ impl PopOutView {
                 if let Some(thread) = update.thread.take() {
                     pane.update(cx, |pane, cx| pane.set_thread(thread, cx));
                     retitle = true;
+                }
+                if let Some(root) = update.thread_failed.take() {
+                    pane.update(cx, |pane, cx| pane.thread_failed(root, cx));
                 }
                 // Only while the pane shows the listing, not a thread
                 // opened from it.

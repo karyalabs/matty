@@ -32,7 +32,7 @@ index 5712534..2c15b0a 100644
  
  /// An image is shrunk only when it's drawn this many times smaller than its source. Below that,
  /// a bilinear tap still covers the pixels between samples well enough.
-@@ -242,3 +248,375 @@ mod tests {
+@@ -242,3 +248,386 @@ mod tests {
          assert_eq!(shrunk, [0, 0, 255, 128]);
      }
  }
@@ -158,17 +158,14 @@ index 5712534..2c15b0a 100644
 +        self.drafts.contains(&(picture, size))
 +    }
 +
-+    /// Notes that the draft of `picture` at `size` was replaced.
-+    pub(crate) fn replaced(&mut self, picture: Picture, size: Size<DevicePixels>) {
-+        self.drafts.remove(&(picture, size));
-+    }
-+
-+    /// The finished shrink of `picture` to `size`, if there is one.
-+    pub(crate) fn take(&self, picture: Picture, size: Size<DevicePixels>) -> Option<Vec<u8>> {
++    /// The finished shrink of `picture` to `size`, if there is one. The caller stores it, so what
++    /// is there at that size is no longer a draft.
++    pub(crate) fn take(&mut self, picture: Picture, size: Size<DevicePixels>) -> Option<Vec<u8>> {
 +        let mut jobs = self.jobs.lock();
 +        let job = jobs.get_mut(&picture)?;
 +        let index = job.done.iter().position(|(done, _, _)| *done == size)?;
 +        let (_, bytes, _) = job.done.remove(index);
++        self.drafts.remove(&(picture, size));
 +        Some(bytes)
 +    }
 +
@@ -322,7 +319,7 @@ index 5712534..2c15b0a 100644
 +
 +    #[test]
 +    fn one_shrink_runs_at_a_time_per_picture() {
-+        let (shrinks, executor) = shrinks();
++        let (mut shrinks, executor) = shrinks();
 +        let data = picture(400, 200);
 +        let key = (data.id, 0);
 +        for width in [300, 250, 200, 150] {
@@ -340,6 +337,20 @@ index 5712534..2c15b0a 100644
 +        assert!(shrinks.take(key, device_size(150, 75)).is_some());
 +        assert!(shrinks.take(key, device_size(250, 125)).is_none());
 +        assert!(shrinks.take(key, device_size(200, 100)).is_none());
++    }
++
++    #[test]
++    fn a_draft_is_shrunk_properly_once() {
++        let (mut shrinks, executor) = shrinks();
++        let data = picture(400, 200);
++        let key = (data.id, 0);
++        let size = device_size(100, 50);
++        shrinks.drafted(key, size);
++        shrinks.request(key, &data, device_size(400, 200), size, view());
++        executor.run_until_parked();
++        // Whether or not the draft is still in the atlas, what is drawn now is the proper one.
++        assert!(shrinks.take(key, size).is_some());
++        assert!(!shrinks.is_draft(key, size), "nothing is left to replace");
 +    }
 +
 +    #[test]
@@ -481,7 +492,7 @@ index e051079..03a60ce 100644
  
          let frame_bytes = if frame_size.width.0 > 512 || frame_size.height.0 > 512 {
              self.sprite_atlas
-@@ -6511,6 +6536,84 @@ impl Window {
+@@ -6511,6 +6536,83 @@ impl Window {
          Ok(())
      }
  
@@ -510,7 +521,6 @@ index e051079..03a60ce 100644
 +                if let Some(bytes) = self.image_shrinks.take(picture, size) {
 +                    self.sprite_atlas.remove(&key);
 +                    self.store_shrunk(key, size, bytes)?;
-+                    self.image_shrinks.replaced(picture, size);
 +                } else {
 +                    let view = self.current_view();
 +                    self.image_shrinks.request(picture, data, source, size, view);

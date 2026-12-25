@@ -307,6 +307,7 @@ mod tests {
             newest: Arc::from(vec![]),
             more: false,
             failed: false,
+            answered: true,
         };
         assert_eq!(live.apply(&list("t1")).threads, None);
         assert!(live.apply(&list("t2")).threads.is_some());

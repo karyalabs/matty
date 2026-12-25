@@ -326,3 +326,46 @@ fn what_is_quieted_stays_quiet_from_another_server(cx: &mut TestAppContext) {
     assert_eq!(hide(WORDS_CATEGORY, "list", "spoiler"), [1, 0]);
     assert_eq!(hide(CATEGORY, "ada", "true"), [0, 0]);
 }
+
+/// A VIP notifies from a server that is not shown too, by that server's
+/// list, as do the people it lets through Do not disturb.
+#[gpui_kit::test]
+fn people_picked_on_another_server_notify_from_it(cx: &mut TestAppContext) {
+    let (view, popped, cx) = window(false, cx);
+    let other = saved("other");
+    let key = other.data_key();
+    view.update(cx, |this, cx| {
+        let store = matty_store::Store::open_in_memory().unwrap();
+        this.follow(matty_sync::spawn(store).unwrap(), &other, cx);
+        settings::change(cx, |settings| settings.servers.push(other.clone()));
+    });
+    let picked = |category: Option<&str>, cx: &mut VisualTestContext| {
+        let people =
+            category.map(|category| crate::people_lists::preference(category, "ada", true));
+        let change = matty_sync::ChangeSet::AccountPreferences(people.into_iter().collect());
+        view.update(cx, |this, cx| this.heard(&key, &change, cx));
+    };
+    let shown = |arrival: &Arrival, cx: &mut VisualTestContext| {
+        view.update(cx, |this, cx| this.notify_from(&key, arrival, cx));
+        popped.take().len()
+    };
+
+    // A channel post that mentions nobody.
+    let mut post = arrival();
+    post.event.channel_kind = matty_notify::ChannelKind::Public;
+    assert_eq!(shown(&post, cx), 0);
+    picked(Some("matty_vip"), cx);
+    assert_eq!(shown(&post, cx), 1);
+    post.channel.muted = true;
+    assert_eq!(shown(&post, cx), 0, "muted");
+
+    picked(None, cx);
+    cx.update(|_, cx| {
+        settings::change(cx, |s| {
+            s.paused_servers.insert(other.data_key(), i64::MAX);
+        })
+    });
+    assert_eq!(shown(&arrival(), cx), 0);
+    picked(Some("matty_dnd_allow"), cx);
+    assert_eq!(shown(&arrival(), cx), 1);
+}

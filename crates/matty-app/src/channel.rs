@@ -12883,6 +12883,49 @@ mod tests {
         );
     }
 
+    /// Up in the empty message box, and Edit on the message being edited,
+    /// go back to the open edit with what was typed in it.
+    #[gpui_kit::test]
+    fn up_goes_back_to_the_open_edit(cx: &mut TestAppContext) {
+        use crate::fields::TextEntity as _;
+        let mine = |id: &str| Post {
+            mine: true,
+            ..post(id, "Today")
+        };
+        let (view, cx) = open(small(vec![mine("p1"), mine("p2")]), cx);
+        for id in ["p2", "p1"] {
+            view.update_in(cx, |view, window, cx| {
+                view.start_edit(id.into(), window, cx)
+            });
+            draw(cx);
+            cx.update(|window, cx| {
+                let composer = view.read(cx).editing.as_ref().unwrap().composer.clone();
+                composer.set_text("hi and more", window, cx);
+            });
+            let edit = |cx: &mut VisualTestContext| {
+                cx.run_until_parked();
+                cx.update(|window, cx| {
+                    let editing = view.read(cx).editing.as_ref().unwrap();
+                    let composer = editing.composer.read(cx);
+                    let focused = composer.focus_handle(cx).contains_focused(window, cx);
+                    (editing.post.clone(), composer.value(cx), focused)
+                })
+            };
+            let typed = (SharedString::from(id), "hi and more".into(), true);
+
+            focus_composer(&view, cx);
+            draw(cx);
+            cx.simulate_keystrokes("up");
+            assert_eq!(edit(cx), typed);
+
+            focus_composer(&view, cx);
+            view.update_in(cx, |view, window, cx| {
+                view.start_edit(id.into(), window, cx)
+            });
+            assert_eq!(edit(cx), typed);
+        }
+    }
+
     /// An edit that cannot be saved yet says why and stays open, and one
     /// left for another message takes its uploads with it.
     #[gpui_kit::test]

@@ -648,6 +648,8 @@ pub struct Update {
     pub own_status: Option<(Option<StatusLine>, Vec<StatusLine>)>,
     /// The open thread, for the right pane.
     pub thread: Option<ThreadModel>,
+    /// The open thread did not load and nothing of it is cached: its root.
+    pub thread_failed: Option<SharedString>,
     /// The shown team's followed threads, for the Threads view (#124).
     pub threads: Option<ThreadsModel>,
     /// A link's preview for the composer, or `None` when it has none
@@ -3579,6 +3581,15 @@ impl Live {
         }
     }
 
+    /// Asks again for the open thread, whose first load failed.
+    pub fn retry_thread(&self, root_id: &str) {
+        if self.open_thread_root() == Some(root_id) {
+            self.send(Command::OpenThread {
+                root_id: root_id.to_owned(),
+            });
+        }
+    }
+
     /// The thread pane reached its oldest loaded reply (#122).
     pub fn load_older_replies(&self, root_id: &str) {
         if self.open_thread_root() == Some(root_id) {
@@ -3626,7 +3637,7 @@ impl Live {
     /// The shown team's followed threads as the Threads view lists them;
     /// a thread whose root is not cached yet waits for it.
     fn threads_model(&self) -> ThreadsModel {
-        let Some((threads, roots, more, failed)) = &self.view.thread_list else {
+        let Some((threads, roots, more, failed, answered)) = &self.view.thread_list else {
             return ThreadsModel::default();
         };
         let viewer = self.viewer(&self.prefs.keys);
@@ -3644,7 +3655,7 @@ impl Live {
             .collect();
         ThreadsModel {
             threads: rows,
-            loading: false,
+            loading: !answered,
             more: *more,
             failed: *failed,
         }
@@ -5159,6 +5170,22 @@ impl Live {
             }) if RefusedIn::of(action).is_none() => {
                 update.refused = offline::refused(action, error);
                 match *action {
+                    // Everyone else is in; whoever is not is known by name
+                    // from the dialog that offered them.
+                    "add members" => {
+                        let known = target.split(',').map(|id| self.users.get(id));
+                        if let Some(people) = known.collect::<Option<Vec<_>>>() {
+                            let names: Vec<_> = people
+                                .into_iter()
+                                .map(|user| transcript::display_name_as(user, self.names))
+                                .collect();
+                            update.refused = Some(t!(
+                                "refused-add-members",
+                                names = transcript::name_list(&names),
+                                reason = error.as_str()
+                            ));
+                        }
+                    }
                     "join channel" => update.join_failed = Some(target.clone().into()),
                     // Such as an address another channel has: the sidebar,
                     // header and Rename dialog go back to what the server
@@ -5540,6 +5567,9 @@ impl Live {
                         update.thread_typing = Some(self.thread_typing_names());
                     }
                     update.thread = self.thread_model();
+                    if *failed && posts.is_empty() {
+                        update.thread_failed = Some(root_id.clone().into());
+                    }
                 }
             }
             ChangeSet::ReplyRoots { channel_id, roots } => {
@@ -5553,9 +5583,11 @@ impl Live {
                 roots,
                 more,
                 failed,
+                answered,
                 ..
             } if self.team.as_ref() == Some(team_id) => {
-                self.view.thread_list = Some((threads.clone(), roots.clone(), *more, *failed));
+                self.view.thread_list =
+                    Some((threads.clone(), roots.clone(), *more, *failed, *answered));
                 let seen = self.view.seen_thread.take();
                 if self.line_new_replies(seen.as_deref()) {
                     update.thread = self.thread_model();
@@ -6332,10 +6364,12 @@ pub async fn sign_in_with_desktop_token(
 
 /// A team's followed threads and their cached root posts, as sync sent
 /// them, then whether more are on the server and whether the last page of
-/// them failed (#122).
+/// them failed (#122), and whether the server has answered since the
+/// connection came up.
 type ThreadList = (
     Arc<[matty_sync::ThreadSummary]>,
     Arc<[ServerPost]>,
+    bool,
     bool,
     bool,
 );
@@ -8151,6 +8185,36 @@ pub(crate) mod tests {
         }
     }
 
+    #[test]
+    fn a_refusal_to_add_people_names_them() {
+        let mut live = live();
+        let user = |id: &str, name: &str| User {
+            id: id.into(),
+            username: id.into(),
+            first_name: name.into(),
+            ..User::default()
+        };
+        live.apply(&change::users([user("ada", "Ada"), user("sam", "Sam")]));
+        live.set_names(NameFormat::NicknameFullName);
+        let mut refused = |ids| {
+            live.apply(&change::refused(
+                "add members",
+                ids,
+                "They're not on the team.",
+            ))
+            .refused
+            .unwrap()
+        };
+        assert_eq!(
+            refused("ada,sam"),
+            "Couldn't add Ada and Sam. They're not on the team."
+        );
+        assert_eq!(
+            refused("ada,gone"),
+            "Couldn't add the members. They're not on the team."
+        );
+    }
+
     /// The view shows an edit, a pin or a delete at once; a refusal puts
     /// back the row sync holds.
     #[test]
@@ -8751,6 +8815,27 @@ pub(crate) mod tests {
     }
 
     #[test]
+    fn a_thread_that_did_not_load_can_be_asked_for_again() {
+        let mut live = live();
+        live.open_thread("root");
+        let nothing = |failed| ChangeSet::Thread {
+            root_id: "root".into(),
+            posts: Arc::from(vec![]),
+            older: false,
+            failed,
+        };
+        assert_eq!(live.apply(&nothing(false)).thread_failed, None);
+        let failed = live.apply(&nothing(true)).thread_failed;
+        assert_eq!(failed.as_deref(), Some("root"));
+        live.sent.borrow_mut().clear();
+        live.retry_thread("root");
+        assert!(matches!(
+            &live.sent.borrow()[..],
+            [Command::OpenThread { root_id }] if root_id == "root"
+        ));
+    }
+
+    #[test]
     fn turning_link_previews_off_drops_the_cards_in_place() {
         let mut live = live();
         live.open(ChannelRow::new("c1", "town", ChannelKind::Public));
@@ -8806,6 +8891,7 @@ pub(crate) mod tests {
             newest: Arc::from(vec![]),
             more: true,
             failed: false,
+            answered: true,
         };
         assert_eq!(live.apply(&list("t2")).threads, None, "another team");
         let model = live.apply(&list("t1")).threads.unwrap();

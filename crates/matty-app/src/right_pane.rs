@@ -849,6 +849,8 @@ pub enum RightPaneEvent {
     /// The thread transcript reached its oldest loaded reply under `root`;
     /// sync pages in the replies before it (#122).
     LoadOlderReplies(SharedString),
+    /// The user asked again for the thread under `root`, which did not load.
+    RetryThread(SharedString),
     /// "Open in new window" on the thread under `root` (#222).
     PopOut(SharedString),
     /// "Open in new window" on Saved messages, Recent mentions, pinned
@@ -1208,8 +1210,11 @@ pub struct RightPaneView {
     /// The root of the thread whose files show in place of its
     /// conversation (#1723).
     thread_files: Option<SharedString>,
-    /// The saved, pinned or mentions listing has yet to come from sync.
+    /// The saved, pinned or mentions listing has yet to come from sync, or
+    /// a thread asked for again.
     loading: bool,
+    /// The root of the thread that did not load, while the pane is empty.
+    failed_thread: Option<SharedString>,
     /// The reply box takes the caret once the thread is on screen: a thread
     /// opened to reply arrives from sync after the pane opens.
     focus_reply: bool,
@@ -2020,6 +2025,7 @@ impl RightPaneView {
             back: None,
             thread_files: None,
             loading: false,
+            failed_thread: None,
             focus_reply: false,
             reply_with: None,
             saved_in: None,
@@ -2262,6 +2268,14 @@ impl RightPaneView {
         }));
     }
 
+    pub(crate) fn is_offline(&self) -> bool {
+        self.offline
+    }
+
+    pub(crate) fn is_away(&self) -> bool {
+        self.away
+    }
+
     /// The banner went to or from "You're offline" (#163).
     pub fn set_offline(&mut self, offline: bool, cx: &mut Context<Self>) {
         if self.offline != offline {
@@ -2497,6 +2511,16 @@ impl RightPaneView {
         });
     }
 
+    /// The thread under `root` did not load and there is nothing of it to
+    /// show: says so, with Retry.
+    pub fn thread_failed(&mut self, root: SharedString, cx: &mut Context<Self>) {
+        if self.content.is_none() {
+            self.loading = false;
+            self.failed_thread = Some(root);
+            self.notify_posts(cx);
+        }
+    }
+
     /// Marks the listing on screen as still loading, so an empty one reads
     /// "Loading…" rather than its empty state.
     pub fn set_loading(&mut self, loading: bool, cx: &mut Context<Self>) {
@@ -2636,6 +2660,7 @@ impl RightPaneView {
     /// Replaces what the pane shows and resets the transcript to its end.
     pub fn set_content(&mut self, content: Option<RightPaneContent>, cx: &mut Context<Self>) {
         self.loading = false;
+        self.failed_thread = None;
         // The link the pointer was on may go with what the pane showed.
         crate::link_status::clear(&self.link_status, cx);
         // Back stays while the thread opened from a listing loads and
@@ -4221,6 +4246,34 @@ impl RightPaneView {
             t!("pane-no-thread-detail"),
             cx,
         )
+    }
+
+    /// The thread under `root` did not load.
+    fn thread_failure(root: SharedString, cx: &mut Context<Self>) -> gpui_kit::AnyElement {
+        let retry = outline_sm("right-pane.thread.retry", t!("pane-older-retry")).on_click(
+            cx.listener(move |this, _, _, cx| {
+                this.failed_thread = None;
+                this.loading = true;
+                cx.emit(RightPaneEvent::RetryThread(root.clone()));
+                this.notify_posts(cx);
+            }),
+        );
+        let retry = div()
+            .debug_selector(|| "right-pane.thread.retry".into())
+            .child(retry);
+        div()
+            .fill_h()
+            .centered()
+            .child(
+                style::empty_state(
+                    LucideIcon::MessageSquareReply,
+                    t!("pane-thread-failed"),
+                    t!("pane-thread-failed-detail"),
+                    cx,
+                )
+                .content(gpuicn::empty::EmptyContent::new().child(retry)),
+            )
+            .into_any_element()
     }
 
     /// The search's message results: a count, then the listing.
@@ -7779,9 +7832,18 @@ impl Render for RightPaneView {
                 root.child(self.chromed_header(window, t!("pane-thread"), None, cx))
                     .child(style::centered_empty(LucideIcon::WifiOff, title, text, cx))
             }
-            None => root
-                .child(self.chromed_header(window, t!("pane-thread"), None, cx))
-                .child(Self::empty(cx)),
+            None => {
+                let theme = UiTheme::read(cx).clone();
+                let body = if self.loading {
+                    loading_note(&theme)
+                } else if let Some(failed) = self.failed_thread.clone() {
+                    Self::thread_failure(failed, cx)
+                } else {
+                    Self::empty(cx).into_any_element()
+                };
+                root.child(self.chromed_header(window, t!("pane-thread"), None, cx))
+                    .child(body)
+            }
         }
     }
 }
@@ -9061,6 +9123,33 @@ mod tests {
             *events.borrow(),
             [RightPaneEvent::LoadOlderReplies("root".into())]
         );
+    }
+
+    /// A thread that did not load says so and is asked for again.
+    #[gpui_kit::test]
+    fn a_thread_that_did_not_load_offers_retry(cx: &mut TestAppContext) {
+        let (view, events, cx) = pane(cx);
+        view.update(cx, |pane, cx| {
+            pane.set_content(None, cx);
+            pane.thread_failed("root".into(), cx);
+        });
+        draw(cx);
+        let retry = |cx: &mut VisualTestContext| cx.debug_bounds("right-pane.thread.retry");
+        let button = retry(cx).expect("Retry shows");
+        cx.simulate_click(button.center(), Default::default());
+        draw(cx);
+        assert_eq!(
+            *events.borrow(),
+            [RightPaneEvent::RetryThread("root".into())]
+        );
+        assert!(retry(cx).is_none(), "it is loading");
+
+        view.update(cx, |pane, cx| {
+            pane.set_thread(thread(0..2, false, false), cx)
+        });
+        view.update(cx, |pane, cx| pane.thread_failed("root".into(), cx));
+        draw(cx);
+        assert!(retry(cx).is_none(), "the thread on screen stays");
     }
 
     /// #122, with S1's measurement: a 500-reply thread opens on its newest
