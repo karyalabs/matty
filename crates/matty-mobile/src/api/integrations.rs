@@ -8,7 +8,7 @@ use crate::session::{session, session_of, with_session};
 use flutter_rust_bridge::frb;
 
 /// A button or a menu on a card.
-#[derive(Clone, Debug)]
+#[derive(Clone, Debug, PartialEq)]
 pub struct CardAction {
     /// Its id, unique in the message.
     pub id: String,
@@ -52,7 +52,7 @@ pub struct Choice {
 }
 
 /// What a menu offers.
-#[derive(Clone, Debug)]
+#[derive(Clone, Debug, PartialEq)]
 pub struct ChoiceList {
     /// Where its choices come from.
     pub source: ChoiceSource,
@@ -76,7 +76,7 @@ pub enum ChoiceSource {
 }
 
 /// A form an integration asks the user to fill in.
-#[derive(Clone, Debug)]
+#[derive(Clone, Debug, PartialEq)]
 pub struct Form {
     /// Tells it from the others, also from the next step of the same one.
     pub number: u32,
@@ -91,7 +91,7 @@ pub struct Form {
 }
 
 /// Something to fill in on a form.
-#[derive(Clone, Debug)]
+#[derive(Clone, Debug, PartialEq)]
 pub struct FormField {
     /// What the integration calls it.
     pub name: String,
@@ -110,7 +110,7 @@ pub struct FormField {
 }
 
 /// What goes in a field.
-#[derive(Clone, Debug)]
+#[derive(Clone, Debug, PartialEq)]
 pub enum FieldKind {
     /// Something to type.
     Text {

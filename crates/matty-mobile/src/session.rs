@@ -12,6 +12,7 @@ mod teams;
 use std::borrow::Cow;
 use std::cell::RefCell;
 use std::collections::{HashMap, HashSet};
+use std::mem::{Discriminant, discriminant};
 use std::path::{Path, PathBuf};
 use std::sync::atomic::{AtomicBool, AtomicU32, Ordering};
 use std::sync::{Arc, Mutex, MutexGuard, PoisonError};
@@ -429,8 +430,7 @@ fn open(
             is_admin: false,
             avatars_asked: HashMap::new(),
             team_icons: HashMap::new(),
-            sent_drafts: None,
-            sent_activity: None,
+            sent: HashMap::new(),
             emoji_asked: HashMap::new(),
             lost_pictures: HashMap::new(),
             synced_profile: SyncedProfile::default(),
@@ -618,6 +618,7 @@ impl Session {
     pub fn close_channel(&self, channel_id: String) {
         let mut state = lock(&self.state);
         state.posts.remove(&channel_id);
+        state.forget_sent(&channel_id);
         state.reply_roots.remove(&channel_id);
         state.begun.remove(&channel_id);
         state.filled.remove(&channel_id);
@@ -650,6 +651,7 @@ impl Session {
     pub fn close_thread(&self, root_id: String) {
         let mut state = lock(&self.state);
         state.threads.remove(&root_id);
+        state.forget_sent(&root_id);
         state.shown_threads.remove(&root_id);
         state.commands.retain(|(_, root), _| *root != root_id);
         drop(state);
@@ -1528,9 +1530,9 @@ struct State {
     avatars_asked: HashMap<String, Option<i64>>,
     /// The version of each team's icon, by team id, for those that have one.
     team_icons: HashMap<String, i64>,
-    /// The last `Drafts` and `Activity` the app was sent.
-    sent_drafts: Option<CoreEvent>,
-    sent_activity: Option<CoreEvent>,
+    /// The last of each list the app was sent, by its kind and what it is of.
+    /// Those of channels and threads leave when they close.
+    sent: HashMap<(Discriminant<CoreEvent>, String), CoreEvent>,
     emoji_asked: HashMap<String, i64>,
     /// The version of each picture that did not come, to ask again.
     lost_pictures: HashMap<(Picture, String), i64>,
@@ -2253,6 +2255,9 @@ impl State {
                     channel_id,
                     bookmarks,
                 } => {
+                    // The app shows a move at once. One that the server refused is
+                    // undone by the same list again.
+                    self.forget_sent(&channel_id);
                     self.bookmarks.insert(channel_id.clone(), bookmarks);
                     about.insert(channel_id);
                 }
@@ -2791,8 +2796,7 @@ impl State {
             events.push(self.home());
         }
         if home || drafts {
-            let event = self.drafts();
-            push_changed(&mut self.sent_drafts, event, &mut events);
+            events.push(self.drafts());
         }
         // Names of channels and files change these rows too.
         if scheduled || ((home || drafts) && !self.scheduled.is_empty()) {
@@ -2800,8 +2804,7 @@ impl State {
         }
         // Reading a channel or learning a name changes these rows too.
         if home || activity {
-            let event = self.activity();
-            push_changed(&mut self.sent_activity, event, &mut events);
+            events.push(self.activity());
         }
         if let Some(bytes) = self.demo_picture.take() {
             let user_id = self.me.id.clone();
@@ -2917,7 +2920,39 @@ impl State {
             }
         }
         self.forget_drawn();
+        events.retain(|event| self.is_news(event));
         events
+    }
+
+    /// Whether the app does not have exactly this already. Drawing a list again
+    /// costs a phone a frame, whatever changed in it.
+    fn is_news(&mut self, event: &CoreEvent) -> bool {
+        let of = match event {
+            CoreEvent::Home { .. }
+            | CoreEvent::Connection { .. }
+            | CoreEvent::Drafts { .. }
+            | CoreEvent::Activity { .. } => "",
+            CoreEvent::Channel { id, .. } => id,
+            CoreEvent::Thread { root_id, .. } => root_id,
+            CoreEvent::About { channel_id, .. } => channel_id,
+            // What comes next takes that back, also when it is as before.
+            CoreEvent::NotLoaded { channel_id } => {
+                self.forget_sent(channel_id);
+                return true;
+            }
+            _ => return true,
+        };
+        let key = (discriminant(event), of.to_owned());
+        if self.sent.get(&key) == Some(event) {
+            return false;
+        }
+        self.sent.insert(key, event.clone());
+        true
+    }
+
+    /// The app dropped the list it had of this channel or thread.
+    fn forget_sent(&mut self, id: &str) {
+        self.sent.retain(|(_, of), _| of != id);
     }
 
     /// Asks for older messages when hiding who joined leaves too few to fill
@@ -4313,44 +4348,6 @@ impl State {
 
     fn is_custom_emoji(&self, name: &str) -> bool {
         self.custom_emoji.values().any(|custom| custom == name)
-    }
-}
-
-/// Adds `event` to `events`, unless the app has the same list already.
-fn push_changed(sent: &mut Option<CoreEvent>, event: CoreEvent, events: &mut Vec<CoreEvent>) {
-    let same = match (&*sent, &event) {
-        (Some(CoreEvent::Drafts { rows: before }), CoreEvent::Drafts { rows }) => before == rows,
-        (
-            Some(CoreEvent::Activity {
-                rows: before,
-                mentions: a,
-                threads: b,
-                older: c,
-                older_failed: d,
-                mentions_from: e,
-                mentions_failed: f,
-                all_from: g,
-            }),
-            CoreEvent::Activity {
-                rows,
-                mentions,
-                threads,
-                older,
-                older_failed,
-                mentions_from,
-                mentions_failed,
-                all_from,
-            },
-        ) => {
-            (a, b, c, d) == (mentions, threads, older, older_failed)
-                && (e, f, g) == (mentions_from, mentions_failed, all_from)
-                && before == rows
-        }
-        _ => false,
-    };
-    if !same {
-        *sent = Some(event.clone());
-        events.push(event);
     }
 }
 
