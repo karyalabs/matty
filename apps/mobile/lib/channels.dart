@@ -832,6 +832,9 @@ class const PersonTile(
   super.key,
   final VoidCallback? onTap,
   final bool? chosen,
+
+  /// As large as a direct message, for a list that has those too.
+  final bool large = false,
 }) extends StatelessWidget {
   @override
   Widget build(BuildContext context) {
@@ -841,8 +844,8 @@ class const PersonTile(
       checked: chosen,
       value: presenceWord(presence),
       child: ListTile(
-        minTileHeight: 60,
-        leading: PresenceAvatar(userId: id, name: name, presence: presence, size: 40),
+        minTileHeight: large ? 72 : 60,
+        leading: PresenceAvatar(userId: id, name: name, presence: presence, size: large ? 46 : 40),
         title: Text(name, style: TextTheme.of(context).bodyLarge),
         subtitle: Text('@$username'),
         trailing: switch (chosen) {

@@ -521,7 +521,7 @@ class _MessagesTabState extends State<MessagesTab> {
 class const _OtherPerson(final PersonRow person) extends StatelessWidget {
   @override
   Widget build(BuildContext context) =>
-      PersonTile(person, onTap: () => messagePerson(context, person.id));
+      PersonTile(person, large: true, onTap: () => messagePerson(context, person.id));
 }
 
 /// A direct or group message, with the last thing said in it.
