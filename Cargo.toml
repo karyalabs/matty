@@ -121,6 +121,8 @@ gpui-base = { path = "vendor/gpui-base" }
 syntect = { path = "vendor/syntect" }
 # The regular expressions it runs on, with patches/onig_sys (the same script).
 onig_sys = { path = "vendor/onig_sys" }
+# What GPUI draws with on Linux and the web, with patches/wgpu-hal (the same script).
+wgpu-hal = { path = "vendor/wgpu-hal" }
 
 [workspace.lints.rust]
 missing_docs = "warn"

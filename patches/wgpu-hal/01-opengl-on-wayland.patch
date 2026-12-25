@@ -1,0 +1,34 @@
+diff --git a/src/gles/egl.rs b/src/gles/egl.rs
+index 41d8912..f38caff 100644
+--- a/src/gles/egl.rs
++++ b/src/gles/egl.rs
+@@ -124,10 +124,17 @@ fn choose_config(
+         ),
+     ];
+ 
++    // Mesa on Wayland has no config for pbuffers. A window is all that is needed there, as its
++    // contexts work without any surface. So each tier with a window is tried without pbuffers next.
++    let attempts = [(2, true), (2, false), (1, true), (1, false), (0, true)];
++
+     let mut attributes = Vec::with_capacity(9);
+-    for tier_max in (0..tiers.len()).rev() {
++    for (tier_max, with_pbuffer) in attempts {
++        if tier_max >= tiers.len() {
++            continue;
++        }
+         let name = tiers[tier_max].0;
+-        log::debug!("\tTrying {name}");
++        log::debug!("\tTrying {name}, with pbuffers: {with_pbuffer}");
+ 
+         attributes.clear();
+         let mut surface_type = 0;
+@@ -140,6 +147,9 @@ fn choose_config(
+                 }
+             }
+         }
++        if !with_pbuffer {
++            surface_type &= !khronos_egl::PBUFFER_BIT;
++        }
+         // Duplicate EGL attribute keys are undefined and make Mesa return no configs.
+         attributes.extend_from_slice(&[khronos_egl::SURFACE_TYPE, surface_type]);
+         // make sure the Alpha is enough to support sRGB

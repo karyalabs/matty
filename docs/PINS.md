@@ -218,6 +218,18 @@ and on a long line every one of those can be followed by thousands of steps
 forward. A search now stops after 20 million steps, about 0.2 seconds; the
 longest in those files takes 14 million, on a line of 400 KB.
 
+The script prepares `wgpu-hal`, the part of wgpu that talks to graphics drivers,
+from `patches/wgpu-hal`. Both patches are about OpenGL, which Matty uses on
+Linux where there is no Vulkan driver for the graphics card.
+`01-opengl-on-wayland.patch`: wgpu 31 asks for a window that can also draw to a
+pbuffer, and Mesa has none on Wayland, so wgpu found no OpenGL there at all. Up
+to wgpu 30 Mesa got the two wishes one after the other and kept the last.
+`02-opengl-before-4-3.patch`: a card below OpenGL 4.3 may list storage buffers
+as an extension, but the shader writer refuses to use them, so the card could
+not be used. Without them GPUI draws as it does with WebGL. 31.0.1 is the newest
+release; offer both upstream before the next one, and drop each with the release
+that has it.
+
 ## Changing a pin
 
 1. Read the gpuicn release notes and its `release-pins.toml` for the new

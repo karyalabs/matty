@@ -1,6 +1,6 @@
 #!/usr/bin/env python3
 """Materialize Matty's pinned GPUI in one shallow fetch, and the crates.io
-crates Matty patches (gpui-base, syntect and onig_sys), and unpack Blood PDF,
+crates Matty patches (gpui-base, syntect, onig_sys and wgpu-hal), and unpack Blood PDF,
 which shows PDFs. Warm runs work offline."""
 import hashlib
 import io
@@ -18,8 +18,9 @@ ROOT = Path(__file__).resolve().parents[1]
 PATCHES = ROOT / "patches/gpui"
 TARGET = ROOT / "vendor/gpui"
 # The crates.io crates with patches in patches/<name>: GPUI Kit's text crate,
-# where Kit has no option for what Matty needs, the code highlighter and the
-# regular expression library it runs on. The [patch] in Cargo.toml drops each
+# where Kit has no option for what Matty needs, the code highlighter, the
+# regular expression library it runs on, and what talks to the graphics driver
+# on Linux and the web. The [patch] in Cargo.toml drops each
 # from Cargo.lock, so the checksum of the version Matty patches is kept here.
 CRATES = {
     "gpui-base": {
@@ -30,6 +31,9 @@ CRATES = {
     },
     "syntect": {
         "5.3.0": "656b45c05d95a5704399aeef6bd0ddec7b2b3531b7c9e900abbf7c4d2190c925",
+    },
+    "wgpu-hal": {
+        "31.0.1": "97ba5a341557bbb85a670e1f710ea500d069013d4add5b23eea7548a3755e2db",
     },
 }
 # Blood PDF's Rust crates with its engine ready-built for the desktops, since
