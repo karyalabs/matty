@@ -22,7 +22,7 @@ pub enum Level {
 impl Level {
     /// `all`, `mention` or `none`; `default` and anything else is `None`
     /// here, meaning "no override".
-    fn parse(value: Option<&String>) -> Option<Self> {
+    pub fn parse(value: Option<&String>) -> Option<Self> {
         match value.map(String::as_str) {
             Some("all") => Some(Self::All),
             Some("mention") => Some(Self::Mention),

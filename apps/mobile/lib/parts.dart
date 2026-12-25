@@ -1,3 +1,5 @@
+import 'dart:async';
+
 import 'package:cupertino_ui/cupertino_ui.dart' show CupertinoSlidingSegmentedControl;
 import 'package:lucide_icons_flutter/lucide_icons.dart';
 import 'package:material_ui/material_ui.dart';
@@ -433,3 +435,86 @@ Future<bool> confirm(
       ),
     ) ??
     false;
+
+/// A value the server keeps. It changes at the touch, and back when the server
+/// does not take it or does not answer.
+class const Kept<T>({
+  super.key,
+  required final T value,
+  required final ValueChanged<T> onChanged,
+  required final Widget Function(T value, ValueChanged<T> change) builder,
+}) extends StatefulWidget {
+  @override
+  State<Kept<T>> createState() => _KeptState();
+}
+
+class _KeptState<T> extends State<Kept<T>> {
+  /// What was chosen, until the server has it.
+  (T,)? _asked;
+  Timer? _unanswered;
+  late final StreamSubscription<String> _failures;
+
+  @override
+  void initState() {
+    super.initState();
+    _failures = Core.read(context).failures.stream.listen((_) => _goBack());
+  }
+
+  @override
+  void didUpdateWidget(Kept<T> old) {
+    super.didUpdateWidget(old);
+    if ((widget.value,) == _asked) _settle();
+  }
+
+  @override
+  void dispose() {
+    _unanswered?.cancel();
+    _failures.cancel();
+    super.dispose();
+  }
+
+  void _settle() {
+    _unanswered?.cancel();
+    _asked = null;
+  }
+
+  void _goBack() => setState(_settle);
+
+  void _change(T value) {
+    widget.onChanged(value);
+    _unanswered?.cancel();
+    _unanswered = Timer(const Duration(seconds: 10), _goBack);
+    setState(() => _asked = (value,));
+  }
+
+  @override
+  Widget build(BuildContext context) => widget.builder(switch (_asked) {
+    (final asked,) => asked,
+    null => widget.value,
+  }, _change);
+}
+
+/// A setting that is on or off.
+class const Setting({
+  super.key,
+  required final String title,
+  required final String about,
+  final IconData? icon,
+  required final bool value,
+
+  /// Null when it cannot be changed now.
+  required final ValueChanged<bool>? onChanged,
+}) extends StatelessWidget {
+  @override
+  Widget build(BuildContext context) => Kept(
+    value: value,
+    onChanged: (on) => onChanged?.call(on),
+    builder: (value, change) => SwitchListTile.adaptive(
+      value: value,
+      onChanged: onChanged == null ? null : change,
+      secondary: icon == null ? null : Icon(icon, size: 20),
+      title: Text(title),
+      subtitle: Text(about),
+    ),
+  );
+}

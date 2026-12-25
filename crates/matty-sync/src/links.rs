@@ -200,14 +200,15 @@ fn label_host(label: &str) -> Option<String> {
     let label: String = label.chars().filter(|c| !is_invisible(*c)).collect();
     let around = |c: char| c.is_whitespace() || "()[]<>{}\"'“”‘’«».,;:!".contains(c);
     let label = label.trim_matches(around);
-    let has_scheme = ["http://", "https://"].iter().any(|scheme| {
+    let has_scheme = ["http:", "https:"].iter().any(|scheme| {
         label
             .get(..scheme.len())
             .is_some_and(|start| start.eq_ignore_ascii_case(scheme))
     });
     // Only the site is read, so that nothing after it can make it unreadable.
     let site = if has_scheme {
-        let (_, rest) = label.split_once("://")?;
+        // The browser takes any number of slashes here, either way round.
+        let rest = label.split_once(':')?.1.trim_start_matches(['/', '\\']);
         let site = until_path(rest.split_whitespace().next()?);
         // What comes before an @ there is a name to sign in with.
         site.rsplit_once('@').map_or(site, |(_, site)| site)
@@ -382,6 +383,9 @@ mod tests {
             "github.com/@acme",
             "github.com?by=@acme",
             "https://ada@github.com/acme",
+            "https:///github.com",
+            "https:\\\\github.com",
+            "https:github.com",
         ] {
             let found = mismatch(label, link).map(|found| (found.shown, found.real));
             let sites = ("github.com".to_owned(), "elsewhere.example".to_owned());

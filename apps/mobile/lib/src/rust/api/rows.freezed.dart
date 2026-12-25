@@ -3209,6 +3209,455 @@ String toString() {
 
 
 /// @nodoc
+mixin _$NotifyChange {
+
+ Object? get field0;
+
+
+
+@override
+bool operator ==(Object other) {
+  final _this = this as NotifyChange;
+  return identical(this, other) || (other.runtimeType == runtimeType&&other is NotifyChange&&const DeepCollectionEquality().equals(other.field0, _this.field0));
+}
+
+
+@override
+int get hashCode {
+  final _this = this as NotifyChange;
+  return Object.hash(runtimeType,const DeepCollectionEquality().hash(_this.field0));
+}
+
+@override
+String toString() {
+  final _this = this as NotifyChange;
+  return 'NotifyChange(field0: ${_this.field0})';
+}
+
+
+}
+
+/// @nodoc
+class $NotifyChangeCopyWith<$Res>  {
+$NotifyChangeCopyWith(NotifyChange _, $Res Function(NotifyChange) __);
+}
+
+
+/// Adds pattern-matching-related methods to [NotifyChange].
+extension NotifyChangePatterns on NotifyChange {
+/// A variant of `map` that fallback to returning `orElse`.
+///
+/// It is equivalent to doing:
+/// ```dart
+/// switch (sealedClass) {
+///   case final Subclass value:
+///     return ...;
+///   case _:
+///     return orElse();
+/// }
+/// ```
+
+@optionalTypeArgs TResult maybeMap<TResult extends Object?>({TResult Function( NotifyChange_Level value)?  level,TResult Function( NotifyChange_Replies value)?  replies,TResult Function( NotifyChange_IgnoreEveryone value)?  ignoreEveryone,TResult Function( NotifyChange_FollowThreads value)?  followThreads,required TResult orElse(),}){
+final _that = this;
+switch (_that) {
+case NotifyChange_Level() when level != null:
+return level(_that);case NotifyChange_Replies() when replies != null:
+return replies(_that);case NotifyChange_IgnoreEveryone() when ignoreEveryone != null:
+return ignoreEveryone(_that);case NotifyChange_FollowThreads() when followThreads != null:
+return followThreads(_that);case _:
+  return orElse();
+
+}
+}
+/// A `switch`-like method, using callbacks.
+///
+/// Callbacks receives the raw object, upcasted.
+/// It is equivalent to doing:
+/// ```dart
+/// switch (sealedClass) {
+///   case final Subclass value:
+///     return ...;
+///   case final Subclass2 value:
+///     return ...;
+/// }
+/// ```
+
+@optionalTypeArgs TResult map<TResult extends Object?>({required TResult Function( NotifyChange_Level value)  level,required TResult Function( NotifyChange_Replies value)  replies,required TResult Function( NotifyChange_IgnoreEveryone value)  ignoreEveryone,required TResult Function( NotifyChange_FollowThreads value)  followThreads,}){
+final _that = this;
+switch (_that) {
+case NotifyChange_Level():
+return level(_that);case NotifyChange_Replies():
+return replies(_that);case NotifyChange_IgnoreEveryone():
+return ignoreEveryone(_that);case NotifyChange_FollowThreads():
+return followThreads(_that);}
+}
+/// A variant of `map` that fallback to returning `null`.
+///
+/// It is equivalent to doing:
+/// ```dart
+/// switch (sealedClass) {
+///   case final Subclass value:
+///     return ...;
+///   case _:
+///     return null;
+/// }
+/// ```
+
+@optionalTypeArgs TResult? mapOrNull<TResult extends Object?>({TResult? Function( NotifyChange_Level value)?  level,TResult? Function( NotifyChange_Replies value)?  replies,TResult? Function( NotifyChange_IgnoreEveryone value)?  ignoreEveryone,TResult? Function( NotifyChange_FollowThreads value)?  followThreads,}){
+final _that = this;
+switch (_that) {
+case NotifyChange_Level() when level != null:
+return level(_that);case NotifyChange_Replies() when replies != null:
+return replies(_that);case NotifyChange_IgnoreEveryone() when ignoreEveryone != null:
+return ignoreEveryone(_that);case NotifyChange_FollowThreads() when followThreads != null:
+return followThreads(_that);case _:
+  return null;
+
+}
+}
+/// A variant of `when` that fallback to an `orElse` callback.
+///
+/// It is equivalent to doing:
+/// ```dart
+/// switch (sealedClass) {
+///   case Subclass(:final field):
+///     return ...;
+///   case _:
+///     return orElse();
+/// }
+/// ```
+
+@optionalTypeArgs TResult maybeWhen<TResult extends Object?>({TResult Function( NotifyLevel? field0)?  level,TResult Function( bool field0)?  replies,TResult Function( bool field0)?  ignoreEveryone,TResult Function( bool field0)?  followThreads,required TResult orElse(),}) {final _that = this;
+switch (_that) {
+case NotifyChange_Level() when level != null:
+return level(_that.field0);case NotifyChange_Replies() when replies != null:
+return replies(_that.field0);case NotifyChange_IgnoreEveryone() when ignoreEveryone != null:
+return ignoreEveryone(_that.field0);case NotifyChange_FollowThreads() when followThreads != null:
+return followThreads(_that.field0);case _:
+  return orElse();
+
+}
+}
+/// A `switch`-like method, using callbacks.
+///
+/// As opposed to `map`, this offers destructuring.
+/// It is equivalent to doing:
+/// ```dart
+/// switch (sealedClass) {
+///   case Subclass(:final field):
+///     return ...;
+///   case Subclass2(:final field2):
+///     return ...;
+/// }
+/// ```
+
+@optionalTypeArgs TResult when<TResult extends Object?>({required TResult Function( NotifyLevel? field0)  level,required TResult Function( bool field0)  replies,required TResult Function( bool field0)  ignoreEveryone,required TResult Function( bool field0)  followThreads,}) {final _that = this;
+switch (_that) {
+case NotifyChange_Level():
+return level(_that.field0);case NotifyChange_Replies():
+return replies(_that.field0);case NotifyChange_IgnoreEveryone():
+return ignoreEveryone(_that.field0);case NotifyChange_FollowThreads():
+return followThreads(_that.field0);}
+}
+/// A variant of `when` that fallback to returning `null`
+///
+/// It is equivalent to doing:
+/// ```dart
+/// switch (sealedClass) {
+///   case Subclass(:final field):
+///     return ...;
+///   case _:
+///     return null;
+/// }
+/// ```
+
+@optionalTypeArgs TResult? whenOrNull<TResult extends Object?>({TResult? Function( NotifyLevel? field0)?  level,TResult? Function( bool field0)?  replies,TResult? Function( bool field0)?  ignoreEveryone,TResult? Function( bool field0)?  followThreads,}) {final _that = this;
+switch (_that) {
+case NotifyChange_Level() when level != null:
+return level(_that.field0);case NotifyChange_Replies() when replies != null:
+return replies(_that.field0);case NotifyChange_IgnoreEveryone() when ignoreEveryone != null:
+return ignoreEveryone(_that.field0);case NotifyChange_FollowThreads() when followThreads != null:
+return followThreads(_that.field0);case _:
+  return null;
+
+}
+}
+
+}
+
+/// @nodoc
+
+
+class NotifyChange_Level extends NotifyChange {
+  const NotifyChange_Level([this.field0]): super._();
+  
+
+@override final  NotifyLevel? field0;
+
+/// Create a copy of NotifyChange
+/// with the given fields replaced by the non-null parameter values.
+@JsonKey(includeFromJson: false, includeToJson: false)
+@pragma('vm:prefer-inline')
+$NotifyChange_LevelCopyWith<NotifyChange_Level> get copyWith => _$NotifyChange_LevelCopyWithImpl<NotifyChange_Level>(this, _$identity);
+
+
+
+@override
+bool operator ==(Object other) {
+    return identical(this, other) || (other.runtimeType == runtimeType&&other is NotifyChange_Level&&(identical(other.field0, field0) || other.field0 == field0));
+}
+
+
+@override
+int get hashCode {
+    return Object.hash(runtimeType,field0);
+}
+
+@override
+String toString() {
+    return 'NotifyChange.level(field0: $field0)';
+}
+
+
+}
+
+/// @nodoc
+abstract mixin class $NotifyChange_LevelCopyWith<$Res> implements $NotifyChangeCopyWith<$Res> {
+  factory $NotifyChange_LevelCopyWith(NotifyChange_Level value, $Res Function(NotifyChange_Level) _then) = _$NotifyChange_LevelCopyWithImpl;
+@useResult
+$Res call({
+ NotifyLevel? field0
+});
+
+
+
+
+}
+/// @nodoc
+class _$NotifyChange_LevelCopyWithImpl<$Res>
+    implements $NotifyChange_LevelCopyWith<$Res> {
+  _$NotifyChange_LevelCopyWithImpl(this._self, this._then);
+
+  final NotifyChange_Level _self;
+  final $Res Function(NotifyChange_Level) _then;
+
+/// Create a copy of NotifyChange
+/// with the given fields replaced by the non-null parameter values.
+@pragma('vm:prefer-inline') $Res call({Object? field0 = freezed,}) {
+  return _then(NotifyChange_Level(
+freezed == field0 ? _self.field0 : field0 // ignore: cast_nullable_to_non_nullable
+as NotifyLevel?,
+  ));
+}
+
+
+}
+
+/// @nodoc
+
+
+class NotifyChange_Replies extends NotifyChange {
+  const NotifyChange_Replies(this.field0): super._();
+  
+
+@override final  bool field0;
+
+/// Create a copy of NotifyChange
+/// with the given fields replaced by the non-null parameter values.
+@JsonKey(includeFromJson: false, includeToJson: false)
+@pragma('vm:prefer-inline')
+$NotifyChange_RepliesCopyWith<NotifyChange_Replies> get copyWith => _$NotifyChange_RepliesCopyWithImpl<NotifyChange_Replies>(this, _$identity);
+
+
+
+@override
+bool operator ==(Object other) {
+    return identical(this, other) || (other.runtimeType == runtimeType&&other is NotifyChange_Replies&&(identical(other.field0, field0) || other.field0 == field0));
+}
+
+
+@override
+int get hashCode {
+    return Object.hash(runtimeType,field0);
+}
+
+@override
+String toString() {
+    return 'NotifyChange.replies(field0: $field0)';
+}
+
+
+}
+
+/// @nodoc
+abstract mixin class $NotifyChange_RepliesCopyWith<$Res> implements $NotifyChangeCopyWith<$Res> {
+  factory $NotifyChange_RepliesCopyWith(NotifyChange_Replies value, $Res Function(NotifyChange_Replies) _then) = _$NotifyChange_RepliesCopyWithImpl;
+@useResult
+$Res call({
+ bool field0
+});
+
+
+
+
+}
+/// @nodoc
+class _$NotifyChange_RepliesCopyWithImpl<$Res>
+    implements $NotifyChange_RepliesCopyWith<$Res> {
+  _$NotifyChange_RepliesCopyWithImpl(this._self, this._then);
+
+  final NotifyChange_Replies _self;
+  final $Res Function(NotifyChange_Replies) _then;
+
+/// Create a copy of NotifyChange
+/// with the given fields replaced by the non-null parameter values.
+@pragma('vm:prefer-inline') $Res call({Object? field0 = null,}) {
+  return _then(NotifyChange_Replies(
+null == field0 ? _self.field0 : field0 // ignore: cast_nullable_to_non_nullable
+as bool,
+  ));
+}
+
+
+}
+
+/// @nodoc
+
+
+class NotifyChange_IgnoreEveryone extends NotifyChange {
+  const NotifyChange_IgnoreEveryone(this.field0): super._();
+  
+
+@override final  bool field0;
+
+/// Create a copy of NotifyChange
+/// with the given fields replaced by the non-null parameter values.
+@JsonKey(includeFromJson: false, includeToJson: false)
+@pragma('vm:prefer-inline')
+$NotifyChange_IgnoreEveryoneCopyWith<NotifyChange_IgnoreEveryone> get copyWith => _$NotifyChange_IgnoreEveryoneCopyWithImpl<NotifyChange_IgnoreEveryone>(this, _$identity);
+
+
+
+@override
+bool operator ==(Object other) {
+    return identical(this, other) || (other.runtimeType == runtimeType&&other is NotifyChange_IgnoreEveryone&&(identical(other.field0, field0) || other.field0 == field0));
+}
+
+
+@override
+int get hashCode {
+    return Object.hash(runtimeType,field0);
+}
+
+@override
+String toString() {
+    return 'NotifyChange.ignoreEveryone(field0: $field0)';
+}
+
+
+}
+
+/// @nodoc
+abstract mixin class $NotifyChange_IgnoreEveryoneCopyWith<$Res> implements $NotifyChangeCopyWith<$Res> {
+  factory $NotifyChange_IgnoreEveryoneCopyWith(NotifyChange_IgnoreEveryone value, $Res Function(NotifyChange_IgnoreEveryone) _then) = _$NotifyChange_IgnoreEveryoneCopyWithImpl;
+@useResult
+$Res call({
+ bool field0
+});
+
+
+
+
+}
+/// @nodoc
+class _$NotifyChange_IgnoreEveryoneCopyWithImpl<$Res>
+    implements $NotifyChange_IgnoreEveryoneCopyWith<$Res> {
+  _$NotifyChange_IgnoreEveryoneCopyWithImpl(this._self, this._then);
+
+  final NotifyChange_IgnoreEveryone _self;
+  final $Res Function(NotifyChange_IgnoreEveryone) _then;
+
+/// Create a copy of NotifyChange
+/// with the given fields replaced by the non-null parameter values.
+@pragma('vm:prefer-inline') $Res call({Object? field0 = null,}) {
+  return _then(NotifyChange_IgnoreEveryone(
+null == field0 ? _self.field0 : field0 // ignore: cast_nullable_to_non_nullable
+as bool,
+  ));
+}
+
+
+}
+
+/// @nodoc
+
+
+class NotifyChange_FollowThreads extends NotifyChange {
+  const NotifyChange_FollowThreads(this.field0): super._();
+  
+
+@override final  bool field0;
+
+/// Create a copy of NotifyChange
+/// with the given fields replaced by the non-null parameter values.
+@JsonKey(includeFromJson: false, includeToJson: false)
+@pragma('vm:prefer-inline')
+$NotifyChange_FollowThreadsCopyWith<NotifyChange_FollowThreads> get copyWith => _$NotifyChange_FollowThreadsCopyWithImpl<NotifyChange_FollowThreads>(this, _$identity);
+
+
+
+@override
+bool operator ==(Object other) {
+    return identical(this, other) || (other.runtimeType == runtimeType&&other is NotifyChange_FollowThreads&&(identical(other.field0, field0) || other.field0 == field0));
+}
+
+
+@override
+int get hashCode {
+    return Object.hash(runtimeType,field0);
+}
+
+@override
+String toString() {
+    return 'NotifyChange.followThreads(field0: $field0)';
+}
+
+
+}
+
+/// @nodoc
+abstract mixin class $NotifyChange_FollowThreadsCopyWith<$Res> implements $NotifyChangeCopyWith<$Res> {
+  factory $NotifyChange_FollowThreadsCopyWith(NotifyChange_FollowThreads value, $Res Function(NotifyChange_FollowThreads) _then) = _$NotifyChange_FollowThreadsCopyWithImpl;
+@useResult
+$Res call({
+ bool field0
+});
+
+
+
+
+}
+/// @nodoc
+class _$NotifyChange_FollowThreadsCopyWithImpl<$Res>
+    implements $NotifyChange_FollowThreadsCopyWith<$Res> {
+  _$NotifyChange_FollowThreadsCopyWithImpl(this._self, this._then);
+
+  final NotifyChange_FollowThreads _self;
+  final $Res Function(NotifyChange_FollowThreads) _then;
+
+/// Create a copy of NotifyChange
+/// with the given fields replaced by the non-null parameter values.
+@pragma('vm:prefer-inline') $Res call({Object? field0 = null,}) {
+  return _then(NotifyChange_FollowThreads(
+null == field0 ? _self.field0 : field0 // ignore: cast_nullable_to_non_nullable
+as bool,
+  ));
+}
+
+
+}
+
+/// @nodoc
 mixin _$Preview {
 
 

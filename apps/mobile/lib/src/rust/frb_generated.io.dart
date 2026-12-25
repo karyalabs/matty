@@ -76,6 +76,12 @@ abstract class RustLibApiImplPlatform extends BaseApiImpl<RustLibWire> {
   LinkPlace dco_decode_box_autoadd_link_place(dynamic raw);
 
   @protected
+  NotifyChange dco_decode_box_autoadd_notify_change(dynamic raw);
+
+  @protected
+  NotifyLevel dco_decode_box_autoadd_notify_level(dynamic raw);
+
+  @protected
   PersonRow dco_decode_box_autoadd_person_row(dynamic raw);
 
   @protected
@@ -119,6 +125,9 @@ abstract class RustLibApiImplPlatform extends BaseApiImpl<RustLibWire> {
 
   @protected
   ChannelKind dco_decode_channel_kind(dynamic raw);
+
+  @protected
+  ChannelNotify dco_decode_channel_notify(dynamic raw);
 
   @protected
   ChannelRow dco_decode_channel_row(dynamic raw);
@@ -241,6 +250,12 @@ abstract class RustLibApiImplPlatform extends BaseApiImpl<RustLibWire> {
   Me dco_decode_me(dynamic raw);
 
   @protected
+  NotifyChange dco_decode_notify_change(dynamic raw);
+
+  @protected
+  NotifyLevel dco_decode_notify_level(dynamic raw);
+
+  @protected
   OpenChannel dco_decode_open_channel(dynamic raw);
 
   @protected
@@ -263,6 +278,9 @@ abstract class RustLibApiImplPlatform extends BaseApiImpl<RustLibWire> {
 
   @protected
   ImageTile? dco_decode_opt_box_autoadd_image_tile(dynamic raw);
+
+  @protected
+  NotifyLevel? dco_decode_opt_box_autoadd_notify_level(dynamic raw);
 
   @protected
   Presence? dco_decode_opt_box_autoadd_presence(dynamic raw);
@@ -396,6 +414,14 @@ abstract class RustLibApiImplPlatform extends BaseApiImpl<RustLibWire> {
   LinkPlace sse_decode_box_autoadd_link_place(SseDeserializer deserializer);
 
   @protected
+  NotifyChange sse_decode_box_autoadd_notify_change(
+    SseDeserializer deserializer,
+  );
+
+  @protected
+  NotifyLevel sse_decode_box_autoadd_notify_level(SseDeserializer deserializer);
+
+  @protected
   PersonRow sse_decode_box_autoadd_person_row(SseDeserializer deserializer);
 
   @protected
@@ -439,6 +465,9 @@ abstract class RustLibApiImplPlatform extends BaseApiImpl<RustLibWire> {
 
   @protected
   ChannelKind sse_decode_channel_kind(SseDeserializer deserializer);
+
+  @protected
+  ChannelNotify sse_decode_channel_notify(SseDeserializer deserializer);
 
   @protected
   ChannelRow sse_decode_channel_row(SseDeserializer deserializer);
@@ -569,6 +598,12 @@ abstract class RustLibApiImplPlatform extends BaseApiImpl<RustLibWire> {
   Me sse_decode_me(SseDeserializer deserializer);
 
   @protected
+  NotifyChange sse_decode_notify_change(SseDeserializer deserializer);
+
+  @protected
+  NotifyLevel sse_decode_notify_level(SseDeserializer deserializer);
+
+  @protected
   OpenChannel sse_decode_open_channel(SseDeserializer deserializer);
 
   @protected
@@ -595,6 +630,11 @@ abstract class RustLibApiImplPlatform extends BaseApiImpl<RustLibWire> {
 
   @protected
   ImageTile? sse_decode_opt_box_autoadd_image_tile(
+    SseDeserializer deserializer,
+  );
+
+  @protected
+  NotifyLevel? sse_decode_opt_box_autoadd_notify_level(
     SseDeserializer deserializer,
   );
 
@@ -754,6 +794,18 @@ abstract class RustLibApiImplPlatform extends BaseApiImpl<RustLibWire> {
   );
 
   @protected
+  void sse_encode_box_autoadd_notify_change(
+    NotifyChange self,
+    SseSerializer serializer,
+  );
+
+  @protected
+  void sse_encode_box_autoadd_notify_level(
+    NotifyLevel self,
+    SseSerializer serializer,
+  );
+
+  @protected
   void sse_encode_box_autoadd_person_row(
     PersonRow self,
     SseSerializer serializer,
@@ -806,6 +858,9 @@ abstract class RustLibApiImplPlatform extends BaseApiImpl<RustLibWire> {
 
   @protected
   void sse_encode_channel_kind(ChannelKind self, SseSerializer serializer);
+
+  @protected
+  void sse_encode_channel_notify(ChannelNotify self, SseSerializer serializer);
 
   @protected
   void sse_encode_channel_row(ChannelRow self, SseSerializer serializer);
@@ -976,6 +1031,12 @@ abstract class RustLibApiImplPlatform extends BaseApiImpl<RustLibWire> {
   void sse_encode_me(Me self, SseSerializer serializer);
 
   @protected
+  void sse_encode_notify_change(NotifyChange self, SseSerializer serializer);
+
+  @protected
+  void sse_encode_notify_level(NotifyLevel self, SseSerializer serializer);
+
+  @protected
   void sse_encode_open_channel(OpenChannel self, SseSerializer serializer);
 
   @protected
@@ -1011,6 +1072,12 @@ abstract class RustLibApiImplPlatform extends BaseApiImpl<RustLibWire> {
   @protected
   void sse_encode_opt_box_autoadd_image_tile(
     ImageTile? self,
+    SseSerializer serializer,
+  );
+
+  @protected
+  void sse_encode_opt_box_autoadd_notify_level(
+    NotifyLevel? self,
     SseSerializer serializer,
   );
 

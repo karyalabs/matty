@@ -27,6 +27,12 @@ import 'rust.dart';
 import 'server.dart';
 
 /// Signing in to a stand-in server, over the real Rust library.
+/// Scrolls to [text] in the list on screen.
+Future<void> _reveal(WidgetTester tester, String text) async {
+  await tester.scrollUntilVisible(find.text(text), 100, scrollable: find.byType(Scrollable).last);
+  await tester.pumpAndSettle();
+}
+
 void main() {
   setUpAll(loadRust);
 
@@ -210,7 +216,13 @@ void main() {
     core
       ..attach('town', '', path: notes.path, name: 'notes.txt')
       ..attach('town', '', path: '${folder.path}/gone.txt', name: 'gone.txt');
-    await waitFor(tester, () => find.textContaining('could not read').evaluate().isNotEmpty);
+    // The other one has to be up too, or its spinner never settles.
+    await waitFor(
+      tester,
+      () =>
+          find.textContaining('could not read').evaluate().isNotEmpty &&
+          find.byType(CircularProgressIndicator).evaluate().isEmpty,
+    );
     VoidCallback? send() => tester
         .widget<IconButton>(
           find.ancestor(of: find.byTooltip('Send'), matching: find.byType(IconButton)),
@@ -852,6 +864,7 @@ void main() {
     // Nobody can leave a team's first channel, or be removed from it.
     expect(shows('Leave channel'), isFalse);
     expect(shows('Archive channel'), isFalse);
+    await _reveal(tester, 'Members');
     await tester.tap(find.text('Members'));
     await waitFor(tester, () => shows('Bea Ortiz'));
     await tester.tap(find.text('Bea Ortiz'));
@@ -878,6 +891,72 @@ void main() {
     await waitFor(tester, () => shows('Bench'));
     expect(shows('Plaza'), isFalse);
     core.dispose();
+  });
+
+  testWidgets('a channel says what it notifies the phone about', (tester) async {
+    await begin(tester);
+    server.settings = {'push': 'all'};
+    await findServer(tester);
+    await signIn(tester, 'ada', 'right');
+    await waitFor(tester, () => shows('Design') && core.loaded);
+    await tester.tap(find.text('Design'));
+    await waitFor(tester, () => core.about['design'] != null);
+    await tester.tap(find.byTooltip('Channel details'));
+    await tester.pumpAndSettle();
+    await waitFor(tester, () => shows('All new messages'));
+    await tester.tap(find.text('Notifications'));
+    await tester.pumpAndSettle();
+    bool chosen(String name) =>
+        tester.widget<ListTile>(find.widgetWithText(ListTile, name)).selected;
+    expect(chosen('My default (All new messages)'), isTrue);
+    // Everything notifies, so there is nothing to ask about replies.
+    expect(shows('Replies in threads I follow'), isFalse);
+
+    await tester.tap(find.text('Mentions and direct messages'));
+    await tester.pump();
+    expect(chosen('Mentions and direct messages'), isTrue);
+    await waitFor(tester, () => shows('Replies in threads I follow'));
+    expect(server.notify('design')['push'], 'mention');
+    final [replies, everyone, follow] = [
+      for (final title in [
+        'Replies in threads I follow',
+        'Ignore @channel, @here and @all',
+        'Follow all new threads',
+      ])
+        find.widgetWithText(SwitchListTile, title),
+    ];
+    bool isOn(Finder setting) => tester.widget<SwitchListTile>(setting).value;
+    expect([replies, everyone, follow].map(isOn), [true, false, false]);
+    for (final setting in [replies, everyone, follow]) {
+      await tester.tap(setting);
+      await tester.pump();
+    }
+    await waitFor(tester, () => core.about['design']!.notify.followThreads);
+    expect([replies, everyone, follow].map(isOn), [false, true, true]);
+    expect(server.notify('design'), {
+      'mark_unread': 'all',
+      'push': 'mention',
+      'push_threads': 'mention',
+      'ignore_channel_mentions': 'on',
+      'channel_auto_follow_threads': 'on',
+    });
+
+    await tester.tap(find.text('My default (All new messages)'));
+    await waitFor(tester, () => core.about['design']!.notify.level == null);
+    expect(server.notify('design')['push'], 'default');
+
+    // Muted, none of it counts.
+    await tester.pageBack();
+    await tester.pumpAndSettle();
+    await tester.tap(find.widgetWithText(SwitchListTile, 'Mute'));
+    await waitFor(tester, () => shows('Nothing'));
+    await tester.tap(find.text('Notifications'));
+    await tester.pumpAndSettle();
+    expect(find.textContaining('This channel is muted'), findsOneWidget);
+    await tester.tap(find.text('Nothing'));
+    await tester.pump();
+    expect(chosen('Nothing'), isFalse);
+    expect(server.notify('design')['push'], 'default');
   });
 
   testWidgets('channels are joined, created, filled and left', (tester) async {
@@ -912,6 +991,7 @@ void main() {
 
     await tester.tap(find.byTooltip('Channel details'));
     await tester.pumpAndSettle();
+    await _reveal(tester, 'Members');
     await tester.tap(find.text('Members'));
     await waitFor(tester, () => shows('Ada Lovelace'));
     await tester.tap(find.byTooltip('Add people'));
@@ -940,7 +1020,7 @@ void main() {
     expect(find.byType(Composer), findsOneWidget);
     await tester.tap(find.byTooltip('Channel details'));
     await tester.pumpAndSettle();
-    await tester.ensureVisible(find.text('Archive channel'));
+    await _reveal(tester, 'Archive channel');
     await tester.pumpAndSettle();
     await tester.tap(find.text('Archive channel'));
     await tester.pumpAndSettle();

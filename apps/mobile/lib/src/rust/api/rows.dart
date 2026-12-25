@@ -9,7 +9,7 @@ import 'package:flutter_rust_bridge/flutter_rust_bridge_for_generated.dart';
 import 'package:freezed_annotation/freezed_annotation.dart' hide protected;
 part 'rows.freezed.dart';
 
-// These function are ignored because they are on traits that is not defined in current crate (put an empty `#[frb]` on it to unignore): `assert_fields_are_eq`, `assert_fields_are_eq`, `assert_fields_are_eq`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `eq`, `eq`, `eq`, `eq`, `eq`, `eq`, `eq`, `eq`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`
+// These function are ignored because they are on traits that is not defined in current crate (put an empty `#[frb]` on it to unignore): `assert_fields_are_eq`, `assert_fields_are_eq`, `assert_fields_are_eq`, `assert_fields_are_eq`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `eq`, `eq`, `eq`, `eq`, `eq`, `eq`, `eq`, `eq`, `eq`, `eq`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`
 
 /// Why something is in Activity.
 enum ActivityKind {
@@ -241,6 +241,9 @@ class ChannelAbout {
   /// The user may archive it.
   final bool canArchive;
 
+  /// What it notifies the user's phones about.
+  final ChannelNotify notify;
+
   const ChannelAbout({
     required this.header,
     required this.headerBlocks,
@@ -250,6 +253,7 @@ class ChannelAbout {
     required this.canAdd,
     required this.canRemove,
     required this.canArchive,
+    required this.notify,
   });
 
   static Future<ChannelAbout> default_() =>
@@ -264,7 +268,8 @@ class ChannelAbout {
       canEdit.hashCode ^
       canAdd.hashCode ^
       canRemove.hashCode ^
-      canArchive.hashCode;
+      canArchive.hashCode ^
+      notify.hashCode;
 
   @override
   bool operator ==(Object other) =>
@@ -278,7 +283,8 @@ class ChannelAbout {
           canEdit == other.canEdit &&
           canAdd == other.canAdd &&
           canRemove == other.canRemove &&
-          canArchive == other.canArchive;
+          canArchive == other.canArchive &&
+          notify == other.notify;
 }
 
 /// What a channel is.
@@ -297,6 +303,55 @@ enum ChannelKind {
 
   static Future<ChannelKind> default_() =>
       RustLib.instance.api.crateApiRowsChannelKindDefault();
+}
+
+/// What a channel notifies the user's phones about.
+class ChannelNotify {
+  /// Which messages, or none for the user's `usual`.
+  final NotifyLevel? level;
+
+  /// Which messages in channels without a choice of their own.
+  final NotifyLevel usual;
+
+  /// Every reply in threads the user follows, not only mentions. It counts
+  /// where only mentions notify.
+  final bool replies;
+
+  /// @channel, @here and @all do not count as mentions.
+  final bool ignoreEveryone;
+
+  /// The user follows each new thread in it.
+  final bool followThreads;
+
+  const ChannelNotify({
+    this.level,
+    required this.usual,
+    required this.replies,
+    required this.ignoreEveryone,
+    required this.followThreads,
+  });
+
+  static Future<ChannelNotify> default_() =>
+      RustLib.instance.api.crateApiRowsChannelNotifyDefault();
+
+  @override
+  int get hashCode =>
+      level.hashCode ^
+      usual.hashCode ^
+      replies.hashCode ^
+      ignoreEveryone.hashCode ^
+      followThreads.hashCode;
+
+  @override
+  bool operator ==(Object other) =>
+      identical(this, other) ||
+      other is ChannelNotify &&
+          runtimeType == other.runtimeType &&
+          level == other.level &&
+          usual == other.usual &&
+          replies == other.replies &&
+          ignoreEveryone == other.ignoreEveryone &&
+          followThreads == other.followThreads;
 }
 
 /// A channel or a direct message.
@@ -1076,6 +1131,40 @@ class Me {
           status == other.status &&
           hasStatuses == other.hasStatuses &&
           server == other.server;
+}
+
+@freezed
+sealed class NotifyChange with _$NotifyChange {
+  const NotifyChange._();
+
+  /// Its `level`.
+  const factory NotifyChange.level([NotifyLevel? field0]) = NotifyChange_Level;
+
+  /// Its `replies`.
+  const factory NotifyChange.replies(bool field0) = NotifyChange_Replies;
+
+  /// Its `ignore_everyone`.
+  const factory NotifyChange.ignoreEveryone(bool field0) =
+      NotifyChange_IgnoreEveryone;
+
+  /// Its `follow_threads`.
+  const factory NotifyChange.followThreads(bool field0) =
+      NotifyChange_FollowThreads;
+}
+
+/// Which messages notify.
+enum NotifyLevel {
+  /// All of them.
+  all,
+
+  /// Mentions and direct messages.
+  mentions,
+
+  /// None.
+  nothing;
+
+  static Future<NotifyLevel> default_() =>
+      RustLib.instance.api.crateApiRowsNotifyLevelDefault();
 }
 
 /// A channel of the team, which the user may not be in.
