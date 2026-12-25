@@ -142,6 +142,8 @@ impl MainWindow {
     /// Cmd/Ctrl+\: with a split, focus its second pane; otherwise open the
     /// channel before this one beside it, or this one when there is none.
     fn split_from_keys(&mut self, window: &mut Window, cx: &mut Context<Self>) {
+        // A held switch first shows the channel it switches to.
+        self.end_pending_open(window, cx);
         if self.shown_split().is_some() {
             return self.focus_pane_composer(Pane::Second, window, cx);
         }
