@@ -1055,6 +1055,58 @@ void main() {
     core.dispose();
   });
 
+  testWidgets('a message can be as long as the server takes, and be come back to', (tester) async {
+    await begin(tester);
+    await findServer(tester);
+    await signIn(tester, 'ada', 'right');
+    await waitFor(tester, () => shows('Town Square') && core.loaded);
+    await tester.tap(find.text('Town Square'));
+    await waitFor(tester, () => find.byType(Composer).evaluate().isNotEmpty);
+    bool canSend() =>
+        tester
+            .widget<IconButton>(
+              find.ancestor(of: find.byTooltip('Send'), matching: find.byType(IconButton)),
+            )
+            .onPressed !=
+        null;
+    for (final (length, says, can) in [
+      (3599, null, true),
+      (3600, '3600 of 4000 characters', true),
+      (4000, '4000 of 4000 characters', true),
+      (4002, '2 characters too long', false),
+    ]) {
+      await tester.enterText(find.byType(TextField), '🎉' * length);
+      await tester.pump();
+      expect(find.textContaining('characters'), says == null ? findsNothing : findsOneWidget);
+      if (says != null) expect(find.text(says), findsOneWidget);
+      expect(canSend(), can);
+    }
+    await tester.enterText(find.byType(TextField), '');
+
+    Future<void> remind(String when) async {
+      await tester.longPress(find.byType(Message).first);
+      await tester.pumpAndSettle();
+      await _reveal(tester, 'Remind me');
+      await tester.tap(find.text('Remind me'));
+      await tester.pumpAndSettle();
+      await tester.tap(find.text(when));
+      await tester.pumpAndSettle();
+    }
+
+    int minutesUntil() =>
+        (server.reminder!.$2 - DateTime.now().millisecondsSinceEpoch ~/ 1000) ~/ 60;
+    await remind('In 1 hour');
+    await waitFor(tester, () => server.reminder != null);
+    expect(minutesUntil(), inInclusiveRange(58, 60));
+    server.reminder = null;
+    await remind('Another time');
+    await expectLater(tester, meetsGuideline(iOSTapTargetGuideline));
+    await tester.tap(find.text('Done'));
+    await waitFor(tester, () => server.reminder != null);
+    expect(minutesUntil(), inInclusiveRange(0, 60));
+    core.dispose();
+  });
+
   testWidgets('a guest neither browses nor creates channels', (tester) async {
     await begin(tester);
     server.denied.addAll([

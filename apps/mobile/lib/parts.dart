@@ -1,6 +1,7 @@
 import 'dart:async';
 
-import 'package:cupertino_ui/cupertino_ui.dart' show CupertinoSlidingSegmentedControl;
+import 'package:cupertino_ui/cupertino_ui.dart'
+    show CupertinoDatePicker, CupertinoSlidingSegmentedControl;
 import 'package:lucide_icons_flutter/lucide_icons.dart';
 import 'package:material_ui/material_ui.dart';
 
@@ -412,6 +413,43 @@ Future<T?> pickOne<T>(
     );
   },
 );
+
+/// Asks for a moment that has not passed yet, on a sheet from the bottom.
+Future<DateTime?> pickTime(BuildContext context, {required String title}) {
+  final now = DateTime.now();
+  // The next full hour.
+  var at = DateTime(now.year, now.month, now.day, now.hour + 1);
+  return showModalBottomSheet<DateTime>(
+    context: context,
+    isScrollControlled: true,
+    useSafeArea: true,
+    sheetAnimationStyle: MediaQuery.reduceMotionOf(context) ? .noAnimation : null,
+    builder: (context) => SafeArea(
+      child: SingleChildScrollView(
+        padding: const .fromLTRB(20, 20, 20, 16),
+        child: Column(
+          mainAxisSize: .min,
+          crossAxisAlignment: .stretch,
+          children: [
+            Semantics(header: true, child: Text(title, style: TextTheme.of(context).titleMedium)),
+            SizedBox(
+              height: 216,
+              child: CupertinoDatePicker(
+                initialDateTime: at,
+                minimumDate: now,
+                maximumDate: now.add(const Duration(days: 365)),
+                use24hFormat: MediaQuery.alwaysUse24HourFormatOf(context),
+                onDateTimeChanged: (value) => at = value,
+              ),
+            ),
+            const SizedBox(height: 12),
+            FilledButton(onPressed: () => Navigator.pop(context, at), child: const Text('Done')),
+          ],
+        ),
+      ),
+    ),
+  );
+}
 
 /// Whether the user is sure about something that cannot be undone.
 Future<bool> confirm(

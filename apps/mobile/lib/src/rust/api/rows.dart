@@ -1158,6 +1158,9 @@ class Me {
   /// The server lets people set custom statuses.
   final bool hasStatuses;
 
+  /// The most characters the server takes in a message.
+  final int longestMessage;
+
   /// The server's address without `https://`.
   final String server;
 
@@ -1172,6 +1175,7 @@ class Me {
     this.presence,
     this.status,
     required this.hasStatuses,
+    required this.longestMessage,
     required this.server,
   });
 
@@ -1189,6 +1193,7 @@ class Me {
       presence.hashCode ^
       status.hashCode ^
       hasStatuses.hashCode ^
+      longestMessage.hashCode ^
       server.hashCode;
 
   @override
@@ -1206,6 +1211,7 @@ class Me {
           presence == other.presence &&
           status == other.status &&
           hasStatuses == other.hasStatuses &&
+          longestMessage == other.longestMessage &&
           server == other.server;
 }
 

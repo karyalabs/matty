@@ -447,6 +447,31 @@ class _SpanTextState extends State<SpanText> {
   }
 }
 
+/// Asks when the server should remind the user of a message.
+Future<void> remind(BuildContext context, String postId) async {
+  final now = DateTime.now();
+  final picked = await pickOne<DateTime?>(
+    context,
+    title: 'Remind me',
+    choices: [
+      (now.add(const Duration(minutes: 30)), 'In 30 minutes'),
+      (now.add(const Duration(hours: 1)), 'In 1 hour'),
+      (now.add(const Duration(hours: 2)), 'In 2 hours'),
+      (
+        DateTime(now.year, now.month, now.day + 1, 9),
+        'Tomorrow at ${const TimeOfDay(hour: 9, minute: 0).format(context)}',
+      ),
+      (_another, 'Another time'),
+    ],
+  );
+  if (picked == null || !context.mounted) return;
+  final at = picked == _another ? await pickTime(context, title: 'Remind me') : picked;
+  if (at == null) return;
+  rust.remindMe(postId: postId, at: at.millisecondsSinceEpoch ~/ 1000);
+}
+
+final _another = DateTime(0);
+
 const _quick = [
   ('👍', '+1'),
   ('✅', 'white_check_mark'),
@@ -540,6 +565,9 @@ Future<void> showMessageMenu(
                 ),
               if (sent)
                 (LucideIcons.mail, 'Mark as unread', () => rust.markUnread(postId: post.id)),
+              // The server sends the reminder.
+              if (sent && Core.read(screen).accounts.current != null)
+                (LucideIcons.alarmClock, 'Remind me', () => remind(screen, post.id)),
               if (post.source.isNotEmpty)
                 (LucideIcons.copy, 'Copy text', () => copy(post.source, 'Text copied')),
               if (sent)

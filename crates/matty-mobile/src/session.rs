@@ -1170,6 +1170,8 @@ impl State {
                 }
                 ChangeSet::Config(server) => {
                     self.me.has_statuses = server.custom_statuses;
+                    self.me.longest_message =
+                        i32::try_from(server.max_post_size).unwrap_or(i32::MAX);
                     self.synced_profile = server.synced_profile;
                     self.password_rules = server.password_rules;
                     self.me.locks = self.locks(self.users.get(&self.me.id));
@@ -1934,6 +1936,7 @@ impl State {
             presence: None,
             status: user.custom_status().as_ref().and_then(status_line),
             has_statuses: self.me.has_statuses,
+            longest_message: self.me.longest_message,
             server: self.me.server.clone(),
         };
         // Only the user's whole profile says what mentions them.

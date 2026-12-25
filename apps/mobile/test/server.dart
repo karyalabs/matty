@@ -132,6 +132,9 @@ class FakeServer._(final HttpServer _http, final bool _log) {
   final _profile = <String, Object?>{};
   Map<String, Object?>? patched;
 
+  /// The message Ada is to be reminded of, and when, in seconds.
+  (String, int)? reminder;
+
   /// What Ada's roles do not let her do.
   final denied = <String>{};
 
@@ -572,6 +575,7 @@ class FakeServer._(final HttpServer _http, final bool _log) {
           'EnableLinkPreviews': 'true',
           'SiteName': 'Example',
           'PasswordMinimumLength': '10',
+          'MaxPostSize': '4000',
           'PasswordRequireNumber': 'true',
           for (final field in ['FirstName', 'LastName', 'Position', 'Picture'])
             'Ldap${field}AttributeSet': '$directory',
@@ -595,6 +599,10 @@ class FakeServer._(final HttpServer _http, final bool _log) {
           );
         }
         password = change['new_password']! as String;
+        return (200, done);
+      }(),
+      ('POST', ['users', 'me' || 'ada', 'posts', final id, 'reminder']) => () {
+        reminder = (id, (body! as Map<String, Object?>)['target_time']! as int);
         return (200, done);
       }(),
       ('GET', ['users', 'me' || 'ada', 'sessions']) => (

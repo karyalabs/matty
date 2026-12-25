@@ -246,6 +246,11 @@ Future<void> setPinned({required String postId, required bool pinned}) =>
 Future<void> markUnread({required String postId}) =>
     RustLib.instance.api.crateApiActionsMarkUnread(postId: postId);
 
+/// Has the server's own bot send the user a message about this one, at a time
+/// in seconds since 1970.
+Future<void> remindMe({required String postId, required PlatformInt64 at}) =>
+    RustLib.instance.api.crateApiActionsRemindMe(postId: postId, at: at);
+
 /// Follows a thread, or stops following it.
 Future<void> followThread({required String rootId, required bool follow}) =>
     RustLib.instance.api.crateApiActionsFollowThread(

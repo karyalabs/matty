@@ -80,6 +80,13 @@ class MattyCore extends ChangeNotifier {
   /// A channel's files by its id, once asked for.
   final files = <String, List<FoundFile>>{};
 
+  /// The most characters in a message: Mattermost's own number until the server
+  /// has said, and in the demo.
+  int get longestMessage => switch (me?.longestMessage) {
+    null || 0 => 16383,
+    final longest => longest,
+  };
+
   /// What the user may do in the open team.
   TeamRights rights = _everything;
 

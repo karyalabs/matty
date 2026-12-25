@@ -267,6 +267,8 @@ pub struct Me {
     pub status: Option<StatusLine>,
     /// The server lets people set custom statuses.
     pub has_statuses: bool,
+    /// The most characters the server takes in a message.
+    pub longest_message: i32,
     /// The server's address without `https://`.
     pub server: String,
 }

@@ -263,6 +263,15 @@ pub fn mark_unread(post_id: String) {
     session().mark_unread(post_id);
 }
 
+/// Has the server's own bot send the user a message about this one, at a time
+/// in seconds since 1970.
+pub fn remind_me(post_id: String, at: i64) {
+    session::send(Request::SetReminder {
+        post_id,
+        target_time: at,
+    });
+}
+
 /// Follows a thread, or stops following it.
 pub fn follow_thread(root_id: String, follow: bool) {
     session().follow_thread(root_id, follow);

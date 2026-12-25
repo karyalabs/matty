@@ -401,6 +401,7 @@ class _ConversationState extends State<Conversation> {
                 key: ValueKey(editing.id),
                 draft: editing.source,
                 hint: 'Message',
+                longest: core.longestMessage,
                 onLeave: (_) {},
                 onSend: _saveEdit,
                 onCancelEdit: () => setState(_stopEditing),
@@ -408,6 +409,7 @@ class _ConversationState extends State<Conversation> {
               )
             else
               Composer(
+                longest: core.longestMessage,
                 draft: core.drafts
                     .where((d) => d.channel.id == channel.id && d.rootId == widget.rootId)
                     .firstOrNull
@@ -607,9 +609,37 @@ class const Composer({
 
   /// What was written is on its way.
   final bool busy = false,
+
+  /// The most characters the server takes.
+  required final int longest,
 }) extends StatefulWidget {
   @override
   State<Composer> createState() => _ComposerState();
+}
+
+/// How long a message is, once it is close to all that the server takes.
+class const _Counter({required final int length, required final int longest})
+    extends StatelessWidget {
+  @override
+  Widget build(BuildContext context) {
+    if (length < longest * 9 ~/ 10) return const SizedBox.shrink();
+    final colors = ColorScheme.of(context);
+    final over = length > longest;
+    return Align(
+      alignment: .centerRight,
+      child: Padding(
+        padding: const .only(right: 10, bottom: 4),
+        child: Semantics(
+          liveRegion: over,
+          child: Text(
+            over ? '${length - longest} characters too long' : '$length of $longest characters',
+            style: TextTheme.of(context).bodySmall!
+                .copyWith(color: over ? colors.error : colors.onSurfaceVariant),
+          ),
+        ),
+      ),
+    );
+  }
 }
 
 class _ComposerState extends State<Composer> {
@@ -628,10 +658,15 @@ class _ComposerState extends State<Composer> {
     if (widget.onCancelEdit == null) _text.clear();
   }
 
-  /// Something is written or attached, and all that is attached is there.
+  /// Something is written or attached, the server takes that much, and all that
+  /// is attached is there.
   bool _ready(String text) =>
       (text.trim().isNotEmpty || widget.files.isNotEmpty) &&
+      _length(text) <= widget.longest &&
       widget.files.every((file) => file.state is Transfer_Done);
+
+  /// As the server counts, for which an emoji is one.
+  int _length(String text) => text.trim().runes.length;
 
   @override
   Widget build(BuildContext context) => DecoratedBox(
@@ -661,6 +696,11 @@ class _ComposerState extends State<Composer> {
                   ),
                 ],
               ),
+            ValueListenableBuilder(
+              valueListenable: _text,
+              builder: (context, value, _) =>
+                  _Counter(length: _length(value.text), longest: widget.longest),
+            ),
             Row(
               crossAxisAlignment: .end,
               children: [
