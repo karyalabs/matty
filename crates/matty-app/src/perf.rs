@@ -55,11 +55,13 @@ pub(crate) enum Drawn {
     Thread,
     Reply,
     Threads,
+    Above,
+    Below,
 }
 
 #[cfg(test)]
 thread_local! {
-    static DRAWN: std::cell::Cell<[usize; 10]> = const { std::cell::Cell::new([0; 10]) };
+    static DRAWN: std::cell::Cell<[usize; 12]> = const { std::cell::Cell::new([0; 12]) };
 }
 
 /// Counts one drawing of `what`, for the tests that say what a server event
@@ -78,7 +80,7 @@ pub(crate) fn drew(what: Drawn) {
 
 /// The counts since the last call, in [`Drawn`]'s order.
 #[cfg(test)]
-pub(crate) fn take_drawn() -> [usize; 10] {
+pub(crate) fn take_drawn() -> [usize; 12] {
     DRAWN.take()
 }
 

@@ -194,7 +194,7 @@ impl<'a> Scene<'a> {
         crate::perf::take_drawn();
     }
 
-    fn send(&mut self, changes: impl IntoIterator<Item = ChangeSet>) -> [usize; 10] {
+    fn send(&mut self, changes: impl IntoIterator<Item = ChangeSet>) -> [usize; 12] {
         crate::perf::take_drawn();
         for change in changes {
             self.sender.try_send(change).unwrap();
@@ -205,7 +205,7 @@ impl<'a> Scene<'a> {
 
     /// Pictures for `people`, each on its own as they come from the server,
     /// and the wait for more of them.
-    fn send_pictures(&mut self, people: &[&str]) -> [usize; 10] {
+    fn send_pictures(&mut self, people: &[&str]) -> [usize; 12] {
         crate::perf::take_drawn();
         for person in people {
             self.sender.try_send(picture(person)).unwrap();
@@ -243,7 +243,7 @@ impl<'a> Scene<'a> {
     }
 
     /// Every case, by name, with what it drew.
-    fn run(&mut self) -> Vec<(&'static str, [usize; 10])> {
+    fn run(&mut self) -> Vec<(&'static str, [usize; 12])> {
         // Opening the scene cleared unread marks sync still has.
         let sidebar = self.sidebar();
         self.send([sidebar]);
@@ -332,7 +332,7 @@ impl<'a> Scene<'a> {
 
 /// The views among `drew`'s counts, each with how often it rendered when
 /// that is more than once.
-fn views(drew: &[usize; 10]) -> String {
+fn views(drew: &[usize; 12]) -> String {
     let [
         window,
         sidebar,
@@ -344,6 +344,7 @@ fn views(drew: &[usize; 10]) -> String {
         thread,
         _,
         threads,
+        ..,
     ] = *drew;
     [
         ("window", window),
@@ -366,9 +367,9 @@ fn views(drew: &[usize; 10]) -> String {
 
 /// Prints the counts, and checks which views `rows` drew. The window's own
 /// view renders on every frame.
-fn check(rows: &[(&'static str, [usize; 10])], expected: &[(&'static str, &str)]) {
+fn check(rows: &[(&'static str, [usize; 12])], expected: &[(&'static str, &str)]) {
     println!("\nwindow, sidebar (rows), channel, transcript (rows), pane, thread (rows), threads");
-    for (name, [w, s, sr, c, t, m, p, th, r, l]) in rows {
+    for (name, [w, s, sr, c, t, m, p, th, r, l, ..]) in rows {
         println!("{name:<26} {w} | {s} ({sr}) | {c} | {t} ({m}) | {p} | {th} ({r}) | {l}");
     }
     let drew: Vec<_> = rows
@@ -609,4 +610,64 @@ fn dragged_text_redraws_only_the_box_it_is_over(cx: &mut TestAppContext) {
         scene.cx.run_until_parked();
         assert_eq!(views(&crate::perf::take_drawn()), expected, "{name}");
     }
+}
+
+/// Scrolling the messages, or moving the pointer over them, leaves the
+/// header and the composer as they were. Typing draws the composer, which
+/// still grows with its text once its last frame was kept.
+#[gpui_kit::test]
+fn scrolling_leaves_the_header_and_composer_alone(cx: &mut TestAppContext) {
+    use gpui_kit::test::TestQueryExt as _;
+
+    let mut scene = Scene::new(cx);
+    scene.cx.update(|window, _| window.activate_window());
+    let message_box = |cx: &mut VisualTestContext| {
+        cx.update(|window, _| window.find_all_by_label("Message"))[0].bounds()
+    };
+    let small = message_box(scene.cx);
+    // The transcript, what is over it and what is under it.
+    let drew = |cx: &mut VisualTestContext| {
+        cx.run_until_parked();
+        let [_, _, _, _, transcript, .., above, below] = crate::perf::take_drawn();
+        [transcript, above, below].map(|count| count > 0)
+    };
+    let over = point(px(700.), px(300.));
+    let wheel = |cx: &mut VisualTestContext| {
+        cx.simulate_event(ScrollEvent {
+            position: over,
+            delta: ScrollDelta::Pixels(point(px(0.), px(60.))),
+            ..Default::default()
+        });
+    };
+    // The first frame after a pause may be the one that is kept.
+    wheel(scene.cx);
+    drew(scene.cx);
+    wheel(scene.cx);
+    assert_eq!(drew(scene.cx), [true, false, false], "scrolled");
+    scene.settle();
+    for y in [0., 60., 120.] {
+        let at = over + point(px(0.), px(y));
+        scene.cx.simulate_mouse_move(at, None, Modifiers::none());
+        let [_, above, below] = drew(scene.cx);
+        assert!(y == 0. || (!above && !below), "hovered at {y}");
+    }
+
+    let start = small.center();
+    let (button, none) = (MouseButton::Left, Modifiers::none());
+    scene.cx.simulate_mouse_down(start, button, none);
+    scene.cx.simulate_mouse_up(start, button, none);
+    scene.settle();
+    scene.cx.simulate_input("a");
+    assert_eq!(drew(scene.cx), [false, false, true], "typed");
+    scene.settle();
+    scene
+        .cx
+        .simulate_keystrokes("shift-enter shift-enter shift-enter");
+    scene.cx.run_until_parked();
+    let grown = message_box(scene.cx);
+    assert!(grown.size.height > small.size.height, "{grown:?}");
+    assert!(
+        (grown.bottom() - small.bottom()).abs() < px(2.),
+        "{small:?} {grown:?}"
+    );
 }

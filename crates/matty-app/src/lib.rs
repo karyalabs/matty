@@ -83,6 +83,7 @@ pub mod messaging_help;
 pub mod nudges;
 pub mod offline;
 pub mod palette;
+mod pane_part;
 pub mod paused_summary;
 pub mod people_lists;
 pub mod perf;

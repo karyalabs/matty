@@ -1,0 +1,90 @@
+//! What a pane shows over and under its messages, each part a view of its
+//! own. Scrolling the messages or moving the pointer over them draws the
+//! pane again, as every view around a changed one is; its parts then keep
+//! their last frame. A part draws again when its pane is notified, or
+//! something in the part is.
+
+use gpui_kit::base::ElementExt as _;
+use gpui_kit::{
+    AnyElement, AppContext as _, Context, Entity, IntoElement, ParentElement as _, Pixels, Render,
+    StyleRefinement, Styled as _, Subscription, WeakEntity, Window, div,
+};
+
+pub(crate) struct PanePart<T: 'static> {
+    owner: WeakEntity<T>,
+    build: fn(&mut T, &mut Window, &mut Context<T>) -> AnyElement,
+    /// As tall as it was last laid out, for GPUI to keep its frame: a kept
+    /// view isn't measured. `None` once that may have changed, to measure
+    /// it again.
+    height: Option<Pixels>,
+    _follow: Subscription,
+}
+
+impl<T: 'static> PanePart<T> {
+    pub(crate) fn draw(
+        slot: &mut Option<Entity<Self>>,
+        cx: &mut Context<T>,
+        build: fn(&mut T, &mut Window, &mut Context<T>) -> AnyElement,
+    ) -> AnyElement {
+        let part = slot
+            .get_or_insert_with(|| {
+                let owner = cx.entity();
+                cx.new(|cx| Self {
+                    owner: owner.downgrade(),
+                    build,
+                    height: None,
+                    _follow: cx.observe(&owner, |this: &mut Self, _, cx| this.changed(cx)),
+                })
+            })
+            .clone();
+        match part.read(cx).height {
+            Some(height) => part
+                .cached(
+                    StyleRefinement::default()
+                        .w_full()
+                        .h(height)
+                        .flex_shrink_0(),
+                )
+                .into_any_element(),
+            None => part.into_any_element(),
+        }
+    }
+
+    /// Draws the part again at whatever height it now takes.
+    pub(crate) fn changed(&mut self, cx: &mut Context<Self>) {
+        self.height = None;
+        cx.notify();
+    }
+}
+
+impl<T: 'static> Render for PanePart<T> {
+    fn render(&mut self, window: &mut Window, cx: &mut Context<Self>) -> impl IntoElement {
+        let content = self
+            .owner
+            .update(cx, |owner, cx| (self.build)(owner, window, cx))
+            .unwrap_or_else(|_| div().into_any_element());
+        let given = self.height;
+        let part = cx.entity().downgrade();
+        div()
+            .relative()
+            .w_full()
+            .flex_shrink_0()
+            .child(content)
+            .on_prepaint(move |bounds, window, cx| {
+                let height = bounds.size.height;
+                match given {
+                    // It outgrew the height it was given, as a wrapped draft
+                    // does in a narrower pane: the next frame measures it.
+                    Some(given) if f32::from(given - height).abs() >= 1. => {
+                        window.on_next_frame(move |_, cx| {
+                            part.update(cx, |this, cx| this.changed(cx)).ok();
+                        });
+                    }
+                    Some(_) => {}
+                    None => {
+                        part.update(cx, |this, _| this.height = Some(height)).ok();
+                    }
+                }
+            })
+    }
+}
