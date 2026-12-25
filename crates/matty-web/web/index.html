@@ -189,17 +189,20 @@
             "X-Requested-With": "XMLHttpRequest",
           };
           const ask = window.fetch;
-          const signal = AbortSignal.timeout(15000);
+          const LIMIT = 15000;
           const early = new Map(paths.map((path) => {
             const { href } = new URL(path, api);
-            // Read whole here, so that the time limit can't cut off an answer
-            // the app has already taken.
-            const answer = ask(href, { headers, credentials: "omit", signal })
-              .then(async (r) => (r.ok ? new Response(await r.arrayBuffer(), r) : null))
+            // The limit is for the answer to begin; it mustn't cut off one
+            // the app is already reading.
+            const stop = new AbortController();
+            const timer = setTimeout(() => stop.abort(), LIMIT);
+            const answer = ask(href, { headers, credentials: "omit", signal: stop.signal })
+              .finally(() => clearTimeout(timer))
               .catch(() => null);
             return [href, answer];
           }));
-          signal.onabort = () => { window.fetch = ask; };
+          let fresh = true;
+          setTimeout(() => { fresh = false; window.fetch = ask; }, LIMIT);
           window.fetch = async (request, options) => {
             const answer =
               request instanceof Request &&
@@ -209,7 +212,7 @@
             if (!answer) return ask(request, options);
             early.delete(request.url);
             const response = await answer;
-            return response && !signal.aborted ? response : ask(request);
+            return response?.ok && fresh ? response : ask(request);
           };
         };
         if (!params.has("preview")) {
