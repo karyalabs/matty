@@ -8,10 +8,12 @@ name: Nightly
 # - macos: the workspace tests, the release build and the dev bundle.
 # - macos universal bundle: both slices, lipo, Info.plist, ad hoc signature.
 # - linux packages: tarball, .deb, .rpm and AppImage, validated.
-# - windows: clippy, tests and a release build; windows-tray on an
-#   interactive desktop; the installer, then a smoke test on a fresh machine.
+# - windows: clippy and tests; the installer, then a smoke test on a fresh
+#   machine.
 # - integration: the live suites against every supported Mattermost.
 # - deny: new advisories.
+# - fork check: check.yml on GitHub's machines, as pull requests from forks
+#   run it. It fills the build cache they start from.
 on:
   schedule:
     - cron: "23 2 * * *"
@@ -27,7 +29,6 @@ permissions:
 env:
   CARGO_INCREMENTAL: "0"
   CARGO_TERM_COLOR: always
-  TRAY_TEST: tray_window::tests::tray_hides_the_native_window_instead_of_minimizing_it
 
 jobs:
   linux:
@@ -187,103 +188,42 @@ jobs:
           if-no-files-found: error
           retention-days: 7
 
-  # Windows (#215): clippy, tests and a release build on the organization
-  # Windows runner (MATTY_WINDOWS_RUNNER), or GitHub's when that is unset.
+  # Windows (#215): clippy and tests, the tray test among them: it needs the
+  # interactive desktop that GitHub's Windows machines have. The release build
+  # is windows-package's, side by side with this.
   windows:
-    runs-on: ${{ fromJSON(vars.MATTY_WINDOWS_RUNNER || '"windows-latest"') }}
-    timeout-minutes: 150
-    steps:
-      - uses: actions/checkout@v4
-        with:
-          clean: ${{ runner.environment != 'self-hosted' }}
-          persist-credentials: false
-      - uses: karyalabs/.github/actions/self-hosted-prep@v1
-        env:
-          # Git Bash must pass the literal /target/ exclusion to git clean.
-          MSYS2_ARG_CONV_EXCL: /target/
-      - run: python scripts/prepare-gpui.py
-      - uses: karyalabs/.github/actions/rust-toolchain@v1
-      - if: runner.environment == 'github-hosted'
-        uses: Swatinem/rust-cache@v2
-        with:
-          shared-key: windows
-      - name: Limit debug information on the 8 GiB Windows runner
-        if: runner.environment == 'self-hosted'
-        shell: pwsh
-        run: |
-          'CARGO_PROFILE_DEV_DEBUG=0' >> $env:GITHUB_ENV
-          'CARGO_PROFILE_TEST_DEBUG=0' >> $env:GITHUB_ENV
-      - run: cargo clippy --workspace --all-targets --locked -- -D warnings
-      - name: Test the workspace
-        shell: pwsh
-        run: |
-          $options = @()
-          if ('${{ runner.environment }}' -eq 'self-hosted') {
-            # Avoid compiling the app library and its test harness together.
-            $options += '--jobs', '1'
-            # Unoptimized nested Markdown parsing exceeds the timing budget
-            # on the VPS. Keep debug assertions and the same test limits.
-            $options += '--config', 'profile.test.package.pulldown-cmark.opt-level=1'
-            $options += '--config', 'profile.test.package.matty-markdown.opt-level=1'
-            # The service desktop cannot display windows. windows-tray runs this test.
-            $options += '--', '--skip', $env:TRAY_TEST
-          }
-          cargo test --workspace --locked @options
-      - run: cargo build --release --locked -p matty
-      - run: target/release/matty.exe --version
-      - uses: actions/upload-artifact@v4
-        with:
-          name: matty-windows-x86_64
-          path: target/release/matty.exe
-          if-no-files-found: error
-          retention-days: 7
-
-  # The tray test needs an interactive desktop, which only GitHub's Windows
-  # machines have.
-  windows-tray:
     runs-on: windows-latest
-    timeout-minutes: 45
+    timeout-minutes: 60
     steps:
       - uses: actions/checkout@v4
         with:
           persist-credentials: false
-      - run: python scripts/prepare-gpui.py
       - uses: karyalabs/.github/actions/rust-toolchain@v1
-      - uses: Swatinem/rust-cache@v2
+      - uses: ./.github/actions/build-cache
         with:
-          shared-key: windows-tray
-      - name: Verify the native tray window on an interactive desktop
-        shell: pwsh
-        env:
-          CARGO_PROFILE_TEST_DEBUG: "0"
-        run: |
-          cargo test --locked -p matty-app --lib -- $env:TRAY_TEST --exact | Tee-Object -Variable output
-          if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
-          if (-not ($output -match 'test result: ok\. 1 passed')) { throw "Expected one passing tray test" }
+          name: windows
+      - run: python scripts/prepare-gpui.py
+      - run: cargo clippy --workspace --all-targets --locked -- -D warnings
+      - run: cargo test --workspace --locked
 
   # The Windows installer (#215): an MSI and a zip. Nothing is signed or published.
   windows-package:
     name: windows installer
-    runs-on: ${{ fromJSON(vars.MATTY_WINDOWS_RUNNER || '"windows-latest"') }}
-    timeout-minutes: 120
+    runs-on: windows-latest
+    timeout-minutes: 60
     defaults:
       run:
         shell: bash
     steps:
       - uses: actions/checkout@v4
         with:
-          clean: ${{ runner.environment != 'self-hosted' }}
           persist-credentials: false
-      - uses: karyalabs/.github/actions/self-hosted-prep@v1
-        env:
-          MSYS2_ARG_CONV_EXCL: /target/
-      - run: python scripts/prepare-gpui.py
       - uses: karyalabs/.github/actions/rust-toolchain@v1
-      - if: runner.environment == 'github-hosted'
-        uses: Swatinem/rust-cache@v2
+      # Release's Windows build starts from this cache.
+      - uses: ./.github/actions/build-cache
         with:
-          # Release's Windows build restores this cache too.
-          shared-key: windows-release
+          name: release-windows
+      - run: python scripts/prepare-gpui.py
       - name: Install WiX
         shell: pwsh
         run: |
@@ -372,12 +312,19 @@ jobs:
     steps:
       - uses: actions/checkout@v4
       - run: python3 scripts/prepare-gpui.py
-      - uses: EmbarkStudios/cargo-deny-action@v2
-        with:
-          command: check advisories bans licenses sources
+      - uses: ./.github/actions/cargo-deny
+
+  fork-check:
+    name: fork check
+    uses: ./.github/workflows/check.yml
+    permissions:
+      contents: read
+      pull-requests: read
+    with:
+      hosted: true
 
   report:
-    needs: [linux, macos, macos-universal, linux-package, windows, windows-tray, windows-package, windows-install, integration, deny]
+    needs: [fork-check, linux, macos, macos-universal, linux-package, windows, windows-package, windows-install, integration, deny]
     if: failure()
     runs-on: ubuntu-latest
     timeout-minutes: 5
