@@ -57,6 +57,7 @@ jobs:
         run: |
           node site/build.mjs
           node --check site/worker.js
+          node --test site/*.test.mjs
       - uses: actions/upload-artifact@v4
         with:
           name: site-dist
