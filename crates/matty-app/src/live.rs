@@ -1269,14 +1269,13 @@ fn has_role(user: &User, role: &str) -> bool {
 const RECENT_CHANNELS: usize = 16;
 
 /// The channel the window will open at launch, opened in sync before its
-/// sidebar row is known (#791): its cached posts, row and counts wait
-/// here, so the frame that draws the first sidebar draws the messages too.
+/// sidebar row is known (#791): its cached posts and row wait here, so the
+/// frame that draws the first sidebar draws the messages too.
 #[derive(Default)]
 struct Early {
     channel_id: String,
     posts: Option<Arc<[ServerPost]>>,
     channel: Option<(Arc<Channel>, Option<Arc<ChannelMember>>)>,
-    stats: Option<Arc<ChannelStats>>,
 }
 
 impl Live {
@@ -1704,9 +1703,6 @@ impl Live {
                 self.view.channel = Some(channel);
                 self.view.member = member;
             }
-            if early.stats.is_some() {
-                self.view.stats = early.stats;
-            }
         }
         self.view.open = Some(row);
         let model = self.channel_model().expect("a channel is open");
@@ -1773,9 +1769,6 @@ impl Live {
             }
             ChangeSet::Channel { channel, member } if channel.id == early.channel_id => {
                 early.channel = Some((channel.clone(), member.clone()));
-            }
-            ChangeSet::Stats(stats) if stats.channel_id == early.channel_id => {
-                early.stats = Some(stats.clone());
             }
             _ => return false,
         }
@@ -5197,23 +5190,22 @@ impl Live {
             } if self.is_open(channel_id) => {
                 update.history = Some((*at_start, *at_end, *failed));
             }
-            ChangeSet::Stats(stats) if self.is_open(&stats.channel_id) => {
-                self.known_stats
-                    .insert(stats.channel_id.clone(), stats.clone());
-                self.view.stats = Some(stats.clone());
-                update.details = self.shown_details();
-                // Someone joined or left: a loaded member list follows.
-                if self.view.members.as_ref().is_some_and(|members| {
-                    i64::try_from(members.user_ids.len()).ok() != Some(stats.member_count)
-                }) {
-                    self.load_members(&stats.channel_id);
-                }
-            }
-            // Asked for with a thread opened from another channel, whose
-            // reply box says when guests read it (#1812).
+            // The open channel's, or asked for with a thread opened from
+            // another channel, whose reply box says when guests read it
+            // (#1812).
             ChangeSet::Stats(stats) => {
                 self.known_stats
                     .insert(stats.channel_id.clone(), stats.clone());
+                if self.is_open(&stats.channel_id) {
+                    self.view.stats = Some(stats.clone());
+                    update.details = self.shown_details();
+                    // Someone joined or left: a loaded member list follows.
+                    if self.view.members.as_ref().is_some_and(|members| {
+                        i64::try_from(members.user_ids.len()).ok() != Some(stats.member_count)
+                    }) {
+                        self.load_members(&stats.channel_id);
+                    }
+                }
                 update.thread = self
                     .thread_model()
                     .filter(|thread| thread.channel_id.as_ref() == stats.channel_id);
@@ -9177,6 +9169,31 @@ pub(crate) mod tests {
         let model = live.open(ChannelRow::new("c1", "town", ChannelKind::Public));
         assert!(!model.loading);
         assert_eq!(model.posts.len(), 1);
+    }
+
+    /// The question before a reply guests would read needs their count,
+    /// whether it came at launch, before the thread or after it.
+    #[test]
+    fn a_thread_knows_its_guests_whenever_their_count_came() {
+        let stats = ChangeSet::Stats(Arc::new(ChannelStats {
+            channel_id: "c1".into(),
+            guest_count: 2,
+            ..ChannelStats::default()
+        }));
+        let thread = change::thread("root", vec![written("root", "c1", "ada", "Plan?")]);
+        let guests = |update: Update| update.thread.map(|thread| thread.guests);
+
+        let mut at_launch = live();
+        at_launch.open_early("c1".into());
+        at_launch.apply(&stats);
+        at_launch.open_thread("root");
+        assert_eq!(guests(at_launch.apply(&thread)), Some(2));
+
+        let mut after = live();
+        after.open(ChannelRow::new("c1", "town", ChannelKind::Public));
+        after.open_thread("root");
+        assert_eq!(guests(after.apply(&thread)), Some(0));
+        assert_eq!(guests(after.apply(&stats)), Some(2));
     }
 
     #[test]

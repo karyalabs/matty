@@ -831,9 +831,10 @@ pub(crate) struct Engine {
     /// Open channels sent in [`ChangeSet::Channel`], by their `update_at`,
     /// so a posts change does not repeat them.
     sent_channels: BTreeMap<String, SentChannel>,
-    /// Counts that arrived for a channel before it opened (fetched with a
-    /// [`Command::Prefetch`]), shown the moment it does: the header would
-    /// otherwise read 0 members until its own fetch answers.
+    /// Counts that arrived for a channel while neither it nor a thread in
+    /// it was open (fetched with a [`Command::Prefetch`], say), sent the
+    /// moment one opens: the header would otherwise read 0 members until
+    /// its own fetch answers, and the reply box miss the guests.
     early_stats: BTreeMap<String, Arc<ChannelStats>>,
     /// A channel peeked at ([`Command::Peek`]) whose posts are still on
     /// their way.
@@ -1350,6 +1351,11 @@ impl Engine {
                     self.open_threads.insert(root_id.clone());
                     self.thread_pages.remove(&root_id);
                     dirty.threads.insert(root_id.clone());
+                    if let Some(root) = posts::post(&tx, &root_id)?
+                        && let Some(stats) = self.early_stats.remove(&root.channel_id)
+                    {
+                        dirty.direct.push(ChangeSet::Stats(stats));
+                    }
                     threads_to_fetch.push((root_id, None));
                 }
                 Command::CloseThread { root_id } => {
@@ -3697,7 +3703,9 @@ impl Engine {
                     // Its reply box says when guests read the channel,
                     // whose counts come only when it opens (#1812).
                     let channel_id = &fetched[0].channel_id;
-                    if open
+                    if open && let Some(stats) = self.early_stats.remove(channel_id) {
+                        dirty.direct.push(ChangeSet::Stats(stats));
+                    } else if open
                         && !self.member_counts.contains_key(channel_id)
                         && let Some(session) = &self.session
                     {
@@ -5894,6 +5902,65 @@ mod tests {
         let kept = all_preferences(engine.store.conn()).unwrap();
         let names: Vec<&str> = kept.iter().map(|one| one.name.as_str()).collect();
         assert_eq!(names, ["here"]);
+    }
+
+    /// A channel's counts that came while none of its threads was open wait
+    /// for the next one: its reply box says when guests read it.
+    #[tokio::test]
+    async fn a_thread_opens_with_counts_that_came_before_it() {
+        let guests = |dirty: &Dirty| {
+            dirty.direct.iter().find_map(|change| match change {
+                ChangeSet::Stats(stats) => Some(stats.guest_count),
+                _ => None,
+            })
+        };
+        let counted = || {
+            Loaded::Stats(ChannelStats {
+                channel_id: "c1".into(),
+                guest_count: 2,
+                ..Default::default()
+            })
+        };
+        let root = Post {
+            id: "root".into(),
+            channel_id: "c1".into(),
+            create_at: 1,
+            ..Post::default()
+        };
+        let open = || {
+            let root_id = "root".into();
+            Message::Command(Command::OpenThread { root_id })
+        };
+
+        // The root is in the cache: at once.
+        let mut engine = connecting();
+        posts::insert_posts(engine.store.conn(), std::slice::from_ref(&root)).unwrap();
+        write(&mut engine, counted());
+        let mut dirty = Dirty::default();
+        engine
+            .apply(&mut vec![open()], &mut Vec::new(), &mut dirty)
+            .unwrap();
+        assert_eq!(guests(&dirty), Some(2));
+
+        // Only the server knows the root's channel: once it answers.
+        let mut engine = connecting();
+        write(&mut engine, counted());
+        let mut dirty = Dirty::default();
+        engine
+            .apply(&mut vec![open()], &mut Vec::new(), &mut dirty)
+            .unwrap();
+        assert_eq!(guests(&dirty), None);
+        let thread = Loaded::Thread {
+            root_id: "root".into(),
+            posts: Some(matty_api::models::PostList {
+                posts: [(root.id.clone(), root)].into(),
+                ..Default::default()
+            }),
+            older: false,
+            gone: false,
+        };
+        engine.write_loaded(thread, &mut dirty).unwrap();
+        assert_eq!(guests(&dirty), Some(2));
     }
 
     /// A muted channel's unread posts, fetched to count its mentions, can
