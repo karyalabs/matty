@@ -1114,6 +1114,9 @@ class MattyCore extends ChangeNotifier {
   final _attached = <(String, String), List<Attachment>>{};
   int _uploads = 0;
 
+  /// The upload each channel had last.
+  final _lastUpload = <String, Future<void>>{};
+
   void attach(String channelId, String rootId, {required String path, required String name}) {
     final file = Attachment(id: 'upload-${_uploads++}', path: path, name: name);
     (_attached[(channelId, rootId)] ??= []).add(file);
@@ -1121,16 +1124,24 @@ class MattyCore extends ChangeNotifier {
     unawaited(upload(channelId, file));
   }
 
-  /// Sends a file to the server, also one that did not get there before.
-  Future<void> upload(String channelId, Attachment file) async {
+  /// Sends a file to the server, also one that did not get there before. A
+  /// channel's go one at a time: servers show a message's files in the order
+  /// they came, which should be the order they were picked in.
+  Future<void> upload(String channelId, Attachment file) {
     file.state = const .moving(progress: 0);
     notifyListeners();
+    final last = _lastUpload[channelId] ?? .value();
+    return _lastUpload[channelId] = last.then((_) => _upload(channelId, file));
+  }
+
+  Future<void> _upload(String channelId, Attachment file) async {
+    bool wanted() => _attached.values.any((files) => files.contains(file));
     // A server shows an iPhone's own photo format as a plain file.
     final (width, height) = file.isPicture && !file.name.toLowerCase().endsWith('.heic')
         ? await _shape(file.path)
         : (0, 0);
     // Taken off meanwhile, or another account is open.
-    if (!_attached.values.any((files) => files.contains(file))) return;
+    if (!wanted()) return;
     final read = await rust.upload(
       account: account,
       id: file.id,
@@ -1140,7 +1151,9 @@ class MattyCore extends ChangeNotifier {
       width: width,
       height: height,
     );
-    if (read) return;
+    if (read) {
+      return until(() => file.state is! Transfer_Moving || !wanted(), const Duration(minutes: 10));
+    }
     file.state = const .failed(reason: 'Your phone could not read this file.');
     notifyListeners();
   }
