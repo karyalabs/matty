@@ -454,10 +454,21 @@ impl Session {
         self.sync.send(command);
     }
 
+    #[cfg(test)]
+    pub fn forget_mentions(&self) {
+        let mut state = lock(&self.state);
+        let listing = Listing::Mentions {
+            team_id: state.team.clone(),
+            terms: state.keys.search_terms(),
+        };
+        let posts = [].into();
+        state.apply(vec![ChangeSet::Listing { listing, posts }]);
+    }
+
     /// Takes in what a test makes the engine report.
     #[cfg(test)]
     pub fn apply(&self, change: ChangeSet) -> Vec<CoreEvent> {
-        lock(&self.state).apply(vec![change])
+        self.take(vec![change])
     }
 
     #[cfg(test)]

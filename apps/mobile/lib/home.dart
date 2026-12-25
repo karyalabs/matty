@@ -33,7 +33,13 @@ class _ShellState extends State<Shell> {
       body: IndexedStack(
         index: _tab,
         children: [
-          for (final (at, tab) in _tabs.indexed) Core(core: core, shown: at == _tab, child: tab),
+          // A tab out of sight is not drawn again, so a spinner left in one
+          // would turn for ever.
+          for (final (at, tab) in _tabs.indexed)
+            TickerMode(
+              enabled: at == _tab,
+              child: Core(core: core, shown: at == _tab, child: tab),
+            ),
         ],
       ),
       bottomNavigationBar: Column(

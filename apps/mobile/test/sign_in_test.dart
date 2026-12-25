@@ -1637,7 +1637,7 @@ void main() {
 
     // A screen reader says it once, and only the last of many.
     List<String> said() => [for (final one in tester.takeAnnouncements()) one.message];
-    expect(said(), ['Bea Ortiz: All done.']);
+    expect(said(), ['Bea Ortiz: All done @ada.']);
     for (final text in ['One', 'Two', 'Three']) {
       server.say('bea', 'town', text);
     }

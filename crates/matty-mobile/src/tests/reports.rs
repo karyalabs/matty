@@ -77,6 +77,7 @@ fn home(events: Vec<CoreEvent>) -> (Vec<String>, Vec<ChannelRow>) {
 #[test]
 fn mentions_from_while_the_phone_was_away_are_looked_for() {
     let (app, _) = settled();
+    session().forget_mentions();
     session().apply(ChangeSet::Connection(Connection::Resynced));
     let asked = quiet(&app);
     assert!(
