@@ -1885,11 +1885,6 @@ impl State {
                     };
                     activity = true;
                 }
-                ChangeSet::Arrived(arrived)
-                    if arrived.mentioned && arrived.post.user_id != self.me.id =>
-                {
-                    self.ask_mentions();
-                }
                 ChangeSet::Posts { channel_id, posts } => {
                     self.posts.insert(channel_id.clone(), posts);
                     channels.insert(channel_id);
@@ -1985,6 +1980,9 @@ impl State {
                         .push((channel_id, parent_id, user_id, Instant::now()));
                 }
                 ChangeSet::Arrived(arrived) => {
+                    if arrived.mentioned && arrived.post.user_id != self.me.id {
+                        self.ask_mentions();
+                    }
                     let Post {
                         channel_id,
                         root_id,

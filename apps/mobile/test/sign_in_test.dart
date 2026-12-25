@@ -1392,7 +1392,7 @@ void main() {
     await waitFor(tester, () => shows('Bea Ortiz and Cyd Moreau are typing…'));
     // Nothing moves for it.
     expect(tester.getRect(find.text('Town Square').last), name);
-    server.say('bea', 'town', 'All done.');
+    server.say('bea', 'town', 'All done @ada.', mentions: ['ada']);
     await waitFor(tester, () => shows('Cyd Moreau is typing…'));
     await tester.pump(const Duration(seconds: 5));
     expect(find.textContaining('typing'), findsNothing);
