@@ -4,6 +4,7 @@
 use gpui_kit::TestAppContext;
 
 use super::sharing_tests::{arrival, saved, window};
+use crate::fields::TextEntity as _;
 use crate::settings;
 use crate::why_notified::{self, Reason};
 
