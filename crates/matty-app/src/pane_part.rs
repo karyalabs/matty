@@ -81,13 +81,14 @@ impl<T: 'static> Render for PanePart<T> {
             .w_full()
             .flex_shrink_0()
             .child(content)
-            .on_prepaint(move |bounds, window, cx| {
+            .on_prepaint(move |bounds, _, cx| {
                 let height = bounds.size.height;
                 match given {
                     // It outgrew the height it was given, as a wrapped draft
-                    // does in a narrower pane: the next frame measures it.
+                    // does in a narrower pane: draw it again, measured.
                     Some(given) if f32::from(given - height).abs() >= 1. => {
-                        window.on_next_frame(move |_, cx| {
+                        let part = part.clone();
+                        cx.defer(move |cx| {
                             part.update(cx, |this, cx| this.changed(cx)).ok();
                         });
                     }
