@@ -405,6 +405,11 @@ impl IntegrationsView {
         &self.handle
     }
 
+    #[cfg(test)]
+    pub(crate) fn error_for_tests(&self) -> Option<&SharedString> {
+        self.error.as_ref()
+    }
+
     /// Opens on the team's lists, which sync is asked for; `channels` are
     /// the team's channels the user is in.
     pub fn open(

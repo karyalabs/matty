@@ -161,6 +161,7 @@ impl MainWindow {
             self.leave_thread();
             self.right_pane_open = false;
         }
+        self.right_pane.update(cx, |pane, _| pane.forget_filters());
         tracing::debug!(team = %team, "switched team");
         cx.notify();
         true
@@ -311,6 +312,7 @@ impl MainWindow {
                 self.leave_thread();
                 self.right_pane_open = false;
             }
+            self.right_pane.update(cx, |pane, _| pane.forget_filters());
             // The sidebar still holds the gone team's rows here; it fills
             // with the new team's later in this update, and opening the
             // first channel then picks one of those (matty#948).
