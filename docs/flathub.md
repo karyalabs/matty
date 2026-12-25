@@ -26,7 +26,7 @@ On a Linux machine with the Flathub remote, Flatpak and flatpak-builder,
 unpack the artifact into an empty directory. Allow space for the SDK,
 the upstream GPUI checkout and Matty patches, all locked dependencies and a Rust release build.
 Check the SDK's Rust extension meets the workspace `rust-version`
-(currently 1.100). If it is too old, wait for a compatible SDK or update
+(currently 1.101). If it is too old, wait for a compatible SDK or update
 the runtime and extension together and repeat the build.
 
 ```sh
