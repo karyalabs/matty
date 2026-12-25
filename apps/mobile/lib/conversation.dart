@@ -411,6 +411,11 @@ class _ConversationState extends State<Conversation> {
                         keyboardDismissBehavior: .onDrag,
                         padding: const .symmetric(vertical: 8),
                         itemCount: posts.length,
+                        // A row keeps its state when a newer one moves it up.
+                        findChildIndexCallback: (key) {
+                          final at = posts.indexWhere((post) => ValueKey(post.id) == key);
+                          return at < 0 ? null : posts.length - 1 - at;
+                        },
                         itemBuilder: (context, index) {
                           final at = posts.length - 1 - index;
                           if (at == 0) _loadOlder(posts.first);

@@ -1315,6 +1315,30 @@ void main() {
     core.dispose();
   });
 
+  testWidgets('what is read stays as it is when messages come', (tester) async {
+    await begin(tester);
+    await findServer(tester);
+    await signIn(tester, 'ada', 'right');
+    await waitFor(tester, () => shows('Hiring') && core.loaded);
+    await tester.tap(find.text('Hiring'));
+    await waitFor(tester, () => find.byType(Message).evaluate().isNotEmpty);
+    Finder message(String text) => find.textContaining(text, findRichText: true);
+    Future<void> say(String text) async {
+      final had = core.channels['hiring']!.last.id;
+      server.say('bea', 'hiring', text);
+      await waitFor(tester, () => core.channels['hiring']!.last.id != had);
+    }
+
+    await say('```\n${'wide ' * 40}\n```');
+    ScrollPosition code() =>
+        Scrollable.of(tester.element(find.textContaining('wide wide'))).position;
+    code().jumpTo(120);
+    await say('One more');
+    expect(message('One more'), findsOneWidget);
+    expect(code().pixels, 120, reason: 'a code block stays where it was scrolled to');
+    core.dispose();
+  });
+
   testWidgets('names read as the account or the server has it', (tester) async {
     await begin(tester);
     server

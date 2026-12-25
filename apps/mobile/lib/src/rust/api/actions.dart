@@ -19,36 +19,20 @@ Stream<CoreEvent> openDemo() => RustLib.instance.api.crateApiActionsOpenDemo();
 /// typing. It can be called with every letter: Rust sends what the server
 /// allows.
 Future<void> typing({required String channelId, required String rootId}) =>
-    RustLib.instance.api.crateApiActionsTyping(
-      channelId: channelId,
-      rootId: rootId,
-    );
+    RustLib.instance.api.crateApiActionsTyping(channelId: channelId, rootId: rootId);
 
 /// Mutes a channel, or ends that. Muted, it is only unread when someone
 /// mentions the user.
 Future<void> muteChannel({required String channelId, required bool mute}) =>
-    RustLib.instance.api.crateApiActionsMuteChannel(
-      channelId: channelId,
-      mute: mute,
-    );
+    RustLib.instance.api.crateApiActionsMuteChannel(channelId: channelId, mute: mute);
 
 /// Changes what a channel notifies the user's phones about.
-Future<void> changeChannelNotify({
-  required String channelId,
-  required NotifyChange change,
-}) => RustLib.instance.api.crateApiActionsChangeChannelNotify(
-  channelId: channelId,
-  change: change,
-);
+Future<void> changeChannelNotify({required String channelId, required NotifyChange change}) =>
+    RustLib.instance.api.crateApiActionsChangeChannelNotify(channelId: channelId, change: change);
 
 /// Puts a channel in the user's Favorites, or takes it out.
-Future<void> favoriteChannel({
-  required String channelId,
-  required bool favorite,
-}) => RustLib.instance.api.crateApiActionsFavoriteChannel(
-  channelId: channelId,
-  favorite: favorite,
-);
+Future<void> favoriteChannel({required String channelId, required bool favorite}) =>
+    RustLib.instance.api.crateApiActionsFavoriteChannel(channelId: channelId, favorite: favorite);
 
 /// Shows another team's channels.
 Future<void> showTeam({required String teamId}) =>
@@ -77,10 +61,7 @@ Future<void> loadNewer({required String channelId}) =>
 /// Makes an open channel's messages those around one of them. When that cannot
 /// be, `CoreEvent::NotShown` says so.
 Future<void> showMessage({required String channelId, required String postId}) =>
-    RustLib.instance.api.crateApiActionsShowMessage(
-      channelId: channelId,
-      postId: postId,
-    );
+    RustLib.instance.api.crateApiActionsShowMessage(channelId: channelId, postId: postId);
 
 /// Makes an open channel's messages its newest ones again.
 Future<void> showNewest({required String channelId}) =>
@@ -89,22 +70,14 @@ Future<void> showNewest({required String channelId}) =>
 /// Searches the open team's messages and the user's direct ones. The answer
 /// is `CoreEvent::Found`. `utc_offset` is the phone's, in seconds, for terms
 /// such as `on:2026-12-24`.
-Future<void> search({
-  required String terms,
-  required int page,
-  required int utcOffset,
-}) => RustLib.instance.api.crateApiActionsSearch(
-  terms: terms,
-  page: page,
-  utcOffset: utcOffset,
-);
+Future<void> search({required String terms, required int page, required int utcOffset}) =>
+    RustLib.instance.api.crateApiActionsSearch(terms: terms, page: page, utcOffset: utcOffset);
 
 /// Loads the messages the user saved, which arrive as `CoreEvent::Saved`.
 Future<void> loadSaved() => RustLib.instance.api.crateApiActionsLoadSaved();
 
 /// Loads the open team's channels, which arrive as `CoreEvent::Directory`.
-Future<void> browseChannels() =>
-    RustLib.instance.api.crateApiActionsBrowseChannels();
+Future<void> browseChannels() => RustLib.instance.api.crateApiActionsBrowseChannels();
 
 /// Joins a channel. `CoreEvent::Opened` says when it can be opened.
 Future<void> joinChannel({required String channelId}) =>
@@ -145,13 +118,8 @@ Future<void> unarchiveChannel({required String channelId}) =>
     RustLib.instance.api.crateApiActionsUnarchiveChannel(channelId: channelId);
 
 /// Makes a public channel private, or a private one public.
-Future<void> convertChannel({
-  required String channelId,
-  required bool private,
-}) => RustLib.instance.api.crateApiActionsConvertChannel(
-  channelId: channelId,
-  private: private,
-);
+Future<void> convertChannel({required String channelId, required bool private}) =>
+    RustLib.instance.api.crateApiActionsConvertChannel(channelId: channelId, private: private);
 
 /// Loads a channel's pinned messages, which arrive as `CoreEvent::Pinned`.
 Future<void> loadPinned({required String channelId}) =>
@@ -170,30 +138,19 @@ Future<void> loadMembers({required String channelId}) =>
     RustLib.instance.api.crateApiActionsLoadMembers(channelId: channelId);
 
 /// Loads older threads the user follows. `CoreEvent::Activity` brings them.
-Future<void> loadOlderThreads() =>
-    RustLib.instance.api.crateApiActionsLoadOlderThreads();
+Future<void> loadOlderThreads() => RustLib.instance.api.crateApiActionsLoadOlderThreads();
 
 /// Loads who can be added to a channel, which arrives as `CoreEvent::Addable`.
 Future<void> findAddable({required String channelId}) =>
     RustLib.instance.api.crateApiActionsFindAddable(channelId: channelId);
 
 /// Adds people to a channel. Its members are sent again after that.
-Future<void> addMembers({
-  required String channelId,
-  required List<String> userIds,
-}) => RustLib.instance.api.crateApiActionsAddMembers(
-  channelId: channelId,
-  userIds: userIds,
-);
+Future<void> addMembers({required String channelId, required List<String> userIds}) =>
+    RustLib.instance.api.crateApiActionsAddMembers(channelId: channelId, userIds: userIds);
 
 /// Removes someone from a channel. Its members are sent again after that.
-Future<void> removeMember({
-  required String channelId,
-  required String userId,
-}) => RustLib.instance.api.crateApiActionsRemoveMember(
-  channelId: channelId,
-  userId: userId,
-);
+Future<void> removeMember({required String channelId, required String userId}) =>
+    RustLib.instance.api.crateApiActionsRemoveMember(channelId: channelId, userId: userId);
 
 /// Makes someone an admin of a channel, or no longer one. Its members are sent
 /// again after that.
@@ -239,10 +196,7 @@ Future<void> sendMessage({
 
 /// Changes a message's text. The row changes once the server has it.
 Future<void> editMessage({required String postId, required String message}) =>
-    RustLib.instance.api.crateApiActionsEditMessage(
-      postId: postId,
-      message: message,
-    );
+    RustLib.instance.api.crateApiActionsEditMessage(postId: postId, message: message);
 
 /// Deletes a message and its replies, or drops one that was not sent.
 Future<void> deleteMessage({required String postId}) =>
@@ -255,10 +209,7 @@ Future<void> retryMessage({required String postId}) =>
 /// Adds the user's reaction to a message, or takes it back. `name` is the
 /// emoji's Mattermost name, such as `heart`.
 Future<void> toggleReaction({required String postId, required String name}) =>
-    RustLib.instance.api.crateApiActionsToggleReaction(
-      postId: postId,
-      name: name,
-    );
+    RustLib.instance.api.crateApiActionsToggleReaction(postId: postId, name: name);
 
 /// Saves a message for later, or takes it off the saved ones.
 Future<void> setSaved({required String postId, required bool saved}) =>
@@ -266,10 +217,7 @@ Future<void> setSaved({required String postId, required bool saved}) =>
 
 /// Pins a message to its channel, or takes it off.
 Future<void> setPinned({required String postId, required bool pinned}) =>
-    RustLib.instance.api.crateApiActionsSetPinned(
-      postId: postId,
-      pinned: pinned,
-    );
+    RustLib.instance.api.crateApiActionsSetPinned(postId: postId, pinned: pinned);
 
 /// Marks a channel, or a reply's thread, unread from this message on.
 Future<void> markUnread({required String postId}) =>
@@ -282,10 +230,7 @@ Future<void> remindMe({required String postId, required PlatformInt64 at}) =>
 
 /// Follows a thread, or stops following it.
 Future<void> followThread({required String rootId, required bool follow}) =>
-    RustLib.instance.api.crateApiActionsFollowThread(
-      rootId: rootId,
-      follow: follow,
-    );
+    RustLib.instance.api.crateApiActionsFollowThread(rootId: rootId, follow: follow);
 
 /// Keeps what the user has written so far, with the ids of the files that go
 /// with it. Without either there is no draft.
@@ -315,8 +260,7 @@ String linkTo({required String postId}) =>
     RustLib.instance.api.crateApiActionsLinkTo(postId: postId);
 
 /// Every emoji, the server's own first.
-List<EmojiChoice> emojiChoices() =>
-    RustLib.instance.api.crateApiActionsEmojiChoices();
+List<EmojiChoice> emojiChoices() => RustLib.instance.api.crateApiActionsEmojiChoices();
 
 /// What to do with a link someone tapped, which can be a `Span`'s.
 LinkStep followLink({required String url}) =>
@@ -325,10 +269,7 @@ LinkStep followLink({required String url}) =>
 /// Loads an attached image or one on the web, which arrives as
 /// `CoreEvent::Image`.
 Future<void> loadImage({required String fileId, required bool animated}) =>
-    RustLib.instance.api.crateApiActionsLoadImage(
-      fileId: fileId,
-      animated: animated,
-    );
+    RustLib.instance.api.crateApiActionsLoadImage(fileId: fileId, animated: animated);
 
 /// Uploads the file at `path` for a message in a channel. How it goes arrives
 /// as `CoreEvent::Upload` with this `id`, which the app makes up. False when
