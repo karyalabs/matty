@@ -115,7 +115,8 @@ class FakeServer._(final HttpServer _http, final bool _log) {
     'first_name': _users[id]!.$1,
     'last_name': _users[id]!.$2,
     'email': '$id@example.com',
-    'roles': 'system_user',
+    'roles': 'system_user${id == 'ada' && hasTokens ? ' system_user_access_token' : ''}',
+    'mfa_active': id == 'ada' && mfaOn,
     'locale': 'en',
     'create_at': 1,
     'update_at': 1,
@@ -141,6 +142,15 @@ class FakeServer._(final HttpServer _http, final bool _log) {
   /// Whether people sign in with the company's directory (AD/LDAP), and
   /// whether the server has accounts of its own beside it.
   bool ldap = false, ownAccounts = true;
+
+  /// Whether the server has multi-factor authentication, wants it of everyone,
+  /// and whether Ada has it.
+  bool mfa = false, mfaRequired = false, mfaOn = false;
+
+  /// Whether Ada may make personal access tokens, and those she has: what each
+  /// is for, and whether it works.
+  bool hasTokens = false;
+  final tokens = <String, (String, bool)>{};
 
   /// The last sign-in was to go to the directory only.
   bool? ldapOnly;
@@ -541,6 +551,12 @@ class FakeServer._(final HttpServer _http, final bool _log) {
     (int, Object?) refused(int status, String id, String message) =>
         (status, {'id': id, 'message': message, 'status_code': status});
 
+    // It still says who asks, how to sign in, and takes the setup.
+    if (mfaRequired && !mfaOn && path.startsWith('teams') ||
+        mfaRequired && !mfaOn && path.startsWith('users/me/')) {
+      return refused(403, 'api.context.mfa_required.app_error', 'Set up MFA.');
+    }
+
     if (body case {'login_id': final String login, 'password': final String password}) {
       ldapOnly = body['ldap_only'] == true;
       if (password != 'right' || !const ['ada', 'mfa'].contains(login)) {
@@ -583,6 +599,9 @@ class FakeServer._(final HttpServer _http, final bool _log) {
           'EnableSignInWithEmail': '$ownAccounts',
           'EnableSignInWithUsername': '$ownAccounts',
           'EnableLdap': '$ldap',
+          'EnableMultifactorAuthentication': '$mfa',
+          'EnforceMultifactorAuthentication': '$mfaRequired',
+          'EnableUserAccessTokens': '$hasTokens',
           'EnableSignUpWithGitLab': 'true',
           'CollapsedThreads': 'default_on',
           'EnableLinkPreviews': 'true',
@@ -601,6 +620,37 @@ class FakeServer._(final HttpServer _http, final bool _log) {
       ('PUT', ['users', 'me' || 'ada', 'patch']) => () {
         _profile.addAll(patched = body! as Map<String, Object?>);
         return (200, _user('ada'));
+      }(),
+      ('POST', ['users', 'me' || 'ada', 'mfa', 'generate']) => (
+        200,
+        {'secret': 'JBSWY3DPEHPK3PXPJBSWY3DPEHPK3PXP', 'qr_code': ''},
+      ),
+      ('PUT', ['users', 'me' || 'ada', 'mfa']) => () {
+        final {'activate': on as bool, 'code': code} = body! as Map<String, Object?>;
+        if (on && code != '123456') {
+          return refused(401, 'mfa.activate.bad_token.app_error', 'Invalid MFA token.');
+        }
+        mfaOn = on;
+        return (200, done);
+      }(),
+      ('GET', ['users', 'me' || 'ada', 'tokens']) => (
+        200,
+        [
+          for (final MapEntry(key: id, value: (description, active)) in tokens.entries)
+            {'id': id, 'user_id': 'ada', 'description': description, 'is_active': active},
+        ],
+      ),
+      ('POST', ['users', 'me' || 'ada', 'tokens']) => () {
+        final description = (body! as Map<String, Object?>)['description']! as String;
+        final id = 'token${tokens.length}';
+        tokens[id] = (description, true);
+        return (200, {'id': id, 'token': 'secret-$id', 'description': description});
+      }(),
+      ('POST', ['users', 'tokens', final change]) => () {
+        final id = (body! as Map<String, Object?>)['token_id']! as String;
+        final (description, _) = tokens.remove(id)!;
+        if (change != 'revoke') tokens[id] = (description, change == 'enable');
+        return (200, done);
       }(),
       ('PUT', ['users', 'me' || 'ada', 'password']) => () {
         final change = body! as Map<String, Object?>;

@@ -343,6 +343,52 @@ class const BarButton(final String label, {super.key, required final VoidCallbac
   );
 }
 
+/// A line of settings: what it is, and how it is set.
+class const SettingRow(
+  final IconData icon,
+  final String label, {
+  super.key,
+  final String? value,
+  final VoidCallback? onTap,
+}) extends StatelessWidget {
+  @override
+  Widget build(BuildContext context) {
+    final quiet = ColorScheme.of(context).onSurfaceVariant;
+    final text = TextTheme.of(context);
+    return Semantics(
+      container: true,
+      button: onTap != null,
+      child: InkWell(
+        onTap: onTap,
+        child: Container(
+          constraints: const BoxConstraints(minHeight: 52),
+          padding: const .symmetric(horizontal: 16, vertical: 8),
+          child: Row(
+            spacing: 12,
+            children: [
+              Icon(icon, size: 20, color: quiet),
+              Expanded(
+                // The value goes below its label when both do not fit.
+                child: Wrap(
+                  alignment: .spaceBetween,
+                  crossAxisAlignment: .center,
+                  spacing: 12,
+                  children: [
+                    Text(label, style: text.bodyLarge),
+                    if (value case final value?)
+                      Text(value, style: text.bodyMedium!.copyWith(color: quiet)),
+                  ],
+                ),
+              ),
+              if (onTap != null) Icon(LucideIcons.chevronRight, size: 18, color: quiet),
+            ],
+          ),
+        ),
+      ),
+    );
+  }
+}
+
 /// The line under a screen's title.
 class const BarLine({super.key}) extends StatelessWidget implements PreferredSizeWidget {
   @override

@@ -1139,6 +1139,88 @@ void main() {
     core.dispose();
   });
 
+  testWidgets('multi-factor authentication is set up, where the server wants it first too', (
+    tester,
+  ) async {
+    await begin(tester);
+    server
+      ..mfa = true
+      ..mfaRequired = true;
+    await findServer(tester);
+    await signIn(tester, 'ada', 'right');
+    await waitFor(tester, () => shows('Set up'));
+    await tester.tap(find.text('Set up'));
+    await waitFor(tester, () => shows('JBSW Y3DP EHPK 3PXP JBSW Y3DP EHPK 3PXP'));
+    await expectLater(tester, meetsGuideline(iOSTapTargetGuideline));
+    expect(
+      core.mfaKey!.link,
+      allOf(startsWith('otpauth://totp/'), contains(':ada?secret=JBSWY3DPEHPK3PXP')),
+    );
+    final turnOn = find.widgetWithText(FilledButton, 'Turn on');
+    await tester.tap(turnOn);
+    await tester.pumpAndSettle();
+    expect(find.text('Enter the 6-digit code from your authenticator app.'), findsOneWidget);
+    await tester.enterText(find.byType(TextField), '000000');
+    await tester.tap(turnOn);
+    await waitFor(
+      tester,
+      () => shows("The server didn't accept that code. Enter the one your app shows now."),
+    );
+    await tester.enterText(find.byType(TextField), '123456');
+    await tester.tap(turnOn);
+    await waitFor(tester, () => shows('Town Square'));
+
+    // Where the server only offers it, it can be turned off again.
+    server.mfaRequired = false;
+    core.dispose();
+    await start(tester);
+    await waitFor(tester, () => shows('Town Square') && core.me?.mfa == .on_);
+    await tester.tap(find.text('You'));
+    await tester.pumpAndSettle();
+    await tester.tap(find.text('Security'));
+    await waitFor(tester, () => shows('Multi-factor authentication'));
+    await tester.tap(find.text('Multi-factor authentication'));
+    await tester.pumpAndSettle();
+    await tester.tap(find.text('Turn off'));
+    await waitFor(tester, () => shows('Off'));
+    expect(server.mfaOn, isFalse);
+    core.dispose();
+  });
+
+  testWidgets('a personal access token is made, turned off and deleted', (tester) async {
+    await begin(tester);
+    server.hasTokens = true;
+    await findServer(tester);
+    await signIn(tester, 'ada', 'right');
+    await waitFor(tester, () => shows('Town Square') && (core.me?.hasTokens ?? false));
+    await tester.tap(find.text('You'));
+    await tester.pumpAndSettle();
+    await tester.tap(find.text('Security'));
+    await waitFor(tester, () => shows('Personal access tokens'));
+    await tester.tap(find.text('Personal access tokens'));
+    await waitFor(tester, () => shows('No tokens yet.'));
+    await tester.tap(find.text('Create'));
+    await tester.pumpAndSettle();
+    await tester.enterText(find.byType(TextField), 'Nightly report');
+    await tester.tap(find.widgetWithText(FilledButton, 'Create'));
+    await waitFor(tester, () => shows('secret-token0'));
+    await expectLater(tester, meetsGuideline(iOSTapTargetGuideline));
+    await tester.tap(find.text('Done'));
+    await tester.pumpAndSettle();
+    await tester.tap(find.text('Nightly report'));
+    await tester.pumpAndSettle();
+    await tester.tap(find.text('Turn off'));
+    await waitFor(tester, () => shows('Off'));
+    await tester.tap(find.text('Nightly report'));
+    await tester.pumpAndSettle();
+    await tester.tap(find.text('Delete'));
+    await tester.pumpAndSettle();
+    await tester.tap(find.text('Delete'));
+    await waitFor(tester, () => shows('No tokens yet.'));
+    expect(server.tokens, isEmpty);
+    core.dispose();
+  });
+
   testWidgets('a guest neither browses nor creates channels', (tester) async {
     await begin(tester);
     server.denied.addAll([

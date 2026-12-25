@@ -8,6 +8,7 @@ import 'channels.dart';
 import 'core.dart';
 import 'dates.dart';
 import 'lists.dart';
+import 'mfa.dart';
 import 'parts.dart';
 import 'servers.dart';
 import 'src/rust/api/rows.dart';
@@ -153,7 +154,9 @@ class _ChannelsTabState extends State<ChannelsTab> {
           if (core.teams.isEmpty)
             SliverFillRemaining(
               hasScrollBody: false,
-              child: core.loaded
+              child: core.needsMfa
+                  ? const _MfaNeeded()
+                  : core.loaded
                   ? const EmptyNote('You are not in a team yet. Ask someone at work to invite you.')
                   : const Center(child: CircularProgressIndicator.adaptive()),
             ),
@@ -534,4 +537,26 @@ class const MessageTile(final ChannelRow row, {super.key}) extends StatelessWidg
       ),
     );
   }
+}
+
+/// Why nothing shows on a server that wants multi-factor authentication first.
+class const _MfaNeeded() extends StatelessWidget {
+  @override
+  Widget build(BuildContext context) => Padding(
+    padding: const .all(16),
+    child: Column(
+      crossAxisAlignment: .stretch,
+      spacing: 16,
+      children: [
+        const Text(
+          'This server requires multi-factor authentication. Set it up to see your teams and '
+          'messages.',
+        ),
+        FilledButton(
+          onPressed: () => _push(context, const MfaScreen()),
+          child: const Text('Set up'),
+        ),
+      ],
+    ),
+  );
 }

@@ -33,6 +33,26 @@ pub enum CoreEvent {
     },
     /// The user's password is the new one.
     PasswordChanged,
+    /// The key for an authenticator app, after `new_mfa_key`.
+    MfaKey {
+        /// The key, to type.
+        key: String,
+        /// What opens an authenticator app on this phone with it.
+        link: String,
+    },
+    /// Signing in asks for a code from an authenticator app from now on, or no
+    /// longer.
+    MfaChanged {
+        /// It does.
+        on: bool,
+    },
+    /// The user's personal access tokens, after `load_tokens`.
+    Tokens {
+        /// The tokens.
+        rows: Vec<AccessToken>,
+        /// The secret of the one just made, which is never sent again.
+        created: Option<String>,
+    },
     /// The signed-in user, their teams, and the channels of the open team.
     Home {
         /// The signed-in user.
@@ -55,6 +75,8 @@ pub enum CoreEvent {
         online: bool,
         /// Everything has come from it once, so a list that is empty is empty.
         loaded: bool,
+        /// It shows nothing until the user has multi-factor authentication.
+        needs_mfa: bool,
     },
     /// The account was signed out. Nothing follows.
     SignedOut {
@@ -259,6 +281,10 @@ pub struct Me {
     /// The service they sign in through, such as "GitLab", which also keeps
     /// their password. Empty when Mattermost does.
     pub sign_in: String,
+    /// Whether signing in asks for a code from an authenticator app.
+    pub mfa: Mfa,
+    /// They may make personal access tokens.
+    pub has_tokens: bool,
     /// They chose a picture, so it can be removed.
     pub has_picture: bool,
     /// Whether others see them as here, when known.
@@ -271,6 +297,31 @@ pub struct Me {
     pub longest_message: i32,
     /// The server's address without `https://`.
     pub server: String,
+}
+
+/// Whether signing in asks for a code from an authenticator app.
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
+pub enum Mfa {
+    /// The server does not offer it to this user.
+    #[default]
+    Unavailable,
+    /// The user can turn it on.
+    Off,
+    /// The user can turn it off.
+    On,
+    /// It is on, and the server wants it to stay on.
+    Required,
+}
+
+/// Lets a script act as the user.
+#[derive(Clone, Debug)]
+pub struct AccessToken {
+    /// Which one, which is no secret.
+    pub id: String,
+    /// What it is for, in the user's words.
+    pub description: String,
+    /// It works.
+    pub active: bool,
 }
 
 /// What users can change about themselves.

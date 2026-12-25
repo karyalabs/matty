@@ -37,6 +37,9 @@ abstract class RustLibApiImplPlatform extends BaseApiImpl<RustLibWire> {
   String dco_decode_String(dynamic raw);
 
   @protected
+  AccessToken dco_decode_access_token(dynamic raw);
+
+  @protected
   AccountInfo dco_decode_account_info(dynamic raw);
 
   @protected
@@ -190,6 +193,9 @@ abstract class RustLibApiImplPlatform extends BaseApiImpl<RustLibWire> {
   List<String> dco_decode_list_String(dynamic raw);
 
   @protected
+  List<AccessToken> dco_decode_list_access_token(dynamic raw);
+
+  @protected
   List<ActivityRow> dco_decode_list_activity_row(dynamic raw);
 
   @protected
@@ -260,6 +266,9 @@ abstract class RustLibApiImplPlatform extends BaseApiImpl<RustLibWire> {
 
   @protected
   Me dco_decode_me(dynamic raw);
+
+  @protected
+  Mfa dco_decode_mfa(dynamic raw);
 
   @protected
   NotifyChange dco_decode_notify_change(dynamic raw);
@@ -393,6 +402,9 @@ abstract class RustLibApiImplPlatform extends BaseApiImpl<RustLibWire> {
 
   @protected
   String sse_decode_String(SseDeserializer deserializer);
+
+  @protected
+  AccessToken sse_decode_access_token(SseDeserializer deserializer);
 
   @protected
   AccountInfo sse_decode_account_info(SseDeserializer deserializer);
@@ -556,6 +568,9 @@ abstract class RustLibApiImplPlatform extends BaseApiImpl<RustLibWire> {
   List<String> sse_decode_list_String(SseDeserializer deserializer);
 
   @protected
+  List<AccessToken> sse_decode_list_access_token(SseDeserializer deserializer);
+
+  @protected
   List<ActivityRow> sse_decode_list_activity_row(SseDeserializer deserializer);
 
   @protected
@@ -634,6 +649,9 @@ abstract class RustLibApiImplPlatform extends BaseApiImpl<RustLibWire> {
 
   @protected
   Me sse_decode_me(SseDeserializer deserializer);
+
+  @protected
+  Mfa sse_decode_mfa(SseDeserializer deserializer);
 
   @protected
   NotifyChange sse_decode_notify_change(SseDeserializer deserializer);
@@ -784,6 +802,9 @@ abstract class RustLibApiImplPlatform extends BaseApiImpl<RustLibWire> {
 
   @protected
   void sse_encode_String(String self, SseSerializer serializer);
+
+  @protected
+  void sse_encode_access_token(AccessToken self, SseSerializer serializer);
 
   @protected
   void sse_encode_account_info(AccountInfo self, SseSerializer serializer);
@@ -984,6 +1005,12 @@ abstract class RustLibApiImplPlatform extends BaseApiImpl<RustLibWire> {
   void sse_encode_list_String(List<String> self, SseSerializer serializer);
 
   @protected
+  void sse_encode_list_access_token(
+    List<AccessToken> self,
+    SseSerializer serializer,
+  );
+
+  @protected
   void sse_encode_list_activity_row(
     List<ActivityRow> self,
     SseSerializer serializer,
@@ -1099,6 +1126,9 @@ abstract class RustLibApiImplPlatform extends BaseApiImpl<RustLibWire> {
 
   @protected
   void sse_encode_me(Me self, SseSerializer serializer);
+
+  @protected
+  void sse_encode_mfa(Mfa self, SseSerializer serializer);
 
   @protected
   void sse_encode_notify_change(NotifyChange self, SseSerializer serializer);

@@ -49,6 +49,21 @@ class MattyCore extends ChangeNotifier {
   bool online = true;
   bool loaded = false;
 
+  /// The server shows nothing until the user has multi-factor authentication.
+  bool needsMfa = false;
+
+  /// The key for an authenticator app, once the server has made one.
+  CoreEvent_MfaKey? mfaKey;
+
+  /// Tells whether multi-factor authentication is now on.
+  final mfaChanged = StreamController<bool>.broadcast();
+
+  /// The user's personal access tokens, or null until they are known.
+  List<AccessToken>? tokens;
+
+  /// Tells the secret of a token just made.
+  final tokenCreated = StreamController<String>.broadcast();
+
   Me? me;
   List<TeamTab> teams = const [];
   String teamId = '';
@@ -194,7 +209,7 @@ class MattyCore extends ChangeNotifier {
         'Your phone did not save the session. You will have to sign in again next time.',
       );
     }
-    await until(() => sections.isNotEmpty || loaded, const Duration(seconds: 15));
+    await until(() => sections.isNotEmpty || loaded || needsMfa, const Duration(seconds: 15));
     unawaited(endSessions());
   }
 
@@ -204,7 +219,7 @@ class MattyCore extends ChangeNotifier {
     if (_leaving) return;
     await _open(account);
     unawaited(accounts.save());
-    await until(() => sections.isNotEmpty || loaded, const Duration(seconds: 2));
+    await until(() => sections.isNotEmpty || loaded || needsMfa, const Duration(seconds: 2));
   }
 
   Future<void> _open(SavedAccount account) async {
@@ -329,6 +344,9 @@ class MattyCore extends ChangeNotifier {
     expired = false;
     online = true;
     loaded = false;
+    needsMfa = false;
+    mfaKey = null;
+    tokens = null;
     me = null;
     teams = const [];
     teamId = '';
@@ -426,6 +444,7 @@ class MattyCore extends ChangeNotifier {
       case CoreEvent_Connection():
         online = event.online;
         loaded = event.loaded;
+        needsMfa = event.needsMfa;
       case CoreEvent_Home():
         me = event.me;
         teams = event.teams;
@@ -453,6 +472,13 @@ class MattyCore extends ChangeNotifier {
         devices = event.rows;
       case CoreEvent_PasswordChanged():
         passwordChanged.add(null);
+      case CoreEvent_MfaKey():
+        mfaKey = event;
+      case CoreEvent_MfaChanged():
+        mfaChanged.add(event.on_);
+      case CoreEvent_Tokens():
+        tokens = event.rows;
+        if (event.created case final created?) tokenCreated.add(created);
       case CoreEvent_Linked():
         linked.add(event);
       case CoreEvent_InThread():
@@ -701,6 +727,8 @@ class MattyCore extends ChangeNotifier {
     opened.close();
     failures.close();
     passwordChanged.close();
+    mfaChanged.close();
+    tokenCreated.close();
     notShown.close();
     linked.close();
     // Not [places]: the conversations close after this and still leave it.

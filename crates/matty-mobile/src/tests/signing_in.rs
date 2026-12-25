@@ -239,7 +239,7 @@ async fn a_real_server_takes_a_message() {
     let (me, channels) = home(&events);
     assert_eq!(me.username, "tester");
     first(&events, |event| match event {
-        CoreEvent::Connection { online, loaded } => (online && loaded).then_some(()),
+        CoreEvent::Connection { online, loaded, .. } => (online && loaded).then_some(()),
         _ => None,
     });
 

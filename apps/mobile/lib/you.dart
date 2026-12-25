@@ -59,20 +59,28 @@ class const YouTab({super.key}) extends StatelessWidget {
             ),
             const Divider(),
             if (me.hasStatuses) _StatusRow(me.status, onTap: () => open(StatusScreen(me.status))),
-            _Row(
+            SettingRow(
               LucideIcons.circleDot,
               'Availability',
               value: presenceWord(me.presence),
               onTap: () => _pickPresence(context, me.presence),
             ),
             const Divider(),
-            _Row(LucideIcons.userRoundPen, 'Edit profile', onTap: () => open(ProfileScreen(me))),
+            SettingRow(
+              LucideIcons.userRoundPen,
+              'Edit profile',
+              onTap: () => open(ProfileScreen(me)),
+            ),
             // The demo has neither a password nor devices.
             if (core.accounts.current != null)
-              _Row(LucideIcons.shieldCheck, 'Security', onTap: () => open(const SecurityScreen())),
+              SettingRow(
+                LucideIcons.shieldCheck,
+                'Security',
+                onTap: () => open(const SecurityScreen()),
+              ),
             ValueListenableBuilder(
               valueListenable: core.appearance,
-              builder: (context, appearance, _) => _Row(
+              builder: (context, appearance, _) => SettingRow(
                 LucideIcons.sunMoon,
                 'Appearance',
                 value: _appearances.firstWhere((choice) => choice.$1 == appearance).$2,
@@ -80,7 +88,7 @@ class const YouTab({super.key}) extends StatelessWidget {
               ),
             ),
             const Divider(),
-            _Row(
+            SettingRow(
               LucideIcons.server,
               'Server',
               value: me.server,
@@ -136,51 +144,6 @@ Future<void> _pickPresence(BuildContext context, Presence? now) async {
   );
 }
 
-/// A line of the You tab: what it is, and how it is set.
-class const _Row(
-  final IconData icon,
-  final String label, {
-  final String? value,
-  final VoidCallback? onTap,
-}) extends StatelessWidget {
-  @override
-  Widget build(BuildContext context) {
-    final quiet = ColorScheme.of(context).onSurfaceVariant;
-    final text = TextTheme.of(context);
-    return Semantics(
-      container: true,
-      button: onTap != null,
-      child: InkWell(
-        onTap: onTap,
-        child: Container(
-          constraints: const BoxConstraints(minHeight: 52),
-          padding: const .symmetric(horizontal: 16, vertical: 8),
-          child: Row(
-            spacing: 12,
-            children: [
-              Icon(icon, size: 20, color: quiet),
-              Expanded(
-                // The value goes below its label when both do not fit.
-                child: Wrap(
-                  alignment: .spaceBetween,
-                  crossAxisAlignment: .center,
-                  spacing: 12,
-                  children: [
-                    Text(label, style: text.bodyLarge),
-                    if (value case final value?)
-                      Text(value, style: text.bodyMedium!.copyWith(color: quiet)),
-                  ],
-                ),
-              ),
-              if (onTap != null) Icon(LucideIcons.chevronRight, size: 18, color: quiet),
-            ],
-          ),
-        ),
-      ),
-    );
-  }
-}
-
 /// The custom status, or what sets one.
 class const _StatusRow(final StatusLine? status, {required final VoidCallback onTap})
     extends StatelessWidget {
@@ -191,7 +154,7 @@ class const _StatusRow(final StatusLine? status, {required final VoidCallback on
         null,
       final status => status,
     };
-    if (status == null) return _Row(LucideIcons.smilePlus, 'Set a status', onTap: onTap);
+    if (status == null) return SettingRow(LucideIcons.smilePlus, 'Set a status', onTap: onTap);
     final text = TextTheme.of(context);
     final quiet = ColorScheme.of(context).onSurfaceVariant;
     return Semantics(
@@ -367,7 +330,7 @@ class _StatusScreenState extends State<StatusScreen> {
             ),
           ),
           const SizedBox(height: 8),
-          _Row(
+          SettingRow(
             LucideIcons.clock,
             'Clear after',
             value: _clears.firstWhere((choice) => choice.$1 == _clear).$2,

@@ -30,11 +30,12 @@ use matty_sync::{
 
 use crate::account::{self, Account};
 use crate::api::rows::{
-    ActivityKind, ActivityRow, Card, CardField, ChannelAbout, ChannelKind, ChannelNotify,
-    ChannelRow, ChannelSection, ClearAfter, CoreEvent, Device, DraftRow, EmojiChoice, FileRow,
-    FoundFile, ImageTile, LinkPlace, LinkStep, Me, NotifyChange, NotifyLevel, OpenChannel,
-    PasswordProblem, PasswordRules, PersonRow, PostRow, Presence, Preview, Profile, ProfileLocks,
-    ReactionChip, RichBlock, StatusLine, TeamRights, TeamTab, Transfer,
+    AccessToken, ActivityKind, ActivityRow, Card, CardField, ChannelAbout, ChannelKind,
+    ChannelNotify, ChannelRow, ChannelSection, ClearAfter, CoreEvent, Device, DraftRow,
+    EmojiChoice, FileRow, FoundFile, ImageTile, LinkPlace, LinkStep, Me, Mfa, NotifyChange,
+    NotifyLevel, OpenChannel, PasswordProblem, PasswordRules, PersonRow, PostRow, Presence,
+    Preview, Profile, ProfileLocks, ReactionChip, RichBlock, StatusLine, TeamRights, TeamTab,
+    Transfer,
 };
 use crate::rights::{DEFAULT_CHANNEL, Roles};
 use crate::text;
@@ -259,6 +260,9 @@ fn open(
             is_admin: false,
             avatars_asked: HashMap::new(),
             synced_profile: SyncedProfile::default(),
+            needs_mfa: false,
+            offers_mfa: (false, false),
+            offers_tokens: false,
             password_rules: matty_api::PasswordRules::default(),
             presence: HashMap::new(),
             previews: HashMap::new(),
@@ -944,6 +948,7 @@ struct State {
     online: bool,
     /// Everything has come from the server once.
     loaded: bool,
+    needs_mfa: bool,
     team: String,
     /// The one that was open when the app was last used.
     last_team: String,
@@ -969,6 +974,9 @@ struct State {
     /// The version of each picture that was asked for, when known.
     avatars_asked: HashMap<String, Option<i64>>,
     synced_profile: SyncedProfile,
+    /// The server offers multi-factor authentication, and it asks for it.
+    offers_mfa: (bool, bool),
+    offers_tokens: bool,
     password_rules: matty_api::PasswordRules,
     /// Statuses by user id.
     presence: HashMap<String, Presence>,
@@ -1149,9 +1157,11 @@ impl State {
                             }
                             continue;
                         }
-                        Connection::MfaRequired => events.push(CoreEvent::Failed {
-                            message: "Your server requires multi-factor authentication. Set it up in a browser, then open Matty again.".into(),
-                        }),
+                        Connection::MfaRequired => {
+                            self.online = true;
+                            self.needs_mfa = true;
+                        }
+                        Connection::Loading => self.needs_mfa = false,
                         _ => {}
                     }
                     connection = true;
@@ -1174,7 +1184,11 @@ impl State {
                         i32::try_from(server.max_post_size).unwrap_or(i32::MAX);
                     self.synced_profile = server.synced_profile;
                     self.password_rules = server.password_rules;
-                    self.me.locks = self.locks(self.users.get(&self.me.id));
+                    self.offers_mfa = (server.mfa, server.mfa_required);
+                    self.offers_tokens = server.access_tokens;
+                    let me = self.users.get(&self.me.id);
+                    self.me.locks = self.locks(me);
+                    (self.me.mfa, self.me.has_tokens) = self.sign_in_choices(me);
                     self.edit_limit = server
                         .post_edit_time_limit
                         .and_then(|seconds| i64::try_from(seconds.saturating_mul(1000)).ok());
@@ -1373,6 +1387,22 @@ impl State {
                     rows: sessions.iter().map(device).collect(),
                 }),
                 ChangeSet::PasswordChanged => events.push(CoreEvent::PasswordChanged),
+                ChangeSet::MfaSecret(made) => events.push(CoreEvent::MfaKey {
+                    link: authenticator_link(&self.me, &made.secret),
+                    key: made.secret.clone(),
+                }),
+                ChangeSet::Mfa(on) => events.push(CoreEvent::MfaChanged { on }),
+                ChangeSet::AccessTokens { created, tokens } => events.push(CoreEvent::Tokens {
+                    rows: tokens
+                        .iter()
+                        .map(|token| AccessToken {
+                            id: token.id.clone(),
+                            description: token.description.clone(),
+                            active: token.is_active,
+                        })
+                        .collect(),
+                    created: created.map(|made| made.token.clone()),
+                }),
                 ChangeSet::History {
                     channel_id,
                     at_end,
@@ -1554,6 +1584,7 @@ impl State {
             events.push(CoreEvent::Connection {
                 online: self.online,
                 loaded: self.loaded,
+                needs_mfa: self.needs_mfa,
             });
         }
         if names {
@@ -1674,6 +1705,29 @@ impl State {
     }
 
     /// What of the user's profile their sign-in service keeps to itself.
+    /// Whether signing in asks for a code, and whether the user may make
+    /// personal access tokens.
+    fn sign_in_choices(&self, me: Option<&User>) -> (Mfa, bool) {
+        let Some(me) = me else {
+            return Default::default();
+        };
+        let (offered, required) = self.offers_mfa;
+        // Other sign-in services have their own.
+        let mfa = if !offered || !(me.signs_in_with_password() || me.auth_service == "ldap") {
+            Mfa::Unavailable
+        } else if !me.mfa_active {
+            Mfa::Off
+        } else if required {
+            Mfa::Required
+        } else {
+            Mfa::On
+        };
+        // Mattermost grants making tokens with a role an admin gives.
+        let mut roles = me.roles.split_whitespace();
+        let may = roles.any(|role| matches!(role, "system_admin" | "system_user_access_token"));
+        (mfa, self.offers_tokens && may)
+    }
+
     fn locks(&self, me: Option<&User>) -> ProfileLocks {
         let service = me.map_or("", |me| me.auth_service.as_str());
         let locks = self.synced_profile.locks(service);
@@ -1928,6 +1982,7 @@ impl State {
     fn know_me(&mut self, user: &User) {
         self.is_admin = user.roles.split(' ').any(|role| role == "system_admin");
         self.roles.own = user.roles.split_whitespace().map(str::to_owned).collect();
+        let (mfa, has_tokens) = self.sign_in_choices(Some(user));
         self.me = Me {
             id: user.id.clone(),
             username: user.username.clone(),
@@ -1940,6 +1995,8 @@ impl State {
             },
             locks: self.locks(Some(user)),
             sign_in: service_name(&user.auth_service),
+            mfa,
+            has_tokens,
             has_picture: user.last_picture_update > 0,
             presence: None,
             status: user.custom_status().as_ref().and_then(status_line),
@@ -2523,6 +2580,18 @@ impl State {
     }
 }
 
+/// Adds `key` to an authenticator app, under the server and the user's name.
+fn authenticator_link(me: &Me, key: &str) -> String {
+    let encode =
+        |text: &str| -> String { url::form_urlencoded::byte_serialize(text.as_bytes()).collect() };
+    let server = encode(&me.server);
+    format!(
+        "otpauth://totp/{server}:{}?secret={}&issuer={server}",
+        encode(&me.username),
+        encode(key),
+    )
+}
+
 fn device(session: &SignIn) -> Device {
     Device {
         id: session.id.clone(),
@@ -2543,6 +2612,9 @@ fn failure(error: &CommandError) -> String {
     match error {
         CommandError::NotSentYet { .. } => "That message is still being sent.".to_owned(),
         CommandError::Offline { .. } => "You need to be connected to do that.".to_owned(),
+        CommandError::Server { action, .. } if *action == "turn on multi-factor authentication" => {
+            "The server didn't accept that code. Enter the one your app shows now.".to_owned()
+        }
         CommandError::Server { error, .. } => error.clone(),
     }
 }

@@ -9,7 +9,37 @@ import 'package:flutter_rust_bridge/flutter_rust_bridge_for_generated.dart';
 import 'package:freezed_annotation/freezed_annotation.dart' hide protected;
 part 'rows.freezed.dart';
 
-// These function are ignored because they are on traits that is not defined in current crate (put an empty `#[frb]` on it to unignore): `assert_fields_are_eq`, `assert_fields_are_eq`, `assert_fields_are_eq`, `assert_fields_are_eq`, `assert_fields_are_eq`, `assert_fields_are_eq`, `assert_fields_are_eq`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `eq`, `eq`, `eq`, `eq`, `eq`, `eq`, `eq`, `eq`, `eq`, `eq`, `eq`, `eq`, `eq`, `eq`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`
+// These function are ignored because they are on traits that is not defined in current crate (put an empty `#[frb]` on it to unignore): `assert_fields_are_eq`, `assert_fields_are_eq`, `assert_fields_are_eq`, `assert_fields_are_eq`, `assert_fields_are_eq`, `assert_fields_are_eq`, `assert_fields_are_eq`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `eq`, `eq`, `eq`, `eq`, `eq`, `eq`, `eq`, `eq`, `eq`, `eq`, `eq`, `eq`, `eq`, `eq`, `eq`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`
+
+/// Lets a script act as the user.
+class AccessToken {
+  /// Which one, which is no secret.
+  final String id;
+
+  /// What it is for, in the user's words.
+  final String description;
+
+  /// It works.
+  final bool active;
+
+  const AccessToken({
+    required this.id,
+    required this.description,
+    required this.active,
+  });
+
+  @override
+  int get hashCode => id.hashCode ^ description.hashCode ^ active.hashCode;
+
+  @override
+  bool operator ==(Object other) =>
+      identical(this, other) ||
+      other is AccessToken &&
+          runtimeType == other.runtimeType &&
+          id == other.id &&
+          description == other.description &&
+          active == other.active;
+}
 
 /// Why something is in Activity.
 enum ActivityKind {
@@ -586,6 +616,31 @@ sealed class CoreEvent with _$CoreEvent {
   /// The user's password is the new one.
   const factory CoreEvent.passwordChanged() = CoreEvent_PasswordChanged;
 
+  /// The key for an authenticator app, after `new_mfa_key`.
+  const factory CoreEvent.mfaKey({
+    /// The key, to type.
+    required String key,
+
+    /// What opens an authenticator app on this phone with it.
+    required String link,
+  }) = CoreEvent_MfaKey;
+
+  /// Signing in asks for a code from an authenticator app from now on, or no
+  /// longer.
+  const factory CoreEvent.mfaChanged({
+    /// It does.
+    required bool on_,
+  }) = CoreEvent_MfaChanged;
+
+  /// The user's personal access tokens, after `load_tokens`.
+  const factory CoreEvent.tokens({
+    /// The tokens.
+    required List<AccessToken> rows,
+
+    /// The secret of the one just made, which is never sent again.
+    String? created,
+  }) = CoreEvent_Tokens;
+
   /// The signed-in user, their teams, and the channels of the open team.
   const factory CoreEvent.home({
     /// The signed-in user.
@@ -615,6 +670,9 @@ sealed class CoreEvent with _$CoreEvent {
 
     /// Everything has come from it once, so a list that is empty is empty.
     required bool loaded,
+
+    /// It shows nothing until the user has multi-factor authentication.
+    required bool needsMfa,
   }) = CoreEvent_Connection;
 
   /// The account was signed out. Nothing follows.
@@ -1152,6 +1210,12 @@ class Me {
   /// their password. Empty when Mattermost does.
   final String signIn;
 
+  /// Whether signing in asks for a code from an authenticator app.
+  final Mfa mfa;
+
+  /// They may make personal access tokens.
+  final bool hasTokens;
+
   /// They chose a picture, so it can be removed.
   final bool hasPicture;
 
@@ -1177,6 +1241,8 @@ class Me {
     required this.profile,
     required this.locks,
     required this.signIn,
+    required this.mfa,
+    required this.hasTokens,
     required this.hasPicture,
     this.presence,
     this.status,
@@ -1195,6 +1261,8 @@ class Me {
       profile.hashCode ^
       locks.hashCode ^
       signIn.hashCode ^
+      mfa.hashCode ^
+      hasTokens.hashCode ^
       hasPicture.hashCode ^
       presence.hashCode ^
       status.hashCode ^
@@ -1213,12 +1281,32 @@ class Me {
           profile == other.profile &&
           locks == other.locks &&
           signIn == other.signIn &&
+          mfa == other.mfa &&
+          hasTokens == other.hasTokens &&
           hasPicture == other.hasPicture &&
           presence == other.presence &&
           status == other.status &&
           hasStatuses == other.hasStatuses &&
           longestMessage == other.longestMessage &&
           server == other.server;
+}
+
+/// Whether signing in asks for a code from an authenticator app.
+enum Mfa {
+  /// The server does not offer it to this user.
+  unavailable,
+
+  /// The user can turn it on.
+  off,
+
+  /// The user can turn it off.
+  on_,
+
+  /// It is on, and the server wants it to stay on.
+  required_;
+
+  static Future<Mfa> default_() =>
+      RustLib.instance.api.crateApiRowsMfaDefault();
 }
 
 @freezed
