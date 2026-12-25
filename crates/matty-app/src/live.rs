@@ -6798,7 +6798,7 @@ pub(crate) mod tests {
 
         /// A page of what the server found for the search on screen in
         /// `live`, with no files.
-        pub(super) fn search(
+        pub(crate) fn search(
             live: &Live,
             page: u32,
             posts: impl Into<Arc<[ServerPost]>>,
