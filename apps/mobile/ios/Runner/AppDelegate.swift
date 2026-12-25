@@ -3,14 +3,182 @@ import UIKit
 
 @main
 @objc class AppDelegate: FlutterAppDelegate, FlutterImplicitEngineDelegate {
+  private let notifications = Notifications()
+
   override func application(
     _ application: UIApplication,
     didFinishLaunchingWithOptions launchOptions: [UIApplication.LaunchOptionsKey: Any]?
   ) -> Bool {
+    // Before this returns, or the notification that opened the app is lost.
+    UNUserNotificationCenter.current().delegate = notifications
     return super.application(application, didFinishLaunchingWithOptions: launchOptions)
   }
 
   func didInitializeImplicitFlutterEngine(_ engineBridge: FlutterImplicitEngineBridge) {
     GeneratedPluginRegistrant.register(with: engineBridge.pluginRegistry)
+    if let registrar = engineBridge.pluginRegistry.registrar(forPlugin: "Notifications") {
+      notifications.connect(registrar.messenger())
+    }
+  }
+
+  override func application(
+    _ application: UIApplication,
+    didRegisterForRemoteNotificationsWithDeviceToken deviceToken: Data
+  ) {
+    notifications.registered(deviceToken)
+  }
+
+  override func application(
+    _ application: UIApplication,
+    didFailToRegisterForRemoteNotificationsWithError error: Error
+  ) {
+    notifications.registered(nil)
+  }
+
+  override func application(
+    _ application: UIApplication,
+    didReceiveRemoteNotification userInfo: [AnyHashable: Any],
+    fetchCompletionHandler done: @escaping (UIBackgroundFetchResult) -> Void
+  ) {
+    notifications.readElsewhere(userInfo) { done(.noData) }
+  }
+}
+
+/// What lib/notifications.dart asks of the phone, and what it hears back.
+/// docs/notifications.md describes what a notification holds.
+final class Notifications: NSObject, UNUserNotificationCenterDelegate {
+  private let center = UNUserNotificationCenter.current()
+  private var channel: FlutterMethodChannel?
+  /// Answers once Apple has named this phone, or will not.
+  private var asked: [FlutterResult] = []
+  /// The one the user tapped, until the app takes it.
+  private var tapped: [String: Any]?
+  /// The account and the channel on screen, which stay quiet.
+  private var showing: [String: Any] = [:]
+  /// Who is signed in on this phone, once the app has said.
+  private var accounts: Set<String>?
+  /// Whether the app still wants notifications when the user has answered.
+  private var wanted = false
+
+  func connect(_ messenger: FlutterBinaryMessenger) {
+    let channel = FlutterMethodChannel(name: "matty/notifications", binaryMessenger: messenger)
+    channel.setMethodCallHandler { [weak self] call, answer in
+      self?.handle(call, answer)
+    }
+    self.channel = channel
+  }
+
+  private func handle(_ call: FlutterMethodCall, _ answer: @escaping FlutterResult) {
+    let arguments = call.arguments as? [String: Any] ?? [:]
+    switch call.method {
+    case "register":
+      wanted = true
+      // The system asks the user the first time only.
+      center.requestAuthorization(options: [.alert, .badge, .sound]) { allowed, _ in
+        DispatchQueue.main.async {
+          guard allowed, self.wanted else { return answer(nil) }
+          self.asked.append(answer)
+          UIApplication.shared.registerForRemoteNotifications()
+        }
+      }
+    case "unregister":
+      wanted = false
+      UIApplication.shared.unregisterForRemoteNotifications()
+      answer(nil)
+    case "accounts":
+      accounts = Set(arguments["keys"] as? [String] ?? [])
+      remove({ !self.isHere($0) }) { answer(nil) }
+    case "tapped":
+      answer(tapped)
+      tapped = nil
+    case "showing":
+      showing = arguments
+      remove({ Self.agree(arguments, $0) }) { answer(nil) }
+    case "badge":
+      UIApplication.shared.applicationIconBadgeNumber = arguments["count"] as? Int ?? 0
+      answer(nil)
+    default:
+      answer(FlutterMethodNotImplemented)
+    }
+  }
+
+  func registered(_ token: Data?) {
+    let answers = asked
+    asked = []
+    let named = token.map { token in
+      ["token": token.map { String(format: "%02x", $0) }.joined(), "sandbox": Self.sandbox]
+    }
+    answers.forEach { $0(named) }
+  }
+
+  /// Whether Apple's test service delivers to this build. Only one from the
+  /// App Store or TestFlight has no profile in it.
+  private static let sandbox: Bool = {
+    #if targetEnvironment(simulator)
+      return true
+    #else
+      guard
+        let path = Bundle.main.path(forResource: "embedded", ofType: "mobileprovision"),
+        let profile = try? String(contentsOfFile: path, encoding: .isoLatin1)
+      else { return false }
+      let environment = "<key>aps-environment</key>\\s*<string>development</string>"
+      return profile.range(of: environment, options: .regularExpression) != nil
+    #endif
+  }()
+
+  /// The user read a channel on another device.
+  func readElsewhere(_ userInfo: [AnyHashable: Any], done: @escaping () -> Void) {
+    guard let read = userInfo["matty"] as? [String: Any], read["read"] as? Bool == true else {
+      return done()
+    }
+    remove({ Self.agree(read, $0) }, done: done)
+  }
+
+  /// Takes the notifications off the phone that `isOver` picks.
+  private func remove(
+    _ isOver: @escaping ([AnyHashable: Any]) -> Bool, done: @escaping () -> Void
+  ) {
+    center.getDeliveredNotifications { delivered in
+      DispatchQueue.main.async {
+        let over = delivered.filter { isOver($0.request.content.userInfo) }
+        self.center.removeDeliveredNotifications(withIdentifiers: over.map(\.request.identifier))
+        done()
+      }
+    }
+  }
+
+  /// Whether a notification is from this channel, or this thread in it.
+  private static func agree(_ place: [String: Any], _ userInfo: [AnyHashable: Any]) -> Bool {
+    guard place["account"] is String, let from = userInfo["matty"] as? [String: Any]
+    else { return false }
+    return ["account", "channel", "root"].allSatisfy { key in
+      from[key] as? String ?? "" == place[key] as? String ?? ""
+    }
+  }
+
+  /// Whether a notification is for someone who is signed in here.
+  private func isHere(_ userInfo: [AnyHashable: Any]) -> Bool {
+    guard let accounts else { return true }
+    let account = (userInfo["matty"] as? [String: Any])?["account"] as? String
+    return account.map(accounts.contains) ?? false
+  }
+
+  func userNotificationCenter(
+    _ center: UNUserNotificationCenter,
+    willPresent notification: UNNotification,
+    withCompletionHandler show: @escaping (UNNotificationPresentationOptions) -> Void
+  ) {
+    let about = notification.request.content.userInfo
+    show(isHere(about) && !Self.agree(showing, about) ? [.banner, .list, .sound] : [])
+  }
+
+  func userNotificationCenter(
+    _ center: UNUserNotificationCenter,
+    didReceive response: UNNotificationResponse,
+    withCompletionHandler done: @escaping () -> Void
+  ) {
+    tapped = response.notification.request.content.userInfo["matty"] as? [String: Any]
+    channel?.invokeMethod("tapped", arguments: nil)
+    done()
   }
 }

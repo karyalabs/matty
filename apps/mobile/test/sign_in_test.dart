@@ -4,6 +4,7 @@ import 'dart:io';
 
 import 'package:flutter_secure_storage/flutter_secure_storage.dart';
 import 'package:flutter_test/flutter_test.dart';
+import 'package:flutter/foundation.dart';
 import 'package:flutter/services.dart';
 import 'package:flutter_web_auth_2_platform_interface/flutter_web_auth_2_platform_interface.dart';
 import 'package:material_ui/material_ui.dart';
@@ -526,6 +527,76 @@ void main() {
     core.dispose();
   });
 
+  testWidgets('notifications come here, lead to their message and stop', (tester) async {
+    debugDefaultTargetPlatformOverride = .iOS;
+    final phone = _Phone(tester);
+    await begin(tester);
+    server.notifies = true;
+    await findServer(tester);
+    await signIn(tester, 'ada', 'right');
+    await waitFor(tester, () => server.phone != null && core.loaded);
+    final key = core.accounts.open!;
+    expect(server.phone, {'token': 'c0ffee', 'sandbox': true, 'account': key});
+    expect(phone.asked('badge'), {'count': core.waiting});
+
+    // Tapped while another conversation is open.
+    await tester.tap(find.text('Design'));
+    await waitFor(tester, () => find.byType(Conversation).evaluate().isNotEmpty);
+    expect(phone.asked('showing'), {'account': key, 'channel': 'design', 'root': ''});
+    await phone.tap({'account': key, 'channel': 'hiring', 'root': '', 'post': 'note60'});
+    final message = find.textContaining('The candidate we all liked', findRichText: true);
+    await waitFor(tester, () => message.hitTestable().evaluate().isNotEmpty);
+    expect(phone.asked('showing'), {'account': key, 'channel': 'hiring', 'root': ''});
+    expect(find.byType(Conversation), findsOneWidget);
+
+    // Signing out where the server does not hear it.
+    server.keepsSessions = true;
+    unawaited(core.signOut());
+    await waitFor(tester, () => find.byType(ServerScreen).evaluate().isNotEmpty);
+    expect(phone.asked('accounts'), {'keys': <String>[]});
+    expect(phone.asked('badge'), {'count': 0});
+    expect(phone.calls.map((call) => call.method), contains('unregister'));
+    await waitFor(tester, () => core.accounts.isEnding);
+    server.keepsSessions = false;
+    unawaited(core.endSessions());
+    await waitFor(tester, () => !core.accounts.isEnding);
+    expect(server.signOuts, isPositive);
+    core.dispose();
+    debugDefaultTargetPlatformOverride = null;
+  });
+
+  testWidgets('someone who left before allowing notifications gets none', (tester) async {
+    debugDefaultTargetPlatformOverride = .iOS;
+    final phone = _Phone(tester)..allowed = Completer();
+    await begin(tester);
+    server.notifies = true;
+    await findServer(tester);
+    await signIn(tester, 'ada', 'right');
+    await waitFor(
+      tester,
+      () => phone.calls.any((call) => call.method == 'register') && shows('Design'),
+    );
+    unawaited(core.signOut());
+    await waitFor(tester, () => find.byType(ServerScreen).evaluate().isNotEmpty);
+    phone.allowed!.complete();
+    await waitFor(tester, () => server.signOuts > 0 && !core.accounts.isEnding);
+    expect(server.phone, isNull);
+    core.dispose();
+    debugDefaultTargetPlatformOverride = null;
+  });
+
+  testWidgets('nobody is asked about notifications that cannot come', (tester) async {
+    debugDefaultTargetPlatformOverride = .iOS;
+    final phone = _Phone(tester);
+    await begin(tester);
+    await findServer(tester);
+    await signIn(tester, 'ada', 'right');
+    await waitFor(tester, () => shows('Design') && core.loaded);
+    expect(phone.calls.map((call) => call.method), isNot(contains('register')));
+    core.dispose();
+    debugDefaultTargetPlatformOverride = null;
+  });
+
   testWidgets('links lead to pages, people, channels and messages', (tester) async {
     final opened = <String>[];
     UrlLauncherPlatform.instance = _Launcher(opened.add);
@@ -845,6 +916,38 @@ class _Folders(final String path) extends PathProviderPlatform with MockPlatform
 
   @override
   Future<String?> getApplicationCachePath() async => '$path/cache';
+}
+
+/// Stands in for the iPhone's side of notifications.
+class _Phone {
+  static const _channel = MethodChannel('matty/notifications');
+  final calls = <MethodCall>[];
+  final TestDefaultBinaryMessenger _messenger;
+  Map<String, String>? _tapped;
+
+  /// When the user allows notifications, if not at once.
+  Completer<void>? allowed;
+
+  _Phone(WidgetTester tester) : _messenger = tester.binding.defaultBinaryMessenger {
+    _messenger.setMockMethodCallHandler(_channel, (call) async {
+      calls.add(call);
+      if (call.method == 'register') await allowed?.future;
+      return switch (call.method) {
+        'register' => {'token': 'c0ffee', 'sandbox': true},
+        'tapped' => _tapped,
+        _ => null,
+      };
+    });
+  }
+
+  /// What it was last asked to do with [method].
+  Object? asked(String method) => calls.lastWhere((call) => call.method == method).arguments;
+
+  Future<void> tap(Map<String, String> notification) async {
+    _tapped = notification;
+    final call = _channel.codec.encodeMethodCall(const MethodCall('tapped'));
+    await _messenger.handlePlatformMessage(_channel.name, call, (_) {});
+  }
 }
 
 /// Stands in for the phone's browser sheet.

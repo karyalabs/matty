@@ -3,12 +3,13 @@
 //! choice: where a server has both kinds of account, it tries both.
 
 use matty_api::models::User;
-use matty_api::{ApiError, Client, Credentials, ProbeError, ServerCapabilities, SignedIn};
+use matty_api::{
+    ApiError, Client, Credentials, ProbeError, PushDevice, ServerCapabilities, SignedIn,
+};
 use serde::{Deserialize, Serialize};
 
 use crate::api::account::{AccountInfo, BrowserChoice, BrowserStart, ServerInfo, SignInAnswer};
-use crate::session::{Files, display_name};
-use crate::watch;
+use crate::session::display_name;
 
 /// The scheme the server's page hands a browser sign-in back with.
 const SCHEME: &str = "mattermost";
@@ -41,20 +42,52 @@ pub fn info(account: &str) -> Option<AccountInfo> {
     })
 }
 
-/// Signs out of an account that is not open.
-pub async fn leave(account: &str, files: &str, cache: &str) {
-    if let Some(info) = info(account) {
-        // Not before its engine has closed, as when the open one signs out.
-        watch::close(&info.key);
-        Files::new(&info.key, files, cache).forget();
-    }
-    let Ok(account) = serde_json::from_str::<Account>(account) else {
-        return;
+/// Ends an account's session on its server. False when the server did not
+/// answer, so it may go on.
+pub async fn end_session(account: &str) -> bool {
+    let Some(client) = client(account) else {
+        return true;
     };
-    if let Ok(client) = Client::new(&account.server) {
-        let client = client.with_token(account.token);
-        let _ = run(async move { client.logout().await }).await;
+    match run(async move { client.logout().await }).await {
+        Some(Ok(())) => true,
+        // It had ended before. The server names its own errors, unlike a proxy
+        // or a Wi-Fi sign-in page in between.
+        Some(Err(error)) => {
+            error.id().is_some() && matches!(error, ApiError::Server { status: 401, .. })
+        }
+        None => false,
     }
+}
+
+/// Whether the account's server passes notifications on to phones. `None` when
+/// it did not answer.
+pub async fn can_notify(account: &str) -> Option<bool> {
+    let client = client(account)?;
+    match run(async move { client.push_ready().await }).await? {
+        Ok(ready) => Some(ready),
+        Err(error) => error.is_not_found().then_some(false),
+    }
+}
+
+/// Has the server send the account's notifications to this phone.
+pub async fn notify_here(account: &str, token: String, sandbox: bool) -> bool {
+    let (Some(client), Some(info)) = (client(account), info(account)) else {
+        return false;
+    };
+    let device = PushDevice {
+        token,
+        sandbox,
+        account: info.key,
+    };
+    let sent = run(async move { client.set_push_device(&device).await }).await;
+    matches!(sent, Some(Ok(())))
+}
+
+/// Who asks an account's server.
+fn client(account: &str) -> Option<Client> {
+    let account: Account = serde_json::from_str(account).ok()?;
+    let client = Client::new(&account.server).ok()?;
+    Some(client.with_token(account.token))
 }
 
 /// Runs a request on the network thread.

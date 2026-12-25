@@ -122,6 +122,18 @@ class FakeServer._(final HttpServer _http, final bool _log) {
     'delete_at': 0,
   };
 
+  /// Matty's plugin is there, which passes notifications on.
+  bool notifies = false;
+
+  /// The phone it was told about last.
+  Map<String, Object?>? phone;
+
+  /// Signing out fails, as when the server is out of reach.
+  bool keepsSessions = false;
+
+  /// How often someone signed out.
+  int signOuts = 0;
+
   /// The server ended every session.
   bool ended = false;
 
@@ -465,6 +477,16 @@ class FakeServer._(final HttpServer _http, final bool _log) {
     final open = path == 'system/ping' || path == 'config/client' || path == 'license/client';
     if (!open && (ended || request.headers.value('Authorization') != 'Bearer secret')) {
       return refused(401, 'api.context.session_expired.app_error', 'Sign in again.');
+    }
+    if (path == 'users/logout') {
+      if (keepsSessions) return refused(503, 'none', 'Busy.');
+      signOuts++;
+      return (200, done);
+    }
+    if (path.startsWith('/plugins/dev.karyalabs.matty/api/v1/') && notifies) {
+      if (request.method == 'GET') return (200, {'ready': true});
+      phone = body! as Map<String, Object?>;
+      return (200, done);
     }
     final parts = path.replaceFirst('users/ada/', 'users/me/').split('/');
     return switch ((request.method, parts)) {

@@ -43,6 +43,15 @@ class Accounts {
   /// The key of the one shown.
   String? open;
 
+  /// Sessions someone signed out of and their server did not hear about yet,
+  /// with when that was.
+  final _ending = <String, DateTime>{};
+
+  /// Whether a server may still send notifications for an account that is not
+  /// on this phone any more. One that is gone for a week does not keep the
+  /// other accounts quiet for good.
+  bool get isEnding => _ending.values.any((since) => DateTime.now().difference(since).inDays < 7);
+
   SavedAccount? get current => all.where((account) => account.key == open).firstOrNull;
 
   Future<void> load() async {
@@ -67,7 +76,25 @@ class Accounts {
               SavedAccount(account, info, team: team, expired: expired),
       ];
     }
+    if (kept case {'ending': final Map<String, Object?> ending}) {
+      for (final MapEntry(key: account, value: since) in ending.entries) {
+        if (since is int) _ending[account] = .fromMillisecondsSinceEpoch(since);
+      }
+    }
     await _finishLeaving();
+  }
+
+  /// Ends the sessions that go on because their server could not be reached.
+  /// Whether it ended any.
+  Future<bool> endSessions() async {
+    var ended = false;
+    for (final account in [..._ending.keys]) {
+      if (!await rust.endSession(account: account)) continue;
+      _ending.remove(account);
+      await save();
+      ended = true;
+    }
+    return ended;
   }
 
   /// Whether the phone kept it.
@@ -76,8 +103,12 @@ class Accounts {
       for (final SavedAccount(:account, :team, :expired) in all)
         {'account': account, 'team': team, 'expired': expired},
     ];
+    final ending = _ending.map((account, since) => MapEntry(account, since.millisecondsSinceEpoch));
     try {
-      await keychain.write(key: _name, value: jsonEncode({'open': open, 'accounts': accounts}));
+      await keychain.write(
+        key: _name,
+        value: jsonEncode({'open': open, 'accounts': accounts, 'ending': ending}),
+      );
       return true;
     } on PlatformException {
       return false;
@@ -101,9 +132,11 @@ class Accounts {
   }
 
   /// Takes an account off the phone. What it kept there is deleted by whoever
-  /// ends the session, or else when the app starts next.
+  /// closes it, or else when the app starts next. [endSessions] ends the
+  /// session.
   Future<void> remove(SavedAccount account) async {
     all = [...all.where((other) => other != account)];
+    if (!account.expired) _ending[account.account] = DateTime.now();
     // First, so closing the app before the server answers does not undo it.
     try {
       await (await _mark(account.key)).create(recursive: true);
@@ -130,6 +163,10 @@ class Accounts {
     if (!left.existsSync()) return;
     for (final mark in left.listSync().whereType<File>()) {
       final key = mark.uri.pathSegments.last;
+      // The app was closed before it kept that this one is left.
+      for (final account in all.where((account) => account.key == key && !account.expired)) {
+        _ending[account.account] = .now();
+      }
       all = [...all.where((account) => account.key != key)];
       final gone = await rust.forgetAccount(key: key, files: files.path, cache: cache.path);
       if (await save() && gone) await mark.delete();

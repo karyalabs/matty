@@ -1,9 +1,11 @@
 import 'dart:async';
 
+import 'package:flutter/foundation.dart';
 import 'package:material_ui/material_ui.dart';
 
 import 'core.dart';
 import 'home.dart';
+import 'notifications.dart';
 import 'sign_in.dart';
 import 'src/rust/api/account.dart' as rust;
 import 'src/rust/frb_generated.dart';
@@ -28,6 +30,7 @@ class _MattyAppState extends State<MattyApp> {
   late final MattyCore _core;
   late final StreamSubscription<String> _failures;
   late final AppLifecycleListener _lifecycle;
+  Notifications? _notifications;
   Stage? _stage;
 
   @override
@@ -35,7 +38,15 @@ class _MattyAppState extends State<MattyApp> {
     super.initState();
     _core = Core.read(context)..addListener(_followStage);
     // The phone closes connections while the app is away.
-    _lifecycle = AppLifecycleListener(onShow: rust.resumed);
+    _lifecycle = AppLifecycleListener(
+      onShow: () {
+        rust.resumed();
+        _notifications?.resumed();
+      },
+    );
+    if (defaultTargetPlatform == .iOS) {
+      _notifications = Notifications(_core, _navigator)..start();
+    }
     _failures = _core.failures.stream.listen(
       (message) => _messenger.currentState!
         ..hideCurrentSnackBar()
@@ -56,6 +67,7 @@ class _MattyAppState extends State<MattyApp> {
   void dispose() {
     _core.removeListener(_followStage);
     _lifecycle.dispose();
+    _notifications?.dispose();
     _failures.cancel();
     super.dispose();
   }

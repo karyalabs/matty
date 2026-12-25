@@ -140,10 +140,17 @@ pub fn account_info(account: String) -> Option<AccountInfo> {
     account::info(&account)
 }
 
-/// Ends the session of an account that is not open, and deletes what the phone
-/// has of it. A server that does not answer is left to end it by itself.
-pub async fn leave_account(account: String, files: String, cache: String) {
-    account::leave(&account, &files, &cache).await;
+/// Ends an account's session on its server, also when that was done before.
+/// False when the server did not answer, so it may go on.
+pub async fn end_session(account: String) -> bool {
+    account::end_session(&account).await
+}
+
+/// Closes an account that is not open, and deletes what the phone has of it.
+/// Its session is left as it is.
+pub fn leave_account(key: String, files: String, cache: String) -> bool {
+    watch::close(&key);
+    forget_account(key, files, cache)
 }
 
 /// Deletes what the phone has of the account with this `key`. False when some
@@ -180,6 +187,19 @@ pub fn sign_out() {
     if let Some(session) = session::current() {
         session.sign_out();
     }
+}
+
+/// Whether an account's server passes notifications on to Matty, which takes a
+/// plugin there. Null when it did not answer.
+pub async fn can_notify(account: String) -> Option<bool> {
+    account::can_notify(&account).await
+}
+
+/// Has the server send an account's notifications to this phone, until its
+/// session ends. `token` is what Apple calls the phone, and `sandbox` whether
+/// its test service does. False when that did not work.
+pub async fn notify_here(account: String, token: String, sandbox: bool) -> bool {
+    account::notify_here(&account, token, sandbox).await
 }
 
 /// What is unread on an account that is not open.

@@ -24,6 +24,9 @@ enum Stage {
 /// Light, dark, or as the phone is, in the keychain.
 const _appearanceKey = 'appearance';
 
+/// A channel on screen, or the thread that [root] starts there.
+typedef Place = ({String channel, String root});
+
 /// The latest of everything Rust sent. It decides nothing: rows arrive ready
 /// to draw, and any screen that reads this is drawn again when they change.
 class MattyCore extends ChangeNotifier {
@@ -97,6 +100,9 @@ class MattyCore extends ChangeNotifier {
   /// How many screens show each channel or thread, by its id.
   final screens = <String, int>{};
 
+  /// The same in the order they were opened. The last one is on top.
+  final places = ValueNotifier(const <Place>[]);
+
   /// Channels that could not show the message asked for.
   final notShown = StreamController<String>.broadcast();
 
@@ -138,6 +144,7 @@ class MattyCore extends ChangeNotifier {
       // As the phone is, then.
     }
     await accounts.load();
+    unawaited(endSessions());
     if (accounts.open == Accounts.demo) return openDemo();
     await _openNext();
   }
@@ -205,6 +212,13 @@ class MattyCore extends ChangeNotifier {
     }
   }
 
+  /// How many messages wait for the user on every account, for the app's icon.
+  int get waiting => [
+    for (final team in teams) team.mentions,
+    for (final row in messages) row.mentions,
+    for (final other in elsewhere.values) other.mentions,
+  ].fold(0, (sum, mentions) => sum + mentions);
+
   /// How many messages mention the user on an account that is not open.
   int mentionsOn(SavedAccount account) => elsewhere[account.key]?.mentions ?? 0;
 
@@ -266,6 +280,13 @@ class MattyCore extends ChangeNotifier {
     rust.signOut();
     await until(() => !_leaving, const Duration(minutes: 1));
     _leaving = false;
+    // The engine did this already, unless the server was out of reach.
+    await endSessions();
+  }
+
+  /// Tries again to end the sessions that go on without this phone.
+  Future<void> endSessions() async {
+    if (await accounts.endSessions() && !_disposed) notifyListeners();
   }
 
   /// The same for an account that is not the one shown.
@@ -276,7 +297,8 @@ class MattyCore extends ChangeNotifier {
     unawaited(_watched.remove(account.key)?.cancel());
     notifyListeners();
     final (files, cache) = await appFolders();
-    await rust.leaveAccount(account: account.account, files: files.path, cache: cache.path);
+    await rust.leaveAccount(key: account.key, files: files.path, cache: cache.path);
+    await endSessions();
   }
 
   /// Drops everything about the workspace that was open.
@@ -642,6 +664,7 @@ class MattyCore extends ChangeNotifier {
     failures.close();
     notShown.close();
     linked.close();
+    // Not [places]: the conversations close after this and still leave it.
     super.dispose();
   }
 }

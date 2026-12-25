@@ -171,6 +171,7 @@ class _ConversationState extends State<Conversation> {
   bool _shown = false;
 
   late final MattyCore _core;
+  late final Place _place = (channel: widget.channel.id, root: widget.rootId);
   late final StreamSubscription<String> _failures;
 
   List<PostRow>? _posts;
@@ -194,6 +195,7 @@ class _ConversationState extends State<Conversation> {
     super.initState();
     _core = Core.read(context);
     _level = _core.screens[_isThread ? widget.rootId : widget.channel.id] ?? 1;
+    _core.places.value = [..._core.places.value, _place];
     if (_center != null) WidgetsBinding.instance.addPostFrameCallback((_) => _settle());
     // Something asked of the server failed. The new text stays, to try again.
     _failures = _core.failures.stream.listen((_) {
@@ -246,6 +248,7 @@ class _ConversationState extends State<Conversation> {
   @override
   void dispose() {
     _failures.cancel();
+    _core.places.value = [..._core.places.value]..remove(_place);
     _close(_core, widget.channel, widget.rootId);
     super.dispose();
   }

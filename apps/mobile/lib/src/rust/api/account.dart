@@ -59,14 +59,19 @@ Future<SignInAnswer> finishBrowser({
 AccountInfo? accountInfo({required String account}) =>
     RustLib.instance.api.crateApiAccountAccountInfo(account: account);
 
-/// Ends the session of an account that is not open, and deletes what the phone
-/// has of it. A server that does not answer is left to end it by itself.
-Future<void> leaveAccount({
-  required String account,
+/// Ends an account's session on its server, also when that was done before.
+/// False when the server did not answer, so it may go on.
+Future<bool> endSession({required String account}) =>
+    RustLib.instance.api.crateApiAccountEndSession(account: account);
+
+/// Closes an account that is not open, and deletes what the phone has of it.
+/// Its session is left as it is.
+Future<bool> leaveAccount({
+  required String key,
   required String files,
   required String cache,
 }) => RustLib.instance.api.crateApiAccountLeaveAccount(
-  account: account,
+  key: key,
   files: files,
   cache: cache,
 );
@@ -103,6 +108,24 @@ Stream<CoreEvent> openAccount({
 /// Ends the session here and on the server, and deletes what the phone has of
 /// the account. `CoreEvent::SignedOut` follows.
 Future<void> signOut() => RustLib.instance.api.crateApiAccountSignOut();
+
+/// Whether an account's server passes notifications on to Matty, which takes a
+/// plugin there. Null when it did not answer.
+Future<bool?> canNotify({required String account}) =>
+    RustLib.instance.api.crateApiAccountCanNotify(account: account);
+
+/// Has the server send an account's notifications to this phone, until its
+/// session ends. `token` is what Apple calls the phone, and `sandbox` whether
+/// its test service does. False when that did not work.
+Future<bool> notifyHere({
+  required String account,
+  required String token,
+  required bool sandbox,
+}) => RustLib.instance.api.crateApiAccountNotifyHere(
+  account: account,
+  token: token,
+  sandbox: sandbox,
+);
 
 /// Keeps an account that is not open connected, and says what is unread on it.
 /// The stream ends when it is opened, signed out or not watched any more.
