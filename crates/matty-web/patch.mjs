@@ -23,7 +23,7 @@ await import("./web/sw-patch.js");
 
 const WASM = /matty-web_bg-([0-9a-f]+)\.wasm/;
 // How long one patch may take to make. Similar builds take 5 to 10 seconds.
-const LIMIT = 60_000;
+const LIMIT = 45_000;
 
 // The patch from `old` to `now`, or null when it takes longer than `limit`.
 export function makePatch(old, now, limit = LIMIT) {
@@ -197,11 +197,16 @@ async function main() {
       console.log(`${source}: no patch: ${error.message}`);
     }
   }
-  if (!from.length) return;
+  if (!from.length) {
+    console.log("::warning::No patches: every returning browser downloads the whole app after this deploy.");
+    return;
+  }
   // Versions, not file names: sw.js keeps every app file the page names.
   const patches = { to: now.version, sha256: createHash("sha256").update(now.wasm).digest("hex"), from };
   const line = `    <script type="application/json" id="patches">${JSON.stringify(patches)}</script>\n  </head>`;
-  for (const folder of [app, dist]) await writeFile(new URL("index.html", folder), page.replace("  </head>", line));
+  const named = page.replace("  </head>", line);
+  if (named === page) throw new Error("index.html has no </head> line to name the patches before");
+  for (const folder of [app, dist]) await writeFile(new URL("index.html", folder), named);
 }
 
 if (process.argv[1] && import.meta.url === pathToFileURL(process.argv[1]).href) await main();
