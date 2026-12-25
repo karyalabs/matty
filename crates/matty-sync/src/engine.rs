@@ -43,6 +43,9 @@ const MAX_SINCE_BYTES: usize = 2 * 1024 * 1024;
 /// Most messages applied in one transaction, so a flood still publishes.
 const BATCH: usize = 512;
 
+/// How long nothing must happen before SQLite's memory is given back.
+const QUIET: Duration = Duration::from_secs(5);
+
 /// Where the signed-in user's id is kept, to publish from cache at launch.
 const ME_KEY: &str = "me";
 /// Whether Collapsed Reply Threads was on at the last load.
@@ -956,6 +959,8 @@ impl Engine {
         };
         let mut batch = Vec::with_capacity(BATCH);
         let mut results = Vec::new();
+        // Whether SQLite may hold pages it has read since the last quiet spell.
+        let mut holds_pages = true;
         loop {
             let mut dirty = Dirty::default();
             tokio::select! {
@@ -972,7 +977,15 @@ impl Engine {
                 _ = loaded_inbox.recv_many(&mut results, BATCH) => {
                     self.write_all(results.drain(..), &mut dirty);
                 }
+                () = matty_api::rt::sleep(QUIET), if holds_pages => {
+                    if let Err(error) = self.store.conn().release_memory() {
+                        tracing::warn!(%error, "could not release the cache's memory");
+                    }
+                    holds_pages = false;
+                    continue;
+                }
             }
+            holds_pages = true;
             self.publish(dirty);
         }
         if let Some(session) = self.session.take() {
@@ -1972,7 +1985,12 @@ impl Engine {
                 } => {
                     // `in:#channel`, `from:@person` and `from:Ada` read
                     // the way they were meant (#2186).
-                    let people = sidebar::all_users(&tx)?;
+                    // Only `from:` needs the people, all of the server's.
+                    let people = if terms.contains("from:") {
+                        sidebar::all_users(&tx)?
+                    } else {
+                        Vec::new()
+                    };
                     let tidied = search_terms::tidy(&terms, |name| {
                         search_terms::username_for(name, &people)
                     });
