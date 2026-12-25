@@ -43,6 +43,7 @@ const localAssets = flag("--assets");
 
 async function latestRelease() {
   const release = localRelease ? JSON.parse(await readFile(localRelease, "utf8")) : await fetchRelease();
+  if (release.draft || release.prerelease) throw new Error(`${release.tag_name} is not a stable release`);
   const files = {};
   for (const [kind, test] of Object.entries(KINDS)) {
     const asset = release.assets.find((a) => test(a.name));
