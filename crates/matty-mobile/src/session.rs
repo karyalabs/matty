@@ -291,6 +291,7 @@ fn open(
             edit_limit: None,
             is_admin: false,
             avatars_asked: HashMap::new(),
+            emoji_asked: HashMap::new(),
             synced_profile: SyncedProfile::default(),
             needs_mfa: false,
             offers_mfa: (false, false),
@@ -419,6 +420,18 @@ pub struct Session {
 }
 
 impl Session {
+    /// What the engine reports from now on.
+    #[cfg(test)]
+    pub fn reports(&self) -> async_channel::Receiver<ChangeSet> {
+        self.sync.subscribe()
+    }
+
+    /// Takes in `burst` as if the engine had just reported it, on this thread.
+    #[cfg(test)]
+    pub fn take(&self, burst: Vec<ChangeSet>) -> Vec<CoreEvent> {
+        lock(&self.state).apply(burst)
+    }
+
     pub fn sign_out(&self) {
         self.leaving.store(true, Ordering::Relaxed);
         self.send(Command::SignOut);
@@ -1227,6 +1240,7 @@ struct State {
     saved: HashSet<String>,
     /// The version of each picture that was asked for, when known.
     avatars_asked: HashMap<String, Option<i64>>,
+    emoji_asked: HashMap<String, i64>,
     synced_profile: SyncedProfile,
     /// The server offers multi-factor authentication, and it asks for it.
     offers_mfa: (bool, bool),
@@ -1480,11 +1494,15 @@ impl State {
                     for emoji in emoji.iter() {
                         self.custom_emoji
                             .insert(emoji.id.clone(), emoji.name.clone());
-                        self.sync.send(Command::LoadPicture {
-                            picture: Picture::Emoji,
-                            id: emoji.id.clone(),
-                            version: Some(emoji.update_at),
-                        });
+                        let version = Some(emoji.update_at);
+                        let asked = self.emoji_asked.insert(emoji.id.clone(), emoji.update_at);
+                        if asked != version {
+                            self.sync.send(Command::LoadPicture {
+                                picture: Picture::Emoji,
+                                id: emoji.id.clone(),
+                                version,
+                            });
+                        }
                     }
                     names = true;
                 }
@@ -1993,6 +2011,15 @@ impl State {
                         }
                         _ => {}
                     }
+                }
+                // Asked for again when the server next names it.
+                ChangeSet::Picture {
+                    picture: Picture::Emoji,
+                    id,
+                    image: None,
+                    version,
+                } if self.emoji_asked.get(&id) == Some(&version) => {
+                    self.emoji_asked.remove(&id);
                 }
                 ChangeSet::Upload { upload_id, state } => events.push(CoreEvent::Upload {
                     state: match state {

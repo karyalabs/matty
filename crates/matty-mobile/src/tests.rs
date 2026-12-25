@@ -4,10 +4,10 @@ use std::collections::HashSet;
 use std::sync::{Mutex, MutexGuard, PoisonError, mpsc};
 use std::time::Duration;
 
-use matty_api::models::Post;
+use matty_api::models::{Emoji, Post};
 use matty_markdown::ImageDimensions;
 use matty_notify::MentionKeys;
-use matty_sync::Command;
+use matty_sync::{ChangeSet, Command, Picture};
 
 use crate::api::rows::{
     ActivityKind, ActivityRow, ChannelKind, ChannelRow, ClearAfter, CoreEvent, LinkPlace, LinkStep,
@@ -349,6 +349,65 @@ fn custom_emoji_arrive_with_their_pictures() {
         CoreEvent::CustomEmoji { name, bytes } if name == "shipit" && !bytes.is_empty() => Some(()),
         _ => None,
     });
+}
+
+/// The engine names all emoji again with each connection and team shown.
+#[test]
+fn an_emojis_picture_is_loaded_once() {
+    let app = App::open();
+    app.channels();
+    let session = session::session();
+    let reports = session.reports();
+    session.send(Command::ShowCache);
+    let emoji = loop {
+        if let ChangeSet::CustomEmoji(emoji) = reports.recv_blocking().unwrap() {
+            break emoji;
+        }
+    };
+    assert!(!emoji.is_empty());
+    // How many pictures the engine is asked for when it names `emoji`.
+    let asked = |emoji: Vec<Emoji>| {
+        session.take(vec![ChangeSet::CustomEmoji(emoji.into())]);
+        // It answers in order, and this one at once.
+        session.send(Command::LoadPicture {
+            picture: Picture::TeamIcon,
+            id: "last".into(),
+            version: Some(0),
+        });
+        let mut pictures = 0;
+        loop {
+            match reports.recv_blocking().unwrap() {
+                ChangeSet::Picture {
+                    picture: Picture::Emoji,
+                    ..
+                } => pictures += 1,
+                ChangeSet::Picture {
+                    picture: Picture::TeamIcon,
+                    ..
+                } => return pictures,
+                _ => {}
+            }
+        }
+    };
+    // Those the reports above still brought.
+    asked(emoji.to_vec());
+    assert_eq!(asked(emoji.to_vec()), 0);
+
+    // This one is not in the demo, so it is asked for again after it failed.
+    let mut new = Emoji {
+        id: "new".into(),
+        ..emoji[0].clone()
+    };
+    assert_eq!(asked(vec![new.clone()]), 1);
+    session.take(vec![ChangeSet::Picture {
+        picture: Picture::Emoji,
+        id: new.id.clone(),
+        version: new.update_at,
+        image: None,
+    }]);
+    assert_eq!(asked(vec![new.clone()]), 1);
+    new.update_at += 1;
+    assert_eq!(asked(vec![new]), 1);
 }
 
 #[test]
