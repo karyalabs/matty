@@ -1020,8 +1020,12 @@ pub(crate) trait PostHost:
     fn card_channel(&self) -> Option<SharedString> {
         self.place_ids().map(|(channel, _)| channel)
     }
-    /// The user reacted with `emoji`, or its shortcode.
-    fn note_reaction(&self, _emoji: &str, _cx: &mut Context<Self>) {}
+    /// What you react with leads the hover bar's quick reactions (#679).
+    fn note_reaction(&self, emoji: &str, cx: &mut Context<Self>) {
+        if let Some(name) = crate::emoji::name_for(emoji) {
+            crate::emoji::record_pick(&name, cx);
+        }
+    }
     /// Notes that the menu of `post` opens, from its hover bar or not.
     fn note_menu(&mut self, _post: &Post, _from_bar: bool) {}
     /// A key only this view takes on the selected post; whether it did.
@@ -1755,6 +1759,8 @@ pub(crate) trait PostHost:
             return;
         };
         let body = post.body.clone();
+        // An edit still open goes, and its uploads with it.
+        self.cancel_edit(window, cx);
         let view = cx.weak_entity();
         let people = view.clone();
         let composer = edit_composer(
@@ -1815,9 +1821,10 @@ pub(crate) trait PostHost:
         let id = editing.post.clone();
         let removed = editing.removed.clone();
         let added = editing.added.uploads().to_vec();
-        if added.iter().any(|upload| !upload.is_ready()) {
-            // Files are still uploading: the editor stays open until they
-            // are up, or are removed.
+        if added.iter().any(|upload| !upload.is_ready()) || editing.added.has_queued() {
+            // Files are still uploading, or wait for the connection: the
+            // editor stays open until they are up, or are removed.
+            cx.emit(PostEvent::Notice(t!("chan-edit-uploading")).into());
             return;
         }
         let body: SharedString = text.trim().to_string().into();
@@ -1841,6 +1848,8 @@ pub(crate) trait PostHost:
         }
         if body.chars().count() > self.max_post_size() {
             // Too long to save: the editor keeps the text.
+            let max = self.max_post_size();
+            cx.emit(PostEvent::Notice(t!("chan-edit-too-long", max = max)).into());
             return;
         }
         // A waiting send takes the new text offline (#195); a sent one
@@ -2025,6 +2034,11 @@ pub(crate) trait PostHost:
     /// Sync could not reach the server for a file: it waits and uploads
     /// with the message once online (#195).
     fn set_upload_queued(&mut self, id: &str, window: &mut Window, cx: &mut Context<Self>) {
+        if let Some(editing) = self.editing.as_mut().filter(|edit| edit.added.has(id)) {
+            editing.added.set_queued(id);
+            self.notify_posts(cx);
+            return;
+        }
         if self.tray.set_queued(id) {
             self.send_queued(window, cx);
         }
@@ -2491,7 +2505,27 @@ pub(crate) trait PostHost:
             && let Some(post) = channel::latest_reactable(self.posts())
         {
             let id = post.id.clone();
-            if add != channel::has_my_reaction(post, &emoji) {
+            let changes = add != channel::has_my_reaction(post, &emoji);
+            let refused = if !self.may_react() {
+                Some(t!("chan-react-not-allowed"))
+            } else if !self.shows_newest() {
+                Some(t!("chan-react-not-newest"))
+            } else {
+                None
+            };
+            if let Some(refused) = refused {
+                cx.emit(PostEvent::Notice(refused).into());
+                return;
+            }
+            if changes {
+                let action = if add {
+                    "add reaction" // i18n-ignore: an offline key
+                } else {
+                    "remove reaction" // i18n-ignore: an offline key
+                };
+                if self.refused_offline(action, cx) {
+                    return;
+                }
                 self.toggle_reaction(id, emoji, cx);
             }
             self.clear_draft(window, cx);
@@ -2635,9 +2669,9 @@ pub(crate) trait PostHost:
         let sent = post.status == PostStatus::Sent;
         let act = match keystroke.key.as_str() {
             // Some keyboards report the capital with Shift.
-            "r" | "R" if modifiers.shift => Act::ThreadWindow,
+            "r" | "R" if modifiers.shift && sent => Act::ThreadWindow,
             "u" | "U" if modifiers.shift => Act::ReadToHere,
-            "r" => Act::Reply,
+            "r" if sent => Act::Reply,
             "e" if channel::editable_now(&post, cx) || waiting_to_send(&post, self.away) => {
                 self.selection = None;
                 Act::Edit
@@ -2649,10 +2683,17 @@ pub(crate) trait PostHost:
             "s" if sent => Act::Save,
             "u" if sent => Act::Unread,
             "f" if sent => Act::Forward,
-            "t" if post.replies.is_some() || place.at == post_menu::At::Thread => Act::Follow,
+            "t" if post.replies.is_some()
+                || post.follow_message.is_some()
+                || place.at == post_menu::At::Thread =>
+            {
+                Act::Follow
+            }
             "l" if sent => Act::CopyLink,
             "q" if place.write && channel::quotable(&post) => {
                 self.selection = None;
+                // Words picked for an earlier menu are not this quote.
+                self.menu_selection.clear();
                 Act::Quote
             }
             "w" => match crate::nudges::toggle_default(&post, &place.channel, cx) {

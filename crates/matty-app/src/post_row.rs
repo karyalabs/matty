@@ -404,6 +404,7 @@ pub(crate) fn post_message<H: PostHost>(
                 Button::new(element_id::<H>(&id, "join-meeting"))
                     .variant(ButtonVariant::Outline)
                     .size(ButtonSize::Sm)
+                    .aria_label(provider.join_label())
                     .child(
                         style::row(&theme, 1.5)
                             .child(glyph(

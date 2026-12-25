@@ -8,7 +8,7 @@
 //! check, and a check never shows it twice. The feed,
 //! signature and download checks live in `matty-update`.
 //!
-//! "Check for updates" (the app menu, Preferences > Advanced) checks at
+//! "Check for updates" (the app menu, Settings > General) checks at
 //! once and answers in a toast: up to date, downloading, failed, or the
 //! prompt itself, which then shows without waiting for the composers.
 
@@ -243,6 +243,8 @@ pub(crate) struct UpdatePrompt {
     /// `None` where this build cannot update itself.
     updater: Option<Updater>,
     ready: Option<Ready>,
+    /// The version the last prompt offered.
+    named: Option<Version>,
     prompted: bool,
     /// The prompt left the screen without updating, such as by "Later" or
     /// its close button, so the next check offers it again.
@@ -267,6 +269,7 @@ impl UpdatePrompt {
             toasts,
             updater: None,
             ready: None,
+            named: None,
             prompted: false,
             snoozed: false,
             deferral: Deferral::default(),
@@ -530,14 +533,16 @@ impl UpdatePrompt {
         false
     }
 
-    /// Puts the prompt on screen unless it is there from an earlier offer.
+    /// Puts the prompt on screen unless it is there from an earlier offer
+    /// of the same version.
     fn show_prompt(&mut self, cx: &mut Context<Self>) {
         let Some(ready) = self.ready.clone() else {
             return;
         };
-        if self.toasts.read(cx).contains(TOAST) {
+        if self.toasts.read(cx).contains(TOAST) && self.named.as_ref() == Some(&ready.version) {
             return;
         }
+        self.named = Some(ready.version.clone());
         let this = cx.weak_entity();
         let dismissed = this.clone();
         let notice = Notice::new(t!("update-ready"))
@@ -766,6 +771,32 @@ mod tests {
         check(cx);
         assert!(showing(cx));
     }
+
+    #[gpui_kit::test]
+    fn a_newer_update_takes_the_place_of_the_prompt_on_screen(cx: &mut TestAppContext) {
+        cx.update(crate::init_for_tests);
+        let (toasts, cx) = cx.add_window_view(|_, cx| ToastState::new(cx));
+        let prompt = cx.update(|_, cx| cx.new(|cx| UpdatePrompt::new(toasts.clone(), cx)));
+        let newer = Ready {
+            version: Version::new(0, 3, 0),
+            staged: None,
+        };
+        for update in [ready(), newer.clone()] {
+            cx.update(|_, cx| {
+                prompt.update(cx, |prompt, cx| {
+                    prompt.set_ready(update);
+                    prompt.offer_now(cx);
+                })
+            });
+            cx.run_until_parked();
+        }
+        let (named, snoozed) =
+            prompt.read_with(cx, |prompt, _| (prompt.named.clone(), prompt.snoozed));
+        assert_eq!(named, Some(newer.version));
+        assert!(!snoozed, "replaced, not put off");
+        assert!(cx.update(|_, cx| toasts.read(cx).contains(TOAST)));
+    }
+
     #[gpui_kit::test]
     fn check_for_updates_always_answers(cx: &mut TestAppContext) {
         cx.update(crate::init_for_tests);

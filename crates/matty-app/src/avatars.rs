@@ -220,7 +220,8 @@ pub fn image(user_id: &str, cx: &App) -> Option<Arc<Image>> {
 
 /// The user's picture as a file, for a notification on the platforms that
 /// show one beside the text: Linux and Windows read it from a path. It is
-/// written once per picture under the cache folder, and `None` until the
+/// written once per picture in the account's media folder, which goes on
+/// sign out, and `None` until the
 /// picture is up or when it is a format those platforms do not draw.
 #[cfg(any(target_os = "linux", target_os = "windows"))]
 pub fn notification_file(user_id: &str, cx: &App) -> Option<std::path::PathBuf> {
@@ -236,7 +237,8 @@ pub fn notification_file(user_id: &str, cx: &App) -> Option<std::path::PathBuf> 
     if user_id.is_empty() || !user_id.chars().all(|c| c.is_ascii_alphanumeric()) {
         return None;
     }
-    let dir = dirs::cache_dir()?.join("Matty").join("notifications"); // i18n-ignore: a folder
+    let account = crate::settings::get(cx).account.as_ref()?;
+    let dir = crate::live::media_dir(account)?.join("notifications"); // i18n-ignore: a folder
     let path = dir.join(format!("{user_id}-{}.{extension}", picture.id));
     if !path.exists() {
         std::fs::create_dir_all(&dir)
