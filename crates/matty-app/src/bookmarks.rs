@@ -17,6 +17,7 @@ use gpui_kit::{
     div, prelude::FluentBuilder as _, px,
 };
 use matty_api::models::{BookmarkKind, ChannelBookmark};
+use matty_sync::{MAX_BOOKMARK_NAME as MAX_NAME, bookmark_link};
 
 use crate::attachments::{Upload, UploadSource};
 use crate::confirm::Confirm;
@@ -39,8 +40,6 @@ use crate::ui::{
 
 /// The widest a bookmark's name shows before it is cut short.
 const MAX_CHIP_WIDTH: f32 = 200.;
-/// Mattermost's limit on a bookmark's name.
-const MAX_NAME: usize = 64;
 
 /// What a bookmark opens.
 #[derive(Clone, Debug, PartialEq, Eq)]
@@ -224,23 +223,6 @@ pub enum BarEvent {
     SaveFile(SharedString),
 }
 
-/// A link as typed, made whole: `example.com` becomes
-/// `https://example.com`. `None` when it is no web link.
-pub fn normalize_link(text: &str) -> Option<String> {
-    let text = text.trim();
-    if text.is_empty() || text.contains(char::is_whitespace) {
-        return None;
-    }
-    let full = if text.contains("://") {
-        text.to_owned()
-    } else {
-        format!("https://{text}")
-    };
-    let url = url::Url::parse(&full).ok()?;
-    (matches!(url.scheme(), "http" | "https") && url.host_str().is_some_and(|h| !h.is_empty()))
-        .then_some(full)
-}
-
 /// The add and edit dialog's body.
 pub struct BookmarkEditor {
     /// The bookmark being edited, or `None` when adding.
@@ -357,7 +339,7 @@ impl BookmarkEditor {
 
     fn values(&self, cx: &App) -> (String, Option<String>, String) {
         let name = self.name.read(cx).value().trim().to_owned();
-        let link = normalize_link(self.link.read(cx).value().as_ref());
+        let link = bookmark_link(self.link.read(cx).value().as_ref());
         let emoji = self
             .emoji
             .read(cx)
@@ -1354,21 +1336,6 @@ mod tests {
             events.borrow().last(),
             Some(&BarEvent::OpenLink("https://example.com/a".into()))
         );
-    }
-
-    #[test]
-    fn links_are_made_whole_or_refused() {
-        assert_eq!(
-            normalize_link("example.com/docs").as_deref(),
-            Some("https://example.com/docs")
-        );
-        assert_eq!(
-            normalize_link(" http://a.example ").as_deref(),
-            Some("http://a.example")
-        );
-        assert_eq!(normalize_link("not a link"), None);
-        assert_eq!(normalize_link("ftp://example.com"), None);
-        assert_eq!(normalize_link(""), None);
     }
 
     #[test]
