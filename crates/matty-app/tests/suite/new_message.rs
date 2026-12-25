@@ -25,8 +25,8 @@ fn shows_conversation_with(cx: &mut VisualTestContext, name: &str) -> bool {
 #[gpui_kit::test]
 fn clicking_a_person_opens_their_direct_message(cx: &mut gpui_kit::TestAppContext) {
     let mut cx = open_new_message(cx);
-    // The dialog avatar draws after the same name in the transcript.
-    cx.click_last("Lena Fischer");
+    // The dialog's avatar, which also says the person's presence.
+    cx.click_last("Lena Fischer, do not disturb");
     assert!(!cx.has("Search people"), "the dialog closed");
     assert!(shows_conversation_with(&mut cx, "Lena Fischer"));
 }
@@ -51,7 +51,7 @@ fn ticking_people_and_go_opens_their_group_message(cx: &mut gpui_kit::TestAppCon
     let mut below = seen
         .iter()
         .skip_while(|e| e.label() != Some("Search people"));
-    let sam = below.find(|e| e.label() == Some("Sam Okafor")).unwrap();
+    let sam = below.find(|e| e.label() == Some("Sam Okafor, away")).unwrap();
     cx.mouse(sam.bounds().center(), MouseButton::Left);
     assert!(cx.has("Search people"), "the row ticked Sam");
     assert!(cx.has("Remove Lena Fischer"), "Lena shows as picked");
