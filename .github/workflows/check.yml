@@ -168,7 +168,9 @@ jobs:
   # The required check: one name to wait on, green only when every job passed
   # (release-train runs only for release-train PRs).
   check:
-    if: ${{ !cancelled() }}
+    # A hosted run only fills the cache. GitHub drops its Mac job when no Mac
+    # is free, and that must not report Nightly as failing.
+    if: ${{ !cancelled() && !inputs.hosted }}
     needs: [linux, macos, deny, release-train]
     runs-on: ubuntu-latest
     timeout-minutes: 2
