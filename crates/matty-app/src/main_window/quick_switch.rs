@@ -266,6 +266,9 @@ impl MainWindow {
         channel: &SharedString,
         cx: &mut Context<Self>,
     ) {
+        if self.refused_offline("add members", cx) {
+            return;
+        }
         self.send(matty_sync::Request::AddMembers {
             channel_id: channel.to_string(),
             user_ids: vec![user.user_id.to_string()],
@@ -277,7 +280,7 @@ impl MainWindow {
             .row(channel)
             .map_or_else(|| "the channel".into(), |row| row.name.clone());
         self.show_notice(
-            format!("add-to.{}.{channel}", user.user_id),
+            "add-to-channel",
             crate::ui::toast::Notice::new(format!("Added {} to #{name}", user.display_name))
                 .timeout(std::time::Duration::from_secs(4)),
             cx,

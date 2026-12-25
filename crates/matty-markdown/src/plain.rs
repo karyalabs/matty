@@ -19,9 +19,15 @@ pub fn to_plain(document: &Document) -> String {
 /// spreadsheet: one line per row, a blank line between tables, tabs and
 /// line breaks inside a cell turned into spaces. `None` without a table.
 pub fn tables_tsv(document: &Document) -> Option<String> {
+    let tables = tables(document);
+    (!tables.is_empty()).then(|| tables.join("\n\n"))
+}
+
+/// Each table of [`tables_tsv`] by itself.
+pub fn tables(document: &Document) -> Vec<String> {
     let mut tables = Vec::new();
     collect_tables(&document.blocks, &mut tables);
-    (!tables.is_empty()).then(|| tables.join("\n\n"))
+    tables
 }
 
 /// The web addresses the message links to, in reading order and once
