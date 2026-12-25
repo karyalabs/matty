@@ -202,7 +202,22 @@ const CODE_HOSTS: &[&str] = &["github.com", "gitlab.com", "bitbucket.org", "code
 /// Whether a link's text, which reads as the site `shown`, is a file's name
 /// instead: `package.json`, but not `acme.com.json`. With an ending sites
 /// have too, only a link to a file of that name on a code host `real` is one.
+/// `release_notes.md` always is, and so is a method such as `client.connect()`.
 fn names_a_file(label: &str, shown: &str, url: &str, real: &str) -> bool {
+    // Nobody can own a domain with a `_` or `*` in its name. A site under a
+    // domain can have one: `my_team.github.io`.
+    let owned = |c: char| c.is_ascii_alphanumeric() || c == '-';
+    let domain = shown.rsplit('.').nth(1);
+    if domain.is_some_and(|name| !name.chars().all(owned)) {
+        return true;
+    }
+    let method = label.split_once("()").map(|(name, _)| name);
+    if method.is_some_and(|name| {
+        name.trim_start_matches(|c: char| !c.is_alphanumeric())
+            .eq_ignore_ascii_case(shown)
+    }) {
+        return true;
+    }
     let Some((name, ending)) = shown.split_once('.') else {
         return false;
     };
@@ -452,6 +467,8 @@ mod tests {
                 "https://github.com/acme/app/blob/main/README.md",
             ),
             ("Node.js", "https://nodejs.org/en"),
+            ("release_notes.md", link),
+            ("“client.connect()”,", link),
             ("report.pdf", "https://files.example.com/d/8f2a"),
         ] {
             assert_eq!(mismatch(label, link), None, "{label}");
@@ -469,6 +486,8 @@ mod tests {
             ("https://acme.rs", "https://elsewhere.example/acme.rs"),
             ("acme.rs/login", "https://elsewhere.example/acme.rs"),
             ("github.com", "https://elsewhere.example/github.com"),
+            ("my_team.acme.rs", link),
+            ("acme.rs/login()", link),
         ] {
             assert!(mismatch(label, link).is_some(), "{label}");
         }

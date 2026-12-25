@@ -426,6 +426,8 @@ mod thread_unread_tests;
 mod triage;
 #[cfg(test)]
 mod upload_tests;
+#[cfg(test)]
+mod urgent_words_tests;
 #[cfg(target_os = "windows")]
 pub(crate) mod window_geometry;
 
@@ -505,6 +507,8 @@ pub struct MainWindow {
     highlight_keywords: Entity<InputState>,
     /// Preferences' field for a new muted word (#1493).
     muted_words: Entity<InputState>,
+    /// Preferences' field for a new urgent word (#2047).
+    urgent_words: Entity<InputState>,
     /// The field that adds an issue-key link rule (#1507).
     link_rules: Entity<InputState>,
     category_rules: Entity<InputState>,
@@ -1428,6 +1432,11 @@ impl MainWindow {
             Self::add_muted_words,
             true,
         );
+        let urgent_words = field(
+            t!("prefs-urgent-words-placeholder"),
+            Self::add_urgent_words,
+            true,
+        );
         let link_rules = field(
             t!("prefs-link-rules-placeholder"),
             Self::add_link_rule,
@@ -1523,6 +1532,7 @@ impl MainWindow {
             keywords,
             highlight_keywords,
             muted_words,
+            urgent_words,
             link_rules,
             category_rules,
             mention_lists,
@@ -7771,6 +7781,7 @@ impl MainWindow {
         let app = AppState {
             dnd: self.holding_notifications(cx),
             dnd_allowed: DndAllowed::people(cx),
+            urgent_words: settings::get(cx).urgent_words.clone(),
             focused: window.is_window_active(),
             visible_channel: (!self.threads_open && !self.drafts_open)
                 .then(|| self.shown_channel(cx).map(|id| id.to_string()))

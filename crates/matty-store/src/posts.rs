@@ -155,13 +155,7 @@ pub fn insert_posts(conn: &Connection, posts: &[Post]) -> Result<()> {
         clear_files.execute([&post.id])?;
         if post.delete_at == 0 {
             for reaction in &post.metadata.reactions {
-                add_reaction(
-                    conn,
-                    &Reaction {
-                        post_id: post.id.clone(),
-                        ..reaction.clone()
-                    },
-                )?;
+                add_reaction(conn, reaction)?;
             }
             upsert_files(conn, &post.metadata.files)?;
         }
@@ -1129,11 +1123,14 @@ pub fn thread_team(conn: &Connection, thread_id: &str) -> Result<Option<String>>
 }
 
 /// Drops a channel's cached posts, with their reactions and files, before a
-/// fresh page replaces them. Posts still waiting in the outbox stay.
+/// fresh page replaces them. Posts still waiting in the outbox stay, and so
+/// do the first messages of followed threads: the Threads list leaves out a
+/// thread without one.
 pub fn clear_channel(conn: &Connection, channel_id: &str) -> Result<usize> {
     let removed = conn
         .prepare_cached(
             "DELETE FROM posts WHERE channel_id = ?1
+               AND id NOT IN (SELECT id FROM threads WHERE is_following = 1)
                AND id NOT IN (SELECT pending_post_id FROM outbox)",
         )?
         .execute([channel_id])?;
