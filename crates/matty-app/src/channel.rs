@@ -9447,6 +9447,7 @@ impl Render for ChannelView {
             cx,
         );
         let width = self.list_width.clone();
+        let pane_width = width.get();
         let view = cx.entity().downgrade();
         self.takes_drops(root.relative(), channel.writable(), cx)
             .on_prepaint(move |bounds, _, cx| {
@@ -9456,12 +9457,24 @@ impl Render for ChannelView {
                     view.update(cx, |this, cx| this.notify_posts(cx)).ok();
                 }
             })
-            .child(PanePart::draw(&mut self.above, cx, Self::render_above))
+            .child(PanePart::draw(
+                &mut self.above,
+                pane_width,
+                window,
+                cx,
+                Self::render_above,
+            ))
             .child(transcript_area(
                 body,
                 self.picker_open && self.picker_at.is_none(),
             ))
-            .child(PanePart::draw(&mut self.below, cx, Self::render_below))
+            .child(PanePart::draw(
+                &mut self.below,
+                pane_width,
+                window,
+                cx,
+                Self::render_below,
+            ))
             .children(overlay)
             .children(self.post_picker(window, cx))
             // The shared post menu; it opens at the pointer.

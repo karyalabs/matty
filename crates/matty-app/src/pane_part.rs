@@ -19,15 +19,20 @@ pub(crate) struct PanePart<T: 'static> {
     /// view isn't measured. `None` once that may have changed, to measure
     /// it again.
     height: Option<Pixels>,
+    /// How wide the window and the pane were then: text wraps to them.
+    widths: (Pixels, f32),
     _follow: [Subscription; 2],
 }
 
 impl<T: 'static> PanePart<T> {
     pub(crate) fn draw(
         slot: &mut Option<Entity<Self>>,
+        pane_width: f32,
+        window: &Window,
         cx: &mut Context<T>,
         build: fn(&mut T, &mut Window, &mut Context<T>) -> AnyElement,
     ) -> AnyElement {
+        let widths = (window.viewport_size().width, pane_width);
         let part = slot
             .get_or_insert_with(|| {
                 let owner = cx.entity();
@@ -35,6 +40,7 @@ impl<T: 'static> PanePart<T> {
                     owner: owner.downgrade(),
                     build,
                     height: None,
+                    widths,
                     _follow: [
                         cx.observe(&owner, |this: &mut Self, _, cx| this.changed(cx)),
                         // An animation in the part, asking for its next frame.
@@ -43,7 +49,12 @@ impl<T: 'static> PanePart<T> {
                 })
             })
             .clone();
-        let height = part.read(cx).height;
+        let height = part.update(cx, |part, _| {
+            if std::mem::replace(&mut part.widths, widths) != widths {
+                part.height = None;
+            }
+            part.height
+        });
         match height.filter(|_| !composer_box::sliding(cx)) {
             Some(height) => part
                 .cached(

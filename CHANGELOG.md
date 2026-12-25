@@ -9,10 +9,6 @@ Fixed, Removed.
 
 ## [Unreleased]
 
-### Changed
-
-- Scrolling and moving the pointer over messages take less work, which helps the web app most on a slow computer.
-
 ## [1.3.0] - 2026-12-24
 
 You can drag text into the message box, and move or copy it out of messages. The picture viewer zooms smoothly, and 100% is now a picture's actual size.
