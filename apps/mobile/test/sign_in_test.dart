@@ -569,6 +569,48 @@ void main() {
     core.dispose();
   });
 
+  testWidgets('a status and a profile say that the server does not answer', (tester) async {
+    await begin(tester);
+    await findServer(tester);
+    await signIn(tester, 'ada', 'right');
+    await waitFor(tester, () => shows('Town Square') && core.loaded);
+    await tester.tap(find.text('You'));
+    await tester.pumpAndSettle();
+    final silence = Completer<void>();
+    server.changing = silence.future;
+
+    Future<void> save() async {
+      bool canSave() => tester.widget<BarButton>(find.byType(BarButton)).onPressed != null;
+      await tester.tap(find.text('Save'));
+      await tester.pump(const Duration(seconds: 29));
+      expect(shows('The server did not answer. Try again.'), isFalse);
+      expect(canSave(), isFalse);
+      await tester.pump(const Duration(seconds: 2));
+      await tester.pumpAndSettle();
+      expect(shows('The server did not answer. Try again.'), isTrue);
+      expect(canSave(), isTrue);
+    }
+
+    await tester.tap(find.text('Set a status'));
+    await tester.pumpAndSettle();
+    await tester.enterText(find.byType(TextField), 'Reading');
+    await tester.pump();
+    await save();
+    expect(find.widgetWithText(TextField, 'Reading'), findsOneWidget);
+    await tester.pageBack();
+    await tester.pumpAndSettle();
+    ScaffoldMessenger.of(tester.element(find.text('Edit profile'))).removeCurrentSnackBar();
+    await tester.pumpAndSettle();
+
+    await tester.tap(find.text('Edit profile'));
+    await tester.pumpAndSettle();
+    await tester.enterText(find.byType(TextField).at(2), 'Countess');
+    await save();
+    expect(find.widgetWithText(TextField, 'Countess'), findsOneWidget);
+    silence.complete();
+    core.dispose();
+  });
+
   testWidgets('the licenses of the Rust parts are listed', (tester) async {
     final entries = await tester.runAsync(() => rustLicenses().toList());
     final crates = {for (final entry in entries!) ...entry.packages};

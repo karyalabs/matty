@@ -553,6 +553,9 @@ class FakeServer._(final HttpServer _http, final bool _log) {
   final commands = <Map<String, Object?>>[];
   Future<void>? running;
 
+  /// What Ada changes about herself is not answered before this.
+  Future<void>? changing;
+
   /// What the server knows of slash commands beside Mattermost's own, with what
   /// goes after them.
   static const _commands = {
@@ -824,6 +827,7 @@ class FakeServer._(final HttpServer _http, final bool _log) {
         : int.tryParse(sent);
     if (path.endsWith('/posts/unread')) await messages;
     if (path.endsWith('commands/execute')) await running;
+    if (path.endsWith('status/custom') || path.endsWith('/patch')) await changing;
     if (path.endsWith('users/autocomplete')) await looking;
     final (status, answer) = _route(request, path, body);
     if (_log) stdout.writeln('$status ${request.method} ${request.uri}');

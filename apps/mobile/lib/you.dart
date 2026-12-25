@@ -165,9 +165,10 @@ StatusLine? _notEnded(StatusLine? status) => switch (status) {
   final status => status,
 };
 
-/// Waits until [done], or until the server refuses what was sent to it. False
-/// when it did not happen.
+/// Waits until [done], or until the server refuses what was sent to it, and
+/// says so when it does not answer. False when it did not happen.
 Future<bool> _answered(MattyCore core, bool Function() done, Duration patience) async {
+  final workspace = core.workspace;
   var failed = false;
   final failures = core.failures.stream.listen((_) {
     failed = true;
@@ -175,7 +176,11 @@ Future<bool> _answered(MattyCore core, bool Function() done, Duration patience) 
   });
   await core.until(() => failed || done(), patience);
   unawaited(failures.cancel());
-  return done();
+  if (done()) return true;
+  if (!failed && core.workspace == workspace) {
+    core.failures.add('The server did not answer. Try again.');
+  }
+  return false;
 }
 
 /// The custom status, or what sets one.
