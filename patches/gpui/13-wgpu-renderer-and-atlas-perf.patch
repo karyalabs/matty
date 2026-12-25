@@ -17,7 +17,7 @@ index 08d31698157e629155d1c77bb7aba5aaf6b7f01e..852ad37656362d016143d29c02a8709f
  
  fn load_underline(instance_id: u32) -> Underline {
 diff --git a/crates/gpui_renderer_wgpu/src/wgpu_atlas.rs b/crates/gpui_renderer_wgpu/src/wgpu_atlas.rs
-index 9fb74babfb58cfc55d5bc2b52fc260da49bc901d..bb9eeaa6850889f827a907d652b37a57be15f19d 100644
+index 9fb74babfb58cfc55d5bc2b52fc260da49bc901d..fbecae8be58ee31599fdf2277a6e4aafeaea541c 100644
 --- a/crates/gpui_renderer_wgpu/src/wgpu_atlas.rs
 +++ b/crates/gpui_renderer_wgpu/src/wgpu_atlas.rs
 @@ -471,6 +471,8 @@ impl WgpuAtlasTextures {
@@ -37,7 +37,7 @@ index 9fb74babfb58cfc55d5bc2b52fc260da49bc901d..bb9eeaa6850889f827a907d652b37a57
              live_atlas_keys: 0,
          };
  
-@@ -522,35 +525,81 @@ impl WgpuAtlasTextures {
+@@ -522,35 +525,89 @@ impl WgpuAtlasTextures {
      }
  
      fn flush_uploads(&mut self) {
@@ -80,6 +80,7 @@ index 9fb74babfb58cfc55d5bc2b52fc260da49bc901d..bb9eeaa6850889f827a907d652b37a57
 +            let bpp = texture.bytes_per_pixel() as usize;
 +            if let Some(cpu_data) = texture.cpu_data.as_mut() {
 +                let tex_width = texture.texture.width();
++                let tex_height = texture.texture.height();
 +                let row_stride = tex_width as usize * bpp;
 +                let mut intervals = Vec::<(u32, u32)>::with_capacity(uploads.len());
 +                for upload in &uploads {
@@ -87,6 +88,10 @@ index 9fb74babfb58cfc55d5bc2b52fc260da49bc901d..bb9eeaa6850889f827a907d652b37a57
 +                    let y = upload.bounds.origin.y.0 as usize;
 +                    let w = upload.bounds.size.width.0 as usize;
 +                    let h = upload.bounds.size.height.0 as usize;
++                    if w == 0 || h == 0 || x + w > tex_width as usize || y + h > tex_height as usize
++                    {
++                        continue;
++                    }
 +                    let src_row_bytes = w * bpp;
 +                    for row in 0..h {
 +                        let dst_start = (y + row) * row_stride + x * bpp;
@@ -97,6 +102,9 @@ index 9fb74babfb58cfc55d5bc2b52fc260da49bc901d..bb9eeaa6850889f827a907d652b37a57
 +                        }
 +                    }
 +                    intervals.push((y as u32, (y + h) as u32));
++                }
++                if intervals.is_empty() {
++                    continue;
 +                }
 +                if uploads.len() == 1 {
 +                    let upload = &uploads[0];
@@ -145,7 +153,7 @@ index 9fb74babfb58cfc55d5bc2b52fc260da49bc901d..bb9eeaa6850889f827a907d652b37a57
          }
      }
  }
-@@ -591,6 +640,13 @@ impl WgpuAtlasStorage {
+@@ -591,6 +648,13 @@ impl WgpuAtlasStorage {
              .and_then(|t| t.as_ref())
      }
  
@@ -159,7 +167,7 @@ index 9fb74babfb58cfc55d5bc2b52fc260da49bc901d..bb9eeaa6850889f827a907d652b37a57
      fn has_live_textures(&self) -> bool {
          self.monochrome_textures
              .textures
-@@ -615,6 +671,7 @@ struct WgpuAtlasTexture {
+@@ -615,6 +679,7 @@ struct WgpuAtlasTexture {
      texture: wgpu::Texture,
      view: wgpu::TextureView,
      format: wgpu::TextureFormat,
@@ -167,7 +175,7 @@ index 9fb74babfb58cfc55d5bc2b52fc260da49bc901d..bb9eeaa6850889f827a907d652b37a57
      live_atlas_keys: u32,
  }
  
-@@ -637,6 +694,33 @@ impl WgpuAtlasTexture {
+@@ -637,6 +702,33 @@ impl WgpuAtlasTexture {
          Some(tile)
      }
  
@@ -201,7 +209,7 @@ index 9fb74babfb58cfc55d5bc2b52fc260da49bc901d..bb9eeaa6850889f827a907d652b37a57
      fn bytes_per_pixel(&self) -> u8 {
          match self.format {
              wgpu::TextureFormat::R8Unorm => 1,
-@@ -1101,4 +1185,54 @@ mod tests {
+@@ -1101,4 +1193,54 @@ mod tests {
          assert!(!atlas.take_glyphs_invalidated());
          Ok(())
      }
