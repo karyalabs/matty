@@ -1469,7 +1469,7 @@ impl Engine {
                     };
                     let now = posts::now_ms();
                     let pending_post_id = if pending_post_id.is_empty() {
-                        format!("{me}:{now}")
+                        outbox::pending_id(&tx, &me, now)?
                     } else {
                         pending_post_id
                     };
@@ -2198,7 +2198,7 @@ impl Engine {
                     };
                     let now = posts::now_ms();
                     let outgoing = Outgoing {
-                        pending_post_id: format!("{me}:{now}"),
+                        pending_post_id: outbox::pending_id(&tx, &me, now)?,
                         channel_id: post.channel_id,
                         root_id: post.root_id,
                         message: post.message,
@@ -3288,6 +3288,8 @@ impl Engine {
             dirty.direct.push(history.change(&channel_id, true));
             return Ok(());
         };
+        // Not the roots of the page's replies, which come along however old.
+        let oldest = list.ordered().map(|post| post.create_at).min();
         let fetched: Vec<_> = list.posts.into_values().collect();
         let mut latest = false;
         match (&page, history.anchor.as_mut()) {
@@ -3295,16 +3297,15 @@ impl Engine {
                 history.at_start = list.prev_post_id.is_empty();
                 match anchor {
                     Some((from, _)) => {
-                        *from = fetched.iter().map(|p| p.create_at).fold(*from, i64::min);
+                        *from = oldest.map_or(*from, |oldest| oldest.min(*from));
                     }
                     None => {
                         history.extra += list.order.len();
                         // The page joins the latest posts, reaching below
                         // a given-up jump's leftovers it overlaps.
-                        if let (Some(floor), Some(oldest)) = (
-                            self.floors.get_mut(&channel_id),
-                            fetched.iter().map(|p| p.create_at).min(),
-                        ) {
+                        if let (Some(floor), Some(oldest)) =
+                            (self.floors.get_mut(&channel_id), oldest)
+                        {
                             *floor = (*floor).min(oldest - 1);
                         }
                     }
@@ -3625,10 +3626,11 @@ impl Engine {
                         root_id,
                     });
                 }
+                let page = before.ordered().chain(after.ordered());
+                let from = page.map(|p| p.create_at).fold(post.create_at, i64::min);
                 let mut fetched = vec![post];
                 fetched.extend(before.posts.into_values());
                 fetched.extend(after.posts.into_values());
-                let from = fetched.iter().map(|p| p.create_at).min().unwrap_or(0);
                 let to = fetched.iter().map(|p| p.create_at).max().unwrap_or(0);
                 history.at_start = before.prev_post_id.is_empty();
                 history.anchor = Some((from, to));
@@ -3720,8 +3722,9 @@ impl Engine {
                 // snapshot leaves them out until an older page reaches them.
                 let joins = list.prev_post_id.is_empty()
                     || posts::exists(self.store.conn(), &list.prev_post_id)?;
+                let oldest = list.ordered().map(|post| post.create_at).min();
                 let fetched: Vec<_> = list.posts.into_values().collect();
-                if !joins && let Some(oldest) = fetched.iter().map(|p| p.create_at).min() {
+                if !joins && let Some(oldest) = oldest {
                     let floor = self.floors.entry(channel_id.clone()).or_insert(oldest - 1);
                     *floor = (*floor).max(oldest - 1);
                 }

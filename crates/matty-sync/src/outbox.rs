@@ -11,6 +11,19 @@ use tokio::sync::mpsc::UnboundedSender;
 use crate::engine::Dirty;
 use crate::load::Loaded;
 
+/// An id for a send made at `now`, moved on past the ids of sends made in the
+/// same millisecond.
+pub(crate) fn pending_id(conn: &Connection, me: &str, now: i64) -> Result<String, StoreError> {
+    let mut at = now;
+    loop {
+        let id = format!("{me}:{at}");
+        if outbox::get(conn, &id)?.is_none() {
+            return Ok(id);
+        }
+        at += 1;
+    }
+}
+
 /// Queues a send and writes its optimistic row, just after the channel's
 /// newest post so it shows at the bottom.
 pub(crate) fn queue(

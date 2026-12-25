@@ -560,3 +560,18 @@ async fn a_send_the_database_could_not_store_is_tried_again() {
     let posted = async || common::times_asked(&server, "/api/v4/posts").await == 1;
     assert!(common::until(posted).await);
 }
+
+/// Sends without an id of their own that are asked for at the same moment
+/// all go.
+#[tokio::test(flavor = "multi_thread")]
+async fn sends_in_the_same_millisecond_are_all_sent() {
+    let server = server().await;
+    on(&server, "POST", "posts")
+        .answer(Echo(Duration::ZERO))
+        .await;
+    let (sync, _changes) = connected(&server).await;
+    for i in 0..20 {
+        sync.send(post_in("c1", "", &format!("message {i}")));
+    }
+    assert!(common::until(async || sent(&server).await.len() == 20).await);
+}
