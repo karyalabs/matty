@@ -434,7 +434,7 @@ async fn a_lost_send_is_not_mistaken_for_the_same_text_before_it() {
     let (sync, changes) = connected(&server).await;
     sync.send(send());
     sync.send(post_in("c1", "me:2", "hello"));
-    next(&changes, |c| window(c) == ["second", "first"]).await;
+    next(&changes, |c| window(c) == ["first", "second"]).await;
     assert_eq!(post_requests(&server).await, 3);
 }
 
