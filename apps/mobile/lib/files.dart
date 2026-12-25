@@ -13,11 +13,13 @@ import 'package:url_launcher/url_launcher.dart';
 import 'conversation.dart';
 import 'core.dart';
 import 'dates.dart';
+import 'form.dart';
 import 'integrations.dart';
 import 'links.dart';
 import 'message.dart';
 import 'parts.dart';
 import 'priority.dart';
+import 'text_file.dart';
 import 'gifs.dart';
 import 'src/rust/api/attachments.dart';
 import 'src/rust/api/rows.dart';
@@ -218,12 +220,24 @@ String _nameFor(String name, List<String> others) {
   return taken == 0 ? '$what.$kind' : '$what ${taken + 1}.$kind';
 }
 
-/// Opens a file in the phone's own viewer, after fetching it.
+/// Opens a file after fetching it: text here, and anything else in the phone's
+/// own viewer.
 Future<void> openFile(BuildContext context, String id, String name) async {
   final core = Core.read(context);
   final path = await core.download(id, name);
   // Whoever left the screen while it came does not want it anymore.
   if (path == null || !context.mounted) return;
+  final text = await readTextFile(path: path, name: name);
+  if (!context.mounted) return;
+  if (text != null) {
+    await Navigator.push(
+      context,
+      MaterialPageRoute<void>(
+        builder: (_) => TextFileScreen(text, name: name, onShare: (at) => _share(at, id, name)),
+      ),
+    );
+    return;
+  }
   final opened = await OpenFilex.open(path);
   if (opened.type != .done) core.failures.add('Your phone has no app that opens this file.');
 }
@@ -281,6 +295,7 @@ class const AttachedFiles(
   super.key,
   required final ValueChanged<Attachment> onRetry,
   required final ValueChanged<Attachment> onDetach,
+  required final void Function(Attachment file, String name) onRename,
 }) extends StatelessWidget {
   @override
   Widget build(BuildContext context) => Align(
@@ -308,7 +323,20 @@ class const AttachedFiles(
       container: true,
       child: InkWell(
         customBorder: _box,
-        onTap: failed == null ? null : () => onRetry(file),
+        onTap: switch (failed) {
+          null when file.path.isEmpty => null,
+          null => () async {
+            final name = await Navigator.push(
+              context,
+              MaterialPageRoute<String>(
+                fullscreenDialog: true,
+                builder: (_) => _RenameScreen(file.name),
+              ),
+            );
+            if (name != null) onRename(file, name);
+          },
+          _ => () => onRetry(file),
+        },
         child: Ink(
           width: 240,
           decoration: ShapeDecoration(color: colors.surfaceContainer, shape: _box),
@@ -387,6 +415,64 @@ class const AttachedFiles(
       ),
     );
   }
+}
+
+/// Asks for another name for a file.
+class const _RenameScreen(final String name) extends StatefulWidget {
+  @override
+  State<_RenameScreen> createState() => _RenameScreenState();
+}
+
+class _RenameScreenState extends State<_RenameScreen> {
+  // Its ending stays, so it is not there to type over.
+  late final _name = TextEditingController(text: _withoutEnding(widget.name));
+
+  static String _withoutEnding(String name) => switch (name.lastIndexOf('.')) {
+    <= 0 => name,
+    final dot => name.substring(0, dot),
+  };
+
+  @override
+  void initState() {
+    super.initState();
+    _name.selection = TextSelection(baseOffset: 0, extentOffset: _name.text.length);
+  }
+
+  @override
+  void dispose() {
+    _name.dispose();
+    super.dispose();
+  }
+
+  void _save() => Navigator.pop(context, renamedFile(old: widget.name, typed: _name.text));
+
+  @override
+  Widget build(BuildContext context) => ValueListenableBuilder(
+    valueListenable: _name,
+    builder: (context, value, _) {
+      final fits = renamedFile(old: widget.name, typed: value.text) != null;
+      return Screen(
+        appBar: AppBar(
+          titleSpacing: 0,
+          title: const Text('Rename file'),
+          bottom: const BarLine(),
+          actions: [BarButton('Save', onPressed: fits ? _save : null)],
+        ),
+        body: ListView(
+          padding: const .all(16),
+          children: [
+            LabeledField(
+              label: 'Name',
+              controller: _name,
+              autofocus: true,
+              action: .done,
+              onSubmitted: fits ? _save : () => Navigator.pop(context),
+            ),
+          ],
+        ),
+      );
+    },
+  );
 }
 
 /// A file under a message. A tap opens it.

@@ -26,6 +26,7 @@ mod download;
 mod engine;
 pub mod ephemeral;
 mod events;
+pub mod file_text;
 pub mod forward;
 pub mod groups;
 pub mod invites;

@@ -1176,6 +1176,19 @@ class MattyCore extends ChangeNotifier {
     }
   }
 
+  /// Gives a file another name. The server names a file as it comes, so it
+  /// goes there again.
+  void rename(String channelId, String rootId, Attachment file, String name) {
+    final files = _attached[(channelId, rootId)];
+    final at = files?.indexOf(file) ?? -1;
+    if (at < 0) return;
+    if (file.state is Transfer_Moving) rust.cancelUpload(id: file.id);
+    final renamed = Attachment(id: 'upload-${_uploads++}', path: file.path, name: name);
+    files![at] = renamed;
+    notifyListeners();
+    unawaited(upload(channelId, renamed));
+  }
+
   /// Takes a file off the message.
   void detach(String channelId, String rootId, Attachment file) {
     _attached[(channelId, rootId)]?.remove(file);

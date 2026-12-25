@@ -589,7 +589,7 @@ class const Blocks(final List<RichBlock> blocks, {super.key}) extends StatelessW
         child: SingleChildScrollView(
           scrollDirection: .horizontal,
           padding: const .all(12),
-          child: Text(code, style: _mono.copyWith(fontSize: 13)),
+          child: Text(code, style: mono.copyWith(fontSize: 13)),
         ),
       ),
       RichBlock_Quote(:final blocks) => Container(
@@ -613,7 +613,8 @@ class const Blocks(final List<RichBlock> blocks, {super.key}) extends StatelessW
       RichBlock_Table(:final rows) => SingleChildScrollView(
         scrollDirection: .horizontal,
         child: Table(
-          defaultColumnWidth: const IntrinsicColumnWidth(),
+          // Long words in a cell break instead of taking the table away.
+          defaultColumnWidth: const MinColumnWidth(IntrinsicColumnWidth(), FixedColumnWidth(280)),
           border: .all(color: colors.outlineVariant),
           children: [
             for (final (index, row) in rows.indexed)
@@ -688,7 +689,8 @@ List<TextSpan> emojiSized(String text, TextStyle style, {GestureRecognizer? reco
   return spans;
 }
 
-const _mono = TextStyle(fontFamily: 'Menlo', fontFamilyFallback: ['Roboto Mono', 'monospace']);
+/// Code in a message or a file.
+const mono = TextStyle(fontFamily: 'Menlo', fontFamilyFallback: ['Roboto Mono', 'monospace']);
 
 /// Runs of styled text, with links to tap and custom emoji in line.
 class const SpanText(final List<Span> spans, {super.key, final int? maxLines})
@@ -743,7 +745,7 @@ class _SpanTextState extends State<SpanText> {
                     null => null,
                   },
                 ),
-                style: (span.code ? _mono : const TextStyle()).copyWith(
+                style: (span.code ? mono : const TextStyle()).copyWith(
                   fontSize: span.code ? 14 : null,
                   fontWeight: span.bold ? .w700 : (span.mention ? .w600 : null),
                   fontStyle: span.italic ? .italic : null,

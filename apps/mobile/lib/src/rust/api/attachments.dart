@@ -7,7 +7,10 @@ import '../frb_generated.dart';
 
 import 'package:flutter_rust_bridge/flutter_rust_bridge_for_generated.dart';
 
-// These function are ignored because they are on traits that is not defined in current crate (put an empty `#[frb]` on it to unignore): `assert_fields_are_eq`, `assert_fields_are_eq`, `assert_fields_are_eq`, `clone`, `clone`, `clone`, `eq`, `eq`, `eq`, `fmt`, `fmt`, `fmt`
+import 'rows.dart';
+
+// These functions are ignored because they are not marked as `pub`: `text_file`
+// These function are ignored because they are on traits that is not defined in current crate (put an empty `#[frb]` on it to unignore): `assert_fields_are_eq`, `assert_fields_are_eq`, `assert_fields_are_eq`, `clone`, `clone`, `clone`, `clone`, `eq`, `eq`, `eq`, `eq`, `fmt`, `fmt`, `fmt`, `fmt`
 
 /// What the server takes, or Mattermost's own limits until it says.
 FileLimits fileLimits() => RustLib.instance.api.crateApiAttachmentsFileLimits();
@@ -18,6 +21,18 @@ Admitted admitFiles({required List<NewFile> files, required int held}) =>
       files: files,
       held: held,
     );
+
+/// Reads a file the phone has. None for one that another app shows better.
+Future<TextFile?> readTextFile({required String path, required String name}) =>
+    RustLib.instance.api.crateApiAttachmentsReadTextFile(
+      path: path,
+      name: name,
+    );
+
+/// What a file called `old` becomes when the user types `typed`. It keeps its
+/// ending. None when that changes nothing.
+String? renamedFile({required String old, required String typed}) =>
+    RustLib.instance.api.crateApiAttachmentsRenamedFile(old: old, typed: typed);
 
 /// What came of adding files to a message.
 class Admitted {
@@ -83,4 +98,50 @@ class NewFile {
           runtimeType == other.runtimeType &&
           name == other.name &&
           size == other.size;
+}
+
+/// A text or code file, to read here.
+class TextFile {
+  /// The file as it is, or its start.
+  final String source;
+
+  /// Whether its lines are prose, which may break anywhere.
+  final bool prose;
+
+  /// Why that is not all of it.
+  final String? sourceNote;
+
+  /// What it stands for: a table, laid out JSON or formatted text. Empty
+  /// when it is only what it is.
+  final List<RichBlock> shown;
+
+  /// Why that is not all of it.
+  final String? shownNote;
+
+  const TextFile({
+    required this.source,
+    required this.prose,
+    this.sourceNote,
+    required this.shown,
+    this.shownNote,
+  });
+
+  @override
+  int get hashCode =>
+      source.hashCode ^
+      prose.hashCode ^
+      sourceNote.hashCode ^
+      shown.hashCode ^
+      shownNote.hashCode;
+
+  @override
+  bool operator ==(Object other) =>
+      identical(this, other) ||
+      other is TextFile &&
+          runtimeType == other.runtimeType &&
+          source == other.source &&
+          prose == other.prose &&
+          sourceNote == other.sourceNote &&
+          shown == other.shown &&
+          shownNote == other.shownNote;
 }

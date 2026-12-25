@@ -942,6 +942,7 @@ class _ConversationState extends State<Conversation> with ForAccount {
                 },
                 onRetry: (file) => core.upload(channel.id, file),
                 onDetach: (file) => core.detach(channel.id, widget.rootId, file),
+                onRename: (file, name) => core.rename(channel.id, widget.rootId, file, name),
                 onChanged: (box) {
                   _typed(box?.text);
                   _suggestions.typed(box);
@@ -1194,6 +1195,7 @@ class const Composer({
   final VoidCallback? onAttach,
   final ValueChanged<Attachment>? onRetry,
   final ValueChanged<Attachment>? onDetach,
+  final void Function(Attachment file, String name)? onRename,
 
   /// Set while it changes a message that was sent already.
   final VoidCallback? onCancelEdit,
@@ -1374,7 +1376,12 @@ class _ComposerState extends State<Composer> {
           children: [
             ?widget.tag,
             if (widget.files.isNotEmpty)
-              AttachedFiles(widget.files, onRetry: widget.onRetry!, onDetach: widget.onDetach!),
+              AttachedFiles(
+                widget.files,
+                onRetry: widget.onRetry!,
+                onDetach: widget.onDetach!,
+                onRename: widget.onRename!,
+              ),
             if (widget.onCancelEdit case final cancel?)
               Row(
                 children: [
