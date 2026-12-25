@@ -126,9 +126,7 @@ class const Message(
                     if (post.reactions.isNotEmpty)
                       Wrap(
                         spacing: 6,
-                        children: [
-                          for (final chip in post.reactions) Reaction(chip, postId: post.id),
-                        ],
+                        children: [for (final chip in post.reactions) Reaction(chip, post: post)],
                       ),
                     if (onOpenThread != null && post.replies > 0)
                       Semantics(
@@ -168,7 +166,7 @@ class const Message(
 }
 
 /// An emoji under a message. A tap adds the user's own, or takes it back.
-class const Reaction(final ReactionChip chip, {super.key, required final String postId})
+class const Reaction(final ReactionChip chip, {super.key, required final PostRow post})
     extends StatelessWidget {
   @override
   Widget build(BuildContext context) {
@@ -177,15 +175,17 @@ class const Reaction(final ReactionChip chip, {super.key, required final String 
     final picture = chip.custom ? Core.of(context).customEmoji[chip.name] : null;
     return Semantics(
       container: true,
-      button: true,
+      button: post.canReact,
       selected: chip.mine,
       label: '${chip.name.replaceAll('_', ' ')}, ${chip.count}',
       excludeSemantics: true,
       child: InkWell(
-        onTap: () {
-          HapticFeedback.selectionClick();
-          rust.toggleReaction(postId: postId, name: chip.name);
-        },
+        onTap: post.canReact
+            ? () {
+                HapticFeedback.selectionClick();
+                rust.toggleReaction(postId: post.id, name: chip.name);
+              }
+            : null,
         child: Padding(
           padding: const .symmetric(vertical: 7),
           child: Container(
@@ -486,7 +486,7 @@ Future<void> showMessageMenu(
           mainAxisSize: .min,
           children: [
             const SheetHandle(),
-            if (sent)
+            if (sent && post.canReact)
               Padding(
                 padding: const .fromLTRB(16, 6, 16, 12),
                 child: Row(
@@ -525,7 +525,7 @@ Future<void> showMessageMenu(
                   ],
                 ),
               ),
-            if (sent) const Divider(),
+            if (sent && post.canReact) const Divider(),
             for (final (icon, label, act) in [
               if (post.failed != null)
                 (LucideIcons.rotateCw, 'Try again', () => rust.retryMessage(postId: post.id)),
@@ -548,7 +548,7 @@ Future<void> showMessageMenu(
                   'Copy link',
                   () => copy(rust.linkTo(postId: post.id), 'Link copied'),
                 ),
-              if (sent)
+              if (sent && post.canPin)
                 (
                   post.pinned ? LucideIcons.pinOff : LucideIcons.pin,
                   post.pinned ? 'Unpin from channel' : 'Pin to channel',

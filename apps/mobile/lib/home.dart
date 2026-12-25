@@ -185,7 +185,7 @@ class _ChannelsTabState extends State<ChannelsTab> {
               people.isEmpty &&
               sections.every((section) => section.$2.isEmpty))
             const SliverToBoxAdapter(child: EmptyNote('No channel or person has that name.')),
-          if (_filter.isEmpty && core.teams.isNotEmpty)
+          if (_filter.isEmpty && core.teams.isNotEmpty && core.rights.browse)
             SliverToBoxAdapter(
               child: HomeRow(
                 icon: LucideIcons.plus,

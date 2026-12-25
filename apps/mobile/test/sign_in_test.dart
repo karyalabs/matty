@@ -1019,6 +1019,56 @@ void main() {
     expect(server.notify('design')['push'], 'default');
   });
 
+  testWidgets('what the user may not do is not offered', (tester) async {
+    await begin(tester);
+    server.denied.addAll(['add_reaction', 'edit_post', 'create_public_channel']);
+    await findServer(tester);
+    await signIn(tester, 'ada', 'right');
+    await waitFor(tester, () => shows('Town Square') && core.loaded && !core.rights.createPublic);
+    await tester.tap(find.text('Town Square'));
+    await waitFor(tester, () {
+      final posts = core.channels['town'] ?? const [];
+      return shows('See you there.') && posts.every((post) => !post.canReact && !post.canEdit);
+    });
+    await tester.longPress(
+      find.ancestor(
+        of: find.textContaining('See you there.', findRichText: true),
+        matching: find.byType(Message),
+      ),
+    );
+    await tester.pumpAndSettle();
+    expect(find.byTooltip('More emoji'), findsNothing);
+    expect(shows('Edit message'), isFalse);
+    expect(shows('Pin to channel') && shows('Delete message'), isTrue);
+    await tester.tapAt(const Offset(10, 10));
+    await tester.pumpAndSettle();
+    await tester.pageBack();
+    await tester.pumpAndSettle();
+
+    // Only private channels can be made.
+    await tester.tap(find.text('Browse channels'));
+    await waitFor(tester, () => shows('Lunch'));
+    await tester.tap(find.text('Create'));
+    await tester.pumpAndSettle();
+    final private = tester.widget<SwitchListTile>(find.byType(SwitchListTile));
+    expect((private.value, private.onChanged), (true, null));
+    core.dispose();
+  });
+
+  testWidgets('a guest neither browses nor creates channels', (tester) async {
+    await begin(tester);
+    server.denied.addAll([
+      'create_public_channel',
+      'create_private_channel',
+      'join_public_channels',
+    ]);
+    await findServer(tester);
+    await signIn(tester, 'ada', 'right');
+    await waitFor(tester, () => shows('Town Square') && core.loaded && !core.rights.browse);
+    expect(shows('Browse channels'), isFalse);
+    core.dispose();
+  });
+
   testWidgets('channels are joined, created, filled and left', (tester) async {
     await begin(tester);
     await findServer(tester);
@@ -1107,6 +1157,12 @@ void main() {
     await waitFor(tester, () => shows('Unarchive'));
     expect(shows('Archived channel') && shows('Who has soup?'), isTrue);
     expect(find.byType(Composer), findsNothing);
+    await tester.longPress(find.byType(Message).first);
+    await tester.pumpAndSettle();
+    expect(shows('Save message') && shows('Copy link'), isTrue);
+    expect(shows('Pin to channel') || find.byTooltip('More emoji').evaluate().isNotEmpty, isFalse);
+    await tester.tapAt(const Offset(10, 10));
+    await tester.pumpAndSettle();
     await tester.tap(find.byTooltip('Channel details'));
     await tester.pumpAndSettle();
     expect(shows('Nobody. It is archived.') && shows('Unarchive channel'), isTrue);

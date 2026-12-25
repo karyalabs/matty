@@ -1,5 +1,5 @@
-//! What the user may do in a channel, from the permissions their channel,
-//! team and system roles grant.
+//! What the user may do in a channel or a team, from the permissions their
+//! channel, team and system roles grant.
 
 use std::collections::{HashMap, HashSet};
 
@@ -41,12 +41,20 @@ impl Roles {
 
     /// What to ask the server for, to know what the user may do in a channel.
     pub fn missing(&mut self, channel: &Channel, member: Option<&ChannelMember>) -> Vec<Request> {
+        self.ask(self.names(&channel.team_id, member))
+    }
+
+    /// The same for a team.
+    pub fn missing_in_team(&mut self, team_id: &str) -> Vec<Request> {
+        self.ask(self.names(team_id, None))
+    }
+
+    fn ask(&mut self, names: Vec<String>) -> Vec<Request> {
         let mut requests = Vec::new();
         if !std::mem::replace(&mut self.asked_teams, true) {
             requests.push(Request::TeamRoles);
         }
-        let names: Vec<String> = self
-            .names(channel, member)
+        let names: Vec<String> = names
             .into_iter()
             .filter(|name| !self.permissions.contains_key(name) && self.asked.insert(name.clone()))
             .collect();
@@ -56,8 +64,8 @@ impl Roles {
         requests
     }
 
-    /// The user's roles that count in a channel.
-    fn names(&self, channel: &Channel, member: Option<&ChannelMember>) -> Vec<String> {
+    /// The user's roles that count in a team, and in a channel they are in.
+    fn names(&self, team_id: &str, member: Option<&ChannelMember>) -> Vec<String> {
         let mut names = self.own.clone();
         if let Some(member) = member {
             if member.roles.trim().is_empty() {
@@ -68,7 +76,7 @@ impl Roles {
             }
             names.extend(member.roles.split_whitespace().map(str::to_owned));
         }
-        if let Some(team) = self.teams.as_ref().and_then(|t| t.get(&channel.team_id)) {
+        if let Some(team) = self.teams.as_ref().and_then(|t| t.get(team_id)) {
             let role = if team.scheme_guest {
                 "team_guest"
             } else {
@@ -92,11 +100,20 @@ impl Roles {
         member: Option<&ChannelMember>,
         permission: &str,
     ) -> bool {
-        let names = self.names(channel, member);
         // Someone can read an archived channel without being in it.
-        let known = (member.is_some() || channel.delete_at != 0)
-            && self.teams.is_some()
-            && names.iter().all(|name| self.permissions.contains_key(name));
+        let known = member.is_some() || channel.delete_at != 0;
+        !known || self.grant(&self.names(&channel.team_id, member), permission)
+    }
+
+    /// Whether the user has `permission` in a team.
+    pub fn allow_in_team(&self, team_id: &str, permission: &str) -> bool {
+        self.grant(&self.names(team_id, None), permission)
+    }
+
+    /// Whether one of these roles has `permission`, or not all are known.
+    fn grant(&self, names: &[String], permission: &str) -> bool {
+        let known =
+            self.teams.is_some() && names.iter().all(|name| self.permissions.contains_key(name));
         !known
             || names.iter().any(|name| {
                 name == "system_admin" || self.permissions[name].iter().any(|p| p == permission)
@@ -144,6 +161,11 @@ mod tests {
             role("system_guest", &[]),
         ]);
         assert!(may(&roles, "create_post") && !may(&roles, "delete_public_channel"));
+        assert!(!roles.allow_in_team("team", "create_public_channel"));
+        assert!(
+            !roles.allow_in_team("team", "create_post"),
+            "only in the channel"
+        );
 
         roles.own = vec!["system_admin".into()];
         roles.know(&[role("system_admin", &[])]);

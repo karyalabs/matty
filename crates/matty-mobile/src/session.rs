@@ -34,7 +34,7 @@ use crate::api::rows::{
     ChannelRow, ChannelSection, ClearAfter, CoreEvent, Device, DraftRow, EmojiChoice, FileRow,
     FoundFile, ImageTile, LinkPlace, LinkStep, Me, NotifyChange, NotifyLevel, OpenChannel,
     PasswordProblem, PasswordRules, PersonRow, PostRow, Presence, Preview, Profile, ProfileLocks,
-    ReactionChip, RichBlock, StatusLine, TeamTab, Transfer,
+    ReactionChip, RichBlock, StatusLine, TeamRights, TeamTab, Transfer,
 };
 use crate::rights::{DEFAULT_CHANNEL, Roles};
 use crate::text;
@@ -1014,6 +1014,7 @@ impl State {
             team_id: self.team.clone(),
         });
         self.ask_mentions();
+        self.ask_roles();
     }
 
     /// Looks for the user's mentions, once it is known what those are: a
@@ -1299,11 +1300,15 @@ impl State {
                 ChangeSet::TeamMembers(members) => {
                     self.roles.know_teams(&members);
                     self.ask_roles();
+                    home = true;
                     about.extend(self.open.keys().cloned());
+                    rows = true;
                 }
                 ChangeSet::Roles(roles) => {
                     self.roles.know(&roles);
+                    home = true;
                     about.extend(self.open.keys().cloned());
+                    rows = true;
                 }
                 ChangeSet::ChannelFiles { channel_id, files } => {
                     self.channel_files = Some((channel_id, files));
@@ -1715,6 +1720,15 @@ impl State {
             team_id: self.team.clone(),
             sections,
             messages,
+            rights: TeamRights {
+                browse: self.roles.allow_in_team(&self.team, "join_public_channels"),
+                create_public: self
+                    .roles
+                    .allow_in_team(&self.team, "create_public_channel"),
+                create_private: self
+                    .roles
+                    .allow_in_team(&self.team, "create_private_channel"),
+            },
         }
     }
 
@@ -2115,8 +2129,12 @@ impl State {
         change != 0
     }
 
-    /// Asks for what is not known about the user's roles in open channels.
+    /// Asks for what is not known about the user's roles in the open team and
+    /// open channels.
     fn ask_roles(&mut self) {
+        for request in self.roles.missing_in_team(&self.team) {
+            self.sync.send(request);
+        }
         for (channel, member) in self.open.values() {
             for request in self.roles.missing(channel, member.as_deref()) {
                 self.sync.send(request);
@@ -2226,11 +2244,34 @@ impl State {
         }
     }
 
+    fn is_archived(&self, channel_id: &str) -> bool {
+        self.archived.contains_key(channel_id)
+            || self
+                .open
+                .get(channel_id)
+                .is_some_and(|(channel, _)| channel.delete_at != 0)
+    }
+
+    /// Whether the user has `permission` for a channel's messages, of which
+    /// nothing changes once it is archived.
+    fn may(&self, channel_id: &str, permission: &str) -> bool {
+        !self.is_archived(channel_id)
+            && self.open.get(channel_id).is_none_or(|(channel, member)| {
+                self.roles.allow(channel, member.as_deref(), permission)
+            })
+    }
+
+    /// Messages of one channel as rows.
     fn rows<'a>(&mut self, posts: impl Iterator<Item = &'a Post>, read_until: i64) -> Vec<PostRow> {
+        let mut posts = posts.filter(|post| post.delete_at == 0).peekable();
+        let channel_id = posts.peek().map_or("", |post| post.channel_id.as_str());
+        let [may_edit, may_delete, can_react] = ["edit_post", "delete_post", "add_reaction"]
+            .map(|permission| self.may(channel_id, permission));
+        let can_pin = !self.is_archived(channel_id);
         let mut rows: Vec<PostRow> = Vec::new();
         let mut line_placed = false;
         let now = jiff::Timestamp::now().as_millisecond();
-        for post in posts.filter(|post| post.delete_at == 0) {
+        for post in posts {
             self.ask_avatar(&post.user_id);
             let mine = post.user_id == self.me.id;
             let first_unread = !line_placed && !mine && post.create_at > read_until;
@@ -2267,12 +2308,16 @@ impl State {
                 edited: post.edit_at != 0,
                 sending: unsent && failed.is_none(),
                 can_edit: mine
+                    && may_edit
                     && !unsent
                     && !system
                     && self
                         .edit_limit
                         .is_none_or(|limit| now - post.create_at < limit),
-                can_delete: !system && (mine || self.is_admin),
+                // One that was not sent is only on this phone.
+                can_delete: !system && (mine && (may_delete || unsent) || self.is_admin && can_pin),
+                can_react,
+                can_pin,
                 failed,
                 system,
                 saved: self.saved.contains(&post.id),

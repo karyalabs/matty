@@ -103,6 +103,9 @@ abstract class RustLibApiImplPlatform extends BaseApiImpl<RustLibWire> {
   StatusLine dco_decode_box_autoadd_status_line(dynamic raw);
 
   @protected
+  TeamRights dco_decode_box_autoadd_team_rights(dynamic raw);
+
+  @protected
   Transfer dco_decode_box_autoadd_transfer(dynamic raw);
 
   @protected
@@ -355,6 +358,9 @@ abstract class RustLibApiImplPlatform extends BaseApiImpl<RustLibWire> {
   StatusLine dco_decode_status_line(dynamic raw);
 
   @protected
+  TeamRights dco_decode_team_rights(dynamic raw);
+
+  @protected
   TeamTab dco_decode_team_tab(dynamic raw);
 
   @protected
@@ -461,6 +467,9 @@ abstract class RustLibApiImplPlatform extends BaseApiImpl<RustLibWire> {
 
   @protected
   StatusLine sse_decode_box_autoadd_status_line(SseDeserializer deserializer);
+
+  @protected
+  TeamRights sse_decode_box_autoadd_team_rights(SseDeserializer deserializer);
 
   @protected
   Transfer sse_decode_box_autoadd_transfer(SseDeserializer deserializer);
@@ -735,6 +744,9 @@ abstract class RustLibApiImplPlatform extends BaseApiImpl<RustLibWire> {
   StatusLine sse_decode_status_line(SseDeserializer deserializer);
 
   @protected
+  TeamRights sse_decode_team_rights(SseDeserializer deserializer);
+
+  @protected
   TeamTab sse_decode_team_tab(SseDeserializer deserializer);
 
   @protected
@@ -875,6 +887,12 @@ abstract class RustLibApiImplPlatform extends BaseApiImpl<RustLibWire> {
   @protected
   void sse_encode_box_autoadd_status_line(
     StatusLine self,
+    SseSerializer serializer,
+  );
+
+  @protected
+  void sse_encode_box_autoadd_team_rights(
+    TeamRights self,
     SseSerializer serializer,
   );
 
@@ -1213,6 +1231,9 @@ abstract class RustLibApiImplPlatform extends BaseApiImpl<RustLibWire> {
 
   @protected
   void sse_encode_status_line(StatusLine self, SseSerializer serializer);
+
+  @protected
+  void sse_encode_team_rights(TeamRights self, SseSerializer serializer);
 
   @protected
   void sse_encode_team_tab(TeamTab self, SseSerializer serializer);

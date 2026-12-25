@@ -71,7 +71,8 @@ class _BrowseScreenState extends State<BrowseScreen> with Waits {
 
   @override
   Widget build(BuildContext context) {
-    final all = Core.of(context).directory;
+    final core = Core.of(context);
+    final all = core.directory;
     final hasArchived = all?.any((row) => row.channel.archived) ?? false;
     final archived = _archived && hasArchived;
     final rows = [
@@ -85,13 +86,14 @@ class _BrowseScreenState extends State<BrowseScreen> with Waits {
         titleSpacing: 0,
         title: const Text('Browse channels'),
         actions: [
-          BarButton(
-            'Create',
-            onPressed: () => Navigator.push(
-              context,
-              MaterialPageRoute<void>(builder: (_) => const CreateChannelScreen()),
+          if (core.rights.createPublic || core.rights.createPrivate)
+            BarButton(
+              'Create',
+              onPressed: () => Navigator.push(
+                context,
+                MaterialPageRoute<void>(builder: (_) => const CreateChannelScreen()),
+              ),
             ),
-          ),
         ],
       ),
       body: Column(
@@ -213,7 +215,8 @@ class _CreateChannelScreenState extends State<CreateChannelScreen> {
   final _purpose = TextEditingController();
   late final StreamSubscription<ChannelRow> _opened;
   late final StreamSubscription<String> _failures;
-  bool _private = false;
+  late final _rights = Core.read(context).rights;
+  late bool _private = !_rights.createPublic;
   bool _creating = false;
 
   @override
@@ -275,7 +278,10 @@ class _CreateChannelScreenState extends State<CreateChannelScreen> {
         const SizedBox(height: 8),
         SwitchListTile.adaptive(
           value: _private,
-          onChanged: (value) => setState(() => _private = value),
+          // Someone who may make only one kind sees which.
+          onChanged: _rights.createPublic && _rights.createPrivate
+              ? (value) => setState(() => _private = value)
+              : null,
           title: const Text('Private'),
           subtitle: Text(
             _private ? 'Only people who are invited can join.' : 'Anyone in the team can join.',

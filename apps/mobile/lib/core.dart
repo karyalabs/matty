@@ -24,6 +24,9 @@ enum Stage {
 /// Light, dark, or as the phone is, in the keychain.
 const _appearanceKey = 'appearance';
 
+/// Until the server says otherwise.
+const _everything = TeamRights(browse: true, createPublic: true, createPrivate: true);
+
 /// A channel on screen, or the thread that [root] starts there.
 typedef Place = ({String channel, String root});
 
@@ -76,6 +79,9 @@ class MattyCore extends ChangeNotifier {
 
   /// A channel's files by its id, once asked for.
   final files = <String, List<FoundFile>>{};
+
+  /// What the user may do in the open team.
+  TeamRights rights = _everything;
 
   /// The team's public channels and the private ones the user is in, once
   /// asked for.
@@ -328,6 +334,7 @@ class MattyCore extends ChangeNotifier {
     people = const [];
     found = null;
     saved = null;
+    rights = _everything;
     directory = null;
     devices = null;
     away.clear();
@@ -418,6 +425,7 @@ class MattyCore extends ChangeNotifier {
         teamId = event.teamId;
         sections = event.sections;
         messages = event.messages;
+        rights = event.rights;
       case CoreEvent_Channel():
         channels[event.id] = event.posts;
         event.atEnd ? away.remove(event.id) : away.add(event.id);

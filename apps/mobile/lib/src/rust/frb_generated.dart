@@ -3234,6 +3234,12 @@ class RustLibApiImpl extends RustLibApiImplPlatform implements RustLibApi {
   }
 
   @protected
+  TeamRights dco_decode_box_autoadd_team_rights(dynamic raw) {
+    // Codec=Dco (DartCObject based), see doc to use other codecs
+    return dco_decode_team_rights(raw);
+  }
+
+  @protected
   Transfer dco_decode_box_autoadd_transfer(dynamic raw) {
     // Codec=Dco (DartCObject based), see doc to use other codecs
     return dco_decode_transfer(raw);
@@ -3426,6 +3432,7 @@ class RustLibApiImpl extends RustLibApiImplPlatform implements RustLibApi {
           teamId: dco_decode_String(raw[3]),
           sections: dco_decode_list_channel_section(raw[4]),
           messages: dco_decode_list_channel_row(raw[5]),
+          rights: dco_decode_box_autoadd_team_rights(raw[6]),
         );
       case 6:
         return CoreEvent_Connection(
@@ -4031,8 +4038,8 @@ class RustLibApiImpl extends RustLibApiImplPlatform implements RustLibApi {
   PostRow dco_decode_post_row(dynamic raw) {
     // Codec=Dco (DartCObject based), see doc to use other codecs
     final arr = raw as List<dynamic>;
-    if (arr.length != 25)
-      throw Exception('unexpected arr length: expect 25 but see ${arr.length}');
+    if (arr.length != 27)
+      throw Exception('unexpected arr length: expect 27 but see ${arr.length}');
     return PostRow(
       id: dco_decode_String(arr[0]),
       userId: dco_decode_String(arr[1]),
@@ -4046,19 +4053,21 @@ class RustLibApiImpl extends RustLibApiImplPlatform implements RustLibApi {
       failed: dco_decode_opt_String(arr[9]),
       canEdit: dco_decode_bool(arr[10]),
       canDelete: dco_decode_bool(arr[11]),
-      system: dco_decode_bool(arr[12]),
-      saved: dco_decode_bool(arr[13]),
-      pinned: dco_decode_bool(arr[14]),
-      following: dco_decode_bool(arr[15]),
-      blocks: dco_decode_list_rich_block(arr[16]),
-      source: dco_decode_String(arr[17]),
-      reactions: dco_decode_list_reaction_chip(arr[18]),
-      images: dco_decode_list_image_tile(arr[19]),
-      files: dco_decode_list_file_row(arr[20]),
-      cards: dco_decode_list_card(arr[21]),
-      preview: dco_decode_opt_box_autoadd_preview(arr[22]),
-      replies: dco_decode_i_32(arr[23]),
-      lastReplyAt: dco_decode_i_64(arr[24]),
+      canReact: dco_decode_bool(arr[12]),
+      canPin: dco_decode_bool(arr[13]),
+      system: dco_decode_bool(arr[14]),
+      saved: dco_decode_bool(arr[15]),
+      pinned: dco_decode_bool(arr[16]),
+      following: dco_decode_bool(arr[17]),
+      blocks: dco_decode_list_rich_block(arr[18]),
+      source: dco_decode_String(arr[19]),
+      reactions: dco_decode_list_reaction_chip(arr[20]),
+      images: dco_decode_list_image_tile(arr[21]),
+      files: dco_decode_list_file_row(arr[22]),
+      cards: dco_decode_list_card(arr[23]),
+      preview: dco_decode_opt_box_autoadd_preview(arr[24]),
+      replies: dco_decode_i_32(arr[25]),
+      lastReplyAt: dco_decode_i_64(arr[26]),
     );
   }
 
@@ -4259,6 +4268,19 @@ class RustLibApiImpl extends RustLibApiImplPlatform implements RustLibApi {
       emoji: dco_decode_String(arr[1]),
       text: dco_decode_String(arr[2]),
       until: dco_decode_i_64(arr[3]),
+    );
+  }
+
+  @protected
+  TeamRights dco_decode_team_rights(dynamic raw) {
+    // Codec=Dco (DartCObject based), see doc to use other codecs
+    final arr = raw as List<dynamic>;
+    if (arr.length != 3)
+      throw Exception('unexpected arr length: expect 3 but see ${arr.length}');
+    return TeamRights(
+      browse: dco_decode_bool(arr[0]),
+      createPublic: dco_decode_bool(arr[1]),
+      createPrivate: dco_decode_bool(arr[2]),
     );
   }
 
@@ -4531,6 +4553,12 @@ class RustLibApiImpl extends RustLibApiImplPlatform implements RustLibApi {
   }
 
   @protected
+  TeamRights sse_decode_box_autoadd_team_rights(SseDeserializer deserializer) {
+    // Codec=Sse (Serialization based), see doc to use other codecs
+    return (sse_decode_team_rights(deserializer));
+  }
+
+  @protected
   Transfer sse_decode_box_autoadd_transfer(SseDeserializer deserializer) {
     // Codec=Sse (Serialization based), see doc to use other codecs
     return (sse_decode_transfer(deserializer));
@@ -4739,12 +4767,14 @@ class RustLibApiImpl extends RustLibApiImplPlatform implements RustLibApi {
         var var_teamId = sse_decode_String(deserializer);
         var var_sections = sse_decode_list_channel_section(deserializer);
         var var_messages = sse_decode_list_channel_row(deserializer);
+        var var_rights = sse_decode_box_autoadd_team_rights(deserializer);
         return CoreEvent_Home(
           me: var_me,
           teams: var_teams,
           teamId: var_teamId,
           sections: var_sections,
           messages: var_messages,
+          rights: var_rights,
         );
       case 6:
         var var_online = sse_decode_bool(deserializer);
@@ -5605,6 +5635,8 @@ class RustLibApiImpl extends RustLibApiImplPlatform implements RustLibApi {
     var var_failed = sse_decode_opt_String(deserializer);
     var var_canEdit = sse_decode_bool(deserializer);
     var var_canDelete = sse_decode_bool(deserializer);
+    var var_canReact = sse_decode_bool(deserializer);
+    var var_canPin = sse_decode_bool(deserializer);
     var var_system = sse_decode_bool(deserializer);
     var var_saved = sse_decode_bool(deserializer);
     var var_pinned = sse_decode_bool(deserializer);
@@ -5631,6 +5663,8 @@ class RustLibApiImpl extends RustLibApiImplPlatform implements RustLibApi {
       failed: var_failed,
       canEdit: var_canEdit,
       canDelete: var_canDelete,
+      canReact: var_canReact,
+      canPin: var_canPin,
       system: var_system,
       saved: var_saved,
       pinned: var_pinned,
@@ -5886,6 +5920,19 @@ class RustLibApiImpl extends RustLibApiImplPlatform implements RustLibApi {
       emoji: var_emoji,
       text: var_text,
       until: var_until,
+    );
+  }
+
+  @protected
+  TeamRights sse_decode_team_rights(SseDeserializer deserializer) {
+    // Codec=Sse (Serialization based), see doc to use other codecs
+    var var_browse = sse_decode_bool(deserializer);
+    var var_createPublic = sse_decode_bool(deserializer);
+    var var_createPrivate = sse_decode_bool(deserializer);
+    return TeamRights(
+      browse: var_browse,
+      createPublic: var_createPublic,
+      createPrivate: var_createPrivate,
     );
   }
 
@@ -6190,6 +6237,15 @@ class RustLibApiImpl extends RustLibApiImplPlatform implements RustLibApi {
   }
 
   @protected
+  void sse_encode_box_autoadd_team_rights(
+    TeamRights self,
+    SseSerializer serializer,
+  ) {
+    // Codec=Sse (Serialization based), see doc to use other codecs
+    sse_encode_team_rights(self, serializer);
+  }
+
+  @protected
   void sse_encode_box_autoadd_transfer(
     Transfer self,
     SseSerializer serializer,
@@ -6345,6 +6401,7 @@ class RustLibApiImpl extends RustLibApiImplPlatform implements RustLibApi {
         teamId: final teamId,
         sections: final sections,
         messages: final messages,
+        rights: final rights,
       ):
         sse_encode_i_32(5, serializer);
         sse_encode_box_me(me, serializer);
@@ -6352,6 +6409,7 @@ class RustLibApiImpl extends RustLibApiImplPlatform implements RustLibApi {
         sse_encode_String(teamId, serializer);
         sse_encode_list_channel_section(sections, serializer);
         sse_encode_list_channel_row(messages, serializer);
+        sse_encode_box_autoadd_team_rights(rights, serializer);
       case CoreEvent_Connection(online: final online, loaded: final loaded):
         sse_encode_i_32(6, serializer);
         sse_encode_bool(online, serializer);
@@ -7125,6 +7183,8 @@ class RustLibApiImpl extends RustLibApiImplPlatform implements RustLibApi {
     sse_encode_opt_String(self.failed, serializer);
     sse_encode_bool(self.canEdit, serializer);
     sse_encode_bool(self.canDelete, serializer);
+    sse_encode_bool(self.canReact, serializer);
+    sse_encode_bool(self.canPin, serializer);
     sse_encode_bool(self.system, serializer);
     sse_encode_bool(self.saved, serializer);
     sse_encode_bool(self.pinned, serializer);
@@ -7317,6 +7377,14 @@ class RustLibApiImpl extends RustLibApiImplPlatform implements RustLibApi {
     sse_encode_String(self.emoji, serializer);
     sse_encode_String(self.text, serializer);
     sse_encode_i_64(self.until, serializer);
+  }
+
+  @protected
+  void sse_encode_team_rights(TeamRights self, SseSerializer serializer) {
+    // Codec=Sse (Serialization based), see doc to use other codecs
+    sse_encode_bool(self.browse, serializer);
+    sse_encode_bool(self.createPublic, serializer);
+    sse_encode_bool(self.createPrivate, serializer);
   }
 
   @protected

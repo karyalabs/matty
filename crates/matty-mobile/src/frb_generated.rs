@@ -3496,12 +3496,14 @@ impl SseDecode for crate::api::rows::CoreEvent {
                     <Vec<crate::api::rows::ChannelSection>>::sse_decode(deserializer);
                 let mut var_messages =
                     <Vec<crate::api::rows::ChannelRow>>::sse_decode(deserializer);
+                let mut var_rights = <crate::api::rows::TeamRights>::sse_decode(deserializer);
                 return crate::api::rows::CoreEvent::Home {
                     me: var_me,
                     teams: var_teams,
                     team_id: var_teamId,
                     sections: var_sections,
                     messages: var_messages,
+                    rights: var_rights,
                 };
             }
             6 => {
@@ -4481,6 +4483,8 @@ impl SseDecode for crate::api::rows::PostRow {
         let mut var_failed = <Option<String>>::sse_decode(deserializer);
         let mut var_canEdit = <bool>::sse_decode(deserializer);
         let mut var_canDelete = <bool>::sse_decode(deserializer);
+        let mut var_canReact = <bool>::sse_decode(deserializer);
+        let mut var_canPin = <bool>::sse_decode(deserializer);
         let mut var_system = <bool>::sse_decode(deserializer);
         let mut var_saved = <bool>::sse_decode(deserializer);
         let mut var_pinned = <bool>::sse_decode(deserializer);
@@ -4507,6 +4511,8 @@ impl SseDecode for crate::api::rows::PostRow {
             failed: var_failed,
             can_edit: var_canEdit,
             can_delete: var_canDelete,
+            can_react: var_canReact,
+            can_pin: var_canPin,
             system: var_system,
             saved: var_saved,
             pinned: var_pinned,
@@ -4814,6 +4820,20 @@ impl SseDecode for crate::api::rows::StatusLine {
             emoji: var_emoji,
             text: var_text,
             until: var_until,
+        };
+    }
+}
+
+impl SseDecode for crate::api::rows::TeamRights {
+    // Codec=Sse (Serialization based), see doc to use other codecs
+    fn sse_decode(deserializer: &mut flutter_rust_bridge::for_generated::SseDeserializer) -> Self {
+        let mut var_browse = <bool>::sse_decode(deserializer);
+        let mut var_createPublic = <bool>::sse_decode(deserializer);
+        let mut var_createPrivate = <bool>::sse_decode(deserializer);
+        return crate::api::rows::TeamRights {
+            browse: var_browse,
+            create_public: var_createPublic,
+            create_private: var_createPrivate,
         };
     }
 }
@@ -5354,6 +5374,7 @@ impl flutter_rust_bridge::IntoDart for crate::api::rows::CoreEvent {
                 team_id,
                 sections,
                 messages,
+                rights,
             } => [
                 5.into_dart(),
                 me.into_into_dart().into_dart(),
@@ -5361,6 +5382,7 @@ impl flutter_rust_bridge::IntoDart for crate::api::rows::CoreEvent {
                 team_id.into_into_dart().into_dart(),
                 sections.into_into_dart().into_dart(),
                 messages.into_into_dart().into_dart(),
+                rights.into_into_dart().into_dart(),
             ]
             .into_dart(),
             crate::api::rows::CoreEvent::Connection { online, loaded } => [
@@ -5907,6 +5929,8 @@ impl flutter_rust_bridge::IntoDart for crate::api::rows::PostRow {
             self.failed.into_into_dart().into_dart(),
             self.can_edit.into_into_dart().into_dart(),
             self.can_delete.into_into_dart().into_dart(),
+            self.can_react.into_into_dart().into_dart(),
+            self.can_pin.into_into_dart().into_dart(),
             self.system.into_into_dart().into_dart(),
             self.saved.into_into_dart().into_dart(),
             self.pinned.into_into_dart().into_dart(),
@@ -6249,6 +6273,25 @@ impl flutter_rust_bridge::IntoIntoDart<crate::api::rows::StatusLine>
     }
 }
 // Codec=Dco (DartCObject based), see doc to use other codecs
+impl flutter_rust_bridge::IntoDart for crate::api::rows::TeamRights {
+    fn into_dart(self) -> flutter_rust_bridge::for_generated::DartAbi {
+        [
+            self.browse.into_into_dart().into_dart(),
+            self.create_public.into_into_dart().into_dart(),
+            self.create_private.into_into_dart().into_dart(),
+        ]
+        .into_dart()
+    }
+}
+impl flutter_rust_bridge::for_generated::IntoDartExceptPrimitive for crate::api::rows::TeamRights {}
+impl flutter_rust_bridge::IntoIntoDart<crate::api::rows::TeamRights>
+    for crate::api::rows::TeamRights
+{
+    fn into_into_dart(self) -> crate::api::rows::TeamRights {
+        self
+    }
+}
+// Codec=Dco (DartCObject based), see doc to use other codecs
 impl flutter_rust_bridge::IntoDart for crate::api::rows::TeamTab {
     fn into_dart(self) -> flutter_rust_bridge::for_generated::DartAbi {
         [
@@ -6577,6 +6620,7 @@ impl SseEncode for crate::api::rows::CoreEvent {
                 team_id,
                 sections,
                 messages,
+                rights,
             } => {
                 <i32>::sse_encode(5, serializer);
                 <Box<crate::api::rows::Me>>::sse_encode(me, serializer);
@@ -6584,6 +6628,7 @@ impl SseEncode for crate::api::rows::CoreEvent {
                 <String>::sse_encode(team_id, serializer);
                 <Vec<crate::api::rows::ChannelSection>>::sse_encode(sections, serializer);
                 <Vec<crate::api::rows::ChannelRow>>::sse_encode(messages, serializer);
+                <crate::api::rows::TeamRights>::sse_encode(rights, serializer);
             }
             crate::api::rows::CoreEvent::Connection { online, loaded } => {
                 <i32>::sse_encode(6, serializer);
@@ -7372,6 +7417,8 @@ impl SseEncode for crate::api::rows::PostRow {
         <Option<String>>::sse_encode(self.failed, serializer);
         <bool>::sse_encode(self.can_edit, serializer);
         <bool>::sse_encode(self.can_delete, serializer);
+        <bool>::sse_encode(self.can_react, serializer);
+        <bool>::sse_encode(self.can_pin, serializer);
         <bool>::sse_encode(self.system, serializer);
         <bool>::sse_encode(self.saved, serializer);
         <bool>::sse_encode(self.pinned, serializer);
@@ -7615,6 +7662,15 @@ impl SseEncode for crate::api::rows::StatusLine {
         <String>::sse_encode(self.emoji, serializer);
         <String>::sse_encode(self.text, serializer);
         <i64>::sse_encode(self.until, serializer);
+    }
+}
+
+impl SseEncode for crate::api::rows::TeamRights {
+    // Codec=Sse (Serialization based), see doc to use other codecs
+    fn sse_encode(self, serializer: &mut flutter_rust_bridge::for_generated::SseSerializer) {
+        <bool>::sse_encode(self.browse, serializer);
+        <bool>::sse_encode(self.create_public, serializer);
+        <bool>::sse_encode(self.create_private, serializer);
     }
 }
 

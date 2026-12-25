@@ -46,6 +46,8 @@ pub enum CoreEvent {
         sections: Vec<ChannelSection>,
         /// Every direct and group message, newest first.
         messages: Vec<ChannelRow>,
+        /// What the user may do in the open team.
+        rights: TeamRights,
     },
     /// Whether the server can be reached.
     Connection {
@@ -280,6 +282,17 @@ pub struct Profile {
     pub nickname: String,
     /// Job title.
     pub position: String,
+}
+
+/// What the user may do in a team. A guest usually may do none of it.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub struct TeamRights {
+    /// See its public channels, and join them.
+    pub browse: bool,
+    /// Make public channels.
+    pub create_public: bool,
+    /// Make private channels.
+    pub create_private: bool,
 }
 
 /// A device the user is signed in on.
@@ -635,6 +648,10 @@ pub struct PostRow {
     pub can_edit: bool,
     /// The user may delete it.
     pub can_delete: bool,
+    /// The user may add and remove reactions.
+    pub can_react: bool,
+    /// It can be pinned: its channel is not archived.
+    pub can_pin: bool,
     /// Mattermost wrote it, such as "Ada joined the channel".
     pub system: bool,
     /// The user saved it.

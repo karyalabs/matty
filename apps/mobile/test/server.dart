@@ -132,6 +132,9 @@ class FakeServer._(final HttpServer _http, final bool _log) {
   final _profile = <String, Object?>{};
   Map<String, Object?>? patched;
 
+  /// What Ada's roles do not let her do.
+  final denied = <String>{};
+
   /// Ada's password once she changed it.
   String? password;
 
@@ -890,17 +893,25 @@ class FakeServer._(final HttpServer _http, final bool _log) {
             {
               'name': name,
               'permissions': [
-                if (name == 'team_user') 'manage_team',
+                if (name == 'team_user') ...[
+                  'create_private_channel',
+                  'create_public_channel',
+                  'join_public_channels',
+                  'manage_team',
+                ],
                 if (name == 'channel_user') ...[
+                  'add_reaction',
                   'convert_public_channel_to_private',
                   'create_post',
+                  'delete_post',
+                  'edit_post',
                   for (final kind in ['public', 'private']) ...[
                     'manage_${kind}_channel_members',
                     'manage_${kind}_channel_properties',
                     'delete_${kind}_channel',
                   ],
                 ],
-              ],
+              ].where((permission) => !denied.contains(permission)).toList(),
             },
         ],
       ),
