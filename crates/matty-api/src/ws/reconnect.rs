@@ -280,12 +280,13 @@ enum Ended {
 /// How often the client checks whether the computer slept. On macOS the
 /// sync engine hears AppKit's wake notification and asks for a redial at
 /// once, so this is only a slow fallback there and the client wakes the
-/// CPU no more often than its 30 s ping does (#795).
-#[cfg(target_os = "macos")]
+/// CPU no more often than its 30 s ping does (#795). The phone app says
+/// itself when it is on screen again.
+#[cfg(any(target_os = "macos", target_os = "ios", target_os = "android"))]
 const WAKE_CHECK: Duration = Duration::from_secs(60);
 /// How often the client checks whether the computer slept: elsewhere this
 /// check is how a wake is noticed at all.
-#[cfg(not(target_os = "macos"))]
+#[cfg(not(any(target_os = "macos", target_os = "ios", target_os = "android")))]
 const WAKE_CHECK: Duration = Duration::from_secs(5);
 
 /// Wall-clock time beyond the monotonic clock's that counts as a sleep.
