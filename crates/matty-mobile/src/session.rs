@@ -1833,8 +1833,13 @@ impl State {
                     let failed = sends.iter().filter_map(|send| {
                         Some((send.pending_post_id.clone(), send.last_error.clone()?))
                     });
-                    self.failed.insert(channel_id, failed.collect());
-                    rows = true;
+                    self.failed.insert(channel_id.clone(), failed.collect());
+                    let here = |posts: &Arc<[Post]>| {
+                        posts.first().is_some_and(|p| p.channel_id == channel_id)
+                    };
+                    let in_it = self.threads.iter().filter(|(_, posts)| here(posts));
+                    threads.extend(in_it.map(|(root_id, _)| root_id.clone()));
+                    channels.insert(channel_id);
                 }
                 ChangeSet::Thread {
                     root_id,

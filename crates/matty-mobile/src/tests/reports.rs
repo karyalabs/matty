@@ -330,3 +330,41 @@ fn the_message_before_a_deleted_one_is_previewed() {
     actions::delete_message(post.id);
     conversation(&|row| row.id == before.id && row.preview == before.preview);
 }
+
+#[test]
+fn sending_draws_only_the_channel_it_is_sent_to() {
+    let _app = settled();
+    let post = |id: &str, channel_id: &str, root_id: &str| Post {
+        id: id.into(),
+        channel_id: channel_id.into(),
+        root_id: root_id.into(),
+        ..Post::default()
+    };
+    for id in ["c1", "c2"] {
+        let root = format!("root of {id}");
+        session().apply(ChangeSet::Posts {
+            channel_id: id.into(),
+            posts: Arc::new([post(&root, id, "")]),
+        });
+        session().apply(ChangeSet::Thread {
+            root_id: root.clone(),
+            posts: Arc::new([post(&root, id, ""), post("reply", id, &root)]),
+            older: false,
+            failed: false,
+        });
+    }
+    let events = session().apply(ChangeSet::Outbox {
+        channel_id: "c1".into(),
+        sends: Arc::default(),
+    });
+    let drawn: Vec<&str> = events
+        .iter()
+        .filter_map(|event| match event {
+            CoreEvent::Channel { id, .. } | CoreEvent::Thread { root_id: id, .. } => {
+                Some(id.as_str())
+            }
+            _ => None,
+        })
+        .collect();
+    assert_eq!(drawn, ["c1", "root of c1"]);
+}
