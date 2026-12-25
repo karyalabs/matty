@@ -269,6 +269,14 @@ def journey(args, perf_log):
         else:
             notes.update(xdo_journey(args, display, app.pid, perf_log))
     finally:
+        if not args.manual:
+            # Quits as a person does: a build that counts what runs writes
+            # its counts on the way out (scripts/linux-tuned-build).
+            subprocess.run(["xdotool", "key", "--clearmodifiers", "ctrl+q"], env=env, check=False)
+            try:
+                app.wait(10)
+            except subprocess.TimeoutExpired:
+                log("Ctrl+Q did not quit the app")
         app.send_signal(signal.SIGTERM)
         try:
             app.wait(10)

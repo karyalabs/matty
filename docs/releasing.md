@@ -34,6 +34,13 @@ Release workflow builds macOS, Linux, Windows and the web bundle side by
 side; the deploy after publishing only uploads the web bundle. Windows, on
 GitHub's runners, is the longest build; it restores CI's nightly cache.
 
+The Linux app is tuned to how it is used (profile-guided optimization).
+`scripts/linux-tuned-build` builds it with counters, switches channels,
+scrolls and types in the preview, then builds it again with what it counted.
+On the journey it is trained on, that takes 7 to 12% less CPU per frame, and it
+makes the Linux build about 7 minutes longer. If any step of it fails, the
+release gets the plain build and the run shows a warning.
+
 ## Signing and recovery
 
 Publication uses GitHub-hosted builders so an offline private worker cannot

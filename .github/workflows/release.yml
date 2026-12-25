@@ -369,7 +369,7 @@ jobs:
     # glibc, and a newer image (glibc 2.43) made rc.4 to 1.0.0 need it,
     # so they would not start on Ubuntu 24.04 or Debian 13.
     runs-on: ${{ needs.plan.outputs.publish == 'true' && 'ubuntu-24.04' || fromJSON(vars.KARYA_LINUX_RUNNER || vars.MATTY_LINUX_RUNNER || '"ubuntu-latest"') }}
-    timeout-minutes: 60
+    timeout-minutes: 100
     steps:
       - uses: actions/checkout@v4
         with:
@@ -395,12 +395,20 @@ jobs:
       - uses: ./.github/actions/build-cache
         with:
           name: release-linux
-      - run: python3 scripts/prepare-gpui.py
+      # What the training run needs. Without it the build is the plain one, so
+      # this step failing must not stop the release.
+      - name: Install a screen for the training run
+        continue-on-error: true
+        uses: karyalabs/.github/actions/gpui-deps@v1
+        with:
+          extra: xvfb xdotool mesa-vulkan-drivers
+      - name: Build Matty, tuned by a training run
+        run: scripts/linux-tuned-build
       - name: Build the packages
         env:
           MATTY_VERSION: ${{ needs.plan.outputs.version }}
         run: |
-          scripts/linux-package "$MATTY_VERSION"
+          scripts/linux-package "$MATTY_VERSION" target/release/matty
       - name: The packages hold the app and it runs
         run: |
           cd target/dist/linux
