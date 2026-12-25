@@ -175,16 +175,19 @@ impl ClientBuilder {
     pub fn build(self) -> Result<Client> {
         let base = normalize_base(&self.base)?;
         #[cfg(not(target_family = "wasm"))]
-        let http = http_client(self.timeout)?;
+        let pool = Pool::connect(self.timeout, &base)?;
         // The browser owns TLS and redirects on the web (a fetch drops the
         // `Authorization` header on a redirect to another origin), and the
         // timeout goes on each request.
         #[cfg(target_family = "wasm")]
-        let http = reqwest::Client::builder()
-            .build()
-            .map_err(ApiError::from_transport)?;
+        let pool = {
+            let http = reqwest::Client::builder()
+                .build()
+                .map_err(ApiError::from_transport)?;
+            Pool::new(http.clone(), http)
+        };
         Ok(Client {
-            pool: watch::Sender::new(Pool::new(http)),
+            pool: watch::Sender::new(pool),
             base,
             token: self.token.map(Token),
             sleeper: self.sleeper,
@@ -196,36 +199,49 @@ impl ClientBuilder {
     }
 }
 
-/// An HTTP client with no connections open yet.
+/// What every HTTP client of the app has, with no connections open yet.
 #[cfg(not(target_family = "wasm"))]
-fn http_client(timeout: Duration) -> Result<reqwest::Client> {
-    reqwest::Client::builder()
+fn http_builder(timeout: Duration) -> Result<reqwest::ClientBuilder> {
+    Ok(reqwest::Client::builder()
         .user_agent(USER_AGENT)
         .timeout(timeout)
         .connect_timeout(CONNECT_TIMEOUT)
-        .redirect(same_host_redirects())
-        .tls_backend_preconfigured(crate::tls::client_config(crate::tls::HTTP_ALPN)?)
+        .tls_backend_preconfigured(crate::tls::client_config(crate::tls::HTTP_ALPN)?))
+}
+
+/// Sends requests to public addresses and to `trusted` names. It follows no
+/// redirect by itself, so that each is checked.
+#[cfg(not(target_family = "wasm"))]
+fn public_client(timeout: Duration, trusted: Option<&Url>) -> Result<reqwest::Client> {
+    http_builder(timeout)?
+        .redirect(reqwest::redirect::Policy::none())
+        .dns_resolver(crate::public::PublicNames::new(trusted))
         .build()
         .map_err(ApiError::from_transport)
 }
 
-/// Follows a redirect only to the host (and port) it came from: the session
-/// token and requests stay on the server. Another host's redirect comes back
-/// as the 3xx response, which [`Client::send`] turns into
+/// Follows a redirect only to the host (and port) it came from, and not out of
+/// `https`: the session token and requests stay on the server. Any other
+/// redirect comes back as the 3xx response, which [`Client::send`] turns into
 /// [`ApiError::Redirected`].
 #[cfg(not(target_family = "wasm"))]
 fn same_host_redirects() -> reqwest::redirect::Policy {
     reqwest::redirect::Policy::custom(|attempt| {
-        let same = attempt.previous().first().is_some_and(|first| {
-            first.host_str() == attempt.url().host_str()
-                && first.port_or_known_default() == attempt.url().port_or_known_default()
-        });
+        let from = attempt.previous().last();
+        let same = from.is_some_and(|from| stays_on_server(from, attempt.url()));
         if same && attempt.previous().len() <= MAX_REDIRECTS {
             attempt.follow()
         } else {
             attempt.stop()
         }
     })
+}
+
+#[cfg(not(target_family = "wasm"))]
+fn stays_on_server(from: &Url, to: &Url) -> bool {
+    from.host_str() == to.host_str()
+        && from.port_or_known_default() == to.port_or_known_default()
+        && (from.scheme() == to.scheme() || to.scheme() == "https")
 }
 
 fn normalize_base(input: &str) -> Result<Url> {
@@ -275,19 +291,31 @@ pub enum Fetched {
 /// The largest outside image [`Client::outside_image`] takes, in bytes.
 pub const MAX_OUTSIDE_IMAGE: u64 = 20 * 1024 * 1024;
 
-/// The HTTP client with its open connections.
+/// The HTTP clients with their open connections.
 #[derive(Clone)]
 struct Pool {
     http: reqwest::Client,
+    /// For what is not on the server, see [`Client::outside_image`].
+    outside: reqwest::Client,
     /// Requests moved here from an older pool let one go first, see
     /// [`FIRST_FOR`]. Closed once any request is through.
     first: Arc<Semaphore>,
 }
 
 impl Pool {
-    fn new(http: reqwest::Client) -> Self {
+    #[cfg(not(target_family = "wasm"))]
+    fn connect(timeout: Duration, base: &Url) -> Result<Self> {
+        let http = http_builder(timeout)?
+            .redirect(same_host_redirects())
+            .build()
+            .map_err(ApiError::from_transport)?;
+        Ok(Self::new(http, public_client(timeout, Some(base))?))
+    }
+
+    fn new(http: reqwest::Client, outside: reqwest::Client) -> Self {
         Self {
             http,
+            outside,
             first: Arc::new(Semaphore::new(1)),
         }
     }
@@ -398,8 +426,8 @@ impl Client {
     /// browser looks after its connections, and this does nothing.
     pub fn fresh_connections(&self) {
         #[cfg(not(target_family = "wasm"))]
-        if let Ok(http) = http_client(self.timeout) {
-            self.pool.send_replace(Pool::new(http));
+        if let Ok(pool) = Pool::connect(self.timeout, &self.base) {
+            self.pool.send_replace(pool);
         }
     }
 
@@ -733,7 +761,8 @@ impl Client {
     /// untyped or octet-stream answer of at most [`MAX_OUTSIDE_IMAGE`]
     /// bytes. Redirects to other hosts are followed, as a browser would
     /// (Figma's preview images redirect to S3, #756): no token goes with
-    /// these requests.
+    /// these requests. None goes to a private network, except to the server's
+    /// own host.
     pub async fn outside_image(&self, url: &str) -> Result<Fetched> {
         self.outside(url, false).await
     }
@@ -746,23 +775,14 @@ impl Client {
         self.outside(url, true).await
     }
 
-    /// What sends a request for `url` to a public address. It follows no
-    /// redirect by itself, so that each is checked.
+    /// What sends a request for `url` to a public address.
     #[cfg(not(target_family = "wasm"))]
     fn public_http(&self, url: &Url) -> Result<reqwest::Client> {
         if self.is_on_server(url) {
             return Ok(self.http());
         }
-        crate::public::check(url)?;
-        reqwest::Client::builder()
-            .user_agent(USER_AGENT)
-            .timeout(TIMEOUT)
-            .connect_timeout(CONNECT_TIMEOUT)
-            .redirect(reqwest::redirect::Policy::none())
-            .dns_resolver(crate::public::PublicNames)
-            .tls_backend_preconfigured(crate::tls::client_config(crate::tls::HTTP_ALPN)?)
-            .build()
-            .map_err(ApiError::from_transport)
+        crate::public::check(url, None)?;
+        public_client(TIMEOUT, None)
     }
 
     #[cfg(target_family = "wasm")]
@@ -785,7 +805,9 @@ impl Client {
             let http = if public_only {
                 self.public_http(&parsed)?
             } else {
-                self.http()
+                #[cfg(not(target_family = "wasm"))]
+                crate::public::check(&parsed, Some(&self.base))?;
+                self.pool.borrow().outside.clone()
             };
             let response = http
                 .get(parsed.clone())
@@ -1030,6 +1052,19 @@ mod tests {
             Err(ApiError::InvalidUrl(_))
         ));
         assert!(matches!(Client::new(""), Err(ApiError::InvalidUrl(_))));
+    }
+
+    #[test]
+    fn redirects_stay_on_the_server_and_on_https() {
+        let follows = |from: &str, to: &str| {
+            stays_on_server(&Url::parse(from).unwrap(), &Url::parse(to).unwrap())
+        };
+        let from = "https://chat.example.com:8443/a";
+        assert!(follows(from, "https://chat.example.com:8443/b"));
+        assert!(!follows(from, "https://chat.example.com/b"));
+        assert!(!follows(from, "https://elsewhere.example:8443/b"));
+        assert!(!follows(from, "http://chat.example.com:8443/b"));
+        assert!(follows("http://chat.example.com:8443/a", from));
     }
 
     #[test]

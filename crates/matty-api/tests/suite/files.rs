@@ -321,7 +321,8 @@ async fn an_outside_image_goes_without_the_session_token() {
                 .set_body_string("<html>"),
         )
         .await;
-    let client = Client::new("https://chat.example.com")
+    // On this computer too, as pictures may come from there then.
+    let client = Client::new("http://127.0.0.1:1")
         .unwrap()
         .with_token("secret");
 
@@ -501,13 +502,56 @@ async fn a_gzipped_outside_image_is_held_to_the_cap_as_it_inflates() {
                 .set_body_bytes(body),
         )
         .await;
-    let client = Client::new("https://chat.example.com").unwrap();
+    let client = Client::new("http://127.0.0.1:1").unwrap();
 
     let bomb = client
         .outside_image(&format!("{}/bomb.png", outside.uri()))
         .await;
 
     assert!(matches!(bomb, Err(ApiError::Decode(_))), "{bomb:?}");
+}
+
+/// A message can name any address, and phones and computers reach ones that its
+/// writer cannot: routers, printers, what else runs on the same computer.
+#[tokio::test]
+async fn an_outside_image_is_not_taken_from_a_private_network() {
+    let inside = MockServer::start().await;
+    on(&inside, "GET", "/a.png")
+        .answer(ResponseTemplate::new(200).set_body_bytes(b"png".to_vec()))
+        .await;
+    let port = inside.address().port();
+    let named = format!("http://localhost:{port}/a.png");
+    let client = Client::new("https://chat.example.com").unwrap();
+    for url in [
+        format!("http://127.0.0.1:{port}/a.png"),
+        format!("http://2130706433:{port}/a.png"),
+        format!("http://[::ffff:127.0.0.1]:{port}/a.png"),
+        named.clone(),
+    ] {
+        let taken = client.outside_image(&url).await;
+        assert!(taken.is_err(), "{url}: {taken:?}");
+    }
+
+    // Many servers are on one themselves, and theirs are taken. What they
+    // redirect to is held to the same.
+    let client = Client::new("http://127.0.0.1:1").unwrap();
+    let own = format!("{}/a.png", inside.uri());
+    assert!(client.outside_image(&own).await.is_ok());
+    for (from, to) in [
+        ("/name", named),
+        ("/address", format!("http://127.0.0.2:{port}/a.png")),
+    ] {
+        on(&inside, "GET", from)
+            .answer(ResponseTemplate::new(302).insert_header("location", to))
+            .await;
+        let taken = client
+            .outside_image(&format!("{}{from}", inside.uri()))
+            .await;
+        assert!(taken.is_err(), "{from}: {taken:?}");
+    }
+    let seen = inside.received_requests().await.unwrap();
+    let seen: Vec<_> = seen.iter().map(|request| request.url.path()).collect();
+    assert_eq!(seen, ["/a.png", "/name", "/address"]);
 }
 
 #[tokio::test]

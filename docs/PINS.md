@@ -8,7 +8,7 @@ silently**: a pin change is its own pull request that updates this table.
 | Dependency | Pin | Source of truth | Checked |
 | --- | --- | --- | --- |
 | Rust toolchain | 1.101.0 (`rust-toolchain.toml`; MSRV 1.100) | gpuicn `release-pins.toml` `[rust]` | 2026-12-25, Claude for Arya |
-| gpuicn | `=0.17.0` (tag `v0.17.0`), crate mode, `syntect` on native | crates.io `gpuicn` | 2026-12-24, release automation |
+| gpuicn | `=0.18.0` (tag `v0.18.0`), crate mode, `syntect` on native | crates.io `gpuicn` | 2026-12-25, release automation |
 | GPUI Kit | `gpui-kit =1.1.0` (`69b14e8`), features `gpui-pre` (Kit's name for "use GPUI"; it pulls the official crates), `x11` and `component` | gpuicn `release-pins.toml` `[gpui_kit]` | 2026-12-21, Claude for Arya |
 | GPUI runtime | `gpui_platform =0.3.0` (official GPUI, zed-industries/gpui tag `v0.3.0`, `531fd5d`) | gpuicn `release-pins.toml` `[gpui]` | 2026-12-16, Claude for Arya |
 | GPUI patches | Upstream v0.3.0 with Matty’s twenty-six local patches | [Pinned commit, order and expected tree](../patches/gpui/series.json) | 2026-12-25, Claude for Arya |
@@ -154,6 +154,14 @@ cost grew with the square of the line's length: a 512 KB file on one line took
 seconds a frame. A row now reads its ends from the glyphs the line wraps at,
 as painting and the selection highlight do. Unwrapped right-to-left text on
 Linux also gets its real width: it was as wide as its first letter.
+
+The script prepares `syntect`, which colors code blocks, the same way from
+`patches/syntect`. Its one patch ends a loop: on some code, such as a comment
+at the end of a line of JavaScript, the parser went around between the same
+contexts without reading on, and the app froze for good. Past 33 contexts
+entered at one place, Sublime Text's own limit, it now steps over a
+character. syntect fixes this upstream after 5.3.0; drop the patch with the
+release that has it.
 
 ## Changing a pin
 
