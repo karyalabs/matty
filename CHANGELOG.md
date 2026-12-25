@@ -11,7 +11,7 @@ Fixed, Removed.
 
 ### Changed
 
-- Scrolling, typing and moving the pointer over messages take less work. In the web app that is about a fifth less for each step of a scroll.
+- Scrolling and moving the pointer over messages take less work, which helps the web app most on a slow computer.
 
 ## [1.3.0] - 2026-12-24
 
