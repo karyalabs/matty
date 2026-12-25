@@ -175,6 +175,11 @@ pub fn load_members(channel_id: String) {
     session().load_members(channel_id);
 }
 
+/// Loads older threads the user follows. `CoreEvent::Activity` brings them.
+pub fn load_older_threads() {
+    session().load_older_threads();
+}
+
 /// Loads who can be added to a channel, which arrives as `CoreEvent::Addable`.
 pub fn find_addable(channel_id: String) {
     session().find_addable(channel_id);

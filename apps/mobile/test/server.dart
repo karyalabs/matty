@@ -999,9 +999,12 @@ class FakeServer._(final HttpServer _http, final bool _log) {
             },
         ],
       ),
+      ('GET', ['users', 'me', 'teams', _, 'threads'])
+          when refusesOlder && request.uri.queryParameters.containsKey('before') =>
+        refused(400, 'none', 'Not now.'),
       ('GET', ['users', 'me', 'teams', 'team' || 'lab', 'threads']) => (
         200,
-        {'total': 0, 'total_unread_threads': 0, 'total_unread_mentions': 0, 'threads': <Object?>[]},
+        _threads(request.uri.queryParameters),
       ),
       // Refused once, to try again.
       ('POST', ['posts'])
@@ -1032,6 +1035,35 @@ class FakeServer._(final HttpServer _http, final bool _log) {
   static final generated = base64Decode(
     'iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAAAAAA6fptVAAAACklEQVR42mM4AQAAygDJNEIn8wAAAABJRU5ErkJggg==',
   );
+
+  /// How many threads Ada follows, each a day older than the one before. The
+  /// server lists 25 at a time.
+  int follows = 0;
+
+  /// Whether it refuses to list older threads.
+  bool refusesOlder = false;
+
+  Map<String, Object?> _threads(Map<String, String> asked) {
+    final from = switch (asked['before']) {
+      final id? => int.parse(id.substring('followed'.length)) + 1,
+      null => 0,
+    };
+    return {
+      'total': follows,
+      'threads': [
+        for (var n = from; n < min(from + 25, follows); n++)
+          if (DateTime(2026, 11, 30).subtract(Duration(days: n)) case final at)
+            {
+              'id': 'followed$n',
+              'reply_count': 1,
+              'last_reply_at': at.millisecondsSinceEpoch,
+              'last_viewed_at': at.millisecondsSinceEpoch,
+              'participants': [_user('bea')],
+              'post': _post('followed$n', 'bea', 'town', 'Thread number $n', at),
+            },
+      ],
+    };
+  }
 
   bool _refused = false;
   final _saved = <String>{};

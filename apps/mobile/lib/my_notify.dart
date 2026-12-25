@@ -40,7 +40,7 @@ class _MyNotifyScreenState extends State<MyNotifyScreen> {
         padding: const .only(bottom: 16),
         children: [
           if (notify.toPhones) ...[
-            const _Heading('On my phone'),
+            const ListHeading('On my phone'),
             Kept(
               value: notify.level,
               onChanged: (level) => rust.changeMyNotify(change: .level(level)),
@@ -90,7 +90,7 @@ class _MyNotifyScreenState extends State<MyNotifyScreen> {
               child: Note('Your server does not send notifications to phones.'),
             ),
           const Divider(),
-          const _Heading('What counts as a mention'),
+          const ListHeading('What counts as a mention'),
           if (me.profile.firstName case final name when name.isNotEmpty)
             Setting(
               title: 'My first name',
@@ -105,7 +105,7 @@ class _MyNotifyScreenState extends State<MyNotifyScreen> {
             onChanged: (on) => rust.changeMyNotify(change: .everyone(on)),
           ),
           const Divider(),
-          const _Heading('Keywords'),
+          const ListHeading('Keywords'),
           Padding(
             padding: const .symmetric(horizontal: 16),
             child: Note('These words count as a mention too. @${me.username} always does.'),
@@ -146,18 +146,3 @@ String _whenName(NotifyWhen when) => switch (when) {
   .away => 'When away or offline',
   .offline => 'Only when offline',
 };
-
-class const _Heading(final String text) extends StatelessWidget {
-  @override
-  Widget build(BuildContext context) => Padding(
-    padding: const .fromLTRB(16, 16, 16, 4),
-    child: Semantics(
-      header: true,
-      child: Text(
-        text,
-        style: TextTheme.of(context).labelLarge!
-            .copyWith(color: ColorScheme.of(context).onSurfaceVariant),
-      ),
-    ),
-  );
-}

@@ -90,7 +90,7 @@ class _ChannelsTabState extends State<ChannelsTab> {
   String get _filter => _written.toLowerCase();
 
   void _search(String terms) {
-    if (terms.isNotEmpty) _push(context, SearchScreen(terms));
+    _push(context, SearchScreen(terms));
   }
 
   bool _shows(ChannelSection section, ChannelRow row) => _filter.isEmpty

@@ -33,7 +33,7 @@ use crate::account::{self, Account};
 use crate::api::rows::{
     AccessToken, ActivityKind, ActivityRow, Card, CardField, ChannelAbout, ChannelKind,
     ChannelNotify, ChannelRow, ChannelSection, ClearAfter, CoreEvent, Device, DraftRow,
-    EmojiChoice, FileRow, FoundFile, ImageTile, LinkPlace, LinkStep, Me, Mfa, MyNotify,
+    EmojiChoice, FileKind, FileRow, FoundFile, ImageTile, LinkPlace, LinkStep, Me, Mfa, MyNotify,
     MyNotifyChange, NotifyChange, NotifyLevel, NotifyWhen, OpenChannel, PasswordProblem,
     PasswordRules, PersonRow, PostRow, Presence, Preview, Profile, ProfileLocks, ReactionChip,
     RichBlock, StatusLine, TeamRights, TeamTab, Transfer,
@@ -776,6 +776,12 @@ impl Session {
         });
     }
 
+    pub fn load_older_threads(&self) {
+        self.send(Command::LoadMoreThreads {
+            team_id: lock(&self.state).team.clone(),
+        });
+    }
+
     pub fn load_members(&self, channel_id: String) {
         let mut state = lock(&self.state);
         if state.demo {
@@ -904,6 +910,9 @@ struct Followed {
     /// Their first messages and newest replies, where the phone has them.
     roots: Arc<[Post]>,
     newest: Arc<[Post]>,
+    /// There are older ones, and whether they could not be loaded.
+    more: bool,
+    failed: bool,
 }
 
 /// The link the user tapped last, until it is known where it goes.
@@ -1515,12 +1524,15 @@ impl State {
                     threads,
                     roots,
                     newest,
-                    ..
+                    more,
+                    failed,
                 } if team_id == self.team => {
                     self.followed = Followed {
                         threads,
                         roots,
                         newest,
+                        more,
+                        failed,
                     };
                     activity = true;
                 }
@@ -1901,6 +1913,8 @@ impl State {
             rows,
             mentions,
             threads: followed.iter().filter(|t| t.unread_replies > 0).count() as i32,
+            older: self.followed.more,
+            older_failed: self.followed.failed,
         }
     }
 
@@ -2188,6 +2202,7 @@ impl State {
                 id: file.id.clone(),
                 name: file.name.clone(),
                 size: file.size,
+                kind: file_kind(&file.name),
                 image: is_picture(file).then(|| image_tile(file)),
                 post_id: file.post_id.clone(),
                 channel,
@@ -2809,6 +2824,26 @@ fn first_name(user: &User) -> String {
     match user.first_name.trim() {
         "" => display_name(user),
         first => first.to_owned(),
+    }
+}
+
+/// What a file is by its extension, as in Mattermost and the desktop app.
+fn file_kind(name: &str) -> FileKind {
+    let extension = name.rsplit_once('.').map_or("", |(_, extension)| extension);
+    match extension.to_ascii_lowercase().as_str() {
+        "doc" | "docx" | "odt" | "pdf" | "txt" | "rtf" | "md" => FileKind::Document,
+        "xls" | "xlsx" | "ods" | "csv" => FileKind::Spreadsheet,
+        "ppt" | "pptx" | "odp" | "key" => FileKind::Presentation,
+        "png" | "jpg" | "jpeg" | "gif" | "bmp" | "webp" | "svg" | "heic" | "tif" | "tiff" => {
+            FileKind::Image
+        }
+        "mp3" | "m4a" | "wav" | "ogg" | "flac" | "aac" => FileKind::Audio,
+        "mp4" | "mov" | "webm" | "avi" | "mkv" | "m4v" => FileKind::Video,
+        "rs" | "py" | "js" | "mjs" | "cjs" | "jsx" | "ts" | "tsx" | "go" | "java" | "kt"
+        | "kts" | "swift" | "c" | "h" | "cc" | "cpp" | "cxx" | "hpp" | "hh" | "cs" | "rb"
+        | "php" | "sh" | "bash" | "zsh" | "sql" | "json" | "yaml" | "yml" | "toml" | "xml"
+        | "plist" | "html" | "htm" | "css" | "scss" | "lua" | "dart" => FileKind::Code,
+        _ => FileKind::Other,
     }
 }
 

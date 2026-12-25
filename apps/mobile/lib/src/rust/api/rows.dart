@@ -9,7 +9,7 @@ import 'package:flutter_rust_bridge/flutter_rust_bridge_for_generated.dart';
 import 'package:freezed_annotation/freezed_annotation.dart' hide protected;
 part 'rows.freezed.dart';
 
-// These function are ignored because they are on traits that is not defined in current crate (put an empty `#[frb]` on it to unignore): `assert_fields_are_eq`, `assert_fields_are_eq`, `assert_fields_are_eq`, `assert_fields_are_eq`, `assert_fields_are_eq`, `assert_fields_are_eq`, `assert_fields_are_eq`, `assert_fields_are_eq`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `eq`, `eq`, `eq`, `eq`, `eq`, `eq`, `eq`, `eq`, `eq`, `eq`, `eq`, `eq`, `eq`, `eq`, `eq`, `eq`, `eq`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`
+// These function are ignored because they are on traits that is not defined in current crate (put an empty `#[frb]` on it to unignore): `assert_fields_are_eq`, `assert_fields_are_eq`, `assert_fields_are_eq`, `assert_fields_are_eq`, `assert_fields_are_eq`, `assert_fields_are_eq`, `assert_fields_are_eq`, `assert_fields_are_eq`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `eq`, `eq`, `eq`, `eq`, `eq`, `eq`, `eq`, `eq`, `eq`, `eq`, `eq`, `eq`, `eq`, `eq`, `eq`, `eq`, `eq`, `eq`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`
 
 /// Lets a script act as the user.
 class AccessToken {
@@ -769,6 +769,12 @@ sealed class CoreEvent with _$CoreEvent {
 
     /// How many followed threads have unread replies.
     required int threads,
+
+    /// The user follows older threads too. `load_older_threads` adds some.
+    required bool older,
+
+    /// They could not be loaded.
+    required bool olderFailed,
   }) = CoreEvent_Activity;
 
   /// Every message the user began and has not sent, newest first.
@@ -1000,6 +1006,33 @@ class EmojiChoice {
           words == other.words;
 }
 
+/// The kinds of file a list can be narrowed to, as in Mattermost.
+enum FileKind {
+  /// Text to read.
+  document,
+
+  /// A table.
+  spreadsheet,
+
+  /// Slides.
+  presentation,
+
+  /// Text for a computer.
+  code,
+
+  /// A picture.
+  image,
+
+  /// Sound.
+  audio,
+
+  /// A film.
+  video,
+
+  /// Anything else.
+  other,
+}
+
 /// An attached file that is not a picture.
 class FileRow {
   /// What `download` takes.
@@ -1037,6 +1070,9 @@ class FoundFile {
   /// In bytes.
   final PlatformInt64 size;
 
+  /// What it is, by its name.
+  final FileKind kind;
+
   /// What to show of it, when it is a picture.
   final ImageTile? image;
 
@@ -1056,6 +1092,7 @@ class FoundFile {
     required this.id,
     required this.name,
     required this.size,
+    required this.kind,
     this.image,
     required this.postId,
     required this.channel,
@@ -1068,6 +1105,7 @@ class FoundFile {
       id.hashCode ^
       name.hashCode ^
       size.hashCode ^
+      kind.hashCode ^
       image.hashCode ^
       postId.hashCode ^
       channel.hashCode ^
@@ -1082,6 +1120,7 @@ class FoundFile {
           id == other.id &&
           name == other.name &&
           size == other.size &&
+          kind == other.kind &&
           image == other.image &&
           postId == other.postId &&
           channel == other.channel &&

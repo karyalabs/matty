@@ -456,6 +456,28 @@ void main() {
     await tester.pump();
     expect(shows('Launch budget.txt'), isFalse);
     expect(shows('Launch plan.csv'), isTrue);
+
+    // Or by what they are and who sent them.
+    await tester.tap(find.byTooltip('Clear'));
+    await tester.pump();
+    await tester.tap(find.text('All file types'));
+    await tester.pumpAndSettle();
+    expect(shows('Audio'), isFalse);
+    await tester.tap(find.text('Documents'));
+    await tester.pumpAndSettle();
+    expect(shows('Launch budget.txt'), isTrue);
+    expect(shows('Launch plan.csv'), isFalse);
+    await tester.tap(find.text('From anyone'));
+    await tester.pumpAndSettle();
+    await tester.tap(find.text('Bea Ortiz'));
+    await tester.pumpAndSettle();
+    expect(shows('No files match.'), isTrue);
+    await tester.tap(find.text('Documents'));
+    await tester.pumpAndSettle();
+    await tester.tap(find.text('All file types'));
+    await tester.pumpAndSettle();
+    expect(shows('Launch plan.csv'), isTrue);
+    expect(shows('Launch budget.txt'), isFalse);
     for (var back = 0; back < 3; back++) {
       await tester.pageBack();
       await tester.pumpAndSettle();
@@ -476,6 +498,68 @@ void main() {
     await waitFor(tester, () => find.byType(Conversation).evaluate().isNotEmpty);
     expect(shows('Thread'), isTrue);
     expect(find.textContaining('What it will cost.', findRichText: true), findsOneWidget);
+    core.dispose();
+  });
+
+  testWidgets('a search is offered again, until it is cleared', (tester) async {
+    await begin(tester);
+    await findServer(tester);
+    await signIn(tester, 'ada', 'right');
+    await waitFor(tester, () => shows('Town Square') && core.loaded);
+    Future<void> search(String terms) async {
+      await tester.tap(find.byType(TextField));
+      await tester.enterText(find.byType(TextField), terms);
+      await tester.testTextInput.receiveAction(.search);
+      await tester.pump();
+      await tester.pump(const Duration(seconds: 1));
+    }
+
+    // Without words, it says what a search can do.
+    await search('');
+    expect(shows('Recent searches'), isFalse);
+    await tester.tap(find.text('from:'));
+    await tester.pump();
+    expect(find.widgetWithText(TextField, 'from:'), findsOneWidget);
+    await search('lunch');
+    await waitFor(tester, () => find.byType(ActivityTile).evaluate().isNotEmpty);
+
+    core.dispose();
+    await start(tester);
+    await waitFor(tester, () => shows('Town Square') && core.loaded);
+    await search('');
+    expect(shows('Recent searches'), isTrue);
+    await tester.tap(find.text('lunch'));
+    await waitFor(tester, () => find.byType(ActivityTile).evaluate().isNotEmpty);
+    await tester.tap(find.byTooltip('Clear'));
+    await tester.pumpAndSettle();
+    await expectLater(tester, meetsGuideline(iOSTapTargetGuideline));
+    await tester.tap(find.text('Clear'));
+    await tester.pumpAndSettle();
+    expect(shows('lunch'), isFalse);
+    core.dispose();
+  });
+
+  testWidgets('older threads load at the end of the list', (tester) async {
+    await begin(tester);
+    server
+      ..follows = 40
+      ..refusesOlder = true;
+    await findServer(tester);
+    await signIn(tester, 'ada', 'right');
+    await waitFor(tester, () => shows('Town Square') && core.olderThreads);
+    await tester.tap(find.text('Threads'));
+    await tester.pumpAndSettle();
+    await tester.scrollUntilVisible(find.byType(MoreRow), 300);
+    await waitFor(tester, () => shows('Couldn’t load more. Try again'));
+    server.refusesOlder = false;
+    await tester.tap(find.text('Couldn’t load more. Try again'));
+    await waitFor(tester, () => core.activity.length == 40);
+    await waitFor(tester, () => !core.olderThreads);
+    await tester.scrollUntilVisible(
+      find.textContaining('Thread number 39', findRichText: true),
+      300,
+    );
+    expect(find.byType(MoreRow), findsNothing);
     core.dispose();
   });
 

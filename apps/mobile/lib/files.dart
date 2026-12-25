@@ -279,8 +279,56 @@ class const FileList(
 
   /// Says which channel each is in.
   final bool withChannel = false,
-}) extends StatelessWidget {
-  void _open(BuildContext context, FoundFile file) {
+}) extends StatefulWidget {
+  @override
+  State<FileList> createState() => _FileListState();
+}
+
+class _FileListState extends State<FileList> {
+  /// What the list is narrowed to. Null for everything.
+  FileKind? _kind;
+  String? _author;
+
+  static String _name(FileKind? kind) => switch (kind) {
+    null => 'All file types',
+    .document => 'Documents',
+    .spreadsheet => 'Spreadsheets',
+    .presentation => 'Presentations',
+    .code => 'Code',
+    .image => 'Images',
+    .audio => 'Audio',
+    .video => 'Video',
+    .other => 'Other files',
+  };
+
+  static String _from(String? author) => author == null ? 'From anyone' : 'From $author';
+
+  Future<void> _pickKind(Set<FileKind> kinds) async {
+    final picked = await pickOne<(FileKind?,)>(
+      context,
+      title: 'File type',
+      choices: [
+        for (final kind in [null, ...FileKind.values.where(kinds.contains)]) ((kind,), _name(kind)),
+      ],
+      chosen: (_kind,),
+    );
+    if (picked != null && mounted) setState(() => _kind = picked.$1);
+  }
+
+  Future<void> _pickAuthor(Set<String> authors) async {
+    final picked = await pickOne<(String?,)>(
+      context,
+      title: 'Sent by',
+      choices: [
+        ((null,), 'Anyone'),
+        for (final author in authors.toList()..sort()) ((author,), author),
+      ],
+      chosen: (_author,),
+    );
+    if (picked != null && mounted) setState(() => _author = picked.$1);
+  }
+
+  void _open(List<FoundFile> files, FoundFile file) {
     if (file.image == null) {
       _openFile(context, file.id, file.name);
       return;
@@ -297,14 +345,57 @@ class const FileList(
   }
 
   @override
-  Widget build(BuildContext context) => ListView.builder(
-    keyboardDismissBehavior: .onDrag,
-    itemCount: files.length,
-    itemBuilder: (context, index) => _FileTile(
-      files[index],
-      withChannel: withChannel,
-      onTap: () => _open(context, files[index]),
-    ),
+  Widget build(BuildContext context) {
+    final kinds = {for (final file in widget.files) file.kind};
+    final authors = {
+      for (final file in widget.files)
+        if (file.author.isNotEmpty) file.author,
+    };
+    final shown = [
+      for (final file in widget.files)
+        if ((_kind == null || file.kind == _kind) && (_author == null || file.author == _author))
+          file,
+    ];
+    return Column(
+      crossAxisAlignment: .stretch,
+      children: [
+        if (kinds.length > 1 || authors.length > 1 || _kind != null || _author != null)
+          Padding(
+            padding: const .symmetric(horizontal: 8),
+            child: Wrap(
+              children: [
+                _Narrow(_name(_kind), onPressed: () => _pickKind(kinds)),
+                _Narrow(_from(_author), onPressed: () => _pickAuthor(authors)),
+              ],
+            ),
+          ),
+        Expanded(
+          child: shown.isEmpty
+              ? const EmptyNote('No files match.')
+              : ListView.builder(
+                  keyboardDismissBehavior: .onDrag,
+                  itemCount: shown.length,
+                  itemBuilder: (context, index) => _FileTile(
+                    shown[index],
+                    withChannel: widget.withChannel,
+                    onTap: () => _open(shown, shown[index]),
+                  ),
+                ),
+        ),
+      ],
+    );
+  }
+}
+
+/// What a list is narrowed to, and the way to change it.
+class const _Narrow(final String label, {required final VoidCallback onPressed})
+    extends StatelessWidget {
+  @override
+  Widget build(BuildContext context) => TextButton.icon(
+    onPressed: onPressed,
+    iconAlignment: .end,
+    icon: const Icon(LucideIcons.chevronDown, size: 16),
+    label: Text(label),
   );
 }
 

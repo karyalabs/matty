@@ -78,6 +78,11 @@ class MattyCore extends ChangeNotifier {
   int unreadMentions = 0;
   int unreadThreads = 0;
 
+  /// The user follows older threads than [activity] has, and whether they could
+  /// not be loaded.
+  bool olderThreads = false;
+  bool olderThreadsFailed = false;
+
   /// Messages begun and not sent, newest first.
   List<DraftRow> drafts = const [];
 
@@ -294,6 +299,24 @@ class MattyCore extends ChangeNotifier {
     unawaited(accounts.save());
   }
 
+  /// Keeps what the user searched for, to offer it again.
+  void rememberSearch(String terms) {
+    final account = accounts.current;
+    if (account == null) return;
+    account.searches = [
+      terms,
+      ...account.searches.where((other) => other.toLowerCase() != terms.toLowerCase()),
+    ].take(10).toList();
+    unawaited(accounts.save());
+  }
+
+  /// Forgets everything the user searched for.
+  void clearSearches() {
+    accounts.current?.searches = const [];
+    unawaited(accounts.save());
+    notifyListeners();
+  }
+
   void _listen(Stream<CoreEvent> events) {
     _events?.cancel();
     _forget();
@@ -355,6 +378,8 @@ class MattyCore extends ChangeNotifier {
     activity = const [];
     unreadMentions = 0;
     unreadThreads = 0;
+    olderThreads = false;
+    olderThreadsFailed = false;
     drafts = const [];
     people = const [];
     found = null;
@@ -491,6 +516,8 @@ class MattyCore extends ChangeNotifier {
         activity = event.rows;
         unreadMentions = event.mentions;
         unreadThreads = event.threads;
+        olderThreads = event.older;
+        olderThreadsFailed = event.olderFailed;
       case CoreEvent_Drafts():
         drafts = event.rows;
       case CoreEvent_People():

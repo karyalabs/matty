@@ -152,6 +152,10 @@ pub enum CoreEvent {
         mentions: i32,
         /// How many followed threads have unread replies.
         threads: i32,
+        /// The user follows older threads too. `load_older_threads` adds some.
+        older: bool,
+        /// They could not be loaded.
+        older_failed: bool,
     },
     /// Every message the user began and has not sent, newest first.
     Drafts {
@@ -934,6 +938,8 @@ pub struct FoundFile {
     pub name: String,
     /// In bytes.
     pub size: i64,
+    /// What it is, by its name.
+    pub kind: FileKind,
     /// What to show of it, when it is a picture.
     pub image: Option<ImageTile>,
     /// The message it is in.
@@ -944,6 +950,27 @@ pub struct FoundFile {
     pub author: String,
     /// When, in milliseconds since 1970.
     pub at: i64,
+}
+
+/// The kinds of file a list can be narrowed to, as in Mattermost.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum FileKind {
+    /// Text to read.
+    Document,
+    /// A table.
+    Spreadsheet,
+    /// Slides.
+    Presentation,
+    /// Text for a computer.
+    Code,
+    /// A picture.
+    Image,
+    /// Sound.
+    Audio,
+    /// A film.
+    Video,
+    /// Anything else.
+    Other,
 }
 
 /// A box an integration puts under a message.
