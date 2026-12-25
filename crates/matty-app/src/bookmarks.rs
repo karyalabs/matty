@@ -154,7 +154,7 @@ pub struct EditorSave {
     pub url: SharedString,
     pub emoji: SharedString,
     /// The file to upload for a new file bookmark.
-    pub file: Option<UploadSource>,
+    pub file: Option<Upload>,
 }
 
 impl EventEmitter<EditorSave> for BookmarkEditor {}
