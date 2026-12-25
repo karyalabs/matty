@@ -57,8 +57,8 @@ done
 scheme_lines="${scheme_lines%$'\n'}"
 
 # The app icon (#65). With Xcode 26, actool compiles the Icon Composer source
-# into Assets.car, which macOS 26 draws with its own tile and looks, plus an
-# .icns for older systems. Without it, the committed .icns stands in.
+# into Assets.car, which macOS 26 draws with its own tile and looks. Older
+# systems always get the committed .icns.
 res="$app/Contents/Resources"
 icon_lines=$'\t<key>CFBundleIconFile</key>\n\t<string>AppIcon</string>'
 if [[ "$(uname)" == Darwin ]] && "$root/scripts/macos-icon" "$res" >/dev/null; then

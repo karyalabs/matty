@@ -92,6 +92,13 @@ pub fn holds_word(text: &str, words: &[String]) -> bool {
     })
 }
 
+/// Whether `preferences`, another server's, hide a post by `author_id`
+/// saying `text`.
+pub fn hides(preferences: &[Preference], author_id: &str, text: &str) -> bool {
+    names_in(preferences, CATEGORY).contains(author_id)
+        || holds_word(text, &words_from_preferences(preferences))
+}
+
 /// Takes the lists from the user's preferences.
 pub fn load(preferences: &[Preference], cx: &mut App) {
     let people = names_in(preferences, CATEGORY);

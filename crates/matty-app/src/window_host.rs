@@ -294,9 +294,26 @@ pub(crate) trait WindowHost: Sized + 'static {
         })
     }
 
+    /// A post's permalink on its way to the clipboard. A private message's
+    /// is remembered, to ask before it goes elsewhere (#2035).
+    fn link_to_copy(&self, post_id: &str, cx: &mut Context<Self>) -> Option<String> {
+        let link = self.permalink(post_id)?;
+        let private = self.live().and_then(|live| {
+            let channel = live
+                .post_channel(post_id)
+                .or_else(|| self.fallback_channel().map(|id| id.to_string()))?;
+            let name = live.private_channel_name(&channel)?;
+            Some((channel, name))
+        });
+        if let Some((channel, name)) = private {
+            channel::remember_private_link(post_id, channel, name, cx);
+        }
+        Some(link)
+    }
+
     /// Puts a post's permalink on the clipboard and says so (#133).
     fn copy_link(&mut self, post_id: &str, cx: &mut Context<Self>) {
-        let link = self.permalink(post_id);
+        let link = self.link_to_copy(post_id, cx);
         self.copy_found_link(link, cx);
     }
 
@@ -304,7 +321,7 @@ pub(crate) trait WindowHost: Sized + 'static {
     /// by its first line.
     fn copy_titled_link(&mut self, post_id: &str, text: &str, cx: &mut Context<Self>) {
         let link = self
-            .permalink(post_id)
+            .link_to_copy(post_id, cx)
             .map(|link| channel::titled_link(text, &link));
         self.copy_found_link(link, cx);
     }
@@ -315,7 +332,7 @@ pub(crate) trait WindowHost: Sized + 'static {
         let lines: Option<Vec<String>> = links
             .iter()
             .map(|(post, text)| {
-                self.permalink(post)
+                self.link_to_copy(post, cx)
                     .map(|link| channel::titled_link(text, &link))
             })
             .collect();
@@ -326,7 +343,7 @@ pub(crate) trait WindowHost: Sized + 'static {
     }
 
     fn copy_checklist(&mut self, items: &[crate::channel::ChecklistItem], cx: &mut Context<Self>) {
-        match channel::checklist(items, |post| self.permalink(post)) {
+        match channel::checklist(items, |post| self.link_to_copy(post, cx)) {
             Some(text) => self.copy(text, t!("notice-checklist-copied"), cx),
             None => self.say_link_failed(cx),
         }
@@ -335,7 +352,7 @@ pub(crate) trait WindowHost: Sized + 'static {
     /// Puts a post on the clipboard as a quote with its source (#1530).
     /// Without a link (offline, say) the quote still names who and when.
     fn copy_quote(&mut self, quote: &crate::channel::QuoteCopy, cx: &mut Context<Self>) {
-        let link = self.permalink(&quote.post);
+        let link = self.link_to_copy(&quote.post, cx);
         self.copy(quote.text(link.as_deref()), t!("notice-quote-copied"), cx);
     }
 
@@ -448,9 +465,16 @@ pub(crate) trait WindowHost: Sized + 'static {
         });
     }
 
-    /// Saves a post's file to the download folder.
+    /// Saves a post's file to the download folder, or opens it when it is
+    /// there already.
     fn download_file(&mut self, file_id: &SharedString, cx: &mut Context<Self>) {
-        self.start_download(file_id, cx);
+        match Downloads::get(cx, file_id) {
+            Some(FileDownload::Saved(path)) if path.exists() => {
+                let path = path.clone();
+                main_window::open_download(&path, cx);
+            }
+            _ => self.start_download(file_id, cx),
+        }
     }
 
     /// Asks sync for a file, unless it is on its way already (#151).
@@ -591,6 +615,29 @@ pub(crate) trait WindowHost: Sized + 'static {
             self.say("kept-text", notice, cx);
         }
         self.text_kept(cx);
+    }
+
+    /// Keeps `text` until `at`, and once more each of the next weeks, `weeks`
+    /// in all (#1784).
+    fn keep_until(
+        &mut self,
+        view: &Entity<ChannelView>,
+        text: &SharedString,
+        (at, weeks): (i64, u8),
+        priority: &Option<matty_api::models::PostPriority>,
+        window: &mut Window,
+        cx: &mut Context<Self>,
+    ) {
+        // Nowhere to keep them puts the text back, once.
+        let weeks = if self.account_key(cx).is_some() {
+            weeks
+        } else {
+            1
+        };
+        for time in crate::scheduled::weekly(at, weeks) {
+            let how = Keep::Until(time, priority.clone());
+            self.keep_text(view, text, how, window, cx);
+        }
     }
 
     /// Asks for `url`'s preview while composing; `show` takes the demo
@@ -745,8 +792,12 @@ pub(crate) trait WindowHost: Sized + 'static {
             *self.asked_public_link() = None;
             self.copy_found_link(Some(link), cx);
         }
-        if let Some(url) = update.navigate.take() {
-            self.open_link(url, window, cx);
+        if let Some((url, external)) = update.navigate.take() {
+            if external && crate::links::opens_directly(&url) {
+                cx.open_url(&url);
+            } else {
+                self.open_link(url, window, cx);
+            }
         }
     }
 
@@ -871,12 +922,15 @@ pub(crate) trait WindowHost: Sized + 'static {
                     self.own_channel_event(view, event, window, cx);
                 }
             }
-            ChannelEvent::HoldForOnline(text) => {
-                self.keep_text(view, text, Keep::Online, window, cx)
+            ChannelEvent::HoldForOnline { text, priority } => {
+                self.keep_text(view, text, Keep::Online(priority.clone()), window, cx)
             }
-            ChannelEvent::HoldUntil { text, at } => {
-                self.keep_text(view, text, Keep::Until(*at), window, cx)
-            }
+            ChannelEvent::HoldUntil {
+                text,
+                at,
+                priority,
+                weeks,
+            } => self.keep_until(view, text, (*at, *weeks), priority, window, cx),
             ChannelEvent::SetDraftAside(text) => {
                 self.keep_text(view, text, Keep::Aside, window, cx)
             }
@@ -1221,6 +1275,16 @@ pub(crate) trait WindowHost: Sized + 'static {
                     if let Some(name) = to_channel {
                         self.also_reply_to(name, &send, cx);
                     }
+                }
+            }
+            RightPaneEvent::Typing(root) => {
+                if let Some(channel_id) = thread_channel
+                    && settings::get(cx).send_typing
+                {
+                    self.send(Command::Typing {
+                        channel_id,
+                        parent_id: root.to_string(),
+                    });
                 }
             }
             RightPaneEvent::ToggleFollow { root, following } => {

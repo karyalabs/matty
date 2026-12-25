@@ -363,20 +363,22 @@ pub fn why(event: &Event, user: &UserPrefs, channel: &ChannelPrefs, app: &AppSta
     // The server counts keywords in its mentions, so where they are
     // ignored only Matty's own reading of the message says who is named.
     let keywords_ignored = app.keywords_ignored.contains(&event.channel_id);
-    let mentioned = if keywords_ignored {
+    let personal = if keywords_ignored {
         user.keys.named(&event.message)
     } else {
-        event.server_mentioned || user.keys.mentioned(&event.message)
-    } || (!channel.ignore_channel_mentions
-        && user.keys.channel_mentioned(&event.message))
-        || channel_keyword(&event.message, &event.channel_id, app);
+        user.keys.mentioned(&event.message)
+    } || channel_keyword(&event.message, &event.channel_id, app);
+    let mentioned = personal
+        || (!keywords_ignored && event.server_mentioned)
+        || (!channel.ignore_channel_mentions && user.keys.channel_mentioned(&event.message));
     let mention = direct || mentioned;
-    // A bot's @channel or "all" level is noise; naming the user is not.
+    // A bot's @channel or "all" level is noise; naming the user, or using
+    // a word they listen for here, is not.
     if app.quiet_bots
         && (event.from_bot || event.from_webhook)
         && !event.forced
         && !direct
-        && !user.keys.mentioned(&event.message)
+        && !personal
     {
         return (Why::QuietBot, mention);
     }
@@ -1087,6 +1089,31 @@ mod tests {
                     ..app()
                 },
                 ..case("quiet webhook naming the user", true)
+            },
+            Case {
+                event: Event {
+                    from_bot: true,
+                    ..event("the build failed again")
+                },
+                app: AppState {
+                    quiet_bots: true,
+                    channel_keywords: vec![(event("").channel_id, vec!["failed".into()])],
+                    ..app()
+                },
+                ..case("quiet bot using a word that notifies in this channel", true)
+            },
+            Case {
+                event: Event {
+                    from_bot: true,
+                    ..event("the deploy finished")
+                },
+                user: user(Level::All),
+                app: AppState {
+                    quiet_bots: true,
+                    keywords_ignored: vec![event("").channel_id],
+                    ..app()
+                },
+                ..case("quiet bot using a keyword ignored in this channel", false)
             },
             Case {
                 event: Event {

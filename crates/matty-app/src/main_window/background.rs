@@ -13,7 +13,8 @@ use crate::live::Live;
 use crate::settings::SavedAccount;
 use crate::switcher::ServerChannels;
 use crate::watch::{Heard, ServerWatch};
-use crate::{live, preview, secrets, settings};
+use crate::why_notified::Reason;
+use crate::{hidden_users, live, preview, secrets, settings};
 use jiff::Timestamp;
 use matty_notify::AppState;
 
@@ -228,8 +229,8 @@ impl MainWindow {
     }
 
     /// Shows a notification for a post on a server that is not shown, as
-    /// its preferences say, its title naming the server. No channel of it
-    /// is on screen, so only its own Do not disturb holds it back.
+    /// its preferences and this computer's settings say, its title naming
+    /// the server. No channel of it is on screen.
     pub(super) fn notify_from(
         &mut self,
         data_key: &str,
@@ -239,6 +240,14 @@ impl MainWindow {
         let Some(watch) = self.watches.get(data_key) else {
             return;
         };
+        let event = &arrival.event;
+        if hidden_users::hides(
+            watch.account_preferences(),
+            &event.author_id,
+            &event.message,
+        ) {
+            return;
+        }
         let app = AppState {
             dnd: watch.dnd(Timestamp::now().as_second())
                 || settings::get(cx).quiet_hours.holds_now()
@@ -261,6 +270,7 @@ impl MainWindow {
         let Some(mut notification) = arrival.decide(app) else {
             return;
         };
+        let held = self.quieted_here(arrival, &notification, false, false, cx);
         let settings = settings::get(cx);
         if let Some(server) = settings
             .servers
@@ -268,6 +278,13 @@ impl MainWindow {
             .find(|server| server.data_key() == data_key)
         {
             notification.title = format!("{} · {}", notification.title, server.label());
+        }
+        // As for the shown server.
+        if let Some(reason) = held {
+            if reason != Reason::MutedTeam {
+                self.remember_notification(&notification);
+            }
+            return;
         }
         // As for the shown server (#1813): the summary counts it.
         if self.sharing_holds(cx) {
@@ -383,7 +400,7 @@ impl MainWindow {
             .is_some_and(|account| account.data_key() == data_key)
     }
 
-    fn heard(&mut self, data_key: &str, change: &ChangeSet, cx: &mut Context<Self>) {
+    pub(super) fn heard(&mut self, data_key: &str, change: &ChangeSet, cx: &mut Context<Self>) {
         let Some(watch) = self.watches.get_mut(data_key) else {
             return;
         };

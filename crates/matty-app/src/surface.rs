@@ -433,6 +433,10 @@ pub struct Surface {
     pub(crate) picker: Entity<EmojiPickerState>,
     /// The picker's GIFs tab, when the server offers GIFs (#958).
     pub(crate) gifs: Entity<ComposerGifs>,
+    /// "Share a link to a private message?" (#2035) and the place the link
+    /// leads to.
+    private_link_check: DialogHandle,
+    private_link: Option<SharedString>,
     pub(crate) picker_open: bool,
     /// The picker is open for the edit box, not to react.
     pub(crate) picker_edits: bool,
@@ -630,6 +634,8 @@ impl Surface {
             secret_check: DialogHandle::new(false),
             no_attachment: DialogHandle::new(false),
             duplicate: DialogHandle::new(false),
+            private_link_check: DialogHandle::new(false),
+            private_link: None,
             editing: None,
             delete: DialogHandle::new(false),
             deleting: None,
@@ -885,13 +891,34 @@ pub(crate) trait PostHost:
     /// The channel's name and what "Send to this channel?" says of it
     /// (#1669), when the user asked to confirm each message there.
     fn guard_question(&self, cx: &App) -> Option<(SharedString, SharedString)>;
-    /// Sends past the duplicate check (#1537).
-    fn send_past_duplicate(
+    /// Sends past the private link check: the view's own questions, then
+    /// the message.
+    fn send_past_private_link(
         &mut self,
         text: SharedString,
         window: &mut Window,
         cx: &mut Context<Self>,
     );
+    /// Sends past the duplicate check (#1537): the private link check
+    /// (#2035), then the rest.
+    fn send_past_duplicate(
+        &mut self,
+        text: SharedString,
+        window: &mut Window,
+        cx: &mut Context<Self>,
+    ) {
+        let elsewhere = self.place_ids().and_then(|(here, _)| {
+            let links = cx.try_global::<channel::PrivateLinks>()?;
+            channel::private_link_elsewhere(&text, &here, &links.0)
+        });
+        if let Some(name) = elsewhere {
+            self.held_send = Some(text);
+            self.private_link = Some(name.into());
+            self.private_link_check.open(window, cx);
+            return;
+        }
+        self.send_past_private_link(text, window, cx);
+    }
     /// Sends the composer's text once its files are up.
     fn send_uploaded(&mut self, text: SharedString, window: &mut Window, cx: &mut Context<Self>);
     /// Schedules the composer's message past every question.
@@ -3000,7 +3027,7 @@ pub(crate) trait PostHost:
 
     // The dialogs both have.
 
-    /// Whether one of [`Self::shared_dialogs`] is open.
+    /// Whether a dialog both have is open.
     fn shared_dialog_open(&self, cx: &App) -> bool {
         self.link_check.is_open()
             || self.source.is_open()
@@ -3008,13 +3035,17 @@ pub(crate) trait PostHost:
             || self.secret_check.is_open()
             || self.no_attachment.is_open()
             || self.duplicate.is_open()
+            || self.private_link_check.is_open()
             || self.ticks.is_open()
             || self.delete.is_open()
             || self.file_rename.read(cx).handle().is_open()
             || self.reply_editor.read(cx).handle().is_open()
+            || self.schedule_dialog.read(cx).is_open()
+            || self.remind_dialog.read(cx).is_open()
+            || self.links_dialog.read(cx).is_open()
     }
 
-    fn shared_dialogs(&mut self, window: &mut Window, cx: &mut Context<Self>) -> [AnyElement; 9] {
+    fn shared_dialogs(&mut self, window: &mut Window, cx: &mut Context<Self>) -> [AnyElement; 10] {
         let held = |step: fn(&mut Self, SharedString, &mut Window, &mut Context<Self>)| {
             move |this: &mut Self, window: &mut Window, cx: &mut Context<Self>| {
                 if let Some(text) = this.held_send.take() {
@@ -3114,6 +3145,24 @@ pub(crate) trait PostHost:
                 ..Default::default()
             }
             .ask(&self.duplicate, window, cx, held(Self::send_past_duplicate))
+            .into_any_element(),
+            Confirm {
+                id: asks("private-link"),
+                title: t!("chan-private-link-title"),
+                detail: t!(
+                    "chan-private-link-description",
+                    place = self.private_link.clone().unwrap_or_default().to_string()
+                ),
+                cancel: t!("chan-no-file-back"),
+                action: t!("chan-private-link-send"),
+                ..Default::default()
+            }
+            .ask(
+                &self.private_link_check,
+                window,
+                cx,
+                held(Self::send_past_private_link),
+            )
             .into_any_element(),
             dialog(Self::FILE_RENAME, &file_rename, rename_popup, window, cx).into_any_element(),
             dialog(

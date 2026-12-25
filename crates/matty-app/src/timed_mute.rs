@@ -110,6 +110,14 @@ pub fn ends(channel: &str, cx: &App) -> Option<i64> {
         .and_then(|expiries| expiries.0.get(channel).copied())
 }
 
+/// Forgets `channel`'s end, as one unmuted or muted for good has none: the
+/// preference that clears it on the server, or `None` when it had no end.
+pub fn clear(channel: &str, cx: &mut App) -> Option<Preference> {
+    ends(channel, cx)?;
+    cx.global_mut::<MuteExpiries>().0.remove(channel);
+    Some(preference(channel, None))
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;

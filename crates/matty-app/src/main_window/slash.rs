@@ -40,8 +40,10 @@ impl MainWindow {
     ) {
         self.channel
             .update(cx, |view, cx| view.slash_change(change, window, cx));
-        self.right_pane
-            .update(cx, |pane, cx| pane.slash_change(change, window, cx));
+        let detail = self.threads.read(cx).detail().clone();
+        for pane in [self.right_pane.clone(), detail] {
+            pane.update(cx, |pane, cx| pane.slash_change(change, window, cx));
+        }
         if let Some(post) = crate::slash::ephemeral(change)
             && let Some(live) = self.live.as_mut()
         {

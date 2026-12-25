@@ -1321,7 +1321,11 @@ impl Render for NotificationsView {
                         t!("channel-notifications-mute-detail"),
                         self.muted,
                         false,
-                        |this, next| this.muted = next,
+                        |this, next| {
+                            this.muted = next;
+                            // The server keeps both as one setting.
+                            this.prefs.mark_unread_mentions_only &= next;
+                        },
                         cx,
                     ))
                     .when(muted, |this| {

@@ -486,7 +486,7 @@ jobs:
         run: |
           set -eo pipefail
           [[ "$GITHUB_REF" == refs/heads/master && "$SHA" == "$GITHUB_SHA" ]]
-          echo "If After merge is still running, re-run failed jobs once it passes."
+          echo "If After merge is still running, re-run failed jobs once it passes. If it was cancelled, re-run it first."
           api="repos/$GITHUB_REPOSITORY/actions"
           run=$(gh api "$api/workflows/after-merge.yml/runs?event=push&branch=master&head_sha=$SHA&per_page=1" |
             jq -er --arg sha "$SHA" --arg repo "$GITHUB_REPOSITORY" '
@@ -708,8 +708,8 @@ jobs:
     # published, and refreshes its nixpkgs pin. Betas don't move it, so
     # `nix run github:karyalabs/matty` stays on stable as the Homebrew cask
     # does. It builds the package
-    # and runs it before opening the pull request, which merges itself:
-    # nix/ and the flake are outside CI's code filter, so CI checks nothing.
+    # and runs it before opening the pull request, which merges itself once
+    # `check` is green.
     name: Nix package bump
     needs: [plan, linux, publish]
     if: always() && needs.publish.result == 'success' && needs.linux.result == 'success' && needs.plan.outputs.prerelease == 'false'

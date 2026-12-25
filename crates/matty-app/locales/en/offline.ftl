@@ -5,6 +5,8 @@ offline-title = You're offline
 offline-load-failed = Can't load your channels. Trying again…
 # A refused action's toast: what did not happen, then when it can work again.
 offline-notice = { $refused } Try again when you're back online.
+# In a dialog that says itself what went wrong, such as Security.
+offline-dialog = You're offline. Try again when you're back online.
 # The same when the server refused it: what did not happen, then why.
 refused-notice = { $refused } { $reason }
 # On the notice for an edit the server refused: copies what the user wrote.
@@ -68,6 +70,8 @@ offline-delete-emoji = Couldn't delete the emoji.
 offline-add-bookmark = Couldn't add the bookmark.
 offline-change-bookmark = Couldn't change the bookmark.
 offline-delete-bookmark = Couldn't delete the bookmark.
+offline-test-notification = Couldn't send a test notification.
+offline-answer-terms = Couldn't send your answer to the terms.
 
 # The right pane while offline, by what it lists.
 offline-empty-search = Search runs on the server. Try again when you're back online.

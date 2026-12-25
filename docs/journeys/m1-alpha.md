@@ -31,8 +31,8 @@ beta and write its version in the run heading.
   unless a step says otherwise, and use a second account in the webapp
   for the "other person" steps.
 - **Evidence:** follow gpuicn's evidence standard. Every step gets:
-  - a screenshot or screen recording, committed under `docs/journeys/evidence/m1-alpha/`
-    or linked;
+  - a link to a screenshot or screen recording attached to the run's issue
+    (CI rejects new images and videos under `docs/`);
   - the date;
   - the tester;
   - Pass or Fail.

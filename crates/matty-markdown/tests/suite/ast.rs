@@ -105,6 +105,34 @@ fn ten_thousand_nested_brackets_parse_quickly() {
     }
 }
 
+#[test]
+fn formatting_nested_too_deep_keeps_its_words() {
+    let plain = |text: &str| matty_markdown::to_plain(&parse(text));
+    let stars = "*".repeat(80);
+    assert_eq!(
+        plain(&format!("# one {stars}two{stars} three")),
+        "one two three"
+    );
+    let quotes = "> ".repeat(40);
+    let flat = |text: &str| plain(text).split_whitespace().collect::<Vec<_>>().join(" ");
+    assert_eq!(
+        flat(&format!("{quotes}one **two** [three](https://x.test) four")),
+        "one two three four"
+    );
+    assert_eq!(
+        flat(&format!(
+            "{quotes}one\n{quotes}\n{quotes}- two *three* four"
+        )),
+        "one two three four"
+    );
+    assert_eq!(
+        flat(&format!(
+            "{quotes}| one | *two* |\n{quotes}|---|---|\n{quotes}| three | four |"
+        )),
+        "one two three four"
+    );
+}
+
 fn depth(blocks: &[Block]) -> usize {
     blocks
         .iter()

@@ -5,6 +5,7 @@ import json
 import os
 from pathlib import Path
 import re
+import runpy
 import shlex
 import subprocess
 import tomllib
@@ -69,9 +70,20 @@ if count != 1:
 series = json.loads(Path("patches/gpui/series.json").read_text())
 gpui = {"type": "git", "url": series["upstream"], "commit": series["commit"], "dest": "vendor/gpui"}
 patches = [f"patches/gpui/{name}" for name in series["patches"]]
-module["sources"] = [source, gpui, "cargo-sources.json", {"type": "file", "path": metadata}]
+# gpui-base is patched too, so Cargo.lock has no checksum for it.
+base = next(p["version"] for p in packages if p["name"] == "gpui-base")
+gpui_base = {
+    "type": "archive",
+    "archive-type": "tar-gzip",
+    "url": f"https://static.crates.io/crates/gpui-base/gpui-base-{base}.crate",
+    "sha256": runpy.run_path("scripts/prepare-gpui.py")["MATTY_BASE_CHECKSUMS"][base],
+    "dest": "vendor/gpui-base",
+}
+base_patches = [str(p) for p in sorted(Path("patches/gpui-base").glob("*.patch"))]
+module["sources"] = [source, gpui, gpui_base, "cargo-sources.json", {"type": "file", "path": metadata}]
 module["build-commands"] = [
     "git apply --directory=vendor/gpui --whitespace=error " + shlex.join(patches),
+    "git apply --directory=vendor/gpui-base " + shlex.join(base_patches),
     "cargo build --frozen --release --bin matty",
     "install -Dm755 target/release/matty /app/bin/matty",
     f"install -Dm644 {linux}/{app}.desktop /app/share/applications/{app}.desktop",
