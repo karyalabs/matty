@@ -6424,22 +6424,24 @@ pub fn saved_account(server: &str, user: &User) -> SavedAccount {
     }
 }
 
-/// Where `account`'s database lives: one file per server and user.
 /// Where `account`'s media cache lives, if the system has a cache folder.
 pub fn media_dir(account: &SavedAccount) -> Option<PathBuf> {
     matty_sync::media_dir_for_key(&account.data_key())
 }
 
+/// Where `account`'s database lives: one file per server and user.
+#[cfg(not(target_family = "wasm"))]
 pub fn database_path(account: &SavedAccount) -> PathBuf {
-    matty_sync::database_path_for_key(&account.data_key()).unwrap_or_else(|| {
-        // The browser has no temporary folder; this path only names
-        // the database, which is kept in memory there.
-        #[cfg(target_family = "wasm")]
-        let dir = PathBuf::new();
-        #[cfg(not(target_family = "wasm"))]
-        let dir = std::env::temp_dir();
-        dir.join(format!("matty-{}.sqlite", account.user_id))
-    })
+    matty_sync::database_path_for_key(&account.data_key())
+        .unwrap_or_else(|| std::env::temp_dir().join(format!("matty-{}.sqlite", account.user_id)))
+}
+
+/// The name of `account`'s database, which is in memory in the browser: that
+/// of its session, so the page keeps a copy of one only while it has the
+/// other (`mattySaved` in `web/index.html`).
+#[cfg(target_family = "wasm")]
+pub fn database_path(account: &SavedAccount) -> PathBuf {
+    crate::secrets::key(account).into()
 }
 
 /// The sentence for a server check that stopped at `error`, naming

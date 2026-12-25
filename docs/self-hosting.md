@@ -171,6 +171,7 @@ The Docker image takes environment variables; the unpacked files take a
 | --- | --- | --- |
 | `MATTY_SERVER=https://chat.example.com` | `"server": "https://chat.example.com"` | The server Matty opens on. Without it, people type an address, as in the desktop app. |
 | `MATTY_USAGE_COUNT=off` | `"usage_count": false` | Stops the [anonymous usage count](usage-count.md) for everyone who uses this copy. On by default. |
+| `MATTY_SAVED_MESSAGES=off` | `"saved_messages": false` | Keeps no messages in people's browsers between visits ([below](#what-stays-in-the-browser)). They are kept by default. |
 
 A change takes effect the next time someone loads the page (after
 `docker restart` or re-creating the container, for the image).
@@ -196,6 +197,26 @@ to nobody else except:
 
 Sign-ins are kept in the person's browser, for this address only. Nothing
 about them reaches the machine that serves Matty's files.
+
+## What stays in the browser
+
+For each account that is signed in, Matty keeps in the browser's own storage,
+under this address:
+
+- the sign-in and the person's settings;
+- a copy of what Matty last knew of the server: channels, people and the
+  messages of the channels they opened. The next visit shows it at once, also
+  without a connection, while Matty asks the server for what is new. A
+  burn-on-read message someone revealed can be in it until Matty is next
+  open. Pictures and other files are not in it.
+
+Mattermost's own web app keeps the sign-in but not the messages. The copy is
+not encrypted, so someone who can read the browser's files on that computer
+can read it. Signing out, removing the server or a sign-in that has expired
+deletes it, but a session that ends while Matty is closed leaves it there
+until Matty is opened again in that browser. If your rules don't allow that,
+or people use shared computers, turn it off with the setting above: the
+copies already made go the next time each person opens Matty.
 
 ## Good to know
 

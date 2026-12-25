@@ -6941,6 +6941,10 @@ impl MainWindow {
         let account = settings::get(cx).account.clone();
         if let Some(account) = &account {
             secrets::delete(account);
+            // A browser may be shared: without the session, the messages
+            // it saved go too. The desktop's file waits for the sign-in.
+            #[cfg(target_family = "wasm")]
+            servers::forget_files(live::database_path(account), None, cx);
         }
         self.live = None;
         self.forget_server_about(cx);

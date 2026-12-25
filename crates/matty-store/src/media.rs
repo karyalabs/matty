@@ -82,11 +82,19 @@ pub struct Media {
 pub struct MediaCache {
     /// `None` keeps the bytes in the `media_bytes` table.
     dir: Option<PathBuf>,
+    /// Makes that table on first use, so a desktop database never has it.
+    bytes_table: &'static str,
 }
 
-/// Holds the bytes of a cache kept in the database. Made on first use, so
-/// a desktop database never has it.
+/// Holds the bytes of a cache kept in the database.
 const BYTES_TABLE: &str = "CREATE TABLE IF NOT EXISTS media_bytes (
+    key TEXT PRIMARY KEY NOT NULL,
+    bytes BLOB NOT NULL
+) STRICT";
+
+/// [`BYTES_TABLE`] beside the database, gone with the connection. SQLite
+/// looks for a table here first.
+const TEMP_BYTES_TABLE: &str = "CREATE TEMP TABLE IF NOT EXISTS media_bytes (
     key TEXT PRIMARY KEY NOT NULL,
     bytes BLOB NOT NULL
 ) STRICT";
@@ -96,13 +104,27 @@ impl MediaCache {
     pub fn new(dir: impl Into<PathBuf>) -> Self {
         Self {
             dir: Some(dir.into()),
+            bytes_table: BYTES_TABLE,
         }
     }
 
-    /// A cache that keeps the bytes in the store's own database, for where
-    /// there is no file system: the browser.
+    /// A cache that keeps the bytes in the store's own database: the web
+    /// demo's snapshot.
     pub fn in_database() -> Self {
-        Self { dir: None }
+        Self {
+            dir: None,
+            bytes_table: BYTES_TABLE,
+        }
+    }
+
+    /// A cache that keeps the bytes in memory, for where there is no file
+    /// system: the browser. They stay out of the database, so a copy of it
+    /// ([`crate::saved`]) has none of them.
+    pub fn in_memory() -> Self {
+        Self {
+            dir: None,
+            bytes_table: TEMP_BYTES_TABLE,
+        }
     }
 
     /// The folder holding the files, if they are files.
@@ -113,7 +135,7 @@ impl MediaCache {
     /// Writes the bytes under `relative` (a file) or `key` (a row).
     fn write(&self, conn: &Connection, key: &str, relative: &str, bytes: &[u8]) -> Result<()> {
         let Some(dir) = &self.dir else {
-            conn.execute(BYTES_TABLE, [])?;
+            conn.execute(self.bytes_table, [])?;
             conn.prepare_cached(
                 "INSERT INTO media_bytes (key, bytes) VALUES (?1, ?2)
                  ON CONFLICT (key) DO UPDATE SET bytes = excluded.bytes",
@@ -138,7 +160,7 @@ impl MediaCache {
     /// The bytes [`Self::write`] stored, or `None` when they are gone.
     fn read(&self, conn: &Connection, key: &str, relative: &str) -> Result<Option<Vec<u8>>> {
         let Some(dir) = &self.dir else {
-            conn.execute(BYTES_TABLE, [])?;
+            conn.execute(self.bytes_table, [])?;
             return Ok(conn
                 .prepare_cached("SELECT bytes FROM media_bytes WHERE key = ?1")?
                 .query_row([key], |row| row.get(0))
@@ -154,7 +176,7 @@ impl MediaCache {
     /// Deletes the bytes [`Self::write`] stored, if any.
     fn delete(&self, conn: &Connection, key: &str) -> Result<()> {
         let Some(dir) = &self.dir else {
-            conn.execute(BYTES_TABLE, [])?;
+            conn.execute(self.bytes_table, [])?;
             conn.prepare_cached("DELETE FROM media_bytes WHERE key = ?1")?
                 .execute([key])?;
             return Ok(());

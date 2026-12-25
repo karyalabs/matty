@@ -91,32 +91,39 @@
             }
           }
         }).observe(document.body, { childList: true });
+        // One table of an IndexedDB database. Each change commits at once:
+        // left to commit on its own, one made as the page goes away is
+        // dropped.
+        const table = (database, name, durability) => {
+          let opened;
+          const store = (mode) => (opened ??= new Promise((resolve, reject) => {
+            const request = indexedDB.open(database, 1);
+            request.onupgradeneeded = () => request.result.createObjectStore(name);
+            request.onsuccess = () => resolve(request.result);
+            request.onerror = () => reject(request.error);
+          })).then((db) => db.transaction(name, mode, { durability }).objectStore(name));
+          return {
+            read: () => store("readonly"),
+            change: (request) => store("readwrite").then((kept) => {
+              request(kept);
+              kept.transaction.commit();
+            }),
+          };
+        };
         // The app keeps its settings and session in localStorage, which
         // Chrome writes to disk lazily: a browser quit or killed soon after
         // signing in could forget the session. The app hands every change
         // to mattyKept too, which keeps it in IndexedDB with strict
         // durability; that copy goes back into localStorage before the app
         // starts. Only changed entries are written back, so a launch adds no
-        // localStorage write of its own. Each change commits at once: left
-        // to commit on its own, one made as the page goes away is dropped,
-        // and the older copy would come back at the next launch.
+        // localStorage write of its own.
         window.mattyKept = (() => {
-          let opened;
-          const store = (mode) => (opened ??= new Promise((resolve, reject) => {
-            const request = indexedDB.open("matty", 1);
-            request.onupgradeneeded = () => request.result.createObjectStore("kept");
-            request.onsuccess = () => resolve(request.result);
-            request.onerror = () => reject(request.error);
-          })).then((db) => db.transaction("kept", mode, { durability: "strict" }).objectStore("kept"));
-          const change = (request) => store("readwrite").then((kept) => {
-            request(kept);
-            kept.transaction.commit();
-          });
+          const { read, change } = table("matty", "kept", "strict");
           const quietly = (promise) => promise.catch((error) => console.warn("mattyKept:", error));
           return {
             put: (key, value) => { quietly(change((kept) => kept.put(value, key))); },
             remove: (key) => { quietly(change((kept) => kept.delete(key))); },
-            restore: () => quietly(store("readonly").then((kept) => new Promise((resolve, reject) => {
+            restore: () => quietly(read().then((kept) => new Promise((resolve, reject) => {
               const request = kept.openCursor();
               request.onsuccess = () => {
                 const cursor = request.result;
@@ -146,6 +153,54 @@
           ),
         );
         const restored = window.mattyKept.restore();
+        // A copy of each signed-in account's messages, so the next launch
+        // starts from it instead of an empty window (docs/web.md). A copy
+        // has the name of its account's session in localStorage and is only
+        // kept while that is there: signing out, in any tab, ends both. All
+        // copies are read now, beside the app, which takes them as it starts.
+        // A host can turn this off with "saved_messages": false.
+        window.mattySaved = (() => {
+          const { read, change } = table("matty-saved", "databases", "relaxed");
+          const quietly = (promise) => promise.catch((error) => console.warn("mattySaved:", error));
+          const result = (request) => new Promise((resolve, reject) => {
+            request.onsuccess = () => resolve(request.result);
+            request.onerror = () => reject(request.error);
+          });
+          // Set from when the app takes a copy until it makes one. Still set
+          // at the next launch, the app may have failed over that copy, so
+          // the launch goes without.
+          const TRIED = "Matty/saved-tried";
+          let allowed = true;
+          try { allowed = JSON.parse(site)?.saved_messages !== false; } catch {}
+          const keeps = (name) => allowed && !!localStorage.getItem(name);
+          const remove = (name) => quietly(change((saved) => saved.delete(name)));
+          const all = quietly(restored.then(async () => {
+            const tried = localStorage.getItem(TRIED) !== null;
+            localStorage.removeItem(TRIED);
+            const copies = new Map();
+            for (const name of await result((await read()).getAllKeys())) {
+              if (tried || !keeps(name)) remove(name);
+              else copies.set(name, result((await read()).get(name)));
+            }
+            return copies;
+          }));
+          return {
+            take: async (name) => {
+              const waited = new Promise((resolve) => setTimeout(resolve, 1500));
+              const copies = await Promise.race([all, waited]);
+              const copy = await Promise.race([quietly(Promise.resolve(copies?.get(name))), waited]);
+              copies?.delete(name);
+              if (copy) localStorage.setItem(TRIED, "1");
+              return copy;
+            },
+            put: (name, copy) => {
+              localStorage.removeItem(TRIED);
+              if (!keeps(name)) return remove(name);
+              return quietly(change((saved) => saved.put(copy, name)));
+            },
+            remove,
+          };
+        })();
         // One more opening of the app or the demo for the site's daily
         // totals (docs/usage-count.md): no ID, nothing about the browser.
         // Only on Matty's own hosts, and not for a browser that asks not to

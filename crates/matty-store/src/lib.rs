@@ -11,6 +11,7 @@ mod migrations;
 mod open;
 pub mod outbox;
 pub mod posts;
+pub mod saved;
 pub mod sidebar;
 
 pub use migrations::{LATEST_VERSION, schema_version};
@@ -36,6 +37,9 @@ pub enum StoreError {
         /// The newest version this build knows.
         supported: i64,
     },
+    /// The web build's saved copy of a database could not be read or made.
+    #[error("the saved copy: {0}")]
+    Copy(String),
 }
 
 impl StoreError {

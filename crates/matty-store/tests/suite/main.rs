@@ -11,6 +11,7 @@ mod forget;
 mod media;
 mod outbox;
 mod posts;
+mod saved;
 mod schema;
 mod sidebar;
 mod upgrade;

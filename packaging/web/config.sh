@@ -2,19 +2,24 @@
 # Writes Matty's config.json from the container's environment
 # (docs/self-hosting.md) before nginx starts:
 #
-#   MATTY_SERVER       the Mattermost server, such as https://chat.example.com
-#   MATTY_USAGE_COUNT  "off" stops the anonymous usage count for everyone
+#   MATTY_SERVER          the Mattermost server, such as https://chat.example.com
+#   MATTY_USAGE_COUNT     "off" stops the anonymous usage count for everyone
+#   MATTY_SAVED_MESSAGES  "off" keeps no messages in people's browsers
 set -eu
 
-usage_count=true
-case "${MATTY_USAGE_COUNT:-on}" in
-    off | false | no | 0) usage_count=false ;;
-    on | true | yes | 1) ;;
-    *)
-        echo "MATTY_USAGE_COUNT is on or off, not '$MATTY_USAGE_COUNT'" >&2
-        exit 1
-        ;;
-esac
+# Prints true or false for the setting $1, whose value is $2.
+on_or_off() {
+    case "${2:-on}" in
+        off | false | no | 0) echo false ;;
+        on | true | yes | 1) echo true ;;
+        *)
+            echo "$1 is on or off, not '$2'" >&2
+            exit 1
+            ;;
+    esac
+}
+usage_count=$(on_or_off MATTY_USAGE_COUNT "${MATTY_USAGE_COUNT:-}")
+saved_messages=$(on_or_off MATTY_SAVED_MESSAGES "${MATTY_SAVED_MESSAGES:-}")
 
 server="${MATTY_SERVER:-}"
 case "$server" in
@@ -31,4 +36,5 @@ case "$server" in
         ;;
 esac
 
-printf '{"server": "%s", "usage_count": %s}\n' "$server" "$usage_count" > /tmp/matty-config.json
+printf '{"server": "%s", "usage_count": %s, "saved_messages": %s}\n' \
+    "$server" "$usage_count" "$saved_messages" > /tmp/matty-config.json

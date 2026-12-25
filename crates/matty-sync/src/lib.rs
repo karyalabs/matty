@@ -32,6 +32,8 @@ mod outbox;
 mod presence;
 mod priority;
 mod request;
+#[cfg(target_family = "wasm")]
+mod saved;
 mod search_terms;
 pub mod slash;
 mod typing;
@@ -51,6 +53,7 @@ pub use engine::Command;
 /// Where an account's database lives.
 pub use matty_store::default_path as database_path;
 /// Deletes an account's database and media cache after sign out.
+#[cfg(not(target_family = "wasm"))]
 pub use matty_store::forget as forget_account;
 /// Where an account's media cache lives.
 pub use matty_store::media::default_dir as media_dir;
@@ -69,3 +72,5 @@ pub use matty_store::{
     path_for_key as database_path_for_key,
 };
 pub use request::{GroupChange, IntegrationChange, Request};
+#[cfg(target_family = "wasm")]
+pub use saved::forget_account;

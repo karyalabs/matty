@@ -56,6 +56,12 @@ impl Store {
         Self::setup(Connection::open(path)?, version)
     }
 
+    /// [`Self::open`] over a connection already made.
+    #[cfg(target_family = "wasm")]
+    pub(crate) fn from_connection(conn: Connection) -> Result<Self> {
+        Self::setup(conn, LATEST_VERSION)
+    }
+
     fn setup(mut conn: Connection, version: i64) -> Result<Self> {
         // Set first, so a connection that finds the file locked waits.
         conn.busy_timeout(BUSY_TIMEOUT)?;

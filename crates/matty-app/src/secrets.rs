@@ -106,7 +106,7 @@ mod bench_file {
 
 /// The `localStorage` key for `account`'s token on the web.
 #[cfg(target_family = "wasm")]
-fn key(account: &SavedAccount) -> String {
+pub(crate) fn key(account: &SavedAccount) -> String {
     format!("{SERVICE} session {}", account.keychain_key())
 }
 

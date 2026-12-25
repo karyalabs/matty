@@ -207,13 +207,47 @@ drives Chrome (through Playwright) over a build or the live site: startup,
 wheel scrolling, hovering, typing, with the main-thread time of every frame.
 `--trace` also writes a Chrome trace per scenario.
 
+## The saved copy
+
+The desktop opens from its SQLite file. In the browser the database is in the
+page's memory, so the page keeps a copy in IndexedDB (`matty-saved`, one per
+account) and the next launch opens that: the sidebar and the last channel
+show at once, also offline, and sync catches up as it does on the desktop.
+`mattySaved` in `web/index.html` stores the copies, `matty-sync`'s `saved.rs`
+decides when to make one, and `matty-store`'s `saved.rs` opens it.
+
+- **When.** As the page is closed or reloaded, as it is hidden (at most once
+  a minute), 30 seconds after launch and every 5 minutes, and only if the
+  database changed. Making one holds up the page for 1 to 2 ms per MB; an
+  account with 83 channels, just signed in, has less than 1 MB. A copy that
+  is out of date is fine: sync asks for what is newer.
+- **What.** The whole database, but no pictures: they are in a temporary
+  table. As a copy opens, messages, drafts and deletes that were waiting to go
+  out are dropped, since they may have gone after it was made. They were never
+  kept between visits on the web.
+- **How large.** A copy over 32 MB is trimmed as it opens, to the newest 200
+  messages of each channel. A database over 64 MB isn't kept.
+- **How long.** A copy has the name of its account's session in
+  `localStorage`, and is only written, opened or kept while that is there. So
+  signing out, removing the server or an expired session deletes it, and
+  another open tab can't write it again.
+- **When it can't be used.** An older schema is migrated, as on the desktop.
+  One from a newer Matty, or that SQLite finds damaged (`quick_check`), is
+  deleted and the launch starts empty. So is one whose last launch never got
+  as far as making a new copy, in case the app failed over it.
+- **Two tabs.** Each has its own database. The last one to make a copy wins,
+  whole.
+
+`"saved_messages": false` in a host's `config.json` turns it off
+([self-hosting.md](self-hosting.md#what-stays-in-the-browser) says what that
+means for privacy).
+
 ## What differs from the desktop
 
 - **Storage.** Settings and the session token live in the origin's
   `localStorage` (karyalabs.dev and demo.karyalabs.dev are separate
-  origins, so the demo never sees a real session); the message cache is SQLite in memory, so each visit syncs
-  from the server again. Persisting the cache (SQLite on OPFS) is follow-up
-  work.
+  origins, so the demo never sees a real session); the message cache is SQLite in memory, with
+  [a copy](#the-saved-copy) kept for the next visit.
 - **Network.** Requests are browser `fetch` calls and the WebSocket is the
   browser's. The browser does TLS with its own trust store, follows
   redirects itself, and cannot send headers on the WebSocket, so the socket

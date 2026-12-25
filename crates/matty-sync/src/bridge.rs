@@ -53,11 +53,9 @@ pub fn spawn(store: Store) -> io::Result<SyncHandle> {
 /// is logged and replaced by an empty one in memory, so the app still runs
 /// against the server, only without a cache. Images go to the media
 /// cache at `media`, when given (PLAN §6.5).
+#[cfg(not(target_family = "wasm"))]
 pub fn spawn_at(path: PathBuf, media: Option<PathBuf>) -> io::Result<SyncHandle> {
     let media = media.map(matty_store::media::MediaCache::new);
-    // The browser has no files; images stay in the database in memory.
-    #[cfg(target_family = "wasm")]
-    let media = media.or(Some(matty_store::media::MediaCache::in_database()));
     start(
         move || match Store::open(&path) {
             Ok(store) => store,
@@ -69,6 +67,24 @@ pub fn spawn_at(path: PathBuf, media: Option<PathBuf>) -> io::Result<SyncHandle>
         media,
         false,
     )
+}
+
+/// [`spawn`] over the database at `path`. The browser has no files: the
+/// database is in memory, starting from the copy the page kept
+/// ([`saved`](crate::saved)), and images are in memory too.
+#[cfg(target_family = "wasm")]
+pub fn spawn_at(path: PathBuf, _media: Option<PathBuf>) -> io::Result<SyncHandle> {
+    let (messages, inbox) = mpsc::unbounded_channel();
+    matty_api::rt::run_local(async move {
+        let engine = Engine::new(crate::saved::open(&path).await)
+            .with_media(Some(matty_store::media::MediaCache::in_memory()));
+        tokio::select! {
+            () = engine.run(inbox) => {}
+            () = crate::saved::keep(&path) => {}
+        }
+        tracing::debug!("sync engine stopped");
+    });
+    Ok(SyncHandle { messages })
 }
 
 /// [`spawn`] over the web demo's sample workspace: `snapshot` is a file
