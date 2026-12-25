@@ -787,6 +787,21 @@ Future<void> messagePerson(BuildContext context, String userId, {bool replace = 
   }
 }
 
+/// Has [MattyCore.people] filled, for a search that also finds people the user
+/// has no messages with.
+void needPeople(MattyCore core) {
+  if (core.people == null) rust.loadPeople();
+}
+
+/// Everyone [filter] names whose direct message is not in [shown].
+List<PersonRow> othersNamed(MattyCore core, String filter, List<ChannelRow> shown) {
+  if (filter.isEmpty) return const [];
+  final listed = {for (final row in shown) row.userId};
+  return [
+    ...?core.people?.where((person) => person.matches(filter) && !listed.contains(person.id)),
+  ];
+}
+
 /// Picks who to write to.
 class const NewMessageScreen({super.key}) extends StatefulWidget {
   @override

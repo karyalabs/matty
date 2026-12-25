@@ -147,6 +147,7 @@ class _ChannelsTabState extends State<ChannelsTab> {
     final people = _filter.isEmpty
         ? const <ChannelRow>[]
         : core.messages.where((row) => row.matches(_filter)).toList();
+    final others = othersNamed(core, _filter, people);
     final screen = Screen(
       appBar: AppBar(title: const TeamTitle(), actions: const [NewMessageButton()]),
       body: CustomScrollView(
@@ -156,7 +157,10 @@ class _ChannelsTabState extends State<ChannelsTab> {
             child: SearchBox(
               'Search',
               controller: _search,
-              onChanged: (text) => setState(() => _written = text),
+              onChanged: (text) {
+                if (_written.isEmpty && text.isNotEmpty) needPeople(core);
+                setState(() => _written = text);
+              },
               onSearch: _find,
             ),
           ),
@@ -224,8 +228,14 @@ class _ChannelsTabState extends State<ChannelsTab> {
             itemCount: people.length,
             itemBuilder: (context, index) => MessageTile(people[index]),
           ),
+          SliverList.builder(
+            itemCount: others.length,
+            itemBuilder: (context, index) => _OtherPerson(others[index]),
+          ),
           if (_filter.isNotEmpty &&
+              core.people != null &&
               people.isEmpty &&
+              others.isEmpty &&
               sections.every((section) => section.$2.isEmpty))
             const SliverToBoxAdapter(child: EmptyNote('No channel or person has that name.')),
           if (_filter.isEmpty && core.teams.isNotEmpty && core.rights.browse)
@@ -469,6 +479,7 @@ class _MessagesTabState extends State<MessagesTab> {
   Widget build(BuildContext context) {
     final core = Core.of(context);
     final rows = core.messages.where((row) => row.matches(_filter)).toList();
+    final others = othersNamed(core, _filter, rows);
     return Screen(
       appBar: AppBar(
         title: Text('Messages', style: TextTheme.of(context).headlineMedium),
@@ -478,23 +489,39 @@ class _MessagesTabState extends State<MessagesTab> {
         children: [
           SearchBox(
             'Search people',
-            onChanged: (text) => setState(() => _filter = text.toLowerCase()),
+            onChanged: (text) {
+              if (_filter.isEmpty && text.isNotEmpty) needPeople(core);
+              setState(() => _filter = text.toLowerCase());
+            },
           ),
           Expanded(
             child: core.messages.isEmpty && !core.loaded && !core.needsMfa
                 ? const Center(child: CircularProgressIndicator.adaptive())
-                : rows.isEmpty
-                ? EmptyNote(_filter.isEmpty ? 'No messages yet.' : 'Nobody here has that name.')
+                : rows.isEmpty && others.isEmpty
+                ? _filter.isEmpty
+                      ? const EmptyNote('No messages yet.')
+                      : core.people == null
+                      ? const SizedBox.shrink()
+                      : const EmptyNote('Nobody has that name.')
                 : ListView.builder(
                     keyboardDismissBehavior: .onDrag,
-                    itemCount: rows.length,
-                    itemBuilder: (context, index) => MessageTile(rows[index]),
+                    itemCount: rows.length + others.length,
+                    itemBuilder: (context, index) => index < rows.length
+                        ? MessageTile(rows[index])
+                        : _OtherPerson(others[index - rows.length]),
                   ),
           ),
         ],
       ),
     );
   }
+}
+
+/// Someone a search found whom the user has no messages with yet.
+class const _OtherPerson(final PersonRow person) extends StatelessWidget {
+  @override
+  Widget build(BuildContext context) =>
+      PersonTile(person, onTap: () => messagePerson(context, person.id));
 }
 
 /// A direct or group message, with the last thing said in it.
