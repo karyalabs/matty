@@ -134,8 +134,7 @@ closes it.
   account's key, drops the session and then deletes both. While that file is
   there the account does not open, and the next start deletes what is left.
   Nobody can switch servers until the open one has signed out. When the server
-  ends a
-  session they stay, so signing in again is quick and drafts are kept.
+  ends a session they stay, so signing in again is quick and drafts are kept.
 - A file the user opens is in that cache too, in `opened/`, until the next start.
 - GitLab, Google, SAML and the like sign in on the server's own page, in the
   phone's browser sheet. It uses the desktop app's way: the page opens
