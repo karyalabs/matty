@@ -152,8 +152,9 @@ pub(crate) enum Loaded {
         version: i64,
         image: Option<(Vec<u8>, String)>,
     },
-    /// Search results, best first.
+    /// Search results, newest first.
     Search {
+        id: u64,
         terms: String,
         page: u32,
         posts: Vec<matty_api::models::Post>,
@@ -161,6 +162,13 @@ pub(crate) enum Loaded {
         files: Vec<matty_api::models::FileInfo>,
         /// The results' channels that the cache lacked.
         channels: Vec<matty_api::models::Channel>,
+    },
+    /// The server did not answer a search.
+    SearchFailed {
+        id: u64,
+        /// Why, in words for the user; `None` when the server was not
+        /// reached.
+        error: Option<String>,
     },
     /// A listing's posts, newest first.
     Listing {

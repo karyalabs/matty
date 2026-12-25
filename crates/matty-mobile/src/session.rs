@@ -26,8 +26,8 @@ use matty_store::sidebar::{SidebarChannel, SidebarSection};
 use matty_sync::ephemeral::{is_ephemeral, take_ephemeral, with_ephemeral, with_thread_ephemeral};
 use matty_sync::links::{self, LinkTarget, Opening};
 use matty_sync::{
-    ChangeSet, Command, CommandError, Connection, DownloadState, LinkAnswer, LinkQuery, Listing,
-    Picture, Request, SyncHandle, UploadState,
+    Answered, ChangeSet, Command, CommandError, Connection, DownloadState, LinkAnswer, LinkQuery,
+    Listing, Picture, Request, SyncHandle, UploadState,
 };
 
 use crate::account::{self, Account};
@@ -684,6 +684,8 @@ impl Session {
             };
         }
         self.send(Command::Search {
+            // Its answers are told apart by their terms.
+            id: 0,
             team_id: state.team.clone(),
             terms,
             time_zone_offset,
@@ -1490,10 +1492,16 @@ impl State {
                     events.push(CoreEvent::Directory { rows });
                 }
                 ChangeSet::ChannelReady { channel_id } => self.ready.push(channel_id),
-                ChangeSet::Failed(error) if error.action() == Some("search") => {
+                ChangeSet::SearchFailed { error, .. } => {
                     self.found.problem = Some(failure(&error));
                     found = true;
                 }
+                // The screen waits for the server's answer, not what this
+                // phone found ahead of it.
+                ChangeSet::Search {
+                    by: Answered::CacheFirst,
+                    ..
+                } => {}
                 ChangeSet::Search {
                     terms,
                     page,

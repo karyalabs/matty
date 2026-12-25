@@ -29,6 +29,7 @@ mod peek;
 mod prefetch;
 mod priority;
 mod resync;
+mod search;
 mod sidebar_menu;
 mod slash_commands;
 mod teams;

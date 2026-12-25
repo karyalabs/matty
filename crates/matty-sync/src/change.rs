@@ -415,10 +415,15 @@ pub enum ChangeSet {
         /// How many it has in all.
         total: i64,
     },
-    /// Search results, best first: the answer to
+    /// Search results, newest first: the answer to
     /// [`Command::Search`](crate::Command::Search). Their authors come
-    /// ahead in [`ChangeSet::Users`].
+    /// ahead in [`ChangeSet::Users`]. A first page this computer has
+    /// matches for comes twice: see [`Answered`].
     Search {
+        /// The search they answer, as the command gave it.
+        id: u64,
+        /// Who answered.
+        by: Answered,
         /// What was searched for.
         terms: String,
         /// Which page of results, from 0.
@@ -432,6 +437,14 @@ pub enum ChangeSet {
         /// The archived channels among the results' channels: the sidebar
         /// no longer lists them, so this names them.
         archived: Arc<[matty_api::models::Channel]>,
+    },
+    /// The server did not answer a search. The matches sent ahead as
+    /// [`Answered::CacheFirst`], if any, are all there is.
+    SearchFailed {
+        /// The search, as the command gave it.
+        id: u64,
+        /// Why.
+        error: CommandError,
     },
     /// A channel's newest posts, oldest first: the answer to
     /// [`Command::Peek`](crate::Command::Peek). Their authors come ahead in
@@ -972,6 +985,19 @@ impl CommandError {
             Self::Offline { action } | Self::Server { action, .. } => Some(action),
         }
     }
+}
+
+/// Who answered a search.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum Answered {
+    /// The server, or the demo's sample workspace: this is everything.
+    Server,
+    /// This computer, with no server to ask. More may match there.
+    Cache,
+    /// This computer, ahead of the server: its answer follows as another
+    /// [`ChangeSet::Search`] to put in this one's place, or as a
+    /// [`ChangeSet::SearchFailed`]. Not sent when nothing here matches.
+    CacheFirst,
 }
 
 /// A list of posts the right pane shows outside their channel.

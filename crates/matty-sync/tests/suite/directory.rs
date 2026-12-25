@@ -86,6 +86,7 @@ async fn a_search_answers_with_its_posts_and_their_authors_first() {
 
     let (sync, changes) = connected(&server).await;
     sync.send(Command::Search {
+        id: 1,
         team_id: "t1".into(),
         terms: "lunch from:ada".into(),
         time_zone_offset: 3600,
@@ -119,6 +120,7 @@ async fn an_all_teams_search_asks_the_whole_server() {
 
     let (sync, changes) = connected(&server).await;
     sync.send(Command::Search {
+        id: 1,
         team_id: "t1".into(),
         terms: "lunch".into(),
         time_zone_offset: 0,

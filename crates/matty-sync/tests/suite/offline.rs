@@ -5,7 +5,7 @@ use std::time::Duration;
 
 use crate::common::{ME, connect, get, next, opened, server_unpooled, wait_for};
 use matty_store::demo::DemoAccount;
-use matty_sync::{ChangeSet, Command, CommandError, Listing, Request, SyncHandle};
+use matty_sync::{Answered, ChangeSet, Command, CommandError, Listing, Request, SyncHandle};
 use serde_json::json;
 use wiremock::MockServer;
 
@@ -98,6 +98,7 @@ async fn offline_the_cache_answers_and_server_commands_are_refused() {
 
     // Search is answered from the cache.
     sync.send(Command::Search {
+        id: 1,
         team_id: "t1".into(),
         terms: "pinned".into(),
         time_zone_offset: 0,
@@ -106,6 +107,16 @@ async fn offline_the_cache_answers_and_server_commands_are_refused() {
     });
     let found = next(&changes, |c| matches!(c, ChangeSet::Search { .. })).await;
     assert_eq!(ids(&found), ["p1"]);
+    assert!(
+        matches!(
+            found,
+            ChangeSet::Search {
+                by: Answered::Cache,
+                ..
+            }
+        ),
+        "it says it is only what this computer has"
+    );
 
     // Each command that needs the server says which it was, and changes
     // nothing here.
@@ -346,6 +357,7 @@ async fn the_demo_searches_its_snapshot() {
         ("on:2026-01-01", 0),
     ] {
         sync.send(Command::Search {
+            id: 1,
             team_id: String::new(),
             terms: terms.into(),
             time_zone_offset: 0,

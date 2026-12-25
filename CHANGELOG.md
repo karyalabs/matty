@@ -9,6 +9,15 @@ Fixed, Removed.
 
 ## [Unreleased]
 
+### Changed
+
+- Search shows the matches on this computer at once, and the server's results take their place when they arrive.
+- Search works while you're offline or the server doesn't answer. It finds the messages on this computer, and says that the server may have more.
+
+### Fixed
+
+- A slow search no longer replaces the results of a newer one for the same words, such as after you switch from **This team** to **All teams**.
+
 ## [1.3.0] - 2026-12-24
 
 You can drag text into the message box, and move or copy it out of messages. The picture viewer zooms smoothly, and 100% is now a picture's actual size.
