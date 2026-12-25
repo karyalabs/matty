@@ -550,8 +550,8 @@ class _MessageTileState extends State<MessageTile> {
   Timer? _later;
 
   @override
-  void initState() {
-    super.initState();
+  void didChangeDependencies() {
+    super.didChangeDependencies();
     _askPreview();
   }
 
