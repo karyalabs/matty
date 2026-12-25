@@ -6,12 +6,12 @@
 //! and go while Matty runs and sees the person come online.
 
 use gpui_kit::{App, Entity, SharedString, Window};
+use matty_api::models::PostPriority;
 use serde::{Deserialize, Serialize};
 
 use crate::channel::ChannelView;
 use crate::live::Live;
 use crate::settings::SettingsStore;
-use crate::surface::PostHost as _;
 
 /// One message waiting for its reader to come online.
 #[derive(Clone, Debug, PartialEq, Serialize, Deserialize)]
@@ -27,16 +27,17 @@ pub struct HeldMessage {
     /// server that can't schedule (#1890); `user_id` is empty then.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub due_ms: Option<i64>,
+    /// The priority the user gave it.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub priority: Option<PostPriority>,
 }
 
-/// At most this many messages wait at once; the oldest go first.
+/// At most this many messages wait at once.
 pub const MAX: usize = 20;
 
-/// Adds `message`, keeping at most [`MAX`].
-pub fn add(held: &mut Vec<HeldMessage>, message: HeldMessage) {
-    held.push(message);
-    let over = held.len().saturating_sub(MAX);
-    held.drain(..over);
+/// Whether `more` messages would be too many to hold.
+pub(crate) fn full(more: usize, cx: &App) -> bool {
+    crate::settings::get(cx).held_for_online.len() + more > MAX
 }
 
 /// Takes the messages `go` picks out of `held`, oldest first.
@@ -47,12 +48,12 @@ pub fn take(held: &mut Vec<HeldMessage>, go: impl Fn(&HeldMessage) -> bool) -> V
 }
 
 /// How text a composer let go of waits.
-#[derive(Clone, Copy, Debug)]
+#[derive(Clone, Debug)]
 pub(crate) enum Keep {
     /// Until the direct message's other person comes online (#1641).
-    Online,
+    Online(Option<PostPriority>),
     /// Until this time (ms), on a server that can't schedule (#1890).
-    Until(i64),
+    Until(i64, Option<PostPriority>),
     /// As a draft of its own (#1886).
     Aside,
 }
@@ -74,30 +75,40 @@ pub(crate) fn keep(
         let person = model.person.as_ref().map(|person| &person.user_id);
         (model.id.to_string(), person.map(ToString::to_string))
     });
-    let (user_id, due_ms) = match (how, &place) {
-        (Keep::Online, Some((_, person))) => (person.clone(), None),
-        (Keep::Until(at), _) => (Some(String::new()), Some(at)),
-        (Keep::Aside, _) => (Some(String::new()), None),
-        (Keep::Online, None) => (None, None),
+    let aside = matches!(how, Keep::Aside);
+    let online = matches!(how, Keep::Online(_));
+    let (user_id, due_ms, priority) = match how {
+        Keep::Online(priority) => {
+            let person = place.as_ref().and_then(|(_, person)| person.clone());
+            (person, None, priority)
+        }
+        Keep::Until(at, priority) => (Some(String::new()), Some(at), priority),
+        Keep::Aside => (Some(String::new()), None, None),
     };
     let (Some(account), Some((channel_id, _)), Some(user_id)) = (account, place, user_id) else {
-        view.update(cx, |view, cx| view.put_back(text, window, cx));
+        view.update(cx, |view, cx| {
+            view.put_back_held(text, priority.as_ref(), window, cx)
+        });
         return Some(crate::t!("notice-text-not-kept"));
     };
-    if matches!(how, Keep::Aside) {
+    if aside {
         crate::drafts::put_aside(account, channel_id, text.to_string(), cx);
         return Some(crate::t!("drafts-aside-done"));
     }
-    if matches!(how, Keep::Online)
-        && let Some(live) = live
-    {
+    if online && let Some(live) = live {
         if live.presence_of(&user_id) == Some(crate::sidebar::Presence::Online) {
-            live.send(send_command(&channel_id, text));
+            live.send(send_with(&channel_id, text, priority));
             return None;
         }
         live.send(matty_sync::Command::WatchUsers {
             ids: vec![user_id.clone()],
         });
+    }
+    if full(1, cx) {
+        view.update(cx, |view, cx| {
+            view.put_back_held(text, priority.as_ref(), window, cx)
+        });
+        return Some(crate::t!("notice-too-many-held", max = MAX));
     }
     let held = HeldMessage {
         account,
@@ -106,8 +117,9 @@ pub(crate) fn keep(
         message: text.to_string(),
         held_ms: jiff::Timestamp::now().as_millisecond(),
         due_ms,
+        priority,
     };
-    crate::settings::change(cx, |settings| add(&mut settings.held_for_online, held));
+    crate::settings::change(cx, |settings| settings.held_for_online.push(held));
     None
 }
 
@@ -125,18 +137,37 @@ pub(crate) fn take_held(go: impl Fn(&HeldMessage) -> bool, cx: &mut App) -> Vec<
 }
 
 /// Drops the newest message held in `channel_id`, which the composer took
-/// back.
+/// back, with its copies for other weeks: they were made with it.
 pub(crate) fn drop_newest(channel_id: &str, cx: &mut App) {
     crate::settings::change(cx, |settings| {
-        let held = &mut settings.held_for_online;
-        if let Some(newest) = held.iter().rposition(|held| held.channel_id == channel_id) {
-            held.remove(newest);
-        }
+        forget_newest(&mut settings.held_for_online, channel_id)
     });
+}
+
+fn forget_newest(held: &mut Vec<HeldMessage>, channel_id: &str) {
+    let newest = held.iter().rfind(|held| held.channel_id == channel_id);
+    if let Some(newest) = newest.cloned() {
+        held.retain(|one| {
+            *one != newest
+                && (one.channel_id != newest.channel_id
+                    || one.message != newest.message
+                    || one.due_ms.is_none()
+                    || newest.held_ms - one.held_ms > 1000)
+        });
+    }
 }
 
 /// Sends plain `text` to `channel_id`, as the composer would.
 pub(crate) fn send_command(channel_id: &str, text: impl Into<String>) -> matty_sync::Command {
+    send_with(channel_id, text, None)
+}
+
+/// [`send_command`] with a priority.
+pub(crate) fn send_with(
+    channel_id: &str,
+    text: impl Into<String>,
+    priority: Option<PostPriority>,
+) -> matty_sync::Command {
     matty_sync::Command::SendPost {
         pending_post_id: String::new(),
         channel_id: channel_id.to_string(),
@@ -146,7 +177,7 @@ pub(crate) fn send_command(channel_id: &str, text: impl Into<String>) -> matty_s
         local_files: Vec::new(),
         props: crate::embeds::send_props(true),
         kind: String::new(),
-        priority: None,
+        priority: priority.map(Box::new),
     }
 }
 
@@ -185,17 +216,8 @@ mod tests {
             message: format!("hello {at}"),
             held_ms: at,
             due_ms: None,
+            priority: None,
         }
-    }
-
-    #[test]
-    fn the_oldest_message_goes_when_too_many_wait() {
-        let mut messages = Vec::new();
-        for at in 0..=MAX as i64 {
-            add(&mut messages, held("dm", "grace", at));
-        }
-        assert_eq!(messages.len(), MAX);
-        assert_eq!(messages[0].held_ms, 1);
     }
 
     #[test]
@@ -211,5 +233,24 @@ mod tests {
             vec![1, 3]
         );
         assert_eq!(messages, vec![held("dm-alan", "alan", 2)]);
+    }
+
+    #[test]
+    fn taking_back_a_weekly_message_takes_every_week() {
+        let week = |at: i64, due: i64| HeldMessage {
+            message: "standup".into(),
+            due_ms: Some(due),
+            ..held("town-square", "", at)
+        };
+        let earlier = week(10, 500);
+        let mut messages = vec![
+            earlier.clone(),
+            held("dm-alan", "alan", 20),
+            week(5000, 100),
+            week(5001, 200),
+            week(5002, 300),
+        ];
+        forget_newest(&mut messages, "town-square");
+        assert_eq!(messages, vec![earlier, held("dm-alan", "alan", 20)]);
     }
 }

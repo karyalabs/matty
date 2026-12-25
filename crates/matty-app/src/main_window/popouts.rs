@@ -186,9 +186,16 @@ impl MainWindow {
     /// window.
     pub(super) fn answer_ask(&mut self, ask: Ask, window: &mut Window, cx: &mut Context<Self>) {
         match ask {
-            Ask::Show { channel, post } => {
-                self.open_channel(channel, window, cx);
-                self.jump_in_channel(post, window, cx);
+            Ask::Show {
+                channel,
+                post,
+                root,
+            } => {
+                let at = root.clone().unwrap_or(post);
+                self.open_permalink(channel, at, window, cx);
+                if let Some(root) = root {
+                    self.open_thread(root, cx);
+                }
             }
             Ask::OpenLink(url) => self.open_link(url, window, cx),
             Ask::OpenDirect(user_id) => self.open_direct(user_id, window, cx),
@@ -205,16 +212,12 @@ impl MainWindow {
                 self.show_channel_files(cx);
             }
             Ask::Forward { channel, post } => {
-                self.open_channel(channel, window, cx);
-                let switcher = self.switcher.clone();
-                window.on_next_frame(move |window, cx| {
-                    let pick = crate::switcher::Pick::Forward(post);
-                    switcher.update(cx, |switcher, cx| switcher.open_to(pick, window, cx));
-                });
+                self.open_channel(channel.clone(), window, cx);
+                self.start_forward_from(Some(channel), &[post], window, cx);
             }
             Ask::ForwardMany { channel, posts } => {
-                self.open_channel(channel, window, cx);
-                self.start_forward_many(&posts, window, cx);
+                self.open_channel(channel.clone(), window, cx);
+                self.start_forward_from(Some(channel), &posts, window, cx);
             }
             Ask::Offline(action) => self.say_offline(action, cx),
             Ask::Slash(request) => self.slash(&request, window, cx),

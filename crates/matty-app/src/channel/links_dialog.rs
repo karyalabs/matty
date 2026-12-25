@@ -100,6 +100,8 @@ pub struct LinksDialog {
     handle: DialogHandle,
     command: Entity<CommandState>,
     links: Rc<Vec<Link>>,
+    /// The field's placeholder, which names the dialog too.
+    label: SharedString,
     /// Copy all was pressed for the query shown (#1789).
     copied: Option<SharedString>,
     focus_field: bool,
@@ -109,6 +111,9 @@ pub struct LinksDialog {
 impl EventEmitter<LinksEvent> for LinksDialog {}
 
 impl LinksDialog {
+    pub fn is_open(&self) -> bool {
+        self.handle.is_open()
+    }
     pub fn new(window: &mut Window, cx: &mut Context<Self>) -> Self {
         let handle = DialogHandle::new(false);
         let command = cx.new(|cx| CommandState::new(Vec::new(), window, cx));
@@ -133,6 +138,7 @@ impl LinksDialog {
             handle,
             command,
             links: Rc::default(),
+            label: SharedString::default(),
             copied: None,
             focus_field: false,
             _subscription: subscription,
@@ -163,7 +169,7 @@ impl LinksDialog {
         self.copied = None;
         let (links, view, handle) = (self.links.clone(), cx.weak_entity(), self.handle.clone());
         self.command.update(cx, |state, cx| {
-            state.set_placeholder(placeholder, window, cx);
+            state.set_placeholder(placeholder.clone(), window, cx);
             state.set_items(items, cx);
             // Jump to the message a link came from, beside each row.
             state.set_trailing(
@@ -193,6 +199,7 @@ impl LinksDialog {
                 cx,
             );
         });
+        self.label = placeholder;
         self.handle.open(window, cx);
         self.focus_field = true;
         cx.notify();
@@ -246,6 +253,11 @@ impl Render for LinksDialog {
                 )
             });
         let element = dialog("links", &self.handle, popup, window, cx);
+        let element = if self.handle.is_open() {
+            element.accessibility_label(self.label.clone())
+        } else {
+            element
+        };
         if std::mem::take(&mut self.focus_field) && self.handle.is_open() {
             self.command.update(cx, |state, cx| state.focus(window, cx));
         }

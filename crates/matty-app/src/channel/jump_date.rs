@@ -94,9 +94,28 @@ impl JumpDateDialog {
         self.handle.is_open()
     }
 
-    /// Whether a pick is waiting for the server's answer.
+    /// Whether a pick is waiting for the server's answer. Closing the
+    /// dialog calls it off.
     pub fn looking(&self) -> bool {
-        matches!(self.status, Status::Looking(_))
+        self.is_open() && matches!(self.status, Status::Looking(_))
+    }
+
+    /// Whether the pick waiting is `date`, as [`days_from`] writes it;
+    /// empty for the channel's first message.
+    fn looking_for(&self, date: &str) -> bool {
+        let Status::Looking(day) = self.status else {
+            return false;
+        };
+        self.is_open() && day.map_or(String::new(), |day| day.to_string()) == date
+    }
+
+    /// The server couldn't be asked, which a toast says: another day can
+    /// be picked.
+    fn failed(&mut self, cx: &mut Context<Self>) {
+        if self.looking() {
+            self.status = Status::Picking;
+            cx.notify();
+        }
     }
 
     /// The server's answer: found closes the dialog; nothing found says so
@@ -217,7 +236,6 @@ impl Render for JumpDateDialog {
                     .child(
                         outline("jump-date.cancel", t!("chan-jump-date-cancel")).on_click(
                             cx.listener(|this, _, window, cx| {
-                                this.status = Status::Picking;
                                 this.handle.close(window, cx);
                             }),
                         ),
@@ -259,15 +277,26 @@ impl ChannelView {
         });
     }
 
-    /// The server's answer to Jump to date: the first message from the
-    /// day picked on, if any.
+    /// Lets the user pick again when `change` says Jump to date failed.
+    pub fn date_refused(&mut self, change: &matty_sync::ChangeSet, cx: &mut Context<Self>) {
+        let action = "jump to a date"; // i18n-ignore: an action key
+        if let matty_sync::ChangeSet::Failed(failure) = change
+            && failure.action() == Some(action)
+        {
+            self.jump_date.update(cx, |dialog, cx| dialog.failed(cx));
+        }
+    }
+
+    /// The server's answer to Jump to date: the first message from `date`
+    /// on, if any. One the user no longer waits for is dropped.
     pub fn date_found(
         &mut self,
+        date: &str,
         post: Option<SharedString>,
         window: &mut Window,
         cx: &mut Context<Self>,
     ) {
-        if !self.jump_date.read(cx).looking() {
+        if !self.jump_date.read(cx).looking_for(date) {
             return;
         }
         let found = post.is_some();
@@ -282,6 +311,82 @@ impl ChannelView {
 #[cfg(test)]
 mod tests {
     use super::*;
+    use gpui_kit::{TestAppContext, VisualTestContext};
+
+    fn channel_view(cx: &mut TestAppContext) -> (Entity<ChannelView>, &mut VisualTestContext) {
+        cx.update(crate::init_for_tests);
+        let general = crate::preview::channel("general").unwrap();
+        cx.add_window_view(|window, cx| ChannelView::new(Some(general), "me", window, cx))
+    }
+
+    /// Opens Jump to date and picks `day`.
+    fn pick(view: &Entity<ChannelView>, day: CalendarDate, cx: &mut VisualTestContext) {
+        view.update_in(cx, |view, window, cx| view.open_jump_date(window, cx));
+        crate::surface::draw(cx);
+        let dialog = view.read_with(cx, |view, _| view.jump_date.clone());
+        dialog.update_in(cx, |dialog, window, cx| dialog.pick(Some(day), window, cx));
+        crate::surface::draw(cx);
+    }
+
+    /// The server answers that the first message from `day` on is `post`;
+    /// the post jumped to, if any.
+    fn answer(
+        view: &Entity<ChannelView>,
+        day: CalendarDate,
+        post: &str,
+        cx: &mut VisualTestContext,
+    ) -> Option<SharedString> {
+        view.update_in(cx, |view, window, cx| {
+            let post = SharedString::from(post.to_string());
+            view.date_found(&day.to_string(), Some(post), window, cx);
+            view.permalink.clone()
+        })
+    }
+
+    #[gpui_kit::test]
+    fn escape_calls_a_jump_off(cx: &mut TestAppContext) {
+        let (view, cx) = channel_view(cx);
+        let day = CalendarDate::new(2026, 12, 1).unwrap();
+        let post = view.read_with(cx, |view, _| view.model().unwrap().posts[0].id.clone());
+        pick(&view, day, cx);
+        cx.simulate_keystrokes("escape");
+        crate::surface::draw(cx);
+        assert!(!view.read_with(cx, |view, cx| view.jump_date.read(cx).is_open()));
+        assert_eq!(answer(&view, day, &post, cx), None);
+    }
+
+    #[gpui_kit::test]
+    fn only_the_answer_for_the_day_picked_last_jumps(cx: &mut TestAppContext) {
+        let (view, cx) = channel_view(cx);
+        let [first, second] = [1, 2].map(|day| CalendarDate::new(2026, 12, day).unwrap());
+        let [one, two] = view.read_with(cx, |view, _| {
+            [0, 1].map(|at| view.model().unwrap().posts[at].id.clone())
+        });
+        pick(&view, first, cx);
+        cx.simulate_keystrokes("escape");
+        pick(&view, second, cx);
+        assert_eq!(answer(&view, first, &one, cx), None);
+        assert_eq!(answer(&view, second, &two, cx), Some(two));
+    }
+
+    #[gpui_kit::test]
+    fn a_failed_jump_lets_another_day_be_picked(cx: &mut TestAppContext) {
+        let (view, cx) = channel_view(cx);
+        pick(&view, CalendarDate::new(2026, 12, 1).unwrap(), cx);
+        let looking = |cx: &mut VisualTestContext| {
+            view.read_with(cx, |view, cx| view.jump_date.read(cx).looking())
+        };
+        assert!(looking(cx));
+        let failed =
+            |action| matty_sync::ChangeSet::Failed(matty_sync::CommandError::Offline { action });
+        view.update(cx, |view, cx| view.date_refused(&failed("edit"), cx));
+        assert!(looking(cx), "another action's failure");
+        view.update(cx, |view, cx| {
+            view.date_refused(&failed("jump to a date"), cx)
+        });
+        assert!(!looking(cx));
+        assert!(view.read_with(cx, |view, cx| view.jump_date.read(cx).is_open()));
+    }
 
     #[test]
     fn a_jump_asks_about_a_week_from_the_day_picked() {

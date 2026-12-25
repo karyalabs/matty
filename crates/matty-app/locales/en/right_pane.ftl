@@ -286,6 +286,13 @@ pane-mine-activity = Join and leave messages hidden
 pane-mine-changes = Header and purpose changes hidden
 pane-mine-previews = Link previews start collapsed
 pane-mine-note = Your note shows above the message box
+pane-mine-opens-newest = Opens at the newest message
+pane-mine-opens-left-off = Opens where you left off
+pane-mine-display-standard = Shows messages in Standard
+pane-mine-display-compact = Shows messages in Compact
+pane-mine-own-keywords = Your keywords for this channel: { $words }
+pane-mine-header-watch = Header changes notify you
+pane-mine-join-watch = Someone joining notifies you
 pane-mine-replies = { $count ->
     [one] 1 saved reply pinned here
    *[other] { $count } saved replies pinned here
@@ -301,6 +308,7 @@ pane-note-composer-hide = Hide from the message box
 ## Edit history (#963)
 
 pane-edit-history = Edit history
+pane-edit-history-failed = Couldn't load the edit history.
 pane-current-version = Current version
 pane-earlier-version = Earlier version
 pane-restore = Restore

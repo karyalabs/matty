@@ -121,6 +121,13 @@ exception.
 before each build. It compiles `crates/matty-mobile` for the phone and puts the
 library in the app. There is no CocoaPods or Gradle setup for it.
 
+**Android checks certificates in Java,** which Rust calls through
+`rustls-platform-verifier`. Its Kotlin half comes from the maintainers' own
+Maven repository, in the version that `Cargo.lock` names
+(`android/app/build.gradle.kts`). `MainActivity.kt` hands Rust the app's
+context (`src/android.rs`) before anything connects; without that, the first
+HTTPS connection fails. R8 must keep the Kotlin half (`proguard-rules.pro`).
+
 ## Signing in
 
 `api/account.rs` finds the server, signs in, and answers with an account: a
@@ -143,6 +150,15 @@ list of servers and the team menu say what is unread on them.
   catches that address itself, so no other app can take the token. On Android
   that needs a browser with Auth Tab (Chrome 137 or newer); do not register
   the address in the manifest, where any app can claim it too.
+- A `matty://` or `mattermost://` link that another app opens leads to its
+  message, channel or person, on whichever of the user's servers it is
+  (`followFromOutside` in `lib/links.dart`, `arrive` in `src/account.rs`).
+  Flutter hands it over as a route, so there is no plugin for it. Anyone can
+  make such a link, so it only ever shows a place: `/login/desktop`, every
+  other page and servers the user does not have are left alone. Android
+  registers `mattermost://` only for the paths of those three places. An iPhone
+  cannot be told paths, but its browser sheet gets the sign-in address before
+  any app does.
 - After three failed tries to connect, a line above the tabs says so. What the
   phone has stays readable.
 
@@ -176,17 +192,17 @@ Rules:
 
 | Works | Not there yet |
 | --- | --- |
-| Signing in with a password (the server's own or AD/LDAP), a code, the server's own page or a token; staying signed in; more than one server, with what is unread on each; signing out | HTTPS on Android: `rustls-platform-verifier` needs its Android setup first |
+| Signing in with a password (the server's own or AD/LDAP), a code, the server's own page or a token; staying signed in; more than one server, with what is unread on each; signing out | On Android, a certificate authority the user added to the phone |
 | The user's status, availability, picture, name and job title; light or dark; changing the password; the devices they are signed in on, and signing them out; multi-factor authentication and personal access tokens; what notifies them, and their keywords | Authorized apps |
 | Teams, sections, channels, direct messages, with unread and mention counts; opening on the team used last; favorites, muting and what a channel notifies the phone about | Words that notify in one channel |
-| Browsing, joining, creating, renaming, archiving and leaving channels, reading archived ones and bringing them back, making one private or public, their purpose, header and pinned messages; who is in one, adding and removing people, choosing its admins; only what the user's roles allow | |
+| Browsing, joining, creating, renaming, archiving and leaving channels, reading archived ones and bringing them back, making one private or public, their purpose, header, pinned messages and bookmarks; who is in one, adding and removing people, choosing its admins; only what the user's roles allow | |
 | Direct messages' last message and who is online, starting a new one | Last messages the phone has never loaded |
 | Messages as formatted blocks, the "New messages" line, older messages; who is typing | |
 | Searching channels, people, messages and files, and opening a message where it is; recent searches and help with terms such as `from:`; saved messages; a channel's files, by kind and sender | Pinned searches, more ways to narrow what was found |
-| Threads and following them, sending, drafts with their files, any emoji as a reaction, saving, pinning, marking unread, reminders, editing, deleting, trying again what was not sent; only what the user's roles and the server's length limit allow | Sending later, priorities |
+| Threads and following them, sending, slash commands with what the server suggests for them, drafts with their files, any emoji as a reaction, saving, pinning, marking unread, reminders, editing, what a message said before and bringing it back, deleting, trying again what was not sent, forwarding to a channel or a person, reporting to the reviewers; only what the user's roles and the server's length limit allow | Sending later, priorities |
 | Activity: mentions of the user, by name, group or their own keywords, and followed threads with their newest reply | Mentions older than the newest 60; words highlighted in one channel only |
-| Profile pictures, custom emoji; attaching photos and files, opening, sharing and saving them; cards from integrations with their buttons, menus and forms, and what they answer only the user | Slash commands |
-| Previews of links and quoted messages; links to people, channels, hashtags and messages open in the app, also on another server the user has; pictures written into a message | Taking a preview off |
+| Profile pictures, custom emoji; attaching photos and files, opening, sharing and saving them; cards from integrations with their buttons, menus and forms, and what they answer only the user | |
+| Previews of links and quoted messages; links to people, channels, hashtags and messages open in the app, also on another server the user has, and from other apps; pictures written into a message | Taking a preview off |
 | Notifications on an iPhone, once the server has [Matty's plugin](notifications.md) | Android; settings, translations |
 
 ## Checks

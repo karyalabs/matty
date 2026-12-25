@@ -396,7 +396,7 @@ pub fn disguise(label: &str, url: &str) -> Option<Disguise> {
 
 /// `url` when a tap may open it: a web page, an email or a phone number. Anyone can write a
 /// link, and other schemes can act inside other apps on the phone.
-fn openable(url: &str) -> Option<String> {
+pub fn openable(url: &str) -> Option<String> {
     let (scheme, _) = url.split_once(':')?;
     ["http", "https", "mailto", "tel"]
         .iter()

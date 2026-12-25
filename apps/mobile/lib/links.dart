@@ -38,7 +38,7 @@ Future<void> followLink(
   switch (rust.followLink(url: url)) {
     case LinkStep_Nothing():
       break;
-    case LinkStep_Outside():
+    case LinkStep_Outside(:final ask):
       final accounts = Core.read(context).accounts;
       for (final account in accounts.all) {
         if (elsewhere &&
@@ -46,6 +46,17 @@ Future<void> followLink(
             opensOn(url: url, account: account.account)) {
           return _followOn(Navigator.of(context), account, url);
         }
+      }
+      if (ask) {
+        final sure = await confirm(
+          context,
+          title: 'Open this in another app?',
+          text:
+              '$url opens in an app on this phone. Open it only if you trust where it comes from.',
+          action: 'Open anyway',
+          danger: false,
+        );
+        if (!sure) return;
       }
       if (Uri.tryParse(url) case final uri?) {
         await launchUrl(uri, mode: .externalApplication);
@@ -63,6 +74,26 @@ Future<void> followLink(
       await core.until(() => place != null, const Duration(seconds: 10));
       await linked.cancel();
       if (core.workspace == workspace && context.mounted) await _go(context, place);
+  }
+}
+
+/// Follows a link another app opened. Anyone can have made it, so it only goes
+/// to a message, a channel or a person the user can see anyway.
+Future<void> followFromOutside(NavigatorState navigator, String link) async {
+  final core = Core.read(navigator.context);
+  await core.until(() => core.stage != .starting, const Duration(seconds: 15));
+  if (core.stage == .starting || !navigator.mounted) return;
+  final current = core.accounts.current;
+  final accounts = [?current, ...core.accounts.all.where((account) => account != current)];
+  switch (arrive(link: link, accounts: [for (final other in accounts) other.account])) {
+    case Arrival_Nothing():
+      break;
+    case Arrival_Elsewhere():
+      core.failures.add('That link is for a server you are not signed in to.');
+    case Arrival_Inside(:final account, :final url):
+      // The screen to sign in to it again is there already.
+      if (core.stage == .signedOut && accounts[account] == current) return;
+      await _followOn(navigator, accounts[account], url);
   }
 }
 

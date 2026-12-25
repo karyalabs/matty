@@ -5,75 +5,7 @@
 //! link to a server Matty has not saved offers to add it.
 
 use crate::deeplink::page_url;
-
-/// Where a `matty://` or `mattermost://` page link opens.
-#[derive(Clone, Debug, PartialEq, Eq)]
-pub enum PageServer {
-    /// On the server shown: `url` is the page's address there.
-    Shown(String),
-    /// On the `index`th saved server, once it is shown: `url` is the page's
-    /// address there.
-    Saved {
-        /// The server's place in the saved servers.
-        index: usize,
-        /// The page's address on that server.
-        url: String,
-    },
-    /// On a server Matty has not saved: `address` is what the Add server
-    /// card starts with, the link's host and port.
-    Unsaved {
-        /// The host, with its port when the link gave one.
-        address: String,
-    },
-}
-
-/// Where the page at `path` on `host` opens. `shown` is the address of the
-/// server shown, if any, and `saved` those of the saved servers, in order.
-/// When more than one server lives on `host`, as under subpaths, the one
-/// whose subpath the link's path starts with wins; then the shown one.
-pub fn page_server(host: &str, path: &str, shown: Option<&str>, saved: &[&str]) -> PageServer {
-    let mut best: Option<(usize, PageServer)> = None;
-    let candidates = shown.map(|server| (None, server)).into_iter().chain(
-        saved
-            .iter()
-            .enumerate()
-            .map(|(i, server)| (Some(i), *server)),
-    );
-    for (index, server) in candidates {
-        let Some(url) = page_url(host, path, server) else {
-            continue;
-        };
-        let fit = subpath_fit(path, server);
-        if best.as_ref().is_some_and(|(best, _)| *best >= fit) {
-            continue;
-        }
-        let place = match index {
-            None => PageServer::Shown(url),
-            Some(index) => PageServer::Saved { index, url },
-        };
-        best = Some((fit, place));
-    }
-    match best {
-        Some((_, place)) => place,
-        None => PageServer::Unsaved {
-            address: host.to_owned(),
-        },
-    }
-}
-
-/// How much of `path` the server's subpath covers: its length when the
-/// path starts with it, else nothing.
-fn subpath_fit(path: &str, server: &str) -> usize {
-    let Ok(url) = url::Url::parse(server) else {
-        return 0;
-    };
-    let base = url.path().trim_end_matches('/');
-    if !base.is_empty() && (path == base || path.starts_with(&format!("{base}/"))) {
-        base.len()
-    } else {
-        0
-    }
-}
+pub use matty_sync::deeplink::{PageServer, page_server};
 
 /// The saved server, other than the one shown (`shown`, its index), whose
 /// post, channel or direct message page `url` is: a link in a message that
