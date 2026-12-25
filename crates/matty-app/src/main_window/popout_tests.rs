@@ -813,6 +813,38 @@ fn a_draft_done_with_leaves_the_second_pane(cx: &mut TestAppContext) {
     assert_eq!(written(&second, cx), "");
 }
 
+/// The same for a pop-out. What another device deletes stays in it while
+/// it is on screen, as in the main window.
+#[gpui_kit::test]
+fn a_draft_done_with_leaves_the_pop_out(cx: &mut TestAppContext) {
+    use crate::composer_draft::{DraftBook, DraftKey};
+    let (main, cx) = in_town(cx);
+    let sent = draft("general", "on my way", cx);
+    let (window, view) = pop_out(HERE, "general", cx);
+    cx.update(|_, cx| crate::popout::opened_for_tests(window, cx));
+    assert_eq!(written(&view, cx), "on my way");
+
+    main.update_in(cx, |this, window, cx| this.send_draft(&sent, window, cx));
+    assert_eq!(written(&view, cx), "");
+
+    let key = DraftKey::channel("general");
+    let deleted = draft("general", "never mind", cx);
+    main.update_in(cx, |this, window, cx| {
+        this.refresh_composers(&key, window, cx)
+    });
+    assert_eq!(written(&view, cx), "never mind");
+    main.update_in(cx, |this, window, cx| this.drop_draft(&deleted, window, cx));
+    assert_eq!(written(&view, cx), "");
+
+    draft("general", "still writing", cx);
+    main.update_in(cx, |this, window, cx| {
+        this.refresh_composers(&key, window, cx);
+        this.draft_arrived(key.clone(), None, window, cx);
+        assert!(DraftBook::get(cx, &key).is_some());
+    });
+    assert_eq!(written(&view, cx), "still writing");
+}
+
 /// The channel the main pane shows.
 fn shown(main: &Entity<MainWindow>, cx: &mut VisualTestContext) -> String {
     main.read_with(cx, |this, cx| this.shown_channel(cx).unwrap().to_string())
