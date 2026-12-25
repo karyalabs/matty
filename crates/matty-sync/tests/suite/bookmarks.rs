@@ -86,12 +86,46 @@ async fn bookmarks_load_change_and_undo_a_refusal() {
     );
     assert_eq!(action, "delete bookmark");
     assert!(error.contains("permission"), "{error}");
-    // The server's list again, from the GET mock.
+    // It is back in its place, then as the server's list has it.
+    let back = next(&changes, is_bookmarks).await;
+    assert_eq!(ids(&back), ["c", "a", "b"]);
     let back = next(&changes, |c| {
         is_bookmarks(c) && ids(c).contains(&"a".into())
     })
     .await;
     assert_eq!(ids(&back), ["a", "b"]);
+}
+
+/// With the network gone too, a move or a delete that failed is taken back
+/// from what the bar showed before.
+#[tokio::test(flavor = "multi_thread")]
+async fn a_change_that_does_not_reach_the_server_is_taken_back() {
+    let server = server_licensed(json!({})).await;
+    on(&server, "GET", "channels/c1/bookmarks")
+        .answer(json!([bookmark("a", 0), bookmark("b", 1)]))
+        .await;
+    let (sync, changes) = opened(&server);
+    next(&changes, |c| is_bookmarks(c) && ids(c).len() == 2).await;
+    // Every request fails from now on, the list's too.
+    wiremock::Mock::given(wiremock::matchers::any())
+        .respond_with(refused(503, "app.busy", "Busy."))
+        .with_priority(1)
+        .mount(&server)
+        .await;
+    sync.send(Command::Bookmark(BookmarkCommand::Delete {
+        channel_id: "c1".into(),
+        bookmark_id: "a".into(),
+    }));
+    let gone = next(&changes, is_bookmarks).await;
+    assert_eq!(ids(&gone), ["b"]);
+    assert_eq!(ids(&next(&changes, is_bookmarks).await), ["a", "b"]);
+    sync.send(Command::Bookmark(BookmarkCommand::Move {
+        channel_id: "c1".into(),
+        bookmark_id: "b".into(),
+        index: 0,
+    }));
+    assert_eq!(ids(&next(&changes, is_bookmarks).await), ["b", "a"]);
+    assert_eq!(ids(&next(&changes, is_bookmarks).await), ["a", "b"]);
 }
 
 /// A file bookmark uploads its file as a bookmark's, then points the new
@@ -270,6 +304,47 @@ async fn an_app_form_opens_as_a_dialog_and_its_errors_come_back_to_it() {
     );
 }
 
+/// An App may answer a form with another call to make: that call is made,
+/// and the form is sent once.
+#[tokio::test(flavor = "multi_thread")]
+async fn a_form_answered_with_a_call_makes_that_call() {
+    let server = server().await;
+    let call = "/plugins/com.mattermost.apps/api/v1/call";
+    on(&server, "POST", call)
+        .and(body_partial_json(json!({"path": "/submit"})))
+        .once(json!({"type": "call", "call": {"path": "/next"}}))
+        .await;
+    on(&server, "POST", call)
+        .and(body_partial_json(json!({"path": "/next"})))
+        .once(json!({"type": "ok", "text": "Filed"}))
+        .await;
+    let (sync, changes) = connected(&server).await;
+    let binding: AppBinding = serde_json::from_value(json!({
+        "app_id": "hello", "location": "file", "label": "File an issue",
+        "form": {"submit": {"path": "/submit"}, "fields": [{"name": "to", "type": "text"}]}
+    }))
+    .unwrap();
+    sync.send(Command::App(AppCommand::Run {
+        call_id: "7".into(),
+        binding: Box::new(binding),
+        context: Box::new(context()),
+    }));
+    let dialog = wait_for!(changes, ChangeSet::OpenDialog(dialog) => dialog);
+    sync.send(Request::SubmitDialog {
+        number: 1,
+        url: dialog.url.clone(),
+        callback_id: dialog.dialog.callback_id.clone(),
+        state: dialog.dialog.state.clone(),
+        channel_id: "c1".into(),
+        team_id: "t1".into(),
+        submission: [("to".to_owned(), json!("ada"))].into(),
+        cancelled: false,
+        refresh: false,
+    });
+    let post = wait_for!(changes, ChangeSet::Ephemeral(post) => post);
+    assert_eq!(post.message, "Filed");
+}
+
 #[tokio::test(flavor = "multi_thread")]
 async fn without_the_apps_plugin_nothing_shows_and_a_call_failure_is_told() {
     // A server of its own: its 404 is remembered by address.
@@ -422,4 +497,30 @@ async fn a_dialog_lookup_asks_the_fields_url() {
         (options[0].label.as_str(), options[0].value.as_str()),
         ("Frankfurt", "eu")
     );
+}
+
+/// A channel whose posts were fetched for a peek still asks for its
+/// bookmarks when it opens.
+#[tokio::test(flavor = "multi_thread")]
+async fn a_peeked_channel_gets_its_bookmarks_when_it_opens() {
+    let server = server_licensed(json!({})).await;
+    on(&server, "GET", "channels/c1/bookmarks")
+        .once(json!([bookmark("a", 0)]))
+        .await;
+    let (sync, changes) = common::spawned(&server);
+    wait_for!(
+        changes,
+        ChangeSet::Connection(matty_sync::Connection::Loaded)
+    );
+    sync.send(Command::Peek {
+        channel_id: "c1".into(),
+    });
+    assert!(common::until(async || common::asked(&server, "/c1/posts/unread").await).await);
+    for _ in 0..2 {
+        sync.send(Command::OpenChannel {
+            channel_id: "c1".into(),
+        });
+        let shown = next(&changes, |c| is_bookmarks(c) && !ids(c).is_empty()).await;
+        assert_eq!(ids(&shown), ["a"]);
+    }
 }

@@ -3,6 +3,26 @@
 //! `town-square`, `from:@ada` names `ada`, and `from:Ada` names the one
 //! person called Ada when nobody's username is `ada`.
 
+use matty_api::models::Post;
+use matty_notify::mention::{has_word, without_code};
+use matty_store::{StoreError, posts};
+use rusqlite::Connection;
+
+/// Cached posts in `team_id`'s channels and in direct and group messages
+/// that hold any of `terms`, read as the notifications read them, newest
+/// first: Recent mentions offline.
+pub(crate) fn mentioning(
+    conn: &Connection,
+    team_id: &str,
+    terms: &[&str],
+    limit: usize,
+) -> Result<Vec<Post>, StoreError> {
+    posts::find(conn, Some(team_id), 0, limit, |_, _, message| {
+        let message = without_code(message);
+        terms.iter().any(|term| has_word(&message, term))
+    })
+}
+
 /// `terms` with each `from:` and `in:` (and `-from:`, `-in:`) value in the
 /// form the server matches: no `@`, `#` or `~` in front, a channel name in
 /// lower case, and a person's name swapped for their username when

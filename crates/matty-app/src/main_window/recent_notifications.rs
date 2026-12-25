@@ -31,14 +31,14 @@ pub struct Recent {
     pub at: i64,
 }
 
-/// Puts a message's notification first, keeping [`KEPT`]. One that names
-/// no message ("Session expired") has nowhere to go and stays out.
 /// Whether a spaced channel that last notified at `last` (Unix ms) is
 /// still quiet at `now` (#1711).
 pub fn too_soon(last: Option<i64>, now: i64) -> bool {
     last.is_some_and(|last| now - last < super::NOTIFY_SPACING_MINUTES * 60_000)
 }
 
+/// Puts a message's notification first, keeping [`KEPT`]. One that names
+/// no message ("Session expired") has nowhere to go and stays out.
 pub fn remember(recent: &mut VecDeque<Recent>, notification: &Notification, at: i64) {
     if notification.channel_id.is_empty() || notification.post_id.is_empty() {
         return;
@@ -229,7 +229,12 @@ impl RecentDialog {
 impl Render for RecentDialog {
     fn render(&mut self, window: &mut Window, cx: &mut Context<Self>) -> impl IntoElement {
         let popup = self.list.popup("recent-notifications.popup", cx);
-        self.list.element("recent-notifications", popup, window, cx)
+        let element = self.list.element("recent-notifications", popup, window, cx);
+        if self.list.handle.is_open() {
+            element.accessibility_label(t!("palette-recent-notifications"))
+        } else {
+            element
+        }
     }
 }
 
@@ -266,8 +271,8 @@ impl MainWindow {
     }
 
     /// Keeps a mention notification for the reminder about unanswered
-    /// mentions (#1691): only mentions in a channel, since a direct
-    /// message has no Recent mentions list to leave.
+    /// mentions (#1691): one in a channel, and a direct or group message
+    /// too while "Remind me of direct messages too" is on (#1815).
     pub(super) fn track_mention(&mut self, notification: &Notification, cx: &mut Context<Self>) {
         let settings = settings::get(cx);
         if settings.mention_reminder_hours == 0 {

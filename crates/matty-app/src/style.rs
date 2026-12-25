@@ -957,13 +957,16 @@ pub fn shown_presence(
     (tag != Some(crate::profile::AuthorTag::Bot)).then_some(presence)
 }
 
-/// The presence to show beside a message: none for offline. In a busy
-/// transcript a hollow ring on most faces is noise; Direct Messages, Members
-/// and the profile still show it.
+/// The presence to show beside a message: none for offline, or when the
+/// user turned it off. In a busy transcript a hollow ring on most faces is
+/// noise; Direct Messages, Members and the profile still show it.
 pub fn transcript_presence(
     presence: Option<crate::sidebar::Presence>,
+    cx: &App,
 ) -> Option<crate::sidebar::Presence> {
-    presence.filter(|presence| *presence != crate::sidebar::Presence::Offline)
+    presence.filter(|presence| {
+        *presence != crate::sidebar::Presence::Offline && crate::settings::get(cx).avatar_status
+    })
 }
 
 /// A presence badge's width, ring included, and its ring's on an avatar

@@ -99,6 +99,8 @@ pub enum LinksEvent {
 pub struct LinksDialog {
     list: CommandList,
     links: Rc<Vec<Link>>,
+    /// The field's placeholder, which names the dialog too.
+    label: SharedString,
     /// Copy all was pressed for the query shown (#1789).
     copied: Option<SharedString>,
     _subscription: Subscription,
@@ -107,6 +109,9 @@ pub struct LinksDialog {
 impl EventEmitter<LinksEvent> for LinksDialog {}
 
 impl LinksDialog {
+    pub fn is_open(&self) -> bool {
+        self.list.handle.is_open()
+    }
     pub fn new(window: &mut Window, cx: &mut Context<Self>) -> Self {
         let list = CommandList::new(t!("chan-links-placeholder"), window, cx);
         let subscription = cx.subscribe_in(
@@ -126,6 +131,7 @@ impl LinksDialog {
         Self {
             list,
             links: Rc::default(),
+            label: SharedString::default(),
             copied: None,
             _subscription: subscription,
         }
@@ -155,7 +161,7 @@ impl LinksDialog {
         self.copied = None;
         let (links, view) = (self.links.clone(), cx.weak_entity());
         self.list.command.update(cx, |state, cx| {
-            state.set_placeholder(placeholder, window, cx);
+            state.set_placeholder(placeholder.clone(), window, cx);
             state.set_items(items, cx);
             // Jump to the message a link came from, beside each row.
             state.set_trailing(
@@ -184,6 +190,7 @@ impl LinksDialog {
                 cx,
             );
         });
+        self.label = placeholder;
         self.list.open(window, cx);
         cx.notify();
     }
@@ -227,7 +234,12 @@ impl Render for LinksDialog {
                     ),
             )
         });
-        self.list.element("links", popup, window, cx)
+        let element = self.list.element("links", popup, window, cx);
+        if self.list.handle.is_open() {
+            element.accessibility_label(self.label.clone())
+        } else {
+            element
+        }
     }
 }
 
