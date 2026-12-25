@@ -4,8 +4,8 @@
 
 use gpui_icons::LucideIcon;
 use gpui_kit::{
-    Action, App, AppContext as _, Context, Entity, EventEmitter, FocusHandle, IntoElement,
-    SharedString, Styled as _, Subscription, Window,
+    Action, App, AppContext as _, Context, Div, Entity, EventEmitter, FocusHandle, IntoElement,
+    SharedString, Stateful, Styled as _, Subscription, Window,
 };
 
 use crate::actions::{self, Binding, KeyGroup, Platform};
@@ -14,7 +14,7 @@ use crate::style::{self, TypeStyleExt as _};
 use crate::t;
 use crate::ui::{
     command::{CommandEvent, CommandItem, CommandState, command_dialog_popup},
-    dialog::{DialogHandle, dialog},
+    dialog::{Dialog, DialogHandle, dialog},
     theme::UiTheme,
 };
 
@@ -64,15 +64,81 @@ pub enum PaletteEvent {
 /// Menu commands under one heading.
 pub type CommandGroup = (SharedString, Vec<ChannelCommand>);
 
+/// A dialog that finds a row by typing: the palette, the quick switcher,
+/// Links in this channel and Recent notifications.
+pub(crate) struct CommandList {
+    pub(crate) handle: DialogHandle,
+    pub(crate) command: Entity<CommandState>,
+    /// Opened since the last frame: the field takes focus as the dialog
+    /// mounts.
+    focus_field: bool,
+}
+
+impl CommandList {
+    pub(crate) fn new(placeholder: SharedString, window: &mut Window, cx: &mut App) -> Self {
+        let command = cx.new(|cx| {
+            let mut state = CommandState::new(Vec::new(), window, cx);
+            state.set_placeholder(placeholder, window, cx);
+            state
+        });
+        Self {
+            handle: DialogHandle::new(false),
+            command,
+            focus_field: false,
+        }
+    }
+
+    pub(crate) fn open(&mut self, window: &mut Window, cx: &mut App) {
+        self.handle.open(window, cx);
+        // The field takes focus in the frame that mounts the dialog, after
+        // the dialog has put focus on itself, so typing that follows the
+        // shortcut at once reaches the field however long that frame takes.
+        // Focusing it from a next-frame callback lost the race now and then:
+        // those run before the frame draws, so the mounting dialog took
+        // focus back and the next keys went nowhere (#771).
+        self.focus_field = true;
+    }
+
+    /// Closes the dialog and clears what was typed.
+    pub(crate) fn close(&self, window: &mut Window, cx: &mut App) {
+        self.handle.close(window, cx);
+        self.command
+            .update(cx, |state, cx| state.set_query("", window, cx));
+    }
+
+    /// The field and its rows, for [`Self::element`].
+    pub(crate) fn popup(&self, id: &'static str, cx: &App) -> Stateful<Div> {
+        let theme = UiTheme::read(cx);
+        command_dialog_popup(id, &self.command, cx)
+            .max_w(style::scaled(theme, style::metrics::SWITCHER_MAX_WIDTH))
+            .type_style(style::UI, theme)
+    }
+
+    /// The dialog around `popup`, for every frame.
+    pub(crate) fn element(
+        &mut self,
+        id: &'static str,
+        popup: Stateful<Div>,
+        window: &mut Window,
+        cx: &mut App,
+    ) -> Dialog {
+        // Building the dialog moves focus onto it as it opens; the field
+        // takes it from there in the same frame.
+        let element = dialog(id, &self.handle, popup, window, cx);
+        if std::mem::take(&mut self.focus_field) && self.handle.is_open() {
+            self.command.update(cx, |state, cx| state.focus(window, cx));
+        }
+        element
+    }
+}
+
 pub struct Palette {
-    handle: DialogHandle,
-    command: Entity<CommandState>,
+    list: CommandList,
     /// What had focus before the palette opened; its commands are listed
     /// and run there.
     origin: Option<FocusHandle>,
     /// The open channel's name menu commands, listed after the keymap's.
     channel: Vec<ChannelCommand>,
-    focus_field: bool,
     _subscription: Subscription,
 }
 
@@ -232,20 +298,13 @@ fn command_description(label: &str) -> Option<SharedString> {
 
 impl Palette {
     pub fn new(window: &mut Window, cx: &mut Context<Self>) -> Self {
-        let handle = DialogHandle::new(false);
-        let command = cx.new(|cx| {
-            let mut state = CommandState::new(Vec::new(), window, cx);
-            state.set_placeholder(t!("palette-placeholder"), window, cx);
-            state
-        });
-        let close = handle.clone();
+        let list = CommandList::new(t!("palette-placeholder"), window, cx);
         let subscription = cx.subscribe_in(
-            &command,
+            &list.command,
             window,
-            move |this: &mut Self, _, event, window, cx| match event {
+            |this: &mut Self, _, event, window, cx| match event {
                 CommandEvent::Confirm(value) => {
-                    close.close(window, cx);
-                    this.reset(window, cx);
+                    this.list.close(window, cx);
                     let value = value.to_string();
                     crate::settings::change(cx, |settings| {
                         remember(&mut settings.recent_commands, &value)
@@ -266,18 +325,15 @@ impl Palette {
                     }
                 }
                 CommandEvent::Cancel => {
-                    close.close(window, cx);
-                    this.reset(window, cx);
+                    this.list.close(window, cx);
                 }
                 CommandEvent::Query(_) => {}
             },
         );
         Self {
-            handle,
-            command,
+            list,
             origin: None,
             channel: Vec::new(),
-            focus_field: false,
             _subscription: subscription,
         }
     }
@@ -294,7 +350,7 @@ impl Palette {
     ) {
         // Pressed again while open, the keys would list the palette's own
         // field's commands and lose where to run the pick.
-        if self.handle.is_open() {
+        if self.list.handle.is_open() {
             return;
         }
         self.origin = window.focused(cx);
@@ -319,10 +375,10 @@ impl Palette {
             .collect();
         let recent = crate::settings::get(cx).recent_commands.clone();
         lead.extend(recent_first(rows, &recent, &t!("palette-recent")));
-        self.command
+        self.list
+            .command
             .update(cx, |state, cx| state.set_items(lead, cx));
-        self.handle.open(window, cx);
-        self.focus_field = true;
+        self.list.open(window, cx);
         cx.notify();
     }
 
@@ -346,27 +402,15 @@ impl Palette {
         self.origin.clone()
     }
 
-    fn reset(&mut self, window: &mut Window, cx: &mut Context<Self>) {
-        self.command
-            .update(cx, |state, cx| state.set_query("", window, cx));
-    }
-
     /// The dialog element; the window mounts it every frame.
     pub fn element(&mut self, window: &mut Window, cx: &mut App) -> impl IntoElement {
-        let theme = UiTheme::read(cx).clone();
-        let popup = command_dialog_popup("palette.popup", &self.command, cx)
-            .max_w(style::scaled(&theme, style::metrics::SWITCHER_MAX_WIDTH))
-            .type_style(style::UI, &theme);
-        let element = dialog("palette", &self.handle, popup, window, cx);
-        let element = if self.handle.is_open() {
+        let popup = self.list.popup("palette.popup", cx);
+        let element = self.list.element("palette", popup, window, cx);
+        if self.list.handle.is_open() {
             element.accessibility_label(t!("keymap-command-palette"))
         } else {
             element
-        };
-        if std::mem::take(&mut self.focus_field) && self.handle.is_open() {
-            self.command.update(cx, |state, cx| state.focus(window, cx));
         }
-        element
     }
 }
 

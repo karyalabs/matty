@@ -8064,16 +8064,6 @@ dependencies = [
 ]
 
 [[package]]
-name = "spike-s1"
-version = "1.3.0"
-dependencies = [
- "gpui-icons",
- "gpui-kit",
- "gpui_platform",
- "gpuicn",
-]
-
-[[package]]
 name = "spin"
 version = "0.9.9"
 source = "registry+https://github.com/rust-lang/crates.io-index"

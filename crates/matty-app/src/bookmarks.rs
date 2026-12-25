@@ -19,7 +19,7 @@ use gpui_kit::{
 use matty_api::models::{BookmarkKind, ChannelBookmark};
 use matty_sync::{MAX_BOOKMARK_NAME as MAX_NAME, bookmark_link};
 
-use crate::attachments::{Upload, UploadSource};
+use crate::attachments::Upload;
 use crate::confirm::Confirm;
 use crate::fields::{FocusSoon as _, TextEntity as _, save_on_enter};
 use crate::style::{
@@ -115,112 +115,8 @@ pub fn model(channel_id: &str, list: &[ChannelBookmark], can_edit: bool) -> Book
     }
 }
 
-/// A change the user asked for.
-#[derive(Clone, Debug, PartialEq, Eq)]
-pub enum BookmarkAsk {
-    Add {
-        channel_id: SharedString,
-        name: SharedString,
-        url: SharedString,
-        emoji: SharedString,
-    },
-    /// A file bookmark: the file uploads for the bookmark, then the
-    /// bookmark points at it.
-    AddFile {
-        channel_id: SharedString,
-        name: SharedString,
-        emoji: SharedString,
-        file_name: SharedString,
-        bytes: std::sync::Arc<[u8]>,
-    },
-    Edit {
-        channel_id: SharedString,
-        bookmark_id: SharedString,
-        name: SharedString,
-        url: SharedString,
-        emoji: SharedString,
-    },
-    Delete {
-        channel_id: SharedString,
-        bookmark_id: SharedString,
-    },
-    Move {
-        channel_id: SharedString,
-        bookmark_id: SharedString,
-        index: usize,
-    },
-}
-
-impl BookmarkAsk {
-    /// What it asks for, as sync names it.
-    pub fn action(&self) -> &'static str {
-        match self {
-            Self::Add { .. } | Self::AddFile { .. } => "add bookmark", // i18n-ignore
-            Self::Edit { .. } => "edit bookmark",                      // i18n-ignore
-            Self::Delete { .. } => "delete bookmark",                  // i18n-ignore
-            Self::Move { .. } => "move bookmark",                      // i18n-ignore
-        }
-    }
-
-    pub fn command(&self) -> matty_sync::Command {
-        use matty_sync::BookmarkCommand;
-        matty_sync::Command::Bookmark(match self {
-            Self::Add {
-                channel_id,
-                name,
-                url,
-                emoji,
-            } => BookmarkCommand::AddLink {
-                channel_id: channel_id.to_string(),
-                display_name: name.to_string(),
-                link_url: url.to_string(),
-                emoji: emoji.to_string(),
-            },
-            Self::AddFile {
-                channel_id,
-                name,
-                emoji,
-                file_name,
-                bytes,
-            } => BookmarkCommand::AddFile {
-                channel_id: channel_id.to_string(),
-                display_name: name.to_string(),
-                emoji: emoji.to_string(),
-                file_name: file_name.to_string(),
-                bytes: bytes.to_vec(),
-            },
-            Self::Edit {
-                channel_id,
-                bookmark_id,
-                name,
-                url,
-                emoji,
-            } => BookmarkCommand::Edit {
-                channel_id: channel_id.to_string(),
-                bookmark_id: bookmark_id.to_string(),
-                display_name: name.to_string(),
-                link_url: url.to_string(),
-                emoji: emoji.to_string(),
-            },
-            Self::Delete {
-                channel_id,
-                bookmark_id,
-            } => BookmarkCommand::Delete {
-                channel_id: channel_id.to_string(),
-                bookmark_id: bookmark_id.to_string(),
-            },
-            Self::Move {
-                channel_id,
-                bookmark_id,
-                index,
-            } => BookmarkCommand::Move {
-                channel_id: channel_id.to_string(),
-                bookmark_id: bookmark_id.to_string(),
-                index: *index,
-            },
-        })
-    }
-}
+/// A change the user asked for, as sync takes it.
+pub use matty_sync::BookmarkCommand as BookmarkAsk;
 
 /// What the bar asks of the channel view.
 #[derive(Clone, Debug, PartialEq, Eq)]
@@ -251,14 +147,14 @@ pub struct BookmarkEditor {
 }
 
 /// What the editor decided.
-#[derive(Clone, Debug, PartialEq, Eq)]
+#[derive(Clone)]
 pub struct EditorSave {
     pub bookmark_id: Option<SharedString>,
     pub name: SharedString,
     pub url: SharedString,
     pub emoji: SharedString,
     /// The file to upload for a new file bookmark.
-    pub file: Option<UploadSource>,
+    pub file: Option<Upload>,
 }
 
 impl EventEmitter<EditorSave> for BookmarkEditor {}
@@ -378,13 +274,12 @@ impl BookmarkEditor {
             name
         };
         self.handle.close(window, cx);
-        let file = self.file.take().map(|file| file.source);
         cx.emit(EditorSave {
             bookmark_id: self.editing.as_ref().map(|bookmark| bookmark.id.clone()),
             name: name.into(),
             url: url.into(),
             emoji: emoji.into(),
-            file,
+            file: self.file.take(),
         });
     }
 }
@@ -546,10 +441,10 @@ impl BookmarksBar {
         self.set_model(self.stored.clone(), cx);
     }
 
-    fn channel_id(&self) -> SharedString {
+    fn channel_id(&self) -> String {
         self.model
             .as_ref()
-            .map(|model| model.channel_id.clone())
+            .map(|model| model.channel_id.to_string())
             .unwrap_or_default()
     }
 
@@ -623,19 +518,19 @@ impl BookmarksBar {
                 }
                 BookmarkAsk::Edit {
                     channel_id,
-                    bookmark_id,
-                    name: save.name,
-                    url: save.url,
-                    emoji: save.emoji,
+                    bookmark_id: bookmark_id.to_string(),
+                    display_name: save.name.to_string(),
+                    link_url: save.url.to_string(),
+                    emoji: save.emoji.to_string(),
                 }
             }
             None => match save.file {
                 Some(file) => return self.upload_file(channel_id, save.name, save.emoji, file, cx),
-                None => BookmarkAsk::Add {
+                None => BookmarkAsk::AddLink {
                     channel_id,
-                    name: save.name,
-                    url: save.url,
-                    emoji: save.emoji,
+                    display_name: save.name.to_string(),
+                    link_url: save.url.to_string(),
+                    emoji: save.emoji.to_string(),
                 },
             },
         };
@@ -648,15 +543,19 @@ impl BookmarksBar {
     /// bookmark; sync uploads it and adds the bookmark.
     fn upload_file(
         &mut self,
-        channel_id: SharedString,
+        channel_id: String,
         name: SharedString,
         emoji: SharedString,
-        file: UploadSource,
+        file: Upload,
         cx: &mut Context<Self>,
     ) {
-        let file_name: SharedString = file.file_name().unwrap_or_else(|| name.to_string()).into();
+        let Upload {
+            name: file_name,
+            source,
+            ..
+        } = file;
         cx.spawn(async move |this, cx| {
-            let read = cx.background_spawn(async move { file.read() }).await;
+            let read = cx.background_spawn(async move { source.read() }).await;
             let bytes = match read {
                 Ok(bytes) => bytes,
                 Err(error) => {
@@ -669,9 +568,9 @@ impl BookmarksBar {
             this.update(cx, |_, cx| {
                 cx.emit(BarEvent::Ask(BookmarkAsk::AddFile {
                     channel_id,
-                    name,
-                    emoji,
-                    file_name,
+                    display_name: name.to_string(),
+                    emoji: emoji.to_string(),
+                    file_name: file_name.to_string(),
                     bytes: bytes.into(),
                 }))
             })
@@ -723,8 +622,8 @@ impl BookmarksBar {
         let moved = model.bookmarks.remove(from);
         model.bookmarks.insert(to, moved);
         let ask = BookmarkAsk::Move {
-            channel_id: model.channel_id.clone(),
-            bookmark_id: id.clone(),
+            channel_id: model.channel_id.to_string(),
+            bookmark_id: id.to_string(),
             index: to,
         };
         self.refresh_more(cx);
@@ -790,7 +689,7 @@ impl BookmarksBar {
         self.refresh_more(cx);
         cx.emit(BarEvent::Ask(BookmarkAsk::Delete {
             channel_id,
-            bookmark_id: bookmark.id,
+            bookmark_id: bookmark.id.to_string(),
         }));
         cx.notify();
     }
@@ -1097,24 +996,12 @@ impl Render for BookmarksBar {
                 bar.child(style::tipped(
                     "bookmarks.more.tip",
                     t!("bookmark-actions"),
-                    Menu::new(&self.more, t!("bookmark-actions"))
-                        .trigger(muted_icon(
-                            LucideIcon::Ellipsis,
-                            metrics::ICON_SMALL,
-                            &theme,
-                        ))
-                        .trigger_style_with({
-                            let theme = theme.clone();
-                            move |button| {
-                                style_button(
-                                    button.aria_label(t!("bookmark-actions")),
-                                    false,
-                                    ButtonVariant::Ghost,
-                                    ButtonSize::IconSm,
-                                    &theme,
-                                )
-                            }
-                        }),
+                    style::options_menu(
+                        &self.more,
+                        t!("bookmark-actions"),
+                        metrics::ICON_SMALL,
+                        &theme,
+                    ),
                 ))
             })
             .child(crate::pointer_menu::host(&self.menu, t!("bookmark-menu")))
@@ -1126,6 +1013,7 @@ impl Render for BookmarksBar {
 #[cfg(test)]
 mod tests {
     use super::*;
+    use crate::attachments::UploadSource;
     use std::cell::RefCell;
     use std::rc::Rc;
 
@@ -1297,10 +1185,10 @@ mod tests {
         click(cx, "bookmark-edit-save");
         assert_eq!(
             events.borrow().last(),
-            Some(&BarEvent::Ask(BookmarkAsk::Add {
+            Some(&BarEvent::Ask(BookmarkAsk::AddLink {
                 channel_id: "c".into(),
-                name: "example.com".into(),
-                url: "https://example.com/docs".into(),
+                display_name: "example.com".into(),
+                link_url: "https://example.com/docs".into(),
                 emoji: "book".into(),
             }))
         );
@@ -1408,31 +1296,18 @@ mod tests {
         cx.run_until_parked();
         let ask = BookmarkAsk::AddFile {
             channel_id: "c".into(),
-            name: "Plan".into(),
+            display_name: "Plan".into(),
             emoji: "memo".into(),
             file_name: "plan.pdf".into(),
             bytes: std::sync::Arc::from(&b"%PDF-1.7"[..]),
         };
-        assert_eq!(events.borrow().last(), Some(&BarEvent::Ask(ask.clone())));
+        assert_eq!(events.borrow().last(), Some(&BarEvent::Ask(ask)));
         assert!(!editor.read_with(cx, |editor, _| editor.handle.is_open()));
         // Adding a link afterwards starts without the file.
         cx.update(|window, cx| bar.update(cx, |bar, cx| bar.add(window, cx)));
         assert_eq!(
             editor.read_with(cx, |editor, _| editor.title()),
             "Add a bookmark"
-        );
-        let matty_sync::Command::Bookmark(command) = ask.command() else {
-            panic!("a bookmark command");
-        };
-        assert_eq!(
-            command,
-            matty_sync::BookmarkCommand::AddFile {
-                channel_id: "c".into(),
-                display_name: "Plan".into(),
-                emoji: "memo".into(),
-                file_name: "plan.pdf".into(),
-                bytes: b"%PDF-1.7".to_vec(),
-            }
         );
         std::fs::remove_dir_all(dir).ok();
     }
@@ -1449,7 +1324,7 @@ mod tests {
             events.borrow().last(),
             Some(&BarEvent::Ask(BookmarkAsk::AddFile {
                 channel_id: "c".into(),
-                name: "plan.pdf".into(),
+                display_name: "plan.pdf".into(),
                 emoji: "".into(),
                 file_name: "plan.pdf".into(),
                 bytes: std::sync::Arc::from(&b"%PDF-1.7"[..]),

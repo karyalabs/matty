@@ -6,20 +6,13 @@
 use std::collections::VecDeque;
 
 use gpui_icons::LucideIcon;
-use gpui_kit::{
-    AppContext as _, Context, Entity, EventEmitter, IntoElement, Render, Styled as _, Subscription,
-    Window,
-};
+use gpui_kit::{AppContext as _, Context, EventEmitter, IntoElement, Render, Subscription, Window};
 
 use super::MainWindow;
 use crate::later::Later as _;
+use crate::palette::CommandList;
 use crate::sidebar::ChannelKind;
-use crate::style::{self, TypeStyleExt as _};
-use crate::ui::{
-    command::{CommandEvent, CommandItem, CommandState, command_dialog_popup},
-    dialog::{DialogHandle, dialog},
-    theme::UiTheme,
-};
+use crate::ui::command::{CommandEvent, CommandItem};
 use crate::{channel, settings, t};
 use matty_notify::{Clicked, Notification};
 
@@ -133,10 +126,8 @@ pub fn due_unanswered(unanswered: &[Unanswered], hours: u32, now: i64) -> Vec<us
 }
 
 pub struct RecentDialog {
-    handle: DialogHandle,
-    command: Entity<CommandState>,
+    list: CommandList,
     recent: Vec<Recent>,
-    focus_field: bool,
     _subscription: Subscription,
 }
 
@@ -144,20 +135,13 @@ impl EventEmitter<RecentEvent> for RecentDialog {}
 
 impl RecentDialog {
     pub fn new(window: &mut Window, cx: &mut Context<Self>) -> Self {
-        let handle = DialogHandle::new(false);
-        let command = cx.new(|cx| {
-            let mut state = CommandState::new(Vec::new(), window, cx);
-            state.set_placeholder(t!("recent-notifications-placeholder"), window, cx);
-            state
-        });
-        let close = handle.clone();
+        let list = CommandList::new(t!("recent-notifications-placeholder"), window, cx);
         let subscription = cx.subscribe_in(
-            &command,
+            &list.command,
             window,
-            move |this: &mut Self, _, event, window, cx| match event {
+            |this: &mut Self, _, event, window, cx| match event {
                 CommandEvent::Confirm(post) => {
-                    close.close(window, cx);
-                    this.reset(window, cx);
+                    this.list.close(window, cx);
                     if post.as_ref() == MARK_READ {
                         return cx.emit(RecentEvent::MarkRead(channels(&this.recent)));
                     }
@@ -176,17 +160,14 @@ impl RecentDialog {
                     }
                 }
                 CommandEvent::Cancel => {
-                    close.close(window, cx);
-                    this.reset(window, cx);
+                    this.list.close(window, cx);
                 }
                 CommandEvent::Query(_) => {}
             },
         );
         Self {
-            handle,
-            command,
+            list,
             recent: Vec::new(),
-            focus_field: false,
             _subscription: subscription,
         }
     }
@@ -237,35 +218,23 @@ impl RecentDialog {
             );
         }
         self.recent = recent;
-        self.command
+        self.list
+            .command
             .update(cx, |state, cx| state.set_items(items, cx));
-        self.handle.open(window, cx);
-        self.focus_field = true;
+        self.list.open(window, cx);
         cx.notify();
-    }
-
-    fn reset(&mut self, window: &mut Window, cx: &mut Context<Self>) {
-        self.command
-            .update(cx, |state, cx| state.set_query("", window, cx));
     }
 }
 
 impl Render for RecentDialog {
     fn render(&mut self, window: &mut Window, cx: &mut Context<Self>) -> impl IntoElement {
-        let theme = UiTheme::read(cx).clone();
-        let popup = command_dialog_popup("recent-notifications.popup", &self.command, cx)
-            .max_w(style::scaled(&theme, style::metrics::SWITCHER_MAX_WIDTH))
-            .type_style(style::UI, &theme);
-        let element = dialog("recent-notifications", &self.handle, popup, window, cx);
-        let element = if self.handle.is_open() {
+        let popup = self.list.popup("recent-notifications.popup", cx);
+        let element = self.list.element("recent-notifications", popup, window, cx);
+        if self.list.handle.is_open() {
             element.accessibility_label(t!("palette-recent-notifications"))
         } else {
             element
-        };
-        if std::mem::take(&mut self.focus_field) && self.handle.is_open() {
-            self.command.update(cx, |state, cx| state.focus(window, cx));
         }
-        element
     }
 }
 
