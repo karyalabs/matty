@@ -149,6 +149,29 @@ pub fn opens_on(url: String, account: String) -> bool {
     account::opens_on(&url, &account)
 }
 
+/// Where a link leads that another app opened.
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub enum Arrival {
+    /// Nowhere in Matty.
+    Nothing,
+    /// To a server the user is not signed in to.
+    Elsewhere,
+    /// To a message, a channel or a person.
+    Inside {
+        /// Which of the accounts it is on.
+        account: u32,
+        /// The link to follow there.
+        url: String,
+    },
+}
+
+/// Reads a `matty://` or `mattermost://` link from outside Matty, which
+/// anyone can have made. `accounts` are the user's, the open one first.
+#[flutter_rust_bridge::frb(sync)]
+pub fn arrive(link: String, accounts: Vec<String>) -> Arrival {
+    account::arrive(&link, &accounts)
+}
+
 /// Ends an account's session on its server, also when that was done before.
 /// False when the server did not answer, so it may go on.
 pub async fn end_session(account: String) -> bool {
