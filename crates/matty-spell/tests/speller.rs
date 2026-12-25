@@ -36,6 +36,15 @@ fn markdown_that_is_not_prose_is_never_checked() {
     );
     // An unclosed fence runs to the end.
     assert_eq!(checked("look\n```\nwhat teh"), ["look"]);
+    // Tildes fence too, and one-line code in three backticks does not.
+    assert_eq!(
+        checked("before\n~~~\nlet speling = 1;\n~~~\nafter"),
+        ["before", "after"]
+    );
+    assert_eq!(
+        checked("```ls -la``` teh next\nanothr line"),
+        ["teh", "next", "anothr", "line"]
+    );
     // Byte offsets stay right after multi-byte text.
     let text = "naïve — wrold";
     let ranges: Vec<_> = words(text).collect();
@@ -103,5 +112,32 @@ fn the_dictionary_follows_the_locale() {
         languages_in(&[dir.clone(), dir.join("missing")]),
         ["de_AT", "en_GB"]
     );
+    std::fs::remove_dir_all(&dir).unwrap();
+}
+
+/// Debian ships the Polish and Greek dictionaries, among others, in the
+/// older encodings their `SET` line names.
+#[test]
+fn a_dictionary_is_read_in_the_encoding_it_names() {
+    let dir = std::env::temp_dir().join(format!("matty-spell-set-{}", std::process::id()));
+    std::fs::create_dir_all(&dir).unwrap();
+    std::fs::write(dir.join("pl_PL.aff"), "SET ISO8859-2\n").unwrap();
+    std::fs::write(dir.join("pl_PL.dic"), b"2\n\xbf\xf3\xb3w\nkot\n").unwrap();
+    std::fs::write(dir.join("bg_BG.aff"), "# Bulgarian\nSET microsoft-cp1251\n").unwrap();
+    std::fs::write(dir.join("bg_BG.dic"), b"1\n\xea\xee\xf2\n").unwrap();
+    // Not the UTF-8 it says: the next language stands in.
+    std::fs::write(dir.join("hu_HU.aff"), b"SET UTF-8\nSFX \xd0 Y 0\n").unwrap();
+    std::fs::write(dir.join("hu_HU.dic"), "1\nmacska\n").unwrap();
+    let find = |languages: &[&str]| {
+        let languages: Vec<String> = languages.iter().map(|name| name.to_string()).collect();
+        find_dictionary(&languages, std::slice::from_ref(&dir))
+    };
+    let (aff, dic) = find(&["pl_PL"]).unwrap();
+    assert_eq!(dic, "2\nżółw\nkot\n");
+    let polish = Speller::from_hunspell(&aff, &dic).unwrap();
+    assert!(polish.check("żółw"));
+    assert!(!polish.check("zolw"));
+    assert_eq!(find(&["bg"]).unwrap().1, "1\nкот\n");
+    assert_eq!(find(&["hu_HU", "pl_PL"]).unwrap().1, dic);
     std::fs::remove_dir_all(&dir).unwrap();
 }

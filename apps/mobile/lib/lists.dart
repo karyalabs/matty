@@ -422,8 +422,9 @@ Future<void> showPerson(
   ),
 );
 
-/// Opens the direct message with someone, which the server may have to make.
-Future<void> messagePerson(BuildContext context, String userId, {bool replace = false}) async {
+/// The direct message with someone, which the server may have to make. Null
+/// when it does not.
+Future<ChannelRow?> directWith(BuildContext context, String userId) async {
   final core = Core.read(context);
   var channel = rust.messagePerson(userId: userId);
   if (channel == null) {
@@ -434,7 +435,13 @@ Future<void> messagePerson(BuildContext context, String userId, {bool replace = 
     await core.until(() => channel != null, const Duration(seconds: 10));
     await opened.cancel();
   }
-  if (channel case final channel? when context.mounted) {
+  return channel;
+}
+
+/// Opens the direct message with someone.
+Future<void> messagePerson(BuildContext context, String userId, {bool replace = false}) async {
+  final channel = await directWith(context, userId);
+  if (channel != null && context.mounted) {
     await openConversation(context, channel, replace: replace);
   }
 }

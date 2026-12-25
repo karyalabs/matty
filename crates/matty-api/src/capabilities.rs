@@ -187,7 +187,7 @@ pub struct ServerCapabilities {
     /// The longest message the server accepts, in characters.
     pub max_post_size: usize,
     /// Direct and group messages may include people from other servers
-    /// through Shared Channels (`EnableSharedChannelsDMs`).
+    /// through Shared Channels (the `EnableSharedChannelsDMs` feature flag).
     pub shared_channel_dms: bool,
     /// Profile fields an AD/LDAP or SAML sign-in keeps in sync, which
     /// people can't change themselves.
@@ -726,6 +726,7 @@ impl ServerCapabilities {
                 && flag(config, "AllowPersistentNotifications"),
             persistent_notifications_for_guests: post_acknowledgements
                 && paid
+                && flag(config, "AllowPersistentNotifications")
                 && flag(config, "AllowPersistentNotificationsForGuests"),
             persistent_notification_interval_minutes: number(
                 config,
@@ -743,7 +744,7 @@ impl ServerCapabilities {
             .filter(|count| *count > 0)
             .unwrap_or(5),
             scheduled_posts: licensed && flag(config, "ScheduledPosts"),
-            shared_channel_dms: flag(config, "EnableSharedChannelsDMs"),
+            shared_channel_dms: flag(config, "FeatureFlagEnableSharedChannelsDMs"),
             primary_team: named(config, "ExperimentalPrimaryTeam"),
             synced_profile: SyncedProfile::of(config),
             max_post_size: number(config, "MaxPostSize")
@@ -920,6 +921,15 @@ mod tests {
         assert_eq!(service_name("ldap"), "AD/LDAP");
         assert_eq!(service_name("office365"), "Entra ID");
         assert_eq!(service_name("keycloak"), "keycloak");
+    }
+
+    #[test]
+    fn shared_channel_dms_follow_the_feature_flag() {
+        // As the recorded configs name it.
+        let flag = "FeatureFlagEnableSharedChannelsDMs";
+        assert_eq!(load("v11.7/config_client.json")[flag], "false");
+        assert!(team_with(&[(flag, "true")]).shared_channel_dms);
+        assert!(!team_with(&[(flag, "false")]).shared_channel_dms);
     }
 
     #[test]
@@ -1349,6 +1359,16 @@ mod tests {
             &licensed("enterprise"),
         );
         assert!(off.post_acknowledgements && !off.persistent_notifications);
+        // Guests need the setting for everyone as well as their own.
+        let guests = |everyone: &str| {
+            let pairs = [
+                all[0],
+                ("AllowPersistentNotifications", everyone),
+                ("AllowPersistentNotificationsForGuests", "true"),
+            ];
+            caps(&pairs, &licensed("enterprise")).persistent_notifications_for_guests
+        };
+        assert!(guests("true") && !guests("false"));
         assert!(!off.scheduled_posts, "ScheduledPosts missing is off");
 
         // Without a license: labels only; no acknowledgements, persistent

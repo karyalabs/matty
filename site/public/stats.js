@@ -167,7 +167,7 @@ const show = (name, error) => {
     const res = await fetch("/matty/api/downloads");
     if (!res.ok) throw new Error(`the counter answered ${res.status}`);
     const rows = await res.json();
-    const people = rows.filter((r) => !r.automated && PLATFORM[r.kind]);
+    const people = rows.filter((r) => !r.automated && Object.hasOwn(PLATFORM, r.kind));
     if (!people.length) return show("site", "No downloads counted yet.");
     const automated = rows.filter((r) => r.automated).reduce((s, r) => s + r.count, 0);
     const since = rows[0].day;

@@ -126,7 +126,8 @@ the fix.
 1. Read the gpuicn release notes and its `release-pins.toml` for the new
    release.
 2. Update `[workspace.dependencies]` in `Cargo.toml`, `rust-toolchain.toml`
-   and the CI toolchain together, then this table with the date and who
+   and the CI toolchain together, for gpuicn the version in
+   `crates/matty-app/gpuicn.toml` too, then this table with the date and who
    checked.
 3. For a GPUI bump, check out the new upstream tag in a clean directory.
    Apply the series with `git apply --index` in manifest order. Review each

@@ -61,6 +61,9 @@ def prepare():
         if repo == TARGET:
             if repo.is_symlink() or not (repo / ".git").is_dir():
                 raise SystemExit(f"Move the existing {repo} aside before preparing GPUI")
+            if subprocess.run(["git", "-C", repo, "cat-file", "-e", spec["commit"]],
+                              stderr=subprocess.DEVNULL).returncode:
+                raise SystemExit(f"GPUI's pinned commit changed. Move {repo} aside and run this script again.")
         else:
             repo.mkdir()
             git(repo, "init", "-q")

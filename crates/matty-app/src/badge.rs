@@ -88,36 +88,36 @@ pub fn sources(
     count_wide: bool,
 ) -> Vec<Source> {
     let mut sources = Vec::new();
-    if sidebar.loading {
-        return sources;
-    }
-    // A channel under two categories has two rows and one badge.
-    let mut channels: Vec<Source> = sidebar
-        .channels()
-        .filter_map(|row| {
-            let mentions = row_mentions(row, count_wide);
-            (mentions > 0).then(|| Source::Channel {
-                id: row.id.clone(),
-                name: row.name.clone(),
-                mentions,
+    // While this server loads, only the others count, as in the badge.
+    if !sidebar.loading {
+        // A channel under two categories has two rows and one badge.
+        let mut channels: Vec<Source> = sidebar
+            .channels()
+            .filter_map(|row| {
+                let mentions = row_mentions(row, count_wide);
+                (mentions > 0).then(|| Source::Channel {
+                    id: row.id.clone(),
+                    name: row.name.clone(),
+                    mentions,
+                })
             })
-        })
-        .collect();
-    channels.sort_by_key(|source| std::cmp::Reverse(source.mentions()));
-    sources.extend(channels);
-    if sidebar.thread_mentions > 0 {
-        sources.push(Source::Threads(sidebar.thread_mentions));
+            .collect();
+        channels.sort_by_key(|source| std::cmp::Reverse(source.mentions()));
+        sources.extend(channels);
+        if sidebar.thread_mentions > 0 {
+            sources.push(Source::Threads(sidebar.thread_mentions));
+        }
+        sources.extend(
+            teams
+                .iter()
+                .filter(|team| Some(&team.id) != current && team.mentions > 0)
+                .map(|team| Source::Team {
+                    id: team.id.clone(),
+                    name: team.name.clone(),
+                    mentions: team.mentions,
+                }),
+        );
     }
-    sources.extend(
-        teams
-            .iter()
-            .filter(|team| Some(&team.id) != current && team.mentions > 0)
-            .map(|team| Source::Team {
-                id: team.id.clone(),
-                name: team.name.clone(),
-                mentions: team.mentions,
-            }),
-    );
     sources.extend(
         servers
             .iter()
@@ -407,6 +407,18 @@ mod tests {
             "the tooltip names the place"
         );
         assert!(sources(&SidebarModel::loading(), &[], None, &[], None, false).is_empty());
+        // While this server loads, the others still count.
+        assert_eq!(
+            log_line(&sources(
+                &SidebarModel::loading(),
+                &teams,
+                Some(&current),
+                &servers,
+                Some(0),
+                false
+            )),
+            "server#1=3"
+        );
     }
 
     /// A channel under two categories has two rows; its mentions count once.
