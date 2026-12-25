@@ -316,6 +316,49 @@ fn hex(bytes: &[u8]) -> String {
     bytes.iter().map(|byte| format!("{byte:02x}")).collect()
 }
 
+/// Whether the file at `path` is the `archive` a signed manifest names, read
+/// from the disk in full.
+#[cfg(not(target_family = "wasm"))]
+fn is_archive(path: &Path, archive: &Archive) -> bool {
+    use std::io::Read as _;
+
+    let Ok(mut file) = std::fs::File::open(path) else {
+        return false;
+    };
+    if !file
+        .metadata()
+        .is_ok_and(|found| found.is_file() && found.len() == archive.size)
+    {
+        return false;
+    }
+    let mut hash = digest::Context::new(&digest::SHA256);
+    let mut buffer = vec![0; 64 * 1024];
+    loop {
+        match file.read(&mut buffer) {
+            Ok(0) => break,
+            Ok(read) => hash.update(&buffer[..read]),
+            Err(_) => return false,
+        }
+    }
+    hex(hash.finish().as_ref()).eq_ignore_ascii_case(&archive.sha256)
+}
+
+/// Makes `dir` writable by this user alone and answers whether it is. On
+/// Windows it is so already: it lives in the user's own `AppData`.
+#[cfg(not(target_family = "wasm"))]
+fn make_private(dir: &Path) -> bool {
+    #[cfg(unix)]
+    {
+        use std::os::unix::fs::PermissionsExt as _;
+        std::fs::set_permissions(dir, std::fs::Permissions::from_mode(0o700)).is_ok()
+    }
+    #[cfg(not(unix))]
+    {
+        let _ = dir;
+        true
+    }
+}
+
 /// Checks the feed and downloads updates for one build.
 #[cfg(not(target_family = "wasm"))]
 #[derive(Clone, Debug)]
@@ -422,6 +465,8 @@ impl Updater {
 
     /// Downloads `update`'s archive into `dir` and checks its size and
     /// SHA-256 against the manifest. A file that does not match is deleted.
+    /// The archive an earlier run left there is used instead if it passes
+    /// the same checks.
     pub async fn download(&self, update: &Update, dir: &Path) -> Result<PathBuf, UpdateError> {
         let expected = update.archive.size;
         if expected > MAX_ARCHIVE {
@@ -431,6 +476,10 @@ impl Updater {
         let extension = archive_extension(&self.platform);
         let path = dir.join(format!("Matty-{}.{extension}", update.version));
         let partial = dir.join(format!("Matty-{}.{extension}.part", update.version));
+        if make_private(dir) && is_archive(&path, &update.archive) {
+            tracing::info!("the update is already downloaded");
+            return Ok(path);
+        }
         let result = async {
             let mut response = self
                 .http
