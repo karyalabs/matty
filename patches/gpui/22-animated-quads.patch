@@ -1,5 +1,5 @@
 diff --git a/crates/gpui/src/scene.rs b/crates/gpui/src/scene.rs
-index 73899912403b31aedf10bd51e7d0ab44a993869d..52886af6c42b91f75dbd6642ec6cc56d3a8f5318 100644
+index 73899912403b31aedf10bd51e7d0ab44a993869d..1ce019dc2918a7575445a4cef3eefd09d16303c3 100644
 --- a/crates/gpui/src/scene.rs
 +++ b/crates/gpui/src/scene.rs
 @@ -1,6 +1,7 @@
@@ -232,7 +232,7 @@ index 73899912403b31aedf10bd51e7d0ab44a993869d..52886af6c42b91f75dbd6642ec6cc56d
 +            ..quad(50.)
 +        };
 +        let pose = Rc::new(|elapsed: Duration| QuadPose {
-+            opacity: 1. - elapsed.as_secs_f32(),
++            opacity: 1. - elapsed.as_secs_f32() / 2.,
 +            offset: point(crate::px(3. * elapsed.as_secs_f32()), crate::px(0.)),
 +        });
 +        let mut scene = Scene::default();
@@ -256,7 +256,7 @@ index 73899912403b31aedf10bd51e7d0ab44a993869d..52886af6c42b91f75dbd6642ec6cc56d
 +        for mut scene in [scene, replayed] {
 +            scene.finish();
 +            assert_eq!(scene.animation_frame_interval(), Some(Duration::ZERO));
-+            for (seconds, x, alpha) in [(0.5, 53., 0.5), (2., 56., 0.)] {
++            for (seconds, x, alpha) in [(0.5, 53., 0.75), (2., 56., 0.5)] {
 +                scene.advance_quad_animations(start + Duration::from_secs_f32(seconds));
 +                let colored: Vec<_> = (scene.quads.iter())
 +                    .filter(|quad| quad.background != Background::default())
