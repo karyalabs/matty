@@ -15,14 +15,8 @@ import 'src/rust/api/rows.dart';
 import 'you.dart';
 
 /// The four tabs. Each keeps its place while another is open.
-class const Shell({super.key}) extends StatefulWidget {
-  @override
-  State<Shell> createState() => _ShellState();
-}
-
-class _ShellState extends State<Shell> {
+class const Shell({super.key}) extends StatelessWidget {
   static const _tabs = [ChannelsTab(), MessagesTab(), ActivityTab(), YouTab()];
-  int _tab = 0;
 
   @override
   Widget build(BuildContext context) {
@@ -31,14 +25,14 @@ class _ShellState extends State<Shell> {
     final waiting = core.messages.fold(0, (sum, row) => sum + row.mentions);
     return Scaffold(
       body: IndexedStack(
-        index: _tab,
+        index: core.tab,
         children: [
           // A tab out of sight is not drawn again, so a spinner left in one
           // would turn for ever.
           for (final (at, tab) in _tabs.indexed)
             TickerMode(
-              enabled: at == _tab,
-              child: Core(core: core, shown: at == _tab, child: tab),
+              enabled: at == core.tab,
+              child: Core(core: core, shown: at == core.tab, child: tab),
             ),
         ],
       ),
@@ -50,8 +44,8 @@ class _ShellState extends State<Shell> {
           MediaQuery.withClampedTextScaling(
             maxScaleFactor: 1.3,
             child: CupertinoTabBar(
-              currentIndex: _tab,
-              onTap: (tab) => setState(() => _tab = tab),
+              currentIndex: core.tab,
+              onTap: core.showTab,
               iconSize: 24,
               backgroundColor: colors.surface,
               activeColor: colors.primary,

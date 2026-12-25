@@ -79,7 +79,7 @@ impl MainWindow {
                 let line = format!(
                     "- {}{late} · {}",
                     self.open_item_link(&post, &crate::t!("open-items-saved-message")),
-                    date.strftime("%a %b %-d")
+                    crate::clock::day_and_date(date)
                 );
                 (date, line)
             })
@@ -124,10 +124,7 @@ impl MainWindow {
         let count: usize = sections.iter().map(|(_, lines)| lines.len()).sum();
         let mut note = vec![format!(
             "**{}**",
-            crate::t!(
-                "open-items-title",
-                date = today.strftime("%a %b %-d").to_string()
-            )
+            crate::t!("open-items-title", date = crate::clock::day_and_date(today))
         )];
         for (heading, lines) in sections.into_iter().filter(|(_, lines)| !lines.is_empty()) {
             note.push(String::new());

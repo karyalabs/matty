@@ -805,7 +805,14 @@ fn links_lead_to_people_channels_and_messages() {
     assert!(matches!(follow(&actions::link_to(post.clone())),
         LinkPlace::Channel { channel, post_id } if channel.name == name && post_id == post));
     let step = |url: &str| actions::follow_link(url.into());
-    assert!(matches!(step("https://example.com"), LinkStep::Outside));
+    assert!(matches!(
+        step("https://example.com"),
+        LinkStep::Outside { ask: false }
+    ));
+    assert!(matches!(
+        step("shortcuts://run"),
+        LinkStep::Outside { ask: true }
+    ));
     assert!(matches!(step("matty://hashtag/launch"),
         LinkStep::Search { terms } if terms == "#launch"));
     assert!(matches!(step("matty://special/here"), LinkStep::Nothing));
@@ -888,6 +895,7 @@ fn the_user_changes_their_status_and_name() {
     );
 }
 
+mod commands;
 mod reports;
 mod signing_in;
 

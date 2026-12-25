@@ -4,9 +4,12 @@
 use std::collections::HashMap;
 
 use flutter_rust_bridge::frb;
-use matty_sync::{Command, ImageSize, Listing, Request};
+use matty_sync::{BookmarkCommand, Command, ImageSize, Listing, MAX_BOOKMARK_NAME, Request};
 
-use super::rows::{ChannelRow, CoreEvent, EmojiChoice, LinkStep, NotifyChange};
+use super::rows::{
+    BookmarkProblem, ChannelRow, CoreEvent, EmojiChoice, FlagForm, ForwardHome, LinkStep,
+    NotifyChange,
+};
 use crate::frb_generated::StreamSink;
 use crate::session::{self, session};
 
@@ -165,6 +168,94 @@ pub fn load_pinned(channel_id: String) {
     session::send(Command::LoadListing(Listing::Pinned { channel_id }));
 }
 
+/// What is wrong with a bookmark as written. `link` is null for a file.
+#[frb(sync)]
+pub fn bookmark_problem(name: String, link: Option<String>) -> Option<BookmarkProblem> {
+    let name = name.trim();
+    match link {
+        Some(link) if matty_sync::bookmark_link(&link).is_none() => Some(BookmarkProblem::Link),
+        None if name.is_empty() => Some(BookmarkProblem::NoName),
+        _ if name.chars().count() > MAX_BOOKMARK_NAME => Some(BookmarkProblem::LongName),
+        _ => None,
+    }
+}
+
+/// Adds a link to a channel's bookmarks, or changes the bookmark
+/// `bookmark_id`. `link` is empty for a file's, and `emoji` is a name.
+pub fn save_bookmark(
+    channel_id: String,
+    bookmark_id: Option<String>,
+    name: String,
+    link: String,
+    emoji: String,
+) {
+    let link_url = matty_sync::bookmark_link(&link).unwrap_or_default();
+    let display_name = match name.trim() {
+        // As the web app names it.
+        "" => url::Url::parse(&link_url)
+            .ok()
+            .and_then(|url| url.host_str().map(str::to_owned))
+            .unwrap_or_default(),
+        name => name.to_owned(),
+    };
+    session::send(Command::Bookmark(match bookmark_id {
+        Some(bookmark_id) => BookmarkCommand::Edit {
+            channel_id,
+            bookmark_id,
+            display_name,
+            link_url,
+            emoji,
+        },
+        None => BookmarkCommand::AddLink {
+            channel_id,
+            display_name,
+            link_url,
+            emoji,
+        },
+    }));
+}
+
+/// Uploads the file at `path` and adds it to a channel's bookmarks. False when
+/// the phone cannot read it.
+pub fn add_bookmark_file(
+    channel_id: String,
+    path: String,
+    file_name: String,
+    name: String,
+    emoji: String,
+) -> bool {
+    // Another account can open while a large file is read.
+    let session = session();
+    let Ok(bytes) = std::fs::read(path) else {
+        return false;
+    };
+    session.send(Command::Bookmark(BookmarkCommand::AddFile {
+        channel_id,
+        display_name: name.trim().to_owned(),
+        emoji,
+        file_name,
+        bytes,
+    }));
+    true
+}
+
+/// Takes a bookmark off a channel, for everyone.
+pub fn delete_bookmark(channel_id: String, bookmark_id: String) {
+    session::send(Command::Bookmark(BookmarkCommand::Delete {
+        channel_id,
+        bookmark_id,
+    }));
+}
+
+/// Moves a bookmark to `index`, counted without it.
+pub fn move_bookmark(channel_id: String, bookmark_id: String, index: u32) {
+    session::send(Command::Bookmark(BookmarkCommand::Move {
+        channel_id,
+        bookmark_id,
+        index: index as usize,
+    }));
+}
+
 /// Loads a channel's newest files, which arrive as `CoreEvent::Files`.
 pub fn load_files(channel_id: String) {
     session().load_files(channel_id);
@@ -248,6 +339,38 @@ pub fn send_message(channel_id: String, root_id: String, message: String, file_i
     });
 }
 
+/// What reporting a message in the open team asks, or null when the server
+/// takes no reports there.
+#[frb(sync)]
+pub fn flag_form() -> Option<FlagForm> {
+    session().flag_form()
+}
+
+/// Reports a message to the team's content reviewers, for one of the reasons
+/// of [`flag_form`].
+pub fn flag_message(post_id: String, reason: String, comment: String) {
+    session::send(Request::FlagPost {
+        post_id,
+        reason,
+        comment: comment.trim().to_owned(),
+    });
+}
+
+/// Where a message has to stay when it is forwarded, or null when it can go
+/// anywhere.
+#[frb(sync)]
+pub fn forward_home(post_id: String) -> Option<ForwardHome> {
+    session().forward_home(&post_id)
+}
+
+/// Sends a message to a channel as a quote, under a comment, which can be
+/// empty.
+pub fn forward_message(post_id: String, channel_id: String, comment: String) {
+    let link = session().link_to(&post_id);
+    let message = matty_sync::forward::message(&comment, &link);
+    send_message(channel_id, String::new(), message, Vec::new());
+}
+
 /// Changes a message's text. The row changes once the server has it.
 pub fn edit_message(post_id: String, message: String) {
     session::send(Command::EditPost {
@@ -255,6 +378,12 @@ pub fn edit_message(post_id: String, message: String) {
         message,
         file_ids: None,
     });
+}
+
+/// Loads what one of the user's messages said before it was edited, which
+/// arrives as `CoreEvent::Versions`. `edit_message` brings one back.
+pub fn load_versions(post_id: String) {
+    session::send(Command::LoadListing(Listing::EditHistory { post_id }));
 }
 
 /// Deletes a message and its replies, or drops one that was not sent.

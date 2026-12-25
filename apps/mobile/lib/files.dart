@@ -1,6 +1,7 @@
 import 'dart:io';
 
-import 'package:file_selector/file_selector.dart';
+import 'package:file_selector/file_selector.dart' hide openFile;
+import 'package:file_selector/file_selector.dart' as selector show openFile;
 import 'package:flutter/services.dart';
 import 'package:image_picker/image_picker.dart';
 import 'package:lucide_icons_flutter/lucide_icons.dart';
@@ -20,41 +21,59 @@ import 'src/rust/api/rows.dart';
 
 enum _Source { photos, camera, files }
 
+/// A file on the phone.
+typedef PickedFile = ({String path, String name});
+
 /// Asks where from, and adds what the user picks to the message being written.
 Future<void> attachFiles(BuildContext context, String channelId, String rootId) async {
   final core = Core.read(context);
+  final picked = await _pick(context, title: 'Attach', many: true);
+  // Another account may have opened meanwhile.
+  if (!context.mounted) return;
+  for (final file in picked) {
+    // An iPhone does not say what a photo is called.
+    final name = file.name.startsWith('image_picker')
+        ? _nameFor(file.name, core.attached(channelId, rootId))
+        : file.name;
+    core.attach(channelId, rootId, path: file.path, name: name);
+  }
+}
+
+/// Asks for one file, and where from.
+Future<PickedFile?> pickFile(BuildContext context) async {
+  final file = (await _pick(context, title: 'Add a file', many: false)).firstOrNull;
+  if (file == null) return null;
+  final name = file.name.startsWith('image_picker') ? _nameFor(file.name, const []) : file.name;
+  return (path: file.path, name: name);
+}
+
+Future<List<XFile>> _pick(BuildContext context, {required String title, required bool many}) async {
+  final core = Core.read(context);
   final source = await pickOne(
     context,
-    title: 'Attach',
+    title: title,
     choices: const [
       (_Source.photos, 'Photos and videos'),
       (_Source.camera, 'Take a photo'),
       (_Source.files, 'Files'),
     ],
   );
-  if (source == null) return;
+  // An iPhone has to be told that any file will do.
+  const any = [
+    XTypeGroup(uniformTypeIdentifiers: ['public.item']),
+  ];
   try {
-    final picked = switch (source) {
-      .photos => await ImagePicker().pickMultipleMedia(requestFullMetadata: false),
+    return switch (source) {
+      null => const [],
+      .photos when many => await ImagePicker().pickMultipleMedia(requestFullMetadata: false),
+      .photos => [?await ImagePicker().pickMedia(requestFullMetadata: false)],
       .camera => [?await ImagePicker().pickImage(source: .camera, requestFullMetadata: false)],
-      // An iPhone has to be told that any file will do.
-      .files => await openFiles(
-        acceptedTypeGroups: const [
-          XTypeGroup(uniformTypeIdentifiers: ['public.item']),
-        ],
-      ),
+      .files when many => await openFiles(acceptedTypeGroups: any),
+      .files => [?await selector.openFile(acceptedTypeGroups: any)],
     };
-    // Another account may have opened meanwhile.
-    if (!context.mounted) return;
-    for (final file in picked) {
-      // An iPhone does not say what a photo is called.
-      final name = file.name.startsWith('image_picker')
-          ? _nameFor(file.name, core.attached(channelId, rootId))
-          : file.name;
-      core.attach(channelId, rootId, path: file.path, name: name);
-    }
   } on PlatformException catch (error) {
     core.failures.add(cannotPick(error));
+    return const [];
   }
 }
 
@@ -72,7 +91,7 @@ String _nameFor(String name, List<Attachment> others) {
 }
 
 /// Opens a file in the phone's own viewer, after fetching it.
-Future<void> _openFile(BuildContext context, String id, String name) async {
+Future<void> openFile(BuildContext context, String id, String name) async {
   final core = Core.read(context);
   final path = await core.download(id, name);
   // Whoever left the screen while it came does not want it anymore.
@@ -103,7 +122,8 @@ String _size(int bytes) => switch (bytes) {
   _ => '${(bytes / (1000 * 1000 * 1000)).toStringAsFixed(1)} GB',
 };
 
-IconData _icon(String name) => switch (name.split('.').last.toLowerCase()) {
+/// What stands for a file of that name.
+IconData fileIcon(String name) => switch (name.split('.').last.toLowerCase()) {
   'jpg' || 'jpeg' || 'png' || 'gif' || 'webp' || 'heic' || 'svg' => LucideIcons.fileImage,
   'mp4' || 'mov' || 'webm' || 'mkv' => LucideIcons.fileVideoCamera,
   'mp3' || 'm4a' || 'wav' || 'ogg' || 'flac' => LucideIcons.fileHeadphone,
@@ -192,7 +212,7 @@ class const AttachedFiles(
                             },
                           },
                         )
-                      : Icon(_icon(file.name), color: colors.onSurfaceVariant),
+                      : Icon(fileIcon(file.name), color: colors.onSurfaceVariant),
                 ),
               ),
               Expanded(
@@ -255,7 +275,7 @@ class const AttachedFile(final FileRow file, {super.key}) extends StatelessWidge
         button: true,
         child: InkWell(
           customBorder: _box,
-          onTap: () => _openFile(context, file.id, file.name),
+          onTap: () => openFile(context, file.id, file.name),
           child: Ink(
             decoration: ShapeDecoration(
               shape: _box.copyWith(side: BorderSide(color: colors.outlineVariant)),
@@ -264,7 +284,7 @@ class const AttachedFile(final FileRow file, {super.key}) extends StatelessWidge
             child: Row(
               spacing: 12,
               children: [
-                Icon(_icon(file.name), color: colors.onSurfaceVariant),
+                Icon(fileIcon(file.name), color: colors.onSurfaceVariant),
                 Expanded(
                   child: Column(
                     crossAxisAlignment: .start,
@@ -348,7 +368,7 @@ class _FileListState extends State<FileList> {
 
   void _open(List<FoundFile> files, FoundFile file) {
     if (file.image == null) {
-      _openFile(context, file.id, file.name);
+      openFile(context, file.id, file.name);
       return;
     }
     final pictures = files.where((file) => file.image != null).toList();
@@ -492,7 +512,7 @@ class const _FileTile(
                         cacheWidth: 160,
                         excludeFromSemantics: true,
                       ),
-                      null => Icon(_icon(file.name), size: 20, color: colors.onSurfaceVariant),
+                      null => Icon(fileIcon(file.name), size: 20, color: colors.onSurfaceVariant),
                     },
                   ),
                 ),
