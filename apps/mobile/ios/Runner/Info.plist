@@ -27,11 +27,11 @@
 	<key>LSRequiresIPhoneOS</key>
 	<true/>
 	<key>NSCameraUsageDescription</key>
-	<string>Matty uses the camera for photos you attach to a message.</string>
+	<string>Matty uses the camera for photos you attach to a message or use as your picture.</string>
 	<key>NSPhotoLibraryAddUsageDescription</key>
 	<string>Matty saves the pictures you choose to your photos.</string>
 	<key>NSPhotoLibraryUsageDescription</key>
-	<string>Matty attaches the photos and videos you pick to a message.</string>
+	<string>Matty attaches the photos and videos you pick to a message, or uses one as your picture.</string>
 	<key>NSLocalNetworkUsageDescription</key>
 	<string>Matty uses this to reach a Mattermost server on your own network.</string>
 	<key>UIApplicationSceneManifest</key>

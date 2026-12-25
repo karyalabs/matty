@@ -11,6 +11,7 @@ use std::sync::atomic::{AtomicBool, Ordering};
 use std::sync::{Arc, Mutex, MutexGuard, PoisonError};
 use std::time::{Duration, Instant};
 
+use matty_api::capabilities::SyncedProfile;
 use matty_api::models::{
     Channel, ChannelMember, CustomStatus, Draft, EmbedKind, FileInfo, MessageAttachment, Post,
     PostEmbed, User,
@@ -32,7 +33,7 @@ use crate::api::rows::{
     ActivityKind, ActivityRow, Card, CardField, ChannelAbout, ChannelKind, ChannelRow,
     ChannelSection, ClearAfter, CoreEvent, DraftRow, EmojiChoice, FileRow, FoundFile, ImageTile,
     LinkPlace, LinkStep, Me, OpenChannel, PersonRow, PostRow, Presence, Preview, Profile,
-    ReactionChip, RichBlock, StatusLine, TeamTab, Transfer,
+    ProfileLocks, ReactionChip, RichBlock, StatusLine, TeamTab, Transfer,
 };
 use crate::rights::{DEFAULT_CHANNEL, Roles};
 use crate::text;
@@ -232,6 +233,7 @@ fn open(
             saved: HashSet::new(),
             demo_members: None,
             ready: Vec::new(),
+            demo_picture: None,
             joining: None,
             open: HashMap::new(),
             roles: Roles::default(),
@@ -249,7 +251,8 @@ fn open(
             failed: HashMap::new(),
             edit_limit: None,
             is_admin: false,
-            avatars_asked: HashSet::new(),
+            avatars_asked: HashMap::new(),
+            synced_profile: SyncedProfile::default(),
             presence: HashMap::new(),
             previews: HashMap::new(),
             drafts: HashMap::new(),
@@ -534,17 +537,34 @@ impl Session {
     }
 
     pub fn set_profile(&self, profile: Profile) {
-        let field = |text: &str| Some(text.trim().to_owned());
+        let (before, locks) = {
+            let state = lock(&self.state);
+            (state.me.profile.clone(), state.me.locks)
+        };
+        let field = |text: &str, before: &str, locked: bool| {
+            let text = text.trim();
+            (!locked && text != before).then(|| text.to_owned())
+        };
         let patch = ProfilePatch {
-            first_name: field(&profile.first_name),
-            last_name: field(&profile.last_name),
-            nickname: field(&profile.nickname),
-            position: field(&profile.position),
+            first_name: field(&profile.first_name, &before.first_name, locks.name),
+            last_name: field(&profile.last_name, &before.last_name, locks.name),
+            nickname: field(&profile.nickname, &before.nickname, locks.nickname),
+            position: field(&profile.position, &before.position, locks.position),
             ..ProfilePatch::default()
         };
         self.change_me(Request::UpdateProfile { patch }, |state| {
             state.me.name = format!("{} {}", profile.first_name, profile.last_name);
             state.me.profile = profile;
+        });
+    }
+
+    /// Sets the user's picture from an image's bytes and file name, or goes
+    /// back to the one the server makes.
+    pub fn set_picture(&self, picture: Option<(Vec<u8>, String)>) {
+        let chosen = picture.as_ref().map(|(bytes, _)| bytes.clone());
+        self.change_me(Request::SetPicture { picture }, |state| {
+            state.me.has_picture = chosen.is_some();
+            state.demo_picture = Some(chosen.unwrap_or_default());
         });
     }
 
@@ -774,6 +794,9 @@ struct State {
     demo_members: Option<String>,
     /// Channels to open once the sidebar has them.
     ready: Vec<String>,
+    /// The picture just chosen in the demo, until the app has it. Empty for
+    /// none.
+    demo_picture: Option<Vec<u8>>,
     /// A count from before this was done can still arrive, so the channel's
     /// members are loaded again with each count until they show it.
     joining: Option<Joining>,
@@ -839,7 +862,9 @@ struct State {
     custom_emoji: HashMap<String, String>,
     /// Ids of the messages the user saved.
     saved: HashSet<String>,
-    avatars_asked: HashSet<String>,
+    /// The version of each picture that was asked for, when known.
+    avatars_asked: HashMap<String, Option<i64>>,
+    synced_profile: SyncedProfile,
     /// Statuses by user id.
     presence: HashMap<String, Presence>,
     /// The last message of each direct and group message, by channel id.
@@ -960,6 +985,10 @@ impl State {
                             self.know_me(user);
                         }
                         self.users.insert(user.id.clone(), user.clone());
+                        // They may have a new picture.
+                        if self.avatars_asked.contains_key(&user.id) {
+                            self.ask_avatar(&user.id);
+                        }
                     }
                     names = true;
                 }
@@ -1022,6 +1051,8 @@ impl State {
                 }
                 ChangeSet::Config(server) => {
                     self.me.has_statuses = server.custom_statuses;
+                    self.synced_profile = server.synced_profile;
+                    self.me.locks = self.locks(self.users.get(&self.me.id));
                     self.edit_limit = server
                         .post_edit_time_limit
                         .and_then(|seconds| i64::try_from(seconds.saturating_mul(1000)).ok());
@@ -1290,11 +1321,17 @@ impl State {
                     picture,
                     id,
                     image: Some((bytes, _)),
-                    ..
+                    version,
                 } => {
                     let bytes = bytes.to_vec();
                     match picture {
-                        Picture::Avatar => events.push(CoreEvent::Avatar { user_id: id, bytes }),
+                        Picture::Avatar => {
+                            let asked = self.avatars_asked.entry(id.clone()).or_default();
+                            // One for an older picture can arrive last.
+                            if *asked.get_or_insert(version) == version {
+                                events.push(CoreEvent::Avatar { user_id: id, bytes });
+                            }
+                        }
                         Picture::Emoji => {
                             if let Some(name) = self.custom_emoji.get(&id).cloned() {
                                 events.push(CoreEvent::CustomEmoji { name, bytes });
@@ -1389,6 +1426,10 @@ impl State {
         if home || activity {
             events.push(self.activity());
         }
+        if let Some(bytes) = self.demo_picture.take() {
+            let user_id = self.me.id.clone();
+            events.push(CoreEvent::Avatar { user_id, bytes });
+        }
         // The sidebar that has the channel can come after it is ready.
         for channel_id in std::mem::take(&mut self.ready) {
             if let Some(channel) = self.channel(&channel_id).cloned() {
@@ -1463,12 +1504,27 @@ impl State {
     }
 
     fn ask_avatar(&mut self, user_id: &str) {
-        if self.avatars_asked.insert(user_id.to_owned()) {
+        let version = self.users.get(user_id).map(|user| user.last_picture_update);
+        let asked = self.avatars_asked.get(user_id);
+        if asked.is_none_or(|asked| version.is_some() && *asked != version) {
+            self.avatars_asked.insert(user_id.to_owned(), version);
             self.sync.send(Command::LoadPicture {
                 picture: Picture::Avatar,
                 id: user_id.to_owned(),
-                version: None,
+                version,
             });
+        }
+    }
+
+    /// What of the user's profile their sign-in service keeps to itself.
+    fn locks(&self, me: Option<&User>) -> ProfileLocks {
+        let service = me.map_or("", |me| me.auth_service.as_str());
+        let locks = self.synced_profile.locks(service);
+        ProfileLocks {
+            name: locks.name,
+            nickname: locks.nickname,
+            position: locks.position,
+            picture: locks.picture,
         }
     }
 
@@ -1708,6 +1764,8 @@ impl State {
                 nickname: user.nickname.clone(),
                 position: user.position.clone(),
             },
+            locks: self.locks(Some(user)),
+            has_picture: user.last_picture_update > 0,
             presence: None,
             status: user.custom_status().as_ref().and_then(status_line),
             has_statuses: self.me.has_statuses,

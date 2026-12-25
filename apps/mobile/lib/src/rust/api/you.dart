@@ -39,3 +39,10 @@ Future<void> clearStatus() => RustLib.instance.api.crateApiYouClearStatus();
 /// Changes the user's name and title.
 Future<void> setProfile({required Profile profile}) =>
     RustLib.instance.api.crateApiYouSetProfile(profile: profile);
+
+/// Sets the user's picture from an image file's `bytes` and `name`.
+Future<void> setPicture({required List<int> bytes, required String name}) =>
+    RustLib.instance.api.crateApiYouSetPicture(bytes: bytes, name: name);
+
+/// Goes back to the picture the server makes.
+Future<void> removePicture() => RustLib.instance.api.crateApiYouRemovePicture();

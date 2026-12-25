@@ -102,12 +102,12 @@ class _BrowseScreenState extends State<BrowseScreen> with _Waits {
         titleSpacing: 0,
         title: const Text('Browse channels'),
         actions: [
-          TextButton(
+          BarButton(
+            'Create',
             onPressed: () => Navigator.push(
               context,
               MaterialPageRoute<void>(builder: (_) => const CreateChannelScreen()),
             ),
-            child: const Text('Create'),
           ),
         ],
       ),
@@ -259,9 +259,9 @@ class _CreateChannelScreenState extends State<CreateChannelScreen> {
       actions: [
         ListenableBuilder(
           listenable: _name,
-          builder: (context, _) => TextButton(
+          builder: (context, _) => BarButton(
+            'Create',
             onPressed: _creating || _name.text.trim().isEmpty ? null : _create,
-            child: const Text('Create'),
           ),
         ),
       ],
@@ -351,12 +351,12 @@ class const ChannelDetails(final ChannelRow channel, {super.key}) extends Statel
         bottom: const BarLine(),
         actions: [
           if (about?.canEdit ?? false)
-            TextButton(
+            BarButton(
+              'Edit',
               onPressed: () => Navigator.push(
                 context,
                 MaterialPageRoute<void>(builder: (_) => EditChannelScreen(row)),
               ),
-              child: const Text('Edit'),
             ),
         ],
       ),
@@ -597,10 +597,8 @@ class _EditChannelScreenState extends State<EditChannelScreen> {
       actions: [
         ListenableBuilder(
           listenable: _name,
-          builder: (context, _) => TextButton(
-            onPressed: _saving || _name.text.trim().isEmpty ? null : _save,
-            child: const Text('Save'),
-          ),
+          builder: (context, _) =>
+              BarButton('Save', onPressed: _saving || _name.text.trim().isEmpty ? null : _save),
         ),
       ],
     ),
@@ -716,9 +714,9 @@ class _AddPeopleScreenState extends State<AddPeopleScreen> with _Waits {
       titleSpacing: 0,
       title: const Text('Add people'),
       actions: [
-        TextButton(
+        BarButton(
+          _chosen.isEmpty ? 'Add' : 'Add ${_chosen.length}',
           onPressed: _chosen.isEmpty ? null : _add,
-          child: Text(_chosen.isEmpty ? 'Add' : 'Add ${_chosen.length}'),
         ),
       ],
     ),

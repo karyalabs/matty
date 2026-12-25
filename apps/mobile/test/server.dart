@@ -109,7 +109,7 @@ class FakeServer._(final HttpServer _http, final bool _log) {
     'cyd': ('Cyd', 'Moreau'),
   };
 
-  static Map<String, Object?> _user(String id) => {
+  Map<String, Object?> _user(String id) => {
     'id': id,
     'username': id,
     'first_name': _users[id]!.$1,
@@ -120,7 +120,27 @@ class FakeServer._(final HttpServer _http, final bool _log) {
     'create_at': 1,
     'update_at': 1,
     'delete_at': 0,
+    'last_picture_update': ?_pictures[id]?.$1,
+    if (id == 'ada') ...{'auth_service': directory ? 'ldap' : '', ..._profile},
   };
+
+  /// Ada signs in with the company's directory, which has everything of her
+  /// profile but the nickname.
+  bool directory = false;
+
+  /// What Ada changed about herself, and what the app sent for it last.
+  final _profile = <String, Object?>{};
+  Map<String, Object?>? patched;
+
+  /// When each person's picture changed, and the picture.
+  final _pictures = <String, (int, List<int>)>{};
+
+  /// Someone has a new picture, or with [removed], the server's own again.
+  void picture(String user, List<int> bytes, {bool removed = false}) {
+    final now = DateTime.now().millisecondsSinceEpoch;
+    _pictures[user] = (removed ? -now : now, bytes);
+    _tell('user_updated', {'user': jsonEncode(_user(user))}, '');
+  }
 
   /// Matty's plugin is there, which passes notifications on.
   bool notifies = false;
@@ -386,6 +406,9 @@ class FakeServer._(final HttpServer _http, final bool _log) {
       return request.response.close().ignore();
     }
     if (path.startsWith('files')) return _file(request, path);
+    if (path.split('/') case ['users', final user, 'image'] when request.method != 'DELETE') {
+      return _image(request, user == 'me' ? 'ada' : user);
+    }
     final sent = await utf8.decodeStream(request);
     final body = sent.startsWith('{') || sent.startsWith('[') ? jsonDecode(sent) : null;
     final (status, answer) = _route(request, path, body);
@@ -405,17 +428,41 @@ class FakeServer._(final HttpServer _http, final bool _log) {
     ),
   };
 
+  /// The name and contents of the file a form sends.
+  Future<(String, List<int>)> _sent(HttpRequest request) async {
+    final parts = await request.fold(BytesBuilder(), (all, some) => all..add(some));
+    // One character for each byte, so that text finds its way in them.
+    final text = latin1.decode(parts.takeBytes());
+    final name = RegExp('filename="([^"]+)"').firstMatch(text)!;
+    final boundary = '\r\n--${request.headers.contentType!.parameters['boundary']}';
+    final from = text.indexOf('\r\n\r\n', name.end) + 4;
+    return (name[1]!, latin1.encode(text.substring(from, text.indexOf(boundary, from))));
+  }
+
+  Future<void> _image(HttpRequest request, String user) async {
+    final response = request.response;
+    if (request.method == 'POST') {
+      picture(user, (await _sent(request)).$2);
+      response
+        ..headers.contentType = ContentType.json
+        ..write('{"status":"OK"}');
+    } else if (_pictures[user] case (_, final bytes)) {
+      response
+        ..headers.contentType = ContentType('image', 'png')
+        ..add(bytes);
+    } else {
+      response.statusCode = 404;
+    }
+    if (_log) stdout.writeln('${response.statusCode} ${request.method} ${request.uri}');
+    await response.close();
+  }
+
   Future<void> _file(HttpRequest request, String path) async {
     final response = request.response;
     if (request.method == 'POST') {
-      final parts = await request.fold(BytesBuilder(), (all, some) => all..add(some));
-      // One character for each byte, so that text finds its way in them.
-      final text = latin1.decode(parts.takeBytes());
-      final name = RegExp('filename="([^"]+)"').firstMatch(text)!;
-      final boundary = '\r\n--${request.headers.contentType!.parameters['boundary']}';
-      final from = text.indexOf('\r\n\r\n', name.end) + 4;
+      final sent = await _sent(request);
       final id = 'file${_files.length}';
-      _files[id] = (name[1]!, latin1.encode(text.substring(from, text.indexOf(boundary, from))));
+      _files[id] = sent;
       response
         ..statusCode = 201
         ..headers.contentType = ContentType.json
@@ -501,12 +548,22 @@ class FakeServer._(final HttpServer _http, final bool _log) {
           'CollapsedThreads': 'default_on',
           'EnableLinkPreviews': 'true',
           'SiteName': 'Example',
+          for (final field in ['FirstName', 'LastName', 'Position', 'Picture'])
+            'Ldap${field}AttributeSet': '$directory',
         },
       ),
       ('GET', ['license', 'client']) => (200, {'IsLicensed': '${groups.isNotEmpty}'}),
       ('GET', ['groups']) => (200, groups.map(_group).toList()),
       ('GET', ['users', 'me', 'groups']) => (200, groups.take(1).map(_group).toList()),
       ('GET', ['users', 'me']) => (200, {..._user('ada'), 'notify_props': ?settings}),
+      ('PUT', ['users', 'me' || 'ada', 'patch']) => () {
+        _profile.addAll(patched = body! as Map<String, Object?>);
+        return (200, _user('ada'));
+      }(),
+      ('DELETE', ['users', 'me' || 'ada', 'image']) => () {
+        picture('ada', generated, removed: true);
+        return (200, done);
+      }(),
       ('GET', ['users', 'me', 'preferences']) => (
         200,
         [
@@ -807,6 +864,11 @@ class FakeServer._(final HttpServer _http, final bool _log) {
       _ => refused(404, 'none', 'Nothing here.'),
     };
   }
+
+  /// The picture the server makes for someone who has none: a gray square.
+  static final generated = base64Decode(
+    'iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAAAAAA6fptVAAAACklEQVR42mM4AQAAygDJNEIn8wAAAABJRU5ErkJggg==',
+  );
 
   bool _refused = false;
   final _saved = <String>{};

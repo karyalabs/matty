@@ -39,7 +39,7 @@ flutter_rust_bridge::frb_generated_boilerplate!(
     default_rust_auto_opaque = RustAutoOpaqueMoi,
 );
 pub(crate) const FLUTTER_RUST_BRIDGE_CODEGEN_VERSION: &str = "2.13.0";
-pub(crate) const FLUTTER_RUST_BRIDGE_CODEGEN_CONTENT_HASH: i32 = 1614498253;
+pub(crate) const FLUTTER_RUST_BRIDGE_CODEGEN_CONTENT_HASH: i32 = 1775112343;
 
 // Section: executor
 
@@ -1773,6 +1773,38 @@ fn wire__crate__api__rows__profile_default_impl(
         },
     )
 }
+fn wire__crate__api__rows__profile_locks_default_impl(
+    port_: flutter_rust_bridge::for_generated::MessagePort,
+    ptr_: flutter_rust_bridge::for_generated::PlatformGeneralizedUint8ListPtr,
+    rust_vec_len_: i32,
+    data_len_: i32,
+) {
+    FLUTTER_RUST_BRIDGE_HANDLER.wrap_normal::<flutter_rust_bridge::for_generated::SseCodec, _, _>(
+        flutter_rust_bridge::for_generated::TaskInfo {
+            debug_name: "profile_locks_default",
+            port: Some(port_),
+            mode: flutter_rust_bridge::for_generated::FfiCallMode::Normal,
+        },
+        move || {
+            let message = unsafe {
+                flutter_rust_bridge::for_generated::Dart2RustMessageSse::from_wire(
+                    ptr_,
+                    rust_vec_len_,
+                    data_len_,
+                )
+            };
+            let mut deserializer =
+                flutter_rust_bridge::for_generated::SseDeserializer::new(message);
+            deserializer.end();
+            move |context| {
+                transform_result_sse::<_, ()>((move || {
+                    let output_ok = Ok::<_, ()>(crate::api::rows::ProfileLocks::default())?;
+                    std::result::Result::Ok(output_ok)
+                })())
+            }
+        },
+    )
+}
 fn wire__crate__api__actions__remove_member_impl(
     port_: flutter_rust_bridge::for_generated::MessagePort,
     ptr_: flutter_rust_bridge::for_generated::PlatformGeneralizedUint8ListPtr,
@@ -1802,6 +1834,40 @@ fn wire__crate__api__actions__remove_member_impl(
                 transform_result_sse::<_, ()>((move || {
                     let output_ok = Ok::<_, ()>({
                         crate::api::actions::remove_member(api_channel_id, api_user_id);
+                    })?;
+                    std::result::Result::Ok(output_ok)
+                })())
+            }
+        },
+    )
+}
+fn wire__crate__api__you__remove_picture_impl(
+    port_: flutter_rust_bridge::for_generated::MessagePort,
+    ptr_: flutter_rust_bridge::for_generated::PlatformGeneralizedUint8ListPtr,
+    rust_vec_len_: i32,
+    data_len_: i32,
+) {
+    FLUTTER_RUST_BRIDGE_HANDLER.wrap_normal::<flutter_rust_bridge::for_generated::SseCodec, _, _>(
+        flutter_rust_bridge::for_generated::TaskInfo {
+            debug_name: "remove_picture",
+            port: Some(port_),
+            mode: flutter_rust_bridge::for_generated::FfiCallMode::Normal,
+        },
+        move || {
+            let message = unsafe {
+                flutter_rust_bridge::for_generated::Dart2RustMessageSse::from_wire(
+                    ptr_,
+                    rust_vec_len_,
+                    data_len_,
+                )
+            };
+            let mut deserializer =
+                flutter_rust_bridge::for_generated::SseDeserializer::new(message);
+            deserializer.end();
+            move |context| {
+                transform_result_sse::<_, ()>((move || {
+                    let output_ok = Ok::<_, ()>({
+                        crate::api::you::remove_picture();
                     })?;
                     std::result::Result::Ok(output_ok)
                 })())
@@ -1988,6 +2054,42 @@ fn wire__crate__api__actions__send_message_impl(
                             api_message,
                             api_file_ids,
                         );
+                    })?;
+                    std::result::Result::Ok(output_ok)
+                })())
+            }
+        },
+    )
+}
+fn wire__crate__api__you__set_picture_impl(
+    port_: flutter_rust_bridge::for_generated::MessagePort,
+    ptr_: flutter_rust_bridge::for_generated::PlatformGeneralizedUint8ListPtr,
+    rust_vec_len_: i32,
+    data_len_: i32,
+) {
+    FLUTTER_RUST_BRIDGE_HANDLER.wrap_normal::<flutter_rust_bridge::for_generated::SseCodec, _, _>(
+        flutter_rust_bridge::for_generated::TaskInfo {
+            debug_name: "set_picture",
+            port: Some(port_),
+            mode: flutter_rust_bridge::for_generated::FfiCallMode::Normal,
+        },
+        move || {
+            let message = unsafe {
+                flutter_rust_bridge::for_generated::Dart2RustMessageSse::from_wire(
+                    ptr_,
+                    rust_vec_len_,
+                    data_len_,
+                )
+            };
+            let mut deserializer =
+                flutter_rust_bridge::for_generated::SseDeserializer::new(message);
+            let api_bytes = <Vec<u8>>::sse_decode(&mut deserializer);
+            let api_name = <String>::sse_decode(&mut deserializer);
+            deserializer.end();
+            move |context| {
+                transform_result_sse::<_, ()>((move || {
+                    let output_ok = Ok::<_, ()>({
+                        crate::api::you::set_picture(api_bytes, api_name);
                     })?;
                     std::result::Result::Ok(output_ok)
                 })())
@@ -3630,6 +3732,8 @@ impl SseDecode for crate::api::rows::Me {
         let mut var_username = <String>::sse_decode(deserializer);
         let mut var_name = <String>::sse_decode(deserializer);
         let mut var_profile = <crate::api::rows::Profile>::sse_decode(deserializer);
+        let mut var_locks = <crate::api::rows::ProfileLocks>::sse_decode(deserializer);
+        let mut var_hasPicture = <bool>::sse_decode(deserializer);
         let mut var_presence = <Option<crate::api::rows::Presence>>::sse_decode(deserializer);
         let mut var_status = <Option<crate::api::rows::StatusLine>>::sse_decode(deserializer);
         let mut var_hasStatuses = <bool>::sse_decode(deserializer);
@@ -3639,6 +3743,8 @@ impl SseDecode for crate::api::rows::Me {
             username: var_username,
             name: var_name,
             profile: var_profile,
+            locks: var_locks,
+            has_picture: var_hasPicture,
             presence: var_presence,
             status: var_status,
             has_statuses: var_hasStatuses,
@@ -3926,6 +4032,22 @@ impl SseDecode for crate::api::rows::Profile {
             last_name: var_lastName,
             nickname: var_nickname,
             position: var_position,
+        };
+    }
+}
+
+impl SseDecode for crate::api::rows::ProfileLocks {
+    // Codec=Sse (Serialization based), see doc to use other codecs
+    fn sse_decode(deserializer: &mut flutter_rust_bridge::for_generated::SseDeserializer) -> Self {
+        let mut var_name = <bool>::sse_decode(deserializer);
+        let mut var_nickname = <bool>::sse_decode(deserializer);
+        let mut var_position = <bool>::sse_decode(deserializer);
+        let mut var_picture = <bool>::sse_decode(deserializer);
+        return crate::api::rows::ProfileLocks {
+            name: var_name,
+            nickname: var_nickname,
+            position: var_position,
+            picture: var_picture,
         };
     }
 }
@@ -4253,28 +4375,31 @@ fn pde_ffi_dispatcher_primary_impl(
         47 => wire__crate__api__actions__open_demo_impl(port, ptr, rust_vec_len, data_len),
         48 => wire__crate__api__actions__open_thread_impl(port, ptr, rust_vec_len, data_len),
         49 => wire__crate__api__rows__profile_default_impl(port, ptr, rust_vec_len, data_len),
-        50 => wire__crate__api__actions__remove_member_impl(port, ptr, rust_vec_len, data_len),
-        51 => wire__crate__api__account__resumed_impl(port, ptr, rust_vec_len, data_len),
-        52 => wire__crate__api__actions__retry_message_impl(port, ptr, rust_vec_len, data_len),
-        53 => wire__crate__api__actions__save_draft_impl(port, ptr, rust_vec_len, data_len),
-        54 => wire__crate__api__actions__search_impl(port, ptr, rust_vec_len, data_len),
-        55 => wire__crate__api__actions__send_message_impl(port, ptr, rust_vec_len, data_len),
-        56 => wire__crate__api__actions__set_pinned_impl(port, ptr, rust_vec_len, data_len),
-        57 => wire__crate__api__you__set_presence_impl(port, ptr, rust_vec_len, data_len),
-        58 => wire__crate__api__you__set_profile_impl(port, ptr, rust_vec_len, data_len),
-        59 => wire__crate__api__actions__set_saved_impl(port, ptr, rust_vec_len, data_len),
-        60 => wire__crate__api__you__set_status_impl(port, ptr, rust_vec_len, data_len),
-        61 => wire__crate__api__actions__show_message_impl(port, ptr, rust_vec_len, data_len),
-        62 => wire__crate__api__actions__show_newest_impl(port, ptr, rust_vec_len, data_len),
-        63 => wire__crate__api__actions__show_team_impl(port, ptr, rust_vec_len, data_len),
-        64 => wire__crate__api__account__sign_in_impl(port, ptr, rust_vec_len, data_len),
-        65 => wire__crate__api__account__sign_in_with_token_impl(port, ptr, rust_vec_len, data_len),
-        66 => wire__crate__api__account__sign_out_impl(port, ptr, rust_vec_len, data_len),
-        67 => wire__crate__api__rows__span_default_impl(port, ptr, rust_vec_len, data_len),
-        69 => wire__crate__api__actions__toggle_reaction_impl(port, ptr, rust_vec_len, data_len),
-        70 => wire__crate__api__actions__typing_impl(port, ptr, rust_vec_len, data_len),
-        72 => wire__crate__api__actions__upload_impl(port, ptr, rust_vec_len, data_len),
-        73 => wire__crate__api__account__watch_account_impl(port, ptr, rust_vec_len, data_len),
+        50 => wire__crate__api__rows__profile_locks_default_impl(port, ptr, rust_vec_len, data_len),
+        51 => wire__crate__api__actions__remove_member_impl(port, ptr, rust_vec_len, data_len),
+        52 => wire__crate__api__you__remove_picture_impl(port, ptr, rust_vec_len, data_len),
+        53 => wire__crate__api__account__resumed_impl(port, ptr, rust_vec_len, data_len),
+        54 => wire__crate__api__actions__retry_message_impl(port, ptr, rust_vec_len, data_len),
+        55 => wire__crate__api__actions__save_draft_impl(port, ptr, rust_vec_len, data_len),
+        56 => wire__crate__api__actions__search_impl(port, ptr, rust_vec_len, data_len),
+        57 => wire__crate__api__actions__send_message_impl(port, ptr, rust_vec_len, data_len),
+        58 => wire__crate__api__you__set_picture_impl(port, ptr, rust_vec_len, data_len),
+        59 => wire__crate__api__actions__set_pinned_impl(port, ptr, rust_vec_len, data_len),
+        60 => wire__crate__api__you__set_presence_impl(port, ptr, rust_vec_len, data_len),
+        61 => wire__crate__api__you__set_profile_impl(port, ptr, rust_vec_len, data_len),
+        62 => wire__crate__api__actions__set_saved_impl(port, ptr, rust_vec_len, data_len),
+        63 => wire__crate__api__you__set_status_impl(port, ptr, rust_vec_len, data_len),
+        64 => wire__crate__api__actions__show_message_impl(port, ptr, rust_vec_len, data_len),
+        65 => wire__crate__api__actions__show_newest_impl(port, ptr, rust_vec_len, data_len),
+        66 => wire__crate__api__actions__show_team_impl(port, ptr, rust_vec_len, data_len),
+        67 => wire__crate__api__account__sign_in_impl(port, ptr, rust_vec_len, data_len),
+        68 => wire__crate__api__account__sign_in_with_token_impl(port, ptr, rust_vec_len, data_len),
+        69 => wire__crate__api__account__sign_out_impl(port, ptr, rust_vec_len, data_len),
+        70 => wire__crate__api__rows__span_default_impl(port, ptr, rust_vec_len, data_len),
+        72 => wire__crate__api__actions__toggle_reaction_impl(port, ptr, rust_vec_len, data_len),
+        73 => wire__crate__api__actions__typing_impl(port, ptr, rust_vec_len, data_len),
+        75 => wire__crate__api__actions__upload_impl(port, ptr, rust_vec_len, data_len),
+        76 => wire__crate__api__account__watch_account_impl(port, ptr, rust_vec_len, data_len),
         _ => unreachable!(),
     }
 }
@@ -4292,8 +4417,8 @@ fn pde_ffi_dispatcher_sync_impl(
         24 => wire__crate__api__actions__follow_link_impl(ptr, rust_vec_len, data_len),
         31 => wire__crate__api__actions__link_to_impl(ptr, rust_vec_len, data_len),
         42 => wire__crate__api__actions__message_person_impl(ptr, rust_vec_len, data_len),
-        68 => wire__crate__api__account__start_browser_impl(ptr, rust_vec_len, data_len),
-        71 => wire__crate__api__account__unwatch_account_impl(ptr, rust_vec_len, data_len),
+        71 => wire__crate__api__account__start_browser_impl(ptr, rust_vec_len, data_len),
+        74 => wire__crate__api__account__unwatch_account_impl(ptr, rust_vec_len, data_len),
         _ => unreachable!(),
     }
 }
@@ -4957,6 +5082,8 @@ impl flutter_rust_bridge::IntoDart for crate::api::rows::Me {
             self.username.into_into_dart().into_dart(),
             self.name.into_into_dart().into_dart(),
             self.profile.into_into_dart().into_dart(),
+            self.locks.into_into_dart().into_dart(),
+            self.has_picture.into_into_dart().into_dart(),
             self.presence.into_into_dart().into_dart(),
             self.status.into_into_dart().into_dart(),
             self.has_statuses.into_into_dart().into_dart(),
@@ -5132,6 +5259,29 @@ impl flutter_rust_bridge::IntoDart for crate::api::rows::Profile {
 impl flutter_rust_bridge::for_generated::IntoDartExceptPrimitive for crate::api::rows::Profile {}
 impl flutter_rust_bridge::IntoIntoDart<crate::api::rows::Profile> for crate::api::rows::Profile {
     fn into_into_dart(self) -> crate::api::rows::Profile {
+        self
+    }
+}
+// Codec=Dco (DartCObject based), see doc to use other codecs
+impl flutter_rust_bridge::IntoDart for crate::api::rows::ProfileLocks {
+    fn into_dart(self) -> flutter_rust_bridge::for_generated::DartAbi {
+        [
+            self.name.into_into_dart().into_dart(),
+            self.nickname.into_into_dart().into_dart(),
+            self.position.into_into_dart().into_dart(),
+            self.picture.into_into_dart().into_dart(),
+        ]
+        .into_dart()
+    }
+}
+impl flutter_rust_bridge::for_generated::IntoDartExceptPrimitive
+    for crate::api::rows::ProfileLocks
+{
+}
+impl flutter_rust_bridge::IntoIntoDart<crate::api::rows::ProfileLocks>
+    for crate::api::rows::ProfileLocks
+{
+    fn into_into_dart(self) -> crate::api::rows::ProfileLocks {
         self
     }
 }
@@ -6154,6 +6304,8 @@ impl SseEncode for crate::api::rows::Me {
         <String>::sse_encode(self.username, serializer);
         <String>::sse_encode(self.name, serializer);
         <crate::api::rows::Profile>::sse_encode(self.profile, serializer);
+        <crate::api::rows::ProfileLocks>::sse_encode(self.locks, serializer);
+        <bool>::sse_encode(self.has_picture, serializer);
         <Option<crate::api::rows::Presence>>::sse_encode(self.presence, serializer);
         <Option<crate::api::rows::StatusLine>>::sse_encode(self.status, serializer);
         <bool>::sse_encode(self.has_statuses, serializer);
@@ -6390,6 +6542,16 @@ impl SseEncode for crate::api::rows::Profile {
         <String>::sse_encode(self.last_name, serializer);
         <String>::sse_encode(self.nickname, serializer);
         <String>::sse_encode(self.position, serializer);
+    }
+}
+
+impl SseEncode for crate::api::rows::ProfileLocks {
+    // Codec=Sse (Serialization based), see doc to use other codecs
+    fn sse_encode(self, serializer: &mut flutter_rust_bridge::for_generated::SseSerializer) {
+        <bool>::sse_encode(self.name, serializer);
+        <bool>::sse_encode(self.nickname, serializer);
+        <bool>::sse_encode(self.position, serializer);
+        <bool>::sse_encode(self.picture, serializer);
     }
 }
 

@@ -2048,7 +2048,7 @@ class CoreEvent_Avatar extends CoreEvent {
 
 /// Whose it is.
  final  String userId;
-/// The image file.
+/// The image file. Empty when they have none anymore.
  final  Uint8List bytes;
 
 /// Create a copy of CoreEvent

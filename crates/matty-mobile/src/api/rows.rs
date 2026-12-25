@@ -174,7 +174,7 @@ pub enum CoreEvent {
     Avatar {
         /// Whose it is.
         user_id: String,
-        /// The image file.
+        /// The image file. Empty when they have none anymore.
         bytes: Vec<u8>,
     },
     /// A custom emoji's picture, as an encoded image.
@@ -239,6 +239,10 @@ pub struct Me {
     pub name: String,
     /// What they can change about themselves.
     pub profile: Profile,
+    /// What of it their sign-in service keeps to itself.
+    pub locks: ProfileLocks,
+    /// They chose a picture, so it can be removed.
+    pub has_picture: bool,
     /// Whether others see them as here, when known.
     pub presence: Option<Presence>,
     /// Their custom status, if they set one.
@@ -260,6 +264,20 @@ pub struct Profile {
     pub nickname: String,
     /// Job title.
     pub position: String,
+}
+
+/// Which parts of a profile only the user's sign-in service changes, such as
+/// the company's directory.
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
+pub struct ProfileLocks {
+    /// First and last name.
+    pub name: bool,
+    /// Nickname.
+    pub nickname: bool,
+    /// Job title.
+    pub position: bool,
+    /// Picture.
+    pub picture: bool,
 }
 
 /// A custom status: an emoji and a line of text.

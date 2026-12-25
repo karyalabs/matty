@@ -1,9 +1,14 @@
+import 'dart:async';
+
+import 'package:flutter/services.dart';
+import 'package:image_picker/image_picker.dart';
 import 'package:lucide_icons_flutter/lucide_icons.dart';
 import 'package:material_ui/material_ui.dart';
 
 import 'core.dart';
 import 'dates.dart';
 import 'emoji.dart';
+import 'files.dart';
 import 'form.dart';
 import 'parts.dart';
 import 'servers.dart';
@@ -60,11 +65,7 @@ class const YouTab({super.key}) extends StatelessWidget {
               onTap: () => _pickPresence(context, me.presence),
             ),
             const Divider(),
-            _Row(
-              LucideIcons.userRoundPen,
-              'Edit profile',
-              onTap: () => open(ProfileScreen(me.profile)),
-            ),
+            _Row(LucideIcons.userRoundPen, 'Edit profile', onTap: () => open(ProfileScreen(me))),
             ValueListenableBuilder(
               valueListenable: core.appearance,
               builder: (context, appearance, _) => _Row(
@@ -317,10 +318,8 @@ class _StatusScreenState extends State<StatusScreen> {
         actions: [
           ValueListenableBuilder(
             valueListenable: _text,
-            builder: (context, value, _) => TextButton(
-              onPressed: value.text.trim().isEmpty ? null : _save,
-              child: const Text('Save'),
-            ),
+            builder: (context, value, _) =>
+                BarButton('Save', onPressed: value.text.trim().isEmpty ? null : _save),
           ),
         ],
       ),
@@ -410,17 +409,25 @@ class _StatusScreenState extends State<StatusScreen> {
   }
 }
 
-/// Changes the user's name and title.
-class const ProfileScreen(final Profile profile, {super.key}) extends StatefulWidget {
+enum _Picture { photos, camera, none }
+
+const _managed = 'Your sign-in service manages this. Change it there.';
+
+/// Changes the user's picture, name and title.
+class const ProfileScreen(final Me me, {super.key}) extends StatefulWidget {
   @override
   State<ProfileScreen> createState() => _ProfileScreenState();
 }
 
 class _ProfileScreenState extends State<ProfileScreen> {
-  late final _firstName = TextEditingController(text: widget.profile.firstName);
-  late final _lastName = TextEditingController(text: widget.profile.lastName);
-  late final _nickname = TextEditingController(text: widget.profile.nickname);
-  late final _position = TextEditingController(text: widget.profile.position);
+  late final Profile _before = widget.me.profile;
+  late final _firstName = TextEditingController(text: _before.firstName);
+  late final _lastName = TextEditingController(text: _before.lastName);
+  late final _nickname = TextEditingController(text: _before.nickname);
+  late final _position = TextEditingController(text: _before.position);
+
+  /// A new picture is on its way.
+  bool _sending = false;
 
   @override
   void dispose() {
@@ -437,40 +444,137 @@ class _ProfileScreenState extends State<ProfileScreen> {
       nickname: _nickname.text,
       position: _position.text,
     );
-    if (profile != widget.profile) rust.setProfile(profile: profile);
+    if (profile != _before) rust.setProfile(profile: profile);
     Navigator.pop(context);
   }
 
-  @override
-  Widget build(BuildContext context) => Scaffold(
-    appBar: AppBar(
-      titleSpacing: 0,
-      title: const Text('Edit profile'),
-      bottom: const BarLine(),
-      actions: [TextButton(onPressed: _save, child: const Text('Save'))],
-    ),
-    body: ListView(
-      keyboardDismissBehavior: .onDrag,
-      padding: const .all(16),
+  /// Changes the picture at once, apart from Save.
+  Future<void> _changePicture(Me me) async {
+    final core = Core.read(context);
+    final choice = await pickOne(
+      context,
+      title: 'Your picture',
+      choices: [
+        (_Picture.photos, 'Choose a photo'),
+        (_Picture.camera, 'Take a photo'),
+        if (me.hasPicture) (_Picture.none, 'Remove picture'),
+      ],
+    );
+    if (choice == null) return;
+    final before = core.avatars[me.id];
+    if (choice == .none) {
+      await rust.removePicture();
+    } else {
+      final XFile? photo;
+      try {
+        photo = await ImagePicker().pickImage(
+          source: choice == .camera ? .camera : .gallery,
+          preferredCameraDevice: .front,
+          // Makes an iPhone's photo one the server takes, and small.
+          maxWidth: 1024,
+          maxHeight: 1024,
+          imageQuality: 90,
+          requestFullMetadata: false,
+        );
+      } on PlatformException catch (error) {
+        core.failures.add(cannotPick(error));
+        return;
+      }
+      if (photo == null) return;
+      await rust.setPicture(bytes: await photo.readAsBytes(), name: photo.name);
+    }
+    if (!mounted) return;
+    setState(() => _sending = true);
+    var failed = false;
+    final failures = core.failures.stream.listen((_) {
+      failed = true;
+      core.look();
+    });
+    await core.until(
+      () => failed || !identical(core.avatars[me.id], before),
+      const Duration(seconds: 20),
+    );
+    unawaited(failures.cancel());
+    if (mounted) setState(() => _sending = false);
+  }
+
+  Widget _picture(Me me) {
+    final colors = ColorScheme.of(context);
+    return Column(
+      spacing: 4,
       children: [
-        Column(
-          spacing: 16,
+        Stack(
+          alignment: .center,
           children: [
-            for (final (label, field, last) in [
-              ('First name', _firstName, false),
-              ('Last name', _lastName, false),
-              ('Nickname', _nickname, false),
-              ('Job title', _position, true),
-            ])
-              LabeledField(
-                label: label,
-                controller: field,
-                words: true,
-                action: last ? .done : .next,
+            Avatar(userId: me.id, name: me.name, size: 96),
+            if (_sending)
+              Container(
+                width: 96,
+                height: 96,
+                alignment: .center,
+                decoration: BoxDecoration(
+                  color: colors.surface.withValues(alpha: .7),
+                  shape: .circle,
+                ),
+                child: const CircularProgressIndicator(semanticsLabel: 'Changing your picture'),
               ),
           ],
         ),
+        if (me.locks.picture)
+          Padding(
+            padding: const .only(top: 4),
+            child: DefaultTextStyle.merge(textAlign: .center, child: const Note(_managed)),
+          )
+        else
+          TextButton(
+            onPressed: _sending ? null : () => _changePicture(me),
+            child: const Text('Change picture'),
+          ),
       ],
-    ),
-  );
+    );
+  }
+
+  @override
+  Widget build(BuildContext context) {
+    final me = Core.of(context).me ?? widget.me;
+    final locks = me.locks;
+    return Scaffold(
+      appBar: AppBar(
+        titleSpacing: 0,
+        title: const Text('Edit profile'),
+        bottom: const BarLine(),
+        actions: [
+          if (!(locks.name && locks.nickname && locks.position))
+            BarButton('Save', onPressed: _save),
+        ],
+      ),
+      body: ListView(
+        keyboardDismissBehavior: .onDrag,
+        padding: const .all(16),
+        children: [
+          Column(
+            spacing: 16,
+            children: [
+              _picture(me),
+              for (final (label, field, locked, note) in [
+                // One note says it for both names.
+                ('First name', _firstName, locks.name, false),
+                ('Last name', _lastName, locks.name, true),
+                ('Nickname', _nickname, locks.nickname, true),
+                ('Job title', _position, locks.position, true),
+              ])
+                LabeledField(
+                  label: label,
+                  controller: field,
+                  words: true,
+                  locked: locked,
+                  note: locked && note ? _managed : null,
+                  action: field == _position ? .done : .next,
+                ),
+            ],
+          ),
+        ],
+      ),
+    );
+  }
 }

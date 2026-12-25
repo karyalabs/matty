@@ -8,6 +8,12 @@ class const LabeledField({
   required final TextEditingController controller,
   final String? hint,
   final String? problem,
+
+  /// Something to know about it, below the box.
+  final String? note,
+
+  /// It can be read but not changed.
+  final bool locked = false,
   final TextInputType? keyboard,
   final TextInputAction? action,
   final List<String>? autofill,
@@ -34,6 +40,12 @@ class const LabeledField({
         label: label,
         child: TextField(
           controller: controller,
+          readOnly: locked,
+          enableInteractiveSelection: !locked,
+          style: locked
+              ? TextTheme.of(context).bodyLarge!
+                    .copyWith(color: ColorScheme.of(context).onSurfaceVariant)
+              : null,
           autofocus: autofocus,
           obscureText: hidden,
           minLines: 1,
@@ -61,7 +73,18 @@ class const LabeledField({
         ),
       ),
       if (problem case final problem?) Problem(problem),
+      if (note case final note?) Note(note),
     ],
+  );
+}
+
+/// Something to know, in quiet text.
+class const Note(final String text, {super.key}) extends StatelessWidget {
+  @override
+  Widget build(BuildContext context) => Text(
+    text,
+    style: TextTheme.of(context).bodySmall!
+        .copyWith(color: ColorScheme.of(context).onSurfaceVariant),
   );
 }
 

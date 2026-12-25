@@ -25,3 +25,13 @@ pub fn clear_status() {
 pub fn set_profile(profile: Profile) {
     session().set_profile(profile);
 }
+
+/// Sets the user's picture from an image file's `bytes` and `name`.
+pub fn set_picture(bytes: Vec<u8>, name: String) {
+    session().set_picture(Some((bytes, name)));
+}
+
+/// Goes back to the picture the server makes.
+pub fn remove_picture() {
+    session().set_picture(None);
+}

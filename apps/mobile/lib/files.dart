@@ -51,13 +51,14 @@ Future<void> attachFiles(BuildContext context, String channelId, String rootId) 
       core.attach(channelId, rootId, path: file.path, name: name);
     }
   } on PlatformException catch (error) {
-    core.failures.add(
-      error.code == 'camera_access_denied'
-          ? 'Matty may not use the camera. You can change that in your phone’s settings.'
-          : 'Your phone could not open that.',
-    );
+    core.failures.add(cannotPick(error));
   }
 }
+
+/// Why the phone's camera or photos did not open.
+String cannotPick(PlatformException error) => error.code == 'camera_access_denied'
+    ? 'Matty may not use the camera. You can change that in your phone’s settings.'
+    : 'Your phone could not open that.';
 
 /// `Photo.jpg`, or `Photo 2.jpg` beside another.
 String _nameFor(String name, List<Attachment> others) {

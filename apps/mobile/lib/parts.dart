@@ -325,6 +325,17 @@ class const EmptyNote(final String text, {super.key, final EdgeInsets padding = 
   );
 }
 
+/// What a screen does, in words at the end of its title bar. The bar does not
+/// grow with the text, so like its title this stops growing too.
+class const BarButton(final String label, {super.key, required final VoidCallback? onPressed})
+    extends StatelessWidget {
+  @override
+  Widget build(BuildContext context) => MediaQuery.withClampedTextScaling(
+    maxScaleFactor: 1.34,
+    child: TextButton(onPressed: onPressed, child: Text(label)),
+  );
+}
+
 /// The line under a screen's title.
 class const BarLine({super.key}) extends StatelessWidget implements PreferredSizeWidget {
   @override

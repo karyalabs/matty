@@ -9,7 +9,7 @@ import 'package:flutter_rust_bridge/flutter_rust_bridge_for_generated.dart';
 import 'package:freezed_annotation/freezed_annotation.dart' hide protected;
 part 'rows.freezed.dart';
 
-// These function are ignored because they are on traits that is not defined in current crate (put an empty `#[frb]` on it to unignore): `assert_fields_are_eq`, `assert_fields_are_eq`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `eq`, `eq`, `eq`, `eq`, `eq`, `eq`, `eq`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`
+// These function are ignored because they are on traits that is not defined in current crate (put an empty `#[frb]` on it to unignore): `assert_fields_are_eq`, `assert_fields_are_eq`, `assert_fields_are_eq`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `eq`, `eq`, `eq`, `eq`, `eq`, `eq`, `eq`, `eq`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`
 
 /// Why something is in Activity.
 enum ActivityKind {
@@ -676,7 +676,7 @@ sealed class CoreEvent with _$CoreEvent {
     /// Whose it is.
     required String userId,
 
-    /// The image file.
+    /// The image file. Empty when they have none anymore.
     required Uint8List bytes,
   }) = CoreEvent_Avatar;
 
@@ -987,6 +987,12 @@ class Me {
   /// What they can change about themselves.
   final Profile profile;
 
+  /// What of it their sign-in service keeps to itself.
+  final ProfileLocks locks;
+
+  /// They chose a picture, so it can be removed.
+  final bool hasPicture;
+
   /// Whether others see them as here, when known.
   final Presence? presence;
 
@@ -1004,6 +1010,8 @@ class Me {
     required this.username,
     required this.name,
     required this.profile,
+    required this.locks,
+    required this.hasPicture,
     this.presence,
     this.status,
     required this.hasStatuses,
@@ -1018,6 +1026,8 @@ class Me {
       username.hashCode ^
       name.hashCode ^
       profile.hashCode ^
+      locks.hashCode ^
+      hasPicture.hashCode ^
       presence.hashCode ^
       status.hashCode ^
       hasStatuses.hashCode ^
@@ -1032,6 +1042,8 @@ class Me {
           username == other.username &&
           name == other.name &&
           profile == other.profile &&
+          locks == other.locks &&
+          hasPicture == other.hasPicture &&
           presence == other.presence &&
           status == other.status &&
           hasStatuses == other.hasStatuses &&
@@ -1368,6 +1380,46 @@ class Profile {
           lastName == other.lastName &&
           nickname == other.nickname &&
           position == other.position;
+}
+
+/// Which parts of a profile only the user's sign-in service changes, such as
+/// the company's directory.
+class ProfileLocks {
+  /// First and last name.
+  final bool name;
+
+  /// Nickname.
+  final bool nickname;
+
+  /// Job title.
+  final bool position;
+
+  /// Picture.
+  final bool picture;
+
+  const ProfileLocks({
+    required this.name,
+    required this.nickname,
+    required this.position,
+    required this.picture,
+  });
+
+  static Future<ProfileLocks> default_() =>
+      RustLib.instance.api.crateApiRowsProfileLocksDefault();
+
+  @override
+  int get hashCode =>
+      name.hashCode ^ nickname.hashCode ^ position.hashCode ^ picture.hashCode;
+
+  @override
+  bool operator ==(Object other) =>
+      identical(this, other) ||
+      other is ProfileLocks &&
+          runtimeType == other.runtimeType &&
+          name == other.name &&
+          nickname == other.nickname &&
+          position == other.position &&
+          picture == other.picture;
 }
 
 /// One emoji under a message and how many people used it.

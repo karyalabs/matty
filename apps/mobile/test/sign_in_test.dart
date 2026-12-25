@@ -7,6 +7,7 @@ import 'package:flutter_test/flutter_test.dart';
 import 'package:flutter/foundation.dart';
 import 'package:flutter/services.dart';
 import 'package:flutter_web_auth_2_platform_interface/flutter_web_auth_2_platform_interface.dart';
+import 'package:image_picker_platform_interface/image_picker_platform_interface.dart';
 import 'package:material_ui/material_ui.dart';
 import 'package:matty/conversation.dart';
 import 'package:matty/activity.dart';
@@ -232,6 +233,65 @@ void main() {
     unawaited(core.download(file.id, file.name).then((there) => path = there));
     await waitFor(tester, () => path != null);
     expect(File(path!).readAsStringSync(), 'Bring the plans.');
+    core.dispose();
+  });
+
+  testWidgets('a picture is changed and removed, and other people’s follow', (tester) async {
+    await begin(tester);
+    await findServer(tester);
+    await signIn(tester, 'ada', 'right');
+    await waitFor(tester, () => shows('Town Square') && core.loaded);
+    await tester.tap(find.text('Town Square'));
+    await waitFor(tester, () => core.channels['town']?.isNotEmpty ?? false);
+    expect(core.avatars, isEmpty);
+    await tester.runAsync(() async => server.picture('bea', _red));
+    await waitFor(tester, () => core.avatars.containsKey('bea'));
+    expect(core.avatars['bea'], _red);
+    await tester.pageBack();
+    await tester.pumpAndSettle();
+
+    await tester.tap(find.text('You'));
+    await tester.pumpAndSettle();
+    await tester.tap(find.text('Edit profile'));
+    await tester.pumpAndSettle();
+    await tester.tap(find.text('Change picture'));
+    await tester.pumpAndSettle();
+    expect(find.text('Remove picture'), findsNothing);
+    final picker = ImagePickerPlatform.instance = _Photos(folder.path);
+    await tester.tap(find.text('Choose a photo'));
+    await waitFor(tester, () => core.avatars.containsKey('ada'));
+    expect(core.avatars['ada'], _red);
+    expect(picker.asked!.maxWidth, 1024);
+    await waitFor(tester, () => find.byType(CircularProgressIndicator).evaluate().isEmpty);
+    await expectLater(tester, meetsGuideline(iOSTapTargetGuideline));
+
+    await tester.tap(find.text('Change picture'));
+    await tester.pumpAndSettle();
+    await tester.tap(find.text('Remove picture'));
+    await waitFor(tester, () => listEquals(core.avatars['ada'], FakeServer.generated));
+    await waitFor(tester, () => !core.me!.hasPicture);
+    core.dispose();
+  });
+
+  testWidgets('what a sign-in service manages is shown but not changed', (tester) async {
+    await begin(tester);
+    server.directory = true;
+    await findServer(tester);
+    await signIn(tester, 'ada', 'right');
+    await waitFor(tester, () => shows('Town Square') && core.loaded);
+    await tester.tap(find.text('You'));
+    await tester.pumpAndSettle();
+    await tester.tap(find.text('Edit profile'));
+    await tester.pumpAndSettle();
+    // The picture, both names together, and the job title.
+    expect(find.textContaining('Your sign-in service manages this.'), findsNWidgets(3));
+    expect(find.text('Change picture'), findsNothing);
+    TextField field(int index) => tester.widget(find.byType(TextField).at(index));
+    expect([for (var i = 0; i < 4; i++) field(i).readOnly], [true, true, false, true]);
+    await tester.enterText(find.byType(TextField).at(2), 'Countess');
+    await tester.tap(find.text('Save'));
+    await waitFor(tester, () => core.me!.profile.nickname == 'Countess');
+    expect(server.patched, {'nickname': 'Countess'});
     core.dispose();
   });
 
@@ -938,6 +998,25 @@ class _Folders(final String path) extends PathProviderPlatform with MockPlatform
 }
 
 /// Stands in for the iPhone's side of notifications.
+/// A red dot.
+final _red = base64Decode(
+  'iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAIAAACQd1PeAAAADElEQVR42mM4oaEBAALUARk7rVwIAAAAAElFTkSuQmCC',
+);
+
+/// The phone's photos, where someone picks [_red].
+class _Photos(final String folder) extends ImagePickerPlatform {
+  ImagePickerOptions? asked;
+
+  @override
+  Future<XFile?> getImageFromSource({
+    required ImageSource source,
+    ImagePickerOptions options = const ImagePickerOptions(),
+  }) async {
+    asked = options;
+    return XFile((File('$folder/image_picker_1.png')..writeAsBytesSync(_red)).path);
+  }
+}
+
 class _Phone {
   static const _channel = MethodChannel('matty/notifications');
   final calls = <MethodCall>[];

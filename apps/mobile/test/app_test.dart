@@ -15,8 +15,10 @@ import 'package:matty/main.dart';
 import 'package:matty/message.dart';
 import 'package:matty/parts.dart';
 import 'package:matty/src/rust/api/rows.dart';
+import 'package:matty/src/rust/api/you.dart';
 
 import 'rust.dart';
+import 'server.dart';
 
 const _phones = TargetPlatformVariant({TargetPlatform.iOS, TargetPlatform.android});
 
@@ -78,6 +80,19 @@ void main() {
     await waitFor(tester, () => core.found?.terms == terms);
     await tester.pumpAndSettle();
   }
+
+  testWidgets('the demo takes a picture and forgets it', (tester) async {
+    await open(tester);
+    final me = core.me!.id;
+    await waitFor(tester, () => core.avatars.containsKey(me));
+    final picture = Uint8List.fromList(FakeServer.generated);
+    await tester.runAsync(() => setPicture(bytes: picture, name: 'me.png'));
+    await waitFor(tester, () => listEquals(core.avatars[me], picture));
+    expect(core.me!.hasPicture, isTrue);
+    await tester.runAsync(removePicture);
+    await waitFor(tester, () => !core.avatars.containsKey(me));
+    expect(core.me!.hasPicture, isFalse);
+  });
 
   testWidgets('a channel opens and takes a message', (tester) async {
     await open(tester);

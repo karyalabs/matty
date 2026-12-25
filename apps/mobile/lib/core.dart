@@ -449,7 +449,11 @@ class MattyCore extends ChangeNotifier {
       case CoreEvent_Failed():
         failures.add(event.message);
       case CoreEvent_Avatar():
-        avatars[event.userId] = event.bytes;
+        if (event.bytes.isEmpty) {
+          avatars.remove(event.userId);
+        } else {
+          avatars[event.userId] = event.bytes;
+        }
       case CoreEvent_CustomEmoji():
         customEmoji[event.name] = event.bytes;
       case CoreEvent_Image(:final fileId, bytes: null):
