@@ -19,14 +19,15 @@ enum const _Filter(final String label, final String none) {
   threads('Threads', 'Threads you follow will be listed here.');
 
   bool shows(ActivityRow row) => switch (this) {
-    all => true,
+    all => !row.done,
     mentions => row.kind == .mention,
     threads => row.inThread,
   };
 }
 
 /// Mentions and threads, newest first but for pinned [threads], with [more] at
-/// the end while there are older ones. Those put aside wait behind a line.
+/// the end while there are older ones. Those put aside or done wait behind a
+/// line.
 class const ActivityList(
   final List<ActivityRow> rows, {
   super.key,
@@ -38,29 +39,26 @@ class const ActivityList(
 }
 
 class _ActivityListState extends State<ActivityList> {
-  bool _snoozed = false;
+  final _open = <_Fold>{};
 
   @override
   Widget build(BuildContext context) {
-    final away = widget.rows.where((row) => row.snoozedUntil != null).length;
+    final folds = [
+      for (final fold in _Fold.values)
+        if (widget.rows.where(fold.has).length case final count when count > 0) (fold, count),
+    ];
     final rows = [
       for (final row in widget.rows)
-        if (_snoozed || row.snoozedUntil == null) row,
+        if (_Fold.values.every((fold) => _open.contains(fold) || !fold.has(row))) row,
     ];
     if (widget.threads) {
       mergeSort(rows, compare: (a, b) => (b.pinnedAt ?? 0).compareTo(a.pinnedAt ?? 0));
     }
-    final above = away > 0 ? 1 : 0;
     return ListView.separated(
-      itemCount: above + rows.length + (widget.more == null ? 0 : 1),
+      itemCount: folds.length + rows.length + (widget.more == null ? 0 : 1),
       separatorBuilder: (_, _) => const Divider(),
-      itemBuilder: (context, index) => switch (index - above) {
-        -1 => SheetAction(
-          LucideIcons.alarmClock,
-          '$away snoozed',
-          trailing: Icon(_snoozed ? LucideIcons.chevronUp : LucideIcons.chevronDown, size: 20),
-          onTap: () => setState(() => _snoozed = !_snoozed),
-        ),
+      itemBuilder: (context, index) => switch (index - folds.length) {
+        < 0 => _fold(folds[index]),
         final at when at < rows.length => ActivityTile(
           rows[at],
           onHold: () => _showMenu(context, rows[at]),
@@ -69,10 +67,33 @@ class _ActivityListState extends State<ActivityList> {
       },
     );
   }
+
+  Widget _fold((_Fold, int) line) {
+    final (fold, count) = line;
+    final open = _open.contains(fold);
+    return SheetAction(
+      fold.icon,
+      '$count ${fold.label}',
+      trailing: Icon(open ? LucideIcons.chevronUp : LucideIcons.chevronDown, size: 20),
+      onTap: () => setState(() => open ? _open.remove(fold) : _open.add(fold)),
+    );
+  }
+}
+
+/// What is not in the way of the rest until the user asks for it.
+enum const _Fold(final IconData icon, final String label) {
+  snoozed(LucideIcons.alarmClock, 'snoozed'),
+  done(LucideIcons.check, 'done');
+
+  bool has(ActivityRow row) => switch (this) {
+    snoozed => row.snoozedUntil != null,
+    done => row.done,
+  };
 }
 
 /// What can be done with a mention or a thread, besides opening it.
 Future<void> _showMenu(BuildContext context, ActivityRow row) {
+  context = lasting(context);
   final mention = row.kind == .mention;
   final core = Core.read(context);
   final account = core.account;
@@ -106,11 +127,15 @@ Future<void> _showMenu(BuildContext context, ActivityRow row) {
 
   final pinned = row.pinnedAt != null;
   return showActions(context, mention ? 'Mention' : 'Thread', [
-    if (mention) (LucideIcons.check, 'Mark as done', finish),
-    if (row.snoozedUntil == null)
-      (LucideIcons.alarmClock, 'Snooze', snooze)
-    else
-      (LucideIcons.alarmClockOff, 'Bring back now', () => choices.snooze(what: what, id: id)),
+    if (row.done)
+      (LucideIcons.undo2, 'Mark as to do', () => choices.finishMention(postId: id, done: false))
+    else ...[
+      if (mention) (LucideIcons.check, 'Mark as done', finish),
+      if (row.snoozedUntil == null)
+        (LucideIcons.alarmClock, 'Snooze', snooze)
+      else
+        (LucideIcons.alarmClockOff, 'Bring back now', () => choices.snooze(what: what, id: id)),
+    ],
     if (!mention) ...[
       (
         pinned ? LucideIcons.pinOff : LucideIcons.pin,

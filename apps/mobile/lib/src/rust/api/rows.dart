@@ -165,7 +165,7 @@ class ActivityRow {
   /// When the user pinned its thread to the top.
   final PlatformInt64? pinnedAt;
 
-  /// The user saved it and marked it as done.
+  /// The user marked the mention, or what they saved, as done.
   final bool done;
 
   /// The user's private note on it, if it is saved.

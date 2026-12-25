@@ -3109,7 +3109,7 @@ impl State {
             Arc::default()
         };
         for post in self.mentions.posts.clone().iter() {
-            if self.wrote(post) || post.delete_at != 0 || self.choices.mention_done(&post.id) {
+            if self.wrote(post) || post.delete_at != 0 {
                 continue;
             }
             let thread = followed.iter().find(|thread| thread.id == post.root_id);
@@ -3118,12 +3118,18 @@ impl State {
             };
             let read_until = thread.map_or(channel.last_viewed_at, |t| t.last_viewed_at);
             let unread = post.create_at > read_until;
+            let done = self.choices.mention_done(&post.id);
             let away = self.choices.away_until(Aside::Mention, &post.id);
-            mentions += i32::from(unread && away.is_none());
-            mentioned.insert(post.id.clone());
+            let away = away.filter(|_| !done);
+            mentions += i32::from(unread && !done && away.is_none());
+            // The thread of one that is done is still listed.
+            if !done {
+                mentioned.insert(post.id.clone());
+            }
             let channel = self.channel_row(&channel);
             let mut row = self.activity_row(ActivityKind::Mention, post, channel, unread);
             row.snoozed_until = away;
+            row.done = done;
             rows.push(row);
         }
         let find = |posts: &Arc<[Post]>, is: &dyn Fn(&Post) -> bool| {
@@ -3152,6 +3158,7 @@ impl State {
             let mut row = self.activity_row(kind, &post, channel, thread.unread_replies > 0);
             row.root_id = thread.id.clone();
             row.in_thread = true;
+            row.done = false;
             row.at = thread.last_reply_at;
             row.snoozed_until = self.choices.away_until(Aside::Thread, &thread.id);
             row.pinned_at = self.choices.pinned_at(&thread.id);

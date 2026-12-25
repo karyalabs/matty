@@ -769,6 +769,7 @@ Future<void> showPerson(
   VoidCallback? onRemove,
   String place = 'channel',
 }) {
+  context = lasting(context);
   final hidden = rust.hidesPerson(userId: person.id);
   final note = choices.noteOn(what: .person, id: person.id);
   return showModalBottomSheet<void>(

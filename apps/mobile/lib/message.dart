@@ -796,139 +796,142 @@ const _quick = [
 
 /// What can be done with a message.
 Future<void> showMessageMenu(
-  BuildContext screen,
+  BuildContext context,
   PostRow post, {
   required VoidCallback? onOpenThread,
   required VoidCallback onEdit,
   required VoidCallback onDelete,
-}) => showModalBottomSheet<void>(
-  context: screen,
-  isScrollControlled: true,
-  useSafeArea: true,
-  sheetAnimationStyle: MediaQuery.reduceMotionOf(screen) ? .noAnimation : null,
-  builder: (context) {
-    final colors = ColorScheme.of(context);
-    final sent = !post.sending && post.failed == null && !post.private;
-    void close(VoidCallback then) {
-      Navigator.pop(context);
-      then();
-    }
+}) {
+  final screen = lasting(context);
+  return showModalBottomSheet<void>(
+    context: screen,
+    isScrollControlled: true,
+    useSafeArea: true,
+    sheetAnimationStyle: MediaQuery.reduceMotionOf(screen) ? .noAnimation : null,
+    builder: (context) {
+      final colors = ColorScheme.of(context);
+      final sent = !post.sending && post.failed == null && !post.private;
+      void close(VoidCallback then) {
+        Navigator.pop(context);
+        then();
+      }
 
-    void flag() {
-      final form = rust.flagForm();
-      if (form == null) return;
-      Navigator.push(screen, MaterialPageRoute<void>(builder: (_) => FlagScreen(post, form)));
-    }
+      void flag() {
+        final form = rust.flagForm();
+        if (form == null) return;
+        Navigator.push(screen, MaterialPageRoute<void>(builder: (_) => FlagScreen(post, form)));
+      }
 
-    void copy(String text, String done) {
-      Clipboard.setData(ClipboardData(text: text));
-      ScaffoldMessenger.of(screen).showSnackBar(SnackBar(content: Text(done)));
-    }
+      void copy(String text, String done) {
+        Clipboard.setData(ClipboardData(text: text));
+        ScaffoldMessenger.of(screen).showSnackBar(SnackBar(content: Text(done)));
+      }
 
-    return SafeArea(
-      child: SingleChildScrollView(
-        child: Column(
-          mainAxisSize: .min,
-          children: [
-            const SheetHandle(),
-            if (sent && post.canReactAnew)
-              Padding(
-                padding: const .fromLTRB(16, 6, 16, 12),
-                child: Row(
-                  mainAxisAlignment: .spaceBetween,
-                  children: [
-                    for (final (emoji, name) in _quick)
+      return SafeArea(
+        child: SingleChildScrollView(
+          child: Column(
+            mainAxisSize: .min,
+            children: [
+              const SheetHandle(),
+              if (sent && post.canReactAnew)
+                Padding(
+                  padding: const .fromLTRB(16, 6, 16, 12),
+                  child: Row(
+                    mainAxisAlignment: .spaceBetween,
+                    children: [
+                      for (final (emoji, name) in _quick)
+                        IconButton.filled(
+                          tooltip: 'React with $emoji',
+                          style: IconButton.styleFrom(
+                            backgroundColor: colors.surfaceContainer,
+                            fixedSize: const .square(48),
+                          ),
+                          onPressed: () =>
+                              close(() => rust.toggleReaction(postId: post.id, name: name)),
+                          icon: Text(
+                            emoji,
+                            textScaler: .noScaling,
+                            style: const TextStyle(fontSize: 24),
+                          ),
+                        ),
                       IconButton.filled(
-                        tooltip: 'React with $emoji',
+                        tooltip: 'More emoji',
                         style: IconButton.styleFrom(
                           backgroundColor: colors.surfaceContainer,
+                          foregroundColor: colors.onSurfaceVariant,
                           fixedSize: const .square(48),
                         ),
-                        onPressed: () =>
-                            close(() => rust.toggleReaction(postId: post.id, name: name)),
-                        icon: Text(
-                          emoji,
-                          textScaler: .noScaling,
-                          style: const TextStyle(fontSize: 24),
-                        ),
+                        onPressed: () => close(() async {
+                          final choice = await pickEmoji(screen);
+                          if (choice != null) {
+                            await rust.toggleReaction(postId: post.id, name: choice.name);
+                          }
+                        }),
+                        icon: const Icon(LucideIcons.smile),
                       ),
-                    IconButton.filled(
-                      tooltip: 'More emoji',
-                      style: IconButton.styleFrom(
-                        backgroundColor: colors.surfaceContainer,
-                        foregroundColor: colors.onSurfaceVariant,
-                        fixedSize: const .square(48),
-                      ),
-                      onPressed: () => close(() async {
-                        final choice = await pickEmoji(screen);
-                        if (choice != null) {
-                          await rust.toggleReaction(postId: post.id, name: choice.name);
-                        }
-                      }),
-                      icon: const Icon(LucideIcons.smile),
-                    ),
-                  ],
+                    ],
+                  ),
                 ),
-              ),
-            if (sent && post.canReactAnew) const Divider(),
-            for (final (icon, label, act) in [
-              if (post.failed != null)
-                (LucideIcons.rotateCw, 'Try again', () => rust.retryMessage(postId: post.id)),
-              if (sent && onOpenThread != null)
-                (LucideIcons.reply, 'Reply in thread', onOpenThread),
-              if (sent) (LucideIcons.forward, 'Forward', () => forwardMessage(screen, post.id)),
-              if (post.canEdit) (LucideIcons.pencil, 'Edit message', onEdit),
-              if (post.hasVersions)
-                (LucideIcons.history, 'View edit history', () => openVersions(screen, post)),
-              if (post.canRemovePreview)
-                (
-                  LucideIcons.unlink,
-                  'Remove link preview',
-                  () => rust.removeLinkPreview(postId: post.id),
+              if (sent && post.canReactAnew) const Divider(),
+              for (final (icon, label, act) in [
+                if (post.failed != null)
+                  (LucideIcons.rotateCw, 'Try again', () => rust.retryMessage(postId: post.id)),
+                if (sent && onOpenThread != null)
+                  (LucideIcons.reply, 'Reply in thread', onOpenThread),
+                if (sent) (LucideIcons.forward, 'Forward', () => forwardMessage(screen, post.id)),
+                if (post.canEdit) (LucideIcons.pencil, 'Edit message', onEdit),
+                if (post.hasVersions)
+                  (LucideIcons.history, 'View edit history', () => openVersions(screen, post)),
+                if (post.canRemovePreview)
+                  (
+                    LucideIcons.unlink,
+                    'Remove link preview',
+                    () => rust.removeLinkPreview(postId: post.id),
+                  ),
+                if (sent)
+                  (
+                    post.saved ? LucideIcons.bookmarkMinus : LucideIcons.bookmark,
+                    post.saved ? 'Remove from saved' : 'Save message',
+                    () => rust.setSaved(postId: post.id, saved: !post.saved),
+                  ),
+                if (sent)
+                  (LucideIcons.mail, 'Mark as unread', () => rust.markUnread(postId: post.id)),
+                // The server sends the reminder.
+                if (sent && Core.read(screen).accounts.current != null)
+                  (LucideIcons.alarmClock, 'Remind me', () => remind(screen, post.id)),
+                if (post.source.isNotEmpty)
+                  (LucideIcons.copy, 'Copy text', () => copy(post.source, 'Text copied')),
+                if (sent)
+                  (
+                    LucideIcons.link,
+                    'Copy link',
+                    () => copy(rust.linkTo(postId: post.id), 'Link copied'),
+                  ),
+                if (sent && post.canPin)
+                  (
+                    post.pinned ? LucideIcons.pinOff : LucideIcons.pin,
+                    post.pinned ? 'Unpin from channel' : 'Pin to channel',
+                    () => rust.setPinned(postId: post.id, pinned: !post.pinned),
+                  ),
+                if (post.webhook == null && !post.mine && !post.system && !post.private)
+                  (LucideIcons.user, 'View profile', () => showAuthor(screen, post)),
+                if (post.webhook != null)
+                  (LucideIcons.webhook, 'About this integration', () => showWebhook(screen, post)),
+                if (post.private)
+                  (LucideIcons.x, 'Dismiss', () => Core.read(screen).dismiss(post.id)),
+                if (post.canDelete) (LucideIcons.trash2, 'Delete message', onDelete),
+                if (post.canFlag) (LucideIcons.triangleAlert, 'Quarantine for Review', flag),
+              ])
+                SheetAction(
+                  icon,
+                  label,
+                  danger: act == onDelete || act == flag,
+                  onTap: () => close(act),
                 ),
-              if (sent)
-                (
-                  post.saved ? LucideIcons.bookmarkMinus : LucideIcons.bookmark,
-                  post.saved ? 'Remove from saved' : 'Save message',
-                  () => rust.setSaved(postId: post.id, saved: !post.saved),
-                ),
-              if (sent)
-                (LucideIcons.mail, 'Mark as unread', () => rust.markUnread(postId: post.id)),
-              // The server sends the reminder.
-              if (sent && Core.read(screen).accounts.current != null)
-                (LucideIcons.alarmClock, 'Remind me', () => remind(screen, post.id)),
-              if (post.source.isNotEmpty)
-                (LucideIcons.copy, 'Copy text', () => copy(post.source, 'Text copied')),
-              if (sent)
-                (
-                  LucideIcons.link,
-                  'Copy link',
-                  () => copy(rust.linkTo(postId: post.id), 'Link copied'),
-                ),
-              if (sent && post.canPin)
-                (
-                  post.pinned ? LucideIcons.pinOff : LucideIcons.pin,
-                  post.pinned ? 'Unpin from channel' : 'Pin to channel',
-                  () => rust.setPinned(postId: post.id, pinned: !post.pinned),
-                ),
-              if (post.webhook == null && !post.mine && !post.system && !post.private)
-                (LucideIcons.user, 'View profile', () => showAuthor(screen, post)),
-              if (post.webhook != null)
-                (LucideIcons.webhook, 'About this integration', () => showWebhook(screen, post)),
-              if (post.private)
-                (LucideIcons.x, 'Dismiss', () => Core.read(screen).dismiss(post.id)),
-              if (post.canDelete) (LucideIcons.trash2, 'Delete message', onDelete),
-              if (post.canFlag) (LucideIcons.triangleAlert, 'Quarantine for Review', flag),
-            ])
-              SheetAction(
-                icon,
-                label,
-                danger: act == onDelete || act == flag,
-                onTap: () => close(act),
-              ),
-          ],
+            ],
+          ),
         ),
-      ),
-    );
-  },
-);
+      );
+    },
+  );
+}

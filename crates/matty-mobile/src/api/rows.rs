@@ -1123,7 +1123,7 @@ pub struct ActivityRow {
     pub snoozed_until: Option<i64>,
     /// When the user pinned its thread to the top.
     pub pinned_at: Option<i64>,
-    /// The user saved it and marked it as done.
+    /// The user marked the mention, or what they saved, as done.
     pub done: bool,
     /// The user's private note on it, if it is saved.
     pub note: String,
