@@ -3,7 +3,7 @@
 //! the keys back where they were.
 
 use crate::common::{self, Drive};
-use gpui_kit::{KeyUpEvent, Keystroke, TestAppContext, VisualTestContext, px, size};
+use gpui_kit::{KeyUpEvent, Keystroke, TestAppContext, VisualTestContext};
 use matty_app::actions;
 
 fn open(cx: &mut TestAppContext) -> VisualTestContext {
@@ -194,26 +194,4 @@ fn tab_reaches_a_thread_in_threads(cx: &mut TestAppContext) {
         );
         cx.press_and_settle("escape");
     }
-}
-
-/// In a window too short for the list, Tab scrolls on to the last thread.
-#[gpui_kit::test]
-fn tab_scrolls_through_the_threads(cx: &mut TestAppContext) {
-    let mut cx = open(cx);
-    cx.click("Threads");
-    cx.simulate_resize(size(px(1200.), px(420.)));
-    cx.settle();
-    cx.click("Filter threads");
-    // Filters, then the four threads.
-    for _ in 0..5 {
-        cx.press_and_settle("tab");
-    }
-    let keystroke = Keystroke::parse("enter").unwrap();
-    cx.press("enter");
-    cx.simulate_event(KeyUpEvent { keystroke });
-    cx.settle();
-    assert!(
-        cx.has("Expand") && cx.in_text_field(),
-        "the last thread opened"
-    );
 }

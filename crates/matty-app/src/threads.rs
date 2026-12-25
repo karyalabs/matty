@@ -600,7 +600,6 @@ impl ThreadsView {
                     (index + 1).min(self.listed.len() - 1)
                 };
                 self.list.scroll_to_reveal_item(next);
-                self.list.scroll_to_reveal_item(index);
             }
             self.focused_row = focused;
         }
@@ -2359,6 +2358,42 @@ mod tests {
             ..row.clone()
         };
         assert!(!matches_filter(&haystack(&concealed), "secret"));
+    }
+
+    /// Tab only goes to a row that is drawn, so the list scrolls ahead of it
+    /// in a window too short for every thread, both ways.
+    #[gpui_kit::test]
+    fn tab_goes_through_threads_past_the_edge(cx: &mut gpui_kit::TestAppContext) {
+        cx.update(crate::init_for_tests);
+        let model = crate::preview::threads();
+        let (view, cx) = cx.add_window_view(|window, cx| ThreadsView::new(model, "me", window, cx));
+        cx.simulate_resize(gpui_kit::size(px(1000.), px(320.)));
+        draw(cx);
+        let rows = view.read_with(cx, |view, _| {
+            let rows = view.items.iter().filter_map(|item| match item {
+                ListEntry::Thread(_, id) => Some(id.clone()),
+                _ => None,
+            });
+            rows.collect::<Vec<_>>()
+        });
+        assert!(rows.len() > 3);
+        cx.update(|window, cx| {
+            let first = view.read(cx).row_focus[&rows[0]].clone();
+            window.focus(&first, cx);
+        });
+        draw(cx);
+        let focused = |cx: &mut gpui_kit::VisualTestContext| {
+            draw(cx);
+            view.read_with(cx, |view, _| view.focused_row.clone())
+        };
+        for row in &rows[1..] {
+            cx.update(|window, cx| window.focus_next(cx));
+            assert_eq!(focused(cx).as_ref(), Some(row));
+        }
+        for row in rows.iter().rev().skip(1) {
+            cx.update(|window, cx| window.focus_prev(cx));
+            assert_eq!(focused(cx).as_ref(), Some(row));
+        }
     }
 
     /// #124: a row counts its unread replies, not all of them, and shows
