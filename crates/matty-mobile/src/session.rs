@@ -140,9 +140,16 @@ impl Files {
         }
     }
 
-    /// Deletes them. Whether all are gone.
+    /// Deletes them. Whether all are gone: a database can take a moment to
+    /// close.
     pub fn forget(&self) -> bool {
-        matty_sync::forget_account(&self.database, Some(&self.media)).is_ok()
+        for _ in 0..20 {
+            if matty_sync::forget_account(&self.database, Some(&self.media)).is_ok() {
+                return true;
+            }
+            std::thread::sleep(Duration::from_millis(100));
+        }
+        false
     }
 }
 
@@ -230,36 +237,25 @@ fn open(
         .spawn({
             let session = session.clone();
             move || {
-                while let Ok(change) = changes.recv_blocking() {
-                    // Changes come in bursts; draw once for each burst.
-                    let mut burst = vec![change];
-                    while let Ok(more) = changes.try_recv() {
-                        burst.push(more);
-                    }
-                    let ended = burst.iter().find_map(|change| match change {
-                        ChangeSet::Connection(Connection::SignedOut) => Some(false),
-                        ChangeSet::Connection(Connection::Expired) => Some(true),
-                        _ => None,
-                    });
-                    if let Some(expired) = ended {
-                        let expired = expired && !session.leaving.load(Ordering::Relaxed);
-                        end(&session);
-                        // What an expired session leaves is there again after
-                        // signing in, with the messages that were not sent.
-                        // The app deletes what this could not the next time it
-                        // starts.
-                        if let Some(files) = files.as_ref().filter(|_| !expired) {
-                            files.forget();
-                        }
-                        emit(CoreEvent::SignedOut { expired });
-                        return;
-                    }
-                    let events = lock(&session.state).apply(burst);
-                    for event in events {
-                        if !emit(event) {
-                            return;
-                        }
-                    }
+                let ended = draw(&session, &changes, &mut emit);
+                let leaving = session.leaving.load(Ordering::Relaxed);
+                let expired = ended == Some(true) && !leaving;
+                if ended.is_some() {
+                    end(&session);
+                }
+                // What an expired session leaves is there again after signing
+                // in, with the messages that were not sent. The app deletes
+                // what this could not the next time it starts.
+                if let Some(files) = files.filter(|_| leaving || ended == Some(false)) {
+                    // Not before the engine has closed: Windows keeps a file
+                    // that is open, and a picture that still comes in would
+                    // bring its folder back.
+                    drop(session);
+                    closed(&changes);
+                    files.forget();
+                }
+                if ended.is_some() {
+                    emit(CoreEvent::SignedOut { expired });
                 }
             }
         })
@@ -271,6 +267,52 @@ fn open(
         old.changes.close();
     }
     Ok(())
+}
+
+/// Sends the app what changes until the session ends. Whether the server ended
+/// it, or nothing when another workspace took its place.
+fn draw(
+    session: &Session,
+    changes: &async_channel::Receiver<ChangeSet>,
+    emit: &mut impl FnMut(CoreEvent) -> bool,
+) -> Option<bool> {
+    while let Ok(change) = changes.recv_blocking() {
+        // Changes come in bursts; draw once for each burst.
+        let mut burst = vec![change];
+        while let Ok(more) = changes.try_recv() {
+            burst.push(more);
+        }
+        let ended = burst.iter().find_map(|change| match change {
+            ChangeSet::Connection(Connection::SignedOut) => Some(false),
+            ChangeSet::Connection(Connection::Expired) => Some(true),
+            _ => None,
+        });
+        if ended.is_some() {
+            return ended;
+        }
+        let events = lock(&session.state).apply(burst);
+        for event in events {
+            if !emit(event) {
+                return None;
+            }
+        }
+    }
+    None
+}
+
+/// Waits until the engine behind `changes` is gone, but not for long: a request
+/// may still hold it.
+fn closed(changes: &async_channel::Receiver<ChangeSet>) {
+    let limit = Instant::now() + Duration::from_secs(3);
+    while Instant::now() < limit {
+        match changes.try_recv() {
+            Ok(_) => {}
+            Err(async_channel::TryRecvError::Closed) => return,
+            Err(async_channel::TryRecvError::Empty) => {
+                std::thread::sleep(Duration::from_millis(10));
+            }
+        }
+    }
 }
 
 /// Closes `session` if it is still the open one.

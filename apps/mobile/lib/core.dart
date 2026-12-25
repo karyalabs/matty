@@ -150,6 +150,7 @@ class MattyCore extends ChangeNotifier {
   /// Opens an account someone just signed in to. Done once there is something
   /// to show.
   Future<void> openAccount(String account) async {
+    await until(() => !_leaving, const Duration(minutes: 1));
     await _open(await accounts.add(account));
     if (!await accounts.save()) {
       failures.add(
@@ -159,8 +160,10 @@ class MattyCore extends ChangeNotifier {
     await until(() => sections.isNotEmpty || loaded, const Duration(seconds: 15));
   }
 
-  /// Shows another account. Done once there is something to show.
+  /// Shows another account. Done once there is something to show. Not while the
+  /// open one is signing out, which opens the next one itself.
   Future<void> show(SavedAccount account) async {
+    if (_leaving) return;
     await _open(account);
     unawaited(accounts.save());
     await until(() => sections.isNotEmpty || loaded, const Duration(seconds: 2));
@@ -218,9 +221,14 @@ class MattyCore extends ChangeNotifier {
   /// next one.
   Future<void> signOut() async {
     _leaving = true;
-    if (accounts.current case final account?) await accounts.remove(account);
+    if (accounts.current case final account?) {
+      await accounts.remove(account);
+      // The server ended the session meanwhile, so another one is open.
+      if (!_leaving) return leave(account);
+    }
     rust.signOut();
     await until(() => !_leaving, const Duration(minutes: 1));
+    _leaving = false;
   }
 
   /// The same for an account that is not the one shown.

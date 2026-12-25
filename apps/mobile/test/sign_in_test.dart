@@ -401,6 +401,13 @@ void main() {
     await tester.tap(find.text('Server'));
     await tester.pumpAndSettle();
     expect(find.text('Sign in again'), findsOneWidget);
+    await expectLater(tester, meetsGuideline(iOSTapTargetGuideline));
+    await expectLater(tester, meetsGuideline(labeledTapTargetGuideline));
+    tester.platformDispatcher.textScaleFactorTestValue = 2;
+    await tester.pumpAndSettle();
+    expect(tester.takeException(), isNull);
+    tester.platformDispatcher.clearTextScaleFactorTestValue();
+    await tester.pumpAndSettle();
     final files = Directory('${folder.path}/accounts');
     final second = core.accounts.all.last.key;
     expect(files.listSync().where((file) => file.path.contains(second)), isNotEmpty);
@@ -424,9 +431,11 @@ void main() {
     await tester.pumpAndSettle();
     await tester.tap(find.text('Sign out'));
     await tester.pumpAndSettle();
+    final leaving = core.accounts.current!.key;
     await tester.tap(find.text('Sign out').last);
     await waitFor(tester, () => core.me?.server == firstHost && shows('Town Square'));
     expect(core.accounts.all, hasLength(1));
+    expect(files.listSync().where((file) => file.path.contains(leaving)), isEmpty);
     core.dispose();
   });
 
