@@ -16,6 +16,7 @@ Fixed, Removed.
 
 ### Changed
 
+- The sidebar is much faster when you are in many channels: it draws the channels in view instead of all of them. With 300 channels, moving over it, scrolling it and Alt+Up and Alt+Down no longer lag.
 - Search shows the matches on this computer at once, and the server's results take their place when they arrive.
 - Search works while you're offline or the server doesn't answer. It finds the messages on this computer, and says that the server may have more.
 

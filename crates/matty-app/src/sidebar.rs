@@ -24,6 +24,7 @@ use crate::ui::{
     collapsible::collapsible_trigger,
     item::Reveal,
     menu::{Menu, MenuItem, MenuState},
+    scroll_area::RowsInView,
     sidebar::{Sidebar, SidebarItem, SidebarItemSize, sidebar_menu_action, sidebar_menu_skeleton},
     sortable::{Sortable, SortableGroup, SortableMove, SortableRow, move_group},
     theme::{UiTheme, transition_value},
@@ -53,7 +54,8 @@ const SECTION_NOTE: style::TypeStyle = style::TypeStyle {
 };
 
 /// An unread row's place in the tree's scrolling content, in px from its
-/// top, as last painted: what the "N unread below" pill counts.
+/// top, in the last frame, in view or not: what the "N unread below" pill
+/// counts.
 #[derive(Clone, Debug)]
 struct PaintedRow {
     top: f32,
@@ -457,6 +459,14 @@ impl Category {
             ..Self::default()
         }
     }
+
+    /// The row of the channel `id`, which was at `index` when it was drawn.
+    fn row(&self, index: usize, id: &SharedString) -> Option<&ChannelRow> {
+        self.rows
+            .get(index)
+            .filter(|row| &row.id == id)
+            .or_else(|| self.rows.iter().find(|row| &row.id == id))
+    }
 }
 
 /// Everything the sidebar draws. Sync replaces it whole; the view keeps no
@@ -520,7 +530,11 @@ impl SidebarModel {
     /// `None` when nothing is unread. Muted channels never count as unread.
     pub fn neighbor(&self, step: Step, unread_only: bool) -> Option<SharedString> {
         // Where a channel comes first, when it is in two categories.
-        let place = |id: &SharedString| self.rows().position(|row| &row.id == id);
+        let mut places = std::collections::HashMap::new();
+        for (at, row) in self.rows().enumerate() {
+            places.entry(&row.id).or_insert(at);
+        }
+        let place = |id: &SharedString| places.get(id).copied();
         let candidates: Vec<usize> = self
             .channels()
             .filter(|row| !unread_only || (row.unread && !row.muted))
@@ -808,10 +822,9 @@ fn more_to_scroll(scroll: &gpui_kit::ScrollHandle) -> (bool, bool) {
     (offset > 1., offset < max - 1.)
 }
 
-/// The unread rows painted out of view above and below the tree's
-/// visible part, from last frame's places and this frame's offset. A row
-/// where the unread button floats, `room` from an edge with more past it,
-/// is out of view too.
+/// The unread rows out of view above and below the tree's visible part, from
+/// last frame's places and this frame's offset. A row where the unread button
+/// floats, `room` from an edge with more past it, is out of view too.
 fn out_of_view(
     painted: &[PaintedRow],
     scroll: &gpui_kit::ScrollHandle,
@@ -984,7 +997,7 @@ pub struct SidebarView {
     account: Option<Entity<crate::account::AccountView>>,
     /// The tree's scroll position, for the unread pills.
     scroll: gpui_kit::ScrollHandle,
-    /// The unread rows as last painted, keyed by their tree order.
+    /// The unread rows' places in the last frame, in tree order.
     painted: std::rc::Rc<std::cell::RefCell<Vec<PaintedRow>>>,
     /// The pills this frame drew; a paint that finds them stale redraws.
     pills: std::rc::Rc<std::cell::Cell<(Option<OutOfView>, Option<OutOfView>)>>,
@@ -1249,7 +1262,7 @@ impl SidebarView {
         self.model_version
     }
 
-    fn set_unreads_only(&mut self, on: bool, cx: &mut Context<Self>) {
+    pub(crate) fn set_unreads_only(&mut self, on: bool, cx: &mut Context<Self>) {
         self.unreads_only = on;
         self.model_changed();
         cx.notify();
@@ -2765,23 +2778,39 @@ impl SidebarView {
             .into_any_element()
     }
 
-    /// `drawn`, which records where it painted in the tree's content space
-    /// when `row` is unread.
-    fn track_unread(&self, row: &ChannelRow, drawn: impl IntoElement) -> gpui_kit::AnyElement {
-        if !row.unread || row.muted {
-            return drawn.into_any_element();
+    /// A category's `header`, which records where the unread ones among the
+    /// `rows` right under it are in the tree's content space. Only rows in
+    /// view are drawn, so the places follow from the header's and the rows'
+    /// one `height`.
+    fn track_unread(
+        &self,
+        rows: &DrawnRows,
+        header: impl IntoElement,
+        height: gpui_kit::Pixels,
+    ) -> gpui_kit::AnyElement {
+        if rows.unread.borrow().is_empty() {
+            return header.into_any_element();
         }
+        let height = f32::from(height);
         let (painted, scroll) = (self.painted.clone(), self.scroll.clone());
+        let unread = rows.unread.clone();
         div()
             .w_full()
             .on_prepaint(move |bounds, _, _| {
                 let origin = f32::from(scroll.bounds().top()) + f32::from(scroll.offset().y);
-                painted.borrow_mut().push(PaintedRow {
-                    top: f32::from(bounds.top()) - origin,
-                    bottom: f32::from(bounds.bottom()) - origin,
-                });
+                let first = f32::from(bounds.bottom()) - origin;
+                // Taken, so the copy of a header that is dragged adds none.
+                painted
+                    .borrow_mut()
+                    .extend(unread.take().into_iter().map(|index| {
+                        let top = first + index as f32 * height;
+                        PaintedRow {
+                            top,
+                            bottom: top + height,
+                        }
+                    }));
             })
-            .child(drawn)
+            .child(header)
             .into_any_element()
     }
 
@@ -3510,10 +3539,36 @@ impl SidebarView {
         rows
     }
 
+    /// `category`'s [`Self::shown_rows`], as the list draws them.
+    fn drawn_rows(&self, category: &Category) -> DrawnRows {
+        let shown = self.shown_rows(category);
+        let open = self.model.selected.as_ref();
+        DrawnRows {
+            open: shown.iter().position(|row| Some(&row.id) == open),
+            unread: std::rc::Rc::new(std::cell::RefCell::new(
+                shown
+                    .iter()
+                    .enumerate()
+                    .filter(|(_, row)| row.unread && !row.muted)
+                    .map(|(index, _)| index)
+                    .collect(),
+            )),
+            rows: shown
+                .into_iter()
+                .map(|row| DrawnRow {
+                    index: category.rows.element_offset(row).unwrap_or_default(),
+                    id: row.id.clone(),
+                    name: row.name.clone(),
+                })
+                .collect(),
+        }
+    }
+
     /// The categories as one list whose rows and headers drag, or move
     /// with Alt+Shift+Up and Down (#121).
-    fn sortable(&self, cx: &mut Context<Self>) -> Sortable {
+    fn sortable(&self, window: &Window, cx: &mut Context<Self>) -> Sortable {
         let view = cx.entity();
+        let height = row_height(UiTheme::read(cx), window);
         // An empty Favorites is not drawn, as in Mattermost; the drag
         // handlers get model indices back through `drawn`.
         let drawn: std::rc::Rc<[usize]> = self.model.drawn_categories().collect();
@@ -3521,6 +3576,8 @@ impl SidebarView {
             .iter()
             .filter_map(|&index| self.model.categories.get(index).map(|cat| (index, cat)))
             .map(|(cat_ix, category)| {
+                let list = self.drawn_rows(category);
+                let (rows, open) = (list.rows.clone(), list.open);
                 let header = {
                     let view = view.clone();
                     move |window: &mut Window, cx: &mut App| {
@@ -3528,38 +3585,35 @@ impl SidebarView {
                             let Some(category) = this.model.categories.get(cat_ix) else {
                                 return div().into_any_element();
                             };
-                            this.category_header(category, window, cx)
-                                .into_any_element()
+                            let header = this.category_header(category, window, cx);
+                            this.track_unread(&list, header, height)
                         })
                     }
                 };
+                let view = view.clone();
                 SortableGroup::new(
                     element_id("sidebar.group", &category.id),
                     category.name.clone(),
                 )
                 .header(header)
-                .rows(self.shown_rows(category).into_iter().map(|row| {
-                    let (view, row_id) = (view.clone(), row.id.clone());
+                .rows_in_view(rows.len(), height, open, move |index, _| {
+                    let row = rows[index].clone();
+                    let view = view.clone();
                     SortableRow::new(
                         element_id("sidebar.drag", &row.id),
                         row.name.clone(),
                         move |_: &mut Window, cx: &mut App| {
                             view.update(cx, |this, cx| {
-                                let Some(row) = this
-                                    .model
-                                    .categories
-                                    .get(cat_ix)
-                                    .and_then(|cat| cat.rows.iter().find(|r| r.id == row_id))
-                                else {
-                                    return div().into_any_element();
-                                };
+                                let category = this.model.categories.get(cat_ix);
+                                let row = category.and_then(|cat| cat.row(row.index, &row.id));
                                 // The 1px under each row keeps the static list's spacing.
-                                let drawn = div().pb(px(1.)).child(this.peekable(row, cx));
-                                this.track_unread(row, drawn)
+                                div()
+                                    .pb(px(1.))
+                                    .children(row.map(|row| this.peekable(row, cx)))
                             })
                         },
                     )
-                }))
+                })
             });
         let (rows, groups_moved) = (view.downgrade(), view.downgrade());
         let (rows_drawn, groups_drawn) = (drawn.clone(), drawn.clone());
@@ -3671,6 +3725,32 @@ impl SidebarView {
     }
 }
 
+/// A category's rows for one frame; only those in view are built.
+struct DrawnRows {
+    rows: std::rc::Rc<[DrawnRow]>,
+    /// The open channel's row, drawn also out of view: Tab goes to it.
+    open: Option<usize>,
+    /// The unread rows the pills count.
+    unread: std::rc::Rc<std::cell::RefCell<Vec<usize>>>,
+}
+
+/// One of a category's rows.
+#[derive(Clone)]
+struct DrawnRow {
+    /// Its place among all of the category's rows.
+    index: usize,
+    id: SharedString,
+    name: SharedString,
+}
+
+/// A channel row's height with the 1px under it, each in whole device pixels
+/// as layout rounds them.
+fn row_height(theme: &UiTheme, window: &Window) -> gpui_kit::Pixels {
+    let scale = window.scale_factor();
+    let round = |height: gpui_kit::Pixels| px((f32::from(height) * scale).round() / scale);
+    round(theme.space(7.)) + round(px(1.))
+}
+
 /// Asks for the newest messages of the channel `id`, for its peek card.
 fn peek(id: &SharedString) -> SidebarEvent {
     SidebarEvent::Sync(Command::Peek {
@@ -3758,32 +3838,51 @@ impl Render for SidebarView {
         }
         if self.unreads_only {
             sidebar = sidebar.child(self.filter_chip(cx));
+            let height = row_height(&theme, window);
             // The filtered list leaves rows out, so it does not reorder.
             let open = self.model.selected.as_ref();
-            for category in &self.filtered().categories {
+            for (cat_ix, category) in self.filtered().categories.iter().enumerate() {
                 // Every row in it is hidden, so its heading goes too.
                 let hidden = |row: &ChannelRow| open != Some(&row.id) && self.out_of_sight(row);
                 if category.rows.iter().all(hidden) {
                     continue;
                 }
+                let list = self.drawn_rows(category);
                 let header = self.category_header(category, window, cx);
-                let rows: Vec<_> = self
-                    .shown_rows(category)
-                    .into_iter()
-                    .map(|row| self.track_unread(row, self.peekable(row, cx)))
-                    .collect();
+                let header = self.track_unread(&list, header, height);
+                let (rows, ids) = (list.rows.clone(), list.rows);
+                let view = cx.entity();
                 sidebar = sidebar.child(
                     v_flex()
-                        .pb(theme.space(3.))
+                        // The last row has its own 1px under it.
+                        .pb(theme.space(3.) - px(1.))
                         .child(header)
-                        .child(v_flex().gap(px(1.)).children(rows)),
+                        .child(
+                            RowsInView::new(
+                                element_id("sidebar.unreads", &category.id),
+                                rows.len(),
+                                height,
+                                move |index, _| element_id("sidebar.channel", &ids[index].id),
+                                move |index, _, cx| {
+                                    view.update(cx, |this, cx| {
+                                        let row = &rows[index];
+                                        let shown = this.filtered();
+                                        let category = shown.categories.get(cat_ix);
+                                        let row =
+                                            category.and_then(|cat| cat.row(row.index, &row.id));
+                                        div().children(row.map(|row| this.peekable(row, cx)))
+                                    })
+                                },
+                            )
+                            .keep(list.open),
+                        ),
                 );
             }
         } else {
             sidebar = sidebar.child(
                 div()
                     .key_context(crate::actions::SIDEBAR_SORTABLE)
-                    .child(self.sortable(cx)),
+                    .child(self.sortable(window, cx)),
             );
         }
         // Under the filter with nothing to read, only the open channel is
@@ -4040,6 +4139,118 @@ mod tests {
             "at the end"
         );
         assert_eq!(list(cx), floating, "the buttons take no room");
+    }
+
+    /// Rows out of view are not drawn, so the pills' places for them come
+    /// from the row height: they are where the rows show once scrolled to.
+    #[gpui_kit::test]
+    fn unread_rows_are_placed_where_they_draw(cx: &mut gpui_kit::TestAppContext) {
+        use gpui_kit::test::TestQueryExt as _;
+        cx.update(|cx| {
+            crate::ui::theme::init(cx);
+            crate::settings::SettingsStore::init(None, cx);
+        });
+        let rows = |range: std::ops::Range<usize>| -> Vec<ChannelRow> {
+            range
+                .map(|ix| {
+                    let row =
+                        ChannelRow::new(format!("c{ix}"), format!("Row {ix}"), ChannelKind::Public);
+                    if ix % 4 == 1 { row.unread() } else { row }
+                })
+                .collect()
+        };
+        let model = SidebarModel {
+            selected: Some("c1".into()),
+            categories: vec![
+                Category::new("one", "One", rows(0..30)),
+                Category::new("two", "Two", rows(30..400)),
+            ],
+            ..Default::default()
+        };
+        let (view, cx) = cx.add_window_view(|_, cx| SidebarView::new("Matty", model, cx));
+        cx.simulate_resize(gpui_kit::size(px(260.), px(700.)));
+        for (zoom, unreads_only) in [(1., false), (1.1, false), (1.37, true)] {
+            cx.update(|_, cx| {
+                let mut theme = UiTheme::read(cx).clone();
+                theme.spacing.unit = px(4. * zoom);
+                theme.text_scale = zoom;
+                UiTheme::set(cx, theme);
+            });
+            view.update(cx, |view, cx| view.set_unreads_only(unreads_only, cx));
+            for (index, row) in [(0, 1), (7, 29), (8, 33), (99, 397)] {
+                let place = view.read_with(cx, |view, _| view.painted.borrow().get(index).cloned());
+                let top = place.map_or(0., |place| place.top - 100.);
+                view.update(cx, |view, cx| {
+                    view.scroll
+                        .set_offset(gpui_kit::point(px(0.), px(-top.max(0.))));
+                    cx.notify();
+                });
+                for _ in 0..3 {
+                    cx.run_until_parked();
+                    cx.update(|window, cx| window.draw(cx).clear(cx));
+                }
+                let label = format!("Row {row}");
+                let drawn = cx.update(|window, _| {
+                    let rows = window.find_all_by_role(gpui_kit::Role::Button);
+                    let row = rows.iter().find(|row| {
+                        row.label()
+                            .is_some_and(|name| name.split(',').next() == Some(&label))
+                    });
+                    row.map(|row| row.bounds())
+                });
+                let drawn = drawn.unwrap_or_else(|| panic!("{label} is drawn at {zoom}"));
+                view.read_with(cx, |view, _| {
+                    let place = &view.painted.borrow()[index];
+                    let origin = view.scroll.bounds().top() + view.scroll.offset().y;
+                    let top = f32::from(drawn.top() - origin);
+                    assert!(
+                        (place.top - top).abs() < 0.01,
+                        "{label} at {zoom}: {place:?}, {top}"
+                    );
+                    let bottom = f32::from(drawn.bottom() - origin) + 1.;
+                    assert!(
+                        (place.bottom - bottom).abs() < 0.01,
+                        "{label} at {zoom}: {bottom}"
+                    );
+                });
+            }
+        }
+    }
+
+    /// The copy of a category's header that follows the pointer while it is
+    /// dragged has no rows under it, so its unread ones count once.
+    #[gpui_kit::test]
+    fn a_dragged_category_counts_its_unread_rows_once(cx: &mut gpui_kit::TestAppContext) {
+        use gpui_kit::{Modifiers, MouseButton, test::TestQueryExt as _};
+        cx.update(|cx| {
+            crate::ui::theme::init(cx);
+            crate::settings::SettingsStore::init(None, cx);
+        });
+        let unread = |id: &str| ChannelRow::new(id, id, ChannelKind::Public).unread();
+        let model = SidebarModel {
+            categories: vec![
+                Category::new("one", "One", vec![unread("a"), unread("b")]),
+                Category::new("two", "Two", vec![unread("c")]),
+            ],
+            ..Default::default()
+        };
+        let (view, cx) = cx.add_window_view(|_, cx| SidebarView::new("Matty", model, cx));
+        let draw = |cx: &mut gpui_kit::VisualTestContext| {
+            cx.run_until_parked();
+            cx.update(|window, cx| window.draw(cx).clear(cx));
+        };
+        draw(cx);
+        let header = cx.update(|window, _| window.find_by_label("One").bounds().center());
+        let left = MouseButton::Left;
+        cx.simulate_mouse_down(header, left, Modifiers::none());
+        for y in [10., 60.] {
+            let to = header + gpui_kit::point(px(0.), px(y));
+            cx.simulate_mouse_move(to, left, Modifiers::none());
+            view.update(cx, |_, cx| cx.notify());
+            draw(cx);
+        }
+        assert!(cx.update(|_, cx| cx.has_active_drag()));
+        view.read_with(cx, |view, _| assert_eq!(view.painted.borrow().len(), 3));
     }
 
     #[test]
