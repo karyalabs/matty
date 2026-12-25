@@ -17,6 +17,7 @@ use matty_sync::{Arrived, ChangeSet, Connection};
 use super::MainWindow;
 use super::switch_tests::launch;
 use crate::live::tests::{self, change, channel, section, team, written};
+use crate::perf::Drawn;
 
 const START: i64 = 1_700_000_000_000;
 
@@ -635,4 +636,46 @@ fn scrolling_leaves_the_header_and_composer_alone(cx: &mut TestAppContext) {
     drew(scene.cx);
     wheel(scene.cx);
     assert_eq!(drew(scene.cx), [true, false, false], "scrolled");
+}
+
+/// The scrollbar shows for a scroll and fades, without the messages being
+/// drawn again for every frame of it.
+#[gpui_kit::test]
+fn a_fading_scrollbar_leaves_the_messages_alone(cx: &mut TestAppContext) {
+    let scene = Scene::new(cx);
+    // Longer than the test takes: the real clock times the fade.
+    const FADE: Duration = Duration::from_secs(60);
+    scene.cx.update(|_, cx| {
+        let scrollbar = &mut gpui_kit::base::Theme::global_mut(cx).scrollbar;
+        let motion = scrollbar.motion().with_idle(FADE).with_enter(FADE);
+        *scrollbar = scrollbar.clone().with_motion(motion);
+    });
+    // How often the messages are drawn over the next 60 frames.
+    let frames = |cx: &mut VisualTestContext| {
+        crate::perf::take_drawn();
+        for _ in 0..60 {
+            cx.executor().advance_clock(Duration::from_millis(16));
+            cx.update(|window, cx| window.simulate_next_frame(cx));
+            cx.run_until_parked();
+        }
+        crate::perf::take_drawn()[Drawn::Transcript as usize]
+    };
+
+    scene.cx.simulate_event(ScrollEvent {
+        position: point(px(600.), px(400.)),
+        delta: ScrollDelta::Pixels(point(px(0.), px(150.))),
+        ..Default::default()
+    });
+    // The shade at the bottom edge fades in during these.
+    frames(scene.cx);
+    let drew = frames(scene.cx);
+    assert!(
+        drew < 5,
+        "the fade drew the messages {drew} times in 60 frames"
+    );
+
+    // A scrollbar that shows is drawn again when its time is up.
+    scene.cx.executor().advance_clock(FADE);
+    scene.cx.run_until_parked();
+    assert!(crate::perf::take_drawn()[Drawn::Transcript as usize] > 0);
 }
