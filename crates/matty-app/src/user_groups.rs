@@ -32,6 +32,7 @@ use crate::ui::{
     tag::Tag,
     theme::UiTheme,
 };
+use matty_sync::groups::{HandleProblem, MAX_NAME, handle_for, is_mentionable, is_restorable};
 use matty_sync::{GroupChange, Request};
 
 /// The signed-in server's mentionable groups and the ids of those the user
@@ -51,14 +52,14 @@ impl UserGroups {
     pub fn set(all: &[Group], mine: Arc<[String]>, cx: &mut App) {
         let groups: Arc<[Group]> = all
             .iter()
-            .filter(|group| group.allow_reference && group.delete_at == 0 && !group.name.is_empty())
+            .filter(|group| is_mentionable(group))
             .cloned()
             .collect();
-        let archived: Arc<[Group]> = groups_archived(all);
+        let archived = all.iter().filter(|group| is_restorable(group));
         cx.set_global(Self {
             groups,
             mine,
-            archived,
+            archived: archived.cloned().collect(),
         });
     }
 
@@ -84,20 +85,8 @@ impl UserGroups {
 
     /// The group `@name` mentions, ignoring case.
     pub fn named<'a>(cx: &'a App, name: &str) -> Option<&'a Group> {
-        Self::read(cx)
-            .iter()
-            .find(|group| group.name.eq_ignore_ascii_case(name))
+        matty_sync::mentions::group_named(name, Self::read(cx))
     }
-}
-
-/// The archived custom groups among `groups`: the ones a person can bring
-/// back.
-fn groups_archived(groups: &[Group]) -> Arc<[Group]> {
-    groups
-        .iter()
-        .filter(|group| group.delete_at != 0 && group.source == "custom" && !group.name.is_empty())
-        .cloned()
-        .collect()
 }
 
 /// Which groups the User groups dialog lists.
@@ -132,22 +121,8 @@ impl Showing {
 /// `@` suggestions for the groups whose handle starts with `query`
 /// (lowercase), or whose name has it, as the webapp's Group Mentions.
 pub(crate) fn suggestions(groups: &[Group], query: &str, limit: usize) -> Vec<ComposerSuggestion> {
-    let mut found: Vec<&Group> = groups
-        .iter()
-        .filter(|group| {
-            group.name.to_lowercase().starts_with(query)
-                || group.display_name.to_lowercase().contains(query)
-        })
-        .collect();
-    found.sort_by_key(|group| {
-        (
-            !group.name.to_lowercase().starts_with(query),
-            group.name.clone(),
-        )
-    });
-    found
+    matty_sync::mentions::matching_groups(groups, query, limit)
         .into_iter()
-        .take(limit)
         .map(|group| {
             ComposerSuggestion::new(format!("@{}", group.name), group.display_name.clone())
                 .description(format!("@{}", group.name))
@@ -416,53 +391,16 @@ impl Render for UserGroupsView {
     }
 }
 
-/// Words `@name` can't be: they already mention the channel.
-const RESERVED: [&str; 3] = ["all", "channel", "here"];
-/// The server's limit on a group's name and `@name`.
-const MAX_NAME: usize = 64;
-
-/// A group's `@name` from its name: lowercase, with a dash for each run of
-/// other characters, as the webapp suggests one.
-pub fn handle_for(name: &str) -> String {
-    let mut handle = String::new();
-    for c in name.trim().chars().flat_map(char::to_lowercase) {
-        if c.is_ascii_alphanumeric() || c == '.' || c == '_' {
-            handle.push(c);
-        } else if !handle.ends_with('-') && !handle.is_empty() {
-            handle.push('-');
-        }
-    }
-    handle
-        .trim_end_matches('-')
-        .chars()
-        .take(MAX_NAME)
-        .collect()
-}
-
 /// Why `handle` can't be the `@name` of the group `group_id` (`None` for a
 /// new one), or `None` when it can.
-pub fn handle_problem(
-    handle: &str,
-    group_id: Option<&str>,
-    groups: &[Group],
-) -> Option<SharedString> {
-    if handle.is_empty() {
-        return Some(t!("group-editor-handle-empty"));
-    }
-    if handle.chars().count() > MAX_NAME {
-        return Some(t!("group-editor-too-long", max = MAX_NAME));
-    }
-    let allowed = |c: char| c.is_ascii_lowercase() || c.is_ascii_digit() || "._-".contains(c);
-    if !handle.chars().all(allowed) {
-        return Some(t!("group-editor-handle-characters"));
-    }
-    let taken = groups
-        .iter()
-        .any(|group| group.name == handle && Some(group.id.as_str()) != group_id);
-    if RESERVED.contains(&handle) || taken {
-        return Some(t!("group-editor-handle-taken", handle = handle));
-    }
-    None
+fn handle_problem(handle: &str, group_id: Option<&str>, groups: &[Group]) -> Option<SharedString> {
+    let problem = matty_sync::groups::handle_problem(handle, group_id, groups)?;
+    Some(match problem {
+        HandleProblem::Empty => t!("group-editor-handle-empty"),
+        HandleProblem::TooLong => t!("group-editor-too-long", max = MAX_NAME),
+        HandleProblem::Characters => t!("group-editor-handle-characters"),
+        HandleProblem::Taken => t!("group-editor-handle-taken", handle = handle),
+    })
 }
 
 /// Makes a custom group, or changes one: its name, `@name` and people, or
@@ -935,24 +873,6 @@ mod tests {
     }
 
     #[test]
-    fn only_archived_custom_groups_can_be_restored() {
-        let archived = |source: &str, delete_at: i64| Group {
-            source: source.into(),
-            delete_at,
-            ..group("book-club", "Book club")
-        };
-        let groups = [
-            archived("custom", 5),
-            archived("ldap", 5),
-            archived("custom", 0),
-        ];
-        let found = groups_archived(&groups);
-        assert_eq!(found.len(), 1);
-        assert_eq!(found[0].source, "custom");
-        assert_ne!(found[0].delete_at, 0);
-    }
-
-    #[test]
     fn groups_match_by_handle_first_then_by_name() {
         let groups = [
             group("oncall", "On-call"),
@@ -970,25 +890,5 @@ mod tests {
         assert_eq!(values("team"), ["@design-team"]);
         assert!(values("zzz").is_empty());
         assert_eq!(suggestions(&groups, "", 2).len(), 2);
-    }
-
-    #[test]
-    fn a_name_suggests_its_handle() {
-        assert_eq!(handle_for("Design team"), "design-team");
-        assert_eq!(handle_for("  QA & Release  "), "qa-release");
-        assert_eq!(handle_for("On-call (EU)"), "on-call-eu");
-        assert_eq!(handle_for("ops_2.0"), "ops_2.0");
-    }
-
-    #[test]
-    fn handles_must_be_free_and_plain() {
-        let groups = [group("developers", "Developers")];
-        assert!(handle_problem("qa", None, &groups).is_none());
-        assert!(handle_problem("", None, &groups).is_some());
-        assert!(handle_problem("Dev Team", None, &groups).is_some());
-        assert!(handle_problem("here", None, &groups).is_some());
-        assert!(handle_problem("developers", None, &groups).is_some());
-        // A group keeps its own handle when renamed.
-        assert!(handle_problem("developers", Some("developers-id"), &groups).is_none());
     }
 }

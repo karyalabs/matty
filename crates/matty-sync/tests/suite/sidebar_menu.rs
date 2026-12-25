@@ -4,8 +4,9 @@
 use crate::common::{
     self, ME, connected, made, next, on, saved_preferences, sent, server, until, wait_for,
 };
-use matty_api::models::Preference;
-use matty_api::ws::WsEvent;
+use matty_api::models::{Post, Preference};
+use matty_api::ws::{Posted, WsEvent};
+use matty_store::sidebar::SidebarSection;
 use matty_sync::{ChangeSet, Command, Request};
 use serde_json::{Value, json};
 use wiremock::MockServer;
@@ -78,6 +79,53 @@ async fn closing_a_conversation_hides_it_and_tells_the_server() {
             ("favorite_channel".into(), "c1".into(), "true".into()),
         ]
     );
+
+    // A new message brings it back, unread.
+    let listed = |sections: &[SidebarSection]| -> Vec<i64> {
+        let channels = sections.iter().flat_map(|section| &section.channels);
+        channels
+            .filter(|channel| channel.id == "d1")
+            .map(|channel| channel.unreads.messages)
+            .collect()
+    };
+    let message = |id: &str| {
+        Command::Event(Box::new(WsEvent::Posted(Box::new(Posted {
+            post: Post {
+                id: id.into(),
+                channel_id: "d1".into(),
+                user_id: "ada".into(),
+                ..Post::default()
+            },
+            channel_type: "D".into(),
+            ..Posted::default()
+        }))))
+    };
+    sync.send(message("p1"));
+    wait_for!(changes, ChangeSet::Sidebar { sections, .. } if listed(&sections) == [1]);
+
+    // Opening it shows it for good, as in the web app, not only until read.
+    sync.send(Command::OpenChannel {
+        channel_id: "d1".into(),
+    });
+    sync.send(Command::ViewChannel {
+        channel_id: "d1".into(),
+        prev_channel_id: String::new(),
+    });
+    wait_for!(changes, ChangeSet::Sidebar { sections, .. } if listed(&sections) == [0]);
+    until(async || saved_preferences(&server).await.len() == 3).await;
+    let shown = &saved_preferences(&server).await[2];
+    assert_eq!(
+        (&shown["category"], &shown["name"], &shown["value"]),
+        (&json!("direct_channel_show"), &json!("ada"), &json!("true"))
+    );
+
+    // It closes while on screen and with a message unread too.
+    sync.send(message("p2"));
+    wait_for!(changes, ChangeSet::Sidebar { sections, .. } if listed(&sections) == [1]);
+    sync.send(Command::CloseDirect {
+        channel_id: "d1".into(),
+    });
+    wait_for!(changes, ChangeSet::Sidebar { sections, .. } if listed(&sections).is_empty());
 }
 
 /// The server moves a favorite to its category and says so only with the
@@ -144,6 +192,40 @@ async fn choosing_collapsed_threads_tells_the_server_and_the_window() {
     assert_eq!(saved[0]["category"], "display_settings");
     assert_eq!(saved[0]["name"], "collapsed_reply_threads");
     assert_eq!(saved[0]["value"], "on");
+}
+
+/// A channel read before collapsed reply threads went off has none of its
+/// replies here, so it is read again when it opens next.
+#[tokio::test(flavor = "multi_thread")]
+async fn a_channel_seen_with_collapsed_threads_gets_its_replies_without_them() {
+    let server = common::server_with_config(json!({"CollapsedThreads": "default_on"})).await;
+    on(&server, "PUT", format!("users/{ME}/preferences"))
+        .answer(json!({"status": "OK"}))
+        .await;
+    let (sync, changes) = connected(&server).await;
+    let reads = async || common::times_asked(&server, "/channels/c1/posts/unread").await;
+    let open = || {
+        sync.send(Command::OpenChannel {
+            channel_id: "c1".into(),
+        });
+    };
+    let close = || {
+        sync.send(Command::CloseChannel {
+            channel_id: "c1".into(),
+        });
+    };
+    open();
+    assert!(until(async || reads().await > 0).await);
+    let before = reads().await;
+    close();
+    sync.send(Command::SetCollapsedThreads { on: false });
+    next(&changes, |c| {
+        matches!(c, ChangeSet::CollapsedThreads(false))
+    })
+    .await;
+    assert_eq!(reads().await, before);
+    open();
+    assert!(until(async || reads().await > before).await);
 }
 
 /// The categories requests the server received, as (method, path, body),
@@ -593,4 +675,33 @@ async fn a_category_sorts_as_its_sort_menu_picks() {
     assert_eq!(sorted["id"], "dms");
     assert_eq!(sorted["sorting"], "alpha");
     assert_eq!(sorted["channel_ids"], json!(["d1", "d2"]));
+}
+
+#[tokio::test(flavor = "multi_thread")]
+async fn a_category_is_closed_and_opened_on_the_server_too() {
+    let server = server().await;
+    on(&server, "GET", "users/me/teams/t1/channels/categories")
+        .instead(json!({
+            "categories": [
+                {"id": "dms", "team_id": "t1", "type": "direct_messages", "display_name": "DMs",
+                 "sorting": "recent", "channel_ids": ["d1", "d2"]}
+            ],
+            "order": ["dms"]
+        }))
+        .await;
+    on(&server, "PUT", "users/me/teams/t1/channels/categories")
+        .answer(json!([]))
+        .await;
+    let (sync, _changes) = connected(&server).await;
+
+    for collapsed in [true, false] {
+        sync.send(Command::CollapseCategory {
+            category_id: "dms".into(),
+            collapsed,
+        });
+    }
+    let sent = category_requests(&server, 2).await;
+    let closed: Vec<_> = sent.iter().map(|put| &put.2[0]["collapsed"]).collect();
+    assert_eq!(closed, [&json!(true), &json!(false)]);
+    assert_eq!(sent[0].2[0]["channel_ids"], json!(["d1", "d2"]));
 }

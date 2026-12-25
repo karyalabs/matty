@@ -1,17 +1,24 @@
 import 'package:flutter/foundation.dart';
 import 'package:flutter/gestures.dart';
+import 'package:flutter/semantics.dart';
 import 'package:flutter/services.dart';
 import 'package:lucide_icons_flutter/lucide_icons.dart';
 import 'package:material_ui/material_ui.dart';
 
+import 'channels.dart';
 import 'core.dart';
 import 'dates.dart';
 import 'emoji.dart';
 import 'files.dart';
+import 'flag.dart';
+import 'forward.dart';
 import 'links.dart';
+import 'lists.dart';
 import 'parts.dart';
+import 'priority.dart';
 import 'src/rust/api/actions.dart' as rust;
 import 'src/rust/api/rows.dart';
+import 'versions.dart';
 
 /// One message. Holding it opens its menu.
 class const Message(
@@ -29,16 +36,37 @@ class const Message(
     final colors = ColorScheme.of(context);
     final text = TextTheme.of(context);
     final quiet = text.bodySmall!.copyWith(color: colors.onSurfaceVariant);
-    return InkWell(
+    final display = Core.of(context).me?.display;
+    // Large text leaves no room for more than the name.
+    final roomy = MediaQuery.textScalerOf(context).scale(16) < 24;
+    final time = Moment(post.createdAt).time(context);
+    final name = _author(
+      context,
+      Text(
+        post.author,
+        overflow: .ellipsis,
+        style: text.bodyLarge!.copyWith(fontWeight: .w600),
+      ),
+    );
+    final marks = [
+      if (post.bot) const BotTag(),
+      Text(time, style: quiet),
+      if (post.saved)
+        Icon(LucideIcons.bookmark, size: 14, color: colors.primary, semanticLabel: 'Saved'),
+      if (post.pinned)
+        Icon(LucideIcons.pin, size: 14, color: colors.onSurfaceVariant, semanticLabel: 'Pinned'),
+    ];
+    void menu() => showMessageMenu(
+      context,
+      post,
+      onOpenThread: onOpenThread,
+      onEdit: onEdit,
+      onDelete: onDelete,
+    );
+    final message = InkWell(
       onLongPress: () {
         HapticFeedback.mediumImpact();
-        showMessageMenu(
-          context,
-          post,
-          onOpenThread: onOpenThread,
-          onEdit: onEdit,
-          onDelete: onDelete,
-        );
+        menu();
       },
       child: Opacity(
         opacity: post.sending ? .5 : 1,
@@ -49,111 +77,210 @@ class const Message(
             spacing: 10,
             children: [
               if (showsAuthor)
-                Avatar(userId: post.userId, name: post.author)
+                _author(
+                  context,
+                  Avatar(userId: post.userId, name: post.author, webhook: post.webhook),
+                )
               else
                 const SizedBox(width: 36),
               Expanded(
                 child: Column(
                   crossAxisAlignment: .start,
                   children: [
-                    if (showsAuthor)
-                      Row(
-                        crossAxisAlignment: .baseline,
-                        textBaseline: .alphabetic,
-                        spacing: 8,
-                        children: [
-                          Flexible(
-                            child: Text(
-                              post.author,
-                              overflow: .ellipsis,
-                              style: text.bodyLarge!.copyWith(fontWeight: .w600),
-                            ),
-                          ),
-                          Text(Moment(post.createdAt).time(context), style: quiet),
-                          if (post.saved)
-                            Icon(
-                              LucideIcons.bookmark,
-                              size: 14,
-                              color: colors.primary,
-                              semanticLabel: 'Saved',
-                            ),
-                          if (post.pinned)
-                            Icon(
-                              LucideIcons.pin,
-                              size: 14,
-                              color: colors.onSurfaceVariant,
-                              semanticLabel: 'Pinned',
-                            ),
-                        ],
-                      ),
-                    DefaultTextStyle.merge(
-                      style: text.bodyLarge!.copyWith(
-                        color: post.system ? colors.onSurfaceVariant : null,
-                      ),
-                      child: Blocks(post.blocks),
-                    ),
-                    if (post.edited) Text('Edited', style: quiet),
-                    for (final (index, image) in post.images.indexed)
-                      AttachedImage(
-                        image,
-                        onTap: () => Navigator.push(
-                          context,
-                          MaterialPageRoute<void>(
-                            fullscreenDialog: true,
-                            builder: (_) => ImageScreen(post.images, index),
-                          ),
-                        ),
-                      ),
-                    for (final file in post.files) AttachedFile(file),
-                    for (final card in post.cards) IntegrationCard(card),
-                    if (post.preview case final preview?) LinkPreview(preview),
-                    if (post.failed case final reason?)
-                      Row(
-                        spacing: 8,
-                        children: [
-                          Expanded(
-                            child: Text(
-                              'Not sent. $reason',
-                              style: text.bodySmall!.copyWith(color: colors.error),
-                            ),
-                          ),
-                          TextButton(
-                            onPressed: () => rust.retryMessage(postId: post.id),
-                            child: const Text('Try again'),
-                          ),
-                        ],
-                      ),
-                    if (post.reactions.isNotEmpty)
-                      Wrap(
-                        spacing: 6,
-                        children: [for (final chip in post.reactions) Reaction(chip, post: post)],
-                      ),
-                    if (onOpenThread != null && post.replies > 0)
+                    if (post.replyTo case final root?)
                       Semantics(
                         container: true,
                         button: true,
                         child: InkWell(
                           onTap: onOpenThread,
                           child: Container(
-                            constraints: const BoxConstraints(minHeight: 40),
+                            constraints: const BoxConstraints(minHeight: 44),
                             alignment: .centerLeft,
                             child: Text.rich(
                               TextSpan(
-                                text: post.replies == 1 ? '1 reply' : '${post.replies} replies',
-                                style: text.labelLarge!.copyWith(color: colors.primary),
                                 children: [
-                                  if (post.lastReplyAt > 0)
-                                    TextSpan(
-                                      text:
-                                          '  Last reply ${Moment(post.lastReplyAt).short(context)}',
-                                      style: quiet,
-                                    ),
+                                  const TextSpan(text: 'Replied to '),
+                                  if (root.bot) BotTag.span,
+                                  TextSpan(
+                                    text:
+                                        '${root.author}: '
+                                        '${root.text.isEmpty ? 'Attachment' : root.text}',
+                                  ),
                                 ],
                               ),
+                              maxLines: 1,
+                              overflow: .ellipsis,
+                              style: quiet,
                             ),
                           ),
                         ),
                       ),
+                    if (showsAuthor && roomy)
+                      Row(
+                        crossAxisAlignment: .baseline,
+                        textBaseline: .alphabetic,
+                        spacing: 8,
+                        children: [
+                          Flexible(child: name),
+                          ...marks,
+                        ],
+                      )
+                    else if (showsAuthor) ...[
+                      name,
+                      Wrap(spacing: 8, crossAxisAlignment: .center, children: marks),
+                    ],
+                    if (post.hidden case final why?)
+                      InkWell(
+                        onTap: () => rust.showHidden(postId: post.id),
+                        child: Padding(
+                          padding: const .symmetric(vertical: 6),
+                          child: Text.rich(
+                            TextSpan(
+                              text: switch (why) {
+                                .person => 'Message from someone you hid. ',
+                                .word => 'Message with a muted word. ',
+                              },
+                              children: [
+                                TextSpan(
+                                  text: 'Show',
+                                  style: TextStyle(color: colors.primary, fontWeight: .w600),
+                                ),
+                              ],
+                            ),
+                            style: quiet,
+                          ),
+                        ),
+                      )
+                    else ...[
+                      if (post.autoReply) const AutoReplyTag(),
+                      if (post.priority case final priority?) PriorityTag(priority),
+                      if (post.aiGenerated case final by?)
+                        Row(
+                          spacing: 6,
+                          children: [
+                            Icon(LucideIcons.sparkles, size: 14, color: colors.onSurfaceVariant),
+                            Expanded(
+                              child: Text(
+                                by.isEmpty ? 'AI-generated' : 'AI-generated, posted by @$by',
+                                style: quiet,
+                              ),
+                            ),
+                          ],
+                        ),
+                      DefaultTextStyle.merge(
+                        style: text.bodyLarge!.copyWith(
+                          color: post.system ? colors.onSurfaceVariant : null,
+                        ),
+                        child: Blocks(post.blocks),
+                      ),
+                      if (post.edited)
+                        // The menu has it too, for those who cannot hit this.
+                        GestureDetector(
+                          excludeFromSemantics: true,
+                          onTap: post.hasVersions ? () => openVersions(context, post) : null,
+                          child: Padding(
+                            padding: const .only(right: 24),
+                            child: Text('Edited', style: quiet),
+                          ),
+                        ),
+                      for (final (index, image) in post.images.indexed)
+                        AttachedImage(
+                          image,
+                          onTap: () => Navigator.push(
+                            context,
+                            MaterialPageRoute<void>(
+                              fullscreenDialog: true,
+                              builder: (_) => ImageScreen(post.images, index),
+                            ),
+                          ),
+                        ),
+                      for (final file in post.files) AttachedFile(file),
+                      for (final card in post.cards) IntegrationCard(card, post: post),
+                      if (post.preview case final preview?)
+                        // A quoted message is no link to another page.
+                        if (preview is! Preview_Quote && (display?.collapsePreviews ?? false))
+                          ClosedPreview(preview)
+                        else
+                          LinkPreview(preview),
+                      if (post.acks case final acks?) _Acknowledgements(acks, post: post),
+                      if (post.failed case final reason?)
+                        Row(
+                          spacing: 8,
+                          children: [
+                            Expanded(
+                              child: Text(
+                                'Not sent. $reason',
+                                style: text.bodySmall!.copyWith(color: colors.error),
+                              ),
+                            ),
+                            TextButton(
+                              onPressed: () => rust.retryMessage(postId: post.id),
+                              child: const Text('Try again'),
+                            ),
+                          ],
+                        ),
+                      if (post.toAdd.isNotEmpty)
+                        Row(
+                          spacing: 8,
+                          children: [
+                            Expanded(
+                              child: Text(
+                                'People you add can read all of the channel’s messages.',
+                                style: quiet,
+                              ),
+                            ),
+                            TextButton(
+                              onPressed: () {
+                                rust.addMentioned(postId: post.id);
+                                Core.read(context).dismiss(post.id);
+                              },
+                              child: const Text('Add'),
+                            ),
+                          ],
+                        ),
+                      if (post.private)
+                        Row(
+                          spacing: 8,
+                          children: [
+                            Expanded(child: Text('Only visible to you', style: quiet)),
+                            TextButton(
+                              onPressed: () => Core.read(context).dismiss(post.id),
+                              child: const Text('Dismiss'),
+                            ),
+                          ],
+                        ),
+                      if (post.reactions.isNotEmpty)
+                        Wrap(
+                          spacing: 6,
+                          children: [for (final chip in post.reactions) Reaction(chip, post: post)],
+                        ),
+                      if (onOpenThread != null && post.replies > 0)
+                        Semantics(
+                          container: true,
+                          button: true,
+                          child: InkWell(
+                            onTap: onOpenThread,
+                            child: Container(
+                              constraints: const BoxConstraints(minHeight: 44),
+                              alignment: .centerLeft,
+                              child: Text.rich(
+                                TextSpan(
+                                  text: post.replies == 1 ? '1 reply' : '${post.replies} replies',
+                                  style: text.labelLarge!.copyWith(color: colors.primary),
+                                  children: [
+                                    if (post.lastReplyAt > 0)
+                                      TextSpan(
+                                        text:
+                                            '  Last reply ${Moment(post.lastReplyAt).short(context)}',
+                                        style: quiet,
+                                      ),
+                                  ],
+                                ),
+                              ),
+                            ),
+                          ),
+                        ),
+                    ],
                   ],
                 ),
               ),
@@ -162,8 +289,193 @@ class const Message(
         ),
       ),
     );
+    // The eye has the name above for a message that follows another, and a
+    // finger can hold it.
+    return Semantics(
+      container: true,
+      label: switch (showsAuthor) {
+        true => null,
+        false when post.author.isEmpty => time,
+        false => '${post.author}, $time',
+      },
+      customSemanticsActions: {const CustomSemanticsAction(label: 'Message actions'): menu},
+      child: message,
+    );
+  }
+
+  /// The picture or the name of who wrote it, which says more about them. A
+  /// screen reader has that in the menu.
+  Widget _author(BuildContext context, Widget child) => GestureDetector(
+    excludeFromSemantics: true,
+    onTap: switch (post) {
+      PostRow(webhook: _?) => () => showWebhook(context, post),
+      PostRow(system: false, mine: false) => () => showAuthor(context, post),
+      _ => null,
+    },
+    child: child,
+  );
+}
+
+/// Who wrote a message, once the phone knows them.
+void showAuthor(BuildContext context, PostRow post) {
+  if (rust.people(userIds: [post.userId]) case [final person]) showPerson(context, person);
+}
+
+/// Under a message that asks for it: a button to acknowledge it, and who did.
+class const _Acknowledgements(final Acknowledgements acks, {required final PostRow post})
+    extends StatelessWidget {
+  @override
+  Widget build(BuildContext context) {
+    final colors = ColorScheme.of(context);
+    final quiet = TextTheme.of(context).bodySmall!.copyWith(color: colors.onSurfaceVariant);
+    final others = acks.by.length - (acks.mine ? 1 : 0);
+    final done = switch (acks.mine) {
+      true when others == 0 => 'Acknowledged by you',
+      true => 'Acknowledged by you and $others other${others == 1 ? '' : 's'}',
+      false => 'Acknowledged by $others ${others == 1 ? 'person' : 'people'}',
+    };
+    final Acknowledgements(:waiting) = acks;
+    final more = waiting.length - 3;
+    return Column(
+      crossAxisAlignment: .start,
+      children: [
+        // The count goes below the button only when text is large.
+        Wrap(
+          spacing: 12,
+          crossAxisAlignment: .center,
+          children: [
+            if (acks.canAcknowledge)
+              Padding(
+                padding: const .symmetric(vertical: 4),
+                child: OutlinedButton.icon(
+                  onPressed: () {
+                    HapticFeedback.selectionClick();
+                    rust.acknowledge(postId: post.id, acknowledged: true);
+                  },
+                  icon: const Icon(LucideIcons.check, size: 20),
+                  label: const Text('Acknowledge'),
+                ),
+              ),
+            if (acks.by.isNotEmpty)
+              Semantics(
+                button: true,
+                child: InkWell(
+                  onTap: () => _showAcknowledgements(context, post.id, acks),
+                  child: ConstrainedBox(
+                    constraints: const BoxConstraints(minHeight: 44),
+                    child: Row(
+                      mainAxisSize: .min,
+                      spacing: 6,
+                      children: [
+                        if (acks.mine)
+                          Icon(LucideIcons.circleCheck, size: 20, color: colors.primary),
+                        Flexible(
+                          child: Text(
+                            // There is no room for more beside the button.
+                            acks.canAcknowledge ? '$others acknowledged' : done,
+                            semanticsLabel: done,
+                            style: quiet,
+                          ),
+                        ),
+                      ],
+                    ),
+                  ),
+                ),
+              ),
+          ],
+        ),
+        if (waiting.isNotEmpty)
+          Text(
+            'Waiting for ${waiting.take(3).join(', ')}${more > 0 ? ' and $more more' : ''}',
+            style: quiet,
+          )
+        else if (post.mine && acks.by.isEmpty)
+          Text('You asked for acknowledgements. There are none yet.', style: quiet),
+      ],
+    );
   }
 }
+
+/// Who acknowledged a message. The user can take theirs back for a while.
+Future<void> _showAcknowledgements(BuildContext context, String postId, Acknowledgements acks) {
+  final people = rust.people(userIds: acks.by);
+  return showModalBottomSheet<void>(
+    context: context,
+    useSafeArea: true,
+    isScrollControlled: true,
+    sheetAnimationStyle: MediaQuery.reduceMotionOf(context) ? .noAnimation : null,
+    builder: (context) => SafeArea(
+      child: Column(
+        mainAxisSize: .min,
+        children: [
+          const SheetHandle(),
+          Semantics(
+            header: true,
+            child: Text('Acknowledged by', style: TextTheme.of(context).titleMedium),
+          ),
+          Flexible(
+            child: ListView.builder(
+              shrinkWrap: true,
+              itemCount: people.length,
+              itemBuilder: (_, index) => PersonTile(people[index]),
+            ),
+          ),
+          if (DateTime.now().millisecondsSinceEpoch < acks.undoUntil) ...[
+            const Divider(),
+            SheetAction(
+              LucideIcons.undo2,
+              'Remove your acknowledgement',
+              onTap: () {
+                Navigator.pop(context);
+                rust.acknowledge(postId: postId, acknowledged: false);
+              },
+            ),
+          ],
+        ],
+      ),
+    ),
+  );
+}
+
+/// Who made the integration that posted a message. Its maker did not write it,
+/// so there is no way to them from here.
+Future<void> showWebhook(BuildContext context, PostRow post) => showModalBottomSheet<void>(
+  context: context,
+  useSafeArea: true,
+  isScrollControlled: true,
+  sheetAnimationStyle: MediaQuery.reduceMotionOf(context) ? .noAnimation : null,
+  builder: (context) {
+    final text = TextTheme.of(context);
+    final webhook = post.webhook!;
+    return SafeArea(
+      child: SingleChildScrollView(
+        padding: const .only(bottom: 16),
+        child: Column(
+          mainAxisSize: .min,
+          children: [
+            const SheetHandle(),
+            ListTile(
+              minTileHeight: 60,
+              leading: Avatar(userId: post.userId, name: post.author, webhook: webhook, size: 40),
+              title: Row(
+                spacing: 8,
+                children: [
+                  Flexible(child: Text(post.author, style: text.bodyLarge)),
+                  const BotTag(),
+                ],
+              ),
+              subtitle: Text(
+                webhook.madeBy.isEmpty
+                    ? 'An integration posted this.'
+                    : 'An integration made by @${webhook.madeBy} posted this.',
+              ),
+            ),
+          ],
+        ),
+      ),
+    );
+  },
+);
 
 /// An emoji under a message. A tap adds the user's own, or takes it back.
 class const Reaction(final ReactionChip chip, {super.key, required final PostRow post})
@@ -173,19 +485,21 @@ class const Reaction(final ReactionChip chip, {super.key, required final PostRow
     final colors = ColorScheme.of(context);
     final scaler = MediaQuery.textScalerOf(context);
     final picture = chip.custom ? Core.of(context).customEmoji[chip.name] : null;
+    final onTap = post.canReact
+        ? () {
+            HapticFeedback.selectionClick();
+            rust.toggleReaction(postId: post.id, name: chip.name);
+          }
+        : null;
     return Semantics(
       container: true,
       button: post.canReact,
       selected: chip.mine,
+      onTap: onTap,
       label: '${chip.name.replaceAll('_', ' ')}, ${chip.count}',
       excludeSemantics: true,
       child: InkWell(
-        onTap: post.canReact
-            ? () {
-                HapticFeedback.selectionClick();
-                rust.toggleReaction(postId: post.id, name: chip.name);
-              }
-            : null,
+        onTap: onTap,
         child: Padding(
           padding: const .symmetric(vertical: 7),
           child: Container(
@@ -320,11 +634,11 @@ class const Blocks(final List<RichBlock> blocks, {super.key}) extends StatelessW
       RichBlock_Pictures(:final pictures) => Wrap(
         spacing: 8,
         children: [
-          for (final (index, WrittenPicture(:image, :url)) in pictures.indexed)
+          for (final (index, WrittenPicture(:image, :url, :disguise)) in pictures.indexed)
             AttachedImage(
               image,
               onTap: () => url != null
-                  ? followLink(context, url, disguise: null)
+                  ? followLink(context, url, disguise: disguise)
                   : Navigator.push(
                       context,
                       MaterialPageRoute<void>(
@@ -342,7 +656,7 @@ class const Blocks(final List<RichBlock> blocks, {super.key}) extends StatelessW
 }
 
 final _emoji = RegExp(
-  // The lint does not know Unicode properties; `test/app_test.dart` runs this.
+  // The lint does not know Unicode properties.
   // ignore: valid_regexps
   r'(?:\p{Regional_Indicator}{2}|(?:\p{Emoji_Presentation}|\p{Emoji}(?=\ufe0f|\p{Emoji_Modifier}))'
   r'(?:\p{Emoji_Modifier}|\ufe0f|\u20e3|\u200d\p{Emoji})*)+',
@@ -450,7 +764,7 @@ class _SpanTextState extends State<SpanText> {
 /// Asks when the server should remind the user of a message.
 Future<void> remind(BuildContext context, String postId) async {
   final now = DateTime.now();
-  final picked = await pickOne<DateTime?>(
+  final at = await pickMoment(
     context,
     title: 'Remind me',
     choices: [
@@ -461,16 +775,11 @@ Future<void> remind(BuildContext context, String postId) async {
         DateTime(now.year, now.month, now.day + 1, 9),
         'Tomorrow at ${const TimeOfDay(hour: 9, minute: 0).format(context)}',
       ),
-      (_another, 'Another time'),
     ],
   );
-  if (picked == null || !context.mounted) return;
-  final at = picked == _another ? await pickTime(context, title: 'Remind me') : picked;
   if (at == null) return;
   rust.remindMe(postId: postId, at: at.millisecondsSinceEpoch ~/ 1000);
 }
-
-final _another = DateTime(0);
 
 const _quick = [
   ('👍', '+1'),
@@ -494,10 +803,16 @@ Future<void> showMessageMenu(
   sheetAnimationStyle: MediaQuery.reduceMotionOf(screen) ? .noAnimation : null,
   builder: (context) {
     final colors = ColorScheme.of(context);
-    final sent = !post.sending && post.failed == null;
+    final sent = !post.sending && post.failed == null && !post.private;
     void close(VoidCallback then) {
       Navigator.pop(context);
       then();
+    }
+
+    void flag() {
+      final form = rust.flagForm();
+      if (form == null) return;
+      Navigator.push(screen, MaterialPageRoute<void>(builder: (_) => FlagScreen(post, form)));
     }
 
     void copy(String text, String done) {
@@ -511,7 +826,7 @@ Future<void> showMessageMenu(
           mainAxisSize: .min,
           children: [
             const SheetHandle(),
-            if (sent && post.canReact)
+            if (sent && post.canReactAnew)
               Padding(
                 padding: const .fromLTRB(16, 6, 16, 12),
                 child: Row(
@@ -550,13 +865,22 @@ Future<void> showMessageMenu(
                   ],
                 ),
               ),
-            if (sent && post.canReact) const Divider(),
+            if (sent && post.canReactAnew) const Divider(),
             for (final (icon, label, act) in [
               if (post.failed != null)
                 (LucideIcons.rotateCw, 'Try again', () => rust.retryMessage(postId: post.id)),
               if (sent && onOpenThread != null)
                 (LucideIcons.reply, 'Reply in thread', onOpenThread),
+              if (sent) (LucideIcons.forward, 'Forward', () => forwardMessage(screen, post.id)),
               if (post.canEdit) (LucideIcons.pencil, 'Edit message', onEdit),
+              if (post.hasVersions)
+                (LucideIcons.history, 'View edit history', () => openVersions(screen, post)),
+              if (post.canRemovePreview)
+                (
+                  LucideIcons.unlink,
+                  'Remove link preview',
+                  () => rust.removeLinkPreview(postId: post.id),
+                ),
               if (sent)
                 (
                   post.saved ? LucideIcons.bookmarkMinus : LucideIcons.bookmark,
@@ -582,9 +906,21 @@ Future<void> showMessageMenu(
                   post.pinned ? 'Unpin from channel' : 'Pin to channel',
                   () => rust.setPinned(postId: post.id, pinned: !post.pinned),
                 ),
+              if (post.webhook == null && !post.mine && !post.system && !post.private)
+                (LucideIcons.user, 'View profile', () => showAuthor(screen, post)),
+              if (post.webhook != null)
+                (LucideIcons.webhook, 'About this integration', () => showWebhook(screen, post)),
+              if (post.private)
+                (LucideIcons.x, 'Dismiss', () => Core.read(screen).dismiss(post.id)),
               if (post.canDelete) (LucideIcons.trash2, 'Delete message', onDelete),
+              if (post.canFlag) (LucideIcons.triangleAlert, 'Quarantine for Review', flag),
             ])
-              SheetAction(icon, label, danger: act == onDelete, onTap: () => close(act)),
+              SheetAction(
+                icon,
+                label,
+                danger: act == onDelete || act == flag,
+                onTap: () => close(act),
+              ),
           ],
         ),
       ),

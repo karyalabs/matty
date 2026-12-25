@@ -1,5 +1,5 @@
 diff --git a/crates/gpui/src/elements/div.rs b/crates/gpui/src/elements/div.rs
-index 87fb0a9dcef23c5addb3f52f545565ad293efc18..0faf6c82349d49d54015d112512aac7235871e26 100644
+index 87fb0a9dcef23c5addb3f52f545565ad293efc18..9a2c681b0a8149159e7c4121dd15f62cec9f060d 100644
 --- a/crates/gpui/src/elements/div.rs
 +++ b/crates/gpui/src/elements/div.rs
 @@ -2040,7 +2040,7 @@ impl Element for Div {
@@ -164,90 +164,54 @@ index 87fb0a9dcef23c5addb3f52f545565ad293efc18..0faf6c82349d49d54015d112512aac72
              },
          )
      }
-@@ -2635,7 +2701,81 @@ impl Interactivity {
+@@ -2635,7 +2701,45 @@ impl Interactivity {
                  let mut element_state =
                      element_state.map(|element_state| element_state.unwrap_or_default());
  
 -                let style = self.compute_style_internal(hitbox, element_state.as_mut(), window, cx);
-+                let cached_style = self.cached_style.take();
-+                let current_hover = if !cx.has_active_drag() {
-+                    if let Some(cached) = cached_style.as_ref() {
-+                        let is_hovered = if let Some(hover_style) = self.hover_style.as_ref() {
-+                            let _ = hover_style;
-+                            if let Some(hitbox) = hitbox {
-+                                hitbox.is_hovered(window) && !window.last_input_was_touch()
-+                            } else if let Some(element_state) = element_state.as_ref() {
-+                                element_state
-+                                    .hover_state
-+                                    .as_ref()
-+                                    .map(|state| state.borrow().element)
-+                                    .unwrap_or(false)
-+                                    && !window.last_input_was_touch()
-+                            } else {
-+                                false
-+                            }
-+                        } else {
-+                            false
-+                        };
-+                        let is_group_hovered =
-+                            if let Some(group_hover) = self.group_hover_style.as_ref() {
-+                                if let Some(group_hitbox_id) =
-+                                    GroupHitboxes::get(&group_hover.group, cx)
-+                                {
-+                                    group_hitbox_id.is_hovered(window)
-+                                        && !window.last_input_was_touch()
-+                                } else if let Some(element_state) = element_state.as_ref() {
-+                                    element_state
-+                                        .hover_state
-+                                        .as_ref()
-+                                        .map(|state| state.borrow().group)
-+                                        .unwrap_or(false)
-+                                        && !window.last_input_was_touch()
-+                                } else {
-+                                    false
-+                                }
-+                            } else {
-+                                false
-+                            };
-+                        let (is_active, is_group_active) =
-+                            if self.active_style.is_some() || self.group_active_style.is_some() {
-+                                element_state
-+                                    .as_ref()
-+                                    .and_then(|s| s.clicked_state.as_ref())
-+                                    .map(|c| {
-+                                        let c = c.borrow();
-+                                        (c.element, c.group)
-+                                    })
-+                                    .unwrap_or((false, false))
-+                            } else {
-+                                (false, false)
-+                            };
-+                        (cached.applied_hover == is_hovered
-+                            && cached.applied_group_hover == is_group_hovered
-+                            && cached.applied_active == is_active
-+                            && cached.applied_group_active == is_group_active)
-+                            .then_some(())
-+                    } else {
-+                        None
++                let cached_style = self.cached_style.take().filter(|cached| {
++                    if cx.has_active_drag() {
++                        return false;
 +                    }
-+                } else {
-+                    None
-+                };
-+                let cached_style = if current_hover.is_some() {
-+                    cached_style.unwrap()
-+                } else {
++                    let stored_hover = element_state
++                        .as_ref()
++                        .and_then(|state| state.hover_state.as_ref())
++                        .map(|state| *state.borrow())
++                        .unwrap_or_default();
++                    let is_hovered = self.hover_style.is_some()
++                        && hitbox.map_or(stored_hover.element, |hitbox| hitbox.is_hovered(window))
++                        && !window.last_input_was_touch();
++                    let is_group_hovered = self.group_hover_style.as_ref().is_some_and(|group| {
++                        GroupHitboxes::get(&group.group, cx)
++                            .map_or(stored_hover.group, |hitbox| hitbox.is_hovered(window))
++                            && !window.last_input_was_touch()
++                    });
++                    let has_active_style =
++                        self.active_style.is_some() || self.group_active_style.is_some();
++                    let clicked = element_state
++                        .as_ref()
++                        .filter(|_| has_active_style)
++                        .and_then(|state| state.clicked_state.as_ref())
++                        .map(|state| *state.borrow())
++                        .unwrap_or_default();
++                    cached.applied_hover == is_hovered
++                        && cached.applied_group_hover == is_group_hovered
++                        && cached.applied_active == clicked.element
++                        && cached.applied_group_active == clicked.group
++                });
++                let cached_style = cached_style.unwrap_or_else(|| {
 +                    CachedStyleBox::new(self.compute_style_with_flags(
 +                        hitbox,
 +                        element_state.as_mut(),
 +                        window,
 +                        cx,
 +                    ))
-+                };
++                });
 +                let style = &cached_style.style;
  
                  if let Some(hover_state) = element_state
                      .as_ref()
-@@ -2691,7 +2831,7 @@ impl Interactivity {
+@@ -2691,7 +2795,7 @@ impl Interactivity {
                                          if let Some(hitbox) = hitbox {
                                              #[cfg(debug_assertions)]
                                              self.paint_debug_info(
@@ -256,7 +220,7 @@ index 87fb0a9dcef23c5addb3f52f545565ad293efc18..0faf6c82349d49d54015d112512aac72
                                              );
  
                                              if let Some(drag) = cx.active_drag.as_ref() {
-@@ -2721,7 +2861,7 @@ impl Interactivity {
+@@ -2721,7 +2825,7 @@ impl Interactivity {
                                                  window,
                                                  cx,
                                              );
@@ -265,7 +229,7 @@ index 87fb0a9dcef23c5addb3f52f545565ad293efc18..0faf6c82349d49d54015d112512aac72
                                          }
  
                                          self.paint_keyboard_listeners(window, cx);
-@@ -2741,7 +2881,7 @@ impl Interactivity {
+@@ -2741,7 +2845,7 @@ impl Interactivity {
                                              }
                                          }
  
@@ -274,7 +238,7 @@ index 87fb0a9dcef23c5addb3f52f545565ad293efc18..0faf6c82349d49d54015d112512aac72
  
                                          if let Some(_hitbox) = hitbox {
                                              #[cfg(any(feature = "inspector", debug_assertions))]
-@@ -2823,7 +2963,7 @@ impl Interactivity {
+@@ -2823,7 +2927,7 @@ impl Interactivity {
  
                          let was_hovered = hitbox.is_hovered(window);
                          let current_view = window.current_view();
@@ -283,7 +247,7 @@ index 87fb0a9dcef23c5addb3f52f545565ad293efc18..0faf6c82349d49d54015d112512aac72
                              let hitbox = hitbox.clone();
                              move |_: &MouseMoveEvent, phase, window, cx| {
                                  if phase == DispatchPhase::Capture {
-@@ -2835,7 +2975,7 @@ impl Interactivity {
+@@ -2835,7 +2939,7 @@ impl Interactivity {
                              }
                          });
  
@@ -292,7 +256,7 @@ index 87fb0a9dcef23c5addb3f52f545565ad293efc18..0faf6c82349d49d54015d112512aac72
                              let hitbox = hitbox.clone();
                              move |e: &crate::MouseDownEvent, phase, window, cx| {
                                  if text_bounds.contains(&e.position)
-@@ -2981,14 +3121,17 @@ impl Interactivity {
+@@ -2981,14 +3085,17 @@ impl Interactivity {
              let hitbox = hitbox.clone();
              let current_view = window.current_view();
  
@@ -318,7 +282,7 @@ index 87fb0a9dcef23c5addb3f52f545565ad293efc18..0faf6c82349d49d54015d112512aac72
          }
  
          if let Some(group_hover) = self.group_hover_style.as_ref() {
-@@ -2999,18 +3142,21 @@ impl Interactivity {
+@@ -2999,18 +3106,21 @@ impl Interactivity {
                      .cloned();
                  let current_view = window.current_view();
  
@@ -351,7 +315,7 @@ index 87fb0a9dcef23c5addb3f52f545565ad293efc18..0faf6c82349d49d54015d112512aac72
              }
          }
  
-@@ -3024,7 +3170,7 @@ impl Interactivity {
+@@ -3024,7 +3134,7 @@ impl Interactivity {
  
          if !drop_listeners.is_empty() {
              let hitbox = hitbox.clone();
@@ -360,7 +324,7 @@ index 87fb0a9dcef23c5addb3f52f545565ad293efc18..0faf6c82349d49d54015d112512aac72
                  move |_: &MouseUpEvent, phase, window, cx| {
                      if let Some(drag) = &cx.active_drag
                          && phase == DispatchPhase::Bubble
-@@ -3080,7 +3226,7 @@ impl Interactivity {
+@@ -3080,7 +3190,7 @@ impl Interactivity {
                  // and cached views elsewhere in the window are kept.
                  let current_view = window.current_view();
  
@@ -369,7 +333,7 @@ index 87fb0a9dcef23c5addb3f52f545565ad293efc18..0faf6c82349d49d54015d112512aac72
                      let pending_mouse_down = pending_mouse_down.clone();
                      let hitbox = hitbox.clone();
                      let has_aux_click_listeners = !aux_click_listeners.is_empty();
-@@ -3095,7 +3241,7 @@ impl Interactivity {
+@@ -3095,7 +3205,7 @@ impl Interactivity {
                      }
                  });
  
@@ -378,7 +342,7 @@ index 87fb0a9dcef23c5addb3f52f545565ad293efc18..0faf6c82349d49d54015d112512aac72
                      let pending_mouse_down = pending_mouse_down.clone();
                      let hitbox = hitbox.clone();
                      move |event: &MouseMoveEvent, phase, window, cx| {
-@@ -3293,7 +3439,7 @@ impl Interactivity {
+@@ -3293,7 +3403,7 @@ impl Interactivity {
                      }
                  }
  
@@ -387,7 +351,7 @@ index 87fb0a9dcef23c5addb3f52f545565ad293efc18..0faf6c82349d49d54015d112512aac72
                      let update_hover = update_hover.clone();
                      let hitbox = hitbox.clone();
                      move |_: &MouseMoveEvent, phase, window, cx| {
-@@ -3308,11 +3454,14 @@ impl Interactivity {
+@@ -3308,11 +3418,14 @@ impl Interactivity {
  
                  // The pointer can leave the window without a final MouseMove, so also
                  // clear hover on MouseExited.
@@ -407,7 +371,7 @@ index 87fb0a9dcef23c5addb3f52f545565ad293efc18..0faf6c82349d49d54015d112512aac72
              }
  
              if let Some(tooltip_builder) = self.tooltip_builder.take() {
-@@ -3376,12 +3525,16 @@ impl Interactivity {
+@@ -3376,12 +3489,16 @@ impl Interactivity {
  
                  {
                      let active_state = active_state.clone();
@@ -430,7 +394,7 @@ index 87fb0a9dcef23c5addb3f52f545565ad293efc18..0faf6c82349d49d54015d112512aac72
                  }
  
                  {
-@@ -3390,20 +3543,24 @@ impl Interactivity {
+@@ -3390,20 +3507,24 @@ impl Interactivity {
                          .as_ref()
                          .and_then(|group_active| GroupHitboxes::get(&group_active.group, cx));
                      let hitbox = hitbox.clone();
@@ -468,7 +432,7 @@ index 87fb0a9dcef23c5addb3f52f545565ad293efc18..0faf6c82349d49d54015d112512aac72
                  }
              }
          }
-@@ -3450,12 +3607,15 @@ impl Interactivity {
+@@ -3450,12 +3571,15 @@ impl Interactivity {
          if let Some(group_hitbox) = group_hitbox {
              let was_hovered = group_hitbox.is_hovered(window);
              let current_view = window.current_view();
@@ -490,7 +454,7 @@ index 87fb0a9dcef23c5addb3f52f545565ad293efc18..0faf6c82349d49d54015d112512aac72
          }
      }
  
-@@ -3474,7 +3634,9 @@ impl Interactivity {
+@@ -3474,7 +3598,9 @@ impl Interactivity {
              let line_height = window.line_height();
              let hitbox = hitbox.clone();
              let current_view = window.current_view();
@@ -501,7 +465,7 @@ index 87fb0a9dcef23c5addb3f52f545565ad293efc18..0faf6c82349d49d54015d112512aac72
                  if phase == DispatchPhase::Bubble && hitbox.should_handle_scroll(window) {
                      let mut scroll_offset = scroll_offset.borrow_mut();
                      let old_scroll_offset = *scroll_offset;
-@@ -3520,7 +3682,8 @@ impl Interactivity {
+@@ -3520,7 +3646,8 @@ impl Interactivity {
                          cx.notify(current_view);
                      }
                  }
@@ -511,7 +475,7 @@ index 87fb0a9dcef23c5addb3f52f545565ad293efc18..0faf6c82349d49d54015d112512aac72
          }
      }
  
-@@ -3548,6 +3711,17 @@ impl Interactivity {
+@@ -3548,6 +3675,17 @@ impl Interactivity {
          window: &mut Window,
          cx: &mut App,
      ) -> Style {
@@ -529,7 +493,7 @@ index 87fb0a9dcef23c5addb3f52f545565ad293efc18..0faf6c82349d49d54015d112512aac72
          let mut style = Style::default();
          style.refine(&self.base_style);
  
-@@ -3572,6 +3746,8 @@ impl Interactivity {
+@@ -3572,6 +3710,8 @@ impl Interactivity {
              }
          }
  
@@ -538,7 +502,7 @@ index 87fb0a9dcef23c5addb3f52f545565ad293efc18..0faf6c82349d49d54015d112512aac72
          if !cx.has_active_drag() {
              if let Some(group_hover) = self.group_hover_style.as_ref() {
                  let is_group_hovered =
-@@ -3589,6 +3765,7 @@ impl Interactivity {
+@@ -3589,6 +3729,7 @@ impl Interactivity {
                      };
  
                  if is_group_hovered {
@@ -546,7 +510,7 @@ index 87fb0a9dcef23c5addb3f52f545565ad293efc18..0faf6c82349d49d54015d112512aac72
                      style.refine(&group_hover.style);
                  }
              }
-@@ -3608,6 +3785,7 @@ impl Interactivity {
+@@ -3608,6 +3749,7 @@ impl Interactivity {
                  };
  
                  if is_hovered {
@@ -554,7 +518,7 @@ index 87fb0a9dcef23c5addb3f52f545565ad293efc18..0faf6c82349d49d54015d112512aac72
                      style.refine(hover_style);
                  }
              }
-@@ -3644,6 +3822,8 @@ impl Interactivity {
+@@ -3644,6 +3786,8 @@ impl Interactivity {
              }
          }
  
@@ -563,7 +527,7 @@ index 87fb0a9dcef23c5addb3f52f545565ad293efc18..0faf6c82349d49d54015d112512aac72
          if let Some(element_state) = element_state {
              let clicked_state = element_state
                  .clicked_state
-@@ -3652,17 +3832,25 @@ impl Interactivity {
+@@ -3652,17 +3796,25 @@ impl Interactivity {
              if clicked_state.group
                  && let Some(group) = self.group_active_style.as_ref()
              {
@@ -590,7 +554,7 @@ index 87fb0a9dcef23c5addb3f52f545565ad293efc18..0faf6c82349d49d54015d112512aac72
      }
  
      pub(crate) fn write_a11y_info(&self, node: &mut accesskit::Node) {
-@@ -3897,7 +4085,7 @@ pub(crate) fn register_tooltip_mouse_handlers(
+@@ -3897,7 +4049,7 @@ pub(crate) fn register_tooltip_mouse_handlers(
          }
      });
  

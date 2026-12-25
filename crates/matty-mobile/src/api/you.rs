@@ -1,7 +1,9 @@
 //! What the signed-in user can change about themselves. What changed arrives
 //! in the next `CoreEvent::Home`, or as said here.
 
-use super::rows::{ClearAfter, MyNotifyChange, PasswordProblem, PasswordRules, Presence, Profile};
+use super::rows::{
+    ClearAfter, DisplayChange, MyNotifyChange, PasswordProblem, PasswordRules, Presence, Profile,
+};
 use crate::session::{self, session};
 use flutter_rust_bridge::frb;
 use matty_sync::Request;
@@ -13,9 +15,19 @@ pub fn set_presence(presence: Presence, busy_until: Option<i64>) {
 }
 
 /// Sets the user's custom status. `emoji` is a Mattermost name, and `until`
-/// the moment `clear` means, in milliseconds since 1970.
-pub fn set_status(emoji: String, text: String, clear: ClearAfter, until: Option<i64>) {
-    session().set_status(Some((emoji, text, clear, until)));
+/// the moment `clear` means, in milliseconds since 1970. False when the open
+/// account is not the one with the key `account`.
+#[frb(sync)]
+pub fn set_status(
+    account: String,
+    emoji: String,
+    text: String,
+    clear: ClearAfter,
+    until: Option<i64>,
+) -> bool {
+    session::act_on(&account, |session| {
+        session.set_status(Some((emoji, text, clear, until)));
+    })
 }
 
 /// Takes the custom status off.
@@ -23,24 +35,32 @@ pub fn clear_status() {
     session().set_status(None);
 }
 
-/// Changes the user's name and title.
-pub fn set_profile(profile: Profile) {
-    session().set_profile(profile);
+/// Changes the user's name and title. False when the open account is not the
+/// one with the key `account`.
+#[frb(sync)]
+pub fn set_profile(account: String, profile: Profile) -> bool {
+    session::act_on(&account, |session| session.set_profile(profile))
 }
 
-/// Sets the user's picture from an image file's `bytes` and `name`.
-pub fn set_picture(bytes: Vec<u8>, name: String) {
-    session().set_picture(Some((bytes, name)));
+/// Sets the user's picture from an image file's `bytes` and `name`. False when
+/// the open account is not the one with the key `account`.
+pub fn set_picture(account: String, bytes: Vec<u8>, name: String) -> bool {
+    session::act_on(&account, |session| session.set_picture(Some((bytes, name))))
 }
 
-/// Goes back to the picture the server makes.
-pub fn remove_picture() {
-    session().set_picture(None);
+/// Goes back to the picture the server makes. False as for [`set_picture`].
+pub fn remove_picture(account: String) -> bool {
+    session::act_on(&account, |session| session.set_picture(None))
 }
 
 /// Changes what notifies the user.
 pub fn change_my_notify(change: MyNotifyChange) {
     session().change_my_notify(change);
+}
+
+/// Changes how the user wants things shown, on their other devices too.
+pub fn change_display(change: DisplayChange) {
+    session::send(crate::display::command(change));
 }
 
 /// What the server asks of a new password.
@@ -57,8 +77,10 @@ pub fn password_problem(current: String, chosen: String, again: String) -> Optio
 }
 
 /// Changes the user's password, which `CoreEvent::PasswordChanged` answers.
-pub fn change_password(current: String, chosen: String) {
-    session().change_password(current, chosen);
+/// False when the open account is not the one with the key `account`.
+#[frb(sync)]
+pub fn change_password(account: String, current: String, chosen: String) -> bool {
+    session::act_on(&account, |session| session.change_password(current, chosen))
 }
 
 /// Asks where the user is signed in, which `CoreEvent::Devices` answers.
@@ -82,6 +104,17 @@ pub fn new_mfa_key() {
 /// new key, or off. `CoreEvent::MfaChanged` answers.
 pub fn set_mfa(on: bool, code: String) {
     session::send(Request::SetMfa { activate: on, code });
+}
+
+/// Asks for the apps that act for the user, which `CoreEvent::Apps` answers, as
+/// it does `deauthorize_app`.
+pub fn load_apps() {
+    session::send(Request::AuthorizedApps);
+}
+
+/// Takes back an app's access to the user's account.
+pub fn deauthorize_app(id: String) {
+    session::send(Request::DeauthorizeApp { client_id: id });
 }
 
 /// Asks for the user's personal access tokens, which `CoreEvent::Tokens`

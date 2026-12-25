@@ -308,13 +308,11 @@ One Flutter app for iPhone and Android over the shared Rust core:
 ```
 ┌───────────────┬─────────────────────────────────┬───────────────────┐
 │ ● ● ●         │ ▯ ‹ › # design ☆  👤 12  📌 3  … │ Thread        ✕   │
-│ Team ▾  ▣² ▣• │ header text                     │                   │
-│ [Jump to  ⌘K] ├─────────────────────────────────┤ root message      │
-│ ⊕ Unreads     │                                 │                   │
+│ ▣ Server ▾  + │ header text                     │                   │
+│ Team² Team•   ├─────────────────────────────────┤ root message      │
+│ [Jump to  ⌘K] │                                 │                   │
 │ ⊕ Threads     │                                 │                   │
-│ ⊕ Mentions    │                                 │                   │
 │ ⊕ Drafts      │                                 │                   │
-│ ⊕ Saved       │                                 │                   │
 │ ▾ Favorites   │ ─────── Today ───────           │ 4 replies         │
 │   # design  2 │ (av) Ana  10:42                 │ ...               │
 │ ▾ Channels    │      message text               │                   │
@@ -323,7 +321,7 @@ One Flutter app for iPhone and Android over the shared Rust core:
 │ ▾ Direct msgs │ (av) Ben  10:44                 │                   │
 │   ● Ana       │      ...                        │                   │
 │               ├─────────────────────────────────┤───────────────────┤
-│ (me) ● 🔔 ? ⚙ │ [ composer                 ]  ➤ │ [ reply      ]  ➤ │
+│ (me) ●      ⚙ │ [ composer                 ]  ➤ │ [ reply      ]  ➤ │
 └───────────────┴─────────────────────────────────┴───────────────────┘
   sidebar         channel                           right pane
 ```
@@ -332,16 +330,15 @@ One Flutter app for iPhone and Android over the shared Rust core:
   sidebar runs full height and the pane headers are the top edge, with
   Toggle sidebar, Back and Forward leading the first and the window
   controls ending the last on Windows and Linux.
-- **Team switcher** (no rail since #735): the sidebar header's team name
-  opens a menu of the current server's teams with unread dots and mention
-  counts, then the other servers; a tile per other team beside it carries
-  that team's own badge and switches in one click. Settings → Servers reorders and removes servers
+- **Team switcher** (no rail since #735): the sidebar header's server button
+  opens a menu of the saved servers. With two or more teams, a tab per team
+  under it carries that team's own badge and switches in one click. Settings → Servers reorders and removes servers
   (`docs/specs/sidebar-places-and-switching.md` §6 and §7).
 - **Sidebar**: 240px default, resizable 200–400px, collapsible with
-  Cmd/Ctrl+Shift+D (Slack's binding). Team name and team tiles at the top,
-  a jump field for the quick switcher, then Unreads, Threads, Mentions,
-  Drafts and Saved, then the user's categories. Own avatar and status, Do
-  not disturb, Help and Settings at the bottom.
+  Cmd/Ctrl+Shift+D (Slack's binding). Server button and team tabs at the
+  top, a jump field for the quick switcher, then Threads, and Drafts while
+  there are any, then the user's categories. Own avatar and status, and
+  Settings, at the bottom. Details: [DESIGN.md](DESIGN.md) section 4.
 - **Channel view**: header (name, favorite, member count, pinned count,
   channel info), message list, composer. Composer grows to ~40% of height, then
   scrolls.
@@ -424,6 +421,7 @@ conventions or Matty additions. A Cmd/Ctrl+/ sheet lists them all.
 | Toggle / expand right pane | Cmd+. / Cmd+Shift+. (MM) |
 | Recent mentions | Cmd+Shift+M (MM) |
 | All unreads | Cmd+Shift+A (Slack) |
+| Go to Threads / Drafts / mentions / saved / unreads | G then T / D / M / S / U outside text fields, off until turned on in Settings › Keyboard (Gmail, GitHub) |
 | Upload files | Cmd+U (MM) |
 | Edit last message | Up in empty composer (MM) |
 | Reply to last message | Shift+Up in empty composer (MM) |
@@ -675,7 +673,8 @@ the database.
   browser to `{server}/login/desktop`, which hands off to the
   `mattermost://` URL scheme with a short-lived `server_token` (about three
   minutes). Matty then calls `POST /api/v4/users/login/desktop_token` with the
-  token and its device id to get a session. (The mobile flow does not work
+  token and an empty device id to get a session (section 6.3 says why it is
+  empty). (The mobile flow does not work
   for us: it only redirects to schemes an admin lists in
   `NativeAppSettings.AppCustomURLSchemes`, and SAML expects a mobile user
   agent.)

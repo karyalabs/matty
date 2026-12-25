@@ -4,15 +4,23 @@
 // ignore_for_file: invalid_use_of_internal_member, unused_import, unnecessary_import
 
 import '../frb_generated.dart';
+import 'commands.dart';
+import 'groups.dart';
+import 'integrations.dart';
 
 import 'package:flutter_rust_bridge/flutter_rust_bridge_for_generated.dart';
 
 import 'rows.dart';
+import 'sections.dart';
+import 'suggestions.dart';
+import 'teams.dart';
 
 /// Opens the made-up demo workspace, which needs no server. The stream it
 /// returns to Dart is where every change arrives. Opening again replaces the
-/// workspace that was open, so a hot restart starts over.
-Stream<CoreEvent> openDemo() => RustLib.instance.api.crateApiActionsOpenDemo();
+/// workspace that was open, so a hot restart starts over. `opening` is from
+/// `next_opening`.
+Stream<CoreEvent> openDemo({required int opening}) =>
+    RustLib.instance.api.crateApiActionsOpenDemo(opening: opening);
 
 /// Tells the others in a channel, or in the thread `root_id`, that the user is
 /// typing. It can be called with every letter: Rust sends what the server
@@ -24,12 +32,37 @@ Future<void> typing({required String channelId, required String rootId}) =>
     );
 
 /// Mutes a channel, or ends that. Muted, it is only unread when someone
-/// mentions the user.
-Future<void> muteChannel({required String channelId, required bool mute}) =>
-    RustLib.instance.api.crateApiActionsMuteChannel(
-      channelId: channelId,
-      mute: mute,
+/// mentions the user. `until`, in milliseconds since 1970, is when it ends by
+/// itself.
+Future<void> muteChannel({
+  required String channelId,
+  required bool mute,
+  PlatformInt64? until,
+}) => RustLib.instance.api.crateApiActionsMuteChannel(
+  channelId: channelId,
+  mute: mute,
+  until: until,
+);
+
+/// Takes a direct or group message off the user's list, until someone writes in
+/// it or the user opens it again.
+Future<void> closeConversation({required String channelId}) =>
+    RustLib.instance.api.crateApiActionsCloseConversation(channelId: channelId);
+
+/// Whether the user hid someone's messages.
+bool hidesPerson({required String userId}) =>
+    RustLib.instance.api.crateApiActionsHidesPerson(userId: userId);
+
+/// Hides someone's messages wherever the user has Matty, or shows them again.
+Future<void> hidePerson({required String userId, required bool hidden}) =>
+    RustLib.instance.api.crateApiActionsHidePerson(
+      userId: userId,
+      hidden: hidden,
     );
+
+/// Shows one hidden message, until the app closes.
+Future<void> showHidden({required String postId}) =>
+    RustLib.instance.api.crateApiActionsShowHidden(postId: postId);
 
 /// Changes what a channel notifies the user's phones about.
 Future<void> changeChannelNotify({
@@ -85,18 +118,21 @@ Future<void> showMessage({required String channelId, required String postId}) =>
 Future<void> showNewest({required String channelId}) =>
     RustLib.instance.api.crateApiActionsShowNewest(channelId: channelId);
 
-/// Searches the open team's messages and the user's direct ones. The answer
-/// is `CoreEvent::Found`. `utc_offset` is the phone's, in seconds, for terms
-/// such as `on:2026-12-24`.
+/// Searches the open team's messages and the user's direct ones, or those of
+/// `all_teams`. The answer is `CoreEvent::Found`. `utc_offset` is the phone's,
+/// in seconds, for terms such as `on:2026-12-24`.
 Future<void> search({
   required String terms,
-  required int page,
   required int utcOffset,
+  required bool allTeams,
 }) => RustLib.instance.api.crateApiActionsSearch(
   terms: terms,
-  page: page,
   utcOffset: utcOffset,
+  allTeams: allTeams,
 );
+
+/// Asks for the next page of what `search` found, also after that failed.
+Future<void> searchMore() => RustLib.instance.api.crateApiActionsSearchMore();
 
 /// Loads the messages the user saved, which arrive as `CoreEvent::Saved`.
 Future<void> loadSaved() => RustLib.instance.api.crateApiActionsLoadSaved();
@@ -110,24 +146,30 @@ Future<void> joinChannel({required String channelId}) =>
     RustLib.instance.api.crateApiActionsJoinChannel(channelId: channelId);
 
 /// Creates a channel in the open team with the user in it.
-/// `CoreEvent::Opened` says when it can be opened.
-Future<void> createChannel({
+/// `CoreEvent::Opened` says when it can be opened. False when the open account
+/// is not the one with the key `account`.
+bool createChannel({
+  required String account,
   required String name,
   required String purpose,
   required bool private,
 }) => RustLib.instance.api.crateApiActionsCreateChannel(
+  account: account,
   name: name,
   purpose: purpose,
   private: private,
 );
 
 /// Changes a channel's name, what it is for and its header. Its address stays.
-Future<void> changeChannel({
+/// False when the open account is not the one with the key `account`.
+bool changeChannel({
+  required String account,
   required String channelId,
   required String name,
   required String purpose,
   required String header,
 }) => RustLib.instance.api.crateApiActionsChangeChannel(
+  account: account,
   channelId: channelId,
   name: name,
   purpose: purpose,
@@ -152,9 +194,82 @@ Future<void> convertChannel({
   private: private,
 );
 
+/// Marks `words` in one channel's messages, on this phone. Each may hold
+/// several, separated by commas. Answers with the words it marks from now on,
+/// for `open_account`.
+List<String> setChannelWords({
+  required String channelId,
+  required List<String> words,
+}) => RustLib.instance.api.crateApiActionsSetChannelWords(
+  channelId: channelId,
+  words: words,
+);
+
 /// Loads a channel's pinned messages, which arrive as `CoreEvent::Pinned`.
 Future<void> loadPinned({required String channelId}) =>
     RustLib.instance.api.crateApiActionsLoadPinned(channelId: channelId);
+
+/// What is wrong with a bookmark as written. `link` is null for a file.
+BookmarkProblem? bookmarkProblem({required String name, String? link}) =>
+    RustLib.instance.api.crateApiActionsBookmarkProblem(name: name, link: link);
+
+/// Adds a link to a channel's bookmarks, or changes the bookmark
+/// `bookmark_id`. `link` is empty for a file's, and `emoji` is a name. False
+/// when the open account is not the one with the key `account`.
+bool saveBookmark({
+  required String account,
+  required String channelId,
+  String? bookmarkId,
+  required String name,
+  required String link,
+  required String emoji,
+}) => RustLib.instance.api.crateApiActionsSaveBookmark(
+  account: account,
+  channelId: channelId,
+  bookmarkId: bookmarkId,
+  name: name,
+  link: link,
+  emoji: emoji,
+);
+
+/// Uploads the file at `path` and adds it to a channel's bookmarks. False when
+/// the phone cannot read it, or when the open account is not the one with the
+/// key `account`.
+Future<bool> addBookmarkFile({
+  required String account,
+  required String channelId,
+  required String path,
+  required String fileName,
+  required String name,
+  required String emoji,
+}) => RustLib.instance.api.crateApiActionsAddBookmarkFile(
+  account: account,
+  channelId: channelId,
+  path: path,
+  fileName: fileName,
+  name: name,
+  emoji: emoji,
+);
+
+/// Takes a bookmark off a channel, for everyone.
+Future<void> deleteBookmark({
+  required String channelId,
+  required String bookmarkId,
+}) => RustLib.instance.api.crateApiActionsDeleteBookmark(
+  channelId: channelId,
+  bookmarkId: bookmarkId,
+);
+
+/// Moves a bookmark to `index`, counted without it.
+Future<void> moveBookmark({
+  required String channelId,
+  required String bookmarkId,
+  required int index,
+}) => RustLib.instance.api.crateApiActionsMoveBookmark(
+  channelId: channelId,
+  bookmarkId: bookmarkId,
+  index: index,
+);
 
 /// Loads a channel's newest files, which arrive as `CoreEvent::Files`.
 Future<void> loadFiles({required String channelId}) =>
@@ -168,6 +283,10 @@ Future<void> leaveChannel({required String channelId}) =>
 Future<void> loadMembers({required String channelId}) =>
     RustLib.instance.api.crateApiActionsLoadMembers(channelId: channelId);
 
+/// Loads older mentions of the user. `CoreEvent::Activity` brings them.
+Future<void> loadOlderMentions() =>
+    RustLib.instance.api.crateApiActionsLoadOlderMentions();
+
 /// Loads older threads the user follows. `CoreEvent::Activity` brings them.
 Future<void> loadOlderThreads() =>
     RustLib.instance.api.crateApiActionsLoadOlderThreads();
@@ -175,6 +294,10 @@ Future<void> loadOlderThreads() =>
 /// Loads who can be added to a channel, which arrives as `CoreEvent::Addable`.
 Future<void> findAddable({required String channelId}) =>
     RustLib.instance.api.crateApiActionsFindAddable(channelId: channelId);
+
+/// Adds the people to the channel that `PostRow::to_add` of a message names.
+void addMentioned({required String postId}) =>
+    RustLib.instance.api.crateApiActionsAddMentioned(postId: postId);
 
 /// Adds people to a channel. Its members are sent again after that.
 Future<void> addMembers({
@@ -206,7 +329,15 @@ Future<void> setChannelAdmin({
   admin: admin,
 );
 
-/// Starts sending a thread's messages, and marks it read.
+/// Says which conversation the user looks at, so that what arrives there is
+/// read: a channel, or the thread that `root_id` starts in it. Both are empty
+/// when there is none, or the app is not on screen.
+void lookAt({required String channelId, required String rootId}) => RustLib
+    .instance
+    .api
+    .crateApiActionsLookAt(channelId: channelId, rootId: rootId);
+
+/// Starts sending a thread's messages.
 Future<void> openThread({required String rootId}) =>
     RustLib.instance.api.crateApiActionsOpenThread(rootId: rootId);
 
@@ -215,25 +346,126 @@ Future<void> closeThread({required String rootId}) =>
     RustLib.instance.api.crateApiActionsCloseThread(rootId: rootId);
 
 /// Sends a message, written in Markdown. `root_id` is the thread it replies
-/// to, or empty. `file_ids` are what `upload` answered with.
-Future<void> sendMessage({
+/// to, or empty. `file_ids` are what `upload` answered with. False when the
+/// open account is not the one with the key `account`.
+bool sendMessage({
+  required String account,
   required String channelId,
   required String rootId,
   required String message,
   required List<String> fileIds,
+  SendPriority? priority,
 }) => RustLib.instance.api.crateApiActionsSendMessage(
+  account: account,
   channelId: channelId,
   rootId: rootId,
   message: message,
   fileIds: fileIds,
+  priority: priority,
 );
 
-/// Changes a message's text. The row changes once the server has it.
-Future<void> editMessage({required String postId, required String message}) =>
-    RustLib.instance.api.crateApiActionsEditMessage(
-      postId: postId,
-      message: message,
-    );
+/// Has the server send a message at a time in milliseconds since 1970.
+/// `CoreEvent::Scheduled` lists it then, or `CoreEvent::NotScheduled` says why
+/// not. False when the open account is not the one with the key `account`.
+bool scheduleMessage({
+  required String account,
+  required String channelId,
+  required String rootId,
+  required String message,
+  required List<String> fileIds,
+  required PlatformInt64 at,
+  SendPriority? priority,
+}) => RustLib.instance.api.crateApiActionsScheduleMessage(
+  account: account,
+  channelId: channelId,
+  rootId: rootId,
+  message: message,
+  fileIds: fileIds,
+  at: at,
+  priority: priority,
+);
+
+/// Changes a scheduled message's text and time. False as for
+/// [`schedule_message`].
+bool changeScheduled({
+  required String account,
+  required String id,
+  required String message,
+  required PlatformInt64 at,
+}) => RustLib.instance.api.crateApiActionsChangeScheduled(
+  account: account,
+  id: id,
+  message: message,
+  at: at,
+);
+
+/// Sends a scheduled message now instead. False as for [`schedule_message`].
+bool sendScheduledNow({required String account, required String id}) => RustLib
+    .instance
+    .api
+    .crateApiActionsSendScheduledNow(account: account, id: id);
+
+/// Deletes a scheduled message, so that it is never sent. False as for
+/// [`schedule_message`].
+bool deleteScheduled({required String account, required String id}) => RustLib
+    .instance
+    .api
+    .crateApiActionsDeleteScheduled(account: account, id: id);
+
+/// What reporting a message in the open team asks, or null when the server
+/// takes no reports there.
+FlagForm? flagForm() => RustLib.instance.api.crateApiActionsFlagForm();
+
+/// Reports a message to the team's content reviewers, for one of the reasons
+/// of [`flag_form`]. False when the open account is not the one with the key
+/// `account`.
+bool flagMessage({
+  required String account,
+  required String postId,
+  required String reason,
+  required String comment,
+}) => RustLib.instance.api.crateApiActionsFlagMessage(
+  account: account,
+  postId: postId,
+  reason: reason,
+  comment: comment,
+);
+
+/// Where a message has to stay when it is forwarded, or null when it can go
+/// anywhere.
+ForwardHome? forwardHome({required String postId}) =>
+    RustLib.instance.api.crateApiActionsForwardHome(postId: postId);
+
+/// Sends a message to a channel as a quote, under a comment, which can be
+/// empty. False when the open account is not the one with the key `account`.
+bool forwardMessage({
+  required String account,
+  required String postId,
+  required String channelId,
+  required String comment,
+}) => RustLib.instance.api.crateApiActionsForwardMessage(
+  account: account,
+  postId: postId,
+  channelId: channelId,
+  comment: comment,
+);
+
+/// Changes a message's text. The row changes once the server has it. False
+/// when the open account is not the one with the key `account`.
+bool editMessage({
+  required String account,
+  required String postId,
+  required String message,
+}) => RustLib.instance.api.crateApiActionsEditMessage(
+  account: account,
+  postId: postId,
+  message: message,
+);
+
+/// Loads what one of the user's messages said before it was edited, which
+/// arrives as `CoreEvent::Versions`. `edit_message` brings one back.
+Future<void> loadVersions({required String postId}) =>
+    RustLib.instance.api.crateApiActionsLoadVersions(postId: postId);
 
 /// Deletes a message and its replies, or drops one that was not sent.
 Future<void> deleteMessage({required String postId}) =>
@@ -262,6 +494,10 @@ Future<void> setPinned({required String postId, required bool pinned}) =>
       pinned: pinned,
     );
 
+/// Takes the preview of a link off the user's own message, for everyone.
+Future<void> removeLinkPreview({required String postId}) =>
+    RustLib.instance.api.crateApiActionsRemoveLinkPreview(postId: postId);
+
 /// Marks a channel, or a reply's thread, unread from this message on.
 Future<void> markUnread({required String postId}) =>
     RustLib.instance.api.crateApiActionsMarkUnread(postId: postId);
@@ -279,13 +515,16 @@ Future<void> followThread({required String rootId, required bool follow}) =>
     );
 
 /// Keeps what the user has written so far, with the ids of the files that go
-/// with it. Without either there is no draft.
-Future<void> saveDraft({
+/// with it. Without either there is no draft. False when the open account is
+/// not the one with the key `account`.
+bool saveDraft({
+  required String account,
   required String channelId,
   required String rootId,
   required String text,
   required List<String> fileIds,
 }) => RustLib.instance.api.crateApiActionsSaveDraft(
+  account: account,
   channelId: channelId,
   rootId: rootId,
   text: text,
@@ -300,6 +539,20 @@ Future<void> loadPeople() => RustLib.instance.api.crateApiActionsLoadPeople();
 /// made, and arrives as `CoreEvent::Opened`.
 ChannelRow? messagePerson({required String userId}) =>
     RustLib.instance.api.crateApiActionsMessagePerson(userId: userId);
+
+/// Acknowledges a message that asks for it, or takes that back.
+Future<void> acknowledge({
+  required String postId,
+  required bool acknowledged,
+}) => RustLib.instance.api.crateApiActionsAcknowledge(
+  postId: postId,
+  acknowledged: acknowledged,
+);
+
+/// The people with these ids, in the same order, but for those the phone does
+/// not know yet.
+List<PersonRow> people({required List<String> userIds}) =>
+    RustLib.instance.api.crateApiActionsPeople(userIds: userIds);
 
 /// The web address of a message.
 String linkTo({required String postId}) =>
@@ -321,11 +574,19 @@ Future<void> loadImage({required String fileId, required bool animated}) =>
       animated: animated,
     );
 
+/// Loads the picture of an integration, which also arrives as
+/// `CoreEvent::Image`. Whoever posts chooses its address, so it does not come
+/// from the phone's own network.
+Future<void> loadIcon({required String url}) =>
+    RustLib.instance.api.crateApiActionsLoadIcon(url: url);
+
 /// Uploads the file at `path` for a message in a channel. How it goes arrives
 /// as `CoreEvent::Upload` with this `id`, which the app makes up. False when
-/// the phone cannot read it. `width` and `height` are a picture's, and 0 for
-/// anything else.
+/// the phone cannot read it, or when the open account is not the one with the
+/// key `account`. `width` and `height` are a picture's, and 0 for anything
+/// else.
 Future<bool> upload({
+  required String account,
   required String id,
   required String channelId,
   required String path,
@@ -333,6 +594,7 @@ Future<bool> upload({
   required int width,
   required int height,
 }) => RustLib.instance.api.crateApiActionsUpload(
+  account: account,
   id: id,
   channelId: channelId,
   path: path,

@@ -419,3 +419,32 @@ fn no_post_shows_its_hover_bar_while_the_pointer_is_out_of_the_window(
     cx.run_until_parked();
     assert!(!cx.has("More actions"), "a hover bar a frame later");
 }
+
+/// The Downloads button is reached and opened with the keys alone.
+#[gpui_kit::test]
+fn downloads_open_from_the_keyboard(cx: &mut gpui_kit::TestAppContext) {
+    use matty_app::attachments::{Downloads, FileDownload, RecentDownloads};
+    let mut cx = preview(cx);
+    cx.update(|window, cx| {
+        window.activate_window();
+        let saved = FileDownload::Saved("/downloads/notes.txt".into());
+        RecentDownloads::started(cx, "f1".into(), "notes.txt".into());
+        Downloads::set(cx, "f1".into(), saved);
+        window.refresh();
+    });
+    cx.settle();
+    let focused = |cx: &mut VisualTestContext| {
+        cx.find("Downloads")
+            .is_some_and(|button| button.focused() == Some(true))
+    };
+    for _ in 0..200 {
+        if focused(&mut cx) {
+            break;
+        }
+        cx.press("tab");
+    }
+    assert!(focused(&mut cx));
+    assert!(!cx.has("Show notes.txt in its folder"));
+    cx.press_and_settle("enter");
+    assert!(cx.has("Show notes.txt in its folder"));
+}

@@ -12,7 +12,7 @@ use gpui_kit::{
 };
 use serde::{Deserialize, Serialize};
 
-use crate::fields::{FocusSoon as _, TextEntity as _, save_on_enter};
+use crate::fields::{TextEntity as _, focus_once, save_on_enter};
 use crate::style::{self, TypeStyleExt as _, closes, col, ghost, ghost_sm, id, outline, primary};
 use crate::t;
 use crate::ui::{
@@ -110,11 +110,11 @@ fn choice(id: impl Into<gpui_kit::ElementId>, label: SharedString, chosen: bool)
         .label(label)
 }
 
-/// Adds `memo`, keeping the soonest [`MAX`].
+/// Adds `memo`, soonest first. The dialog refuses one more past [`MAX`]; one
+/// that comes back, snoozed or repeating, always has room.
 pub fn add(memos: &mut Vec<Memo>, memo: Memo) {
     memos.push(memo);
     memos.sort_by_key(|memo| memo.due_ms);
-    memos.truncate(MAX);
 }
 
 /// The reminders added or taken off: the window times them again.
@@ -171,7 +171,9 @@ impl MemoDialog {
     pub fn open(&mut self, window: &mut Window, cx: &mut Context<Self>) {
         let clock = crate::settings::ClockFormat::current(cx);
         crate::when::reset(&self.when, None, &crate::clock::now(), clock, cx);
-        self.editing = None;
+        if self.editing.is_some() {
+            self.stop_changing(window, cx);
+        }
         self.channel = None;
         self.handle.open(window, cx);
         self.focus_input = true;
@@ -195,7 +197,7 @@ impl MemoDialog {
 
     fn set(&mut self, window: &mut Window, cx: &mut Context<Self>) {
         let text = self.input.typed(cx);
-        if text.is_empty() {
+        if text.is_empty() || self.full(cx) {
             return;
         }
         let Some(due_ms) = self.due_ms(cx) else {
@@ -220,6 +222,11 @@ impl MemoDialog {
         self.input.set_text("", window, cx);
         self.handle.close(window, cx);
         cx.emit(MemosChanged);
+    }
+
+    /// Whether no more reminders fit; changing one that waits still works.
+    fn full(&self, cx: &App) -> bool {
+        self.editing.is_none() && crate::settings::get(cx).memos.len() >= MAX
     }
 
     /// When the reminder would come: after the wait, or at the time
@@ -269,9 +276,7 @@ impl MemoDialog {
 impl Render for MemoDialog {
     fn render(&mut self, window: &mut Window, cx: &mut Context<Self>) -> impl IntoElement {
         let theme = UiTheme::read(cx).clone();
-        if std::mem::take(&mut self.focus_input) {
-            self.input.focus_soon(window, cx);
-        }
+        focus_once(&mut self.focus_input, &self.input, window, cx);
         let empty = self.input.read(cx).value().trim().is_empty();
         let settings = crate::settings::get(cx);
         let clock = settings.clock;
@@ -301,6 +306,7 @@ impl Render for MemoDialog {
         };
         let at_time = self.wait == AT_TIME;
         let past = at_time && self.due_ms(cx).is_none();
+        let full = self.full(cx);
         let repeats = div().flex().flex_wrap().gap(theme.space(1.)).children(
             [
                 (None, t!("memo-repeat-once")),
@@ -368,6 +374,9 @@ impl Render for MemoDialog {
             })
             .when(past, |dialog| dialog.child(small(t!("memo-at-past"))))
             .child(repeats)
+            .when(full, |dialog| {
+                dialog.child(small(t!("memo-full", max = MAX)))
+            })
             .children(list)
             .child(
                 style::row(&theme, 2.)
@@ -390,7 +399,7 @@ impl Render for MemoDialog {
                                 t!("memo-set")
                             },
                         )
-                        .disabled(empty || past)
+                        .disabled(empty || past || full)
                         .on_click(cx.listener(|this, _, window, cx| this.set(window, cx))),
                     ),
             )
@@ -400,25 +409,6 @@ impl Render for MemoDialog {
 #[cfg(test)]
 mod tests {
     use super::*;
-
-    #[test]
-    fn the_soonest_reminders_stay() {
-        let mut memos = Vec::new();
-        for due_ms in (0..25).rev() {
-            add(
-                &mut memos,
-                Memo {
-                    text: format!("{due_ms}"),
-                    due_ms,
-                    repeat: None,
-                    channel_id: None,
-                },
-            );
-        }
-        assert_eq!(memos.len(), MAX);
-        assert_eq!(memos[0].due_ms, 0);
-        assert_eq!(memos[MAX - 1].due_ms, MAX as i64 - 1);
-    }
 
     #[test]
     fn repeats_skip_weekends_and_missed_days() {
@@ -448,5 +438,61 @@ mod tests {
             next_due(before, Repeat::Weekly, before, &zone),
             Some(at("2026-04-02T09:00"))
         );
+    }
+
+    fn memo(text: &str, due_ms: i64) -> Memo {
+        Memo {
+            text: text.into(),
+            due_ms,
+            repeat: None,
+            channel_id: None,
+        }
+    }
+
+    fn dialog(
+        memos: Vec<Memo>,
+        cx: &mut gpui_kit::TestAppContext,
+    ) -> (Entity<MemoDialog>, &mut gpui_kit::VisualTestContext) {
+        cx.update(|cx| {
+            crate::init_for_tests(cx);
+            crate::settings::SettingsStore::init(None, cx);
+            crate::settings::change(cx, |settings| settings.memos = memos);
+        });
+        cx.add_window_view(MemoDialog::new)
+    }
+
+    /// Closing the dialog drops the change that was open in it.
+    #[gpui_kit::test]
+    fn opening_again_starts_a_new_reminder(cx: &mut gpui_kit::TestAppContext) {
+        let old = memo("Water the plants", crate::channel::now_ms() + 3_600_000);
+        let (view, cx) = dialog(vec![old.clone()], cx);
+        view.update_in(cx, |view, window, cx| {
+            view.open(window, cx);
+            view.change(&old, window, cx);
+            view.open(window, cx);
+            assert_eq!(view.input.typed(cx), "");
+            assert_eq!(view.wait, WAITS[1]);
+        });
+    }
+
+    /// With no room left the dialog keeps the words, and nothing waiting
+    /// is dropped.
+    #[gpui_kit::test]
+    fn a_full_list_takes_no_more(cx: &mut gpui_kit::TestAppContext) {
+        let far = crate::channel::now_ms() + 86_400_000;
+        let full: Vec<Memo> = (0..MAX as i64).map(|n| memo("later", far + n)).collect();
+        let (view, cx) = dialog(full.clone(), cx);
+        view.update_in(cx, |view, window, cx| {
+            view.open(window, cx);
+            view.input.set_text("Call Grace", window, cx);
+            view.set(window, cx);
+            assert_eq!(view.input.typed(cx), "Call Grace");
+            assert_eq!(crate::settings::get(cx).memos, full);
+            // Changing one that waits still works.
+            view.change(&full[0], window, cx);
+            view.set(window, cx);
+            assert_eq!(crate::settings::get(cx).memos.len(), MAX);
+            assert_eq!(view.input.typed(cx), "");
+        });
     }
 }

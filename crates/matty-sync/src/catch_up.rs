@@ -49,6 +49,11 @@ impl CatchUps {
         !channel.caught_up && !std::mem::replace(&mut channel.asked, true)
     }
 
+    /// Whether the channel's catch-up, or its first page, is on its way.
+    pub(crate) fn asked(&self, channel_id: &str) -> bool {
+        self.channels.get(channel_id).is_some_and(|c| c.asked)
+    }
+
     /// The channel's request failed, so the next one may go.
     pub(crate) fn failed(&mut self, channel_id: &str) {
         if let Some(channel) = self.channels.get_mut(channel_id) {

@@ -10,6 +10,8 @@ use jiff::tz::TimeZone;
 pub use matty_api::models::display_name_as;
 use matty_api::models::{Post as ApiPost, User};
 use matty_notify::MentionKeys;
+use matty_sync::acknowledgements::not_acknowledged;
+use matty_sync::authors::{self, AUTO_REPLY, AiGenerated, webhook_name};
 
 use crate::attachments::PostFile;
 use crate::channel::{
@@ -111,7 +113,7 @@ pub fn channel_model(
         }
         let stamp = when(post.create_at, viewer.zone, today);
         let day = stamp.1.clone();
-        if !viewer.join_leave && Verb::of(&post.kind).is_some() && !involves(post, viewer.user_id) {
+        if !viewer.join_leave && matty_sync::joins::is_others(post, viewer.user_id) {
             continue;
         }
         if let Some(entry) = Activity::of(post, users, viewer) {
@@ -146,7 +148,7 @@ pub fn channel_model(
         if ephemeral && post.message.trim().is_empty() && post.attachments().is_empty() {
             continue;
         }
-        if is_system(&post.kind) && !ephemeral {
+        if is_system(&post.kind) && !is_regular(&post.kind) && !ephemeral {
             // A system row breaks the run of one author's posts.
             run = MessageRun::default();
             thread = None;
@@ -284,35 +286,13 @@ pub(crate) fn thread_replies(
         .collect()
 }
 
-/// The name a webhook or a slash command's integration posts under
-/// (`override_username`), as the server keeps it only where it allows
-/// integrations to choose one.
-fn webhook_name(post: &ApiPost) -> Option<&str> {
-    let text = |key: &str| post.props.get(key).and_then(serde_json::Value::as_str);
-    (text("from_webhook") == Some("true"))
-        .then(|| text("override_username"))
-        .flatten()
-        .map(str::trim)
-        .filter(|name| !name.is_empty())
-}
-
-/// The AI-generated mark's tooltip for `post`, when an AI agent wrote it
-/// (`ai_generated_by`): plain "AI-generated" when the agent posted it
-/// itself, else who posted it for the agent, as Mattermost 11 says.
+/// The AI-generated mark's tooltip for `post`, when an AI agent wrote it.
 fn ai_generated(post: &ApiPost) -> Option<SharedString> {
-    let text = |key: &str| {
-        post.props
-            .get(key)
-            .and_then(serde_json::Value::as_str)
-            .map(str::trim)
-            .filter(|text| !text.is_empty())
-    };
-    let by = text("ai_generated_by")?;
-    Some(match text("ai_generated_by_username") {
-        Some(username) if by != post.user_id => {
+    Some(match authors::ai_generated(post)? {
+        AiGenerated::ByAgent => crate::t!("post-ai-generated"),
+        AiGenerated::PostedBy(username) => {
             crate::t!("post-ai-generated-by", username = username.to_string())
         }
-        _ => crate::t!("post-ai-generated"),
     })
 }
 
@@ -403,9 +383,9 @@ fn display_post(
             .filter(|_| !from_system && webhook_name(post).is_none())
             .and_then(crate::custom_status::StatusLine::of),
         webhook: crate::webhooks::Webhook::of(post),
-        tag: if post.kind == "system_auto_responder" {
+        tag: if post.kind == AUTO_REPLY {
             Some(crate::profile::AuthorTag::AutoReply)
-        } else if webhook_name(post).is_some() {
+        } else if authors::from_webhook(post) {
             Some(crate::profile::AuthorTag::Bot)
         } else if from_system {
             None
@@ -430,7 +410,8 @@ fn display_post(
         channel_mentions: crate::links::ChannelMentions::of(post),
         own_mentions: crate::links::OwnMentions::of(mention),
         edited: post.edit_at != 0,
-        mine: post.user_id == viewer.user_id && !ephemeral,
+        // The server lets nobody edit an automatic reply.
+        mine: post.user_id == viewer.user_id && !ephemeral && post.kind != AUTO_REPLY,
         saved: viewer.saved.contains(&post.id),
         pinned: post.is_pinned,
         // Sync's optimistic copy of a send keeps the client's id until
@@ -470,7 +451,10 @@ fn display_post(
         })
         .map(|mut shown| {
             if shown.requested_ack && post.user_id == viewer.user_id {
-                shown.waiting = not_acknowledged(post, &shown, users, viewer);
+                shown.waiting = not_acknowledged(post, users.values())
+                    .into_iter()
+                    .map(|user| viewer.name(user).into())
+                    .collect();
             }
             shown
         }),
@@ -478,42 +462,10 @@ fn display_post(
     }
 }
 
-/// Who the viewer's own post mentions by name and has not acknowledged it
-/// (#1756): people loaded here, not the viewer, bots or deactivated
-/// people. Group and channel-wide mentions name no one.
-fn not_acknowledged(
-    post: &ApiPost,
-    shown: &crate::priority::Shown,
-    users: &HashMap<String, User>,
-    viewer: &Viewer<'_>,
-) -> Vec<SharedString> {
-    let names = crate::priority::mentioned_usernames(&post.message);
-    if names.is_empty() {
-        return Vec::new();
-    }
-    let mut waiting: Vec<(usize, SharedString)> = users
-        .values()
-        .filter(|user| {
-            user.id != viewer.user_id
-                && !user.is_bot
-                && user.delete_at == 0
-                && !shown.acks.iter().any(|ack| ack.user_id == user.id.as_str())
-        })
-        .filter_map(|user| {
-            let at = names
-                .iter()
-                .position(|name| *name == user.username.to_lowercase())?;
-            Some((at, viewer.name(user).into()))
-        })
-        .collect();
-    waiting.sort_by_key(|(at, _)| *at);
-    waiting.into_iter().map(|(_, name)| name).collect()
-}
-
 /// Post types drawn as ordinary messages: a normal post, a webhook's
-/// attachments, and `/me`.
+/// attachments, `/me`, and an automatic reply.
 fn is_regular(kind: &str) -> bool {
-    matches!(kind, "" | "slack_attachment" | "me")
+    matches!(kind, "" | "slack_attachment" | "me" | AUTO_REPLY)
 }
 
 fn has_content(post: &ApiPost) -> bool {
@@ -548,15 +500,6 @@ fn system_post(
         body: text.into(),
         ..Default::default()
     }
-}
-
-/// Whether a join or leave is the viewer's own: they joined or left, or
-/// someone added or removed them, or they added or removed someone.
-fn involves(post: &ApiPost, user_id: &str) -> bool {
-    post.user_id == user_id
-        || ["addedUserId", "removedUserId", "userId"]
-            .iter()
-            .any(|key| prop(post, key) == user_id)
 }
 
 /// A string prop, or empty.
@@ -680,7 +623,7 @@ impl Activity {
 }
 
 /// "Ada", "Ada and Sam", "Ada, Sam and Lena", "Ada, Sam and 3 others".
-fn name_list(names: &[String]) -> String {
+pub(crate) fn name_list(names: &[String]) -> String {
     match names {
         [] => String::new(),
         [one] => one.clone(),
@@ -1116,6 +1059,31 @@ mod tests {
                 None
             ]
         );
+    }
+
+    /// An out-of-office reply is a message from whoever is away; the user's
+    /// own is not theirs to edit, as the server refuses that.
+    #[test]
+    fn an_automatic_reply_is_a_message_from_its_sender() {
+        let mut away = post("p1", "ghost", NOON, "away until Monday");
+        away.kind = "system_auto_responder".into();
+        let mut mine = post("p2", "me", NOON + 1, "back soon");
+        mine.kind = "system_auto_responder".into();
+        let model = town(
+            &[away, mine, post("p3", "me", NOON + 2, "hi")],
+            &HashMap::new(),
+        );
+        let [away, mine, after] = &model.posts[..] else {
+            panic!("{:?}", model.posts);
+        };
+        assert_eq!(away.kind, PostKind::Regular);
+        assert_eq!(
+            (away.author.as_ref(), away.author_id.as_ref()),
+            ("Someone", "ghost")
+        );
+        assert_eq!(away.tag, Some(crate::profile::AuthorTag::AutoReply));
+        assert!(!mine.mine && after.mine);
+        assert!(!after.continues, "the tag is the reply's alone");
     }
 
     #[test]
@@ -1715,6 +1683,16 @@ mod tests {
             Some("https://ci.example.com/bot.png")
         );
         assert_eq!(model.posts[3].webhook, None);
+    }
+
+    /// One that chose no name shows its creator's, and is no person either.
+    #[test]
+    fn a_webhook_without_a_name_is_marked_too() {
+        let mut hooked = post("hook", "ada", NOON, "Deploy finished");
+        hooked.props.insert("from_webhook".into(), "true".into());
+        let model = town(&[hooked], &people());
+        assert_eq!(model.posts[0].author.as_ref(), "Ada");
+        assert_eq!(model.posts[0].tag, Some(crate::profile::AuthorTag::Bot));
     }
 
     #[test]

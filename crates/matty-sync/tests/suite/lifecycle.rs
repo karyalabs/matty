@@ -6,6 +6,7 @@ use std::time::Duration;
 
 use crate::common::{connect, next, on, server, wait_for};
 use matty_api::Client;
+use matty_api::ws::ConnectionState;
 use matty_sync::{ChangeSet, Command, Connection};
 
 use wiremock::ResponseTemplate;
@@ -103,4 +104,35 @@ async fn a_refused_token_says_the_session_expired() {
         .await;
     let (_sync, changes) = common::spawned(&server);
     wait_for!(changes, ChangeSet::Connection(Connection::Expired));
+}
+
+/// A proxy or an access gateway in front of the server refuses requests too.
+/// Only Mattermost ends a session, so the engine asks again until it answers.
+#[tokio::test(flavor = "multi_thread")]
+async fn a_refusal_that_is_not_mattermosts_does_not_end_the_session() {
+    let server = server().await;
+    wiremock::Mock::given(wiremock::matchers::any())
+        .respond_with(ResponseTemplate::new(401).set_body_string("Sign in to the network"))
+        .with_priority(1)
+        .up_to_n_times(8)
+        .mount(&server)
+        .await;
+    let (_sync, changes) = common::spawned(&server);
+    let mut socket_waits = false;
+    let ended = async {
+        loop {
+            match changes.recv().await.unwrap() {
+                ChangeSet::Connection(Connection::Loaded) if socket_waits => break false,
+                ChangeSet::Connection(Connection::Socket(ConnectionState::Reconnecting {
+                    ..
+                })) => socket_waits = true,
+                ChangeSet::Connection(
+                    Connection::Expired | Connection::Socket(ConnectionState::Unauthorized),
+                ) => break true,
+                _ => {}
+            }
+        }
+    };
+    let ended = tokio::time::timeout(Duration::from_secs(15), ended).await;
+    assert!(!ended.expect("the account never loaded"));
 }

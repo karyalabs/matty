@@ -55,11 +55,13 @@ pub(crate) enum Drawn {
     Thread,
     Reply,
     Threads,
+    Above,
+    Below,
 }
 
 #[cfg(test)]
 thread_local! {
-    static DRAWN: std::cell::Cell<[usize; 10]> = const { std::cell::Cell::new([0; 10]) };
+    static DRAWN: std::cell::Cell<[usize; 12]> = const { std::cell::Cell::new([0; 12]) };
 }
 
 /// Counts one drawing of `what`, for the tests that say what a server event
@@ -78,7 +80,7 @@ pub(crate) fn drew(what: Drawn) {
 
 /// The counts since the last call, in [`Drawn`]'s order.
 #[cfg(test)]
-pub(crate) fn take_drawn() -> [usize; 10] {
+pub(crate) fn take_drawn() -> [usize; 12] {
     DRAWN.take()
 }
 
@@ -186,9 +188,7 @@ impl<W: Write> State<W> {
 
     fn input(&mut self, kind: Input, now: Instant) {
         self.last_input = Some((kind, now));
-        if kind == Input::Key {
-            self.key = Some(now);
-        }
+        self.key = (kind == Input::Key).then_some(now);
     }
 
     fn composer_changed(&mut self) {
@@ -498,6 +498,18 @@ mod tests {
         let glyphs = events(&lines, "key_to_glyph");
         assert_eq!(glyphs.len(), 1);
         assert_eq!(glyphs[0]["ms"].as_f64().unwrap().round(), 14.);
+    }
+
+    #[test]
+    fn text_put_in_with_the_mouse_is_no_key_sample() {
+        let t0 = Instant::now();
+        let mut state = State::new(Vec::new(), t0);
+        state.input(Input::Key, t0);
+        frame(&mut state, t0 + Duration::from_millis(5));
+        state.input(Input::Pointer, t0 + Duration::from_secs(4));
+        state.composer_changed();
+        frame(&mut state, t0 + Duration::from_millis(4010));
+        assert!(events(&lines(&state), "key_to_glyph").is_empty());
     }
 
     #[test]

@@ -4,7 +4,7 @@
 //! Mattermost's published shortcut, (Slack) a Slack convention, (Matty) our
 //! own addition. Settings > Keyboard (`Cmd+/`) lists them all.
 
-use gpui_kit::{Action, App, KeyBinding, OperatingSystem, SharedString};
+use gpui_kit::{Action, App, KeyBinding, Keystroke, OperatingSystem, SharedString};
 use std::sync::Mutex;
 
 use crate::i18n;
@@ -168,6 +168,25 @@ gpui_kit::actions!(
 gpui_kit::actions!(
     matty,
     [
+        /// Show Threads. (Gmail and GitHub, as the four below; #2136)
+        GoToThreads,
+        /// Show Drafts.
+        GoToDrafts,
+        /// Show recent mentions.
+        GoToMentions,
+        /// Show saved messages.
+        GoToSaved,
+        /// Show all unreads.
+        GoToUnreads,
+        /// G alone, before the letter that says where. Nothing handles it:
+        /// see [`bind`].
+        GoTo,
+    ]
+);
+
+gpui_kit::actions!(
+    matty,
+    [
         /// Add another server and sign in to it. (Matty, #206)
         AddServer,
         /// Switch to the nth saved server, 1 to 9. (Slack)
@@ -204,86 +223,6 @@ gpui_kit::actions!(
         SwitchTeam9,
     ]
 );
-
-/// Cmd+Option+1…9 on macOS and Ctrl+Alt+1…9 elsewhere switch to the team
-/// in that place on the rail, as in Mattermost (#89). Like
-/// [`server_bindings`] they stay out of [`bindings`].
-pub fn team_bindings(platform: Platform) -> Vec<KeyBinding> {
-    team_bindings_in(platform, MAIN_WINDOW)
-}
-
-fn team_bindings_in(platform: Platform, context: &'static str) -> Vec<KeyBinding> {
-    const MACOS: [&str; 9] = [
-        "cmd-alt-1",
-        "cmd-alt-2",
-        "cmd-alt-3",
-        "cmd-alt-4",
-        "cmd-alt-5",
-        "cmd-alt-6",
-        "cmd-alt-7",
-        "cmd-alt-8",
-        "cmd-alt-9",
-    ];
-    const OTHER: [&str; 9] = [
-        "ctrl-alt-1",
-        "ctrl-alt-2",
-        "ctrl-alt-3",
-        "ctrl-alt-4",
-        "ctrl-alt-5",
-        "ctrl-alt-6",
-        "ctrl-alt-7",
-        "ctrl-alt-8",
-        "ctrl-alt-9",
-    ];
-    let keys = match platform {
-        Platform::MacOs => MACOS,
-        Platform::Other => OTHER,
-    };
-    let main = Some(context);
-    vec![
-        KeyBinding::new(keys[0], SwitchTeam1, main),
-        KeyBinding::new(keys[1], SwitchTeam2, main),
-        KeyBinding::new(keys[2], SwitchTeam3, main),
-        KeyBinding::new(keys[3], SwitchTeam4, main),
-        KeyBinding::new(keys[4], SwitchTeam5, main),
-        KeyBinding::new(keys[5], SwitchTeam6, main),
-        KeyBinding::new(keys[6], SwitchTeam7, main),
-        KeyBinding::new(keys[7], SwitchTeam8, main),
-        KeyBinding::new(keys[8], SwitchTeam9, main),
-    ]
-}
-
-/// Cmd/Ctrl+1…9 switch to the saved server in that place on the rail
-/// (PLAN §4.4, #206). They stay out of [`bindings`], whose rows the
-/// shortcut sheet and the menu bar list one by one.
-pub fn server_bindings(platform: Platform) -> Vec<KeyBinding> {
-    server_bindings_in(platform, MAIN_WINDOW)
-}
-
-fn server_bindings_in(platform: Platform, context: &'static str) -> Vec<KeyBinding> {
-    const MACOS: [&str; 9] = [
-        "cmd-1", "cmd-2", "cmd-3", "cmd-4", "cmd-5", "cmd-6", "cmd-7", "cmd-8", "cmd-9",
-    ];
-    const OTHER: [&str; 9] = [
-        "ctrl-1", "ctrl-2", "ctrl-3", "ctrl-4", "ctrl-5", "ctrl-6", "ctrl-7", "ctrl-8", "ctrl-9",
-    ];
-    let keys = match platform {
-        Platform::MacOs => MACOS,
-        Platform::Other => OTHER,
-    };
-    let main = Some(context);
-    vec![
-        KeyBinding::new(keys[0], SwitchServer1, main),
-        KeyBinding::new(keys[1], SwitchServer2, main),
-        KeyBinding::new(keys[2], SwitchServer3, main),
-        KeyBinding::new(keys[3], SwitchServer4, main),
-        KeyBinding::new(keys[4], SwitchServer5, main),
-        KeyBinding::new(keys[5], SwitchServer6, main),
-        KeyBinding::new(keys[6], SwitchServer7, main),
-        KeyBinding::new(keys[7], SwitchServer8, main),
-        KeyBinding::new(keys[8], SwitchServer9, main),
-    ]
-}
 
 /// Which platform a binding table is for.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
@@ -367,6 +306,8 @@ pub struct Binding {
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub enum KeyGroup {
     Navigation,
+    /// G, then a letter, while `Settings::go_to_keys` is on (#2136).
+    GoTo,
     Messages,
     TeamsAndServers,
     Window,
@@ -395,7 +336,13 @@ impl Binding {
             | "Recent mentions"
             | "All unreads"
             | "Saved messages"
+            | "Note to self"
             | "Reopen closed thread" => KeyGroup::Navigation,
+            "Go to Threads"
+            | "Go to Drafts"
+            | "Go to mentions"
+            | "Go to saved messages"
+            | "Go to unreads" => KeyGroup::GoTo,
             "Previous team" | "Next team" | "Previous server" | "Next server" => {
                 KeyGroup::TeamsAndServers
             }
@@ -409,6 +356,9 @@ impl Binding {
             | "Strikethrough"
             | "Inline code"
             | "Code block"
+            | "Quote"
+            | "Bulleted list"
+            | "Numbered list"
             | "Emoji picker"
             | "Formatting bar"
             | "Edit last message"
@@ -662,6 +612,16 @@ pub const MAIN_WINDOW: &str = "MainWindow";
 pub const MAIN_WINDOW_ANYWHERE: &str = "MainWindow > !Nowhere";
 /// The main window with focus outside any text field.
 pub const NOT_TYPING: &str = "MainWindow && !Input";
+/// On the main window while the go-to keys are off (`Settings::go_to_keys`),
+/// so that turning them on or off needs no new keymap.
+pub const GO_TO_OFF: &str = "GoToOff";
+/// Where G and a letter go somewhere (#2136): the main window with focus on
+/// nothing that takes letters itself. A text field types them, a menu, a
+/// list of choices and an emoji grid find the row they start, and behind a
+/// dialog nothing should move.
+pub const GO_TO: &str = "MainWindow && !GoToOff && !Input && !GpuicnDismiss && !Dialog \
+    && !PopoverContent && !Select && !Combobox && !TimeField && !GpuicnOtp && !EmojiPicker \
+    && !GifPicker && !Settings";
 /// A reorderable list: the sidebar's, or the rail's servers (#206). With
 /// focus in it, Alt+Shift+Up and Down move the focused row or category
 /// instead of walking unreads.
@@ -1097,6 +1057,12 @@ pub fn bindings() -> Vec<Binding> {
         row!("Focus other pane", FocusOtherPane, main, "f6", "f6"),
         row!("Swap panes", SwapPanes, main, "cmd-alt-\\", "ctrl-alt-\\"),
         row!("Close pane", ClosePane, main, "cmd-alt-w", "ctrl-alt-w"),
+        // Off until turned on in Settings > Keyboard.
+        row!("Go to Threads", GoToThreads, Some(GO_TO), "g t", "g t"),
+        row!("Go to Drafts", GoToDrafts, Some(GO_TO), "g d", "g d"),
+        row!("Go to mentions", GoToMentions, Some(GO_TO), "g m", "g m"),
+        row!("Go to saved messages", GoToSaved, Some(GO_TO), "g s", "g s"),
+        row!("Go to unreads", GoToUnreads, Some(GO_TO), "g u", "g u"),
     ];
     // Quits even while "Keep running when closed" keeps Matty running
     // after its window closes; Ctrl+Q as in the Mattermost desktop app.
@@ -1106,6 +1072,42 @@ pub fn bindings() -> Vec<Binding> {
         rows.push(row!("Quit Matty", Quit, None, "cmd-q", "ctrl-q"));
     }
     rows
+}
+
+/// Cmd+Option+1…9 on macOS and Ctrl+Alt+1…9 elsewhere switch to the team
+/// in that place on the rail, as in Mattermost (#89). Like
+/// [`server_bindings`] they stay out of [`bindings`].
+fn team_bindings() -> [Binding; 9] {
+    let main = Some(MAIN_WINDOW);
+    [
+        row!("Team 1", SwitchTeam1, main, "cmd-alt-1", "ctrl-alt-1"),
+        row!("Team 2", SwitchTeam2, main, "cmd-alt-2", "ctrl-alt-2"),
+        row!("Team 3", SwitchTeam3, main, "cmd-alt-3", "ctrl-alt-3"),
+        row!("Team 4", SwitchTeam4, main, "cmd-alt-4", "ctrl-alt-4"),
+        row!("Team 5", SwitchTeam5, main, "cmd-alt-5", "ctrl-alt-5"),
+        row!("Team 6", SwitchTeam6, main, "cmd-alt-6", "ctrl-alt-6"),
+        row!("Team 7", SwitchTeam7, main, "cmd-alt-7", "ctrl-alt-7"),
+        row!("Team 8", SwitchTeam8, main, "cmd-alt-8", "ctrl-alt-8"),
+        row!("Team 9", SwitchTeam9, main, "cmd-alt-9", "ctrl-alt-9"),
+    ]
+}
+
+/// Cmd/Ctrl+1…9 switch to the saved server in that place on the rail
+/// (PLAN §4.4, #206). They stay out of [`bindings`], whose rows the
+/// shortcut sheet and the menu bar list one by one.
+fn server_bindings() -> [Binding; 9] {
+    let main = Some(MAIN_WINDOW);
+    [
+        row!("Server 1", SwitchServer1, main, "cmd-1", "ctrl-1"),
+        row!("Server 2", SwitchServer2, main, "cmd-2", "ctrl-2"),
+        row!("Server 3", SwitchServer3, main, "cmd-3", "ctrl-3"),
+        row!("Server 4", SwitchServer4, main, "cmd-4", "ctrl-4"),
+        row!("Server 5", SwitchServer5, main, "cmd-5", "ctrl-5"),
+        row!("Server 6", SwitchServer6, main, "cmd-6", "ctrl-6"),
+        row!("Server 7", SwitchServer7, main, "cmd-7", "ctrl-7"),
+        row!("Server 8", SwitchServer8, main, "cmd-8", "ctrl-8"),
+        row!("Server 9", SwitchServer9, main, "cmd-9", "ctrl-9"),
+    ]
 }
 
 /// A window row's context as a predicate that matches at the depth of the
@@ -1196,39 +1198,57 @@ fn interned(keys: String) -> &'static str {
     keys
 }
 
+/// Whether `keys` pressed after G go somewhere ([`GO_TO`]).
+pub fn ends_go_to(keys: &Keystroke) -> bool {
+    !keys.modifiers.modified()
+        && bindings()
+            .iter()
+            .filter_map(|row| row.keys(Platform::current()).strip_prefix("g "))
+            .any(|letter| letter == keys.key)
+}
+
 /// Installs the bindings for the platform Matty runs on.
 pub fn bind(cx: &mut App) {
     let platform = Platform::current();
-    let (zoom_in, sidebar) = if platform == Platform::MacOs {
-        ("cmd-shift-=", "cmd-b")
-    } else {
-        ("ctrl-shift-=", "ctrl-b")
-    };
+    let main = Some(MAIN_WINDOW);
+    let mut rows = bindings();
+    rows.extend([
+        // Cmd/Ctrl with the + key zooms in whether or not Shift is held, as
+        // in every browser and editor.
+        row!("Zoom in", ZoomIn, main, "cmd-shift-=", "ctrl-shift-="),
+        // Cmd/Ctrl+B is Bold while typing, as in Mattermost and Slack.
+        // Anywhere else in the window it shows or hides the sidebar, as in
+        // most editors.
+        row!(
+            "Toggle sidebar",
+            ToggleSidebar,
+            Some(NOT_TYPING),
+            "cmd-b",
+            "ctrl-b"
+        ),
+        // Mattermost's keys where Matty's row names another: Channel info
+        // and the emoji picker take Alt there instead of Shift.
+        row!("Channel info", ChannelInfo, main, "cmd-alt-i", "ctrl-alt-i"),
+        row!(
+            "Emoji picker",
+            ToggleEmojiPicker,
+            Some(COMPOSER),
+            "cmd-alt-e",
+            "ctrl-alt-e"
+        ),
+    ]);
+    rows.extend(server_bindings());
+    rows.extend(team_bindings());
     let mut keymap = Vec::new();
-    for row in bindings() {
+    // GPUI holds a G that may start a go-to key back, and lets it go after a
+    // second only where G is bound by itself too. Nothing handles this
+    // action, so the G then goes on to be typed.
+    keymap.push(KeyBinding::new("g", GoTo, Some(GO_TO)));
+    for row in &rows {
         for keys in spellings(row.keys(platform)) {
             keymap.push((row.bind)(keys, row.context));
         }
     }
-    // Cmd/Ctrl with the + key zooms in whether or not Shift is held, as in
-    // every browser and editor.
-    for keys in spellings(zoom_in) {
-        keymap.push(KeyBinding::new(keys, ZoomIn, Some(MAIN_WINDOW)));
-    }
-    // Cmd/Ctrl+B is Bold while typing, as in Mattermost and Slack. Anywhere
-    // else in the window it shows or hides the sidebar, as in most editors.
-    keymap.push(KeyBinding::new(sidebar, ToggleSidebar, Some(NOT_TYPING)));
-    // Mattermost's keys where Matty's row names another: Channel info and
-    // the emoji picker take Alt there instead of Shift.
-    let (info, emoji) = if platform == Platform::MacOs {
-        ("cmd-alt-i", "cmd-alt-e")
-    } else {
-        ("ctrl-alt-i", "ctrl-alt-e")
-    };
-    keymap.push(KeyBinding::new(info, ChannelInfo, Some(MAIN_WINDOW)));
-    keymap.push(KeyBinding::new(emoji, ToggleEmojiPicker, Some(COMPOSER)));
-    keymap.extend(server_bindings(platform));
-    keymap.extend(team_bindings(platform));
     cx.bind_keys(keymap);
 
     // GPUI gives a key to the binding whose context matches deepest, and
@@ -1245,7 +1265,7 @@ pub fn bind(cx: &mut App) {
     // shortcut works the same wherever focus is, whatever binds its key
     // now or later.
     let mut keymap = Vec::new();
-    for row in bindings() {
+    for row in &rows {
         let Some(context) = row.context.and_then(anywhere) else {
             continue;
         };
@@ -1253,21 +1273,6 @@ pub fn bind(cx: &mut App) {
             keymap.push((row.bind)(keys, Some(context)));
         }
     }
-    for keys in spellings(zoom_in) {
-        keymap.push(KeyBinding::new(keys, ZoomIn, Some(MAIN_WINDOW_ANYWHERE)));
-    }
-    keymap.push(KeyBinding::new(
-        sidebar,
-        ToggleSidebar,
-        anywhere(NOT_TYPING),
-    ));
-    keymap.push(KeyBinding::new(
-        info,
-        ChannelInfo,
-        Some(MAIN_WINDOW_ANYWHERE),
-    ));
-    keymap.extend(server_bindings_in(platform, MAIN_WINDOW_ANYWHERE));
-    keymap.extend(team_bindings_in(platform, MAIN_WINDOW_ANYWHERE));
     cx.bind_keys(keymap);
 
     // Cmd/Ctrl+F finds a setting.
@@ -1359,22 +1364,23 @@ mod tests {
                 .into_iter()
                 .map(|row| row.keys(platform))
                 .collect();
-            let modifiers = match platform {
-                Platform::MacOs => ["cmd", "cmd-alt"],
-                Platform::Other => ["ctrl", "ctrl-alt"],
+            let modifier = match platform {
+                Platform::MacOs => "cmd",
+                Platform::Other => "ctrl",
             };
-            assert_eq!(server_bindings(platform).len(), 9);
-            assert_eq!(team_bindings(platform).len(), 9);
-            for modifier in modifiers {
-                for n in 1..=9 {
-                    let keys = format!("{modifier}-{n}");
-                    assert!(!taken.contains(&keys.as_str()), "{keys} is taken");
+            for (n, (server, team)) in (1..).zip(server_bindings().iter().zip(&team_bindings())) {
+                assert_eq!(server.keys(platform), format!("{modifier}-{n}"));
+                assert_eq!(team.keys(platform), format!("{modifier}-alt-{n}"));
+                assert_eq!((server.action)().name(), format!("matty::SwitchServer{n}"));
+                assert_eq!((team.action)().name(), format!("matty::SwitchTeam{n}"));
+                for row in [server, team] {
+                    let keys = row.keys(platform);
+                    assert!(!taken.contains(&keys), "{keys} is taken");
                 }
             }
         }
     }
 
-    /// Shift with a symbol key is bound the way each platform reports it.
     #[test]
     fn a_shifted_symbol_is_bound_as_every_platform_reports_it() {
         assert_eq!(
@@ -1447,6 +1453,28 @@ mod tests {
             if row.context.and_then(anywhere).is_none() {
                 continue;
             }
+            // The go-to keys are letters, and stay out of every place that
+            // takes letters.
+            if row.group() == KeyGroup::GoTo {
+                let context = row.context.unwrap();
+                for context in [context, anywhere(context).unwrap()] {
+                    assert_eq!(
+                        depth(context, &sidebar),
+                        Some(if context == GO_TO { 1 } else { 3 })
+                    );
+                    for taken in [
+                        composer.as_slice(),
+                        &["MainWindow GoToOff", "SelectionRoot"],
+                        &["MainWindow", "GpuicnDismiss"],
+                        &["MainWindow", "Dialog"],
+                        &["MainWindow", "Select"],
+                        &["PopOut"],
+                    ] {
+                        assert_eq!(depth(context, taken), None, "{}: {taken:?}", row.label);
+                    }
+                }
+                continue;
+            }
             for keys in [row.macos, row.other] {
                 let keystroke = gpui_kit::Keystroke::parse(keys).unwrap();
                 let modifiers = keystroke.modifiers;
@@ -1469,7 +1497,7 @@ mod tests {
         names.sort_unstable();
         names.dedup();
         assert_eq!(names.len(), count, "an action appears in two rows");
-        assert_eq!(count, 72 + usize::from(!cfg!(target_family = "wasm")));
+        assert_eq!(count, 77 + usize::from(!cfg!(target_family = "wasm")));
     }
 
     #[test]
@@ -1479,6 +1507,18 @@ mod tests {
         }
         for (_, label) in MESSAGE_KEYS {
             assert_eq!(message_key_name(label), label, "keymap.ftl lacks {label:?}");
+        }
+    }
+
+    #[test]
+    fn composer_shortcuts_are_listed_with_the_message_ones() {
+        for row in bindings() {
+            if row.context == Some(COMPOSER) {
+                assert_eq!(row.group(), KeyGroup::Messages, "{}", row.label);
+            }
+            if row.label == "Note to self" {
+                assert_eq!(row.group(), KeyGroup::Navigation);
+            }
         }
     }
 }

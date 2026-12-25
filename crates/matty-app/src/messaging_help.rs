@@ -102,7 +102,7 @@ impl Page {
 }
 
 pub struct MessagingHelpView {
-    handle: DialogHandle,
+    pub(crate) handle: DialogHandle,
     page: Page,
     /// The page's scroll position, back at the top for each page.
     scroll: ScrollHandle,
@@ -123,10 +123,6 @@ impl MessagingHelpView {
         }
     }
 
-    pub fn handle(&self) -> &DialogHandle {
-        &self.handle
-    }
-
     pub fn open(&mut self, page: Page, window: &mut Window, cx: &mut Context<Self>) {
         self.page = page;
         self.scroll = ScrollHandle::new();
@@ -141,7 +137,7 @@ pub(crate) fn help_dialog(
     window: &mut Window,
     cx: &mut App,
 ) -> impl IntoElement + use<> {
-    let handle = help.read(cx).handle().clone();
+    let handle = help.read(cx).handle.clone();
     let popup = dialog_popup("messaging-help.popup", t!("help-label"), cx)
         .max_w(UiTheme::read(cx).space(180.))
         .child(help.clone());

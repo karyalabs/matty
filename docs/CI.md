@@ -14,6 +14,12 @@ touches the phone app or its bridge ([mobile.md](mobile.md)), and
 ([notifications.md](notifications.md)). They are not required, so they do not
 block a merge.
 
+After a merge `mobile.yml` builds the Android app on Linux and the iPhone app for the
+simulator on one of GitHub's Macs. Those are often short: when none is free in
+about 15 minutes, GitHub cancels `build (iphone)`. That says nothing about the
+change; run the job again. It does not move to our own Mac, which the required
+check needs.
+
 ## From pull request to master
 
 1. Open the pull request, and turn on auto-merge (`gh pr merge --auto
@@ -72,10 +78,10 @@ everyone's wait.
 
 ## Not in CI
 
-The iPhone simulator build (#1153) runs on no workflow. Check it by hand on
-a Mac with Xcode when a change touches iOS code or bumps GPUI, GPUI Kit or
-gpuicn: `scripts/ios-sim` builds it, `scripts/ios-sim --run` opens it in a
-simulator.
+The GPUI app's iPhone simulator build (#1153) runs on no workflow. Check it
+by hand on a Mac with Xcode when a change touches iOS code or bumps GPUI,
+GPUI Kit or gpuicn: `scripts/ios-sim` builds it, `scripts/ios-sim --run` opens
+it in a simulator.
 
-The Flutter app's iPhone and Android builds run on no workflow either:
-`scripts/mobile run` on a Mac covers both.
+The phone app is built but never opened in a simulator or emulator, and never
+built for release or signed.

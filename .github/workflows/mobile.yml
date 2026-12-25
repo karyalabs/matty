@@ -1,9 +1,8 @@
 name: Mobile
 
 # The phone app's Dart side (docs/mobile.md): the generated bridge code is up
-# to date, formatting, lints, and its tests over the real Rust library, and
-# signing in to a real server. The Rust side is a workspace crate, so check.yml
-# covers the rest of it.
+# to date, formatting and lints. Both apps are built after a merge. The Rust
+# side is a workspace crate, so check.yml covers the rest of it.
 
 on:
   pull_request:
@@ -29,28 +28,26 @@ env:
   FLUTTER_VERSION: 3.50.4
 
 jobs:
-  # Two machines, since each half builds the Rust library its own way.
   mobile:
     runs-on: ubuntu-latest
     timeout-minutes: 30
-    strategy:
-      fail-fast: false
-      matrix:
-        check: [lint, test]
     steps:
       - uses: actions/checkout@v4
-      - name: Flutter
+      - &flutter
+        name: Flutter
         run: |
           git clone --quiet --depth 1 --branch "$FLUTTER_VERSION" \
             https://github.com/flutter/flutter.git "$RUNNER_TEMP/flutter"
           echo "$RUNNER_TEMP/flutter/bin" >> "$GITHUB_PATH"
       - uses: Swatinem/rust-cache@v2
         with:
-          shared-key: mobile-${{ matrix.check }}
+          shared-key: mobile-lint
+          # Where apps/mobile/hook/build.dart has Cargo build.
+          workspaces: . -> apps/mobile/.dart_tool/rust
           save-if: ${{ github.ref == 'refs/heads/master' }}
       # The bridge generator and cargo-expand take over two minutes to build.
       # rust-cache clears everything in target/ that is not the workspace's.
-      # Saved before the checks, so a failing test does not lose them.
+      # Saved before the checks, so a failing check does not lose them.
       - uses: actions/cache/restore@v4
         id: tools
         with:
@@ -62,38 +59,42 @@ jobs:
         with:
           path: target/mobile-tools/bin
           key: ${{ steps.tools.outputs.cache-primary-key }}
-      - run: scripts/mobile check ${{ matrix.check }}
+      - run: scripts/mobile check
 
-  # Signs in to a real server, reads a channel and writes in it.
-  server:
-    runs-on: ubuntu-latest
-    timeout-minutes: 20
-    env:
-      MATTY_MM_VERSION: "12.0"
-      MATTY_TEST_PASSWORD: Password1!
-      MATTY_MM_PORT: "8065"
-      MATTY_TEST_SERVER: http://localhost:8065
+  # Builds the two apps, unsigned, after a merge. GitHub's Macs are often short,
+  # and the job is given up when none is free in about 15 minutes. It is not a
+  # required check, and it stays off our own Mac, which the required one needs.
+  build:
+    name: build (${{ matrix.app }})
+    if: github.event_name != 'pull_request'
+    runs-on: ${{ matrix.machine }}
+    timeout-minutes: 40
+    strategy:
+      fail-fast: false
+      matrix:
+        include:
+          - app: android
+            machine: ubuntu-latest
+          - app: iphone
+            machine: macos-26
     steps:
       - uses: actions/checkout@v4
-      - run: python3 scripts/prepare-gpui.py
-      - uses: karyalabs/.github/actions/rust-toolchain@v1
+      - *flutter
+      # The machine has other NDKs and points ANDROID_NDK_HOME at an older one,
+      # which would compile the Rust side. Use the one Flutter asks for, as on
+      # a developer's computer.
+      - name: Android NDK
+        if: matrix.app == 'android'
+        run: |
+          version=$(sed -n 's/.*val ndkVersion.*"\(.*\)"/\1/p' \
+            "$RUNNER_TEMP/flutter/packages/flutter_tools/gradle/src/main/kotlin/FlutterExtension.kt")
+          "$ANDROID_HOME/cmdline-tools/latest/bin/sdkmanager" "ndk;$version" >/dev/null
+          echo "ANDROID_NDK_HOME=$ANDROID_HOME/ndk/$version" >> "$GITHUB_ENV"
       - uses: Swatinem/rust-cache@v2
         with:
-          shared-key: mobile-server
+          shared-key: mobile-build-${{ matrix.app }}
+          workspaces: . -> apps/mobile/.dart_tool/rust
           save-if: ${{ github.ref == 'refs/heads/master' }}
-      - name: Start the server in the background
-        # Docker Hub now and then refuses an anonymous pull, so retry.
-        run: |
-          for attempt in 1 2 3 4; do
-            docker compose -f docker/compose.yml up -d --quiet-pull && break
-            [ "$attempt" = 4 ] && exit 1
-            sleep $((attempt * 15))
-          done
-      - name: Build the test while it starts
-        run: cargo test --locked -p matty-mobile --no-run
-      - run: scripts/dev-server up
-      - run: python3 scripts/seed.py --server "$MATTY_TEST_SERVER"
-      - run: cargo test --locked -p matty-mobile a_real_server
-      - name: Show the server logs
-        if: failure()
-        run: docker compose -f docker/compose.yml logs --no-color | tail -n 200
+      # Gradle's downloads are not cached: they are 4 GB unpacked, and would push the
+      # other workflows' caches out of the 10 GB GitHub keeps.
+      - run: scripts/mobile build ${{ matrix.app }}

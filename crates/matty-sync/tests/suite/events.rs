@@ -8,10 +8,10 @@ use std::path::{Path, PathBuf};
 use std::time::Duration;
 
 use matty_api::models::{
-    Channel, ChannelMember, Draft, Post, Preference, Reaction, SidebarCategories, SidebarCategory,
-    Team, User, UserThread,
+    Channel, ChannelMember, ChannelUnreadAt, Draft, Post, Preference, Reaction, SidebarCategories,
+    SidebarCategory, Team, User, UserThread,
 };
-use matty_api::ws::{PostUnread, Posted, ThreadReadChanged, WsEvent};
+use matty_api::ws::{Posted, ThreadReadChanged, WsEvent};
 use matty_store::sidebar::{self, UnreadMode};
 use matty_store::{Store, posts};
 use matty_sync::{ChangeSet, Command};
@@ -414,14 +414,13 @@ async fn viewed_and_unread_events_move_the_read_position() {
 
     let (_, store, _dir) = run(vec![event(WsEvent::PostUnread {
         channel_id: "c1".into(),
-        unread: PostUnread {
-            post_id: "r1".into(),
+        unread: ChannelUnreadAt {
             last_viewed_at: 9,
             msg_count: 1,
             msg_count_root: 1,
             mention_count: 1,
             mention_count_root: 1,
-            ..PostUnread::default()
+            ..ChannelUnreadAt::default()
         },
     })])
     .await;
@@ -875,6 +874,7 @@ async fn ephemeral_edits_and_deletes_are_not_stored() {
 #[tokio::test]
 async fn an_open_dialog_reaches_the_view() {
     let open = matty_api::models::OpenDialogRequest {
+        trigger_id: String::new(),
         url: "https://hook.example.com".into(),
         dialog: matty_api::models::Dialog {
             callback_id: "deploy".into(),
@@ -1032,4 +1032,64 @@ async fn an_added_emoji_is_published_at_once() {
         change,
         ChangeSet::CustomEmoji(emoji) if emoji.iter().any(|one| one.name == "shipit")
     )));
+}
+
+/// An old message the cache does not hold is edited or pinned: nothing new
+/// was written, so the channel stays as read as it was.
+#[tokio::test]
+async fn an_edit_of_an_old_uncached_post_is_not_unread() {
+    let pinned = Post {
+        is_pinned: true,
+        update_at: 30,
+        ..post("old", "c1", "", "u2", 5)
+    };
+    let (_, store, _dir) = run(vec![
+        posted(post("p2", "c1", "", "u2", 20), &[]),
+        event(WsEvent::PostEdited(Box::new(pinned))),
+    ])
+    .await;
+    assert_eq!(unreads(&store, "c1", UnreadMode::AllPosts), (1, 0));
+    assert!(posts::post(store.conn(), "old").unwrap().is_none());
+}
+
+/// The answer to the user's own delete and the server's event for it are one
+/// delete.
+#[tokio::test]
+async fn a_reply_deleted_twice_counts_once() {
+    let deleted = event(WsEvent::PostDeleted(Box::new(Post {
+        delete_at: 40,
+        ..post("a1", "c1", "r1", "u2", 20)
+    })));
+    let (_, store, _dir) = run(vec![
+        posted(post("a1", "c1", "r1", "u2", 20), &[]),
+        posted(post("a2", "c1", "r1", "u2", 30), &[]),
+        deleted.clone(),
+        deleted,
+    ])
+    .await;
+    let root = posts::post(store.conn(), "r1").unwrap().unwrap();
+    assert_eq!(root.reply_count, 1);
+}
+
+/// A new channel whose membership does not load is asked for again with its
+/// next message, rather than kept without a place in the sidebar.
+#[tokio::test(flavor = "multi_thread")]
+async fn a_new_channel_whose_membership_failed_is_asked_for_again() {
+    use crate::common::{connected, request, server, times_asked, until};
+
+    let server = server().await;
+    let (sync, _changes) = connected(&server).await;
+    on(&server, "GET", "channels/c9")
+        .answer(serde_json::json!({"id": "c9", "team_id": "t1", "type": "O", "name": "c9"}))
+        .await;
+    request("GET", "channels/c9/members/me")
+        .respond_with(wiremock::ResponseTemplate::new(500))
+        .mount(&server)
+        .await;
+    for (count, id) in [(1, "n1"), (2, "n2")] {
+        sync.send(posted(post(id, "c9", "", "u2", count), &[]));
+        let asked = async || times_asked(&server, "/c9/members/me").await >= count as usize;
+        assert!(until(asked).await, "asked fewer than {count} times");
+        tokio::time::sleep(Duration::from_millis(200)).await;
+    }
 }

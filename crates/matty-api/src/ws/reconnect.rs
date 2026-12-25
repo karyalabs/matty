@@ -110,7 +110,11 @@ impl Dialer for ClientDialer {
         Box::pin(async move {
             match WsConnection::resume(&client, config, resume.as_ref()).await {
                 Err(error) if in_doubt(&error) => Err(match client.me().await {
-                    Err(refused @ ApiError::Server { status: 401, .. }) => refused,
+                    Err(refused @ ApiError::Server { status: 401, .. })
+                        if refused.id().is_some() =>
+                    {
+                        refused
+                    }
                     _ => ApiError::Network(error.to_string()),
                 }),
                 dialed => dialed,
@@ -120,7 +124,8 @@ impl Dialer for ClientDialer {
 }
 
 /// Whether a failed dial may mean the session is over. A proxy or a server
-/// that restarts fails the same way, so only `users/me` settles it.
+/// that restarts fails the same way, so only Mattermost's own answer to
+/// `users/me` settles it.
 fn in_doubt(error: &ApiError) -> bool {
     match error {
         ApiError::Server { status: 401, .. } => true,
@@ -286,8 +291,9 @@ const WAKE_CHECK: Duration = Duration::from_secs(5);
 /// Wall-clock time beyond the monotonic clock's that counts as a sleep.
 pub(crate) const SLEPT_AFTER: Duration = Duration::from_secs(10);
 
-/// Notices a sleep: the monotonic clock stops while the computer sleeps
-/// and the wall clock does not, on macOS, Linux and Windows alike.
+/// Notices a sleep: on macOS and Linux the monotonic clock stops while the
+/// computer sleeps and the wall clock does not. On Windows both go on, so
+/// there a sleep is a check that comes long after its [`WAKE_CHECK`].
 struct SleepWatch {
     wall: crate::rt::SystemTime,
     mono: crate::rt::Instant,
@@ -307,14 +313,19 @@ impl SleepWatch {
         let wall = now.wall.duration_since(self.wall).unwrap_or_default();
         let mono = now.mono - self.mono;
         *self = now;
-        slept(wall, mono)
+        let awake = if cfg!(windows) {
+            mono.min(WAKE_CHECK)
+        } else {
+            mono
+        };
+        slept(wall, awake)
     }
 }
 
-/// Whether `wall` time passing while the monotonic clock saw only `mono`
-/// means the computer slept.
-pub(crate) fn slept(wall: Duration, mono: Duration) -> bool {
-    wall.saturating_sub(mono) >= SLEPT_AFTER
+/// Whether `wall` time passing while the computer was `awake` for only
+/// that long means it slept.
+pub(crate) fn slept(wall: Duration, awake: Duration) -> bool {
+    wall.saturating_sub(awake) >= SLEPT_AFTER
 }
 
 impl Supervisor {

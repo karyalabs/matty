@@ -113,7 +113,7 @@ impl Live {
             .map(|team| crate::switcher::TeamChannels {
                 id: team.id.clone().into(),
                 name: team.display_name.clone().into(),
-                rows: self.switcher_rows(&team.id),
+                rows: self.team_rows(&team.id),
             })
             .collect()
     }
@@ -122,7 +122,7 @@ impl Live {
     /// when its sidebar has changed since last time (#793). Channel rows
     /// read nothing but the sections, so these are the same while those
     /// are.
-    fn switcher_rows(&self, team_id: &str) -> Arc<[ChannelRow]> {
+    pub fn team_rows(&self, team_id: &str) -> Arc<[ChannelRow]> {
         let Some(sections) = self.sections.get(team_id) else {
             return Arc::from([]);
         };
@@ -153,6 +153,11 @@ impl Live {
     /// switching to a server whose cache has not loaded yet (#206).
     pub fn open_when_ready(&mut self, channel_id: String) {
         self.view.ready = Some(channel_id);
+    }
+
+    /// Whether one of the teams' sidebars has the category `id`.
+    pub fn has_category(&self, id: &str) -> bool {
+        self.sidebar_sections().any(|section| section.id == id)
     }
 
     /// Whether the user is on `team_id`.
@@ -302,6 +307,7 @@ mod tests {
             newest: Arc::from(vec![]),
             more: false,
             failed: false,
+            answered: true,
         };
         assert_eq!(live.apply(&list("t1")).threads, None);
         assert!(live.apply(&list("t2")).threads.is_some());

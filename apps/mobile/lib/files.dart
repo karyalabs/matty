@@ -1,6 +1,7 @@
 import 'dart:io';
 
-import 'package:file_selector/file_selector.dart';
+import 'package:file_selector/file_selector.dart' hide openFile;
+import 'package:file_selector/file_selector.dart' as selector show openFile;
 import 'package:flutter/services.dart';
 import 'package:image_picker/image_picker.dart';
 import 'package:lucide_icons_flutter/lucide_icons.dart';
@@ -12,48 +13,134 @@ import 'package:url_launcher/url_launcher.dart';
 import 'conversation.dart';
 import 'core.dart';
 import 'dates.dart';
+import 'integrations.dart';
 import 'links.dart';
 import 'message.dart';
 import 'parts.dart';
+import 'priority.dart';
+import 'src/rust/api/attachments.dart';
 import 'src/rust/api/rows.dart';
 
-enum _Source { photos, camera, files }
+enum _Source { photos, camera, files, priority }
 
-/// Asks where from, and adds what the user picks to the message being written.
+/// A file on the phone.
+typedef PickedFile = ({String path, String name});
+
+/// One that is to go with a message: how many bytes it has, and whether the
+/// phone knows what it is called.
+typedef NewAttachment = ({String path, String name, int size, bool named});
+
+/// Asks what to add to the message being written: files from somewhere, or in a
+/// channel its priority, where the server has that.
 Future<void> attachFiles(BuildContext context, String channelId, String rootId) async {
   final core = Core.read(context);
-  final source = await pickOne(
+  final workspace = core.workspace;
+  final source = await _ask(
     context,
-    title: 'Attach',
-    choices: const [
-      (_Source.photos, 'Photos and videos'),
-      (_Source.camera, 'Take a photo'),
-      (_Source.files, 'Files'),
-    ],
+    title: 'Add to message',
+    files: core.me?.takesFiles ?? true,
+    priority: rootId.isEmpty && (core.me?.canPrioritize ?? false),
   );
   if (source == null) return;
+  final picked = source == .priority ? null : await _pick(core, source, many: true);
+  if (picked != null && picked.isEmpty) return;
+  // It is for the server it was picked for.
+  if (core.workspace != workspace) return core.moved('Attach it again.');
+  if (!context.mounted) return;
+  if (picked == null) return choosePriority(context, channelId);
+  if (!context.mounted) return;
+  final note = addFiles(core, channelId, rootId, [
+    for (final (file, :named) in picked)
+      (path: file.path, name: file.name, size: _bytes(file.path), named: named),
+  ]);
+  if (note != null) core.failures.add(note);
+}
+
+/// Adds as many of [files] to the message being written as the server takes,
+/// and says why the others are left out.
+String? addFiles(MattyCore core, String channelId, String rootId, List<NewAttachment> files) {
+  final names = [for (final file in core.attached(channelId, rootId)) file.name];
+  final held = names.length;
+  for (final file in files) {
+    names.add(file.named ? file.name : _nameFor(file.name, names));
+  }
+  final added = names.sublist(held);
+  final Admitted(:taken, :note) = admitFiles(
+    files: [
+      for (final (index, name) in added.indexed) NewFile(name: name, size: files[index].size),
+    ],
+    held: held,
+  );
+  for (final (index, name) in added.indexed) {
+    if (taken[index]) core.attach(channelId, rootId, path: files[index].path, name: name);
+  }
+  return note;
+}
+
+/// Whether a photo's name is one it was given, not one a phone made up.
+bool isNamed(String name) => !_nameless.hasMatch(name);
+
+/// How large a file is. One that cannot be read says so when it is sent.
+int _bytes(String path) {
   try {
-    final picked = switch (source) {
-      .photos => await ImagePicker().pickMultipleMedia(requestFullMetadata: false),
+    return File(path).lengthSync();
+  } on FileSystemException {
+    return 0;
+  }
+}
+
+/// Asks for one file, and where from.
+Future<PickedFile?> pickFile(BuildContext context) async {
+  final core = Core.read(context);
+  final source = await _ask(context, title: 'Add a file');
+  if (source == null) return null;
+  final picked = await _pick(core, source, many: false);
+  if (picked.isEmpty) return null;
+  final (file, :named) = picked.first;
+  return (path: file.path, name: named ? file.name : _nameFor(file.name, const []));
+}
+
+Future<_Source?> _ask(
+  BuildContext context, {
+  required String title,
+  bool files = true,
+  bool priority = false,
+}) => pickOne(
+  context,
+  title: title,
+  choices: [
+    if (files) ...const [
+      (.photos, 'Photos and videos'),
+      (.camera, 'Take a photo'),
+      (.files, 'Files'),
+    ],
+    if (priority) (.priority, 'Priority'),
+  ],
+);
+
+/// What the user picks, and whether the phone knows its name.
+Future<List<(XFile, {bool named})>> _pick(
+  MattyCore core,
+  _Source source, {
+  required bool many,
+}) async {
+  // Phones have to be told that any file will do.
+  const any = [
+    XTypeGroup(uniformTypeIdentifiers: ['public.item'], mimeTypes: ['*/*']),
+  ];
+  try {
+    final files = switch (source) {
+      .photos when many => await ImagePicker().pickMultipleMedia(requestFullMetadata: false),
+      .photos => [?await ImagePicker().pickMedia(requestFullMetadata: false)],
       .camera => [?await ImagePicker().pickImage(source: .camera, requestFullMetadata: false)],
-      // An iPhone has to be told that any file will do.
-      .files => await openFiles(
-        acceptedTypeGroups: const [
-          XTypeGroup(uniformTypeIdentifiers: ['public.item']),
-        ],
-      ),
+      .files when many => await openFiles(acceptedTypeGroups: any),
+      .files => [?await selector.openFile(acceptedTypeGroups: any)],
+      .priority => const <XFile>[],
     };
-    // Another account may have opened meanwhile.
-    if (!context.mounted) return;
-    for (final file in picked) {
-      // An iPhone does not say what a photo is called.
-      final name = file.name.startsWith('image_picker')
-          ? _nameFor(file.name, core.attached(channelId, rootId))
-          : file.name;
-      core.attach(channelId, rootId, path: file.path, name: name);
-    }
+    return [for (final file in files) (file, named: source == .files || isNamed(file.name))];
   } on PlatformException catch (error) {
     core.failures.add(cannotPick(error));
+    return const [];
   }
 }
 
@@ -62,16 +149,19 @@ String cannotPick(PlatformException error) => error.code == 'camera_access_denie
     ? 'Matty may not use the camera. You can change that in your phone’s settings.'
     : 'Your phone could not open that.';
 
+/// What phones call a photo that has no name.
+final _nameless = RegExp(r'^(image_picker.*|\d+|[\da-f-]{36})\.\w+$');
+
 /// `Photo.jpg`, or `Photo 2.jpg` beside another.
-String _nameFor(String name, List<Attachment> others) {
+String _nameFor(String name, List<String> others) {
   final kind = name.split('.').last.toLowerCase();
   final what = const ['mov', 'mp4', 'm4v'].contains(kind) ? 'Video' : 'Photo';
-  final taken = others.where((other) => other.name.startsWith(what)).length;
+  final taken = others.where((other) => other.startsWith(what)).length;
   return taken == 0 ? '$what.$kind' : '$what ${taken + 1}.$kind';
 }
 
 /// Opens a file in the phone's own viewer, after fetching it.
-Future<void> _openFile(BuildContext context, String id, String name) async {
+Future<void> openFile(BuildContext context, String id, String name) async {
   final core = Core.read(context);
   final path = await core.download(id, name);
   // Whoever left the screen while it came does not want it anymore.
@@ -102,7 +192,8 @@ String _size(int bytes) => switch (bytes) {
   _ => '${(bytes / (1000 * 1000 * 1000)).toStringAsFixed(1)} GB',
 };
 
-IconData _icon(String name) => switch (name.split('.').last.toLowerCase()) {
+/// What stands for a file of that name.
+IconData fileIcon(String name) => switch (name.split('.').last.toLowerCase()) {
   'jpg' || 'jpeg' || 'png' || 'gif' || 'webp' || 'heic' || 'svg' => LucideIcons.fileImage,
   'mp4' || 'mov' || 'webm' || 'mkv' => LucideIcons.fileVideoCamera,
   'mp3' || 'm4a' || 'wav' || 'ogg' || 'flac' => LucideIcons.fileHeadphone,
@@ -191,7 +282,7 @@ class const AttachedFiles(
                             },
                           },
                         )
-                      : Icon(_icon(file.name), color: colors.onSurfaceVariant),
+                      : Icon(fileIcon(file.name), color: colors.onSurfaceVariant),
                 ),
               ),
               Expanded(
@@ -254,7 +345,7 @@ class const AttachedFile(final FileRow file, {super.key}) extends StatelessWidge
         button: true,
         child: InkWell(
           customBorder: _box,
-          onTap: () => _openFile(context, file.id, file.name),
+          onTap: () => openFile(context, file.id, file.name),
           child: Ink(
             decoration: ShapeDecoration(
               shape: _box.copyWith(side: BorderSide(color: colors.outlineVariant)),
@@ -263,7 +354,7 @@ class const AttachedFile(final FileRow file, {super.key}) extends StatelessWidge
             child: Row(
               spacing: 12,
               children: [
-                Icon(_icon(file.name), color: colors.onSurfaceVariant),
+                Icon(fileIcon(file.name), color: colors.onSurfaceVariant),
                 Expanded(
                   child: Column(
                     crossAxisAlignment: .start,
@@ -296,6 +387,12 @@ class const FileList(
 
   /// Says which channel each is in.
   final bool withChannel = false,
+
+  /// What else the list is narrowed by, before its own.
+  final List<Widget> narrowed = const [],
+
+  /// What it says without any files.
+  final String none = 'No files match.',
 }) extends StatefulWidget {
   @override
   State<FileList> createState() => _FileListState();
@@ -347,7 +444,7 @@ class _FileListState extends State<FileList> {
 
   void _open(List<FoundFile> files, FoundFile file) {
     if (file.image == null) {
-      _openFile(context, file.id, file.name);
+      openFile(context, file.id, file.name);
       return;
     }
     final pictures = files.where((file) => file.image != null).toList();
@@ -376,19 +473,16 @@ class _FileListState extends State<FileList> {
     return Column(
       crossAxisAlignment: .stretch,
       children: [
-        if (kinds.length > 1 || authors.length > 1 || _kind != null || _author != null)
-          Padding(
-            padding: const .symmetric(horizontal: 8),
-            child: Wrap(
-              children: [
-                _Narrow(_name(_kind), onPressed: () => _pickKind(kinds)),
-                _Narrow(_from(_author), onPressed: () => _pickAuthor(authors)),
-              ],
-            ),
-          ),
+        NarrowBar([
+          ...widget.narrowed,
+          if (kinds.length > 1 || authors.length > 1 || _kind != null || _author != null) ...[
+            Narrow(_name(_kind), onPressed: () => _pickKind(kinds)),
+            Narrow(_from(_author), onPressed: () => _pickAuthor(authors)),
+          ],
+        ]),
         Expanded(
           child: shown.isEmpty
-              ? const EmptyNote('No files match.')
+              ? EmptyNote(widget.files.isEmpty ? widget.none : 'No files match.')
               : ListView.builder(
                   keyboardDismissBehavior: .onDrag,
                   itemCount: shown.length,
@@ -402,18 +496,6 @@ class _FileListState extends State<FileList> {
       ],
     );
   }
-}
-
-/// What a list is narrowed to, and the way to change it.
-class const _Narrow(final String label, {required final VoidCallback onPressed})
-    extends StatelessWidget {
-  @override
-  Widget build(BuildContext context) => TextButton.icon(
-    onPressed: onPressed,
-    iconAlignment: .end,
-    icon: const Icon(LucideIcons.chevronDown, size: 16),
-    label: Text(label),
-  );
 }
 
 class const _FileTile(
@@ -491,7 +573,7 @@ class const _FileTile(
                         cacheWidth: 160,
                         excludeFromSemantics: true,
                       ),
-                      null => Icon(_icon(file.name), size: 20, color: colors.onSurfaceVariant),
+                      null => Icon(fileIcon(file.name), size: 20, color: colors.onSurfaceVariant),
                     },
                   ),
                 ),
@@ -502,8 +584,17 @@ class const _FileTile(
                   crossAxisAlignment: .start,
                   children: [
                     Text(file.name, maxLines: 1, overflow: .ellipsis, style: text.bodyLarge),
-                    Text(
-                      '${file.author}$where · ${Moment(file.at).short(context)} · ${_size(file.size)}',
+                    Text.rich(
+                      TextSpan(
+                        children: [
+                          if (file.bot) BotTag.span,
+                          TextSpan(
+                            text:
+                                '${file.author}$where · ${Moment(file.at).short(context)}'
+                                ' · ${_size(file.size)}',
+                          ),
+                        ],
+                      ),
                       maxLines: 2,
                       overflow: .ellipsis,
                       style: text.bodySmall!.copyWith(color: colors.onSurfaceVariant),
@@ -707,7 +798,8 @@ class _ImageScreenState extends State<ImageScreen> {
 }
 
 /// What an integration put under a message, such as a finished build.
-class const IntegrationCard(final Card card, {super.key}) extends StatelessWidget {
+class const IntegrationCard(final Card card, {super.key, required final PostRow post})
+    extends StatelessWidget {
   @override
   Widget build(BuildContext context) {
     final colors = ColorScheme.of(context);
@@ -765,6 +857,7 @@ class const IntegrationCard(final Card card, {super.key}) extends StatelessWidge
                   ],
                 ),
               if (card.image case final image?) LinkPreview(.picture(image: image)),
+              if (card.actions.isNotEmpty) CardActions(card.actions, postId: post.id),
               if (card.footer.isNotEmpty) Text(card.footer, style: quiet),
             ],
           ),

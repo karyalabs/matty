@@ -1,0 +1,76 @@
+import 'dart:convert';
+import 'dart:io';
+
+import 'package:flutter/foundation.dart';
+import 'package:flutter/services.dart';
+import 'package:lucide_icons_flutter/lucide_icons.dart';
+import 'package:material_ui/material_ui.dart';
+import 'package:url_launcher/url_launcher.dart';
+
+import 'core.dart';
+import 'form.dart';
+import 'parts.dart';
+
+/// The app's version, as in `pubspec.yaml`.
+const version = '0.1.0';
+
+/// The licenses of the Rust parts, for the page that has Flutter's own.
+/// `scripts/mobile-licenses.py` writes them.
+Stream<LicenseEntry> rustLicenses() async* {
+  final text = await rootBundle.loadString('assets/rust_licenses.json');
+  for (final entry in jsonDecode(text) as List) {
+    final {'crates': List<Object?> crates, 'text': String license} = entry as Map;
+    yield LicenseEntryWithLineBreaks(crates.cast(), license);
+  }
+}
+
+/// Matty's form for problems on GitHub, with the versions filled in. The form
+/// is public, so nothing in it names the user or their server.
+Uri problemForm(String serverVersion) => .https('github.com', '/karyalabs/matty/issues/new', {
+  'template': 'bug.yml',
+  'version': version,
+  'diagnostics': [
+    'Matty: $version, phone app',
+    'System: ${Platform.operatingSystem} ${Platform.operatingSystemVersion}',
+    if (serverVersion.isNotEmpty) 'Server: $serverVersion',
+  ].join('\n'),
+});
+
+/// Which Matty this is, and where to say that something is wrong with it.
+class const AboutScreen({super.key}) extends StatelessWidget {
+  @override
+  Widget build(BuildContext context) {
+    final server = Core.of(context).me?.serverVersion ?? '';
+    return Screen(
+      appBar: AppBar(titleSpacing: 0, title: const Text('About Matty'), bottom: const BarLine()),
+      body: ListView(
+        padding: const .symmetric(vertical: 8),
+        children: [
+          const SettingRow(LucideIcons.info, 'Version', value: version),
+          if (server.isNotEmpty) SettingRow(LucideIcons.server, 'Server', value: server),
+          SettingRow(
+            LucideIcons.scale,
+            'Open source licenses',
+            onTap: () => showLicensePage(
+              context: context,
+              applicationName: 'Matty',
+              applicationVersion: version,
+            ),
+          ),
+          SettingRow(
+            LucideIcons.bug,
+            'Report a problem',
+            onTap: () => launchUrl(problemForm(server), mode: .externalApplication),
+          ),
+          const Padding(
+            padding: .fromLTRB(16, 8, 16, 0),
+            child: Note(
+              'The report opens on GitHub, where everyone can read it. Only the versions here and '
+              'your phone’s system are filled in, and nothing is sent until you submit it.',
+            ),
+          ),
+        ],
+      ),
+    );
+  }
+}

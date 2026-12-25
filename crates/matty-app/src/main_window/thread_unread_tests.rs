@@ -30,6 +30,7 @@ fn threads(unread: i64) -> ChangeSet {
         newest: Arc::from(vec![]),
         more: false,
         failed: false,
+        answered: true,
     }
 }
 
@@ -251,4 +252,36 @@ fn a_reply_guests_would_read_asks_first(cx: &mut gpui_kit::TestAppContext) {
         this.apply(&ChangeSet::Stats(Arc::new(stats)), window, cx)
     });
     assert!(asks(&view, cx));
+}
+
+/// A server command typed in Threads' reply box is answered there.
+#[gpui_kit::test]
+fn a_command_in_threads_clears_once_it_ran(cx: &mut gpui_kit::TestAppContext) {
+    use crate::fields::TextEntity as _;
+    let (view, _engine, cx) = in_thread(cx);
+    let posts = vec![written("root", "general", "ada", "Plan?")];
+    view.update_in(cx, |this, window, cx| {
+        this.apply(&change::thread("root", posts), window, cx);
+    });
+    cx.run_until_parked();
+    let detail = view.read_with(cx, |this, cx| this.threads.read(cx).detail().clone());
+    detail.update(cx, |detail, cx| detail.focus_reply(cx));
+    cx.run_until_parked();
+    cx.update(|window, cx| window.draw(cx).clear(cx));
+    cx.simulate_input("/me waves");
+    cx.simulate_keystrokes("enter");
+    cx.run_until_parked();
+    let typed = |cx: &mut gpui_kit::VisualTestContext| {
+        detail.read_with(cx, |detail, cx| detail.composer.typed(cx))
+    };
+    assert_eq!(typed(cx), "/me waves", "kept until the server answers");
+    let ran = ChangeSet::CommandRan {
+        channel_id: "general".into(),
+        root_id: "root".into(),
+        command: "/me waves".into(),
+        outcome: Ok(Default::default()),
+    };
+    view.update_in(cx, |this, window, cx| this.apply(&ran, window, cx));
+    cx.run_until_parked();
+    assert_eq!(typed(cx), "");
 }

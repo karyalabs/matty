@@ -188,13 +188,14 @@ pub(crate) fn when(
     } else if Some(at.date()) == today.tomorrow().ok() {
         ("tomorrow", String::new())
     } else {
-        ("other", clock::long_date(at.date(), true, false))
+        let other_year = at.year() != now.year();
+        ("other", clock::long_date(at.date(), true, other_year))
     };
     Some((day, date, time))
 }
 
 /// How a scheduled time reads: "Today at 14:30", "Tomorrow at 09:00" or
-/// "Friday, November 6 at 14:30".
+/// "Friday, November 6 at 14:30", with the year when it is another one.
 pub fn when_label(at_ms: i64, now: &Zoned, clock: ClockFormat) -> SharedString {
     when(at_ms, now, clock)
         .map(|(day, date, time)| t!("schedule-when", day = day, date = date, time = time))
@@ -206,6 +207,14 @@ pub fn when_label(at_ms: i64, now: &Zoned, clock: ClockFormat) -> SharedString {
 pub fn reminder_label(at_ms: i64, now: &Zoned, clock: ClockFormat) -> SharedString {
     when(at_ms, now, clock)
         .map(|(day, date, time)| t!("notice-reminder-at", day = day, date = date, time = time))
+        .unwrap_or_default()
+}
+
+/// The notice after scheduling a message: "Message scheduled for tomorrow
+/// at 09:00".
+pub fn scheduled_label(at_ms: i64, now: &Zoned, clock: ClockFormat) -> SharedString {
+    when(at_ms, now, clock)
+        .map(|(day, date, time)| t!("notice-scheduled-at", day = day, date = date, time = time))
         .unwrap_or_default()
 }
 
@@ -340,7 +349,6 @@ pub fn composer_hint(
     )
 }
 
-/// What the schedule dialog decided.
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub enum ScheduleDialogEvent {
     /// Schedule for `at` (ms since the epoch), with the message changed to
@@ -381,6 +389,8 @@ pub struct ScheduleDialog {
     when: Entity<crate::ui::date_time_picker::DateTimeState>,
     /// The message, when editing a scheduled one.
     message: Option<Entity<TextareaState>>,
+    /// The message edited has files, so its text may be empty.
+    has_files: bool,
     /// Picks a reminder's time instead (#1021).
     reminder: bool,
     /// "Repeat": once, or weekly for a few weeks (#1784); only where a
@@ -402,6 +412,7 @@ impl ScheduleDialog {
             )],
             when,
             message: None,
+            has_files: false,
             reminder: false,
             repeat: None,
         }
@@ -428,6 +439,10 @@ impl ScheduleDialog {
             state
         }));
         self
+    }
+
+    pub fn is_open(&self) -> bool {
+        self.handle.is_open()
     }
 
     /// The weeks "Repeat" asks for; 1 without it or while editing.
@@ -468,6 +483,7 @@ impl ScheduleDialog {
                 repeat.set_value(Some("1".into()), window, cx)
             });
         }
+        self.has_files = false;
         self.message = message.map(|text| {
             cx.new(|cx| {
                 TextareaState::new(window, cx)
@@ -492,7 +508,7 @@ impl ScheduleDialog {
             .message
             .as_ref()
             .map(|state| SharedString::from(state.typed(cx)));
-        if message.as_ref().is_some_and(|text| text.is_empty()) {
+        if message.as_ref().is_some_and(|text| text.is_empty()) && !self.has_files {
             return;
         }
         self.handle.close(window, cx);
@@ -672,8 +688,10 @@ impl ScheduledView {
         self.editing = Some(post.clone());
         let message = post.message.clone();
         let at = post.scheduled_at;
+        let has_files = !post.file_ids.is_empty();
         self.dialog.update(cx, |dialog, cx| {
-            dialog.open(Some(at), Some(message), window, cx)
+            dialog.open(Some(at), Some(message), window, cx);
+            dialog.has_files = has_files;
         });
     }
 
@@ -1032,6 +1050,10 @@ mod tests {
             "Monday, November 9 at 09:00"
         );
         assert_eq!(
+            when_label(at("2024-11-06T14:30:00+00:00[UTC]"), &now, clock),
+            "Wednesday, November 6, 2024 at 14:30"
+        );
+        assert_eq!(
             send_label(at("2026-11-05T09:00:00+00:00[UTC]"), &now, clock),
             "Send tomorrow at 09:00"
         );
@@ -1039,5 +1061,38 @@ mod tests {
             send_label(at("2026-11-09T09:00:00+00:00[UTC]"), &now, clock),
             "Send on Monday, November 9 at 09:00"
         );
+        assert_eq!(
+            scheduled_label(at("2026-11-09T09:00:00+00:00[UTC]"), &now, clock),
+            "Message scheduled for Monday, November 9 at 09:00"
+        );
+    }
+
+    /// A scheduled message with only files, from another app, still moves to
+    /// another time.
+    #[gpui_kit::test]
+    fn a_scheduled_message_with_only_files_can_be_moved(cx: &mut gpui_kit::TestAppContext) {
+        cx.update(crate::init_for_tests);
+        let (view, cx) = cx.add_window_view(ScheduledView::new);
+        let saved = cx.update(|_, cx| {
+            crate::surface::heard(&view, cx, |event: &ScheduledEvent| match event {
+                ScheduledEvent::Save(post) => Some(post.file_ids.clone()),
+                _ => None,
+            })
+        });
+        for (files, expected) in [(vec![], 0), (vec!["f1".to_string()], 1)] {
+            let post = ScheduledPost {
+                id: "s1".into(),
+                scheduled_at: 4_000_000_000_000,
+                file_ids: files,
+                ..Default::default()
+            };
+            view.update_in(cx, |view, window, cx| {
+                view.edit(&post, window, cx);
+                view.dialog
+                    .update(cx, |dialog, cx| dialog.confirm(window, cx));
+            });
+            cx.run_until_parked();
+            assert_eq!(saved.borrow().len(), expected);
+        }
     }
 }

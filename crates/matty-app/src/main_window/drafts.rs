@@ -9,7 +9,7 @@ use std::collections::HashSet;
 use std::sync::Arc;
 use std::time::Duration;
 
-use gpui_kit::{App, Context, SharedString, Window};
+use gpui_kit::{App, Context, Entity, SharedString, Window};
 
 use super::MainWindow;
 use crate::surface::PostHost as _;
@@ -19,7 +19,7 @@ use crate::ui::toast::Notice;
 const UNDO_DRAFTS: Duration = Duration::from_secs(8);
 use crate::composer_draft::{DraftBook, DraftKey, DraftSave, Kept};
 use crate::drafts::{Draft, DraftsModel};
-use crate::{clock, drafts, settings, t, threads, transcript};
+use crate::{clock, drafts, popout, send_online, settings, t, threads, transcript};
 
 /// The book drops empty drafts, so even an entry with only files is newer work.
 fn restore_deleted_draft(key: DraftKey, kept: Kept, cx: &mut App) -> Option<DraftSave> {
@@ -43,10 +43,9 @@ impl MainWindow {
         &mut self,
         cx: &mut Context<Self>,
     ) -> impl Future<Output = ()> + use<> {
-        let detail = self.threads.read(cx).detail().clone();
         let mut saves = Vec::new();
         saves.extend(self.channel.update(cx, |view, cx| view.unsaved_draft(cx)));
-        for pane in [self.right_pane.clone(), detail] {
+        for pane in self.thread_panes(cx).map(Entity::clone) {
             saves.extend(pane.update(cx, |pane, cx| pane.unsaved_draft(cx)));
         }
         let saved = self.live.as_ref().map(|live| live.save_on_quit(saves));
@@ -73,7 +72,7 @@ impl MainWindow {
             None if current.is_none() => return,
             None => Kept::default(),
             Some(draft) => {
-                let Some(live) = self.live.as_mut() else {
+                let Some(live) = self.live.as_ref() else {
                     return;
                 };
                 let current = current.unwrap_or_default();
@@ -96,7 +95,7 @@ impl MainWindow {
                                     .is_some_and(|id| id == file_id)
                             })
                             .cloned()
-                            .unwrap_or_else(|| live.draft_upload(&draft.channel_id, file_id))
+                            .unwrap_or_else(|| live.draft_upload(file_id))
                     })
                     .collect();
                 Kept {
@@ -112,16 +111,24 @@ impl MainWindow {
     }
 
     /// Shows what the book has for `key` in the composers it can be in.
-    fn refresh_composers(&mut self, key: &DraftKey, window: &mut Window, cx: &mut Context<Self>) {
+    pub(super) fn refresh_composers(
+        &mut self,
+        key: &DraftKey,
+        window: &mut Window,
+        cx: &mut Context<Self>,
+    ) {
         if key.is_thread() {
-            let detail = self.threads.read(cx).detail().clone();
-            for pane in [self.right_pane.clone(), detail] {
+            for pane in self.thread_panes(cx).map(Entity::clone) {
                 pane.update(cx, |pane, cx| pane.refresh_draft(window, cx));
             }
         } else {
-            self.channel
-                .update(cx, |view, cx| view.refresh_draft(window, cx));
+            let second = self.split.pane.as_ref();
+            let second = second.and_then(|pane| pane.read(cx).channel_view().cloned());
+            for view in std::iter::once(self.channel.clone()).chain(second) {
+                view.update(cx, |view, cx| view.refresh_draft(window, cx));
+            }
         }
+        popout::refresh_draft(key, cx);
     }
 
     /// Sync's copy of a draft changed on its own: on another device, or in
@@ -137,7 +144,7 @@ impl MainWindow {
         window: &mut Window,
         cx: &mut Context<Self>,
     ) {
-        if draft.is_none() && self.composer_shows(&key, cx) {
+        if draft.is_none() && (self.composer_shows(&key, cx) || popout::shows_draft(&key, cx)) {
             return;
         }
         self.draft_stored(key, draft, window, cx);
@@ -146,8 +153,7 @@ impl MainWindow {
     /// Whether a composer on screen holds `key`'s draft with something in it.
     fn composer_shows(&self, key: &DraftKey, cx: &App) -> bool {
         if key.is_thread() {
-            let detail = self.threads.read(cx).detail().clone();
-            [&self.right_pane, &detail]
+            self.thread_panes(cx)
                 .into_iter()
                 .any(|pane| pane.read(cx).shows_draft(key, cx))
         } else {
@@ -161,8 +167,8 @@ impl MainWindow {
         }
     }
 
-    /// A draft the Drafts view deleted or sent: gone from the book, sync
-    /// and any composer showing it.
+    /// A draft the Drafts view deleted: gone from the book, sync and any
+    /// composer showing it, with Undo.
     pub(super) fn drop_draft(
         &mut self,
         draft: &Draft,
@@ -275,24 +281,14 @@ impl MainWindow {
         );
         self.save_draft(
             &DraftSave {
-                key: target,
+                key: target.clone(),
                 text,
                 files,
             },
             cx,
         );
+        self.refresh_composers(&target, window, cx);
         self.clear_draft(source, window, cx);
-        self.channel
-            .update(cx, |view, cx| view.refresh_draft(window, cx));
-        // The split's channel too, should it show either place.
-        if let Some(second) = self
-            .split
-            .pane
-            .as_ref()
-            .and_then(|pane| pane.read(cx).channel_view().cloned())
-        {
-            second.update(cx, |view, cx| view.refresh_draft(window, cx));
-        }
         let name = self
             .sidebar
             .read(cx)
@@ -368,7 +364,7 @@ impl MainWindow {
                 priority: None,
             });
         }
-        self.drop_draft(draft, window, cx);
+        self.clear_draft(key, window, cx);
     }
 
     /// The Drafts view's Schedule: the draft becomes a scheduled message
@@ -393,7 +389,7 @@ impl MainWindow {
             None,
             cx,
         );
-        self.drop_draft(draft, window, cx);
+        self.clear_draft(key, window, cx);
     }
 
     /// Open on a draft set aside (#1886): its channel opens with the text
@@ -467,7 +463,7 @@ impl MainWindow {
             taken = drafts::take_aside(&mut settings.drafts_aside, at)
         });
         if send && let Some(taken) = taken {
-            self.send_text(&taken.channel_id, &taken.message);
+            self.send(send_online::send_command(&taken.channel_id, &taken.message));
         }
         self.refresh_drafts(cx);
     }

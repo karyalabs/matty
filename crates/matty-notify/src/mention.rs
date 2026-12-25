@@ -77,12 +77,17 @@ impl MentionKeys {
 
     /// The search terms for the user's recent mentions: `@username`, the
     /// first name, keywords and groups, leaving out `@channel`, `@all` and
-    /// `@here` as the webapp does.
+    /// `@here` as the webapp does. One of several words is quoted, to be
+    /// found as a phrase.
     pub fn search_terms(&self) -> String {
         std::iter::once(format!("@{}", self.username))
             .chain(self.first_name.clone())
             .chain(self.keywords.iter().cloned())
             .chain(self.groups.iter().map(|group| format!("@{group}")))
+            .map(|term| match term.trim().contains(char::is_whitespace) {
+                true => format!("\"{}\"", term.trim().replace('"', "")),
+                false => term,
+            })
             .collect::<Vec<_>>()
             .join(" ")
     }
@@ -179,6 +184,25 @@ pub fn keywords(username: &str, props: &HashMap<String, String>, list: KeywordLi
         .collect()
 }
 
+/// The words in what was typed, separated by commas, once each: blanks and
+/// repeats in any case are left out.
+pub fn typed_words(typed: &str) -> Vec<String> {
+    let mut words = Vec::new();
+    add_words(&mut words, typed);
+    words
+}
+
+/// Adds the words `typed` holds, separated by commas, to `words`; blanks
+/// and repeats in any case are left out.
+pub fn add_words(words: &mut Vec<String>, typed: &str) {
+    for word in typed.split(',').map(str::trim) {
+        let same = |kept: &String| kept.to_lowercase() == word.to_lowercase();
+        if !word.is_empty() && !words.iter().any(same) {
+            words.push(word.to_owned());
+        }
+    }
+}
+
 /// `props` with the keywords typed in Preferences added to `list`. Typing
 /// may hold several, separated by commas; repeated (ignoring case), empty
 /// and username keywords drop out, and the entries already there keep
@@ -230,21 +254,11 @@ pub fn without_code(message: &str) -> std::borrow::Cow<'_, str> {
     if !message.contains(['`', '~']) {
         return message.into();
     }
-    // Fenced blocks: from a line opening with ``` or ~~~ to the line that
-    // closes it, or to the end.
     let mut kept = String::with_capacity(message.len());
-    let mut fence: Option<char> = None;
+    let mut fences = matty_markdown::Fences::new();
     for line in message.split_inclusive('\n') {
-        let trimmed = line.trim();
-        match fence {
-            Some(mark) => {
-                if trimmed.len() >= 3 && trimmed.chars().all(|c| c == mark) {
-                    fence = None;
-                }
-            }
-            None if trimmed.starts_with("```") => fence = Some('`'),
-            None if trimmed.starts_with("~~~") => fence = Some('~'),
-            None => kept.push_str(line),
+        if !fences.code_line(line) {
+            kept.push_str(line);
         }
     }
     // Code spans: a run of backticks, at least one character, and the
@@ -324,6 +338,15 @@ fn has_word_lower(haystack: &str, key: &str, with_at: bool) -> bool {
 mod tests {
     use super::*;
 
+    #[test]
+    fn typed_words_are_kept_once() {
+        assert_eq!(
+            typed_words(" failed, , Outage,FAILED"),
+            ["failed", "Outage"]
+        );
+        assert!(typed_words(" , ").is_empty());
+    }
+
     fn props(pairs: &[(&str, &str)]) -> HashMap<String, String> {
         pairs
             .iter()
@@ -337,11 +360,14 @@ mod tests {
             username: "ada".into(),
             first_name: Some("Ada".into()),
             channel_wide: true,
-            keywords: vec!["deploy".into()],
+            keywords: vec!["deploy".into(), "release train".into()],
             groups: vec!["developers".into()],
             ..Default::default()
         };
-        assert_eq!(keys.search_terms(), "@ada Ada deploy @developers");
+        assert_eq!(
+            keys.search_terms(),
+            "@ada Ada deploy \"release train\" @developers"
+        );
     }
 
     #[test]
@@ -468,6 +494,12 @@ mod tests {
         // An unclosed backtick is text.
         assert!(keys.mentioned("a ` then deploy"));
         assert!(keys.mentioned("`deploy"));
+        // One-line code in three backticks opens no block, and a block
+        // holds the shorter fences inside it.
+        assert!(keys.mentioned("```ls``` @arya look"));
+        assert!(keys.mentioned("```ls```\nthen deploy"));
+        assert!(!keys.mentioned("````\n```\nls\n```\ndeploy\n````"));
+        assert!(keys.mentioned("````\n```\nls\n````\nthen deploy"));
     }
 
     #[test]

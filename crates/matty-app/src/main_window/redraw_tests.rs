@@ -9,7 +9,7 @@ use gpui_kit::{
     Entity, Modifiers, MouseButton, MouseDownEvent, MouseUpEvent, Pixels, Point, ScrollDelta,
     ScrollEvent, TestAppContext, VisualTestContext, point, px, size,
 };
-use matty_api::models::{Post, Reaction, User};
+use matty_api::models::{Channel, ChannelMember, Post, Reaction, User};
 use matty_store::posts::ThreadSummary;
 use matty_store::sidebar::SidebarChannel;
 use matty_sync::{Arrived, ChangeSet, Connection};
@@ -17,6 +17,7 @@ use matty_sync::{Arrived, ChangeSet, Connection};
 use super::MainWindow;
 use super::switch_tests::launch;
 use crate::live::tests::{self, change, channel, section, team, written};
+use crate::perf::Drawn;
 
 const START: i64 = 1_700_000_000_000;
 
@@ -83,7 +84,7 @@ fn picture(user: &str) -> ChangeSet {
         picture: matty_sync::Picture::Avatar,
         id: user.into(),
         version: 0,
-        image: Some((Arc::from(png), "image/png".into())),
+        image: Some((png.into(), "image/png".into())),
     }
 }
 
@@ -104,6 +105,7 @@ fn thread_list(replies: i64) -> ChangeSet {
         newest: Arc::from(vec![]),
         more: false,
         failed: false,
+        answered: true,
     }
 }
 
@@ -194,7 +196,7 @@ impl<'a> Scene<'a> {
         crate::perf::take_drawn();
     }
 
-    fn send(&mut self, changes: impl IntoIterator<Item = ChangeSet>) -> [usize; 10] {
+    fn send(&mut self, changes: impl IntoIterator<Item = ChangeSet>) -> [usize; 12] {
         crate::perf::take_drawn();
         for change in changes {
             self.sender.try_send(change).unwrap();
@@ -205,7 +207,7 @@ impl<'a> Scene<'a> {
 
     /// Pictures for `people`, each on its own as they come from the server,
     /// and the wait for more of them.
-    fn send_pictures(&mut self, people: &[&str]) -> [usize; 10] {
+    fn send_pictures(&mut self, people: &[&str]) -> [usize; 12] {
         crate::perf::take_drawn();
         for person in people {
             self.sender.try_send(picture(person)).unwrap();
@@ -243,7 +245,7 @@ impl<'a> Scene<'a> {
     }
 
     /// Every case, by name, with what it drew.
-    fn run(&mut self) -> Vec<(&'static str, [usize; 10])> {
+    fn run(&mut self) -> Vec<(&'static str, [usize; 12])> {
         // Opening the scene cleared unread marks sync still has.
         let sidebar = self.sidebar();
         self.send([sidebar]);
@@ -332,7 +334,7 @@ impl<'a> Scene<'a> {
 
 /// The views among `drew`'s counts, each with how often it rendered when
 /// that is more than once.
-fn views(drew: &[usize; 10]) -> String {
+fn views(drew: &[usize; 12]) -> String {
     let [
         window,
         sidebar,
@@ -344,6 +346,7 @@ fn views(drew: &[usize; 10]) -> String {
         thread,
         _,
         threads,
+        ..,
     ] = *drew;
     [
         ("window", window),
@@ -366,9 +369,9 @@ fn views(drew: &[usize; 10]) -> String {
 
 /// Prints the counts, and checks which views `rows` drew. The window's own
 /// view renders on every frame.
-fn check(rows: &[(&'static str, [usize; 10])], expected: &[(&'static str, &str)]) {
+fn check(rows: &[(&'static str, [usize; 12])], expected: &[(&'static str, &str)]) {
     println!("\nwindow, sidebar (rows), channel, transcript (rows), pane, thread (rows), threads");
-    for (name, [w, s, sr, c, t, m, p, th, r, l]) in rows {
+    for (name, [w, s, sr, c, t, m, p, th, r, l, ..]) in rows {
         println!("{name:<26} {w} | {s} ({sr}) | {c} | {t} ({m}) | {p} | {th} ({r}) | {l}");
     }
     let drew: Vec<_> = rows
@@ -407,6 +410,70 @@ const ALONE: [(&str, &str); 20] = [
 #[gpui_kit::test]
 fn a_server_event_redraws_what_it_changed(cx: &mut TestAppContext) {
     check(&Scene::new(cx).run(), &ALONE);
+}
+
+/// Going back to a channel shows what the window kept of it, the answers
+/// that repeat it draw nothing more, and new counts leave the messages alone.
+#[gpui_kit::test]
+fn a_channel_opened_again_is_drawn_once(cx: &mut TestAppContext) {
+    let mut scene = Scene::new(cx);
+    let open = |scene: &mut Scene, id: &'static str| {
+        scene.view.update_in(scene.cx, |this, window, cx| {
+            this.show_channel(id.into(), window, cx);
+        });
+        scene.cx.run_until_parked();
+    };
+    let answers = [
+        ChangeSet::Channel {
+            channel: Arc::new(Channel {
+                id: "town".into(),
+                kind: "O".into(),
+                display_name: "town".into(),
+                header: "Ship it".into(),
+                ..Default::default()
+            }),
+            member: Some(Arc::new(ChannelMember {
+                channel_id: "town".into(),
+                user_id: "me".into(),
+                roles: "channel_user".into(),
+                ..Default::default()
+            })),
+        },
+        scene.snapshot(),
+        ChangeSet::AppBindings {
+            channel_id: "town".into(),
+            bindings: Arc::from([]),
+        },
+        change::stats("town", 12, 0),
+    ];
+    scene.send(answers.clone());
+    scene.settle();
+    open(&mut scene, "general");
+    scene.send([change::posts("general", [])]);
+    scene.settle();
+
+    open(&mut scene, "town");
+    let drew = crate::perf::take_drawn();
+    assert_eq!(views(&drew), "window, sidebar, channel, transcript");
+    for answer in answers {
+        let what = format!("{answer:?}");
+        assert_eq!(views(&scene.send([answer])), "", "{what:.60}");
+    }
+    // The view doesn't keep that the channel's first message is loaded:
+    // its beginning shows above the messages once sync says so.
+    let start = ChangeSet::History {
+        channel_id: "town".into(),
+        at_start: true,
+        at_end: true,
+        failed: false,
+    };
+    let drew = scene.send([start.clone()]);
+    assert_eq!(views(&drew), "window, channel, transcript");
+    scene.settle();
+    assert_eq!(views(&scene.send([start])), "", "the same history");
+    // Someone joined meanwhile, which only the header counts.
+    let joined = scene.send([change::stats("town", 13, 0)]);
+    assert_eq!(views(&joined), "window, channel");
 }
 
 /// A thread beside the channel is drawn again only for what it shows.
@@ -609,4 +676,71 @@ fn dragged_text_redraws_only_the_box_it_is_over(cx: &mut TestAppContext) {
         scene.cx.run_until_parked();
         assert_eq!(views(&crate::perf::take_drawn()), expected, "{name}");
     }
+}
+
+/// Scrolling the messages leaves the header and the composer as they were.
+#[gpui_kit::test]
+fn scrolling_leaves_the_header_and_composer_alone(cx: &mut TestAppContext) {
+    let scene = Scene::new(cx);
+    scene.cx.update(|window, _| window.activate_window());
+    // The transcript, what is over it and what is under it.
+    let drew = |cx: &mut VisualTestContext| {
+        cx.run_until_parked();
+        let [_, _, _, _, transcript, .., above, below] = crate::perf::take_drawn();
+        [transcript, above, below].map(|count| count > 0)
+    };
+    let wheel = |cx: &mut VisualTestContext| {
+        cx.simulate_event(ScrollEvent {
+            position: point(px(700.), px(300.)),
+            delta: ScrollDelta::Pixels(point(px(0.), px(60.))),
+            ..Default::default()
+        });
+    };
+    // The first frame after the channel was notified draws all of it.
+    wheel(scene.cx);
+    drew(scene.cx);
+    wheel(scene.cx);
+    assert_eq!(drew(scene.cx), [true, false, false], "scrolled");
+}
+
+/// The scrollbar shows for a scroll and fades, without the messages being
+/// drawn again for every frame of it.
+#[gpui_kit::test]
+fn a_fading_scrollbar_leaves_the_messages_alone(cx: &mut TestAppContext) {
+    let scene = Scene::new(cx);
+    // Longer than the test takes: the real clock times the fade.
+    const FADE: Duration = Duration::from_secs(60);
+    scene.cx.update(|_, cx| {
+        let scrollbar = &mut gpui_kit::base::Theme::global_mut(cx).scrollbar;
+        let motion = scrollbar.motion().with_idle(FADE).with_enter(FADE);
+        *scrollbar = scrollbar.clone().with_motion(motion);
+    });
+    // How often the messages are drawn over the next 60 frames.
+    let frames = |cx: &mut VisualTestContext| {
+        crate::perf::take_drawn();
+        for _ in 0..60 {
+            cx.executor().advance_clock(Duration::from_millis(16));
+            cx.update(|window, cx| window.simulate_next_frame(cx));
+            cx.run_until_parked();
+        }
+        crate::perf::take_drawn()[Drawn::Transcript as usize]
+    };
+
+    scene.cx.simulate_event(ScrollEvent {
+        position: point(px(600.), px(400.)),
+        delta: ScrollDelta::Pixels(point(px(0.), px(150.))),
+        ..Default::default()
+    });
+    // The shade at the bottom edge fades in during these.
+    frames(scene.cx);
+    let drew = frames(scene.cx);
+    assert!(
+        drew < 5,
+        "the fade drew the messages {drew} times in 60 frames"
+    );
+
+    // A scrollbar that shows is drawn again when its time is up.
+    scene.cx.executor().advance_clock(FADE);
+    scene.cx.run_until_parked();
+    assert!(crate::perf::take_drawn()[Drawn::Transcript as usize] > 0);
 }

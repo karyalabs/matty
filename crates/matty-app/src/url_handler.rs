@@ -32,6 +32,8 @@ pub fn decide(handler: Option<&str>, ours: &[&str]) -> Option<String> {
 fn app_name(handler: &str) -> String {
     let path = match handler.strip_prefix('"') {
         Some(quoted) => quoted.split('"').next().unwrap_or(quoted),
+        // A bundle's path on macOS, which comes without arguments.
+        None if handler.starts_with('/') => handler,
         None => handler.split_whitespace().next().unwrap_or(handler),
     };
     let file = path
@@ -44,7 +46,10 @@ fn app_name(handler: &str) -> String {
         .find_map(|extension| {
             file.len()
                 .checked_sub(extension.len())
-                .filter(|&at| file[at..].eq_ignore_ascii_case(extension))
+                .filter(|&at| {
+                    file.get(at..)
+                        .is_some_and(|end| end.eq_ignore_ascii_case(extension))
+                })
                 .map(|at| &file[..at])
         })
         .unwrap_or(file);
@@ -267,6 +272,30 @@ mod tests {
                 &[r"C:\Matty\matty.exe"],
             ),
             Some("Mattermost".into())
+        );
+    }
+
+    #[test]
+    fn an_app_with_spaces_in_its_path_keeps_its_name() {
+        for (handler, name) in [
+            ("/Users/ada/My Apps/Mattermost.app", "Mattermost"),
+            ("/Applications/Mattermost Beta.app", "Mattermost Beta"),
+        ] {
+            assert_eq!(
+                decide(Some(handler), &["/Applications/Matty.app"]),
+                Some(name.into())
+            );
+        }
+    }
+
+    #[test]
+    fn a_file_name_in_another_script_is_read_whole() {
+        assert_eq!(
+            decide(
+                Some(r#""C:\Apps\チャット.exe" "%1""#),
+                &[r"C:\Matty\matty.exe"]
+            ),
+            Some("チャット".into())
         );
     }
 

@@ -11,7 +11,7 @@ use gpui_kit::{
 };
 
 use crate::channel::{ChannelNotifications, NotifyLevel};
-use crate::fields::{FocusSoon as _, TextEntity as _, save_on_enter};
+use crate::fields::{TextEntity as _, focus_once, save_on_enter};
 use crate::style::{
     self, TypeStyleExt as _, actions_row, cancel, col, ghost, id, metrics, one_line, primary, row,
     scaled,
@@ -393,9 +393,7 @@ impl ChannelEditView {
 impl Render for ChannelEditView {
     fn render(&mut self, window: &mut Window, cx: &mut Context<Self>) -> impl IntoElement {
         let theme = UiTheme::read(cx).clone();
-        if std::mem::take(&mut self.focus_input) {
-            self.input.focus_soon(window, cx);
-        }
+        focus_once(&mut self.focus_input, &self.input, window, cx);
         let field = self.field;
         let words = field.words();
         let (hint, save) = if field == ChannelField::ConvertGroup {
@@ -666,9 +664,7 @@ fn near(a: Oklch, b: Oklch) -> bool {
 impl Render for BannerView {
     fn render(&mut self, window: &mut Window, cx: &mut Context<Self>) -> impl IntoElement {
         let theme = UiTheme::read(cx).clone();
-        if std::mem::take(&mut self.focus_text) {
-            self.text.focus_soon(window, cx);
-        }
+        focus_once(&mut self.focus_text, &self.text, window, cx);
         let len = self.text.read(cx).value().trim().chars().count();
         let mut text = Field::new("channel.banner-edit.text", &self.text)
             .label(t!("channel-banner-text-label"));
@@ -746,7 +742,6 @@ pub enum NotificationsEvent {
     },
 }
 
-/// The per-channel notification preferences dialog body.
 /// The account settings a channel's "Use my default" stands for, kept
 /// current by the main window from the user's `notify_props`.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
@@ -825,6 +820,7 @@ impl NotifyDefaults {
     }
 }
 
+/// The per-channel notification preferences dialog body.
 pub struct NotificationsView {
     channel: SharedString,
     channel_id: SharedString,
@@ -1321,7 +1317,11 @@ impl Render for NotificationsView {
                         t!("channel-notifications-mute-detail"),
                         self.muted,
                         false,
-                        |this, next| this.muted = next,
+                        |this, next| {
+                            this.muted = next;
+                            // The server keeps both as one setting.
+                            this.prefs.mark_unread_mentions_only &= next;
+                        },
                         cx,
                     ))
                     .when(muted, |this| {

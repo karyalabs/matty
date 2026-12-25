@@ -110,12 +110,10 @@ impl<F: Fn(&Request) -> ResponseTemplate + Send + Sync + 'static> Response for F
     }
 }
 
-/// A 200 with `body`.
 pub fn ok(body: impl Serialize) -> ResponseTemplate {
     ResponseTemplate::new(200).set_body_json(body)
 }
 
-/// A 201 with `body`.
 pub fn made(body: impl Serialize) -> ResponseTemplate {
     ResponseTemplate::new(201).set_body_json(body)
 }

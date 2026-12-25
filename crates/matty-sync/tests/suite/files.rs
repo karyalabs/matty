@@ -36,7 +36,7 @@ async fn an_upload_reports_progress_then_its_file_id() {
         upload_id: "u1".into(),
         channel_id: "c1".into(),
         file_name: "notes.txt".into(),
-        bytes: vec![b'x'; 200_000],
+        contents: matty_api::Contents::Bytes(vec![b'x'; 200_000]),
     });
     let fraction = wait_for!(
         changes, ChangeSet::Upload { state: UploadState::Sending(fraction), .. } => fraction
@@ -59,12 +59,13 @@ async fn an_upload_reports_progress_then_its_file_id() {
         upload_id: "u2".into(),
         channel_id: "c1".into(),
         file_name: "huge.bin".into(),
-        bytes: vec![0; 10],
+        contents: matty_api::Contents::Bytes(vec![0; 10]),
     });
-    wait_for!(
-        changes, ChangeSet::Upload { upload_id, state: UploadState::Failed(_) }
-            if upload_id == "u2"
+    let reason = wait_for!(
+        changes, ChangeSet::Upload { upload_id, state: UploadState::Failed(reason) }
+            if upload_id == "u2" => reason
     );
+    assert_eq!(reason, "The file is too big for this server.");
 }
 
 #[tokio::test(flavor = "multi_thread")]
@@ -314,7 +315,7 @@ async fn a_profile_picture_is_fetched_once_per_version_and_kept() {
     assert_eq!(times_asked(&server, "/u2/image").await, 2);
 }
 
-type Answer = (String, i64, Option<(std::sync::Arc<[u8]>, String)>);
+type Answer = (String, i64, Option<(bytes::Bytes, String)>);
 
 /// The next picture answer.
 async fn answer(changes: &async_channel::Receiver<ChangeSet>) -> Answer {
@@ -470,4 +471,52 @@ async fn an_image_asked_for_before_the_account_loads_still_comes() {
         changes, ChangeSet::Image { file_id, bytes, .. } => (file_id, bytes)
     );
     assert_eq!((file_id.as_str(), &*bytes), ("f1", &b"png"[..]));
+}
+
+/// The same for images from elsewhere, such as a webhook's picture.
+#[tokio::test(flavor = "multi_thread")]
+async fn an_outside_image_asked_for_before_the_account_loads_still_comes() {
+    let server = server_slow_account(std::time::Duration::from_millis(500)).await;
+    let outside = wiremock::MockServer::start().await;
+    on(&outside, "GET", "/og.png")
+        .answer(
+            ResponseTemplate::new(200)
+                .insert_header("content-type", "image/png")
+                .set_body_bytes(b"png".to_vec()),
+        )
+        .await;
+    let (sync, changes) = spawned(&server);
+    let url = format!("{}/og.png", outside.uri());
+    sync.send(Command::LoadRemoteImage { url: url.clone() });
+    let answered = wait_for!(changes, ChangeSet::RemoteImage { url, .. } => url);
+    assert_eq!(answered, url);
+}
+
+/// A partial file from a run that ended in the middle of a download does not
+/// stop the next one.
+#[tokio::test(flavor = "multi_thread")]
+async fn a_download_cut_off_by_a_crash_starts_over() {
+    use matty_sync::DownloadState;
+
+    let server = server().await;
+    on(&server, "GET", "files/f1")
+        .answer(ResponseTemplate::new(200).set_body_bytes(b"notes".to_vec()))
+        .await;
+    let (sync, changes) = connected(&server).await;
+    let folder = tempfile::tempdir().unwrap();
+    std::fs::write(folder.path().join(".f1.partial"), b"half of some notes").unwrap();
+    sync.send(Command::Download {
+        file_id: "f1".into(),
+        folder: folder.path().to_path_buf(),
+        name: "notes.txt".into(),
+    });
+    let state = wait_for!(
+        changes,
+        ChangeSet::Download { state: state @ (DownloadState::Done(_) | DownloadState::Failed(_)), .. }
+            => state
+    );
+    let saved = folder.path().join("notes.txt");
+    assert_eq!(state, DownloadState::Done(saved.clone()));
+    assert_eq!(std::fs::read(saved).unwrap(), b"notes");
+    assert_eq!(std::fs::read_dir(folder.path()).unwrap().count(), 1);
 }

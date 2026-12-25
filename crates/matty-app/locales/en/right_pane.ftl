@@ -55,6 +55,8 @@ pane-older-loading = Loading older replies
 pane-older-loading-text = Loading older replies…
 pane-no-thread = No thread open
 pane-no-thread-detail = Hover a message and choose Reply in thread, or select it and press R, to follow it here.
+pane-thread-failed = Couldn't load this thread
+pane-thread-failed-detail = Something went wrong while loading its replies.
 pane-discard-place = the channel
 
 ## A message's menu and hover toolbar
@@ -92,6 +94,10 @@ pane-search-count = { $count ->
     }
 pane-search-nothing = Nothing matched
 pane-search-nothing-detail = Try fewer words or remove a filter.
+# The server did not answer, or there is none to ask.
+pane-search-this-computer = Only messages on this computer. The server may have more.
+pane-search-nothing-here = Nothing on this computer matched
+pane-search-nothing-here-detail = The server couldn't be searched. It may have more messages.
 pane-search-all-channels = All { $count }
 pane-search-in-channel = { $channel } { $count }
 pane-search-leave-out = Leave { $channel } out
@@ -286,6 +292,13 @@ pane-mine-activity = Join and leave messages hidden
 pane-mine-changes = Header and purpose changes hidden
 pane-mine-previews = Link previews start collapsed
 pane-mine-note = Your note shows above the message box
+pane-mine-opens-newest = Opens at the newest message
+pane-mine-opens-left-off = Opens where you left off
+pane-mine-display-standard = Shows messages in Standard
+pane-mine-display-compact = Shows messages in Compact
+pane-mine-own-keywords = Your keywords for this channel: { $words }
+pane-mine-header-watch = Header changes notify you
+pane-mine-join-watch = Someone joining notifies you
 pane-mine-replies = { $count ->
     [one] 1 saved reply pinned here
    *[other] { $count } saved replies pinned here
@@ -301,6 +314,7 @@ pane-note-composer-hide = Hide from the message box
 ## Edit history (#963)
 
 pane-edit-history = Edit history
+pane-edit-history-failed = Couldn't load the edit history.
 pane-current-version = Current version
 pane-earlier-version = Earlier version
 pane-restore = Restore

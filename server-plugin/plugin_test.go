@@ -427,12 +427,41 @@ func TestApplesAnswers(t *testing.T) {
 	if len(api.stored) != 0 {
 		t.Fatal(api.stored)
 	}
+	addPhone(t, p, ada, "phone", one)
+	fake.refuse(refusal{410, "ExpiredToken"})
+	p.deliver(t.Context(), job{ada, message("Hi")})
+	if len(api.stored) != 0 {
+		t.Fatal(api.stored)
+	}
 	// A warning says nothing about whose phone it was.
 	addPhone(t, p, ada, "phone", one)
 	fake.Close()
 	p.deliver(t.Context(), job{ada, message("Hi")})
 	if len(api.warnings) != 2 || strings.Contains(api.warnings[1], one) {
 		t.Fatal(api.warnings)
+	}
+}
+
+func TestTheWrongAppID(t *testing.T) {
+	p, api, fake := start(t)
+	addPhone(t, p, ada, "phone", one)
+	other := refusal{400, "DeviceTokenNotForTopic"}
+	fake.refuse(other)
+	p.deliver(t.Context(), job{ada, message("Hi")})
+	if devices, _, _ := p.devices(ada); len(devices) != 1 {
+		t.Fatal("an admin's mistake made the plugin forget a phone")
+	}
+	if len(api.warnings) != 1 || !strings.Contains(api.warnings[0], other.reason) {
+		t.Fatal(api.warnings)
+	}
+	// Once a phone took one the app ID is right, and the other phone has
+	// another app.
+	p.deliver(t.Context(), job{ada, message("Hi")})
+	next(t, fake)
+	fake.refuse(other)
+	p.deliver(t.Context(), job{ada, message("Hi")})
+	if len(api.stored) != 0 {
+		t.Fatal(api.stored)
 	}
 }
 

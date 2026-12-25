@@ -33,7 +33,6 @@ pub struct AppItem {
 #[derive(Clone, Debug, Default, PartialEq, Eq)]
 pub struct ChannelApps {
     pub channel_id: SharedString,
-    /// Items for each post's menu.
     pub post_menu: Vec<AppItem>,
     /// Buttons for the channel header.
     pub channel_header: Vec<AppItem>,
@@ -267,5 +266,21 @@ mod tests {
         let (found, _) = find(&bindings, "/channel_header/Wave").unwrap();
         assert_eq!(found.submit.as_ref().unwrap().path, "/wave");
         assert!(find(&bindings, "/post_menu/nope").is_none());
+    }
+
+    #[gpui_kit::test]
+    fn a_closed_channel_view_leaves_no_menu_items_behind(cx: &mut gpui_kit::TestAppContext) {
+        cx.update(crate::init_for_tests);
+        let (view, cx) = cx
+            .add_window_view(|window, cx| crate::channel::ChannelView::new(None, "me", window, cx));
+        cx.update(|window, cx| {
+            remember(view.entity_id(), &channel_apps("c", &bindings()), cx);
+            window.remove_window();
+        });
+        drop(view);
+        // The next effect cycle releases it.
+        cx.cx.update(|_| {});
+        cx.cx
+            .update(|cx| assert!(cx.global::<PostMenus>().0.is_empty()));
     }
 }

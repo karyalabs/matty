@@ -178,6 +178,39 @@ async fn a_huge_since_response_reloads_the_channel_instead() {
     server.verify().await;
 }
 
+/// Mattermost says that every thread has no replies unless it is asked with
+/// `skipFetchThreads`. What it says replaces the stored count, and a message
+/// loses its "2 replies" line.
+#[tokio::test(flavor = "multi_thread")]
+async fn catching_up_keeps_a_threads_reply_count() {
+    let root = |replies: i64| {
+        let mut post = post_json("p2", 2000, 0);
+        post["update_at"] = json!(4000);
+        post["reply_count"] = json!(replies);
+        list(&[post])
+    };
+    // An answer for the changes since the cursor, then one too long to merge,
+    // where the latest page takes its place.
+    for too_long in [false, true] {
+        let server = server(4000).await;
+        for (query, page) in [("since=2000", false), ("per_page=60", true)] {
+            let path = format!("channels/c1/posts?{query}");
+            let mut counted = root(2);
+            if too_long && !page {
+                counted["posts"]["p2"]["message"] = json!("x".repeat(3_000_000));
+            }
+            on(&server, "GET", format!("{path}&skipFetchThreads=true"))
+                .instead(counted)
+                .await;
+            on(&server, "GET", &path).instead(root(0)).await;
+        }
+        let dir = tempfile::tempdir().unwrap();
+        let store = resync(&server, &cache(dir.path())).await;
+        let root = posts::post(store.conn(), "p2").unwrap().unwrap();
+        assert_eq!(root.reply_count, 2);
+    }
+}
+
 /// A failed send in c1's cache: its optimistic row at 2500 and its outbox
 /// entry, waiting for Retry.
 fn failed_send(path: &Path) {

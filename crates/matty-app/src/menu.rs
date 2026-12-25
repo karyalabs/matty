@@ -18,15 +18,12 @@ gpui_kit::actions!(
     [
         /// Sign out of the server and return to the sign-in card.
         SignOut,
-        /// Quit Matty.
         Quit,
         /// Hide Matty.
         Hide,
-        /// Hide the other apps.
         HideOthers,
         /// Show the hidden apps again.
         ShowAll,
-        /// Minimize the window.
         Minimize,
         /// Zoom the window, as double-clicking the title bar does.
         ZoomWindow,

@@ -39,7 +39,7 @@ struct Town {
     asks: Arc<Mutex<Vec<(String, i64)>>>,
     /// How many latest pages were asked for.
     pages: Arc<AtomicUsize>,
-    /// Whether catching up fails.
+    /// Whether asking for posts fails.
     failing: Arc<AtomicBool>,
     /// Whether posts take a while to come.
     slow: Arc<AtomicBool>,
@@ -171,6 +171,9 @@ impl Town {
                     list(held.filter(|post| post.update_at > since))
                 } else {
                     counted.fetch_add(1, Ordering::Relaxed);
+                    if fails.load(Ordering::Relaxed) {
+                        return ResponseTemplate::new(500);
+                    }
                     list(held.filter(|post| post.delete_at == 0))
                 };
                 let wait = if delays.load(Ordering::Relaxed) {
@@ -308,7 +311,7 @@ async fn socket_before(
                 if !resumed {
                     // Late, as over a slow network: Matty has gone on.
                     if id > 0 {
-                        tokio::time::sleep(Duration::from_millis(100)).await;
+                        tokio::time::sleep(Duration::from_millis(300)).await;
                     }
                     let hello = json!({"event": "hello", "seq": 0,
                                        "data": {"connection_id": format!("socket{id}")}});
@@ -518,20 +521,46 @@ async fn a_post_that_arrives_while_a_channel_starts_over_is_kept() {
 }
 
 /// The server's `hello` says it could not resume after Matty has gone on
-/// with the socket, and names the connection anew.
+/// with the socket and caught up. What came between is in neither.
 #[tokio::test(flavor = "multi_thread")]
-async fn a_socket_the_server_cannot_resume_catches_up_once() {
+async fn a_socket_the_server_cannot_resume_misses_nothing_before_its_hello() {
     let town = Town::new(3).await;
     let (sync, changes) = town.launch(&["c002"]).await;
     town.resumes.store(false, Ordering::Relaxed);
     town.asked();
-    reconnect(&sync, &changes).await;
-    tokio::time::sleep(Duration::from_millis(500)).await;
+    sync.send(Command::Reconnect);
+    assert!(until(async || town.asked() == ["c002"]).await);
+    town.add(post("between", "c002", 1500));
+    shows(&changes, "c002", &["c002-old", "between"]).await;
     assert_eq!(town.asked(), ["c002"]);
-    while let Ok(change) = changes.try_recv() {
-        let again = matches!(change, ChangeSet::Connection(Connection::Resynced));
-        assert!(!again, "caught up twice");
+}
+
+/// A post that arrives before the first page of a channel the cache never
+/// held does not stand for that page.
+#[tokio::test(flavor = "multi_thread")]
+async fn a_post_that_comes_before_a_channels_first_page_does_not_replace_it() {
+    let town = Town::new(1).await;
+    let store = Store::open(&town.cache()).unwrap();
+    for table in ["posts", "sync_cursors WHERE key LIKE 'posts_since:%'"] {
+        let forget = format!("DELETE FROM {table}");
+        store.conn().execute(&forget, []).unwrap();
     }
+    drop(store);
+    town.failing.store(true, Ordering::Relaxed);
+    let sync = town.start(&["c000"]);
+    let changes = sync.subscribe();
+    wait_for!(
+        changes,
+        ChangeSet::Connection(Connection::ChannelFailed { .. })
+    );
+    assert!(until(async || town.sockets.load(Ordering::Relaxed) > 0).await);
+    town.failing.store(false, Ordering::Relaxed);
+    town.slow.store(true, Ordering::Relaxed);
+    town.pages.store(0, Ordering::Relaxed);
+    sync.send(Command::Reconnect);
+    assert!(until(async || town.pages.load(Ordering::Relaxed) > 0).await);
+    town.live(post("live", "c000", DAY)).await;
+    shows(&changes, "c000", &["c000-old", "live"]).await;
 }
 
 /// A busy channel does not wait for its opening, when all that arrived

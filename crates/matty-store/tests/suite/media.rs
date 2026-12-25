@@ -42,21 +42,24 @@ fn a_one_megabyte_blob_round_trips() {
     let bytes: Vec<u8> = (0..1024 * 1024).map(|i| (i % 251) as u8).collect();
     let key = media::file_key("f1", FileVariant::Full);
 
-    assert!(cache.get(conn, &key).unwrap().is_none());
+    assert!(cache.get_untouched(conn, &key).unwrap().is_none());
     cache.put(conn, &key, &bytes, "image/png").unwrap();
-    let got = cache.get(conn, &key).unwrap().unwrap();
+    let got = cache.get_untouched(conn, &key).unwrap().unwrap();
     assert_eq!(got.bytes, bytes);
     assert_eq!(got.content_type, "image/png");
     assert_eq!(cache.total_size(conn).unwrap(), 1024 * 1024);
 
     // Replacing keeps one entry.
     cache.put(conn, &key, b"small", "image/png").unwrap();
-    assert_eq!(cache.get(conn, &key).unwrap().unwrap().bytes, b"small");
+    assert_eq!(
+        cache.get_untouched(conn, &key).unwrap().unwrap().bytes,
+        b"small"
+    );
     assert_eq!(cache.total_size(conn).unwrap(), 5);
 }
 
 #[test]
-fn get_updates_last_access() {
+fn a_touched_entry_was_used_last() {
     let dir = tempfile::tempdir().unwrap();
     let store = Store::open_in_memory().unwrap();
     let conn = store.conn();
@@ -66,12 +69,8 @@ fn get_updates_last_access() {
     cache.put(conn, &b, b"b", "image/png").unwrap();
     assert!(accessed(conn, &a) < accessed(conn, &b));
 
-    cache.get(conn, &a).unwrap().unwrap();
+    cache.touch_batch(conn, std::slice::from_ref(&a)).unwrap();
     assert!(accessed(conn, &a) > accessed(conn, &b));
-    // `contains` does not count as a use.
-    let before = accessed(conn, &b);
-    assert!(cache.contains(conn, &b).unwrap());
-    assert_eq!(accessed(conn, &b), before);
 }
 
 #[test]
@@ -86,15 +85,15 @@ fn a_missing_or_damaged_file_drops_the_entry() {
         .put(conn, &key, b"picture bytes", "image/jpeg")
         .unwrap();
     fs::write(only_file(dir.path()), b"trunc").unwrap();
-    assert!(cache.get(conn, &key).unwrap().is_none());
-    assert!(!cache.contains(conn, &key).unwrap());
+    assert!(cache.get_untouched(conn, &key).unwrap().is_none());
+    assert_eq!(cache.total_size(conn).unwrap(), 0);
 
     cache
         .put(conn, &key, b"picture bytes", "image/jpeg")
         .unwrap();
     fs::remove_file(only_file(dir.path())).unwrap();
-    assert!(cache.get(conn, &key).unwrap().is_none());
-    assert!(!cache.contains(conn, &key).unwrap());
+    assert!(cache.get_untouched(conn, &key).unwrap().is_none());
+    assert_eq!(cache.total_size(conn).unwrap(), 0);
 }
 
 #[test]
@@ -108,7 +107,7 @@ fn remove_deletes_the_file() {
     // Odd keys still land inside the cache folder.
     assert!(only_file(dir.path()).starts_with(dir.path()));
     cache.remove(conn, &key).unwrap();
-    assert!(!cache.contains(conn, &key).unwrap());
+    assert_eq!(cache.total_size(conn).unwrap(), 0);
     assert!(
         fs::read_dir(dir.path().join("file"))
             .unwrap()
@@ -139,14 +138,14 @@ fn a_cache_in_the_database_round_trips_and_forgets() {
     let key = media::avatar_key("u1", 7);
 
     assert!(cache.dir().is_none());
-    assert!(cache.get(conn, &key).unwrap().is_none());
+    assert!(cache.get_untouched(conn, &key).unwrap().is_none());
     cache.put(conn, &key, b"picture", "image/png").unwrap();
-    let got = cache.get(conn, &key).unwrap().unwrap();
+    let got = cache.get_untouched(conn, &key).unwrap().unwrap();
     assert_eq!(got.bytes, b"picture");
     assert_eq!(got.content_type, "image/png");
 
     cache.remove(conn, &key).unwrap();
-    assert!(cache.get(conn, &key).unwrap().is_none());
+    assert!(cache.get_untouched(conn, &key).unwrap().is_none());
     let rows: i64 = conn
         .query_row("SELECT COUNT(*) FROM media_bytes", [], |row| row.get(0))
         .unwrap();
@@ -164,7 +163,5 @@ fn clear_drops_every_entry_and_its_file() {
     cache.put(conn, &thumb, b"x", "image/png").unwrap();
     cache.put(conn, &avatar, b"y", "image/png").unwrap();
     assert_eq!(cache.clear(conn).unwrap(), 2);
-    assert!(!cache.contains(conn, &thumb).unwrap());
-    assert!(!cache.contains(conn, &avatar).unwrap());
     assert_eq!(cache.total_size(conn).unwrap(), 0);
 }

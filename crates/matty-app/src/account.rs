@@ -1,6 +1,7 @@
-//! The account menu behind the title bar avatar (PLAN §3 M1 "Presence and
-//! typing": set own status; §4.5: signing out confirms). Presence, a custom
-//! status, Preferences, Add a server and Sign out, nothing else.
+//! The account menu in the sidebar's footer (PLAN §3 M1 "Presence and
+//! typing": set own status; §4.5: signing out confirms): presence, a custom
+//! status, the user's profile, security, custom emoji and user groups,
+//! Preferences, Add a server, Help and Sign out.
 
 use gpui_kit::base::TestSupportExt as _;
 use gpui_kit::base::{h_flex, v_flex};
@@ -141,6 +142,9 @@ pub struct AccountView {
     status_input: Entity<InputState>,
     /// The emoji the status dialog will set, and its picker.
     status_emoji: SharedString,
+    /// The emoji is a status without any text: it was picked here, or the
+    /// status in the dialog has none.
+    emoji_alone: bool,
     status_picker: Entity<EmojiPickerState>,
     status_picker_open: bool,
     /// When the status clears.
@@ -158,9 +162,6 @@ pub struct AccountView {
     focus_status_input: bool,
     /// The dialog's "Pause notifications" tick (#1802).
     status_pauses: bool,
-    /// Do not disturb was turned on with the status, so clearing the
-    /// status turns it off again.
-    paused_by_status: bool,
     /// This build updates itself, so Help offers Check for updates.
     updates_itself: bool,
     _subscriptions: Vec<Subscription>,
@@ -173,7 +174,7 @@ impl AccountView {
         let menu = cx.new(|cx| MenuState::new([], cx).compact().consume_dismissing_press());
         let status_input =
             cx.new(|cx| InputState::new(window, cx).placeholder(t!("status-placeholder")));
-        let status_picker = cx.new(|cx| EmojiPickerState::new(emoji::categories(), window, cx));
+        let status_picker = cx.new(|cx| emoji::new_picker(window, cx));
         let status_duration = cx.new(|cx| {
             SelectState::new(
                 Duration::ALL
@@ -204,6 +205,7 @@ impl AccountView {
                     EmojiPickerEvent::Pick(name) => {
                         emoji::record_pick(name, cx);
                         this.status_emoji = name.clone();
+                        this.emoji_alone = true;
                         this.close_status_picker(window, cx);
                     }
                     EmojiPickerEvent::Cancel => this.close_status_picker(window, cx),
@@ -223,6 +225,7 @@ impl AccountView {
             status: DialogHandle::new(false),
             status_input,
             status_emoji: DEFAULT_EMOJI.into(),
+            emoji_alone: false,
             status_picker,
             status_picker_open: false,
             status_duration,
@@ -233,7 +236,6 @@ impl AccountView {
             status_end,
             focus_status_input: false,
             status_pauses: false,
-            paused_by_status: false,
             updates_itself: false,
             _subscriptions: subscriptions,
         };
@@ -283,6 +285,9 @@ impl AccountView {
         dnd_end: Option<i64>,
         cx: &mut Context<Self>,
     ) {
+        if presence != Presence::Dnd {
+            self.set_paused_by_status(false, cx);
+        }
         let mut account = self.account.clone();
         account.dnd_end = server_dnd_end(&account, presence, dnd_end);
         account.presence = presence;
@@ -296,6 +301,7 @@ impl AccountView {
         dnd_end: Option<i64>,
         cx: &mut Context<Self>,
     ) {
+        self.set_paused_by_status(false, cx);
         let dnd_end = dnd_end.filter(|_| presence == Presence::Dnd);
         if self.account.presence != presence || self.account.dnd_end != dnd_end {
             self.account.presence = presence;
@@ -304,6 +310,37 @@ impl AccountView {
             cx.emit(AccountEvent::SetPresence(presence, dnd_end));
             cx.notify();
         }
+    }
+
+    /// Whether Do not disturb was turned on with the status that still
+    /// shows, so clearing the status turns it off again.
+    fn paused_by_status(&self, cx: &App) -> bool {
+        let now = Timestamp::now().as_second();
+        let status = self.account.status.as_ref();
+        self.account.presence == Presence::Dnd
+            && status.is_some_and(|status| status.until.is_none_or(|until| until > now))
+            && settings::get(cx)
+                .paused_by_status
+                .iter()
+                .any(|user| user == self.account.user_id.as_ref())
+    }
+
+    /// Keeps whether the status turned Do not disturb on, for the other
+    /// servers too when the status goes to all of them.
+    fn set_paused_by_status(&self, paused: bool, cx: &mut App) {
+        if !paused && settings::get(cx).paused_by_status.is_empty() {
+            return;
+        }
+        let shown = self.account.user_id.to_string();
+        settings::change(cx, move |s| {
+            let mut users = vec![shown];
+            if s.status_everywhere {
+                users.extend(s.servers.iter().map(|server| server.user_id.clone()));
+            }
+            for user in &users {
+                settings::list(&mut s.paused_by_status, user, paused);
+            }
+        });
     }
 
     fn set_dnd(&mut self, duration: DndDuration, cx: &mut Context<Self>) {
@@ -356,16 +393,14 @@ impl AccountView {
     }
 
     fn set_status(&mut self, status: Option<CustomStatus>, cx: &mut Context<Self>) {
+        let paused = self.paused_by_status(cx);
         self.account.status = status
             .as_ref()
             .and_then(|status| StatusLine::from_server(status, Timestamp::now()));
         self.refresh_items(cx);
         cx.emit(AccountEvent::SetStatus(status));
         // A status that paused notifications lets them back when it goes.
-        if self.account.status.is_none()
-            && std::mem::take(&mut self.paused_by_status)
-            && self.account.presence == Presence::Dnd
-        {
+        if self.account.status.is_none() && paused {
             self.set_presence(Presence::Online, None, cx);
         }
         cx.notify();
@@ -387,6 +422,7 @@ impl AccountView {
             ),
         };
         self.fill_status(emoji, text, duration, window, cx);
+        self.emoji_alone &= self.account.status.is_some();
         let now = clock::now();
         let at = until
             .filter(|_| duration == Duration::DateAndTime)
@@ -399,7 +435,7 @@ impl AccountView {
             ClockFormat::current(cx),
             cx,
         );
-        self.status_pauses = self.paused_by_status && self.account.presence == Presence::Dnd;
+        self.status_pauses = self.paused_by_status(cx);
         self.status.open(window, cx);
         self.focus_status_input = true;
         cx.notify();
@@ -416,6 +452,7 @@ impl AccountView {
         cx: &mut Context<Self>,
     ) {
         self.status_emoji = emoji;
+        self.emoji_alone = text.is_empty();
         self.status_input.set_text(text, window, cx);
         self.status_duration.update(cx, |select, cx| {
             select.set_value(Some(duration.server_name().into()), window, cx)
@@ -470,10 +507,12 @@ impl AccountView {
         let duration = self.picked_duration(cx);
         let now = clock::now();
         let picked = when::picked(&self.status_end, &now, cx);
-        if duration == Duration::DateAndTime && picked.is_none() && !text.is_empty() {
+        let sets = !text.is_empty() || self.emoji_alone;
+        if duration == Duration::DateAndTime && picked.is_none() && sets {
             return;
         }
-        let status = (!text.is_empty())
+        let paused = self.paused_by_status(cx);
+        let status = sets
             .then(|| custom_status::to_server(&self.status_emoji, &text, duration, picked, &now));
         // An emptied field clears the status, as Clear does.
         let pauses = self.status_pauses && status.is_some();
@@ -483,11 +522,9 @@ impl AccountView {
         // Do not disturb for as long as the status lasts (#1802).
         if pauses {
             let until = self.account.status.as_ref().and_then(|status| status.until);
-            self.paused_by_status = true;
             self.set_presence(Presence::Dnd, until, cx);
-        } else if std::mem::take(&mut self.paused_by_status)
-            && self.account.presence == Presence::Dnd
-        {
+            self.set_paused_by_status(true, cx);
+        } else if paused {
             self.set_presence(Presence::Online, None, cx);
         }
         self.status.close(window, cx);
@@ -637,7 +674,7 @@ impl AccountView {
                 menu_commands::act_in(
                     label,
                     format!("account.dnd.{name}"),
-                    duration.label(),
+                    crate::i18n::text(&format!("dnd-{name}"), &[]),
                     cx.listener(move |this, _, _, cx| this.set_dnd(duration, cx)),
                 )
             })
@@ -844,6 +881,7 @@ impl AccountView {
         }
         let offer = |index: usize,
                      (emoji, text, duration): (SharedString, SharedString, Duration),
+                     pauses: Option<bool>,
                      cx: &mut Context<Self>| {
             let theme = UiTheme::read(cx).clone();
             let label = t!(
@@ -871,6 +909,7 @@ impl AccountView {
             )
             .on_click(cx.listener(move |this, _, window, cx| {
                 this.fill_status(fill_emoji.clone(), fill_text.clone(), duration, window, cx);
+                this.status_pauses = pauses.unwrap_or(this.status_pauses);
                 let focus = this.status_input.read(cx).focus_handle(cx);
                 window.focus(&focus, cx);
                 cx.notify();
@@ -893,20 +932,14 @@ impl AccountView {
                     SharedString::from(preset.text.clone()),
                     duration,
                 );
-                let pauses = preset.pauses;
+                let pauses = Some(preset.pauses);
                 let text = preset.text.clone();
                 suggestions = suggestions.child(
                     style::row(&theme, 1.)
                         .child(
                             div()
                                 .fill_w()
-                                .on_any_mouse_down(cx.listener(
-                                    move |this, _: &gpui_kit::MouseDownEvent, _, cx| {
-                                        this.status_pauses = pauses;
-                                        cx.notify();
-                                    },
-                                ))
-                                .child(offer(PRESET_OFFSET + index, item, cx)),
+                                .child(offer(PRESET_OFFSET + index, item, pauses, cx)),
                         )
                         .child(
                             ghost_icon(
@@ -938,7 +971,7 @@ impl AccountView {
                 if index == recent_count {
                     suggestions = suggestions.child(heading(t!("status-suggestions")));
                 }
-                suggestions = suggestions.child(offer(index, item, cx));
+                suggestions = suggestions.child(offer(index, item, None, cx));
             }
         }
         let typed = self.status_input.typed(cx);
@@ -1275,6 +1308,157 @@ mod tests {
             cx.run_until_parked();
             cx.update(|cx| assert_eq!(view.read(cx).account.presence, presence));
         }
+    }
+
+    type View = Entity<AccountView>;
+    type Cx = gpui_kit::VisualTestContext;
+
+    fn view_of(account: Account, cx: &mut gpui_kit::TestAppContext) -> (View, &mut Cx) {
+        cx.update(crate::init_for_tests);
+        cx.add_window_view(|window, cx| AccountView::new(account, window, cx))
+    }
+
+    /// Runs `act` with the status dialog open, then presses Done.
+    fn set_a_status(
+        view: &View,
+        cx: &mut Cx,
+        act: impl FnOnce(&mut AccountView, &mut Window, &mut Context<AccountView>),
+    ) {
+        cx.update(|window, cx| {
+            view.update(cx, |this, cx| {
+                this.open_status(window, cx);
+                act(this, window, cx);
+            });
+        });
+        // An emoji picked lands before Done does.
+        cx.run_until_parked();
+        cx.update(|window, cx| view.update(cx, |this, cx| this.save_status(window, cx)));
+        cx.run_until_parked();
+    }
+
+    fn lunch(this: &mut AccountView, window: &mut Window, cx: &mut Context<AccountView>) {
+        this.status_input.set_text("Lunch", window, cx);
+    }
+
+    fn presence(view: &View, cx: &mut Cx) -> Presence {
+        cx.update(|_, cx| view.read(cx).account.presence)
+    }
+
+    #[gpui_kit::test]
+    fn clearing_a_status_ends_its_pause_after_a_restart(cx: &mut gpui_kit::TestAppContext) {
+        let (view, cx) = view_of(shown(Presence::Online, None), cx);
+        set_a_status(&view, cx, |this, window, cx| {
+            lunch(this, window, cx);
+            this.status_pauses = true;
+        });
+        assert_eq!(presence(&view, cx), Presence::Dnd);
+        let restarted = cx.update(|window, cx| {
+            let account = view.read(cx).account.clone();
+            cx.new(|cx| AccountView::new(account, window, cx))
+        });
+        cx.update(|_, cx| restarted.update(cx, |this, cx| this.set_status(None, cx)));
+        assert_eq!(presence(&restarted, cx), Presence::Online);
+    }
+
+    #[gpui_kit::test]
+    fn a_later_do_not_disturb_is_not_the_old_statuss(cx: &mut gpui_kit::TestAppContext) {
+        let (view, cx) = view_of(shown(Presence::Online, None), cx);
+        set_a_status(&view, cx, |this, window, cx| {
+            lunch(this, window, cx);
+            this.status_pauses = true;
+        });
+        // The status and its pause ran out, and the user picks Do not
+        // disturb from the menu.
+        cx.update(|_, cx| {
+            view.update(cx, |this, cx| {
+                this.set_server_status(None, Vec::new(), cx);
+                this.set_server_presence(Presence::Online, None, cx);
+                this.set_presence(Presence::Dnd, None, cx);
+            })
+        });
+        set_a_status(&view, cx, |this, window, cx| {
+            assert!(!this.status_pauses);
+            lunch(this, window, cx);
+        });
+        assert_eq!(presence(&view, cx), Presence::Dnd);
+        cx.update(|_, cx| view.update(cx, |this, cx| this.set_status(None, cx)));
+        assert_eq!(presence(&view, cx), Presence::Dnd);
+    }
+
+    #[gpui_kit::test]
+    fn an_emoji_alone_is_a_status(cx: &mut gpui_kit::TestAppContext) {
+        let (view, cx) = view_of(shown(Presence::Online, None), cx);
+        let status = |cx: &mut Cx| {
+            cx.update(|_, cx| {
+                let status = view.read(cx).account.status.as_ref()?;
+                Some((status.emoji.to_string(), status.text.to_string()))
+            })
+        };
+        // Nothing picked or typed sets nothing.
+        set_a_status(&view, cx, |_, _, _| {});
+        assert_eq!(status(cx), None);
+        set_a_status(&view, cx, |this, _, cx| {
+            this.status_picker.update(cx, |_, cx| {
+                cx.emit(EmojiPickerEvent::Pick("tada".into()));
+            });
+        });
+        assert_eq!(status(cx), Some(("tada".into(), String::new())));
+        // Opened again, Done keeps it.
+        set_a_status(&view, cx, |_, _, _| {});
+        assert_eq!(status(cx), Some(("tada".into(), String::new())));
+        // Emptying a status that had text clears it.
+        set_a_status(&view, cx, lunch);
+        assert_eq!(status(cx), Some(("tada".into(), "Lunch".into())));
+        set_a_status(&view, cx, |this, window, cx| {
+            this.status_input.set_text("", window, cx);
+        });
+        assert_eq!(status(cx), None);
+    }
+
+    #[gpui_kit::test]
+    fn a_preset_picked_with_the_keyboard_pauses_too(cx: &mut gpui_kit::TestAppContext) {
+        use gpui_kit::test::TestQueryExt as _;
+        let (view, cx) = view_of(shown(Presence::Online, None), cx);
+        cx.update(|window, cx| {
+            update_status_presets(cx, |presets| {
+                presets.push(StatusPreset {
+                    emoji: "tada".into(),
+                    text: "Focus time".into(),
+                    duration: "today".into(),
+                    pauses: true,
+                });
+            });
+            view.update(cx, |this, cx| this.open_status(window, cx));
+        });
+        draw(cx);
+        let on_preset = |cx: &mut Cx| {
+            cx.update(|window, _| {
+                window.elements().iter().any(|element| {
+                    element.focused() == Some(true)
+                        && element
+                            .label()
+                            .is_some_and(|label| label.starts_with("Focus time"))
+                })
+            })
+        };
+        for _ in 0..40 {
+            if on_preset(cx) {
+                break;
+            }
+            cx.simulate_keystrokes("tab");
+            draw(cx);
+        }
+        assert!(on_preset(cx));
+        // A button clicks when the key comes up.
+        cx.simulate_keystrokes("enter");
+        cx.simulate_event(gpui_kit::KeyUpEvent {
+            keystroke: gpui_kit::Keystroke::parse("enter").unwrap(),
+        });
+        cx.update(|_, cx| {
+            let this = view.read(cx);
+            assert_eq!(this.status_input.typed(cx), "Focus time");
+            assert!(this.status_pauses);
+        });
     }
 
     /// The emoji leads the line, also when the status has no text.

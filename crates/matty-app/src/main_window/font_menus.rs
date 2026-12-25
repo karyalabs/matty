@@ -104,7 +104,6 @@ fn menu(role: Role, window: &mut Window, cx: &mut Context<MainWindow>) -> Entity
     state
 }
 
-/// The two menus, for the main window to keep.
 pub(super) fn menus(
     window: &mut Window,
     cx: &mut Context<MainWindow>,

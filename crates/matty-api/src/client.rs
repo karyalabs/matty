@@ -9,6 +9,7 @@ use std::{
     time::Duration,
 };
 
+use bytes::Bytes;
 use reqwest::{Method, StatusCode, header};
 use serde::{
     Serialize,
@@ -253,7 +254,7 @@ pub enum Fetched {
     /// New content.
     Fresh {
         /// The body.
-        bytes: Vec<u8>,
+        bytes: Bytes,
         /// The `ETag` to send next time.
         etag: Option<String>,
         /// The `Content-Type`.
@@ -292,6 +293,56 @@ impl fmt::Debug for Client {
             .field("token", &self.token)
             .finish_non_exhaustive()
     }
+}
+
+/// The image `response` answers with: an `image/*`, untyped or octet-stream
+/// body of at most [`MAX_OUTSIDE_IMAGE`] bytes.
+pub(crate) async fn image_body(response: reqwest::Response) -> Result<Fetched> {
+    let content_type = text(response.headers(), "content-type");
+    // Some hosts serve images untyped or as `binary/octet-stream`, as
+    // the S3 bucket behind Figma's previews does (#756); a browser
+    // sniffs those, and so does the app. Anything else typed, such as
+    // a page, is refused.
+    if !content_type
+        .as_deref()
+        .is_none_or(|kind| kind.starts_with("image/") || kind.contains("octet-stream"))
+    {
+        return Err(ApiError::Decode(format!(
+            "not an image: {}",
+            content_type.unwrap_or_default()
+        )));
+    }
+    if response
+        .content_length()
+        .is_some_and(|length| length > MAX_OUTSIDE_IMAGE)
+    {
+        return Err(ApiError::Decode("image too large".into()));
+    }
+    // Read in chunks and stop at the cap: a gzip answer has no length
+    // to check first, and a few kilobytes of it can inflate to
+    // gigabytes, from any host a message links to.
+    #[cfg(not(target_family = "wasm"))]
+    let bytes = {
+        let mut response = response;
+        let mut bytes = Vec::new();
+        while let Some(chunk) = response.chunk().await.map_err(ApiError::from_transport)? {
+            if (bytes.len() + chunk.len()) as u64 > MAX_OUTSIDE_IMAGE {
+                return Err(ApiError::Decode("image too large".into()));
+            }
+            bytes.extend_from_slice(&chunk);
+        }
+        Bytes::from(bytes)
+    };
+    #[cfg(target_family = "wasm")]
+    let bytes = response.bytes().await.map_err(ApiError::from_transport)?;
+    if bytes.len() as u64 > MAX_OUTSIDE_IMAGE {
+        return Err(ApiError::Decode("image too large".into()));
+    }
+    Ok(Fetched::Fresh {
+        bytes,
+        etag: None,
+        content_type,
+    })
 }
 
 impl Client {
@@ -624,7 +675,7 @@ impl Client {
         let content_type = text(response.headers(), "content-type");
         let bytes = response.bytes().await.map_err(ApiError::from_transport)?;
         Ok(Fetched::Fresh {
-            bytes: bytes.to_vec(),
+            bytes,
             etag,
             content_type,
         })
@@ -637,14 +688,59 @@ impl Client {
     /// (Figma's preview images redirect to S3, #756): no token goes with
     /// these requests.
     pub async fn outside_image(&self, url: &str) -> Result<Fetched> {
+        self.outside(url, false).await
+    }
+
+    /// [`Client::outside_image`], for an image nobody asked to see: it and
+    /// what it redirects to come from this server or a public address, never
+    /// from this device or its own network. In the browser that is up to the
+    /// browser.
+    pub async fn public_image(&self, url: &str) -> Result<Fetched> {
+        self.outside(url, true).await
+    }
+
+    /// What sends a request for `url` to a public address. It follows no
+    /// redirect by itself, so that each is checked.
+    #[cfg(not(target_family = "wasm"))]
+    fn public_http(&self, url: &Url) -> Result<reqwest::Client> {
+        if self.is_on_server(url) {
+            return Ok(self.http.clone());
+        }
+        crate::public::check(url)?;
+        reqwest::Client::builder()
+            .user_agent(USER_AGENT)
+            .timeout(TIMEOUT)
+            .connect_timeout(CONNECT_TIMEOUT)
+            .redirect(reqwest::redirect::Policy::none())
+            .dns_resolver(crate::public::PublicNames)
+            .tls_backend_preconfigured(crate::tls::client_config(crate::tls::HTTP_ALPN)?)
+            .build()
+            .map_err(ApiError::from_transport)
+    }
+
+    #[cfg(target_family = "wasm")]
+    fn public_http(&self, _: &Url) -> Result<reqwest::Client> {
+        Ok(self.http.clone())
+    }
+
+    /// Whether `url` is one of this server's own.
+    pub(crate) fn is_on_server(&self, url: &Url) -> bool {
+        url.as_str().starts_with(self.base.as_str())
+    }
+
+    async fn outside(&self, url: &str, public_only: bool) -> Result<Fetched> {
         let mut parsed = Url::parse(url).map_err(|e| ApiError::InvalidUrl(e.to_string()))?;
         let mut hops = 0;
         let response = loop {
             if !matches!(parsed.scheme(), "http" | "https") {
                 return Err(ApiError::InvalidUrl(format!("not a web link: {parsed}")));
             }
-            let response = self
-                .http
+            let http = if public_only {
+                self.public_http(&parsed)?
+            } else {
+                self.http.clone()
+            };
+            let response = http
                 .get(parsed.clone())
                 .send()
                 .await
@@ -659,55 +755,7 @@ impl Client {
                 checked => break checked?,
             }
         };
-        let content_type = text(response.headers(), "content-type");
-        // Some hosts serve images untyped or as `binary/octet-stream`, as
-        // the S3 bucket behind Figma's previews does (#756); a browser
-        // sniffs those, and so does the app. Anything else typed, such as
-        // a page, is refused.
-        if !content_type
-            .as_deref()
-            .is_none_or(|kind| kind.starts_with("image/") || kind.contains("octet-stream"))
-        {
-            return Err(ApiError::Decode(format!(
-                "not an image: {}",
-                content_type.unwrap_or_default()
-            )));
-        }
-        if response
-            .content_length()
-            .is_some_and(|length| length > MAX_OUTSIDE_IMAGE)
-        {
-            return Err(ApiError::Decode("image too large".into()));
-        }
-        // Read in chunks and stop at the cap: a gzip answer has no length
-        // to check first, and a few kilobytes of it can inflate to
-        // gigabytes, from any host a message links to.
-        #[cfg(not(target_family = "wasm"))]
-        let bytes = {
-            let mut response = response;
-            let mut bytes = Vec::new();
-            while let Some(chunk) = response.chunk().await.map_err(ApiError::from_transport)? {
-                if (bytes.len() + chunk.len()) as u64 > MAX_OUTSIDE_IMAGE {
-                    return Err(ApiError::Decode("image too large".into()));
-                }
-                bytes.extend_from_slice(&chunk);
-            }
-            bytes
-        };
-        #[cfg(target_family = "wasm")]
-        let bytes = response
-            .bytes()
-            .await
-            .map_err(ApiError::from_transport)?
-            .to_vec();
-        if bytes.len() as u64 > MAX_OUTSIDE_IMAGE {
-            return Err(ApiError::Decode("image too large".into()));
-        }
-        Ok(Fetched::Fresh {
-            bytes,
-            etag: None,
-            content_type,
-        })
+        image_body(response).await
     }
 
     pub(crate) async fn send_with(
