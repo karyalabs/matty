@@ -241,6 +241,15 @@ class ChannelAbout {
   /// The user may archive it.
   final bool canArchive;
 
+  /// It is archived, which leaves nothing of the above.
+  final bool archived;
+
+  /// It is archived and the user may bring it back.
+  final bool canUnarchive;
+
+  /// The user may make it private, or public when it is private.
+  final bool canConvert;
+
   /// What it notifies the user's phones about.
   final ChannelNotify notify;
 
@@ -253,6 +262,9 @@ class ChannelAbout {
     required this.canAdd,
     required this.canRemove,
     required this.canArchive,
+    required this.archived,
+    required this.canUnarchive,
+    required this.canConvert,
     required this.notify,
   });
 
@@ -269,6 +281,9 @@ class ChannelAbout {
       canAdd.hashCode ^
       canRemove.hashCode ^
       canArchive.hashCode ^
+      archived.hashCode ^
+      canUnarchive.hashCode ^
+      canConvert.hashCode ^
       notify.hashCode;
 
   @override
@@ -284,6 +299,9 @@ class ChannelAbout {
           canAdd == other.canAdd &&
           canRemove == other.canRemove &&
           canArchive == other.canArchive &&
+          archived == other.archived &&
+          canUnarchive == other.canUnarchive &&
+          canConvert == other.canConvert &&
           notify == other.notify;
 }
 
@@ -403,6 +421,9 @@ class ChannelRow {
   /// It is in the user's Favorites.
   final bool favorite;
 
+  /// It is archived: its messages can be read, and nobody can write.
+  final bool archived;
+
   const ChannelRow({
     required this.id,
     required this.kind,
@@ -419,6 +440,7 @@ class ChannelRow {
     required this.purpose,
     required this.canLeave,
     required this.favorite,
+    required this.archived,
   });
 
   static Future<ChannelRow> default_() =>
@@ -440,7 +462,8 @@ class ChannelRow {
       members.hashCode ^
       purpose.hashCode ^
       canLeave.hashCode ^
-      favorite.hashCode;
+      favorite.hashCode ^
+      archived.hashCode;
 
   @override
   bool operator ==(Object other) =>
@@ -461,7 +484,8 @@ class ChannelRow {
           members == other.members &&
           purpose == other.purpose &&
           canLeave == other.canLeave &&
-          favorite == other.favorite;
+          favorite == other.favorite &&
+          archived == other.archived;
 }
 
 /// One of the user's categories, such as Favorites.
@@ -679,7 +703,7 @@ sealed class CoreEvent with _$CoreEvent {
   /// The team's public channels and the private ones the user is in, by
   /// name, after `browse_channels`.
   const factory CoreEvent.directory({
-    /// The channels. None of them is archived.
+    /// The channels, with the archived ones the server lists.
     required List<OpenChannel> rows,
   }) = CoreEvent_Directory;
 

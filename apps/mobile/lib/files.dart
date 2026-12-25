@@ -355,7 +355,7 @@ class const _FileTile(
     final where = switch (file.channel.kind) {
       _ when !withChannel => '',
       .direct || .group => ' in a message',
-      _ => ' in ${file.channel.name}',
+      _ => ' in ${listedName(file.channel)}',
     };
     final picture = switch (file.image) {
       final image? => core.image(image),

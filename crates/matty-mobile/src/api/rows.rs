@@ -129,7 +129,7 @@ pub enum CoreEvent {
     /// The team's public channels and the private ones the user is in, by
     /// name, after `browse_channels`.
     Directory {
-        /// The channels. None of them is archived.
+        /// The channels, with the archived ones the server lists.
         rows: Vec<OpenChannel>,
     },
     /// Who is in a channel, after `load_members`.
@@ -433,6 +433,8 @@ pub struct ChannelRow {
     pub can_leave: bool,
     /// It is in the user's Favorites.
     pub favorite: bool,
+    /// It is archived: its messages can be read, and nobody can write.
+    pub archived: bool,
 }
 
 /// More about an open channel, and what the user may do in it.
@@ -454,6 +456,12 @@ pub struct ChannelAbout {
     pub can_remove: bool,
     /// The user may archive it.
     pub can_archive: bool,
+    /// It is archived, which leaves nothing of the above.
+    pub archived: bool,
+    /// It is archived and the user may bring it back.
+    pub can_unarchive: bool,
+    /// The user may make it private, or public when it is private.
+    pub can_convert: bool,
     /// What it notifies the user's phones about.
     pub notify: ChannelNotify,
 }

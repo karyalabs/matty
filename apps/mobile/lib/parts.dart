@@ -225,6 +225,10 @@ class const ChoiceBar<T extends Object>(
   }
 }
 
+/// A channel's name in a list from more than one channel.
+String listedName(ChannelRow channel) =>
+    channel.archived ? '${channel.name} (Archived)' : channel.name;
+
 /// LL for Lumen Labs.
 String initials(String name) =>
     name.split(' ').where((word) => word.isNotEmpty).take(2).map((w) => w.characters.first).join();

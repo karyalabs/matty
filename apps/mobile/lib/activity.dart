@@ -68,7 +68,7 @@ class const ActivityTile(final ActivityRow row, {super.key}) extends StatelessWi
     final where = switch (row.channel.kind) {
       .direct => 'a direct message',
       .group => 'a group message',
-      _ => row.channel.name,
+      _ => listedName(row.channel),
     };
     return switch (row.kind) {
       .mention => '$who mentioned you in $where',

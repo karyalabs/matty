@@ -142,6 +142,19 @@ pub fn archive_channel(channel_id: String) {
     session::send(Request::ArchiveChannel { channel_id });
 }
 
+/// Brings an archived channel back for everyone who was in it.
+pub fn unarchive_channel(channel_id: String) {
+    session::send(Request::UnarchiveChannel { channel_id });
+}
+
+/// Makes a public channel private, or a private one public.
+pub fn convert_channel(channel_id: String, private: bool) {
+    session::send(Request::SetChannelPrivacy {
+        channel_id,
+        private,
+    });
+}
+
 /// Loads a channel's pinned messages, which arrive as `CoreEvent::Pinned`.
 pub fn load_pinned(channel_id: String) {
     session::send(Command::LoadListing(Listing::Pinned { channel_id }));

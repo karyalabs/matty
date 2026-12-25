@@ -58,6 +58,7 @@ class const BrowseScreen({super.key}) extends StatefulWidget {
 class _BrowseScreenState extends State<BrowseScreen> with _Waits {
   late final StreamSubscription<ChannelRow> _opened;
   String _filter = '';
+  bool _archived = false;
 
   /// The channel being joined.
   String? _joining;
@@ -80,7 +81,7 @@ class _BrowseScreenState extends State<BrowseScreen> with _Waits {
   }
 
   void _tap(OpenChannel row) {
-    if (row.joined) {
+    if (row.joined || row.channel.archived) {
       openConversation(context, row.channel);
       return;
     }
@@ -94,9 +95,13 @@ class _BrowseScreenState extends State<BrowseScreen> with _Waits {
   @override
   Widget build(BuildContext context) {
     final all = Core.of(context).directory;
+    final hasArchived = all?.any((row) => row.channel.archived) ?? false;
+    final archived = _archived && hasArchived;
     final rows = [
       for (final row in all ?? const <OpenChannel>[])
-        if ('${row.channel.name} ${row.channel.purpose}'.toLowerCase().contains(_filter)) row,
+        if (row.channel.archived == archived &&
+            '${row.channel.name} ${row.channel.purpose}'.toLowerCase().contains(_filter))
+          row,
     ];
     return Scaffold(
       appBar: AppBar(
@@ -118,6 +123,15 @@ class _BrowseScreenState extends State<BrowseScreen> with _Waits {
             'Search channels',
             onChanged: (text) => setState(() => _filter = text.toLowerCase()),
           ),
+          if (hasArchived)
+            Padding(
+              padding: const .fromLTRB(16, 0, 16, 8),
+              child: ChoiceBar(
+                archived,
+                choices: const {false: 'Active', true: 'Archived'},
+                onChanged: (archived) => setState(() => _archived = archived),
+              ),
+            ),
           const Divider(),
           Expanded(
             child: switch (rows) {
@@ -193,7 +207,7 @@ class const _OpenChannelTile(
                     dimension: 20,
                     child: CircularProgressIndicator.adaptive(strokeWidth: 2),
                   )
-                else
+                else if (!channel.archived)
                   Text(
                     joined ? 'Joined' : 'Join',
                     style: text.labelLarge!.copyWith(
@@ -325,11 +339,27 @@ class const ChannelDetails(final ChannelRow channel, {super.key}) extends Statel
     Navigator.popUntil(context, (route) => route.isFirst);
   }
 
+  Future<void> _convert(BuildContext context, ChannelRow channel) async {
+    final toPublic = channel.kind == .private;
+    final sure = await confirm(
+      context,
+      title: 'Make ${channel.name} ${toPublic ? 'public' : 'private'}?',
+      text: toPublic
+          ? 'Anyone on the team can find it in Browse channels and join without an invitation. '
+                'Its history and members stay.'
+          : 'Only its members will see it, and people join by invitation. '
+                'Its history and members stay.',
+      action: toPublic ? 'Make public' : 'Make private',
+    );
+    if (sure) unawaited(rust.convertChannel(channelId: channel.id, private: !toPublic));
+  }
+
   @override
   Widget build(BuildContext context) {
     final core = Core.of(context);
     final row = core.latest(channel);
     final about = core.about[row.id];
+    final archived = about?.archived ?? row.archived;
     final text = TextTheme.of(context);
     final quiet = text.bodySmall!.copyWith(color: ColorScheme.of(context).onSurfaceVariant);
     final facts = [
@@ -339,6 +369,7 @@ class const ChannelDetails(final ChannelRow channel, {super.key}) extends Statel
       (
         'Who can join',
         Text(switch (row.kind) {
+          _ when archived => 'Nobody. It is archived.',
           .public => 'Anyone in the team',
           .private => 'Only people who are invited',
           .direct || .group => 'Only the people in it',
@@ -376,29 +407,31 @@ class const ChannelDetails(final ChannelRow channel, {super.key}) extends Statel
               ),
             ),
           const Divider(),
-          Setting(
-            title: 'Favorite',
-            about: 'Shown in Favorites on Home.',
-            icon: LucideIcons.star,
-            value: row.favorite,
-            onChanged: (on) => rust.favoriteChannel(channelId: row.id, favorite: on),
-          ),
-          Setting(
-            title: 'Mute',
-            about: 'Only mentions show as unread.',
-            icon: LucideIcons.bellOff,
-            value: row.muted,
-            onChanged: (on) => rust.muteChannel(channelId: row.id, mute: on),
-          ),
-          _More(
-            icon: LucideIcons.bell,
-            title: 'Notifications',
-            about: switch (about?.notify) {
-              final notify? when !row.muted => notifyName(notify.level ?? notify.usual),
-              _ => notifyName(row.muted ? .nothing : .mentions),
-            },
-            onTap: () => openChannelNotify(context, row),
-          ),
+          if (!archived) ...[
+            Setting(
+              title: 'Favorite',
+              about: 'Shown in Favorites on Home.',
+              icon: LucideIcons.star,
+              value: row.favorite,
+              onChanged: (on) => rust.favoriteChannel(channelId: row.id, favorite: on),
+            ),
+            Setting(
+              title: 'Mute',
+              about: 'Only mentions show as unread.',
+              icon: LucideIcons.bellOff,
+              value: row.muted,
+              onChanged: (on) => rust.muteChannel(channelId: row.id, mute: on),
+            ),
+            _More(
+              icon: LucideIcons.bell,
+              title: 'Notifications',
+              about: switch (about?.notify) {
+                final notify? when !row.muted => notifyName(notify.level ?? notify.usual),
+                _ => notifyName(row.muted ? .nothing : .mentions),
+              },
+              onTap: () => openChannelNotify(context, row),
+            ),
+          ],
           _More(
             icon: LucideIcons.pin,
             title: 'Pinned messages',
@@ -417,7 +450,15 @@ class const ChannelDetails(final ChannelRow channel, {super.key}) extends Statel
               count: row.members,
               onTap: () => _openMembers(context, row),
             ),
-          if (row.canLeave)
+          if (about?.canConvert ?? false)
+            _More(
+              icon: row.kind == .private ? LucideIcons.hash : LucideIcons.lock,
+              title: row.kind == .private
+                  ? 'Convert to public channel'
+                  : 'Convert to private channel',
+              onTap: () => _convert(context, row),
+            ),
+          if (row.canLeave && !archived)
             _More(
               icon: LucideIcons.logOut,
               title: 'Leave channel',
@@ -430,6 +471,12 @@ class const ChannelDetails(final ChannelRow channel, {super.key}) extends Statel
               title: 'Archive channel',
               danger: true,
               onTap: () => _archive(context),
+            ),
+          if (about?.canUnarchive ?? false)
+            _More(
+              icon: LucideIcons.archiveRestore,
+              title: 'Unarchive channel',
+              onTap: () => rust.unarchiveChannel(channelId: row.id),
             ),
         ],
       ),

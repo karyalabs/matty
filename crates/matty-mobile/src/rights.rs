@@ -93,7 +93,8 @@ impl Roles {
         permission: &str,
     ) -> bool {
         let names = self.names(channel, member);
-        let known = member.is_some()
+        // Someone can read an archived channel without being in it.
+        let known = (member.is_some() || channel.delete_at != 0)
             && self.teams.is_some()
             && names.iter().all(|name| self.permissions.contains_key(name));
         !known

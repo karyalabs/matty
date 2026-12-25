@@ -1593,9 +1593,9 @@ class CoreEvent_Directory extends CoreEvent {
   const CoreEvent_Directory({required  List<OpenChannel> rows}): _rows = rows,super._();
   
 
-/// The channels. None of them is archived.
+/// The channels, with the archived ones the server lists.
  final  List<OpenChannel> _rows;
-/// The channels. None of them is archived.
+/// The channels, with the archived ones the server lists.
  List<OpenChannel> get rows {
   if (_rows is EqualUnmodifiableListView) return _rows;
   // ignore: implicit_dynamic_type

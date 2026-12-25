@@ -297,10 +297,14 @@ class _ConversationState extends State<Conversation> {
     final core = Core.of(context);
     final text = TextTheme.of(context);
     final channel = core.latest(widget.channel);
+    final about = core.about[channel.id];
+    final archived = about?.archived ?? channel.archived;
     final sub =
         core.typingIn(channel.id, widget.rootId) ??
         (_isThread
             ? channel.name
+            : archived
+            ? 'Archived channel'
             : switch (channel.members) {
                 // Always a line, so the name above stays put when the count comes.
                 0 =>
@@ -381,7 +385,9 @@ class _ConversationState extends State<Conversation> {
                   ),
           ),
           const OfflineNote(),
-          if (!(core.about[channel.id]?.canPost ?? true))
+          if (archived)
+            ArchivedNote(channel)
+          else if (!(about?.canPost ?? true))
             const ReadOnlyNote()
           else if (!deleted)
             if (_editing case final editing?)
@@ -533,15 +539,38 @@ class _ConversationState extends State<Conversation> {
 /// In place of the box to write in, where the user may not write.
 class const ReadOnlyNote({super.key}) extends StatelessWidget {
   @override
+  Widget build(BuildContext context) => const _NoWriting([
+    EmptyNote(
+      'This channel is read-only. Only members with permission can post here.',
+      padding: .all(16),
+    ),
+  ]);
+}
+
+/// In place of the box to write in, in an archived channel.
+class const ArchivedNote(final ChannelRow channel, {super.key}) extends StatelessWidget {
+  @override
+  Widget build(BuildContext context) => _NoWriting([
+    const EmptyNote("This channel is archived. New messages can't be posted.", padding: .all(16)),
+    if (Core.of(context).about[channel.id]?.canUnarchive ?? false)
+      Padding(
+        padding: const .only(bottom: 8),
+        child: TextButton(
+          onPressed: () => rust.unarchiveChannel(channelId: channel.id),
+          child: const Text('Unarchive'),
+        ),
+      ),
+  ]);
+}
+
+class const _NoWriting(final List<Widget> children) extends StatelessWidget {
+  @override
   Widget build(BuildContext context) => Container(
     width: double.infinity,
     decoration: BoxDecoration(border: Border(top: Divider.createBorderSide(context))),
-    child: const SafeArea(
+    child: SafeArea(
       top: false,
-      child: EmptyNote(
-        'This channel is read-only. Only members with permission can post here.',
-        padding: .all(16),
-      ),
+      child: Column(mainAxisSize: .min, children: children),
     ),
   );
 }

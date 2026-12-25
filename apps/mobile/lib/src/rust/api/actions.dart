@@ -135,6 +135,19 @@ Future<void> changeChannel({
 Future<void> archiveChannel({required String channelId}) =>
     RustLib.instance.api.crateApiActionsArchiveChannel(channelId: channelId);
 
+/// Brings an archived channel back for everyone who was in it.
+Future<void> unarchiveChannel({required String channelId}) =>
+    RustLib.instance.api.crateApiActionsUnarchiveChannel(channelId: channelId);
+
+/// Makes a public channel private, or a private one public.
+Future<void> convertChannel({
+  required String channelId,
+  required bool private,
+}) => RustLib.instance.api.crateApiActionsConvertChannel(
+  channelId: channelId,
+  private: private,
+);
+
 /// Loads a channel's pinned messages, which arrive as `CoreEvent::Pinned`.
 Future<void> loadPinned({required String channelId}) =>
     RustLib.instance.api.crateApiActionsLoadPinned(channelId: channelId);

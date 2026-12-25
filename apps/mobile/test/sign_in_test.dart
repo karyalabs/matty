@@ -1024,11 +1024,54 @@ void main() {
     await tester.pumpAndSettle();
     await tester.tap(find.text('Archive channel'));
     await tester.pumpAndSettle();
+    server.say('bea', 'lunch', 'Who has soup?');
     await tester.tap(find.text('Archive'));
     await waitFor(tester, () => shows('Browse channels') && !shows('Lunch'));
 
+    // It can still be found and read, and brought back.
+    await tester.enterText(find.byType(TextField).first, 'soup');
+    await tester.pump();
+    await tester.tap(find.text('Search for “soup”'));
+    await waitFor(tester, () => shows('Bea Ortiz in Lunch (Archived)'));
+    await tester.pageBack();
+    await tester.pumpAndSettle();
+    await tester.tap(find.byTooltip('Clear'));
+    await tester.pumpAndSettle();
     await tester.tap(find.text('Browse channels'));
-    await waitFor(tester, () => shows('Support'));
+    await waitFor(tester, () => shows('Support') && shows('Archived'));
+    expect(shows('Lunch'), isFalse);
+    await tester.tap(find.text('Archived'));
+    await tester.pumpAndSettle();
+    expect(shows('Support'), isFalse);
+    await tester.tap(find.text('Lunch'));
+    await waitFor(tester, () => shows('Unarchive'));
+    expect(shows('Archived channel') && shows('Who has soup?'), isTrue);
+    expect(find.byType(Composer), findsNothing);
+    await tester.tap(find.byTooltip('Channel details'));
+    await tester.pumpAndSettle();
+    expect(shows('Nobody. It is archived.') && shows('Unarchive channel'), isTrue);
+    expect(shows('Mute') || shows('Leave channel') || shows('Edit'), isFalse);
+    await tester.pageBack();
+    await tester.pumpAndSettle();
+    await tester.tap(find.text('Unarchive'));
+    await waitFor(tester, () => find.byType(Composer).evaluate().isNotEmpty);
+
+    // What everyone could join becomes private.
+    await tester.tap(find.byTooltip('Channel details'));
+    await waitFor(tester, () => shows('Anyone in the team'));
+    await _reveal(tester, 'Convert to private channel');
+    await tester.tap(find.text('Convert to private channel'));
+    await tester.pumpAndSettle();
+    expect(shows('Make Lunch private?'), isTrue);
+    await tester.tap(find.text('Make private'));
+    await waitFor(tester, () => !shows('Convert to private channel'));
+    await tester.drag(find.byType(ListView).last, const Offset(0, 500));
+    await tester.pumpAndSettle();
+    expect(shows('Only people who are invited'), isTrue);
+    await tester.pageBack();
+    await tester.pumpAndSettle();
+    await tester.pageBack();
+    await waitFor(tester, () => shows('Lunch') && !shows('Archived'));
     await tester.tap(find.text('Support'));
     await waitFor(tester, () => find.byType(ReadOnlyNote).evaluate().isNotEmpty);
     expect(find.byType(Composer), findsNothing);
