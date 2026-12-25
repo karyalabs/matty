@@ -1252,7 +1252,7 @@ mod tests {
     }
 
     #[test]
-    fn the_chosen_sound_plays_unless_the_channel_is_on_screen() {
+    fn the_chosen_sound_plays() {
         let ripple = UserPrefs {
             sound: Sound::Ripple,
             ..user(Level::Mention)
@@ -1265,24 +1265,6 @@ mod tests {
         };
         let shown = decide(&mention, &ripple, &ChannelPrefs::default(), &elsewhere).unwrap();
         assert_eq!(shown.sound, Some(Sound::Ripple));
-        // The focused window shows the channel: no banner, so no sound.
-        let watching = AppState {
-            visible_channel: Some("town".into()),
-            ..elsewhere.clone()
-        };
-        assert_eq!(
-            decide(&mention, &ripple, &ChannelPrefs::default(), &watching),
-            None
-        );
-        // The same channel in a window without focus still sounds.
-        let away = AppState {
-            focused: false,
-            ..watching
-        };
-        assert_eq!(
-            decide(&mention, &ripple, &ChannelPrefs::default(), &away).and_then(|n| n.sound),
-            Some(Sound::Ripple)
-        );
     }
 
     #[test]

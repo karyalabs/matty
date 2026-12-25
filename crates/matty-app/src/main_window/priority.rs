@@ -55,6 +55,10 @@ impl MainWindow {
         if let Some(channel) = shown {
             self.persistent.stop_channel(&channel);
         }
+        // Not over a shared screen (#1813): they go on once it ends.
+        if self.sharing_holds(cx) {
+            return true;
+        }
         let due = self.persistent.due(jiff::Timestamp::now().as_millisecond());
         for notification in due {
             let sidebar = self.sidebar.read(cx);

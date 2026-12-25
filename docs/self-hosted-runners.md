@@ -1,7 +1,7 @@
 # Self-hosted runners
 
 Matty uses an Ubuntu server and a Mac mini for CI and releases. An organization
-Windows runner handles trusted CI and release dry runs.
+Windows runner handles release dry runs.
 
 ## How the switch works
 
@@ -30,8 +30,7 @@ What runs where with all three platforms configured:
 | Check `linux` (pull requests and after merge), After merge `web`, Nightly `linux`, `linux packages` | OVH box |
 | Check `macos`, Nightly `macos`, `macos universal bundle` | Mac mini, `jarvis-ci-1` and `jarvis-ci-2` (the `ci` user) |
 | Check `deny`, `check`, After merge `integration`, Nightly `integration`, `deny`, Site `build` and `deploy` | GitHub's Ubuntu: on the box the live server could not reach the tests' integrations on the host |
-| Nightly `windows`, `windows installer` | Organization Windows runner (scheduled and manual runs only) |
-| Nightly `windows-tray`, `windows installer smoke test` | GitHub-hosted Windows (an interactive desktop and a fresh user profile) |
+| Nightly `windows`, `windows installer`, `windows installer smoke test` | GitHub-hosted Windows (more memory, an interactive desktop and a fresh user profile) |
 | Pull requests from forks | GitHub's runners for every job |
 | Release `macos universal` (signing, notarization) | Hosted for publication, Mac mini for dry runs |
 | Release `linux x86_64` and web build | Hosted for publication, OVH box for dry runs |
@@ -73,9 +72,6 @@ On a 50 GB work disk, set `KARYA_CI_TARGET_MAX_GB=32` and
 `self-hosted-prep` action clears stale distributions and prunes the Rust
 build cache when either threshold is crossed. Keep Cargo and rustup homes
 outside the checkout. The service defaults to three Cargo jobs on 8 GB of RAM.
-The Windows workspace test step uses one build job to keep the largest
-rustc processes from overlapping. Self-hosted Clippy and test builds omit
-debug symbols. Debug assertions and test execution stay enabled.
 Git Bash must pass the literal `/target/` pattern to Git during cleanup.
 Set `MSYS2_ARG_CONV_EXCL` on the prep step so the disk thresholds above
 control when the cache is evicted.
@@ -86,11 +82,6 @@ builds and same-repository PRs to master by devaryakjha (99560530).
 CI routes every merge group to GitHub-hosted Windows. Keep the service policy and repository selection in sync when
 onboarding projects. Jobs share persistent disk and service credentials.
 Only add equally trusted projects. Keep fork code on GitHub-hosted machines.
-
-On this VPS the unoptimized Markdown stress test exceeded 500 ms twice.
-The Windows test job uses Cargo test profile optimization level 1 only for
-`matty-markdown` and `pulldown-cmark` on the self-hosted runner. Debug
-assertions stay enabled. Hosted builds retain the default profile.
 
 ## Linux: the OVH box
 

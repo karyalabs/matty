@@ -1,0 +1,23 @@
+name: cargo-deny
+description: >-
+  Checks licenses, advisories, bans and sources (deny.toml). It runs the
+  released binary: EmbarkStudios/cargo-deny-action builds a container and
+  installs a Rust toolchain in it on every run, which took longer than the
+  check and sometimes failed. Run it after scripts/prepare-gpui.py.
+runs:
+  using: composite
+  steps:
+    - shell: bash
+      env:
+        VERSION: 0.22.2
+        SHA256: 9f831cfb5d03a5093c0810091a7bd3b5e4724a1288cbe5718d8ce8cef2590adf
+        # It only needs Cargo to read the dependency graph, so use the one the
+        # machine has instead of installing the pinned toolchain.
+        RUSTUP_TOOLCHAIN: stable
+      run: |
+        name="cargo-deny-$VERSION-x86_64-unknown-linux-musl"
+        scripts/ci/fetch-tool cargo-deny "$VERSION" \
+          "https://github.com/EmbarkStudios/cargo-deny/releases/download/$VERSION/$name.tar.gz" \
+          "$SHA256" "$name/cargo-deny" 1
+        "$RUNNER_TOOL_CACHE/matty/cargo-deny-$VERSION/cargo-deny" --all-features \
+          check advisories bans licenses sources

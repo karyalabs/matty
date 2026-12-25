@@ -73,6 +73,10 @@ pub struct ThreadModel {
     /// The thread's channel, where its reply draft belongs.
     pub channel_id: SharedString,
     pub channel_name: SharedString,
+    /// How many guests read the channel, once known, and whether another
+    /// organization does (#1812).
+    pub guests: usize,
+    pub shared: bool,
     /// The channel is a direct or group message: its name shows as a
     /// person's, without `#`.
     pub direct: bool,
@@ -1556,13 +1560,13 @@ impl PostHost for RightPaneView {
 
     fn guard_question(&self, cx: &App) -> Option<(SharedString, SharedString)> {
         let thread = self.open_thread()?;
-        let name = thread.channel_name.clone();
-        crate::settings::get(cx)
-            .guards(&thread.channel_id)
-            .then(|| {
-                let detail = t!("chan-guard-description", channel = name.to_string());
-                (name, detail)
-            })
+        crate::surface::guard_question(
+            &thread.channel_id,
+            &thread.channel_name,
+            thread.guests,
+            thread.shared,
+            cx,
+        )
     }
 
     /// The quiet thread check (#1810), then the rest.
@@ -5302,10 +5306,10 @@ impl RightPaneView {
         let mut actions = Vec::new();
         match id {
             "right-pane.saved" => {
-                if user_notes::editable(cx) {
-                    if !saved_done::done(&post.id, cx) {
-                        actions.push(Self::due_button(id, &post.id, cx).into_any_element());
-                    }
+                if user_notes::editable(cx) && !saved_done::done(&post.id, cx) {
+                    actions.push(Self::due_button(id, &post.id, cx).into_any_element());
+                }
+                if user_notes::offered(cx) {
                     let (key, author) = (user_notes::saved_key(&post.id), post.author.clone());
                     let label = if noted {
                         t!("pane-saved-note-edit")
@@ -6602,7 +6606,7 @@ impl RightPaneView {
                 )
                 .on_click(sends(RightPaneEvent::CopyChannelLink(id), cx)),
             );
-        let note = crate::user_notes::editable(cx).then(|| Self::channel_note(channel, &theme, cx));
+        let note = crate::user_notes::offered(cx).then(|| Self::channel_note(channel, &theme, cx));
         let only_for_me = Self::only_for_me(channel, &theme, cx);
         let tasks = Self::channel_tasks(channel, &theme, cx);
         let leave = (kind_icon(channel).is_some() && channel.rights.leave).then(|| {
@@ -9288,7 +9292,7 @@ mod tests {
                 _ => None,
             })
         });
-        view.update_in(cx, |view, window, cx| {
+        let id = view.update_in(cx, |view, window, cx| {
             view.set_content(Some(RightPaneContent::Thread(Rc::new(thread))), cx);
             view.start_edit("r1".into(), window, cx);
             view.add_edit_sources(
@@ -9297,12 +9301,13 @@ mod tests {
                 ))],
                 cx,
             );
-            let id = "thread-upload-edit-1";
+            let id = view.editing.as_ref().unwrap().added.uploads()[0].id.clone();
             assert!(id.starts_with(UPLOAD_PREFIX));
-            view.set_upload_status(id, AttachmentStatus::Ready, window, cx);
+            view.set_upload_status(&id, AttachmentStatus::Ready, window, cx);
             view.save_edit("Slides attached.".into(), window, cx);
             assert!(view.editing.is_none());
             assert_eq!(view.shown_post("r1").unwrap().files.len(), 2);
+            id
         });
         assert_eq!(
             *events.borrow(),
@@ -9310,7 +9315,7 @@ mod tests {
                 post: "r1".into(),
                 text: "Slides attached.".into(),
                 file_ids: Some(vec!["f1".to_owned()]),
-                uploads: vec!["thread-upload-edit-1".into()],
+                uploads: vec![id],
             })]
         );
     }

@@ -62,9 +62,10 @@ pub fn delete_team(conn: &Connection, team_id: &str) -> Result<()> {
     Ok(())
 }
 
-/// Inserts or replaces channels. True when one was a direct or group
-/// message and now has a team, as a group message made a channel: every
-/// team's sidebar listed it.
+/// Inserts or replaces channels, but not with an older version: an answer the
+/// server gave before a rename can arrive after it. True when one was a direct
+/// or group message and now has a team, as a group message made a channel:
+/// every team's sidebar listed it.
 pub fn upsert_channels(conn: &Connection, channels: &[Channel]) -> Result<bool> {
     let mut left_messages = false;
     let mut statement = conn.prepare_cached(
@@ -77,7 +78,8 @@ pub fn upsert_channels(conn: &Connection, channels: &[Channel]) -> Result<bool> 
              last_root_post_at = excluded.last_root_post_at,
              total_msg_count = excluded.total_msg_count,
              total_msg_count_root = excluded.total_msg_count_root,
-             update_at = excluded.update_at, delete_at = excluded.delete_at, data = excluded.data",
+             update_at = excluded.update_at, delete_at = excluded.delete_at, data = excluded.data
+         WHERE excluded.update_at >= channels.update_at",
     )?;
     for channel in channels {
         if !channel.team_id.is_empty() {
