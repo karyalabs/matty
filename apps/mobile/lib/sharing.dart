@@ -153,7 +153,7 @@ class _ShareScreenState extends State<ShareScreen> {
         ready: () => _fill(core, row, shared, stays),
       );
     }
-    if (!stays()) core.failures.add('Another server was opened. Share it again.');
+    if (!stays()) core.moved('Share it again.');
     if (!mounted) return;
     if (stays()) return setState(() => _picked = false);
     if (ModalRoute.isCurrentOf(context) ?? false) Navigator.pop(context);

@@ -7,7 +7,7 @@
 
 use std::collections::{HashMap, HashSet};
 use std::path::{Path, PathBuf};
-use std::sync::atomic::{AtomicBool, Ordering};
+use std::sync::atomic::{AtomicBool, AtomicU32, Ordering};
 use std::sync::{Arc, Mutex, MutexGuard, PoisonError};
 use std::time::{Duration, Instant};
 
@@ -79,6 +79,20 @@ const TYPING_FOR: Duration = Duration::from_secs(5);
 
 static SESSION: Mutex<Option<Arc<Session>>> = Mutex::new(None);
 
+/// The last number [`next_opening`] gave.
+static OPENINGS: AtomicU32 = AtomicU32::new(0);
+
+/// A number for the workspace the app opens next. Workspaces are opened on
+/// several threads, and the one the app asked for last has to win.
+pub fn next_opening() -> u32 {
+    OPENINGS.fetch_add(1, Ordering::Relaxed) + 1
+}
+
+/// The app has asked for another workspace since.
+fn is_passed(opening: u32) -> bool {
+    opening < OPENINGS.load(Ordering::Relaxed)
+}
+
 fn lock<T>(mutex: &Mutex<T>) -> MutexGuard<'_, T> {
     mutex.lock().unwrap_or_else(PoisonError::into_inner)
 }
@@ -90,8 +104,11 @@ pub fn session() -> Arc<Session> {
 }
 
 /// Opens the demo workspace and calls `emit` with every change, until it
-/// returns `false`.
-pub fn open_demo(emit: impl FnMut(CoreEvent) -> bool + Send + 'static) -> Result<(), String> {
+/// returns `false`. `opening` is from [`next_opening`].
+pub fn open_demo(
+    opening: u32,
+    emit: impl FnMut(CoreEvent) -> bool + Send + 'static,
+) -> Result<(), String> {
     let (sync, account) = matty_sync::spawn_demo(DEMO)
         .map_err(|error| error.to_string())?
         .ok_or("the demo workspace is not a demo snapshot")?;
@@ -102,7 +119,17 @@ pub fn open_demo(emit: impl FnMut(CoreEvent) -> bool + Send + 'static) -> Result
         ..Me::default()
     };
     let key = DEMO_KEY.to_owned();
-    open(key, sync, me, account.server, String::new(), None, emit)
+    open(
+        opening,
+        key,
+        sync,
+        me,
+        account.server,
+        String::new(),
+        None,
+        emit,
+    )?;
+    Ok(())
 }
 
 /// An account's sync engine, over what the phone has of it, not connected yet.
@@ -133,13 +160,19 @@ pub fn start(account: &str, files: &str, cache: &str) -> Result<Workspace, Strin
 }
 
 /// Opens an account over what the phone has of it and connects to its server.
+/// `opening` is from [`next_opening`].
 pub fn open_account(
+    opening: u32,
     account: &str,
     team_id: String,
     files: &str,
     cache: &str,
     emit: impl FnMut(CoreEvent) -> bool + Send + 'static,
 ) -> Result<(), String> {
+    // Its engine would stop the one that watches the account from now on.
+    if is_passed(opening) {
+        return Ok(());
+    }
     let Workspace {
         key,
         account,
@@ -153,8 +186,10 @@ pub fn open_account(
         name: account.name,
         ..Me::default()
     };
-    open(key, sync, me, account.server, team_id, Some(files), emit)?;
-    send(Command::Connect { client });
+    let server = account.server;
+    let session = open(opening, key, sync, me, server, team_id, Some(files), emit)?;
+    // Not to the open workspace: that can be another one by now.
+    session.send(Command::Connect { client });
     Ok(())
 }
 
@@ -175,6 +210,12 @@ pub fn current() -> Option<Arc<Session>> {
 /// user meant for one server must not go to the one they opened since.
 pub fn session_of(key: &str) -> Option<Arc<Session>> {
     current().filter(|session| session.key == key)
+}
+
+/// Runs `act` on the open workspace if it is that of the account called `key`.
+/// Whether it was.
+pub fn act_on(key: &str, act: impl FnOnce(&Session)) -> bool {
+    session_of(key).map(|session| act(&session)).is_some()
 }
 
 /// Runs `act` on the open workspace, unless nothing is open.
@@ -215,7 +256,9 @@ impl Files {
     }
 }
 
+#[expect(clippy::too_many_arguments)]
 fn open(
+    opening: u32,
     key: String,
     sync: SyncHandle,
     me: Me,
@@ -223,7 +266,7 @@ fn open(
     last_team: String,
     files: Option<Files>,
     mut emit: impl FnMut(CoreEvent) -> bool + Send + 'static,
-) -> Result<(), String> {
+) -> Result<Arc<Session>, String> {
     let changes = sync.subscribe();
     let opened = files
         .as_ref()
@@ -363,11 +406,18 @@ fn open(
         .map_err(|error| error.to_string())?;
     session.send(Command::ShowPreviews);
     session.send(Command::ShowCache);
+    let mut open = lock(&SESSION);
+    let old = if is_passed(opening) {
+        Some(session.clone())
+    } else {
+        open.replace(session.clone())
+    };
+    drop(open);
     // Ends the thread of the workspace that was open, and with it its engine.
-    if let Some(old) = lock(&SESSION).replace(session) {
+    if let Some(old) = old {
         old.changes.close();
     }
-    Ok(())
+    Ok(session)
 }
 
 /// Sends the app what changes until the session ends. Whether the server ended

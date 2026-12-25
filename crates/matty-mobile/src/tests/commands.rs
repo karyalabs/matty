@@ -4,6 +4,7 @@ use super::App;
 use crate::api::actions;
 use crate::api::commands::{SendStep, commands_for, send_line};
 use crate::api::rows::{ChannelKind, CoreEvent};
+use crate::session::DEMO_KEY;
 
 fn lines(channel: &str, text: &str) -> Vec<String> {
     let rows = commands_for(channel.to_owned(), String::new(), text.to_owned());
@@ -11,7 +12,13 @@ fn lines(channel: &str, text: &str) -> Vec<String> {
 }
 
 fn send(channel: &str, root: &str, text: &str) -> SendStep {
-    send_line(channel.to_owned(), root.to_owned(), text.to_owned())
+    send_line(
+        DEMO_KEY.to_owned(),
+        channel.to_owned(),
+        root.to_owned(),
+        text.to_owned(),
+    )
+    .unwrap()
 }
 
 #[test]

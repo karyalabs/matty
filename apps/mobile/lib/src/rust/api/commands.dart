@@ -25,12 +25,15 @@ List<CommandRow> commandsFor({
 );
 
 /// Finds out what a line is and does what Rust can do about it. Only a message
-/// is left to send.
-SendStep sendLine({
+/// is left to send. Nothing happens, and it is null, when the open account is
+/// not the one with the key `account`.
+SendStep? sendLine({
+  required String account,
   required String channelId,
   required String rootId,
   required String text,
 }) => RustLib.instance.api.crateApiCommandsSendLine(
+  account: account,
   channelId: channelId,
   rootId: rootId,
   text: text,

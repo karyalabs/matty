@@ -192,6 +192,13 @@ pub fn forget_account(key: String, files: String, cache: String) -> bool {
     matty_sync::is_account_key(&key) && session::Files::new(&key, &files, &cache).forget()
 }
 
+/// A number for `open_account` or `open_demo`, to ask for right before. Of
+/// two that open at once, the one with the higher number stays.
+#[flutter_rust_bridge::frb(sync)]
+pub fn next_opening() -> u32 {
+    session::next_opening()
+}
+
 /// Opens an account someone signed in to. What the phone has of it shows at
 /// once, then what the server says. `files` and `cache` are the app's folders
 /// for its data and for what it can load again. The stream ends when the
@@ -199,13 +206,14 @@ pub fn forget_account(key: String, files: String, cache: String) -> bool {
 /// the phone has of it cannot be read, the user has to sign in again.
 pub fn open_account(
     events: StreamSink<CoreEvent>,
+    opening: u32,
     account: String,
     team_id: String,
     files: String,
     cache: String,
 ) {
     let changes = events.clone();
-    let opened = session::open_account(&account, team_id, &files, &cache, move |event| {
+    let opened = session::open_account(opening, &account, team_id, &files, &cache, move |event| {
         changes.add(event).is_ok()
     });
     if opened.is_err() {

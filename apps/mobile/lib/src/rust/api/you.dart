@@ -40,12 +40,21 @@ Future<void> clearStatus() => RustLib.instance.api.crateApiYouClearStatus();
 Future<void> setProfile({required Profile profile}) =>
     RustLib.instance.api.crateApiYouSetProfile(profile: profile);
 
-/// Sets the user's picture from an image file's `bytes` and `name`.
-Future<void> setPicture({required List<int> bytes, required String name}) =>
-    RustLib.instance.api.crateApiYouSetPicture(bytes: bytes, name: name);
+/// Sets the user's picture from an image file's `bytes` and `name`. False when
+/// the open account is not the one with the key `account`.
+Future<bool> setPicture({
+  required String account,
+  required List<int> bytes,
+  required String name,
+}) => RustLib.instance.api.crateApiYouSetPicture(
+  account: account,
+  bytes: bytes,
+  name: name,
+);
 
-/// Goes back to the picture the server makes.
-Future<void> removePicture() => RustLib.instance.api.crateApiYouRemovePicture();
+/// Goes back to the picture the server makes. False as for [`set_picture`].
+Future<bool> removePicture({required String account}) =>
+    RustLib.instance.api.crateApiYouRemovePicture(account: account);
 
 /// Changes what notifies the user.
 Future<void> changeMyNotify({required MyNotifyChange change}) =>

@@ -167,6 +167,9 @@ abstract class RustLibApiImplPlatform extends BaseApiImpl<RustLibWire> {
   ReplyTo dco_decode_box_autoadd_reply_to(dynamic raw);
 
   @protected
+  SendStep dco_decode_box_autoadd_send_step(dynamic raw);
+
+  @protected
   ServerInfo dco_decode_box_autoadd_server_info(dynamic raw);
 
   @protected
@@ -530,6 +533,9 @@ abstract class RustLibApiImplPlatform extends BaseApiImpl<RustLibWire> {
   ReplyTo? dco_decode_opt_box_autoadd_reply_to(dynamic raw);
 
   @protected
+  SendStep? dco_decode_opt_box_autoadd_send_step(dynamic raw);
+
+  @protected
   StatusLine? dco_decode_opt_box_autoadd_status_line(dynamic raw);
 
   @protected
@@ -794,6 +800,9 @@ abstract class RustLibApiImplPlatform extends BaseApiImpl<RustLibWire> {
 
   @protected
   ReplyTo sse_decode_box_autoadd_reply_to(SseDeserializer deserializer);
+
+  @protected
+  SendStep sse_decode_box_autoadd_send_step(SseDeserializer deserializer);
 
   @protected
   ServerInfo sse_decode_box_autoadd_server_info(SseDeserializer deserializer);
@@ -1187,6 +1196,9 @@ abstract class RustLibApiImplPlatform extends BaseApiImpl<RustLibWire> {
   ReplyTo? sse_decode_opt_box_autoadd_reply_to(SseDeserializer deserializer);
 
   @protected
+  SendStep? sse_decode_opt_box_autoadd_send_step(SseDeserializer deserializer);
+
+  @protected
   StatusLine? sse_decode_opt_box_autoadd_status_line(
     SseDeserializer deserializer,
   );
@@ -1505,6 +1517,12 @@ abstract class RustLibApiImplPlatform extends BaseApiImpl<RustLibWire> {
 
   @protected
   void sse_encode_box_autoadd_reply_to(ReplyTo self, SseSerializer serializer);
+
+  @protected
+  void sse_encode_box_autoadd_send_step(
+    SendStep self,
+    SseSerializer serializer,
+  );
 
   @protected
   void sse_encode_box_autoadd_server_info(
@@ -2004,6 +2022,12 @@ abstract class RustLibApiImplPlatform extends BaseApiImpl<RustLibWire> {
   @protected
   void sse_encode_opt_box_autoadd_reply_to(
     ReplyTo? self,
+    SseSerializer serializer,
+  );
+
+  @protected
+  void sse_encode_opt_box_autoadd_send_step(
+    SendStep? self,
     SseSerializer serializer,
   );
 

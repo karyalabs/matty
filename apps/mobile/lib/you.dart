@@ -496,7 +496,7 @@ class _ProfileScreenState extends State<ProfileScreen> {
     // The picture is for the server it was picked for.
     bool moved() {
       if (core.workspace == workspace) return false;
-      core.failures.add('Another server was opened. Change your picture again.');
+      core.moved('Change your picture again.');
       return true;
     }
 
@@ -512,7 +512,7 @@ class _ProfileScreenState extends State<ProfileScreen> {
     if (choice == null || moved()) return;
     final before = core.avatars[me.id];
     if (choice == .none) {
-      await rust.removePicture();
+      await rust.removePicture(account: core.account);
     } else {
       final XFile? photo;
       try {
@@ -532,7 +532,7 @@ class _ProfileScreenState extends State<ProfileScreen> {
       if (photo == null) return;
       final bytes = await photo.readAsBytes();
       if (moved()) return;
-      await rust.setPicture(bytes: bytes, name: photo.name);
+      await rust.setPicture(account: core.account, bytes: bytes, name: photo.name);
     }
     if (!mounted) return;
     setState(() => _sending = true);

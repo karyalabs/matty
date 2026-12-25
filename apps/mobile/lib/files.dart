@@ -37,7 +37,7 @@ Future<void> attachFiles(BuildContext context, String channelId, String rootId) 
   if (picked.isEmpty) return;
   // The files are for the server they were picked for.
   if (core.workspace != workspace) {
-    return core.failures.add('Another server was opened. Attach it again.');
+    return core.moved('Attach it again.');
   }
   if (!context.mounted) return;
   final note = addFiles(core, channelId, rootId, [

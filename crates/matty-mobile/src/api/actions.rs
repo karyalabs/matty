@@ -21,9 +21,10 @@ pub fn init_app() {
 
 /// Opens the made-up demo workspace, which needs no server. The stream it
 /// returns to Dart is where every change arrives. Opening again replaces the
-/// workspace that was open, so a hot restart starts over.
-pub fn open_demo(events: StreamSink<CoreEvent>) -> Result<(), String> {
-    session::open_demo(move |event| events.add(event).is_ok())
+/// workspace that was open, so a hot restart starts over. `opening` is from
+/// `next_opening`.
+pub fn open_demo(events: StreamSink<CoreEvent>, opening: u32) -> Result<(), String> {
+    session::open_demo(opening, move |event| events.add(event).is_ok())
 }
 
 /// Tells the others in a channel, or in the thread `root_id`, that the user is
@@ -324,19 +325,29 @@ pub fn close_thread(root_id: String) {
 }
 
 /// Sends a message, written in Markdown. `root_id` is the thread it replies
-/// to, or empty. `file_ids` are what `upload` answered with.
-pub fn send_message(channel_id: String, root_id: String, message: String, file_ids: Vec<String>) {
-    session::send(Command::SendPost {
-        pending_post_id: String::new(),
-        channel_id,
-        root_id,
-        message,
-        file_ids,
-        local_files: Vec::new(),
-        props: HashMap::new(),
-        priority: None,
-        kind: String::new(),
-    });
+/// to, or empty. `file_ids` are what `upload` answered with. False when the
+/// open account is not the one with the key `account`.
+#[frb(sync)]
+pub fn send_message(
+    account: String,
+    channel_id: String,
+    root_id: String,
+    message: String,
+    file_ids: Vec<String>,
+) -> bool {
+    session::act_on(&account, |session| {
+        session.send(Command::SendPost {
+            pending_post_id: String::new(),
+            channel_id,
+            root_id,
+            message,
+            file_ids,
+            local_files: Vec::new(),
+            props: HashMap::new(),
+            priority: None,
+            kind: String::new(),
+        });
+    })
 }
 
 /// What reporting a message in the open team asks, or null when the server
@@ -364,20 +375,32 @@ pub fn forward_home(post_id: String) -> Option<ForwardHome> {
 }
 
 /// Sends a message to a channel as a quote, under a comment, which can be
-/// empty.
-pub fn forward_message(post_id: String, channel_id: String, comment: String) {
-    let link = session().link_to(&post_id);
-    let message = matty_sync::forward::message(&comment, &link);
-    send_message(channel_id, String::new(), message, Vec::new());
+/// empty. False when the open account is not the one with the key `account`.
+#[frb(sync)]
+pub fn forward_message(
+    account: String,
+    post_id: String,
+    channel_id: String,
+    comment: String,
+) -> bool {
+    let Some(session) = session::session_of(&account) else {
+        return false;
+    };
+    let message = matty_sync::forward::message(&comment, &session.link_to(&post_id));
+    send_message(account, channel_id, String::new(), message, Vec::new())
 }
 
-/// Changes a message's text. The row changes once the server has it.
-pub fn edit_message(post_id: String, message: String) {
-    session::send(Command::EditPost {
-        post_id,
-        message,
-        file_ids: None,
-    });
+/// Changes a message's text. The row changes once the server has it. False
+/// when the open account is not the one with the key `account`.
+#[frb(sync)]
+pub fn edit_message(account: String, post_id: String, message: String) -> bool {
+    session::act_on(&account, |session| {
+        session.send(Command::EditPost {
+            post_id,
+            message,
+            file_ids: None,
+        });
+    })
 }
 
 /// Loads what one of the user's messages said before it was edited, which
@@ -442,23 +465,24 @@ pub fn follow_thread(root_id: String, follow: bool) {
 }
 
 /// Keeps what the user has written so far, with the ids of the files that go
-/// with it. Without either there is no draft. Nothing is kept when the open
-/// account is not the one with the key `account`.
+/// with it. Without either there is no draft. False when the open account is
+/// not the one with the key `account`.
+#[frb(sync)]
 pub fn save_draft(
     account: String,
     channel_id: String,
     root_id: String,
     text: String,
     file_ids: Vec<String>,
-) {
-    if let Some(session) = session::session_of(&account) {
+) -> bool {
+    session::act_on(&account, |session| {
         session.send(Command::SaveDraft {
             channel_id,
             root_id,
             message: text,
             file_ids,
         });
-    }
+    })
 }
 
 /// Asks for everyone the user can write to, who arrive as

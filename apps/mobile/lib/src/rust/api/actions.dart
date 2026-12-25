@@ -14,8 +14,10 @@ import 'suggestions.dart';
 
 /// Opens the made-up demo workspace, which needs no server. The stream it
 /// returns to Dart is where every change arrives. Opening again replaces the
-/// workspace that was open, so a hot restart starts over.
-Stream<CoreEvent> openDemo() => RustLib.instance.api.crateApiActionsOpenDemo();
+/// workspace that was open, so a hot restart starts over. `opening` is from
+/// `next_opening`.
+Stream<CoreEvent> openDemo({required int opening}) =>
+    RustLib.instance.api.crateApiActionsOpenDemo(opening: opening);
 
 /// Tells the others in a channel, or in the thread `root_id`, that the user is
 /// typing. It can be called with every letter: Rust sends what the server
@@ -281,13 +283,16 @@ Future<void> closeThread({required String rootId}) =>
     RustLib.instance.api.crateApiActionsCloseThread(rootId: rootId);
 
 /// Sends a message, written in Markdown. `root_id` is the thread it replies
-/// to, or empty. `file_ids` are what `upload` answered with.
-Future<void> sendMessage({
+/// to, or empty. `file_ids` are what `upload` answered with. False when the
+/// open account is not the one with the key `account`.
+bool sendMessage({
+  required String account,
   required String channelId,
   required String rootId,
   required String message,
   required List<String> fileIds,
 }) => RustLib.instance.api.crateApiActionsSendMessage(
+  account: account,
   channelId: channelId,
   rootId: rootId,
   message: message,
@@ -316,23 +321,30 @@ ForwardHome? forwardHome({required String postId}) =>
     RustLib.instance.api.crateApiActionsForwardHome(postId: postId);
 
 /// Sends a message to a channel as a quote, under a comment, which can be
-/// empty.
-Future<void> forwardMessage({
+/// empty. False when the open account is not the one with the key `account`.
+bool forwardMessage({
+  required String account,
   required String postId,
   required String channelId,
   required String comment,
 }) => RustLib.instance.api.crateApiActionsForwardMessage(
+  account: account,
   postId: postId,
   channelId: channelId,
   comment: comment,
 );
 
-/// Changes a message's text. The row changes once the server has it.
-Future<void> editMessage({required String postId, required String message}) =>
-    RustLib.instance.api.crateApiActionsEditMessage(
-      postId: postId,
-      message: message,
-    );
+/// Changes a message's text. The row changes once the server has it. False
+/// when the open account is not the one with the key `account`.
+bool editMessage({
+  required String account,
+  required String postId,
+  required String message,
+}) => RustLib.instance.api.crateApiActionsEditMessage(
+  account: account,
+  postId: postId,
+  message: message,
+);
 
 /// Loads what one of the user's messages said before it was edited, which
 /// arrives as `CoreEvent::Versions`. `edit_message` brings one back.
@@ -387,9 +399,9 @@ Future<void> followThread({required String rootId, required bool follow}) =>
     );
 
 /// Keeps what the user has written so far, with the ids of the files that go
-/// with it. Without either there is no draft. Nothing is kept when the open
-/// account is not the one with the key `account`.
-Future<void> saveDraft({
+/// with it. Without either there is no draft. False when the open account is
+/// not the one with the key `account`.
+bool saveDraft({
   required String account,
   required String channelId,
   required String rootId,

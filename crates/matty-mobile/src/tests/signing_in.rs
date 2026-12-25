@@ -98,6 +98,7 @@ fn open(account: &str, folder: &Path) -> mpsc::Receiver<CoreEvent> {
     let files = folder.join("files");
     let cache = folder.join("cache");
     session::open_account(
+        session::next_opening(),
         account,
         String::new(),
         files.to_str().unwrap(),
@@ -235,6 +236,7 @@ async fn a_real_server_takes_a_message() {
     let SignInAnswer::Done { account } = sign_in(&server, "tester", &password, "").await else {
         panic!("not signed in");
     };
+    let key = account::account_info(account.clone()).unwrap().key;
     let events = open(&account, folder.path());
     // Either can come first.
     let (mut connected, mut shown) = (false, None);
@@ -254,15 +256,22 @@ async fn a_real_server_takes_a_message() {
     let channel = channels.iter().find(|c| c.name == "Town Square").unwrap();
     let text = format!("Hello from the phone {}", me.id);
     actions::open_channel(channel.id.clone());
-    actions::send_message(channel.id.clone(), String::new(), text.clone(), Vec::new());
+    actions::send_message(
+        key.clone(),
+        channel.id.clone(),
+        String::new(),
+        text.clone(),
+        Vec::new(),
+    );
     let sent = post(&events, |post| post.source == text && !post.sending);
     assert!(sent.mine && sent.can_edit);
     let edited = format!("{text}, edited");
-    actions::edit_message(sent.id.clone(), edited.clone());
+    actions::edit_message(key.clone(), sent.id.clone(), edited.clone());
     post(&events, |post| post.id == sent.id && post.source == edited);
     actions::delete_message(sent.id.clone());
     // Longer than Mattermost takes, which is 262,144 characters since 12.0.
     actions::send_message(
+        key.clone(),
         channel.id.clone(),
         String::new(),
         "a".repeat(270_000),
@@ -384,7 +393,7 @@ async fn a_real_server_takes_a_message() {
     let notes = notes.to_string_lossy().into_owned();
     let (id, name) = ("upload".to_owned(), "notes.txt".to_owned());
     assert!(actions::upload(
-        account::account_info(account.clone()).unwrap().key,
+        key.clone(),
         id,
         channel.id.clone(),
         notes,
@@ -401,6 +410,7 @@ async fn a_real_server_takes_a_message() {
     });
     let word = "Zebracrossing".to_owned();
     actions::send_message(
+        key.clone(),
         channel.id.clone(),
         String::new(),
         word.clone(),
@@ -446,6 +456,7 @@ async fn a_real_server_takes_a_message() {
     // A reply is only in its thread, so that is what a jump to it names.
     actions::open_thread(sent.id.clone());
     actions::send_message(
+        key.clone(),
         channel.id.clone(),
         sent.id.clone(),
         "A reply".into(),

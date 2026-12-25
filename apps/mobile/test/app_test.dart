@@ -88,10 +88,10 @@ void main() {
     final me = core.me!.id;
     await waitFor(tester, () => core.avatars.containsKey(me));
     final picture = Uint8List.fromList(FakeServer.generated);
-    await tester.runAsync(() => setPicture(bytes: picture, name: 'me.png'));
+    await tester.runAsync(() => setPicture(account: core.account, bytes: picture, name: 'me.png'));
     await waitFor(tester, () => listEquals(core.avatars[me], picture));
     expect(core.me!.hasPicture, isTrue);
-    await tester.runAsync(removePicture);
+    await tester.runAsync(() => removePicture(account: core.account));
     await waitFor(tester, () => !core.avatars.containsKey(me));
     expect(core.me!.hasPicture, isFalse);
   });

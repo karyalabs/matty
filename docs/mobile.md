@@ -181,8 +181,7 @@ was shared over the channel `matty/share`, once someone is signed in.
   day goes. The sheet offers Matty for at most ten of a kind.
 - The copies stay in `shared/` in the cache until the next start.
 - What is shared is for the server the place was picked on. When another opens
-  meanwhile, it stops and says so. `upload`, `save_draft` and
-  `add_bookmark_file` take the account's key, and refuse when another is open.
+  meanwhile, it stops and says so.
 - `admit` in `crates/matty-sync/src/attachments.rs` decides which files fit,
   for the desktop app as well.
 
@@ -209,6 +208,10 @@ Rules:
 - **Decisions stay in Rust.** If Dart needs an `if` about Mattermost data (is
   this unread, what is this person called, may they delete this), it wants a
   field on a row instead.
+- **What the user writes names its account.** Another can open while a screen
+  closes, so a function that sends text or files takes the account's key and
+  goes through `session::act_on`, which refuses when another is open. The
+  screen says so with `MattyCore.moved`.
 - **Only public types and functions go in `api/`.** The generator tries to
   bridge anything it finds there.
 - **Commit the generated files**, and never edit them. CI fails when they don't

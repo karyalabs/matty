@@ -75,10 +75,17 @@ class Commands extends ChangeNotifier {
   bool send(BuildContext context, String text, bool Function(String text) post) {
     void open(Widget screen) =>
         unawaited(Navigator.push(context, MaterialPageRoute<void>(builder: (_) => screen)));
-    final step = rust.sendLine(channelId: _channel.id, rootId: _rootId, text: text);
+    final step = rust.sendLine(
+      account: _core.account,
+      channelId: _channel.id,
+      rootId: _rootId,
+      text: text,
+    );
     if (step case rust.SendStep_Message(:final text)) {
       return post(text);
     }
+    // The session ended just now.
+    if (step == null) return false;
     if (step is rust.SendStep_Wait) {
       _line = text.trim();
       running = true;

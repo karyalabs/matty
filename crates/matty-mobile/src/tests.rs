@@ -57,7 +57,8 @@ impl App {
 
 fn start() -> mpsc::Receiver<CoreEvent> {
     let (sender, events) = mpsc::channel();
-    session::open_demo(move |event| sender.send(event).is_ok()).unwrap();
+    let opening = session::next_opening();
+    session::open_demo(opening, move |event| sender.send(event).is_ok()).unwrap();
     events
 }
 
@@ -104,6 +105,7 @@ fn a_channel_opens_and_takes_a_message() {
     assert!(before.is_sorted_by_key(|post| post.created_at));
 
     actions::send_message(
+        session::DEMO_KEY.into(),
         channel.clone(),
         String::new(),
         "Hello **there** :tada:".into(),
@@ -166,7 +168,13 @@ fn the_users_own_message_is_edited_and_deleted() {
             .filter(|post| !post.mine)
             .all(|p| !p.can_edit && !p.can_delete)
     );
-    actions::send_message(channel.clone(), String::new(), "Frist".into(), Vec::new());
+    actions::send_message(
+        session::DEMO_KEY.into(),
+        channel.clone(),
+        String::new(),
+        "Frist".into(),
+        Vec::new(),
+    );
     let sent = |posts: &[PostRow]| {
         posts
             .last()
@@ -175,7 +183,7 @@ fn the_users_own_message_is_edited_and_deleted() {
     let post = app.posts(&channel, sent).pop().unwrap();
     assert!(post.can_edit && post.can_delete && !post.edited);
 
-    actions::edit_message(post.id.clone(), "First".into());
+    actions::edit_message(session::DEMO_KEY.into(), post.id.clone(), "First".into());
     let posts = app.posts(&channel, |posts| posts.iter().any(|p| p.source == "First"));
     assert!(posts.iter().any(|p| p.id == post.id && p.edited));
 
@@ -357,6 +365,7 @@ fn only_safe_links_can_be_tapped() {
     actions::open_channel(channel.clone());
     app.posts(&channel, |posts| !posts.is_empty());
     actions::send_message(
+        session::DEMO_KEY.into(),
         channel.clone(),
         String::new(),
         "[web](HTTPS://example.com) [mail](mailto:a@example.com) \

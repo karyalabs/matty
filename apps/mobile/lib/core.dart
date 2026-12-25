@@ -240,7 +240,7 @@ class MattyCore extends ChangeNotifier {
     leaving.add(null);
     accounts.open = Accounts.demo;
     unawaited(accounts.save());
-    _listen(rust.openDemo());
+    _listen(rust.openDemo(opening: rust.nextOpening()));
   }
 
   /// Opens an account someone just signed in to. Done once there is something
@@ -273,6 +273,7 @@ class MattyCore extends ChangeNotifier {
     _unwatch(account);
     _listen(
       rust.openAccount(
+        opening: rust.nextOpening(),
         account: account.account,
         teamId: account.team,
         files: files.path,
@@ -373,6 +374,7 @@ class MattyCore extends ChangeNotifier {
   /// next one.
   Future<void> signOut() async {
     _leaving = true;
+    _late.remove(account);
     if (accounts.current case final account?) {
       await accounts.remove(account);
       // The server ended the session meanwhile, so another one is open.
@@ -393,6 +395,7 @@ class MattyCore extends ChangeNotifier {
   /// The same for an account that is not the one shown.
   Future<void> leave(SavedAccount account) async {
     await accounts.remove(account);
+    _late.remove(account.key);
     // Its connection is closed below, before what it wrote is deleted.
     elsewhere.remove(account.key);
     unawaited(_watched.remove(account.key)?.cancel());
@@ -409,6 +412,33 @@ class MattyCore extends ChangeNotifier {
   /// Counts the workspaces opened so far. A screen of one that is closed must
   /// not send anything to the next.
   int workspace = 0;
+
+  /// The key of the open account, which what goes to its server has to name.
+  String get account => accounts.open ?? '';
+
+  /// Says that what the user did was for a server that is not open anymore, and
+  /// what to do about it.
+  void moved(String next) => failures.add('Another server was opened. $next');
+
+  /// What was written on a screen after another account opened, until its own
+  /// opens again: by that account, and the channel and the thread.
+  final _late = <String, Map<(String, String), String>>{};
+
+  /// Keeps what is written on a screen of an [account] that is not open.
+  void keepFor(String account, String channelId, String rootId, String text) =>
+      (_late[account] ??= {})[(channelId, rootId)] = text;
+
+  void _saveLate() {
+    // Channels first, or the drafts there are would not be known.
+    if (sections.isEmpty) return;
+    final late = _late.remove(account);
+    if (late == null) return;
+    for (final MapEntry(key: (channelId, rootId), value: text) in late.entries) {
+      // The draft's files stay with it only once they were asked for.
+      attached(channelId, rootId);
+      saveDraft(channelId, rootId, text);
+    }
+  }
 
   /// Drops everything about the workspace that was open.
   void _forget() {
@@ -600,6 +630,7 @@ class MattyCore extends ChangeNotifier {
         olderThreadsFailed = event.olderFailed;
       case CoreEvent_Drafts():
         _takeDrafts(event.rows);
+        _saveLate();
       case CoreEvent_People():
         people = event.rows;
       case CoreEvent_Directory():
@@ -823,7 +854,7 @@ class MattyCore extends ChangeNotifier {
     final now = text ?? kept?.text ?? '';
     if (now == (kept?.text ?? '') && listEquals(files, _fileIds(kept))) return;
     rust.saveDraft(
-      account: accounts.open ?? '',
+      account: account,
       channelId: channelId,
       rootId: rootId,
       text: now,
@@ -894,7 +925,7 @@ class MattyCore extends ChangeNotifier {
     // Taken off meanwhile, or another account is open.
     if (!_attached.values.any((files) => files.contains(file))) return;
     final read = await rust.upload(
-      account: accounts.open ?? '',
+      account: account,
       id: file.id,
       channelId: channelId,
       path: file.path,

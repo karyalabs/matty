@@ -27,11 +27,20 @@ class const VersionsScreen(final PostRow post, {super.key}) extends StatefulWidg
 }
 
 class _VersionsScreenState extends State<VersionsScreen> with Waits {
+  /// The workspace the message is in.
+  late final int _workspace;
+
+  @override
+  void initState() {
+    super.initState();
+    _workspace = Core.read(context).workspace;
+  }
+
   void _restore(Version earlier, Version current) {
     final id = widget.post.id;
     final core = Core.read(context);
-    final workspace = core.workspace;
-    unawaited(rust.editMessage(postId: id, message: earlier.source));
+    if (core.workspace != _workspace) return core.moved('Restore it again.');
+    rust.editMessage(account: core.account, postId: id, message: earlier.source);
     ScaffoldMessenger.of(context)
       ..hideCurrentSnackBar()
       ..showSnackBar(
@@ -43,8 +52,8 @@ class _VersionsScreenState extends State<VersionsScreen> with Waits {
             label: 'Undo',
             onPressed: () {
               // Another account can open while this shows.
-              if (core.workspace != workspace) return;
-              rust.editMessage(postId: id, message: current.source);
+              if (core.workspace != _workspace) return;
+              rust.editMessage(account: core.account, postId: id, message: current.source);
             },
           ),
         ),

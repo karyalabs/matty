@@ -174,6 +174,15 @@ class _BookmarksScreenState extends State<BookmarksScreen> {
   /// They stay where they were dropped until the core says so too.
   List<Bookmark> _rows = const [];
 
+  /// The workspace this is in. Another can open while the screen closes.
+  late final int _workspace;
+
+  @override
+  void initState() {
+    super.initState();
+    _workspace = Core.read(context).workspace;
+  }
+
   @override
   void didChangeDependencies() {
     super.didChangeDependencies();
@@ -195,7 +204,6 @@ class _BookmarksScreenState extends State<BookmarksScreen> {
 
   Future<void> _add() async {
     final core = Core.read(context);
-    final workspace = core.workspace;
     final isFile = await pickOne(
       context,
       title: 'Add a bookmark',
@@ -204,8 +212,8 @@ class _BookmarksScreenState extends State<BookmarksScreen> {
     if (isFile == null || !mounted) return;
     final file = isFile ? await pickFile(context) : null;
     if (isFile && file == null) return;
-    if (core.workspace != workspace) {
-      return core.failures.add('Another server was opened. Add it again.');
+    if (core.workspace != _workspace) {
+      return core.moved('Add it again.');
     }
     if (!mounted) return;
     await Navigator.push(
@@ -317,7 +325,9 @@ class _BookmarkScreenState extends State<BookmarkScreen> {
   }
 
   Future<void> _save() async {
-    if (Core.read(context).workspace != _workspace) return;
+    if (Core.read(context) case final core when core.workspace != _workspace) {
+      return core.moved('Add it again.');
+    }
     final problem = rust.bookmarkProblem(name: _name.text, link: _isFile ? null : _link.text);
     if (problem != null) return setState(() => _problem = problem);
     if (widget.file case final file?) {
@@ -325,7 +335,7 @@ class _BookmarkScreenState extends State<BookmarkScreen> {
       ScaffoldMessenger.of(context).showSnackBar(SnackBar(content: Text('Adding ${file.name}…')));
       Navigator.pop(context);
       final read = await rust.addBookmarkFile(
-        account: core.accounts.open ?? '',
+        account: core.account,
         channelId: widget.channelId,
         path: file.path,
         fileName: file.name,

@@ -183,6 +183,15 @@ class _ForwardScreenState extends State<ForwardScreen> {
   final _comment = TextEditingController();
   bool _sending = false;
 
+  /// The workspace the message is in.
+  late final int _workspace;
+
+  @override
+  void initState() {
+    super.initState();
+    _workspace = Core.read(context).workspace;
+  }
+
   @override
   void dispose() {
     _comment.dispose();
@@ -190,13 +199,19 @@ class _ForwardScreenState extends State<ForwardScreen> {
   }
 
   Future<void> _send() async {
-    setState(() => _sending = true);
     final core = Core.read(context);
-    final workspace = core.workspace;
-    final channel = await widget.channel(context);
-    if (!mounted || core.workspace != workspace) return;
-    if (channel == null) return setState(() => _sending = false);
-    rust.forwardMessage(postId: widget.postId, channelId: channel.id, comment: _comment.text);
+    setState(() => _sending = true);
+    final stays = core.workspace == _workspace;
+    final channel = stays ? await widget.channel(context) : null;
+    if (core.workspace != _workspace) core.moved('Forward it again.');
+    if (!mounted) return;
+    if (channel == null || core.workspace != _workspace) return setState(() => _sending = false);
+    rust.forwardMessage(
+      account: core.account,
+      postId: widget.postId,
+      channelId: channel.id,
+      comment: _comment.text,
+    );
     ScaffoldMessenger.of(context)
         .showSnackBar(SnackBar(content: Text('Forwarded to ${widget.name}')));
     Navigator.pop(context, true);

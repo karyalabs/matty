@@ -30,14 +30,15 @@ pub fn set_profile(profile: Profile) {
     session().set_profile(profile);
 }
 
-/// Sets the user's picture from an image file's `bytes` and `name`.
-pub fn set_picture(bytes: Vec<u8>, name: String) {
-    session().set_picture(Some((bytes, name)));
+/// Sets the user's picture from an image file's `bytes` and `name`. False when
+/// the open account is not the one with the key `account`.
+pub fn set_picture(account: String, bytes: Vec<u8>, name: String) -> bool {
+    session::act_on(&account, |session| session.set_picture(Some((bytes, name))))
 }
 
-/// Goes back to the picture the server makes.
-pub fn remove_picture() {
-    session().set_picture(None);
+/// Goes back to the picture the server makes. False as for [`set_picture`].
+pub fn remove_picture(account: String) -> bool {
+    session::act_on(&account, |session| session.set_picture(None))
 }
 
 /// Changes what notifies the user.

@@ -206,6 +206,30 @@ class _ConversationState extends State<Conversation> {
   /// The workspace this is in. Another can open while this screen closes.
   late final int _workspace;
   bool get _isOpen => _core.workspace == _workspace;
+
+  /// The key of the account this is in, and what was in the box when another
+  /// opened.
+  late final String _account;
+  String? _left;
+
+  /// Whether this may still send something. If not, says so and what is [next].
+  bool _mayGo(String next) {
+    if (!_isOpen) _core.moved(next);
+    return _isOpen;
+  }
+
+  /// Keeps what is in the box for the account this is in. [text] is null when
+  /// the user wrote nothing.
+  void _keep(String? text) {
+    final Conversation(:channel, :rootId) = widget;
+    if (_isOpen) {
+      _left = text;
+      _core.saveDraft(channel.id, rootId, text);
+    } else if (text != null && text != _left) {
+      _core.keepFor(_account, channel.id, rootId, text);
+    }
+  }
+
   late final Place _place = (channel: widget.channel.id, root: widget.rootId);
   late final StreamSubscription<String> _failures;
   final _composer = GlobalKey<_ComposerState>();
@@ -233,6 +257,7 @@ class _ConversationState extends State<Conversation> {
     super.initState();
     _core = Core.read(context);
     _workspace = _core.workspace;
+    _account = _core.account;
     _level = _core.screens[_isThread ? widget.rootId : widget.channel.id] ?? 1;
     _core.places.value = [..._core.places.value, _place];
     if (_center != null) WidgetsBinding.instance.addPostFrameCallback((_) => _settle());
@@ -272,14 +297,14 @@ class _ConversationState extends State<Conversation> {
 
   /// The new text stays in the box until the server has it.
   bool _saveEdit(String text) {
-    if (!_isOpen) return false;
+    if (!_mayGo('Edit it again.')) return false;
     final post = _editing!;
     if (text.trim() == post.source.trim()) {
       setState(_stopEditing);
       return false;
     }
-    rust.editMessage(postId: post.id, message: text);
-    setState(() => _saving = true);
+    final sent = rust.editMessage(account: _account, postId: post.id, message: text);
+    if (sent) setState(() => _saving = true);
     return false;
   }
 
@@ -302,27 +327,29 @@ class _ConversationState extends State<Conversation> {
       unawaited(_ask(question, message));
       return false;
     }
-    _send(message);
-    return true;
+    return _send(message);
   }
 
   Future<void> _ask(Question question, String message) async {
     final Question(:title, :text) = question;
     final sure = await confirm(context, title: title, text: text, action: 'Send', danger: false);
-    if (!sure || !mounted || !_isOpen) return;
-    _composer.currentState?._text.clear();
-    _send(message);
+    if (!sure || !_mayGo('Send it again.') || !mounted) return;
+    if (_send(message)) _composer.currentState?._text.clear();
   }
 
-  void _send(String message) {
-    rust.sendMessage(
+  bool _send(String message) {
+    final sent = rust.sendMessage(
+      account: _account,
       channelId: widget.channel.id,
       rootId: widget.rootId,
       message: message,
       fileIds: _core.takeAttached(widget.channel.id, widget.rootId),
     );
+    // The session ended just now.
+    if (!sent) return false;
     _core.saveDraft(widget.channel.id, widget.rootId, '');
     if (_center != null) unawaited(_toNewest());
+    return true;
   }
 
   Future<void> _delete(PostRow post) async {
@@ -527,14 +554,16 @@ class _ConversationState extends State<Conversation> {
                 key: _composer,
                 longest: core.longestMessage,
                 draft: core.draft(channel.id, widget.rootId)?.text,
-                onLeave: (text) {
-                  if (_isOpen) core.saveDraft(channel.id, widget.rootId, text);
-                },
+                onLeave: _keep,
                 onTyping: () => rust.typing(channelId: channel.id, rootId: widget.rootId),
                 hint: _isThread ? 'Reply' : 'Message ${widget.channel.name}',
                 files: core.attached(channel.id, widget.rootId),
                 onAttach: core.me?.takesFiles ?? true
-                    ? () => attachFiles(context, channel.id, widget.rootId)
+                    ? () {
+                        if (_mayGo('Attach it again.')) {
+                          unawaited(attachFiles(context, channel.id, widget.rootId));
+                        }
+                      }
                     : null,
                 onRetry: (file) => core.upload(channel.id, file),
                 onDetach: (file) => core.detach(channel.id, widget.rootId, file),
@@ -544,7 +573,7 @@ class _ConversationState extends State<Conversation> {
                 },
                 busy: _commands.running,
                 problem: _commands.problem,
-                onSend: (text) => _isOpen && _commands.send(context, text, _post),
+                onSend: (text) => _mayGo('Send it again.') && _commands.send(context, text, _post),
               ),
         ],
       ),
