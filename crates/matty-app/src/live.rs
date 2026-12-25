@@ -1945,6 +1945,7 @@ impl Live {
         self.avatars.retry_failed();
         self.emoji_images.retry_failed();
         self.team_icons.retry_failed();
+        self.remote_images.retry_failed();
     }
 
     /// Sends sync `command` each time it is called.
@@ -4882,6 +4883,9 @@ impl Live {
                 // Inline Markdown images read the store as they render.
                 update.avatars = true;
             }
+            ChangeSet::RemoteImageMissing { url } => {
+                update.avatars = self.remote_images.missing(url);
+            }
             ChangeSet::Upload { upload_id, state } => {
                 if let Some(job) = self.view.uploads.get_mut(upload_id) {
                     let status = match state {
@@ -5012,7 +5016,11 @@ impl Live {
                 ) =>
             {
                 // Shown as an empty listing rather than loading forever.
-                if let Some((_, shown)) = self.view.listing.as_mut() {
+                // An edit history already there stays.
+                let history = failure.action() == Some("load edit history");
+                if let Some((_, shown)) = self.view.listing.as_mut()
+                    && !(history && shown.is_some())
+                {
                     *shown = Some(Arc::from(Vec::new()));
                     update.listing = self.listing_content();
                 }

@@ -4124,13 +4124,6 @@ impl PostHost for ChannelView {
     fn card_id(id: &str, _: &str, _: usize) -> SharedString {
         id.to_string().into()
     }
-
-    /// What you react with leads the hover bar's quick reactions (#679).
-    fn note_reaction(&self, emoji: &str, cx: &mut Context<Self>) {
-        if let Some(name) = crate::emoji::name_for(emoji) {
-            crate::emoji::record_pick(&name, cx);
-        }
-    }
 }
 
 impl ChannelView {
@@ -4219,14 +4212,23 @@ impl ChannelView {
             |this: &mut Self, _, event: &jump_date::JumpDateEvent, cx| this.ask_date(event.0, cx),
         );
         let bookmarks = cx.new(|cx| crate::bookmarks::BookmarksBar::new(window, cx));
+        let id = cx.entity_id();
         surface._subscriptions.extend([
             jumping,
             opening,
+            cx.on_release(move |_, cx| crate::apps::forget(id, cx)),
             cx.subscribe(
                 &bookmarks,
-                |_, _, event: &crate::bookmarks::BarEvent, cx| {
+                |this, bar, event: &crate::bookmarks::BarEvent, cx| {
                     use crate::bookmarks::BarEvent;
-                    cx.emit(match event {
+                    let event = match event {
+                        BarEvent::Ask(ask) if this.refused_offline(ask.action(), cx) => {
+                            return bar.update(cx, |bar, cx| bar.take_back(cx));
+                        }
+                        BarEvent::Unreadable(name) => {
+                            let notice = t!("bookmark-file-unreadable", name = name.to_string());
+                            ChannelEvent::Post(PostEvent::Notice(notice))
+                        }
                         BarEvent::Ask(ask) => ChannelEvent::Bookmark(ask.clone()),
                         BarEvent::OpenLink(url) => {
                             ChannelEvent::Post(PostEvent::OpenLink(url.clone()))
@@ -4235,7 +4237,8 @@ impl ChannelView {
                             ChannelEvent::Post(PostEvent::OpenFile(id.clone()))
                         }
                         BarEvent::SaveFile(id) => ChannelEvent::SaveFile(id.clone()),
-                    });
+                    };
+                    cx.emit(event);
                 },
             ),
             cx.subscribe(&edit, |this, _, event: &ChannelEditEvent, cx| {
@@ -10116,7 +10119,7 @@ fn dm_notes(
             Button::new("composer.schedule-their-morning")
                 .variant(ButtonVariant::Link)
                 .size(ButtonSize::Xs)
-                .child(t!(
+                .label(t!(
                     "chan-dm-late-schedule",
                     time = time,
                     user = person.display_name.to_string()
@@ -12759,6 +12762,178 @@ mod tests {
             events.borrow().as_slice(),
             [ChannelEvent::Send { text, .. }] if text == "+:not_an_emoji:"
         ));
+    }
+
+    /// `+:name:` reacts only where the latest message is on screen's list
+    /// and the user may react; otherwise the text stays and a notice says
+    /// why.
+    #[gpui_kit::test]
+    fn a_plus_emoji_that_cannot_react_keeps_its_text(cx: &mut TestAppContext) {
+        let (view, cx) = open(small(vec![post("p1", "Today")]), cx);
+        let events = cx.update(|_, cx| {
+            crate::surface::heard(&view, cx, |event: &ChannelEvent| Some(event.clone()))
+        });
+        view.update_in(cx, |view, window, cx| {
+            view.composer
+                .update(cx, |composer, cx| composer.set_value("+:+1:", window, cx));
+        });
+        let send = |cx: &mut VisualTestContext| {
+            cx.run_until_parked();
+            events.borrow_mut().clear();
+            view.update_in(cx, |view, window, cx| {
+                view.send("+:+1:".into(), window, cx);
+                assert_eq!(view.composer.read(cx).value(cx), "+:+1:");
+            });
+            events.borrow().clone()
+        };
+
+        // An older part of the channel is loaded.
+        view.update(cx, |view, cx| view.set_history(false, false, false, cx));
+        let heard = send(cx);
+        assert!(
+            matches!(&heard[..], [ChannelEvent::Post(PostEvent::Notice(_))]),
+            "{heard:?}"
+        );
+
+        view.update(cx, |view, cx| {
+            view.set_history(true, true, false, cx);
+            view.set_offline(true);
+        });
+        assert_eq!(
+            send(cx),
+            [ChannelEvent::Post(PostEvent::Offline("add reaction"))]
+        );
+
+        view.update(cx, |view, _| {
+            view.set_offline(false);
+            view.model_mut().unwrap().rights.no_reactions = true;
+        });
+        let heard = send(cx);
+        assert!(
+            matches!(&heard[..], [ChannelEvent::Post(PostEvent::Notice(_))]),
+            "{heard:?}"
+        );
+    }
+
+    /// An edit that cannot be saved yet says why and stays open, and one
+    /// left for another message takes its uploads with it.
+    #[gpui_kit::test]
+    fn an_edit_says_why_it_is_not_saved_and_drops_its_uploads(cx: &mut TestAppContext) {
+        let mine = |id: &str| Post {
+            mine: true,
+            ..post(id, "Today")
+        };
+        let (view, cx) = open(small(vec![mine("p1"), mine("p2")]), cx);
+        let events = cx.update(|_, cx| {
+            crate::surface::heard(&view, cx, |event: &ChannelEvent| match event {
+                ChannelEvent::Post(PostEvent::Notice(_) | PostEvent::CancelUpload(_)) => {
+                    Some(event.clone())
+                }
+                _ => None,
+            })
+        });
+        let id = view.update_in(cx, |view, window, cx| {
+            view.start_edit("p1".into(), window, cx);
+            let long = "a".repeat(DEFAULT_MAX_POST_SIZE + 1);
+            view.save_edit(long.into(), window, cx);
+            assert!(view.editing.is_some());
+            view.add_edit_sources(
+                vec![UploadSource::Path(PathBuf::from("/tmp/minutes.pdf"))],
+                cx,
+            );
+            view.save_edit("hello".into(), window, cx);
+            assert!(view.editing.is_some());
+            let added =
+                |view: &ChannelView| view.editing.as_ref().unwrap().added.uploads()[0].clone();
+            // Offline, the file waits for the connection.
+            view.set_upload_queued(&added(view).id, window, cx);
+            assert!(view.editing.as_ref().unwrap().added.has_queued());
+            view.save_edit("hello".into(), window, cx);
+            assert!(view.editing.is_some());
+            let id = added(view).id;
+            view.start_edit("p2".into(), window, cx);
+            assert_eq!(view.editing.as_ref().unwrap().post, "p2");
+            id
+        });
+        let events = events.borrow();
+        let [notices @ .., cancelled] = &events[..] else {
+            panic!("no events");
+        };
+        assert_eq!(notices.len(), 3);
+        assert_ne!(notices[0], notices[1], "too long, then still uploading");
+        assert_eq!(notices[1], notices[2]);
+        assert_eq!(*cancelled, ChannelEvent::Post(PostEvent::CancelUpload(id)));
+    }
+
+    /// The keys on a selected message do what its menu offers: no reply to
+    /// one the server does not have, following one nobody answered, and a
+    /// quote of the message, not of words picked for an earlier menu.
+    #[gpui_kit::test]
+    fn message_keys_do_what_the_menu_offers(cx: &mut TestAppContext) {
+        let failed = Post {
+            mine: true,
+            status: PostStatus::Failed,
+            ..post("p1", "Today")
+        };
+        let quiet = Post {
+            follow_message: Some(false),
+            body: "Lunch at noon".into(),
+            ..post("p2", "Today")
+        };
+        let (view, cx) = open(small(vec![failed, quiet]), cx);
+        let key = |k: &'static str| gpui_kit::Keystroke::parse(k).unwrap();
+        view.update_in(cx, |view, window, cx| {
+            let row = |view: &ChannelView, id: &str| {
+                (0..view.rows.len()).find(|row| {
+                    view.row_post(*row)
+                        .is_some_and(|post| post.id.as_ref() == id)
+                })
+            };
+            let (failed, quiet) = (row(view, "p1"), row(view, "p2"));
+            assert!(!view.selection_key(&key("r"), failed, window, cx));
+            assert!(!view.selection_key(&key("shift-r"), failed, window, cx));
+            assert!(view.selection_key(&key("r"), quiet, window, cx));
+            assert!(view.selection_key(&key("t"), quiet, window, cx));
+            view.menu_selection = "noon".into();
+            assert!(view.selection_key(&key("q"), quiet, window, cx));
+            assert_eq!(view.composer.read(cx).value(cx).trim(), "> Lunch at noon");
+        });
+    }
+
+    /// Offline, a bookmark does not move: the bar shows what the server
+    /// has, and the window says why.
+    #[gpui_kit::test]
+    fn offline_the_bookmarks_stay_as_they_are(cx: &mut TestAppContext) {
+        use crate::bookmarks::{Bookmark, BookmarksModel, Target};
+        let (view, cx) = open(small(vec![]), cx);
+        let events = cx.update(|_, cx| {
+            crate::surface::heard(&view, cx, |event: &ChannelEvent| Some(event.clone()))
+        });
+        let link = |id: &'static str| Bookmark {
+            id: id.into(),
+            name: id.into(),
+            target: Target::Link("https://example.com".into()),
+            emoji: None,
+            icon_url: None,
+        };
+        let model = BookmarksModel {
+            channel_id: "c".into(),
+            bookmarks: vec![link("a"), link("b")],
+            can_edit: true,
+        };
+        let bar = view.update(cx, |view, cx| {
+            view.set_offline(true);
+            view.bookmarks
+                .update(cx, |bar, cx| bar.set_model(Some(model.clone()), cx));
+            view.bookmarks.clone()
+        });
+        bar.update(cx, |bar, cx| bar.shift(&"a".into(), 1, cx));
+        cx.run_until_parked();
+        bar.read_with(cx, |bar, _| assert_eq!(bar.model(), Some(&model)));
+        assert_eq!(
+            *events.borrow(),
+            [ChannelEvent::Post(PostEvent::Offline("move bookmark"))]
+        );
     }
 
     #[test]
