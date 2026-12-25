@@ -37,7 +37,7 @@ pub fn touch_channel(conn: &Connection, channel_id: &str) -> Result<()> {
 
 /// How far this computer's clock may be ahead of the server's for a fetched
 /// post to still be the send that waits here with the same text.
-const CLOCK_AHEAD_MS: i64 = 5 * 60 * 1000;
+pub const CLOCK_AHEAD_MS: i64 = 5 * 60 * 1000;
 
 /// Inserts or updates posts in one go, with their reactions and files.
 ///
@@ -193,6 +193,31 @@ pub fn replace_pending(conn: &Connection, pending_post_id: &str, post: &Post) ->
         )?;
     }
     insert_posts(conn, &[post])
+}
+
+/// The server's post for the send `pending_post_id`, when a fetch brought it
+/// before the send's own answer.
+pub fn sent_as(conn: &Connection, pending_post_id: &str) -> Result<Option<Post>> {
+    let id: Option<String> = conn
+        .prepare_cached(
+            "SELECT id FROM posts WHERE pending_post_id != '' AND pending_post_id = ?1
+             AND id != pending_post_id AND delete_at = 0",
+        )?
+        .query_row([pending_post_id], |row| row.get(0))
+        .optional()?;
+    id.map_or(Ok(None), |id| post(conn, &id))
+}
+
+/// The server's posts in a channel that are known to be other sends of this
+/// computer.
+pub fn other_sends(conn: &Connection, channel_id: &str, since: i64) -> Result<Vec<String>> {
+    conn.prepare_cached(
+        "SELECT id FROM posts WHERE channel_id = ?1 AND create_at >= ?2
+         AND pending_post_id != '' AND id != pending_post_id",
+    )?
+    .query_map(params![channel_id, since], |row| row.get(0))?
+    .collect::<rusqlite::Result<_>>()
+    .map_err(Into::into)
 }
 
 /// Marks a deleted root's cached replies and its thread deleted too, as the

@@ -2329,6 +2329,26 @@ impl Engine {
             }
             self.holds.remove(&outgoing.pending_post_id);
         }
+        // Tried before, and its answer never came: the server may have it.
+        let earlier = if outgoing.attempts > 0 && outgoing.local_files.is_empty() {
+            if let Some(post) = posts::sent_as(conn, &outgoing.pending_post_id)? {
+                let _ = self.loaded.send(Loaded::Sent {
+                    pending_post_id: outgoing.pending_post_id.clone(),
+                    post: Box::new(post),
+                });
+                self.sending
+                    .insert(channel_id.to_owned(), outgoing.pending_post_id);
+                return Ok(());
+            }
+            let since = outgoing.created_at - posts::CLOCK_AHEAD_MS;
+            Some(outbox::Earlier {
+                user_id: session.user_id.clone(),
+                since,
+                not: posts::other_sends(conn, channel_id, since)?,
+            })
+        } else {
+            None
+        };
         queue::attempt(conn, &outgoing.pending_post_id)?;
         dirty.outbox.insert(outgoing.channel_id.clone());
         self.sending
@@ -2336,6 +2356,7 @@ impl Engine {
         matty_api::rt::spawn(outbox::send(
             session.client.clone(),
             outgoing,
+            earlier,
             self.loaded.clone(),
         ));
         Ok(())
