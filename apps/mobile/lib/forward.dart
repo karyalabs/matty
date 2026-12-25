@@ -27,12 +27,40 @@ Future<void> forwardMessage(BuildContext context, String postId) => Navigator.pu
 );
 
 /// Picks a channel or a person to forward a message to.
-class const ForwardPlaceScreen(final String postId, {super.key}) extends StatefulWidget {
+class const ForwardPlaceScreen(final String postId, {super.key}) extends StatelessWidget {
   @override
-  State<ForwardPlaceScreen> createState() => _ForwardPlaceScreenState();
+  Widget build(BuildContext context) => PlaceScreen(
+    title: 'Forward to',
+    onPick: (name, channel) async {
+      final sent = await Navigator.push<bool>(
+        context,
+        MaterialPageRoute(
+          builder: (_) => ForwardScreen(postId, name: name, channel: channel),
+        ),
+      );
+      if (sent == true && context.mounted) Navigator.pop(context);
+    },
+  );
 }
 
-class _ForwardPlaceScreenState extends State<ForwardPlaceScreen> {
+/// Picks a channel or a person.
+class const PlaceScreen({
+  super.key,
+  required final String title,
+
+  /// Told what the place is called, and how to get it: the server may have to
+  /// make it.
+  required final void Function(String name, Future<ChannelRow?> Function(BuildContext) channel)
+  onPick,
+
+  /// What goes there is not ready yet.
+  final bool busy = false,
+}) extends StatefulWidget {
+  @override
+  State<PlaceScreen> createState() => _PlaceScreenState();
+}
+
+class _PlaceScreenState extends State<PlaceScreen> {
   /// As they were when the screen opened, so that no row moves.
   late final List<ChannelRow> _channels;
   String _filter = '';
@@ -50,16 +78,6 @@ class _ForwardPlaceScreenState extends State<ForwardPlaceScreen> {
     rust.loadPeople();
   }
 
-  Future<void> _pick(String name, Future<ChannelRow?> Function(BuildContext) channel) async {
-    final sent = await Navigator.push<bool>(
-      context,
-      MaterialPageRoute(
-        builder: (_) => ForwardScreen(widget.postId, name: name, channel: channel),
-      ),
-    );
-    if (sent == true && mounted) Navigator.pop(context);
-  }
-
   @override
   Widget build(BuildContext context) {
     final channels = _channels.where((row) => row.name.toLowerCase().contains(_filter)).toList();
@@ -71,7 +89,20 @@ class _ForwardPlaceScreenState extends State<ForwardPlaceScreen> {
               .where((person) => !known.contains(person.id) && person.matches(_filter))
               .toList();
     return Scaffold(
-      appBar: AppBar(titleSpacing: 0, title: const Text('Forward to')),
+      appBar: AppBar(
+        titleSpacing: 0,
+        title: Text(widget.title),
+        actions: [
+          if (widget.busy)
+            const Padding(
+              padding: .symmetric(horizontal: 16),
+              child: SizedBox.square(
+                dimension: 20,
+                child: CircularProgressIndicator.adaptive(semanticsLabel: 'Opening'),
+              ),
+            ),
+        ],
+      ),
       body: Column(
         children: [
           SearchBox(
@@ -89,14 +120,16 @@ class _ForwardPlaceScreenState extends State<ForwardPlaceScreen> {
                         final person = people[index - channels.length];
                         return PersonTile(
                           person,
-                          onTap: () =>
-                              _pick(person.name, (context) => directWith(context, person.id)),
+                          onTap: () => widget.onPick(
+                            person.name,
+                            (context) => directWith(context, person.id),
+                          ),
                         );
                       }
                       final channel = channels[index];
                       return _PlaceTile(
                         channel,
-                        onTap: () => _pick(channel.name, (_) async => channel),
+                        onTap: () => widget.onPick(channel.name, (_) async => channel),
                       );
                     },
                   ),

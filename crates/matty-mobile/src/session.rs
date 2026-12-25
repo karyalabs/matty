@@ -52,6 +52,7 @@ use crate::rights::{DEFAULT_CHANNEL, Roles};
 use crate::text;
 use crate::watch;
 
+mod attach;
 mod suggest;
 
 /// The demo workspace the web demo also opens.
@@ -237,6 +238,7 @@ fn open(
             groups: HashSet::new(),
             me: Me {
                 has_statuses: true,
+                takes_files: true,
                 server: account::host(&server).to_owned(),
                 display: display.last(),
                 ..me
@@ -296,6 +298,7 @@ fn open(
             failed: HashMap::new(),
             edit_limit: None,
             most_reactions: u64::MAX,
+            max_file_size: matty_sync::attachments::DEFAULT_MAX_FILE_SIZE,
             priorities: files.is_none(),
             acknowledgements: files.is_none(),
             is_admin: false,
@@ -1370,6 +1373,8 @@ struct State {
     /// How many different emoji a message can have, none where the server
     /// offers no emoji.
     most_reactions: u64,
+    /// The most bytes in a file.
+    max_file_size: u64,
     /// The server has labels such as "Urgent".
     priorities: bool,
     /// The server lets messages ask for acknowledgements.
@@ -1708,6 +1713,8 @@ impl State {
                     self.asks_before_wide = server.confirm_notifications_to_channel;
                     self.me.longest_message =
                         i32::try_from(server.max_post_size).unwrap_or(i32::MAX);
+                    self.me.takes_files = server.file_attachments;
+                    self.max_file_size = server.max_file_size;
                     self.synced_profile = server.synced_profile;
                     self.password_rules = server.password_rules;
                     self.offers_mfa = (server.mfa, server.mfa_required);
@@ -2915,6 +2922,7 @@ impl State {
             status: user.custom_status().as_ref().and_then(status_line),
             has_statuses: self.me.has_statuses,
             longest_message: self.me.longest_message,
+            takes_files: self.me.takes_files,
             server: self.me.server.clone(),
         };
         if !user.notify_props.is_empty() {

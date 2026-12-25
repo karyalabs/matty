@@ -17,6 +17,7 @@ import 'integrations.dart';
 import 'links.dart';
 import 'message.dart';
 import 'parts.dart';
+import 'src/rust/api/attachments.dart';
 import 'src/rust/api/rows.dart';
 
 enum _Source { photos, camera, files }
@@ -24,15 +25,53 @@ enum _Source { photos, camera, files }
 /// A file on the phone.
 typedef PickedFile = ({String path, String name});
 
+/// One that is to go with a message: how many bytes it has, and whether the
+/// phone knows what it is called.
+typedef NewAttachment = ({String path, String name, int size, bool named});
+
 /// Asks where from, and adds what the user picks to the message being written.
 Future<void> attachFiles(BuildContext context, String channelId, String rootId) async {
   final core = Core.read(context);
   final picked = await _pick(context, title: 'Attach', many: true);
   // Another account may have opened meanwhile.
   if (!context.mounted) return;
-  for (final (file, :named) in picked) {
-    final name = named ? file.name : _nameFor(file.name, core.attached(channelId, rootId));
-    core.attach(channelId, rootId, path: file.path, name: name);
+  final note = addFiles(core, channelId, rootId, [
+    for (final (file, :named) in picked)
+      (path: file.path, name: file.name, size: _bytes(file.path), named: named),
+  ]);
+  if (note != null) core.failures.add(note);
+}
+
+/// Adds as many of [files] to the message being written as the server takes,
+/// and says why the others are left out.
+String? addFiles(MattyCore core, String channelId, String rootId, List<NewAttachment> files) {
+  final names = [for (final file in core.attached(channelId, rootId)) file.name];
+  final held = names.length;
+  for (final file in files) {
+    names.add(file.named ? file.name : _nameFor(file.name, names));
+  }
+  final added = names.sublist(held);
+  final Admitted(:taken, :note) = admitFiles(
+    files: [
+      for (final (index, name) in added.indexed) NewFile(name: name, size: files[index].size),
+    ],
+    held: held,
+  );
+  for (final (index, name) in added.indexed) {
+    if (taken[index]) core.attach(channelId, rootId, path: files[index].path, name: name);
+  }
+  return note;
+}
+
+/// Whether a photo's name is one it was given, not one a phone made up.
+bool isNamed(String name) => !_nameless.hasMatch(name);
+
+/// How large a file is. One that cannot be read says so when it is sent.
+int _bytes(String path) {
+  try {
+    return File(path).lengthSync();
+  } on FileSystemException {
+    return 0;
   }
 }
 
@@ -73,9 +112,7 @@ Future<List<(XFile, {bool named})>> _pick(
       .files when many => await openFiles(acceptedTypeGroups: any),
       .files => [?await selector.openFile(acceptedTypeGroups: any)],
     };
-    return [
-      for (final file in files) (file, named: source == .files || !_nameless.hasMatch(file.name)),
-    ];
+    return [for (final file in files) (file, named: source == .files || isNamed(file.name))];
   } on PlatformException catch (error) {
     core.failures.add(cannotPick(error));
     return const [];
@@ -91,10 +128,10 @@ String cannotPick(PlatformException error) => error.code == 'camera_access_denie
 final _nameless = RegExp(r'^(image_picker.*|\d+|[\da-f-]{36})\.\w+$');
 
 /// `Photo.jpg`, or `Photo 2.jpg` beside another.
-String _nameFor(String name, List<Attachment> others) {
+String _nameFor(String name, List<String> others) {
   final kind = name.split('.').last.toLowerCase();
   final what = const ['mov', 'mp4', 'm4v'].contains(kind) ? 'Video' : 'Photo';
-  final taken = others.where((other) => other.name.startsWith(what)).length;
+  final taken = others.where((other) => other.startsWith(what)).length;
   return taken == 0 ? '$what.$kind' : '$what ${taken + 1}.$kind';
 }
 

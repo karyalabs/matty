@@ -9,6 +9,7 @@ import 'home.dart';
 import 'integrations.dart';
 import 'links.dart';
 import 'notifications.dart';
+import 'sharing.dart';
 import 'sign_in.dart';
 import 'src/rust/api/account.dart' as rust;
 import 'src/rust/frb_generated.dart';
@@ -34,6 +35,7 @@ class _MattyAppState extends State<MattyApp> with WidgetsBindingObserver {
   late final StreamSubscription<String> _failures;
   late final AppLifecycleListener _lifecycle;
   Notifications? _notifications;
+  late final Sharing _sharing;
   Stage? _stage;
   late int _workspace;
 
@@ -49,11 +51,13 @@ class _MattyAppState extends State<MattyApp> with WidgetsBindingObserver {
       onShow: () {
         rust.resumed();
         _notifications?.resumed();
+        unawaited(_sharing.look());
       },
     );
     if (defaultTargetPlatform == .iOS) {
       _notifications = Notifications(_core, _navigator)..start();
     }
+    _sharing = Sharing(_core, _navigator)..start();
     WidgetsBinding.instance.addObserver(this);
     // Android names the link that started the app here. The iPhone sends it
     // once the app is on screen.
@@ -68,7 +72,9 @@ class _MattyAppState extends State<MattyApp> with WidgetsBindingObserver {
     );
   }
 
-  void _arrive(String link) => unawaited(followFromOutside(_navigator.currentState!, link));
+  void _arrive(String link) => unawaited(
+    Sharing.opens(link) ? _sharing.look() : followFromOutside(_navigator.currentState!, link),
+  );
 
   /// A link another app opened. Matty's own screens have no addresses.
   @override
@@ -127,6 +133,7 @@ class _MattyAppState extends State<MattyApp> with WidgetsBindingObserver {
     WidgetsBinding.instance.removeObserver(this);
     _lifecycle.dispose();
     _notifications?.dispose();
+    _sharing.dispose();
     _failures.cancel();
     super.dispose();
   }

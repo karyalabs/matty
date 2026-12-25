@@ -391,6 +391,8 @@ pub struct Me {
     pub has_statuses: bool,
     /// The most characters the server takes in a message.
     pub longest_message: i32,
+    /// The server lets messages carry files.
+    pub takes_files: bool,
     /// The server's address without `https://`.
     pub server: String,
 }

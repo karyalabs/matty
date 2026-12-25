@@ -5,6 +5,7 @@
 
 import 'api/account.dart';
 import 'api/actions.dart';
+import 'api/attachments.dart';
 import 'api/commands.dart';
 import 'api/integrations.dart';
 import 'api/rows.dart';
@@ -56,6 +57,9 @@ abstract class RustLibApiImplPlatform extends BaseApiImpl<RustLibWire> {
 
   @protected
   ActivityRow dco_decode_activity_row(dynamic raw);
+
+  @protected
+  Admitted dco_decode_admitted(dynamic raw);
 
   @protected
   Arrival dco_decode_arrival(dynamic raw);
@@ -271,6 +275,9 @@ abstract class RustLibApiImplPlatform extends BaseApiImpl<RustLibWire> {
   FileKind dco_decode_file_kind(dynamic raw);
 
   @protected
+  FileLimits dco_decode_file_limits(dynamic raw);
+
+  @protected
   FileRow dco_decode_file_row(dynamic raw);
 
   @protected
@@ -326,6 +333,9 @@ abstract class RustLibApiImplPlatform extends BaseApiImpl<RustLibWire> {
 
   @protected
   List<Bookmark> dco_decode_list_bookmark(dynamic raw);
+
+  @protected
+  List<bool> dco_decode_list_bool(dynamic raw);
 
   @protected
   List<BrowserChoice> dco_decode_list_browser_choice(dynamic raw);
@@ -385,6 +395,9 @@ abstract class RustLibApiImplPlatform extends BaseApiImpl<RustLibWire> {
   List<List<String>> dco_decode_list_list_String(dynamic raw);
 
   @protected
+  List<NewFile> dco_decode_list_new_file(dynamic raw);
+
+  @protected
   List<OpenChannel> dco_decode_list_open_channel(dynamic raw);
 
   @protected
@@ -434,6 +447,9 @@ abstract class RustLibApiImplPlatform extends BaseApiImpl<RustLibWire> {
 
   @protected
   NameStyle dco_decode_name_style(dynamic raw);
+
+  @protected
+  NewFile dco_decode_new_file(dynamic raw);
 
   @protected
   NotifyChange dco_decode_notify_change(dynamic raw);
@@ -654,6 +670,9 @@ abstract class RustLibApiImplPlatform extends BaseApiImpl<RustLibWire> {
 
   @protected
   ActivityRow sse_decode_activity_row(SseDeserializer deserializer);
+
+  @protected
+  Admitted sse_decode_admitted(SseDeserializer deserializer);
 
   @protected
   Arrival sse_decode_arrival(SseDeserializer deserializer);
@@ -885,6 +904,9 @@ abstract class RustLibApiImplPlatform extends BaseApiImpl<RustLibWire> {
   FileKind sse_decode_file_kind(SseDeserializer deserializer);
 
   @protected
+  FileLimits sse_decode_file_limits(SseDeserializer deserializer);
+
+  @protected
   FileRow sse_decode_file_row(SseDeserializer deserializer);
 
   @protected
@@ -940,6 +962,9 @@ abstract class RustLibApiImplPlatform extends BaseApiImpl<RustLibWire> {
 
   @protected
   List<Bookmark> sse_decode_list_bookmark(SseDeserializer deserializer);
+
+  @protected
+  List<bool> sse_decode_list_bool(SseDeserializer deserializer);
 
   @protected
   List<BrowserChoice> sse_decode_list_browser_choice(
@@ -1003,6 +1028,9 @@ abstract class RustLibApiImplPlatform extends BaseApiImpl<RustLibWire> {
   List<List<String>> sse_decode_list_list_String(SseDeserializer deserializer);
 
   @protected
+  List<NewFile> sse_decode_list_new_file(SseDeserializer deserializer);
+
+  @protected
   List<OpenChannel> sse_decode_list_open_channel(SseDeserializer deserializer);
 
   @protected
@@ -1056,6 +1084,9 @@ abstract class RustLibApiImplPlatform extends BaseApiImpl<RustLibWire> {
 
   @protected
   NameStyle sse_decode_name_style(SseDeserializer deserializer);
+
+  @protected
+  NewFile sse_decode_new_file(SseDeserializer deserializer);
 
   @protected
   NotifyChange sse_decode_notify_change(SseDeserializer deserializer);
@@ -1306,6 +1337,9 @@ abstract class RustLibApiImplPlatform extends BaseApiImpl<RustLibWire> {
 
   @protected
   void sse_encode_activity_row(ActivityRow self, SseSerializer serializer);
+
+  @protected
+  void sse_encode_admitted(Admitted self, SseSerializer serializer);
 
   @protected
   void sse_encode_arrival(Arrival self, SseSerializer serializer);
@@ -1593,6 +1627,9 @@ abstract class RustLibApiImplPlatform extends BaseApiImpl<RustLibWire> {
   void sse_encode_file_kind(FileKind self, SseSerializer serializer);
 
   @protected
+  void sse_encode_file_limits(FileLimits self, SseSerializer serializer);
+
+  @protected
   void sse_encode_file_row(FileRow self, SseSerializer serializer);
 
   @protected
@@ -1654,6 +1691,9 @@ abstract class RustLibApiImplPlatform extends BaseApiImpl<RustLibWire> {
 
   @protected
   void sse_encode_list_bookmark(List<Bookmark> self, SseSerializer serializer);
+
+  @protected
+  void sse_encode_list_bool(List<bool> self, SseSerializer serializer);
 
   @protected
   void sse_encode_list_browser_choice(
@@ -1752,6 +1792,9 @@ abstract class RustLibApiImplPlatform extends BaseApiImpl<RustLibWire> {
   );
 
   @protected
+  void sse_encode_list_new_file(List<NewFile> self, SseSerializer serializer);
+
+  @protected
   void sse_encode_list_open_channel(
     List<OpenChannel> self,
     SseSerializer serializer,
@@ -1825,6 +1868,9 @@ abstract class RustLibApiImplPlatform extends BaseApiImpl<RustLibWire> {
 
   @protected
   void sse_encode_name_style(NameStyle self, SseSerializer serializer);
+
+  @protected
+  void sse_encode_new_file(NewFile self, SseSerializer serializer);
 
   @protected
   void sse_encode_notify_change(NotifyChange self, SseSerializer serializer);

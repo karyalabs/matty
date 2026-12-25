@@ -29,13 +29,14 @@ bool _opening = false;
 /// shows up when it arrives.
 ///
 /// With [showing] it opens at that message, which can take the server a
-/// moment.
+/// moment. [ready] runs right before it shows, and can still keep it closed.
 Future<void> openConversation(
   BuildContext context,
   ChannelRow channel, {
   String rootId = '',
   String showing = '',
   bool replace = false,
+  Future<bool> Function()? ready,
 }) async {
   if (_opening) return;
   _opening = true;
@@ -127,7 +128,9 @@ Future<void> openConversation(
   } finally {
     _opening = false;
   }
-  if (!goesOn() || !context.mounted) return _close(core, channel, rootId);
+  if (!goesOn() || !(await ready?.call() ?? true) || !goesOn() || !context.mounted) {
+    return _close(core, channel, rootId);
+  }
   final route = BuiltFirstRoute(
     builder: (_) => Conversation(channel: channel, rootId: rootId, showing: showing),
   );
@@ -530,7 +533,9 @@ class _ConversationState extends State<Conversation> {
                 onTyping: () => rust.typing(channelId: channel.id, rootId: widget.rootId),
                 hint: _isThread ? 'Reply' : 'Message ${widget.channel.name}',
                 files: core.attached(channel.id, widget.rootId),
-                onAttach: () => attachFiles(context, channel.id, widget.rootId),
+                onAttach: core.me?.takesFiles ?? true
+                    ? () => attachFiles(context, channel.id, widget.rootId)
+                    : null,
                 onRetry: (file) => core.upload(channel.id, file),
                 onDetach: (file) => core.detach(channel.id, widget.rootId, file),
                 onChanged: (box) {

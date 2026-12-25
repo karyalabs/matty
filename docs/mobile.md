@@ -162,6 +162,31 @@ list of servers and the team menu say what is unread on them.
 - After three failed tries to connect, a line above the tabs says so. What the
   phone has stays readable.
 
+## Sharing from other apps
+
+Matty is in the phone's share sheet for text, links, photos and files. It asks
+for a channel or a person, and opens the conversation with everything in its
+box. Nothing is sent until the user does it. `lib/sharing.dart` asks for what
+was shared over the channel `matty/share`, once someone is signed in.
+
+- **Android** starts `ShareActivity` (`ShareIn.kt`), which hands over to the
+  one `MainActivity` there is. Without it, each share would open a second
+  Matty. Files are copied into the cache, up to the server's limits. Only
+  `content://` addresses of other apps are read: anyone can make the intent,
+  and a `file://` one or one of Matty's own providers could name its own data.
+  A share waits in memory, so it is gone when Android closes Matty.
+- **The iPhone** runs the extension in `ios/Share`, a program of its own. It
+  copies everything into the app group both have (`Handover.swift`) and opens
+  `matty://share`, which only tells Matty to look there. What nobody takes in a
+  day goes. The sheet offers Matty for at most ten of a kind.
+- The copies stay in `shared/` in the cache until the next start.
+- `admit` in `crates/matty-sync/src/attachments.rs` decides which files fit,
+  for the desktop app as well.
+
+The app group is `group.` and the app's identifier, and the extension's
+identifier is the app's with `.share`. A simulator needs no signing for them.
+To run on an iPhone, choose your team for both targets in Xcode.
+
 ## Add something to the bridge
 
 To show who is online, for example:
@@ -201,7 +226,7 @@ Rules:
 | Searching channels, people, messages and files, and opening a message where it is; recent searches and help with terms such as `from:`; saved messages; a channel's files, by kind and sender | Pinned searches, more ways to narrow what was found |
 | Threads and following them, sending, slash commands with what the server suggests for them; people, groups, channels and emoji suggested while typing, a question before a message notifies many people, and adding those a mention missed; drafts with their files, any emoji as a reaction, saving, pinning, marking unread, reminders, editing, what a message said before and bringing it back, deleting, trying again what was not sent, forwarding to a channel or a person, reporting to the reviewers; only what the user's roles and the server's limits on length and reactions allow | Sending later, sending with a priority |
 | Activity: mentions of the user, by name, group or their own keywords, and followed threads with their newest reply | Mentions older than the newest 60; words highlighted in one channel only |
-| Profile pictures, custom emoji; attaching photos and files, opening, sharing and saving them; cards from integrations with their buttons, menus and forms, and what they answer only the user | |
+| Profile pictures, custom emoji; attaching photos and files within the server's limits, also from other apps' share sheets, opening, sharing and saving them; cards from integrations with their buttons, menus and forms, and what they answer only the user | |
 | Previews of links and quoted messages; links to people, channels, hashtags and messages open in the app, also on another server the user has, and from other apps; pictures written into a message; taking a preview off the user's own message | |
 | Notifications on an iPhone, once the server has [Matty's plugin](notifications.md) | Android; translations |
 

@@ -1795,6 +1795,9 @@ class Me {
   /// The most characters the server takes in a message.
   final int longestMessage;
 
+  /// The server lets messages carry files.
+  final bool takesFiles;
+
   /// The server's address without `https://`.
   final String server;
 
@@ -1815,6 +1818,7 @@ class Me {
     this.status,
     required this.hasStatuses,
     required this.longestMessage,
+    required this.takesFiles,
     required this.server,
   });
 
@@ -1838,6 +1842,7 @@ class Me {
       status.hashCode ^
       hasStatuses.hashCode ^
       longestMessage.hashCode ^
+      takesFiles.hashCode ^
       server.hashCode;
 
   @override
@@ -1861,6 +1866,7 @@ class Me {
           status == other.status &&
           hasStatuses == other.hasStatuses &&
           longestMessage == other.longestMessage &&
+          takesFiles == other.takesFiles &&
           server == other.server;
 }
 

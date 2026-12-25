@@ -535,6 +535,9 @@ class FakeServer._(final HttpServer _http, final bool _log) {
     hook('cyd', 'dm', 'Your report is ready.', name: 'Reports');
   }
 
+  /// Whether messages can carry files.
+  bool takesFiles = true;
+
   /// Whether messages can be urgent and ask for acknowledgements.
   bool takesPriorities = true;
 
@@ -1093,6 +1096,8 @@ class FakeServer._(final HttpServer _http, final bool _log) {
           'PasswordMinimumLength': '10',
           'SendPushNotifications': 'true',
           'MaxPostSize': '4000',
+          'MaxFileSize': '${50 * 1024 * 1024}',
+          'EnableFileAttachments': '$takesFiles',
           'EnableConfirmNotificationsToChannel': '$asksFirst',
           'PasswordRequireNumber': 'true',
           for (final field in ['FirstName', 'LastName', 'Position', 'Picture'])

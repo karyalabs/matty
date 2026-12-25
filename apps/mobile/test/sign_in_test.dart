@@ -13,6 +13,7 @@ import 'package:lucide_icons_flutter/lucide_icons.dart';
 import 'package:material_ui/material_ui.dart';
 import 'package:matty/about.dart';
 import 'package:matty/bookmarks.dart';
+import 'package:matty/channels.dart';
 import 'package:matty/commands.dart';
 import 'package:matty/conversation.dart';
 import 'package:matty/activity.dart';
@@ -24,6 +25,7 @@ import 'package:matty/links.dart';
 import 'package:matty/parts.dart';
 import 'package:matty/main.dart';
 import 'package:matty/message.dart';
+import 'package:matty/sharing.dart';
 import 'package:matty/sign_in.dart';
 import 'package:matty/src/rust/api/actions.dart' as rust;
 import 'package:matty/src/rust/api/rows.dart';
@@ -2089,6 +2091,144 @@ void main() {
     core.dispose();
   });
 
+  testWidgets('what other apps share goes in the box of a conversation', (tester) async {
+    final share = _ShareSheet(tester);
+    await begin(tester);
+    final notes = File('${folder.path}/notes.txt');
+    await tester.runAsync(() => notes.writeAsString('Bring the plans.'));
+    Map<String, Object> file(String name, int size, {bool copied = true}) => {
+      'name': name,
+      'size': size,
+      if (copied) 'path': notes.path,
+    };
+
+    // Nobody is signed in yet, so it waits for that.
+    await share.put({
+      'text': 'Look at this',
+      'files': [file('notes.txt', 16)],
+      'unread': 0,
+    });
+    await waitFor(tester, () => shows('Sign in, and then pick where this goes.'));
+    expect(find.byType(ShareScreen), findsNothing);
+    await tester.pumpAndSettle(const Duration(seconds: 5));
+    await findServer(tester);
+    await signIn(tester, 'ada', 'right');
+    await waitFor(tester, () => shows('Share to') && core.loaded);
+    expect(find.byType(SignInScreen), findsNothing);
+    expect(share.limits, {'count': 10, 'size': 50 * 1024 * 1024});
+    await expectLater(tester, meetsGuideline(iOSTapTargetGuideline));
+    await expectLater(tester, meetsGuideline(labeledTapTargetGuideline));
+
+    final box = find.descendant(of: find.byType(Composer), matching: find.byType(TextField));
+    String written() => tester.widget<TextField>(box).controller!.text;
+    final sent = server.last;
+    await tester.tap(find.text('Town Square'));
+    await waitFor(tester, () => find.byType(Conversation).evaluate().isNotEmpty);
+    expect(written(), 'Look at this');
+    expect(shows('notes.txt'), isTrue);
+    expect(server.last, sent);
+
+    // The next one is added to what is there. What does not fit stays out.
+    await tester.enterText(box, 'Look at these');
+    await share.put({
+      'text': 'https://example.com/plans',
+      'files': [file('film.mov', 60 * 1024 * 1024, copied: false), file('1000004711.jpg', 16)],
+      'unread': 1,
+    });
+    await waitFor(tester, () => shows('Share to'));
+    await tester.tap(find.text('Town Square'));
+    await waitFor(
+      tester,
+      () => find.byType(Conversation).evaluate().length == 1 && !shows('Share to'),
+    );
+    expect(written(), 'Look at these\nhttps://example.com/plans');
+    expect(core.attached('town', '').map((file) => file.name), ['notes.txt', 'Photo.jpg']);
+    expect(
+      find.text(
+        'film.mov is 60 MB. Files must be under 50 MB. '
+        'Your phone could not read one of the files.',
+      ),
+      findsOneWidget,
+    );
+    await tester.pump(const Duration(seconds: 5));
+    await tester.pumpAndSettle();
+
+    // Someone the user has not written with yet.
+    await tester.pageBack();
+    await tester.pumpAndSettle();
+    await share.put({'text': 'For you', 'files': <Object>[], 'unread': 0});
+    await waitFor(tester, () => shows('Share to') && core.people.isNotEmpty);
+    await tester.enterText(find.byType(TextField).last, 'bea');
+    await tester.pumpAndSettle();
+    await tester.tap(find.byType(PersonTile).first);
+    await waitFor(tester, () => find.byType(Conversation).evaluate().isNotEmpty);
+    expect(written(), 'For you');
+    expect(server.last, sent);
+
+    // Nothing is left to pick a place for.
+    await tester.pageBack();
+    await tester.pumpAndSettle();
+    await share.put({
+      'text': '',
+      'files': [file('film.mov', 60 * 1024 * 1024, copied: false)],
+      'unread': 0,
+    });
+    await waitFor(tester, () => shows('film.mov is 60 MB. Files must be under 50 MB.'));
+    expect(find.byType(ShareScreen), findsNothing);
+    core.dispose();
+  }, variant: const TargetPlatformVariant({.iOS, .android}));
+
+  testWidgets('what is shared stays out where the user or the server does not allow it', (
+    tester,
+  ) async {
+    final share = _ShareSheet(tester);
+    await begin(tester);
+    server.takesFiles = false;
+    server.denied.add('create_post');
+    await findServer(tester);
+    await signIn(tester, 'ada', 'right');
+    await waitFor(tester, () => shows('Town Square') && core.loaded);
+    await share.put({
+      'text': '',
+      'files': [
+        {'name': 'notes.txt', 'size': 16, 'path': '${folder.path}/notes.txt'},
+      ],
+      'unread': 0,
+    });
+    await waitFor(tester, () => shows("This server doesn't allow files in messages."));
+    expect(find.byType(ShareScreen), findsNothing);
+    await tester.pumpAndSettle(const Duration(seconds: 5));
+
+    // The picker fits large text on a small phone.
+    tester.view
+      ..physicalSize = const Size(320, 568)
+      ..devicePixelRatio = 1;
+    tester.platformDispatcher.textScaleFactorTestValue = 2;
+    addTearDown(tester.view.reset);
+    addTearDown(tester.platformDispatcher.clearTextScaleFactorTestValue);
+    await share.put({'text': 'Hello', 'files': <Object>[], 'unread': 0});
+    await waitFor(tester, () => shows('Share to'));
+    expect(tester.takeException(), isNull);
+    // Where the user may not write, the picker stays.
+    Future<void> pick(String name) async {
+      await tester.enterText(find.byType(TextField), name);
+      await tester.pumpAndSettle();
+      await tester.tap(find.byType(ListTile).first);
+    }
+
+    await pick('Town');
+    await waitFor(tester, () => shows('You cannot write in Town Square. Pick another place.'));
+    expect(find.byType(Conversation), findsNothing);
+    await tester.pump(const Duration(seconds: 5));
+    await tester.pumpAndSettle();
+    await pick('Cyd');
+    await waitFor(tester, () => find.byType(Conversation).evaluate().isNotEmpty);
+    expect(find.widgetWithText(TextField, 'Hello'), findsOneWidget);
+    expect(find.byTooltip('Attach'), findsNothing);
+    expect(tester.takeException(), isNull);
+    core.dispose();
+  });
+
   testWidgets('Android’s back ends a search, goes Home, and only then leaves', (tester) async {
     await begin(tester);
     await findServer(tester);
@@ -3713,6 +3853,32 @@ class _Phone {
   Future<void> tap(Map<String, String> notification) async {
     _tapped = notification;
     final call = _channel.codec.encodeMethodCall(const MethodCall('tapped'));
+    await _messenger.handlePlatformMessage(_channel.name, call, (_) {});
+  }
+}
+
+/// Stands in for what the phone keeps of what other apps shared.
+class _ShareSheet {
+  static const _channel = MethodChannel('matty/share');
+  final TestDefaultBinaryMessenger _messenger;
+  Map<String, Object>? _waiting;
+
+  /// What the app said it takes.
+  Object? limits;
+
+  _ShareSheet(WidgetTester tester) : _messenger = tester.binding.defaultBinaryMessenger {
+    _messenger.setMockMethodCallHandler(_channel, (call) async {
+      if (call.method == 'waiting') return _waiting != null;
+      limits = call.arguments;
+      final taken = _waiting;
+      _waiting = null;
+      return taken;
+    });
+  }
+
+  Future<void> put(Map<String, Object> shared) async {
+    _waiting = shared;
+    final call = _channel.codec.encodeMethodCall(const MethodCall('shared'));
     await _messenger.handlePlatformMessage(_channel.name, call, (_) {});
   }
 }
