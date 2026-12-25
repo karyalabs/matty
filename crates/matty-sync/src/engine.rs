@@ -2289,10 +2289,10 @@ impl Engine {
         Ok(())
     }
 
-    /// A channel's posts came. One that failed before says so, so the app
-    /// takes its "couldn't load" line away.
+    /// A channel's posts came. An open one says so, so the app takes its
+    /// "couldn't load" line away and knows an empty channel from a new one.
     fn channel_loaded(&mut self, channel_id: &str, dirty: &mut Dirty) {
-        if self.failed_channels.remove(channel_id) {
+        if self.failed_channels.remove(channel_id) || self.open_channels.contains(channel_id) {
             dirty.connection(Connection::ChannelLoaded {
                 channel_id: channel_id.to_owned(),
             });
@@ -4309,6 +4309,14 @@ impl Engine {
             .iter()
             .position(|change| matches!(change, ChangeSet::Connection(Connection::Loaded)))
             .map(|at| changes.remove(at));
+        // And a channel's goes after its posts.
+        let (channels_loaded, mut changes): (Vec<_>, Vec<_>) =
+            changes.into_iter().partition(|change| {
+                matches!(
+                    change,
+                    ChangeSet::Connection(Connection::ChannelLoaded { .. })
+                )
+            });
         let conn = self.store.conn();
         let mut unexplained = Vec::new();
         let user_id = self.me.clone();
@@ -4549,6 +4557,7 @@ impl Engine {
             // Ahead of the posts, so names are there when they draw.
             changes.insert(0, users);
         }
+        changes.extend(channels_loaded);
         for change in changes {
             self.subscribers
                 .retain(|subscriber| subscriber.try_send(change.clone()).is_ok());

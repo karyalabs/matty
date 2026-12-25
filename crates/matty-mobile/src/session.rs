@@ -250,6 +250,8 @@ fn open(
             saved_posts: None,
             saved_asked: false,
             away: HashSet::new(),
+            answered: HashSet::new(),
+            shown_threads: HashSet::new(),
             uploads: HashMap::new(),
             uploaded: HashMap::new(),
             failed: HashMap::new(),
@@ -386,23 +388,28 @@ impl Session {
     }
 
     pub fn open_channel(&self, channel_id: String) {
-        {
+        let mine = {
             // The "New messages" line stays where it was when the channel
             // opened, although opening it marks it read.
             let mut state = lock(&self.state);
-            let read_until = state
-                .channel(&channel_id)
+            let channel = state.channel(&channel_id);
+            let mine = channel.is_some();
+            let read_until = channel
                 .filter(|channel| channel.unreads.messages > 0)
                 .map_or(ALL_READ, |channel| channel.last_viewed_at);
             state.read_until.insert(channel_id.clone(), read_until);
-        }
+            mine
+        };
         self.send(Command::OpenChannel {
             channel_id: channel_id.clone(),
         });
-        self.send(Command::ViewChannel {
-            channel_id,
-            prev_channel_id: String::new(),
-        });
+        // Nothing counts as unread where the user is not a member.
+        if mine {
+            self.send(Command::ViewChannel {
+                channel_id,
+                prev_channel_id: String::new(),
+            });
+        }
     }
 
     pub fn close_channel(&self, channel_id: String) {
@@ -428,7 +435,10 @@ impl Session {
     }
 
     pub fn close_thread(&self, root_id: String) {
-        lock(&self.state).threads.remove(&root_id);
+        let mut state = lock(&self.state);
+        state.threads.remove(&root_id);
+        state.shown_threads.remove(&root_id);
+        drop(state);
         self.send(Command::CloseThread { root_id });
     }
 
@@ -865,6 +875,10 @@ struct State {
     saved_asked: bool,
     /// Open channels whose messages stop short of the newest.
     away: HashSet<String>,
+    /// Channels whose messages came from the server, if there were any.
+    answered: HashSet<String>,
+    /// Open threads that had messages.
+    shown_threads: HashSet<String>,
     /// Files on their way to the server by the app's id, and those there by
     /// the server's.
     uploads: HashMap<String, FileInfo>,
@@ -1076,6 +1090,17 @@ impl State {
                             self.loaded = true;
                         }
                         Connection::Failed { .. } => self.online = false,
+                        Connection::ChannelLoaded { channel_id } => {
+                            self.answered.insert(channel_id.clone());
+                            channels.insert(channel_id);
+                            continue;
+                        }
+                        Connection::ChannelFailed { channel_id, .. } => {
+                            if self.posts.get(&channel_id).is_none_or(|p| p.is_empty()) {
+                                events.push(CoreEvent::NotLoaded { channel_id });
+                            }
+                            continue;
+                        }
                         Connection::MfaRequired => events.push(CoreEvent::Failed {
                             message: "Your server requires multi-factor authentication. Set it up in a browser, then open Matty again.".into(),
                         }),
@@ -1534,7 +1559,10 @@ impl State {
             }
         }
         for id in channels {
-            if let Some(posts) = self.posts.get(&id).cloned() {
+            // Until the server has answered, none can mean not loaded yet.
+            let known =
+                |posts: &Arc<[Post]>| self.demo || !posts.is_empty() || self.answered.contains(&id);
+            if let Some(posts) = self.posts.get(&id).filter(|posts| known(posts)).cloned() {
                 let read_until = self.read_until.get(&id).copied().unwrap_or(ALL_READ);
                 let roots = posts.iter().filter(|post| post.root_id.is_empty());
                 let posts = self.rows(roots, read_until);
@@ -1544,6 +1572,12 @@ impl State {
         }
         for root_id in threads {
             if let Some(posts) = self.threads.get(&root_id).cloned() {
+                // One that was never loaded has none either.
+                if !posts.is_empty() {
+                    self.shown_threads.insert(root_id.clone());
+                } else if !self.shown_threads.contains(&root_id) {
+                    continue;
+                }
                 let posts = self.rows(posts.iter(), ALL_READ);
                 events.push(CoreEvent::Thread { root_id, posts });
             }

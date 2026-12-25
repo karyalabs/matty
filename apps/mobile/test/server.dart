@@ -191,6 +191,12 @@ class FakeServer._(final HttpServer _http, final bool _log) {
   final _others = {'lunch': ('O', 'Lunch'), 'support': ('O', 'Support')};
   final _purposes = {'lunch': 'Who is eating where', 'support': 'Questions from customers'};
 
+  /// A channel's messages wait for this when it opens.
+  Future<void>? messages;
+
+  /// A channel whose messages the server cannot give.
+  String broken = '';
+
   /// Those that were archived.
   final _archived = <String, (String, String)>{};
 
@@ -415,6 +421,7 @@ class FakeServer._(final HttpServer _http, final bool _log) {
     }
     final sent = await utf8.decodeStream(request);
     final body = sent.startsWith('{') || sent.startsWith('[') ? jsonDecode(sent) : null;
+    if (path.endsWith('/posts/unread')) await messages;
     final (status, answer) = _route(request, path, body);
     if (_log) stdout.writeln('$status ${request.method} ${request.uri}');
     request.response
@@ -668,6 +675,8 @@ class FakeServer._(final HttpServer _http, final bool _log) {
             {'user_id': id, 'status': id == 'bea' ? 'online' : 'away'},
         ],
       ),
+      ('GET', ['users', 'me', 'channels', final id, 'posts', 'unread']) when id == broken =>
+        refused(501, 'none', 'Not now.'),
       ('GET', ['users', 'me', 'channels', final id, 'posts', 'unread']) ||
       (
         'GET',

@@ -5717,7 +5717,9 @@ impl Live {
                     self.view.posts_failed = true;
                     update.posts_failed = Some(true);
                 }
-                Connection::ChannelLoaded { channel_id } if self.is_open(channel_id) => {
+                Connection::ChannelLoaded { channel_id }
+                    if self.view.posts_failed && self.is_open(channel_id) =>
+                {
                     self.view.posts_failed = false;
                     update.posts_failed = Some(false);
                 }

@@ -850,8 +850,9 @@ pub enum Connection {
         /// What went wrong.
         error: String,
     },
-    /// The posts of a channel that was
-    /// [`ChannelFailed`](Self::ChannelFailed) loaded after all.
+    /// An open channel's posts loaded, perhaps after
+    /// [`ChannelFailed`](Self::ChannelFailed). It follows them, so a channel
+    /// that has none by now is empty.
     ChannelLoaded {
         /// The channel.
         channel_id: String,

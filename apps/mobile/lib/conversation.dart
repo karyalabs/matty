@@ -45,7 +45,8 @@ Future<void> openConversation(
       core.look();
       await WidgetsBinding.instance.endOfFrame;
     }
-    await core.until(() => posts() != null, const Duration(milliseconds: 250));
+    bool answered() => posts() != null || core.notLoaded.contains(id);
+    await core.until(answered, const Duration(milliseconds: 250));
     if (showing.isNotEmpty && !isThread) {
       bool there() => posts()?.any((post) => post.id == showing) ?? false;
       if (!there()) {
@@ -123,6 +124,7 @@ void _close(MattyCore core, ChannelRow channel, String rootId) {
   }
   if (rootId.isEmpty) {
     core.channels.remove(channel.id);
+    core.notLoaded.remove(channel.id);
     rust.closeChannel(channelId: channel.id);
   } else {
     core.threads.remove(rootId);
@@ -363,7 +365,11 @@ class _ConversationState extends State<Conversation> {
           Expanded(
             child: deleted
                 ? const EmptyNote('This thread was deleted.')
-                : _posts?.isEmpty ?? false
+                : _posts == null
+                ? core.notLoaded.contains(channel.id)
+                      ? const EmptyNote('This could not be loaded. Go back and try again.')
+                      : const Center(child: CircularProgressIndicator.adaptive())
+                : posts.isEmpty
                 ? const EmptyNote('No messages yet.')
                 : center >= 0
                 ? _around(posts, center)

@@ -51,10 +51,12 @@ void main() {
   ChannelRow channel(String name) =>
       core.sections.expand((s) => s.channels).firstWhere((c) => c.name == name);
 
-  /// Until the conversation that was just asked for has slid in.
+  /// Until the conversation that was just asked for has slid in with its
+  /// messages.
   Future<void> opened(WidgetTester tester) async {
     final before = find.byType(Conversation).evaluate().length;
     await waitFor(tester, () => find.byType(Conversation).evaluate().length > before);
+    await waitFor(tester, () => find.byType(CircularProgressIndicator).evaluate().isEmpty);
     await tester.pumpAndSettle();
   }
 
@@ -147,7 +149,7 @@ void main() {
     await tester.pumpAndSettle();
     expect(find.text('Remove from saved'), findsOneWidget);
     await tester.tap(find.text('Reply in thread'));
-    await tester.pumpAndSettle();
+    await opened(tester);
     expect(find.widgetWithText(AppBar, 'Thread'), findsOneWidget);
     await waitFor(tester, () => core.threads[id]?.isNotEmpty ?? false);
     expect(find.byType(Conversation), findsOneWidget);
@@ -164,7 +166,7 @@ void main() {
     await tester.pumpAndSettle();
     expect(find.text('Aiko mentioned you in Launch v2'), findsNothing);
     await tester.tap(find.byType(ActivityTile).first);
-    await tester.pumpAndSettle();
+    await opened(tester);
     expect(find.widgetWithText(AppBar, 'Thread'), findsOneWidget);
   });
 
@@ -217,7 +219,7 @@ void main() {
     await tester.enterText(find.byType(TextField), 'theo');
     await tester.pumpAndSettle();
     await tester.tap(find.widgetWithText(ListTile, 'Theo Brandt'));
-    await tester.pumpAndSettle();
+    await opened(tester);
     expect(find.widgetWithText(AppBar, 'Theo Brandt'), findsOneWidget);
   });
 
@@ -233,7 +235,7 @@ void main() {
     await tester.tap(find.text('Drafts'));
     await tester.pumpAndSettle();
     await tester.tap(find.text('Half a thou'));
-    await tester.pumpAndSettle();
+    await opened(tester);
     expect(find.widgetWithText(TextField, 'Half a thou'), findsOneWidget);
   });
 

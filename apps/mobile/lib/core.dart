@@ -91,6 +91,9 @@ class MattyCore extends ChangeNotifier {
   /// Open channels whose messages stop short of the newest.
   final away = <String>{};
 
+  /// Open channels whose messages could not be loaded.
+  final notLoaded = <String>{};
+
   /// The threads of replies that a channel was asked to show, by reply.
   final inThread = <String, String>{};
 
@@ -324,6 +327,7 @@ class MattyCore extends ChangeNotifier {
     _stopTimers();
     members.clear();
     about.clear();
+    notLoaded.clear();
     pinned.clear();
     files.clear();
     inThread.clear();
@@ -410,6 +414,9 @@ class MattyCore extends ChangeNotifier {
       case CoreEvent_Channel():
         channels[event.id] = event.posts;
         event.atEnd ? away.remove(event.id) : away.add(event.id);
+        notLoaded.remove(event.id);
+      case CoreEvent_NotLoaded():
+        notLoaded.add(event.channelId);
       case CoreEvent_NotShown():
         notShown.add(event.channelId);
       case CoreEvent_Found():

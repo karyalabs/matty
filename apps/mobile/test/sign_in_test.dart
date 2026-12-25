@@ -42,7 +42,9 @@ void main() {
 
   /// Rust and the server answer on their own time.
   Future<void> waitFor(WidgetTester tester, bool Function() ready) async {
-    for (var tries = 0; !ready() && tries < 200; tries++) {
+    // What is still loading would never settle.
+    bool loading() => find.byType(CircularProgressIndicator).evaluate().isNotEmpty;
+    for (var tries = 0; (!ready() || loading()) && tries < 200; tries++) {
       await tester.runAsync(() => Future<void>.delayed(const Duration(milliseconds: 20)));
       await tester.pump(const Duration(milliseconds: 20));
     }
@@ -1075,6 +1077,41 @@ void main() {
     await tester.tap(find.text('Support'));
     await waitFor(tester, () => find.byType(ReadOnlyNote).evaluate().isNotEmpty);
     expect(find.byType(Composer), findsNothing);
+    core.dispose();
+  });
+
+  testWidgets('a channel is empty only once the server says so', (tester) async {
+    await begin(tester);
+    await findServer(tester);
+    await signIn(tester, 'ada', 'right');
+    await waitFor(tester, () => shows('Hiring') && core.loaded);
+    final answer = Completer<void>();
+    server.messages = answer.future;
+    await tester.tap(find.text('Hiring'));
+    // Not waitFor, which ends when nothing moves any more.
+    for (var tries = 0; tries < 30; tries++) {
+      await tester.runAsync(() => Future<void>.delayed(const Duration(milliseconds: 20)));
+      await tester.pump(const Duration(milliseconds: 40));
+    }
+    expect(find.byType(Conversation), findsOneWidget);
+    expect(find.byType(CircularProgressIndicator), findsOneWidget);
+    expect(shows('No messages yet.'), isFalse);
+    answer.complete();
+    await waitFor(tester, () => find.byType(Message).evaluate().isNotEmpty);
+    await tester.pageBack();
+    await tester.pumpAndSettle();
+
+    server.broken = 'lunch';
+    await tester.tap(find.text('Browse channels'));
+    await waitFor(tester, () => shows('Lunch'));
+    await tester.tap(find.text('Lunch'));
+    await waitFor(tester, () => shows('This could not be loaded. Go back and try again.'));
+    expect(shows('No messages yet.'), isFalse);
+    server.broken = '';
+    await tester.pageBack();
+    await tester.pumpAndSettle();
+    await tester.tap(find.text('Lunch'));
+    await waitFor(tester, () => shows('No messages yet.'));
     core.dispose();
   });
 

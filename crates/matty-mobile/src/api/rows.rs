@@ -62,6 +62,12 @@ pub enum CoreEvent {
         /// short of it, and `load_newer` brings the next.
         at_end: bool,
     },
+    /// An open channel's messages could not be loaded, and the phone has none
+    /// from before. Opening it again tries again.
+    NotLoaded {
+        /// Channel id.
+        channel_id: String,
+    },
     /// The message `show_message` asked for could not be had.
     NotShown {
         /// Its channel.

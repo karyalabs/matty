@@ -618,6 +618,13 @@ sealed class CoreEvent with _$CoreEvent {
     required bool atEnd,
   }) = CoreEvent_Channel;
 
+  /// An open channel's messages could not be loaded, and the phone has none
+  /// from before. Opening it again tries again.
+  const factory CoreEvent.notLoaded({
+    /// Channel id.
+    required String channelId,
+  }) = CoreEvent_NotLoaded;
+
   /// The message `show_message` asked for could not be had.
   const factory CoreEvent.notShown({
     /// Its channel.
