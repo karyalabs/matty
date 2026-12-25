@@ -479,8 +479,9 @@ class _ConversationState extends State<Conversation> with ForAccount {
   }
 
   Future<void> _sendLater(String text) async {
-    // As on the desktop, only what goes to the channel itself can repeat.
-    final times = _isThread
+    // As on the desktop, only what goes to the channel itself can repeat, and
+    // then without its files.
+    final times = _isThread || text.trim().isEmpty
         ? switch (await pickSendTime(context)) {
             final at? => [at],
             null => null,

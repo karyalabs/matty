@@ -1170,7 +1170,7 @@ class MattyCore extends ChangeNotifier {
   ];
 
   /// Has the server send a message at each of [times], the first with what is
-  /// attached. False when it did not take that one: then the draft and the files
+  /// attached: files go with one message only. False when it did not take that one: then the draft and the files
   /// stay.
   Future<bool> schedule(String channelId, String rootId, String text, List<DateTime> times) async {
     final here = workspace;
@@ -1186,10 +1186,7 @@ class MattyCore extends ChangeNotifier {
       refused = true;
       look();
     });
-    // Files go with one message only, and one without words is nothing then.
-    final ats = [
-      for (final at in text.trim().isEmpty ? times.take(1) : times) at.millisecondsSinceEpoch,
-    ];
+    final ats = [for (final at in times) at.millisecondsSinceEpoch];
     for (final (index, at) in ats.indexed) {
       rust.scheduleMessage(
         account: account,
