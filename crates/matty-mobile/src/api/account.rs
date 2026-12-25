@@ -26,10 +26,10 @@ pub struct ServerInfo {
     pub url: String,
     /// The address as people write it, without `https://`.
     pub host: String,
-    /// Whether it takes a name and a password.
+    /// It takes the name and password of its own accounts.
     pub password: bool,
-    /// What to call the name: `Email or username` or `AD/LDAP username`.
-    pub login_label: String,
+    /// It takes those of the company's directory (AD/LDAP).
+    pub ldap: bool,
     /// The pages to sign in on instead, such as GitLab's.
     pub browser: Vec<BrowserChoice>,
     /// Where to reset a password, if the server offers it.
@@ -91,14 +91,16 @@ pub async fn check_server(address: String) -> ServerAnswer {
 }
 
 /// Signs in with a password. `code` is the one from an authenticator app, once
-/// the answer was `NeedsCode`, or empty.
+/// the answer was `NeedsCode`, or empty. With `ldap` only the company's
+/// directory is asked, without it the server's own accounts first.
 pub async fn sign_in(
     server: ServerInfo,
+    ldap: bool,
     login: String,
     password: String,
     code: String,
 ) -> SignInAnswer {
-    account::sign_in(server, login, password, code).await
+    account::sign_in(server, ldap, login, password, code).await
 }
 
 /// Signs in with a personal access token.

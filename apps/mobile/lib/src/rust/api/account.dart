@@ -18,14 +18,17 @@ Future<ServerAnswer> checkServer({required String address}) =>
     RustLib.instance.api.crateApiAccountCheckServer(address: address);
 
 /// Signs in with a password. `code` is the one from an authenticator app, once
-/// the answer was `NeedsCode`, or empty.
+/// the answer was `NeedsCode`, or empty. With `ldap` only the company's
+/// directory is asked, without it the server's own accounts first.
 Future<SignInAnswer> signIn({
   required ServerInfo server,
+  required bool ldap,
   required String login,
   required String password,
   required String code,
 }) => RustLib.instance.api.crateApiAccountSignIn(
   server: server,
+  ldap: ldap,
   login: login,
   password: password,
   code: code,
@@ -289,11 +292,11 @@ class ServerInfo {
   /// The address as people write it, without `https://`.
   final String host;
 
-  /// Whether it takes a name and a password.
+  /// It takes the name and password of its own accounts.
   final bool password;
 
-  /// What to call the name: `Email or username` or `AD/LDAP username`.
-  final String loginLabel;
+  /// It takes those of the company's directory (AD/LDAP).
+  final bool ldap;
 
   /// The pages to sign in on instead, such as GitLab's.
   final List<BrowserChoice> browser;
@@ -308,7 +311,7 @@ class ServerInfo {
     required this.url,
     required this.host,
     required this.password,
-    required this.loginLabel,
+    required this.ldap,
     required this.browser,
     this.forgotPassword,
     this.signUp,
@@ -319,7 +322,7 @@ class ServerInfo {
       url.hashCode ^
       host.hashCode ^
       password.hashCode ^
-      loginLabel.hashCode ^
+      ldap.hashCode ^
       browser.hashCode ^
       forgotPassword.hashCode ^
       signUp.hashCode;
@@ -332,7 +335,7 @@ class ServerInfo {
           url == other.url &&
           host == other.host &&
           password == other.password &&
-          loginLabel == other.loginLabel &&
+          ldap == other.ldap &&
           browser == other.browser &&
           forgotPassword == other.forgotPassword &&
           signUp == other.signUp;

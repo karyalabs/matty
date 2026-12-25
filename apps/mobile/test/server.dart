@@ -138,6 +138,13 @@ class FakeServer._(final HttpServer _http, final bool _log) {
   /// What Ada's roles do not let her do.
   final denied = <String>{};
 
+  /// Whether people sign in with the company's directory (AD/LDAP), and
+  /// whether the server has accounts of its own beside it.
+  bool ldap = false, ownAccounts = true;
+
+  /// The last sign-in was to go to the directory only.
+  bool? ldapOnly;
+
   /// Ada's password once she changed it.
   String? password;
 
@@ -531,6 +538,7 @@ class FakeServer._(final HttpServer _http, final bool _log) {
         (status, {'id': id, 'message': message, 'status_code': status});
 
     if (body case {'login_id': final String login, 'password': final String password}) {
+      ldapOnly = body['ldap_only'] == true;
       if (password != 'right' || !const ['ada', 'mfa'].contains(login)) {
         return refused(401, 'api.user.login.invalid_credentials_email_username', 'Wrong.');
       }
@@ -568,8 +576,9 @@ class FakeServer._(final HttpServer _http, final bool _log) {
         200,
         {
           'Version': '10.5.0',
-          'EnableSignInWithEmail': 'true',
-          'EnableSignInWithUsername': 'true',
+          'EnableSignInWithEmail': '$ownAccounts',
+          'EnableSignInWithUsername': '$ownAccounts',
+          'EnableLdap': '$ldap',
           'EnableSignUpWithGitLab': 'true',
           'CollapsedThreads': 'default_on',
           'EnableLinkPreviews': 'true',

@@ -341,6 +341,7 @@ abstract class RustLibApi extends BaseApi {
 
   Future<SignInAnswer> crateApiAccountSignIn({
     required ServerInfo server,
+    required bool ldap,
     required String login,
     required String password,
     required String code,
@@ -2701,6 +2702,7 @@ class RustLibApiImpl extends RustLibApiImplPlatform implements RustLibApi {
   @override
   Future<SignInAnswer> crateApiAccountSignIn({
     required ServerInfo server,
+    required bool ldap,
     required String login,
     required String password,
     required String code,
@@ -2710,6 +2712,7 @@ class RustLibApiImpl extends RustLibApiImplPlatform implements RustLibApi {
         callFfi: (port_) {
           final serializer = SseSerializer(generalizedFrbRustBinding);
           sse_encode_box_autoadd_server_info(server, serializer);
+          sse_encode_bool(ldap, serializer);
           sse_encode_String(login, serializer);
           sse_encode_String(password, serializer);
           sse_encode_String(code, serializer);
@@ -2725,7 +2728,7 @@ class RustLibApiImpl extends RustLibApiImplPlatform implements RustLibApi {
           decodeErrorData: null,
         ),
         constMeta: kCrateApiAccountSignInConstMeta,
-        argValues: [server, login, password, code],
+        argValues: [server, ldap, login, password, code],
         apiImpl: this,
       ),
     );
@@ -2733,7 +2736,7 @@ class RustLibApiImpl extends RustLibApiImplPlatform implements RustLibApi {
 
   TaskConstMeta get kCrateApiAccountSignInConstMeta => const TaskConstMeta(
     debugName: "sign_in",
-    argNames: ["server", "login", "password", "code"],
+    argNames: ["server", "ldap", "login", "password", "code"],
   );
 
   @override
@@ -4251,7 +4254,7 @@ class RustLibApiImpl extends RustLibApiImplPlatform implements RustLibApi {
       url: dco_decode_String(arr[0]),
       host: dco_decode_String(arr[1]),
       password: dco_decode_bool(arr[2]),
-      loginLabel: dco_decode_String(arr[3]),
+      ldap: dco_decode_bool(arr[3]),
       browser: dco_decode_list_browser_choice(arr[4]),
       forgotPassword: dco_decode_opt_String(arr[5]),
       signUp: dco_decode_opt_String(arr[6]),
@@ -5884,7 +5887,7 @@ class RustLibApiImpl extends RustLibApiImplPlatform implements RustLibApi {
     var var_url = sse_decode_String(deserializer);
     var var_host = sse_decode_String(deserializer);
     var var_password = sse_decode_bool(deserializer);
-    var var_loginLabel = sse_decode_String(deserializer);
+    var var_ldap = sse_decode_bool(deserializer);
     var var_browser = sse_decode_list_browser_choice(deserializer);
     var var_forgotPassword = sse_decode_opt_String(deserializer);
     var var_signUp = sse_decode_opt_String(deserializer);
@@ -5892,7 +5895,7 @@ class RustLibApiImpl extends RustLibApiImplPlatform implements RustLibApi {
       url: var_url,
       host: var_host,
       password: var_password,
-      loginLabel: var_loginLabel,
+      ldap: var_ldap,
       browser: var_browser,
       forgotPassword: var_forgotPassword,
       signUp: var_signUp,
@@ -7372,7 +7375,7 @@ class RustLibApiImpl extends RustLibApiImplPlatform implements RustLibApi {
     sse_encode_String(self.url, serializer);
     sse_encode_String(self.host, serializer);
     sse_encode_bool(self.password, serializer);
-    sse_encode_String(self.loginLabel, serializer);
+    sse_encode_bool(self.ldap, serializer);
     sse_encode_list_browser_choice(self.browser, serializer);
     sse_encode_opt_String(self.forgotPassword, serializer);
     sse_encode_opt_String(self.signUp, serializer);

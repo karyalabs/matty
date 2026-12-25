@@ -2746,6 +2746,7 @@ fn wire__crate__api__account__sign_in_impl(
             let mut deserializer =
                 flutter_rust_bridge::for_generated::SseDeserializer::new(message);
             let api_server = <crate::api::account::ServerInfo>::sse_decode(&mut deserializer);
+            let api_ldap = <bool>::sse_decode(&mut deserializer);
             let api_login = <String>::sse_decode(&mut deserializer);
             let api_password = <String>::sse_decode(&mut deserializer);
             let api_code = <String>::sse_decode(&mut deserializer);
@@ -2756,6 +2757,7 @@ fn wire__crate__api__account__sign_in_impl(
                         let output_ok = Ok::<_, ()>(
                             crate::api::account::sign_in(
                                 api_server,
+                                api_ldap,
                                 api_login,
                                 api_password,
                                 api_code,
@@ -4769,7 +4771,7 @@ impl SseDecode for crate::api::account::ServerInfo {
         let mut var_url = <String>::sse_decode(deserializer);
         let mut var_host = <String>::sse_decode(deserializer);
         let mut var_password = <bool>::sse_decode(deserializer);
-        let mut var_loginLabel = <String>::sse_decode(deserializer);
+        let mut var_ldap = <bool>::sse_decode(deserializer);
         let mut var_browser = <Vec<crate::api::account::BrowserChoice>>::sse_decode(deserializer);
         let mut var_forgotPassword = <Option<String>>::sse_decode(deserializer);
         let mut var_signUp = <Option<String>>::sse_decode(deserializer);
@@ -4777,7 +4779,7 @@ impl SseDecode for crate::api::account::ServerInfo {
             url: var_url,
             host: var_host,
             password: var_password,
-            login_label: var_loginLabel,
+            ldap: var_ldap,
             browser: var_browser,
             forgot_password: var_forgotPassword,
             sign_up: var_signUp,
@@ -6218,7 +6220,7 @@ impl flutter_rust_bridge::IntoDart for crate::api::account::ServerInfo {
             self.url.into_into_dart().into_dart(),
             self.host.into_into_dart().into_dart(),
             self.password.into_into_dart().into_dart(),
-            self.login_label.into_into_dart().into_dart(),
+            self.ldap.into_into_dart().into_dart(),
             self.browser.into_into_dart().into_dart(),
             self.forgot_password.into_into_dart().into_dart(),
             self.sign_up.into_into_dart().into_dart(),
@@ -7647,7 +7649,7 @@ impl SseEncode for crate::api::account::ServerInfo {
         <String>::sse_encode(self.url, serializer);
         <String>::sse_encode(self.host, serializer);
         <bool>::sse_encode(self.password, serializer);
-        <String>::sse_encode(self.login_label, serializer);
+        <bool>::sse_encode(self.ldap, serializer);
         <Vec<crate::api::account::BrowserChoice>>::sse_encode(self.browser, serializer);
         <Option<String>>::sse_encode(self.forgot_password, serializer);
         <Option<String>>::sse_encode(self.sign_up, serializer);

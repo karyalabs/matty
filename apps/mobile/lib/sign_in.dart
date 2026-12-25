@@ -90,7 +90,13 @@ class _SignInScreenState extends State<SignInScreen> with _Asks {
   bool _shown = false;
   bool _wrong = false;
 
+  /// The user picked the company's directory.
+  bool _picked = false;
+
   rust.ServerInfo get _server => widget.server;
+
+  /// The password is one of the company's directory.
+  bool get _ldap => _server.ldap && (!_server.password || _picked);
 
   @override
   void dispose() {
@@ -99,8 +105,13 @@ class _SignInScreenState extends State<SignInScreen> with _Asks {
     super.dispose();
   }
 
-  Future<rust.SignInAnswer> _signIn(String code) =>
-      rust.signIn(server: _server, login: _login.text, password: _password.text, code: code);
+  Future<rust.SignInAnswer> _signIn(String code) => rust.signIn(
+    server: _server,
+    ldap: _ldap,
+    login: _login.text,
+    password: _password.text,
+    code: code,
+  );
 
   Future<void> _withPassword() async {
     if (_login.text.trim().isEmpty || _password.text.isEmpty) {
@@ -149,9 +160,18 @@ class _SignInScreenState extends State<SignInScreen> with _Asks {
     title: 'Sign in',
     note: _server.host,
     children: [
-      if (_server.password) ...[
+      if (_server.password || _server.ldap) ...[
+        if (_server.password && _server.ldap)
+          ChoiceBar(
+            _picked,
+            choices: const {false: 'Email or username', true: 'AD/LDAP'},
+            onChanged: (picked) => setState(() {
+              _picked = picked;
+              problem = null;
+            }),
+          ),
         LabeledField(
-          label: _server.loginLabel,
+          label: _ldap ? 'AD/LDAP username' : 'Email or username',
           controller: _login,
           keyboard: .emailAddress,
           autofill: const [AutofillHints.username],
@@ -182,7 +202,7 @@ class _SignInScreenState extends State<SignInScreen> with _Asks {
         ),
       Column(
         children: [
-          if (_server.forgotPassword case final page?)
+          if (_server.forgotPassword case final page? when !_ldap)
             TextButton(
               onPressed: () => launchUrl(.parse(page)),
               child: const Text('Forgot your password?', textAlign: .center),

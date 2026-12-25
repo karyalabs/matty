@@ -1107,6 +1107,38 @@ void main() {
     core.dispose();
   });
 
+  testWidgets("someone signs in with the company's directory", (tester) async {
+    await begin(tester);
+    server.ldap = true;
+    await findServer(tester);
+    expect(find.text('Forgot your password?'), findsOneWidget);
+    await signIn(tester, 'ada', 'wrong');
+    await waitFor(tester, () => shows('Wrong email, username or password.'));
+    expect(server.ldapOnly, isFalse);
+
+    await tester.tap(find.text('AD/LDAP'));
+    await tester.pumpAndSettle();
+    expect(find.text('Wrong email, username or password.'), findsNothing);
+    expect(find.text('AD/LDAP username'), findsOneWidget);
+    expect(find.text('Forgot your password?'), findsNothing);
+    await expectLater(tester, meetsGuideline(iOSTapTargetGuideline));
+    await signIn(tester, 'ada', 'wrong');
+    await waitFor(tester, () => shows('Wrong AD/LDAP username or password.'));
+    expect(server.ldapOnly, isTrue);
+
+    // With nothing beside the directory there is nothing to choose.
+    await tester.pageBack();
+    await tester.pumpAndSettle();
+    server.ownAccounts = false;
+    await findServer(tester);
+    expect(find.byType(ChoiceBar<bool>), findsNothing);
+    expect(find.text('AD/LDAP username'), findsOneWidget);
+    await signIn(tester, 'ada', 'right');
+    await waitFor(tester, () => find.byType(Shell).evaluate().isNotEmpty && shows('Town Square'));
+    expect(server.ldapOnly, isTrue);
+    core.dispose();
+  });
+
   testWidgets('a guest neither browses nor creates channels', (tester) async {
     await begin(tester);
     server.denied.addAll([

@@ -83,7 +83,14 @@ async fn found(address: String) -> ServerInfo {
 }
 
 async fn sign_in(server: &ServerInfo, login: &str, password: &str, code: &str) -> SignInAnswer {
-    account::sign_in(server.clone(), login.into(), password.into(), code.into()).await
+    account::sign_in(
+        server.clone(),
+        false,
+        login.into(),
+        password.into(),
+        code.into(),
+    )
+    .await
 }
 
 fn open(account: &str, folder: &Path) -> mpsc::Receiver<CoreEvent> {
@@ -145,7 +152,7 @@ async fn an_account_opens_and_is_gone_after_signing_out() {
     let folder = tempfile::tempdir().unwrap();
     let server = found(mock.uri()).await;
     assert!(server.password);
-    assert_eq!(server.login_label, "Email or username");
+    assert!(server.password && !server.ldap);
 
     let SignInAnswer::WrongPassword { message } = sign_in(&server, "ada", "wrong", "").await else {
         panic!("a wrong password was taken");

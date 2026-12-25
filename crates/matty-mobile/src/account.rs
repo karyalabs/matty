@@ -14,9 +14,6 @@ use crate::session::display_name;
 /// The scheme the server's page hands a browser sign-in back with.
 const SCHEME: &str = "mattermost";
 
-/// What to call the name of an account that is the server's own.
-const OWN_LOGIN: &str = "Email or username";
-
 const STOPPED: &str = "Matty could not start its network thread. Close it and open it again.";
 
 /// An account to open again, with its session. Kept in the phone's keychain.
@@ -134,8 +131,8 @@ fn server_info(url: String, found: &ServerCapabilities) -> ServerInfo {
     .collect();
     ServerInfo {
         host: host(&url).to_owned(),
-        password: own || found.ldap,
-        login_label: if own { OWN_LOGIN } else { "AD/LDAP username" }.into(),
+        password: own,
+        ldap: found.ldap,
         browser,
         forgot_password: found.forgot_password.as_ref().filter(|_| own).map(|link| {
             // Only a web page: the phone would open any app's link.
@@ -204,6 +201,7 @@ pub fn host(url: &str) -> &str {
 
 pub async fn sign_in(
     server: ServerInfo,
+    ldap: bool,
     login: String,
     password: String,
     code: String,
@@ -214,11 +212,12 @@ pub async fn sign_in(
             login_id: login.trim().to_owned(),
             password,
             mfa_token: Some(code.trim().to_owned()).filter(|code| !code.is_empty()),
+            ldap_only: ldap,
             ..Default::default()
         };
         Client::new(&url)?.login(&credentials).await
     });
-    signed_in(&server, true, answer.await)
+    signed_in(&server, Some(ldap), answer.await)
 }
 
 pub async fn sign_in_with_token(server: ServerInfo, token: String) -> SignInAnswer {
@@ -233,7 +232,7 @@ pub async fn sign_in_with_token(server: ServerInfo, token: String) -> SignInAnsw
             message: "The server didn't accept that token. Check that you copied all of it and that it is still active.".into(),
         };
     }
-    signed_in(&server, false, answer)
+    signed_in(&server, None, answer)
 }
 
 pub fn start_browser(server: &ServerInfo, id: &str) -> BrowserStart {
@@ -266,7 +265,7 @@ pub async fn finish_browser(
     let answer = run(async move { Client::new(&url)?.login_desktop_token(&token, "").await }).await;
     match answer {
         Some(Err(ApiError::Server { status: 401, .. })) => refused(),
-        answer => signed_in(&server, false, answer),
+        answer => signed_in(&server, None, answer),
     }
 }
 
@@ -286,9 +285,11 @@ fn handed_back(started: &BrowserStart, opened: &str) -> Option<String> {
     ours.then(|| value("server_token")).flatten()
 }
 
+/// `ldap` is set for a sign-in with a password, to the company's directory or
+/// not.
 fn signed_in(
     server: &ServerInfo,
-    with_password: bool,
+    ldap: Option<bool>,
     answer: Option<Result<SignedIn, ApiError>>,
 ) -> SignInAnswer {
     let failed = |message: String| SignInAnswer::Failed { message };
@@ -300,7 +301,7 @@ fn signed_in(
             },
             None => failed("The server did not start a session. Try again.".into()),
         },
-        Some(Err(error)) => sign_in_error(server, with_password, &error),
+        Some(Err(error)) => sign_in_error(server, ldap, &error),
     }
 }
 
@@ -315,7 +316,7 @@ fn saved(server: &ServerInfo, user: &User, token: &str) -> String {
     serde_json::to_string(&account).expect("text always becomes JSON")
 }
 
-fn sign_in_error(server: &ServerInfo, with_password: bool, error: &ApiError) -> SignInAnswer {
+fn sign_in_error(server: &ServerInfo, ldap: Option<bool>, error: &ApiError) -> SignInAnswer {
     let host = &server.host;
     let message = match (error, error.id()) {
         (ApiError::MfaRequired, _) => return SignInAnswer::NeedsCode,
@@ -333,13 +334,15 @@ fn sign_in_error(server: &ServerInfo, with_password: bool, error: &ApiError) -> 
             "Verify your email address first, with the link the server sent you.".into()
         }
         (ApiError::Server { status: 401, .. }, id)
-            if with_password && id.is_none_or(wrong_credentials) =>
+            if ldap.is_some() && id.is_none_or(wrong_credentials) =>
         {
             return SignInAnswer::WrongPassword {
-                message: match server.login_label.as_str() {
-                    OWN_LOGIN => "Wrong email, username or password.".into(),
-                    label => format!("Wrong {label} or password."),
-                },
+                message: if ldap == Some(true) {
+                    "Wrong AD/LDAP username or password."
+                } else {
+                    "Wrong email, username or password."
+                }
+                .into(),
             };
         }
         (ApiError::Server { status, .. }, _) if having_trouble(*status) => trouble(host),
