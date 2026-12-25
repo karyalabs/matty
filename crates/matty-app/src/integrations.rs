@@ -824,6 +824,16 @@ impl IntegrationsView {
                         String::new()
                     }
                 };
+                let saved = found(&loaded.commands, editing, |command| &command.id);
+                // The form does not show this one, so a text of its own, set
+                // elsewhere, stays. One that was the description follows it.
+                let own = saved.auto_complete_desc != saved.description
+                    && (saved.auto_complete || !saved.auto_complete_desc.is_empty());
+                let auto_complete_desc = if own {
+                    saved.auto_complete_desc.clone()
+                } else {
+                    description.clone()
+                };
                 let command = Box::new(CustomCommand {
                     team_id,
                     trigger: Self::value(&self.trigger, cx).to_lowercase(),
@@ -831,10 +841,10 @@ impl IntegrationsView {
                     method: Self::choice(&self.method, cx),
                     display_name,
                     auto_complete: self.autocomplete,
-                    auto_complete_desc: offered(description.clone()),
+                    auto_complete_desc: offered(auto_complete_desc),
                     auto_complete_hint: offered(Self::value(&self.hint, cx)),
                     description,
-                    ..found(&loaded.commands, editing, |command| &command.id)
+                    ..saved
                 });
                 if editing.is_some() {
                     IntegrationChange::UpdateCommand(command)
@@ -1917,6 +1927,56 @@ mod tests {
                 assert_eq!(view.loaded.as_ref().unwrap().commands.len(), 1);
             })
         });
+    }
+
+    /// The form has no field for the autocomplete description. One set
+    /// elsewhere stays; one that is the description follows it.
+    #[gpui_kit::test]
+    fn editing_a_command_keeps_its_own_autocomplete_description(cx: &mut gpui_kit::TestAppContext) {
+        cx.update(crate::init_for_tests);
+        let window = cx.add_window(IntegrationsView::new);
+        let view = window.root(cx).unwrap();
+        let saved = std::rc::Rc::new(std::cell::RefCell::new(None));
+        cx.update(|cx| {
+            let saved = saved.clone();
+            cx.subscribe(&view, move |_, event: &Request, _| {
+                if let Request::ChangeIntegration(IntegrationChange::UpdateCommand(command)) = event
+                {
+                    saved.replace(Some(command.auto_complete_desc.clone()));
+                }
+            })
+            .detach();
+        });
+        for (offered, desc, expected) in [
+            (true, "Ship a branch", "Ship a branch"),
+            (true, "Deploys", "Deploys to staging"),
+            (false, "", "Deploys to staging"),
+        ] {
+            let command = CustomCommand {
+                id: "a".into(),
+                trigger: "deploy".into(),
+                url: "https://ci.example.com".into(),
+                description: "Deploys".into(),
+                auto_complete: offered,
+                auto_complete_desc: desc.into(),
+                ..CustomCommand::default()
+            };
+            window
+                .update(cx, |view, window, cx| {
+                    view.kind = Kind::Commands;
+                    view.loaded = Some(Arc::new(Integrations {
+                        commands: Arc::from([command]),
+                        ..Integrations::default()
+                    }));
+                    view.start_form(Some("a".into()), window, cx);
+                    view.description
+                        .set_text("Deploys to staging".to_owned(), window, cx);
+                    view.autocomplete = true;
+                    view.save(cx);
+                })
+                .unwrap();
+            assert_eq!(saved.take().as_deref(), Some(expected), "{desc:?}");
+        }
     }
 
     /// New secret asks first: the old secret dies at once (#2145).
