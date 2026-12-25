@@ -135,8 +135,8 @@ Not there yet:
 The `nix` job in [`release.yml`](../.github/workflows/release.yml) runs
 `scripts/nix-release`, `nix flake update`, `nix build` and
 `matty --version`, then opens the pull request with karya-karta's token and
-turns on auto-merge. CI's code filter leaves out `flake.nix`, `flake.lock`
-and `nix/`, so that pull request runs no jobs. If the job fails, the
+turns on auto-merge. That pull request runs the usual `check` and merges
+once it is green. If the job fails, the
 release is still out; run the same steps by hand:
 
 ```sh

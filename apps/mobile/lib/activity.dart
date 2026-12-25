@@ -5,6 +5,7 @@ import 'core.dart';
 import 'dates.dart';
 import 'message.dart';
 import 'parts.dart';
+import 'src/rust/api/actions.dart' as rust;
 import 'src/rust/api/rows.dart';
 
 enum const _Filter(final String label, final String none) {
@@ -19,6 +20,23 @@ enum const _Filter(final String label, final String none) {
   };
 }
 
+/// Mentions and threads, newest first. Its end asks for [older] ones.
+class const ActivityList(final List<ActivityRow> rows, {super.key, final bool older = false})
+    extends StatelessWidget {
+  @override
+  Widget build(BuildContext context) => ListView.separated(
+    itemCount: rows.length + (older ? 1 : 0),
+    separatorBuilder: (_, _) => const Divider(),
+    itemBuilder: (context, index) => index < rows.length
+        ? ActivityTile(rows[index])
+        : MoreRow(
+            key: ValueKey(rows.length),
+            failed: Core.of(context).olderThreadsFailed,
+            onMore: rust.loadOlderThreads,
+          ),
+  );
+}
+
 /// Mentions of the user, and the threads they follow.
 class const ActivityTab({super.key}) extends StatefulWidget {
   @override
@@ -31,29 +49,33 @@ class _ActivityTabState extends State<ActivityTab> {
   @override
   Widget build(BuildContext context) {
     final text = TextTheme.of(context);
-    final rows = Core.of(context).activity.where(_filter.shows).toList();
+    final core = Core.of(context);
+    // There is nothing to narrow without threads.
+    final threads = core.me?.display.threads ?? true;
+    final filter = threads ? _filter : _Filter.mentions;
+    final rows = core.activity.where(filter.shows).toList();
     return Scaffold(
       appBar: AppBar(title: Text('Activity', style: text.headlineMedium)),
       body: Column(
         children: [
-          Padding(
-            padding: const .fromLTRB(16, 0, 16, 6),
-            child: ChoiceBar(
-              _filter,
-              choices: {for (final filter in _Filter.values) filter: filter.label},
-              onChanged: (filter) => setState(() => _filter = filter),
+          if (threads)
+            Padding(
+              padding: const .fromLTRB(16, 0, 16, 6),
+              child: ChoiceBar(
+                _filter,
+                choices: {for (final filter in _Filter.values) filter: filter.label},
+                onChanged: (filter) => setState(() => _filter = filter),
+              ),
             ),
-          ),
           const Divider(),
           Expanded(
             child: rows.isEmpty
-                ? EmptyNote(_filter.none)
-                : ListView.separated(
+                ? EmptyNote(filter.none)
+                : ActivityList(
+                    rows,
                     // Each filter starts at its own top.
-                    key: ValueKey(_filter),
-                    itemCount: rows.length,
-                    separatorBuilder: (_, _) => const Divider(),
-                    itemBuilder: (context, index) => ActivityTile(rows[index]),
+                    key: ValueKey(filter),
+                    older: filter != .mentions && core.olderThreads,
                   ),
           ),
         ],

@@ -1,6 +1,11 @@
 //! What the app draws. Everything is ready to show: names are resolved,
 //! Markdown is parsed, and emoji are characters.
 
+use serde::{Deserialize, Serialize};
+
+use super::commands::CommandRow;
+use super::integrations::{CardAction, Choice, Form, FormProblem};
+
 /// Something changed on screen. Each event replaces what the last one of its
 /// kind said.
 #[derive(Clone, Debug)]
@@ -19,6 +24,13 @@ pub enum CoreEvent {
         /// The messages.
         rows: Vec<ActivityRow>,
     },
+    /// What one of the user's messages said, after `load_versions`.
+    Versions {
+        /// The message.
+        post_id: String,
+        /// The message as it is, then each earlier version, newest first.
+        rows: Vec<Version>,
+    },
     /// A channel's files, newest first, after `load_files`.
     Files {
         /// The channel.
@@ -33,6 +45,26 @@ pub enum CoreEvent {
     },
     /// The user's password is the new one.
     PasswordChanged,
+    /// The key for an authenticator app, after `new_mfa_key`.
+    MfaKey {
+        /// The key, to type.
+        key: String,
+        /// What opens an authenticator app on this phone with it.
+        link: String,
+    },
+    /// Signing in asks for a code from an authenticator app from now on, or no
+    /// longer.
+    MfaChanged {
+        /// It does.
+        on: bool,
+    },
+    /// The user's personal access tokens, after `load_tokens`.
+    Tokens {
+        /// The tokens.
+        rows: Vec<AccessToken>,
+        /// The secret of the one just made, which is never sent again.
+        created: Option<String>,
+    },
     /// The signed-in user, their teams, and the channels of the open team.
     Home {
         /// The signed-in user.
@@ -55,6 +87,8 @@ pub enum CoreEvent {
         online: bool,
         /// Everything has come from it once, so a list that is empty is empty.
         loaded: bool,
+        /// It shows nothing until the user has multi-factor authentication.
+        needs_mfa: bool,
     },
     /// The account was signed out. Nothing follows.
     SignedOut {
@@ -97,6 +131,62 @@ pub enum CoreEvent {
         /// Where it goes.
         place: LinkPlace,
     },
+    /// A button press or a menu's choice no longer waits for the server.
+    ActionDone {
+        /// The message.
+        post_id: String,
+        /// The button or the menu.
+        action_id: String,
+    },
+    /// An integration has a form to fill in, or changed the one on screen. It
+    /// goes in place of the one before it.
+    Form {
+        /// The form.
+        form: Form,
+    },
+    /// What an integration said about a form that was sent.
+    FormAnswered {
+        /// The form.
+        number: u32,
+        /// It is done, so the form closes.
+        done: bool,
+        /// What is wrong with it.
+        problems: Vec<FormProblem>,
+    },
+    /// The choices `look_up` asked for.
+    FormChoices {
+        /// The form.
+        number: u32,
+        /// The field.
+        name: String,
+        /// What had been typed.
+        typed: String,
+        /// The choices.
+        choices: Vec<Choice>,
+    },
+    /// The commands for what is in a box, now that the server has added its
+    /// own.
+    Commands {
+        /// The channel.
+        channel_id: String,
+        /// The thread, or empty.
+        root_id: String,
+        /// What was in the box.
+        text: String,
+        /// The commands.
+        rows: Vec<CommandRow>,
+    },
+    /// The server ran a command, or did not.
+    CommandRan {
+        /// The channel.
+        channel_id: String,
+        /// The thread, or empty.
+        root_id: String,
+        /// Why not, in the server's words.
+        problem: Option<String>,
+        /// A link to follow now, or empty.
+        goto: String,
+    },
     /// What `search` found.
     Found {
         /// What was searched for.
@@ -121,6 +211,10 @@ pub enum CoreEvent {
         root_id: String,
         /// The messages.
         posts: Vec<PostRow>,
+        /// There are older replies, which `load_older_replies` brings.
+        older: bool,
+        /// They could not be loaded.
+        older_failed: bool,
     },
     /// The open team's Activity.
     Activity {
@@ -130,6 +224,10 @@ pub enum CoreEvent {
         mentions: i32,
         /// How many followed threads have unread replies.
         threads: i32,
+        /// The user follows older threads too. `load_older_threads` adds some.
+        older: bool,
+        /// They could not be loaded.
+        older_failed: bool,
     },
     /// Every message the user began and has not sent, newest first.
     Drafts {
@@ -259,6 +357,17 @@ pub struct Me {
     /// The service they sign in through, such as "GitLab", which also keeps
     /// their password. Empty when Mattermost does.
     pub sign_in: String,
+    /// Whether signing in asks for a code from an authenticator app.
+    pub mfa: Mfa,
+    /// They may make personal access tokens.
+    pub has_tokens: bool,
+    /// What notifies them.
+    pub notify: MyNotify,
+    /// How they want things shown.
+    pub display: Display,
+    /// What their server runs, such as "Mattermost 10.5.0, Team Edition".
+    /// Empty until it says.
+    pub server_version: String,
     /// They chose a picture, so it can be removed.
     pub has_picture: bool,
     /// Whether others see them as here, when known.
@@ -271,6 +380,31 @@ pub struct Me {
     pub longest_message: i32,
     /// The server's address without `https://`.
     pub server: String,
+}
+
+/// Whether signing in asks for a code from an authenticator app.
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
+pub enum Mfa {
+    /// The server does not offer it to this user.
+    #[default]
+    Unavailable,
+    /// The user can turn it on.
+    Off,
+    /// The user can turn it off.
+    On,
+    /// It is on, and the server wants it to stay on.
+    Required,
+}
+
+/// Lets a script act as the user.
+#[derive(Clone, Debug)]
+pub struct AccessToken {
+    /// Which one, which is no secret.
+    pub id: String,
+    /// What it is for, in the user's words.
+    pub description: String,
+    /// It works.
+    pub active: bool,
 }
 
 /// What users can change about themselves.
@@ -378,6 +512,8 @@ pub enum ClearAfter {
     Today,
     /// At the end of Sunday.
     Week,
+    /// At a moment of its own, such as when the status it changes ended.
+    Moment,
 }
 
 /// A channel of the team, which the user may not be in.
@@ -400,6 +536,8 @@ pub struct PersonRow {
     pub name: String,
     /// Whether they are here, when known.
     pub presence: Option<Presence>,
+    /// They are an admin of the channel whose members are listed.
+    pub admin: bool,
 }
 
 /// Whether someone is here.
@@ -424,8 +562,21 @@ pub struct DraftRow {
     pub root_id: String,
     /// What the user wrote so far.
     pub text: String,
+    /// What goes with it.
+    pub files: Vec<DraftFile>,
     /// When they last changed it, in milliseconds since 1970.
     pub at: i64,
+}
+
+/// A file that goes with a draft.
+#[derive(Clone, Debug)]
+pub struct DraftFile {
+    /// Its id on the server, for `send_message` and `save_draft`.
+    pub id: String,
+    /// Its name, once the server has said it.
+    pub name: String,
+    /// What to show of it, when it is a picture.
+    pub image: Option<ImageTile>,
 }
 
 /// A team the user can switch to.
@@ -522,6 +673,8 @@ pub struct ChannelAbout {
     pub can_add: bool,
     /// The user may remove people.
     pub can_remove: bool,
+    /// The user may choose its admins.
+    pub can_set_admins: bool,
     /// The user may archive it.
     pub can_archive: bool,
     /// It is archived, which leaves nothing of the above.
@@ -532,6 +685,55 @@ pub struct ChannelAbout {
     pub can_convert: bool,
     /// What it notifies the user's phones about.
     pub notify: ChannelNotify,
+    /// The links and files kept at its top.
+    pub bookmarks: Bookmarks,
+}
+
+/// A channel's bookmarks, and what the user may do with them. All of it is
+/// false where the server has none.
+#[derive(Clone, Debug, Default)]
+pub struct Bookmarks {
+    /// The bookmarks, in their order.
+    pub rows: Vec<Bookmark>,
+    /// The user may add one, and there is room for it.
+    pub can_add: bool,
+    /// The user may change them.
+    pub can_edit: bool,
+    /// The user may delete them.
+    pub can_delete: bool,
+    /// The user may change their order.
+    pub can_move: bool,
+}
+
+/// A link or a file kept at the top of a channel.
+#[derive(Clone, Debug)]
+pub struct Bookmark {
+    /// Its id, which changes when someone edits another's.
+    pub id: String,
+    /// The name to show.
+    pub name: String,
+    /// The name of the emoji that stands before it, or empty.
+    pub emoji_name: String,
+    /// The character for that. Empty for a custom emoji, whose picture
+    /// `CoreEvent::CustomEmoji` has.
+    pub emoji: String,
+    /// What `follow_link` takes. Null for a file.
+    pub link: Option<String>,
+    /// Its name is another site than its link goes to.
+    pub disguise: Option<Disguise>,
+    /// The file. Null for a link.
+    pub file: Option<FileRow>,
+}
+
+/// Why a bookmark cannot be saved.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum BookmarkProblem {
+    /// Its link is not a web address.
+    Link,
+    /// A file's needs a name.
+    NoName,
+    /// Its name is longer than 64 characters.
+    LongName,
 }
 
 /// What a channel notifies the user's phones about.
@@ -560,6 +762,141 @@ pub enum NotifyLevel {
     Mentions,
     /// None.
     Nothing,
+}
+
+/// What notifies the user, everywhere but where a channel says otherwise.
+#[derive(Clone, Debug, Default, PartialEq, Eq)]
+pub struct MyNotify {
+    /// The server sends notifications to phones.
+    pub to_phones: bool,
+    /// Which messages notify the user's phones.
+    pub level: NotifyLevel,
+    /// When they do.
+    pub when: NotifyWhen,
+    /// Every reply in threads the user follows, not only mentions.
+    pub replies: bool,
+    /// The user's first name counts as a mention.
+    pub first_name: bool,
+    /// So do @channel, @here and @all.
+    pub everyone: bool,
+    /// So do these words.
+    pub keywords: Vec<String>,
+}
+
+/// How present the user may be for their phones to be notified.
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
+pub enum NotifyWhen {
+    /// Whatever their status.
+    Always,
+    /// When away or offline.
+    #[default]
+    Away,
+    /// Only when offline.
+    Offline,
+}
+
+/// A change to the user's `MyNotify`.
+#[derive(Clone, Debug)]
+pub enum MyNotifyChange {
+    /// Its `level`.
+    Level(NotifyLevel),
+    /// Its `when`.
+    When(NotifyWhen),
+    /// Its `replies`.
+    Replies(bool),
+    /// Its `first_name`.
+    FirstName(bool),
+    /// Its `everyone`.
+    Everyone(bool),
+    /// Adds `keywords`, as typed: commas separate several.
+    AddKeywords(String),
+    /// Takes one of `keywords` out.
+    RemoveKeyword(String),
+}
+
+/// How the user wants things shown, in all of Mattermost's apps.
+#[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
+pub struct Display {
+    /// What people are called. `None` when the server decides.
+    pub names: Option<NameStyle>,
+    /// How times read.
+    pub clock: Clock,
+    /// `:)` shows as an emoji.
+    pub emoticons: bool,
+    /// Messages show what their first link leads to. `None` when the server
+    /// has no previews.
+    pub link_previews: Option<bool>,
+    /// Those previews start closed.
+    pub collapse_previews: bool,
+    /// Messages say when others join and leave.
+    pub joins: bool,
+    /// Replies stay in their threads, instead of the channel.
+    pub threads: bool,
+    /// The user decides that, not the server.
+    pub may_choose_threads: bool,
+    /// Unread channels have a section of their own.
+    pub group_unreads: bool,
+}
+
+/// Mattermost's own, until the account's are known.
+impl Default for Display {
+    fn default() -> Self {
+        Self {
+            names: Some(NameStyle::Nickname),
+            clock: Clock::Phone,
+            emoticons: true,
+            link_previews: Some(true),
+            collapse_previews: false,
+            joins: true,
+            threads: true,
+            may_choose_threads: false,
+            group_unreads: false,
+        }
+    }
+}
+
+/// What people are called. One without that name has the next: a nickname, a
+/// full name, a username.
+#[derive(Clone, Copy, Debug, PartialEq, Eq, Serialize, Deserialize)]
+pub enum NameStyle {
+    /// By nickname.
+    Nickname,
+    /// By first and last name.
+    FullName,
+    /// By username.
+    Username,
+}
+
+/// How times read.
+#[derive(Clone, Copy, Debug, PartialEq, Eq, Serialize, Deserialize)]
+pub enum Clock {
+    /// As the phone is set, when the user never chose.
+    Phone,
+    /// 4:10 PM.
+    Hours12,
+    /// 16:10.
+    Hours24,
+}
+
+/// A change to the user's `Display`.
+#[derive(Clone, Copy, Debug)]
+pub enum DisplayChange {
+    /// Its `names`.
+    Names(NameStyle),
+    /// Its `clock`.
+    Clock(Clock),
+    /// Its `emoticons`.
+    Emoticons(bool),
+    /// Its `link_previews`.
+    LinkPreviews(bool),
+    /// Its `collapse_previews`.
+    CollapsePreviews(bool),
+    /// Its `joins`.
+    Joins(bool),
+    /// Its `threads`.
+    Threads(bool),
+    /// Its `group_unreads`.
+    GroupUnreads(bool),
 }
 
 /// A change to a channel's `ChannelNotify`.
@@ -626,6 +963,10 @@ pub struct ActivityRow {
 pub struct PostRow {
     /// Message id.
     pub id: String,
+    /// The first message of the thread it replies in, or empty.
+    pub root_id: String,
+    /// That message, when this one shows in the channel away from it.
+    pub reply_to: Option<ReplyTo>,
     /// Who wrote it, for their picture.
     pub user_id: String,
     /// Their name.
@@ -641,6 +982,8 @@ pub struct PostRow {
     pub first_unread: bool,
     /// It was edited.
     pub edited: bool,
+    /// The user may see what it said before.
+    pub has_versions: bool,
     /// The server has not confirmed it yet.
     pub sending: bool,
     /// Why it could not be sent. It stays on the phone until the user tries
@@ -654,8 +997,12 @@ pub struct PostRow {
     pub can_react: bool,
     /// It can be pinned: its channel is not archived.
     pub can_pin: bool,
+    /// The user may report it to the team's content reviewers.
+    pub can_flag: bool,
     /// Mattermost wrote it, such as "Ada joined the channel".
     pub system: bool,
+    /// Only the user can see it, until they dismiss it.
+    pub private: bool,
     /// The user saved it.
     pub saved: bool,
     /// It is pinned to the channel.
@@ -680,6 +1027,35 @@ pub struct PostRow {
     pub replies: i32,
     /// When the newest of them was written, in milliseconds since 1970, or 0.
     pub last_reply_at: i64,
+}
+
+/// What a reply that shows in the channel answers.
+#[derive(Clone, Debug)]
+pub struct ReplyTo {
+    /// Who wrote it.
+    pub author: String,
+    /// Its text on one line. Empty when it is only files or cards.
+    pub text: String,
+}
+
+/// What reporting a message to the content reviewers asks.
+#[derive(Clone, Debug)]
+pub struct FlagForm {
+    /// The reasons to choose from.
+    pub reasons: Vec<String>,
+    /// A comment has to be written.
+    pub comment_required: bool,
+}
+
+/// What a message said before it was edited, or says now.
+#[derive(Clone, Debug)]
+pub struct Version {
+    /// When it was written so, in milliseconds since 1970.
+    pub at: i64,
+    /// The text.
+    pub blocks: Vec<RichBlock>,
+    /// The text as it was written, in Markdown.
+    pub source: String,
 }
 
 /// One paragraph-like part of a message.
@@ -827,6 +1203,8 @@ pub struct FoundFile {
     pub name: String,
     /// In bytes.
     pub size: i64,
+    /// What it is, by its name.
+    pub kind: FileKind,
     /// What to show of it, when it is a picture.
     pub image: Option<ImageTile>,
     /// The message it is in.
@@ -837,6 +1215,27 @@ pub struct FoundFile {
     pub author: String,
     /// When, in milliseconds since 1970.
     pub at: i64,
+}
+
+/// The kinds of file a list can be narrowed to, as in Mattermost.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum FileKind {
+    /// Text to read.
+    Document,
+    /// A table.
+    Spreadsheet,
+    /// Slides.
+    Presentation,
+    /// Text for a computer.
+    Code,
+    /// A picture.
+    Image,
+    /// Sound.
+    Audio,
+    /// A film.
+    Video,
+    /// Anything else.
+    Other,
 }
 
 /// A box an integration puts under a message.
@@ -858,6 +1257,8 @@ pub struct Card {
     pub text: Vec<RichBlock>,
     /// Its facts.
     pub fields: Vec<CardField>,
+    /// Its buttons and menus.
+    pub actions: Vec<CardAction>,
     /// The small line at its end, or empty.
     pub footer: String,
     /// Its picture.
@@ -904,11 +1305,24 @@ pub enum Preview {
     },
 }
 
+/// The only place a message can be forwarded to, when it is not public: nobody
+/// else could open it.
+#[derive(Clone, Debug)]
+pub struct ForwardHome {
+    /// Where the message is.
+    pub channel: ChannelRow,
+    /// Why it stays there.
+    pub reason: String,
+}
+
 /// What to do with a link someone tapped.
 #[derive(Clone, Debug)]
 pub enum LinkStep {
     /// Open it outside Matty.
-    Outside,
+    Outside {
+        /// Ask first: it is no web page, so it may start another app.
+        ask: bool,
+    },
     /// Search for a hashtag.
     Search {
         /// What to search for.

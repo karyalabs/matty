@@ -4,6 +4,8 @@
 // ignore_for_file: invalid_use_of_internal_member, unused_import, unnecessary_import
 
 import '../frb_generated.dart';
+import 'commands.dart';
+import 'integrations.dart';
 
 import 'package:flutter_rust_bridge/flutter_rust_bridge_for_generated.dart';
 
@@ -64,6 +66,10 @@ Future<void> closeChannel({required String channelId}) =>
 /// Loads messages from before the oldest one of an open channel.
 Future<void> loadOlder({required String channelId}) =>
     RustLib.instance.api.crateApiActionsLoadOlder(channelId: channelId);
+
+/// Loads replies from before the oldest one of an open thread.
+Future<void> loadOlderReplies({required String rootId}) =>
+    RustLib.instance.api.crateApiActionsLoadOlderReplies(rootId: rootId);
 
 /// Loads messages from after the newest one shown, when there are any.
 Future<void> loadNewer({required String channelId}) =>
@@ -152,6 +158,62 @@ Future<void> convertChannel({
 Future<void> loadPinned({required String channelId}) =>
     RustLib.instance.api.crateApiActionsLoadPinned(channelId: channelId);
 
+/// What is wrong with a bookmark as written. `link` is null for a file.
+BookmarkProblem? bookmarkProblem({required String name, String? link}) =>
+    RustLib.instance.api.crateApiActionsBookmarkProblem(name: name, link: link);
+
+/// Adds a link to a channel's bookmarks, or changes the bookmark
+/// `bookmark_id`. `link` is empty for a file's, and `emoji` is a name.
+Future<void> saveBookmark({
+  required String channelId,
+  String? bookmarkId,
+  required String name,
+  required String link,
+  required String emoji,
+}) => RustLib.instance.api.crateApiActionsSaveBookmark(
+  channelId: channelId,
+  bookmarkId: bookmarkId,
+  name: name,
+  link: link,
+  emoji: emoji,
+);
+
+/// Uploads the file at `path` and adds it to a channel's bookmarks. False when
+/// the phone cannot read it.
+Future<bool> addBookmarkFile({
+  required String channelId,
+  required String path,
+  required String fileName,
+  required String name,
+  required String emoji,
+}) => RustLib.instance.api.crateApiActionsAddBookmarkFile(
+  channelId: channelId,
+  path: path,
+  fileName: fileName,
+  name: name,
+  emoji: emoji,
+);
+
+/// Takes a bookmark off a channel, for everyone.
+Future<void> deleteBookmark({
+  required String channelId,
+  required String bookmarkId,
+}) => RustLib.instance.api.crateApiActionsDeleteBookmark(
+  channelId: channelId,
+  bookmarkId: bookmarkId,
+);
+
+/// Moves a bookmark to `index`, counted without it.
+Future<void> moveBookmark({
+  required String channelId,
+  required String bookmarkId,
+  required int index,
+}) => RustLib.instance.api.crateApiActionsMoveBookmark(
+  channelId: channelId,
+  bookmarkId: bookmarkId,
+  index: index,
+);
+
 /// Loads a channel's newest files, which arrive as `CoreEvent::Files`.
 Future<void> loadFiles({required String channelId}) =>
     RustLib.instance.api.crateApiActionsLoadFiles(channelId: channelId);
@@ -163,6 +225,10 @@ Future<void> leaveChannel({required String channelId}) =>
 /// Loads who is in a channel, which arrives as `CoreEvent::Members`.
 Future<void> loadMembers({required String channelId}) =>
     RustLib.instance.api.crateApiActionsLoadMembers(channelId: channelId);
+
+/// Loads older threads the user follows. `CoreEvent::Activity` brings them.
+Future<void> loadOlderThreads() =>
+    RustLib.instance.api.crateApiActionsLoadOlderThreads();
 
 /// Loads who can be added to a channel, which arrives as `CoreEvent::Addable`.
 Future<void> findAddable({required String channelId}) =>
@@ -184,6 +250,18 @@ Future<void> removeMember({
 }) => RustLib.instance.api.crateApiActionsRemoveMember(
   channelId: channelId,
   userId: userId,
+);
+
+/// Makes someone an admin of a channel, or no longer one. Its members are sent
+/// again after that.
+Future<void> setChannelAdmin({
+  required String channelId,
+  required String userId,
+  required bool admin,
+}) => RustLib.instance.api.crateApiActionsSetChannelAdmin(
+  channelId: channelId,
+  userId: userId,
+  admin: admin,
 );
 
 /// Starts sending a thread's messages, and marks it read.
@@ -208,12 +286,50 @@ Future<void> sendMessage({
   fileIds: fileIds,
 );
 
+/// What reporting a message in the open team asks, or null when the server
+/// takes no reports there.
+FlagForm? flagForm() => RustLib.instance.api.crateApiActionsFlagForm();
+
+/// Reports a message to the team's content reviewers, for one of the reasons
+/// of [`flag_form`].
+Future<void> flagMessage({
+  required String postId,
+  required String reason,
+  required String comment,
+}) => RustLib.instance.api.crateApiActionsFlagMessage(
+  postId: postId,
+  reason: reason,
+  comment: comment,
+);
+
+/// Where a message has to stay when it is forwarded, or null when it can go
+/// anywhere.
+ForwardHome? forwardHome({required String postId}) =>
+    RustLib.instance.api.crateApiActionsForwardHome(postId: postId);
+
+/// Sends a message to a channel as a quote, under a comment, which can be
+/// empty.
+Future<void> forwardMessage({
+  required String postId,
+  required String channelId,
+  required String comment,
+}) => RustLib.instance.api.crateApiActionsForwardMessage(
+  postId: postId,
+  channelId: channelId,
+  comment: comment,
+);
+
 /// Changes a message's text. The row changes once the server has it.
 Future<void> editMessage({required String postId, required String message}) =>
     RustLib.instance.api.crateApiActionsEditMessage(
       postId: postId,
       message: message,
     );
+
+/// Loads what one of the user's messages said before it was edited, which
+/// arrives as `CoreEvent::Versions`. `edit_message` brings one back.
+Future<void> loadVersions({required String postId}) =>
+    RustLib.instance.api.crateApiActionsLoadVersions(postId: postId);
 
 /// Deletes a message and its replies, or drops one that was not sent.
 Future<void> deleteMessage({required String postId}) =>
@@ -258,15 +374,18 @@ Future<void> followThread({required String rootId, required bool follow}) =>
       follow: follow,
     );
 
-/// Keeps what the user has written so far. Empty text drops the draft.
+/// Keeps what the user has written so far, with the ids of the files that go
+/// with it. Without either there is no draft.
 Future<void> saveDraft({
   required String channelId,
   required String rootId,
   required String text,
+  required List<String> fileIds,
 }) => RustLib.instance.api.crateApiActionsSaveDraft(
   channelId: channelId,
   rootId: rootId,
   text: text,
+  fileIds: fileIds,
 );
 
 /// Asks for everyone the user can write to, who arrive as

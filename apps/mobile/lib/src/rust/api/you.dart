@@ -47,6 +47,14 @@ Future<void> setPicture({required List<int> bytes, required String name}) =>
 /// Goes back to the picture the server makes.
 Future<void> removePicture() => RustLib.instance.api.crateApiYouRemovePicture();
 
+/// Changes what notifies the user.
+Future<void> changeMyNotify({required MyNotifyChange change}) =>
+    RustLib.instance.api.crateApiYouChangeMyNotify(change: change);
+
+/// Changes how the user wants things shown, on their other devices too.
+Future<void> changeDisplay({required DisplayChange change}) =>
+    RustLib.instance.api.crateApiYouChangeDisplay(change: change);
+
 /// What the server asks of a new password.
 PasswordRules passwordRules() =>
     RustLib.instance.api.crateApiYouPasswordRules();
@@ -79,3 +87,28 @@ Future<void> loadDevices() => RustLib.instance.api.crateApiYouLoadDevices();
 /// one it ends as when the server ends the session.
 Future<void> signOutDevice({required String id}) =>
     RustLib.instance.api.crateApiYouSignOutDevice(id: id);
+
+/// Asks for a new key for an authenticator app, which `CoreEvent::MfaKey`
+/// answers. It counts once `set_mfa` confirms it with a code.
+Future<void> newMfaKey() => RustLib.instance.api.crateApiYouNewMfaKey();
+
+/// Turns multi-factor authentication on, with a code from the app that has the
+/// new key, or off. `CoreEvent::MfaChanged` answers.
+Future<void> setMfa({required bool on_, required String code}) =>
+    RustLib.instance.api.crateApiYouSetMfa(on_: on_, code: code);
+
+/// Asks for the user's personal access tokens, which `CoreEvent::Tokens`
+/// answers, as it does the changes to them.
+Future<void> loadTokens() => RustLib.instance.api.crateApiYouLoadTokens();
+
+/// Makes a token. `description` says what it is for.
+Future<void> createToken({required String description}) =>
+    RustLib.instance.api.crateApiYouCreateToken(description: description);
+
+/// Turns a token on or off.
+Future<void> setTokenActive({required String id, required bool active}) =>
+    RustLib.instance.api.crateApiYouSetTokenActive(id: id, active: active);
+
+/// Deletes a token.
+Future<void> deleteToken({required String id}) =>
+    RustLib.instance.api.crateApiYouDeleteToken(id: id);

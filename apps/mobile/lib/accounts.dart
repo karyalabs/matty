@@ -25,6 +25,9 @@ class SavedAccount(
   /// The team shown last.
   var String team = '',
 
+  /// What the user searched for, last first.
+  var List<String> searches = const [],
+
   /// The server ended the session, so the user has to sign in again.
   var bool expired = false,
 }) {
@@ -67,13 +70,21 @@ class Accounts {
     if (kept case {'accounts': final List<Object?> accounts}) {
       all = [
         for (final kept in accounts)
-          if (kept case {
-            'account': final String account,
-            'team': final String team,
-            'expired': final bool expired,
-          })
+          if (kept
+              case {
+                    'account': final String account,
+                    'team': final String team,
+                    'expired': final bool expired,
+                  } &&
+                  final Map<String, Object?> kept)
             if (rust.accountInfo(account: account) case final info?)
-              SavedAccount(account, info, team: team, expired: expired),
+              SavedAccount(
+                account,
+                info,
+                team: team,
+                searches: [...?(kept['searches'] as List<Object?>?)?.whereType()],
+                expired: expired,
+              ),
       ];
     }
     if (kept case {'ending': final Map<String, Object?> ending}) {
@@ -100,8 +111,8 @@ class Accounts {
   /// Whether the phone kept it.
   Future<bool> save() async {
     final accounts = [
-      for (final SavedAccount(:account, :team, :expired) in all)
-        {'account': account, 'team': team, 'expired': expired},
+      for (final SavedAccount(:account, :team, :searches, :expired) in all)
+        {'account': account, 'team': team, 'searches': searches, 'expired': expired},
     ];
     final ending = _ending.map((account, since) => MapEntry(account, since.millisecondsSinceEpoch));
     try {

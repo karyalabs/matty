@@ -99,6 +99,59 @@ String? presenceWord(Presence? presence) => switch (presence) {
   null => null,
 };
 
+/// What a part of a list is about, and what can be done with all of it.
+class const ListHeading(final String text, {super.key, final Widget? end}) extends StatelessWidget {
+  @override
+  Widget build(BuildContext context) => Padding(
+    padding: end == null ? const .fromLTRB(16, 16, 16, 4) : const .only(left: 16, top: 4, right: 4),
+    child: Row(
+      children: [
+        Expanded(
+          child: Semantics(
+            header: true,
+            child: Text(
+              text,
+              style: TextTheme.of(context).labelLarge!
+                  .copyWith(color: ColorScheme.of(context).onSurfaceVariant),
+            ),
+          ),
+        ),
+        ?end,
+      ],
+    ),
+  );
+}
+
+/// The end of a list that goes on. It asks for more when it comes on screen.
+class const MoreRow({
+  super.key,
+  required final VoidCallback onMore,
+
+  /// More could not be loaded.
+  final bool failed = false,
+}) extends StatefulWidget {
+  @override
+  State<MoreRow> createState() => _MoreRowState();
+}
+
+class _MoreRowState extends State<MoreRow> {
+  @override
+  void initState() {
+    super.initState();
+    if (!widget.failed) widget.onMore();
+  }
+
+  @override
+  Widget build(BuildContext context) => ConstrainedBox(
+    constraints: const BoxConstraints(minHeight: 60),
+    child: Center(
+      child: widget.failed
+          ? TextButton(onPressed: widget.onMore, child: const Text('Couldn’t load more. Try again'))
+          : const CircularProgressIndicator.adaptive(),
+    ),
+  );
+}
+
 /// The box at the top of a list that narrows it.
 class const SearchBox(
   final String hint, {
@@ -107,7 +160,10 @@ class const SearchBox(
 
   /// Told what is written when the user presses Search.
   final ValueChanged<String>? onSearch,
-  final String initial = '',
+
+  /// Holds what is written, for a screen that writes in it too.
+  final TextEditingController? controller,
+  final FocusNode? focusNode,
   final bool autofocus = false,
 }) extends StatefulWidget {
   @override
@@ -115,7 +171,7 @@ class const SearchBox(
 }
 
 class _SearchBoxState extends State<SearchBox> {
-  late final _text = TextEditingController(text: widget.initial);
+  late final _text = widget.controller ?? TextEditingController();
 
   @override
   void initState() {
@@ -125,7 +181,7 @@ class _SearchBoxState extends State<SearchBox> {
 
   @override
   void dispose() {
-    _text.dispose();
+    if (widget.controller == null) _text.dispose();
     super.dispose();
   }
 
@@ -136,6 +192,7 @@ class _SearchBoxState extends State<SearchBox> {
       padding: const .fromLTRB(16, 4, 16, 8),
       child: TextField(
         controller: _text,
+        focusNode: widget.focusNode,
         autofocus: widget.autofocus,
         textInputAction: .search,
         onSubmitted: (text) => widget.onSearch?.call(text.trim()),
@@ -343,6 +400,52 @@ class const BarButton(final String label, {super.key, required final VoidCallbac
   );
 }
 
+/// A line of settings: what it is, and how it is set.
+class const SettingRow(
+  final IconData icon,
+  final String label, {
+  super.key,
+  final String? value,
+  final VoidCallback? onTap,
+}) extends StatelessWidget {
+  @override
+  Widget build(BuildContext context) {
+    final quiet = ColorScheme.of(context).onSurfaceVariant;
+    final text = TextTheme.of(context);
+    return Semantics(
+      container: true,
+      button: onTap != null,
+      child: InkWell(
+        onTap: onTap,
+        child: Container(
+          constraints: const BoxConstraints(minHeight: 52),
+          padding: const .symmetric(horizontal: 16, vertical: 8),
+          child: Row(
+            spacing: 12,
+            children: [
+              Icon(icon, size: 20, color: quiet),
+              Expanded(
+                // The value goes below its label when both do not fit.
+                child: Wrap(
+                  alignment: .spaceBetween,
+                  crossAxisAlignment: .center,
+                  spacing: 12,
+                  children: [
+                    Text(label, style: text.bodyLarge),
+                    if (value case final value?)
+                      Text(value, style: text.bodyMedium!.copyWith(color: quiet)),
+                  ],
+                ),
+              ),
+              if (onTap != null) Icon(LucideIcons.chevronRight, size: 18, color: quiet),
+            ],
+          ),
+        ),
+      ),
+    );
+  }
+}
+
 /// The line under a screen's title.
 class const BarLine({super.key}) extends StatelessWidget implements PreferredSizeWidget {
   @override
@@ -424,28 +527,40 @@ Future<DateTime?> pickTime(BuildContext context, {required String title}) {
     isScrollControlled: true,
     useSafeArea: true,
     sheetAnimationStyle: MediaQuery.reduceMotionOf(context) ? .noAnimation : null,
-    builder: (context) => SafeArea(
-      child: SingleChildScrollView(
-        padding: const .fromLTRB(20, 20, 20, 16),
-        child: Column(
-          mainAxisSize: .min,
-          crossAxisAlignment: .stretch,
-          children: [
-            Semantics(header: true, child: Text(title, style: TextTheme.of(context).titleMedium)),
-            SizedBox(
-              height: 216,
-              child: CupertinoDatePicker(
-                initialDateTime: at,
-                minimumDate: now,
-                maximumDate: now.add(const Duration(days: 365)),
-                use24hFormat: MediaQuery.alwaysUse24HourFormatOf(context),
-                onDateTimeChanged: (value) => at = value,
-              ),
-            ),
-            const SizedBox(height: 12),
-            FilledButton(onPressed: () => Navigator.pop(context, at), child: const Text('Done')),
-          ],
-        ),
+    builder: (context) => PickerSheet(
+      title: title,
+      picker: CupertinoDatePicker(
+        initialDateTime: at,
+        minimumDate: now,
+        maximumDate: now.add(const Duration(days: 365)),
+        use24hFormat: MediaQuery.alwaysUse24HourFormatOf(context),
+        onDateTimeChanged: (value) => at = value,
+      ),
+      onDone: () => Navigator.pop(context, at),
+    ),
+  );
+}
+
+/// A sheet with iOS's wheels to pick a day or a time.
+class const PickerSheet({
+  super.key,
+  required final String title,
+  required final Widget picker,
+  required final VoidCallback onDone,
+}) extends StatelessWidget {
+  @override
+  Widget build(BuildContext context) => SafeArea(
+    child: SingleChildScrollView(
+      padding: const .fromLTRB(20, 20, 20, 16),
+      child: Column(
+        mainAxisSize: .min,
+        crossAxisAlignment: .stretch,
+        children: [
+          Semantics(header: true, child: Text(title, style: TextTheme.of(context).titleMedium)),
+          SizedBox(height: 216, child: picker),
+          const SizedBox(height: 12),
+          FilledButton(onPressed: onDone, child: const Text('Done')),
+        ],
       ),
     ),
   );

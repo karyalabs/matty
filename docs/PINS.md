@@ -7,7 +7,7 @@ silently**: a pin change is its own pull request that updates this table.
 
 | Dependency | Pin | Source of truth | Checked |
 | --- | --- | --- | --- |
-| Rust toolchain | 1.100.1 (`rust-toolchain.toml`; MSRV 1.100) | gpuicn `release-pins.toml` `[rust]` | 2026-12-09, Claude for Arya |
+| Rust toolchain | 1.101.0 (`rust-toolchain.toml`; MSRV 1.100) | gpuicn `release-pins.toml` `[rust]` | 2026-12-25, Claude for Arya |
 | gpuicn | `=0.17.0` (tag `v0.17.0`), crate mode, `syntect` on native | crates.io `gpuicn` | 2026-12-24, release automation |
 | GPUI Kit | `gpui-kit =1.1.0` (`69b14e8`), features `gpui-pre` (Kit's name for "use GPUI"; it pulls the official crates), `x11` and `component` | gpuicn `release-pins.toml` `[gpui_kit]` | 2026-12-21, Claude for Arya |
 | GPUI runtime | `gpui_platform =0.3.0` (official GPUI, zed-industries/gpui tag `v0.3.0`, `531fd5d`) | gpuicn `release-pins.toml` `[gpui]` | 2026-12-16, Claude for Arya |
@@ -126,7 +126,8 @@ the fix.
 1. Read the gpuicn release notes and its `release-pins.toml` for the new
    release.
 2. Update `[workspace.dependencies]` in `Cargo.toml`, `rust-toolchain.toml`
-   and the CI toolchain together, then this table with the date and who
+   and the CI toolchain together, for gpuicn the version in
+   `crates/matty-app/gpuicn.toml` too, then this table with the date and who
    checked.
 3. For a GPUI bump, check out the new upstream tag in a clean directory.
    Apply the series with `git apply --index` in manifest order. Review each

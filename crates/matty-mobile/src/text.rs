@@ -49,33 +49,45 @@ pub fn emoji(name: &str) -> Option<&'static str> {
         .copied()
 }
 
-/// Parses `message`, marking what mentions the user by `keys`. `groups` are the
-/// names of all groups in lowercase, and `is_custom` knows the server's own
-/// emoji. `picture` finds the one at an address, for the size the message asks
-/// for; without one its description shows.
+/// What the words of a message can mean on the server it is on.
+pub struct Known<'a> {
+    /// What mentions the user.
+    pub keys: &'a MentionKeys,
+    /// The names of all groups in lowercase.
+    pub groups: &'a HashSet<String>,
+    /// Whether the server has its own emoji of that name.
+    pub is_custom: &'a dyn Fn(&str) -> bool,
+    /// What the channel with that name in its address is called.
+    pub channel: &'a dyn Fn(&str) -> Option<String>,
+    /// Whether `:)` is an emoji, which the user can turn off.
+    pub emoticons: bool,
+}
+
+/// Parses `message` as the desktop app does. `picture` finds the one at an
+/// address, for the size the message asks for; without one its description
+/// shows.
 pub fn blocks(
     message: &str,
-    keys: &MentionKeys,
-    groups: &HashSet<String>,
-    is_custom: &dyn Fn(&str) -> bool,
+    known: &Known<'_>,
     picture: &dyn Fn(&str, Option<&ImageDimensions>) -> Option<ImageTile>,
 ) -> Vec<RichBlock> {
     let (message, sizes) = matty_markdown::image_dimensions(message);
-    let message = message.as_str();
-    let is_emoji = |name: &str| emoji(name).is_some() || is_custom(name);
-    let marks: Vec<String> = keys.marks().cloned().collect();
-    let document = if marks.is_empty() {
-        matty_markdown::parse_with(message, &is_emoji)
-    } else {
-        // Mentions become links first, so a word inside one is left alone.
-        let source = matty_markdown::link_entities_in_source(message, &is_emoji);
-        let source = matty_markdown::mark_words_in_source(&source, &marks);
-        matty_markdown::parse_with(&source, &is_emoji)
-    };
+    let source = matty_markdown::rewrite_source(
+        &message,
+        known.emoticons,
+        &|name| emoji(name).is_some() || (known.is_custom)(name),
+        &|_| None,
+        &|_| None,
+        &[],
+    );
+    let source = matty_markdown::resolve_channel_links(&source, known.channel);
+    let marks: Vec<String> = known.keys.marks().cloned().collect();
+    let source = matty_markdown::mark_words_in_source(&source, &marks);
+    let document = matty_markdown::parse_source(&source);
     let mut blocks = Vec::new();
     let reader = Reader {
-        keys,
-        groups,
+        keys: known.keys,
+        groups: known.groups,
         picture: &|url| picture(url, sizes.iter().find(|size| size.url == url)),
     };
     reader.push_blocks(&document.blocks, 0, &mut blocks);
@@ -384,7 +396,7 @@ pub fn disguise(label: &str, url: &str) -> Option<Disguise> {
 
 /// `url` when a tap may open it: a web page, an email or a phone number. Anyone can write a
 /// link, and other schemes can act inside other apps on the phone.
-fn openable(url: &str) -> Option<String> {
+pub fn openable(url: &str) -> Option<String> {
     let (scheme, _) = url.split_once(':')?;
     ["http", "https", "mailto", "tel"]
         .iter()

@@ -17,16 +17,13 @@ import 'src/rust/api/rows.dart';
 class const ThreadsScreen({super.key}) extends StatelessWidget {
   @override
   Widget build(BuildContext context) {
-    final rows = Core.of(context).activity.where((row) => row.inThread).toList();
+    final core = Core.of(context);
+    final rows = core.activity.where((row) => row.inThread).toList();
     return Scaffold(
       appBar: AppBar(titleSpacing: 0, title: const Text('Threads'), bottom: const BarLine()),
       body: rows.isEmpty
           ? const EmptyNote('Threads you follow will be listed here.')
-          : ListView.separated(
-              itemCount: rows.length,
-              separatorBuilder: (_, _) => const Divider(),
-              itemBuilder: (context, index) => ActivityTile(rows[index]),
-            ),
+          : ActivityList(rows, older: core.olderThreads),
     );
   }
 }
@@ -145,6 +142,8 @@ class const SearchScreen(final String terms, {super.key}) extends StatefulWidget
 }
 
 class _SearchScreenState extends State<SearchScreen> {
+  late final _box = TextEditingController(text: widget.terms);
+  final _focus = FocusNode();
   late String _terms = widget.terms;
   _Find _find = .messages;
 
@@ -159,11 +158,33 @@ class _SearchScreenState extends State<SearchScreen> {
   }
 
   void _search(String terms) {
-    if (terms.isEmpty) return;
     _terms = terms;
+    if (terms.isEmpty) return;
     _page = 0;
     _askedAt = -1;
+    Core.read(context).rememberSearch(terms);
     _ask();
+  }
+
+  /// Puts [text] in the box, and searches for it when it is [whole].
+  void _write(String text, {bool whole = false}) {
+    _box.value = TextEditingValue(
+      text: text,
+      selection: .collapsed(offset: text.length),
+    );
+    if (whole) {
+      _focus.unfocus();
+      setState(() => _search(text));
+    } else {
+      _focus.requestFocus();
+    }
+  }
+
+  @override
+  void dispose() {
+    _box.dispose();
+    _focus.dispose();
+    super.dispose();
   }
 
   void _ask() =>
@@ -184,20 +205,28 @@ class _SearchScreenState extends State<SearchScreen> {
         children: [
           SearchBox(
             'Search messages and files',
-            initial: widget.terms,
+            controller: _box,
+            focusNode: _focus,
+            autofocus: widget.terms.isEmpty,
+            onChanged: (terms) {
+              if (terms.isEmpty && _terms.isNotEmpty) setState(() => _terms = '');
+            },
             onSearch: (terms) => setState(() => _search(terms)),
           ),
-          Padding(
-            padding: const .fromLTRB(16, 0, 16, 6),
-            child: ChoiceBar(
-              _find,
-              choices: {for (final find in _Find.values) find: find.label},
-              onChanged: (find) => setState(() => _find = find),
+          if (_terms.isNotEmpty) ...[
+            Padding(
+              padding: const .fromLTRB(16, 0, 16, 6),
+              child: ChoiceBar(
+                _find,
+                choices: {for (final find in _Find.values) find: find.label},
+                onChanged: (find) => setState(() => _find = find),
+              ),
             ),
-          ),
-          const Divider(),
+            const Divider(),
+          ],
           Expanded(
             child: switch (found) {
+              _ when _terms.isEmpty => _SearchHelp(_write),
               CoreEvent_Found(:final problem?) => EmptyNote(problem),
               CoreEvent_Found(:final terms, :final files) when terms == _terms && _find == .files =>
                 files.isEmpty
@@ -229,6 +258,55 @@ class _SearchScreenState extends State<SearchScreen> {
   }
 }
 
+/// What the user searched for before, and what a search can say. [onWrite] puts
+/// it in the box.
+class const _SearchHelp(final void Function(String text, {bool whole}) onWrite)
+    extends StatelessWidget {
+  @override
+  Widget build(BuildContext context) {
+    final core = Core.of(context);
+    final text = TextTheme.of(context);
+    final searches = core.accounts.current?.searches ?? const [];
+    final today = DateTime.now().toIso8601String().substring(0, 10);
+    return ListView(
+      keyboardDismissBehavior: .onDrag,
+      padding: const .only(bottom: 16),
+      children: [
+        if (searches.isNotEmpty) ...[
+          ListHeading(
+            'Recent searches',
+            end: TextButton(onPressed: core.clearSearches, child: const Text('Clear')),
+          ),
+          for (final terms in searches)
+            ListTile(
+              minTileHeight: 52,
+              leading: const Icon(LucideIcons.history, size: 20),
+              title: Text(terms, maxLines: 2, overflow: .ellipsis),
+              onTap: () => onWrite(terms, whole: true),
+            ),
+          const Divider(),
+        ],
+        const ListHeading('Narrow a search'),
+        for (final (write, example, about) in [
+          ('from:', 'from:ada', 'Sent by someone, by their username'),
+          ('in:', 'in:design', 'Sent in one channel'),
+          ('on:', 'on:$today', 'Sent on one day'),
+          ('before:', 'before:$today', 'Sent before a day'),
+          ('after:', 'after:$today', 'Sent after a day'),
+          ('"', '"release notes"', 'With exactly these words'),
+          ('-', '-lunch', 'Without a word'),
+        ])
+          ListTile(
+            minTileHeight: 60,
+            title: Text(example, style: text.bodyLarge),
+            subtitle: Text(about),
+            onTap: () => onWrite(write),
+          ),
+      ],
+    );
+  }
+}
+
 /// Messages the user began and has not sent.
 class const DraftsScreen({super.key}) extends StatelessWidget {
   @override
@@ -244,7 +322,7 @@ class const DraftsScreen({super.key}) extends StatelessWidget {
               itemCount: rows.length,
               separatorBuilder: (_, _) => const Divider(),
               itemBuilder: (context, index) {
-                final DraftRow(:channel, :rootId, text: draft, :at) = rows[index];
+                final DraftRow(:channel, :rootId, text: draft, :files, :at) = rows[index];
                 return InkWell(
                   onTap: () => openConversation(context, channel, rootId: rootId),
                   child: Padding(
@@ -265,7 +343,22 @@ class const DraftsScreen({super.key}) extends StatelessWidget {
                             Text(Moment(at).short(context), style: quiet),
                           ],
                         ),
-                        Text(draft, maxLines: 3, overflow: .ellipsis, style: text.bodyLarge),
+                        if (draft.trim().isNotEmpty)
+                          Text(draft, maxLines: 3, overflow: .ellipsis, style: text.bodyLarge),
+                        if (files.isNotEmpty)
+                          Row(
+                            spacing: 6,
+                            children: [
+                              Icon(LucideIcons.paperclip, size: 16, color: quiet.color),
+                              Expanded(
+                                child: Text(
+                                  files.map((file) => file.name).join(', '),
+                                  overflow: .ellipsis,
+                                  style: quiet,
+                                ),
+                              ),
+                            ],
+                          ),
                       ],
                     ),
                   ),
@@ -276,47 +369,62 @@ class const DraftsScreen({super.key}) extends StatelessWidget {
   }
 }
 
-/// Who someone is and what can be done with them.
-Future<void> showPerson(BuildContext context, PersonRow person, {VoidCallback? onRemove}) =>
-    showModalBottomSheet<void>(
-      context: context,
-      useSafeArea: true,
-      isScrollControlled: true,
-      sheetAnimationStyle: MediaQuery.reduceMotionOf(context) ? .noAnimation : null,
-      builder: (sheet) => SafeArea(
-        child: SingleChildScrollView(
-          child: Column(
-            mainAxisSize: .min,
-            children: [
-              const SheetHandle(),
-              PersonTile(person),
-              const Divider(),
-              SheetAction(
-                LucideIcons.messageCircle,
-                'Message',
-                onTap: () {
-                  Navigator.pop(sheet);
-                  messagePerson(context, person.id);
-                },
-              ),
-              if (onRemove != null)
-                SheetAction(
-                  LucideIcons.userMinus,
-                  'Remove from channel',
-                  danger: true,
-                  onTap: () {
-                    Navigator.pop(sheet);
-                    onRemove();
-                  },
-                ),
-            ],
+/// Who someone is and what can be done with them. [onAdmin] makes them an admin
+/// of the channel they are listed in, or no longer one.
+Future<void> showPerson(
+  BuildContext context,
+  PersonRow person, {
+  VoidCallback? onAdmin,
+  VoidCallback? onRemove,
+}) => showModalBottomSheet<void>(
+  context: context,
+  useSafeArea: true,
+  isScrollControlled: true,
+  sheetAnimationStyle: MediaQuery.reduceMotionOf(context) ? .noAnimation : null,
+  builder: (sheet) => SafeArea(
+    child: SingleChildScrollView(
+      child: Column(
+        mainAxisSize: .min,
+        children: [
+          const SheetHandle(),
+          PersonTile(person),
+          const Divider(),
+          SheetAction(
+            LucideIcons.messageCircle,
+            'Message',
+            onTap: () {
+              Navigator.pop(sheet);
+              messagePerson(context, person.id);
+            },
           ),
-        ),
+          if (onAdmin != null)
+            SheetAction(
+              person.admin ? LucideIcons.shieldOff : LucideIcons.shield,
+              person.admin ? 'Remove as channel admin' : 'Make channel admin',
+              onTap: () {
+                Navigator.pop(sheet);
+                onAdmin();
+              },
+            ),
+          if (onRemove != null)
+            SheetAction(
+              LucideIcons.userMinus,
+              'Remove from channel',
+              danger: true,
+              onTap: () {
+                Navigator.pop(sheet);
+                onRemove();
+              },
+            ),
+        ],
       ),
-    );
+    ),
+  ),
+);
 
-/// Opens the direct message with someone, which the server may have to make.
-Future<void> messagePerson(BuildContext context, String userId, {bool replace = false}) async {
+/// The direct message with someone, which the server may have to make. Null
+/// when it does not.
+Future<ChannelRow?> directWith(BuildContext context, String userId) async {
   final core = Core.read(context);
   var channel = rust.messagePerson(userId: userId);
   if (channel == null) {
@@ -327,7 +435,13 @@ Future<void> messagePerson(BuildContext context, String userId, {bool replace = 
     await core.until(() => channel != null, const Duration(seconds: 10));
     await opened.cancel();
   }
-  if (channel case final channel? when context.mounted) {
+  return channel;
+}
+
+/// Opens the direct message with someone.
+Future<void> messagePerson(BuildContext context, String userId, {bool replace = false}) async {
+  final channel = await directWith(context, userId);
+  if (channel != null && context.mounted) {
     await openConversation(context, channel, replace: replace);
   }
 }

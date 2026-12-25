@@ -1,6 +1,7 @@
 import 'dart:io';
 
-import 'package:file_selector/file_selector.dart';
+import 'package:file_selector/file_selector.dart' hide openFile;
+import 'package:file_selector/file_selector.dart' as selector show openFile;
 import 'package:flutter/services.dart';
 import 'package:image_picker/image_picker.dart';
 import 'package:lucide_icons_flutter/lucide_icons.dart';
@@ -12,6 +13,7 @@ import 'package:url_launcher/url_launcher.dart';
 import 'conversation.dart';
 import 'core.dart';
 import 'dates.dart';
+import 'integrations.dart';
 import 'links.dart';
 import 'message.dart';
 import 'parts.dart';
@@ -19,39 +21,64 @@ import 'src/rust/api/rows.dart';
 
 enum _Source { photos, camera, files }
 
+/// A file on the phone.
+typedef PickedFile = ({String path, String name});
+
 /// Asks where from, and adds what the user picks to the message being written.
 Future<void> attachFiles(BuildContext context, String channelId, String rootId) async {
   final core = Core.read(context);
+  final picked = await _pick(context, title: 'Attach', many: true);
+  // Another account may have opened meanwhile.
+  if (!context.mounted) return;
+  for (final (file, :named) in picked) {
+    final name = named ? file.name : _nameFor(file.name, core.attached(channelId, rootId));
+    core.attach(channelId, rootId, path: file.path, name: name);
+  }
+}
+
+/// Asks for one file, and where from.
+Future<PickedFile?> pickFile(BuildContext context) async {
+  final picked = await _pick(context, title: 'Add a file', many: false);
+  if (picked.isEmpty) return null;
+  final (file, :named) = picked.first;
+  return (path: file.path, name: named ? file.name : _nameFor(file.name, const []));
+}
+
+/// What the user picks, and whether the phone knows its name.
+Future<List<(XFile, {bool named})>> _pick(
+  BuildContext context, {
+  required String title,
+  required bool many,
+}) async {
+  final core = Core.read(context);
   final source = await pickOne(
     context,
-    title: 'Attach',
+    title: title,
     choices: const [
       (_Source.photos, 'Photos and videos'),
       (_Source.camera, 'Take a photo'),
       (_Source.files, 'Files'),
     ],
   );
-  if (source == null) return;
+  // Phones have to be told that any file will do.
+  const any = [
+    XTypeGroup(uniformTypeIdentifiers: ['public.item'], mimeTypes: ['*/*']),
+  ];
   try {
-    final picked = switch (source) {
-      .photos => await ImagePicker().pickMultipleMedia(requestFullMetadata: false),
+    final files = switch (source) {
+      null => const <XFile>[],
+      .photos when many => await ImagePicker().pickMultipleMedia(requestFullMetadata: false),
+      .photos => [?await ImagePicker().pickMedia(requestFullMetadata: false)],
       .camera => [?await ImagePicker().pickImage(source: .camera, requestFullMetadata: false)],
-      // An iPhone has to be told that any file will do.
-      .files => await openFiles(
-        acceptedTypeGroups: const [
-          XTypeGroup(uniformTypeIdentifiers: ['public.item']),
-        ],
-      ),
+      .files when many => await openFiles(acceptedTypeGroups: any),
+      .files => [?await selector.openFile(acceptedTypeGroups: any)],
     };
-    for (final file in picked) {
-      // An iPhone does not say what a photo is called.
-      final name = file.name.startsWith('image_picker')
-          ? _nameFor(file.name, core.attached(channelId, rootId))
-          : file.name;
-      core.attach(channelId, rootId, path: file.path, name: name);
-    }
+    return [
+      for (final file in files) (file, named: source == .files || !_nameless.hasMatch(file.name)),
+    ];
   } on PlatformException catch (error) {
     core.failures.add(cannotPick(error));
+    return const [];
   }
 }
 
@@ -59,6 +86,9 @@ Future<void> attachFiles(BuildContext context, String channelId, String rootId) 
 String cannotPick(PlatformException error) => error.code == 'camera_access_denied'
     ? 'Matty may not use the camera. You can change that in your phone’s settings.'
     : 'Your phone could not open that.';
+
+/// What phones call a photo that has no name.
+final _nameless = RegExp(r'^(image_picker.*|\d+|[\da-f-]{36})\.\w+$');
 
 /// `Photo.jpg`, or `Photo 2.jpg` beside another.
 String _nameFor(String name, List<Attachment> others) {
@@ -69,7 +99,7 @@ String _nameFor(String name, List<Attachment> others) {
 }
 
 /// Opens a file in the phone's own viewer, after fetching it.
-Future<void> _openFile(BuildContext context, String id, String name) async {
+Future<void> openFile(BuildContext context, String id, String name) async {
   final core = Core.read(context);
   final path = await core.download(id, name);
   // Whoever left the screen while it came does not want it anymore.
@@ -100,7 +130,8 @@ String _size(int bytes) => switch (bytes) {
   _ => '${(bytes / (1000 * 1000 * 1000)).toStringAsFixed(1)} GB',
 };
 
-IconData _icon(String name) => switch (name.split('.').last.toLowerCase()) {
+/// What stands for a file of that name.
+IconData fileIcon(String name) => switch (name.split('.').last.toLowerCase()) {
   'jpg' || 'jpeg' || 'png' || 'gif' || 'webp' || 'heic' || 'svg' => LucideIcons.fileImage,
   'mp4' || 'mov' || 'webm' || 'mkv' => LucideIcons.fileVideoCamera,
   'mp3' || 'm4a' || 'wav' || 'ogg' || 'flac' => LucideIcons.fileHeadphone,
@@ -132,13 +163,17 @@ class const AttachedFiles(
   required final ValueChanged<Attachment> onDetach,
 }) extends StatelessWidget {
   @override
-  Widget build(BuildContext context) => SingleChildScrollView(
-    scrollDirection: .horizontal,
-    padding: const .fromLTRB(10, 0, 10, 8),
-    child: Row(
-      crossAxisAlignment: .start,
-      spacing: 8,
-      children: [for (final file in files) _file(context, file)],
+  Widget build(BuildContext context) => Align(
+    alignment: .centerStart,
+    heightFactor: 1,
+    child: SingleChildScrollView(
+      scrollDirection: .horizontal,
+      padding: const .fromLTRB(10, 0, 10, 8),
+      child: Row(
+        crossAxisAlignment: .start,
+        spacing: 8,
+        children: [for (final file in files) _file(context, file)],
+      ),
     ),
   );
 
@@ -166,15 +201,26 @@ class const AttachedFiles(
                   child: file.isPicture
                       ? ClipRSuperellipse(
                           borderRadius: const .all(.circular(6)),
-                          child: Image.file(
-                            File(file.path),
-                            fit: .cover,
-                            cacheWidth: 160,
-                            excludeFromSemantics: true,
-                            errorBuilder: (_, _, _) => const Icon(LucideIcons.fileImage),
-                          ),
+                          child: switch (file.image) {
+                            null => Image.file(
+                              File(file.path),
+                              fit: .cover,
+                              cacheWidth: 160,
+                              excludeFromSemantics: true,
+                              errorBuilder: (_, _, _) => const Icon(LucideIcons.fileImage),
+                            ),
+                            final image => switch (Core.of(context).image(image)) {
+                              null => const Icon(LucideIcons.fileImage),
+                              final bytes => Image.memory(
+                                bytes,
+                                fit: .cover,
+                                cacheWidth: 160,
+                                excludeFromSemantics: true,
+                              ),
+                            },
+                          },
                         )
-                      : Icon(_icon(file.name), color: colors.onSurfaceVariant),
+                      : Icon(fileIcon(file.name), color: colors.onSurfaceVariant),
                 ),
               ),
               Expanded(
@@ -237,7 +283,7 @@ class const AttachedFile(final FileRow file, {super.key}) extends StatelessWidge
         button: true,
         child: InkWell(
           customBorder: _box,
-          onTap: () => _openFile(context, file.id, file.name),
+          onTap: () => openFile(context, file.id, file.name),
           child: Ink(
             decoration: ShapeDecoration(
               shape: _box.copyWith(side: BorderSide(color: colors.outlineVariant)),
@@ -246,7 +292,7 @@ class const AttachedFile(final FileRow file, {super.key}) extends StatelessWidge
             child: Row(
               spacing: 12,
               children: [
-                Icon(_icon(file.name), color: colors.onSurfaceVariant),
+                Icon(fileIcon(file.name), color: colors.onSurfaceVariant),
                 Expanded(
                   child: Column(
                     crossAxisAlignment: .start,
@@ -279,10 +325,58 @@ class const FileList(
 
   /// Says which channel each is in.
   final bool withChannel = false,
-}) extends StatelessWidget {
-  void _open(BuildContext context, FoundFile file) {
+}) extends StatefulWidget {
+  @override
+  State<FileList> createState() => _FileListState();
+}
+
+class _FileListState extends State<FileList> {
+  /// What the list is narrowed to. Null for everything.
+  FileKind? _kind;
+  String? _author;
+
+  static String _name(FileKind? kind) => switch (kind) {
+    null => 'All file types',
+    .document => 'Documents',
+    .spreadsheet => 'Spreadsheets',
+    .presentation => 'Presentations',
+    .code => 'Code',
+    .image => 'Images',
+    .audio => 'Audio',
+    .video => 'Video',
+    .other => 'Other files',
+  };
+
+  static String _from(String? author) => author == null ? 'From anyone' : 'From $author';
+
+  Future<void> _pickKind(Set<FileKind> kinds) async {
+    final picked = await pickOne<(FileKind?,)>(
+      context,
+      title: 'File type',
+      choices: [
+        for (final kind in [null, ...FileKind.values.where(kinds.contains)]) ((kind,), _name(kind)),
+      ],
+      chosen: (_kind,),
+    );
+    if (picked != null && mounted) setState(() => _kind = picked.$1);
+  }
+
+  Future<void> _pickAuthor(Set<String> authors) async {
+    final picked = await pickOne<(String?,)>(
+      context,
+      title: 'Sent by',
+      choices: [
+        ((null,), 'Anyone'),
+        for (final author in authors.toList()..sort()) ((author,), author),
+      ],
+      chosen: (_author,),
+    );
+    if (picked != null && mounted) setState(() => _author = picked.$1);
+  }
+
+  void _open(List<FoundFile> files, FoundFile file) {
     if (file.image == null) {
-      _openFile(context, file.id, file.name);
+      openFile(context, file.id, file.name);
       return;
     }
     final pictures = files.where((file) => file.image != null).toList();
@@ -297,14 +391,57 @@ class const FileList(
   }
 
   @override
-  Widget build(BuildContext context) => ListView.builder(
-    keyboardDismissBehavior: .onDrag,
-    itemCount: files.length,
-    itemBuilder: (context, index) => _FileTile(
-      files[index],
-      withChannel: withChannel,
-      onTap: () => _open(context, files[index]),
-    ),
+  Widget build(BuildContext context) {
+    final kinds = {for (final file in widget.files) file.kind};
+    final authors = {
+      for (final file in widget.files)
+        if (file.author.isNotEmpty) file.author,
+    };
+    final shown = [
+      for (final file in widget.files)
+        if ((_kind == null || file.kind == _kind) && (_author == null || file.author == _author))
+          file,
+    ];
+    return Column(
+      crossAxisAlignment: .stretch,
+      children: [
+        if (kinds.length > 1 || authors.length > 1 || _kind != null || _author != null)
+          Padding(
+            padding: const .symmetric(horizontal: 8),
+            child: Wrap(
+              children: [
+                _Narrow(_name(_kind), onPressed: () => _pickKind(kinds)),
+                _Narrow(_from(_author), onPressed: () => _pickAuthor(authors)),
+              ],
+            ),
+          ),
+        Expanded(
+          child: shown.isEmpty
+              ? const EmptyNote('No files match.')
+              : ListView.builder(
+                  keyboardDismissBehavior: .onDrag,
+                  itemCount: shown.length,
+                  itemBuilder: (context, index) => _FileTile(
+                    shown[index],
+                    withChannel: widget.withChannel,
+                    onTap: () => _open(shown, shown[index]),
+                  ),
+                ),
+        ),
+      ],
+    );
+  }
+}
+
+/// What a list is narrowed to, and the way to change it.
+class const _Narrow(final String label, {required final VoidCallback onPressed})
+    extends StatelessWidget {
+  @override
+  Widget build(BuildContext context) => TextButton.icon(
+    onPressed: onPressed,
+    iconAlignment: .end,
+    icon: const Icon(LucideIcons.chevronDown, size: 16),
+    label: Text(label),
   );
 }
 
@@ -383,7 +520,7 @@ class const _FileTile(
                         cacheWidth: 160,
                         excludeFromSemantics: true,
                       ),
-                      null => Icon(_icon(file.name), size: 20, color: colors.onSurfaceVariant),
+                      null => Icon(fileIcon(file.name), size: 20, color: colors.onSurfaceVariant),
                     },
                   ),
                 ),
@@ -599,7 +736,8 @@ class _ImageScreenState extends State<ImageScreen> {
 }
 
 /// What an integration put under a message, such as a finished build.
-class const IntegrationCard(final Card card, {super.key}) extends StatelessWidget {
+class const IntegrationCard(final Card card, {super.key, required final PostRow post})
+    extends StatelessWidget {
   @override
   Widget build(BuildContext context) {
     final colors = ColorScheme.of(context);
@@ -657,6 +795,7 @@ class const IntegrationCard(final Card card, {super.key}) extends StatelessWidge
                   ],
                 ),
               if (card.image case final image?) LinkPreview(.picture(image: image)),
+              if (card.actions.isNotEmpty) CardActions(card.actions, postId: post.id),
               if (card.footer.isNotEmpty) Text(card.footer, style: quiet),
             ],
           ),

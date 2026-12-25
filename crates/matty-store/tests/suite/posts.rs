@@ -202,6 +202,28 @@ fn an_older_copy_of_a_post_does_not_undo_an_edit_or_a_delete() {
     }
 }
 
+/// A reviewer who keeps a reported post restores it, and the server leaves
+/// its version at the time it was deleted.
+#[test]
+fn a_restored_post_shows_again() {
+    let store = Store::open_in_memory().unwrap();
+    let conn = store.conn();
+    let sent = Post {
+        update_at: 10,
+        ..post("p", "c", 10)
+    };
+    posts::insert_posts(conn, std::slice::from_ref(&sent)).unwrap();
+    posts::mark_deleted(conn, "p", 30).unwrap();
+    let restored = Post {
+        message: "kept".into(),
+        update_at: 30,
+        ..sent.clone()
+    };
+    posts::insert_posts(conn, &[restored, sent]).unwrap();
+    let stored = posts::post(conn, "p").unwrap().unwrap();
+    assert_eq!((stored.delete_at, stored.message.as_str()), (0, "kept"));
+}
+
 #[test]
 fn the_servers_post_replaces_one_from_a_clock_that_is_ahead() {
     let store = Store::open_in_memory().unwrap();
@@ -279,6 +301,32 @@ fn a_fetched_post_takes_the_place_of_its_optimistic_row() {
     posts::insert_posts(conn, &[theirs]).unwrap();
     let window = posts::posts_window(conn, "c", Window::Latest, 10, false).unwrap();
     assert_eq!(ids(&window), ["p-2", "p-3", "real-1", "real-9"]);
+}
+
+/// History that loads while a send waits can hold the same words, said
+/// before: that post is not the send.
+#[test]
+fn an_older_post_with_the_same_text_leaves_the_unsent_one() {
+    let store = Store::open_in_memory().unwrap();
+    let conn = store.conn();
+    let hour = 3_600_000;
+    let mut optimistic = post("p-1", "c", 2 * hour);
+    optimistic.pending_post_id = "p-1".into();
+    optimistic.message = "ok".into();
+    posts::insert_posts(conn, &[optimistic]).unwrap();
+    let mut old = post("old", "c", hour);
+    old.message = "ok".into();
+    posts::insert_posts(conn, &[old]).unwrap();
+    let window = posts::posts_window(conn, "c", Window::Latest, 10, false).unwrap();
+    assert_eq!(ids(&window), ["old", "p-1"]);
+
+    // The send itself still replaces its row, on a server whose clock is
+    // a little behind this computer's.
+    let mut real = post("real", "c", 2 * hour - 30_000);
+    real.message = "ok".into();
+    posts::insert_posts(conn, &[real]).unwrap();
+    let window = posts::posts_window(conn, "c", Window::Latest, 10, false).unwrap();
+    assert_eq!(ids(&window), ["old", "real"]);
 }
 
 /// #163: the Pinned pane offline lists a channel's live pins as cached.
