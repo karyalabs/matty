@@ -16,8 +16,6 @@ import 'src/rust/api/actions.dart' as rust;
 import 'src/rust/api/rows.dart';
 import 'transitions.dart';
 
-bool _opening = false;
-
 /// Opens a channel, or the thread [rootId] starts. Its messages come from the
 /// phone in a few milliseconds, so it waits for them: the screen slides in
 /// whole and nothing on it moves afterwards. What the phone does not have
@@ -32,9 +30,9 @@ Future<void> openConversation(
   String showing = '',
   bool replace = false,
 }) async {
-  if (_opening) return;
-  _opening = true;
   final core = Core.read(context);
+  if (core.opening) return;
+  core.opening = true;
   final workspace = core.workspace;
   // Another account can open meanwhile, and this channel is not there.
   bool goesOn() => context.mounted && core.workspace == workspace;
@@ -70,7 +68,7 @@ Future<void> openConversation(
       if (!there()) {
         // Its thread is the one place that can still show it.
         _close(core, channel, '');
-        _opening = false;
+        core.opening = false;
         if (goesOn() && context.mounted) {
           final rootId = core.inThread[showing] ?? showing;
           await openConversation(context, channel, rootId: rootId, replace: replace);
@@ -109,7 +107,7 @@ Future<void> openConversation(
       ]).timeout(const Duration(milliseconds: 100), onTimeout: () => const []);
     }
   } finally {
-    _opening = false;
+    core.opening = false;
   }
   if (!goesOn() || !context.mounted) return _close(core, channel, rootId);
   final route = BuiltFirstRoute(

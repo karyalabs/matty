@@ -31,8 +31,12 @@ class const ThreadsScreen({super.key}) extends StatelessWidget {
 /// Opens the messages the user saved, once they are there or it takes too long.
 Future<void> openSaved(BuildContext context) async {
   final core = Core.read(context);
-  unawaited(rust.loadSaved());
-  await openList(context, () => core.saved != null, (_) => const SavedScreen());
+  await openList(
+    context,
+    load: rust.loadSaved,
+    ready: () => core.saved != null,
+    builder: (_) => const SavedScreen(),
+  );
 }
 
 /// Messages the user saved. [openSaved] opens it.
@@ -55,9 +59,15 @@ class const SavedScreen({super.key}) extends StatelessWidget {
 /// Opens a channel's pinned messages, once they are there or it takes too long.
 Future<void> openPinned(BuildContext context, ChannelRow channel) async {
   final core = Core.read(context);
-  core.pinned.remove(channel.id);
-  unawaited(rust.loadPinned(channelId: channel.id));
-  await openList(context, () => core.pinned.containsKey(channel.id), (_) => PinnedScreen(channel));
+  await openList(
+    context,
+    load: () {
+      core.pinned.remove(channel.id);
+      rust.loadPinned(channelId: channel.id);
+    },
+    ready: () => core.pinned.containsKey(channel.id),
+    builder: (_) => PinnedScreen(channel),
+  );
 }
 
 /// Messages pinned in a channel. [openPinned] opens it.
@@ -87,9 +97,15 @@ class _PinnedScreenState extends State<PinnedScreen> with Waits {
 /// Opens a channel's files, once they are there or it takes too long.
 Future<void> openChannelFiles(BuildContext context, ChannelRow channel) async {
   final core = Core.read(context);
-  core.files.remove(channel.id);
-  unawaited(rust.loadFiles(channelId: channel.id));
-  await openList(context, () => core.files.containsKey(channel.id), (_) => FilesScreen(channel));
+  await openList(
+    context,
+    load: () {
+      core.files.remove(channel.id);
+      rust.loadFiles(channelId: channel.id);
+    },
+    ready: () => core.files.containsKey(channel.id),
+    builder: (_) => FilesScreen(channel),
+  );
 }
 
 /// The newest files in a channel. [openChannelFiles] opens it.

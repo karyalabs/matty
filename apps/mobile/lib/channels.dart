@@ -16,9 +16,15 @@ import 'src/rust/api/rows.dart';
 /// Opens the list of the team's channels, once they are there or it takes too long.
 Future<void> openBrowse(BuildContext context) async {
   final core = Core.read(context);
-  core.directory = null;
-  unawaited(rust.browseChannels());
-  await openList(context, () => core.directory != null, (_) => const BrowseScreen());
+  await openList(
+    context,
+    load: () {
+      core.directory = null;
+      rust.browseChannels();
+    },
+    ready: () => core.directory != null,
+    builder: (_) => const BrowseScreen(),
+  );
 }
 
 /// The team's channels, to join or open. [openBrowse] opens it.
@@ -595,11 +601,11 @@ class _EditChannelScreenState extends State<EditChannelScreen> {
 
 Future<void> _openMembers(BuildContext context, ChannelRow channel) async {
   final core = Core.read(context);
-  unawaited(rust.loadMembers(channelId: channel.id));
   await openList(
     context,
-    () => core.members.containsKey(channel.id),
-    (_) => MembersScreen(channel),
+    load: () => rust.loadMembers(channelId: channel.id),
+    ready: () => core.members.containsKey(channel.id),
+    builder: (_) => MembersScreen(channel),
   );
 }
 
@@ -614,12 +620,14 @@ class _MembersScreenState extends State<MembersScreen> with Waits {
 
   Future<void> _add() async {
     final core = Core.read(context);
-    core.addable.remove(widget.channel.id);
-    unawaited(rust.findAddable(channelId: widget.channel.id));
     await openList(
       context,
-      () => core.addable.containsKey(widget.channel.id),
-      (_) => AddPeopleScreen(widget.channel),
+      load: () {
+        core.addable.remove(widget.channel.id);
+        rust.findAddable(channelId: widget.channel.id);
+      },
+      ready: () => core.addable.containsKey(widget.channel.id),
+      builder: (_) => AddPeopleScreen(widget.channel),
     );
   }
 

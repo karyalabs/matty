@@ -593,10 +593,25 @@ Future<bool> confirm(
     ) ??
     false;
 
-/// Opens the screen of a list that was just asked for once it is [ready], or
-/// takes too long, or could not be loaded. [Waits] tells the last two apart.
-Future<void> openList(BuildContext context, bool Function() ready, WidgetBuilder builder) async {
-  final failed = await Core.read(context).refused(ready, const Duration(milliseconds: 400));
+/// Asks for a list and opens its screen once it is [ready], or takes too long,
+/// or could not be loaded. [Waits] tells the last two apart. A second tap
+/// meanwhile does nothing.
+Future<void> openList(
+  BuildContext context, {
+  required VoidCallback load,
+  required bool Function() ready,
+  required WidgetBuilder builder,
+}) async {
+  final core = Core.read(context);
+  if (core.opening) return;
+  core.opening = true;
+  final bool failed;
+  try {
+    load();
+    failed = await core.refused(ready, const Duration(milliseconds: 400));
+  } finally {
+    core.opening = false;
+  }
   if (!context.mounted) return;
   await Navigator.push(
     context,

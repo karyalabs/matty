@@ -160,6 +160,9 @@ class MattyCore extends ChangeNotifier {
   /// Where links into Matty lead.
   final linked = StreamController<CoreEvent_Linked>.broadcast();
 
+  /// A screen is about to open, so nothing else does.
+  bool opening = false;
+
   /// How many screens show each channel or thread, by its id.
   final screens = <String, int>{};
 

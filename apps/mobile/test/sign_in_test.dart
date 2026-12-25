@@ -12,6 +12,7 @@ import 'package:image_picker_platform_interface/image_picker_platform_interface.
 import 'package:material_ui/material_ui.dart';
 import 'package:matty/conversation.dart';
 import 'package:matty/activity.dart';
+import 'package:matty/channels.dart';
 import 'package:matty/core.dart';
 import 'package:matty/files.dart';
 import 'package:matty/home.dart';
@@ -2003,8 +2004,11 @@ void main() {
     await findServer(tester);
     await signIn(tester, 'ada', 'right');
     await waitFor(tester, () => shows('Town Square') && core.loaded);
+    // An impatient second tap does not open it twice.
+    await tester.tap(find.text('Browse channels'));
     await tester.tap(find.text('Browse channels'));
     await waitFor(tester, () => shows('Lunch'));
+    expect(find.byType(BrowseScreen, skipOffstage: false), findsOneWidget);
     expect(find.text('Joined'), findsNWidgets(3));
     expect(find.text('Join'), findsNWidgets(2));
     expect(shows('2 members · Who is eating where'), isTrue);
