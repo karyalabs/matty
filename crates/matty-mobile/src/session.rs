@@ -2162,6 +2162,7 @@ impl State {
                     self.me.has_apps = server.oauth_apps;
                     self.me.has_public_links = server.public_links;
                     self.me.has_details = server.profile_attributes;
+                    self.me.can_deactivate = server.gates.deactivation;
                     self.moves = server.move_threads.clone();
                     self.site = server
                         .site_name
@@ -2588,6 +2589,7 @@ impl State {
                     rows: sessions.iter().map(device).collect(),
                 }),
                 ChangeSet::PasswordChanged => events.push(CoreEvent::PasswordChanged),
+                ChangeSet::Deactivated => events.push(CoreEvent::Deactivated),
                 ChangeSet::MfaSecret(made) => events.push(CoreEvent::MfaKey {
                     link: authenticator_link(&self.me, &made.secret),
                     key: made.secret.clone(),
@@ -2812,6 +2814,9 @@ impl State {
                         && let Some(Joining { channel_id, .. }) = self.joining.take()
                     {
                         self.sync.send(Request::ChannelMembers { channel_id });
+                    }
+                    if error.action() == Some("deactivate your account") {
+                        events.push(CoreEvent::NotDeactivated);
                     }
                     events.push(CoreEvent::Failed {
                         message: failure(&error, self.demo),
@@ -3753,6 +3758,7 @@ impl State {
             has_statuses: self.me.has_statuses,
             has_public_links: self.me.has_public_links,
             has_details: self.me.has_details,
+            can_deactivate: self.me.can_deactivate,
             has_apps: self.me.has_apps,
             can_schedule: self.me.can_schedule,
             can_prioritize: self.me.can_prioritize,

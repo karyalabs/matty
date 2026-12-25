@@ -1133,6 +1133,12 @@ sealed class CoreEvent with _$CoreEvent {
   /// The user's password is the new one.
   const factory CoreEvent.passwordChanged() = CoreEvent_PasswordChanged;
 
+  /// The user's account is deactivated, which ended their session.
+  const factory CoreEvent.deactivated() = CoreEvent_Deactivated;
+
+  /// The server did not deactivate it. `CoreEvent::Failed` says why.
+  const factory CoreEvent.notDeactivated() = CoreEvent_NotDeactivated;
+
   /// The key for an authenticator app, after `new_mfa_key`.
   const factory CoreEvent.mfaKey({
     /// The key, to type.
@@ -2288,6 +2294,9 @@ class Me {
   /// The server makes links to files that work without signing in.
   final bool hasPublicLinks;
 
+  /// The server lets people deactivate their own account.
+  final bool canDeactivate;
+
   /// Profiles have details an admin added.
   final bool hasDetails;
 
@@ -2353,6 +2362,7 @@ class Me {
     required this.mfa,
     required this.hasTokens,
     required this.hasPublicLinks,
+    required this.canDeactivate,
     required this.hasDetails,
     required this.hasApps,
     required this.notify,
@@ -2386,6 +2396,7 @@ class Me {
       mfa.hashCode ^
       hasTokens.hashCode ^
       hasPublicLinks.hashCode ^
+      canDeactivate.hashCode ^
       hasDetails.hashCode ^
       hasApps.hashCode ^
       notify.hashCode ^
@@ -2419,6 +2430,7 @@ class Me {
           mfa == other.mfa &&
           hasTokens == other.hasTokens &&
           hasPublicLinks == other.hasPublicLinks &&
+          canDeactivate == other.canDeactivate &&
           hasDetails == other.hasDetails &&
           hasApps == other.hasApps &&
           notify == other.notify &&

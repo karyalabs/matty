@@ -12,6 +12,7 @@ import 'src/rust/api/account.dart' as rust;
 import 'src/rust/api/actions.dart' as rust;
 import 'src/rust/api/groups.dart' show GroupRow;
 import 'src/rust/api/integrations.dart' as rust;
+import 'src/rust/api/you.dart' as rust;
 import 'src/rust/api/rows.dart';
 import 'src/rust/api/teams.dart' show JoinableTeam, TeamAbout;
 
@@ -467,7 +468,12 @@ class MattyCore extends ChangeNotifier {
             if (now.ended) {
               _unwatch(other);
               other.expired = true;
-              unawaited(accounts.save());
+              if (other.key == _deactivating) {
+                _deactivating = null;
+                unawaited(leave(other));
+              } else {
+                unawaited(accounts.save());
+              }
             }
             notifyListeners();
           });
@@ -582,6 +588,16 @@ class MattyCore extends ChangeNotifier {
   void _show(Stage next) {
     stage = next;
     notifyListeners();
+  }
+
+  /// The key of the account the user asked to deactivate, which ends its
+  /// session.
+  String? _deactivating;
+
+  /// Deactivates the account with the key [account]. The phone then deletes
+  /// what it has of it, as after signing out.
+  void deactivate(String account) {
+    if (rust.deactivateAccount(account: account)) _deactivating = account;
   }
 
   /// Ends the session, deletes what the phone has of the account and opens the
@@ -788,6 +804,11 @@ class MattyCore extends ChangeNotifier {
         _forget();
         _leaving = false;
         if (event.expired) accounts.current?.expired = true;
+        // The server ended the session before it said that it is done.
+        if (accounts.current case final gone? when event.expired && gone.key == _deactivating) {
+          _deactivating = null;
+          unawaited(leave(gone));
+        }
         unawaited(_openNext());
         unawaited(accounts.save());
       case CoreEvent_Connection():
@@ -830,6 +851,9 @@ class MattyCore extends ChangeNotifier {
         devices = event.rows;
       case CoreEvent_PasswordChanged():
         passwordChanged.add(null);
+      case CoreEvent_Deactivated():
+        _deactivating = null;
+        unawaited(signOut());
       case CoreEvent_MfaKey():
         mfaKey = event;
       case CoreEvent_MfaChanged():
@@ -908,6 +932,8 @@ class MattyCore extends ChangeNotifier {
         _takeTyping(event);
       case CoreEvent_Opened():
         opened.add(event.channel);
+      case CoreEvent_NotDeactivated():
+        _deactivating = null;
       case CoreEvent_Failed():
         failures.add(event.message);
       case CoreEvent_Avatar():

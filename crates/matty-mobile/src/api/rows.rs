@@ -50,6 +50,10 @@ pub enum CoreEvent {
     },
     /// The user's password is the new one.
     PasswordChanged,
+    /// The user's account is deactivated, which ended their session.
+    Deactivated,
+    /// The server did not deactivate it. `CoreEvent::Failed` says why.
+    NotDeactivated,
     /// The key for an authenticator app, after `new_mfa_key`.
     MfaKey {
         /// The key, to type.
@@ -523,6 +527,8 @@ pub struct Me {
     pub has_tokens: bool,
     /// The server makes links to files that work without signing in.
     pub has_public_links: bool,
+    /// The server lets people deactivate their own account.
+    pub can_deactivate: bool,
     /// Profiles have details an admin added.
     pub has_details: bool,
     /// The server lets apps act for the people who allow it.
