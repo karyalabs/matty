@@ -1,0 +1,366 @@
+diff --git a/crates/gpui/src/scene.rs b/crates/gpui/src/scene.rs
+index 73899912403b31aedf10bd51e7d0ab44a993869d..52886af6c42b91f75dbd6642ec6cc56d3a8f5318 100644
+--- a/crates/gpui/src/scene.rs
++++ b/crates/gpui/src/scene.rs
+@@ -1,6 +1,7 @@
+ // todo("windows"): remove
+ #![cfg_attr(windows, allow(dead_code))]
+ 
++use gpui_scheduler::Instant;
+ use schemars::JsonSchema;
+ use serde::{Deserialize, Serialize};
+ 
+@@ -65,6 +66,7 @@ pub struct Scene {
+     pub surfaces: Vec<PaintSurface>,
+     pub native_views: Vec<PaintNativeView>,
+     animations: Vec<SpriteAnimation>,
++    quad_animations: Vec<QuadAnimation>,
+     sort_keys: Vec<(u64, u32)>,
+     overlay: Option<Overlay>,
+ }
+@@ -100,6 +102,7 @@ impl Scene {
+         self.surfaces.clear();
+         self.native_views.clear();
+         self.animations.clear();
++        self.quad_animations.clear();
+         self.sort_keys.clear();
+         self.overlay = None;
+     }
+@@ -185,10 +188,27 @@ impl Scene {
+         }
+     }
+ 
++    /// Inserts a quad that [`Self::advance_quad_animations`] keeps changing.
++    /// The quad is taken as it looks at full opacity and with no offset.
++    pub(crate) fn insert_animated_quad(&mut self, quad: Quad, animation: QuadAnimation) {
++        let id = self.quad_animations.len();
++        self.quad_animations.push(animation);
++        if !self.try_insert_primitive(Primitive::AnimatedQuad(quad, id)) {
++            self.quad_animations.pop();
++        }
++    }
++
+     /// How long the window may wait between presents of this scene while only
+     /// its animations need a frame: `None` when nothing in it animates, and
+     /// zero when an animation wants every frame.
+     pub(crate) fn animation_frame_interval(&self) -> Option<Duration> {
++        if self
++            .quad_animations
++            .iter()
++            .any(|animation| !animation.finished)
++        {
++            return Some(Duration::ZERO);
++        }
+         self.animations
+             .iter()
+             .map(|animation| {
+@@ -213,6 +233,28 @@ impl Scene {
+         }
+     }
+ 
++    /// Gives every animated quad its look at `now`, without the scene being
++    /// rebuilt. One that has run its course keeps its last look and needs no
++    /// more frames.
++    pub(crate) fn advance_quad_animations(&mut self, now: Instant) {
++        for animation in &mut self.quad_animations {
++            let Some((index, base)) = animation.painted else {
++                continue;
++            };
++            let elapsed = now.saturating_duration_since(animation.started_at);
++            animation.finished = elapsed >= animation.duration;
++            let pose = (animation.pose)(elapsed.min(animation.duration));
++            let quad = &mut self.quads[index];
++            quad.bounds.origin = base.bounds.origin
++                + pose
++                    .offset
++                    .scale(animation.scale_factor)
++                    .map(|value| ScaledPixels(value.0.round()));
++            quad.background = base.background.opacity(pose.opacity);
++            quad.border_color = base.border_color.opacity(pose.opacity);
++        }
++    }
++
+     pub fn len(&self) -> usize {
+         self.paint_operations.len()
+     }
+@@ -341,6 +383,11 @@ impl Scene {
+         match primitive {
+             Primitive::Shadow(shadow) => self.shadows.push(Shadow { order, ..shadow }),
+             Primitive::Quad(quad) => self.quads.push(Quad { order, ..quad }),
++            Primitive::AnimatedQuad(quad, id) => {
++                let index = self.quads.len();
++                self.quads.push(Quad { order, ..quad });
++                self.quad_animations[id].painted = Some((index, quad));
++            }
+             Primitive::Path(mut path) => {
+                 path.order = order;
+                 self.paths.push(path);
+@@ -378,6 +425,8 @@ impl Scene {
+                             prev_scene.animations.get(sprite.animation.0 as usize)
+                     {
+                         self.insert_animated_sprite(*sprite, *animation);
++                    } else if let Primitive::AnimatedQuad(quad, id) = primitive {
++                        self.insert_animated_quad(*quad, prev_scene.quad_animations[*id].clone());
+                     } else {
+                         self.insert_primitive(primitive.clone());
+                     }
+@@ -390,6 +439,16 @@ impl Scene {
+ 
+     pub fn finish(&mut self) {
+         debug_assert!(self.layer_stack.is_empty(), "unbalanced scene layers");
++        // Quads sort by order and then by when they were painted, so each
++        // animated one ends up after those that come before it in that.
++        for animation in &mut self.quad_animations {
++            if let Some((index, _)) = &mut animation.painted {
++                let place = (self.quads[*index].order, *index);
++                *index = (self.quads.iter().enumerate())
++                    .filter(|(index, quad)| (quad.order, *index) < place)
++                    .count();
++            }
++        }
+         let keys = &mut self.sort_keys;
+         sort_in_place(&mut self.shadows, keys, |shadow| (shadow.order, 0));
+         sort_in_place(&mut self.quads, keys, |quad| (quad.order, 0));
+@@ -578,6 +637,8 @@ pub(crate) enum PaintOperation {
+ pub enum Primitive {
+     Shadow(Shadow),
+     Quad(Quad),
++    /// A quad and which of the scene's quad animations changes it.
++    AnimatedQuad(Quad, usize),
+     Path(PaintedPath),
+     Underline(Underline),
+     MonochromeSprite(MonochromeSprite),
+@@ -592,7 +653,7 @@ impl Primitive {
+     pub(crate) fn kind(&self) -> PrimitiveKind {
+         match self {
+             Primitive::Shadow(_) => PrimitiveKind::Shadow,
+-            Primitive::Quad(_) => PrimitiveKind::Quad,
++            Primitive::Quad(_) | Primitive::AnimatedQuad(..) => PrimitiveKind::Quad,
+             Primitive::Path(_) => PrimitiveKind::Path,
+             Primitive::Underline(_) => PrimitiveKind::Underline,
+             Primitive::MonochromeSprite(_) => PrimitiveKind::MonochromeSprite,
+@@ -606,7 +667,7 @@ impl Primitive {
+     pub fn bounds(&self) -> &Bounds<ScaledPixels> {
+         match self {
+             Primitive::Shadow(shadow) => &shadow.bounds,
+-            Primitive::Quad(quad) => &quad.bounds,
++            Primitive::Quad(quad) | Primitive::AnimatedQuad(quad, _) => &quad.bounds,
+             Primitive::Path(path) => &path.bounds,
+             Primitive::Underline(underline) => &underline.bounds,
+             Primitive::MonochromeSprite(sprite) => &sprite.bounds,
+@@ -628,7 +689,7 @@ impl Primitive {
+     pub(crate) fn order(&self) -> DrawOrder {
+         match self {
+             Primitive::Shadow(shadow) => shadow.order,
+-            Primitive::Quad(quad) => quad.order,
++            Primitive::Quad(quad) | Primitive::AnimatedQuad(quad, _) => quad.order,
+             Primitive::Path(path) => path.order,
+             Primitive::Underline(underline) => underline.order,
+             Primitive::MonochromeSprite(sprite) => sprite.order,
+@@ -674,7 +735,7 @@ impl Primitive {
+     pub fn content_mask(&self) -> &ContentMask<ScaledPixels> {
+         match self {
+             Primitive::Shadow(shadow) => &shadow.content_mask,
+-            Primitive::Quad(quad) => &quad.content_mask,
++            Primitive::Quad(quad) | Primitive::AnimatedQuad(quad, _) => &quad.content_mask,
+             Primitive::Path(path) => &path.paint.content_mask,
+             Primitive::Underline(underline) => &underline.content_mask,
+             Primitive::MonochromeSprite(sprite) => &sprite.content_mask,
+@@ -1005,6 +1066,47 @@ impl From<Quad> for Primitive {
+     }
+ }
+ 
++/// How a quad painted with [`crate::Window::paint_animated_quad`] looks at one
++/// moment of its animation.
++#[derive(Clone, Copy, Debug, PartialEq)]
++pub struct QuadPose {
++    /// How much of the quad's own opacity it is drawn with.
++    pub opacity: f32,
++    /// How far from its bounds it is drawn, inside the same content mask.
++    pub offset: Point<Pixels>,
++}
++
++/// A change of one quad over time, which the window applies right before every
++/// present, so the scene can be presented again without being redrawn.
++#[derive(Clone)]
++pub(crate) struct QuadAnimation {
++    started_at: Instant,
++    duration: Duration,
++    pose: Rc<dyn Fn(Duration) -> QuadPose>,
++    scale_factor: f32,
++    /// The quad's index among the scene's quads, and the quad as painted.
++    painted: Option<(usize, Quad)>,
++    finished: bool,
++}
++
++impl QuadAnimation {
++    pub(crate) fn new(
++        started_at: Instant,
++        duration: Duration,
++        pose: Rc<dyn Fn(Duration) -> QuadPose>,
++        scale_factor: f32,
++    ) -> Self {
++        Self {
++            started_at,
++            duration,
++            pose,
++            scale_factor,
++            painted: None,
++            finished: false,
++        }
++    }
++}
++
+ #[derive(Debug, Copy, Clone)]
+ #[repr(C)]
+ #[expect(missing_docs)]
+@@ -1473,6 +1575,57 @@ mod tests {
+         scene.batches().map(|batch| batch.label()).collect()
+     }
+ 
++    #[test]
++    fn an_animated_quad_is_found_again_after_sorting_and_replaying() {
++        let start = Instant::now();
++        let moving = Quad {
++            background: crate::black().into(),
++            content_mask: ContentMask {
++                bounds: Bounds {
++                    size: size(ScaledPixels(200.), ScaledPixels(10.)),
++                    ..Default::default()
++                },
++            },
++            ..quad(50.)
++        };
++        let pose = Rc::new(|elapsed: Duration| QuadPose {
++            opacity: 1. - elapsed.as_secs_f32(),
++            offset: point(crate::px(3. * elapsed.as_secs_f32()), crate::px(0.)),
++        });
++        let mut scene = Scene::default();
++        // The outer layer is pushed first and inserted first, and the quads
++        // over each other sort after the ones beside them.
++        scene.push_layer();
++        scene.insert_primitive(quad(0.));
++        scene.push_layer();
++        scene.insert_primitive(quad(0.));
++        scene.insert_animated_quad(
++            moving,
++            QuadAnimation::new(start, Duration::from_secs(1), pose, 2.),
++        );
++        scene.pop_layer();
++        scene.pop_layer();
++        scene.insert_primitive(quad(100.));
++
++        let mut replayed = Scene::default();
++        replayed.insert_primitive(quad(0.));
++        replayed.replay(0..scene.len(), &scene);
++        for mut scene in [scene, replayed] {
++            scene.finish();
++            assert_eq!(scene.animation_frame_interval(), Some(Duration::ZERO));
++            for (seconds, x, alpha) in [(0.5, 53., 0.5), (2., 56., 0.)] {
++                scene.advance_quad_animations(start + Duration::from_secs_f32(seconds));
++                let colored: Vec<_> = (scene.quads.iter())
++                    .filter(|quad| quad.background != Background::default())
++                    .collect();
++                assert_eq!(colored.len(), 1, "only the animated quad changes");
++                assert_eq!(colored[0].bounds, square(x));
++                assert_eq!(colored[0].background, crate::black().opacity(alpha).into());
++            }
++            assert_eq!(scene.animation_frame_interval(), None);
++        }
++    }
++
+     #[test]
+     fn a_native_view_in_a_layer_is_covered_by_what_the_layer_paints_after_it() {
+         let mut scene = Scene::default();
+diff --git a/crates/gpui/src/window.rs b/crates/gpui/src/window.rs
+index 03a60ce7e5223435a7761d123aad03cf7899dcba..aa5d6c10d776e95132783434438dfaf8e094c683 100644
+--- a/crates/gpui/src/window.rs
++++ b/crates/gpui/src/window.rs
+@@ -17,8 +17,8 @@ use crate::{
+     LineLayoutIndex, Modifiers, ModifiersChangedEvent, MonochromeSprite, MouseButton, MouseEvent,
+     MouseMoveEvent, MouseUpEvent, PaintedPath, Path, PathHash, Pixels, PlatformAtlas,
+     PlatformDisplay, PlatformInput, PlatformInputHandler, PlatformWindow, Point, PolychromeSprite,
+-    Priority, PromptButton, PromptLevel, Quad, Render, RenderGlyphParams, RenderImage,
+-    RenderImageParams, RenderSvgParams, Replay, ResizeEdge, SMOOTH_SVG_SCALE_FACTOR,
++    Priority, PromptButton, PromptLevel, Quad, QuadAnimation, QuadPose, Render, RenderGlyphParams,
++    RenderImage, RenderImageParams, RenderSvgParams, Replay, ResizeEdge, SMOOTH_SVG_SCALE_FACTOR,
+     SUBPIXEL_VARIANTS_X, SUBPIXEL_VARIANTS_Y, ScaledPixels, Scene, Shadow, SharedString, Size,
+     SpriteAnimation, SpriteAnimationId, StrikethroughStyle, Style, SubpixelSprite, Subscription,
+     SystemWindowTab, SystemWindowTabController, TabStopMap, Task, TextInputConfiguration,
+@@ -3788,8 +3788,13 @@ impl Window {
+     }
+ 
+     pub(crate) fn advance_scene_animations(&mut self, cx: &App) {
+-        let elapsed = cx.background_executor().now() - cx.synced_animation_epoch;
+-        self.rendered_frame.scene.advance_animations(elapsed);
++        let now = cx.background_executor().now();
++        let scene = &mut self.rendered_frame.scene;
++        scene.advance_animations(now - cx.synced_animation_epoch);
++        scene.advance_quad_animations(now);
++        // Quad animations end, and with the last one the need for frames.
++        self.scene_animation_interval
++            .set(scene.animation_frame_interval());
+     }
+ 
+     /// Runs all callbacks scheduled via [`Self::on_next_frame`], returning how many ran.
+@@ -5977,21 +5982,53 @@ impl Window {
+     /// Use `Corners::clamp_radii_for_quad_size` if the radii should fit within the bounds.
+     pub fn paint_quad(&mut self, quad: PaintQuad) {
+         self.invalidator.debug_assert_paint();
++        let quad = self.scene_quad(quad);
++        self.insert_quad(quad);
++    }
+ 
++    /// Paint a quad that changes for `duration` from now without anything being drawn again:
++    /// each frame presents the same scene with the quad as `pose` gives it for the time since.
++    /// It keeps its last pose until it is painted again.
++    ///
++    /// The quad moves within the current content mask, and nothing else learns about it: an
++    /// element that reacts to the pointer there has to know where the animation is.
++    ///
++    /// This method should only be called as part of the paint phase of element drawing.
++    pub fn paint_animated_quad(
++        &mut self,
++        quad: PaintQuad,
++        duration: Duration,
++        pose: Rc<dyn Fn(Duration) -> QuadPose>,
++        cx: &App,
++    ) {
++        self.invalidator.debug_assert_paint();
++        let quad = self.scene_quad(quad);
++        if quad.background.is_transparent()
++            && (quad.border_widths == Edges::default() || quad.border_color.is_transparent())
++        {
++            return;
++        }
++        let animation = QuadAnimation::new(
++            cx.background_executor().now(),
++            duration,
++            pose,
++            self.scale_factor(),
++        );
++        self.next_frame.scene.insert_animated_quad(quad, animation);
++    }
++
++    fn scene_quad(&self, quad: PaintQuad) -> Quad {
+         let opacity = self.element_opacity();
+-        let snapped_bounds = self.snap_bounds(quad.bounds);
+-        let snapped_border_widths = self.snap_border_widths(quad.border_widths);
+-        let quad = Quad {
++        Quad {
+             order: 0,
+-            bounds: snapped_bounds,
++            bounds: self.snap_bounds(quad.bounds),
+             content_mask: self.snapped_content_mask(),
+             background: quad.background.opacity(opacity),
+             border_color: quad.border_color.opacity(opacity),
+             corner_radii: quad.corner_radii.scale(self.scale_factor()),
+-            border_widths: snapped_border_widths,
++            border_widths: self.snap_border_widths(quad.border_widths),
+             border_style: quad.border_style,
+-        };
+-        self.insert_quad(quad);
++        }
+     }
+ 
+     fn insert_quad(&mut self, quad: Quad) {
