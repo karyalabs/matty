@@ -14,6 +14,7 @@ use serde::{
     Serialize,
     de::{DeserializeOwned, IgnoredAny},
 };
+use tokio::sync::{Semaphore, watch};
 use url::Url;
 
 use crate::{ApiError, Result};
@@ -25,6 +26,10 @@ const MAX_BACKOFF: Duration = Duration::from_secs(30);
 const TIMEOUT: Duration = Duration::from_secs(30);
 #[cfg(not(target_family = "wasm"))]
 const CONNECT_TIMEOUT: Duration = Duration::from_secs(10);
+/// How long the requests moved to a new pool wait for the first of them.
+/// All at once they would each open a connection, where HTTP/2 needs one
+/// for all; but one slow answer must not hold up the rest.
+const FIRST_FOR: Duration = Duration::from_secs(3);
 /// How long an upload may take in all; the usual timeout is for requests
 /// that send little.
 pub(crate) const UPLOAD_TIMEOUT: Duration = Duration::from_secs(30 * 60);
@@ -169,14 +174,7 @@ impl ClientBuilder {
     pub fn build(self) -> Result<Client> {
         let base = normalize_base(&self.base)?;
         #[cfg(not(target_family = "wasm"))]
-        let http = reqwest::Client::builder()
-            .user_agent(USER_AGENT)
-            .timeout(self.timeout)
-            .connect_timeout(CONNECT_TIMEOUT)
-            .redirect(same_host_redirects())
-            .tls_backend_preconfigured(crate::tls::client_config(crate::tls::HTTP_ALPN)?)
-            .build()
-            .map_err(ApiError::from_transport)?;
+        let http = http_client(self.timeout)?;
         // The browser owns TLS and redirects on the web (a fetch drops the
         // `Authorization` header on a redirect to another origin), and the
         // timeout goes on each request.
@@ -185,17 +183,29 @@ impl ClientBuilder {
             .build()
             .map_err(ApiError::from_transport)?;
         Ok(Client {
-            http,
+            pool: watch::Sender::new(Pool::new(http)),
             base,
             token: self.token.map(Token),
             sleeper: self.sleeper,
             rate_limit: Arc::new(Mutex::new(RateLimit::default())),
             expired: None,
             connection_id: None,
-            #[cfg(target_family = "wasm")]
             timeout: self.timeout,
         })
     }
+}
+
+/// An HTTP client with no connections open yet.
+#[cfg(not(target_family = "wasm"))]
+fn http_client(timeout: Duration) -> Result<reqwest::Client> {
+    reqwest::Client::builder()
+        .user_agent(USER_AGENT)
+        .timeout(timeout)
+        .connect_timeout(CONNECT_TIMEOUT)
+        .redirect(same_host_redirects())
+        .tls_backend_preconfigured(crate::tls::client_config(crate::tls::HTTP_ALPN)?)
+        .build()
+        .map_err(ApiError::from_transport)
 }
 
 /// Follows a redirect only to the host (and port) it came from: the session
@@ -264,10 +274,29 @@ pub enum Fetched {
 /// The largest outside image [`Client::outside_image`] takes, in bytes.
 pub const MAX_OUTSIDE_IMAGE: u64 = 20 * 1024 * 1024;
 
+/// The HTTP client with its open connections.
+#[derive(Clone)]
+struct Pool {
+    http: reqwest::Client,
+    /// Requests moved here from an older pool let one go first, see
+    /// [`FIRST_FOR`]. Closed once any request is through.
+    first: Arc<Semaphore>,
+}
+
+impl Pool {
+    fn new(http: reqwest::Client) -> Self {
+        Self {
+            http,
+            first: Arc::new(Semaphore::new(1)),
+        }
+    }
+}
+
 /// A Mattermost REST v4 client for one server and, optionally, one session.
 #[derive(Clone)]
 pub struct Client {
-    pub(crate) http: reqwest::Client,
+    /// One for all clones of this client, see [`Client::fresh_connections`].
+    pool: watch::Sender<Pool>,
     base: Url,
     token: Option<Token>,
     sleeper: Arc<dyn Sleeper>,
@@ -277,7 +306,6 @@ pub struct Client {
     expired: Option<Arc<dyn Fn() + Send + Sync>>,
     /// The WebSocket's id for this session, see [`Client::with_connection_id`].
     connection_id: Option<Arc<str>>,
-    #[cfg(target_family = "wasm")]
     timeout: Duration,
 }
 
@@ -308,6 +336,25 @@ impl Client {
     /// A client for `base_url` with default settings and no session.
     pub fn new(base_url: impl Into<String>) -> Result<Self> {
         Self::builder(base_url).build()
+    }
+
+    /// Leaves the open connections behind, for this client and its clones:
+    /// for when the network changed. A connection from before is then often
+    /// dead without looking it, and every request sent on it would wait out
+    /// its whole timeout. A `GET` still waiting for its answer is asked
+    /// again on a new connection; anything else on its way, such as an
+    /// upload, a download or a post, finishes where it is. On the web the
+    /// browser looks after its connections, and this does nothing.
+    pub fn fresh_connections(&self) {
+        #[cfg(not(target_family = "wasm"))]
+        if let Ok(http) = http_client(self.timeout) {
+            self.pool.send_replace(Pool::new(http));
+        }
+    }
+
+    /// The HTTP client to send a request with now.
+    pub(crate) fn http(&self) -> reqwest::Client {
+        self.pool.borrow().http.clone()
     }
 
     /// The same client, signed in with `token`.
@@ -644,7 +691,7 @@ impl Client {
                 return Err(ApiError::InvalidUrl(format!("not a web link: {parsed}")));
             }
             let response = self
-                .http
+                .http()
                 .get(parsed.clone())
                 .send()
                 .await
@@ -740,9 +787,11 @@ impl Client {
         extra_headers: &[(header::HeaderName, String)],
     ) -> Result<reqwest::Response> {
         let mut attempt = 0;
+        let mut current = self.pool.subscribe();
+        let mut moved = false;
         loop {
-            attempt += 1;
-            let mut request = without_cookies(self.http.request(method.clone(), url.clone()))
+            let pool = current.borrow_and_update().clone();
+            let mut request = without_cookies(pool.http.request(method.clone(), url.clone()))
                 .header(header::ACCEPT, "application/json")
                 .header("X-Requested-With", "XMLHttpRequest");
             if !query.is_empty() {
@@ -763,7 +812,27 @@ impl Client {
                     .header(header::CONTENT_TYPE, "application/json")
                     .body(body.clone());
             }
-            let response = request.send().await.map_err(ApiError::from_transport)?;
+            let sent = async {
+                let _turn = if moved {
+                    let turn = crate::rt::timeout(FIRST_FOR, pool.first.acquire());
+                    turn.await.ok()
+                } else {
+                    None
+                };
+                let response = request.send().await;
+                pool.first.close();
+                response
+            };
+            let response = tokio::select! {
+                biased;
+                response = sent => response.map_err(ApiError::from_transport)?,
+                // See `fresh_connections`. Only a GET is safe to ask twice.
+                Ok(()) = current.changed(), if method == Method::GET => {
+                    moved = true;
+                    continue;
+                }
+            };
+            attempt += 1;
             let limit = self.note_rate_limit(&response);
             let status = response.status();
             if status == StatusCode::TOO_MANY_REQUESTS {
@@ -806,7 +875,7 @@ impl Client {
     /// a file read as it streams in.
     #[cfg(not(target_family = "wasm"))]
     pub(crate) async fn send_long_get(&self, path: &str) -> Result<reqwest::Response> {
-        self.send_once(self.http.get(self.api_url(path)?)).await
+        self.send_once(self.http().get(self.api_url(path)?)).await
     }
 
     /// Sends a multipart form once: a streamed body cannot be replayed, so a
@@ -816,7 +885,7 @@ impl Client {
         path: &str,
         form: reqwest::multipart::Form,
     ) -> Result<reqwest::Response> {
-        let request = self.http.post(self.api_url(path)?);
+        let request = self.http().post(self.api_url(path)?);
         self.send_once(
             request
                 .header(header::ACCEPT, "application/json")
