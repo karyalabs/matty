@@ -155,6 +155,14 @@ seconds a frame. A row now reads its ends from the glyphs the line wraps at,
 as painting and the selection highlight do. Unwrapped right-to-left text on
 Linux also gets its real width: it was as wide as its first letter.
 
+The script prepares `syntect`, which colors code blocks, the same way from
+`patches/syntect`. Its one patch ends a loop: on some code, such as a comment
+at the end of a line of JavaScript, the parser went around between the same
+contexts without reading on, and the app froze for good. Past 33 contexts
+entered at one place, Sublime Text's own limit, it now steps over a
+character. syntect fixes this upstream after 5.3.0; drop the patch with the
+release that has it.
+
 ## Changing a pin
 
 1. Read the gpuicn release notes and its `release-pins.toml` for the new

@@ -24,8 +24,10 @@ pub(crate) fn limit_search() {
 
 #[cfg(test)]
 mod tests {
-    use syntect::parsing::Regex;
+    use std::time::Duration;
+
     use syntect::parsing::syntax_definition::Pattern;
+    use syntect::parsing::{ParseState, Regex, ScopeStack};
 
     /// The `b` at the end matches, but only after 2^18 ways to read the `a`s
     /// before it have failed.
@@ -67,5 +69,27 @@ mod tests {
             }
         }
         assert!(rules > 20_000, "only {rules} rules");
+    }
+
+    /// Without patches/syntect this never returns.
+    #[test]
+    fn a_comment_that_ends_a_line_of_javascript_is_read_to_its_end() {
+        let (done, parsed) = std::sync::mpsc::channel();
+        std::thread::spawn(move || {
+            let grammars = two_face::syntax::extra_newlines();
+            let javascript = grammars.find_syntax_by_token("js").expect("JavaScript");
+            let mut scopes = ScopeStack::new();
+            let mut comment = false;
+            for (_, operation) in ParseState::new(javascript)
+                .parse_line("x /* c */\n", &grammars)
+                .expect("a parsed line")
+            {
+                scopes.apply(&operation).expect("a scope to leave");
+                comment |= scopes.to_string().contains("comment.block");
+            }
+            done.send(comment)
+        });
+        let comment = parsed.recv_timeout(Duration::from_secs(60));
+        assert_eq!(comment, Ok(true), "the comment is colored as one");
     }
 }
