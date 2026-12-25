@@ -527,28 +527,40 @@ Future<DateTime?> pickTime(BuildContext context, {required String title}) {
     isScrollControlled: true,
     useSafeArea: true,
     sheetAnimationStyle: MediaQuery.reduceMotionOf(context) ? .noAnimation : null,
-    builder: (context) => SafeArea(
-      child: SingleChildScrollView(
-        padding: const .fromLTRB(20, 20, 20, 16),
-        child: Column(
-          mainAxisSize: .min,
-          crossAxisAlignment: .stretch,
-          children: [
-            Semantics(header: true, child: Text(title, style: TextTheme.of(context).titleMedium)),
-            SizedBox(
-              height: 216,
-              child: CupertinoDatePicker(
-                initialDateTime: at,
-                minimumDate: now,
-                maximumDate: now.add(const Duration(days: 365)),
-                use24hFormat: MediaQuery.alwaysUse24HourFormatOf(context),
-                onDateTimeChanged: (value) => at = value,
-              ),
-            ),
-            const SizedBox(height: 12),
-            FilledButton(onPressed: () => Navigator.pop(context, at), child: const Text('Done')),
-          ],
-        ),
+    builder: (context) => PickerSheet(
+      title: title,
+      picker: CupertinoDatePicker(
+        initialDateTime: at,
+        minimumDate: now,
+        maximumDate: now.add(const Duration(days: 365)),
+        use24hFormat: MediaQuery.alwaysUse24HourFormatOf(context),
+        onDateTimeChanged: (value) => at = value,
+      ),
+      onDone: () => Navigator.pop(context, at),
+    ),
+  );
+}
+
+/// A sheet with iOS's wheels to pick a day or a time.
+class const PickerSheet({
+  super.key,
+  required final String title,
+  required final Widget picker,
+  required final VoidCallback onDone,
+}) extends StatelessWidget {
+  @override
+  Widget build(BuildContext context) => SafeArea(
+    child: SingleChildScrollView(
+      padding: const .fromLTRB(20, 20, 20, 16),
+      child: Column(
+        mainAxisSize: .min,
+        crossAxisAlignment: .stretch,
+        children: [
+          Semantics(header: true, child: Text(title, style: TextTheme.of(context).titleMedium)),
+          SizedBox(height: 216, child: picker),
+          const SizedBox(height: 12),
+          FilledButton(onPressed: onDone, child: const Text('Done')),
+        ],
       ),
     ),
   );

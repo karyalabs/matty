@@ -5,6 +5,7 @@
 
 import 'api/account.dart';
 import 'api/actions.dart';
+import 'api/integrations.dart';
 import 'api/rows.dart';
 import 'api/you.dart';
 
@@ -43,6 +44,9 @@ abstract class RustLibApiImplPlatform extends BaseApiImpl<RustLibWire> {
   AccountInfo dco_decode_account_info(dynamic raw);
 
   @protected
+  ActionLook dco_decode_action_look(dynamic raw);
+
+  @protected
   ActivityKind dco_decode_activity_kind(dynamic raw);
 
   @protected
@@ -67,7 +71,16 @@ abstract class RustLibApiImplPlatform extends BaseApiImpl<RustLibWire> {
   ChannelRow dco_decode_box_autoadd_channel_row(dynamic raw);
 
   @protected
+  ChoiceList dco_decode_box_autoadd_choice_list(dynamic raw);
+
+  @protected
+  Day dco_decode_box_autoadd_day(dynamic raw);
+
+  @protected
   Disguise dco_decode_box_autoadd_disguise(dynamic raw);
+
+  @protected
+  Form dco_decode_box_autoadd_form(dynamic raw);
 
   @protected
   PlatformInt64 dco_decode_box_autoadd_i_64(dynamic raw);
@@ -130,6 +143,9 @@ abstract class RustLibApiImplPlatform extends BaseApiImpl<RustLibWire> {
   Card dco_decode_card(dynamic raw);
 
   @protected
+  CardAction dco_decode_card_action(dynamic raw);
+
+  @protected
   CardField dco_decode_card_field(dynamic raw);
 
   @protected
@@ -148,10 +164,22 @@ abstract class RustLibApiImplPlatform extends BaseApiImpl<RustLibWire> {
   ChannelSection dco_decode_channel_section(dynamic raw);
 
   @protected
+  Choice dco_decode_choice(dynamic raw);
+
+  @protected
+  ChoiceList dco_decode_choice_list(dynamic raw);
+
+  @protected
+  ChoiceSource dco_decode_choice_source(dynamic raw);
+
+  @protected
   ClearAfter dco_decode_clear_after(dynamic raw);
 
   @protected
   CoreEvent dco_decode_core_event(dynamic raw);
+
+  @protected
+  Day dco_decode_day(dynamic raw);
 
   @protected
   Device dco_decode_device(dynamic raw);
@@ -175,10 +203,28 @@ abstract class RustLibApiImplPlatform extends BaseApiImpl<RustLibWire> {
   double dco_decode_f_32(dynamic raw);
 
   @protected
+  FieldKind dco_decode_field_kind(dynamic raw);
+
+  @protected
   FileKind dco_decode_file_kind(dynamic raw);
 
   @protected
   FileRow dco_decode_file_row(dynamic raw);
+
+  @protected
+  Filled dco_decode_filled(dynamic raw);
+
+  @protected
+  FilledValue dco_decode_filled_value(dynamic raw);
+
+  @protected
+  Form dco_decode_form(dynamic raw);
+
+  @protected
+  FormField dco_decode_form_field(dynamic raw);
+
+  @protected
+  FormProblem dco_decode_form_problem(dynamic raw);
 
   @protected
   FoundFile dco_decode_found_file(dynamic raw);
@@ -214,6 +260,9 @@ abstract class RustLibApiImplPlatform extends BaseApiImpl<RustLibWire> {
   List<Card> dco_decode_list_card(dynamic raw);
 
   @protected
+  List<CardAction> dco_decode_list_card_action(dynamic raw);
+
+  @protected
   List<CardField> dco_decode_list_card_field(dynamic raw);
 
   @protected
@@ -221,6 +270,9 @@ abstract class RustLibApiImplPlatform extends BaseApiImpl<RustLibWire> {
 
   @protected
   List<ChannelSection> dco_decode_list_channel_section(dynamic raw);
+
+  @protected
+  List<Choice> dco_decode_list_choice(dynamic raw);
 
   @protected
   List<Device> dco_decode_list_device(dynamic raw);
@@ -236,6 +288,15 @@ abstract class RustLibApiImplPlatform extends BaseApiImpl<RustLibWire> {
 
   @protected
   List<FileRow> dco_decode_list_file_row(dynamic raw);
+
+  @protected
+  List<Filled> dco_decode_list_filled(dynamic raw);
+
+  @protected
+  List<FormField> dco_decode_list_form_field(dynamic raw);
+
+  @protected
+  List<FormProblem> dco_decode_list_form_problem(dynamic raw);
 
   @protected
   List<FoundFile> dco_decode_list_found_file(dynamic raw);
@@ -311,6 +372,12 @@ abstract class RustLibApiImplPlatform extends BaseApiImpl<RustLibWire> {
 
   @protected
   ChannelRow? dco_decode_opt_box_autoadd_channel_row(dynamic raw);
+
+  @protected
+  ChoiceList? dco_decode_opt_box_autoadd_choice_list(dynamic raw);
+
+  @protected
+  Day? dco_decode_opt_box_autoadd_day(dynamic raw);
 
   @protected
   Disguise? dco_decode_opt_box_autoadd_disguise(dynamic raw);
@@ -394,6 +461,9 @@ abstract class RustLibApiImplPlatform extends BaseApiImpl<RustLibWire> {
   TeamTab dco_decode_team_tab(dynamic raw);
 
   @protected
+  TextInput dco_decode_text_input(dynamic raw);
+
+  @protected
   Transfer dco_decode_transfer(dynamic raw);
 
   @protected
@@ -431,6 +501,9 @@ abstract class RustLibApiImplPlatform extends BaseApiImpl<RustLibWire> {
   AccountInfo sse_decode_account_info(SseDeserializer deserializer);
 
   @protected
+  ActionLook sse_decode_action_look(SseDeserializer deserializer);
+
+  @protected
   ActivityKind sse_decode_activity_kind(SseDeserializer deserializer);
 
   @protected
@@ -459,7 +532,16 @@ abstract class RustLibApiImplPlatform extends BaseApiImpl<RustLibWire> {
   ChannelRow sse_decode_box_autoadd_channel_row(SseDeserializer deserializer);
 
   @protected
+  ChoiceList sse_decode_box_autoadd_choice_list(SseDeserializer deserializer);
+
+  @protected
+  Day sse_decode_box_autoadd_day(SseDeserializer deserializer);
+
+  @protected
   Disguise sse_decode_box_autoadd_disguise(SseDeserializer deserializer);
+
+  @protected
+  Form sse_decode_box_autoadd_form(SseDeserializer deserializer);
 
   @protected
   PlatformInt64 sse_decode_box_autoadd_i_64(SseDeserializer deserializer);
@@ -528,6 +610,9 @@ abstract class RustLibApiImplPlatform extends BaseApiImpl<RustLibWire> {
   Card sse_decode_card(SseDeserializer deserializer);
 
   @protected
+  CardAction sse_decode_card_action(SseDeserializer deserializer);
+
+  @protected
   CardField sse_decode_card_field(SseDeserializer deserializer);
 
   @protected
@@ -546,10 +631,22 @@ abstract class RustLibApiImplPlatform extends BaseApiImpl<RustLibWire> {
   ChannelSection sse_decode_channel_section(SseDeserializer deserializer);
 
   @protected
+  Choice sse_decode_choice(SseDeserializer deserializer);
+
+  @protected
+  ChoiceList sse_decode_choice_list(SseDeserializer deserializer);
+
+  @protected
+  ChoiceSource sse_decode_choice_source(SseDeserializer deserializer);
+
+  @protected
   ClearAfter sse_decode_clear_after(SseDeserializer deserializer);
 
   @protected
   CoreEvent sse_decode_core_event(SseDeserializer deserializer);
+
+  @protected
+  Day sse_decode_day(SseDeserializer deserializer);
 
   @protected
   Device sse_decode_device(SseDeserializer deserializer);
@@ -573,10 +670,28 @@ abstract class RustLibApiImplPlatform extends BaseApiImpl<RustLibWire> {
   double sse_decode_f_32(SseDeserializer deserializer);
 
   @protected
+  FieldKind sse_decode_field_kind(SseDeserializer deserializer);
+
+  @protected
   FileKind sse_decode_file_kind(SseDeserializer deserializer);
 
   @protected
   FileRow sse_decode_file_row(SseDeserializer deserializer);
+
+  @protected
+  Filled sse_decode_filled(SseDeserializer deserializer);
+
+  @protected
+  FilledValue sse_decode_filled_value(SseDeserializer deserializer);
+
+  @protected
+  Form sse_decode_form(SseDeserializer deserializer);
+
+  @protected
+  FormField sse_decode_form_field(SseDeserializer deserializer);
+
+  @protected
+  FormProblem sse_decode_form_problem(SseDeserializer deserializer);
 
   @protected
   FoundFile sse_decode_found_file(SseDeserializer deserializer);
@@ -614,6 +729,9 @@ abstract class RustLibApiImplPlatform extends BaseApiImpl<RustLibWire> {
   List<Card> sse_decode_list_card(SseDeserializer deserializer);
 
   @protected
+  List<CardAction> sse_decode_list_card_action(SseDeserializer deserializer);
+
+  @protected
   List<CardField> sse_decode_list_card_field(SseDeserializer deserializer);
 
   @protected
@@ -623,6 +741,9 @@ abstract class RustLibApiImplPlatform extends BaseApiImpl<RustLibWire> {
   List<ChannelSection> sse_decode_list_channel_section(
     SseDeserializer deserializer,
   );
+
+  @protected
+  List<Choice> sse_decode_list_choice(SseDeserializer deserializer);
 
   @protected
   List<Device> sse_decode_list_device(SseDeserializer deserializer);
@@ -638,6 +759,15 @@ abstract class RustLibApiImplPlatform extends BaseApiImpl<RustLibWire> {
 
   @protected
   List<FileRow> sse_decode_list_file_row(SseDeserializer deserializer);
+
+  @protected
+  List<Filled> sse_decode_list_filled(SseDeserializer deserializer);
+
+  @protected
+  List<FormField> sse_decode_list_form_field(SseDeserializer deserializer);
+
+  @protected
+  List<FormProblem> sse_decode_list_form_problem(SseDeserializer deserializer);
 
   @protected
   List<FoundFile> sse_decode_list_found_file(SseDeserializer deserializer);
@@ -721,6 +851,14 @@ abstract class RustLibApiImplPlatform extends BaseApiImpl<RustLibWire> {
   ChannelRow? sse_decode_opt_box_autoadd_channel_row(
     SseDeserializer deserializer,
   );
+
+  @protected
+  ChoiceList? sse_decode_opt_box_autoadd_choice_list(
+    SseDeserializer deserializer,
+  );
+
+  @protected
+  Day? sse_decode_opt_box_autoadd_day(SseDeserializer deserializer);
 
   @protected
   Disguise? sse_decode_opt_box_autoadd_disguise(SseDeserializer deserializer);
@@ -812,6 +950,9 @@ abstract class RustLibApiImplPlatform extends BaseApiImpl<RustLibWire> {
   TeamTab sse_decode_team_tab(SseDeserializer deserializer);
 
   @protected
+  TextInput sse_decode_text_input(SseDeserializer deserializer);
+
+  @protected
   Transfer sse_decode_transfer(SseDeserializer deserializer);
 
   @protected
@@ -854,6 +995,9 @@ abstract class RustLibApiImplPlatform extends BaseApiImpl<RustLibWire> {
   void sse_encode_account_info(AccountInfo self, SseSerializer serializer);
 
   @protected
+  void sse_encode_action_look(ActionLook self, SseSerializer serializer);
+
+  @protected
   void sse_encode_activity_kind(ActivityKind self, SseSerializer serializer);
 
   @protected
@@ -890,7 +1034,19 @@ abstract class RustLibApiImplPlatform extends BaseApiImpl<RustLibWire> {
   );
 
   @protected
+  void sse_encode_box_autoadd_choice_list(
+    ChoiceList self,
+    SseSerializer serializer,
+  );
+
+  @protected
+  void sse_encode_box_autoadd_day(Day self, SseSerializer serializer);
+
+  @protected
   void sse_encode_box_autoadd_disguise(Disguise self, SseSerializer serializer);
+
+  @protected
+  void sse_encode_box_autoadd_form(Form self, SseSerializer serializer);
 
   @protected
   void sse_encode_box_autoadd_i_64(
@@ -986,6 +1142,9 @@ abstract class RustLibApiImplPlatform extends BaseApiImpl<RustLibWire> {
   void sse_encode_card(Card self, SseSerializer serializer);
 
   @protected
+  void sse_encode_card_action(CardAction self, SseSerializer serializer);
+
+  @protected
   void sse_encode_card_field(CardField self, SseSerializer serializer);
 
   @protected
@@ -1007,10 +1166,22 @@ abstract class RustLibApiImplPlatform extends BaseApiImpl<RustLibWire> {
   );
 
   @protected
+  void sse_encode_choice(Choice self, SseSerializer serializer);
+
+  @protected
+  void sse_encode_choice_list(ChoiceList self, SseSerializer serializer);
+
+  @protected
+  void sse_encode_choice_source(ChoiceSource self, SseSerializer serializer);
+
+  @protected
   void sse_encode_clear_after(ClearAfter self, SseSerializer serializer);
 
   @protected
   void sse_encode_core_event(CoreEvent self, SseSerializer serializer);
+
+  @protected
+  void sse_encode_day(Day self, SseSerializer serializer);
 
   @protected
   void sse_encode_device(Device self, SseSerializer serializer);
@@ -1034,10 +1205,28 @@ abstract class RustLibApiImplPlatform extends BaseApiImpl<RustLibWire> {
   void sse_encode_f_32(double self, SseSerializer serializer);
 
   @protected
+  void sse_encode_field_kind(FieldKind self, SseSerializer serializer);
+
+  @protected
   void sse_encode_file_kind(FileKind self, SseSerializer serializer);
 
   @protected
   void sse_encode_file_row(FileRow self, SseSerializer serializer);
+
+  @protected
+  void sse_encode_filled(Filled self, SseSerializer serializer);
+
+  @protected
+  void sse_encode_filled_value(FilledValue self, SseSerializer serializer);
+
+  @protected
+  void sse_encode_form(Form self, SseSerializer serializer);
+
+  @protected
+  void sse_encode_form_field(FormField self, SseSerializer serializer);
+
+  @protected
+  void sse_encode_form_problem(FormProblem self, SseSerializer serializer);
 
   @protected
   void sse_encode_found_file(FoundFile self, SseSerializer serializer);
@@ -1082,6 +1271,12 @@ abstract class RustLibApiImplPlatform extends BaseApiImpl<RustLibWire> {
   void sse_encode_list_card(List<Card> self, SseSerializer serializer);
 
   @protected
+  void sse_encode_list_card_action(
+    List<CardAction> self,
+    SseSerializer serializer,
+  );
+
+  @protected
   void sse_encode_list_card_field(
     List<CardField> self,
     SseSerializer serializer,
@@ -1098,6 +1293,9 @@ abstract class RustLibApiImplPlatform extends BaseApiImpl<RustLibWire> {
     List<ChannelSection> self,
     SseSerializer serializer,
   );
+
+  @protected
+  void sse_encode_list_choice(List<Choice> self, SseSerializer serializer);
 
   @protected
   void sse_encode_list_device(List<Device> self, SseSerializer serializer);
@@ -1119,6 +1317,21 @@ abstract class RustLibApiImplPlatform extends BaseApiImpl<RustLibWire> {
 
   @protected
   void sse_encode_list_file_row(List<FileRow> self, SseSerializer serializer);
+
+  @protected
+  void sse_encode_list_filled(List<Filled> self, SseSerializer serializer);
+
+  @protected
+  void sse_encode_list_form_field(
+    List<FormField> self,
+    SseSerializer serializer,
+  );
+
+  @protected
+  void sse_encode_list_form_problem(
+    List<FormProblem> self,
+    SseSerializer serializer,
+  );
 
   @protected
   void sse_encode_list_found_file(
@@ -1232,6 +1445,15 @@ abstract class RustLibApiImplPlatform extends BaseApiImpl<RustLibWire> {
   );
 
   @protected
+  void sse_encode_opt_box_autoadd_choice_list(
+    ChoiceList? self,
+    SseSerializer serializer,
+  );
+
+  @protected
+  void sse_encode_opt_box_autoadd_day(Day? self, SseSerializer serializer);
+
+  @protected
   void sse_encode_opt_box_autoadd_disguise(
     Disguise? self,
     SseSerializer serializer,
@@ -1341,6 +1563,9 @@ abstract class RustLibApiImplPlatform extends BaseApiImpl<RustLibWire> {
 
   @protected
   void sse_encode_team_tab(TeamTab self, SseSerializer serializer);
+
+  @protected
+  void sse_encode_text_input(TextInput self, SseSerializer serializer);
 
   @protected
   void sse_encode_transfer(Transfer self, SseSerializer serializer);

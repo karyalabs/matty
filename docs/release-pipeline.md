@@ -29,9 +29,9 @@ does not change repository settings.
    Only the repository owner's existing GitHub ID can dispatch these operations.
    An amended plan, a new UTC day, a new state revision or a moved branch
    requires another preview. Preview uses read-only credentials.
-4. The controller generates drafts and marks them ready, then requests
-   normal queue enrollment for those precise heads. No extra review is
-   inferred for other changes. The GitHub queue is authoritative.
+4. The controller generates drafts and marks them ready, then merges those
+   precise heads itself once `check` is green. No extra review is
+   inferred for other changes.
    Under normal operation no further input is needed.
 
 ## Automatic sequence
@@ -61,9 +61,9 @@ Commands and PR code never run inside the controller. It edits known text
 files through the Git data API and uses short-lived tokens. A single writer
 updates the `release-train-state` branch with non-force ref changes. The
 plan and notes are public, so never put secrets in them. A resumed plan
-must match the original owner dispatch and its digest. The queue verifies
-the plan is active and checks the generated branch's parent and tree on
-both the PR and merge group. A stale PR or a new head cannot inherit a
+must match the original owner dispatch and its digest. The `release-train`
+job in `check` verifies on the pull request that the plan is active, and
+checks the generated branch's parent and tree. A stale PR or a new head cannot inherit a
 release approval.
 
 Use GitHub Actions failure notifications. Follow the failing job link.
@@ -72,8 +72,8 @@ commit. Use **resume** with no version inputs to reconcile a missed event.
 Duplicate events look up the existing PR or tag. No scheduled watcher runs.
 Resume cannot fix a code failure or approve new code.
 
-To abandon an approval, first remove any enrolled PR from the queue, disable
-its auto-merge and stop any release run that has not published. Then use
+To abandon an approval, first disable any release PR's
+auto-merge and stop any release run that has not published. Then use
 **stop** with the active digest. It stops future transitions and leaves
 evidence intact. Never republish a crate or rewrite a public tag. If gpuicn
 already published, finish the pin separately and preview a Matty-only plan.

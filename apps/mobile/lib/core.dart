@@ -8,6 +8,7 @@ import 'package:material_ui/material_ui.dart';
 import 'accounts.dart';
 import 'src/rust/api/account.dart' as rust;
 import 'src/rust/api/actions.dart' as rust;
+import 'src/rust/api/integrations.dart' as rust;
 import 'src/rust/api/rows.dart';
 
 /// What the app is showing.
@@ -55,6 +56,21 @@ class MattyCore extends ChangeNotifier {
 
   /// The key for an authenticator app, once the server has made one.
   CoreEvent_MfaKey? mfaKey;
+
+  /// The buttons and menus on cards that wait for the server, by message and
+  /// action.
+  final acting = <(String, String)>{};
+
+  /// What the user picked from menus on cards, by message and action, with
+  /// what the menu started with then.
+  final picked = <(String, String), (List<String>, rust.Choice)>{};
+
+  /// The form an integration wants filled in.
+  rust.Form? form;
+
+  /// What is wrong with the form that was sent. Empty when a change in it
+  /// changed nothing else.
+  final formProblems = StreamController<List<rust.FormProblem>>.broadcast();
 
   /// Tells whether multi-factor authentication is now on.
   final mfaChanged = StreamController<bool>.broadcast();
@@ -385,6 +401,9 @@ class MattyCore extends ChangeNotifier {
     needsMfa = false;
     mfaKey = null;
     tokens = null;
+    acting.clear();
+    picked.clear();
+    form = null;
     me = null;
     teams = const [];
     teamId = '';
@@ -525,6 +544,15 @@ class MattyCore extends ChangeNotifier {
       case CoreEvent_Tokens():
         tokens = event.rows;
         if (event.created case final created?) tokenCreated.add(created);
+      case CoreEvent_ActionDone():
+        acting.remove((event.postId, event.actionId));
+      case CoreEvent_Form():
+        form = event.form;
+      case CoreEvent_FormAnswered():
+        if (event.number != form?.number) return;
+        event.done ? form = null : formProblems.add(event.problems);
+      case CoreEvent_FormChoices():
+        _choices.add(event);
       case CoreEvent_Linked():
         linked.add(event);
       case CoreEvent_InThread():
@@ -609,6 +637,50 @@ class MattyCore extends ChangeNotifier {
     } on Exception {
       return false;
     }
+  }
+
+  /// Presses a button on a message's card, or picks [value] from a menu there.
+  void runAction(String postId, String actionId, [String? value]) {
+    acting.add((postId, actionId));
+    notifyListeners();
+    rust.runAction(postId: postId, actionId: actionId, value: value);
+  }
+
+  /// Forgets a message only the user can see.
+  void dismiss(String postId) {
+    for (final MapEntry(:key, :value) in [...channels.entries, ...threads.entries]) {
+      if (!value.any((post) => post.id == postId)) continue;
+      final rest = value.where((post) => post.id != postId).toList();
+      (channels.containsKey(key) ? channels : threads)[key] = rest;
+    }
+    notifyListeners();
+    rust.dismiss(postId: postId);
+  }
+
+  final _choices = StreamController<CoreEvent_FormChoices>.broadcast();
+
+  /// What an integration offers for what was typed in a field of a form.
+  Future<List<rust.Choice>> lookUp(
+    int number,
+    String name,
+    String typed,
+    List<rust.Filled> filled,
+  ) {
+    bool answers(CoreEvent_FormChoices found) =>
+        (found.number, found.name, found.typed) == (number, name, typed);
+    final found = _choices.stream
+        .firstWhere(answers)
+        .then((found) => found.choices)
+        .timeout(const Duration(seconds: 20), onTimeout: () => const []);
+    rust.lookUp(number: number, name: name, typed: typed, filled: filled);
+    return found;
+  }
+
+  /// The user closed the form. Its integration may want to know.
+  void closeForm(int number) {
+    if (form?.number != number) return;
+    form = null;
+    rust.closeForm(number: number);
   }
 
   void _takeTyping(CoreEvent_Typing event) {
