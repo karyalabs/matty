@@ -398,7 +398,8 @@ pub fn save(saved: &mut Vec<SavedStyle>, mut style: SavedStyle) -> bool {
 }
 
 /// A name for a new style that no saved style has yet: `base`, else
-/// `base 2`, `base 3` and so on.
+/// `base 2`, `base 3` and so on, with `base` cut short where the number
+/// would not fit in [`NAME_MAX`].
 pub fn unused_name(saved: &[SavedStyle], base: &str) -> String {
     let taken = |name: &str| {
         saved
@@ -409,7 +410,11 @@ pub fn unused_name(saved: &[SavedStyle], base: &str) -> String {
         return base.to_owned();
     }
     (2..)
-        .map(|n| format!("{base} {n}"))
+        .map(|n| {
+            let number = format!(" {n}");
+            let kept: String = base.chars().take(NAME_MAX - number.len()).collect();
+            format!("{}{number}", kept.trim_end())
+        })
         .find(|name| !taken(name))
         .expect("some number is free")
 }
@@ -651,6 +656,23 @@ mod tests {
         assert_eq!(unused_name(&saved, "Style"), "Style");
         assert_eq!(unused_name(&saved, "Style 1"), "Style 1 2");
         assert_eq!(unused_name(&saved, "work"), "work 2");
+    }
+
+    #[test]
+    fn a_copy_of_a_long_named_style_replaces_nothing() {
+        for length in [35, 38, 39, NAME_MAX] {
+            let base = "x".repeat(length);
+            let mut saved = vec![named(&base, Preset::Graphite.style())];
+            for copies in 1..=10 {
+                let name = unused_name(&saved, &base);
+                assert!(save(&mut saved, named(&name, Preset::Porcelain.style())));
+                assert_eq!(saved.len(), copies + 1, "{length}");
+                assert_eq!(
+                    saved[copies].name, name,
+                    "stored under the name it was given"
+                );
+            }
+        }
     }
 
     #[test]

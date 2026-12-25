@@ -32,14 +32,12 @@ pub struct HeldMessage {
     pub priority: Option<PostPriority>,
 }
 
-/// At most this many messages wait at once; the oldest go first.
+/// At most this many messages wait at once.
 pub const MAX: usize = 20;
 
-/// Adds `message`, keeping at most [`MAX`].
-pub fn add(held: &mut Vec<HeldMessage>, message: HeldMessage) {
-    held.push(message);
-    let over = held.len().saturating_sub(MAX);
-    held.drain(..over);
+/// Whether `more` messages would be too many to hold.
+pub(crate) fn full(more: usize, cx: &App) -> bool {
+    crate::settings::get(cx).held_for_online.len() + more > MAX
 }
 
 /// Takes the messages `go` picks out of `held`, oldest first.
@@ -106,6 +104,12 @@ pub(crate) fn keep(
             ids: vec![user_id.clone()],
         });
     }
+    if full(1, cx) {
+        view.update(cx, |view, cx| {
+            view.put_back_held(text, priority.as_ref(), window, cx)
+        });
+        return Some(crate::t!("notice-too-many-held", max = MAX));
+    }
     let held = HeldMessage {
         account,
         channel_id,
@@ -115,7 +119,7 @@ pub(crate) fn keep(
         due_ms,
         priority,
     };
-    crate::settings::change(cx, |settings| add(&mut settings.held_for_online, held));
+    crate::settings::change(cx, |settings| settings.held_for_online.push(held));
     None
 }
 
@@ -133,14 +137,24 @@ pub(crate) fn take_held(go: impl Fn(&HeldMessage) -> bool, cx: &mut App) -> Vec<
 }
 
 /// Drops the newest message held in `channel_id`, which the composer took
-/// back.
+/// back, with its copies for other weeks: they were made with it.
 pub(crate) fn drop_newest(channel_id: &str, cx: &mut App) {
     crate::settings::change(cx, |settings| {
-        let held = &mut settings.held_for_online;
-        if let Some(newest) = held.iter().rposition(|held| held.channel_id == channel_id) {
-            held.remove(newest);
-        }
+        forget_newest(&mut settings.held_for_online, channel_id)
     });
+}
+
+fn forget_newest(held: &mut Vec<HeldMessage>, channel_id: &str) {
+    let newest = held.iter().rfind(|held| held.channel_id == channel_id);
+    if let Some(newest) = newest.cloned() {
+        held.retain(|one| {
+            *one != newest
+                && (one.channel_id != newest.channel_id
+                    || one.message != newest.message
+                    || one.due_ms.is_none()
+                    || newest.held_ms - one.held_ms > 1000)
+        });
+    }
 }
 
 /// Sends plain `text` to `channel_id`, as the composer would.
@@ -207,16 +221,6 @@ mod tests {
     }
 
     #[test]
-    fn the_oldest_message_goes_when_too_many_wait() {
-        let mut messages = Vec::new();
-        for at in 0..=MAX as i64 {
-            add(&mut messages, held("dm", "grace", at));
-        }
-        assert_eq!(messages.len(), MAX);
-        assert_eq!(messages[0].held_ms, 1);
-    }
-
-    #[test]
     fn coming_online_takes_only_that_persons_messages() {
         let mut messages = vec![
             held("dm-grace", "grace", 1),
@@ -229,5 +233,24 @@ mod tests {
             vec![1, 3]
         );
         assert_eq!(messages, vec![held("dm-alan", "alan", 2)]);
+    }
+
+    #[test]
+    fn taking_back_a_weekly_message_takes_every_week() {
+        let week = |at: i64, due: i64| HeldMessage {
+            message: "standup".into(),
+            due_ms: Some(due),
+            ..held("town-square", "", at)
+        };
+        let earlier = week(10, 500);
+        let mut messages = vec![
+            earlier.clone(),
+            held("dm-alan", "alan", 20),
+            week(5000, 100),
+            week(5001, 200),
+            week(5002, 300),
+        ];
+        forget_newest(&mut messages, "town-square");
+        assert_eq!(messages, vec![earlier, held("dm-alan", "alan", 20)]);
     }
 }

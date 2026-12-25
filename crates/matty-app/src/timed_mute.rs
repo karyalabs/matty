@@ -83,13 +83,14 @@ pub fn preference(channel: &str, until: Option<i64>) -> Preference {
     crate::people_lists::preference(CATEGORY, channel, until.unwrap_or(0))
 }
 
-/// "until 14:00", or "until tomorrow, 09:00", for a mute ending at `until`.
+/// "until 14:00", "until tomorrow, 09:00" or "until Friday, November 6,
+/// 09:00", for a mute ending at `until`.
 pub fn until_label(until: i64, now: &Zoned, clock: ClockFormat) -> Option<SharedString> {
-    let (day, _, time) = crate::scheduled::when(until, now, clock)?;
-    Some(if day == "today" {
-        t!("mute-until-today", time = time)
-    } else {
-        t!("mute-until-tomorrow", time = time)
+    let (day, date, time) = crate::scheduled::when(until, now, clock)?;
+    Some(match day {
+        "today" => t!("mute-until-today", time = time),
+        "tomorrow" => t!("mute-until-tomorrow", time = time),
+        _ => t!("mute-until-date", date = date, time = time),
     })
 }
 
@@ -152,6 +153,13 @@ mod tests {
         assert_eq!(
             until_label(morning, &now, ClockFormat::TwelveHour).as_deref(),
             Some("until tomorrow, 9:00 AM")
+        );
+        let friday = at("2026-12-11T09:00:00+01:00[Europe/Berlin]")
+            .timestamp()
+            .as_millisecond();
+        assert_eq!(
+            until_label(friday, &now, ClockFormat::TwentyFourHour).as_deref(),
+            Some("until Friday, December 11, 09:00")
         );
     }
 
