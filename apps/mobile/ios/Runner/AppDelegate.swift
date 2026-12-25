@@ -11,6 +11,14 @@ import UIKit
   ) -> Bool {
     // Before this returns, or the notification that opened the app is lost.
     UNUserNotificationCenter.current().delegate = notifications
+    // Messages stay out of backups of the phone, as on Android.
+    if var data = try? FileManager.default.url(
+      for: .applicationSupportDirectory, in: .userDomainMask, appropriateFor: nil, create: true)
+    {
+      var values = URLResourceValues()
+      values.isExcludedFromBackup = true
+      try? data.setResourceValues(values)
+    }
     return super.application(application, didFinishLaunchingWithOptions: launchOptions)
   }
 

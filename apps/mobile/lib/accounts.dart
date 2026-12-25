@@ -1,6 +1,7 @@
 import 'dart:convert';
 import 'dart:io';
 
+import 'package:flutter/foundation.dart';
 import 'package:flutter/services.dart';
 import 'package:flutter_secure_storage/flutter_secure_storage.dart';
 import 'package:path_provider/path_provider.dart';
@@ -71,6 +72,7 @@ class Accounts {
       // Nor can anyone read this.
     }
     if (kept case {'open': final String last}) open = last;
+    var complete = false;
     if (kept case {'accounts': final List<Object?> accounts}) {
       all = [
         for (final kept in accounts)
@@ -90,12 +92,14 @@ class Accounts {
                 expired: expired,
               ),
       ];
+      complete = all.length == accounts.length;
     }
     if (kept case {'ending': final Map<String, Object?> ending}) {
       for (final MapEntry(key: account, value: since) in ending.entries) {
         if (since is int) _ending[account] = .fromMillisecondsSinceEpoch(since);
       }
     }
+    if (complete) await _forgetStrays();
     await _finishLeaving();
   }
 
@@ -192,6 +196,22 @@ class Accounts {
   /// someone signs in again. While it is, the session is not opened, even one
   /// the keychain would not let go of.
   static Future<File> _mark(String key) async => File('${(await appFolders()).$1.path}/left/$key');
+
+  /// Deletes the messages that a backup brought an iPhone without the session
+  /// to go with them. Not what was in use this week: they hold drafts, for when
+  /// the phone lost a session and its owner signs in again.
+  Future<void> _forgetStrays() async {
+    final (files, cache) = await appFolders();
+    final folder = Directory('${files.path}/accounts');
+    if (defaultTargetPlatform != .iOS || !folder.existsSync()) return;
+    for (final file in folder.listSync().whereType<File>()) {
+      final [key, ...end] = file.uri.pathSegments.last.split('.sqlite');
+      if (end case [''] when all.every((account) => account.key != key)) {
+        if (DateTime.now().difference(file.lastModifiedSync()).inDays < 7) continue;
+        await rust.forgetAccount(key: key, files: files.path, cache: cache.path);
+      }
+    }
+  }
 
   Future<void> _finishLeaving() async {
     final (files, cache) = await appFolders();

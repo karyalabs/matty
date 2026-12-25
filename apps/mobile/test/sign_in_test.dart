@@ -153,6 +153,30 @@ void main() {
     await start(tester);
     await waitFor(tester, () => find.byType(ServerScreen).evaluate().isNotEmpty);
 
+    // A backup can bring an iPhone the messages of an account without its
+    // session. They go, unless they are recent or the keychain has nothing.
+    Future<void> restart(String? kept) async {
+      core.dispose();
+      FlutterSecureStorage.setMockInitialValues({'accounts': ?kept});
+      await start(tester);
+      expect(find.byType(ServerScreen), findsOneWidget);
+    }
+
+    final old = File('${folder.path}/accounts/old.sqlite');
+    final recent = File('${folder.path}/accounts/recent.sqlite');
+    await tester.runAsync(() async {
+      await old.create(recursive: true);
+      await old.setLastModified(DateTime.now().subtract(const Duration(days: 8)));
+      await recent.create();
+    });
+    await restart(null);
+    await restart('not what was kept');
+    await restart('{"open":null,"accounts":[{"account":"?","team":"","expired":false}]}');
+    expect(old.existsSync(), isTrue);
+    await restart('{"open":null,"accounts":[]}');
+    expect(old.existsSync(), defaultTargetPlatform == .android);
+    expect(recent.existsSync(), isTrue);
+
     // Signing in again is remembered again.
     await findServer(tester);
     await signIn(tester, 'ada', 'right');
