@@ -113,7 +113,7 @@ impl Live {
             .map(|team| crate::switcher::TeamChannels {
                 id: team.id.clone().into(),
                 name: team.display_name.clone().into(),
-                rows: self.switcher_rows(&team.id),
+                rows: self.team_rows(&team.id),
             })
             .collect()
     }
@@ -122,7 +122,7 @@ impl Live {
     /// when its sidebar has changed since last time (#793). Channel rows
     /// read nothing but the sections, so these are the same while those
     /// are.
-    fn switcher_rows(&self, team_id: &str) -> Arc<[ChannelRow]> {
+    pub fn team_rows(&self, team_id: &str) -> Arc<[ChannelRow]> {
         let Some(sections) = self.sections.get(team_id) else {
             return Arc::from([]);
         };
