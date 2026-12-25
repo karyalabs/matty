@@ -16,7 +16,7 @@ class const DisplayScreen({super.key}) extends StatelessWidget {
     // Without a connection the server would not hear of a change.
     ValueChanged<T>? change<T>(DisplayChange Function(T) to) =>
         core.online ? (value) => rust.changeDisplay(change: to(value)) : null;
-    return Scaffold(
+    return Screen(
       appBar: AppBar(titleSpacing: 0, title: const Text('Display'), bottom: const BarLine()),
       body: ListView(
         padding: const .only(bottom: 16),

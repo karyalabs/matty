@@ -154,6 +154,8 @@ Cloudflare compresses files by itself, but only as well as it can while
 answering (9.2 MB), so `worker.js` answers for the app's own files
 (`matty-web*`) and sends the copy `compress.mjs` made. A browser that doesn't
 take Brotli, or a deploy without the copies, gets the plain file.
+`scripts/web package` makes the same copies for people who host their own
+([self-hosting.md](self-hosting.md)), and the Docker image's nginx sends them.
 
 ## Performance
 
@@ -169,6 +171,10 @@ where slow frames show first. What keeps it smooth:
   `main_window.rs`): scrolling or hovering the channel doesn't lay them out
   again. A view that reads a global must be refreshed when it changes
   (`apply_theme` refreshes the windows).
+- The channel's header and composer are views of their own too
+  (`pane_part.rs`), so scrolling or hovering the messages keeps their last
+  frame. They follow the channel view's `notify`: something they show that
+  changes without one stays as it was.
 - Transcript rows read posts from the shared channel model instead of a
   copy per frame, and only the hovered or selected row builds the hover
   toolbar.
@@ -197,10 +203,20 @@ Launch, with nothing cached in the browser:
   the kept page when the host doesn't answer within 1.5 s or at all. A
   copy that fails to start unregisters it. `?sw=1` tries it on a local
   build.
+- `index.html` starts every download at once: the `.js`, the `.wasm` and the
+  fonts wait neither for each other nor for a self-hosted copy's
+  `config.json`, which is asked for first. It also opens the connection to
+  the server the account is on (`preconnect`), so the app's first requests
+  don't wait for DNS, TCP and TLS.
 - Sync loads drafts, scheduled messages and emoji beside the teams, and
   fetches the channel last shown on the server with the account
   (`Command::Prefetch`, `Settings::opens_on`), so the first channel doesn't
   wait for the sidebar (#816).
+- `index.html` asks the server for the account and the channel last shown
+  while the app still downloads and compiles (`askEarly`), with the saved
+  session. The app's own requests get those answers, each once and for 15
+  seconds, so a launch normally sends no more requests. A request the app adds to or
+  drops from the start of `load::run` belongs in that list too.
 
 To measure, `node scripts/web-bench.mjs <label> <dist dir or URL> --headed`
 drives Chrome (through Playwright) over a build or the live site: startup,

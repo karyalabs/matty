@@ -27,8 +27,8 @@ impl MainWindow {
         self.persistent.start(
             notification,
             jiff::Timestamp::now().as_millisecond(),
-            features.interval_minutes,
-            features.max_count,
+            features.persistent_interval_minutes,
+            features.persistent_max_count,
         );
         if self._persistent_task.is_none() {
             self._persistent_task = Some(cx.spawn_in(window, async move |this, cx| {

@@ -13,7 +13,7 @@ use crate::fields::{FocusSoon as _, TextEntity as _, save_on_enter, toggle};
 use crate::profile::UserProfile;
 use crate::right_pane::list_for;
 use crate::style::{
-    self, Palette, TypeStyleExt as _, actions_row, cancel, col, ghost, glyph, id, link_sm, metrics,
+    self, TypeStyleExt as _, actions_row, cancel, col, ghost, glyph, id, link_sm, metrics,
     muted_icon, one_line, outline, outline_sm, primary, scaled,
 };
 use crate::t;
@@ -616,7 +616,7 @@ fn directory_virtual_list(
     empty: impl FnOnce() -> SharedString,
     window: &Window,
     theme: &UiTheme,
-    render_item: impl Fn(usize, &mut Window, &mut gpui_kit::App) -> gpui_kit::AnyElement + 'static,
+    row: impl Fn(usize, &mut Window, &mut App) -> Option<gpui_kit::AnyElement> + 'static,
 ) -> gpui_kit::Stateful<gpui_kit::Div> {
     let max_h = (window.viewport_size().height * 0.5).min(scaled(theme, metrics::ROW_HEIGHT * 12.));
     if is_empty {
@@ -636,7 +636,7 @@ fn directory_virtual_list(
         gpui_kit::list(state.clone(), move |ix, window, cx| {
             div()
                 .when(ix + 1 < count, |row| row.pb(gap))
-                .child(render_item(ix, window, cx))
+                .children(row(ix, window, cx))
                 .into_any_element()
         })
         .with_sizing_behavior(gpui_kit::ListSizingBehavior::Infer)
@@ -893,16 +893,11 @@ impl Render for BrowseView {
                 &theme,
                 {
                     let rows = std::rc::Rc::clone(&matching_rows);
-                    let row_gap = theme.space(0.5);
                     let row_now = now.clone();
                     cx.processor(move |this, index: usize, _, cx| {
-                        let Some(channel) = rows.get(index) else {
-                            return div().into_any_element();
-                        };
-                        div()
-                            .pb(row_gap)
-                            .child(this.row(channel, picking.then_some(&row_now), compact, cx))
-                            .into_any_element()
+                        let row =
+                            this.row(rows.get(index)?, picking.then_some(&row_now), compact, cx);
+                        Some(row.into_any_element())
                     })
                 },
             ))
@@ -1104,7 +1099,6 @@ impl NewMessageView {
         cx: &mut Context<Self>,
     ) -> impl IntoElement + use<> {
         let theme = UiTheme::read(cx).clone();
-        let dot = crate::profile::presence_color(profile, &theme, &Palette::read(cx));
         let username = profile.username.clone();
         let chosen = profile.clone();
         let ticked = profile.clone();
@@ -1133,28 +1127,18 @@ impl NewMessageView {
                     ))
                     .on_change(cx.listener(move |this, _, _, cx| this.toggle(ticked.clone(), cx))),
             ))
-            .child(
-                div()
-                    .relative()
-                    .flex_shrink_0()
-                    .child(crate::avatars::small(
-                        id!("new-message.{username}.avatar"),
-                        &profile.display_name,
-                        &profile.user_id,
-                        cx,
-                    ))
-                    .child(
-                        div()
-                            .absolute()
-                            .bottom(gpui_kit::px(-1.))
-                            .right(gpui_kit::px(-1.))
-                            .size(gpui_kit::px(9.))
-                            .rounded_full()
-                            .bg(dot)
-                            .border_2()
-                            .border_color(theme.colors.popover),
-                    ),
-            )
+            .child(style::with_presence(
+                crate::avatars::small(
+                    id!("new-message.{username}.avatar"),
+                    &profile.display_name,
+                    &profile.user_id,
+                    cx,
+                ),
+                24.,
+                style::shown_presence(profile.presence, profile.tag),
+                theme.colors.popover,
+                cx,
+            ))
             .child(
                 v_flex()
                     .fill_w()
@@ -1232,18 +1216,10 @@ impl Render for NewMessageView {
                 || t!("directory-nobody-matches", query = query.to_string()),
                 window,
                 &theme,
-                {
-                    let row_gap = theme.space(0.5);
-                    cx.processor(move |this, index: usize, _, cx| {
-                        let Some(profile) = matched.get(index) else {
-                            return div().into_any_element();
-                        };
-                        div()
-                            .pb(row_gap)
-                            .child(this.row(profile, compact, cx))
-                            .into_any_element()
-                    })
-                },
+                cx.processor(move |this, index: usize, _, cx| {
+                    let row = this.row(matched.get(index)?, compact, cx);
+                    Some(row.into_any_element())
+                }),
             ))
             .child(
                 style::row(&theme, 2.)
@@ -1645,19 +1621,6 @@ pub struct AddMembersView {
 }
 
 impl EventEmitter<AddMembersEvent> for AddMembersView {}
-
-/// The addresses in a comma or space separated list that look like email
-/// addresses.
-fn email_list(text: &str) -> Vec<String> {
-    text.split(|c: char| c == ',' || c == ';' || c.is_whitespace())
-        .map(str::trim)
-        .filter(|part| {
-            part.split_once('@')
-                .is_some_and(|(user, host)| !user.is_empty() && host.contains('.'))
-        })
-        .map(str::to_owned)
-        .collect()
-}
 
 /// A pasted list of people such as `@ada, @grace bob` (#1862): the ids of
 /// the `profiles` it names, in the list's order, and the names nobody
@@ -2481,6 +2444,8 @@ impl Render for AddMembersView {
     }
 }
 
+pub use matty_sync::invites::{InviteLink, email_list, invite_link};
+
 /// A team the user may join (#745).
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub struct JoinableTeam {
@@ -2533,49 +2498,6 @@ pub fn team_handle(display_name: &str) -> String {
     handle.trim_end_matches('-').to_owned()
 }
 
-/// What an invite link the user pasted names.
-#[derive(Clone, Debug, PartialEq, Eq)]
-pub enum InviteLink {
-    /// An invite for this server: its `id`.
-    Invite(String),
-    /// A link to another server, by host.
-    OtherServer(String),
-    /// Not an invite link.
-    Invalid,
-}
-
-/// Reads a pasted invite link, such as
-/// `https://chat.example.com/signup_user_complete/?id=…`, against the
-/// shown server's address. A bare invite id is taken as it is.
-pub fn invite_link(text: &str, server: &str) -> InviteLink {
-    let text = text.trim();
-    let bare = |id: &str| !id.is_empty() && id.chars().all(|c| c.is_ascii_alphanumeric());
-    if bare(text) {
-        return InviteLink::Invite(text.to_owned());
-    }
-    let Ok(link) = url::Url::parse(text) else {
-        return InviteLink::Invalid;
-    };
-    let id = link.query_pairs().find(|(key, _)| key == "id");
-    let Some((_, id)) = id.filter(|(_, id)| bare(id)) else {
-        return InviteLink::Invalid;
-    };
-    // The host, and the port when it isn't the scheme's usual one.
-    let place = |url: &url::Url| {
-        let host = url.host_str()?.to_owned();
-        Some(
-            url.port()
-                .map_or(host.clone(), |port| format!("{host}:{port}")),
-        )
-    };
-    let server = url::Url::parse(server).ok().as_ref().and_then(place);
-    let host = place(&link).unwrap_or_default();
-    match server {
-        Some(server) if !host.eq_ignore_ascii_case(&server) => InviteLink::OtherServer(host),
-        _ => InviteLink::Invite(id.into_owned()),
-    }
-}
-
 /// The Join a team dialog body (#745): the server's open teams with
 /// search and Join, then a field for an invite link. The window wraps it
 /// in `dialog`.
@@ -2583,6 +2505,7 @@ pub struct JoinTeamView {
     teams: JoinableTeams,
     server_name: SharedString,
     server_url: SharedString,
+    site_url: Option<SharedString>,
     search: Entity<InputState>,
     invite: Entity<InputState>,
     /// Why the pasted link cannot join, until it changes.
@@ -2623,6 +2546,7 @@ impl JoinTeamView {
             teams: JoinableTeams::Loading,
             server_name: SharedString::default(),
             server_url: SharedString::default(),
+            site_url: None,
             search,
             invite,
             invite_error: None,
@@ -2654,11 +2578,13 @@ impl JoinTeamView {
         &mut self,
         server_name: impl Into<SharedString>,
         server_url: impl Into<SharedString>,
+        site_url: Option<SharedString>,
         window: &mut Window,
         cx: &mut Context<Self>,
     ) {
         self.server_name = server_name.into();
         self.server_url = server_url.into();
+        self.site_url = site_url;
         self.teams = JoinableTeams::Loading;
         self.invite_error = None;
         self.search.set_text("", window, cx);
@@ -2695,7 +2621,8 @@ impl JoinTeamView {
         if text.trim().is_empty() {
             return;
         }
-        self.invite_error = Some(match invite_link(&text, &self.server_url) {
+        let site_url = self.site_url.as_deref();
+        self.invite_error = Some(match invite_link(&text, &self.server_url, site_url) {
             InviteLink::Invite(id) => {
                 self.handle.close(window, cx);
                 return cx.emit(JoinTeamEvent::Invite(id.into()));
@@ -3006,14 +2933,6 @@ mod tests {
         assert_eq!(BrowseKind::of_id(BrowseKind::Stale.id()), BrowseKind::Stale);
     }
 
-    #[test]
-    fn email_invites_take_only_addresses() {
-        assert_eq!(
-            super::email_list("ada@example.com, sam@example.org;bad, @x.y lena@host"),
-            ["ada@example.com", "sam@example.org"]
-        );
-    }
-
     use matty_api::channel_handle;
 
     #[test]
@@ -3041,36 +2960,6 @@ mod tests {
         assert_eq!(t!("add-members-add", count = 1), "Add 1 person");
         assert_eq!(t!("add-members-add", count = 3), "Add 3 people");
         assert_eq!(t!("browse-members", count = 1), "1 member");
-    }
-
-    #[test]
-    fn invite_links_name_their_invite_on_this_server() {
-        use super::{InviteLink, invite_link};
-        let server = "https://chat.example.com";
-        assert_eq!(
-            invite_link(
-                "https://chat.example.com/signup_user_complete/?id=abc123XYZ",
-                server
-            ),
-            InviteLink::Invite("abc123XYZ".into())
-        );
-        assert_eq!(
-            invite_link("  abc123  ", server),
-            InviteLink::Invite("abc123".into()),
-            "a bare invite id works too"
-        );
-        assert_eq!(
-            invite_link(
-                "https://other.example.org/signup_user_complete/?id=abc",
-                server
-            ),
-            InviteLink::OtherServer("other.example.org".into())
-        );
-        assert_eq!(
-            invite_link("https://chat.example.com/town-square", server),
-            InviteLink::Invalid
-        );
-        assert_eq!(invite_link("not a link", server), InviteLink::Invalid);
     }
 
     #[test]
@@ -3159,31 +3048,5 @@ mod tests {
         cx.simulate_click(button.center(), Default::default());
         cx.run_until_parked();
         assert_eq!(*asked.borrow(), 1);
-    }
-
-    #[test]
-    fn an_invite_link_on_another_port_is_for_another_server() {
-        use super::{InviteLink, invite_link};
-        let id = |host: &str| format!("{host}/signup_user_complete/?id=abc123");
-        let here = "https://chat.example.com:8443";
-        assert_eq!(
-            invite_link(&id("https://chat.example.com:9443"), here),
-            InviteLink::OtherServer("chat.example.com:9443".into())
-        );
-        assert_eq!(
-            invite_link(&id("https://chat.example.com"), here),
-            InviteLink::OtherServer("chat.example.com".into())
-        );
-        assert_eq!(
-            invite_link(&id(here), here),
-            InviteLink::Invite("abc123".into())
-        );
-        // The usual port, written out or not, and with or without https.
-        for link in ["https://chat.example.com:443", "http://chat.example.com"] {
-            assert_eq!(
-                invite_link(&id(link), "https://chat.example.com"),
-                InviteLink::Invite("abc123".into())
-            );
-        }
     }
 }
