@@ -39,23 +39,17 @@ impl<T: 'static> DialogLayer<T> {
                 }),
             })
         });
-        kept(layer)
+        layer
+            .clone()
+            .cached(
+                StyleRefinement::default()
+                    .absolute()
+                    .top_0()
+                    .left_0()
+                    .size_full(),
+            )
+            .into_any_element()
     }
-}
-
-/// `dialog` over the view it is in, drawn again only when it changes rather
-/// than whenever that view is.
-pub(crate) fn kept<V: Render>(dialog: &Entity<V>) -> AnyElement {
-    dialog
-        .clone()
-        .cached(
-            StyleRefinement::default()
-                .absolute()
-                .top_0()
-                .left_0()
-                .size_full(),
-        )
-        .into_any_element()
 }
 
 impl<T: 'static> Render for DialogLayer<T> {

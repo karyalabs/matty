@@ -213,6 +213,17 @@ pub(crate) fn toggle_format_bar(cx: &mut App) {
     crate::settings::change(cx, |settings| settings.hide_formatting = !hidden);
 }
 
+/// Whether the bar is still sliding in or out, which changes the height of
+/// the box in every frame.
+pub(crate) fn sliding(cx: &App) -> bool {
+    cx.try_global::<Toggled>().is_some_and(|toggled| {
+        cx.background_executor()
+            .now()
+            .saturating_duration_since(toggled.at)
+            < SLIDE
+    })
+}
+
 /// How far the slide to the current layout has come, from 0 to 1. It asks
 /// for the next frame only while it runs, and it never runs with Reduce
 /// motion on or when Settings changed the bar.

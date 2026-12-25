@@ -9457,10 +9457,10 @@ impl Render for ChannelView {
                 )
             })
             .child(self.lightbox(window, cx))
-            .child(crate::dialog_layer::kept(&self.schedule_dialog))
-            .child(crate::dialog_layer::kept(&self.jump_date))
-            .child(crate::dialog_layer::kept(&self.links_dialog))
-            .child(crate::dialog_layer::kept(&self.remind_dialog))
+            .child(self.schedule_dialog.clone())
+            .child(self.jump_date.clone())
+            .child(self.links_dialog.clone())
+            .child(self.remind_dialog.clone())
     }
 }
 

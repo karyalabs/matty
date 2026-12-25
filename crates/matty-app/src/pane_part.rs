@@ -10,6 +10,8 @@ use gpui_kit::{
     StyleRefinement, Styled as _, Subscription, WeakEntity, Window, div,
 };
 
+use crate::channel::composer_box;
+
 pub(crate) struct PanePart<T: 'static> {
     owner: WeakEntity<T>,
     build: fn(&mut T, &mut Window, &mut Context<T>) -> AnyElement,
@@ -17,7 +19,7 @@ pub(crate) struct PanePart<T: 'static> {
     /// view isn't measured. `None` once that may have changed, to measure
     /// it again.
     height: Option<Pixels>,
-    _follow: Subscription,
+    _follow: [Subscription; 2],
 }
 
 impl<T: 'static> PanePart<T> {
@@ -33,11 +35,16 @@ impl<T: 'static> PanePart<T> {
                     owner: owner.downgrade(),
                     build,
                     height: None,
-                    _follow: cx.observe(&owner, |this: &mut Self, _, cx| this.changed(cx)),
+                    _follow: [
+                        cx.observe(&owner, |this: &mut Self, _, cx| this.changed(cx)),
+                        // An animation in the part, asking for its next frame.
+                        cx.observe_self(|this, _| this.height = None),
+                    ],
                 })
             })
             .clone();
-        match part.read(cx).height {
+        let height = part.read(cx).height;
+        match height.filter(|_| !composer_box::sliding(cx)) {
             Some(height) => part
                 .cached(
                     StyleRefinement::default()
@@ -59,10 +66,14 @@ impl<T: 'static> PanePart<T> {
 
 impl<T: 'static> Render for PanePart<T> {
     fn render(&mut self, window: &mut Window, cx: &mut Context<Self>) -> impl IntoElement {
+        let sliding = composer_box::sliding(cx);
         let content = self
             .owner
             .update(cx, |owner, cx| (self.build)(owner, window, cx))
             .unwrap_or_else(|_| div().into_any_element());
+        if sliding {
+            self.height = None;
+        }
         let given = self.height;
         let part = cx.entity().downgrade();
         div()
@@ -81,6 +92,7 @@ impl<T: 'static> Render for PanePart<T> {
                         });
                     }
                     Some(_) => {}
+                    None if sliding => {}
                     None => {
                         part.update(cx, |this, _| this.height = Some(height)).ok();
                     }
