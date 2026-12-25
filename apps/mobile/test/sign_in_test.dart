@@ -1512,6 +1512,19 @@ void main() {
     expect(server.signOuts, 1);
     expect(core.accounts.isEnding, isFalse);
     expect(core.accounts.all, hasLength(1));
+
+    // An iPhone keeps the session of an app that is deleted. Installed again,
+    // it starts over and ends that one.
+    await tester.runAsync(() async {
+      await core.accounts.add(before);
+      await core.accounts.save();
+    });
+    core.dispose();
+    await tester.runAsync(() => Directory('${folder.path}/accounts').delete(recursive: true));
+    await start(tester);
+    expect(find.byType(ServerScreen), findsOneWidget);
+    await waitFor(tester, () => !core.accounts.isEnding);
+    expect(server.signOuts, 2);
     core.dispose();
   });
 

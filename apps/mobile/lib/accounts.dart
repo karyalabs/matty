@@ -198,6 +198,9 @@ class Accounts {
     // iPhone keeps the keychain when an app is deleted. Whoever installs it
     // again expects to start over.
     if (all.isNotEmpty && !Directory('${files.path}/accounts').existsSync()) {
+      for (final account in all) {
+        _ending[account.account] = .now();
+      }
       all = const [];
       await save();
     }
