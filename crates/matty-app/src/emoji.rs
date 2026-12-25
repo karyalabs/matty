@@ -10,7 +10,7 @@ use std::rc::Rc;
 use std::sync::{Arc, OnceLock};
 
 use gpui_icons::LucideIcon;
-use gpui_kit::{App, Context, Global, Image, ImageSource, SharedString};
+use gpui_kit::{App, Context, Global, Image, ImageSource, SharedString, Window};
 
 use crate::avatars::EmojiImages;
 use crate::t;
@@ -93,7 +93,7 @@ fn plain(glyph: &str) -> String {
 }
 
 /// The picker's categories, in tab order.
-pub fn categories() -> Vec<EmojiCategory> {
+fn categories() -> Vec<EmojiCategory> {
     let groups = [
         (
             "smileys-emotion",
@@ -268,9 +268,19 @@ pub fn save_skin_tone(tone: Option<usize>, cx: &mut App) {
     crate::settings::change(cx, |settings| settings.skin_tone = tone);
 }
 
-/// Brings a picker up to date as it opens: the saved skin tone, the most
-/// used emoji first and the server's custom emoji.
+/// A picker with nothing in it until [`prepare_picker`] fills it. The
+/// window makes one for each conversation pane and the status dialog, and
+/// listing 1,800 emoji for each would slow down every launch.
+pub fn new_picker(window: &mut Window, cx: &mut Context<EmojiPickerState>) -> EmojiPickerState {
+    EmojiPickerState::new([], window, cx)
+}
+
+/// Brings a picker up to date as it opens: the catalog the first time, the
+/// saved skin tone, the most used emoji first and the server's custom emoji.
 pub fn prepare_picker(picker: &mut EmojiPickerState, cx: &mut Context<EmojiPickerState>) {
+    if picker.visible_count() == 0 {
+        picker.set_categories(categories(), cx);
+    }
     let tone = crate::settings::get(cx).skin_tone;
     picker.set_skin_tone(tone, cx);
     picker.set_recents(frequent(cx), cx);

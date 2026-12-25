@@ -173,7 +173,7 @@ impl AccountView {
         let menu = cx.new(|cx| MenuState::new([], cx).compact().consume_dismissing_press());
         let status_input =
             cx.new(|cx| InputState::new(window, cx).placeholder(t!("status-placeholder")));
-        let status_picker = cx.new(|cx| EmojiPickerState::new(emoji::categories(), window, cx));
+        let status_picker = cx.new(|cx| emoji::new_picker(window, cx));
         let status_duration = cx.new(|cx| {
             SelectState::new(
                 Duration::ALL
