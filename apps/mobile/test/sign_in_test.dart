@@ -9,6 +9,7 @@ import 'package:flutter/services.dart';
 import 'package:flutter_web_auth_2_platform_interface/flutter_web_auth_2_platform_interface.dart';
 import 'package:image_picker_platform_interface/image_picker_platform_interface.dart';
 import 'package:material_ui/material_ui.dart';
+import 'package:matty/commands.dart';
 import 'package:matty/conversation.dart';
 import 'package:matty/activity.dart';
 import 'package:matty/core.dart';
@@ -990,6 +991,175 @@ void main() {
       await expectLater(tester, meetsGuideline(labeledTapTargetGuideline));
       expect(tester.takeException(), isNull);
     }
+    core.dispose();
+  });
+
+  testWidgets('slash commands are listed, run and refused', (tester) async {
+    await begin(tester);
+    await findServer(tester);
+    await signIn(tester, 'ada', 'right');
+    await waitFor(tester, () => shows('Design') && core.loaded);
+    await tester.tap(find.text('Design'));
+    await waitFor(tester, () => find.byType(Conversation).evaluate().isNotEmpty);
+    final box = find.descendant(of: find.byType(Composer), matching: find.byType(TextField));
+    String written() => tester.widget<TextField>(box).controller!.text;
+    Finder row(String line) => find.descendant(
+      of: find.byType(CommandList),
+      matching: find.textContaining(line, findRichText: true),
+    );
+    bool lists(String line) => row(line).evaluate().isNotEmpty;
+    Future<void> send(String line) async {
+      await tester.enterText(box, line);
+      await tester.pump();
+      await tester.tap(find.byTooltip('Send'));
+    }
+
+    // Mattermost's own are there at once, and nothing moves as others join.
+    await tester.tap(box);
+    await tester.enterText(box, '/');
+    await tester.pump();
+    final first = tester.getRect(row('/away'));
+    expect(lists('/collapse'), isFalse);
+    await waitFor(
+      tester,
+      () => tester.widget<CommandList>(find.byType(CommandList)).rows.length > 23,
+    );
+    expect(tester.getRect(row('/away')), first);
+    await tester.enterText(box, '/sh');
+    await waitFor(tester, () => lists('Shrug in the server’s words'));
+    expect(lists('/shortcuts'), isFalse);
+    await tester.enterText(box, 'no/sh');
+    await tester.pump();
+    expect(find.byType(CommandList).hitTestable(), findsNothing);
+
+    // Past the name, what the server says may follow.
+    await tester.enterText(box, '/dep');
+    await waitFor(tester, () => lists('/deploy'));
+    await tester.tap(row('/deploy'));
+    await waitFor(tester, () => lists('/deploy staging'));
+    expect(written(), '/deploy ');
+    await tester.tap(row('/deploy staging'));
+    await tester.pumpAndSettle();
+    expect(written(), '/deploy staging ');
+
+    // It stays until the server has taken it, and is no message.
+    final taken = Completer<void>();
+    server.running = taken.future;
+    await tester.enterText(box, '/deploy staging 1842');
+    await tester.pump();
+    await tester.tap(find.byTooltip('Send'));
+    await tester.pump();
+    expect(written(), '/deploy staging 1842');
+    expect(find.bySemanticsLabel('Sending'), findsOneWidget);
+    taken.complete();
+    await waitFor(tester, () => written().isEmpty);
+    await waitFor(tester, () => shows('Only visible to you'));
+    expect(find.textContaining('Deploying staging 1842.', findRichText: true), findsOneWidget);
+    expect(server.commands.single, {
+      'command': '/deploy staging 1842',
+      'channel_id': 'design',
+      'team_id': 'team',
+    });
+    await send('/app');
+    await waitFor(
+      tester,
+      () => find.textContaining('The app says hello.', findRichText: true).evaluate().isNotEmpty,
+    );
+
+    // A refusal keeps the line, and goes when that changes.
+    const refusal = "Command with a trigger of 'nope' not found.";
+    await send('/nope');
+    await waitFor(tester, () => shows(refusal));
+    expect(written(), '/nope');
+    await tester.enterText(box, '/nop');
+    await tester.pump();
+    expect(shows(refusal), isFalse);
+
+    // The form it opens is for this channel.
+    await send('/plan');
+    await waitFor(tester, () => find.byType(FormScreen).evaluate().isNotEmpty);
+    await tester.tap(find.byType(CloseButton));
+    await waitFor(tester, () => server.sent.isNotEmpty);
+    expect((server.sent.last['channel_id'], server.sent.last['team_id']), ('design', 'team'));
+
+    // What the app does itself.
+    await send('/code let x = 1;');
+    await waitFor(
+      tester,
+      () => find.textContaining('let x', findRichText: true).evaluate().isNotEmpty,
+    );
+    await send('/mute');
+    await waitFor(tester, () => server.notify('design')['mark_unread'] == 'mention');
+    expect(shows('Channel muted.'), isTrue);
+    ScaffoldMessenger.of(tester.element(box)).removeCurrentSnackBar();
+    await tester.pumpAndSettle();
+    await send('/header');
+    await tester.pumpAndSettle();
+    expect(find.text('Edit channel'), findsOneWidget);
+    await tester.tap(find.byType(BackButton));
+    await tester.pumpAndSettle();
+    expect(written(), isEmpty);
+    await send('/search icons');
+    await waitFor(tester, () => find.text('Search').evaluate().isNotEmpty && core.found != null);
+    await tester.tap(find.byType(BackButton));
+    await tester.pumpAndSettle();
+    await send('/leave');
+    await tester.pumpAndSettle();
+    expect(find.text('Leave Design?'), findsOneWidget);
+    await tester.tap(find.text('Cancel'));
+    await tester.pumpAndSettle();
+    final ran = server.commands.length;
+
+    // A place to go opens like a link.
+    await send('/join town');
+    await waitFor(tester, () => find.text('Message Town Square').evaluate().isNotEmpty);
+    expect(server.commands, hasLength(ran + 1));
+    await send('/settings');
+    await tester.pumpAndSettle();
+    expect(find.text('Edit profile'), findsOneWidget);
+    expect(find.byType(Conversation), findsNothing);
+    core.dispose();
+  });
+
+  testWidgets('a slash command of a thread runs there, and large text fits', (tester) async {
+    await begin(tester);
+    server.say('cyd', 'town', 'In here.', root: 'post0');
+    await findServer(tester);
+    await signIn(tester, 'ada', 'right');
+    await waitFor(tester, () => shows('Town Square') && core.loaded);
+    await tester.tap(find.text('Town Square'));
+    await waitFor(tester, () => shows('1 reply'));
+    await tester.tap(find.text('1 reply'));
+    await waitFor(tester, () => shows('Thread'));
+    final box = find.byType(TextField).last;
+    await tester.enterText(box, '/deploy staging');
+    await tester.pump();
+    await tester.tap(find.byTooltip('Send').last);
+    await waitFor(tester, () => shows('Only visible to you'));
+    expect(server.commands.single['root_id'], 'post0');
+    await tester.tap(find.text('Dismiss').last);
+    await tester.pumpAndSettle();
+
+    tester.view.physicalSize = const Size(320, 568);
+    tester.view.devicePixelRatio = 1;
+    tester.platformDispatcher.textScaleFactorTestValue = 2;
+    addTearDown(tester.view.reset);
+    addTearDown(tester.platformDispatcher.clearAllTestValues);
+    await tester.pumpAndSettle();
+    await tester.tap(box);
+    await tester.enterText(box, '/d');
+    await waitFor(
+      tester,
+      () => find.textContaining('/deploy', findRichText: true).evaluate().isNotEmpty,
+    );
+    await expectLater(tester, meetsGuideline(iOSTapTargetGuideline));
+    await expectLater(tester, meetsGuideline(labeledTapTargetGuideline));
+    expect(tester.takeException(), isNull);
+    await tester.enterText(box, '/a-command-that-nobody-made');
+    await tester.pump();
+    await tester.tap(find.byTooltip('Send').last);
+    await waitFor(tester, () => find.textContaining('not found.').evaluate().isNotEmpty);
+    expect(tester.takeException(), isNull);
     core.dispose();
   });
 

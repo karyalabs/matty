@@ -415,13 +415,67 @@ class FakeServer._(final HttpServer _http, final bool _log) {
   }
 
   /// Answers only the user.
-  void whisper(String channel, String text) => _tell('ephemeral_message', {
+  void whisper(String channel, String text, {String root = ''}) => _tell('ephemeral_message', {
     'post': jsonEncode({
-      ..._post('whisper${_whispers++}', 'bea', channel, text, DateTime.now()),
+      ..._post('whisper${_whispers++}', 'bea', channel, text, DateTime.now(), root: root),
       'type': 'system_ephemeral',
     }),
   }, channel);
   int _whispers = 0;
+
+  /// The slash commands Ada ran, with where, and what the next one waits for.
+  final commands = <Map<String, Object?>>[];
+  Future<void>? running;
+
+  /// What the server knows of slash commands beside Mattermost's own, with what
+  /// goes after them.
+  static const _commands = {
+    'deploy': ('[where] [build]', 'Deploy a build', ['production', 'staging']),
+    'plan': ('', 'Plan a release', <String>[]),
+    'shrug': ('[message]', 'Shrug in the server’s words', <String>[]),
+    'shortcuts': ('', 'Not for phones', <String>[]),
+  };
+
+  static List<Map<String, Object?>> _suggest(String line) {
+    final typed = line.substring(1);
+    return [
+      for (final MapEntry(key: name, value: (hint, about, places)) in _commands.entries) ...[
+        if (name.startsWith(typed)) {'Complete': name, 'Hint': hint, 'Description': about},
+        for (final place in places)
+          if (typed.startsWith('$name ') && '$name $place'.startsWith(typed))
+            {'Complete': '$name $place', 'Hint': '[build]', 'Description': 'Deploy to $place'},
+      ],
+    ];
+  }
+
+  (int, Object) _run(Map<String, Object?> body) {
+    commands.add(body);
+    final [name, ...rest] = (body['command']! as String).substring(1).split(' ');
+    final channel = body['channel_id']! as String;
+    final trigger = 'command${commands.length}';
+    switch (name) {
+      case 'deploy':
+        whisper(channel, 'Deploying ${rest.join(' ')}.', root: body['root_id'] as String? ?? '');
+      case 'me':
+        _write({'channel_id': channel, 'message': '*${rest.join(' ')}*'});
+      case 'plan':
+        openForm(trigger);
+      case 'join':
+        return (200, {'goto_location': '/example/channels/${rest.first}'});
+      case 'app':
+        return (200, {'ephemeral_text': 'The app says hello.'});
+      case _:
+        return (
+          404,
+          {
+            'id': 'api.command.execute_command.not_found.app_error',
+            'message': "Command with a trigger of '$name' not found.",
+            'status_code': 404,
+          },
+        );
+    }
+    return (200, {'trigger_id': trigger, 'goto_location': ''});
+  }
 
   /// Sends a form to every device of the user, for the one that made [trigger].
   void openForm(String trigger) => _tell('open_dialog', {
@@ -641,6 +695,7 @@ class FakeServer._(final HttpServer _http, final bool _log) {
     final sent = await utf8.decodeStream(request);
     final body = sent.startsWith('{') || sent.startsWith('[') ? jsonDecode(sent) : null;
     if (path.endsWith('/posts/unread')) await messages;
+    if (path.endsWith('commands/execute')) await running;
     final (status, answer) = _route(request, path, body);
     if (_log) stdout.writeln('$status ${request.method} ${request.uri}');
     request.response
@@ -1238,6 +1293,11 @@ class FakeServer._(final HttpServer _http, final bool _log) {
         action,
         body! as Map<String, Object?>,
       ),
+      ('GET', ['teams', _, 'commands', 'autocomplete_suggestions']) => (
+        200,
+        _suggest(request.uri.queryParameters['user_input']!),
+      ),
+      ('POST', ['commands', 'execute']) => _run(body! as Map<String, Object?>),
       ('POST', ['actions', 'dialogs', 'submit']) => (200, _submit(body! as Map<String, Object?>)),
       ('POST', ['actions', 'dialogs', 'lookup']) => (200, _clusters(body! as Map<String, Object?>)),
       ('POST' || 'PUT' || 'DELETE', _) => (200, done),
