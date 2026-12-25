@@ -121,10 +121,11 @@ async fn a_new_favorite_moves_to_the_favorites() {
             value: "true".into(),
         },
     ]))));
-    wait_for!(
+    let sections = wait_for!(
         changes, ChangeSet::Sidebar { sections, .. }
-            if sections.iter().any(|s| s.kind == "favorites" && s.channels.len() == 1) => {}
+            if sections.iter().any(|s| s.kind == "favorites") => sections
     );
+    assert_eq!(sections[0].channels[0].id, "c1");
 }
 
 #[tokio::test(flavor = "multi_thread")]
