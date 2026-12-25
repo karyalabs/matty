@@ -6,6 +6,7 @@ import 'package:lucide_icons_flutter/lucide_icons.dart';
 import 'package:material_ui/material_ui.dart';
 
 import 'channels.dart';
+import 'code.dart';
 import 'core.dart';
 import 'dates.dart';
 import 'emoji.dart';
@@ -580,7 +581,7 @@ class const Blocks(final List<RichBlock> blocks, {super.key}) extends StatelessW
           child: SpanText(spans),
         ),
       ),
-      RichBlock_Code(:final code) => Container(
+      RichBlock_Code(:final code, :final language) => Container(
         width: .infinity,
         decoration: ShapeDecoration(
           color: colors.surfaceContainer,
@@ -589,7 +590,7 @@ class const Blocks(final List<RichBlock> blocks, {super.key}) extends StatelessW
         child: SingleChildScrollView(
           scrollDirection: .horizontal,
           padding: const .all(12),
-          child: Text(code, style: mono.copyWith(fontSize: 13)),
+          child: CodeText(code, language: language),
         ),
       ),
       RichBlock_Quote(:final blocks) => Container(

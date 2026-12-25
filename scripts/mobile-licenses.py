@@ -87,7 +87,8 @@ def write():
     add(EMOJI, "Copyright (c) 2015-present Mattermost, Inc.\n"
                "Copyright (c) 2013 Cal Henderson\n\n" + APACHE)
     for package in packages:
-        if (package["name"], package["version"]) in crates and package["source"]:
+        # Some that are not ours are built from vendor/, with our patches.
+        if (package["name"], package["version"]) in crates and shown(package["name"]) != MATTY:
             for text in texts(package):
                 add(package["name"], text)
     entries = sorted(({"crates": sorted(names), "text": text} for text, names in names.items()),

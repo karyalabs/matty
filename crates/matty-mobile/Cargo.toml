@@ -26,8 +26,13 @@ matty-markdown.workspace = true
 matty-notify.workspace = true
 matty-store.workspace = true
 matty-sync.workspace = true
+# For the limit code.rs sets. It builds Oniguruma from source.
+onig_sys = { version = "69.9", default-features = false }
 serde.workspace = true
 serde_json.workspace = true
+# Colors code with the desktop's grammars and engine; see matty-app's manifest.
+syntect = { version = "5.3", default-features = false, features = ["parsing", "regex-onig"] }
+two-face = { version = "0.4", default-features = false, features = ["syntect-fancy"] }
 url.workspace = true
 
 [target.'cfg(target_os = "android")'.dependencies]

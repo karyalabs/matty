@@ -5218,9 +5218,12 @@ dependencies = [
  "matty-notify",
  "matty-store",
  "matty-sync",
+ "onig_sys",
  "rustls-platform-verifier",
  "serde",
  "serde_json",
+ "syntect",
+ "two-face",
  "url",
 ]
 

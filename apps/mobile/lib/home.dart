@@ -32,8 +32,38 @@ class const Shell({super.key}) extends StatelessWidget {
   );
 }
 
-class const _Tabs() extends StatelessWidget {
+class const _Tabs() extends StatefulWidget {
   static const _tabs = [ChannelsTab(), MessagesTab(), ActivityTab(), YouTab()];
+
+  @override
+  State<_Tabs> createState() => _TabsState();
+}
+
+class _TabsState extends State<_Tabs> {
+  /// Each tab's list has its own place, and goes to its top by itself.
+  final _lists = [for (final _ in _Tabs._tabs) ScrollController()];
+
+  @override
+  void dispose() {
+    for (final list in _lists) {
+      list.dispose();
+    }
+    super.dispose();
+  }
+
+  /// Tapping the tab that shows takes it to its top.
+  void _tap(int index) {
+    final core = Core.read(context);
+    if (index != core.tab) return core.showTab(index);
+    for (final place in _lists[index].positions) {
+      if (place.pixels <= 0) continue;
+      if (MediaQuery.reduceMotionOf(context)) {
+        place.jumpTo(0);
+      } else {
+        place.animateTo(0, duration: Durations.medium2, curve: Easing.standard);
+      }
+    }
+  }
 
   @override
   Widget build(BuildContext context) {
@@ -47,10 +77,14 @@ class const _Tabs() extends StatelessWidget {
         children: [
           // A tab out of sight is not drawn again, so a spinner left in one
           // would turn for ever.
-          for (final (at, tab) in _tabs.indexed)
+          for (final (at, tab) in _Tabs._tabs.indexed)
             TickerMode(
               enabled: at == core.tab,
-              child: Core(core: core, shown: shown && at == core.tab, child: tab),
+              child: Core(
+                core: core,
+                shown: shown && at == core.tab,
+                child: PrimaryScrollController(controller: _lists[at], child: tab),
+              ),
             ),
         ],
       ),
@@ -63,7 +97,7 @@ class const _Tabs() extends StatelessWidget {
             maxScaleFactor: 1.3,
             child: CupertinoTabBar(
               currentIndex: core.tab,
-              onTap: core.showTab,
+              onTap: _tap,
               iconSize: 24,
               backgroundColor: colors.surface,
               activeColor: colors.primary,

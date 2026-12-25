@@ -1,6 +1,7 @@
 import 'package:lucide_icons_flutter/lucide_icons.dart';
 import 'package:material_ui/material_ui.dart';
 
+import 'code.dart';
 import 'message.dart';
 import 'parts.dart';
 import 'src/rust/api/attachments.dart';
@@ -23,7 +24,7 @@ class _TextFileScreenState extends State<TextFileScreen> {
   @override
   Widget build(BuildContext context) {
     final TextFile(:source, :sourceNote, :prose, :shown, :shownNote) = widget.file;
-    final code = Text(source, style: mono.copyWith(fontSize: 13, height: 1.4));
+    final code = CodeText(source, language: widget.name.split('.').last, height: 1.4);
     return Screen(
       appBar: AppBar(
         titleSpacing: 0,
