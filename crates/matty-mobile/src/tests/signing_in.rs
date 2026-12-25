@@ -28,9 +28,11 @@ fn turn() -> MutexGuard<'static, ()> {
 async fn server() -> MockServer {
     let server = MockServer::start().await;
     let me = json!({"id": "me", "username": "ada", "first_name": "Ada", "last_name": "Lovelace"});
+    let mut config = recorded("config_client");
+    config["MaxFileSize"] = json!("10");
     for (route, answer) in [
         ("system/ping", json!({"status": "OK"})),
-        ("config/client", recorded("config_client")),
+        ("config/client", config),
         ("license/client", recorded("license_client")),
         ("users/me", me.clone()),
         ("users/me/preferences", json!([])),
@@ -198,6 +200,43 @@ async fn an_account_opens_and_is_gone_after_signing_out() {
     assert_eq!(databases(folder.path()), 0);
     // A screen that is still closing asks for nothing.
     crate::api::actions::close_channel("c1".into());
+}
+
+#[tokio::test(flavor = "multi_thread")]
+#[expect(clippy::await_holding_lock, reason = "one workspace is open at a time")]
+async fn a_file_over_the_servers_limit_is_not_sent() {
+    let _turn = turn();
+    let mock = server().await;
+    let folder = tempfile::tempdir().unwrap();
+    let server = found(mock.uri()).await;
+    let SignInAnswer::Done { account } = sign_in(&server, "ada", "right", "123456").await else {
+        panic!("not signed in");
+    };
+    let events = open(&account, folder.path());
+    first(&events, |event| match event {
+        CoreEvent::Connection { loaded: true, .. } => Some(()),
+        _ => None,
+    });
+
+    let video = folder.path().join("video.mp4");
+    std::fs::write(&video, [0; 11]).unwrap();
+    let path = video.to_str().unwrap().to_owned();
+    let (id, name) = ("upload-0".to_owned(), "video.mp4".to_owned());
+    assert!(actions::upload(id, "c1".into(), path, name, 0, 0));
+    let reason = first(&events, |event| match event {
+        CoreEvent::Upload {
+            state: Transfer::Failed { reason },
+            ..
+        } => Some(reason),
+        _ => None,
+    });
+    assert_eq!(reason, "The file is too big for this server.");
+    let asked = mock.received_requests().await.unwrap();
+    assert!(
+        !asked
+            .iter()
+            .any(|request| request.url.path().ends_with("/files"))
+    );
 }
 
 #[tokio::test(flavor = "multi_thread")]

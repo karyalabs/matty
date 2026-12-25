@@ -11,7 +11,7 @@ use std::sync::atomic::{AtomicBool, Ordering};
 use std::sync::{Arc, Mutex, MutexGuard, PoisonError};
 use std::time::{Duration, Instant};
 
-use matty_api::capabilities::{SyncedProfile, service_name};
+use matty_api::capabilities::{DEFAULT_MAX_FILE_SIZE, SyncedProfile, service_name};
 use matty_api::models::{
     Channel, ChannelMember, CustomStatus, Draft, EmbedKind, FileInfo, MessageAttachment,
     NameFormat, OpenDialogRequest, Post, PostEmbed, Session as SignIn, User, display_name_as,
@@ -283,6 +283,8 @@ fn open(
             replies_told: HashSet::new(),
             shown_threads: HashSet::new(),
             uploads: HashMap::new(),
+            max_file_size: DEFAULT_MAX_FILE_SIZE,
+            too_big: Vec::new(),
             uploaded: HashMap::new(),
             files_asked: HashSet::new(),
             failed: HashMap::new(),
@@ -497,6 +499,18 @@ impl Session {
         state.shown_threads.remove(&root_id);
         drop(state);
         self.send(Command::CloseThread { root_id });
+    }
+
+    /// Whether the server takes a file of `size` bytes. If not, the app hears
+    /// that the upload `id` failed.
+    pub fn takes_file(&self, id: &str, size: u64) -> bool {
+        let mut state = lock(&self.state);
+        if size <= state.max_file_size {
+            return true;
+        }
+        state.too_big.push(id.to_owned());
+        self.send(Command::ShowCache);
+        false
     }
 
     pub fn upload(
@@ -1155,6 +1169,10 @@ struct State {
     /// the server's.
     uploads: HashMap<String, FileInfo>,
     uploaded: HashMap<String, FileInfo>,
+    /// The most bytes in a file, and the uploads that had more, until the app
+    /// knows.
+    max_file_size: u64,
+    too_big: Vec<String>,
     /// Files in drafts the server was asked about.
     files_asked: HashSet<String>,
     sync: SyncHandle,
@@ -1492,6 +1510,7 @@ impl State {
                     self.me.has_statuses = server.custom_statuses;
                     self.me.longest_message =
                         i32::try_from(server.max_post_size).unwrap_or(i32::MAX);
+                    self.max_file_size = server.max_file_size;
                     self.synced_profile = server.synced_profile;
                     self.password_rules = server.password_rules;
                     self.offers_mfa = (server.mfa, server.mfa_required);
@@ -2044,6 +2063,13 @@ impl State {
         }
         self.read_seen();
         events.extend(self.typing());
+        for id in std::mem::take(&mut self.too_big) {
+            let reason = "The file is too big for this server.".to_owned();
+            events.push(CoreEvent::Upload {
+                id,
+                state: Transfer::Failed { reason },
+            });
+        }
         if connection {
             events.push(CoreEvent::Connection {
                 online: self.online,

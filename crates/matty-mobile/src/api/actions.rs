@@ -380,6 +380,13 @@ pub fn upload(
 ) -> bool {
     // Another account can open while a large file is read.
     let session = session();
+    let Ok(file) = std::fs::metadata(&path) else {
+        return false;
+    };
+    // Reading a long video whole can take more memory than the phone has.
+    if !session.takes_file(&id, file.len()) {
+        return true;
+    }
     let Ok(bytes) = std::fs::read(path) else {
         return false;
     };

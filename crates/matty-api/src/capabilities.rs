@@ -627,7 +627,7 @@ const DEFAULT_PERSISTENT_INTERVAL: u64 = 5;
 /// Mattermost's default `PersistentNotificationMaxCount`.
 const DEFAULT_PERSISTENT_COUNT: u64 = 6;
 /// Mattermost's default `MaxFileSize` (100 MB).
-const DEFAULT_MAX_FILE_SIZE: u64 = 104_857_600;
+pub const DEFAULT_MAX_FILE_SIZE: u64 = 104_857_600;
 
 impl ServerCapabilities {
     /// Reads the client config and license, both requested with `format=old`.
