@@ -86,7 +86,7 @@ Only add equally trusted projects. Keep fork code on GitHub-hosted machines.
 ## Linux: the OVH box
 
 The script installs the packages the jobs expect (the ones GitHub's image
-has), Docker if missing, Rust 1.100.1 and the web build's nightly, creates a
+has), Docker if missing, Rust 1.101.0 and the web build's nightly, creates a
 `matty-ci` user and registers the runners as systemd services.
 
 1. Open <https://github.com/karyalabs/matty/settings/actions/runners/new>,
