@@ -367,6 +367,165 @@ class FakeServer._(final HttpServer _http, final bool _log) {
     }, channel);
   }
 
+  /// An integration's message with buttons and a menu, in Design.
+  void offerDeploy({DateTime? at}) => say(
+    'bea',
+    'design',
+    '',
+    at: at,
+    cards: [
+      {
+        'title': 'Deploy 1842',
+        'text': 'Ready to go to production.',
+        'actions': [
+          {'id': 'approve', 'name': 'Approve', 'type': 'button', 'style': 'good'},
+          {'id': 'plan', 'name': 'Plan', 'type': 'button', 'style': 'primary'},
+          {'id': 'reject', 'name': 'Reject', 'type': 'button', 'style': 'danger'},
+          {'id': 'assign', 'name': 'Assign to', 'type': 'select', 'data_source': 'users'},
+          {
+            'id': 'where',
+            'name': 'Where',
+            'type': 'select',
+            'options': [
+              {'text': 'Staging', 'value': 'staging'},
+              {'text': 'Production', 'value': 'production'},
+            ],
+          },
+        ],
+      },
+    ],
+  );
+
+  /// What the user pressed, and what they sent with forms.
+  final pressed = <String>[];
+  final sent = <Map<String, Object?>>[];
+
+  (int, Object) _press(String post, String action, Map<String, Object?> body) {
+    pressed.add([action, ?body['selected_option']].join(' '));
+    final channel = _posts.firstWhere((other) => other['id'] == post)['channel_id']! as String;
+    if (action == 'reject') {
+      return (400, {'id': 'action', 'message': 'The integration is asleep.', 'status_code': 400});
+    }
+    if (action == 'plan') {
+      openForm('press${pressed.length}');
+      return (200, {'status': 'OK', 'trigger_id': 'press${pressed.length}'});
+    }
+    whisper(channel, action == 'approve' ? 'You approved 1842.' : 'Done: ${pressed.last}.');
+    return (200, {'status': 'OK', 'trigger_id': 'other'});
+  }
+
+  /// Answers only the user.
+  void whisper(String channel, String text) => _tell('ephemeral_message', {
+    'post': jsonEncode({
+      ..._post('whisper${_whispers++}', 'bea', channel, text, DateTime.now()),
+      'type': 'system_ephemeral',
+    }),
+  }, channel);
+  int _whispers = 0;
+
+  /// Sends a form to every device of the user, for the one that made [trigger].
+  void openForm(String trigger) => _tell('open_dialog', {
+    'dialog': jsonEncode({
+      'trigger_id': trigger,
+      'url': 'https://ci.example.com/plan',
+      'dialog': _form(1),
+    }),
+  }, '');
+
+  static Map<String, Object?> _form(int step, {bool everyone = false}) => {
+    'callback_id': 'plan',
+    'state': 'step $step',
+    'title': step == 1 ? 'Plan the release' : 'Plan the rollout',
+    'introduction_text': step == 1 ? 'Build **1842** goes out.' : '',
+    'submit_label': step == 1 ? 'Next' : 'Plan it',
+    'source_url': 'https://ci.example.com/form',
+    'notify_on_cancel': true,
+    'elements': step == 1
+        ? [
+            {'display_name': 'Name', 'name': 'name', 'type': 'text', 'min_length': 3},
+            {
+              'display_name': 'Tickets',
+              'name': 'tickets',
+              'type': 'text',
+              'subtype': 'number',
+              'optional': true,
+              'help_text': 'How many it closes.',
+            },
+            {'display_name': 'Notes', 'name': 'notes', 'type': 'textarea', 'optional': true},
+            {
+              'display_name': 'Cluster',
+              'name': 'cluster',
+              'type': 'select',
+              'data_source': 'dynamic',
+              'data_source_url': 'https://ci.example.com/clusters',
+              'placeholder': 'Pick a cluster',
+            },
+            {
+              'display_name': 'Reviewers',
+              'name': 'reviewers',
+              'type': 'select',
+              'data_source': 'users',
+              'multiselect': true,
+              'optional': true,
+            },
+            {'display_name': 'Day', 'name': 'day', 'type': 'date', 'default': '2027-01-11'},
+            {
+              'display_name': 'Start',
+              'name': 'start',
+              'type': 'datetime',
+              'optional': true,
+              'default': '2027-01-11T09:30:00Z',
+            },
+          ]
+        : [
+            {
+              'display_name': 'Rollout',
+              'name': 'rollout',
+              'type': 'radio',
+              'default': everyone ? 'all' : 'staged',
+              'refresh': true,
+              'options': [
+                {'text': 'A tenth first', 'value': 'staged'},
+                {'text': 'Everyone at once', 'value': 'all'},
+              ],
+            },
+            if (everyone)
+              {
+                'display_name': 'I am sure',
+                'name': 'sure',
+                'type': 'bool',
+                'placeholder': 'There is no way back.',
+              },
+          ],
+  };
+
+  Object _submit(Map<String, Object?> body) {
+    sent.add(body);
+    final values = body['submission']! as Map<String, Object?>;
+    if (body['cancelled'] == true) return const <String, Object?>{};
+    if (body['type'] == 'refresh') {
+      return {'type': 'form', 'form': _form(2, everyone: values['rollout'] == 'all')};
+    }
+    if (values['name'] == 'taken') {
+      return {
+        'error': 'That did not work.',
+        'errors': {'name': 'Another release has this name.'},
+      };
+    }
+    return body['state'] == 'step 1' ? {'type': 'form', 'form': _form(2)} : const {};
+  }
+
+  Object _clusters(Map<String, Object?> body) {
+    final query = (body['submission']! as Map<String, Object?>)['query'] as String? ?? '';
+    return {
+      'items': [
+        for (final name in ['Amsterdam', 'Mumbai', 'Oslo'])
+          if (name.toLowerCase().contains(query.toLowerCase()))
+            {'text': name, 'value': name.toLowerCase()},
+      ],
+    };
+  }
+
   /// A link to a message, and what the server adds to one that has it.
   String linkTo(String post) => '$address/example/pl/$post';
   Map<String, Object?> quote(String id) {
@@ -1074,6 +1233,13 @@ class FakeServer._(final HttpServer _http, final bool _log) {
         _posts.removeWhere((post) => post['id'] == id || post['root_id'] == id);
         return (200, done);
       }(),
+      ('POST', ['posts', final id, 'actions', final action]) => _press(
+        id,
+        action,
+        body! as Map<String, Object?>,
+      ),
+      ('POST', ['actions', 'dialogs', 'submit']) => (200, _submit(body! as Map<String, Object?>)),
+      ('POST', ['actions', 'dialogs', 'lookup']) => (200, _clusters(body! as Map<String, Object?>)),
       ('POST' || 'PUT' || 'DELETE', _) => (200, done),
       _ => refused(404, 'none', 'Nothing here.'),
     };

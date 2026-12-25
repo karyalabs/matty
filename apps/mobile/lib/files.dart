@@ -12,6 +12,7 @@ import 'package:url_launcher/url_launcher.dart';
 import 'conversation.dart';
 import 'core.dart';
 import 'dates.dart';
+import 'integrations.dart';
 import 'links.dart';
 import 'message.dart';
 import 'parts.dart';
@@ -707,7 +708,8 @@ class _ImageScreenState extends State<ImageScreen> {
 }
 
 /// What an integration put under a message, such as a finished build.
-class const IntegrationCard(final Card card, {super.key}) extends StatelessWidget {
+class const IntegrationCard(final Card card, {super.key, required final PostRow post})
+    extends StatelessWidget {
   @override
   Widget build(BuildContext context) {
     final colors = ColorScheme.of(context);
@@ -765,6 +767,7 @@ class const IntegrationCard(final Card card, {super.key}) extends StatelessWidge
                   ],
                 ),
               if (card.image case final image?) LinkPreview(.picture(image: image)),
+              if (card.actions.isNotEmpty) CardActions(card.actions, postId: post.id),
               if (card.footer.isNotEmpty) Text(card.footer, style: quiet),
             ],
           ),

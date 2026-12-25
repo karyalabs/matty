@@ -13,7 +13,7 @@ New organization variable, repository access "All repositories":
 | Name | Value |
 | --- | --- |
 | `KARYA_LINUX_RUNNER` | `["self-hosted","Linux","X64","matty"]` |
-| `KARYA_MACOS_RUNNER` | `["self-hosted","macOS","ARM64","matty"]` |
+| `KARYA_MACOS_RUNNER` | `["karya-ci-macos"]` |
 
 Every workflow reads these before the old `MATTY_*_RUNNER` and
 `GPUICN_*_RUNNER` repository variables, so nothing changes at first. Once
