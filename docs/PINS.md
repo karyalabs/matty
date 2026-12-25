@@ -11,7 +11,7 @@ silently**: a pin change is its own pull request that updates this table.
 | gpuicn | `=0.17.0` (tag `v0.17.0`), crate mode, `syntect` on native | crates.io `gpuicn` | 2026-12-24, release automation |
 | GPUI Kit | `gpui-kit =1.1.0` (`69b14e8`), features `gpui-pre` (Kit's name for "use GPUI"; it pulls the official crates), `x11` and `component` | gpuicn `release-pins.toml` `[gpui_kit]` | 2026-12-21, Claude for Arya |
 | GPUI runtime | `gpui_platform =0.3.0` (official GPUI, zed-industries/gpui tag `v0.3.0`, `531fd5d`) | gpuicn `release-pins.toml` `[gpui]` | 2026-12-16, Claude for Arya |
-| GPUI patches | Upstream v0.3.0 with Matty’s twenty-two local patches | [Pinned commit, order and expected tree](../patches/gpui/series.json) | 2026-12-25, Claude for Arya |
+| GPUI patches | Upstream v0.3.0 with Matty’s twenty-three local patches | [Pinned commit, order and expected tree](../patches/gpui/series.json) | 2026-12-25, Claude for Arya |
 | GPUI Kit patches | `gpui-base` 1.1.0 from crates.io with Matty's local patches (no break right after a link's `https://`, #2151; dragging text into and out of a selection; a box saying that its text may be moved; text drawn for the first time redraws the whole window to learn the selection order only while a selection runs across texts; a scrollbar fades without the view around it being drawn again) | [patches/gpui-base](../patches/gpui-base) and the checksum in `scripts/prepare-gpui.py` | 2026-12-25, Claude for Arya |
 | gpui-icons | `=0.11.0` (Lucide 1.89.0) | gpuicn `release-pins.toml` `[gpui_icons]` | 2026-12-16, Claude for Arya |
 | IBM Plex Sans and Mono fonts | Google Fonts static instances (Plex Sans v23, Plex Mono v20; Mono Medium given the typographic family name "IBM Plex Mono" so it joins its family), `crates/matty-app/assets/fonts` | Google Fonts API, OFL | 2026-11-07, Claude for Arya |
@@ -109,7 +109,13 @@ within 120 frames are dropped. Smaller pictures still shrink in the frame,
 and every picture at rest is the same as before. The wgpu atlas also writes a
 picture with a texture of its own straight from its bytes, without the copy
 it kept for the next flush: a 48 MB page took 55 ms to upload, now 12 ms.
-The twenty-second lets a quad fade or slide without anything being drawn
+The twenty-second loads the OpenGL driver on Linux only when it is needed.
+GPUI looked for Vulkan and OpenGL adapters together, and the OpenGL driver
+then stayed in memory for good, also when Vulkan won. Now it looks at Vulkan
+alone first, and at both when Vulkan has no adapter that works or only one
+that an OpenGL adapter could rank above (a virtual GPU or software
+rendering). The adapter it picks is the same.
+The twenty-third lets a quad fade or slide without anything being drawn
 again (`Window::paint_animated_quad`). The scene keeps how the quad looks over
 time, and the window applies that right before each present, as it already
 does for turning SVGs. `patches/gpui-base/07-scrollbar-fade.patch` fades
