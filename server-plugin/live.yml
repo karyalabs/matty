@@ -1,0 +1,7 @@
+# On top of docker/compose.yml for `scripts/server-plugin live`: the server
+# takes plugins, and the plugin sends to the test in place of Apple.
+services:
+  mattermost:
+    environment:
+      MM_PLUGINSETTINGS_ENABLEUPLOADS: "true"
+      MATTY_APNS_URL: http://host.docker.internal:8099

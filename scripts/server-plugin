@@ -1,0 +1,74 @@
+#!/usr/bin/env bash
+# The plugin that lets a Mattermost server notify iPhones that have Matty
+# (server-plugin, docs/notifications.md). It needs Go.
+#
+#   scripts/server-plugin check   format, lints and tests
+#   scripts/server-plugin build   makes target/server-plugin/matty-server-plugin-<version>.tar.gz
+#   scripts/server-plugin live    tries that file in a real Mattermost server,
+#                                 with a stand-in for Apple; needs Docker
+#
+# Environment: MATTY_MM_VERSION, the server to try it in (default 12.0).
+set -euo pipefail
+
+root="$(cd "$(dirname "$0")/.." && pwd)"
+out="$root/target/server-plugin"
+cd "$root/server-plugin"
+field() { python3 -c 'import json, sys; print(json.load(open("plugin.json"))[sys.argv[1]])' "$1"; }
+
+check() {
+	local unformatted
+	unformatted="$(gofmt -l .)"
+	[[ -z "$unformatted" ]] || { echo "Run gofmt -w on: $unformatted" >&2; exit 1; }
+	go mod tidy -diff
+	go vet ./...
+	go test ./...
+}
+
+build() {
+	local id bundle arch module folder
+	id="$(field id)"
+	bundle="$out/$id"
+	rm -rf "$out"
+	mkdir -p "$bundle/server/dist"
+	cp plugin.json "$bundle/"
+	for arch in amd64 arm64; do
+		CGO_ENABLED=0 GOOS=linux GOARCH=$arch go build -trimpath -ldflags="-s -w" \
+			-o "$bundle/server/dist/plugin-linux-$arch" .
+	done
+	# The licenses of everything in there.
+	cp "$root/LICENSE" "$bundle/"
+	cp "$(go env GOROOT)/LICENSE" "$bundle/LICENSE-Go.txt" 2>/dev/null ||
+		cp "$(go env GOROOT)/../LICENSE" "$bundle/LICENSE-Go.txt"
+	GOOS=linux go list -deps -f '{{with .Module}}{{if not .Main}}{{.Path}} {{.Dir}}{{end}}{{end}}' . |
+		sort -u | while read -r module folder; do
+		mkdir -p "$bundle/licenses/$module"
+		find "$folder" -maxdepth 1 \( -iname 'license*' -o -iname 'copying*' -o -iname 'notice*' \) \
+			-exec cp {} "$bundle/licenses/$module/" \;
+		[[ -n "$(ls "$bundle/licenses/$module")" ]] || { echo "No license in $module" >&2; exit 1; }
+	done
+	chmod -R u+w "$bundle"
+	COPYFILE_DISABLE=1 tar -czf "$out/matty-server-plugin-$(field version).tar.gz" -C "$out" "$id"
+	ls -lh "$out"/*.tar.gz
+}
+
+live() {
+	local compose=(docker compose -p matty-server-plugin -f "$root/docker/compose.yml" -f live.yml)
+	export MATTY_MM_VERSION="${MATTY_MM_VERSION:-12.0}" MATTY_MM_PORT="${MATTY_MM_PORT:-8075}"
+	# Only this one's own server and data.
+	trap '"${compose[@]}" down --volumes >/dev/null 2>&1' EXIT
+	"${compose[@]}" up -d --wait --quiet-pull
+	MATTY_LIVE_SERVER="http://localhost:$MATTY_MM_PORT" \
+		MATTY_LIVE_PLUGIN="$out/matty-server-plugin-$(field version).tar.gz" \
+		go test -count=1 -v -run 'TestLive' . || {
+		"${compose[@]}" logs --no-color mattermost | grep -i "matty\|plugin\|error" | tail -n 80
+		exit 1
+	}
+}
+
+case "${1:-}" in
+check | build | live) "$1" ;;
+*)
+	sed -n '2,11p' "$0" | sed 's/^# \{0,1\}//'
+	exit 2
+	;;
+esac

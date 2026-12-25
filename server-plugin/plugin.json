@@ -1,0 +1,46 @@
+{
+  "id": "dev.karyalabs.matty",
+  "name": "Matty notifications",
+  "description": "Sends notifications to the Matty app on iPhones. The official Mattermost apps keep getting theirs.",
+  "homepage_url": "https://github.com/karyalabs/matty",
+  "support_url": "https://github.com/karyalabs/matty/issues",
+  "version": "0.1.0",
+  "min_server_version": "9.0.0",
+  "server": {
+    "executables": {
+      "linux-amd64": "server/dist/plugin-linux-amd64",
+      "linux-arm64": "server/dist/plugin-linux-arm64"
+    }
+  },
+  "settings_schema": {
+    "header": "The key and its ID come from [Apple's developer site](https://developer.apple.com/account/resources/authkeys/list), under Keys. The server has to be able to reach api.push.apple.com on port 443, and push notifications have to be on under Environment > Push Notification Server.",
+    "settings": [
+      {
+        "key": "AppleKey",
+        "display_name": "Apple key",
+        "type": "longtext",
+        "help_text": "What is in the .p8 file of a key with Apple Push Notifications service turned on.",
+        "secret": true
+      },
+      {
+        "key": "AppleKeyID",
+        "display_name": "Apple key ID",
+        "type": "text",
+        "help_text": "The ten characters Apple shows for that key."
+      },
+      {
+        "key": "AppleTeamID",
+        "display_name": "Apple team ID",
+        "type": "text",
+        "help_text": "The ten characters under Membership details in the Apple developer account."
+      },
+      {
+        "key": "AppID",
+        "display_name": "App ID",
+        "type": "text",
+        "help_text": "Which app gets the notifications. Change it only for your own build of Matty.",
+        "default": "dev.karyalabs.matty"
+      }
+    ]
+  }
+}

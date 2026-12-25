@@ -15,7 +15,37 @@ that setting alone and uses a small plugin on the server instead:
 A server that has push notifications turned off sends none here either. Without
 the plugin the app never asks for permission, and works as before.
 
-The plugin is not written yet. This page is what it has to do.
+The plugin is in `server-plugin`, in Go, as Mattermost's plugins are.
+
+## Setting it up
+
+Someone needs a paid Apple developer account, and someone else to be an admin
+of the server. The server has to be able to reach `api.push.apple.com` on port
+443.
+
+1. **Get a key from Apple.** On Apple's developer site, under Certificates,
+   Identifiers & Profiles, Keys: add a key with Apple Push Notifications
+   service turned on. Apple lets you download the `.p8` file once. Note the key
+   ID there, and the team ID under Membership details. Whoever has the file can
+   send notifications to every Matty app of that account, so send it like a
+   password.
+2. **Get the plugin.** `scripts/server-plugin build` makes
+   `target/server-plugin/matty-server-plugin-<version>.tar.gz`. Each run of the
+   Server plugin workflow on GitHub has the file as well.
+3. **Install it.** In the System Console under Plugins, Plugin Management,
+   upload the file and enable the plugin. Uploading is off unless
+   `PluginSettings.EnableUploads` is true in the server's configuration, which
+   only someone with access to the machine can change. They can also unpack the
+   file into the server's `plugins` folder and restart it.
+4. **Fill in its settings** in the System Console under Plugins, Matty
+   notifications: the key, its ID and the team ID.
+5. **Check that notifications are on** under Environment, Push Notification
+   Server. Any of the choices but the one that turns them off will do.
+
+The plugin then asks Apple about a phone that does not exist, which shows
+whether the key is right. The server's log says "Matty can send notifications
+to iPhones", or what is wrong. An admin can also open
+`/plugins/dev.karyalabs.matty/api/v1/status` on the server.
 
 ## What the app tells the plugin
 
@@ -24,7 +54,7 @@ like any request to the server.
 
 | Request | Answer |
 | --- | --- |
-| `GET status` | `{"ready": true}` once the plugin can reach Apple |
+| `GET status` | `{"ready": true}` once Apple has accepted the key. For an admin also what the `problem` is |
 | `PUT device` with `{"token", "sandbox", "account"}` | Any JSON object |
 
 - `token` is what Apple calls the app on this phone, in hexadecimal, and
@@ -34,6 +64,7 @@ like any request to the server.
 - The plugin keeps the device with the session that sent it, one for each
   session, and sends nothing once that session has ended, on the phone or
   anywhere else. It asks the server about the session each time.
+- It forgets a device when Apple says that the app is gone from it.
 
 The app sends its device each time it starts and after signing in.
 
@@ -61,6 +92,16 @@ The app sends its device each time it starts and after signing in.
   these when it sees fit.
 - `badge` is what the server counts. The app counts again when it opens, with
   every server on the phone.
+
+- Texts are cut at 500 characters, and `:tada:` becomes 🎉.
+
+## Trying it
+
+`scripts/server-plugin check` runs the plugin's tests, and
+`scripts/server-plugin live` tries the built file in a new Mattermost server in
+Docker, with a stand-in for Apple. CI does both, with the oldest server version
+the plugin is for and the newest. `MATTY_APNS_URL` in the server's environment
+is where the plugin finds that stand-in.
 
 ## On the phone
 

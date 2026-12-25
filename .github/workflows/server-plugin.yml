@@ -1,0 +1,50 @@
+name: Server plugin
+
+# The plugin that lets a Mattermost server notify iPhones with Matty
+# (docs/notifications.md): its tests, and the built plugin in real servers,
+# from the oldest version it is for to the newest.
+
+on:
+  pull_request:
+    paths: &paths
+      - 'server-plugin/**'
+      - 'scripts/server-plugin'
+      - 'docker/compose.yml'
+      - '.github/workflows/server-plugin.yml'
+  push:
+    branches: [master]
+    paths: *paths
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+concurrency:
+  group: server-plugin-${{ github.ref }}
+  cancel-in-progress: ${{ github.event_name == 'pull_request' }}
+
+jobs:
+  server-plugin:
+    runs-on: ubuntu-latest
+    timeout-minutes: 20
+    strategy:
+      fail-fast: false
+      matrix:
+        mattermost: ["9.0", "12.0"]
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-go@v5
+        with:
+          go-version-file: server-plugin/go.mod
+          cache-dependency-path: server-plugin/go.sum
+      - run: scripts/server-plugin check
+      - run: scripts/server-plugin build
+      - run: scripts/server-plugin live
+        env:
+          MATTY_MM_VERSION: ${{ matrix.mattermost }}
+      - uses: actions/upload-artifact@v4
+        if: matrix.mattermost == '12.0'
+        with:
+          name: matty-server-plugin
+          path: target/server-plugin/*.tar.gz
+          if-no-files-found: error
