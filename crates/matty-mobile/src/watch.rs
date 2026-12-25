@@ -1,13 +1,15 @@
 //! The accounts that are not open. Each stays connected, so a list of servers
 //! can say what is unread on them.
 
-use std::collections::HashMap;
-use std::sync::{Mutex, PoisonError};
+use std::collections::{HashMap, HashSet};
+use std::sync::{Arc, Mutex, PoisonError};
 use std::thread::JoinHandle;
 use std::time::{Duration, Instant};
 
 use matty_api::ws::ConnectionState;
-use matty_sync::{ChangeSet, Command, Connection, SyncHandle, total_unreads};
+use matty_sync::{
+    ChangeSet, Command, Connection, SidebarSection, SyncHandle, TeamWithUnreads, total_unreads,
+};
 
 use crate::api::account::Elsewhere;
 use crate::session::{self, Workspace};
@@ -42,6 +44,7 @@ pub fn start(
         .name("matty-watch".into())
         .spawn(move || {
             let mut sidebars = HashMap::new();
+            let mut joined: Arc<[TeamWithUnreads]> = Arc::default();
             let mut last = None;
             while let Ok(change) = changes.recv_blocking() {
                 let mut ended = false;
@@ -50,8 +53,12 @@ pub fn start(
                         sidebars.insert(team_id, sections);
                     }
                     // A team the user left takes its channels with it.
-                    ChangeSet::Unreads { teams } => sidebars
-                        .retain(|id, _| id.is_empty() || teams.iter().any(|team| &team.id == id)),
+                    ChangeSet::Unreads { teams } => {
+                        sidebars.retain(|id: &String, _| {
+                            id.is_empty() || teams.iter().any(|team| &team.id == id)
+                        });
+                        joined = teams;
+                    }
                     ChangeSet::Connection(
                         Connection::Expired
                         | Connection::SignedOut
@@ -60,7 +67,7 @@ pub fn start(
                     _ => continue,
                 }
                 let sections = sidebars.values().flat_map(|sections| sections.iter());
-                let (mentions, unread) = total_unreads(sections, false);
+                let (mentions, unread) = count(&joined, sections);
                 let now = Elsewhere {
                     mentions: i32::try_from(mentions).unwrap_or(i32::MAX),
                     unread,
@@ -81,6 +88,25 @@ pub fn start(
         stop(&key);
     }
     Ok(())
+}
+
+/// The mentions on a server, and whether anything unmuted is unread. The teams
+/// count those in their threads too, but no direct messages, which show in the
+/// sidebar of each team.
+fn count<'a>(
+    teams: &[TeamWithUnreads],
+    sections: impl Iterator<Item = &'a SidebarSection> + Clone,
+) -> (i64, bool) {
+    let (_, unread) = total_unreads(sections.clone(), false);
+    let mut seen = HashSet::new();
+    let direct = sections
+        .flat_map(|section| &section.channels)
+        .filter(|channel| matches!(channel.kind.as_str(), "D" | "G") && seen.insert(&channel.id))
+        .map(|channel| channel.unreads.mentions - channel.unreads.wide_mentions);
+    // Without `@channel` and the like in muted channels.
+    let named = teams.iter().map(|team| team.mentions - team.wide_mentions);
+    let mentions = named.chain(direct).sum();
+    (mentions, unread || mentions > 0)
 }
 
 /// Stops watching the account with this `key`.
@@ -108,4 +134,65 @@ pub fn reconnect() {
             watch.sync.send(Command::Reconnect);
         }
     });
+}
+
+#[cfg(test)]
+mod tests {
+    use matty_sync::{SidebarChannel, Unreads};
+
+    use super::*;
+
+    #[test]
+    fn mentions_in_threads_count_and_direct_messages_count_once() {
+        let team = |id: &str, mentions, wide_mentions| TeamWithUnreads {
+            id: id.into(),
+            name: id.into(),
+            display_name: id.into(),
+            has_unreads: true,
+            mentions,
+            wide_mentions,
+            icon: 0,
+            group_constrained: false,
+        };
+        let channel = |id: &str, kind: &str, mentions, wide_mentions| SidebarChannel {
+            id: id.into(),
+            kind: kind.into(),
+            name: id.into(),
+            display_name: id.into(),
+            dm_user_id: None,
+            dm_user: None,
+            unreads: Unreads {
+                messages: mentions,
+                mentions,
+                urgent_mentions: 0,
+                wide_mentions,
+            },
+            muted: wide_mentions > 0,
+            last_post_at: 0,
+            active_at: 0,
+            last_viewed_at: 0,
+            shared: false,
+            purpose: String::new(),
+        };
+        let sidebar = |channels| SidebarSection {
+            id: String::new(),
+            kind: "channels".into(),
+            display_name: String::new(),
+            sorting: String::new(),
+            collapsed: false,
+            muted: false,
+            channels,
+        };
+        let direct = || channel("dm", "D", 4, 0);
+        let sections = [
+            // One is @channel in a muted channel.
+            sidebar(vec![channel("design", "O", 3, 1), direct()]),
+            sidebar(vec![channel("bench", "P", 0, 0), direct()]),
+        ];
+        // The first team has one more in a thread, and the second two.
+        let teams = [team("team", 4, 1), team("lab", 2, 0)];
+        assert_eq!(count(&teams, sections.iter()), (3 + 2 + 4, true));
+        assert_eq!(count(&teams[1..], sections[1..].iter()), (2 + 4, true));
+        assert_eq!(count(&[], [].iter()), (0, false));
+    }
 }
