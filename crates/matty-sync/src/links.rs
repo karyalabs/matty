@@ -159,6 +159,67 @@ pub fn opening(channel: &Channel, member: bool, on_team: bool) -> Opening {
     }
 }
 
+/// The site a link's text names and the one it goes to, when they differ.
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub struct Mismatch {
+    /// The site the text names.
+    pub shown: String,
+    /// The site it goes to.
+    pub real: String,
+}
+
+/// Whether a link to `url` whose text is `label` shows another site there.
+pub fn mismatch(label: &str, url: &str) -> Option<Mismatch> {
+    let real = web_host(url)?;
+    let shown = label_host(label)?;
+    (!same_site(&shown, &real)).then_some(Mismatch { shown, real })
+}
+
+/// The host of an `http(s)` address, lowercased, without `www.`.
+fn web_host(url: &str) -> Option<String> {
+    let url = url::Url::parse(url).ok()?;
+    if !matches!(url.scheme(), "http" | "https") {
+        return None;
+    }
+    Some(bare(url.host_str()?))
+}
+
+/// The host a link's text reads as, when the text is one web address or
+/// domain such as `github.com/acme` or `https://example.org`.
+fn label_host(label: &str) -> Option<String> {
+    let label = label.trim();
+    if label.is_empty() || label.contains(char::is_whitespace) {
+        return None;
+    }
+    let rest = label
+        .strip_prefix("https://")
+        .or_else(|| label.strip_prefix("http://"))
+        .unwrap_or(label);
+    let host = rest.split(['/', '?', '#', ':']).next()?;
+    let labels: Vec<&str> = host.split('.').collect();
+    let top = labels.last()?;
+    let looks_like_domain = labels.len() >= 2
+        && labels
+            .iter()
+            .all(|part| !part.is_empty() && part.chars().all(|c| c.is_alphanumeric() || c == '-'))
+        && top.len() >= 2
+        && top.chars().all(char::is_alphabetic);
+    looks_like_domain.then(|| bare(host))
+}
+
+fn bare(host: &str) -> String {
+    let host = host.to_lowercase();
+    host.strip_prefix("www.")
+        .map(str::to_string)
+        .unwrap_or(host)
+}
+
+/// One host is the other or a subdomain of it: `docs.github.com` is
+/// `github.com`'s.
+fn same_site(a: &str, b: &str) -> bool {
+    a == b || a.ends_with(&format!(".{b}")) || b.ends_with(&format!(".{a}"))
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;

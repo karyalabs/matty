@@ -64,6 +64,9 @@ abstract class RustLibApiImplPlatform extends BaseApiImpl<RustLibWire> {
   ChannelRow dco_decode_box_autoadd_channel_row(dynamic raw);
 
   @protected
+  Disguise dco_decode_box_autoadd_disguise(dynamic raw);
+
+  @protected
   PlatformInt64 dco_decode_box_autoadd_i_64(dynamic raw);
 
   @protected
@@ -128,6 +131,9 @@ abstract class RustLibApiImplPlatform extends BaseApiImpl<RustLibWire> {
 
   @protected
   CoreEvent dco_decode_core_event(dynamic raw);
+
+  @protected
+  Disguise dco_decode_disguise(dynamic raw);
 
   @protected
   DraftRow dco_decode_draft_row(dynamic raw);
@@ -248,6 +254,9 @@ abstract class RustLibApiImplPlatform extends BaseApiImpl<RustLibWire> {
 
   @protected
   ChannelRow? dco_decode_opt_box_autoadd_channel_row(dynamic raw);
+
+  @protected
+  Disguise? dco_decode_opt_box_autoadd_disguise(dynamic raw);
 
   @protected
   PlatformInt64? dco_decode_opt_box_autoadd_i_64(dynamic raw);
@@ -375,6 +384,9 @@ abstract class RustLibApiImplPlatform extends BaseApiImpl<RustLibWire> {
   ChannelRow sse_decode_box_autoadd_channel_row(SseDeserializer deserializer);
 
   @protected
+  Disguise sse_decode_box_autoadd_disguise(SseDeserializer deserializer);
+
+  @protected
   PlatformInt64 sse_decode_box_autoadd_i_64(SseDeserializer deserializer);
 
   @protected
@@ -439,6 +451,9 @@ abstract class RustLibApiImplPlatform extends BaseApiImpl<RustLibWire> {
 
   @protected
   CoreEvent sse_decode_core_event(SseDeserializer deserializer);
+
+  @protected
+  Disguise sse_decode_disguise(SseDeserializer deserializer);
 
   @protected
   DraftRow sse_decode_draft_row(SseDeserializer deserializer);
@@ -571,6 +586,9 @@ abstract class RustLibApiImplPlatform extends BaseApiImpl<RustLibWire> {
   ChannelRow? sse_decode_opt_box_autoadd_channel_row(
     SseDeserializer deserializer,
   );
+
+  @protected
+  Disguise? sse_decode_opt_box_autoadd_disguise(SseDeserializer deserializer);
 
   @protected
   PlatformInt64? sse_decode_opt_box_autoadd_i_64(SseDeserializer deserializer);
@@ -715,6 +733,9 @@ abstract class RustLibApiImplPlatform extends BaseApiImpl<RustLibWire> {
   );
 
   @protected
+  void sse_encode_box_autoadd_disguise(Disguise self, SseSerializer serializer);
+
+  @protected
   void sse_encode_box_autoadd_i_64(
     PlatformInt64 self,
     SseSerializer serializer,
@@ -800,6 +821,9 @@ abstract class RustLibApiImplPlatform extends BaseApiImpl<RustLibWire> {
 
   @protected
   void sse_encode_core_event(CoreEvent self, SseSerializer serializer);
+
+  @protected
+  void sse_encode_disguise(Disguise self, SseSerializer serializer);
 
   @protected
   void sse_encode_draft_row(DraftRow self, SseSerializer serializer);
@@ -969,6 +993,12 @@ abstract class RustLibApiImplPlatform extends BaseApiImpl<RustLibWire> {
   @protected
   void sse_encode_opt_box_autoadd_channel_row(
     ChannelRow? self,
+    SseSerializer serializer,
+  );
+
+  @protected
+  void sse_encode_opt_box_autoadd_disguise(
+    Disguise? self,
     SseSerializer serializer,
   );
 

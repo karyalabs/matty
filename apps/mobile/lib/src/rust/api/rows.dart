@@ -9,7 +9,7 @@ import 'package:flutter_rust_bridge/flutter_rust_bridge_for_generated.dart';
 import 'package:freezed_annotation/freezed_annotation.dart' hide protected;
 part 'rows.freezed.dart';
 
-// These function are ignored because they are on traits that is not defined in current crate (put an empty `#[frb]` on it to unignore): `assert_fields_are_eq`, `assert_fields_are_eq`, `assert_fields_are_eq`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `eq`, `eq`, `eq`, `eq`, `eq`, `eq`, `eq`, `eq`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`
+// These function are ignored because they are on traits that is not defined in current crate (put an empty `#[frb]` on it to unignore): `assert_fields_are_eq`, `assert_fields_are_eq`, `assert_fields_are_eq`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `eq`, `eq`, `eq`, `eq`, `eq`, `eq`, `eq`, `eq`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`
 
 /// Why something is in Activity.
 enum ActivityKind {
@@ -715,6 +715,28 @@ sealed class CoreEvent with _$CoreEvent {
     /// How far it is.
     required Transfer state,
   }) = CoreEvent_Download;
+}
+
+/// A link that reads as one site and goes to another.
+class Disguise {
+  /// The site its text names.
+  final String shown;
+
+  /// The site it goes to.
+  final String real;
+
+  const Disguise({required this.shown, required this.real});
+
+  @override
+  int get hashCode => shown.hashCode ^ real.hashCode;
+
+  @override
+  bool operator ==(Object other) =>
+      identical(this, other) ||
+      other is Disguise &&
+          runtimeType == other.runtimeType &&
+          shown == other.shown &&
+          real == other.real;
 }
 
 /// A message the user began and has not sent.
@@ -1546,9 +1568,12 @@ class Span {
   /// Code.
   final bool code;
 
-  /// What `follow_link` takes: a web page, an email, or the person, channel
-  /// or hashtag it names. Other links are only text.
+  /// What `follow_link` takes: a web page, an email, a phone number, or the
+  /// person, channel or hashtag it names. Other links are only text.
   final String? url;
+
+  /// The link's text names another site than it goes to.
+  final Disguise? disguise;
 
   /// It names a person, a group or a channel.
   final bool mention;
@@ -1567,6 +1592,7 @@ class Span {
     required this.strike,
     required this.code,
     this.url,
+    this.disguise,
     required this.mention,
     required this.mentionsMe,
     this.customEmoji,
@@ -1583,6 +1609,7 @@ class Span {
       strike.hashCode ^
       code.hashCode ^
       url.hashCode ^
+      disguise.hashCode ^
       mention.hashCode ^
       mentionsMe.hashCode ^
       customEmoji.hashCode;
@@ -1598,6 +1625,7 @@ class Span {
           strike == other.strike &&
           code == other.code &&
           url == other.url &&
+          disguise == other.disguise &&
           mention == other.mention &&
           mentionsMe == other.mentionsMe &&
           customEmoji == other.customEmoji;

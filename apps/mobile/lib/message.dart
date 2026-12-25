@@ -383,7 +383,8 @@ class const SpanText(final List<Span> spans, {super.key, final int? maxLines})
 }
 
 class _SpanTextState extends State<SpanText> {
-  final _links = <String, TapGestureRecognizer>{};
+  /// By address, and by the site its text names if that is another one.
+  final _links = <(String, String?), TapGestureRecognizer>{};
 
   @override
   void dispose() {
@@ -393,8 +394,10 @@ class _SpanTextState extends State<SpanText> {
     super.dispose();
   }
 
-  TapGestureRecognizer _link(String url) =>
-      _links.putIfAbsent(url, () => TapGestureRecognizer()..onTap = () => followLink(context, url));
+  TapGestureRecognizer _link(String url, Disguise? disguise) => _links.putIfAbsent((
+    url,
+    disguise?.shown,
+  ), () => TapGestureRecognizer()..onTap = () => followLink(context, url, disguise: disguise));
 
   @override
   Widget build(BuildContext context) {
@@ -421,7 +424,7 @@ class _SpanTextState extends State<SpanText> {
                   span.text,
                   base,
                   recognizer: switch (span.url) {
-                    final url? => _link(url),
+                    final url? => _link(url, span.disguise),
                     null => null,
                   },
                 ),

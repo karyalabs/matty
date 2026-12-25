@@ -3277,6 +3277,18 @@ impl SseDecode for crate::api::rows::CoreEvent {
     }
 }
 
+impl SseDecode for crate::api::rows::Disguise {
+    // Codec=Sse (Serialization based), see doc to use other codecs
+    fn sse_decode(deserializer: &mut flutter_rust_bridge::for_generated::SseDeserializer) -> Self {
+        let mut var_shown = <String>::sse_decode(deserializer);
+        let mut var_real = <String>::sse_decode(deserializer);
+        return crate::api::rows::Disguise {
+            shown: var_shown,
+            real: var_real,
+        };
+    }
+}
+
 impl SseDecode for crate::api::rows::DraftRow {
     // Codec=Sse (Serialization based), see doc to use other codecs
     fn sse_decode(deserializer: &mut flutter_rust_bridge::for_generated::SseDeserializer) -> Self {
@@ -3809,6 +3821,17 @@ impl SseDecode for Option<crate::api::rows::ChannelRow> {
     }
 }
 
+impl SseDecode for Option<crate::api::rows::Disguise> {
+    // Codec=Sse (Serialization based), see doc to use other codecs
+    fn sse_decode(deserializer: &mut flutter_rust_bridge::for_generated::SseDeserializer) -> Self {
+        if (<bool>::sse_decode(deserializer)) {
+            return Some(<crate::api::rows::Disguise>::sse_decode(deserializer));
+        } else {
+            return None;
+        }
+    }
+}
+
 impl SseDecode for Option<i64> {
     // Codec=Sse (Serialization based), see doc to use other codecs
     fn sse_decode(deserializer: &mut flutter_rust_bridge::for_generated::SseDeserializer) -> Self {
@@ -4216,6 +4239,7 @@ impl SseDecode for crate::api::rows::Span {
         let mut var_strike = <bool>::sse_decode(deserializer);
         let mut var_code = <bool>::sse_decode(deserializer);
         let mut var_url = <Option<String>>::sse_decode(deserializer);
+        let mut var_disguise = <Option<crate::api::rows::Disguise>>::sse_decode(deserializer);
         let mut var_mention = <bool>::sse_decode(deserializer);
         let mut var_mentionsMe = <bool>::sse_decode(deserializer);
         let mut var_customEmoji = <Option<String>>::sse_decode(deserializer);
@@ -4226,6 +4250,7 @@ impl SseDecode for crate::api::rows::Span {
             strike: var_strike,
             code: var_code,
             url: var_url,
+            disguise: var_disguise,
             mention: var_mention,
             mentions_me: var_mentionsMe,
             custom_emoji: var_customEmoji,
@@ -4896,6 +4921,22 @@ impl flutter_rust_bridge::IntoIntoDart<crate::api::rows::CoreEvent>
     }
 }
 // Codec=Dco (DartCObject based), see doc to use other codecs
+impl flutter_rust_bridge::IntoDart for crate::api::rows::Disguise {
+    fn into_dart(self) -> flutter_rust_bridge::for_generated::DartAbi {
+        [
+            self.shown.into_into_dart().into_dart(),
+            self.real.into_into_dart().into_dart(),
+        ]
+        .into_dart()
+    }
+}
+impl flutter_rust_bridge::for_generated::IntoDartExceptPrimitive for crate::api::rows::Disguise {}
+impl flutter_rust_bridge::IntoIntoDart<crate::api::rows::Disguise> for crate::api::rows::Disguise {
+    fn into_into_dart(self) -> crate::api::rows::Disguise {
+        self
+    }
+}
+// Codec=Dco (DartCObject based), see doc to use other codecs
 impl flutter_rust_bridge::IntoDart for crate::api::rows::DraftRow {
     fn into_dart(self) -> flutter_rust_bridge::for_generated::DartAbi {
         [
@@ -5457,6 +5498,7 @@ impl flutter_rust_bridge::IntoDart for crate::api::rows::Span {
             self.strike.into_into_dart().into_dart(),
             self.code.into_into_dart().into_dart(),
             self.url.into_into_dart().into_dart(),
+            self.disguise.into_into_dart().into_dart(),
             self.mention.into_into_dart().into_dart(),
             self.mentions_me.into_into_dart().into_dart(),
             self.custom_emoji.into_into_dart().into_dart(),
@@ -5941,6 +5983,14 @@ impl SseEncode for crate::api::rows::CoreEvent {
     }
 }
 
+impl SseEncode for crate::api::rows::Disguise {
+    // Codec=Sse (Serialization based), see doc to use other codecs
+    fn sse_encode(self, serializer: &mut flutter_rust_bridge::for_generated::SseSerializer) {
+        <String>::sse_encode(self.shown, serializer);
+        <String>::sse_encode(self.real, serializer);
+    }
+}
+
 impl SseEncode for crate::api::rows::DraftRow {
     // Codec=Sse (Serialization based), see doc to use other codecs
     fn sse_encode(self, serializer: &mut flutter_rust_bridge::for_generated::SseSerializer) {
@@ -6361,6 +6411,16 @@ impl SseEncode for Option<crate::api::rows::ChannelRow> {
     }
 }
 
+impl SseEncode for Option<crate::api::rows::Disguise> {
+    // Codec=Sse (Serialization based), see doc to use other codecs
+    fn sse_encode(self, serializer: &mut flutter_rust_bridge::for_generated::SseSerializer) {
+        <bool>::sse_encode(self.is_some(), serializer);
+        if let Some(value) = self {
+            <crate::api::rows::Disguise>::sse_encode(value, serializer);
+        }
+    }
+}
+
 impl SseEncode for Option<i64> {
     // Codec=Sse (Serialization based), see doc to use other codecs
     fn sse_encode(self, serializer: &mut flutter_rust_bridge::for_generated::SseSerializer) {
@@ -6683,6 +6743,7 @@ impl SseEncode for crate::api::rows::Span {
         <bool>::sse_encode(self.strike, serializer);
         <bool>::sse_encode(self.code, serializer);
         <Option<String>>::sse_encode(self.url, serializer);
+        <Option<crate::api::rows::Disguise>>::sse_encode(self.disguise, serializer);
         <bool>::sse_encode(self.mention, serializer);
         <bool>::sse_encode(self.mentions_me, serializer);
         <Option<String>>::sse_encode(self.custom_emoji, serializer);

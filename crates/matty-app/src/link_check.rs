@@ -5,76 +5,19 @@
 
 use gpui_kit::{App, Context, SharedString, WeakEntity, Window};
 
+pub use matty_sync::links::Mismatch;
+
 use crate::confirm::Confirm;
 use crate::t;
 use crate::ui::dialog::DialogHandle;
 
-/// The site a link's text names and the one it goes to, when they differ.
-#[derive(Clone, Debug, PartialEq, Eq)]
-pub struct Mismatch {
-    pub shown: String,
-    pub real: String,
-}
-
 /// Whether the link to `url` in the Markdown `body` shows another site
 /// in its text.
 pub fn mismatch(body: &str, url: &str) -> Option<Mismatch> {
-    let real = web_host(url)?;
     matty_markdown::link_labels(&matty_markdown::parse(body))
         .into_iter()
         .filter(|(link, _)| link == url)
-        .find_map(|(_, label)| {
-            let shown = label_host(&label)?;
-            (!same_site(&shown, &real)).then(|| Mismatch {
-                shown,
-                real: real.clone(),
-            })
-        })
-}
-
-/// The host of an `http(s)` address, lowercased, without `www.`.
-fn web_host(url: &str) -> Option<String> {
-    let url = url::Url::parse(url).ok()?;
-    if !matches!(url.scheme(), "http" | "https") {
-        return None;
-    }
-    Some(bare(url.host_str()?))
-}
-
-/// The host a link's text reads as, when the text is one web address or
-/// domain such as `github.com/acme` or `https://example.org`.
-fn label_host(label: &str) -> Option<String> {
-    let label = label.trim();
-    if label.is_empty() || label.contains(char::is_whitespace) {
-        return None;
-    }
-    let rest = label
-        .strip_prefix("https://")
-        .or_else(|| label.strip_prefix("http://"))
-        .unwrap_or(label);
-    let host = rest.split(['/', '?', '#', ':']).next()?;
-    let labels: Vec<&str> = host.split('.').collect();
-    let top = labels.last()?;
-    let looks_like_domain = labels.len() >= 2
-        && labels
-            .iter()
-            .all(|part| !part.is_empty() && part.chars().all(|c| c.is_alphanumeric() || c == '-'))
-        && top.len() >= 2
-        && top.chars().all(char::is_alphabetic);
-    looks_like_domain.then(|| bare(host))
-}
-
-fn bare(host: &str) -> String {
-    let host = host.to_lowercase();
-    host.strip_prefix("www.")
-        .map(str::to_string)
-        .unwrap_or(host)
-}
-
-/// One host is the other or a subdomain of it: `docs.github.com` is
-/// `github.com`'s.
-fn same_site(a: &str, b: &str) -> bool {
-    a == b || a.ends_with(&format!(".{b}")) || b.ends_with(&format!(".{a}"))
+        .find_map(|(_, label)| matty_sync::links::mismatch(&label, url))
 }
 
 /// The question, held until answered, for a view that shows messages.

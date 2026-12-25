@@ -618,6 +618,15 @@ pub struct WrittenPicture {
     pub url: Option<String>,
 }
 
+/// A link that reads as one site and goes to another.
+#[derive(Clone, Debug)]
+pub struct Disguise {
+    /// The site its text names.
+    pub shown: String,
+    /// The site it goes to.
+    pub real: String,
+}
+
 /// A run of text in one style.
 #[derive(Clone, Debug, Default)]
 pub struct Span {
@@ -631,9 +640,11 @@ pub struct Span {
     pub strike: bool,
     /// Code.
     pub code: bool,
-    /// What `follow_link` takes: a web page, an email, or the person, channel
-    /// or hashtag it names. Other links are only text.
+    /// What `follow_link` takes: a web page, an email, a phone number, or the
+    /// person, channel or hashtag it names. Other links are only text.
     pub url: Option<String>,
+    /// The link's text names another site than it goes to.
+    pub disguise: Option<Disguise>,
     /// It names a person, a group or a channel.
     pub mention: bool,
     /// It names the signed-in user.

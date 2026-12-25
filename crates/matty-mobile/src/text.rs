@@ -5,8 +5,9 @@ use std::sync::OnceLock;
 
 use matty_markdown::{Block, ImageDimensions, Inline};
 use matty_notify::MentionKeys;
+use matty_sync::links::{self, Mismatch};
 
-use crate::api::rows::{EmojiChoice, ImageTile, RichBlock, Span, WrittenPicture};
+use crate::api::rows::{Disguise, EmojiChoice, ImageTile, RichBlock, Span, WrittenPicture};
 
 /// The desktop app's own list. `E` lines are emoji: group, character, names,
 /// words. `T` lines are their skin tones.
@@ -320,7 +321,17 @@ impl Reader<'_> {
                         continue;
                     } else {
                         s.url = openable(url);
+                        let from = out.len();
                         self.walk(children, &s, out);
+                        let label: String = out[from..].iter().map(|s| s.text.as_str()).collect();
+                        if let Some(Mismatch { shown, real }) = links::mismatch(&label, url) {
+                            for span in &mut out[from..] {
+                                span.disguise = Some(Disguise {
+                                    shown: shown.clone(),
+                                    real: real.clone(),
+                                });
+                            }
+                        }
                         continue;
                     }
                 }
@@ -362,11 +373,11 @@ fn show_emoji(name: &str, span: &mut Span) {
     }
 }
 
-/// `url` when a tap may open it: a web page or an email. Anyone can write a
+/// `url` when a tap may open it: a web page, an email or a phone number. Anyone can write a
 /// link, and other schemes can act inside other apps on the phone.
 fn openable(url: &str) -> Option<String> {
     let (scheme, _) = url.split_once(':')?;
-    ["http", "https", "mailto"]
+    ["http", "https", "mailto", "tel"]
         .iter()
         .any(|safe| scheme.eq_ignore_ascii_case(safe))
         .then(|| url.to_owned())

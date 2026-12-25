@@ -14,8 +14,18 @@ import 'src/rust/api/actions.dart' as rust;
 import 'src/rust/api/rows.dart';
 
 /// Goes where a link leads: to a message, a channel or a person here, or else
-/// to the browser.
-Future<void> followLink(BuildContext context, String url) async {
+/// to the browser. Asks first when its text names another site.
+Future<void> followLink(BuildContext context, String url, {Disguise? disguise}) async {
+  if (disguise case Disguise(:final shown, :final real)) {
+    final sure = await confirm(
+      context,
+      title: 'Open this link?',
+      text: 'The link reads $shown but goes to $real. Open it only if you trust where it goes.',
+      action: 'Open anyway',
+      danger: false,
+    );
+    if (!sure || !context.mounted) return;
+  }
   switch (rust.followLink(url: url)) {
     case LinkStep_Nothing():
       break;
