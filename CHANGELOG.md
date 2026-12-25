@@ -9,10 +9,6 @@ Fixed, Removed.
 
 ## [Unreleased]
 
-### Changed
-
-- Scrolling, opening a channel and a new message in the open one take less of the processor. The conversation is no longer drawn again for every frame of its scrollbar's fade.
-
 ## [1.3.0] - 2026-12-24
 
 You can drag text into the message box, and move or copy it out of messages. The picture viewer zooms smoothly, and 100% is now a picture's actual size.
