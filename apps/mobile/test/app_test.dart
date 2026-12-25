@@ -337,10 +337,14 @@ void main() {
     expect(find.byType(ImageScreen), findsNothing);
   }, variant: _phones);
 
-  testWidgets('everything to tap is 44 points or more', (tester) async {
+  testWidgets('everything to tap is 44 points or more and has a name', (tester) async {
     final handle = tester.ensureSemantics();
     await open(tester);
-    Future<void> check() => expectLater(tester, meetsGuideline(iOSTapTargetGuideline));
+    Future<void> check() async {
+      await expectLater(tester, meetsGuideline(iOSTapTargetGuideline));
+      await expectLater(tester, meetsGuideline(labeledTapTargetGuideline));
+    }
+
     for (final tab in ['Messages', 'Activity', 'You', 'Home']) {
       await tester.tap(tabNamed(tab));
       await tester.pumpAndSettle();
