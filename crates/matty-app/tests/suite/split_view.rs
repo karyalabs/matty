@@ -12,7 +12,7 @@ use crate::common::{self, Drive};
 use gpui_kit::test::ElementSnapshot;
 use gpui_kit::{AnyView, Modifiers, MouseButton, VisualTestContext};
 use matty_app::channel::ChannelEvent;
-use matty_app::settings::{SettingsStore, SplitPlace};
+use matty_app::settings::{Settings, SettingsStore, SplitPlace};
 use matty_app::surface::PostEvent;
 
 #[gpui_kit::test]
@@ -96,6 +96,15 @@ fn two_channels_side_by_side_follow_focus(cx: &mut gpui_kit::TestAppContext) {
 
 /// The preview's main window, with `second` saved as its split.
 fn split_window(cx: &mut gpui_kit::TestAppContext, second: &str) -> (VisualTestContext, AnyView) {
+    split_window_with(cx, second, |_| {})
+}
+
+/// [`split_window`], with `change` to the settings.
+fn split_window_with(
+    cx: &mut gpui_kit::TestAppContext,
+    second: &str,
+    change: impl FnOnce(&mut Settings),
+) -> (VisualTestContext, AnyView) {
     common::init(cx, "1");
     let split = SplitPlace {
         server: String::new(),
@@ -104,7 +113,10 @@ fn split_window(cx: &mut gpui_kit::TestAppContext, second: &str) -> (VisualTestC
     };
     cx.update(|cx| {
         SettingsStore::global(cx).update(cx, |store, cx| {
-            store.update(cx, |settings| settings.splits = vec![split])
+            store.update(cx, |settings| {
+                settings.splits = vec![split];
+                change(settings)
+            })
         })
     });
     let (main, cx) = common::open_active(cx);
@@ -416,4 +428,17 @@ fn a_draft_the_second_pane_cannot_set_aside_comes_back(cx: &mut gpui_kit::TestAp
     let written: Vec<_> = composers.iter().map(|composer| composer.value()).collect();
     assert!(written.contains(&Some("keep this")), "{written:?}");
     assert!(cx.update(|_, cx| matty_app::test_support::toasts_shown(&main, cx)));
+}
+
+/// "Keep unread until I mark it read" holds in the second pane too.
+#[gpui_kit::test]
+fn a_channel_kept_unread_stays_so_in_the_second_pane(cx: &mut gpui_kit::TestAppContext) {
+    let (mut cx, main) = split_window_with(cx, "town-square", |settings| {
+        settings.set_keep_unread("town-square", true)
+    });
+    let mut unread = || {
+        cx.press("f6");
+        cx.update(|_, cx| matty_app::test_support::is_unread(&main, "town-square", cx))
+    };
+    assert!(unread(), "seeing it is not reading it");
 }

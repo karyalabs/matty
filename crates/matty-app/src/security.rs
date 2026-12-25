@@ -255,6 +255,11 @@ impl SecurityView {
         }
     }
 
+    /// Whether the dialog is open.
+    pub fn is_open(&self) -> bool {
+        self.dialog.is_open()
+    }
+
     /// Opens the dialog; `password` says whether the account has a
     /// Mattermost password to change rather than single sign-on, and `mfa`
     /// whether multi-factor authentication is on and whether the server
