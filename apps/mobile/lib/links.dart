@@ -77,6 +77,26 @@ Future<void> followLink(
   }
 }
 
+/// Follows a link another app opened. Anyone can have made it, so it only goes
+/// to a message, a channel or a person the user can see anyway.
+Future<void> followFromOutside(NavigatorState navigator, String link) async {
+  final core = Core.read(navigator.context);
+  await core.until(() => core.stage != .starting, const Duration(seconds: 15));
+  if (core.stage == .starting || !navigator.mounted) return;
+  final current = core.accounts.current;
+  final accounts = [?current, ...core.accounts.all.where((account) => account != current)];
+  switch (arrive(link: link, accounts: [for (final other in accounts) other.account])) {
+    case Arrival_Nothing():
+      break;
+    case Arrival_Elsewhere():
+      core.failures.add('That link is for a server you are not signed in to.');
+    case Arrival_Inside(:final account, :final url):
+      // The screen to sign in to it again is there already.
+      if (core.stage == .signedOut && accounts[account] == current) return;
+      await _followOn(navigator, accounts[account], url);
+  }
+}
+
 /// Shows another account and follows the link there, once its teams are known.
 Future<void> _followOn(NavigatorState navigator, SavedAccount account, String url) async {
   final core = Core.read(navigator.context);
