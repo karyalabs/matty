@@ -12,6 +12,7 @@ use gpui_kit::{
     div, prelude::FluentBuilder as _,
 };
 use matty_api::models::{PostMetadata, PostPriority};
+use matty_sync::acknowledgements::UNDO_WINDOW_MS;
 
 use crate::menu_commands;
 use crate::style::{self, TypeStyleExt as _, ghost_icon, glyph, id, metrics, one_line, row};
@@ -23,10 +24,6 @@ use crate::ui::{
     tag::{Tag, TagVariant},
     theme::UiTheme,
 };
-
-/// How long after acknowledging the server lets the user take it back, as
-/// the web app offers "Remove acknowledgement".
-pub const UNDO_WINDOW_MS: i64 = 5 * 60 * 1000;
 
 /// What the server allows, from its config and license (#220). An app
 /// global, so every view hides what the server has off.
@@ -473,28 +470,6 @@ pub fn label(shown: Option<&Shown>, cx: &App) -> Option<AnyElement> {
     )
 }
 
-/// The usernames `text` mentions with `@name`, lowercase, in order, once
-/// each (#1756). A trailing dot ends a sentence, not the name.
-pub fn mentioned_usernames(text: &str) -> Vec<String> {
-    let mut names: Vec<String> = Vec::new();
-    let mut rest = text;
-    while let Some(at) = rest.find('@') {
-        let before = rest[..at].chars().next_back();
-        rest = &rest[at + 1..];
-        if before.is_some_and(|c| c.is_alphanumeric() || c == '_') {
-            continue;
-        }
-        let end = rest
-            .find(|c: char| !(c.is_ascii_alphanumeric() || matches!(c, '.' | '_' | '-')))
-            .unwrap_or(rest.len());
-        let name = rest[..end].trim_end_matches('.').to_lowercase();
-        if !name.is_empty() && !names.contains(&name) {
-            names.push(name);
-        }
-    }
-    names
-}
-
 /// What "Waiting on" says (#1756): up to three names, then how many more.
 fn waiting_text(names: &[SharedString]) -> SharedString {
     let shown: Vec<&str> = names.iter().take(3).map(|name| name.as_ref()).collect();
@@ -716,13 +691,6 @@ pub fn choice_tag(
 mod tests {
     use super::*;
 
-    #[test]
-    fn mentions_are_read_by_username() {
-        assert_eq!(
-            mentioned_usernames("@Ana and @raj.k, see a@b.c and @ana. Thanks @team-x."),
-            ["ana", "raj.k", "team-x"]
-        );
-    }
     use matty_api::models::PostAcknowledgement;
 
     #[test]

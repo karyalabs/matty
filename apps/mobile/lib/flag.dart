@@ -83,7 +83,15 @@ class _FlagScreenState extends State<FlagScreen> {
               child: Column(
                 crossAxisAlignment: .stretch,
                 children: [
-                  Text(post.author, style: text.bodyLarge!.copyWith(fontWeight: .w600)),
+                  Text.rich(
+                    TextSpan(
+                      children: [
+                        if (post.bot) BotTag.span,
+                        TextSpan(text: post.author),
+                      ],
+                    ),
+                    style: text.bodyLarge!.copyWith(fontWeight: .w600),
+                  ),
                   if (post.source.isNotEmpty)
                     Text(post.source, maxLines: 4, overflow: .ellipsis, style: text.bodyLarge),
                 ],

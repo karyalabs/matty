@@ -779,6 +779,15 @@ class MattyCore extends ChangeNotifier {
     return _images[image.fileId];
   }
 
+  /// The picture of an integration, or null without one and until it has
+  /// loaded. The first call asks for it.
+  Uint8List? icon(Webhook webhook) {
+    final url = webhook.icon;
+    if (url == null) return null;
+    if (_imagesAsked.add(url)) rust.loadIcon(url: url);
+    return _images[url];
+  }
+
   /// Asks again for a picture that could not be loaded.
   void loadAgain(ImageTile image) {
     noImage.remove(image.fileId);

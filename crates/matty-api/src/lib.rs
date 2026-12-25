@@ -13,6 +13,8 @@ mod endpoints;
 pub(crate) mod error;
 pub mod giphy;
 pub mod models;
+#[cfg(not(target_family = "wasm"))]
+mod public;
 pub mod rt;
 #[cfg(not(target_family = "wasm"))]
 mod tls;

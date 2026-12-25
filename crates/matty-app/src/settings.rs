@@ -2051,7 +2051,7 @@ const KEEP_FOLLOWED: usize = 200;
 impl Settings {
     /// Notes the people `text` mentions on `account` as the newest (#1892).
     pub fn note_mentions(&mut self, account: &str, text: &str) {
-        for name in crate::priority::mentioned_usernames(text) {
+        for name in matty_sync::acknowledgements::mentioned_usernames(text) {
             if matches!(name.as_str(), "here" | "channel" | "all") {
                 continue;
             }

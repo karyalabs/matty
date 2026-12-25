@@ -657,6 +657,8 @@ pub struct ChannelRow {
     /// with who wrote it where that is not clear. Empty when the phone does
     /// not have it.
     pub preview: String,
+    /// A bot or an integration wrote it, and not the other person.
+    pub preview_bot: bool,
     /// How many people are in the channel, or 0 when not known.
     pub members: i32,
     /// What the channel is for, or empty.
@@ -954,10 +956,14 @@ pub struct ActivityRow {
     pub channel: ChannelRow,
     /// Who wrote it, for their picture.
     pub user_id: String,
+    /// The integration that posted it for them, which `author` then names.
+    pub webhook: Option<Webhook>,
     /// Their name.
     pub author: String,
     /// Their first name, or what `author` says without one.
     pub first_name: String,
+    /// A bot or an integration wrote it.
+    pub bot: bool,
     /// The signed-in user wrote it.
     pub mine: bool,
     /// When it happened, in milliseconds since 1970.
@@ -971,6 +977,41 @@ pub struct ActivityRow {
     pub spans: Vec<Span>,
 }
 
+/// An integration that posts under a name and a picture of its own.
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub struct Webhook {
+    /// The address of its picture, which `load_icon` takes, if it has one.
+    pub icon: Option<String>,
+    /// The username of the person who made it, or empty until known.
+    pub made_by: String,
+}
+
+/// How much a message matters to its author.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum Priority {
+    /// Read it soon.
+    Important,
+    /// Read it now.
+    Urgent,
+}
+
+/// Who acknowledged a message.
+#[derive(Clone, Debug)]
+pub struct Acknowledgements {
+    /// The user ids of who did, the signed-in user's too. `people` has more
+    /// about them.
+    pub by: Vec<String>,
+    /// The user did.
+    pub mine: bool,
+    /// The user may do so now.
+    pub can_acknowledge: bool,
+    /// Until when the user can take theirs back, in milliseconds since 1970,
+    /// or 0.
+    pub undo_until: i64,
+    /// The names of those the user's own message asks who have yet to.
+    pub waiting: Vec<String>,
+}
+
 /// One message.
 #[derive(Clone, Debug)]
 pub struct PostRow {
@@ -982,8 +1023,19 @@ pub struct PostRow {
     pub reply_to: Option<ReplyTo>,
     /// Who wrote it, for their picture.
     pub user_id: String,
+    /// The integration that posted it for them, which `author` then names.
+    pub webhook: Option<Webhook>,
     /// Their name.
     pub author: String,
+    /// A bot or an integration wrote it.
+    pub bot: bool,
+    /// An AI agent wrote it: the username of who posted it for the agent, or
+    /// empty when the agent did.
+    pub ai_generated: Option<String>,
+    /// The label its author gave it.
+    pub priority: Option<Priority>,
+    /// Its author asked for acknowledgements.
+    pub acks: Option<Acknowledgements>,
     /// The signed-in user wrote it.
     pub mine: bool,
     /// When, in milliseconds since 1970.
@@ -1006,10 +1058,15 @@ pub struct PostRow {
     pub can_edit: bool,
     /// The user may delete it.
     pub can_delete: bool,
-    /// The user may add and remove reactions.
+    /// The user may add to the reactions it has, and take theirs back.
     pub can_react: bool,
+    /// The user may also add an emoji it does not have yet: the server offers
+    /// emoji, and takes more different ones on a message.
+    pub can_react_anew: bool,
     /// It can be pinned: its channel is not archived.
     pub can_pin: bool,
+    /// The user may take the preview of its link off.
+    pub can_remove_preview: bool,
     /// The user may report it to the team's content reviewers.
     pub can_flag: bool,
     /// Mattermost wrote it, such as "Ada joined the channel".
@@ -1050,6 +1107,8 @@ pub struct PostRow {
 pub struct ReplyTo {
     /// Who wrote it.
     pub author: String,
+    /// A bot or an integration wrote it.
+    pub bot: bool,
     /// Its text on one line. Empty when it is only files or cards.
     pub text: String,
 }
@@ -1229,6 +1288,8 @@ pub struct FoundFile {
     pub channel: ChannelRow,
     /// Who sent it.
     pub author: String,
+    /// A bot sent it, or an integration in a channel that was opened.
+    pub bot: bool,
     /// When, in milliseconds since 1970.
     pub at: i64,
 }
@@ -1310,6 +1371,8 @@ pub enum Preview {
         url: String,
         /// Who wrote it. Empty until the phone knows their name.
         author: String,
+        /// A bot or an integration wrote it.
+        bot: bool,
         /// Its channel, or empty for a direct or group message.
         channel: String,
         /// When it was written, in milliseconds since 1970.

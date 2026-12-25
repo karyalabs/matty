@@ -102,8 +102,13 @@ Future<void> openConversation(
         },
       ],
     ];
+    final icons = [
+      for (final post in first)
+        if (post.webhook case final webhook? when webhook.icon != null) webhook,
+    ];
     bool loaded() =>
-        first.every((post) => core.avatars.containsKey(post.userId)) &&
+        first.every((post) => post.webhook != null || core.avatars.containsKey(post.userId)) &&
+        icons.map(core.icon).every((bytes) => bytes != null) &&
         files.map(core.image).every((bytes) => bytes != null);
     await core.until(loaded, const Duration(milliseconds: 100));
     if (context.mounted) {
@@ -111,6 +116,8 @@ Future<void> openConversation(
         for (final picture in [
           for (final bytes in {for (final post in first) core.avatars[post.userId]})
             if (bytes != null) MemoryImage(bytes),
+          for (final webhook in icons)
+            if (core.icon(webhook) case final bytes?) inMessage(bytes),
           for (final file in files)
             if (core.image(file) case final bytes?) inMessage(bytes),
         ])

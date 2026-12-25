@@ -801,10 +801,7 @@ impl Arrival {
                 message: post.message.clone(),
                 preview: notification_preview(&post.message, post.file_ids.len()),
                 system: post.kind.starts_with("system_") && !added(post, me),
-                from_webhook: post
-                    .props
-                    .get("from_webhook")
-                    .is_some_and(|value| value.as_str() == Some("true")),
+                from_webhook: matty_sync::authors::from_webhook(post),
                 from_bot: post.props.get("from_bot").is_some_and(truthy),
                 silent: post
                     .props

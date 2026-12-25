@@ -5,11 +5,12 @@ import 'dart:io';
 import 'package:flutter_secure_storage/flutter_secure_storage.dart';
 import 'package:flutter_test/flutter_test.dart';
 import 'package:flutter/foundation.dart';
+import 'package:flutter/semantics.dart';
 import 'package:flutter/services.dart';
 import 'package:flutter_web_auth_2_platform_interface/flutter_web_auth_2_platform_interface.dart';
 import 'package:image_picker_platform_interface/image_picker_platform_interface.dart';
-import 'package:material_ui/material_ui.dart';
 import 'package:lucide_icons_flutter/lucide_icons.dart';
+import 'package:material_ui/material_ui.dart';
 import 'package:matty/about.dart';
 import 'package:matty/bookmarks.dart';
 import 'package:matty/commands.dart';
@@ -19,10 +20,13 @@ import 'package:matty/core.dart';
 import 'package:matty/files.dart';
 import 'package:matty/home.dart';
 import 'package:matty/integrations.dart';
+import 'package:matty/links.dart';
 import 'package:matty/parts.dart';
 import 'package:matty/main.dart';
 import 'package:matty/message.dart';
 import 'package:matty/sign_in.dart';
+import 'package:matty/src/rust/api/actions.dart' as rust;
+import 'package:matty/src/rust/api/rows.dart';
 import 'package:matty/suggestions.dart';
 import 'package:path_provider_platform_interface/path_provider_platform_interface.dart';
 import 'package:plugin_platform_interface/plugin_platform_interface.dart';
@@ -1291,6 +1295,100 @@ void main() {
     core.dispose();
   });
 
+  testWidgets('integrations post under names and pictures of their own', (tester) async {
+    await begin(tester);
+    tester.view.physicalSize = const Size(800, 1400);
+    tester.view.devicePixelRatio = 1;
+    addTearDown(tester.view.reset);
+    await findServer(tester);
+    await signIn(tester, 'ada', 'right');
+    await waitFor(tester, () => shows('Design') && core.loaded);
+    server.integrate();
+    await tester.tap(find.text('Activity'));
+    // Whoever chooses a name is marked wherever it shows.
+    Finder marked(String text) => find.descendant(
+      of: find.ancestor(
+        of: find.textContaining(text, findRichText: true),
+        matching: find.byType(InkWell),
+      ),
+      matching: find.byType(BotTag),
+    );
+    await waitFor(tester, () => marked('Alerts mentioned you in Design').evaluate().isNotEmpty);
+    await tester.tap(find.text('Messages'));
+    await waitFor(tester, () => marked('Reports: Your report is ready.').evaluate().isNotEmpty);
+    await tester.tap(find.text('Home'));
+    await tester.pumpAndSettle();
+    await tester.tap(find.text('Design'));
+    await waitFor(tester, () => shows('Builds') && shows('Helper'));
+    final posts = core.channels['design']!.reversed.take(7).toList().reversed;
+    expect(
+      [for (final post in posts) (post.author, post.bot, post.continues)],
+      [
+        ('Builds', true, false),
+        ('Alerts', true, false),
+        // It chose no name, and is no person either.
+        ('Cyd Moreau', true, false),
+        ('Ada Lovelace', false, false),
+        ('Helper', true, false),
+        // An AI agent's words do not pass for hers.
+        ('Ada Lovelace', false, false),
+        ('Ada Lovelace', false, false),
+      ],
+    );
+    expect(find.text('AI-generated, posted by @helper'), findsOneWidget);
+    Finder message(String author) =>
+        find.ancestor(of: find.text(author), matching: find.byType(Message)).last;
+    Finder within(String author, Finder what) =>
+        find.descendant(of: message(author), matching: what);
+    await waitFor(tester, () => within('Builds', find.byType(Image)).evaluate().isNotEmpty);
+    expect(within('Alerts', find.byIcon(LucideIcons.webhook)), findsOneWidget);
+    // The last is on the quote of what Alerts said.
+    expect(find.byType(BotTag), findsNWidgets(5));
+    expect(find.descendant(of: find.byType(LinkPreview), matching: find.byType(BotTag)), findsOne);
+    // Nothing on the phone's own network is asked for a picture.
+    await waitFor(tester, () => core.noImage.any((url) => url.contains('127.0.0.1')));
+    expect(server.iconsAsked, 1);
+    final backup = find.ancestor(
+      of: find.textContaining('The backup is done.', findRichText: true),
+      matching: find.byType(Message),
+    );
+    expect(find.descendant(of: backup, matching: find.byIcon(LucideIcons.webhook)), findsOneWidget);
+
+    // They say who made them, and lead no further.
+    await tester.tap(find.text('Builds'));
+    await tester.pumpAndSettle();
+    expect(find.text('An integration made by @ada posted this.'), findsOneWidget);
+    await tester.tapAt(const Offset(10, 10));
+    await tester.pumpAndSettle();
+    await tester.longPress(message('Alerts'));
+    await tester.pumpAndSettle();
+    await tester.tap(find.text('Save message'));
+    await tester.pumpAndSettle();
+    await tester.longPress(message('Alerts'));
+    await tester.pumpAndSettle();
+    await tester.tap(find.text('About this integration'));
+    await tester.pumpAndSettle();
+    expect(find.text('An integration made by @ada posted this.'), findsOneWidget);
+    await tester.tapAt(const Offset(10, 10));
+    await tester.pumpAndSettle();
+    await tester.pageBack();
+    await tester.pumpAndSettle();
+
+    // Also away from their channel.
+    await tester.tap(find.text('Saved'));
+    await waitFor(tester, () => marked('Alerts in Design').evaluate().isNotEmpty);
+
+    tester.view.physicalSize = const Size(320, 568);
+    tester.platformDispatcher.textScaleFactorTestValue = 2;
+    addTearDown(tester.platformDispatcher.clearAllTestValues);
+    await tester.pumpAndSettle();
+    await tester.tap(find.byType(ActivityTile));
+    await waitFor(tester, () => find.byType(BotTag).evaluate().isNotEmpty);
+    await expectLater(tester, meetsGuideline(iOSTapTargetGuideline));
+    await expectLater(tester, meetsGuideline(labeledTapTargetGuideline));
+    core.dispose();
+  });
+
   testWidgets('an integration\'s card and form fit large text', (tester) async {
     await begin(tester);
     server.offerDeploy();
@@ -1530,7 +1628,7 @@ void main() {
     type('Hi ', 'and all');
     type('Hi @', 'and all');
     await tester.pump();
-    expect(values(), ['@bea', '@cyd', '@crew', '@here', '@channel', '@all']);
+    expect(values(), ['@bea', '@cyd', '@helper', '@crew', '@here', '@channel', '@all']);
     expect(row('Bea Ortiz'), findsOneWidget);
     expect(row('@bea'), findsOneWidget);
     expect(row('Not in this channel · @cyd'), findsOneWidget);
@@ -2229,6 +2327,361 @@ void main() {
     expect(server.notify('design')['push'], 'default');
   });
 
+  testWidgets('the preview of a link comes off the user\'s own message', (tester) async {
+    await begin(tester);
+    List<Map<String, Object?>> preview(String title) => [
+      {
+        'type': 'opengraph',
+        'url': 'https://example.com/$title',
+        'data': {'title': title, 'site_name': 'Example'},
+      },
+    ];
+    server
+      ..say('bea', 'design', 'https://example.com/Theirs', embeds: preview('Theirs'))
+      ..say('ada', 'design', 'https://example.com/Mine', embeds: preview('Mine'));
+    await findServer(tester);
+    await signIn(tester, 'ada', 'right');
+    await waitFor(tester, () => shows('Design') && core.loaded);
+    await tester.tap(find.text('Design'));
+    await waitFor(tester, () => shows('Theirs') && shows('Mine'));
+
+    Future<void> menu(String title) async {
+      await tester.longPress(
+        find
+            .descendant(
+              of: find.ancestor(of: find.text(title), matching: find.byType(Message)),
+              matching: find.byType(Blocks),
+            )
+            .first,
+        warnIfMissed: false,
+      );
+      await tester.pumpAndSettle();
+      expect(shows('Copy text'), isTrue);
+    }
+
+    await menu('Theirs');
+    expect(shows('Remove link preview'), isFalse);
+    await tester.tapAt(const Offset(10, 10));
+    await tester.pumpAndSettle();
+    await menu('Mine');
+    await tester.ensureVisible(find.text('Remove link preview'));
+    await tester.pumpAndSettle();
+    await tester.tap(find.text('Remove link preview'));
+    await waitFor(tester, () => !shows('Mine'));
+    // The message and what else it has stay.
+    expect(core.channels['design']!.last.source, 'https://example.com/Mine');
+    expect(shows('Theirs'), isTrue);
+
+    // That is no other version of what it says.
+    final mine = find.byType(Message).first;
+    await tester.longPress(mine);
+    await tester.pumpAndSettle();
+    expect(shows('View edit history') || shows('Remove link preview'), isFalse);
+    await tester.tap(find.text('Edit message'));
+    await tester.pumpAndSettle();
+    await tester.enterText(find.byType(TextField), 'Never mind the link.');
+    await tester.pump();
+    await tester.tap(find.byTooltip('Save'));
+    await waitFor(tester, () => core.channels['design']!.last.hasVersions);
+    await tester.pumpAndSettle();
+    await tester.longPress(mine);
+    await tester.pumpAndSettle();
+    await tester.tap(find.text('View edit history'));
+    await waitFor(tester, () => find.textContaining('Earlier version').evaluate().isNotEmpty);
+    expect(find.textContaining('Earlier version'), findsOneWidget);
+    core.dispose();
+  });
+
+  testWidgets('a message of a webhook is forwarded and its file is marked', (tester) async {
+    await begin(tester);
+    tester.view.physicalSize = const Size(400, 1600);
+    tester.view.devicePixelRatio = 1;
+    addTearDown(tester.view.reset);
+    server
+      ..takeReports()
+      ..hook('ada', 'design', 'https://example.com/log', name: 'Alerts')
+      ..say(
+        'ada',
+        'design',
+        'The log of last night.',
+        file: ('Nightly.txt', utf8.encode('All is well.')),
+        props: {'from_webhook': 'true', 'override_username': 'Nightly'},
+      );
+    await findServer(tester);
+    await signIn(tester, 'ada', 'right');
+    await waitFor(tester, () => shows('Design') && core.loaded);
+    await tester.tap(find.text('Design'));
+    await waitFor(tester, () => shows('Alerts') && core.channels['design']!.last.canFlag);
+    await tester.pumpAndSettle();
+    final id = core.channels['design']!.firstWhere((post) => post.author == 'Alerts').id;
+
+    await tester.longPress(find.ancestor(of: find.text('Alerts'), matching: find.byType(Message)));
+    await tester.pumpAndSettle();
+    final menu = [
+      for (final action in tester.widgetList<SheetAction>(find.byType(SheetAction))) action.label,
+    ];
+    expect(
+      menu.where(
+        const {
+          'Forward',
+          'Edit message',
+          'About this integration',
+          'Delete message',
+          'Quarantine for Review',
+        }.contains,
+      ),
+      [
+        'Forward',
+        'Edit message',
+        'About this integration',
+        'Delete message',
+        'Quarantine for Review',
+      ],
+    );
+    await tester.tap(find.text('Forward'));
+    await tester.pumpAndSettle();
+    await tester.tap(find.text('Town Square').last);
+    await tester.pumpAndSettle();
+    await tester.tap(find.widgetWithText(FilledButton, 'Forward'));
+    await waitFor(tester, () => server.message(server.last) == server.linkTo(id));
+    await tester.pumpAndSettle();
+
+    // The file is not Ada's.
+    await tester.tap(find.byTooltip('Channel details'));
+    await tester.pumpAndSettle();
+    await tester.tap(find.text('Files'));
+    await waitFor(tester, () => shows('Nightly.txt'));
+    expect(find.textContaining('Nightly · ', findRichText: true), findsOneWidget);
+    expect(find.byType(BotTag), findsOneWidget);
+    core.dispose();
+  });
+
+  testWidgets('a message takes as many different reactions as the server allows', (tester) async {
+    await begin(tester);
+    List<Map<String, Object?>> from(String user, List<String> names) => [
+      for (final name in names) {'user_id': user, 'emoji_name': name, 'create_at': 1},
+    ];
+    server
+      ..mostReactions = 2
+      ..say(
+        'bea',
+        'design',
+        'Full',
+        metadata: {
+          'reactions': from('cyd', ['tada', 'eyes']),
+        },
+      )
+      ..say(
+        'bea',
+        'design',
+        'Room',
+        metadata: {
+          'reactions': from('cyd', ['tada']),
+        },
+      );
+    await findServer(tester);
+    await signIn(tester, 'ada', 'right');
+    await waitFor(tester, () => shows('Design') && core.loaded);
+    await tester.tap(find.text('Design'));
+    PostRow row(String text) => core.channels['design']!.lastWhere((post) => post.source == text);
+    await waitFor(
+      tester,
+      () =>
+          (core.channels['design']?.any((post) => post.source == 'Room') ?? false) &&
+          !row('Full').canReactAnew,
+    );
+    await tester.pumpAndSettle();
+    Finder message(String text) => find.ancestor(
+      of: find.textContaining(text, findRichText: true),
+      matching: find.byType(Message),
+    );
+
+    await tester.longPress(message('Full'));
+    await tester.pumpAndSettle();
+    expect(shows('Copy text'), isTrue);
+    expect(find.byTooltip('More emoji'), findsNothing);
+    await tester.tapAt(const Offset(10, 10));
+    await tester.pumpAndSettle();
+    // Those it has can still be joined.
+    await tester.tap(
+      find.descendant(of: message('Full'), matching: find.bySemanticsLabel('tada, 1')),
+    );
+    await waitFor(tester, () => row('Full').reactions.any((chip) => chip.mine && chip.count == 2));
+
+    await tester.longPress(message('Room'));
+    await tester.pumpAndSettle();
+    expect(find.byTooltip('More emoji'), findsOneWidget);
+    core.dispose();
+  });
+
+  testWidgets('what matters is marked, and acknowledged when it asks for it', (tester) async {
+    await begin(tester);
+    tester.view.physicalSize = const Size(400, 1600);
+    tester.view.devicePixelRatio = 1;
+    addTearDown(tester.view.reset);
+    server.prioritize();
+    await findServer(tester);
+    await signIn(tester, 'ada', 'right');
+    await waitFor(tester, () => shows('Design') && core.loaded);
+    await tester.tap(find.text('Design'));
+    await waitFor(
+      tester,
+      () =>
+          shows('Important') &&
+          shows('Urgent') &&
+          shows('1 acknowledged') &&
+          shows('Waiting for Bea Ortiz, Cyd Moreau'),
+    );
+    final urgent = find.ancestor(of: find.text('Urgent'), matching: find.byType(Message));
+    final button = find.descendant(
+      of: urgent,
+      matching: find.widgetWithText(OutlinedButton, 'Acknowledge'),
+    );
+    final count = find.text('1 acknowledged');
+    // Beside the button, but below it where text is large.
+    tester.view.physicalSize = const Size(800, 1600);
+    await tester.pumpAndSettle();
+    expect(tester.getCenter(count).dy, tester.getCenter(button).dy);
+    tester.view.physicalSize = const Size(320, 1600);
+    await tester.pumpAndSettle();
+    expect(tester.getTopLeft(count).dy, greaterThan(tester.getBottomLeft(button).dy));
+    expect(tester.getTopLeft(count).dx, tester.getTopLeft(button).dx);
+    // There is no button on Ada's own message.
+    expect(find.text('Acknowledge'), findsNWidgets(2));
+
+    await tester.tap(button);
+    await waitFor(tester, () => shows('Acknowledged by you and 1 other'));
+    expect(find.text('Acknowledge'), findsOneWidget);
+    await tester.tap(find.text('Acknowledged by you and 1 other'));
+    await tester.pumpAndSettle();
+    expect(shows('@cyd') && shows('@ada'), isTrue);
+    await tester.tap(find.text('Remove your acknowledgement'));
+    await waitFor(tester, () => shows('1 acknowledged'));
+
+    // Someone answers what Ada asked.
+    server.acknowledge('bea', core.channels['design']!.last.id);
+    await waitFor(tester, () => shows('Waiting for Cyd Moreau'));
+
+    tester.platformDispatcher.textScaleFactorTestValue = 2;
+    addTearDown(tester.platformDispatcher.clearAllTestValues);
+    tester.view.physicalSize = const Size(320, 568);
+    await tester.pumpAndSettle();
+    await expectLater(tester, meetsGuideline(iOSTapTargetGuideline));
+    await expectLater(tester, meetsGuideline(labeledTapTargetGuideline));
+    core.dispose();
+  });
+
+  testWidgets('a server without priorities shows none', (tester) async {
+    await begin(tester);
+    server
+      ..takesPriorities = false
+      ..prioritize();
+    await findServer(tester);
+    await signIn(tester, 'ada', 'right');
+    await waitFor(tester, () => shows('Design') && core.loaded);
+    await tester.tap(find.text('Design'));
+    await waitFor(
+      tester,
+      () => find.textContaining('Do not deploy', findRichText: true).evaluate().isNotEmpty,
+    );
+    await tester.pumpAndSettle();
+    expect(shows('Urgent') || shows('Acknowledge'), isFalse);
+    core.dispose();
+  });
+
+  testWidgets('a screen reader gets who, when and what can be done', (tester) async {
+    final semantics = tester.ensureSemantics();
+    await begin(tester);
+    final at = DateTime(2026, 12, 2, 9, 41);
+    server
+      ..say('bea', 'design', 'First', at: at)
+      ..say(
+        'bea',
+        'design',
+        'Second',
+        at: at.add(const Duration(minutes: 1)),
+        metadata: {
+          'reactions': [
+            {'user_id': 'cyd', 'emoji_name': 'tada', 'create_at': 1},
+          ],
+        },
+      )
+      ..hook('cyd', 'design', 'Look here, @ada.', name: 'Alerts', mentions: ['ada']);
+    final hooked = server.last;
+    await findServer(tester);
+    await signIn(tester, 'ada', 'right');
+    await waitFor(tester, () => shows('Design') && core.loaded);
+    await tester.tap(find.text('Activity'));
+    final mention = find.textContaining('Alerts mentioned you', findRichText: true);
+    await waitFor(tester, () => mention.evaluate().isNotEmpty);
+    expect(tester.getSemantics(mention).label, startsWith('Unread\n'));
+    await tester.tap(find.text('Home'));
+    await tester.pumpAndSettle();
+    await tester.tap(find.text('Design'));
+    Finder message(String text) => find.ancestor(
+      of: find.textContaining(text, findRichText: true),
+      matching: find.byType(Message),
+    );
+    await waitFor(tester, () => message('Second').evaluate().isNotEmpty);
+    await tester.pumpAndSettle();
+
+    final second = tester.getSemantics(message('Second'));
+    expect(second.label, startsWith('Bea Ortiz, 9:42 AM\nSecond'));
+    // Those with the name above their text say it once.
+    expect('Bea Ortiz'.allMatches(tester.getSemantics(message('First')).label), hasLength(1));
+
+    final chip = tester.getSemantics(find.bySemanticsLabel('tada, 1'));
+    expect(chip.getSemanticsData().hasAction(.tap), isTrue);
+    chip.owner!.performAction(chip.id, .tap);
+    await waitFor(tester, () => find.bySemanticsLabel('tada, 2').evaluate().isNotEmpty);
+
+    const action = CustomSemanticsAction(label: 'Message actions');
+    final id = CustomSemanticsAction.getIdentifier(action);
+    expect(second.getSemanticsData().customSemanticsActionIds, contains(id));
+    second.owner!.performAction(second.id, .customAction, id);
+    await tester.pumpAndSettle();
+    expect(shows('Copy text'), isTrue);
+    await tester.tapAt(const Offset(10, 10));
+    await tester.pumpAndSettle();
+
+    // A long name, a tag and both marks, at the largest text on a small phone.
+    unawaited(rust.setSaved(postId: hooked, saved: true));
+    unawaited(rust.setPinned(postId: hooked, pinned: true));
+    await waitFor(tester, () {
+      final post = core.channels['design']!.last;
+      return post.saved && post.pinned;
+    });
+    tester.view
+      ..physicalSize = const Size(320, 568)
+      ..devicePixelRatio = 1;
+    tester.platformDispatcher.textScaleFactorTestValue = 3;
+    addTearDown(tester.view.reset);
+    addTearDown(tester.platformDispatcher.clearAllTestValues);
+    await tester.pumpAndSettle();
+    expect(message('Look here'), findsOneWidget);
+    expect(tester.takeException(), isNull);
+    semantics.dispose();
+    core.dispose();
+  });
+
+  testWidgets('a server without emoji offers none', (tester) async {
+    await begin(tester);
+    server.offersEmoji = false;
+    await findServer(tester);
+    await signIn(tester, 'ada', 'right');
+    await waitFor(tester, () => shows('Town Square') && core.loaded);
+    await tester.tap(find.text('Town Square'));
+    await waitFor(tester, () {
+      final posts = core.channels['town'] ?? const [];
+      return shows('See you there.') && posts.every((post) => !post.canReactAnew);
+    });
+    await tester.longPress(find.byType(Message).first);
+    await tester.pumpAndSettle();
+    expect(shows('Copy text'), isTrue);
+    expect(find.byTooltip('More emoji'), findsNothing);
+    core.dispose();
+  });
+
   testWidgets('a message is reported to the reviewers', (tester) async {
     await begin(tester);
     server.takeReports();
@@ -2852,6 +3305,15 @@ void main() {
     await tester.tap(find.text('Design'));
     await waitFor(tester, () => shows('Monday, please.'));
     await expectLater(tester, meetsGuideline(iOSTapTargetGuideline));
+    // One to an integration names it, and says what it is.
+    server.hook('cyd', 'design', 'Build 1843 failed.', name: 'Builds');
+    final build = server.last;
+    server
+      ..say('cyd', 'design', 'One thing between.')
+      ..say('bea', 'design', 'On it.', root: build);
+    final answered = find.textContaining('Builds: Build 1843 failed.', findRichText: true);
+    await waitFor(tester, () => answered.evaluate().isNotEmpty);
+    expect(find.descendant(of: answered, matching: find.byType(BotTag)), findsOneWidget);
     await tester.tap(find.text('Replied to Bea Ortiz: Which day suits you?'));
     await waitFor(tester, () => shows('Thread') && shows('1 reply'));
     expect(core.places.value.last.root, root);

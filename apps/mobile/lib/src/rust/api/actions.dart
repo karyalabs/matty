@@ -363,6 +363,10 @@ Future<void> setPinned({required String postId, required bool pinned}) =>
       pinned: pinned,
     );
 
+/// Takes the preview of a link off the user's own message, for everyone.
+Future<void> removeLinkPreview({required String postId}) =>
+    RustLib.instance.api.crateApiActionsRemoveLinkPreview(postId: postId);
+
 /// Marks a channel, or a reply's thread, unread from this message on.
 Future<void> markUnread({required String postId}) =>
     RustLib.instance.api.crateApiActionsMarkUnread(postId: postId);
@@ -402,6 +406,20 @@ Future<void> loadPeople() => RustLib.instance.api.crateApiActionsLoadPeople();
 ChannelRow? messagePerson({required String userId}) =>
     RustLib.instance.api.crateApiActionsMessagePerson(userId: userId);
 
+/// Acknowledges a message that asks for it, or takes that back.
+Future<void> acknowledge({
+  required String postId,
+  required bool acknowledged,
+}) => RustLib.instance.api.crateApiActionsAcknowledge(
+  postId: postId,
+  acknowledged: acknowledged,
+);
+
+/// The people with these ids, in the same order, but for those the phone does
+/// not know yet.
+List<PersonRow> people({required List<String> userIds}) =>
+    RustLib.instance.api.crateApiActionsPeople(userIds: userIds);
+
 /// The web address of a message.
 String linkTo({required String postId}) =>
     RustLib.instance.api.crateApiActionsLinkTo(postId: postId);
@@ -421,6 +439,12 @@ Future<void> loadImage({required String fileId, required bool animated}) =>
       fileId: fileId,
       animated: animated,
     );
+
+/// Loads the picture of an integration, which also arrives as
+/// `CoreEvent::Image`. Whoever posts chooses its address, so it does not come
+/// from the phone's own network.
+Future<void> loadIcon({required String url}) =>
+    RustLib.instance.api.crateApiActionsLoadIcon(url: url);
 
 /// Uploads the file at `path` for a message in a channel. How it goes arrives
 /// as `CoreEvent::Upload` with this `id`, which the app makes up. False when

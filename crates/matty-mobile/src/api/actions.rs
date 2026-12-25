@@ -8,7 +8,7 @@ use matty_sync::{BookmarkCommand, Command, ImageSize, Listing, MAX_BOOKMARK_NAME
 
 use super::rows::{
     BookmarkProblem, ChannelRow, CoreEvent, EmojiChoice, FlagForm, ForwardHome, LinkStep,
-    NotifyChange,
+    NotifyChange, PersonRow,
 };
 use crate::frb_generated::StreamSink;
 use crate::session::{self, session};
@@ -413,6 +413,11 @@ pub fn set_pinned(post_id: String, pinned: bool) {
     session::send(Request::SetPinned { post_id, pinned });
 }
 
+/// Takes the preview of a link off the user's own message, for everyone.
+pub fn remove_link_preview(post_id: String) {
+    session::send(Request::RemoveLinkPreview { post_id });
+}
+
 /// Marks a channel, or a reply's thread, unread from this message on.
 pub fn mark_unread(post_id: String) {
     session().mark_unread(post_id);
@@ -456,6 +461,21 @@ pub fn message_person(user_id: String) -> Option<ChannelRow> {
     session().message_person(user_id)
 }
 
+/// Acknowledges a message that asks for it, or takes that back.
+pub fn acknowledge(post_id: String, acknowledged: bool) {
+    session::send(Command::Acknowledge {
+        post_id,
+        acknowledged,
+    });
+}
+
+/// The people with these ids, in the same order, but for those the phone does
+/// not know yet.
+#[frb(sync)]
+pub fn people(user_ids: Vec<String>) -> Vec<PersonRow> {
+    session().people(&user_ids)
+}
+
 /// The web address of a message.
 #[frb(sync)]
 pub fn link_to(post_id: String) -> String {
@@ -489,6 +509,13 @@ pub fn load_image(file_id: String, animated: bool) {
             ImageSize::Preview
         },
     });
+}
+
+/// Loads the picture of an integration, which also arrives as
+/// `CoreEvent::Image`. Whoever posts chooses its address, so it does not come
+/// from the phone's own network.
+pub fn load_icon(url: String) {
+    session::send(Command::LoadPublicImage { url });
 }
 
 /// Uploads the file at `path` for a message in a channel. How it goes arrives

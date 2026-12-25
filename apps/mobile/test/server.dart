@@ -108,6 +108,7 @@ class FakeServer._(final HttpServer _http, final bool _log) {
     'ada': ('Ada', 'Lovelace'),
     'bea': ('Bea', 'Ortiz'),
     'cyd': ('Cyd', 'Moreau'),
+    'helper': ('Helper', ''),
   };
 
   Map<String, Object?> _user(String id) => {
@@ -123,6 +124,7 @@ class FakeServer._(final HttpServer _http, final bool _log) {
     'create_at': 1,
     'update_at': 1,
     'delete_at': 0,
+    'is_bot': id == 'helper',
     'last_picture_update': ?_pictures[id]?.$1,
     if (id == 'ada') ...{'auth_service': directory ? 'ldap' : '', ..._profile},
   };
@@ -422,11 +424,14 @@ class FakeServer._(final HttpServer _http, final bool _log) {
     Map<String, Object?> images = const {},
     List<String> mentions = const [],
     List<Map<String, Object?>> cards = const [],
+    Map<String, Object?> props = const {},
+    Map<String, Object?> metadata = const {},
   }) {
     final id = 'said${_posts.length}';
     final post = _post(id, user, channel, text, at ?? DateTime.now(), root: root);
-    post['metadata'] = {'embeds': embeds, 'images': images};
+    post['metadata'] = {'embeds': embeds, 'images': images, ...metadata};
     post['props'] = {
+      ...props,
       if (cards.isNotEmpty) 'attachments': cards,
       // Those the server found, also when Ada is not in them.
       'channel_mentions': {
@@ -453,6 +458,99 @@ class FakeServer._(final HttpServer _http, final bool _log) {
       if (mentions.isNotEmpty) 'mentions': jsonEncode(mentions),
     }, channel);
   }
+
+  /// The message of the webhook called Alerts.
+  String get _hooked =>
+      _posts.lastWhere((post) => '${post['message']}'.contains('db-2**'))['id']! as String;
+
+  /// Messages in Design that matter, from Bea and from Ada.
+  void prioritize() {
+    Map<String, Object?> asking(String label) => {
+      'priority': {'priority': label, 'requested_ack': true},
+    };
+    say('bea', 'design', 'The office is closed on Friday.', metadata: asking('important'));
+    say('bea', 'design', 'Do not deploy before noon.', metadata: asking('urgent'));
+    say('ada', 'design', 'Please read the new rules, @bea and @cyd.', metadata: asking(''));
+    acknowledge('cyd', _posts[_posts.length - 2]['id']! as String);
+  }
+
+  /// [user] acknowledges a message, or takes that back with 0 for [at].
+  Map<String, Object?> acknowledge(String user, String id, {int? at}) {
+    final ack = {
+      'user_id': user,
+      'post_id': id,
+      'acknowledged_at': at ?? DateTime.now().millisecondsSinceEpoch,
+    };
+    final post = _posts.firstWhere((post) => post['id'] == id);
+    final metadata = post['metadata']! as Map<String, Object?>;
+    final others = (metadata['acknowledgements'] as List? ?? const []).where(
+      (other) => (other as Map)['user_id'] != user,
+    );
+    metadata['acknowledgements'] = [...others, if (at != 0) ack];
+    _tell(at == 0 ? 'post_acknowledgement_removed' : 'post_acknowledgement_added', {
+      'acknowledgement': jsonEncode(ack),
+    }, post['channel_id']! as String);
+    return ack;
+  }
+
+  /// A webhook that [maker] made posts as [name], with a picture at [icon].
+  void hook(
+    String maker,
+    String channel,
+    String text, {
+    String? name,
+    String? icon,
+    String root = '',
+    List<String> mentions = const [],
+  }) => say(
+    maker,
+    channel,
+    text,
+    root: root,
+    mentions: mentions,
+    props: {'from_webhook': 'true', 'override_username': ?name, 'override_icon_url': ?icon},
+  );
+
+  /// Three webhooks, a bot and an AI agent say something in Design, and a
+  /// webhook in Cyd's direct message.
+  void integrate() {
+    hook('ada', 'design', 'Build 1843 passed.', name: 'Builds', icon: '$address/ci.png');
+    hook(
+      'ada',
+      'design',
+      'Disk space is low on **db-2**, @ada.',
+      name: 'Alerts',
+      mentions: ['ada'],
+    );
+    hook('cyd', 'design', 'The backup is done.', icon: 'http://127.0.0.1:${_http.port}/ci.png');
+    say('ada', 'design', 'I will look at the disk.');
+    say('helper', 'design', 'The standup starts in ten minutes.');
+    say(
+      'ada',
+      'design',
+      'The disk of db-2 filled up with old backups.',
+      props: {'ai_generated_by': 'helper', 'ai_generated_by_username': 'helper'},
+    );
+    say('ada', 'design', 'I deleted them.', embeds: [quote(_hooked)]);
+    hook('cyd', 'dm', 'Your report is ready.', name: 'Reports');
+  }
+
+  /// Whether messages can be urgent and ask for acknowledgements.
+  bool takesPriorities = true;
+
+  /// Whether the server offers emoji to choose from.
+  bool offersEmoji = true;
+
+  /// How many different emoji a message can have.
+  int mostReactions = 50;
+
+  /// How often someone asked for `/ci.png`, which is a white tick on green.
+  int iconsAsked = 0;
+  static final _tick = base64Decode(
+    'iVBORw0KGgoAAAANSUhEUgAAADAAAAAwCAMAAABg3Am1AAAABlBMVEUupE/////er4qmAAAAUElEQVR42u2TMQIA'
+    'IQjD6P8/fZMebs2Ai81qOhShKoSHkUR9lBAMCAam/YkCx7Pn/4JToCtW4SaZA9qaPdAl+gNVp2CCfdfkBuGb4VcZ'
+    'whU+52kArappDuYAAAAASUVORK5CYII=',
+  );
 
   /// An integration's message with buttons and a menu, in Design.
   void offerDeploy({DateTime? at}) => say(
@@ -818,6 +916,13 @@ class FakeServer._(final HttpServer _http, final bool _log) {
       return request.response.close().ignore();
     }
     if (path.startsWith('files')) return _file(request, path);
+    if (path == '/ci.png') {
+      request.response
+        ..headers.contentType = ContentType('image', 'png')
+        ..add(_tick);
+      iconsAsked++;
+      return request.response.close().ignore();
+    }
     if (path.split('/') case ['users', final user, 'image'] when request.method != 'DELETE') {
       return _image(request, user == 'me' ? 'ada' : user);
     }
@@ -982,6 +1087,10 @@ class FakeServer._(final HttpServer _http, final bool _log) {
           'EnableSignUpWithGitLab': 'true',
           'CollapsedThreads': threadsHere,
           'TeammateNameDisplay': namesHere,
+          'PostPriority': '$takesPriorities',
+          'PostAcknowledgements': '$takesPriorities',
+          'EnableEmojiPicker': '$offersEmoji',
+          'UniqueEmojiReactionLimitPerPost': '$mostReactions',
           'LockTeammateNameDisplay': '$namesLocked',
           'EnableLinkPreviews': '$previewsHere',
           'SiteName': 'Example',
@@ -1164,7 +1273,7 @@ class FakeServer._(final HttpServer _http, final bool _log) {
       ('GET', ['users']) => (
         200,
         [
-          for (final id in _users.keys)
+          for (final id in _users.keys.where((id) => id != 'helper'))
             if (switch (request.uri.queryParameters) {
               {'in_channel': final channel} => _in(channel).contains(id),
               {'not_in_channel': final channel} => !_in(channel).contains(id),
@@ -1483,8 +1592,11 @@ class FakeServer._(final HttpServer _http, final bool _log) {
         return (
           200,
           _change(id, 'post_edited', {
-            'message': (body! as Map<String, Object?>)['message'],
-            'edit_at': DateTime.now().millisecondsSinceEpoch,
+            for (final MapEntry(:key, :value) in (body! as Map<String, Object?>).entries)
+              if (const {'message', 'props'}.contains(key)) key: value,
+            // Only its text makes it an edited one.
+            if ((body as Map).containsKey('message'))
+              'edit_at': DateTime.now().millisecondsSinceEpoch,
           }),
         );
       }(),
@@ -1501,6 +1613,12 @@ class FakeServer._(final HttpServer _http, final bool _log) {
         return (200, done);
       }(),
       ('GET', ['posts', final id, 'edit_history']) => (200, _versions[id] ?? const <Object>[]),
+      ('POST', ['reactions']) => (201, body),
+      ('POST', ['users', 'me', 'posts', final id, 'ack']) => (200, acknowledge('ada', id)),
+      ('DELETE', ['users', 'me', 'posts', final id, 'ack']) => () {
+        acknowledge('ada', id, at: 0);
+        return (200, done);
+      }(),
       ('DELETE', ['posts', final id]) => () {
         _change(id, 'post_deleted', {'delete_at': DateTime.now().millisecondsSinceEpoch});
         _posts.removeWhere((post) => post['id'] == id || post['root_id'] == id);

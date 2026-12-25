@@ -10,7 +10,9 @@
 //! executor, so the UI never touches the runtime, the database, or a lock the
 //! sync thread holds.
 
+pub mod acknowledgements;
 mod apps;
+pub mod authors;
 mod bookmarks;
 mod bridge;
 mod change;

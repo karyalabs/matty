@@ -6355,12 +6355,12 @@ return quote(_that);case _:
 /// }
 /// ```
 
-@optionalTypeArgs TResult maybeWhen<TResult extends Object?>({TResult Function( String url,  Disguise? disguise,  String site,  String title,  String text,  ImageTile? image)?  page,TResult Function( ImageTile image)?  picture,TResult Function( String url,  String author,  String channel,  PlatformInt64 at,  List<Span> spans,  int files)?  quote,required TResult orElse(),}) {final _that = this;
+@optionalTypeArgs TResult maybeWhen<TResult extends Object?>({TResult Function( String url,  Disguise? disguise,  String site,  String title,  String text,  ImageTile? image)?  page,TResult Function( ImageTile image)?  picture,TResult Function( String url,  String author,  bool bot,  String channel,  PlatformInt64 at,  List<Span> spans,  int files)?  quote,required TResult orElse(),}) {final _that = this;
 switch (_that) {
 case Preview_Page() when page != null:
 return page(_that.url,_that.disguise,_that.site,_that.title,_that.text,_that.image);case Preview_Picture() when picture != null:
 return picture(_that.image);case Preview_Quote() when quote != null:
-return quote(_that.url,_that.author,_that.channel,_that.at,_that.spans,_that.files);case _:
+return quote(_that.url,_that.author,_that.bot,_that.channel,_that.at,_that.spans,_that.files);case _:
   return orElse();
 
 }
@@ -6378,12 +6378,12 @@ return quote(_that.url,_that.author,_that.channel,_that.at,_that.spans,_that.fil
 /// }
 /// ```
 
-@optionalTypeArgs TResult when<TResult extends Object?>({required TResult Function( String url,  Disguise? disguise,  String site,  String title,  String text,  ImageTile? image)  page,required TResult Function( ImageTile image)  picture,required TResult Function( String url,  String author,  String channel,  PlatformInt64 at,  List<Span> spans,  int files)  quote,}) {final _that = this;
+@optionalTypeArgs TResult when<TResult extends Object?>({required TResult Function( String url,  Disguise? disguise,  String site,  String title,  String text,  ImageTile? image)  page,required TResult Function( ImageTile image)  picture,required TResult Function( String url,  String author,  bool bot,  String channel,  PlatformInt64 at,  List<Span> spans,  int files)  quote,}) {final _that = this;
 switch (_that) {
 case Preview_Page():
 return page(_that.url,_that.disguise,_that.site,_that.title,_that.text,_that.image);case Preview_Picture():
 return picture(_that.image);case Preview_Quote():
-return quote(_that.url,_that.author,_that.channel,_that.at,_that.spans,_that.files);}
+return quote(_that.url,_that.author,_that.bot,_that.channel,_that.at,_that.spans,_that.files);}
 }
 /// A variant of `when` that fallback to returning `null`
 ///
@@ -6397,12 +6397,12 @@ return quote(_that.url,_that.author,_that.channel,_that.at,_that.spans,_that.fil
 /// }
 /// ```
 
-@optionalTypeArgs TResult? whenOrNull<TResult extends Object?>({TResult? Function( String url,  Disguise? disguise,  String site,  String title,  String text,  ImageTile? image)?  page,TResult? Function( ImageTile image)?  picture,TResult? Function( String url,  String author,  String channel,  PlatformInt64 at,  List<Span> spans,  int files)?  quote,}) {final _that = this;
+@optionalTypeArgs TResult? whenOrNull<TResult extends Object?>({TResult? Function( String url,  Disguise? disguise,  String site,  String title,  String text,  ImageTile? image)?  page,TResult? Function( ImageTile image)?  picture,TResult? Function( String url,  String author,  bool bot,  String channel,  PlatformInt64 at,  List<Span> spans,  int files)?  quote,}) {final _that = this;
 switch (_that) {
 case Preview_Page() when page != null:
 return page(_that.url,_that.disguise,_that.site,_that.title,_that.text,_that.image);case Preview_Picture() when picture != null:
 return picture(_that.image);case Preview_Quote() when quote != null:
-return quote(_that.url,_that.author,_that.channel,_that.at,_that.spans,_that.files);case _:
+return quote(_that.url,_that.author,_that.bot,_that.channel,_that.at,_that.spans,_that.files);case _:
   return null;
 
 }
@@ -6567,13 +6567,15 @@ as ImageTile,
 
 
 class Preview_Quote extends Preview {
-  const Preview_Quote({required this.url, required this.author, required this.channel, required this.at, required  List<Span> spans, required this.files}): _spans = spans,super._();
+  const Preview_Quote({required this.url, required this.author, required this.bot, required this.channel, required this.at, required  List<Span> spans, required this.files}): _spans = spans,super._();
   
 
 /// Its link.
  final  String url;
 /// Who wrote it. Empty until the phone knows their name.
  final  String author;
+/// A bot or an integration wrote it.
+ final  bool bot;
 /// Its channel, or empty for a direct or group message.
  final  String channel;
 /// When it was written, in milliseconds since 1970.
@@ -6600,18 +6602,18 @@ $Preview_QuoteCopyWith<Preview_Quote> get copyWith => _$Preview_QuoteCopyWithImp
 
 @override
 bool operator ==(Object other) {
-    return identical(this, other) || (other.runtimeType == runtimeType&&other is Preview_Quote&&(identical(other.url, url) || other.url == url)&&(identical(other.author, author) || other.author == author)&&(identical(other.channel, channel) || other.channel == channel)&&(identical(other.at, at) || other.at == at)&&const DeepCollectionEquality().equals(other.spans, _spans)&&(identical(other.files, files) || other.files == files));
+    return identical(this, other) || (other.runtimeType == runtimeType&&other is Preview_Quote&&(identical(other.url, url) || other.url == url)&&(identical(other.author, author) || other.author == author)&&(identical(other.bot, bot) || other.bot == bot)&&(identical(other.channel, channel) || other.channel == channel)&&(identical(other.at, at) || other.at == at)&&const DeepCollectionEquality().equals(other.spans, _spans)&&(identical(other.files, files) || other.files == files));
 }
 
 
 @override
 int get hashCode {
-    return Object.hash(runtimeType,url,author,channel,at,const DeepCollectionEquality().hash(_spans),files);
+    return Object.hash(runtimeType,url,author,bot,channel,at,const DeepCollectionEquality().hash(_spans),files);
 }
 
 @override
 String toString() {
-    return 'Preview.quote(url: $url, author: $author, channel: $channel, at: $at, spans: $spans, files: $files)';
+    return 'Preview.quote(url: $url, author: $author, bot: $bot, channel: $channel, at: $at, spans: $spans, files: $files)';
 }
 
 
@@ -6622,7 +6624,7 @@ abstract mixin class $Preview_QuoteCopyWith<$Res> implements $PreviewCopyWith<$R
   factory $Preview_QuoteCopyWith(Preview_Quote value, $Res Function(Preview_Quote) _then) = _$Preview_QuoteCopyWithImpl;
 @useResult
 $Res call({
- String url, String author, String channel, PlatformInt64 at, List<Span> spans, int files
+ String url, String author, bool bot, String channel, PlatformInt64 at, List<Span> spans, int files
 });
 
 
@@ -6639,11 +6641,12 @@ class _$Preview_QuoteCopyWithImpl<$Res>
 
 /// Create a copy of Preview
 /// with the given fields replaced by the non-null parameter values.
-@pragma('vm:prefer-inline') $Res call({Object? url = null,Object? author = null,Object? channel = null,Object? at = null,Object? spans = null,Object? files = null,}) {
+@pragma('vm:prefer-inline') $Res call({Object? url = null,Object? author = null,Object? bot = null,Object? channel = null,Object? at = null,Object? spans = null,Object? files = null,}) {
   return _then(Preview_Quote(
 url: null == url ? _self.url : url // ignore: cast_nullable_to_non_nullable
 as String,author: null == author ? _self.author : author // ignore: cast_nullable_to_non_nullable
-as String,channel: null == channel ? _self.channel : channel // ignore: cast_nullable_to_non_nullable
+as String,bot: null == bot ? _self.bot : bot // ignore: cast_nullable_to_non_nullable
+as bool,channel: null == channel ? _self.channel : channel // ignore: cast_nullable_to_non_nullable
 as String,at: null == at ? _self.at : at // ignore: cast_nullable_to_non_nullable
 as PlatformInt64,spans: null == spans ? _self._spans : spans // ignore: cast_nullable_to_non_nullable
 as List<Span>,files: null == files ? _self.files : files // ignore: cast_nullable_to_non_nullable

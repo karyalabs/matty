@@ -293,11 +293,19 @@ class const LinkPreview(final Preview preview, {super.key}) extends StatelessWid
           crossAxisAlignment: .start,
           spacing: 2,
           children: [
-            Text(
-              quote.author.isEmpty ? 'Someone' : quote.author,
-              maxLines: 1,
-              overflow: .ellipsis,
-              style: text.labelLarge,
+            Row(
+              spacing: 8,
+              children: [
+                Flexible(
+                  child: Text(
+                    quote.author.isEmpty ? 'Someone' : quote.author,
+                    maxLines: 1,
+                    overflow: .ellipsis,
+                    style: text.labelLarge,
+                  ),
+                ),
+                if (quote.bot) const BotTag(),
+              ],
             ),
             if (quote.spans.isNotEmpty)
               DefaultTextStyle.merge(

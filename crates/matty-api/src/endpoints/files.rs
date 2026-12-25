@@ -178,6 +178,16 @@ impl Client {
     /// as a file, is asked for with the session, as a browser would. Only
     /// `http` and `https` images are taken.
     pub async fn remote_image(&self, url: &str, proxy: bool) -> Result<Fetched> {
+        self.image_at(url, proxy, false).await
+    }
+
+    /// The same for an image that shows without being asked for, such as a
+    /// webhook's icon: without the proxy, only [`Client::public_image`].
+    pub async fn remote_public_image(&self, url: &str, proxy: bool) -> Result<Fetched> {
+        self.image_at(url, proxy, true).await
+    }
+
+    async fn image_at(&self, url: &str, proxy: bool, public_only: bool) -> Result<Fetched> {
         let (parsed, proxied) = self.remote_image_route(url, proxy)?;
         if let Some(path) = self.held_image(&parsed)? {
             let response = self.send_with(Method::GET, path, &[], None, &[]).await?;
@@ -185,6 +195,8 @@ impl Client {
         }
         if proxied {
             self.proxied_image(url).await
+        } else if public_only {
+            self.public_image(url).await
         } else {
             self.outside_image(url).await
         }
@@ -213,7 +225,7 @@ impl Client {
         if !matches!(parsed.scheme(), "http" | "https") {
             return Err(ApiError::InvalidUrl(format!("not a web link: {url}")));
         }
-        let on_server = parsed.as_str().starts_with(self.base_url().as_str());
+        let on_server = self.is_on_server(&parsed);
         Ok((parsed, proxy && !on_server))
     }
 }

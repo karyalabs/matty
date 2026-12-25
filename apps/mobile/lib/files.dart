@@ -531,8 +531,17 @@ class const _FileTile(
                   crossAxisAlignment: .start,
                   children: [
                     Text(file.name, maxLines: 1, overflow: .ellipsis, style: text.bodyLarge),
-                    Text(
-                      '${file.author}$where · ${Moment(file.at).short(context)} · ${_size(file.size)}',
+                    Text.rich(
+                      TextSpan(
+                        children: [
+                          if (file.bot) BotTag.span,
+                          TextSpan(
+                            text:
+                                '${file.author}$where · ${Moment(file.at).short(context)}'
+                                ' · ${_size(file.size)}',
+                          ),
+                        ],
+                      ),
                       maxLines: 2,
                       overflow: .ellipsis,
                       style: text.bodySmall!.copyWith(color: colors.onSurfaceVariant),

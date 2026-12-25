@@ -13,7 +13,7 @@ import 'package:freezed_annotation/freezed_annotation.dart' hide protected;
 import 'suggestions.dart';
 part 'rows.freezed.dart';
 
-// These function are ignored because they are on traits that is not defined in current crate (put an empty `#[frb]` on it to unignore): `assert_fields_are_eq`, `assert_fields_are_eq`, `assert_fields_are_eq`, `assert_fields_are_eq`, `assert_fields_are_eq`, `assert_fields_are_eq`, `assert_fields_are_eq`, `assert_fields_are_eq`, `assert_fields_are_eq`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `eq`, `eq`, `eq`, `eq`, `eq`, `eq`, `eq`, `eq`, `eq`, `eq`, `eq`, `eq`, `eq`, `eq`, `eq`, `eq`, `eq`, `eq`, `eq`, `eq`, `eq`, `eq`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`
+// These function are ignored because they are on traits that is not defined in current crate (put an empty `#[frb]` on it to unignore): `assert_fields_are_eq`, `assert_fields_are_eq`, `assert_fields_are_eq`, `assert_fields_are_eq`, `assert_fields_are_eq`, `assert_fields_are_eq`, `assert_fields_are_eq`, `assert_fields_are_eq`, `assert_fields_are_eq`, `assert_fields_are_eq`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `eq`, `eq`, `eq`, `eq`, `eq`, `eq`, `eq`, `eq`, `eq`, `eq`, `eq`, `eq`, `eq`, `eq`, `eq`, `eq`, `eq`, `eq`, `eq`, `eq`, `eq`, `eq`, `eq`, `eq`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`
 
 /// Lets a script act as the user.
 class AccessToken {
@@ -43,6 +43,53 @@ class AccessToken {
           id == other.id &&
           description == other.description &&
           active == other.active;
+}
+
+/// Who acknowledged a message.
+class Acknowledgements {
+  /// The user ids of who did, the signed-in user's too. `people` has more
+  /// about them.
+  final List<String> by;
+
+  /// The user did.
+  final bool mine;
+
+  /// The user may do so now.
+  final bool canAcknowledge;
+
+  /// Until when the user can take theirs back, in milliseconds since 1970,
+  /// or 0.
+  final PlatformInt64 undoUntil;
+
+  /// The names of those the user's own message asks who have yet to.
+  final List<String> waiting;
+
+  const Acknowledgements({
+    required this.by,
+    required this.mine,
+    required this.canAcknowledge,
+    required this.undoUntil,
+    required this.waiting,
+  });
+
+  @override
+  int get hashCode =>
+      by.hashCode ^
+      mine.hashCode ^
+      canAcknowledge.hashCode ^
+      undoUntil.hashCode ^
+      waiting.hashCode;
+
+  @override
+  bool operator ==(Object other) =>
+      identical(this, other) ||
+      other is Acknowledgements &&
+          runtimeType == other.runtimeType &&
+          by == other.by &&
+          mine == other.mine &&
+          canAcknowledge == other.canAcknowledge &&
+          undoUntil == other.undoUntil &&
+          waiting == other.waiting;
 }
 
 /// Why something is in Activity.
@@ -81,11 +128,17 @@ class ActivityRow {
   /// Who wrote it, for their picture.
   final String userId;
 
+  /// The integration that posted it for them, which `author` then names.
+  final Webhook? webhook;
+
   /// Their name.
   final String author;
 
   /// Their first name, or what `author` says without one.
   final String firstName;
+
+  /// A bot or an integration wrote it.
+  final bool bot;
 
   /// The signed-in user wrote it.
   final bool mine;
@@ -109,8 +162,10 @@ class ActivityRow {
     required this.rootId,
     required this.channel,
     required this.userId,
+    this.webhook,
     required this.author,
     required this.firstName,
+    required this.bot,
     required this.mine,
     required this.at,
     required this.unread,
@@ -125,8 +180,10 @@ class ActivityRow {
       rootId.hashCode ^
       channel.hashCode ^
       userId.hashCode ^
+      webhook.hashCode ^
       author.hashCode ^
       firstName.hashCode ^
+      bot.hashCode ^
       mine.hashCode ^
       at.hashCode ^
       unread.hashCode ^
@@ -143,8 +200,10 @@ class ActivityRow {
           rootId == other.rootId &&
           channel == other.channel &&
           userId == other.userId &&
+          webhook == other.webhook &&
           author == other.author &&
           firstName == other.firstName &&
+          bot == other.bot &&
           mine == other.mine &&
           at == other.at &&
           unread == other.unread &&
@@ -580,6 +639,9 @@ class ChannelRow {
   /// not have it.
   final String preview;
 
+  /// A bot or an integration wrote it, and not the other person.
+  final bool previewBot;
+
   /// How many people are in the channel, or 0 when not known.
   final int members;
 
@@ -607,6 +669,7 @@ class ChannelRow {
     this.presence,
     required this.isMe,
     required this.preview,
+    required this.previewBot,
     required this.members,
     required this.purpose,
     required this.canLeave,
@@ -630,6 +693,7 @@ class ChannelRow {
       presence.hashCode ^
       isMe.hashCode ^
       preview.hashCode ^
+      previewBot.hashCode ^
       members.hashCode ^
       purpose.hashCode ^
       canLeave.hashCode ^
@@ -652,6 +716,7 @@ class ChannelRow {
           presence == other.presence &&
           isMe == other.isMe &&
           preview == other.preview &&
+          previewBot == other.previewBot &&
           members == other.members &&
           purpose == other.purpose &&
           canLeave == other.canLeave &&
@@ -1526,6 +1591,9 @@ class FoundFile {
   /// Who sent it.
   final String author;
 
+  /// A bot sent it, or an integration in a channel that was opened.
+  final bool bot;
+
   /// When, in milliseconds since 1970.
   final PlatformInt64 at;
 
@@ -1538,6 +1606,7 @@ class FoundFile {
     required this.postId,
     required this.channel,
     required this.author,
+    required this.bot,
     required this.at,
   });
 
@@ -1551,6 +1620,7 @@ class FoundFile {
       postId.hashCode ^
       channel.hashCode ^
       author.hashCode ^
+      bot.hashCode ^
       at.hashCode;
 
   @override
@@ -1566,6 +1636,7 @@ class FoundFile {
           postId == other.postId &&
           channel == other.channel &&
           author == other.author &&
+          bot == other.bot &&
           at == other.at;
 }
 
@@ -2103,8 +2174,24 @@ class PostRow {
   /// Who wrote it, for their picture.
   final String userId;
 
+  /// The integration that posted it for them, which `author` then names.
+  final Webhook? webhook;
+
   /// Their name.
   final String author;
+
+  /// A bot or an integration wrote it.
+  final bool bot;
+
+  /// An AI agent wrote it: the username of who posted it for the agent, or
+  /// empty when the agent did.
+  final String? aiGenerated;
+
+  /// The label its author gave it.
+  final Priority? priority;
+
+  /// Its author asked for acknowledgements.
+  final Acknowledgements? acks;
 
   /// The signed-in user wrote it.
   final bool mine;
@@ -2138,11 +2225,18 @@ class PostRow {
   /// The user may delete it.
   final bool canDelete;
 
-  /// The user may add and remove reactions.
+  /// The user may add to the reactions it has, and take theirs back.
   final bool canReact;
+
+  /// The user may also add an emoji it does not have yet: the server offers
+  /// emoji, and takes more different ones on a message.
+  final bool canReactAnew;
 
   /// It can be pinned: its channel is not archived.
   final bool canPin;
+
+  /// The user may take the preview of its link off.
+  final bool canRemovePreview;
 
   /// The user may report it to the team's content reviewers.
   final bool canFlag;
@@ -2198,7 +2292,12 @@ class PostRow {
     required this.rootId,
     this.replyTo,
     required this.userId,
+    this.webhook,
     required this.author,
+    required this.bot,
+    this.aiGenerated,
+    this.priority,
+    this.acks,
     required this.mine,
     required this.createdAt,
     required this.continues,
@@ -2210,7 +2309,9 @@ class PostRow {
     required this.canEdit,
     required this.canDelete,
     required this.canReact,
+    required this.canReactAnew,
     required this.canPin,
+    required this.canRemovePreview,
     required this.canFlag,
     required this.system,
     required this.private,
@@ -2235,7 +2336,12 @@ class PostRow {
       rootId.hashCode ^
       replyTo.hashCode ^
       userId.hashCode ^
+      webhook.hashCode ^
       author.hashCode ^
+      bot.hashCode ^
+      aiGenerated.hashCode ^
+      priority.hashCode ^
+      acks.hashCode ^
       mine.hashCode ^
       createdAt.hashCode ^
       continues.hashCode ^
@@ -2247,7 +2353,9 @@ class PostRow {
       canEdit.hashCode ^
       canDelete.hashCode ^
       canReact.hashCode ^
+      canReactAnew.hashCode ^
       canPin.hashCode ^
+      canRemovePreview.hashCode ^
       canFlag.hashCode ^
       system.hashCode ^
       private.hashCode ^
@@ -2274,7 +2382,12 @@ class PostRow {
           rootId == other.rootId &&
           replyTo == other.replyTo &&
           userId == other.userId &&
+          webhook == other.webhook &&
           author == other.author &&
+          bot == other.bot &&
+          aiGenerated == other.aiGenerated &&
+          priority == other.priority &&
+          acks == other.acks &&
           mine == other.mine &&
           createdAt == other.createdAt &&
           continues == other.continues &&
@@ -2286,7 +2399,9 @@ class PostRow {
           canEdit == other.canEdit &&
           canDelete == other.canDelete &&
           canReact == other.canReact &&
+          canReactAnew == other.canReactAnew &&
           canPin == other.canPin &&
+          canRemovePreview == other.canRemovePreview &&
           canFlag == other.canFlag &&
           system == other.system &&
           private == other.private &&
@@ -2359,6 +2474,9 @@ sealed class Preview with _$Preview {
     /// Who wrote it. Empty until the phone knows their name.
     required String author,
 
+    /// A bot or an integration wrote it.
+    required bool bot,
+
     /// Its channel, or empty for a direct or group message.
     required String channel,
 
@@ -2371,6 +2489,15 @@ sealed class Preview with _$Preview {
     /// How many files are with it.
     required int files,
   }) = Preview_Quote;
+}
+
+/// How much a message matters to its author.
+enum Priority {
+  /// Read it soon.
+  important,
+
+  /// Read it now.
+  urgent,
 }
 
 /// What users can change about themselves.
@@ -2505,13 +2632,16 @@ class ReplyTo {
   /// Who wrote it.
   final String author;
 
+  /// A bot or an integration wrote it.
+  final bool bot;
+
   /// Its text on one line. Empty when it is only files or cards.
   final String text;
 
-  const ReplyTo({required this.author, required this.text});
+  const ReplyTo({required this.author, required this.bot, required this.text});
 
   @override
-  int get hashCode => author.hashCode ^ text.hashCode;
+  int get hashCode => author.hashCode ^ bot.hashCode ^ text.hashCode;
 
   @override
   bool operator ==(Object other) =>
@@ -2519,6 +2649,7 @@ class ReplyTo {
       other is ReplyTo &&
           runtimeType == other.runtimeType &&
           author == other.author &&
+          bot == other.bot &&
           text == other.text;
 }
 
@@ -2816,6 +2947,28 @@ class Version {
           at == other.at &&
           blocks == other.blocks &&
           source == other.source;
+}
+
+/// An integration that posts under a name and a picture of its own.
+class Webhook {
+  /// The address of its picture, which `load_icon` takes, if it has one.
+  final String? icon;
+
+  /// The username of the person who made it, or empty until known.
+  final String madeBy;
+
+  const Webhook({this.icon, required this.madeBy});
+
+  @override
+  int get hashCode => icon.hashCode ^ madeBy.hashCode;
+
+  @override
+  bool operator ==(Object other) =>
+      identical(this, other) ||
+      other is Webhook &&
+          runtimeType == other.runtimeType &&
+          icon == other.icon &&
+          madeBy == other.madeBy;
 }
 
 /// A picture written into a message.
