@@ -97,7 +97,9 @@ pub fn search(terms: String, page: u32, utc_offset: i32) {
 
 /// Loads the messages the user saved, which arrive as `CoreEvent::Saved`.
 pub fn load_saved() {
-    session::send(Command::LoadListing(Listing::Saved));
+    if let Some(session) = session::current() {
+        session.load_listing(Listing::Saved);
+    }
 }
 
 /// Loads the open team's channels, which arrive as `CoreEvent::Directory`.
