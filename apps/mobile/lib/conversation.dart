@@ -479,15 +479,21 @@ class _ConversationState extends State<Conversation> with ForAccount {
   }
 
   Future<void> _sendLater(String text) async {
-    final at = await pickSendTime(context);
-    if (at == null || !mayGo('Send it again.') || !mounted) return;
+    // As on the desktop, only what goes to the channel itself can repeat.
+    final times = _isThread
+        ? switch (await pickSendTime(context)) {
+            final at? => [at],
+            null => null,
+          }
+        : await pickSendTimes(context);
+    if (times == null || !mayGo('Send it again.') || !mounted) return;
     final question = _question(text);
     final sure = question == null || await _confirm(question);
     if (!sure || !mayGo('Send it again.') || !mounted) return;
     // What was wrong the last time.
     ScaffoldMessenger.of(context).removeCurrentSnackBar();
     setState(() => _scheduling = true);
-    final taken = await _core.schedule(widget.channel.id, widget.rootId, text, at);
+    final taken = await _core.schedule(widget.channel.id, widget.rootId, text, times);
     if (!mounted) return;
     if (taken) _composer.currentState?.clear(text.trim());
     setState(() {

@@ -1169,9 +1169,10 @@ class MattyCore extends ChangeNotifier {
       if (row.channelId == channelId && row.rootId == rootId) row,
   ];
 
-  /// Has the server send a message [at] a time, with what is attached. False
-  /// when it did not take it: then the draft and the files stay.
-  Future<bool> schedule(String channelId, String rootId, String text, DateTime at) async {
+  /// Has the server send a message at each of [times], the first with what is
+  /// attached. False when it did not take that one: then the draft and the files
+  /// stay.
+  Future<bool> schedule(String channelId, String rootId, String text, List<DateTime> times) async {
     final here = workspace;
     final before = {for (final row in scheduled) row.id};
     // More can be written and attached meanwhile, and that stays.
@@ -1185,17 +1186,30 @@ class MattyCore extends ChangeNotifier {
       refused = true;
       look();
     });
-    rust.scheduleMessage(
-      account: account,
-      channelId: channelId,
-      rootId: rootId,
-      message: text,
-      fileIds: files,
-      at: at.millisecondsSinceEpoch,
-      priority: rootId.isEmpty ? priorities[channelId] : null,
+    // Files go with one message only, and one without words is nothing then.
+    final ats = [
+      for (final at in text.trim().isEmpty ? times.take(1) : times) at.millisecondsSinceEpoch,
+    ];
+    for (final (index, at) in ats.indexed) {
+      rust.scheduleMessage(
+        account: account,
+        channelId: channelId,
+        rootId: rootId,
+        message: text,
+        fileIds: index == 0 ? files : const [],
+        at: at,
+        priority: rootId.isEmpty ? priorities[channelId] : null,
+      );
+    }
+    Iterable<int> added() => scheduledIn(
+      channelId,
+      rootId,
+    ).where((row) => !before.contains(row.id)).map((row) => row.at);
+    bool taken() => added().contains(ats.first);
+    await until(
+      () => refused || workspace != here || added().length >= ats.length,
+      const Duration(seconds: 40),
     );
-    bool taken() => scheduledIn(channelId, rootId).any((row) => !before.contains(row.id));
-    await until(() => refused || workspace != here || taken(), const Duration(seconds: 40));
     unawaited(refusals.cancel());
     if (_disposed || workspace != here || !taken()) return false;
     final rest = _attached[(channelId, rootId)] = [

@@ -14,11 +14,104 @@ import 'priority.dart';
 import 'src/rust/api/actions.dart' as rust;
 import 'src/rust/api/rows.dart';
 
+/// Asks when a new message is sent, and whether again in the weeks after. Gives
+/// each time.
+Future<List<DateTime>?> pickSendTimes(BuildContext context) async {
+  final chosen = await showModalBottomSheet<(DateTime?, int)>(
+    context: context,
+    isScrollControlled: true,
+    useSafeArea: true,
+    sheetAnimationStyle: MediaQuery.reduceMotionOf(context) ? .noAnimation : null,
+    builder: (_) => const _SendTimesSheet(),
+  );
+  if (chosen == null || !context.mounted) return null;
+  final (time, weeks) = chosen;
+  final at = time ?? await pickTime(context, title: _title);
+  if (at == null) return null;
+  // The same time of day, also when the clocks change.
+  return [
+    at,
+    for (var week = 1; week < weeks; week++)
+      DateTime(at.year, at.month, at.day + 7 * week, at.hour, at.minute),
+  ];
+}
+
+const _title = 'Send later';
+
+class const _SendTimesSheet() extends StatefulWidget {
+  @override
+  State<_SendTimesSheet> createState() => _SendTimesSheetState();
+}
+
+class _SendTimesSheetState extends State<_SendTimesSheet> {
+  int _weeks = 1;
+
+  static String _name(int weeks) => weeks == 1 ? 'Once' : 'Every week, $weeks times';
+
+  Future<void> _repeat() async {
+    final weeks = await pickOne(
+      context,
+      title: 'Repeat',
+      choices: [
+        for (final weeks in const [1, 2, 3, 4, 6, 8]) (weeks, _name(weeks)),
+      ],
+      chosen: _weeks,
+    );
+    if (weeks != null && mounted) setState(() => _weeks = weeks);
+  }
+
+  @override
+  Widget build(BuildContext context) {
+    final text = TextTheme.of(context);
+    final colors = ColorScheme.of(context);
+    final times = sendTimes(
+      DateTime.now(),
+      (at) => Moment(at.millisecondsSinceEpoch).time(context),
+    );
+    return SafeArea(
+      child: SingleChildScrollView(
+        child: Column(
+          mainAxisSize: .min,
+          crossAxisAlignment: .stretch,
+          children: [
+            const SheetTitle(_title),
+            for (final (at, label) in [...times, (null, 'Another time')])
+              ListTile(
+                minTileHeight: 52,
+                contentPadding: const .symmetric(horizontal: 20),
+                title: Text(label, style: text.bodyLarge),
+                onTap: () => Navigator.pop(context, (at, _weeks)),
+              ),
+            const Divider(),
+            ListTile(
+              minTileHeight: 52,
+              contentPadding: const .symmetric(horizontal: 20),
+              title: Text('Repeat', style: text.bodyLarge),
+              trailing: Row(
+                mainAxisSize: .min,
+                spacing: 6,
+                children: [
+                  Text(
+                    _name(_weeks),
+                    style: text.bodyMedium!.copyWith(color: colors.onSurfaceVariant),
+                  ),
+                  Icon(LucideIcons.chevronRight, size: 18, color: colors.onSurfaceVariant),
+                ],
+              ),
+              onTap: _repeat,
+            ),
+          ],
+        ),
+      ),
+    );
+  }
+}
+
 /// Asks when a message is sent: today, tomorrow or on Monday, or another time.
 /// The wheels for that begin at [start].
 Future<DateTime?> pickSendTime(BuildContext context, {DateTime? start}) => pickMoment(
   context,
-  title: 'Send later',
+  title: _title,
   choices: sendTimes(DateTime.now(), (at) => Moment(at.millisecondsSinceEpoch).time(context)),
   start: start,
 );
