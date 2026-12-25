@@ -91,6 +91,8 @@ pub(crate) enum Section {
     Appearance,
     /// Reading, writing and remote images.
     Messages,
+    /// Links from other apps, and where other links go.
+    Links,
     /// Desktop notifications and what counts as a mention.
     Notifications,
     /// Saved servers and the teams on this one.
@@ -102,7 +104,20 @@ pub(crate) enum Section {
 }
 
 impl Section {
-    /// The sections in list order.
+    /// The sections in list order. Links is macOS's: only there does the
+    /// system hand Matty links from other apps.
+    #[cfg(target_os = "macos")]
+    pub(crate) const ALL: [Self; 8] = [
+        Self::General,
+        Self::Appearance,
+        Self::Messages,
+        Self::Links,
+        Self::Notifications,
+        Self::Servers,
+        Self::Keyboard,
+        Self::Advanced,
+    ];
+    #[cfg(not(target_os = "macos"))]
     pub(crate) const ALL: [Self; 7] = [
         Self::General,
         Self::Appearance,
@@ -118,6 +133,7 @@ impl Section {
             Self::General => t!("prefs-section-general"),
             Self::Appearance => t!("prefs-section-appearance"),
             Self::Messages => t!("prefs-section-messages"),
+            Self::Links => t!("prefs-section-links"),
             Self::Notifications => t!("prefs-section-notifications"),
             Self::Servers => t!("prefs-section-servers"),
             Self::Keyboard => t!("prefs-section-keyboard"),
@@ -132,6 +148,12 @@ impl Section {
             Self::General => t!("prefs-summary-general"),
             Self::Appearance => t!("prefs-summary-appearance"),
             Self::Messages => t!("prefs-summary-messages"),
+            // A build that takes no links from other apps has nothing to
+            // say about where other links go (#2458).
+            Self::Links if !crate::browser::matty_takes_web_links() => {
+                t!("prefs-summary-links-cannot")
+            }
+            Self::Links => t!("prefs-summary-links"),
             Self::Notifications => t!("prefs-summary-notifications"),
             Self::Servers => t!("prefs-summary-servers"),
             Self::Keyboard => t!("prefs-summary-keyboard"),
@@ -149,6 +171,7 @@ impl Section {
             Self::General => "preferences.section.general",
             Self::Appearance => "preferences.section.appearance",
             Self::Messages => "preferences.section.messages",
+            Self::Links => "preferences.section.links",
             Self::Notifications => "preferences.section.notifications",
             Self::Servers => "preferences.section.servers",
             Self::Keyboard => "preferences.section.keyboard",
@@ -161,6 +184,7 @@ impl Section {
             Self::General => LucideIcon::SlidersHorizontal,
             Self::Appearance => LucideIcon::Palette,
             Self::Messages => LucideIcon::MessageSquare,
+            Self::Links => LucideIcon::Link,
             Self::Notifications => LucideIcon::Bell,
             Self::Servers => LucideIcon::Server,
             Self::Keyboard => LucideIcon::Keyboard,
@@ -1565,6 +1589,7 @@ impl MainWindow {
             Section::General => self.general(cx),
             Section::Appearance => self.appearance(selects, window, cx),
             Section::Messages => self.messages(selects, window, cx),
+            Section::Links => self.links(selects, window, cx),
             Section::Notifications => self.notifications(selects, window, cx),
             Section::Servers => self.servers_page(selects, cx),
             Section::Keyboard => keyboard(settings::get(cx), cx),
@@ -2381,9 +2406,115 @@ impl MainWindow {
                             t!("prefs-usage-what-button"),
                         )
                         .aria_label(t!("prefs-usage-what-label"))
-                        .on_click(|_, _, cx| cx.open_url(crate::usage::PRIVACY_URL)),
+                        .on_click(|_, _, cx| crate::browser::open(crate::usage::PRIVACY_URL, cx)),
                     ),
             )
+    }
+
+    /// The Links page (#2458): whether the system hands Matty links from
+    /// other apps, and where every other link goes while it does. Every
+    /// state has a row with words in it: nothing to pick is said, not left
+    /// blank.
+    pub(super) fn links(
+        &mut self,
+        _selects: &mut PageSelects,
+        _window: &mut Window,
+        cx: &mut Context<Self>,
+    ) -> Vec<Group> {
+        let mut groups = Vec::new();
+        #[cfg(target_os = "macos")]
+        let chosen_before = settings::get(cx).links.browser.clone();
+        #[cfg(target_os = "macos")]
+        {
+            let takes = crate::browser::matty_takes_web_links();
+            let label = t!("prefs-links-outside");
+            let state = links_state(
+                takes,
+                crate::browser::matty_is_default(),
+                crate::browser::default_browser().map(|browser| browser.name),
+            );
+            let (line, can_change) = match &state {
+                LinksState::Cannot => (t!("prefs-links-outside-cannot"), false),
+                LinksState::Default => (t!("prefs-links-outside-default"), false),
+                LinksState::Other {
+                    browser: Some(browser),
+                } => (
+                    t!("prefs-links-outside-other", browser = browser.clone()),
+                    true,
+                ),
+                LinksState::Other { browser: None } => (t!("prefs-links-outside-nodefault"), true),
+            };
+            let mut row = Row::new("preferences.links.outside", t!("prefs-links-default-row"))
+                .description(line);
+            if can_change {
+                // The button is wide and the line is long, so the button
+                // goes under the copy: beside it, a row cuts its line after
+                // two narrow lines, mid-word at the narrowest page width.
+                // The row is in System Settings' Desktop & Dock pane, which
+                // has no address of its own: the pane opens, the row is at
+                // its bottom.
+                row = row.stacked().control(
+                    Button::new("preferences.links.system-settings")
+                        .variant(ButtonVariant::Outline)
+                        .size(ButtonSize::Sm)
+                        .label(t!("prefs-make-default"))
+                        .on_click(|_, _, cx| {
+                            crate::browser::open(
+                                "x-apple.systempreferences:com.apple.Desktop-Settings.extension",
+                                cx,
+                            )
+                        }),
+                );
+            }
+            groups.push(
+                Group::new("preferences.links.outside", label.clone())
+                    .note(t!("prefs-this-computer"))
+                    .row(row),
+            );
+        }
+        // The browser other links go to, whenever this build takes web
+        // links: it matters once Matty is the default one, and is chosen
+        // ahead of time.
+        #[cfg(target_os = "macos")]
+        if crate::browser::matty_takes_web_links() {
+            let options: Vec<(&'static str, SharedString)> = crate::browser::installed()
+                .iter()
+                .map(|browser| (browser.id, browser.name.clone().into()))
+                .collect();
+            let label = t!("prefs-other-links");
+            let mut group = Group::new("preferences.links.browser", label.clone())
+                .note(t!("prefs-this-computer"));
+            if options.is_empty() {
+                group = group.row(
+                    Row::new("preferences.links.browser", t!("prefs-other-links-row"))
+                        .description(t!("prefs-other-links-none")),
+                );
+            } else {
+                // The chosen browser, else the one other links go to now,
+                // else the first one found: the picker always shows one.
+                let chosen = chosen_before
+                    .filter(|id| options.iter().any(|(other, _)| other == id))
+                    .or_else(|| {
+                        crate::browser::other_links().and_then(|browser| {
+                            options
+                                .iter()
+                                .any(|(other, _)| *other == browser.id)
+                                .then(|| browser.id.to_owned())
+                        })
+                    })
+                    .unwrap_or_else(|| options[0].0.to_owned());
+                group = group.row(
+                    Row::new("preferences.links.browser", t!("prefs-other-links-row"))
+                        .description(t!("prefs-other-links-detail"))
+                        .select_named(&options, &chosen, |value, _, cx| {
+                            crate::browser::set_chosen(Some(value.to_owned()));
+                            settings::change(cx, |s| s.links.browser = Some(value.to_owned()));
+                        }),
+                );
+            }
+            groups.push(group);
+        }
+        groups
     }
 
     fn messages(
@@ -5636,9 +5767,60 @@ fn contrast_warning(failing: &[crate::contrast::Pair], theme: &UiTheme) -> Div {
         )))
 }
 
+/// What the Links page says about links from other apps, from what is
+/// known (#2458): one line for each state, and the way to System Settings
+/// only where choosing Matty there changes something.
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub(super) enum LinksState {
+    /// This build does not take links from other apps.
+    Cannot,
+    /// Matty is the default browser.
+    Default,
+    /// Another app is, or no app is, by name.
+    Other { browser: Option<String> },
+}
+
+fn links_state(takes: bool, matty_default: bool, default: Option<String>) -> LinksState {
+    if !takes {
+        LinksState::Cannot
+    } else if matty_default {
+        LinksState::Default
+    } else {
+        LinksState::Other { browser: default }
+    }
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    /// #2458: the Links page has a line for every state of the system's
+    /// default browser, and sends to System Settings only while Matty is
+    /// not it.
+    #[test]
+    fn the_links_page_names_every_state_and_sends_to_settings_once() {
+        let line = |takes: bool, matty: bool, default: Option<&str>| {
+            links_state(takes, matty, default.map(str::to_owned))
+        };
+        assert_eq!(line(false, false, None), LinksState::Cannot);
+        assert_eq!(
+            line(false, true, None),
+            LinksState::Cannot,
+            "the build decides first"
+        );
+        assert_eq!(line(true, true, None), LinksState::Default);
+        assert_eq!(
+            line(true, false, Some("Safari")),
+            LinksState::Other {
+                browser: Some("Safari".to_owned())
+            }
+        );
+        assert_eq!(
+            line(true, false, None),
+            LinksState::Other { browser: None },
+            "no default browser named is a state of its own"
+        );
+    }
 
     fn server(pairs: &[(&str, &str, &str)]) -> Vec<Preference> {
         pairs
@@ -6037,6 +6219,36 @@ mod tests {
         assert_eq!(import("", issue), (String::new(), issue.into()));
     }
 
+    #[test]
+    fn the_sections_are_the_specs_in_order() {
+        let labels: Vec<_> = Section::ALL.iter().map(|s| s.label()).collect();
+        #[cfg(target_os = "macos")]
+        let expected = [
+            "General",
+            "Appearance",
+            "Messages",
+            "Links",
+            "Notifications",
+            "Servers",
+            "Keyboard",
+            "Advanced",
+        ];
+        // Elsewhere the system does not hand Matty links, so there is no
+        // Links page.
+        #[cfg(not(target_os = "macos"))]
+        let expected = [
+            "General",
+            "Appearance",
+            "Messages",
+            "Notifications",
+            "Servers",
+            "Keyboard",
+            "Advanced",
+        ];
+        assert_eq!(labels, expected);
+        assert_eq!(Section::default(), Section::General);
+    }
+
     /// Hosts the section list the way Preferences does, after a control
     /// that has focus first.
     struct Probe {
@@ -6103,6 +6315,9 @@ mod tests {
         };
         // Tab lands on the selected row; Down moves on and Enter opens it.
         assert_eq!(press("tab down enter"), Section::Appearance);
+        #[cfg(target_os = "macos")]
+        assert_eq!(press("down down enter"), Section::Links);
+        #[cfg(not(target_os = "macos"))]
         assert_eq!(press("down down enter"), Section::Notifications);
         // Up from the first row wraps to the last.
         assert_eq!(press("home up enter"), Section::Advanced);

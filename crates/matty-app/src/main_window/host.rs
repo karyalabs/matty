@@ -131,7 +131,7 @@ impl WindowHost for MainWindow {
 
     fn open_in_browser(&mut self, post_id: &str, cx: &mut Context<Self>) {
         match self.permalink(post_id) {
-            Some(link) => cx.open_url(&link),
+            Some(link) => crate::browser::open(&link, cx),
             None => self.push_error(
                 "Couldn't open the message. Try again once you're connected.",
                 cx,

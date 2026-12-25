@@ -29,7 +29,7 @@ const MAX_URL: usize = 7000;
 pub fn init(cx: &mut App) {
     cx.on_action(|_: &ReportProblem, cx| {
         let report = Report::collect(cx);
-        cx.open_url(&report.issue_url());
+        crate::browser::open(&report.issue_url(), cx);
     });
 }
 

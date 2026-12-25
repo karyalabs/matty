@@ -2130,7 +2130,7 @@ pub(crate) fn preview_box(
         .justify_between()
         .child(t!("format-preview"))
         .child(close);
-    let open = |url: &SharedString, _: &mut Window, cx: &mut App| cx.open_url(url);
+    let open = |url: &SharedString, _: &mut Window, cx: &mut App| crate::browser::open(url, cx);
     let body = crate::links::markdown_body(format!("{id}.body"), &text, &[], open, None, cx);
     Some(
         div()

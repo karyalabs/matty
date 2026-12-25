@@ -3598,7 +3598,7 @@ pub(crate) trait PostHost:
         let linked = LightboxItem::Link(url.clone());
         match items.iter().position(|item| *item == linked) {
             Some(index) => self.show_images(items, images, index, window, cx),
-            None => cx.open_url(&url),
+            None => crate::browser::open(&url, cx),
         }
     }
 
@@ -3742,7 +3742,7 @@ pub(crate) trait PostHost:
                     cx.write_to_clipboard(gpui_kit::ClipboardItem::new_string(address.clone()))
                 });
                 let open = item("open", t!("chan-open-in-browser"), LucideIcon::ExternalLink)
-                    .on_click(move |_, _, cx| cx.open_url(&page));
+                    .on_click(move |_, _, cx| crate::browser::open(&page, cx));
                 copy.into_iter().chain([copy_address, open]).collect()
             }
             Some(LightboxItem::Upload(_)) | None => Vec::new(),
@@ -3817,7 +3817,7 @@ pub(crate) trait PostHost:
                             t!("chan-open-in-browser"),
                             LucideIcon::ExternalLink,
                         )
-                        .on_click(move |_, _, cx| cx.open_url(&url)),
+                        .on_click(move |_, _, cx| crate::browser::open(&url, cx)),
                     ),
                 ]
             }

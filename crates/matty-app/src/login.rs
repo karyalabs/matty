@@ -785,7 +785,7 @@ impl LoginView {
                                 .variant(ButtonVariant::Link)
                                 .px(gpui_kit::px(0.))
                                 .label(t!("login-try-demo"))
-                                .on_click(|_, _, cx| cx.open_url(DEMO_URL)),
+                                .on_click(|_, _, cx| crate::browser::open(DEMO_URL, cx)),
                         ),
                 )
             })
@@ -903,7 +903,9 @@ impl LoginView {
                                         Button::new("login.forgot-password")
                                             .variant(ButtonVariant::Link)
                                             .size(ButtonSize::Xs)
-                                            .on_click(move |_, _, cx| cx.open_url(&url))
+                                            .on_click(move |_, _, cx| {
+                                                crate::browser::open(&url, cx)
+                                            })
                                             .label(t!("login-forgot-password")),
                                     )
                                 }),
@@ -960,7 +962,7 @@ impl LoginView {
                         Button::new("login.sign-up")
                             .variant(ButtonVariant::Link)
                             .size(ButtonSize::Xs)
-                            .on_click(move |_, _, cx| cx.open_url(&url))
+                            .on_click(move |_, _, cx| crate::browser::open(&url, cx))
                             .label(t!("login-sign-up")),
                     ),
             );

@@ -20,10 +20,33 @@ pub enum LinkTarget {
     User(String),
     /// A hashtag, without the `#`: a message search for it.
     Hashtag(String),
-    /// A post on this server: its channel, at the post.
+    /// A post on this server: its channel, at the post. Also the server's
+    /// redirect to it, `/_redirect/pl/{post_id}`, as notification emails
+    /// write it.
     Permalink {
         /// The post.
         post_id: String,
+    },
+    /// A group message by its people's usernames, as its URL names them
+    /// (`{team}/messages/ana__ben`): the conversation, created if need be.
+    GroupMessage {
+        /// The team.
+        team: String,
+        /// The people's usernames, in the URL's order.
+        users: Vec<String>,
+    },
+    /// The server's own page (`{server}`, with or without its slash):
+    /// the team on screen, at home.
+    ServerHome,
+    /// A team's home page (`{team}`): the team, at its default channel.
+    Home {
+        /// The team.
+        team: String,
+    },
+    /// A team's threads page (`{team}/threads`).
+    Threads {
+        /// The team.
+        team: String,
     },
     /// Add these people to the channel: the server's "did not get
     /// notified" message offers it (#1018).
@@ -85,17 +108,21 @@ fn entity_target(entity: &str) -> LinkTarget {
     }
 }
 
-/// Whether `url` is a post, channel or direct message page of `server`,
-/// whichever team it names: a link Matty can open once it shows that
-/// server (#206), whose teams it does not know until then.
+/// Whether `url` is a post, channel or direct message page of `server`
+/// or the server's own page, whichever team it names: a link Matty can
+/// open once it shows that server (#206), whose teams it does not know
+/// until then.
 pub fn opens_on(url: &str, server: &str) -> bool {
     server_target(url, server, None).is_some()
 }
 
 /// A link into this server's web app: `{server}/{team}/pl/{post_id}`,
-/// `{server}/{team}/channels/{name}` or `{server}/{team}/messages/@{user}`.
-/// With `teams`, a channel or direct message link opens only through one
-/// of them; with `None`, through any.
+/// `{server}/{team}/channels/{name}` or `{server}/{team}/messages/@{user}`,
+/// and the rest of its pages: the server's redirect to a post, a team's
+/// home and threads pages, a group message by its people, and the server's
+/// own page. With `teams`, they open only through one of them; with `None`,
+/// through any, save a team's home and threads pages, which look like any
+/// other page.
 fn server_target(url: &str, server: &str, teams: Option<&[&str]>) -> Option<LinkTarget> {
     let url = url::Url::parse(url).ok()?;
     let server = url::Url::parse(server).ok()?;
@@ -105,28 +132,77 @@ fn server_target(url: &str, server: &str, teams: Option<&[&str]>) -> Option<Link
     let base: Vec<&str> = server.path_segments()?.filter(|s| !s.is_empty()).collect();
     let segments: Vec<&str> = url.path_segments()?.filter(|s| !s.is_empty()).collect();
     let rest = segments.strip_prefix(base.as_slice())?;
-    let [team, kind, value] = rest else {
-        return None;
-    };
     let id_char = |c: char| c.is_ascii_alphanumeric() || matches!(c, '-' | '_');
     let id_like = |value: &str| !value.is_empty() && value.chars().all(id_char);
+    // The server's own redirect, as notification emails write it: the post
+    // alone, whichever team it is in.
+    if let ["_redirect", "pl", post_id] = rest
+        && id_like(post_id)
+    {
+        return Some(LinkTarget::Permalink {
+            post_id: (*post_id).to_owned(),
+        });
+    }
+    // The server's own page opens the team on screen, whichever team
+    // that is, so it needs no team names.
+    let [team, rest @ ..] = rest else {
+        return Some(LinkTarget::ServerHome);
+    };
+    let named = |teams: Option<&[&str]>| {
+        teams.is_some_and(|teams| teams.iter().any(|known| known.eq_ignore_ascii_case(team)))
+    };
+    // A post id names one post on the server, whichever team the link went
+    // through.
+    if let ["pl", post_id] = rest
+        && id_like(post_id)
+    {
+        return Some(LinkTarget::Permalink {
+            post_id: (*post_id).to_owned(),
+        });
+    }
+    // Every other page opens only through a team the user is in, once the
+    // teams are known. Without them (a link to another saved server, an
+    // address pasted at sign-in) only the shapes a post, channel or
+    // message page has count: a team's home page looks like any other page.
     let known =
         teams.is_none_or(|teams| teams.iter().any(|known| known.eq_ignore_ascii_case(team)));
-    match *kind {
-        // A post id names one post on the server, whichever team the link
-        // went through.
-        "pl" if id_like(value) => Some(LinkTarget::Permalink {
-            post_id: (*value).to_owned(),
+    match rest {
+        // A team's home page.
+        [] if named(teams) => Some(LinkTarget::Home {
+            team: (*team).to_owned(),
         }),
-        "channels" if known && id_like(value) => Some(LinkTarget::Channel {
-            team: Some((*team).to_owned()),
-            name: (*value).to_owned(),
+        // Its threads page.
+        ["threads"] if named(teams) => Some(LinkTarget::Threads {
+            team: (*team).to_owned(),
         }),
-        "messages" if known => {
-            let user = value.strip_prefix('@')?;
+        [kind, value] if known => {
             // Usernames, unlike channel names and post IDs, can contain dots.
-            (!user.is_empty() && user.chars().all(|c| id_char(c) || c == '.'))
-                .then(|| LinkTarget::User(user.to_owned()))
+            let username =
+                |name: &str| !name.is_empty() && name.chars().all(|c| id_char(c) || c == '.');
+            // A group message by its name, `ana__ben`, under either word the
+            // web app writes after it; a channel's name never has `__`.
+            let group = |value: &str| {
+                let users: Vec<String> = value.split("__").map(str::to_owned).collect();
+                (users.len() >= 2 && users.iter().all(|user| username(user))).then(|| {
+                    LinkTarget::GroupMessage {
+                        team: (*team).to_owned(),
+                        users,
+                    }
+                })
+            };
+            match *kind {
+                "channels" => group(value).or_else(|| {
+                    id_like(value).then(|| LinkTarget::Channel {
+                        team: Some((*team).to_owned()),
+                        name: (*value).to_owned(),
+                    })
+                }),
+                "messages" => match value.strip_prefix('@') {
+                    Some(user) => username(user).then(|| LinkTarget::User(user.to_owned())),
+                    None => group(value),
+                },
+                _ => None,
+            }
         }
         _ => None,
     }
@@ -406,7 +482,25 @@ mod tests {
             "https://chat.example.com:8443/matty/pl/abc",
             "https://chat.example.com/matty/pl/abc/extra",
             "https://chat.example.com/matty/pl/a%20b",
-            "https://chat.example.com/matty",
+            "https://chat.example.com/matty/messages/ana",
+            "https://chat.example.com/matty/messages/@",
+            "https://chat.example.com/elsewhere",
+            "https://chat.example.com/elsewhere/threads",
+            "https://chat.example.com/elsewhere/messages/ana__ben",
+            // Pages of the server that are not a conversation stay in the browser.
+            "https://chat.example.com/admin_console/user_management/users",
+            "https://chat.example.com/matty/boards",
+            "https://chat.example.com/matty/recaps",
+            "https://chat.example.com/matty/drafts",
+            "https://chat.example.com/matty/integrations",
+            "https://chat.example.com/matty/emoji",
+            "https://chat.example.com/plug/link-preview",
+            "https://chat.example.com/login",
+            "https://chat.example.com/login/sso",
+            "https://chat.example.com/signup",
+            "https://chat.example.com/_redirect/integrations/xyz",
+            "https://chat.example.com/help",
+            "https://chat.example.com/_popout",
             "mailto:ana@example.com",
         ] {
             assert_eq!(go(url), LinkTarget::External(url.into()), "{url}");
@@ -414,6 +508,106 @@ mod tests {
         // Signed out: no server to compare with.
         let link = "https://chat.example.com/matty/pl/abc";
         assert_eq!(route(link, None, TEAMS), LinkTarget::External(link.into()));
+    }
+    #[test]
+    fn every_web_app_shape() {
+        let post = "8xk4f1qjtbyzjm7ffwz3ipk3ya";
+        let permalink = |post: &str| LinkTarget::Permalink {
+            post_id: post.into(),
+        };
+        let group = |users: &[&str]| LinkTarget::GroupMessage {
+            team: "matty".into(),
+            users: users.iter().map(|user| (*user).to_owned()).collect(),
+        };
+        let table = [
+            // Notification emails write the server's redirect, not the post's page.
+            (format!("{SERVER}/_redirect/pl/{post}"), permalink(post)),
+            (format!("{SERVER}/matty/pl/{post}"), permalink(post)),
+            (
+                format!("{SERVER}/matty/pl/{post}?view=citation"),
+                permalink(post),
+            ),
+            (
+                format!("{SERVER}/matty/channels/reviews"),
+                LinkTarget::Channel {
+                    team: Some("matty".into()),
+                    name: "reviews".into(),
+                },
+            ),
+            (
+                format!("{SERVER}/matty/messages/@ana"),
+                LinkTarget::User("ana".into()),
+            ),
+            (
+                format!("{SERVER}/matty/messages/ana__ben"),
+                group(&["ana", "ben"]),
+            ),
+            (
+                format!("{SERVER}/matty/messages/ana__ben__cy.dot"),
+                group(&["ana", "ben", "cy.dot"]),
+            ),
+            // The same group message through the other word the web app writes.
+            (
+                format!("{SERVER}/matty/channels/ana__ben"),
+                group(&["ana", "ben"]),
+            ),
+            (
+                format!("{SERVER}/matty/channels/ana__ben__cy.dot"),
+                group(&["ana", "ben", "cy.dot"]),
+            ),
+            (
+                format!("{SERVER}/matty/threads"),
+                LinkTarget::Threads {
+                    team: "matty".into(),
+                },
+            ),
+            (
+                format!("{SERVER}/matty"),
+                LinkTarget::Home {
+                    team: "matty".into(),
+                },
+            ),
+            (
+                format!("{SERVER}/matty/"),
+                LinkTarget::Home {
+                    team: "matty".into(),
+                },
+            ),
+            // The server's own page, in both spellings and over both schemes.
+            (SERVER.to_owned(), LinkTarget::ServerHome),
+            (format!("{SERVER}/"), LinkTarget::ServerHome),
+        ];
+        for (url, target) in table {
+            assert_eq!(go(&url), target, "{url}");
+        }
+        // The server's own page needs no team names.
+        for url in [SERVER.to_owned(), format!("{SERVER}/")] {
+            assert!(opens_on(&url, SERVER), "{url}");
+        }
+        // Without the team names, as for a link to another saved server,
+        // only the shapes a post, channel or message page has are known;
+        // a team's home or threads page looks like any other page.
+        for url in [
+            format!("{SERVER}/_redirect/pl/{post}"),
+            format!("{SERVER}/matty/pl/{post}"),
+            format!("{SERVER}/matty/channels/reviews"),
+            format!("{SERVER}/matty/messages/@ana"),
+            format!("{SERVER}/matty/messages/ana__ben"),
+            format!("{SERVER}/matty/channels/ana__ben"),
+        ] {
+            assert!(opens_on(&url, SERVER), "{url}");
+        }
+        for url in [format!("{SERVER}/matty"), format!("{SERVER}/matty/threads")] {
+            assert!(!opens_on(&url, SERVER), "{url}");
+        }
+        // The same pages in a team the user is not in: the browser shows them.
+        for url in [
+            format!("{SERVER}/elsewhere"),
+            format!("{SERVER}/elsewhere/threads"),
+            format!("{SERVER}/elsewhere/messages/ana__ben"),
+        ] {
+            assert_eq!(go(&url), LinkTarget::External(url.clone()), "{url}");
+        }
     }
 
     #[test]

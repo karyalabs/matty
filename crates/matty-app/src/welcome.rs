@@ -35,7 +35,7 @@ pub const GUIDE_URL: &str = "https://karyalabs.dev/matty/guide/";
 
 /// Installs the app-wide handler of [`OpenGuide`], on every platform.
 pub fn init(cx: &mut App) {
-    cx.on_action(|_: &OpenGuide, cx| cx.open_url(GUIDE_URL));
+    cx.on_action(|_: &OpenGuide, cx| crate::browser::open(GUIDE_URL, cx));
 }
 
 pub struct WelcomeView {
@@ -158,7 +158,7 @@ impl Render for WelcomeView {
                     outline("welcome.guide", t!("welcome-guide")).on_click(cx.listener(
                         |this, _, window, cx| {
                             this.handle.close(window, cx);
-                            cx.open_url(GUIDE_URL);
+                            crate::browser::open(GUIDE_URL, cx);
                         },
                     )),
                 )

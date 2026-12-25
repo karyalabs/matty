@@ -11,6 +11,8 @@ site/.wrangler/
 
 # Recreated from the pinned upstream and patches/gpui.
 /vendor/gpui/
+# Written by scripts/macos-bundle --associated-host from the .in template.
+packaging/macos/entitlements.plist
 # Recreated from crates.io and patches/gpui-base.
 /vendor/gpui-base/
 # Recreated from crates.io and patches/syntect.

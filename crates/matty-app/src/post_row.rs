@@ -849,6 +849,14 @@ fn embeds<H: PostHost>(
                 this.jump_to_post(channel, post, cx)
             })
         }),
+        {
+            let link_view = view.clone();
+            move |url: &SharedString, _, cx| {
+                with(&link_view, cx, |this, cx| {
+                    this.open_post_link(url.clone(), cx)
+                })
+            }
+        },
         remove,
         (
             menus,

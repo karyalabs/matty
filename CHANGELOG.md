@@ -9,6 +9,26 @@ Fixed, Removed.
 
 ## [Unreleased]
 
+### Added
+
+- Links to the signed-in server open in Matty wherever they come from: a
+  message, an embed card, a profile field, or another app. Every page
+  shape the web app has works: a post, a channel, a direct message, a
+  group message (the one loaded, else the server's, else a new one with
+  those people), a team's home and threads, the server's own page, and the
+  `_redirect/pl` address notification emails carry. The server's other
+  pages stay in the browser. A bundle built with `MATTY_WEB_URLS=1`
+  registers http and https, so Matty can be made the default browser; a
+  build without it is the plain client. Open Settings → Links, click "Open
+  Default web browser settings…", and pick Matty under Default web browser,
+  at the bottom of Desktop & Dock. From then on a Mattermost link clicked in
+  Mail, a browser or any other app lands in Matty, and every other link
+  goes on to the browser chosen on that page. Sign-in's hand-off is read
+  over https too, so it ends in Matty without the browser first.
+  `MATTY_ASSOCIATED_HOST` adds Universal Links for a host, with
+  `MATTY_SIGN_IDENTITY`; the host serves
+  `packaging/macos/apple-app-site-association.json` (#2458).
+
 ## [1.3.2] - 2026-12-25
 
 Matty no longer freezes on code made to be slow to color, small pictures are sharp again, and the web app comes back when the browser's graphics crash. It is also much faster when you are in many channels or a message holds a big table.
