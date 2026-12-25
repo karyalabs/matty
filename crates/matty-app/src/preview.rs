@@ -912,7 +912,7 @@ pub fn dialog_answer(
             ];
             let query = lookup.query.to_lowercase();
             return Some(DialogChange::Options {
-                callback_id: lookup.callback_id.clone(),
+                number: lookup.number,
                 field: lookup.field.clone(),
                 query: lookup.query.clone(),
                 options: clusters
@@ -937,7 +937,7 @@ pub fn dialog_answer(
         matty_api::models::SubmitDialogResponse::default()
     };
     Some(DialogChange::Answered {
-        callback_id: submit.callback_id.clone(),
+        number: submit.number,
         cancelled: false,
         answer,
     })
