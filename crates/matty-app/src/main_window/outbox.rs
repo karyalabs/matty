@@ -99,7 +99,7 @@ impl MainWindow {
             .count()
     }
 
-    /// The conversation's name as the sidebar shows it, or "the channel".
+    /// The conversation's name as the sidebar shows it, or "A conversation".
     fn outbox_place(&self, channel: &str, cx: &App) -> SharedString {
         self.sidebar
             .read(cx)

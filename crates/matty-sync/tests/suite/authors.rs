@@ -64,3 +64,35 @@ async fn everyone_who_reacted_is_fetched_for_the_tooltip() {
     ids.sort_unstable();
     assert_eq!(ids, ["ada", "bo", "cy"]);
 }
+
+/// A failed lookup is made again the next time the person's posts show.
+#[tokio::test(flavor = "multi_thread")]
+async fn an_author_whose_lookup_failed_is_asked_for_again() {
+    let server = server().await;
+    on(&server, "GET", format!("users/{ME}/channels/c1/posts/unread"))
+        .instead(json!({
+            "order": ["p1"],
+            "posts": {
+                "p1": {"id": "p1", "channel_id": "c1", "user_id": "ada", "create_at": 1, "update_at": 1, "message": "one"}
+            }
+        }))
+        .await;
+    crate::common::request("POST", "users/ids")
+        .respond_with(wiremock::ResponseTemplate::new(500))
+        .up_to_n_times(1)
+        .with_priority(1)
+        .mount(&server)
+        .await;
+    on(&server, "POST", "users/ids")
+        .answer(json!([{"id": "ada", "username": "ada", "first_name": "Ada"}]))
+        .await;
+    let (sync, changes) = opened(&server);
+    let asked = async || crate::common::asked(&server, "/users/ids").await;
+    assert!(crate::common::until(asked).await);
+    tokio::time::sleep(std::time::Duration::from_millis(200)).await;
+    sync.send(Command::OpenChannel {
+        channel_id: "c1".into(),
+    });
+    let users = wait_for!(changes, ChangeSet::Users(users) => users);
+    assert_eq!(users[0].first_name, "Ada");
+}

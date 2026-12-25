@@ -185,6 +185,7 @@ integrations-description-text = Incoming webhooks post to a channel from other a
 integrations-hooks = Incoming webhooks
 integrations-commands = Slash commands
 integrations-loading = Loading…
+integrations-not-loaded = Some of the lists couldn't load. { $reason }
 integrations-no-hooks = No incoming webhooks yet.
 integrations-no-commands = No custom slash commands yet.
 integrations-untitled = Untitled webhook
