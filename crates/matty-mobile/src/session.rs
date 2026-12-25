@@ -428,6 +428,8 @@ fn open(
             typing: Vec::new(),
             found: Found::default(),
             archived: HashMap::new(),
+            burned: HashSet::new(),
+            next_burn: None,
             saved_posts: None,
             saved_asked: false,
             away: HashSet::new(),
@@ -1582,6 +1584,10 @@ struct State {
     archived: HashMap<String, Channel>,
     /// The messages the user saved, once asked for.
     saved_posts: Option<Arc<[Post]>>,
+    /// Burn-on-read messages whose time ran out, by id, and when the next
+    /// one's does.
+    burned: HashSet<String>,
+    next_burn: Option<i64>,
     saved_asked: bool,
     /// Open channels whose messages stop short of the newest.
     away: HashSet<String>,
@@ -3005,6 +3011,7 @@ impl State {
         }
         self.read_seen();
         activity |= self.keep_time();
+        self.keep_burns();
         events.extend(self.typing());
         if connection {
             events.push(CoreEvent::Connection {
@@ -3292,27 +3299,62 @@ impl State {
 
     /// Drops the texts of messages that are gone, once there are many.
     fn forget_drawn(&mut self) {
-        let drawn = self.drawn.get_mut();
-        if drawn.len() <= self.drawn_room {
+        if self.drawn.get_mut().len() <= self.drawn_room {
             return;
         }
+        let mut drawn = self.drawn.take();
+        let held: HashSet<&str> = self.held().map(|post| post.id.as_str()).collect();
+        drawn.retain(|id, _| held.contains(id.as_str()));
+        self.drawn_room = 2 * drawn.len() + 256;
+        self.drawn.replace(drawn);
+    }
+
+    /// Every message that something here can show.
+    fn held(&self) -> impl Iterator<Item = &Post> {
         let found = [&self.found.posts[..], &self.mentions.posts];
         let followed = [&self.followed.roots[..], &self.followed.newest];
         let listed = self
             .saved_posts
             .iter()
             .chain(self.pinned_posts.iter().map(|(_, posts)| posts));
-        let held: HashSet<&str> = (self.posts.values().chain(self.threads.values()))
+        (self.posts.values().chain(self.threads.values()))
             .chain(listed)
             .map(|posts| &posts[..])
             .chain(found)
             .chain(followed)
             .flatten()
             .chain(self.previews.values())
-            .map(|post| post.id.as_str())
-            .collect();
-        drawn.retain(|id, _| held.contains(id.as_str()));
-        self.drawn_room = 2 * drawn.len() + 256;
+    }
+
+    /// Drops the burn-on-read messages whose time ran out from the phone, and
+    /// waits for the next one, also when no screen shows it.
+    fn keep_burns(&mut self) {
+        let now = jiff::Timestamp::now().as_millisecond();
+        let mut over = HashSet::new();
+        let mut next = None;
+        for post in self.held() {
+            let Some(Burn::Revealed { expire_at }) = self.burn(post) else {
+                continue;
+            };
+            if expire_at > now {
+                next = Some(next.map_or(expire_at, |next: i64| next.min(expire_at)));
+            } else if !self.burned.contains(&post.id) {
+                over.insert(post.id.clone());
+            }
+        }
+        for post_id in over {
+            self.burned.insert(post_id.clone());
+            self.sync.send(Request::ForgetPost { post_id });
+        }
+        let before = std::mem::replace(&mut self.next_burn, next);
+        if let Some(next) = next.filter(|_| next != before) {
+            let wait = Duration::from_millis((next - now) as u64);
+            // As in `keep_time`, the phone can stop this for a while.
+            std::thread::spawn(move || {
+                std::thread::sleep(wait);
+                with_session(|session| session.send(Command::ShowCache));
+            });
+        }
     }
 
     fn not_moved(&self, error: String) -> Transfer {
@@ -3918,12 +3960,20 @@ impl State {
             .collect()
     }
 
-    /// What a message says on one line, without what only opening it shows.
+    /// What a message says on one line, without what only opening it shows or
+    /// what burned.
     fn words<'a>(&self, post: &'a Post) -> &'a str {
         match self.burn(post) {
             Some(Burn::Concealed) => "Burn-on-read message",
+            Some(Burn::Revealed { .. }) if self.is_burned(post) => "Burn-on-read message",
             _ => &post.message,
         }
+    }
+
+    /// Whether the time of a burn-on-read message that the user opened ran out.
+    fn is_burned(&self, post: &Post) -> bool {
+        matches!(self.burn(post), Some(Burn::Revealed { expire_at })
+            if expire_at <= jiff::Timestamp::now().as_millisecond())
     }
 
     fn burn(&self, post: &Post) -> Option<Burn> {
@@ -3968,6 +4018,9 @@ impl State {
     fn listed(&mut self, posts: &[Post]) -> Vec<ActivityRow> {
         let mut rows = Vec::new();
         for post in posts.iter().filter(|post| post.delete_at == 0) {
+            if self.is_burned(post) {
+                continue;
+            }
             if let Some(channel) = self.readable(&post.channel_id) {
                 rows.push(self.activity_row(ActivityKind::Message, post, channel, false));
             }
@@ -4297,6 +4350,9 @@ impl State {
         let mut line_placed = false;
         let now = jiff::Timestamp::now().as_millisecond();
         for post in posts {
+            if self.is_burned(post) {
+                continue;
+            }
             self.ask_avatar(&post.user_id);
             let mine = post.user_id == self.me.id;
             let private = is_ephemeral(post);

@@ -428,9 +428,10 @@ Future<void> closeThread({required String rootId}) =>
     RustLib.instance.api.crateApiActionsCloseThread(rootId: rootId);
 
 /// Sends a message, written in Markdown. `root_id` is the thread it replies
-/// to, or empty. With `burn` it is deleted some time after it is read, where
-/// the server has that. `file_ids` are what `upload` answered with. False when the
-/// open account is not the one with the key `account`.
+/// to, or empty. `file_ids` are what `upload` answered with. With `burn` it is
+/// deleted some time after it is read; a server that does not do that refuses
+/// it, so it never goes as one that stays. False when the open account is not
+/// the one with the key `account`.
 bool sendMessage({
   required String account,
   required String channelId,

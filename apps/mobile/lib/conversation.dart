@@ -23,6 +23,7 @@ import 'parts.dart';
 import 'priority.dart';
 import 'replies.dart';
 import 'src/rust/api/actions.dart' as rust;
+import 'src/rust/api/burn.dart' show burnsAfter;
 import 'src/rust/api/commands.dart' show isCommand;
 import 'src/rust/api/rows.dart';
 import 'src/rust/api/suggestions.dart' show Correction, Question, askBeforeSending;
@@ -528,6 +529,12 @@ class _ConversationState extends State<Conversation> with ForAccount {
   }
 
   bool _send(String message) {
+    final burn = !_isThread && _core.burning.contains(widget.channel.id);
+    // The server stopped doing it since it was chosen.
+    if (burn && burnsAfter(channelId: widget.channel.id) == null) {
+      _core.failures.add('This server no longer has burn-on-read. Turn it off to send this.');
+      return false;
+    }
     final sent = rust.sendMessage(
       account: account,
       channelId: widget.channel.id,
@@ -535,7 +542,7 @@ class _ConversationState extends State<Conversation> with ForAccount {
       message: message,
       fileIds: _core.takeAttached(widget.channel.id, widget.rootId),
       priority: _isThread ? null : _core.priorities[widget.channel.id],
-      burn: !_isThread && _core.burning.contains(widget.channel.id),
+      burn: burn,
     );
     // The session ended just now.
     if (!sent) return false;
