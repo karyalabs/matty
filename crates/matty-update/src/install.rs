@@ -108,14 +108,15 @@ pub fn stage(_archive: &Path) -> Result<PathBuf, UpdateError> {
     ))
 }
 
-/// Deletes everything in `dir`, the updates folder, that `staged` does not
-/// need: archives already unpacked and the updates before this one.
+/// Deletes the updates before this one from `dir`, the updates folder. It
+/// leaves `staged` and the archive it was unpacked from, which the next start
+/// needs if this one ends without a restart to update.
 pub fn keep_only(staged: &Path, dir: &Path) {
     let Ok(entries) = std::fs::read_dir(dir) else {
         return;
     };
     for path in entries.flatten().map(|entry| entry.path()) {
-        if staged.starts_with(&path) {
+        if staged.starts_with(&path) || staged.starts_with(path.with_extension("staged")) {
             continue;
         }
         let removed = if path.is_dir() {
@@ -126,6 +127,16 @@ pub fn keep_only(staged: &Path, dir: &Path) {
         if let Err(error) = removed {
             tracing::warn!(%error, "an old update could not be deleted");
         }
+    }
+}
+
+/// Deletes `dir`, the updates folder, once nothing in it is newer than this
+/// build, such as after the update it held.
+pub fn clear(dir: &Path) {
+    if let Err(error) = std::fs::remove_dir_all(dir)
+        && error.kind() != std::io::ErrorKind::NotFound
+    {
+        tracing::warn!(%error, "an old update could not be deleted");
     }
 }
 
@@ -153,6 +164,9 @@ pub fn install_and_relaunch(staged: &Path, bundle: &Path) -> Result<(), UpdateEr
         return Err(error.into());
     }
     let _ = std::fs::remove_dir_all(&old);
+    if let Some(unpacked) = staged.parent() {
+        let _ = std::fs::remove_file(unpacked.with_extension("zip"));
+    }
     Command::new("/bin/sh")
         .arg("-c")
         .arg(r#"while kill -0 "$1" 2>/dev/null; do sleep 0.2; done; exec /usr/bin/open "$2""#)
@@ -272,20 +286,24 @@ mod tests {
             names.sort();
             names
         };
-        // macOS: the unpacked bundle, and not the zip it came from.
+        // macOS: the unpacked bundle and the zip it came from.
         let app = updates.join("Matty-1.2.0.staged/Matty.app");
         std::fs::create_dir_all(&app).unwrap();
         std::fs::create_dir_all(updates.join("Matty-1.1.0.staged/Matty.app")).unwrap();
-        for name in ["Matty-1.1.0.zip", "Matty-1.2.0.zip"] {
+        for name in ["Matty-1.1.0.zip", "Matty-1.2.0.zip", "Matty-1.2.0.zip.part"] {
             std::fs::write(updates.join(name), b"zip").unwrap();
         }
         keep_only(&app, updates);
-        assert_eq!(left(), ["Matty-1.2.0.staged"]);
+        assert_eq!(left(), ["Matty-1.2.0.staged", "Matty-1.2.0.zip"]);
         assert!(app.is_dir());
         // Windows: the MSI installs as it is.
         let msi = updates.join("Matty-1.3.0.msi");
         std::fs::write(&msi, b"msi").unwrap();
         keep_only(&msi, updates);
         assert_eq!(left(), ["Matty-1.3.0.msi"]);
+        // Installed: nothing is left, and clearing again is fine.
+        clear(updates);
+        assert!(!updates.exists());
+        clear(updates);
     }
 }

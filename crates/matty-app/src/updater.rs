@@ -200,6 +200,11 @@ async fn check(
         return Ok(None);
     };
     let Some(update) = found.map_err(|error| error.to_string())? else {
+        if staged.is_none() {
+            cx.background_executor()
+                .spawn(async move { matty_update::install::clear(&dir) })
+                .await;
+        }
         return Ok(Some(Outcome::UpToDate));
     };
     if staged.as_ref() == Some(&update.version) {
