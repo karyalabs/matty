@@ -153,6 +153,8 @@ Cloudflare compresses files by itself, but only as well as it can while
 answering (9.2 MB), so `worker.js` answers for the app's own files
 (`matty-web*`) and sends the copy `compress.mjs` made. A browser that doesn't
 take Brotli, or a deploy without the copies, gets the plain file.
+`scripts/web package` makes the same copies for people who host their own
+([self-hosting.md](self-hosting.md)), and the Docker image's nginx sends them.
 
 ## Performance
 
