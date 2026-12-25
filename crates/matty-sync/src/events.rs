@@ -619,10 +619,7 @@ pub(crate) fn touch_channel(
 
 /// Whether a preference shows or hides a direct or group conversation.
 fn shows_conversation(preference: &matty_api::models::Preference) -> bool {
-    matches!(
-        preference.category.as_str(),
-        "direct_channel_show" | "group_channel_show"
-    )
+    sidebar::shows_conversation(&preference.category)
 }
 
 /// Asks for the categories of the teams where a favorite changed: the server

@@ -1,5 +1,6 @@
 //! Opening a database: where it lives, connection settings and migration.
 
+use std::cell::RefCell;
 use std::path::{Path, PathBuf};
 use std::time::Duration;
 
@@ -7,6 +8,8 @@ use rusqlite::{Connection, Transaction, TransactionBehavior};
 
 use crate::Result;
 use crate::migrations::{LATEST_VERSION, migrate_to};
+use crate::sidebar::{MutedMentions, SidebarAndClosed, TeamWithUnreads, UnreadMode};
+use crate::sidebar_cache::SidebarCache;
 
 /// How long a connection waits for another's write lock before failing.
 pub const BUSY_TIMEOUT: Duration = Duration::from_secs(5);
@@ -16,6 +19,7 @@ pub const BUSY_TIMEOUT: Duration = Duration::from_secs(5);
 #[derive(Debug)]
 pub struct Store {
     conn: Connection,
+    sidebars: RefCell<SidebarCache>,
 }
 
 impl Store {
@@ -72,7 +76,11 @@ impl Store {
              PRAGMA cache_size = -4000;",
         )?;
         migrate_to(&mut conn, version)?;
-        Ok(Self { conn })
+        // rusqlite keeps 16, and one new post runs more than that: each was
+        // compiled again for the next post.
+        conn.set_prepared_statement_cache_capacity(128);
+        let sidebars = RefCell::new(SidebarCache::new(&mut conn)?);
+        Ok(Self { conn, sidebars })
     }
 
     /// The underlying connection.
@@ -83,6 +91,36 @@ impl Store {
     /// The underlying connection, for transactions.
     pub fn conn_mut(&mut self) -> &mut Connection {
         &mut self.conn
+    }
+
+    /// What [`sidebar_and_closed`](crate::sidebar::sidebar_and_closed)
+    /// answers, reading only the channels that changed since the last call.
+    pub fn sidebar_and_closed(
+        &self,
+        team_id: &str,
+        user_id: &str,
+        mode: UnreadMode,
+    ) -> Result<SidebarAndClosed> {
+        let mut sidebars = self.sidebars.borrow_mut();
+        sidebars.sidebar_and_closed(&self.conn, team_id, user_id, mode)
+    }
+
+    /// What [`teams_with_unreads`](crate::sidebar::teams_with_unreads)
+    /// answers, read as [`Store::sidebar_and_closed`] is.
+    pub fn teams_with_unreads(
+        &self,
+        user_id: &str,
+        mode: UnreadMode,
+    ) -> Result<Vec<TeamWithUnreads>> {
+        let mut sidebars = self.sidebars.borrow_mut();
+        sidebars.teams_with_unreads(&self.conn, user_id, mode)
+    }
+
+    /// The channels the user muted, by their membership or their category,
+    /// that have unread mentions, read as [`Store::sidebar_and_closed`] is.
+    pub fn muted_mentions(&self, user_id: &str, mode: UnreadMode) -> Result<Vec<MutedMentions>> {
+        let mut sidebars = self.sidebars.borrow_mut();
+        sidebars.muted_mentions(&self.conn, user_id, mode)
     }
 
     /// A transaction that takes the write lock as it begins, waiting up to

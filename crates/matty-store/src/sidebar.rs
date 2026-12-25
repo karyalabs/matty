@@ -6,10 +6,12 @@
 //! the latest values. Callers group writes in a transaction; each function
 //! takes a [`Connection`], which a `Transaction` derefs to.
 
+use std::collections::{HashMap, HashSet};
+
 use matty_api::models::{
     Channel, ChannelMember, Emoji, Preference, SidebarCategories, SidebarCategory, Team, User,
 };
-use rusqlite::{Connection, OptionalExtension as _, params};
+use rusqlite::{Connection, OptionalExtension as _, Row, params, params_from_iter};
 
 use crate::{Result, json};
 
@@ -557,7 +559,7 @@ pub fn total_unreads<'a>(
     sections: impl IntoIterator<Item = &'a SidebarSection>,
     count_wide: bool,
 ) -> (usize, bool) {
-    let mut seen = std::collections::HashSet::new();
+    let mut seen = HashSet::new();
     let mut mentions = 0;
     let mut unread = false;
     // Direct messages show in every team's sidebar; each counts once. A
@@ -577,7 +579,8 @@ pub fn total_unreads<'a>(
     (mentions, unread || mentions > 0)
 }
 
-const SNAPSHOT: &str = "
+/// Sidebar rows for the user `?2`, one per category and channel.
+const ROWS: &str = "
     SELECT cat.id, cat.kind, cat.display_name, cat.sorting, cat.collapsed, cat.muted,
            ch.id, ch.kind, ch.name, ch.display_name, ch.last_post_at,
            ch.total_msg_count, ch.total_msg_count_root,
@@ -606,9 +609,7 @@ const SNAPSHOT: &str = "
                     THEN substr(ch.name, length(?2) + 3)
                 ELSE substr(ch.name, 1, instr(ch.name, '__') - 1)
             END))
-        OR (ch.kind = 'G' AND p.category = 'group_channel_show' AND p.name = ch.id)
-    WHERE cat.team_id = ?1
-    ORDER BY cat.sort_order, cat.id, cc.sort_order";
+        OR (ch.kind = 'G' AND p.category = 'group_channel_show' AND p.name = ch.id)";
 
 #[derive(Default, serde::Deserialize)]
 struct ChannelMeta {
@@ -633,6 +634,12 @@ pub fn show_preference(
     }
 }
 
+/// Whether a preference of `category` shows or hides a direct or group
+/// conversation, as [`show_preference`] names it.
+pub fn shows_conversation(category: &str) -> bool {
+    matches!(category, "direct_channel_show" | "group_channel_show")
+}
+
 /// The other person in a direct channel named `a__b`.
 fn dm_partner(name: &str, me: &str) -> Option<String> {
     let (first, second) = name.split_once("__")?;
@@ -650,6 +657,9 @@ pub fn sidebar_snapshot(
     Ok(sidebar_and_closed(conn, team_id, user_id, mode)?.0)
 }
 
+/// A team's sidebar, and the conversations it leaves out.
+pub type SidebarAndClosed = (Vec<SidebarSection>, Vec<SidebarChannel>);
+
 /// The team's sidebar as [`sidebar_snapshot`] gives it, and the direct and
 /// group conversations it leaves out because the user closed them.
 pub fn sidebar_and_closed(
@@ -657,8 +667,10 @@ pub fn sidebar_and_closed(
     team_id: &str,
     user_id: &str,
     mode: UnreadMode,
-) -> Result<(Vec<SidebarSection>, Vec<SidebarChannel>)> {
-    let mut statement = conn.prepare_cached(SNAPSHOT)?;
+) -> Result<SidebarAndClosed> {
+    let mut statement = conn.prepare_cached(&format!(
+        "{ROWS} WHERE cat.team_id = ?1 ORDER BY cat.sort_order, cat.id, cc.sort_order"
+    ))?;
     let mut rows = statement.query(params![team_id, user_id])?;
     let mut sections: Vec<SidebarSection> = Vec::new();
     let mut closed = Vec::new();
@@ -678,87 +690,122 @@ pub fn sidebar_and_closed(
         let Some(section) = sections.last_mut() else {
             continue;
         };
-        let Some(channel_id) = row.get::<_, Option<String>>(6)? else {
-            continue;
-        };
-        // Not a member (left, or not loaded yet): not in the sidebar.
-        let Some(msg_count) = row.get::<_, Option<i64>>(13)? else {
-            continue;
-        };
-        let kind: String = row.get(7)?;
-        let name: String = row.get(8)?;
-        let data: String = row.get(24)?;
-        let meta: ChannelMeta = serde_json::from_str(&data).unwrap_or_default();
-        let channel = Channel {
-            total_msg_count: row.get(11)?,
-            total_msg_count_root: row.get(12)?,
-            ..Channel::default()
-        };
-        let notify_props: String = row.get(18)?;
-        let member = ChannelMember {
-            msg_count,
-            mention_count: row.get(14)?,
-            msg_count_root: row.get(15)?,
-            mention_count_root: row.get(16)?,
-            urgent_mention_count: row.get(17)?,
-            notify_props: serde_json::from_str(&notify_props).unwrap_or_default(),
-            ..ChannelMember::default()
-        };
-        let unreads = unreads(&channel, &member, mode);
-        let muted = section.muted || member.is_muted();
-        // Closed by the user, until they open it again. As in Mattermost, it
-        // shows while it is unread all the same.
-        let shows_unread = unreads.mentions > 0 || (!muted && unreads.messages > 0);
-        let hidden = row.get::<_, Option<String>>(28)?.as_deref() == Some("false") && !shows_unread;
-        let dm_user_id = (kind == "D").then(|| dm_partner(&name, user_id)).flatten();
-        let username = row.get::<_, Option<String>>(19)?;
-        let dm_user = match (&dm_user_id, &username) {
-            (Some(id), Some(username)) => Some(User {
-                id: id.clone(),
-                username: username.clone(),
-                first_name: row.get(20)?,
-                last_name: row.get(21)?,
-                nickname: row.get(22)?,
-                // The quick switcher tags a bot's direct message.
-                is_bot: row.get(26)?,
-                // A deactivated person's conversation hides once read.
-                delete_at: row.get(27)?,
-                ..User::default()
-            }),
-            _ => None,
-        };
-        let display_name = match username {
-            Some(username) => username,
-            None => row.get(9)?,
-        };
-        let last_post_at: i64 = row.get(10)?;
-        let newest = match mode {
-            UnreadMode::CollapsedThreads => row.get(23)?,
-            UnreadMode::AllPosts => last_post_at,
-        };
-        let created = meta.create_at.unwrap_or(0);
-        let list = if hidden {
-            &mut closed
-        } else {
-            &mut section.channels
-        };
-        list.push(SidebarChannel {
-            id: channel_id,
-            muted,
-            unreads,
-            kind,
-            name,
-            display_name,
-            dm_user_id,
-            dm_user,
-            last_post_at,
-            active_at: newest.max(created),
-            last_viewed_at: row.get(25)?,
-            shared: meta.shared.unwrap_or(false),
-            purpose: meta.purpose.unwrap_or_default(),
-        });
+        match sidebar_channel(row, user_id, mode)? {
+            Some((channel, false)) => section.channels.push(channel),
+            Some((channel, true)) => closed.push(channel),
+            None => {}
+        }
     }
     Ok((sections, closed))
+}
+
+/// One channel's row in every category that has it, by category id, and
+/// whether the user closed it: what [`sidebar_and_closed`] reads for it in
+/// each team.
+pub(crate) fn channel_rows(
+    conn: &Connection,
+    channel_id: &str,
+    user_id: &str,
+    mode: UnreadMode,
+) -> Result<HashMap<String, (SidebarChannel, bool)>> {
+    // The categories by id, or SQLite looks for the channel in every one.
+    let mut statement = conn.prepare_cached(&format!(
+        "{ROWS} WHERE cc.channel_id = ?1
+             AND cat.id IN (SELECT category_id FROM category_channels WHERE channel_id = ?1)"
+    ))?;
+    let mut rows = statement.query([channel_id, user_id])?;
+    let mut found = HashMap::new();
+    while let Some(row) = rows.next()? {
+        if let Some(channel) = sidebar_channel(row, user_id, mode)? {
+            found.insert(row.get(0)?, channel);
+        }
+    }
+    Ok(found)
+}
+
+/// The channel in a row of [`ROWS`], and whether the sidebar leaves it out
+/// because the user closed it; `None` when the user has no such channel.
+fn sidebar_channel(
+    row: &Row<'_>,
+    user_id: &str,
+    mode: UnreadMode,
+) -> rusqlite::Result<Option<(SidebarChannel, bool)>> {
+    let Some(channel_id) = row.get::<_, Option<String>>(6)? else {
+        return Ok(None);
+    };
+    // Not a member (left, or not loaded yet): not in the sidebar.
+    let Some(msg_count) = row.get::<_, Option<i64>>(13)? else {
+        return Ok(None);
+    };
+    let kind: String = row.get(7)?;
+    let name: String = row.get(8)?;
+    let data: String = row.get(24)?;
+    let meta: ChannelMeta = serde_json::from_str(&data).unwrap_or_default();
+    let channel = Channel {
+        total_msg_count: row.get(11)?,
+        total_msg_count_root: row.get(12)?,
+        ..Channel::default()
+    };
+    let notify_props: String = row.get(18)?;
+    let member = ChannelMember {
+        msg_count,
+        mention_count: row.get(14)?,
+        msg_count_root: row.get(15)?,
+        mention_count_root: row.get(16)?,
+        urgent_mention_count: row.get(17)?,
+        notify_props: serde_json::from_str(&notify_props).unwrap_or_default(),
+        ..ChannelMember::default()
+    };
+    let unreads = unreads(&channel, &member, mode);
+    let category_muted: bool = row.get(5)?;
+    let muted = category_muted || member.is_muted();
+    // Closed by the user, until they open it again. As in Mattermost, it
+    // shows while it is unread all the same.
+    let shows_unread = unreads.mentions > 0 || (!muted && unreads.messages > 0);
+    let hidden = row.get::<_, Option<String>>(28)?.as_deref() == Some("false") && !shows_unread;
+    let dm_user_id = (kind == "D").then(|| dm_partner(&name, user_id)).flatten();
+    let username = row.get::<_, Option<String>>(19)?;
+    let dm_user = match (&dm_user_id, &username) {
+        (Some(id), Some(username)) => Some(User {
+            id: id.clone(),
+            username: username.clone(),
+            first_name: row.get(20)?,
+            last_name: row.get(21)?,
+            nickname: row.get(22)?,
+            // The quick switcher tags a bot's direct message.
+            is_bot: row.get(26)?,
+            // A deactivated person's conversation hides once read.
+            delete_at: row.get(27)?,
+            ..User::default()
+        }),
+        _ => None,
+    };
+    let display_name = match username {
+        Some(username) => username,
+        None => row.get(9)?,
+    };
+    let last_post_at: i64 = row.get(10)?;
+    let newest = match mode {
+        UnreadMode::CollapsedThreads => row.get(23)?,
+        UnreadMode::AllPosts => last_post_at,
+    };
+    let created = meta.create_at.unwrap_or(0);
+    let channel = SidebarChannel {
+        id: channel_id,
+        muted,
+        unreads,
+        kind,
+        name,
+        display_name,
+        dm_user_id,
+        dm_user,
+        last_post_at,
+        active_at: newest.max(created),
+        last_viewed_at: row.get(25)?,
+        shared: meta.shared.unwrap_or(false),
+        purpose: meta.purpose.unwrap_or_default(),
+    };
+    Ok(Some((channel, hidden)))
 }
 
 /// A team in the rail with its badge.
@@ -794,6 +841,70 @@ pub fn teams_with_unreads(
     user_id: &str,
     mode: UnreadMode,
 ) -> Result<Vec<TeamWithUnreads>> {
+    let counts = team_counts(conn, user_id, mode, None)?;
+    teams_with_counts(conn, user_id, mode, counts.values())
+}
+
+/// What a channel adds to its team in the rail.
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub(crate) struct TeamCount {
+    team_id: String,
+    /// It has unread messages and its membership does not mute it.
+    unread: bool,
+    mentions: i64,
+}
+
+/// What each of the user's team channels, or only `channel_id`, adds to its
+/// team in the rail.
+pub(crate) fn team_counts(
+    conn: &Connection,
+    user_id: &str,
+    mode: UnreadMode,
+    channel_id: Option<&str>,
+) -> Result<HashMap<String, TeamCount>> {
+    let only = channel_id.map_or("", |_| "AND ch.id = ?2");
+    let mut channels = conn.prepare_cached(&format!(
+        "SELECT ch.team_id, ch.total_msg_count, ch.total_msg_count_root,
+                m.msg_count, m.mention_count, m.msg_count_root, m.mention_count_root,
+                m.notify_props, ch.id
+         FROM channels ch JOIN channel_members m ON m.channel_id = ch.id AND m.user_id = ?1
+         WHERE ch.delete_at = 0 AND ch.team_id != '' {only}"
+    ))?;
+    let mut rows = channels.query(params_from_iter([user_id].into_iter().chain(channel_id)))?;
+    let mut counts = HashMap::new();
+    while let Some(row) = rows.next()? {
+        let channel = Channel {
+            total_msg_count: row.get(1)?,
+            total_msg_count_root: row.get(2)?,
+            ..Channel::default()
+        };
+        let notify_props: String = row.get(7)?;
+        let member = ChannelMember {
+            msg_count: row.get(3)?,
+            mention_count: row.get(4)?,
+            msg_count_root: row.get(5)?,
+            mention_count_root: row.get(6)?,
+            notify_props: serde_json::from_str(&notify_props).unwrap_or_default(),
+            ..ChannelMember::default()
+        };
+        let unreads = unreads(&channel, &member, mode);
+        let count = TeamCount {
+            team_id: row.get(0)?,
+            unread: unreads.messages > 0 && !member.is_muted(),
+            mentions: unreads.mentions,
+        };
+        counts.insert(row.get(8)?, count);
+    }
+    Ok(counts)
+}
+
+/// Every team in rail order, with `counts` and its followed threads added up.
+pub(crate) fn teams_with_counts<'a>(
+    conn: &Connection,
+    user_id: &str,
+    mode: UnreadMode,
+    counts: impl Iterator<Item = &'a TeamCount>,
+) -> Result<Vec<TeamWithUnreads>> {
     let mut teams = conn.prepare_cached(
         "SELECT id, name, display_name, data FROM teams WHERE delete_at = 0
          ORDER BY sort_order IS NULL, sort_order, display_name COLLATE NOCASE, id",
@@ -817,46 +928,24 @@ pub fn teams_with_unreads(
         })?
         .collect::<rusqlite::Result<_>>()?;
 
-    let mut channels = conn.prepare_cached(
-        "SELECT ch.team_id, ch.total_msg_count, ch.total_msg_count_root,
-                m.msg_count, m.mention_count, m.msg_count_root, m.mention_count_root,
-                m.notify_props
-         FROM channels ch JOIN channel_members m ON m.channel_id = ch.id AND m.user_id = ?1
-         WHERE ch.delete_at = 0 AND ch.team_id != ''",
-    )?;
-    let mut rows = channels.query([user_id])?;
-    while let Some(row) = rows.next()? {
-        let team_id: String = row.get(0)?;
-        let Some(team) = result.iter_mut().find(|team| team.id == team_id) else {
-            continue;
-        };
-        let channel = Channel {
-            total_msg_count: row.get(1)?,
-            total_msg_count_root: row.get(2)?,
-            ..Channel::default()
-        };
-        let notify_props: String = row.get(7)?;
-        let member = ChannelMember {
-            msg_count: row.get(3)?,
-            mention_count: row.get(4)?,
-            msg_count_root: row.get(5)?,
-            mention_count_root: row.get(6)?,
-            notify_props: serde_json::from_str(&notify_props).unwrap_or_default(),
-            ..ChannelMember::default()
-        };
-        let unread = unreads(&channel, &member, mode);
-        team.mentions += unread.mentions;
-        team.has_unreads |= unread.messages > 0 && !member.is_muted();
+    for count in counts {
+        if let Some(team) = result.iter_mut().find(|team| team.id == count.team_id) {
+            team.mentions += count.mentions;
+            team.has_unreads |= count.unread;
+        }
     }
     // With Collapsed Reply Threads, replies count in followed threads, not
     // in channels: the webapp's team badge adds their mentions, and an
     // unread thread makes the team unread. Threads in direct messages
     // belong to no team, as on the server.
     if mode == UnreadMode::CollapsedThreads {
+        // CROSS JOIN keeps SQLite to this order: from the few unread threads,
+        // not from every channel.
         let mut threads = conn.prepare_cached(
             "SELECT th.team_id, SUM(th.unread_mentions), MAX(th.unread_replies > 0)
-             FROM threads th JOIN channels ch ON ch.id = th.channel_id AND ch.team_id = th.team_id
-             JOIN channel_members m ON m.channel_id = ch.id AND m.user_id = ?1
+             FROM threads th
+             CROSS JOIN channels ch ON ch.id = th.channel_id AND ch.team_id = th.team_id
+             CROSS JOIN channel_members m ON m.channel_id = ch.id AND m.user_id = ?1
              WHERE th.is_following = 1 AND th.delete_at = 0 AND ch.delete_at = 0
                AND (th.unread_replies > 0 OR th.unread_mentions > 0)
              GROUP BY th.team_id",
@@ -886,16 +975,18 @@ pub struct MutedMentions {
     /// When the user last read it: the unread posts are newer.
     pub last_viewed_at: i64,
     /// The user's notification preferences in it.
-    pub notify_props: std::collections::HashMap<String, String>,
+    pub notify_props: HashMap<String, String>,
 }
 
 /// The channels the user muted, by their membership or their category,
-/// that have unread mentions.
-pub fn muted_mentions(
+/// that have unread mentions; only `channel_id`, when given.
+pub(crate) fn muted_mentions(
     conn: &Connection,
     user_id: &str,
     mode: UnreadMode,
+    channel_id: Option<&str>,
 ) -> Result<Vec<MutedMentions>> {
+    let only = channel_id.map_or("", |_| "AND ch.id = ?2");
     let mentions = match mode {
         UnreadMode::CollapsedThreads => "m.mention_count_root",
         UnreadMode::AllPosts => "m.mention_count",
@@ -905,21 +996,24 @@ pub fn muted_mentions(
          FROM channels ch JOIN channel_members m ON m.channel_id = ch.id AND m.user_id = ?1
          WHERE ch.delete_at = 0 AND {mentions} > 0
            AND (json_extract(m.notify_props, '$.mark_unread') = 'mention'
-                OR ch.id IN (SELECT cc.channel_id FROM category_channels cc
-                             JOIN categories cat ON cat.id = cc.category_id
-                             WHERE cat.muted = 1))"
+                OR EXISTS (SELECT 1 FROM category_channels cc
+                           JOIN categories cat ON cat.id = cc.category_id
+                           WHERE cc.channel_id = ch.id AND cat.muted = 1)) {only}"
     ))?;
     let muted = statement
-        .query_map([user_id], |row| {
-            let notify_props: String = row.get(4)?;
-            Ok(MutedMentions {
-                channel_id: row.get(0)?,
-                team_id: row.get(1)?,
-                mentions: row.get(2)?,
-                last_viewed_at: row.get(3)?,
-                notify_props: serde_json::from_str(&notify_props).unwrap_or_default(),
-            })
-        })?
+        .query_map(
+            params_from_iter([user_id].into_iter().chain(channel_id)),
+            |row| {
+                let notify_props: String = row.get(4)?;
+                Ok(MutedMentions {
+                    channel_id: row.get(0)?,
+                    team_id: row.get(1)?,
+                    mentions: row.get(2)?,
+                    last_viewed_at: row.get(3)?,
+                    notify_props: serde_json::from_str(&notify_props).unwrap_or_default(),
+                })
+            },
+        )?
         .collect::<rusqlite::Result<_>>()?;
     Ok(muted)
 }

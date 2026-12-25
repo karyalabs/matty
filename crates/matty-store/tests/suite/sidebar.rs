@@ -893,7 +893,7 @@ fn muted_channels_with_mentions_list_their_unread_posts() {
     noisy.last_viewed_at = 100;
     noisy.notify_props = HashMap::from([("mark_unread".into(), "mention".into())]);
     sidebar::upsert_channel_members(conn, &[noisy]).unwrap();
-    let muted = sidebar::muted_mentions(conn, ME, UnreadMode::AllPosts).unwrap();
+    let muted = store.muted_mentions(ME, UnreadMode::AllPosts).unwrap();
     assert_eq!(
         muted
             .iter()

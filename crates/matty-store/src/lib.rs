@@ -12,6 +12,7 @@ mod open;
 pub mod outbox;
 pub mod posts;
 pub mod sidebar;
+mod sidebar_cache;
 
 pub use migrations::{LATEST_VERSION, schema_version};
 pub use open::{

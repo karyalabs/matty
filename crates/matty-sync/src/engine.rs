@@ -4640,7 +4640,7 @@ impl Engine {
             let split = if teams.is_empty() && !unreads {
                 muted::Split::default()
             } else {
-                let split = split_muted(conn, user_id, mode, &self.muted_posts);
+                let split = split_muted(&self.store, user_id, mode, &self.muted_posts);
                 // A channel read since needs its fetched posts no longer.
                 self.muted_posts
                     .retain(|channel_id, _| split.channels.contains(channel_id));
@@ -4651,7 +4651,7 @@ impl Engine {
                 unexplained = muted::to_fetch(&split, &mut self.muted_tried);
             }
             for team_id in teams {
-                match sidebar::sidebar_and_closed(conn, &team_id, user_id, mode) {
+                match self.store.sidebar_and_closed(&team_id, user_id, mode) {
                     Ok((mut sections, closed)) => {
                         for channel in sections.iter_mut().flat_map(|s| s.channels.iter_mut()) {
                             channel.unreads.wide_mentions = split.wide_in(&channel.id);
@@ -4689,7 +4689,7 @@ impl Engine {
             }
             // A thread's unread state moves its team's badge too.
             if unreads {
-                match sidebar::teams_with_unreads(conn, user_id, mode) {
+                match self.store.teams_with_unreads(user_id, mode) {
                     Ok(mut teams) => {
                         for team in &mut teams {
                             team.wide_mentions = split.wide_in_team(&team.id);
@@ -5552,11 +5552,12 @@ fn react_locally(
 /// The channel-wide mentions in the user's muted channels; none when the
 /// user or the store cannot say.
 fn split_muted(
-    conn: &Db,
+    store: &Store,
     user_id: &str,
     mode: UnreadMode,
     fetched: &HashMap<String, Vec<Post>>,
 ) -> muted::Split {
+    let conn = store.conn();
     let me = match sidebar::users(conn, &[user_id.to_owned()]) {
         Ok(mut users) if !users.is_empty() => users.swap_remove(0),
         Ok(_) => return muted::Split::default(),
@@ -5565,10 +5566,13 @@ fn split_muted(
             return muted::Split::default();
         }
     };
-    muted::split(conn, &me, mode, fetched).unwrap_or_else(|error| {
-        tracing::error!(%error, "could not read muted channels' mentions");
-        muted::Split::default()
-    })
+    store
+        .muted_mentions(user_id, mode)
+        .and_then(|channels| muted::split(conn, &me, mode, channels, fetched))
+        .unwrap_or_else(|error| {
+            tracing::error!(%error, "could not read muted channels' mentions");
+            muted::Split::default()
+        })
 }
 
 pub(crate) fn cached_crt(conn: &Db) -> Result<bool, StoreError> {
@@ -6368,7 +6372,12 @@ mod tests {
             cursor
         );
         // Counting goes by the store's copies: neither still says @here.
-        let split = split_muted(conn, "me", UnreadMode::AllPosts, &engine.muted_posts);
+        let split = split_muted(
+            &engine.store,
+            "me",
+            UnreadMode::AllPosts,
+            &engine.muted_posts,
+        );
         assert_eq!(split.wide_in("c1"), 0);
     }
 
