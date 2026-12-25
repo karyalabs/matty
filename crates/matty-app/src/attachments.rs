@@ -13,6 +13,7 @@ use gpui_kit::{
     StatefulInteractiveElement as _, Styled as _, Window, div,
 };
 
+use crate::decoded_images::{self, Fit};
 use crate::style::{self, TypeStyleExt as _, col, glyph, id, muted_icon};
 use crate::t;
 pub use crate::ui::attachment::AttachmentStatus;
@@ -251,7 +252,7 @@ impl Upload {
 
     /// The image to show as a thumbnail, when the file is one.
     pub fn image(&self) -> Option<ImageSource> {
-        thumbnail(&self.name, &self.source)
+        picture(&self.name, &self.source, Fit::Chip)
     }
 
     /// The file for the lightbox: the whole picture for an image, and a
@@ -264,12 +265,7 @@ impl Upload {
 
     /// The whole picture when the image source is available locally.
     fn lightbox_picture(&self) -> Option<LightboxImage> {
-        use crate::decoded_images::{Fit, source};
-        let full = match &self.source {
-            UploadSource::Image(image) => source(image, Fit::Full),
-            UploadSource::Picked(file) => source(file.image.as_ref()?, Fit::Full),
-            UploadSource::Path(_) => self.image()?,
-        };
+        let full = picture(&self.name, &self.source, Fit::Full)?;
         Some(LightboxImage::new(full, self.name.clone()))
     }
 
@@ -809,7 +805,7 @@ impl PostFile {
     pub fn image(&self) -> Option<ImageSource> {
         self.preview
             .as_ref()
-            .and_then(|source| thumbnail(&self.name, source))
+            .and_then(|source| picture(&self.name, source, Fit::Tile))
     }
 
     /// How the file shows under its post: an image thumbnail, an image
@@ -818,7 +814,7 @@ impl PostFile {
         // Bytes that came but would not decode show as missing too, once
         // there is nothing else to try.
         if let Some(UploadSource::Image(image)) = &self.preview {
-            use crate::decoded_images::{Decoded, Fit, decoded};
+            use crate::decoded_images::{Decoded, decoded};
             match decoded(image, Fit::Tile) {
                 Decoded::Fine => {}
                 Decoded::FallingBack if !self.missing => {}
@@ -1301,7 +1297,7 @@ pub fn sharpen_lightbox(lightbox: &Entity<LightboxState>, window: &Window, cx: &
         f32::from(drawn.width) * scale,
         f32::from(drawn.height) * scale,
     );
-    crate::decoded_images::draw_at(&image.source, width.max(height));
+    decoded_images::draw_at(&image.source, width.max(height));
     outgrows_preview(image.size.map(|size| f32::from(size.width)), width)
 }
 
@@ -1316,21 +1312,24 @@ pub fn preview_drop() -> bool {
     std::env::var("MATTY_PREVIEW").is_ok_and(|value| value == "drop")
 }
 
-fn thumbnail(name: &str, source: &UploadSource) -> Option<ImageSource> {
+/// The picture in `source` for drawing at `fit`, when it is one.
+fn picture(name: &str, source: &UploadSource, fit: Fit) -> Option<ImageSource> {
     match source {
-        UploadSource::Image(image) => Some(crate::decoded_images::source(
-            image,
-            crate::decoded_images::Fit::Tile,
-        )),
+        UploadSource::Image(image) => Some(decoded_images::source(image, fit)),
         // A draft's file restored from the server has no path here.
         UploadSource::Path(path) if is_image(name) && !path.as_os_str().is_empty() => {
-            Some(ImageSource::from(path.clone()))
+            // SVGs are drawn by GPUI's renderer at their own size.
+            Some(if extension(name) == "svg" {
+                ImageSource::from(path.clone())
+            } else {
+                decoded_images::file_source(path, fit)
+            })
         }
         UploadSource::Path(_) => None,
         UploadSource::Picked(file) => file
             .image
             .as_ref()
-            .map(|image| crate::decoded_images::source(image, crate::decoded_images::Fit::Tile)),
+            .map(|image| decoded_images::source(image, fit)),
     }
 }
 
@@ -1659,7 +1658,7 @@ mod tests {
         // The photo is decoded already, so the lightbox draws it while its
         // size is still being read.
         lightbox.update(cx, |state, cx| {
-            let source = crate::decoded_images::source(&photo, crate::decoded_images::Fit::Full);
+            let source = decoded_images::source(&photo, Fit::Full);
             state.set_images([LightboxImage::new(source, "photo.png")], 0, cx);
         });
         draw(cx);

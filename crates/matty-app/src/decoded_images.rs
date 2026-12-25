@@ -6,8 +6,9 @@
 //! preview is 8 MB of pixels twice over, for a tile drawn 360 points wide.
 //!
 //! The pictures messages show (file tiles, link previews, inline Markdown
-//! images and the lightbox) come through [`source`] instead. It decodes each
-//! one off the main thread, scaled down to the size its [`Fit`] draws it at,
+//! images and the lightbox) and those in a composer's tray come through
+//! [`source`], or [`file_source`] for a file on this computer, instead. They
+//! decode each one off the main thread, scaled down to the size its [`Fit`] draws it at,
 //! and keeps the pixels here, where they can be let go:
 //!
 //! - over [`BUDGET`], the least recently drawn pictures go until the cache
@@ -36,7 +37,9 @@
 
 use std::cell::RefCell;
 use std::collections::{HashMap, HashSet};
+use std::hash::{DefaultHasher, Hash as _, Hasher as _};
 use std::io::Cursor;
+use std::path::Path;
 use std::sync::{Arc, Weak};
 use std::time::Duration;
 
@@ -56,6 +59,8 @@ pub const IDLE: Duration = Duration::from_secs(60);
 /// Encoded bytes [`hold`] keeps, so a picture scrolled back to decodes
 /// without asking sync for its bytes again.
 pub const ENCODED_BUDGET: usize = 48 << 20;
+/// The largest file [`file_source`] reads, as GPUI's own limit.
+const MAX_FILE_BYTES: u64 = 128 << 20;
 /// How often idle passes run while pictures are kept.
 const IDLE_PASS: Duration = Duration::from_secs(30);
 /// How long a pass waits after redrawing for the windows to draw.
@@ -65,6 +70,9 @@ const SETTLE: Duration = Duration::from_millis(250);
 /// pixels.
 #[derive(Clone, Copy, Debug, PartialEq, Eq, Hash)]
 pub enum Fit {
+    /// A composer tray's thumbnail: a square of 64 points at zoom 1 that
+    /// the picture fills, so up to 128 points long for one twice as wide.
+    Chip,
     /// A file tile or a small icon: at most 360 by 240 points at zoom 1.
     Tile,
     /// A link preview's or an attachment card's image: at most 480 by 350
@@ -96,10 +104,11 @@ const ZOOMED_MAX_SIDE: u32 = 4096;
 const MAX_PIXELS: u64 = 24_000_000;
 
 impl Fit {
-    /// The longest side, in pixels: for a tile and a card at zoom 1 on a
+    /// The longest side, in pixels: for a chip, a tile and a card at zoom 1 on a
     /// 2x screen, for the others at most.
     pub fn max_side(self) -> u32 {
         match self {
+            Fit::Chip => 256,
             Fit::Tile => 768,
             Fit::Card => 1024,
             Fit::Inline => 2048,
@@ -110,7 +119,7 @@ impl Fit {
     /// The longest side to decode at for drawing in `window`: the
     /// lightbox's is the window's longest side in pixels, so a 1440 by
     /// 900 window at 2x decodes at 3,072 rather than 4,096 (about half
-    /// the memory). A tile and a card grow with the app's zoom and the
+    /// the memory). A chip, a tile and a card grow with the app's zoom and the
     /// screen's scale past the size that is sharp at 2x.
     fn side_in(self, window: &Window, cx: &App) -> u32 {
         let points = match self {
@@ -120,6 +129,7 @@ impl Fit {
                 return full_side(points * window.scale_factor());
             }
             Fit::Inline => return self.max_side(),
+            Fit::Chip => 128.,
             Fit::Tile => 360.,
             Fit::Card => 480.,
         };
@@ -128,7 +138,7 @@ impl Fit {
         self.scaled_side(points * zoom * window.scale_factor())
     }
 
-    /// A tile's or card's side when it is drawn `pixels` long.
+    /// A chip's, tile's or card's side when it is drawn `pixels` long.
     fn scaled_side(self, pixels: f32) -> u32 {
         (pixels.ceil() as u32)
             .div_ceil(FULL_STEP)
@@ -158,26 +168,29 @@ pub fn source(image: &Arc<Image>, fit: Fit) -> ImageSource {
     let key = (image.id, fit);
     STORE.with(|store| {
         let mut store = store.borrow_mut();
-        let entry = store.entries.entry(key).or_insert_with(|| Entry {
-            loader: ImageSource::Custom(Arc::new(move |window, cx| load(key, window, cx))),
-            image: Weak::new(),
-            state: State::Idle,
-            side: 0,
-            whole: false,
-            drawn_side: 0,
-            sharpening: false,
-            window: None,
-            touched: Instant::now(),
-            waiting: HashSet::new(),
-            views: HashSet::new(),
-        });
-        if entry.image.strong_count() == 0 {
-            entry.image = Arc::downgrade(image);
+        let entry = store.entry(key, || Origin::Image(Arc::downgrade(image)));
+        if matches!(&entry.origin, Origin::Image(image) if image.strong_count() == 0) {
+            entry.origin = Origin::Image(Arc::downgrade(image));
             if matches!(entry.state, State::Failed) {
                 entry.state = State::Idle;
             }
         }
         entry.loader.clone()
+    })
+}
+
+/// [`source`] for a picture in a file on this computer: read when it
+/// decodes, so only its scaled pixels are kept. Not for SVGs.
+pub fn file_source(path: &Path, fit: Fit) -> ImageSource {
+    let mut id = DefaultHasher::new();
+    path.hash(&mut id);
+    let key = (id.finish(), fit);
+    STORE.with(|store| {
+        store
+            .borrow_mut()
+            .entry(key, || Origin::File(path.into()))
+            .loader
+            .clone()
     })
 }
 
@@ -315,6 +328,23 @@ pub fn window_closed(window: WindowId, cx: &mut App) {
 }
 
 impl Store {
+    /// `key`'s entry, made from `origin` when it is new.
+    fn entry(&mut self, key: Key, origin: impl FnOnce() -> Origin) -> &mut Entry {
+        self.entries.entry(key).or_insert_with(|| Entry {
+            loader: ImageSource::Custom(Arc::new(move |window, cx| load(key, window, cx))),
+            origin: origin(),
+            state: State::Idle,
+            side: 0,
+            whole: false,
+            drawn_side: 0,
+            sharpening: false,
+            window: None,
+            touched: Instant::now(),
+            waiting: HashSet::new(),
+            views: HashSet::new(),
+        })
+    }
+
     /// Keeps `image`'s bytes, letting the least recently used go past
     /// [`ENCODED_BUDGET`]. Returns who waits for them.
     fn hold(&mut self, image: Arc<Image>) -> Option<async_channel::Sender<()>> {
@@ -373,12 +403,12 @@ impl Store {
     /// `None` when they are gone for good or already asked for.
     fn sharper(&mut self, key: Key) -> Option<Sharper> {
         let entry = self.entries.get(&key)?;
-        let own = entry
-            .image
-            .upgrade()
-            .filter(|image| !image.bytes.is_empty());
-        let sharper = match own.or_else(|| self.held_bytes(key.0)) {
-            Some(image) => Sharper::Decode(image),
+        let own = match entry.origin.encoded() {
+            Some(Encoded::Image(image)) if image.bytes.is_empty() => None,
+            own => own,
+        };
+        let sharper = match own.or_else(|| self.held_bytes(key.0).map(Encoded::Image)) {
+            Some(encoded) => Sharper::Decode(encoded),
             None if self.awaited.contains_key(&key.0) => return None,
             None => {
                 let refetch = self.refetch.get(&key.0).cloned()?;
@@ -398,11 +428,34 @@ impl Store {
     }
 }
 
+/// Where a picture's encoded bytes come from.
+enum Origin {
+    /// An image, held by whoever showed the picture.
+    Image(Weak<Image>),
+    /// A file, read each time the picture decodes.
+    File(Arc<Path>),
+}
+
+/// A picture on its way to be decoded.
+enum Encoded {
+    Image(Arc<Image>),
+    File(Arc<Path>),
+}
+
+impl Origin {
+    /// `None` once nobody holds the image.
+    fn encoded(&self) -> Option<Encoded> {
+        match self {
+            Origin::Image(image) => image.upgrade().map(Encoded::Image),
+            Origin::File(path) => Some(Encoded::File(path.clone())),
+        }
+    }
+}
+
 struct Entry {
     /// The source views draw; it asks [`load`] each layout.
     loader: ImageSource,
-    /// The encoded bytes, held by whoever showed the picture.
-    image: Weak<Image>,
+    origin: Origin,
     state: State,
     /// The longest side the picture was last decoded for.
     side: u32,
@@ -471,18 +524,18 @@ fn load(
             }
             State::Idle => {}
         }
-        let Some(image) = entry.image.upgrade() else {
+        let Some(encoded) = entry.origin.encoded() else {
             entry.state = State::Failed;
             return None;
         };
         entry.waiting.insert(view);
-        if !image.bytes.is_empty() {
+        if !matches!(&encoded, Encoded::Image(image) if image.bytes.is_empty()) {
             entry.state = State::Decoding;
-            return Some(Err(Start::Decode(image, side)));
+            return Some(Err(Start::Decode(encoded, side)));
         }
         if let Some(held) = store.held_bytes(key.0) {
             store.entries.get_mut(&key)?.state = State::Decoding;
-            return Some(Err(Start::Decode(held, side)));
+            return Some(Err(Start::Decode(Encoded::Image(held), side)));
         }
         let Some(refetch) = store.refetch.get(&key.0).cloned() else {
             store.entries.get_mut(&key)?.state = State::Failed;
@@ -498,8 +551,8 @@ fn load(
     });
     match start? {
         Ok(result) => Some(result),
-        Err(Start::Decode(image, side)) => {
-            decode_in_background(key, image, side, cx);
+        Err(Start::Decode(encoded, side)) => {
+            decode_in_background(key, encoded, side, cx);
             STORE.with(|store| store.borrow_mut().stand_in(key)).map(Ok)
         }
         Err(Start::Fetch(refetch, wake)) => {
@@ -508,7 +561,7 @@ fn load(
         }
         Err(Start::Sharpen(shown, sharper, side)) => {
             match sharper {
-                Sharper::Decode(image) => decode_in_background(key, image, side, cx),
+                Sharper::Decode(encoded) => decode_in_background(key, encoded, side, cx),
                 Sharper::Fetch(refetch, wake) => fetch(key.0, refetch, wake, cx),
             }
             Some(Ok(shown))
@@ -529,7 +582,7 @@ fn fetch(id: u64, refetch: Refetch, wake: async_channel::Receiver<()>, cx: &mut 
 
 /// What [`load`] starts once the store is let go.
 enum Start {
-    Decode(Arc<Image>, u32),
+    Decode(Encoded, u32),
     Fetch(Refetch, async_channel::Receiver<()>),
     /// The picture shown stays up while it decodes again at a larger side.
     Sharpen(Arc<RenderImage>, Sharper, u32),
@@ -537,7 +590,7 @@ enum Start {
 
 /// Where a sharper decode of a picture on screen gets its bytes.
 enum Sharper {
-    Decode(Arc<Image>),
+    Decode(Encoded),
     Fetch(Refetch, async_channel::Receiver<()>),
 }
 
@@ -611,11 +664,12 @@ fn fetched(id: u64, cx: &mut App) {
     }
 }
 
-fn decode_in_background(key: Key, image: Arc<Image>, side: u32, cx: &mut App) {
+fn decode_in_background(key: Key, encoded: Encoded, side: u32, cx: &mut App) {
     // In the browser "background" is the page's only thread: the browser's
     // own decoder, on a worker, keeps scrolling smooth.
     #[cfg(target_family = "wasm")]
-    if crate::browser_decode::handles(image.format)
+    if let Encoded::Image(image) = &encoded
+        && crate::browser_decode::handles(image.format)
         && let Some(answer) = crate::browser_decode::decode(&image.bytes, image.format, side)
     {
         cx.spawn(async move |cx| {
@@ -631,9 +685,12 @@ fn decode_in_background(key: Key, image: Arc<Image>, side: u32, cx: &mut App) {
         .detach();
         return;
     }
-    let decoding = cx
-        .background_executor()
-        .spawn(async move { decode(&image, side) });
+    let decoding = cx.background_executor().spawn(async move {
+        match encoded {
+            Encoded::Image(image) => decode(&image, side),
+            Encoded::File(path) => decode_file(&path, side),
+        }
+    });
     cx.spawn(async move |cx| {
         let decoded = decoding.await;
         cx.update(|cx| landed(key, decoded, side, cx));
@@ -817,7 +874,13 @@ fn evict(
         }
     }
     store.entries.retain(|_, entry| {
-        !(matches!(entry.state, State::Idle | State::Failed) && entry.image.strong_count() == 0)
+        let in_use = match (&entry.origin, &entry.loader) {
+            (Origin::Image(image), _) => image.strong_count() > 0,
+            // Nothing owns a file's picture but the sources handed out.
+            (Origin::File(_), ImageSource::Custom(loader)) => Arc::strong_count(loader) > 1,
+            _ => false,
+        };
+        in_use || !matches!(entry.state, State::Idle | State::Failed)
     });
     (dropped, evicted_views)
 }
@@ -900,11 +963,30 @@ fn decode(image: &Image, max_side: u32) -> Result<RenderImage, String> {
         ImageFormat::Pnm => image::ImageFormat::Pnm,
         ImageFormat::Svg => return Err("SVGs are not decoded here".into()), // i18n-ignore: a log message
     };
+    decode_bytes(&image.bytes, format, max_side)
+}
+
+/// [`decode`] for a file, whose format its content says, not its name.
+fn decode_file(path: &Path, max_side: u32) -> Result<RenderImage, String> {
+    // Opening a named pipe can block for ever, so look first.
+    let file = std::fs::metadata(path).map_err(err)?;
+    if !file.is_file() || file.len() > MAX_FILE_BYTES {
+        return Err("not a file, or too large a one".into()); // i18n-ignore: a log message
+    }
+    let bytes = std::fs::read(path).map_err(err)?;
+    let format = image::guess_format(&bytes).map_err(err)?;
+    decode_bytes(&bytes, format, max_side)
+}
+
+fn decode_bytes(
+    bytes: &[u8],
+    format: image::ImageFormat,
+    max_side: u32,
+) -> Result<RenderImage, String> {
     let frames = if format == image::ImageFormat::Gif {
         // Every frame is kept, so zooming in does not grow them all.
         let max_side = max_side.min(Fit::Full.max_side());
-        let decoder =
-            image::codecs::gif::GifDecoder::new(Cursor::new(&image.bytes)).map_err(err)?;
+        let decoder = image::codecs::gif::GifDecoder::new(Cursor::new(bytes)).map_err(err)?;
         let frames: Vec<Frame> = decoder
             .into_frames()
             .filter_map(Result::ok)
@@ -920,7 +1002,7 @@ fn decode(image: &Image, max_side: u32) -> Result<RenderImage, String> {
         }
         frames
     } else {
-        let mut decoder = image::ImageReader::with_format(Cursor::new(&image.bytes), format)
+        let mut decoder = image::ImageReader::with_format(Cursor::new(bytes), format)
             .into_decoder()
             .map_err(err)?;
         let orientation = decoder.orientation().map_err(err)?;
@@ -1122,7 +1204,7 @@ mod tests {
             key,
             Entry {
                 loader: ImageSource::Render(Arc::new(RenderImage::new(Vec::new()))),
-                image: Arc::downgrade(image),
+                origin: Origin::Image(Arc::downgrade(image)),
                 state: State::Ready(Arc::new(RenderImage::new(Vec::new())), bytes),
                 side: 768,
                 whole: false,
@@ -1271,6 +1353,34 @@ mod tests {
         let now = start + IDLE;
         evict(&mut store, now, now);
         assert!(store.entries.is_empty());
+    }
+
+    #[gpui_kit::test]
+    fn a_file_on_this_computer_decodes_small_and_is_let_go(cx: &mut gpui_kit::TestAppContext) {
+        let folder = tempfile::tempdir().unwrap();
+        // The content says the format, whatever the name.
+        let path = folder.path().join("photo.jpg");
+        std::fs::write(&path, &png(1200, 900).bytes).unwrap();
+        let shown = file_source(&path, Fit::Chip);
+        let entries = || STORE.with(|store| store.borrow().entries.len());
+        let key = STORE.with(|store| *store.borrow().entries.keys().next().unwrap());
+
+        let picture = decode_file(&path, Fit::Chip.max_side());
+        cx.update(|cx| landed(key, picture, Fit::Chip.max_side(), cx));
+        assert_eq!(kept_bytes(), 256 * 192 * 4);
+
+        let let_go = || {
+            let later = Instant::now() + IDLE;
+            STORE.with(|store| evict(&mut store.borrow_mut(), later, later).0.len())
+        };
+        assert_eq!(let_go(), 1);
+        assert_eq!(kept_bytes(), 0);
+        assert_eq!(entries(), 1, "a view may still draw it");
+        drop(shown);
+        let_go();
+        assert_eq!(entries(), 0);
+
+        assert!(decode_file(folder.path(), 256).is_err(), "not a file");
     }
 
     #[test]
