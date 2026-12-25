@@ -1,8 +1,8 @@
 diff --git a/crates/gpui/src/window.rs b/crates/gpui/src/window.rs
-index 70dacbd0a48161149487c40e26cf9575aa8c743f..5e5eabcc82827f7766ad6a3b0b3f3bb81d6173ca 100644
+index e31a9cd5531435a09128a5c37fb2b1b74f9b5269..4db277608c81c710b440f3b3386e4d4036037d01 100644
 --- a/crates/gpui/src/window.rs
 +++ b/crates/gpui/src/window.rs
-@@ -1765,6 +1765,13 @@ pub struct Window {
+@@ -1810,6 +1810,13 @@ pub struct Window {
      pub(crate) visibility_observers:
          SingleSubscriberSet<Box<dyn FnMut(WindowVisibility, &mut Window, &mut App) -> bool>>,
      hovered: Rc<Cell<bool>>,
@@ -16,7 +16,7 @@ index 70dacbd0a48161149487c40e26cf9575aa8c743f..5e5eabcc82827f7766ad6a3b0b3f3bb8
      pub(crate) needs_present: Rc<Cell<bool>>,
      /// The rendered scene's [`Scene::animation_frame_interval`]. While it is
      /// `Some`, the scene must keep being presented even when nothing is redrawn.
-@@ -2776,6 +2783,7 @@ impl Window {
+@@ -2821,6 +2828,7 @@ impl Window {
                  handle
                      .update(&mut cx, |_, window, _| {
                          window.hovered.set(active);
@@ -24,7 +24,7 @@ index 70dacbd0a48161149487c40e26cf9575aa8c743f..5e5eabcc82827f7766ad6a3b0b3f3bb8
                          window.refresh();
                      })
                      .with_context(|| {
-@@ -2986,6 +2994,7 @@ impl Window {
+@@ -3031,6 +3039,7 @@ impl Window {
              active,
              visibility,
              visibility_observers: SingleSubscriberSet::new(),
@@ -32,7 +32,7 @@ index 70dacbd0a48161149487c40e26cf9575aa8c743f..5e5eabcc82827f7766ad6a3b0b3f3bb8
              hovered,
              needs_present,
              scene_animation_interval,
-@@ -4444,6 +4453,16 @@ impl Window {
+@@ -4489,6 +4498,16 @@ impl Window {
          self.mouse_position
      }
  
@@ -49,7 +49,7 @@ index 70dacbd0a48161149487c40e26cf9575aa8c743f..5e5eabcc82827f7766ad6a3b0b3f3bb8
      /// Captures the pointer for the given hitbox. While captured, all mouse move and mouse up
      /// events will be routed to listeners that check this hitbox's `is_hovered` status,
      /// regardless of actual hit testing. This enables drag operations that continue
-@@ -4853,7 +4872,7 @@ impl Window {
+@@ -4898,7 +4917,7 @@ impl Window {
              tooltip_element = self.prepaint_tooltip(cx);
          }
  
@@ -58,7 +58,7 @@ index 70dacbd0a48161149487c40e26cf9575aa8c743f..5e5eabcc82827f7766ad6a3b0b3f3bb8
  
          // Now actually paint the elements.
          #[cfg(feature = "profiler")]
-@@ -7055,16 +7074,19 @@ impl Window {
+@@ -7100,16 +7119,19 @@ impl Window {
              // Track the mouse position with our own state, since accessing the platform
              // API for the mouse position can only occur on the main thread.
              PlatformInput::MouseMove(mouse_move) => {
@@ -78,7 +78,7 @@ index 70dacbd0a48161149487c40e26cf9575aa8c743f..5e5eabcc82827f7766ad6a3b0b3f3bb8
                  self.mouse_position = mouse_up.position;
                  self.modifiers = mouse_up.modifiers;
                  PlatformInput::MouseUp(mouse_up)
-@@ -7073,6 +7095,7 @@ impl Window {
+@@ -7118,6 +7140,7 @@ impl Window {
                  PlatformInput::MousePressure(mouse_pressure)
              }
              PlatformInput::MouseExited(mouse_exited) => {
@@ -86,7 +86,7 @@ index 70dacbd0a48161149487c40e26cf9575aa8c743f..5e5eabcc82827f7766ad6a3b0b3f3bb8
                  self.modifiers = mouse_exited.modifiers;
                  PlatformInput::MouseExited(mouse_exited)
              }
-@@ -7082,11 +7105,13 @@ impl Window {
+@@ -7127,11 +7150,13 @@ impl Window {
                  PlatformInput::ModifiersChanged(modifiers_changed)
              }
              PlatformInput::Scroll(scroll_wheel) => {
@@ -100,7 +100,7 @@ index 70dacbd0a48161149487c40e26cf9575aa8c743f..5e5eabcc82827f7766ad6a3b0b3f3bb8
                  self.mouse_position = pinch.position;
                  self.modifiers = pinch.modifiers;
                  PlatformInput::Pinch(pinch)
-@@ -7095,6 +7120,7 @@ impl Window {
+@@ -7140,6 +7165,7 @@ impl Window {
              // to internal drag and drop events.
              PlatformInput::FileDrop(file_drop) => match file_drop {
                  FileDropEvent::Entered { position, paths } => {
@@ -108,7 +108,7 @@ index 70dacbd0a48161149487c40e26cf9575aa8c743f..5e5eabcc82827f7766ad6a3b0b3f3bb8
                      self.mouse_position = position;
                      let source_window = self.handle.window_id();
                      if !cx.restore_platform_drag(source_window) && cx.active_drag.is_none() {
-@@ -7113,6 +7139,7 @@ impl Window {
+@@ -7158,6 +7184,7 @@ impl Window {
                      })
                  }
                  FileDropEvent::Pending { position } => {
@@ -116,7 +116,7 @@ index 70dacbd0a48161149487c40e26cf9575aa8c743f..5e5eabcc82827f7766ad6a3b0b3f3bb8
                      self.mouse_position = position;
                      PlatformInput::MouseMove(MouseMoveEvent {
                          position,
-@@ -7122,6 +7149,7 @@ impl Window {
+@@ -7167,6 +7194,7 @@ impl Window {
                  }
                  FileDropEvent::Submit { position } => {
                      cx.activate(true);
@@ -124,7 +124,7 @@ index 70dacbd0a48161149487c40e26cf9575aa8c743f..5e5eabcc82827f7766ad6a3b0b3f3bb8
                      self.mouse_position = position;
                      PlatformInput::MouseUp(MouseUpEvent {
                          button: MouseButton::Left,
-@@ -7145,6 +7173,7 @@ impl Window {
+@@ -7190,6 +7218,7 @@ impl Window {
              },
              PlatformInput::Touch(touch) => PlatformInput::Touch(touch),
              PlatformInput::LongPress(long_press) => {
@@ -132,7 +132,7 @@ index 70dacbd0a48161149487c40e26cf9575aa8c743f..5e5eabcc82827f7766ad6a3b0b3f3bb8
                  self.mouse_position = if long_press.phase == crate::TouchPhase::Started {
                      long_press.start_position
                  } else {
-@@ -7156,10 +7185,12 @@ impl Window {
+@@ -7201,10 +7230,12 @@ impl Window {
                  PlatformInput::LongPress(long_press)
              }
              PlatformInput::TouchDrag(touch_drag) => {
@@ -145,7 +145,7 @@ index 70dacbd0a48161149487c40e26cf9575aa8c743f..5e5eabcc82827f7766ad6a3b0b3f3bb8
                  self.mouse_position = back.start_position;
                  PlatformInput::BackGesture(back)
              }
-@@ -7291,11 +7322,13 @@ impl Window {
+@@ -7336,11 +7367,13 @@ impl Window {
      fn dispatch_recognized_touch_gesture(&mut self, gesture: RecognizedTouchGesture, cx: &mut App) {
          match gesture {
              RecognizedTouchGesture::Scroll(scroll_wheel) => {
@@ -159,7 +159,7 @@ index 70dacbd0a48161149487c40e26cf9575aa8c743f..5e5eabcc82827f7766ad6a3b0b3f3bb8
                  self.mouse_position = up.position;
                  cx.propagate_event = true;
                  self.dispatch_mouse_event(&down, cx);
-@@ -7303,6 +7336,7 @@ impl Window {
+@@ -7348,6 +7381,7 @@ impl Window {
                  self.dispatch_mouse_event(&up, cx);
              }
              RecognizedTouchGesture::TouchDrag(touch_drag) => {
@@ -167,7 +167,7 @@ index 70dacbd0a48161149487c40e26cf9575aa8c743f..5e5eabcc82827f7766ad6a3b0b3f3bb8
                  self.mouse_position = touch_drag.start_position;
                  cx.propagate_event = true;
                  self.default_prevented = false;
-@@ -7314,6 +7348,7 @@ impl Window {
+@@ -7359,6 +7393,7 @@ impl Window {
                  }
              }
              RecognizedTouchGesture::LongPress(long_press) => {
@@ -175,7 +175,7 @@ index 70dacbd0a48161149487c40e26cf9575aa8c743f..5e5eabcc82827f7766ad6a3b0b3f3bb8
                  self.mouse_position = if long_press.phase == crate::TouchPhase::Started {
                      long_press.start_position
                  } else {
-@@ -7376,7 +7411,7 @@ impl Window {
+@@ -7421,7 +7456,7 @@ impl Window {
      }
  
      fn dispatch_mouse_event(&mut self, event: &dyn Any, cx: &mut App) {
@@ -184,7 +184,7 @@ index 70dacbd0a48161149487c40e26cf9575aa8c743f..5e5eabcc82827f7766ad6a3b0b3f3bb8
  
          #[cfg(any(feature = "inspector", debug_assertions))]
          if self.is_inspector_picking(cx) {
-@@ -13545,6 +13580,89 @@ mod tests {
+@@ -13620,6 +13655,89 @@ mod tests {
          }
          assert_eq!(settle(cx), baseline);
      }

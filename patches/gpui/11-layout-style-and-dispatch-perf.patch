@@ -1257,7 +1257,7 @@ index c98e42205e71b2491e5b8911be99232de91268aa..12b316b36729162a5a138d17cd001cfd
                  window.refreshing |= !cx.nested_view_caching;
                  let prepaint_start = window.prepaint_index();
 diff --git a/crates/gpui/src/window.rs b/crates/gpui/src/window.rs
-index f01ac244b20701a7a6b1410b7eb06f203a93825d..70dacbd0a48161149487c40e26cf9575aa8c743f 100644
+index f01ac244b20701a7a6b1410b7eb06f203a93825d..e31a9cd5531435a09128a5c37fb2b1b74f9b5269 100644
 --- a/crates/gpui/src/window.rs
 +++ b/crates/gpui/src/window.rs
 @@ -1047,7 +1047,7 @@ pub(crate) struct DeferredDraw {
@@ -1269,26 +1269,118 @@ index f01ac244b20701a7a6b1410b7eb06f203a93825d..70dacbd0a48161149487c40e26cf9575
      content_mask: Option<ContentMask<Pixels>>,
      rem_size: Pixels,
      element: Option<AnyElement>,
-@@ -1059,6 +1059,9 @@ pub(crate) struct DeferredDraw {
+@@ -1059,6 +1059,49 @@ pub(crate) struct DeferredDraw {
      accessed_entities: FxHashSet<EntityId>,
  }
  
 +pub(crate) const MOUSE_PHASE_CAPTURE: u8 = 1;
 +pub(crate) const MOUSE_PHASE_BUBBLE: u8 = 2;
 +
++#[derive(Default)]
++pub(crate) struct MouseListeners {
++    pub(crate) mouse_move: Vec<Option<AnyMouseListener>>,
++    pub(crate) mouse_move_phases: Vec<u8>,
++    pub(crate) other: Vec<(TypeId, u8, Option<AnyMouseListener>)>,
++}
++
++impl MouseListeners {
++    pub(crate) fn clear(&mut self) {
++        self.mouse_move.clear();
++        self.mouse_move_phases.clear();
++        self.other.clear();
++    }
++
++    pub(crate) fn push(&mut self, type_id: TypeId, phases: u8, listener: AnyMouseListener) {
++        if type_id == TypeId::of::<MouseMoveEvent>() {
++            self.mouse_move.push(Some(listener));
++            self.mouse_move_phases.push(phases);
++        } else {
++            self.other.push((type_id, phases, Some(listener)));
++        }
++    }
++
++    pub(crate) fn extend_from(&mut self, source: &mut Self, move_range: Range<usize>, other_range: Range<usize>) {
++        self.mouse_move.reserve(move_range.len());
++        self.mouse_move_phases.reserve(move_range.len());
++        for (listener, &phases) in source.mouse_move[move_range.clone()]
++            .iter_mut()
++            .zip(&source.mouse_move_phases[move_range])
++        {
++            self.mouse_move.push(listener.take());
++            self.mouse_move_phases.push(phases);
++        }
++        self.other.reserve(other_range.len());
++        for (type_id, phases, listener) in &mut source.other[other_range] {
++            self.other.push((*type_id, *phases, listener.take()));
++        }
++    }
++}
++
  struct Reused<I> {
      cached_views: Range<usize>,
      old_start: I,
-@@ -1081,7 +1084,7 @@ pub(crate) struct Frame {
+@@ -1081,7 +1124,7 @@ pub(crate) struct Frame {
      pub(crate) window_active: bool,
      pub(crate) element_states: FxHashMap<(GlobalElementId, TypeId), ElementStateBox>,
      accessed_element_states: Vec<(GlobalElementId, TypeId)>,
 -    pub(crate) mouse_listeners: Vec<Option<AnyMouseListener>>,
-+    pub(crate) mouse_listeners: Vec<(TypeId, u8, Option<AnyMouseListener>)>,
++    pub(crate) mouse_listeners: MouseListeners,
      pub(crate) dispatch_tree: DispatchTree,
      pub(crate) scene: Scene,
      pub(crate) hitboxes: Vec<Hitbox>,
-@@ -1722,7 +1725,8 @@ pub struct Window {
+@@ -1162,7 +1205,8 @@ pub(crate) struct PaintIndex {
+     scene_index: usize,
+     #[cfg(any(test, feature = "test-support"))]
+     debug_bounds_index: usize,
+-    mouse_listeners_index: usize,
++    mouse_move_listeners_index: usize,
++    other_mouse_listeners_index: usize,
+     input_handlers_index: usize,
+     cursor_styles_index: usize,
+     accessed_element_states_index: usize,
+@@ -1179,7 +1223,8 @@ impl PaintIndex {
+             scene_index,
+             #[cfg(any(test, feature = "test-support"))]
+             debug_bounds_index,
+-            mouse_listeners_index,
++            mouse_move_listeners_index,
++            other_mouse_listeners_index,
+             input_handlers_index,
+             cursor_styles_index,
+             accessed_element_states_index,
+@@ -1195,8 +1240,10 @@ impl PaintIndex {
+             *debug_bounds_index =
+                 new_start.debug_bounds_index + (*debug_bounds_index - old_start.debug_bounds_index);
+         }
+-        *mouse_listeners_index = new_start.mouse_listeners_index
+-            + (*mouse_listeners_index - old_start.mouse_listeners_index);
++        *mouse_move_listeners_index = new_start.mouse_move_listeners_index
++            + (*mouse_move_listeners_index - old_start.mouse_move_listeners_index);
++        *other_mouse_listeners_index = new_start.other_mouse_listeners_index
++            + (*other_mouse_listeners_index - old_start.other_mouse_listeners_index);
+         *input_handlers_index =
+             new_start.input_handlers_index + (*input_handlers_index - old_start.input_handlers_index);
+         *cursor_styles_index =
+@@ -1227,7 +1274,8 @@ impl PaintIndex {
+                     true
+                 }
+             }
+-            && self.mouse_listeners_index >= old_start.mouse_listeners_index
++            && self.mouse_move_listeners_index >= old_start.mouse_move_listeners_index
++            && self.other_mouse_listeners_index >= old_start.other_mouse_listeners_index
+             && self.input_handlers_index >= old_start.input_handlers_index
+             && self.cursor_styles_index >= old_start.cursor_styles_index
+             && self.accessed_element_states_index >= old_start.accessed_element_states_index
+@@ -1251,7 +1299,7 @@ impl Frame {
+             window_active: false,
+             element_states: FxHashMap::default(),
+             accessed_element_states: Vec::new(),
+-            mouse_listeners: Vec::new(),
++            mouse_listeners: MouseListeners::default(),
+             dispatch_tree,
+             scene: Scene::default(),
+             hitboxes: Vec::new(),
+@@ -1722,7 +1770,8 @@ pub struct Window {
      layout_engine: Option<TaffyLayoutEngine>,
      pub(crate) root: Option<AnyView>,
      pub(crate) element_id_stack: ElementIdStack,
@@ -1298,7 +1390,7 @@ index f01ac244b20701a7a6b1410b7eb06f203a93825d..70dacbd0a48161149487c40e26cf9575
      pub(crate) rendered_entity_stack: Vec<EntityId>,
      pub(crate) element_offset_stack: Vec<Point<Pixels>>,
      pub(crate) element_opacity: f32,
-@@ -1779,6 +1783,9 @@ pub struct Window {
+@@ -1779,6 +1828,9 @@ pub struct Window {
      /// Counts the frames drawn, so that state kept across frames can tell
      /// which frame its indices refer to.
      pub(crate) frame_number: u64,
@@ -1308,7 +1400,7 @@ index f01ac244b20701a7a6b1410b7eb06f203a93825d..70dacbd0a48161149487c40e26cf9575
      /// Views that read the window's focus while they were drawn. They are
      /// redrawn when focus moves, so the rest of the window can keep its cache.
      focus_dependent_views: RefCell<FxHashSet<EntityId>>,
-@@ -2066,6 +2073,8 @@ struct PendingInput {
+@@ -2066,6 +2118,8 @@ struct PendingInput {
  
  pub(crate) struct ElementStateBox {
      pub(crate) inner: Box<dyn Any>,
@@ -1317,7 +1409,7 @@ index f01ac244b20701a7a6b1410b7eb06f203a93825d..70dacbd0a48161149487c40e26cf9575
      #[cfg(debug_assertions)]
      pub(crate) type_name: &'static str,
  }
-@@ -2944,6 +2953,7 @@ impl Window {
+@@ -2944,6 +2998,7 @@ impl Window {
              root: None,
              element_id_stack: ElementIdStack::default(),
              text_style_stack: Vec::new(),
@@ -1325,7 +1417,7 @@ index f01ac244b20701a7a6b1410b7eb06f203a93825d..70dacbd0a48161149487c40e26cf9575
              rendered_entity_stack: Vec::new(),
              element_offset_stack: Vec::new(),
              content_mask_stack: Vec::new(),
-@@ -2993,6 +3003,7 @@ impl Window {
+@@ -2993,6 +3048,7 @@ impl Window {
              long_press_capture: None,
              refreshing: false,
              frame_number: 0,
@@ -1333,7 +1425,7 @@ index f01ac244b20701a7a6b1410b7eb06f203a93825d..70dacbd0a48161149487c40e26cf9575
              focus_dependent_views: RefCell::default(),
              focus_id_dependent_views: RefCell::default(),
              keyboard_modality_dependent_views: RefCell::default(),
-@@ -3428,11 +3439,14 @@ impl Window {
+@@ -3428,11 +3484,14 @@ impl Window {
  
      /// The current text style. Which is composed of all the style refinements provided to `with_text_style`.
      pub fn text_style(&self) -> TextStyle {
@@ -1353,7 +1445,7 @@ index f01ac244b20701a7a6b1410b7eb06f203a93825d..70dacbd0a48161149487c40e26cf9575
      }
  
      /// Check if the platform window is maximized.
-@@ -5001,8 +5015,8 @@ impl Window {
+@@ -5001,8 +5060,8 @@ impl Window {
                      let deferred_draw = &mut self.next_frame.deferred_draws[deferred_draw_ix];
                      self.element_id_stack
                          .clone_from(&deferred_draw.element_id_stack);
@@ -1364,7 +1456,7 @@ index f01ac244b20701a7a6b1410b7eb06f203a93825d..70dacbd0a48161149487c40e26cf9575
                      (
                          deferred_draw.element.take(),
                          deferred_draw.parent_node,
-@@ -5154,7 +5168,7 @@ impl Window {
+@@ -5154,7 +5213,7 @@ impl Window {
                      current_view: deferred_draw.current_view,
                      parent_node: reused_subtree.refresh_node_id(deferred_draw.parent_node),
                      element_id_stack: deferred_draw.element_id_stack.clone(),
@@ -1373,16 +1465,33 @@ index f01ac244b20701a7a6b1410b7eb06f203a93825d..70dacbd0a48161149487c40e26cf9575
                      content_mask: deferred_draw.content_mask,
                      rem_size: deferred_draw.rem_size,
                      priority: deferred_draw.priority,
-@@ -5230,7 +5244,7 @@ impl Window {
-             self.rendered_frame.mouse_listeners
-                 [range.start.mouse_listeners_index..range.end.mouse_listeners_index]
+@@ -5192,7 +5251,8 @@ impl Window {
+             scene_index: self.next_frame.scene.len(),
+             #[cfg(any(test, feature = "test-support"))]
+             debug_bounds_index: self.next_frame.debug_bounds_records.len(),
+-            mouse_listeners_index: self.next_frame.mouse_listeners.len(),
++            mouse_move_listeners_index: self.next_frame.mouse_listeners.mouse_move.len(),
++            other_mouse_listeners_index: self.next_frame.mouse_listeners.other.len(),
+             input_handlers_index: self.next_frame.input_handlers.len(),
+             cursor_styles_index: self.next_frame.cursor_styles.len(),
+             accessed_element_states_index: self.next_frame.accessed_element_states.len(),
+@@ -5226,11 +5286,10 @@ impl Window {
                  .iter_mut()
+                 .map(|handler| handler.take()),
+         );
+-        self.next_frame.mouse_listeners.extend(
+-            self.rendered_frame.mouse_listeners
+-                [range.start.mouse_listeners_index..range.end.mouse_listeners_index]
+-                .iter_mut()
 -                .map(|listener| listener.take()),
-+                .map(|(event_type, phases, listener)| (*event_type, *phases, listener.take())),
++        self.next_frame.mouse_listeners.extend_from(
++            &mut self.rendered_frame.mouse_listeners,
++            range.start.mouse_move_listeners_index..range.end.mouse_move_listeners_index,
++            range.start.other_mouse_listeners_index..range.end.other_mouse_listeners_index,
          );
          self.next_frame.accessed_element_states.extend(
              self.rendered_frame.accessed_element_states[range.start.accessed_element_states_index
-@@ -5284,7 +5298,9 @@ impl Window {
+@@ -5284,7 +5343,9 @@ impl Window {
      {
          self.invalidator.debug_assert_paint_or_prepaint();
          if let Some(style) = style {
@@ -1393,7 +1502,7 @@ index f01ac244b20701a7a6b1410b7eb06f203a93825d..70dacbd0a48161149487c40e26cf9575
              let result = f(self);
              self.text_style_stack.pop();
              result
-@@ -5428,6 +5444,7 @@ impl Window {
+@@ -5428,6 +5489,7 @@ impl Window {
              self.next_frame
                  .reused_prepaints
                  .truncate(index.reused_prepaints_index);
@@ -1401,7 +1510,7 @@ index f01ac244b20701a7a6b1410b7eb06f203a93825d..70dacbd0a48161149487c40e26cf9575
          }
          result
      }
-@@ -5570,6 +5587,8 @@ impl Window {
+@@ -5570,6 +5632,8 @@ impl Window {
          if let Some(any) = state {
              let ElementStateBox {
                  inner,
@@ -1410,7 +1519,7 @@ index f01ac244b20701a7a6b1410b7eb06f203a93825d..70dacbd0a48161149487c40e26cf9575
                  #[cfg(debug_assertions)]
                  type_name,
              } = any;
-@@ -5605,6 +5624,8 @@ impl Window {
+@@ -5605,6 +5669,8 @@ impl Window {
                  key,
                  ElementStateBox {
                      inner: state_box,
@@ -1419,7 +1528,7 @@ index f01ac244b20701a7a6b1410b7eb06f203a93825d..70dacbd0a48161149487c40e26cf9575
                      #[cfg(debug_assertions)]
                      type_name,
                  },
-@@ -5616,6 +5637,8 @@ impl Window {
+@@ -5616,6 +5682,8 @@ impl Window {
                  key,
                  ElementStateBox {
                      inner: Box::new(Some(state)),
@@ -1428,7 +1537,7 @@ index f01ac244b20701a7a6b1410b7eb06f203a93825d..70dacbd0a48161149487c40e26cf9575
                      #[cfg(debug_assertions)]
                      type_name: std::any::type_name::<S>(),
                  },
-@@ -5691,7 +5714,7 @@ impl Window {
+@@ -5691,7 +5759,7 @@ impl Window {
              current_view: self.current_view(),
              parent_node,
              element_id_stack: self.element_id_stack.clone(),
@@ -1437,7 +1546,7 @@ index f01ac244b20701a7a6b1410b7eb06f203a93825d..70dacbd0a48161149487c40e26cf9575
              content_mask,
              rem_size: self.rem_size(),
              priority,
-@@ -6494,6 +6517,16 @@ impl Window {
+@@ -6494,6 +6562,16 @@ impl Window {
          style: Style,
          children: impl IntoIterator<Item = LayoutId>,
          cx: &mut App,
@@ -1454,7 +1563,7 @@ index f01ac244b20701a7a6b1410b7eb06f203a93825d..70dacbd0a48161149487c40e26cf9575
      ) -> LayoutId {
          self.invalidator.debug_assert_prepaint();
  
-@@ -6505,7 +6538,7 @@ impl Window {
+@@ -6505,7 +6583,7 @@ impl Window {
          let scope = self.element_id_stack.hash();
          self.layout_engine.as_mut().unwrap().request_layout(
              scope,
@@ -1463,7 +1572,7 @@ index f01ac244b20701a7a6b1410b7eb06f203a93825d..70dacbd0a48161149487c40e26cf9575
              rem_size,
              scale_factor,
              &cx.layout_id_buffer,
-@@ -6819,17 +6852,29 @@ impl Window {
+@@ -6819,17 +6897,29 @@ impl Window {
      /// This method should only be called as part of the paint phase of element drawing.
      pub fn on_mouse_event<Event: MouseEvent>(
          &mut self,
@@ -1486,49 +1595,98 @@ index f01ac244b20701a7a6b1410b7eb06f203a93825d..70dacbd0a48161149487c40e26cf9575
 -                }
 -            },
 -        )));
-+        self.next_frame.mouse_listeners.push((
++        self.next_frame.mouse_listeners.push(
 +            TypeId::of::<Event>(),
 +            phases,
-+            Some(Box::new(
++            Box::new(
 +                move |event: &dyn Any, phase: DispatchPhase, window: &mut Window, cx: &mut App| {
 +                    if let Some(event) = event.downcast_ref() {
 +                        listener(event, phase, window, cx)
 +                    }
 +                },
-+            )),
-+        ));
++            ),
++        );
      }
  
      /// Register a key event listener on this node for the next frame. The type of event
-@@ -7342,10 +7387,14 @@ impl Window {
+@@ -7342,26 +7432,63 @@ impl Window {
          }
  
          let mut mouse_listeners = mem::take(&mut self.rendered_frame.mouse_listeners);
 +        let event_type = event.type_id();
  
-         // Capture phase, events bubble from back to front. Handlers for this phase are used for
-         // special purposes, such as detecting events outside of a given Bounds.
+-        // Capture phase, events bubble from back to front. Handlers for this phase are used for
+-        // special purposes, such as detecting events outside of a given Bounds.
 -        for listener in &mut mouse_listeners {
-+        for (listener_type, phases, listener) in &mut mouse_listeners {
-+            if *listener_type != event_type || *phases & MOUSE_PHASE_CAPTURE == 0 {
-+                continue;
-+            }
-             let listener = listener.as_mut().unwrap();
-             listener(event, DispatchPhase::Capture, self, cx);
-             if !cx.propagate_event {
-@@ -7355,7 +7404,10 @@ impl Window {
- 
-         // Bubble phase, where most normal handlers do their work.
-         if cx.propagate_event {
+-            let listener = listener.as_mut().unwrap();
+-            listener(event, DispatchPhase::Capture, self, cx);
+-            if !cx.propagate_event {
+-                break;
++        if event_type == TypeId::of::<MouseMoveEvent>() {
++            for (listener, &phases) in mouse_listeners
++                .mouse_move
++                .iter_mut()
++                .zip(&mouse_listeners.mouse_move_phases)
++            {
++                if phases & MOUSE_PHASE_CAPTURE == 0 {
++                    continue;
++                }
++                let listener = listener.as_mut().unwrap();
++                listener(event, DispatchPhase::Capture, self, cx);
++                if !cx.propagate_event {
++                    break;
++                }
+             }
+-        }
+-
+-        // Bubble phase, where most normal handlers do their work.
+-        if cx.propagate_event {
 -            for listener in mouse_listeners.iter_mut().rev() {
-+            for (listener_type, phases, listener) in mouse_listeners.iter_mut().rev() {
-+                if *listener_type != event_type || *phases & MOUSE_PHASE_BUBBLE == 0 {
++            if cx.propagate_event {
++                for (listener, &phases) in mouse_listeners
++                    .mouse_move
++                    .iter_mut()
++                    .zip(&mouse_listeners.mouse_move_phases)
++                    .rev()
++                {
++                    if phases & MOUSE_PHASE_BUBBLE == 0 {
++                        continue;
++                    }
++                    let listener = listener.as_mut().unwrap();
++                    listener(event, DispatchPhase::Bubble, self, cx);
++                    if !cx.propagate_event {
++                        break;
++                    }
++                }
++            }
++        } else {
++            for (listener_type, phases, listener) in &mut mouse_listeners.other {
++                if *listener_type != event_type || *phases & MOUSE_PHASE_CAPTURE == 0 {
 +                    continue;
 +                }
                  let listener = listener.as_mut().unwrap();
-                 listener(event, DispatchPhase::Bubble, self, cx);
+-                listener(event, DispatchPhase::Bubble, self, cx);
++                listener(event, DispatchPhase::Capture, self, cx);
                  if !cx.propagate_event {
-@@ -8731,12 +8783,18 @@ impl Window {
+                     break;
+                 }
+             }
++            if cx.propagate_event {
++                for (listener_type, phases, listener) in mouse_listeners.other.iter_mut().rev() {
++                    if *listener_type != event_type || *phases & MOUSE_PHASE_BUBBLE == 0 {
++                        continue;
++                    }
++                    let listener = listener.as_mut().unwrap();
++                    listener(event, DispatchPhase::Bubble, self, cx);
++                    if !cx.propagate_event {
++                        break;
++                    }
++                }
++            }
+         }
+ 
+         self.rendered_frame.mouse_listeners = mouse_listeners;
+@@ -8731,12 +8858,18 @@ impl Window {
          state_type: TypeId,
      ) -> ((GlobalElementId, TypeId), Option<ElementStateBox>) {
          let key = (global_id.clone(), state_type);
@@ -1548,7 +1706,7 @@ index f01ac244b20701a7a6b1410b7eb06f203a93825d..70dacbd0a48161149487c40e26cf9575
          (key, state)
      }
  
-@@ -8744,8 +8802,10 @@ impl Window {
+@@ -8744,8 +8877,10 @@ impl Window {
      fn insert_element_state(
          &mut self,
          key: (GlobalElementId, TypeId),

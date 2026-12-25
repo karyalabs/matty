@@ -409,10 +409,10 @@ index 5712534..2c15b0a 100644
 +    output
 +}
 diff --git a/crates/gpui/src/window.rs b/crates/gpui/src/window.rs
-index 8ef60d2..05a42a4 100644
+index e051079..03a60ce 100644
 --- a/crates/gpui/src/window.rs
 +++ b/crates/gpui/src/window.rs
-@@ -1711,6 +1711,7 @@ pub struct Window {
+@@ -1756,6 +1756,7 @@ pub struct Window {
      is_minimizable: bool,
      sprite_atlas: Arc<dyn PlatformAtlas>,
      image_atlas_cache: WindowImageAtlasCache,
@@ -420,7 +420,7 @@ index 8ef60d2..05a42a4 100644
      last_atlas_scale_factor: f32,
      text_system: Rc<WindowTextSystem>,
      glyph_cache: WindowGlyphCache,
-@@ -2952,6 +2953,22 @@ impl Window {
+@@ -2997,6 +2998,22 @@ impl Window {
              is_minimizable,
              sprite_atlas,
              image_atlas_cache: WindowImageAtlasCache::new(MAX_INACTIVE_IMAGE_ATLAS_BYTES),
@@ -443,7 +443,7 @@ index 8ef60d2..05a42a4 100644
              last_atlas_scale_factor: scale_factor,
              text_system,
              glyph_cache: WindowGlyphCache::new(),
-@@ -4647,6 +4664,7 @@ impl Window {
+@@ -4692,6 +4709,7 @@ impl Window {
              self.sprite_atlas.as_ref(),
              &self.rendered_frame.painted_images,
          );
@@ -451,7 +451,7 @@ index 8ef60d2..05a42a4 100644
          let current_focus_path = self.rendered_frame.focus_path();
          let current_window_active = self.rendered_frame.window_active;
          let mut focus_before_listeners = self.focus;
-@@ -6359,7 +6377,7 @@ impl Window {
+@@ -6404,7 +6422,7 @@ impl Window {
          // the renderers would otherwise sample only some of its pixels.
          let source_size = data.size(frame_index);
          let scale_factor = self.scale_factor();
@@ -460,7 +460,7 @@ index 8ef60d2..05a42a4 100644
              image_id: data.id,
              frame_index,
              size: crate::assets::image_atlas_size(
-@@ -6369,6 +6387,12 @@ impl Window {
+@@ -6414,6 +6432,12 @@ impl Window {
                      .map(|pixels| pixels.as_f32() * scale_factor),
              ),
          };
@@ -473,7 +473,7 @@ index 8ef60d2..05a42a4 100644
          let frame_size = params.size;
          let tile_bytes = (frame_size.width.0.max(0) as usize)
              .saturating_mul(frame_size.height.0.max(0) as usize)
-@@ -6392,6 +6416,7 @@ impl Window {
+@@ -6437,6 +6461,7 @@ impl Window {
                  Ok(Some((params.size, bytes)))
              })?
              .expect("Callback above only returns Some");
@@ -481,7 +481,7 @@ index 8ef60d2..05a42a4 100644
  
          let frame_bytes = if frame_size.width.0 > 512 || frame_size.height.0 > 512 {
              self.sprite_atlas
-@@ -6466,6 +6491,84 @@ impl Window {
+@@ -6511,6 +6536,84 @@ impl Window {
          Ok(())
      }
  

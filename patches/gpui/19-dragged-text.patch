@@ -950,7 +950,7 @@ index 0000000000000000000000000000000000000000..b49a6f4c5557fd941c9949fe453a773f
 +    }
 +}
 diff --git a/crates/gpui/src/window.rs b/crates/gpui/src/window.rs
-index 0db2fcdaa06ab2572c05605db27556c66a314d24..335e69152cf7ae308c3cf10f27c6a083d8eca067 100644
+index 8a59ee3f04badbae3450509035b1d6490f038a13..4a3b330995afc1d82cf8b40edfefea72847c4da6 100644
 --- a/crates/gpui/src/window.rs
 +++ b/crates/gpui/src/window.rs
 @@ -11,21 +11,21 @@ use crate::{
@@ -990,7 +990,7 @@ index 0db2fcdaa06ab2572c05605db27556c66a314d24..335e69152cf7ae308c3cf10f27c6a083
  };
  
  use crate::gestures::{GestureTuning, RecognizedTouchGesture, TouchGestureRecognizer};
-@@ -1751,6 +1751,8 @@ pub struct Window {
+@@ -1796,6 +1796,8 @@ pub struct Window {
      pub(crate) focus_lost_listeners: SingleSubscriberSet<AnyObserver>,
      focus_lost_path: SmallVec<[FocusId; 8]>,
      default_prevented: bool,
@@ -999,7 +999,7 @@ index 0db2fcdaa06ab2572c05605db27556c66a314d24..335e69152cf7ae308c3cf10f27c6a083
      mouse_position: Point<Pixels>,
      mouse_hit_test: HitTest,
      modifiers: Modifiers,
-@@ -2981,6 +2983,7 @@ impl Window {
+@@ -3026,6 +3028,7 @@ impl Window {
              focus_listeners: SingleSubscriberSet::new(),
              focus_lost_listeners: SingleSubscriberSet::new(),
              focus_lost_path: SmallVec::new(),
@@ -1007,7 +1007,7 @@ index 0db2fcdaa06ab2572c05605db27556c66a314d24..335e69152cf7ae308c3cf10f27c6a083
              default_prevented: true,
              mouse_position,
              mouse_hit_test: HitTest::default(),
-@@ -3053,6 +3056,9 @@ impl Window {
+@@ -3098,6 +3101,9 @@ impl Window {
  pub struct DispatchEventResult {
      pub propagate: bool,
      pub default_prevented: bool,
@@ -1017,7 +1017,7 @@ index 0db2fcdaa06ab2572c05605db27556c66a314d24..335e69152cf7ae308c3cf10f27c6a083
  }
  
  /// Indicates which region of the window is visible. Content falling outside of this mask will not be
-@@ -4889,6 +4895,13 @@ impl Window {
+@@ -4934,6 +4940,13 @@ impl Window {
              prompt_element.paint(self, cx);
          } else if let Some(mut drag_element) = active_drag_element {
              drag_element.paint(self, cx);
@@ -1031,7 +1031,7 @@ index 0db2fcdaa06ab2572c05605db27556c66a314d24..335e69152cf7ae308c3cf10f27c6a083
          } else if let Some(mut tooltip_element) = tooltip_element {
              tooltip_element.paint(self, cx);
          }
-@@ -7044,6 +7057,19 @@ impl Window {
+@@ -7089,6 +7102,19 @@ impl Window {
      /// Dispatch a mouse, keyboard, or touch event on the window.
      #[profiling::function]
      pub fn dispatch_event(&mut self, event: PlatformInput, cx: &mut App) -> DispatchEventResult {
@@ -1051,7 +1051,7 @@ index 0db2fcdaa06ab2572c05605db27556c66a314d24..335e69152cf7ae308c3cf10f27c6a083
          #[cfg(feature = "profiler")]
          self.window_profiler.begin_input(event.kind_name());
          let update_count_before = self.invalidator.update_count();
-@@ -7051,10 +7077,19 @@ impl Window {
+@@ -7096,10 +7122,19 @@ impl Window {
          // Hover is suppressed during keyboard modality so that keyboard navigation
          // doesn't show hover highlights on the item under the mouse cursor.
          let old_modality = self.last_input_modality;
@@ -1071,7 +1071,7 @@ index 0db2fcdaa06ab2572c05605db27556c66a314d24..335e69152cf7ae308c3cf10f27c6a083
              _ => self.last_input_modality,
          };
          if self.last_input_modality != old_modality {
-@@ -7138,6 +7173,27 @@ impl Window {
+@@ -7183,6 +7218,27 @@ impl Window {
                          modifiers: Modifiers::default(),
                      })
                  }
@@ -1099,7 +1099,7 @@ index 0db2fcdaa06ab2572c05605db27556c66a314d24..335e69152cf7ae308c3cf10f27c6a083
                  FileDropEvent::Pending { position } => {
                      self.pointer_inside = true;
                      self.mouse_position = position;
-@@ -7204,6 +7260,10 @@ impl Window {
+@@ -7249,6 +7305,10 @@ impl Window {
          } else if let Some(touch_event) = event.touch_event() {
              self.dispatch_touch_event(touch_event, cx);
          }
@@ -1110,7 +1110,7 @@ index 0db2fcdaa06ab2572c05605db27556c66a314d24..335e69152cf7ae308c3cf10f27c6a083
          if let PlatformInput::LongPress(long_press) = &event {
              match long_press.phase {
                  crate::TouchPhase::Started if !self.default_prevented => {
-@@ -7230,6 +7290,8 @@ impl Window {
+@@ -7275,6 +7335,8 @@ impl Window {
          DispatchEventResult {
              propagate: cx.propagate_event,
              default_prevented: self.default_prevented,
@@ -1119,7 +1119,7 @@ index 0db2fcdaa06ab2572c05605db27556c66a314d24..335e69152cf7ae308c3cf10f27c6a083
          }
      }
  
-@@ -7454,7 +7516,10 @@ impl Window {
+@@ -7529,7 +7591,10 @@ impl Window {
          self.rendered_frame.mouse_listeners = mouse_listeners;
  
          if cx.has_active_drag() {
@@ -1131,7 +1131,7 @@ index 0db2fcdaa06ab2572c05605db27556c66a314d24..335e69152cf7ae308c3cf10f27c6a083
                  // If this was a mouse move event, redraw the window so that the
                  // active drag can follow the mouse cursor.
                  self.refresh();
-@@ -7476,6 +7541,23 @@ impl Window {
+@@ -7551,6 +7616,23 @@ impl Window {
          self.reset_cursor_style(cx);
      }
  
@@ -1155,7 +1155,7 @@ index 0db2fcdaa06ab2572c05605db27556c66a314d24..335e69152cf7ae308c3cf10f27c6a083
      // If modifiers are not excessive (e.g. AltGr), and the input handler is accepting text input,
      // we prefer the text input over bindings.
      fn input_preference(&mut self, event: &dyn Any, cx: &mut App) -> InputPreference {
-@@ -9405,6 +9487,7 @@ mod tests {
+@@ -9480,6 +9562,7 @@ mod tests {
      use smallvec::SmallVec;
  
      use crate::executor::TaskExt as _;
@@ -1163,7 +1163,7 @@ index 0db2fcdaa06ab2572c05605db27556c66a314d24..335e69152cf7ae308c3cf10f27c6a083
      use crate::{
          AnyElement, AnyWindowHandle, App, AppContext as _, AtlasKey, BackGestureEvent,
          BackGesturePhase, Bounds, ContentMask, Context, Corners, CursorStyle, DevicePixels,
-@@ -10842,6 +10925,276 @@ mod tests {
+@@ -10917,6 +11000,276 @@ mod tests {
          assert_eq!(child_bounds.get().size, size(px(300.), px(200.)));
      }
  
