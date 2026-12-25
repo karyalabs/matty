@@ -162,15 +162,24 @@ fn nothing_pops_up_over_a_shared_screen_until_it_ends(cx: &mut TestAppContext) {
 }
 
 /// With "Hold notifications while screen sharing" off they do pop up, but
-/// never with anyone's words.
+/// never with anyone's words. A reminder is nothing but words, so it still
+/// waits until sharing ends.
 #[gpui_kit::test]
 fn what_pops_up_while_sharing_quotes_nobody(cx: &mut TestAppContext) {
     let (view, popped, cx) = window(true, cx);
     cx.update(|_, cx| settings::change(cx, |settings| settings.sharing_quiet = false));
     everything(&view, cx);
     let shown = popped.take();
-    assert_eq!(shown.len(), 5, "{shown:?}");
+    assert_eq!(shown.len(), 4, "{shown:?}");
     assert!(!shown.join("\n").contains("secret"), "{shown:?}");
+
+    view.update(cx, |this, cx| {
+        this.toggle_screen_sharing(cx);
+        this.fire_memos(cx);
+    });
+    let shown = popped.take();
+    assert_eq!(shown.len(), 1, "{shown:?}");
+    assert!(shown[0].ends_with("|secret plan"), "{shown:?}");
 }
 
 #[gpui_kit::test]

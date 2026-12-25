@@ -5,6 +5,7 @@ import 'package:flutter/rendering.dart' show RenderSliver;
 import 'package:lucide_icons_flutter/lucide_icons.dart';
 import 'package:material_ui/material_ui.dart';
 
+import 'bookmarks.dart';
 import 'channels.dart';
 import 'commands.dart';
 import 'core.dart';
@@ -36,10 +37,14 @@ Future<void> openConversation(
 }) async {
   if (_opening) return;
   _opening = true;
+  // Reading a channel can move the row that was tapped to another section, so
+  // what goes on is up to the screen, not the row.
+  final from = ModalRoute.of(context);
+  if (from != null) context = Navigator.of(context).context;
   final core = Core.read(context);
   final workspace = core.workspace;
   // Another account can open meanwhile, and this channel is not there.
-  bool goesOn() => context.mounted && core.workspace == workspace;
+  bool goesOn() => context.mounted && (from?.isActive ?? true) && core.workspace == workspace;
   final isThread = rootId.isNotEmpty;
   final id = isThread ? rootId : channel.id;
   List<PostRow>? posts() => isThread ? core.threads[id] : core.channels[id];
@@ -179,6 +184,11 @@ class _ConversationState extends State<Conversation> {
   /// There were messages once. A thread that has none after that was deleted.
   bool _shown = false;
 
+  /// Whether the channel's bookmarks are above its messages. They can arrive
+  /// after the screen opened, and then come in only where nothing moves: over
+  /// messages that hang from the bottom.
+  bool? _hasBookmarks;
+
   late final MattyCore _core;
 
   /// The workspace this is in. Another can open while this screen closes.
@@ -226,6 +236,10 @@ class _ConversationState extends State<Conversation> {
     super.didChangeDependencies();
     Core.of(context);
     _look();
+    if (_hasBookmarks == null || _center == null) {
+      _hasBookmarks =
+          !_isThread && (_core.about[widget.channel.id]?.bookmarks.rows.isNotEmpty ?? false);
+    }
     final posts = _posts ?? const [];
     _shown |= posts.isNotEmpty;
     if (_editing case final old?) {
@@ -397,7 +411,7 @@ class _ConversationState extends State<Conversation> {
               ),
               icon: const Icon(LucideIcons.info, size: 22),
             )
-          else if (posts.length > 1)
+          else if (posts.length > 1 && (core.me?.display.threads ?? true))
             TextButton(
               onPressed: () =>
                   rust.followThread(rootId: widget.rootId, follow: !posts.first.following),
@@ -408,6 +422,7 @@ class _ConversationState extends State<Conversation> {
       ),
       body: Column(
         children: [
+          if (_hasBookmarks!) BookmarksBar(channel.id),
           Expanded(
             child: Stack(
               fit: .expand,
@@ -562,7 +577,11 @@ class _ConversationState extends State<Conversation> {
       showsAuthor: !post.continues || newDay || (_isThread && at == 1),
       onOpenThread: _isThread
           ? null
-          : () => openConversation(context, widget.channel, rootId: post.id),
+          : () => openConversation(
+              context,
+              widget.channel,
+              rootId: post.rootId.isEmpty ? post.id : post.rootId,
+            ),
       onEdit: () => setState(() {
         _stopEditing();
         _editing = post;

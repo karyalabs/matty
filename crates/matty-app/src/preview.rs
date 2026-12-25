@@ -1,4 +1,4 @@
-//! Sample data for looking at the design before sync exists.
+//! Sample data for looking at the design without a server.
 //!
 //! Run Matty with `MATTY_PREVIEW=1` and the views render the fixtures below
 //! instead of their loading and empty states. Nothing here talks to a server
@@ -28,7 +28,7 @@ fn value() -> Option<String> {
 }
 
 /// Whether the preview is the one `MATTY_PREVIEW` names.
-fn preview_is(name: &str) -> bool {
+pub(crate) fn preview_is(name: &str) -> bool {
     value().as_deref() == Some(name)
 }
 
@@ -164,7 +164,6 @@ pub fn scheduled_rows() -> Vec<crate::scheduled::Row> {
         .collect()
 }
 
-/// A sidebar with every row state DESIGN.md §4 describes.
 /// `MATTY_PREVIEW=login` shows the sign-in card at its methods step over the
 /// fixtures, and `MATTY_PREVIEW=login-error` the same with a failed sign-in.
 /// `add-server` is the server step of adding a second server (#206).
@@ -239,7 +238,7 @@ pub fn login() -> Option<LoginModel> {
 /// `MATTY_PREVIEW=thumbnails-loading` shows Lena's images before their
 /// thumbnails arrive (#105).
 fn thumbnails_arrived() -> bool {
-    std::env::var("MATTY_PREVIEW").as_deref() != Ok("thumbnails-loading")
+    !preview_is("thumbnails-loading")
 }
 
 /// `MATTY_PREVIEW=offline` and `reconnecting` show the connection banner.
@@ -358,6 +357,7 @@ fn preview_status(emoji: &str, text: &str) -> crate::custom_status::StatusLine {
     }
 }
 
+/// A sidebar with every row state DESIGN.md §4 describes.
 pub fn sidebar() -> SidebarModel {
     let public = |id: &str, name: &str| ChannelRow::new(id, name, ChannelKind::Public);
     let dm = |id: &str, name: &str, presence| {
@@ -535,8 +535,6 @@ use crate::teams::Team;
 use crate::threads::{ThreadRow, ThreadsModel};
 use gpui_kit::SharedString;
 
-/// Posts for the channel with `id`, with a day divider, a continuation, a
-/// mention, reactions, an edit mark and a "New messages" line.
 /// The name of a fixture file, for the preview's download toast.
 pub fn file_name(file_id: &str) -> Option<String> {
     sidebar()
@@ -555,7 +553,7 @@ pub fn file_name(file_id: &str) -> Option<String> {
 /// `download-failed` failed; any other preview shows none.
 pub fn downloads() -> crate::attachments::Downloads {
     use crate::attachments::{Downloads, FileDownload};
-    let state = match std::env::var("MATTY_PREVIEW").ok().as_deref() {
+    let state = match value().as_deref() {
         Some("downloading") => FileDownload::Downloading {
             received: 1_056_965,
             total: Some(2_516_582),
@@ -1022,6 +1020,8 @@ pub fn bookmarks(
     ))
 }
 
+/// Posts for the channel with `id`, with a day divider, a continuation, a
+/// mention, reactions, an edit mark and a "New messages" line.
 pub fn channel(id: &str) -> Option<ChannelModel> {
     // Another preview server's channel opens empty.
     if let Some(row) = other_servers()
@@ -1880,7 +1880,6 @@ pub fn mentions() -> Vec<ListedPost> {
         .collect()
 }
 
-/// "08:02" as minutes since midnight, so fixtures read like a clock.
 /// The fixtures' tooltip date for a day label, as if today were
 /// Wednesday, November 4, 2026.
 fn full_date(day: &str) -> SharedString {
@@ -1911,12 +1910,12 @@ fn post(id: &str, author: &str, time: &str, day: &str, body: &str) -> Post {
     }
 }
 
+/// "08:02" as minutes since midnight, so fixtures read like a clock.
 fn hm(time: &str) -> u16 {
     let (hour, minute) = time.split_once(':').expect("HH:MM");
     hour.parse::<u16>().expect("hour") * 60 + minute.parse::<u16>().expect("minute")
 }
 
-/// The signed-in user, for the account menu.
 /// Posts that arrive in #general twelve seconds after it opens, to show
 /// the live path and the "N new messages" pill.
 pub fn incoming(channel_id: &str) -> Vec<Post> {
@@ -2120,11 +2119,10 @@ pub fn oversize_upload() -> Upload {
 /// `MATTY_PREVIEW=empty-file`: an empty file comes along with Attach, so
 /// the tray says it was added anyway.
 pub fn empty_upload() -> Option<Upload> {
-    (std::env::var("MATTY_PREVIEW").as_deref() == Ok("empty-file"))
+    preview_is("empty-file")
         .then(|| upload("u-blank", "todo.txt", 0, AttachmentStatus::Uploading(0.)))
 }
 
-/// The preview user's notification preferences, with two keywords.
 /// A link preview for a draft's link: GitHub links have one, others none.
 pub fn link_card(url: &str) -> Option<crate::embeds::LinkCard> {
     url.starts_with("https://github.com/")
@@ -2137,6 +2135,7 @@ pub fn link_card(url: &str) -> Option<crate::embeds::LinkCard> {
         })
 }
 
+/// The preview user's notification preferences, with two keywords.
 pub fn notify_props() -> std::collections::HashMap<String, String> {
     [
         ("desktop", "mention"),
@@ -2167,6 +2166,7 @@ pub fn about() -> Vec<crate::about::ServerAbout> {
         .collect()
 }
 
+/// The signed-in user, for the account menu.
 pub fn account() -> Account {
     Account {
         user_id: "u-arya".into(),
@@ -2339,8 +2339,6 @@ pub fn drafts() -> DraftsModel {
     }
 }
 
-/// Puts the fixture drafts in the composers' book, so their channels show
-/// the sidebar's pencil and their composers open with the text.
 /// `MATTY_PREVIEW_THEME` names a built-in Mattermost theme (`Denim`,
 /// `Sapphire`, `Quartz`, `Indigo`, `Onyx`) or holds a theme's JSON, which
 /// stands in for the account's (#214). Returns whether it was set.
@@ -2354,6 +2352,8 @@ pub fn seed_theme(cx: &mut gpui_kit::App) -> bool {
     true
 }
 
+/// Puts the fixture drafts in the composers' book, so their channels show
+/// the sidebar's pencil and their composers open with the text.
 pub fn seed_drafts(cx: &mut gpui_kit::App) {
     use crate::composer_draft::{DraftBook, DraftKey, Kept};
     let now = crate::clock::now().timestamp().as_millisecond();

@@ -8,10 +8,13 @@ import 'core.dart';
 import 'dates.dart';
 import 'emoji.dart';
 import 'files.dart';
+import 'flag.dart';
+import 'forward.dart';
 import 'links.dart';
 import 'parts.dart';
 import 'src/rust/api/actions.dart' as rust;
 import 'src/rust/api/rows.dart';
+import 'versions.dart';
 
 /// One message. Holding it opens its menu.
 class const Message(
@@ -29,6 +32,7 @@ class const Message(
     final colors = ColorScheme.of(context);
     final text = TextTheme.of(context);
     final quiet = text.bodySmall!.copyWith(color: colors.onSurfaceVariant);
+    final display = Core.of(context).me?.display;
     return InkWell(
       onLongPress: () {
         HapticFeedback.mediumImpact();
@@ -56,6 +60,25 @@ class const Message(
                 child: Column(
                   crossAxisAlignment: .start,
                   children: [
+                    if (post.replyTo case final root?)
+                      Semantics(
+                        container: true,
+                        button: true,
+                        child: InkWell(
+                          onTap: onOpenThread,
+                          child: Container(
+                            constraints: const BoxConstraints(minHeight: 44),
+                            alignment: .centerLeft,
+                            child: Text(
+                              'Replied to ${root.author}: '
+                              '${root.text.isEmpty ? 'Attachment' : root.text}',
+                              maxLines: 1,
+                              overflow: .ellipsis,
+                              style: quiet,
+                            ),
+                          ),
+                        ),
+                      ),
                     if (showsAuthor)
                       Row(
                         crossAxisAlignment: .baseline,
@@ -92,7 +115,16 @@ class const Message(
                       ),
                       child: Blocks(post.blocks),
                     ),
-                    if (post.edited) Text('Edited', style: quiet),
+                    if (post.edited)
+                      // The menu has it too, for those who cannot hit this.
+                      GestureDetector(
+                        excludeFromSemantics: true,
+                        onTap: post.hasVersions ? () => openVersions(context, post) : null,
+                        child: Padding(
+                          padding: const .only(right: 24),
+                          child: Text('Edited', style: quiet),
+                        ),
+                      ),
                     for (final (index, image) in post.images.indexed)
                       AttachedImage(
                         image,
@@ -106,7 +138,12 @@ class const Message(
                       ),
                     for (final file in post.files) AttachedFile(file),
                     for (final card in post.cards) IntegrationCard(card, post: post),
-                    if (post.preview case final preview?) LinkPreview(preview),
+                    if (post.preview case final preview?)
+                      // A quoted message is no link to another page.
+                      if (preview is! Preview_Quote && (display?.collapsePreviews ?? false))
+                        ClosedPreview(preview)
+                      else
+                        LinkPreview(preview),
                     if (post.failed case final reason?)
                       Row(
                         spacing: 8,
@@ -146,7 +183,7 @@ class const Message(
                         child: InkWell(
                           onTap: onOpenThread,
                           child: Container(
-                            constraints: const BoxConstraints(minHeight: 40),
+                            constraints: const BoxConstraints(minHeight: 44),
                             alignment: .centerLeft,
                             child: Text.rich(
                               TextSpan(
@@ -511,6 +548,12 @@ Future<void> showMessageMenu(
       then();
     }
 
+    void flag() {
+      final form = rust.flagForm();
+      if (form == null) return;
+      Navigator.push(screen, MaterialPageRoute<void>(builder: (_) => FlagScreen(post, form)));
+    }
+
     void copy(String text, String done) {
       Clipboard.setData(ClipboardData(text: text));
       ScaffoldMessenger.of(screen).showSnackBar(SnackBar(content: Text(done)));
@@ -567,7 +610,10 @@ Future<void> showMessageMenu(
                 (LucideIcons.rotateCw, 'Try again', () => rust.retryMessage(postId: post.id)),
               if (sent && onOpenThread != null)
                 (LucideIcons.reply, 'Reply in thread', onOpenThread),
+              if (sent) (LucideIcons.forward, 'Forward', () => forwardMessage(screen, post.id)),
               if (post.canEdit) (LucideIcons.pencil, 'Edit message', onEdit),
+              if (post.hasVersions)
+                (LucideIcons.history, 'View edit history', () => openVersions(screen, post)),
               if (sent)
                 (
                   post.saved ? LucideIcons.bookmarkMinus : LucideIcons.bookmark,
@@ -596,8 +642,14 @@ Future<void> showMessageMenu(
               if (post.private)
                 (LucideIcons.x, 'Dismiss', () => Core.read(screen).dismiss(post.id)),
               if (post.canDelete) (LucideIcons.trash2, 'Delete message', onDelete),
+              if (post.canFlag) (LucideIcons.triangleAlert, 'Quarantine for Review', flag),
             ])
-              SheetAction(icon, label, danger: act == onDelete, onTap: () => close(act)),
+              SheetAction(
+                icon,
+                label,
+                danger: act == onDelete || act == flag,
+                onTap: () => close(act),
+              ),
           ],
         ),
       ),

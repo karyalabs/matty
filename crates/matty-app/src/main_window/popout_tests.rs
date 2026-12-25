@@ -361,6 +361,28 @@ fn the_main_window_watches_for_whom_a_second_pane_holds_text(cx: &mut TestAppCon
     });
 }
 
+/// With no room for another held message, the text stays in the composer
+/// and the ones waiting stay too.
+#[gpui_kit::test]
+fn a_full_list_of_held_messages_refuses_one_more(cx: &mut TestAppContext) {
+    let (main, cx) = in_town(cx);
+    let second = split(&main, "ada", cx);
+    let hold = |text: String| ChannelEvent::HoldForOnline {
+        text: text.into(),
+        priority: None,
+    };
+    for n in 0..crate::send_online::MAX {
+        emit(&second, hold(n.to_string()), cx);
+    }
+    let full = settings(cx).held_for_online;
+    emit(&second, hold("one more".into()), cx);
+    assert_eq!(settings(cx).held_for_online, full);
+    cx.update(|_, cx| {
+        let composer = second.read(cx).composer.read(cx);
+        assert_eq!(composer.value(cx), "one more");
+    });
+}
+
 /// A saved reply picked in the second pane goes along to its thread.
 #[gpui_kit::test]
 fn a_saved_reply_in_the_second_pane_reaches_the_thread(cx: &mut TestAppContext) {
@@ -445,6 +467,15 @@ fn held_messages_answer_in_a_pop_out_of_another_server(cx: &mut TestAppContext) 
     let held = settings(cx).held_for_online;
     assert_eq!(held.len(), 1);
     assert_eq!(held[0].message, "one");
+    let urgent = matty_api::models::PostPriority {
+        priority: "urgent".into(),
+        ..Default::default()
+    };
+    cx.update(|_, cx| {
+        crate::settings::change(cx, |settings| {
+            settings.held_for_online[0].priority = Some(urgent)
+        })
+    });
     emit(&view, ChannelEvent::SendHeldNow, cx);
     assert!(settings(cx).held_for_online.is_empty());
     let sent = window
@@ -453,13 +484,17 @@ fn held_messages_answer_in_a_pop_out_of_another_server(cx: &mut TestAppContext) 
                 Command::SendPost {
                     channel_id,
                     message,
+                    priority,
                     ..
-                } => Some(format!("{channel_id}: {message}")),
+                } => {
+                    let priority = priority.clone().unwrap_or_default().priority;
+                    Some(format!("{channel_id}: {message}, {priority}"))
+                }
                 _ => None,
             })
         })
         .unwrap();
-    assert_eq!(sent, ["ada: one"]);
+    assert_eq!(sent, ["ada: one, urgent"]);
 }
 
 /// Text no account can keep, as its server was just removed, goes back in
@@ -739,6 +774,32 @@ fn a_link_to_another_app_asks_first(cx: &mut TestAppContext) {
         emit(&popped, click(url), cx);
         assert_eq!(cx.cx.opened_url().as_deref(), Some(url));
     }
+}
+
+/// A `mattermost://` link to a page is one Matty opens itself, on whichever
+/// server it names, so there is no other app to ask about. Any other link
+/// of that scheme still asks.
+#[gpui_kit::test]
+fn a_link_to_a_page_in_matty_does_not_ask(cx: &mut TestAppContext) {
+    let (main, cx) = in_town(cx);
+    let (_window, popped) = pop_out(HERE, "general", cx);
+    let click = |url: &str| ChannelEvent::Post(PostEvent::OpenLink(url.to_owned().into()));
+    let asks = |this: &MainWindow, cx: &gpui_kit::App| this.toasts.read(cx).contains("open-in-app");
+
+    emit(&popped, click("mattermost://localhost/matty/pl/p9"), cx);
+    main.read_with(cx, |this, cx| {
+        assert!(!asks(this, cx));
+        let asked = this.link_asked.as_ref().map(|(query, _)| query.clone());
+        let post_id = "p9".into();
+        assert_eq!(asked, Some(matty_sync::LinkQuery::Post { post_id }));
+    });
+    emit(&popped, click("mattermost://new.example/matty/pl/p9"), cx);
+    main.read_with(cx, |this, cx| {
+        assert!(!asks(this, cx));
+        assert!(this.login.is_some(), "the server is offered");
+    });
+    emit(&popped, click("mattermost://localhost"), cx);
+    main.read_with(cx, |this, cx| assert!(asks(this, cx)));
 }
 
 fn draft(channel: &str, text: &'static str, cx: &mut VisualTestContext) -> crate::drafts::Draft {

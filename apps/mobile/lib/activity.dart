@@ -50,28 +50,32 @@ class _ActivityTabState extends State<ActivityTab> {
   Widget build(BuildContext context) {
     final text = TextTheme.of(context);
     final core = Core.of(context);
-    final rows = core.activity.where(_filter.shows).toList();
+    // There is nothing to narrow without threads.
+    final threads = core.me?.display.threads ?? true;
+    final filter = threads ? _filter : _Filter.mentions;
+    final rows = core.activity.where(filter.shows).toList();
     return Scaffold(
       appBar: AppBar(title: Text('Activity', style: text.headlineMedium)),
       body: Column(
         children: [
-          Padding(
-            padding: const .fromLTRB(16, 0, 16, 6),
-            child: ChoiceBar(
-              _filter,
-              choices: {for (final filter in _Filter.values) filter: filter.label},
-              onChanged: (filter) => setState(() => _filter = filter),
+          if (threads)
+            Padding(
+              padding: const .fromLTRB(16, 0, 16, 6),
+              child: ChoiceBar(
+                _filter,
+                choices: {for (final filter in _Filter.values) filter: filter.label},
+                onChanged: (filter) => setState(() => _filter = filter),
+              ),
             ),
-          ),
           const Divider(),
           Expanded(
             child: rows.isEmpty
-                ? EmptyNote(_filter.none)
+                ? EmptyNote(filter.none)
                 : ActivityList(
                     rows,
                     // Each filter starts at its own top.
-                    key: ValueKey(_filter),
-                    older: _filter != .mentions && core.olderThreads,
+                    key: ValueKey(filter),
+                    older: filter != .mentions && core.olderThreads,
                   ),
           ),
         ],
