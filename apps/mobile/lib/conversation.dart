@@ -184,6 +184,10 @@ class _ConversationState extends State<Conversation> {
   late final Place _place = (channel: widget.channel.id, root: widget.rootId);
   late final StreamSubscription<String> _failures;
 
+  /// The last page asked for did not come. Scrolling asks for it again.
+  bool _pageFailed = false;
+  late final StreamSubscription<String> _pageFailures;
+
   List<PostRow>? _posts;
 
   /// How many screens showed this conversation with this one. A link can open
@@ -212,6 +216,7 @@ class _ConversationState extends State<Conversation> {
     _failures = _core.failures.stream.listen((_) {
       if (_saving) setState(() => _saving = false);
     });
+    _pageFailures = _core.notShown.stream.listen((id) => _pageFailed |= id == widget.channel.id);
   }
 
   @override
@@ -260,6 +265,7 @@ class _ConversationState extends State<Conversation> {
   @override
   void dispose() {
     _failures.cancel();
+    _pageFailures.cancel();
     _core.places.value = [..._core.places.value]..remove(_place);
     _close(_core, widget.channel, widget.rootId);
     super.dispose();
@@ -302,6 +308,17 @@ class _ConversationState extends State<Conversation> {
     if (_isThread || _askedBefore == oldest.id) return;
     _askedBefore = oldest.id;
     rust.loadOlder(channelId: widget.channel.id);
+  }
+
+  /// Not when the list only comes to rest, so that it never asks on its own.
+  bool _onScroll(ScrollStartNotification start) {
+    if (_pageFailed && start.dragDetails != null) {
+      setState(() {
+        _pageFailed = false;
+        _askedBefore = _askedAfter = null;
+      });
+    }
+    return false;
   }
 
   @override
@@ -373,32 +390,35 @@ class _ConversationState extends State<Conversation> {
       body: Column(
         children: [
           Expanded(
-            child: deleted
-                ? const EmptyNote('This thread was deleted.')
-                : _posts == null
-                ? core.notLoaded.contains(channel.id)
-                      ? const EmptyNote('This could not be loaded. Go back and try again.')
-                      : const Center(child: CircularProgressIndicator.adaptive())
-                : posts.isEmpty
-                ? const EmptyNote('No messages yet.')
-                : center >= 0
-                ? _around(posts, center)
-                : Align(
-                    alignment: _isThread ? .topCenter : .bottomCenter,
-                    // Reversed, so it opens at the newest message and stays there.
-                    child: ListView.builder(
-                      reverse: true,
-                      shrinkWrap: true,
-                      keyboardDismissBehavior: .onDrag,
-                      padding: const .symmetric(vertical: 8),
-                      itemCount: posts.length,
-                      itemBuilder: (context, index) {
-                        final at = posts.length - 1 - index;
-                        if (at == 0) _loadOlder(posts.first);
-                        return _row(posts, at);
-                      },
+            child: NotificationListener(
+              onNotification: _onScroll,
+              child: deleted
+                  ? const EmptyNote('This thread was deleted.')
+                  : _posts == null
+                  ? core.notLoaded.contains(channel.id)
+                        ? const EmptyNote('This could not be loaded. Go back and try again.')
+                        : const Center(child: CircularProgressIndicator.adaptive())
+                  : posts.isEmpty
+                  ? const EmptyNote('No messages yet.')
+                  : center >= 0
+                  ? _around(posts, center)
+                  : Align(
+                      alignment: _isThread ? .topCenter : .bottomCenter,
+                      // Reversed, so it opens at the newest message and stays there.
+                      child: ListView.builder(
+                        reverse: true,
+                        shrinkWrap: true,
+                        keyboardDismissBehavior: .onDrag,
+                        padding: const .symmetric(vertical: 8),
+                        itemCount: posts.length,
+                        itemBuilder: (context, index) {
+                          final at = posts.length - 1 - index;
+                          if (at == 0) _loadOlder(posts.first);
+                          return _row(posts, at);
+                        },
+                      ),
                     ),
-                  ),
+            ),
           ),
           const OfflineNote(),
           if (archived)

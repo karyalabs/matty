@@ -1282,6 +1282,39 @@ void main() {
     core.dispose();
   });
 
+  testWidgets('older messages load after a page of them failed', (tester) async {
+    await begin(tester);
+    await findServer(tester);
+    await signIn(tester, 'ada', 'right');
+    await waitFor(tester, () => shows('Hiring') && core.loaded);
+    await tester.tap(find.text('Hiring'));
+    await waitFor(tester, () => find.byType(Message).evaluate().isNotEmpty);
+    var failed = 0;
+    final failures = core.notShown.stream.listen((_) => failed++);
+    Future<void> up(bool Function() done) async {
+      for (var tries = 0; tries < 60 && !done(); tries++) {
+        await tester.drag(find.byType(Scrollable).first, const Offset(0, 500));
+        await tester.pump(const Duration(milliseconds: 50));
+        await tester.runAsync(() => Future<void>.delayed(const Duration(milliseconds: 20)));
+        await tester.pump();
+      }
+      expect(done(), isTrue);
+    }
+
+    server.refusesPages = true;
+    final had = core.channels['hiring']!.length;
+    await up(() => failed > 0);
+    // It waits to be scrolled again.
+    await tester.pump();
+    await tester.runAsync(() => Future<void>.delayed(const Duration(milliseconds: 200)));
+    await tester.pump();
+    expect(failed, 1);
+    server.refusesPages = false;
+    await up(() => core.channels['hiring']!.length > had);
+    unawaited(failures.cancel());
+    core.dispose();
+  });
+
   testWidgets('names read as the account or the server has it', (tester) async {
     await begin(tester);
     server

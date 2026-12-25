@@ -240,6 +240,9 @@ class FakeServer._(final HttpServer _http, final bool _log) {
   /// A channel whose messages the server cannot give.
   String broken = '';
 
+  /// Whether it refuses pages of a channel's messages.
+  bool refusesPages = false;
+
   /// Those that were archived.
   final _archived = <String, (String, String)>{};
 
@@ -995,6 +998,9 @@ class FakeServer._(final HttpServer _http, final bool _log) {
         ],
       ),
       ('GET', ['users', 'me', 'channels', final id, 'posts', 'unread']) when id == broken =>
+        refused(501, 'none', 'Not now.'),
+      ('GET', ['channels', _, 'posts'])
+          when refusesPages && request.uri.queryParameters.containsKey('before') =>
         refused(501, 'none', 'Not now.'),
       ('GET', ['users', 'me', 'channels', final id, 'posts', 'unread']) ||
       ('GET', ['channels', final id, 'posts']) => (
