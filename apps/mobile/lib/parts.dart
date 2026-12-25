@@ -660,10 +660,52 @@ class const SettingRow(
 class const Screen({super.key, final PreferredSizeWidget? appBar, final Widget? body})
     extends StatelessWidget {
   @override
-  Widget build(BuildContext context) => Scaffold(
-    appBar: appBar,
-    body: SafeArea(top: false, bottom: false, child: body ?? const SizedBox()),
+  Widget build(BuildContext context) => OwnKeyboard(
+    child: Scaffold(
+      appBar: appBar,
+      body: SafeArea(top: false, bottom: false, child: body ?? const SizedBox()),
+    ),
   );
+}
+
+/// Makes room for the keyboard only when a field in [child] opened it. The
+/// keyboard of the screen before is still closing when the next one comes, and
+/// Android says that it is gone only once it is: what sits at the bottom would
+/// hang in the middle until then.
+class const OwnKeyboard({super.key, required final Widget child}) extends StatefulWidget {
+  @override
+  State<OwnKeyboard> createState() => _OwnKeyboardState();
+}
+
+class _OwnKeyboardState extends State<OwnKeyboard> {
+  bool _own = false;
+  bool _focused = false;
+
+  void _onFocus(bool focused) {
+    _focused = focused;
+    if (focused && !_own) setState(() => _own = true);
+  }
+
+  @override
+  Widget build(BuildContext context) {
+    final media = MediaQuery.of(context);
+    if (media.viewInsets.bottom == 0) _own = _focused;
+    return MediaQuery(
+      data: _own
+          ? media
+          : media.copyWith(
+              viewInsets: media.viewInsets.copyWith(bottom: 0),
+              padding: media.padding.copyWith(bottom: media.viewPadding.bottom),
+            ),
+      child: Focus(
+        canRequestFocus: false,
+        skipTraversal: true,
+        includeSemantics: false,
+        onFocusChange: _onFocus,
+        child: widget.child,
+      ),
+    );
+  }
 }
 
 /// The line under a screen's title.

@@ -86,7 +86,7 @@ class const _Tabs() extends StatelessWidget {
       onPopInvokedWithResult: (popped, _) {
         if (!popped) core.showTab(0);
       },
-      child: shell,
+      child: OwnKeyboard(child: shell),
     );
   }
 }
