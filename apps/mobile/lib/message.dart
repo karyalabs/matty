@@ -805,6 +805,9 @@ Future<void> showMessageMenu(
   required VoidCallback onDelete,
 }) {
   final screen = lasting(context);
+  final account = Core.read(screen).account;
+  final sent = !post.sending && post.failed == null && !post.private;
+  final newLinks = sent ? newLinksIn(postId: post.id) : const <OwnLink>[];
   return showModalBottomSheet<void>(
     context: screen,
     isScrollControlled: true,
@@ -812,8 +815,6 @@ Future<void> showMessageMenu(
     sheetAnimationStyle: MediaQuery.reduceMotionOf(screen) ? .noAnimation : null,
     builder: (context) {
       final colors = ColorScheme.of(context);
-      final sent = !post.sending && post.failed == null && !post.private;
-      final newLinks = sent ? newLinksIn(postId: post.id) : const <OwnLink>[];
       void close(VoidCallback then) {
         Navigator.pop(context);
         then();
@@ -911,7 +912,11 @@ Future<void> showMessageMenu(
                     () => copy(rust.linkTo(postId: post.id), 'Link copied'),
                   ),
                 if (newLinks.isNotEmpty)
-                  (LucideIcons.link2, 'Add to my links', () => keepOneOf(screen, newLinks)),
+                  (
+                    LucideIcons.link2,
+                    'Add to my links',
+                    () => keepOneOf(screen, account, newLinks),
+                  ),
                 if (sent && post.canPin)
                   (
                     post.pinned ? LucideIcons.pinOff : LucideIcons.pin,

@@ -13,10 +13,10 @@ import 'src/rust/api/choices.dart' show OwnLink;
 void openOwnLinks(BuildContext context, String channelId) =>
     Navigator.push(context, MaterialPageRoute<void>(builder: (_) => OwnLinksScreen(channelId)));
 
-/// Keeps a link of a message on its channel. Asks which when it has more.
-Future<void> keepOneOf(BuildContext context, List<OwnLink> links) async {
+/// Keeps a link of a message on its channel, for the account it was read with.
+/// Asks which when it has more.
+Future<void> keepOneOf(BuildContext context, String account, List<OwnLink> links) async {
   final core = Core.read(context);
-  final account = core.account;
   final messenger = ScaffoldMessenger.of(context);
   final link = links.length == 1
       ? links.single
