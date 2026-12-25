@@ -2366,7 +2366,7 @@ pub(crate) trait PostHost:
     }
 
     fn show_commands(&self, query: &str, cx: &mut Context<Self>) {
-        let rows = self.slash.suggestions(query);
+        let rows = crate::slash::suggestions(&self.slash, query);
         self.composer
             .update(cx, |composer, cx| composer.set_suggestions(rows, cx));
     }
@@ -2416,7 +2416,7 @@ pub(crate) trait PostHost:
                 return window.dispatch_action(Box::new(crate::actions::OpenSettings), cx);
             }
             Local::Search(terms) => Request::Search(terms),
-            Local::Status(presence) => Request::Status(presence),
+            Local::Status(status) => Request::Status(status),
             Local::CollapsePreviews(collapsed) => Request::CollapsePreviews(collapsed),
             Local::SignOut => Request::SignOut,
         };
@@ -2466,7 +2466,7 @@ pub(crate) trait PostHost:
                     self.clear_command(window, cx);
                 }
                 if let Some(goto) = ran.goto {
-                    cx.emit(PostEvent::OpenLink(goto).into());
+                    cx.emit(PostEvent::OpenLink(goto.into()).into());
                 }
                 cx.notify();
             }
