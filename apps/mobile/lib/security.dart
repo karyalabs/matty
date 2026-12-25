@@ -91,7 +91,12 @@ class _SecurityScreenState extends State<SecurityScreen> with Waits {
                 contentPadding: const .only(left: 16, right: 4),
                 title: Text(device.name),
                 subtitle: Text('Last active: ${Moment(device.activeAt).short(context)}'),
-                trailing: BarButton('Sign out', onPressed: () => _signOut(device)),
+                trailing: MergeSemantics(
+                  child: Semantics(
+                    label: device.name,
+                    child: BarButton('Sign out', onPressed: () => _signOut(device)),
+                  ),
+                ),
               ),
         ],
       ),
