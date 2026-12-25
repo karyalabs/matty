@@ -131,13 +131,14 @@ class _ChannelsTabState extends State<ChannelsTab> {
           if (_filter.isEmpty && core.teams.isNotEmpty)
             SliverList.list(
               children: [
-                HomeRow(
-                  icon: LucideIcons.messageSquareText,
-                  label: 'Threads',
-                  note: core.unreadThreads > 0 ? '${core.unreadThreads} new' : null,
-                  strong: core.unreadThreads > 0,
-                  onTap: () => _push(context, const ThreadsScreen()),
-                ),
+                if (core.me?.display.threads ?? true)
+                  HomeRow(
+                    icon: LucideIcons.messageSquareText,
+                    label: 'Threads',
+                    note: core.unreadThreads > 0 ? '${core.unreadThreads} new' : null,
+                    strong: core.unreadThreads > 0,
+                    onTap: () => _push(context, const ThreadsScreen()),
+                  ),
                 HomeRow(
                   icon: LucideIcons.pencilLine,
                   label: 'Drafts',
