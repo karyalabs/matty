@@ -918,7 +918,12 @@ class _ConversationState extends State<Conversation> with ForAccount {
     return Padding(
       padding: const .all(8),
       child: _missed > 0
-          ? FilledButton.icon(onPressed: _toNewest, icon: arrow, label: Text('$_missed new'))
+          ? FilledButton.icon(
+              onPressed: _toNewest,
+              style: FilledButton.styleFrom(shape: const StadiumBorder()),
+              icon: arrow,
+              label: Text('$_missed new'),
+            )
           : IconButton.outlined(
               tooltip: 'Newest messages',
               onPressed: _toNewest,
