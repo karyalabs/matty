@@ -662,6 +662,9 @@ class MattyCore extends ChangeNotifier {
       return;
     }
     if (_waitsForNames(event)) return;
+    if (event case CoreEvent_Typing(:final channelId, :final rootId)) {
+      return _sayTyping(channelId, rootId, () => _apply(event));
+    }
     _apply(event);
     notifyListeners();
   }
@@ -922,14 +925,23 @@ class MattyCore extends ChangeNotifier {
     rust.closeForm(number: number);
   }
 
+  /// Draws again after [change] only when an open conversation says something
+  /// else about who types in it.
+  void _sayTyping(String channelId, String rootId, VoidCallback change) {
+    final before = typingIn(channelId, rootId);
+    change();
+    final open = places.value.contains((channel: channelId, root: rootId));
+    if (open && typingIn(channelId, rootId) != before) notifyListeners();
+  }
+
   void _takeTyping(CoreEvent_Typing event) {
     final here = _typing[(event.channelId, event.rootId)] ??= {};
     here.remove(event.userId)?.$2.cancel();
     if (!event.typing) return;
-    final over = Timer(const Duration(seconds: 5), () {
-      here.remove(event.userId);
-      notifyListeners();
-    });
+    final over = Timer(
+      const Duration(seconds: 5),
+      () => _sayTyping(event.channelId, event.rootId, () => here.remove(event.userId)),
+    );
     here[event.userId] = (event.name, over);
   }
 
