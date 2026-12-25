@@ -133,6 +133,9 @@ class FakeServer._(final HttpServer _http, final bool _log) {
   String? nameFormat;
   String namesHere = '';
 
+  /// Replies are only in their threads, not in the channel.
+  bool collapsesThreads = true;
+
   /// Ada signs in with the company's directory, which has everything of her
   /// profile but the nickname.
   bool directory = false;
@@ -791,7 +794,7 @@ class FakeServer._(final HttpServer _http, final bool _log) {
           'EnforceMultifactorAuthentication': '$mfaRequired',
           'EnableUserAccessTokens': '$hasTokens',
           'EnableSignUpWithGitLab': 'true',
-          'CollapsedThreads': 'default_on',
+          'CollapsedThreads': collapsesThreads ? 'default_on' : 'disabled',
           'TeammateNameDisplay': namesHere,
           'EnableLinkPreviews': 'true',
           'SiteName': 'Example',

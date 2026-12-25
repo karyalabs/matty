@@ -267,6 +267,7 @@ fn open(
             saved_asked: false,
             away: HashSet::new(),
             answered: HashSet::new(),
+            replies_told: HashSet::new(),
             shown_threads: HashSet::new(),
             uploads: HashMap::new(),
             uploaded: HashMap::new(),
@@ -1113,6 +1114,8 @@ struct State {
     away: HashSet<String>,
     /// Channels whose messages came from the server, if there were any.
     answered: HashSet<String>,
+    /// Replies shown in their channel, whose thread the app knows.
+    replies_told: HashSet<String>,
     /// Open threads that had messages.
     shown_threads: HashSet<String>,
     /// Files on their way to the server by the app's id, and those there by
@@ -2026,6 +2029,16 @@ impl State {
                 |posts: &Arc<[Post]>| self.demo || !posts.is_empty() || self.answered.contains(&id);
             if let Some(posts) = self.posts.get(&id).filter(|posts| known(posts)).cloned() {
                 let read_until = self.read_until.get(&id).copied().unwrap_or(ALL_READ);
+                // Replies are only here without collapsed reply threads. The
+                // app opens their thread, so it learns first which that is.
+                for reply in posts.iter().filter(|post| !post.root_id.is_empty()) {
+                    if self.replies_told.insert(reply.id.clone()) {
+                        events.push(CoreEvent::InThread {
+                            post_id: reply.id.clone(),
+                            root_id: reply.root_id.clone(),
+                        });
+                    }
+                }
                 let at_end = !self.away.contains(&id);
                 // What is answered in a thread shows here too, or a press here
                 // would seem to do nothing.
@@ -2036,8 +2049,7 @@ impl State {
                 };
                 let with_private = with_ephemeral(Some(&posts), private, &id);
                 let posts = with_private.as_deref().unwrap_or(&posts);
-                let shown = |post: &&Post| post.root_id.is_empty() || is_ephemeral(post);
-                let posts = self.rows(posts.iter().filter(shown), read_until);
+                let posts = self.rows(posts.iter(), read_until);
                 events.push(CoreEvent::Channel { id, posts, at_end });
             }
         }
@@ -2894,7 +2906,12 @@ impl State {
                     .map(|card| self.card(card, post))
                     .collect(),
                 preview: self.preview_under(post),
-                replies: post.reply_count as i32,
+                // The server counts its thread's replies on a reply too.
+                replies: if post.root_id.is_empty() {
+                    post.reply_count as i32
+                } else {
+                    0
+                },
                 last_reply_at: post.last_reply_at,
             });
         }

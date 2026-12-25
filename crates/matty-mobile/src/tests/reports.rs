@@ -87,6 +87,35 @@ fn mentions_from_while_the_phone_was_away_are_looked_for() {
 }
 
 #[test]
+fn replies_show_in_their_channel_without_collapsed_threads() {
+    let _app = settled();
+    let post = |id: &str, root_id: &str| Post {
+        id: id.into(),
+        root_id: root_id.into(),
+        channel_id: "c1".into(),
+        message: id.into(),
+        reply_count: 1,
+        create_at: 1,
+        ..Post::default()
+    };
+    let events = session().apply(ChangeSet::Posts {
+        channel_id: "c1".into(),
+        posts: Arc::new([post("root", ""), post("reply", "root")]),
+    });
+    // The app knows which thread the reply is in before it can be tapped.
+    let [
+        CoreEvent::InThread { post_id, root_id },
+        CoreEvent::Channel { posts, .. },
+    ] = &events[..]
+    else {
+        panic!("{events:?}");
+    };
+    assert_eq!((post_id.as_str(), root_id.as_str()), ("reply", "root"));
+    let rows: Vec<_> = posts.iter().map(|p| (plain(p), p.replies)).collect();
+    assert_eq!(rows, [("root".into(), 1), ("reply".into(), 0)]);
+}
+
+#[test]
 fn sections_and_direct_messages_are_in_the_desktops_order() {
     let _app = settled();
     let team_id = session().team();

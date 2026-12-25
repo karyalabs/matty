@@ -1125,6 +1125,26 @@ void main() {
     core.dispose();
   });
 
+  testWidgets('without collapsed threads a reply in the channel opens its thread', (tester) async {
+    await begin(tester);
+    server
+      ..collapsesThreads = false
+      ..say('bea', 'design', 'What do we need?');
+    final root = server.last;
+    server.say('cyd', 'design', 'Paint', root: root);
+    await findServer(tester);
+    await signIn(tester, 'ada', 'right');
+    await waitFor(tester, () => shows('Design') && core.loaded);
+    await tester.tap(find.text('Design'));
+    await waitFor(tester, () => shows('Paint'));
+    await tester.longPress(find.text('Paint'));
+    await tester.pumpAndSettle();
+    await tester.tap(find.text('Reply in thread'));
+    await waitFor(tester, () => shows('Thread') && shows('What do we need?'));
+    expect(core.threads[root], hasLength(2));
+    core.dispose();
+  });
+
   testWidgets('names read as the account or the server has it', (tester) async {
     await begin(tester);
     server

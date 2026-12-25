@@ -520,7 +520,12 @@ class _ConversationState extends State<Conversation> {
       showsAuthor: !post.continues || newDay || (_isThread && at == 1),
       onOpenThread: _isThread
           ? null
-          : () => openConversation(context, widget.channel, rootId: post.id),
+          : () => openConversation(
+              context,
+              widget.channel,
+              // Without collapsed reply threads a reply can be here too.
+              rootId: _core.inThread[post.id] ?? post.id,
+            ),
       onEdit: () => setState(() {
         _stopEditing();
         _editing = post;
