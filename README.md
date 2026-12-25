@@ -317,8 +317,8 @@ work here, including screenshots for visible changes. Then:
 - [docs/DESIGN.md](docs/DESIGN.md): the visual design and its rules.
 - [docs/dev-server.md](docs/dev-server.md): a local Mattermost server in
   Docker for development and integration tests.
-- [docs/engineering-process.md](docs/engineering-process.md): how CI,
-  releases and the Karya Labs repositories fit together.
+- [docs/CI.md](docs/CI.md) and [docs/releasing.md](docs/releasing.md): how
+  CI and releases work.
 
 The workspace is split into crates under `crates/`:
 

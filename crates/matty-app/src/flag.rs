@@ -57,8 +57,7 @@ pub struct FlagView {
     handle: DialogHandle,
     target: Option<FlagTarget>,
     comment_required: bool,
-    /// Shown once the user tried to send without them.
-    missing: Missing,
+    /// The user tried to send, so what is [`missing`] shows.
     tried: bool,
     _subscriptions: [gpui_kit::Subscription; 2],
 }
@@ -73,22 +72,19 @@ impl FlagView {
                 .placeholder(t!("flag-comment-placeholder"))
                 .rows(4)
         });
-        let subscription = cx.subscribe(&reason, |this, _, SelectEvent::Change(_), cx| {
-            this.check(cx)
-        });
+        let subscription = cx.subscribe(&reason, |_, _, SelectEvent::Change(_), cx| cx.notify());
         Self {
             reason,
             comment: comment.clone(),
             handle: DialogHandle::new(false),
             target: None,
             comment_required: false,
-            missing: Missing::default(),
             tried: false,
             _subscriptions: [
                 subscription,
                 cx.subscribe(&comment, |this, _, event: &InputEvent, cx| {
                     if matches!(event, InputEvent::Change) && this.tried {
-                        this.check(cx);
+                        cx.notify();
                     }
                 }),
             ],
@@ -111,7 +107,6 @@ impl FlagView {
     ) {
         self.target = Some(target);
         self.comment_required = config.reporter_comment_required;
-        self.missing = Missing::default();
         self.tried = false;
         self.reason.update(cx, |reason, cx| {
             reason.set_items(
@@ -128,17 +123,18 @@ impl FlagView {
         cx.notify();
     }
 
-    fn check(&mut self, cx: &mut Context<Self>) {
-        let reason = self.reason.read(cx).value().map(|value| value.to_string());
-        let comment = self.comment.read(cx).value().to_string();
-        self.missing = missing(reason.as_deref(), &comment, self.comment_required);
-        cx.notify();
+    fn missing(&self, cx: &gpui_kit::App) -> Missing {
+        missing(
+            self.reason.read(cx).value().map(|value| value.as_ref()),
+            self.comment.read(cx).value().as_ref(),
+            self.comment_required,
+        )
     }
 
     fn send(&mut self, window: &mut Window, cx: &mut Context<Self>) {
         self.tried = true;
-        self.check(cx);
-        if self.missing != Missing::default() {
+        cx.notify();
+        if self.missing(cx) != Missing::default() {
             return;
         }
         let Some(target) = self.target.take() else {
@@ -164,7 +160,7 @@ impl Render for FlagView {
     fn render(&mut self, _window: &mut Window, cx: &mut Context<Self>) -> impl IntoElement {
         let theme = UiTheme::read(cx).clone();
         let shown = if self.tried {
-            self.missing
+            self.missing(cx)
         } else {
             Missing::default()
         };

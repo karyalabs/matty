@@ -4,11 +4,11 @@
 
 use gpui_kit::{
     App, AppContext as _, Context, Entity, EventEmitter, InteractiveElement as _, IntoElement,
-    ParentElement as _, Render, SharedString, Styled as _, StyledImage as _, Window, div,
+    ParentElement as _, Render, SharedString, Styled as _, Window, div,
     prelude::FluentBuilder as _,
 };
 
-use crate::fields::{FocusSoon as _, TextEntity as _, save_on_enter};
+use crate::fields::{TextEntity as _, focus_once, save_on_enter};
 use crate::style::{
     self, TypeStyleExt as _, actions_row, cancel, col, ghost, ghost_sm, outline, outline_sm,
     primary, row,
@@ -238,24 +238,7 @@ impl TeamSettingsView {
             .map(|team| (team.id.clone(), team.name.clone(), team.icon))
             .unwrap_or_default();
         let team = crate::teams::Team::new(id, name).icon(version);
-        let square = div()
-            .size(gpui_kit::px(48.))
-            .flex_none()
-            .centered()
-            .rounded(theme.radius.lg)
-            .bg(theme.colors.secondary)
-            .text_color(theme.colors.secondary_foreground)
-            .text_size(theme.text(18.))
-            .font_weight(gpui_kit::FontWeight::SEMIBOLD);
-        let square = match team.icon_image(cx) {
-            Some(image) => square.child(
-                gpui_kit::img(image)
-                    .size_full()
-                    .rounded(theme.radius.lg)
-                    .object_fit(gpui_kit::ObjectFit::Cover),
-            ),
-            None => square.child(team.initials().to_uppercase()),
-        };
+        let square = crate::teams::team_tile(&team, 48., 18., theme.radius.lg, cx);
         row(theme, 3.).child(square).child(
             // The hint wraps beside the icon rather than running past
             // the dialog's edge.
@@ -308,9 +291,7 @@ impl TeamSettingsView {
 impl Render for TeamSettingsView {
     fn render(&mut self, window: &mut Window, cx: &mut Context<Self>) -> impl IntoElement {
         let theme = UiTheme::read(cx).clone();
-        if std::mem::take(&mut self.focus_name) {
-            self.name.focus_soon(window, cx);
-        }
+        focus_once(&mut self.focus_name, &self.name, window, cx);
         let name_len = self.name.typed(cx).chars().count();
         let description_len = self.description.typed(cx).chars().count();
         let mut name = Field::new("team-settings.name", &self.name).label(t!("team-settings-name"));

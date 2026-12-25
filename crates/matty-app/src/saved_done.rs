@@ -62,7 +62,6 @@ pub fn loaded(cx: &App) -> bool {
         .is_some_and(|marks| marks.loaded)
 }
 
-/// Whether the saved post `post_id` is marked done.
 pub fn done(post_id: &str, cx: &App) -> bool {
     cx.try_global::<SavedDone>()
         .is_some_and(|marks| marks.done.contains(post_id))

@@ -1,6 +1,6 @@
 //! Message Markdown into the blocks and spans the app draws.
 
-use std::collections::{HashMap, HashSet};
+use std::collections::HashMap;
 use std::sync::OnceLock;
 
 use matty_markdown::{Block, ImageDimensions, Inline};
@@ -28,6 +28,20 @@ pub fn emoji_choices() -> impl Iterator<Item = EmojiChoice> {
     })
 }
 
+/// All names of each standard emoji.
+pub fn emoji_names() -> &'static [Vec<&'static str>] {
+    static NAMES: OnceLock<Vec<Vec<&'static str>>> = OnceLock::new();
+    NAMES.get_or_init(|| {
+        EMOJI
+            .lines()
+            .filter_map(|line| match line.split('\t').collect::<Vec<_>>()[..] {
+                ["E", _, _, names, ..] => Some(names.split(' ').collect()),
+                _ => None,
+            })
+            .collect()
+    })
+}
+
 /// The character for a standard emoji's Mattermost name.
 pub fn emoji(name: &str) -> Option<&'static str> {
     static TABLE: OnceLock<HashMap<&'static str, &'static str>> = OnceLock::new();
@@ -49,33 +63,42 @@ pub fn emoji(name: &str) -> Option<&'static str> {
         .copied()
 }
 
-/// Parses `message`, marking what mentions the user by `keys`. `groups` are the
-/// names of all groups in lowercase, and `is_custom` knows the server's own
-/// emoji. `picture` finds the one at an address, for the size the message asks
-/// for; without one its description shows.
+/// What the words of a message can mean on the server it is on.
+pub struct Known<'a> {
+    /// What mentions the user.
+    pub keys: &'a MentionKeys,
+    /// Whether the server has its own emoji of that name.
+    pub is_custom: &'a dyn Fn(&str) -> bool,
+    /// What the channel with that name in its address is called.
+    pub channel: &'a dyn Fn(&str) -> Option<String>,
+    /// Whether `:)` is an emoji, which the user can turn off.
+    pub emoticons: bool,
+}
+
+/// Parses `message` as the desktop app does. `picture` finds the one at an
+/// address, for the size the message asks for; without one its description
+/// shows.
 pub fn blocks(
     message: &str,
-    keys: &MentionKeys,
-    groups: &HashSet<String>,
-    is_custom: &dyn Fn(&str) -> bool,
+    known: &Known<'_>,
     picture: &dyn Fn(&str, Option<&ImageDimensions>) -> Option<ImageTile>,
 ) -> Vec<RichBlock> {
     let (message, sizes) = matty_markdown::image_dimensions(message);
-    let message = message.as_str();
-    let is_emoji = |name: &str| emoji(name).is_some() || is_custom(name);
-    let marks: Vec<String> = keys.marks().cloned().collect();
-    let document = if marks.is_empty() {
-        matty_markdown::parse_with(message, &is_emoji)
-    } else {
-        // Mentions become links first, so a word inside one is left alone.
-        let source = matty_markdown::link_entities_in_source(message, &is_emoji);
-        let source = matty_markdown::mark_words_in_source(&source, &marks);
-        matty_markdown::parse_with(&source, &is_emoji)
-    };
+    let source = matty_markdown::rewrite_source(
+        &message,
+        known.emoticons,
+        &|name| emoji(name).is_some() || (known.is_custom)(name),
+        &|_| None,
+        &|_| None,
+        &[],
+    );
+    let source = matty_markdown::resolve_channel_links(&source, known.channel);
+    let marks: Vec<String> = known.keys.marks().cloned().collect();
+    let source = matty_markdown::mark_words_in_source(&source, &marks);
+    let document = matty_markdown::parse_source(&source);
     let mut blocks = Vec::new();
     let reader = Reader {
-        keys,
-        groups,
+        keys: known.keys,
         picture: &|url| picture(url, sizes.iter().find(|size| size.url == url)),
     };
     reader.push_blocks(&document.blocks, 0, &mut blocks);
@@ -126,7 +149,6 @@ pub fn one_line(blocks: Vec<RichBlock>) -> Vec<Span> {
 
 struct Reader<'a> {
     keys: &'a MentionKeys,
-    groups: &'a HashSet<String>,
     picture: &'a dyn Fn(&str) -> Option<ImageTile>,
 }
 
@@ -251,11 +273,16 @@ impl Reader<'_> {
                 if !alt.is_empty() {
                     image.name.clone_from(alt);
                 }
-                Some(WrittenPicture { image, url: None })
+                Some(WrittenPicture {
+                    image,
+                    url: None,
+                    disguise: None,
+                })
             }
             Inline::Link { url, children, .. } => match children.as_slice() {
-                [only @ Inline::Image { .. }] => Some(WrittenPicture {
+                [only @ Inline::Image { alt, .. }] => Some(WrittenPicture {
                     url: openable(url),
+                    disguise: disguise(alt, url),
                     ..self.written_picture(only)?
                 }),
                 _ => None,
@@ -311,11 +338,7 @@ impl Reader<'_> {
                                 .any(|mine| mine.eq_ignore_ascii_case(name)),
                             _ => false,
                         };
-                        let opens = match kind {
-                            "user" => !self.groups.contains(&name.to_lowercase()),
-                            "channel" | "hashtag" => true,
-                            _ => false,
-                        };
+                        let opens = matches!(kind, "user" | "channel" | "hashtag");
                         s.url = opens.then(|| url.clone());
                         self.walk(children, &s, out);
                         continue;
@@ -384,7 +407,7 @@ pub fn disguise(label: &str, url: &str) -> Option<Disguise> {
 
 /// `url` when a tap may open it: a web page, an email or a phone number. Anyone can write a
 /// link, and other schemes can act inside other apps on the phone.
-fn openable(url: &str) -> Option<String> {
+pub fn openable(url: &str) -> Option<String> {
     let (scheme, _) = url.split_once(':')?;
     ["http", "https", "mailto", "tel"]
         .iter()

@@ -1,6 +1,15 @@
 //! What the app draws. Everything is ready to show: names are resolved,
 //! Markdown is parsed, and emoji are characters.
 
+use serde::{Deserialize, Serialize};
+
+use super::commands::CommandRow;
+use super::groups::GroupRow;
+use super::integrations::{CardAction, Choice, Form, FormProblem};
+use super::sections::SectionSort;
+use super::suggestions::Suggestion;
+use super::teams::JoinableTeam;
+
 /// Something changed on screen. Each event replaces what the last one of its
 /// kind said.
 #[derive(Clone, Debug)]
@@ -18,6 +27,13 @@ pub enum CoreEvent {
         channel_id: String,
         /// The messages.
         rows: Vec<ActivityRow>,
+    },
+    /// What one of the user's messages said, after `load_versions`.
+    Versions {
+        /// The message.
+        post_id: String,
+        /// The message as it is, then each earlier version, newest first.
+        rows: Vec<Version>,
     },
     /// A channel's files, newest first, after `load_files`.
     Files {
@@ -52,6 +68,11 @@ pub enum CoreEvent {
         rows: Vec<AccessToken>,
         /// The secret of the one just made, which is never sent again.
         created: Option<String>,
+    },
+    /// The apps that act for the user, after `load_apps`.
+    Apps {
+        /// The apps.
+        rows: Vec<AuthorizedApp>,
     },
     /// The signed-in user, their teams, and the channels of the open team.
     Home {
@@ -119,6 +140,74 @@ pub enum CoreEvent {
         /// Where it goes.
         place: LinkPlace,
     },
+    /// A button press or a menu's choice no longer waits for the server.
+    ActionDone {
+        /// The message.
+        post_id: String,
+        /// The button or the menu.
+        action_id: String,
+    },
+    /// An integration has a form to fill in, or changed the one on screen. It
+    /// goes in place of the one before it.
+    Form {
+        /// The form.
+        form: Form,
+    },
+    /// What an integration said about a form that was sent.
+    FormAnswered {
+        /// The form.
+        number: u32,
+        /// It is done, so the form closes.
+        done: bool,
+        /// What is wrong with it.
+        problems: Vec<FormProblem>,
+    },
+    /// The choices `look_up` asked for.
+    FormChoices {
+        /// The form.
+        number: u32,
+        /// The field.
+        name: String,
+        /// What had been typed.
+        typed: String,
+        /// The choices.
+        choices: Vec<Choice>,
+    },
+    /// The commands for what is in a box, now that the server has added its
+    /// own.
+    Commands {
+        /// The channel.
+        channel_id: String,
+        /// The thread, or empty.
+        root_id: String,
+        /// What was in the box.
+        text: String,
+        /// The commands.
+        rows: Vec<CommandRow>,
+    },
+    /// The suggestions for the word being typed, now that the server has added
+    /// its own.
+    Suggestions {
+        /// The channel.
+        channel_id: String,
+        /// The thread, or empty.
+        root_id: String,
+        /// What was in the box up to the cursor.
+        before: String,
+        /// The suggestions.
+        rows: Vec<Suggestion>,
+    },
+    /// The server ran a command, or did not.
+    CommandRan {
+        /// The channel.
+        channel_id: String,
+        /// The thread, or empty.
+        root_id: String,
+        /// Why not, in the server's words.
+        problem: Option<String>,
+        /// A link to follow now, or empty.
+        goto: String,
+    },
     /// What `search` found.
     Found {
         /// What was searched for.
@@ -127,8 +216,12 @@ pub enum CoreEvent {
         rows: Vec<ActivityRow>,
         /// The files with it in their name or text, newest first.
         files: Vec<FoundFile>,
+        /// How many pages those are.
+        pages: u32,
         /// There are more pages.
         more: bool,
+        /// The next page could not be loaded.
+        more_failed: bool,
         /// Why there is nothing, when the search did not work.
         problem: Option<String>,
     },
@@ -143,6 +236,10 @@ pub enum CoreEvent {
         root_id: String,
         /// The messages.
         posts: Vec<PostRow>,
+        /// There are older replies, which `load_older_replies` brings.
+        older: bool,
+        /// They could not be loaded.
+        older_failed: bool,
     },
     /// The open team's Activity.
     Activity {
@@ -150,6 +247,14 @@ pub enum CoreEvent {
         rows: Vec<ActivityRow>,
         /// How many unread messages in them mention the user.
         mentions: i32,
+        /// There are mentions older than this moment, in milliseconds since
+        /// 1970. `load_older_mentions` adds some.
+        mentions_from: Option<i64>,
+        /// They could not be loaded.
+        mentions_failed: bool,
+        /// Between mentions and threads together, nothing is missing until
+        /// this moment.
+        all_from: Option<i64>,
         /// How many followed threads have unread replies.
         threads: i32,
         /// The user follows older threads too. `load_older_threads` adds some.
@@ -162,6 +267,16 @@ pub enum CoreEvent {
         /// The drafts.
         rows: Vec<DraftRow>,
     },
+    /// What the server sends for the user later, soonest first.
+    Scheduled {
+        /// The messages.
+        rows: Vec<ScheduledRow>,
+    },
+    /// The server did not take what `schedule_message` gave it.
+    NotScheduled {
+        /// Why, in a sentence.
+        message: String,
+    },
     /// The people `load_people` asked for, by name.
     People {
         /// Everyone but the signed-in user.
@@ -173,9 +288,10 @@ pub enum CoreEvent {
         /// The channels, with the archived ones the server lists.
         rows: Vec<OpenChannel>,
     },
-    /// Who is in a channel, after `load_members`.
+    /// Who is in a channel, after `load_members`, in a team, after
+    /// `load_team_people`, or in a user group, after `load_group_people`.
     Members {
-        /// The channel.
+        /// The channel, the team or the group.
         channel_id: String,
         /// Everyone in it, by name.
         rows: Vec<PersonRow>,
@@ -186,6 +302,39 @@ pub enum CoreEvent {
         channel_id: String,
         /// The people, by name.
         rows: Vec<PersonRow>,
+    },
+    /// The server's user groups, when it has any or can have them.
+    Groups {
+        /// The groups, by name.
+        rows: Vec<GroupRow>,
+    },
+    /// The teams the user can join, after `browse_teams`.
+    JoinableTeams {
+        /// The teams, by name.
+        rows: Vec<JoinableTeam>,
+    },
+    /// The user is in the team they asked to join, and can open it.
+    TeamJoined {
+        /// The team.
+        team_id: String,
+    },
+    /// Who can be invited to a team, after `find_invitable`.
+    Invitable {
+        /// The team.
+        team_id: String,
+        /// The link that lets anyone join it, unless the user may not have it.
+        link: Option<String>,
+        /// People can be invited by email.
+        by_email: bool,
+        /// The people on the server who are not in it, by name.
+        rows: Vec<PersonRow>,
+    },
+    /// What became of the people the user added or invited.
+    Invited {
+        /// How many are in the team or have an email.
+        sent: u32,
+        /// Who is not, each with the server's reason.
+        refused: Vec<String>,
     },
     /// The conversation `message_person` asked for is ready to open, or the
     /// channel the user joined or created.
@@ -289,8 +438,15 @@ pub struct Me {
     pub mfa: Mfa,
     /// They may make personal access tokens.
     pub has_tokens: bool,
+    /// The server lets apps act for the people who allow it.
+    pub has_apps: bool,
     /// What notifies them.
     pub notify: MyNotify,
+    /// How they want things shown.
+    pub display: Display,
+    /// What their server runs, such as "Mattermost 10.5.0, Team Edition".
+    /// Empty until it says.
+    pub server_version: String,
     /// They chose a picture, so it can be removed.
     pub has_picture: bool,
     /// Whether others see them as here, when known.
@@ -299,8 +455,16 @@ pub struct Me {
     pub status: Option<StatusLine>,
     /// The server lets people set custom statuses.
     pub has_statuses: bool,
+    /// The server sends messages later for them.
+    pub can_schedule: bool,
+    /// They may mark a message as important or urgent.
+    pub can_prioritize: bool,
+    /// They may ask those who read a message to say so.
+    pub can_ask_ack: bool,
     /// The most characters the server takes in a message.
     pub longest_message: i32,
+    /// The server lets messages carry files.
+    pub takes_files: bool,
     /// The server's address without `https://`.
     pub server: String,
 }
@@ -330,6 +494,19 @@ pub struct AccessToken {
     pub active: bool,
 }
 
+/// An app the user let act for them.
+#[derive(Clone, Debug)]
+pub struct AuthorizedApp {
+    /// Which one.
+    pub id: String,
+    /// What it is called.
+    pub name: String,
+    /// What it does. It may be empty.
+    pub description: String,
+    /// Its page on the web, if it has one.
+    pub homepage: Option<String>,
+}
+
 /// What users can change about themselves.
 #[derive(Clone, Debug, Default, PartialEq, Eq)]
 pub struct Profile {
@@ -352,6 +529,16 @@ pub struct TeamRights {
     pub create_public: bool,
     /// Make private channels.
     pub create_private: bool,
+    /// Invite people to it.
+    pub invite: bool,
+    /// Choose its admins and remove people.
+    pub manage: bool,
+    /// Join other teams on this server.
+    pub join_teams: bool,
+    /// Leave it.
+    pub leave: bool,
+    /// Make user groups, on the whole server.
+    pub create_groups: bool,
 }
 
 /// A device the user is signed in on.
@@ -435,6 +622,8 @@ pub enum ClearAfter {
     Today,
     /// At the end of Sunday.
     Week,
+    /// At a moment of its own, such as when the status it changes ended.
+    Moment,
 }
 
 /// A channel of the team, which the user may not be in.
@@ -475,7 +664,7 @@ pub enum Presence {
 }
 
 /// A message the user began and has not sent.
-#[derive(Clone, Debug)]
+#[derive(Clone, Debug, PartialEq)]
 pub struct DraftRow {
     /// Where it goes.
     pub channel: ChannelRow,
@@ -489,8 +678,40 @@ pub struct DraftRow {
     pub at: i64,
 }
 
-/// A file that goes with a draft.
-#[derive(Clone, Debug)]
+/// How a message is marked by who writes it. Replies have none.
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
+pub struct SendPriority {
+    /// The label it gets.
+    pub level: Option<Priority>,
+    /// It asks those who read it to say so.
+    pub ack: bool,
+}
+
+/// A message the server sends for the user later.
+#[derive(Clone, Debug, PartialEq)]
+pub struct ScheduledRow {
+    /// Which one, for `change_scheduled` and the like.
+    pub id: String,
+    /// The channel it goes to.
+    pub channel_id: String,
+    /// The same, unless the user can no longer open it.
+    pub channel: Option<ChannelRow>,
+    /// The thread it replies to, or empty.
+    pub root_id: String,
+    /// What it says, as written.
+    pub text: String,
+    /// What goes with it.
+    pub files: Vec<DraftFile>,
+    /// How it is marked, when it is.
+    pub priority: Option<SendPriority>,
+    /// When it is sent, in milliseconds since 1970.
+    pub at: i64,
+    /// Why it could not be sent then.
+    pub problem: Option<String>,
+}
+
+/// A file that goes with a draft or a scheduled message.
+#[derive(Clone, Debug, PartialEq)]
 pub struct DraftFile {
     /// Its id on the server, for `send_message` and `save_draft`.
     pub id: String,
@@ -528,7 +749,7 @@ pub enum ChannelKind {
 }
 
 /// One of the user's categories, such as Favorites.
-#[derive(Clone, Debug)]
+#[derive(Clone, Debug, Default)]
 pub struct ChannelSection {
     /// Category id.
     pub id: String,
@@ -536,10 +757,21 @@ pub struct ChannelSection {
     pub title: String,
     /// Its channels, in order.
     pub channels: Vec<ChannelRow>,
+    /// The user made it, so they can rename and delete it.
+    pub custom: bool,
+    /// How its channels are ordered.
+    pub sort: SectionSort,
+    /// The user muted it, with every channel in it.
+    pub muted: bool,
+    /// It is closed, and only shows what is unread.
+    pub collapsed: bool,
+    /// The server keeps it, so it can be closed, sorted and moved. One that
+    /// only this phone puts together can not.
+    pub kept: bool,
 }
 
 /// A channel or a direct message.
-#[derive(Clone, Debug, Default)]
+#[derive(Clone, Debug, Default, PartialEq)]
 pub struct ChannelRow {
     /// Channel id.
     pub id: String,
@@ -565,6 +797,8 @@ pub struct ChannelRow {
     /// with who wrote it where that is not clear. Empty when the phone does
     /// not have it.
     pub preview: String,
+    /// A bot or an integration wrote it, and not the other person.
+    pub preview_bot: bool,
     /// How many people are in the channel, or 0 when not known.
     pub members: i32,
     /// What the channel is for, or empty.
@@ -606,6 +840,57 @@ pub struct ChannelAbout {
     pub can_convert: bool,
     /// What it notifies the user's phones about.
     pub notify: ChannelNotify,
+    /// Words that are marked in its messages, on this phone.
+    pub words: Vec<String>,
+    /// The links and files kept at its top.
+    pub bookmarks: Bookmarks,
+}
+
+/// A channel's bookmarks, and what the user may do with them. All of it is
+/// false where the server has none.
+#[derive(Clone, Debug, Default)]
+pub struct Bookmarks {
+    /// The bookmarks, in their order.
+    pub rows: Vec<Bookmark>,
+    /// The user may add one, and there is room for it.
+    pub can_add: bool,
+    /// The user may change them.
+    pub can_edit: bool,
+    /// The user may delete them.
+    pub can_delete: bool,
+    /// The user may change their order.
+    pub can_move: bool,
+}
+
+/// A link or a file kept at the top of a channel.
+#[derive(Clone, Debug)]
+pub struct Bookmark {
+    /// Its id, which changes when someone edits another's.
+    pub id: String,
+    /// The name to show.
+    pub name: String,
+    /// The name of the emoji that stands before it, or empty.
+    pub emoji_name: String,
+    /// The character for that. Empty for a custom emoji, whose picture
+    /// `CoreEvent::CustomEmoji` has.
+    pub emoji: String,
+    /// What `follow_link` takes. Null for a file.
+    pub link: Option<String>,
+    /// Its name is another site than its link goes to.
+    pub disguise: Option<Disguise>,
+    /// The file. Null for a link.
+    pub file: Option<FileRow>,
+}
+
+/// Why a bookmark cannot be saved.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum BookmarkProblem {
+    /// Its link is not a web address.
+    Link,
+    /// A file's needs a name.
+    NoName,
+    /// Its name is longer than 64 characters.
+    LongName,
 }
 
 /// What a channel notifies the user's phones about.
@@ -686,6 +971,91 @@ pub enum MyNotifyChange {
     RemoveKeyword(String),
 }
 
+/// How the user wants things shown, in all of Mattermost's apps.
+#[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
+pub struct Display {
+    /// What people are called. `None` when the server decides.
+    pub names: Option<NameStyle>,
+    /// How times read.
+    pub clock: Clock,
+    /// `:)` shows as an emoji.
+    pub emoticons: bool,
+    /// Messages show what their first link leads to. `None` when the server
+    /// has no previews.
+    pub link_previews: Option<bool>,
+    /// Those previews start closed.
+    pub collapse_previews: bool,
+    /// Messages say when others join and leave.
+    pub joins: bool,
+    /// Replies stay in their threads, instead of the channel.
+    pub threads: bool,
+    /// The user decides that, not the server.
+    pub may_choose_threads: bool,
+    /// Unread channels have a section of their own.
+    pub group_unreads: bool,
+}
+
+/// Mattermost's own, until the account's are known.
+impl Default for Display {
+    fn default() -> Self {
+        Self {
+            names: Some(NameStyle::Nickname),
+            clock: Clock::Phone,
+            emoticons: true,
+            link_previews: Some(true),
+            collapse_previews: false,
+            joins: true,
+            threads: true,
+            may_choose_threads: false,
+            group_unreads: false,
+        }
+    }
+}
+
+/// What people are called. One without that name has the next: a nickname, a
+/// full name, a username.
+#[derive(Clone, Copy, Debug, PartialEq, Eq, Serialize, Deserialize)]
+pub enum NameStyle {
+    /// By nickname.
+    Nickname,
+    /// By first and last name.
+    FullName,
+    /// By username.
+    Username,
+}
+
+/// How times read.
+#[derive(Clone, Copy, Debug, PartialEq, Eq, Serialize, Deserialize)]
+pub enum Clock {
+    /// As the phone is set, when the user never chose.
+    Phone,
+    /// 4:10 PM.
+    Hours12,
+    /// 16:10.
+    Hours24,
+}
+
+/// A change to the user's `Display`.
+#[derive(Clone, Copy, Debug)]
+pub enum DisplayChange {
+    /// Its `names`.
+    Names(NameStyle),
+    /// Its `clock`.
+    Clock(Clock),
+    /// Its `emoticons`.
+    Emoticons(bool),
+    /// Its `link_previews`.
+    LinkPreviews(bool),
+    /// Its `collapse_previews`.
+    CollapsePreviews(bool),
+    /// Its `joins`.
+    Joins(bool),
+    /// Its `threads`.
+    Threads(bool),
+    /// Its `group_unreads`.
+    GroupUnreads(bool),
+}
+
 /// A change to a channel's `ChannelNotify`.
 #[derive(Clone, Copy, Debug)]
 pub enum NotifyChange {
@@ -716,7 +1086,7 @@ pub enum ActivityKind {
 }
 
 /// One line in Activity.
-#[derive(Clone, Debug)]
+#[derive(Clone, Debug, PartialEq)]
 pub struct ActivityRow {
     /// Why it is there.
     pub kind: ActivityKind,
@@ -728,10 +1098,16 @@ pub struct ActivityRow {
     pub channel: ChannelRow,
     /// Who wrote it, for their picture.
     pub user_id: String,
+    /// The integration that posted it for them, which `author` then names.
+    pub webhook: Option<Webhook>,
     /// Their name.
     pub author: String,
     /// Their first name, or what `author` says without one.
     pub first_name: String,
+    /// A bot or an integration wrote it.
+    pub bot: bool,
+    /// The server sent it for its author, who is out of office.
+    pub auto_reply: bool,
     /// The signed-in user wrote it.
     pub mine: bool,
     /// When it happened, in milliseconds since 1970.
@@ -740,9 +1116,50 @@ pub struct ActivityRow {
     pub unread: bool,
     /// It is in a thread the user follows.
     pub in_thread: bool,
+    /// Files go with it.
+    pub has_files: bool,
+    /// Its text links to a web page.
+    pub has_links: bool,
+    /// How it is marked, when it is.
+    pub priority: Option<SendPriority>,
     /// Its text on one line, without links. Empty when it is only files or
     /// an integration's cards.
     pub spans: Vec<Span>,
+}
+
+/// An integration that posts under a name and a picture of its own.
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub struct Webhook {
+    /// The address of its picture, which `load_icon` takes, if it has one.
+    pub icon: Option<String>,
+    /// The username of the person who made it, or empty until known.
+    pub made_by: String,
+}
+
+/// How much a message matters to its author.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum Priority {
+    /// Read it soon.
+    Important,
+    /// Read it now.
+    Urgent,
+}
+
+/// Who acknowledged a message.
+#[derive(Clone, Debug)]
+pub struct Acknowledgements {
+    /// The user ids of who did, the signed-in user's too. `people` has more
+    /// about them.
+    pub by: Vec<String>,
+    /// The user did.
+    pub mine: bool,
+    /// The user may do so now.
+    pub can_acknowledge: bool,
+    /// Until when the user can take theirs back, in milliseconds since 1970,
+    /// or 0.
+    pub undo_until: i64,
+    /// The names of those the user's own message asks who have yet to.
+    pub waiting: Vec<String>,
 }
 
 /// One message.
@@ -750,10 +1167,27 @@ pub struct ActivityRow {
 pub struct PostRow {
     /// Message id.
     pub id: String,
+    /// The first message of the thread it replies in, or empty.
+    pub root_id: String,
+    /// That message, when this one shows in the channel away from it.
+    pub reply_to: Option<ReplyTo>,
     /// Who wrote it, for their picture.
     pub user_id: String,
+    /// The integration that posted it for them, which `author` then names.
+    pub webhook: Option<Webhook>,
     /// Their name.
     pub author: String,
+    /// A bot or an integration wrote it.
+    pub bot: bool,
+    /// The server sent it for its author, who is out of office.
+    pub auto_reply: bool,
+    /// An AI agent wrote it: the username of who posted it for the agent, or
+    /// empty when the agent did.
+    pub ai_generated: Option<String>,
+    /// The label its author gave it.
+    pub priority: Option<Priority>,
+    /// Its author asked for acknowledgements.
+    pub acks: Option<Acknowledgements>,
     /// The signed-in user wrote it.
     pub mine: bool,
     /// When, in milliseconds since 1970.
@@ -765,6 +1199,8 @@ pub struct PostRow {
     pub first_unread: bool,
     /// It was edited.
     pub edited: bool,
+    /// The user may see what it said before.
+    pub has_versions: bool,
     /// The server has not confirmed it yet.
     pub sending: bool,
     /// Why it could not be sent. It stays on the phone until the user tries
@@ -774,12 +1210,24 @@ pub struct PostRow {
     pub can_edit: bool,
     /// The user may delete it.
     pub can_delete: bool,
-    /// The user may add and remove reactions.
+    /// The user may add to the reactions it has, and take theirs back.
     pub can_react: bool,
+    /// The user may also add an emoji it does not have yet: the server offers
+    /// emoji, and takes more different ones on a message.
+    pub can_react_anew: bool,
     /// It can be pinned: its channel is not archived.
     pub can_pin: bool,
+    /// The user may take the preview of its link off.
+    pub can_remove_preview: bool,
+    /// The user may report it to the team's content reviewers.
+    pub can_flag: bool,
     /// Mattermost wrote it, such as "Ada joined the channel".
     pub system: bool,
+    /// Only the user can see it, until they dismiss it.
+    pub private: bool,
+    /// The people it mentions who are not in the channel, when the user may add
+    /// them.
+    pub to_add: Vec<String>,
     /// The user saved it.
     pub saved: bool,
     /// It is pinned to the channel.
@@ -804,6 +1252,37 @@ pub struct PostRow {
     pub replies: i32,
     /// When the newest of them was written, in milliseconds since 1970, or 0.
     pub last_reply_at: i64,
+}
+
+/// What a reply that shows in the channel answers.
+#[derive(Clone, Debug)]
+pub struct ReplyTo {
+    /// Who wrote it.
+    pub author: String,
+    /// A bot or an integration wrote it.
+    pub bot: bool,
+    /// Its text on one line. Empty when it is only files or cards.
+    pub text: String,
+}
+
+/// What reporting a message to the content reviewers asks.
+#[derive(Clone, Debug)]
+pub struct FlagForm {
+    /// The reasons to choose from.
+    pub reasons: Vec<String>,
+    /// A comment has to be written.
+    pub comment_required: bool,
+}
+
+/// What a message said before it was edited, or says now.
+#[derive(Clone, Debug)]
+pub struct Version {
+    /// When it was written so, in milliseconds since 1970.
+    pub at: i64,
+    /// The text.
+    pub blocks: Vec<RichBlock>,
+    /// The text as it was written, in Markdown.
+    pub source: String,
 }
 
 /// One paragraph-like part of a message.
@@ -863,10 +1342,12 @@ pub struct WrittenPicture {
     pub image: ImageTile,
     /// What `follow_link` takes, when the picture is a link.
     pub url: Option<String>,
+    /// Its description names another site than it goes to.
+    pub disguise: Option<Disguise>,
 }
 
 /// A link that reads as one site and goes to another.
-#[derive(Clone, Debug)]
+#[derive(Clone, Debug, PartialEq)]
 pub struct Disguise {
     /// The site its text names.
     pub shown: String,
@@ -875,7 +1356,7 @@ pub struct Disguise {
 }
 
 /// A run of text in one style.
-#[derive(Clone, Debug, Default)]
+#[derive(Clone, Debug, Default, PartialEq)]
 pub struct Span {
     /// What to show.
     pub text: String,
@@ -917,7 +1398,7 @@ pub struct ReactionChip {
 }
 
 /// An attached image, or one on the web, before its picture is loaded.
-#[derive(Clone, Debug)]
+#[derive(Clone, Debug, PartialEq)]
 pub struct ImageTile {
     /// What `load_image` takes: a file's id, or the address of one on the web.
     pub file_id: String,
@@ -961,6 +1442,8 @@ pub struct FoundFile {
     pub channel: ChannelRow,
     /// Who sent it.
     pub author: String,
+    /// A bot sent it, or an integration in a channel that was opened.
+    pub bot: bool,
     /// When, in milliseconds since 1970.
     pub at: i64,
 }
@@ -1005,6 +1488,8 @@ pub struct Card {
     pub text: Vec<RichBlock>,
     /// Its facts.
     pub fields: Vec<CardField>,
+    /// Its buttons and menus.
+    pub actions: Vec<CardAction>,
     /// The small line at its end, or empty.
     pub footer: String,
     /// Its picture.
@@ -1040,6 +1525,8 @@ pub enum Preview {
         url: String,
         /// Who wrote it. Empty until the phone knows their name.
         author: String,
+        /// A bot or an integration wrote it.
+        bot: bool,
         /// Its channel, or empty for a direct or group message.
         channel: String,
         /// When it was written, in milliseconds since 1970.
@@ -1051,15 +1538,33 @@ pub enum Preview {
     },
 }
 
+/// The only place a message can be forwarded to, when it is not public: nobody
+/// else could open it.
+#[derive(Clone, Debug)]
+pub struct ForwardHome {
+    /// Where the message is.
+    pub channel: ChannelRow,
+    /// Why it stays there.
+    pub reason: String,
+}
+
 /// What to do with a link someone tapped.
 #[derive(Clone, Debug)]
 pub enum LinkStep {
     /// Open it outside Matty.
-    Outside,
+    Outside {
+        /// Ask first: it is no web page, so it may start another app.
+        ask: bool,
+    },
     /// Search for a hashtag.
     Search {
         /// What to search for.
         terms: String,
+    },
+    /// Show who is in a user group.
+    Group {
+        /// The group.
+        group: GroupRow,
     },
     /// Wait for `CoreEvent::Linked`.
     Wait,

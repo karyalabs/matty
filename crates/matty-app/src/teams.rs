@@ -178,7 +178,6 @@ impl Team {
         self.primary != Some(true)
     }
 
-    /// The team's icon version, from its `last_team_icon_update`.
     pub fn icon(mut self, last_team_icon_update: i64) -> Self {
         self.icon = last_team_icon_update;
         self
@@ -234,12 +233,14 @@ pub enum TeamsEvent {
     Select(SharedString),
     /// The user muted or unmuted a team for themself (#1855); the window
     /// says so and updates the badge.
-    Muted { name: SharedString, muted: bool },
+    Muted {
+        name: SharedString,
+        muted: bool,
+    },
     /// The user asked to join another team.
     Join,
     /// The user picked the `n`th saved server; the window switches to it.
     SelectServer(usize),
-    /// The user asked to add a server.
     AddServer,
     /// The user asked for Settings' Servers page.
     ManageServers,
@@ -251,10 +252,14 @@ pub enum TeamsEvent {
     },
     /// Team settings, for a team admin (#987), from its tab's menu or the
     /// team menu.
-    Settings { id: SharedString },
+    Settings {
+        id: SharedString,
+    },
     /// The team's incoming webhooks and slash commands (#1071), from the
     /// team menu.
-    Integrations { id: SharedString },
+    Integrations {
+        id: SharedString,
+    },
     /// The team's members (#988), from its tab's menu or the team menu.
     Members {
         id: SharedString,
@@ -290,7 +295,7 @@ pub struct TeamsModel {
 impl EventEmitter<TeamsEvent> for TeamsModel {}
 
 impl TeamsModel {
-    /// Whether the server menu or the More menu is open.
+    /// Whether the server menu, the More menu or a team tab's menu is open.
     pub fn menu_open(&self, cx: &App) -> bool {
         self.menu.read(cx).is_open()
             || self.more.read(cx).is_open()
@@ -439,16 +444,14 @@ impl TeamsModel {
         team.set_muted(muted);
         let name = team.name.clone();
         crate::settings::change(cx, |settings| {
-            settings.muted_teams.retain(|kept| kept != id.as_ref());
-            if muted {
-                settings.muted_teams.push(id.to_string());
-            }
+            crate::settings::list(&mut settings.muted_teams, id, muted);
         });
         cx.emit(TeamsEvent::Muted { name, muted });
         self.changed(cx);
     }
 
-    /// Opens a team tab's menu at `at`: Leave team… (spec §7).
+    /// Opens a team tab's menu at `at`: invite people, members, settings,
+    /// mute and leave, as far as the user may (spec §7).
     fn open_team_menu(
         &mut self,
         team: &Team,
@@ -1094,14 +1097,28 @@ fn initials_tile(theme: &UiTheme) -> gpui_kit::Div {
 
 /// A team's 24px square: its icon, or its initials.
 pub(crate) fn team_icon(team: &Team, cx: &mut App) -> AnyElement {
-    let theme = UiTheme::read(cx).clone();
-    let square = initials_tile(&theme).rounded(theme.radius.md);
+    team_tile(team, 24., 11., UiTheme::read(cx).radius.md, cx)
+}
+
+/// A team's square of `side`: its icon, or its initials in `text` size.
+pub(crate) fn team_tile(
+    team: &Team,
+    side: f32,
+    text: f32,
+    radius: gpui_kit::Pixels,
+    cx: &App,
+) -> AnyElement {
+    let theme = UiTheme::read(cx);
+    let square = initials_tile(theme)
+        .size(px(side))
+        .text_size(theme.text(text))
+        .rounded(radius);
     match team.icon_image(cx) {
         Some(icon) => square
             .child(
                 gpui_kit::img(icon)
                     .size_full()
-                    .rounded(theme.radius.md)
+                    .rounded(radius)
                     .object_fit(gpui_kit::ObjectFit::Cover),
             )
             .into_any_element(),

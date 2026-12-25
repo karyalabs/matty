@@ -70,7 +70,6 @@ struct Listed {
     mine: bool,
 }
 
-/// The chosen image: its bytes and file name, and the preview.
 struct Chosen {
     bytes: Vec<u8>,
     file_name: String,
@@ -111,6 +110,11 @@ impl EmojiManager {
             scroll: UniformListScrollHandle::new(),
             _subscriptions: subscriptions,
         }
+    }
+
+    /// Whether the dialog is open.
+    pub fn is_open(&self) -> bool {
+        self.dialog.is_open()
     }
 
     /// Opens the dialog for the user `me`; `admin` may delete any emoji.

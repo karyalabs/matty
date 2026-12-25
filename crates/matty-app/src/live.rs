@@ -9,6 +9,7 @@ use std::collections::{HashMap, HashSet};
 use std::path::{Path, PathBuf};
 use std::rc::Rc;
 use std::sync::Arc;
+use std::sync::atomic::{AtomicU64, Ordering};
 use std::time::Duration;
 
 use web_time::Instant;
@@ -21,8 +22,8 @@ use matty_api::models::{
 };
 use matty_api::{AccessToken, ApiError, Client, ProbeError, ServerCapabilities, SignedIn};
 use matty_sync::{
-    ChangeSet, Command, CommandError, Connection, ImageSize, Listing, Outgoing, Picture, Request,
-    SidebarChannel, SidebarSection, SyncHandle, TeamWithUnreads, UploadState,
+    Answered, ChangeSet, Command, CommandError, Connection, ImageSize, Listing, Outgoing, Picture,
+    Request, SidebarChannel, SidebarSection, SyncHandle, TeamWithUnreads, UploadState,
 };
 
 use crate::about::ServerAbout;
@@ -43,8 +44,10 @@ use crate::priority::Features;
 use crate::profile::{AdminRole, AuthorTag, UserProfile};
 use crate::remote_images::RemoteImages;
 use crate::right_pane::{FoundFile, ListedPost, SearchHints, SearchModel, ThreadModel};
-use crate::settings::{NameFormat, SavedAccount};
-use crate::sidebar::{Category, CategoryKind, ChannelKind, ChannelRow, DEFAULT_CHANNEL, Presence};
+use crate::settings::{self, NameFormat, SavedAccount, Settings};
+use crate::sidebar::{
+    Category, CategoryKind, ChannelKind, ChannelRow, DEFAULT_CHANNEL, Presence, Sorting,
+};
 use crate::team_members::TeamPerson;
 use crate::team_settings::TeamSettings;
 use crate::teams::TeamRights;
@@ -202,6 +205,8 @@ pub struct Live {
     /// Image files' thumbnails by file id, and those asked for.
     thumbnails: HashMap<String, Arc<Image>>,
     asked_thumbnails: HashSet<String>,
+    /// Image files asked for at the size a message's tile shows.
+    asked_previews: HashSet<String>,
     /// Image files whose preview and file both failed to load.
     missing_images: HashSet<String>,
     /// Image files' originals, kept for Copy image, and the files Copy
@@ -217,6 +222,8 @@ pub struct Live {
     asked_team_roles: bool,
     /// The server's name, for the terms of service.
     site_name: SharedString,
+    /// The server's `SiteURL`, for the invite links made with it.
+    site_url: Option<SharedString>,
     /// The license shows channel banners.
     channel_banners: bool,
     /// Images from outside the server, in cards and inline, shared with
@@ -234,6 +241,10 @@ pub struct Live {
     channel_names: ChannelNames,
     /// Which windows hold each channel and thread open (#222).
     views: popout::OpenViews,
+    /// The server ids of tray files that are up, by the tray's id. Every
+    /// window shares it: a draft can show in one that didn't upload its
+    /// files.
+    uploaded: Rc<RefCell<HashMap<String, String>>>,
     /// What this window has open.
     view: View,
 }
@@ -331,6 +342,9 @@ struct View {
     ready: Option<String>,
     /// The search on screen and its results once they come.
     search: Option<(String, Option<Arc<[ServerPost]>>)>,
+    /// Which search that is, and who found the results it has.
+    search_id: u64,
+    search_by: Option<Answered>,
     /// The search's last page asked for, whether another may follow, and
     /// whether it is on its way.
     search_page: (u32, bool, bool),
@@ -344,8 +358,7 @@ struct View {
     /// The saved, pinned or mentions listing on screen and its posts once
     /// they come (#130–#132).
     listing: Option<(Listing, Option<Arc<[ServerPost]>>)>,
-    /// The composer's files, by the tray's id: where each goes and its
-    /// server id once up.
+    /// The files this view's composers added, by the tray's id.
     uploads: HashMap<String, UploadJob>,
     copying: HashSet<String>,
     /// The open channel's bookmarks and App bindings, and this view's App
@@ -366,7 +379,6 @@ pub struct UploadJob {
     pub channel_id: String,
     pub name: String,
     pub source: UploadSource,
-    file_id: Option<String>,
     /// Waiting on this computer for the connection (#194): it goes with
     /// its post through the outbox, or uploads once back online.
     queued: Option<PathBuf>,
@@ -382,7 +394,6 @@ impl UploadJob {
             channel_id: channel_id.into(),
             name: name.into(),
             source,
-            file_id: None,
             queued: None,
         }
     }
@@ -412,7 +423,7 @@ struct Members {
 }
 
 /// The channel header's text and counts.
-#[derive(Debug, PartialEq)]
+#[derive(Debug, Default, PartialEq)]
 pub struct Details {
     pub header: Option<SharedString>,
     pub purpose: Option<SharedString>,
@@ -606,8 +617,9 @@ pub struct Update {
     /// A file's public link arrived, by the file's id, for the window
     /// that asked to copy it.
     pub public_link: Option<(String, String)>,
-    /// A link an App answered with, for Matty's link routing (#226).
-    pub navigate: Option<SharedString>,
+    /// A link an App answered with, for Matty's link routing (#226), and
+    /// whether the App asked for the browser instead.
+    pub navigate: Option<(SharedString, bool)>,
     /// Who is typing in the open channel now; the window checks again
     /// after [`TYPING_FOR`].
     pub typing: Option<Vec<SharedString>>,
@@ -636,6 +648,8 @@ pub struct Update {
     pub own_status: Option<(Option<StatusLine>, Vec<StatusLine>)>,
     /// The open thread, for the right pane.
     pub thread: Option<ThreadModel>,
+    /// The open thread did not load and nothing of it is cached: its root.
+    pub thread_failed: Option<SharedString>,
     /// The shown team's followed threads, for the Threads view (#124).
     pub threads: Option<ThreadsModel>,
     /// A link's preview for the composer, or `None` when it has none
@@ -673,9 +687,9 @@ pub struct Update {
     /// The teams the open group message may become a channel in, as
     /// (id, name).
     pub convert_teams: Option<Vec<(SharedString, SharedString)>>,
-    /// Jump to date's answer for the open channel: the post to go to, or
-    /// none when the days asked have no posts.
-    pub date_jump: Option<Option<SharedString>>,
+    /// Jump to date's answer for the open channel: the day asked first, and
+    /// the post to go to, or none when the days asked have no posts.
+    pub date_jump: Option<(String, Option<SharedString>)>,
     /// The files Channel files lists, when they came or changed (#208).
     pub channel_files: Option<Vec<FoundFile>>,
     /// The shown team's public channels, for Browse channels.
@@ -801,10 +815,7 @@ impl Arrival {
                 message: post.message.clone(),
                 preview: notification_preview(&post.message, post.file_ids.len()),
                 system: post.kind.starts_with("system_") && !added(post, me),
-                from_webhook: post
-                    .props
-                    .get("from_webhook")
-                    .is_some_and(|value| value.as_str() == Some("true")),
+                from_webhook: matty_sync::authors::from_webhook(post),
                 from_bot: post.props.get("from_bot").is_some_and(truthy),
                 silent: post
                     .props
@@ -829,7 +840,7 @@ impl Arrival {
                 post.kind.as_str(),
                 "system_join_channel" | "system_add_to_channel"
             ) && !added(post, me),
-            auto_reply: post.kind == "system_auto_responder"
+            auto_reply: post.kind == matty_sync::authors::AUTO_REPLY
                 || post.props.contains_key(crate::dnd::AUTO_REPLY_PROP)
                 || post.props.get("from_auto_responder").is_some_and(truthy),
         }
@@ -855,26 +866,24 @@ impl Arrival {
         raised
     }
 
-    /// The notification to show, if any, given what the window shows.
-    pub fn decide(&self, app: AppState) -> Option<matty_notify::Notification> {
-        let app = AppState {
+    /// `app` with what the arrival knows of the user.
+    fn app(&self, app: AppState) -> AppState {
+        AppState {
             me: self.me.clone(),
             collapsed_threads: self.collapsed_threads,
             dnd: app.dnd || self.out_of_office,
             ..app
-        };
-        matty_notify::decide(&self.event, &self.user, &self.channel, &app)
+        }
+    }
+
+    /// The notification to show, if any, given what the window shows.
+    pub fn decide(&self, app: AppState) -> Option<matty_notify::Notification> {
+        matty_notify::decide(&self.event, &self.user, &self.channel, &self.app(app))
     }
 
     /// Why it notifies or not, given what the window shows (#1875).
     pub fn why(&self, app: AppState) -> matty_notify::Why {
-        let app = AppState {
-            me: self.me.clone(),
-            collapsed_threads: self.collapsed_threads,
-            dnd: app.dnd || self.out_of_office,
-            ..app
-        };
-        matty_notify::why(&self.event, &self.user, &self.channel, &app).0
+        matty_notify::why(&self.event, &self.user, &self.channel, &self.app(app)).0
     }
 }
 
@@ -1002,56 +1011,33 @@ pub fn notify_props(
     } else {
         "all"
     };
-    HashMap::from([
-        (
-            "desktop".to_string(),
-            level(notifications.desktop).to_string(),
-        ),
-        ("push".to_string(), level(notifications.mobile).to_string()),
-        ("mark_unread".to_string(), mark_unread.to_string()),
-        (
-            "desktop_threads".to_string(),
-            threads(notifications.desktop_threads).to_string(),
-        ),
-        (
-            "push_threads".to_string(),
-            threads(notifications.mobile_threads).to_string(),
-        ),
-        (
-            "desktop_sound".to_string(),
-            match notifications.sound {
-                Some(true) => "on",
-                Some(false) => "off",
-                None => "default",
-            }
-            .to_string(),
-        ),
-        (
-            "desktop_notification_sound".to_string(),
-            notifications
-                .sound_name
-                .map_or("default", Sound::prop)
-                .to_string(),
-        ),
-        (
-            "ignore_channel_mentions".to_string(),
-            if notifications.ignore_channel_mentions {
-                "on"
-            } else {
-                "off"
-            }
-            .to_string(),
-        ),
-        (
-            "channel_auto_follow_threads".to_string(),
-            if notifications.auto_follow_threads {
-                "on"
-            } else {
-                "off"
-            }
-            .to_string(),
-        ),
-    ])
+    let switch = |on: bool| if on { "on" } else { "off" };
+    HashMap::from(
+        [
+            ("desktop", level(notifications.desktop)),
+            ("push", level(notifications.mobile)),
+            ("mark_unread", mark_unread),
+            ("desktop_threads", threads(notifications.desktop_threads)),
+            ("push_threads", threads(notifications.mobile_threads)),
+            (
+                "desktop_sound",
+                notifications.sound.map_or("default", switch),
+            ),
+            (
+                "desktop_notification_sound",
+                notifications.sound_name.map_or("default", Sound::prop),
+            ),
+            (
+                "ignore_channel_mentions",
+                switch(notifications.ignore_channel_mentions),
+            ),
+            (
+                "channel_auto_follow_threads",
+                switch(notifications.auto_follow_threads),
+            ),
+        ]
+        .map(|(key, value)| (key.to_owned(), value.to_owned())),
+    )
 }
 
 /// Whether only the file itself shows the image: a GIF, whose server
@@ -1269,14 +1255,13 @@ fn has_role(user: &User, role: &str) -> bool {
 const RECENT_CHANNELS: usize = 16;
 
 /// The channel the window will open at launch, opened in sync before its
-/// sidebar row is known (#791): its cached posts, row and counts wait
-/// here, so the frame that draws the first sidebar draws the messages too.
+/// sidebar row is known (#791): its cached posts and row wait here, so the
+/// frame that draws the first sidebar draws the messages too.
 #[derive(Default)]
 struct Early {
     channel_id: String,
     posts: Option<Arc<[ServerPost]>>,
     channel: Option<(Arc<Channel>, Option<Arc<ChannelMember>>)>,
-    stats: Option<Arc<ChannelStats>>,
 }
 
 impl Live {
@@ -1378,6 +1363,7 @@ impl Live {
                 saved: Default::default(),
                 thumbnails: HashMap::new(),
                 asked_thumbnails: HashSet::new(),
+                asked_previews: HashSet::new(),
                 missing_images: HashSet::new(),
                 originals: HashMap::new(),
                 roles: HashMap::new(),
@@ -1385,6 +1371,7 @@ impl Live {
                 team_roles: None,
                 asked_team_roles: false,
                 site_name: SharedString::default(),
+                site_url: None,
                 channel_banners: false,
                 remote_images,
                 full_images: HashMap::new(),
@@ -1395,6 +1382,7 @@ impl Live {
                 channel_names: ChannelNames::default(),
                 my_groups: Vec::new(),
                 views: popout::OpenViews::default(),
+                uploaded: Rc::default(),
                 view: View::default(),
             },
             changes,
@@ -1511,36 +1499,29 @@ impl Live {
 
     /// The server ids of tray files that are up, for a draft (#114).
     pub fn file_ids(&self, ids: &[SharedString]) -> Vec<String> {
+        let uploaded = self.uploaded.borrow();
         ids.iter()
-            .filter_map(|id| self.view.uploads.get(id.as_ref())?.file_id.clone())
+            .filter_map(|id| uploaded.get(id.as_ref()).cloned())
             .collect()
     }
 
     /// A file a stored draft carries, as a finished tray upload whose id is
     /// its file id, so a send or a later save finds it again.
-    pub fn draft_upload(&mut self, channel_id: &str, file_id: &str) -> Upload {
+    pub fn draft_upload(&self, file_id: &str) -> Upload {
+        let mut uploaded = self.uploaded.borrow_mut();
         let name = self
             .view
             .uploads
-            .values()
-            .find(|job| job.file_id.as_deref() == Some(file_id))
-            .map(|job| job.name.clone())
+            .iter()
+            .find(|(id, _)| uploaded.get(*id).is_some_and(|up| up == file_id))
+            .map(|(_, job)| job.name.clone())
             .or_else(|| self.file_name(file_id))
             .unwrap_or_else(|| "Attachment".to_owned());
         let source = match self.thumbnails.get(file_id) {
             Some(image) => UploadSource::Image(image.clone()),
             None => UploadSource::Path(PathBuf::new()),
         };
-        self.view
-            .uploads
-            .entry(file_id.to_owned())
-            .or_insert(UploadJob {
-                channel_id: channel_id.to_owned(),
-                name: name.clone(),
-                source: source.clone(),
-                file_id: Some(file_id.to_owned()),
-                queued: None,
-            });
+        uploaded.insert(file_id.to_owned(), file_id.to_owned());
         Upload {
             id: file_id.to_owned().into(),
             name: name.into(),
@@ -1568,11 +1549,11 @@ impl Live {
 
     /// Scheduling needs server file IDs. A regular post can also queue local files.
     pub(crate) fn can_take_files(&self, ids: &[SharedString], scheduling: bool) -> bool {
+        let uploaded = self.uploaded.borrow();
         ids.iter().all(|id| {
-            self.view
-                .uploads
-                .get(id.as_ref())
-                .is_some_and(|job| job.file_id.is_some() || (!scheduling && job.queued.is_some()))
+            let job = self.view.uploads.get(id.as_ref());
+            uploaded.contains_key(id.as_ref())
+                || (!scheduling && job.is_some_and(|job| job.queued.is_some()))
         })
     }
 
@@ -1582,14 +1563,13 @@ impl Live {
     pub fn take_files(&mut self, ids: &[SharedString]) -> (Vec<String>, Vec<PathBuf>) {
         let mut file_ids = Vec::new();
         let mut local = Vec::new();
-        for job in ids
-            .iter()
-            .filter_map(|id| self.view.uploads.remove(id.as_ref()))
-        {
-            match (job.file_id, job.queued) {
-                (Some(file_id), _) => file_ids.push(file_id),
-                (None, Some(path)) => local.push(path),
-                (None, None) => {}
+        let uploaded = self.uploaded.borrow();
+        for id in ids {
+            let job = self.view.uploads.remove(id.as_ref());
+            if let Some(file_id) = uploaded.get(id.as_ref()) {
+                file_ids.push(file_id.clone());
+            } else if let Some(path) = job.and_then(|job| job.queued) {
+                local.push(path);
             }
         }
         (file_ids, local)
@@ -1704,9 +1684,6 @@ impl Live {
                 self.view.channel = Some(channel);
                 self.view.member = member;
             }
-            if early.stats.is_some() {
-                self.view.stats = early.stats;
-            }
         }
         self.view.open = Some(row);
         let model = self.channel_model().expect("a channel is open");
@@ -1733,12 +1710,6 @@ impl Live {
                 channel_id: row.id.to_string(),
             });
         }
-    }
-
-    /// The open channel's model as it stands, for a window that held back
-    /// the one [`Self::open`] returned.
-    pub fn open_model(&self) -> Option<ChannelModel> {
-        self.channel_model()
     }
 
     /// Opens `channel_id` in sync before the sidebar that lists it has
@@ -1774,16 +1745,11 @@ impl Live {
             ChangeSet::Channel { channel, member } if channel.id == early.channel_id => {
                 early.channel = Some((channel.clone(), member.clone()));
             }
-            ChangeSet::Stats(stats) if stats.channel_id == early.channel_id => {
-                early.stats = Some(stats.clone());
-            }
             _ => return false,
         }
         true
     }
 
-    /// The open channel's view change for the latest posts: the first
-    /// snapshot replaces the model, later ones patch it.
     /// Collapsed reply threads for Preferences, once the server's mode
     /// and the user's setting are both known.
     fn threads(&self) -> Option<(bool, bool)> {
@@ -1824,6 +1790,8 @@ impl Live {
         }
     }
 
+    /// The open channel's view change for the latest posts: the first
+    /// snapshot replaces the model, later ones patch it.
     fn channel_update(&mut self) -> Option<ChannelUpdate> {
         let model = self.channel_model()?;
         if model.loading {
@@ -1901,8 +1869,14 @@ impl Live {
                 })
                 .collect();
             update.own_status = Some((StatusLine::of(user), recent));
+            if !user.notify_props.is_empty() {
+                self.prefs =
+                    UserPrefs::from_props(&user.username, &user.first_name, &user.notify_props);
+                self.prefs.keys.groups = self.my_groups.clone();
+                self.notify_props = user.notify_props.clone();
+                update.notify_props = Some(self.notify_props.clone());
+            }
         }
-        self.take_notify_props(user, update);
     }
 
     /// Keeps `users`, and which picture each now has.
@@ -1941,6 +1915,7 @@ impl Live {
         self.avatars.retry_failed();
         self.emoji_images.retry_failed();
         self.team_icons.retry_failed();
+        self.remote_images.retry_failed();
     }
 
     /// Sends sync `command` each time it is called.
@@ -1974,16 +1949,6 @@ impl Live {
         }
     }
 
-    fn take_notify_props(&mut self, user: &User, update: &mut Update) {
-        if user.id == self.me.0 && !user.notify_props.is_empty() {
-            self.prefs =
-                UserPrefs::from_props(&user.username, &user.first_name, &user.notify_props);
-            self.prefs.keys.groups = self.my_groups.clone();
-            self.notify_props = user.notify_props.clone();
-            update.notify_props = Some(self.notify_props.clone());
-        }
-    }
-
     /// `posts` of `channel_id` as the channel's rows show them, for the
     /// sidebar's peek card; `None` when the channel is not in the sidebar.
     fn peek_posts(&self, channel_id: &str, posts: &[ServerPost]) -> Option<Vec<Post>> {
@@ -1996,7 +1961,8 @@ impl Live {
         Some(model.posts)
     }
 
-    fn channel_model(&self) -> Option<ChannelModel> {
+    /// The open channel's model as it stands.
+    pub(crate) fn channel_model(&self) -> Option<ChannelModel> {
         let row = self.view.open.as_ref()?;
         let keys = self.keys_in(&row.id);
         let viewer = self.viewer(&keys);
@@ -2014,16 +1980,13 @@ impl Live {
             &self.view.reply_roots,
         );
         let details = self.details(model.pinned);
-        model.person = row
+        model.favorite = self.is_favorite(&row.id);
+        let person = row
             .person
             .as_ref()
-            .and_then(|id| self.users.get(id.as_ref()))
-            .map(|user| Box::new(self.profile(user)));
-        model.deactivated = row
-            .person
-            .as_ref()
-            .and_then(|id| self.users.get(id.as_ref()))
-            .is_some_and(|user| user.delete_at != 0);
+            .and_then(|id| self.users.get(id.as_ref()));
+        model.person = person.map(|user| Box::new(self.profile(user)));
+        model.deactivated = person.is_some_and(|user| user.delete_at != 0);
         model.banner = self.channel_banner();
         model.header = details.header;
         model.purpose = details.purpose;
@@ -2033,6 +1996,9 @@ impl Live {
         model.pinned = details.pinned;
         model.files = details.files;
         model.guests = details.guests;
+        model.timezones = details.timezones;
+        model.rights = details.rights;
+        model.delete_others = details.delete_others;
         model.typing = self.typing_names();
         if let Some(member) = &self.view.member {
             (model.muted, model.notifications) = notifications(member);
@@ -2138,12 +2104,9 @@ impl Live {
             match self.full_images.get(id.as_ref()) {
                 Some(image) => here.push((id.clone(), image.clone())),
                 None => {
-                    let original = self.file_name(id).is_some_and(|name| needs_original(&name));
-                    let size = if original {
-                        ImageSize::Original
-                    } else {
-                        ImageSize::Preview
-                    };
+                    let size = self
+                        .file_name(id)
+                        .map_or(ImageSize::Preview, |name| tile_size(&name));
                     self.load_image(id, size);
                 }
             }
@@ -2204,9 +2167,10 @@ impl Live {
     ) {
         let posts = posts.into_iter();
         for file in posts.clone().rev().flat_map(files_of) {
-            if attachments::is_image(&file.name)
-                && self.asked_thumbnails.insert(file.id.to_string())
+            if attachments::is_image(&file.name) && self.asked_previews.insert(file.id.to_string())
             {
+                // A list of files makes do with the preview.
+                self.asked_thumbnails.insert(file.id.to_string());
                 self.load_image(&file.id, tile_size(&file.name));
             }
         }
@@ -2216,7 +2180,7 @@ impl Live {
     }
 
     fn load_image(&self, file_id: &str, size: ImageSize) {
-        self.sync.send(Command::LoadImage {
+        self.send(Command::LoadImage {
             file_id: file_id.to_owned(),
             size,
         });
@@ -2247,10 +2211,7 @@ impl Live {
             .to_zoned(self.zone.clone())
             .date();
         let date = clock::long_date(date, false, true);
-        let creator = self
-            .users
-            .get(&channel.creator_id)
-            .map(|user| transcript::display_name_as(user, self.names));
+        let creator = self.name_of(&channel.creator_id);
         Some(match (private, creator) {
             (false, Some(name)) => t!("chan-created-public-by", name = name, date = date),
             (true, Some(name)) => t!("chan-created-private-by", name = name, date = date),
@@ -2289,15 +2250,15 @@ impl Live {
             guests: self.view.stats.as_ref().map_or(0, |s| count(s.guest_count)),
             timezones: self.view.stats.as_ref().map_or(0, |s| s.timezone_count),
             rights: self.rights(),
-            delete_others: self.is_system_admin(),
+            delete_others: self.may_delete_others(),
             bookmarks: self.bookmarks_model(),
             apps: self.channel_apps(),
         }
     }
 
     /// The roles that decide what the user may do in the open channel:
-    /// their channel roles, their team roles with `team_user` (and
-    /// `team_admin`) from the scheme, and their system roles.
+    /// their channel roles, their [team roles](Self::team_role_names), and
+    /// their system roles.
     ///
     /// A channel membership's roles already name its scheme's roles, and
     /// a moderated channel's scheme has its own member role, so adding
@@ -2321,11 +2282,9 @@ impl Live {
             member.roles.split_whitespace().for_each(&mut add);
         }
         if let Some(team) = self.team_member() {
-            add("team_user");
-            if team.scheme_admin {
-                add("team_admin");
+            for name in Self::team_role_names(team) {
+                add(&name);
             }
-            team.roles.split_whitespace().for_each(&mut add);
         }
         self.my_roles().for_each(&mut add);
         names
@@ -2353,6 +2312,12 @@ impl Live {
             .filter_map(|name| self.roles.get(name))
             .flatten()
             .any(|granted| granted == permission)
+    }
+
+    /// Whether the user may delete other people's posts in the open
+    /// channel; not until their roles are known to let them.
+    fn may_delete_others(&self) -> bool {
+        self.is_system_admin() || self.grants(&self.role_names(), "delete_others_posts")
     }
 
     /// The open channel's team, once its channel loaded; empty for a
@@ -2589,14 +2554,14 @@ impl Live {
         self.may_in_team(team_id, &["manage_team"])
     }
 
-    /// Whether the user may manage incoming webhooks or slash commands in
-    /// the team (#1071), as the webapp's Integrations entry asks.
     /// The System Console's address, when the user is a system admin.
     pub(super) fn system_console(&self) -> Option<SharedString> {
         self.is_system_admin()
             .then(|| format!("{}/admin_console", self.server_url()).into())
     }
 
+    /// Whether the user may manage incoming webhooks or slash commands in
+    /// the team (#1071), as the webapp's Integrations entry asks.
     pub(super) fn may_manage_integrations(&self, team_id: &str) -> bool {
         self.may_in_team(
             team_id,
@@ -2649,7 +2614,6 @@ impl Live {
             })
     }
 
-    /// Whether the user is a system admin.
     pub(crate) fn is_system_admin(&self) -> bool {
         self.my_roles().any(|role| role == "system_admin")
     }
@@ -2673,7 +2637,6 @@ impl Live {
         self.names_of(&self.view.thread_typing)
     }
 
-    /// Who is typing in each channel, by name.
     fn channel_typing_names(&self) -> TypingByChannel {
         self.view
             .channel_typing
@@ -2682,7 +2645,6 @@ impl Live {
             .collect()
     }
 
-    /// `user_id` started or kept typing in `channel_id`.
     fn note_typing(&mut self, channel_id: &str, user_id: &str, update: &mut Update) {
         let typing = self
             .view
@@ -2713,9 +2675,7 @@ impl Live {
         typing
             .iter()
             .map(|(user_id, _)| {
-                self.users
-                    .get(user_id)
-                    .map(|user| transcript::display_name_as(user, self.names))
+                self.name_of(user_id)
                     .unwrap_or_else(|| "Someone".into())
                     .into()
             })
@@ -2784,7 +2744,7 @@ impl Live {
 
     /// Loads the user's own custom profile attributes for Edit profile,
     /// after setting `values` (by field id) when given, when the license
-    /// has them; they come as [`Update::own_profile_attributes`].
+    /// has them; they come as [`ChangeSet::OwnProfileAttributes`].
     pub fn own_profile_attributes(&self, values: Option<HashMap<String, serde_json::Value>>) {
         if self.profile_attributes {
             self.send(Request::OwnProfileAttributes { values });
@@ -2869,16 +2829,26 @@ impl Live {
         let Some(team_id) = self.team.clone() else {
             return;
         };
-        let offset = self.zone.to_offset(Timestamp::now()).seconds();
+        // The windows share sync, which answers them all: no two searches
+        // have the same number.
+        static SEARCHES: AtomicU64 = AtomicU64::new(1);
+        self.view.search_id = SEARCHES.fetch_add(1, Ordering::Relaxed);
+        self.view.search_by = None;
         self.view.search = Some((terms.to_owned(), None));
         self.view.search_page = (0, false, false);
         self.view.search_files = Arc::from(Vec::new());
+        self.ask_search(team_id, terms, 0);
+    }
+
+    fn ask_search(&self, team_id: String, terms: &str, page: u32) {
         self.send(Command::Search {
+            id: self.view.search_id,
             team_id,
             terms: terms.to_owned(),
-            time_zone_offset: offset,
-            page: 0,
+            time_zone_offset: self.zone.to_offset(Timestamp::now()).seconds(),
+            page,
             all_teams: self.view.search_all_teams,
+            cached_first: true,
         });
     }
 
@@ -2904,14 +2874,7 @@ impl Live {
             return None;
         }
         let team_id = self.team.clone()?;
-        let offset = self.zone.to_offset(Timestamp::now()).seconds();
-        self.send(Command::Search {
-            team_id,
-            terms: terms.clone(),
-            time_zone_offset: offset,
-            page: page + 1,
-            all_teams: self.view.search_all_teams,
-        });
+        self.ask_search(team_id, terms, page + 1);
         self.view.search_page = (page + 1, more, true);
         self.search_model()
     }
@@ -2992,6 +2955,7 @@ impl Live {
         self.show_listing(Listing::Mentions {
             team_id,
             terms: self.prefs.keys.search_terms(),
+            page: 0,
         });
     }
 
@@ -3175,8 +3139,6 @@ impl Live {
         self.ask_images(listed.iter().map(|listed| &listed.post));
     }
 
-    /// Shows the thread under `root_id` in the right pane; its posts come
-    /// as [`Update::thread`] now and whenever they change.
     /// The root of the thread sync keeps up to date, if any.
     pub fn open_thread_root(&self) -> Option<&str> {
         self.view.thread.as_ref().map(|(root, _)| root.as_str())
@@ -3283,9 +3245,6 @@ impl Live {
         self.threads_on.unwrap_or(false)
     }
 
-    /// The right pane moved on from the thread.
-    /// The channel of a post on screen: in the open thread, the channel or
-    /// the listing.
     /// With collapsed reply threads on, the root of a reply in a listing
     /// (search, saved, pinned, mentions): jumping to it opens that thread,
     /// as the channel itself shows only roots.
@@ -3311,8 +3270,8 @@ impl Live {
             .any(|post| post.id == post_id && !post.root_id.is_empty())
     }
 
-    /// The posts on screen: the open thread's, the channel's and the
-    /// listing's.
+    /// The posts on screen: the open thread's, the channel's, the
+    /// listing's and the search's.
     fn loaded_posts(&self) -> impl Iterator<Item = &ServerPost> {
         // The channel left last may still be on screen while the next one's
         // posts come (the window's held switch).
@@ -3321,9 +3280,12 @@ impl Live {
             .iter()
             .chain(self.view.posts.iter().flat_map(|posts| posts.iter()))
             .chain(answer(&self.view.listing))
+            .chain(answer(&self.view.search))
             .chain(recent.flat_map(|posts| posts.iter()))
     }
 
+    /// The channel of a post on screen: in the open thread, the channel or
+    /// the listing.
     pub fn post_channel(&self, post_id: &str) -> Option<String> {
         self.loaded_posts()
             // A reply is in its thread's channel, the root loaded or not.
@@ -3345,6 +3307,7 @@ impl Live {
             .any(|post| post.id == post_id && post.user_id == self.me.0)
     }
 
+    /// The right pane moved on from the thread.
     pub fn close_thread(&mut self) {
         self.view.thread_typing.clear();
         if let Some((root_id, posts)) = self.view.thread.take() {
@@ -3377,8 +3340,6 @@ impl Live {
         }
     }
 
-    /// Names people in `names` from now on (#156): the views on screen
-    /// come back renamed.
     /// Takes the words that notify in one channel only, so that channel's
     /// messages highlight them (#1770).
     pub fn set_channel_words(&mut self, words: &[(String, Vec<String>)]) -> Update {
@@ -3431,6 +3392,21 @@ impl Live {
         update
     }
 
+    /// Takes what sync needs of `settings`, at launch and on each change.
+    pub fn follow_settings(&mut self, settings: &Settings) -> [Update; 6] {
+        let ask_images = settings.load_remote_images == settings::RemoteImages::Ask;
+        [
+            self.set_names(settings.name_format),
+            self.set_date_style(clock::date_style()),
+            self.set_dm_limit_unset(settings.visible_dms_unset),
+            self.set_count_muted_wide(settings.badge_muted_channel_wide),
+            self.set_channel_words(&settings.channel_keywords),
+            self.set_ask_remote_images(ask_images, &settings.image_sites),
+        ]
+    }
+
+    /// Names people in `names` from now on (#156): the views on screen
+    /// come back renamed.
     pub fn set_names(&mut self, names: NameFormat) -> Update {
         if names == self.names {
             return Update::default();
@@ -3550,11 +3526,19 @@ impl Live {
         true
     }
 
-    /// The user read the thread under `root_id`.
     pub fn read_thread(&self, root_id: &str) {
         if let Some(team_id) = self.team.clone() {
             self.send(Command::ReadThread {
                 team_id,
+                root_id: root_id.to_owned(),
+            });
+        }
+    }
+
+    /// Asks again for the open thread, whose first load failed.
+    pub fn retry_thread(&self, root_id: &str) {
+        if self.open_thread_root() == Some(root_id) {
+            self.send(Command::OpenThread {
                 root_id: root_id.to_owned(),
             });
         }
@@ -3593,7 +3577,6 @@ impl Live {
         }
     }
 
-    /// Follow or unfollow the thread under `root_id`.
     pub fn follow_thread(&self, root_id: &str, follow: bool) {
         if let Some(team_id) = self.team.clone() {
             self.send(Command::FollowThread {
@@ -3607,7 +3590,7 @@ impl Live {
     /// The shown team's followed threads as the Threads view lists them;
     /// a thread whose root is not cached yet waits for it.
     fn threads_model(&self) -> ThreadsModel {
-        let Some((threads, roots, more, failed)) = &self.view.thread_list else {
+        let Some((threads, roots, more, failed, answered)) = &self.view.thread_list else {
             return ThreadsModel::default();
         };
         let viewer = self.viewer(&self.prefs.keys);
@@ -3625,7 +3608,7 @@ impl Live {
             .collect();
         ThreadsModel {
             threads: rows,
-            loading: false,
+            loading: !answered,
             more: *more,
             failed: *failed,
         }
@@ -3635,22 +3618,12 @@ impl Live {
     /// `replies`: not the author, not `@channel`-style or group mentions
     /// (no such user), not bots or deactivated people.
     fn waiting_on(&self, root: &ServerPost, replies: &[ServerPost]) -> Vec<SharedString> {
-        // Code notifies nobody.
-        let text = matty_notify::mention::without_code(&root.message);
         let mut waiting: Vec<SharedString> = Vec::new();
-        for name in mention_names(&text) {
-            let Some(user) = self.users.values().find(|user| user.username == name) else {
-                continue;
-            };
+        for user in self.mentioned_users(&root.message) {
             let answered = replies
                 .iter()
                 .any(|reply| reply.user_id == user.id && reply.delete_at == 0);
-            if user.id == root.user_id
-                || user.is_bot
-                || user.delete_at != 0
-                || answered
-                || waiting.iter().any(|known| known.as_ref() == user.username)
-            {
+            if user.id == root.user_id || user.is_bot || user.delete_at != 0 || answered {
                 continue;
             }
             waiting.push(user.username.clone().into());
@@ -3704,6 +3677,7 @@ impl Live {
                 self.closed_note(&channel_id)
             },
             channel_id: channel_id.into(),
+            max_post_size: self.max_post_size,
             root: root_shown,
             replies: transcript::thread_replies(replies, &self.users, &viewer),
             // The server marks a root the user follows; the Follow button
@@ -3728,7 +3702,7 @@ impl Live {
             no_reactions: self.is_open(&root.channel_id) && self.rights().no_reactions,
             rights: if self.is_open(&root.channel_id) {
                 crate::right_pane::ThreadRights {
-                    delete_others: self.is_system_admin(),
+                    delete_others: self.may_delete_others(),
                     move_thread: self.may_move_threads(),
                     flag: self.may_flag(),
                 }
@@ -3783,9 +3757,7 @@ impl Live {
             direct: self.is_direct(&info.channel_id),
             post_id: info.post_id.clone().into(),
             author: self
-                .users
-                .get(&info.user_id)
-                .map(|user| transcript::display_name_as(user, self.names))
+                .name_of(&info.user_id)
                 .unwrap_or_else(|| "Someone".into())
                 .into(),
             day,
@@ -3831,7 +3803,6 @@ impl Live {
         }
     }
 
-    /// Channel files closed.
     pub fn close_channel_files(&mut self) {
         self.view.channel_files = None;
     }
@@ -3855,7 +3826,8 @@ impl Live {
         let mut model = SearchModel {
             files,
             query: terms.clone().into(),
-            searching: posts.is_none(),
+            searching: posts.is_none() || self.view.search_by == Some(Answered::CacheFirst),
+            this_computer: self.view.search_by == Some(Answered::Cache),
             more: self.view.search_page.1,
             loading_more: self.view.search_page.2,
             all_teams: self.search_scope(),
@@ -3966,7 +3938,6 @@ impl Live {
         self.sections.values().flat_map(|sections| sections.iter())
     }
 
-    /// The channels in `team_id`'s sidebar.
     fn channels_of(&self, team_id: &str) -> impl Iterator<Item = &SidebarChannel> {
         let sections = self.sections.get(team_id).into_iter();
         sections
@@ -4108,12 +4079,12 @@ impl Live {
     /// the name the sidebar shows; or as the user placed them (`manual`).
     fn sorted<'a>(&self, section: &'a SidebarSection) -> Vec<&'a SidebarChannel> {
         let mut channels: Vec<&SidebarChannel> = section.channels.iter().collect();
-        match effective_sorting(section) {
-            "recent" => channels.sort_by_key(|channel| Reverse(channel.active_at)),
-            "alpha" => {
+        match Sorting::of(section) {
+            Sorting::Recent => channels.sort_by_key(|channel| Reverse(channel.active_at)),
+            Sorting::Alphabetical => {
                 channels.sort_by_cached_key(|channel| self.sidebar_name(channel).to_lowercase())
             }
-            _ => {}
+            Sorting::Manual => {}
         }
         channels
     }
@@ -4130,8 +4101,6 @@ impl Live {
             .is_some_and(|features| !features.scheduled)
     }
 
-    /// The team on screen.
-    /// The signed-in user, once sync has loaded them.
     /// What the server allows this user, once its config came.
     fn user_features(&self) -> Option<Features> {
         self.server_features
@@ -4144,13 +4113,29 @@ impl Live {
             .locks(self.me_user().map_or("", |me| me.auth_service.as_str()))
     }
 
+    /// Everyone `text` @mentions by username, once each. Code mentions
+    /// nobody. As on the server the whole word names someone first, then
+    /// what is left without the punctuation after it.
+    fn mentioned_users(&self, text: &str) -> Vec<&User> {
+        let mut found: Vec<&User> = Vec::new();
+        for word in mention_names(&matty_notify::mention::without_code(text)) {
+            let named =
+                std::iter::successors(Some(word.as_str()), |name| name.strip_suffix(MENTION_MARKS))
+                    .find_map(|name| self.users.values().find(|user| user.username == name));
+            if let Some(user) = named
+                && !found.iter().any(|known| known.id == user.id)
+            {
+                found.push(user);
+            }
+        }
+        found
+    }
+
     /// The ids of the people `text` @mentions by username, outside code:
     /// not the user, bots or deactivated people.
     pub fn mentioned_people(&self, text: &str) -> Vec<String> {
-        let text = matty_notify::mention::without_code(text);
-        mention_names(&text)
-            .iter()
-            .filter_map(|name| self.users.values().find(|user| &user.username == name))
+        self.mentioned_users(text)
+            .into_iter()
             .filter(|user| user.id != self.me.0 && !user.is_bot && user.delete_at == 0)
             .map(|user| user.id.clone())
             .collect()
@@ -4168,15 +4153,19 @@ impl Live {
     /// The signed-in user's name as the transcript writes it on their posts,
     /// in the user's name format, for the composers' own rows.
     pub fn my_display_name(&self) -> Option<String> {
-        self.me_user()
-            .map(|user| transcript::display_name_as(user, self.names))
+        self.name_of(&self.me.0)
+    }
+
+    /// A person's name in the user's name format, once sync has them.
+    fn name_of(&self, user_id: &str) -> Option<String> {
+        let user = self.users.get(user_id)?;
+        Some(transcript::display_name_as(user, self.names))
     }
 
     pub fn team(&self) -> Option<&str> {
         self.team.as_deref()
     }
 
-    /// The server's address, for telling its links from others.
     /// The signed-in user's id.
     pub fn my_id(&self) -> &str {
         &self.me.0
@@ -4213,16 +4202,8 @@ impl Live {
     }
 
     /// The profile for a user sync found.
-    pub fn user_profile(&self, user: &User) -> UserProfile {
-        self.profile(user)
-    }
-
-    fn profile(&self, user: &User) -> UserProfile {
-        let presence = self
-            .presence
-            .get(&user.id)
-            .copied()
-            .unwrap_or(Presence::Offline);
+    pub fn profile(&self, user: &User) -> UserProfile {
+        let presence = self.presence_of(&user.id).unwrap_or(Presence::Offline);
         // As the web app: not for someone online, a bot, or someone who
         // turned sharing it off.
         let last_active = self
@@ -4301,16 +4282,6 @@ impl Live {
         self.view.ready.take().map(Into::into)
     }
 
-    /// The profile pictures, for the window to share with its views.
-    pub fn avatars(&self) -> Avatars {
-        self.avatars.clone()
-    }
-
-    /// The outside images, for the views to read through the app global.
-    pub fn remote_images(&self) -> RemoteImages {
-        self.remote_images.clone()
-    }
-
     /// Follows "Load remote images" (#159). Switching to Always fetches
     /// the cards on screen; inline images fetch as they redraw.
     pub fn set_ask_remote_images(&mut self, ask_first: bool, sites: &[String]) -> Update {
@@ -4328,6 +4299,7 @@ impl Live {
         cx.set_global(self.avatars.clone());
         cx.set_global(self.emoji_images.clone());
         cx.set_global(self.team_icons.clone());
+        cx.set_global(self.remote_images.clone());
         cx.set_global(self.custom_emoji.clone());
         cx.set_global(self.channel_names.clone());
     }
@@ -4399,7 +4371,6 @@ impl Live {
             .or_else(|| self.archived.get(channel_id).cloned())
     }
 
-    /// Folds in one change set.
     /// Whether joins and leaves show, as the account chose, or as the
     /// server's default where it never chose.
     fn join_leave(&self) -> bool {
@@ -4428,6 +4399,7 @@ impl Live {
         update.reset_status = reset_choice(manual, auto_reset);
     }
 
+    /// Folds in one change set.
     pub fn apply(&mut self, change: &ChangeSet) -> Update {
         let speaks = self.views.speaks();
         let mut update = self.apply_change(change);
@@ -4813,7 +4785,7 @@ impl Live {
                 self.my_groups = groups
                     .iter()
                     .filter(|group| {
-                        mine.contains(&group.id) && !group.name.is_empty() && group.delete_at == 0
+                        mine.contains(&group.id) && matty_sync::groups::is_mentionable(group)
                     })
                     .map(|group| group.name.clone())
                     .collect();
@@ -4861,12 +4833,17 @@ impl Live {
                 // Inline Markdown images read the store as they render.
                 update.avatars = true;
             }
+            ChangeSet::RemoteImageMissing { url } => {
+                update.avatars = self.remote_images.missing(url);
+            }
             ChangeSet::Upload { upload_id, state } => {
-                if let Some(job) = self.view.uploads.get_mut(upload_id) {
+                if self.view.uploads.contains_key(upload_id) {
                     let status = match state {
                         UploadState::Sending(fraction) => AttachmentStatus::Uploading(*fraction),
                         UploadState::Done { file_id } => {
-                            job.file_id = Some(file_id.clone());
+                            self.uploaded
+                                .borrow_mut()
+                                .insert(upload_id.clone(), file_id.clone());
                             AttachmentStatus::Ready
                         }
                         UploadState::Failed(error) => {
@@ -4877,7 +4854,7 @@ impl Live {
                     update.upload = Some((upload_id.as_str().into(), status));
                 }
             }
-            ChangeSet::Suggested { term, users } => {
+            ChangeSet::Suggested { term, users, .. } => {
                 update.suggested = Some((term.clone(), self.active_profiles(users)));
             }
             ChangeSet::Draft {
@@ -4894,12 +4871,15 @@ impl Live {
                 update.draft = Some((key, draft.clone()));
             }
             ChangeSet::Search {
-                terms,
+                id,
+                by,
+                terms: _,
                 page,
                 posts,
                 more,
                 files,
                 archived,
+                ..
             } => {
                 // Results from an archived channel open it to read, as
                 // Browse's do (#965).
@@ -4907,8 +4887,8 @@ impl Live {
                     self.archived
                         .insert(channel.id.clone(), archived_row(channel));
                 }
-                if let Some((asked, results)) = self.view.search.as_mut()
-                    && asked == terms
+                if let Some((_, results)) = self.view.search.as_mut()
+                    && *id == self.view.search_id
                     && *page == self.view.search_page.0
                 {
                     *results = Some(match (results.take(), page) {
@@ -4924,6 +4904,7 @@ impl Live {
                             .collect(),
                         _ => posts.clone(),
                     });
+                    self.view.search_by = Some(*by);
                     self.view.search_page = (*page, *more, false);
                     if *page == 0 {
                         self.view.search_files = files.clone();
@@ -4986,21 +4967,32 @@ impl Live {
                             | "load pinned messages"
                             | "load recent mentions"
                             | "load unread messages"
+                            | "load edit history"
                     )
                 ) =>
             {
                 // Shown as an empty listing rather than loading forever.
-                if let Some((_, shown)) = self.view.listing.as_mut() {
+                // An edit history already there stays.
+                let history = failure.action() == Some("load edit history");
+                if let Some((_, shown)) = self.view.listing.as_mut()
+                    && !(history && shown.is_some())
+                {
                     *shown = Some(Arc::from(Vec::new()));
                     update.listing = self.listing_content();
                 }
             }
-            ChangeSet::Failed(failure) if failure.action() == Some("search") => {
-                // Shown as no results rather than searching forever; a
-                // later page that failed keeps what came before.
-                if let Some((_, results)) = self.view.search.as_mut() {
+            ChangeSet::SearchFailed { id, .. } => {
+                // This computer's matches stay, or none, rather than
+                // searching forever; a later page that failed keeps what
+                // came before.
+                if let Some((_, results)) = self.view.search.as_mut()
+                    && *id == self.view.search_id
+                {
                     if results.is_none() {
                         *results = Some(Arc::from(Vec::new()));
+                    }
+                    if self.view.search_by != Some(Answered::Server) {
+                        self.view.search_by = Some(Answered::Cache);
                     }
                     self.view.search_page = (self.view.search_page.0, false, false);
                     update.search = self.search_model();
@@ -5065,9 +5057,7 @@ impl Live {
                 remover_id,
             } => {
                 let remover = self
-                    .users
-                    .get(remover_id)
-                    .map(|user| transcript::display_name_as(user, self.names))
+                    .name_of(remover_id)
                     .unwrap_or_else(|| t!("removed-someone").to_string());
                 update.removed_from = Some((
                     channel_id.clone().into(),
@@ -5087,7 +5077,7 @@ impl Live {
                     let who: SharedString = if !outcome.email.is_empty() {
                         outcome.email.clone().into()
                     } else if let Some(user) = self.users.get(&outcome.user_id) {
-                        transcript::display_name(user).into()
+                        transcript::display_name_as(user, self.names).into()
                     } else {
                         t!("invite-someone")
                     };
@@ -5112,6 +5102,22 @@ impl Live {
             }) if RefusedIn::of(action).is_none() => {
                 update.refused = offline::refused(action, error);
                 match *action {
+                    // Everyone else is in; whoever is not is known by name
+                    // from the dialog that offered them.
+                    "add members" => {
+                        let known = target.split(',').map(|id| self.users.get(id));
+                        if let Some(people) = known.collect::<Option<Vec<_>>>() {
+                            let names: Vec<_> = people
+                                .into_iter()
+                                .map(|user| transcript::display_name_as(user, self.names))
+                                .collect();
+                            update.refused = Some(t!(
+                                "refused-add-members",
+                                names = transcript::name_list(&names),
+                                reason = error.as_str()
+                            ));
+                        }
+                    }
                     "join channel" => update.join_failed = Some(target.clone().into()),
                     // Such as an address another channel has: the sidebar,
                     // header and Rename dialog go back to what the server
@@ -5197,23 +5203,22 @@ impl Live {
             } if self.is_open(channel_id) => {
                 update.history = Some((*at_start, *at_end, *failed));
             }
-            ChangeSet::Stats(stats) if self.is_open(&stats.channel_id) => {
-                self.known_stats
-                    .insert(stats.channel_id.clone(), stats.clone());
-                self.view.stats = Some(stats.clone());
-                update.details = self.shown_details();
-                // Someone joined or left: a loaded member list follows.
-                if self.view.members.as_ref().is_some_and(|members| {
-                    i64::try_from(members.user_ids.len()).ok() != Some(stats.member_count)
-                }) {
-                    self.load_members(&stats.channel_id);
-                }
-            }
-            // Asked for with a thread opened from another channel, whose
-            // reply box says when guests read it (#1812).
+            // The open channel's, or asked for with a thread opened from
+            // another channel, whose reply box says when guests read it
+            // (#1812).
             ChangeSet::Stats(stats) => {
                 self.known_stats
                     .insert(stats.channel_id.clone(), stats.clone());
+                if self.is_open(&stats.channel_id) {
+                    self.view.stats = Some(stats.clone());
+                    update.details = self.shown_details();
+                    // Someone joined or left: a loaded member list follows.
+                    if self.view.members.as_ref().is_some_and(|members| {
+                        i64::try_from(members.user_ids.len()).ok() != Some(stats.member_count)
+                    }) {
+                        self.load_members(&stats.channel_id);
+                    }
+                }
                 update.thread = self
                     .thread_model()
                     .filter(|thread| thread.channel_id.as_ref() == stats.channel_id);
@@ -5224,6 +5229,9 @@ impl Live {
                         .insert(role.name.clone(), role.permissions.clone());
                 }
                 update.details = self.shown_details();
+                if loaded(&self.view.thread) {
+                    update.thread = self.thread_model();
+                }
                 update.teams = Some(self.rail_teams());
             }
             ChangeSet::TeamMembers(members) => {
@@ -5289,10 +5297,10 @@ impl Live {
             }
             ChangeSet::DateJump {
                 channel_id,
+                date,
                 post_id,
-                ..
             } if self.is_open(channel_id) => {
-                update.date_jump = Some(post_id.as_deref().map(SharedString::from));
+                update.date_jump = Some((date.clone(), post_id.as_deref().map(Into::into)));
             }
             ChangeSet::CommonTeams {
                 channel_id,
@@ -5491,6 +5499,9 @@ impl Live {
                         update.thread_typing = Some(self.thread_typing_names());
                     }
                     update.thread = self.thread_model();
+                    if *failed && posts.is_empty() {
+                        update.thread_failed = Some(root_id.clone().into());
+                    }
                 }
             }
             ChangeSet::ReplyRoots { channel_id, roots } => {
@@ -5504,9 +5515,11 @@ impl Live {
                 roots,
                 more,
                 failed,
+                answered,
                 ..
             } if self.team.as_ref() == Some(team_id) => {
-                self.view.thread_list = Some((threads.clone(), roots.clone(), *more, *failed));
+                self.view.thread_list =
+                    Some((threads.clone(), roots.clone(), *more, *failed, *answered));
                 let seen = self.view.seen_thread.take();
                 if self.line_new_replies(seen.as_deref()) {
                     update.thread = self.thread_model();
@@ -5572,6 +5585,10 @@ impl Live {
                 self.flagging.insert(team_id.clone(), config.clone());
                 if self.open_team() == Some(team_id.as_str()) && self.view.posts.is_some() {
                     update.channel = self.channel_update();
+                    update.details = self.shown_details();
+                }
+                if loaded(&self.view.thread) {
+                    update.thread = self.thread_model();
                 }
             }
             ChangeSet::Config(capabilities) => {
@@ -5619,6 +5636,7 @@ impl Live {
                     .clone()
                     .unwrap_or_else(|| "Mattermost".to_owned())
                     .into();
+                self.site_url = capabilities.site_url.clone().map(Into::into);
                 // The official client checks on every start; so does this,
                 // and again whenever the config comes back.
                 if let Some(re_acceptance_days) = capabilities.custom_terms {
@@ -5870,16 +5888,21 @@ impl Live {
         self.server.trim_end_matches('/')
     }
 
-    /// The link to a channel, as the webapp's "Copy Link" gives it (#754):
-    /// `{server}/{team}/channels/{name}`, `{server}/{team}/messages/@{user}`
-    /// for a direct message and `{server}/{team}/messages/{name}` for a
-    /// group. Direct and group messages use the team on screen.
+    /// The address the admin set, which may not be the one signed in to.
+    pub fn site_url(&self) -> Option<SharedString> {
+        self.site_url.clone()
+    }
+
     /// The address of the team on screen's channels, up to the handle:
     /// `{server}/{team}/channels/`.
     pub fn channels_prefix(&self) -> Option<String> {
         self.team_link(self.team.as_ref()?, "channels/")
     }
 
+    /// The link to a channel, as the webapp's "Copy Link" gives it (#754):
+    /// `{server}/{team}/channels/{name}`, `{server}/{team}/messages/@{user}`
+    /// for a direct message and `{server}/{team}/messages/{name}` for a
+    /// group. Direct and group messages use the team on screen.
     pub fn channel_link(&self, channel_id: &str) -> Option<String> {
         let (team_id, _, channel) = self.channel_loc_anywhere(channel_id)?;
         let team_id = if matches!(channel.kind.as_str(), "D" | "G") {
@@ -6021,7 +6044,7 @@ impl Live {
                     Category::new(section.id.clone(), section.display_name.clone(), rows);
                 category.collapsed = section.collapsed;
                 category.kind = CategoryKind::from_server(&section.kind);
-                category.sorting = crate::sidebar::Sorting::from_server(effective_sorting(section));
+                category.sorting = Sorting::of(section);
                 category.muted = section.muted;
                 category
             })
@@ -6186,7 +6209,7 @@ pub async fn check_server(url: String) -> Result<(ServerCapabilities, Option<Arc
                     content_type,
                     ..
                 }) => image_format(&bytes, content_type.as_deref().unwrap_or_default())
-                    .map(|format| Arc::new(Image::from_bytes(format, bytes))),
+                    .map(|format| Arc::new(Image::from_bytes(format, bytes.into()))),
                 _ => None,
             },
             None => None,
@@ -6273,10 +6296,12 @@ pub async fn sign_in_with_desktop_token(
 
 /// A team's followed threads and their cached root posts, as sync sent
 /// them, then whether more are on the server and whether the last page of
-/// them failed (#122).
+/// them failed (#122), and whether the server has answered since the
+/// connection came up.
 type ThreadList = (
     Arc<[matty_sync::ThreadSummary]>,
     Arc<[ServerPost]>,
+    bool,
     bool,
     bool,
 );
@@ -6387,12 +6412,12 @@ pub fn saved_account(server: &str, user: &User) -> SavedAccount {
     }
 }
 
-/// Where `account`'s database lives: one file per server and user.
 /// Where `account`'s media cache lives, if the system has a cache folder.
 pub fn media_dir(account: &SavedAccount) -> Option<PathBuf> {
     matty_sync::media_dir_for_key(&account.data_key())
 }
 
+/// Where `account`'s database lives: one file per server and user.
 pub fn database_path(account: &SavedAccount) -> PathBuf {
     matty_sync::database_path_for_key(&account.data_key()).unwrap_or_else(|| {
         // The browser has no temporary folder; this path only names
@@ -6560,17 +6585,6 @@ fn sign_in_error(url: &str, with: SignInWith, error: &ApiError) -> SignInFailure
     SignInFailure::Message(message.into())
 }
 
-/// The sorting a category's channels follow. The server's default (an
-/// empty `sorting`) reads as the web app reads it: newest first for direct
-/// messages, A to Z for every other category.
-fn effective_sorting(section: &SidebarSection) -> &str {
-    match section.sorting.as_str() {
-        "" if section.kind == "direct_messages" => "recent",
-        "" => "alpha",
-        sorting => sorting,
-    }
-}
-
 /// An archived channel's row, to open it and read from Browse or search.
 fn archived_row(channel: &Channel) -> ChannelRow {
     let kind = if channel.kind == "P" {
@@ -6582,26 +6596,29 @@ fn archived_row(channel: &Channel) -> ChannelRow {
         .handle(channel.name.clone())
 }
 
-/// The usernames `text` @mentions, lowercase, in order: a username's
-/// letters, digits, `.`, `_` and `-`, so "@ada's" and "@ada/@grace" find
-/// their names, without a sentence's closing full stop.
+/// The marks a username may hold, and that may also just follow one. A
+/// colon comes before the server of someone from a connected one.
+const MENTION_MARKS: [char; 4] = ['.', '_', '-', ':'];
+
+/// The words `text` @mentions, lowercase, in order: a username's letters,
+/// digits and [`MENTION_MARKS`], so "@ada's" and "@ada/@grace" find their
+/// names. A sentence's closing full stop stays on the word.
 fn mention_names(text: &str) -> Vec<String> {
     let mut names = Vec::new();
     let mut rest = text;
     while let Some(at) = rest.find('@') {
         let after = &rest[at + 1..];
         let end = after
-            .find(|c: char| !(c.is_alphanumeric() || matches!(c, '.' | '_' | '-')))
+            .find(|c: char| !(c.is_alphanumeric() || MENTION_MARKS.contains(&c)))
             .unwrap_or(after.len());
-        let name = after[..end]
-            .trim_end_matches(['.', '_', '-'])
-            .to_lowercase();
+        let name = after[..end].to_lowercase();
         // An email address's @ follows a letter: not a mention.
         let starts_word = rest[..at]
             .chars()
             .next_back()
             .is_none_or(|c| !c.is_alphanumeric());
-        if starts_word && !name.is_empty() && !names.contains(&name) {
+        let named = name.contains(char::is_alphanumeric);
+        if starts_word && named && !names.contains(&name) {
             names.push(name);
         }
         rest = &after[end..];
@@ -6615,7 +6632,7 @@ pub(crate) mod tests {
     fn mention_names_finds_usernames_in_text() {
         assert_eq!(
             super::mention_names("@ada's draft, cc @grace.hopper/@ken-t. Mail a@b.c"),
-            ["ada", "grace.hopper", "ken-t"]
+            ["ada", "grace.hopper", "ken-t."]
         );
     }
 
@@ -6731,7 +6748,7 @@ pub(crate) mod tests {
             ChangeSet::Roles(roles.into())
         }
 
-        pub(super) fn stats(channel_id: &str, members: i64, pinned: i64) -> ChangeSet {
+        pub(crate) fn stats(channel_id: &str, members: i64, pinned: i64) -> ChangeSet {
             ChangeSet::Stats(Arc::new(ChannelStats {
                 channel_id: channel_id.into(),
                 member_count: members,
@@ -6740,15 +6757,18 @@ pub(crate) mod tests {
             }))
         }
 
-        /// A page of what a search found, with no files.
-        pub(super) fn search(
-            terms: &str,
+        /// A page of what the server found for the search on screen in
+        /// `live`, with no files.
+        pub(crate) fn search(
+            live: &Live,
             page: u32,
             posts: impl Into<Arc<[ServerPost]>>,
             more: bool,
         ) -> ChangeSet {
             ChangeSet::Search {
-                terms: terms.into(),
+                id: live.view.search_id,
+                by: Answered::Server,
+                terms: String::new(),
                 page,
                 posts: posts.into(),
                 more,
@@ -6762,7 +6782,7 @@ pub(crate) mod tests {
             ChangeSet::Image {
                 file_id: file_id.into(),
                 size,
-                bytes: Arc::from(bytes),
+                bytes: bytes.to_vec().into(),
                 content_type: "image/png".into(),
             }
         }
@@ -7466,7 +7486,6 @@ pub(crate) mod tests {
 
     #[test]
     fn a_dm_row_follows_the_name_format_and_keeps_the_username_to_find_it() {
-        use crate::settings::NameFormat;
         let mut live = live();
         live.apply(&change::unreads(&["t1"]));
         let mut dm = channel("dm", "D", 0, 0);
@@ -7541,18 +7560,17 @@ pub(crate) mod tests {
             ..user("bot")
         };
         assert_eq!(
-            live.user_profile(&user("away")).last_active,
+            live.profile(&user("away")).last_active,
             std::num::NonZeroI64::new(1_000)
         );
-        assert_eq!(live.user_profile(&user("online")).last_active, None);
-        assert_eq!(live.user_profile(&private).last_active, None);
-        assert_eq!(live.user_profile(&bot).last_active, None);
-        assert_eq!(live.user_profile(&user("unknown")).last_active, None);
+        assert_eq!(live.profile(&user("online")).last_active, None);
+        assert_eq!(live.profile(&private).last_active, None);
+        assert_eq!(live.profile(&bot).last_active, None);
+        assert_eq!(live.profile(&user("unknown")).last_active, None);
     }
 
     #[test]
     fn a_group_is_named_by_the_other_people_in_the_name_format() {
-        use crate::settings::NameFormat;
         let mut live = live();
         live.apply(&change::unreads(&["t1"]));
         let mut group = channel("gm", "G", 0, 0);
@@ -7649,11 +7667,11 @@ pub(crate) mod tests {
             let categories = live.categories(&[section]);
             assert_eq!(
                 categories[0].sorting,
-                crate::sidebar::Sorting::from_server(if sorting.is_empty() {
-                    "recent"
-                } else {
-                    sorting
-                })
+                match sorting {
+                    "alpha" => Sorting::Alphabetical,
+                    "manual" => Sorting::Manual,
+                    _ => Sorting::Recent,
+                }
             );
             categories[0]
                 .rows
@@ -7795,14 +7813,8 @@ pub(crate) mod tests {
     fn a_permalink_uses_the_channels_team() {
         let mut live = live();
         let team = |id: &str, name: &str| TeamWithUnreads {
-            id: id.into(),
             name: name.into(),
-            display_name: name.into(),
-            has_unreads: false,
-            mentions: 0,
-            icon: 0,
-            wide_mentions: 0,
-            group_constrained: false,
+            ..team(id)
         };
         live.teams = vec![team("t1", "core"), team("t2", "design")];
         live.sections.insert(
@@ -7912,6 +7924,22 @@ pub(crate) mod tests {
         let update = live.apply(&change::users([bare]));
         assert_eq!(update.notify_props, None);
         assert!(live.prefs.keys.mentioned("the deploy is out"));
+    }
+
+    #[test]
+    fn only_groups_that_can_be_mentioned_are_mention_keys() {
+        let mut live = live();
+        let group = |name: &str, allow_reference: bool| matty_api::models::Group {
+            id: name.into(),
+            name: name.into(),
+            allow_reference,
+            ..Default::default()
+        };
+        live.apply(&ChangeSet::Groups {
+            groups: vec![group("design-team", true), group("payroll", false)].into(),
+            mine: vec!["design-team".to_owned(), "payroll".to_owned()].into(),
+        });
+        assert_eq!(live.prefs.keys.groups, ["design-team"]);
     }
 
     #[test]
@@ -8081,6 +8109,36 @@ pub(crate) mod tests {
         }
     }
 
+    #[test]
+    fn a_refusal_to_add_people_names_them() {
+        let mut live = live();
+        let user = |id: &str, name: &str| User {
+            id: id.into(),
+            username: id.into(),
+            first_name: name.into(),
+            ..User::default()
+        };
+        live.apply(&change::users([user("ada", "Ada"), user("sam", "Sam")]));
+        live.set_names(NameFormat::NicknameFullName);
+        let mut refused = |ids| {
+            live.apply(&change::refused(
+                "add members",
+                ids,
+                "They're not on the team.",
+            ))
+            .refused
+            .unwrap()
+        };
+        assert_eq!(
+            refused("ada,sam"),
+            "Couldn't add Ada and Sam. They're not on the team."
+        );
+        assert_eq!(
+            refused("ada,gone"),
+            "Couldn't add the members. They're not on the team."
+        );
+    }
+
     /// The view shows an edit, a pin or a delete at once; a refusal puts
     /// back the row sync holds.
     #[test]
@@ -8088,11 +8146,8 @@ pub(crate) mod tests {
         let mut live = live();
         live.open(ChannelRow::new("c1", "town", ChannelKind::Public));
         let post = |id: &str, at: i64| ServerPost {
-            id: id.into(),
-            user_id: "ada".into(),
-            message: "as it was".into(),
             create_at: at,
-            ..Default::default()
+            ..written(id, "c1", "ada", "as it was")
         };
         live.apply(&change::posts(
             "c1",
@@ -8181,7 +8236,13 @@ pub(crate) mod tests {
 
         live.apply(&change::unreads(&["t1"]));
         live.search("lunch");
-        let update = live.apply(&refused("search"));
+        let failed = |id| ChangeSet::SearchFailed {
+            id,
+            error: matty_sync::CommandError::Offline { action: "search" },
+        };
+        let id = live.view.search_id;
+        assert_eq!(live.apply(&failed(id - 1)).search, None, "an earlier one");
+        let update = live.apply(&failed(id));
         let search = update.search.expect("the search stops");
         assert!(!search.searching && search.results.is_empty());
         assert_eq!(update.offline_refused, None, "the pane says it");
@@ -8308,41 +8369,12 @@ pub(crate) mod tests {
 
     fn shown(id: &str, body: &str) -> Post {
         Post {
-            ai_generated: None,
-            burn: None,
-            remote: false,
-            webhook: None,
-            tag: None,
-            author_status: None,
-            created_ms: 0,
             id: id.into(),
             author: "a".into(),
-            author_id: SharedString::default(),
-            kind: crate::channel::PostKind::Regular,
             time: 600,
             day: "Today".into(),
-            date: SharedString::default(),
             body: body.into(),
-            reactions: vec![],
-            mentions_me: false,
-            channel_mentions: Default::default(),
-            own_mentions: Default::default(),
-            edited: false,
-            edited_since_read: false,
-            continues: false,
-            mine: false,
-            saved: false,
-            pinned: false,
-            status: crate::channel::PostStatus::Sent,
-            not_sent: None,
-            replies: None,
-            follow_message: None,
-            root_id: "".into(),
-            reply_to: None,
-            files: vec![],
-            embeds: vec![],
-            image_sizes: vec![],
-            priority: None,
+            ..Post::default()
         }
     }
 
@@ -8652,10 +8684,8 @@ pub(crate) mod tests {
                 "root",
                 [
                     ServerPost {
-                        id: "root".into(),
-                        channel_id: "c1".into(),
                         kind: ServerPost::ROOT_GONE.into(),
-                        ..Default::default()
+                        ..written("root", "c1", "", "")
                     },
                     ServerPost {
                         root_id: "root".into(),
@@ -8672,6 +8702,27 @@ pub(crate) mod tests {
         );
         let replies: Vec<_> = model.replies.iter().map(|r| r.body.as_ref()).collect();
         assert_eq!(replies, ["Yes"]);
+    }
+
+    #[test]
+    fn a_thread_that_did_not_load_can_be_asked_for_again() {
+        let mut live = live();
+        live.open_thread("root");
+        let nothing = |failed| ChangeSet::Thread {
+            root_id: "root".into(),
+            posts: Arc::from(vec![]),
+            older: false,
+            failed,
+        };
+        assert_eq!(live.apply(&nothing(false)).thread_failed, None);
+        let failed = live.apply(&nothing(true)).thread_failed;
+        assert_eq!(failed.as_deref(), Some("root"));
+        live.sent.borrow_mut().clear();
+        live.retry_thread("root");
+        assert!(matches!(
+            &live.sent.borrow()[..],
+            [Command::OpenThread { root_id }] if root_id == "root"
+        ));
     }
 
     #[test]
@@ -8730,6 +8781,7 @@ pub(crate) mod tests {
             newest: Arc::from(vec![]),
             more: true,
             failed: false,
+            answered: true,
         };
         assert_eq!(live.apply(&list("t2")).threads, None, "another team");
         let model = live.apply(&list("t1")).threads.unwrap();
@@ -8770,10 +8822,8 @@ pub(crate) mod tests {
         live.apply(&change::posts(
             "c1",
             [ServerPost {
-                id: "p1".into(),
-                user_id: "ada".into(),
                 is_pinned: true,
-                ..Default::default()
+                ..written("p1", "c1", "ada", "")
             }],
         ));
     }
@@ -8924,7 +8974,6 @@ pub(crate) mod tests {
 
     #[test]
     fn channel_rights_follow_the_channel_team_and_system_roles() {
-        use crate::channel::ChannelRights;
         let mut live = live();
         live.open(ChannelRow::new("c1", "secret", ChannelKind::Private));
         let member = |roles: &str, scheme_admin: bool| ChangeSet::Channel {
@@ -8987,24 +9036,10 @@ pub(crate) mod tests {
         assert_eq!(live.details(0).rights, unknown);
         live.apply(&team("team_user", false));
         let member_rights = ChannelRights {
-            roles: false,
             members: true,
             edit: true,
-            archive: false,
-            banner: false,
-            convert: false,
-            unarchive: false,
             leave: true,
-            read_only: false,
-            move_thread: false,
-            no_reactions: false,
-            no_channel_mentions: false,
-            no_group_mentions: false,
-            flag: false,
-            group_synced: false,
-            guests_only_removable: false,
-            remote_conversation: false,
-            no_shared_team: false,
+            ..ChannelRights::NONE
         };
         assert_eq!(live.details(0).rights, member_rights);
         // The server names the scheme's admin role on the membership.
@@ -9100,7 +9135,6 @@ pub(crate) mod tests {
 
     #[test]
     fn the_profile_card_names_system_and_channel_admins() {
-        use crate::profile::AdminRole;
         let mut live = live();
         let person = |id: &str, roles: &str| User {
             id: id.into(),
@@ -9164,32 +9198,43 @@ pub(crate) mod tests {
     fn the_launch_channel_opens_with_the_posts_sync_sent_before_its_row() {
         let mut live = live();
         live.open_early("c1".into());
-        let posts = change::posts(
-            "c1",
-            [ServerPost {
-                id: "p1".into(),
-                user_id: "ada".into(),
-                message: "hello".into(),
-                ..Default::default()
-            }],
-        );
+        let posts = change::posts("c1", [written("p1", "c1", "ada", "hello")]);
         assert_eq!(live.apply(&posts).channel, None);
         let model = live.open(ChannelRow::new("c1", "town", ChannelKind::Public));
         assert!(!model.loading);
         assert_eq!(model.posts.len(), 1);
     }
 
+    /// The question before a reply guests would read needs their count,
+    /// whether it came at launch, before the thread or after it.
+    #[test]
+    fn a_thread_knows_its_guests_whenever_their_count_came() {
+        let stats = ChangeSet::Stats(Arc::new(ChannelStats {
+            channel_id: "c1".into(),
+            guest_count: 2,
+            ..ChannelStats::default()
+        }));
+        let thread = change::thread("root", vec![written("root", "c1", "ada", "Plan?")]);
+        let guests = |update: Update| update.thread.map(|thread| thread.guests);
+
+        let mut at_launch = live();
+        at_launch.open_early("c1".into());
+        at_launch.apply(&stats);
+        at_launch.open_thread("root");
+        assert_eq!(guests(at_launch.apply(&thread)), Some(2));
+
+        let mut after = live();
+        after.open(ChannelRow::new("c1", "town", ChannelKind::Public));
+        after.open_thread("root");
+        assert_eq!(guests(after.apply(&thread)), Some(0));
+        assert_eq!(guests(after.apply(&stats)), Some(2));
+    }
+
     #[test]
     fn opening_another_channel_than_the_launch_one_drops_it() {
         let mut live = live();
         live.open_early("c1".into());
-        live.apply(&change::posts(
-            "c1",
-            [ServerPost {
-                id: "p1".into(),
-                ..Default::default()
-            }],
-        ));
+        live.apply(&change::posts("c1", [written("p1", "c1", "", "")]));
         let model = live.open(ChannelRow::new("c2", "other", ChannelKind::Public));
         assert!(model.loading);
         assert!(live.view.early.is_none());
@@ -9271,20 +9316,12 @@ pub(crate) mod tests {
             update.details,
             Some(Details {
                 header: Some("Ship it".into()),
-                purpose: None,
-                created: None,
-                members: 0,
                 pinned: 1,
-                files: 0,
-                guests: 0,
-                timezones: 0,
-                rights: crate::channel::ChannelRights::default(),
-                delete_others: false,
-                bookmarks: None,
                 apps: crate::apps::ChannelApps {
                     channel_id: "c1".into(),
                     ..Default::default()
                 },
+                ..Details::default()
             })
         );
         let update = live.apply(&change::stats("c1", 12, 4));
@@ -9530,12 +9567,9 @@ pub(crate) mod tests {
             channel_type: "D".into(),
             ..arrived(
                 ServerPost {
-                    id: "p1".into(),
-                    channel_id: "dm".into(),
-                    user_id: user.into(),
                     kind: kind.into(),
                     props: serde_json::from_str(props).unwrap_or_default(),
-                    ..Default::default()
+                    ..written("p1", "dm", user, "")
                 },
                 "",
             )
@@ -9561,13 +9595,10 @@ pub(crate) mod tests {
         let arrived = |kind: &str, added: &str| {
             arrived(
                 ServerPost {
-                    id: "p1".into(),
-                    channel_id: "c1".into(),
-                    user_id: "bob".into(),
                     kind: kind.into(),
                     props: serde_json::from_str(&format!(r#"{{"addedUserId":"{added}"}}"#))
                         .unwrap_or_default(),
-                    ..Default::default()
+                    ..written("p1", "c1", "bob", "")
                 },
                 "Ops",
             )
@@ -9609,12 +9640,7 @@ pub(crate) mod tests {
         );
         // Bob's message landing where the user isn't looking ends it there.
         let landed = live.apply(&ChangeSet::Arrived(Arc::new(arrived(
-            ServerPost {
-                id: "p9".into(),
-                channel_id: "c2".into(),
-                user_id: "bob".into(),
-                ..Default::default()
-            },
+            written("p9", "c2", "bob", ""),
             "",
         ))));
         assert_eq!(
@@ -9659,17 +9685,13 @@ pub(crate) mod tests {
             "r1",
             [
                 ServerPost {
-                    id: "r1".into(),
-                    user_id: "bob".into(),
                     create_at: 1,
-                    ..Default::default()
+                    ..written("r1", "c1", "bob", "")
                 },
                 ServerPost {
-                    id: "r2".into(),
                     root_id: "r1".into(),
-                    user_id: "ada".into(),
                     create_at: 2,
-                    ..Default::default()
+                    ..written("r2", "c1", "ada", "")
                 },
             ],
         ));
@@ -9966,10 +9988,8 @@ pub(crate) mod tests {
     fn unpinning_a_listed_post_reloads_the_pinned_listing() {
         let mut live = live();
         let post = |id: &str, pinned: bool| ServerPost {
-            id: id.into(),
-            channel_id: "c1".into(),
             is_pinned: pinned,
-            ..Default::default()
+            ..written(id, "c1", "", "")
         };
         live.show_pinned("c1");
         let pinned = matty_sync::Listing::Pinned {
@@ -9989,11 +10009,7 @@ pub(crate) mod tests {
     fn more_search_results_add_to_the_first_page() {
         let mut live = live();
         live.apply(&change::unreads(&["t1"]));
-        let hit = |id: &str| ServerPost {
-            id: id.into(),
-            channel_id: "c1".into(),
-            ..Default::default()
-        };
+        let hit = |id: &str| written(id, "c1", "", "");
         live.search("lunch");
         assert!(
             live.search_more().is_none(),
@@ -10001,6 +10017,8 @@ pub(crate) mod tests {
         );
         let first = live
             .apply(&ChangeSet::Search {
+                id: live.view.search_id,
+                by: Answered::Server,
                 terms: "lunch".into(),
                 page: 0,
                 posts: Arc::from(vec![hit("p1"), hit("p2")]),
@@ -10032,7 +10050,7 @@ pub(crate) mod tests {
         assert!(asked.loading_more);
         assert!(live.search_more().is_none(), "one page at a time");
         let model = live
-            .apply(&change::search("lunch", 1, [hit("p2"), hit("p3")], false))
+            .apply(&change::search(&live, 1, [hit("p2"), hit("p3")], false))
             .search
             .unwrap();
         assert_eq!(
@@ -10046,6 +10064,53 @@ pub(crate) mod tests {
         assert!(!model.more && !model.loading_more);
     }
 
+    /// #2118: this computer's matches show while the server searches. Its
+    /// answer takes their place; without one they stay, and say what they
+    /// are.
+    #[test]
+    fn this_computers_matches_hold_until_the_server_answers() {
+        let mut live = live();
+        live.apply(&change::unreads(&["t1"]));
+        let ids = |model: &SearchModel| {
+            let ids = model.results.iter().map(|r| r.post.id.to_string());
+            ids.collect::<Vec<_>>()
+        };
+        let hit = |id: &str| written(id, "town", "ada", "lunch?");
+        let ahead = |live: &Live| ChangeSet::Search {
+            id: live.view.search_id,
+            by: Answered::CacheFirst,
+            terms: "lunch".into(),
+            page: 0,
+            posts: Arc::from(vec![hit("p1"), hit("p2")]),
+            more: false,
+            files: Arc::default(),
+            archived: Arc::default(),
+        };
+        live.search("lunch");
+        let model = live.apply(&ahead(&live)).search.unwrap();
+        assert_eq!(ids(&model), ["p1", "p2"]);
+        assert!(model.searching && !model.this_computer);
+        assert!(live.search_more().is_none(), "the server's page 0 is due");
+        let answer = change::search(&live, 0, [hit("p3"), hit("p1")], true);
+        let model = live.apply(&answer).search.unwrap();
+        assert_eq!(ids(&model), ["p3", "p1"]);
+        assert!(!model.searching && !model.this_computer && model.more);
+        // A further page that fails leaves the server's results as they are.
+        live.search_more().unwrap();
+        let failed = |live: &Live| ChangeSet::SearchFailed {
+            id: live.view.search_id,
+            error: matty_sync::CommandError::Offline { action: "search" },
+        };
+        let model = live.apply(&failed(&live)).search.unwrap();
+        assert!(!model.this_computer && !model.loading_more);
+
+        live.search("lunch");
+        live.apply(&ahead(&live));
+        let model = live.apply(&failed(&live)).search.unwrap();
+        assert_eq!(ids(&model), ["p1", "p2"]);
+        assert!(!model.searching && model.this_computer);
+    }
+
     #[test]
     fn search_results_name_their_channel_and_ignore_older_searches() {
         let mut live = live();
@@ -10054,13 +10119,16 @@ pub(crate) mod tests {
             [section("c", vec![channel("town", "O", 0, 0)])],
         ));
         live.apply(&change::unreads(&["t1"]));
-        live.search("lunch");
         let hit = |id: &str, channel: &str| written(id, channel, "ada", "lunch?");
-        let stale = live.apply(&change::search("lunc", 0, [hit("p0", "town")], false));
+        live.search("lunch");
+        let late = change::search(&live, 0, [hit("p0", "town")], false);
+        // The same words again, as with All teams: not the same search.
+        live.search("lunch");
+        let stale = live.apply(&late);
         assert_eq!(stale.search, None);
         let model = live
             .apply(&change::search(
-                "lunch",
+                &live,
                 0,
                 [hit("p1", "town"), hit("p2", "elsewhere")],
                 false,
@@ -10092,12 +10160,7 @@ pub(crate) mod tests {
             ..hit("p3", "town")
         };
         let model = live
-            .apply(&change::search(
-                "lunch",
-                0,
-                [hit("p1", "town"), reply],
-                false,
-            ))
+            .apply(&change::search(&live, 0, [hit("p1", "town"), reply], false))
             .search
             .unwrap();
         assert_eq!(
@@ -10175,7 +10238,6 @@ pub(crate) mod tests {
 
     #[test]
     fn upload_progress_reaches_the_tray_and_the_file_id_the_post() {
-        use crate::attachments::{AttachmentStatus, UploadSource};
         let mut live = live();
         let job = UploadJob::new("c1", "notes.txt", UploadSource::Path("notes.txt".into()));
         live.track_upload("upload-1", job);
@@ -10227,7 +10289,7 @@ pub(crate) mod tests {
         assert_eq!(key, crate::composer_draft::DraftKey::thread("c1", "r1"));
         assert_eq!(stored.unwrap().message, "later");
         // Its file comes back as a finished upload a send can carry.
-        let upload = live.draft_upload("c1", "f1");
+        let upload = live.draft_upload("f1");
         assert!(upload.is_ready());
         assert_eq!(live.file_ids(std::slice::from_ref(&upload.id)), ["f1"]);
         assert_eq!(live.take_files(&[upload.id]).0, ["f1"]);
@@ -10278,7 +10340,6 @@ pub(crate) mod tests {
 
     #[test]
     fn a_removed_upload_is_forgotten() {
-        use crate::attachments::UploadSource;
         let mut live = live();
         let job = UploadJob::new("c1", "notes.txt", UploadSource::Path("notes.txt".into()));
         live.track_upload("upload-1", job);
@@ -10287,13 +10348,212 @@ pub(crate) mod tests {
         assert!(live.take_files(&["upload-1".into()]).0.is_empty());
     }
 
+    /// Drawing the open channel again, as when it is marked unread, keeps
+    /// what the user may do there.
+    #[test]
+    fn a_channel_drawn_again_keeps_what_the_user_may_do() {
+        let mut live = live();
+        live.apply(&change::users([User {
+            roles: "system_user system_admin".into(),
+            ..user("me", "me")
+        }]));
+        live.open(ChannelRow::new("c1", "town", ChannelKind::Public));
+        let post = |id: &str, at: i64| ServerPost {
+            create_at: at,
+            ..written(id, "c1", "bob", id)
+        };
+        live.apply(&change::posts("c1", [post("p1", 10), post("p2", 20)]));
+        let model = whole(live.apply(&ChangeSet::MarkedUnread {
+            channel_id: "c1".into(),
+            last_viewed_at: 19,
+        }));
+        assert!(model.delete_others);
+        assert_eq!(model.rights, live.details(0).rights);
+    }
+
+    /// A picture first seen in a list of files, which shows its thumbnail,
+    /// still gets the sharper preview for its message.
+    #[test]
+    fn a_listed_picture_is_asked_for_again_for_its_message() {
+        let mut live = live();
+        live.open(ChannelRow::new("c1", "town", ChannelKind::Public));
+        let post = with_file("menu.png");
+        live.ask_file_thumbnails(&post.metadata.files);
+        live.apply(&change::posts("c1", [post.clone()]));
+        live.ask_file_thumbnails(&post.metadata.files);
+        let asked: Vec<ImageSize> = live
+            .sent
+            .borrow()
+            .iter()
+            .filter_map(|command| match command {
+                Command::LoadImage { size, .. } => Some(*size),
+                _ => None,
+            })
+            .collect();
+        assert_eq!(asked, [ImageSize::Thumbnail, ImageSize::Preview]);
+    }
+
+    /// Whoever's roles let them delete others' posts may, such as a team
+    /// admin, in the channel and in a thread opened before the roles came.
+    #[test]
+    fn a_team_admin_may_delete_others_posts() {
+        let mut live = live();
+        live.open(ChannelRow::new("c1", "town", ChannelKind::Public));
+        live.apply(&ChangeSet::Channel {
+            channel: Arc::new(Channel {
+                id: "c1".into(),
+                team_id: "t1".into(),
+                ..Channel::default()
+            }),
+            member: Some(Arc::new(ChannelMember {
+                channel_id: "c1".into(),
+                user_id: "me".into(),
+                roles: "channel_user".into(),
+                ..ChannelMember::default()
+            })),
+        });
+        let team = |scheme_admin: bool| {
+            change::members([matty_api::models::TeamMember {
+                team_id: "t1".into(),
+                user_id: "me".into(),
+                scheme_admin,
+                ..Default::default()
+            }])
+        };
+        live.open_thread("root");
+        live.apply(&change::thread(
+            "root",
+            [written("root", "c1", "ada", "hi")],
+        ));
+        live.apply(&team(true));
+        assert!(!live.details(0).delete_others, "not known yet");
+        let role = |name: &str, permissions: &[&str]| matty_api::models::Role {
+            name: name.into(),
+            permissions: permissions.iter().map(|p| p.to_string()).collect(),
+        };
+        let update = live.apply(&change::roles([
+            role("channel_user", &["delete_post"]),
+            role("team_user", &[]),
+            role("team_admin", &["delete_others_posts"]),
+        ]));
+        assert!(live.details(0).delete_others);
+        assert!(update.thread.unwrap().rights.delete_others);
+        live.apply(&team(false));
+        assert!(!live.details(0).delete_others);
+    }
+
+    /// A guest has the team's guest role, not its members'.
+    #[test]
+    fn a_guests_team_role_is_the_guest_one() {
+        let mut live = live();
+        live.open(ChannelRow::new("c1", "town", ChannelKind::Public));
+        live.apply(&ChangeSet::Channel {
+            channel: Arc::new(Channel {
+                id: "c1".into(),
+                team_id: "t1".into(),
+                ..Channel::default()
+            }),
+            member: None,
+        });
+        live.apply(&change::members([matty_api::models::TeamMember {
+            team_id: "t1".into(),
+            user_id: "me".into(),
+            scheme_guest: true,
+            ..Default::default()
+        }]));
+        assert_eq!(live.role_names(), ["team_guest"]);
+    }
+
+    /// An edit history that can't load is empty, not loading for ever.
+    #[test]
+    fn an_edit_history_that_fails_stops_loading() {
+        let mut live = live();
+        live.show_edit_history("p1");
+        let update = live.apply(&ChangeSet::Failed(CommandError::Offline {
+            action: "load edit history",
+        }));
+        assert_eq!(
+            update.listing,
+            Some(crate::right_pane::RightPaneContent::EditHistory(Vec::new()))
+        );
+    }
+
+    /// A failed invite names people as everything else does.
+    #[test]
+    fn a_failed_invite_uses_the_chosen_name_format() {
+        let mut live = live();
+        live.apply(&change::users([User {
+            first_name: "Ada".into(),
+            last_name: "Lovelace".into(),
+            ..user("u1", "ada")
+        }]));
+        let _ = live.set_names(NameFormat::Username);
+        let update = live.apply(&ChangeSet::Invites {
+            team_id: "t1".into(),
+            outcomes: Arc::from(vec![matty_api::InviteOutcome {
+                user_id: "u1".into(),
+                error: Some(matty_api::InviteError::default()),
+                ..Default::default()
+            }]),
+        });
+        assert_eq!(update.invites[0].failed[0].0, "ada");
+    }
+
+    /// Report message shows in the channel and its thread as soon as the
+    /// server says the team has it.
+    #[test]
+    fn reporting_shows_once_the_server_answers() {
+        let mut live = live();
+        live.content_flagging = true;
+        live.open(ChannelRow::new("c1", "town", ChannelKind::Public));
+        live.apply(&ChangeSet::Channel {
+            channel: Arc::new(Channel {
+                id: "c1".into(),
+                team_id: "t1".into(),
+                ..Channel::default()
+            }),
+            member: None,
+        });
+        let root = written("root", "c1", "ada", "hi");
+        live.apply(&change::posts("c1", [root.clone()]));
+        live.open_thread("root");
+        live.apply(&change::thread("root", [root]));
+        let update = live.apply(&ChangeSet::ContentFlagging {
+            team_id: "t1".into(),
+            config: Some(Default::default()),
+        });
+        assert!(update.details.unwrap().rights.flag);
+        assert!(update.thread.unwrap().rights.flag);
+    }
+
+    /// The whole word names someone first, then without the punctuation
+    /// after it, as the server reads a mention.
+    #[test]
+    fn a_mention_finds_a_username_ending_in_punctuation() {
+        let mut live = live();
+        live.apply(&change::users([
+            user("1", "bo"),
+            user("2", "bo_"),
+            user("3", "ada"),
+        ]));
+        assert_eq!(live.mentioned_people("thanks @bo_."), ["2"]);
+        assert_eq!(live.mentioned_people("_@ada_ and @ada, @bo-"), ["3", "1"]);
+    }
+
+    /// Someone from a connected server is "name:server", not the local
+    /// person called "name".
+    #[test]
+    fn a_mention_of_someone_on_a_connected_server_is_theirs() {
+        let mut live = live();
+        live.apply(&change::users([user("1", "ana"), user("2", "ana:org")]));
+        assert_eq!(live.mentioned_people("@ana:org: hello"), ["2"]);
+        assert_eq!(live.mentioned_people("@ana: hello"), ["1"]);
+        assert!(live.mentioned_people("@ana:elsewhere").is_empty());
+    }
+
     /// Ada's post p1 with the file f1, named `name`.
     fn with_file(name: &str) -> ServerPost {
-        let mut post = ServerPost {
-            id: "p1".into(),
-            user_id: "ada".into(),
-            ..Default::default()
-        };
+        let mut post = written("p1", "c1", "ada", "");
         post.metadata.files.push(matty_api::models::FileInfo {
             id: "f1".into(),
             name: name.into(),
@@ -10360,24 +10620,10 @@ pub(crate) mod tests {
         assert!(live.apply(&image("f2")).thread.is_none());
     }
 
-    #[test]
-    fn a_link_previews_image_is_fetched_and_shown() {
-        let mut live = live();
-        live.open(ChannelRow::new("c1", "town", ChannelKind::Public));
-        let mut post = ServerPost {
-            id: "p1".into(),
-            user_id: "ada".into(),
-            message: "https://example.com/post".into(),
-            ..Default::default()
-        };
-        post.metadata.embeds.push(matty_api::models::PostEmbed {
-            kind: matty_api::models::EmbedKind::OpenGraph,
-            url: "https://example.com/post".into(),
-            data: Some(serde_json::json!({
-                "title": "A post",
-                "images": [{ "secure_url": "https://example.com/og.png" }],
-            })),
-        });
+    /// Ada's post p1 linking a page, with `embed` and its image's size.
+    fn with_link_image(embed: matty_api::models::PostEmbed) -> ServerPost {
+        let mut post = written("p1", "c1", "ada", "https://example.com/post");
+        post.metadata.embeds.push(embed);
         post.metadata.images.insert(
             "https://example.com/og.png".into(),
             matty_api::models::PostImage {
@@ -10386,11 +10632,26 @@ pub(crate) mod tests {
                 ..Default::default()
             },
         );
+        post
+    }
+
+    #[test]
+    fn a_link_previews_image_is_fetched_and_shown() {
+        let mut live = live();
+        live.open(ChannelRow::new("c1", "town", ChannelKind::Public));
+        let post = with_link_image(matty_api::models::PostEmbed {
+            kind: matty_api::models::EmbedKind::OpenGraph,
+            url: "https://example.com/post".into(),
+            data: Some(serde_json::json!({
+                "title": "A post",
+                "images": [{ "secure_url": "https://example.com/og.png" }],
+            })),
+        });
         live.apply(&change::posts("c1", [post]));
         assert!(live.remote_images.asked("https://example.com/og.png"));
         let update = live.apply(&ChangeSet::RemoteImage {
             url: "https://example.com/og.png".into(),
-            bytes: Arc::from(&b"\x89PNG\r\n\x1a\n"[..]),
+            bytes: (&b"\x89PNG\r\n\x1a\n"[..]).into(),
             content_type: "image/png".into(),
         });
         let updated = patched(update);
@@ -10404,25 +10665,11 @@ pub(crate) mod tests {
         let mut live = live();
         let _ = live.set_ask_remote_images(true, &[]);
         live.open(ChannelRow::new("c1", "town", ChannelKind::Public));
-        let mut post = ServerPost {
-            id: "p1".into(),
-            user_id: "ada".into(),
-            message: "https://example.com/post".into(),
-            ..Default::default()
-        };
-        post.metadata.embeds.push(matty_api::models::PostEmbed {
+        let post = with_link_image(matty_api::models::PostEmbed {
             kind: matty_api::models::EmbedKind::Image,
             url: "https://example.com/og.png".into(),
             data: None,
         });
-        post.metadata.images.insert(
-            "https://example.com/og.png".into(),
-            matty_api::models::PostImage {
-                width: 1200,
-                height: 630,
-                ..Default::default()
-            },
-        );
         live.apply(&change::posts("c1", [post]));
         let url = "https://example.com/og.png";
         assert!(!live.remote_images.asked(url), "nothing fetched yet");
@@ -10438,7 +10685,7 @@ pub(crate) mod tests {
     #[test]
     fn a_profile_picture_lands_for_the_views_and_a_failure_keeps_initials() {
         let mut live = live();
-        let avatars = live.avatars();
+        let avatars = live.avatars.clone();
         live.apply(&change::users([User {
             id: "ada".into(),
             last_picture_update: 5,
@@ -10449,7 +10696,7 @@ pub(crate) mod tests {
             picture: matty_sync::Picture::Avatar,
             id: user_id.into(),
             version: 5,
-            image: image.map(|bytes| (Arc::from(bytes), "image/png".to_owned())),
+            image: image.map(|bytes| (bytes.to_vec().into(), "image/png".to_owned())),
         };
         let update = live.apply(&answer("ada", Some(b"\x89PNG\r\n\x1a\nface")));
         assert!(update.avatars, "the windows redraw");
@@ -10460,7 +10707,7 @@ pub(crate) mod tests {
             picture: matty_sync::Picture::Avatar,
             id: "eve".into(),
             version: 5,
-            image: Some((Arc::from(&b"<html>"[..]), "text/html".to_owned())),
+            image: Some(((&b"<html>"[..]).into(), "text/html".to_owned())),
         };
         assert!(!live.apply(&page).avatars);
         assert!(avatars.image("bob").is_none());
@@ -10482,7 +10729,7 @@ pub(crate) mod tests {
         assert_eq!(live.custom_emoji.id("shipit").as_deref(), Some("e1"));
         assert!(!live.custom_emoji.contains("tada"));
         let png = Some((
-            Arc::from(&b"\x89PNG\r\n\x1a\nimg"[..]),
+            (&b"\x89PNG\r\n\x1a\nimg"[..]).into(),
             "image/png".to_owned(),
         ));
         let landed = |picture, id: &str| ChangeSet::Picture {
@@ -10593,7 +10840,7 @@ pub(crate) mod tests {
         let update = live.apply(&ChangeSet::Image {
             file_id: "f1".into(),
             size: ImageSize::Preview,
-            bytes: Arc::from(&b"\x89PNG...."[..]),
+            bytes: (&b"\x89PNG...."[..]).into(),
             content_type: "image/jpeg".into(),
         });
         let (id, image) = update.full_image.unwrap();

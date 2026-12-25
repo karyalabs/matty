@@ -230,7 +230,7 @@ pub struct FlagConfig {
 /// A profile attribute ready to show: its label and value.
 #[derive(Clone, Debug, Default, PartialEq, Eq)]
 pub struct ProfileAttribute {
-    /// The field's name.
+    /// The field's display name, or its name when it has none.
     pub label: String,
     /// The value, with a select's option names joined by commas.
     pub value: String,
@@ -635,11 +635,13 @@ mod apps;
 mod bookmarks;
 mod commands;
 mod dialogs;
+mod names;
 mod posts;
 pub use apps::*;
 pub use bookmarks::*;
 pub use commands::*;
 pub use dialogs::*;
+pub use names::*;
 pub use posts::*;
 
 /// Decodes `null` as the type's default, for lists and maps the server sends

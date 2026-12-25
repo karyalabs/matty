@@ -7,6 +7,7 @@
 //! Preferences shows (message display, clock, name format, send key) are
 //! mirrored here too, so they apply before sync connects (#156, #157).
 
+pub use matty_notify::add_words;
 #[cfg(not(target_family = "wasm"))]
 use std::sync::{Arc, Mutex};
 use std::{
@@ -27,7 +28,6 @@ pub const SIDEBAR_DEFAULT: f32 = 240.;
 pub const RIGHT_PANE_MIN: f32 = 320.;
 pub const RIGHT_PANE_MAX: f32 = 640.;
 pub const RIGHT_PANE_DEFAULT: f32 = 400.;
-/// Zoom limits and step.
 pub const ZOOM_MIN: f32 = 0.5;
 pub const ZOOM_MAX: f32 = 2.;
 pub const ZOOM_STEP: f32 = 0.1;
@@ -98,6 +98,7 @@ impl ThemeSource {
     }
 }
 
+pub use matty_api::models::NameFormat;
 pub use matty_update::Channel as UpdateChannel;
 
 #[derive(Clone, Copy, Debug, Default, PartialEq, Eq, Serialize, Deserialize)]
@@ -132,33 +133,6 @@ impl SendKey {
             Self::Enter => true,
             Self::ModEnter => false,
             Self::CodeBlocks => !matty_markdown::Fences::open_at_end(text),
-        }
-    }
-}
-
-/// How people's names read: Mattermost's "Teammate name display", the
-/// account's `display_settings/name_format` (#156).
-#[derive(Clone, Copy, Debug, Default, PartialEq, Eq, Serialize, Deserialize)]
-#[serde(rename_all = "snake_case")]
-pub enum NameFormat {
-    /// The username.
-    Username,
-    /// The nickname, else the full name, else the username.
-    #[default]
-    NicknameFullName,
-    /// The full name, else the username.
-    FullName,
-}
-
-impl NameFormat {
-    /// The value Mattermost stores for a format, in `name_format` and
-    /// `TeammateNameDisplay`.
-    pub fn from_server(value: &str) -> Option<Self> {
-        match value {
-            "username" => Some(Self::Username),
-            "full_name" => Some(Self::FullName),
-            "nickname_full_name" => Some(Self::NicknameFullName),
-            _ => None,
         }
     }
 }
@@ -454,7 +428,6 @@ pub struct MentionList {
 /// How many mention lists a computer keeps.
 pub const MENTION_LISTS_MAX: usize = 20;
 
-/// How many people one mention list holds.
 pub const MENTION_LIST_PEOPLE_MAX: usize = 50;
 
 impl MentionList {
@@ -540,13 +513,7 @@ pub fn on_site(host: &str, site: &str) -> bool {
 /// The lowercase host of a web link, without a leading `www.`, which
 /// names the site its previews are muted by.
 pub fn preview_host(url: &str) -> Option<String> {
-    let url = url::Url::parse(url).ok()?;
-    if !matches!(url.scheme(), "http" | "https") {
-        return None;
-    }
-    let host = url.host_str()?.trim_end_matches('.').to_lowercase();
-    let host = host.strip_prefix("www.").unwrap_or(&host).to_string();
-    (!host.is_empty()).then_some(host)
+    matty_sync::links::web_host(url).filter(|host| !host.is_empty())
 }
 
 impl LinkRule {
@@ -754,9 +721,11 @@ settings! {
     /// Runs of bot and integration posts fold into one line with Show
     /// (#1724). Off, each of them shows on its own.
     fold_bot_posts: bool;
-    /// Once a day, read threads quiet for a month are unfollowed (#1899).
+    /// Once a day in each team, read threads quiet for a month are
+    /// unfollowed (#1899).
     auto_unfollow_quiet: bool;
-    /// The day that last happened, as `YYYY-MM-DD`.
+    /// The day that last happened, as `YYYY-MM-DD`, then the ids of the teams
+    /// it happened in that day.
     quiet_unfollowed_on: String;
     /// Threads brought back with Undo, never unfollowed by themselves
     /// again, newest last.
@@ -818,6 +787,9 @@ settings! {
     week_start: WeekStart;
     /// Enter sends by default; Ctrl+Enter for people who write in paragraphs.
     send_on: SendKey;
+    /// G and then a letter go to Threads, Drafts and other places while
+    /// focus is in no text field (#2136).
+    go_to_keys: bool;
     /// Seconds a sent message waits, with Undo, before it goes; 0 sends at
     /// once (#1489).
     undo_send: u8;
@@ -868,7 +840,7 @@ settings! {
     nudges: Vec<crate::nudges::Nudge>, local;
     /// "Remind me in a while" (#1700): lines to show when their time
     /// comes, on this computer.
-    memos: Vec<crate::memos::Memo>;
+    memos: Vec<crate::memos::Memo>, local;
     /// Direct messages waiting for their reader to come online (#1641).
     held_for_online: Vec<crate::send_online::HeldMessage>, local;
     /// Drafts set aside from their composers (#1886), oldest first.
@@ -893,6 +865,9 @@ settings! {
     /// While on Do not disturb, the first direct message from each
     /// person gets one automatic answer (#2041).
     dnd_reply: bool;
+    /// Words that let a direct message or a mention of the user notify
+    /// during Do not disturb and quiet hours (#2047).
+    urgent_words: Vec<String>;
     /// Asks before a message that looks like it holds a key or token
     /// goes (#1504).
     secret_check: bool = true;
@@ -1091,6 +1066,9 @@ settings! {
     /// ms), and the day it was last pointed out (#1893).
     dnd_since: Option<(String, i64)>, local;
     dnd_told_on: String, local;
+    /// Users, by id, whose Do not disturb came on with their status, so
+    /// clearing the status turns it off again (#1802).
+    paused_by_status: Vec<String>, local;
     /// Channels whose private note shows above the message box, by
     /// channel id (#1732).
     notes_on_composer: Vec<String>, local;
@@ -1159,18 +1137,17 @@ pub(crate) fn list(list: &mut Vec<String>, id: &str, on: bool) {
 }
 
 /// Drops the oldest of `list`, its first, past `most`.
-fn keep_newest<T>(list: &mut Vec<T>, most: usize) {
+pub(crate) fn keep_newest<T>(list: &mut Vec<T>, most: usize) {
     list.drain(..list.len().saturating_sub(most));
 }
 
-/// What `choices` holds for `id`.
 fn chosen<'a, T>(choices: &'a [(String, T)], id: &str) -> Option<&'a T> {
     let mut choices = choices.iter();
     choices.find_map(|(kept, choice)| (kept == id).then_some(choice))
 }
 
 /// Sets what `choices` holds for `id`, or forgets it.
-fn choose<T>(choices: &mut Vec<(String, T)>, id: &str, choice: Option<T>) {
+pub(crate) fn choose<T>(choices: &mut Vec<(String, T)>, id: &str, choice: Option<T>) {
     choices.retain(|(kept, _)| kept != id);
     choices.extend(choice.map(|choice| (id.to_owned(), choice)));
 }
@@ -1274,6 +1251,20 @@ impl Settings {
         listed(&self.keep_unread, channel_id)
     }
 
+    /// Whether quiet threads were unfollowed in `team` on `day`.
+    pub fn quiet_unfollowed(&self, day: &str, team: &str) -> bool {
+        let mut done = self.quiet_unfollowed_on.split(' ');
+        done.next() == Some(day) && done.any(|id| id == team)
+    }
+
+    /// Notes that quiet threads were unfollowed in `team` on `day`.
+    pub fn set_quiet_unfollowed(&mut self, day: &str, team: &str) {
+        if self.quiet_unfollowed_on.split(' ').next() != Some(day) {
+            self.quiet_unfollowed_on = day.to_owned();
+        }
+        self.quiet_unfollowed_on = format!("{} {team}", self.quiet_unfollowed_on);
+    }
+
     /// Keeps `channel_id` unread when opened, or stops (#1852).
     pub fn set_keep_unread(&mut self, channel_id: &str, keep: bool) {
         list(&mut self.keep_unread, channel_id, keep);
@@ -1307,7 +1298,6 @@ impl Settings {
             .unwrap_or_default()
     }
 
-    /// Pins the reply in `slot` to `channel_id`, or unpins it.
     pub fn pin_reply(&mut self, channel_id: &str, slot: i64, pin: bool) {
         let pins = self.reply_pins.entry(channel_id.to_owned()).or_default();
         pins.retain(|pinned| *pinned != slot);
@@ -1367,16 +1357,7 @@ impl Settings {
     /// what the field holds: separated by commas, blanks and repeats
     /// left out.
     pub fn set_channel_words(&mut self, channel_id: &str, typed: &str) {
-        let mut words: Vec<String> = Vec::new();
-        for word in typed
-            .split(',')
-            .map(str::trim)
-            .filter(|word| !word.is_empty())
-        {
-            if !words.iter().any(|kept| kept.eq_ignore_ascii_case(word)) {
-                words.push(word.to_owned());
-            }
-        }
+        let words = matty_notify::typed_words(typed);
         let words = (!words.is_empty()).then_some(words);
         choose(&mut self.channel_keywords, channel_id, words);
     }
@@ -1642,7 +1623,6 @@ pub fn default_path() -> Option<PathBuf> {
 /// is not taken for one (a `Settings` reads any object, filling defaults).
 const EXPORT_KEY: &str = "matty_settings";
 
-/// A settings export file's text.
 pub fn export_text(settings: &Settings) -> String {
     let file = serde_json::json!({ EXPORT_KEY: 1, "settings": settings.portable() });
     serde_json::to_string_pretty(&file).unwrap_or_default()
@@ -2077,7 +2057,7 @@ const KEEP_FOLLOWED: usize = 200;
 impl Settings {
     /// Notes the people `text` mentions on `account` as the newest (#1892).
     pub fn note_mentions(&mut self, account: &str, text: &str) {
-        for name in crate::priority::mentioned_usernames(text) {
+        for name in matty_sync::acknowledgements::mentioned_usernames(text) {
             if matches!(name.as_str(), "here" | "channel" | "all") {
                 continue;
             }
@@ -2085,8 +2065,7 @@ impl Settings {
                 .retain(|(owner, other)| !(owner == account && *other == name));
             self.recent_mentions.push((account.to_string(), name));
         }
-        let over = self.recent_mentions.len().saturating_sub(RECENT_MENTIONS);
-        self.recent_mentions.drain(..over);
+        keep_newest(&mut self.recent_mentions, RECENT_MENTIONS);
     }
 
     /// Who the user mentioned lately on `account`, newest first.
@@ -2114,6 +2093,13 @@ pub fn note_mentions(text: &str, cx: &mut gpui_kit::App) {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn typed_words_split_at_commas_without_repeats() {
+        let mut words = vec!["Urgent".to_owned()];
+        add_words(&mut words, " urgent, prod is down,, ÉTÉ, été ");
+        assert_eq!(words, ["Urgent", "prod is down", "ÉTÉ"]);
+    }
 
     /// A path for a settings file, gone with the folder returned.
     fn settings_file() -> (tempfile::TempDir, PathBuf) {
@@ -2248,6 +2234,15 @@ mod tests {
         );
     }
 
+    fn memo(text: &str) -> crate::memos::Memo {
+        crate::memos::Memo {
+            text: text.into(),
+            due_ms: 1,
+            repeat: None,
+            channel_id: None,
+        }
+    }
+
     #[test]
     fn an_export_carries_preferences_but_not_this_computers_accounts() {
         let mine = Settings {
@@ -2255,6 +2250,7 @@ mod tests {
             send_on: SendKey::ModEnter,
             recent_searches: vec!["deploy".into()],
             hidden_posts: vec!["p1".into()],
+            memos: vec![memo("Water the plants")],
             servers: vec![SavedAccount {
                 server: "https://chat.example.com".into(),
                 ..SavedAccount::default()
@@ -2269,12 +2265,14 @@ mod tests {
         // Another computer keeps its own servers and takes the rest.
         let other = Settings {
             recent_searches: vec!["lunch".into()],
+            memos: vec![memo("Call the bank")],
             ..Settings::default()
         };
         let merged = other.with_imported(imported);
         assert_eq!(merged.text_scale, 1.2);
         assert_eq!(merged.recent_searches, vec!["lunch".to_string()]);
         assert!(merged.servers.is_empty());
+        assert_eq!(merged.memos, [memo("Call the bank")]);
         // Per-computer and server-owned choices never travel.
         let set_up = Settings {
             launch_at_login: true,

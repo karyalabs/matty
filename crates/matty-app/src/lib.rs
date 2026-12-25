@@ -83,6 +83,7 @@ pub mod messaging_help;
 pub mod nudges;
 pub mod offline;
 pub mod palette;
+mod pane_part;
 pub mod paused_summary;
 pub mod people_lists;
 pub mod perf;
@@ -674,7 +675,6 @@ pub mod test_support {
         (drafted, model.drafts)
     }
 
-    /// Whether the messaging help is open.
     pub fn messaging_help_open(view: &AnyView, cx: &App) -> bool {
         main(view).read(cx).messaging_help_open_for_tests(cx)
     }
@@ -689,7 +689,6 @@ pub mod test_support {
         main(view).read(cx).toasts_shown_for_tests(cx)
     }
 
-    /// A click on the notification about `post` in `channel`.
     pub fn click_notification(
         view: &AnyView,
         channel: &str,
@@ -926,6 +925,19 @@ fn follow_close_to_tray(settings: &Entity<SettingsStore>, cx: &mut App) {
 /// X11 class that desktops match to `packaging/linux/dev.arya.matty.desktop`.
 pub const APP_ID: &str = "dev.arya.matty";
 
+/// The display a window's saved bounds are on. The Windows backend checks
+/// them against the selected display, not the whole desktop: without a
+/// display ID it checks the primary monitor and discards positions saved
+/// on other monitors.
+#[cfg(target_os = "windows")]
+pub(crate) fn display_of(bounds: WindowBounds, cx: &App) -> Option<gpui_kit::DisplayId> {
+    let center = bounds.get_bounds().center();
+    cx.displays()
+        .into_iter()
+        .find(|display| display.bounds().contains(&center))
+        .map(|display| display.id())
+}
+
 fn window_options(cx: &App) -> WindowOptions {
     let saved = crate::settings::get(cx).window;
     let bounds = match saved {
@@ -949,17 +961,8 @@ fn window_options(cx: &App) -> WindowOptions {
             cx,
         )),
     };
-    // The Windows backend checks the saved bounds against the selected
-    // display, not the whole desktop. Without a display ID it checks the
-    // primary monitor and discards positions saved on other monitors.
     #[cfg(target_os = "windows")]
-    let display_id = saved.and_then(|_| {
-        let center = bounds.get_bounds().center();
-        cx.displays()
-            .into_iter()
-            .find(|display| display.bounds().contains(&center))
-            .map(|display| display.id())
-    });
+    let display_id = saved.and_then(|_| display_of(bounds, cx));
     WindowOptions {
         window_bounds: Some(bounds),
         window_min_size: Some(size(px(MIN_WINDOW.0), px(MIN_WINDOW.1))),

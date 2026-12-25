@@ -342,6 +342,20 @@ Future<void> _enter(BuildContext context, String account) async {
 }
 
 /// Signs out, once the user is sure.
+Future<void> signOut(BuildContext context, {VoidCallback? onSure}) async {
+  final core = Core.read(context);
+  final sure = await confirm(
+    context,
+    title: 'Sign out?',
+    text: 'Drafts and messages that were not sent are deleted from this phone.',
+    action: 'Sign out',
+  );
+  if (!sure || !context.mounted) return;
+  onSure?.call();
+  await core.signOut();
+}
+
+/// The row that signs out.
 class const SignOutRow({super.key}) extends StatefulWidget {
   @override
   State<SignOutRow> createState() => _SignOutRowState();
@@ -351,16 +365,7 @@ class _SignOutRowState extends State<SignOutRow> {
   bool _busy = false;
 
   Future<void> _signOut() async {
-    final core = Core.read(context);
-    final sure = await confirm(
-      context,
-      title: 'Sign out?',
-      text: 'Drafts and messages that were not sent are deleted from this phone.',
-      action: 'Sign out',
-    );
-    if (!sure || !mounted) return;
-    setState(() => _busy = true);
-    await core.signOut();
+    await signOut(context, onSure: () => setState(() => _busy = true));
     if (mounted) setState(() => _busy = false);
   }
 
@@ -404,7 +409,7 @@ class const _Form({
   @override
   Widget build(BuildContext context) {
     final text = TextTheme.of(context);
-    return Scaffold(
+    return Screen(
       appBar: AppBar(),
       body: Align(
         alignment: .topCenter,

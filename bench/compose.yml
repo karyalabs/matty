@@ -7,20 +7,11 @@ name: matty-bench
 
 services:
   db:
-    image: postgres:16-alpine
-    environment:
-      POSTGRES_USER: mmuser
-      POSTGRES_PASSWORD: mmuser_password
-      POSTGRES_DB: mattermost
+    extends:
+      file: ../docker/compose.yml
+      service: db
     # The corpus is a few hundred thousand posts; the defaults are tiny.
     command: ["postgres", "-c", "shared_buffers=512MB", "-c", "max_connections=300"]
-    volumes:
-      - db:/var/lib/postgresql/data
-    healthcheck:
-      test: ["CMD-SHELL", "pg_isready -U mmuser -d mattermost"]
-      interval: 2s
-      timeout: 3s
-      retries: 30
 
   mattermost:
     image: ${MATTY_BENCH_IMAGE:-mattermost/mattermost-enterprise-edition}:${MATTY_BENCH_VERSION:-10.5}

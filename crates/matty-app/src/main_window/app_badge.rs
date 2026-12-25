@@ -9,6 +9,7 @@ use gpui_kit::Context;
 use matty_notify::Badge;
 
 use super::MainWindow;
+use crate::window_host::WindowHost as _;
 
 /// What is unread on one server, collected once per badge update: each
 /// channel the sidebars hold, and the followed threads where the window
@@ -128,12 +129,7 @@ impl MainWindow {
             rail.current_server(),
             count_wide,
         );
-        let team = rail.current().and_then(|current| {
-            rail.teams()
-                .iter()
-                .find(|team| team.id == *current)
-                .map(|team| team.name.to_string())
-        });
+        let team = rail.current_team().map(|team| team.name.to_string());
         let detail = crate::badge::detail(&sources, team.as_deref());
         self.withdraw_read(cx);
         let badge = crate::badge::shown(badge, unread_dot);
@@ -169,10 +165,7 @@ impl MainWindow {
         if servers.is_empty() {
             return;
         }
-        let shown_key = crate::settings::get(cx)
-            .account
-            .as_ref()
-            .map(crate::settings::SavedAccount::data_key);
+        let shown_key = self.account_key(cx);
         let mut unread = HashMap::new();
         for server in servers {
             let state = if shown_key.as_deref() == Some(server) {

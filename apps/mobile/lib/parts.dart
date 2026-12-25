@@ -6,39 +6,104 @@ import 'package:lucide_icons_flutter/lucide_icons.dart';
 import 'package:material_ui/material_ui.dart';
 
 import 'core.dart';
+import 'files.dart';
 import 'src/rust/api/rows.dart';
 
-/// Someone's picture, or their initials until it arrives.
+/// Someone's picture, or their initials until it arrives. A [webhook] has its
+/// own, or a sign that it is one.
 class const Avatar({
   super.key,
   required final String userId,
   required final String name,
+  final Webhook? webhook,
   final double size = 36,
 }) extends StatelessWidget {
   @override
   Widget build(BuildContext context) {
     final colors = ColorScheme.of(context);
-    final picture = Core.of(context).avatars[userId];
+    final core = Core.of(context);
+    final picture = switch (webhook) {
+      null => core.avatars[userId],
+      final webhook => core.icon(webhook),
+    };
+    final without = ColoredBox(
+      color: colors.surfaceContainer,
+      child: Center(
+        child: webhook != null
+            ? Icon(LucideIcons.webhook, size: size * .56, color: colors.onSurfaceVariant)
+            : Text(
+                initials(name),
+                textScaler: .noScaling,
+                style: TextStyle(
+                  fontSize: size * .36,
+                  fontWeight: .w600,
+                  color: colors.onSurfaceVariant,
+                ),
+              ),
+      ),
+    );
     return ExcludeSemantics(
       child: ClipOval(
         child: SizedBox.square(
           dimension: size,
-          child: picture != null
-              ? Image.memory(picture, fit: .cover, gaplessPlayback: true)
-              : ColoredBox(
-                  color: colors.surfaceContainer,
-                  child: Center(
-                    child: Text(
-                      initials(name),
-                      textScaler: .noScaling,
-                      style: TextStyle(
-                        fontSize: size * .36,
-                        fontWeight: .w600,
-                        color: colors.onSurfaceVariant,
-                      ),
-                    ),
-                  ),
-                ),
+          child: switch (picture) {
+            null => without,
+            _ when webhook == null => Image.memory(picture, fit: .cover, gaplessPlayback: true),
+            _ => Image(
+              image: inMessage(picture),
+              fit: .cover,
+              gaplessPlayback: true,
+              errorBuilder: (_, _, _) => without,
+            ),
+          },
+        ),
+      ),
+    );
+  }
+}
+
+/// Says that a bot or an integration wrote a message. They choose their names,
+/// so it goes where a long one cannot push it away.
+class const BotTag({super.key}) extends StatelessWidget {
+  /// The same at the start of a line of text.
+  static final InlineSpan span = WidgetSpan(
+    alignment: .middle,
+    child: Padding(
+      padding: const .only(right: 6),
+      // It grows with the line it is in.
+      child: MediaQuery.withNoTextScaling(child: const BotTag()),
+    ),
+  );
+
+  @override
+  Widget build(BuildContext context) => const _Tag('BOT', spoken: 'Bot');
+}
+
+/// Says that the server sent a message for someone who is out of office.
+class const AutoReplyTag({super.key}) extends StatelessWidget {
+  @override
+  Widget build(BuildContext context) => const _Tag('AUTOMATIC REPLY', spoken: 'Automatic reply');
+}
+
+class const _Tag(final String label, {required final String spoken}) extends StatelessWidget {
+  @override
+  Widget build(BuildContext context) {
+    final colors = ColorScheme.of(context);
+    return DecoratedBox(
+      decoration: ShapeDecoration(
+        color: colors.surfaceContainer,
+        shape: const RoundedSuperellipseBorder(borderRadius: .all(.circular(4))),
+      ),
+      child: Padding(
+        padding: const .symmetric(horizontal: 5),
+        child: MediaQuery.withClampedTextScaling(
+          maxScaleFactor: 1.34,
+          child: Text(
+            label,
+            semanticsLabel: spoken,
+            style: TextTheme.of(context).bodySmall!
+                .copyWith(fontWeight: .w600, color: colors.onSurfaceVariant),
+          ),
         ),
       ),
     );
@@ -172,6 +237,7 @@ class const SearchBox(
 
 class _SearchBoxState extends State<SearchBox> {
   late final _text = widget.controller ?? TextEditingController();
+  late final _focus = widget.focusNode ?? FocusNode();
 
   @override
   void initState() {
@@ -182,7 +248,14 @@ class _SearchBoxState extends State<SearchBox> {
   @override
   void dispose() {
     if (widget.controller == null) _text.dispose();
+    if (widget.focusNode == null) _focus.dispose();
     super.dispose();
+  }
+
+  /// Leaves the box ready for other words, as iOS does.
+  void _clear() {
+    _text.clear();
+    _focus.requestFocus();
   }
 
   @override
@@ -192,7 +265,7 @@ class _SearchBoxState extends State<SearchBox> {
       padding: const .fromLTRB(16, 4, 16, 8),
       child: TextField(
         controller: _text,
-        focusNode: widget.focusNode,
+        focusNode: _focus,
         autofocus: widget.autofocus,
         textInputAction: .search,
         onSubmitted: (text) => widget.onSearch?.call(text.trim()),
@@ -210,7 +283,7 @@ class _SearchBoxState extends State<SearchBox> {
                 ? const SizedBox.shrink()
                 : IconButton(
                     tooltip: 'Clear',
-                    onPressed: _text.clear,
+                    onPressed: _clear,
                     icon: Icon(LucideIcons.x, size: 18, color: quiet),
                   ),
           ),
@@ -283,6 +356,34 @@ class const ChoiceBar<T extends Object>(
   }
 }
 
+/// What a list is narrowed to, and the way to change it.
+class const Narrow(final String label, {super.key, required final VoidCallback onPressed})
+    extends StatelessWidget {
+  @override
+  Widget build(BuildContext context) => TextButton.icon(
+    onPressed: onPressed,
+    iconAlignment: .end,
+    icon: const Icon(LucideIcons.chevronDown, size: 16),
+    label: Text(label),
+  );
+}
+
+/// Every [Narrow] above a list, in one row that scrolls sideways. Nothing
+/// without any.
+class const NarrowBar(final List<Widget> children, {super.key}) extends StatelessWidget {
+  @override
+  Widget build(BuildContext context) => Align(
+    alignment: .centerStart,
+    heightFactor: 1,
+    child: SingleChildScrollView(
+      scrollDirection: .horizontal,
+      // With the buttons' own, their words are 16 from the side.
+      padding: const .symmetric(horizontal: 6),
+      child: Row(children: children),
+    ),
+  );
+}
+
 /// A channel's name in a list from more than one channel.
 String listedName(ChannelRow channel) =>
     channel.archived ? '${channel.name} (Archived)' : channel.name;
@@ -291,14 +392,21 @@ String listedName(ChannelRow channel) =>
 String initials(String name) =>
     name.split(' ').where((word) => word.isNotEmpty).take(2).map((w) => w.characters.first).join();
 
+/// A count of mentions, for a screen reader.
+String mentionWords(int count) => count == 1 ? '1 mention' : '$count mentions';
+
 /// How many messages mention the user.
 class const MentionBadge(final int count, {super.key}) extends StatelessWidget {
   @override
-  Widget build(BuildContext context) => Badge.count(
-    count: count,
-    largeSize: 20,
-    padding: const .symmetric(horizontal: 6),
-    textStyle: const TextStyle(fontSize: 13, fontWeight: .w600),
+  Widget build(BuildContext context) => Semantics(
+    label: mentionWords(count),
+    excludeSemantics: true,
+    child: Badge.count(
+      count: count,
+      largeSize: 20,
+      padding: const .symmetric(horizontal: 6),
+      textStyle: const TextStyle(fontSize: 13, fontWeight: .w600),
+    ),
   );
 }
 
@@ -352,10 +460,14 @@ class const SheetHandle({super.key}) extends StatelessWidget {
 
 /// One thing to do in a sheet.
 class const SheetAction(
-  final IconData icon,
+  final IconData? icon,
   final String label, {
   super.key,
   required final VoidCallback onTap,
+  final Widget? trailing,
+
+  /// Something in it is unread.
+  final bool strong = false,
   final bool danger = false,
 }) extends StatelessWidget {
   @override
@@ -367,12 +479,62 @@ class const SheetAction(
       leading: Icon(icon, size: 22, color: danger ? colors.error : colors.onSurfaceVariant),
       title: Text(
         label,
-        style: TextTheme.of(context).bodyLarge!.copyWith(color: danger ? colors.error : null),
+        semanticsLabel: strong ? 'Unread, $label' : null,
+        style: TextTheme.of(context).bodyLarge!
+            .copyWith(color: danger ? colors.error : null, fontWeight: strong ? .w600 : null),
       ),
+      trailing: trailing,
       onTap: onTap,
     );
   }
 }
+
+/// Shows [rows] on a sheet from the bottom, which scrolls when they do not
+/// fit. What they do starts with `close`, which takes the sheet away first.
+Future<void> showSheet(
+  BuildContext context,
+  List<Widget> Function(BuildContext context, void Function(VoidCallback then) close) rows,
+) => showModalBottomSheet<void>(
+  context: context,
+  isScrollControlled: true,
+  useSafeArea: true,
+  sheetAnimationStyle: MediaQuery.reduceMotionOf(context) ? .noAnimation : null,
+  builder: (context) => SafeArea(
+    child: SingleChildScrollView(
+      child: Column(
+        mainAxisSize: .min,
+        crossAxisAlignment: .stretch,
+        children: [
+          const Center(child: SheetHandle()),
+          ...rows(context, (then) {
+            Navigator.pop(context);
+            then();
+          }),
+        ],
+      ),
+    ),
+  ),
+);
+
+/// Things to do with [title], on a sheet from the bottom. [last] takes
+/// something away.
+Future<void> showActions(
+  BuildContext context,
+  String title,
+  List<(IconData, String, VoidCallback)> actions, {
+  (String, VoidCallback)? last,
+}) => showSheet(
+  context,
+  (context, close) => [
+    Padding(
+      padding: const .fromLTRB(20, 2, 20, 8),
+      child: Semantics(header: true, child: Text(title, style: TextTheme.of(context).titleMedium)),
+    ),
+    for (final (icon, label, act) in actions) SheetAction(icon, label, onTap: () => close(act)),
+    if (last case (final label, final act)?)
+      SheetAction(LucideIcons.trash2, label, danger: true, onTap: () => close(act)),
+  ],
+);
 
 /// What an empty screen says.
 class const EmptyNote(final String text, {super.key, final EdgeInsets padding = const .all(32)})
@@ -406,6 +568,9 @@ class const SettingRow(
   final String label, {
   super.key,
   final String? value,
+
+  /// A tap leads to more, rather than doing something at once.
+  final bool leads = true,
   final VoidCallback? onTap,
 }) extends StatelessWidget {
   @override
@@ -437,13 +602,24 @@ class const SettingRow(
                   ],
                 ),
               ),
-              if (onTap != null) Icon(LucideIcons.chevronRight, size: 18, color: quiet),
+              if (leads && onTap != null) Icon(LucideIcons.chevronRight, size: 18, color: quiet),
             ],
           ),
         ),
       ),
     );
   }
+}
+
+/// A screen with its bar. On its side, a phone has its camera in the way of
+/// what is at the edge, so the screen stays clear of it, as its bar does.
+class const Screen({super.key, final PreferredSizeWidget? appBar, final Widget? body})
+    extends StatelessWidget {
+  @override
+  Widget build(BuildContext context) => Scaffold(
+    appBar: appBar,
+    body: SafeArea(top: false, bottom: false, child: body ?? const SizedBox()),
+  );
 }
 
 /// The line under a screen's title.
@@ -477,6 +653,15 @@ class const OfflineNote({super.key}) extends StatelessWidget {
   }
 }
 
+/// What a sheet is about, at its top.
+class const SheetTitle(final String title, {super.key}) extends StatelessWidget {
+  @override
+  Widget build(BuildContext context) => Padding(
+    padding: const .fromLTRB(20, 20, 20, 8),
+    child: Semantics(header: true, child: Text(title, style: TextTheme.of(context).titleMedium)),
+  );
+}
+
 /// Asks for one of a few things, on a sheet from the bottom.
 Future<T?> pickOne<T>(
   BuildContext context, {
@@ -492,15 +677,11 @@ Future<T?> pickOne<T>(
     final text = TextTheme.of(context);
     return SafeArea(
       child: SingleChildScrollView(
-        padding: const .only(top: 20),
         child: Column(
           mainAxisSize: .min,
           crossAxisAlignment: .stretch,
           children: [
-            Padding(
-              padding: const .fromLTRB(20, 0, 20, 8),
-              child: Semantics(header: true, child: Text(title, style: text.titleMedium)),
-            ),
+            SheetTitle(title),
             for (final (choice, label) in choices)
               ListTile(
                 minTileHeight: 52,
@@ -517,38 +698,92 @@ Future<T?> pickOne<T>(
   },
 );
 
-/// Asks for a moment that has not passed yet, on a sheet from the bottom.
-Future<DateTime?> pickTime(BuildContext context, {required String title}) {
+/// Asks for one of a few moments, or another one with [pickTime].
+Future<DateTime?> pickMoment(
+  BuildContext context, {
+  required String title,
+  required List<(DateTime, String)> choices,
+  DateTime? start,
+}) async {
+  final another = DateTime(0);
+  final picked = await pickOne(
+    context,
+    title: title,
+    choices: [...choices, (another, 'Another time')],
+  );
+  if (picked != another || !context.mounted) return picked == another ? null : picked;
+  return pickTime(context, title: title, start: start);
+}
+
+/// Asks for a moment that has not passed yet, on a sheet from the bottom. It
+/// begins at [start], or else at the next full hour.
+Future<DateTime?> pickTime(BuildContext context, {required String title, DateTime? start}) {
   final now = DateTime.now();
-  // The next full hour.
-  var at = DateTime(now.year, now.month, now.day, now.hour + 1);
+  var at = start != null && start.isAfter(now)
+      ? start
+      : DateTime(now.year, now.month, now.day, now.hour + 1);
   return showModalBottomSheet<DateTime>(
     context: context,
     isScrollControlled: true,
     useSafeArea: true,
     sheetAnimationStyle: MediaQuery.reduceMotionOf(context) ? .noAnimation : null,
-    builder: (context) => SafeArea(
-      child: SingleChildScrollView(
-        padding: const .fromLTRB(20, 20, 20, 16),
-        child: Column(
-          mainAxisSize: .min,
-          crossAxisAlignment: .stretch,
-          children: [
-            Semantics(header: true, child: Text(title, style: TextTheme.of(context).titleMedium)),
-            SizedBox(
-              height: 216,
-              child: CupertinoDatePicker(
-                initialDateTime: at,
-                minimumDate: now,
-                maximumDate: now.add(const Duration(days: 365)),
-                use24hFormat: MediaQuery.alwaysUse24HourFormatOf(context),
-                onDateTimeChanged: (value) => at = value,
-              ),
-            ),
-            const SizedBox(height: 12),
-            FilledButton(onPressed: () => Navigator.pop(context, at), child: const Text('Done')),
-          ],
-        ),
+    builder: (context) => PickerSheet(
+      title: title,
+      picker: CupertinoDatePicker(
+        initialDateTime: at,
+        minimumDate: now,
+        maximumDate: now.add(const Duration(days: 365)),
+        use24hFormat: MediaQuery.alwaysUse24HourFormatOf(context),
+        onDateTimeChanged: (value) => at = value,
+      ),
+      onDone: () => Navigator.pop(context, at),
+    ),
+  );
+}
+
+/// Asks for a day up to today, on a sheet from the bottom.
+Future<DateTime?> pickDay(BuildContext context, {required String title, DateTime? from}) {
+  final now = DateTime.now();
+  var day = DateTime(now.year, now.month, now.day);
+  return showModalBottomSheet<DateTime>(
+    context: context,
+    isScrollControlled: true,
+    useSafeArea: true,
+    sheetAnimationStyle: MediaQuery.reduceMotionOf(context) ? .noAnimation : null,
+    builder: (context) => PickerSheet(
+      title: title,
+      picker: CupertinoDatePicker(
+        mode: .date,
+        initialDateTime: day,
+        minimumDate: from,
+        maximumDate: now,
+        onDateTimeChanged: (value) => day = value,
+      ),
+      onDone: () => Navigator.pop(context, day),
+    ),
+  );
+}
+
+/// A sheet with iOS's wheels to pick a day or a time.
+class const PickerSheet({
+  super.key,
+  required final String title,
+  required final Widget picker,
+  required final VoidCallback onDone,
+}) extends StatelessWidget {
+  @override
+  Widget build(BuildContext context) => SafeArea(
+    child: SingleChildScrollView(
+      padding: const .fromLTRB(20, 20, 20, 16),
+      child: Column(
+        mainAxisSize: .min,
+        crossAxisAlignment: .stretch,
+        children: [
+          Semantics(header: true, child: Text(title, style: TextTheme.of(context).titleMedium)),
+          SizedBox(height: 216, child: picker),
+          const SizedBox(height: 12),
+          FilledButton(onPressed: onDone, child: const Text('Done')),
+        ],
       ),
     ),
   );
@@ -565,6 +800,8 @@ Future<bool> confirm(
     await showAdaptiveDialog<bool>(
       context: context,
       builder: (context) => AlertDialog.adaptive(
+        // A long name in large text can be higher than the screen.
+        scrollable: true,
         title: Text(title),
         content: Text(text),
         actions: [
@@ -580,6 +817,38 @@ Future<bool> confirm(
       ),
     ) ??
     false;
+
+/// Asks for a list and opens its screen once it is [ready], or takes too long,
+/// or could not be loaded. [Waits] tells the last two apart. A second tap
+/// meanwhile does nothing.
+Future<void> openList(
+  BuildContext context, {
+  required VoidCallback load,
+  required bool Function() ready,
+  required WidgetBuilder builder,
+}) async {
+  final core = Core.read(context);
+  if (core.opening) return;
+  core.opening = true;
+  final bool failed;
+  try {
+    load();
+    failed = await core.refused(ready, const Duration(milliseconds: 400));
+  } finally {
+    core.opening = false;
+  }
+  if (!context.mounted) return;
+  await Navigator.push(
+    context,
+    MaterialPageRoute<void>(
+      settings: RouteSettings(arguments: _Opened(failed)),
+      builder: builder,
+    ),
+  );
+}
+
+/// How [openList] opened a screen.
+class const _Opened(final bool failed);
 
 /// What the server could not do shows at the bottom. A screen that waits for
 /// it stops waiting.
@@ -599,7 +868,13 @@ mixin Waits<T extends StatefulWidget> on State<T> {
     super.dispose();
   }
 
-  Widget waiting() => failed
+  /// Failed, or did before this screen was there.
+  bool get _gaveUp => switch (ModalRoute.settingsOf(context)?.arguments) {
+    _Opened(failed: true) => true,
+    _ => failed,
+  };
+
+  Widget waiting() => _gaveUp
       ? const EmptyNote('This could not be loaded. Go back and try again.')
       : const Center(child: CircularProgressIndicator.adaptive());
 }

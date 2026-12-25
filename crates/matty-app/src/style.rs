@@ -12,8 +12,8 @@ pub mod palette;
 pub mod share;
 
 use gpui_kit::{
-    App, ClickEvent, Div, ElementId, FontWeight, Global, Hsla, InteractiveElement, IntoElement,
-    ParentElement as _, Pixels, Rgba, SharedString, Styled, Svg, Window, div,
+    App, ClickEvent, Div, ElementId, Entity, FontWeight, Global, Hsla, InteractiveElement,
+    IntoElement, ParentElement as _, Pixels, Rgba, SharedString, Styled, Svg, Window, div,
     prelude::FluentBuilder as _, px,
 };
 
@@ -22,11 +22,12 @@ use serde::{Deserialize, Serialize};
 
 use crate::ui::avatar::Avatar;
 use crate::ui::badge::Badge;
-use crate::ui::button::{Button, ButtonSize, ButtonVariant};
+use crate::ui::button::{Button, ButtonSize, ButtonVariant, style_button};
 use crate::ui::dialog::{DialogHandle, dialog_description, dialog_title};
 use crate::ui::empty::{
     Empty, EmptyDescription, EmptyHeader, EmptyMedia, EmptyMediaVariant, EmptyTitle,
 };
+use crate::ui::menu::{Menu, MenuState};
 use crate::ui::theme::{ThemeMode, UiTheme};
 use crate::ui::tooltip::{AnchoredTooltip as _, text_tooltip};
 
@@ -147,7 +148,6 @@ pub enum Radius {
     /// The default.
     #[default]
     Soft,
-    /// Round.
     Round,
 }
 
@@ -320,7 +320,6 @@ impl Palette {
         Self::of(&Preset::default().style(), mode)
     }
 
-    /// `style`'s semantic colors for `mode`.
     pub fn of(style: &StyleSpec, mode: ThemeMode) -> Self {
         palette::tokens(&style.colors, mode).palette
     }
@@ -382,7 +381,6 @@ pub struct TypeStyle {
     pub size: f32,
     /// Line height at text scale 1.
     pub line: f32,
-    /// Font weight.
     pub weight: FontWeight,
 }
 
@@ -435,7 +433,7 @@ pub const META: TypeStyle = TypeStyle {
     line: 16.,
     weight: FontWeight::NORMAL,
 };
-/// Sidebar category names, rendered uppercase.
+/// Small labels and headings over a part of a pane, card or menu.
 pub const LABEL: TypeStyle = TypeStyle {
     size: 12.,
     line: 16.,
@@ -451,7 +449,6 @@ pub trait TypeStyleExt: Styled + Sized {
             .font_weight(style.weight)
     }
 
-    /// Text in `style` and `color`.
     fn text(self, style: TypeStyle, color: impl Into<Hsla>, theme: &UiTheme) -> Self {
         self.type_style(style, theme).text_color(color)
     }
@@ -557,6 +554,16 @@ pub fn heading(
         .child(dialog_description(id!("{dialog}.description"), cx).child(description))
 }
 
+/// The line a list shows in place of rows when it has none.
+pub fn empty_list(text: impl IntoElement, theme: &UiTheme) -> Div {
+    div()
+        .w_full()
+        .py(theme.space(6.))
+        .text_center()
+        .text(UI, theme.colors.muted_foreground, theme)
+        .child(text)
+}
+
 /// `icon` in `color`, `size` px wide at zoom 1.
 pub fn glyph(icon: LucideIcon, size: f32, color: impl Into<Hsla>, theme: &UiTheme) -> Svg {
     lucide(icon).size(scaled(theme, size)).text_color(color)
@@ -565,6 +572,27 @@ pub fn glyph(icon: LucideIcon, size: f32, color: impl Into<Hsla>, theme: &UiThem
 /// A quiet [`glyph`].
 pub fn muted_icon(icon: LucideIcon, size: f32, theme: &UiTheme) -> Svg {
     glyph(icon, size, theme.colors.muted_foreground, theme)
+}
+
+/// The ⋯ button that opens `menu`, its icon `size` wide.
+pub fn options_menu(
+    menu: &Entity<MenuState>,
+    label: SharedString,
+    size: f32,
+    theme: &UiTheme,
+) -> Menu {
+    let button_theme = theme.clone();
+    Menu::new(menu, label)
+        .trigger(muted_icon(LucideIcon::Ellipsis, size, theme))
+        .trigger_style_with(move |button| {
+            style_button(
+                button,
+                false,
+                ButtonVariant::Ghost,
+                ButtonSize::IconSm,
+                &button_theme,
+            )
+        })
 }
 
 macro_rules! labeled_buttons {
@@ -582,6 +610,8 @@ macro_rules! labeled_buttons {
 labeled_buttons! {
     /// A view's or dialog's main action.
     primary: Default, Default;
+    /// A small main button, in a row or a header.
+    primary_sm: Default, Sm;
     /// A plain outlined button, such as a dialog's Cancel.
     outline: Outline, Default;
     /// A small outlined button.
@@ -694,7 +724,7 @@ pub fn scaled(theme: &UiTheme, pixels: f32) -> Pixels {
     theme.spacing.unit * (pixels / 4.)
 }
 
-/// Returns `pixels` as [`Pixels`] unscaled, for one-pixel hairlines.
+/// One pixel, for hairlines, whatever the zoom.
 pub const fn hairline() -> Pixels {
     px(1.)
 }
@@ -935,13 +965,16 @@ pub fn shown_presence(
     (tag != Some(crate::profile::AuthorTag::Bot)).then_some(presence)
 }
 
-/// The presence to show beside a message: none for offline. In a busy
-/// transcript a hollow ring on most faces is noise; Direct Messages, Members
-/// and the profile still show it.
+/// The presence to show beside a message: none for offline, or when the
+/// user turned it off. In a busy transcript a hollow ring on most faces is
+/// noise; Direct Messages, Members and the profile still show it.
 pub fn transcript_presence(
     presence: Option<crate::sidebar::Presence>,
+    cx: &App,
 ) -> Option<crate::sidebar::Presence> {
-    presence.filter(|presence| *presence != crate::sidebar::Presence::Offline)
+    presence.filter(|presence| {
+        *presence != crate::sidebar::Presence::Offline && crate::settings::get(cx).avatar_status
+    })
 }
 
 /// A presence badge's width, ring included, and its ring's on an avatar

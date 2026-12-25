@@ -16,6 +16,7 @@ use std::sync::Arc;
 use matty_sync::{ChangeSet, Command, Request};
 
 use super::{Live, View};
+use crate::sidebar::CategoryKind;
 
 /// What a window holds open with the engine.
 #[derive(Clone, Debug, PartialEq, Eq, Hash)]
@@ -100,6 +101,7 @@ impl OpenViews {
                 | Command::LoadImage { .. }
                 | Command::LoadPicture { .. }
                 | Command::LoadRemoteImage { .. }
+                | Command::LoadPublicImage { .. }
                 | Command::LoadLinkPreview { .. }
                 | Command::LoadListing { .. }
                 | Command::App(_)
@@ -196,6 +198,7 @@ impl Live {
             view: View {
                 // The engine follows the list for as long as a view holds it.
                 thread_list: self.view.thread_list.clone(),
+                extras: self.view.extras.fork(),
                 ..View::default()
             },
             #[cfg(test)]
@@ -226,6 +229,18 @@ impl Live {
     /// The main window did what this one asked: a refusal shows here.
     pub fn claim_refusals(&self) {
         self.views.claim();
+    }
+
+    /// Whether the user keeps `channel` in Favorites, for its header star.
+    pub fn is_favorite(&self, channel: &str) -> bool {
+        self.sidebar_sections()
+            .filter(|section| CategoryKind::from_server(&section.kind) == CategoryKind::Favorites)
+            .any(|section| section.channels.iter().any(|kept| kept.id == channel))
+    }
+
+    /// The shown team's categories, for a pop-out's Move to menu.
+    pub fn move_targets(&self) -> Vec<crate::channel::MoveTarget> {
+        crate::channel::move_targets(&self.shown_categories().unwrap_or_default())
     }
 
     /// The shown team's channels, for `~` in a pop-out's composer.

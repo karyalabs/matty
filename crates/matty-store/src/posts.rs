@@ -24,6 +24,21 @@ fn from_json<T: serde::de::DeserializeOwned + Default>(text: &str) -> T {
     serde_json::from_str(text).unwrap_or_default()
 }
 
+/// Marks a channel as just viewed, so eviction trims its history last. Its
+/// newest post carries the time for the channel.
+pub fn touch_channel(conn: &Connection, channel_id: &str) -> Result<()> {
+    conn.prepare_cached(
+        "UPDATE posts SET touched_at = ?2 WHERE id =
+             (SELECT id FROM posts WHERE channel_id = ?1 ORDER BY create_at DESC LIMIT 1)",
+    )?
+    .execute(params![channel_id, now_ms()])?;
+    Ok(())
+}
+
+/// How far this computer's clock may be ahead of the server's for a fetched
+/// post to still be the send that waits here with the same text.
+pub const CLOCK_AHEAD_MS: i64 = 5 * 60 * 1000;
+
 /// Inserts or updates posts in one go, with their reactions and files.
 ///
 /// A post that carries a `pending_post_id` replaces the optimistic row with
@@ -31,7 +46,7 @@ fn from_json<T: serde::de::DeserializeOwned + Default>(text: &str) -> T {
 /// WebSocket `posted` event arrives first, so a send never shows twice. A
 /// server post without one, as a channel fetch returns it, takes the place of
 /// the oldest optimistic row it matches: same channel, author, thread and
-/// text.
+/// text, and not written before it.
 /// Reactions and files are taken from `metadata` and replace what was stored
 /// for the post. The channel's `since` cursor stays where it is: see
 /// [`note_seen`]. Call inside a transaction for batches.
@@ -68,6 +83,9 @@ pub fn insert_posts(conn: &Connection, posts: &[Post]) -> Result<()> {
          WHERE excluded.update_at > MAX(posts.update_at, posts.delete_at)
              OR (excluded.update_at = MAX(posts.update_at, posts.delete_at)
                  AND (posts.delete_at = 0 OR excluded.delete_at != 0))
+             -- A restored post keeps the time it was deleted as its version. A
+             -- copy from before the delete is older than that.
+             OR excluded.update_at = posts.delete_at
              OR posts.id = posts.pending_post_id",
     )?;
     let now = now_ms();
@@ -76,7 +94,8 @@ pub fn insert_posts(conn: &Connection, posts: &[Post]) -> Result<()> {
     let mut optimistic = conn.prepare_cached(
         "SELECT id FROM posts
          WHERE id = pending_post_id AND channel_id = ?1 AND user_id = ?2 AND root_id = ?3
-             AND message = ?4 AND NOT EXISTS (SELECT 1 FROM posts WHERE id = ?5)
+             AND message = ?4 AND create_at <= ?6
+             AND NOT EXISTS (SELECT 1 FROM posts WHERE id = ?5)
          ORDER BY create_at, rowid LIMIT 1",
     )?;
     for post in posts {
@@ -88,7 +107,8 @@ pub fn insert_posts(conn: &Connection, posts: &[Post]) -> Result<()> {
                         post.user_id,
                         post.root_id,
                         post.message,
-                        post.id
+                        post.id,
+                        post.create_at.saturating_add(CLOCK_AHEAD_MS)
                     ],
                     |row| row.get::<_, String>(0),
                 )
@@ -135,13 +155,7 @@ pub fn insert_posts(conn: &Connection, posts: &[Post]) -> Result<()> {
         clear_files.execute([&post.id])?;
         if post.delete_at == 0 {
             for reaction in &post.metadata.reactions {
-                add_reaction(
-                    conn,
-                    &Reaction {
-                        post_id: post.id.clone(),
-                        ..reaction.clone()
-                    },
-                )?;
+                add_reaction(conn, reaction)?;
             }
             upsert_files(conn, &post.metadata.files)?;
         }
@@ -176,6 +190,31 @@ pub fn replace_pending(conn: &Connection, pending_post_id: &str, post: &Post) ->
         )?;
     }
     insert_posts(conn, &[post])
+}
+
+/// The server's post for the send `pending_post_id`, when a fetch brought it
+/// before the send's own answer.
+pub fn sent_as(conn: &Connection, pending_post_id: &str) -> Result<Option<Post>> {
+    let id: Option<String> = conn
+        .prepare_cached(
+            "SELECT id FROM posts WHERE pending_post_id != '' AND pending_post_id = ?1
+             AND id != pending_post_id AND delete_at = 0",
+        )?
+        .query_row([pending_post_id], |row| row.get(0))
+        .optional()?;
+    id.map_or(Ok(None), |id| post(conn, &id))
+}
+
+/// The server's posts in a channel that are known to be other sends of this
+/// computer.
+pub fn other_sends(conn: &Connection, channel_id: &str, since: i64) -> Result<Vec<String>> {
+    conn.prepare_cached(
+        "SELECT id FROM posts WHERE channel_id = ?1 AND create_at >= ?2
+         AND pending_post_id != '' AND id != pending_post_id",
+    )?
+    .query_map(params![channel_id, since], |row| row.get(0))?
+    .collect::<rusqlite::Result<_>>()
+    .map_err(Into::into)
 }
 
 /// Marks a deleted root's cached replies and its thread deleted too, as the
@@ -568,43 +607,33 @@ pub fn pinned(conn: &Connection, channel_id: &str) -> Result<Vec<Post>> {
     posts_where(conn, pinned, channel_id)
 }
 
-/// Live cached posts in `team_id`'s channels and in direct and group
-/// messages whose text holds any of `terms` as a whole word, ignoring case,
-/// newest first: Recent mentions offline. A term may start with `@`, which
-/// must then be there too.
-pub fn mentioning(
-    conn: &Connection,
-    team_id: &str,
-    terms: &[&str],
-    limit: usize,
-) -> Result<Vec<Post>> {
-    let terms: Vec<String> = terms
-        .iter()
-        .map(|term| term.trim().to_lowercase())
-        .filter(|term| !term.trim_start_matches('@').is_empty())
-        .collect();
-    if terms.is_empty() {
-        return Ok(Vec::new());
-    }
-    find(conn, Some(team_id), 0, limit, |_, _, message| {
-        let text = message.to_lowercase();
-        terms.iter().any(|term| mentions(&text, term))
-    })
+/// What [`find`] knows of a post before it is loaded whole.
+pub struct Scanned<'a> {
+    /// The channel it is in.
+    pub channel_id: &'a str,
+    /// Who wrote it.
+    pub user_id: &'a str,
+    /// Its text.
+    pub message: &'a str,
+    /// The server's post type: empty for what someone wrote.
+    pub kind: &'a str,
+    /// When it was posted.
+    pub create_at: i64,
 }
 
 /// Live cached posts in `team_id`'s channels and in direct and group
 /// messages (all teams for `None`), newest first. Skip the first `skip`
-/// results for which `matches(channel_id, user_id, message)` holds.
+/// results for which `matches` holds.
 pub fn find(
     conn: &Connection,
     team_id: Option<&str>,
     skip: usize,
     limit: usize,
-    mut matches: impl FnMut(&str, &str, &str) -> bool,
+    mut matches: impl FnMut(&Scanned<'_>) -> bool,
 ) -> Result<Vec<Post>> {
     // Keep JSON and other metadata out of the sort. Only decode the requested page.
     let mut statement = conn.prepare_cached(
-        "SELECT rowid, channel_id, user_id, message FROM posts
+        "SELECT rowid, channel_id, user_id, message, kind, create_at FROM posts
          WHERE delete_at = 0 AND +channel_id IN
              (SELECT id FROM channels WHERE ?1 IS NULL OR team_id = ?1 OR team_id = '')
          ORDER BY create_at DESC",
@@ -615,10 +644,14 @@ pub fn find(
     let mut found = Vec::new();
     let mut skipped = 0;
     let rows = statement.query_map([team_id], |row| {
-        let channel = row.get_ref(1)?.as_str()?;
-        let author = row.get_ref(2)?.as_str()?;
-        let message = row.get_ref(3)?.as_str()?;
-        Ok(matches(channel, author, message).then_some(row.get::<_, i64>(0)?))
+        let post = Scanned {
+            channel_id: row.get_ref(1)?.as_str()?,
+            user_id: row.get_ref(2)?.as_str()?,
+            message: row.get_ref(3)?.as_str()?,
+            kind: row.get_ref(4)?.as_str()?,
+            create_at: row.get(5)?,
+        };
+        Ok(matches(&post).then_some(row.get::<_, i64>(0)?))
     })?;
     for row in rows {
         let Some(id) = row? else { continue };
@@ -633,26 +666,6 @@ pub fn find(
     }
     attach(conn, &mut found)?;
     Ok(found)
-}
-
-/// Whether lowercased `text` holds `term` with no word character either
-/// side of it.
-fn mentions(text: &str, term: &str) -> bool {
-    let word = |c: char| c.is_alphanumeric() || c == '_' || c == '-' || c == '.';
-    text.match_indices(term).any(|(at, _)| {
-        let before = text[..at].chars().next_back();
-        let after = text[at + term.len()..].chars().next();
-        // "@ada." ends a sentence; "@ada.lovelace" is someone else.
-        let after_word = after.is_some_and(|c| {
-            word(c)
-                && !(c == '.'
-                    && text[at + term.len() + 1..]
-                        .chars()
-                        .next()
-                        .is_none_or(|n| !word(n)))
-        });
-        !before.is_some_and(|c| word(c) || (c == '@' && !term.starts_with('@'))) && !after_word
-    })
 }
 
 /// Records a reaction (`reaction_added`); repeating it changes nothing.
@@ -1153,11 +1166,14 @@ pub fn thread_team(conn: &Connection, thread_id: &str) -> Result<Option<String>>
 }
 
 /// Drops a channel's cached posts, with their reactions and files, before a
-/// fresh page replaces them. Posts still waiting in the outbox stay.
+/// fresh page replaces them. Posts still waiting in the outbox stay, and so
+/// do the first messages of followed threads: the Threads list leaves out a
+/// thread without one.
 pub fn clear_channel(conn: &Connection, channel_id: &str) -> Result<usize> {
     let removed = conn
         .prepare_cached(
             "DELETE FROM posts WHERE channel_id = ?1
+               AND id NOT IN (SELECT id FROM threads WHERE is_following = 1)
                AND id NOT IN (SELECT pending_post_id FROM outbox)",
         )?
         .execute([channel_id])?;
@@ -1218,19 +1234,4 @@ pub fn newest_create_at(conn: &Connection, channel_id: &str) -> Result<i64> {
     Ok(conn
         .prepare_cached("SELECT COALESCE(MAX(create_at), 0) FROM posts WHERE channel_id = ?1")?
         .query_row([channel_id], |row| row.get(0))?)
-}
-
-#[cfg(test)]
-mod mention_tests {
-    use super::mentions;
-
-    #[test]
-    fn a_mention_is_a_whole_word() {
-        assert!(mentions("hey @ada, look", "@ada"));
-        assert!(mentions("thanks @ada.", "@ada"));
-        assert!(mentions("ada: the deploy is done", "ada"));
-        assert!(!mentions("hey @ada.lovelace", "@ada"));
-        assert!(!mentions("hey @adam", "@ada"));
-        assert!(!mentions("canada", "ada"));
-    }
 }

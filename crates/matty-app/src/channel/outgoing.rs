@@ -8,6 +8,10 @@ use gpui_kit::{
     AnyElement, App, Context, Div, InteractiveElement as _, IntoElement, ParentElement as _,
     SharedString, Stateful, StatefulInteractiveElement as _, Styled as _, Window, div,
 };
+use matty_sync::mentions::{
+    ASK_ABOVE, CHANNEL_WIDE, group_named, groups_to_ask_about, mentioned_handles,
+    mentions_channel_wide,
+};
 
 use super::{
     ChannelCommand, ChannelEvent, ChannelView, Post, PostKind, PostStatus, format_bar, jump_date,
@@ -23,23 +27,6 @@ use crate::ui::menu::MenuItem;
 use crate::ui::theme::UiTheme;
 use crate::ui::tooltip::{AnchoredTooltip as _, text_tooltip};
 use crate::user_groups::UserGroups;
-
-/// Mattermost asks before a channel-wide mention in a channel with more
-/// members than this (`Constants.NOTIFY_ALL_MEMBERS`).
-const CHANNEL_WIDE_ASK_ABOVE: usize = 5;
-
-/// The mentions that reach a whole channel.
-const CHANNEL_WIDE: [&str; 3] = ["all", "channel", "here"];
-
-/// The group `handle` names.
-fn group_named<'a>(
-    handle: &str,
-    groups: &'a [matty_api::models::Group],
-) -> Option<&'a matty_api::models::Group> {
-    groups
-        .iter()
-        .find(|group| group.name.eq_ignore_ascii_case(handle))
-}
 
 /// A quiet line above the composer: `icon`, then `text`.
 pub(crate) fn hint(icon: LucideIcon, text: impl IntoElement, theme: &UiTheme) -> Div {
@@ -58,63 +45,6 @@ pub(crate) fn hint_link(id: &'static str, label: SharedString, theme: &UiTheme) 
         .cursor_pointer()
         .hover(|link| link.underline())
         .child(label)
-}
-
-/// Whether `text` says @all, @channel or @here outside code, as the web
-/// app's `containsAtChannel` reads it.
-pub(crate) fn mentions_channel_wide(text: &str) -> bool {
-    outside_code(text).any(channel_wide_in)
-}
-
-/// The parts of `text` outside code fences and code spans.
-fn outside_code(text: &str) -> impl Iterator<Item = &str> {
-    let mut fences = matty_markdown::Fences::new();
-    text.lines()
-        .filter(move |line| !fences.code_line(line))
-        .flat_map(|line| line.split('`').step_by(2))
-}
-
-/// The `@handles` in `text` outside code, lowercase and each once, as
-/// group mentions are written: letters, digits, `.`, `-` and `_`, less a
-/// sentence's closing dot.
-fn mentioned_handles(text: &str) -> Vec<String> {
-    let word = |c: char| c.is_alphanumeric() || c == '_';
-    let handle = |c: char| c.is_ascii_alphanumeric() || matches!(c, '.' | '-' | '_');
-    let mut found: Vec<String> = Vec::new();
-    for part in outside_code(text) {
-        for (at, _) in part.match_indices('@') {
-            // A word or path runs into it: mail@host, medium.com/@name.
-            if part[..at]
-                .chars()
-                .next_back()
-                .is_some_and(|c| word(c) || c == '/')
-            {
-                continue;
-            }
-            let rest = &part[at + 1..];
-            let end = rest.find(|c: char| !handle(c)).unwrap_or(rest.len());
-            let name = rest[..end].trim_end_matches('.').to_lowercase();
-            if !name.is_empty() && !found.contains(&name) {
-                found.push(name);
-            }
-        }
-    }
-    found
-}
-
-/// The groups `text` mentions, and how many people they have between
-/// them, when that is more than Mattermost sends without asking.
-fn groups_to_ask_about(
-    text: &str,
-    groups: &[matty_api::models::Group],
-) -> Option<(Vec<String>, i64)> {
-    let mentioned: Vec<&matty_api::models::Group> = mentioned_handles(text)
-        .iter()
-        .filter_map(|handle| group_named(handle, groups))
-        .collect();
-    let members: i64 = mentioned.iter().map(|group| group.member_count).sum();
-    let names = mentioned.iter().map(|group| format!("@{}", group.name));
-    (members > CHANNEL_WIDE_ASK_ABOVE as i64).then(|| (names.collect(), members))
 }
 
 /// Whom sending `text` reaches (#1531), for the line above the composer:
@@ -276,22 +206,6 @@ fn first_channel_wide(text: &str) -> Option<String> {
         .map(|handle| format!("@{handle}"))
 }
 
-fn channel_wide_in(text: &str) -> bool {
-    // `\B@(all|channel|here)\b` in the web app.
-    let word = |c: char| c.is_alphanumeric() || c == '_';
-    text.match_indices('@').any(|(at, _)| {
-        if text[..at].chars().next_back().is_some_and(word) {
-            return false;
-        }
-        let rest = &text[at + 1..];
-        CHANNEL_WIDE.iter().any(|name| {
-            rest.get(..name.len())
-                .is_some_and(|head| head.eq_ignore_ascii_case(name))
-                && !rest[name.len()..].chars().next().is_some_and(word)
-        })
-    })
-}
-
 /// `s/old/new/` (#1501): the text to find and its replacement, when the
 /// whole message is one such line with something to find. A path like
 /// `s/foo/bar/baz` or a message with more in it is plain text.
@@ -386,7 +300,8 @@ fn typed_handles(text: &str) -> Vec<(std::ops::Range<usize>, &str)> {
                 code = !code;
             } else if character == '@'
                 && !code
-                && !previous.is_some_and(|c| c.is_alphanumeric() || c == '_' || c == '.')
+                // A word or path runs into it: mail@host, medium.com/@name.
+                && !previous.is_some_and(|c| c.is_alphanumeric() || matches!(c, '_' | '.' | '/'))
             {
                 let from = at + 1;
                 let mut to = from;
@@ -536,7 +451,7 @@ impl ChannelView {
             return self
                 .model
                 .as_ref()
-                .is_some_and(|channel| channel.members > CHANNEL_WIDE_ASK_ABOVE);
+                .is_some_and(|channel| channel.members > ASK_ABOVE);
         }
         !rights.no_group_mentions && groups_to_ask_about(text, UserGroups::read(cx)).is_some()
     }
@@ -558,7 +473,7 @@ impl ChannelView {
         Some(persistent_ask(
             text,
             person,
-            features.max_recipients,
+            features.persistent_max_recipients,
             UserGroups::read(cx),
         ))
     }
@@ -568,7 +483,7 @@ impl ChannelView {
         window: &mut Window,
         cx: &mut Context<Self>,
     ) -> impl IntoElement + use<> {
-        let interval = Features::read(cx).interval_minutes;
+        let interval = Features::read(cx).persistent_interval_minutes;
         let ask = self.persistent_ask.clone().unwrap_or(PersistentAsk::TooFew);
         let (title, detail) = match &ask {
             PersistentAsk::Confirm { person } => {
@@ -629,10 +544,12 @@ impl ChannelView {
     ) -> impl IntoElement + use<> {
         let members = self.model.as_ref().map_or(0, |channel| channel.members);
         let timezones = self.model.as_ref().map_or(0, |channel| channel.timezones);
+        let channel_wide =
+            (self.model.as_ref()).is_some_and(|channel| !channel.rights.no_channel_mentions);
         let groups = self
             .held_send
             .as_ref()
-            .filter(|text| !mentions_channel_wide(text))
+            .filter(|text| !(channel_wide && mentions_channel_wide(text)))
             .and_then(|text| groups_to_ask_about(text, UserGroups::read(cx)));
         let asks_groups = groups.is_some();
         let (title, description) = match groups {
@@ -699,29 +616,6 @@ impl ChannelView {
         .ask(&self.channel_wide, window, cx, |this, window, cx| {
             if let Some(text) = this.held_send.take() {
                 this.send_confirmed(text, window, cx);
-            }
-        })
-    }
-    /// "Share a link to a private message?" (#2035): Send anyway goes
-    /// on to the other questions, Go back keeps the draft.
-    pub(super) fn private_link_dialog(
-        &self,
-        window: &mut Window,
-        cx: &mut Context<Self>,
-    ) -> impl IntoElement + use<> {
-        let place = self.private_link.clone().unwrap_or_default();
-        Confirm {
-            id: "channel.private-link".into(),
-            title: t!("chan-private-link-title"),
-            detail: t!("chan-private-link-description", place = place.to_string()),
-            cancel: t!("chan-no-file-back"),
-            action: t!("chan-private-link-send"),
-            ..Default::default()
-        }
-        .ask(&self.private_link_check, window, cx, |this, window, cx| {
-            this.private_link = None;
-            if let Some(text) = this.held_send.take() {
-                this.send_past_private_link(text, window, cx);
             }
         })
     }
@@ -1112,8 +1006,28 @@ impl ChannelView {
         }
         let body: SharedString = body.to_string().into();
         self.clear_draft(window, cx);
-        cx.emit(ChannelEvent::HoldForOnline(body));
+        let priority = self.take_priority(cx);
+        cx.emit(ChannelEvent::HoldForOnline {
+            text: body,
+            priority,
+        });
         cx.notify();
+    }
+
+    /// Puts text that no longer waits, or never could, back in the
+    /// composer with the priority it had.
+    pub(crate) fn put_back_held(
+        &mut self,
+        text: &str,
+        priority: Option<&matty_api::models::PostPriority>,
+        window: &mut Window,
+        cx: &mut Context<Self>,
+    ) {
+        self.put_back(text, window, cx);
+        if priority.is_some() {
+            self.priority = Choice::from_api(priority);
+            cx.notify();
+        }
     }
 
     /// Above the composer while messages here wait for their reader to
@@ -1149,7 +1063,12 @@ impl ChannelView {
                     hint_link("composer.held.cancel", t!("chan-held-cancel"), &theme).on_click(
                         cx.listener(move |this, _, window, cx| {
                             if let Some(last) = held.last() {
-                                this.put_back(&last.message, window, cx);
+                                this.put_back_held(
+                                    &last.message,
+                                    last.priority.as_ref(),
+                                    window,
+                                    cx,
+                                );
                                 this.draft_len = this.composer.read(cx).value(cx).chars().count();
                             }
                             cx.emit(ChannelEvent::CancelHeld);
@@ -1189,17 +1108,21 @@ impl ChannelView {
                     t!("chan-old-draft-discard"),
                     &theme,
                 )
-                .on_click(cx.listener(|this, _, window, cx| {
-                    this.composer.update(cx, |composer, cx| {
-                        composer.set_value("", window, cx);
-                        composer.focus(window, cx);
-                    });
-                    this.draft_len = 0;
-                    cx.notify();
-                })),
+                .on_click(cx.listener(|this, _, window, cx| this.discard_old_draft(window, cx))),
             )
             .into_any_element(),
         )
+    }
+
+    fn discard_old_draft(&mut self, window: &mut Window, cx: &mut Context<Self>) {
+        self.composer.update(cx, |composer, cx| {
+            composer.set_value("", window, cx);
+            composer.focus(window, cx);
+        });
+        self.count_draft("", cx);
+        // Files in the tray stay part of the draft.
+        self.save_draft(cx);
+        cx.notify();
     }
 
     /// How many messages others posted here since the user began writing
@@ -1372,8 +1295,13 @@ impl ChannelView {
                 return;
             }
             self.clear_draft(window, cx);
-            self.schedule_weeks = 1;
-            cx.emit(ChannelEvent::HoldUntil { text: body, at });
+            let priority = self.take_priority(cx);
+            cx.emit(ChannelEvent::HoldUntil {
+                text: body,
+                at,
+                priority,
+                weeks: std::mem::replace(&mut self.schedule_weeks, 1),
+            });
             cx.notify();
             return;
         }
@@ -1462,9 +1390,14 @@ pub(super) fn find_time(text: &str) -> Option<(std::ops::Range<usize>, u16)> {
         };
         let hour_len = digits(start);
         let mut end = start + hour_len;
+        // A longer number is no hour, and may not fit one.
+        if hour_len > 2 {
+            at = end;
+            continue;
+        }
         let hour: u16 = text[start..end].parse().ok()?;
         let mut minute = None;
-        if hour_len <= 2 && bytes.get(end) == Some(&b':') && digits(end + 1) == 2 {
+        if bytes.get(end) == Some(&b':') && digits(end + 1) == 2 {
             minute = text[end + 1..end + 3].parse::<u16>().ok();
             end += 3;
         }
@@ -1488,8 +1421,7 @@ pub(super) fn find_time(text: &str) -> Option<(std::ops::Range<usize>, u16)> {
         let clean_end = bytes
             .get(after_number)
             .is_none_or(|next| !(next.is_ascii_digit() || *next == b':'));
-        let valid = hour_len <= 2
-            && clean_end
+        let valid = clean_end
             && match (&meridiem, minute) {
                 (Some(_), minute) => (1..=12).contains(&hour) && minute.is_none_or(|m| m < 60),
                 (None, Some(m)) => hour < 24 && m < 60,
@@ -1671,6 +1603,8 @@ mod tests {
         assert_eq!(minutes("12pm lunch"), Some(12 * 60));
         assert_eq!(minutes("v1:20 and 12:30:45 and 25:00 and 3 apples"), None);
         assert_eq!(minutes("15:30 (10:00 for Grace)"), None);
+        assert_eq!(minutes("ticket 123456, call at 15:30"), Some(15 * 60 + 30));
+        assert_eq!(minutes("call 9876543210 at 3pm"), Some(15 * 60));
         let (range, _) = find_time("meet 3 pm then").unwrap();
         assert_eq!(&"meet 3 pm then"[range], "3 pm");
     }
@@ -1786,25 +1720,6 @@ mod tests {
     }
 
     #[test]
-    fn channel_wide_mentions_outside_code_only() {
-        assert!(mentions_channel_wide("@channel lunch is here"));
-        // Code that shows fences, in a longer fence, mentions no one.
-        assert!(!mentions_channel_wide(
-            "````\n```\n@channel\n```\n@all\n````"
-        ));
-        assert!(mentions_channel_wide("````\n```\n````\n@here"));
-        assert!(!mentions_channel_wide(
-            "- a\n  - b\n    ```\n    @channel\n    ```"
-        ));
-        assert!(mentions_channel_wide("heads up @HERE."));
-        assert!(mentions_channel_wide("ping @all, thanks"));
-        assert!(!mentions_channel_wide("@channels and @hereford"));
-        assert!(!mentions_channel_wide("mail ada@all.example"));
-        assert!(!mentions_channel_wide("run `@channel` here"));
-        assert!(!mentions_channel_wide("```\n@all\n```"));
-    }
-
-    #[test]
     fn reach_names_whom_the_draft_notifies() {
         let ada = crate::profile::UserProfile {
             user_id: "u1".into(),
@@ -1841,6 +1756,11 @@ mod tests {
                 Reach::Person("Ada Lovelace".into()),
             ]
         );
+        assert_eq!(reached("@ada:org hello", (false, false)), vec![]);
+        assert_eq!(
+            reached("@ada: hello", (false, false)),
+            vec![Reach::Person("Ada Lovelace".into())]
+        );
         assert_eq!(
             reached("@channel @all @here", (false, false)),
             vec![Reach::Everyone(24), Reach::Online]
@@ -1862,29 +1782,6 @@ mod tests {
         );
     }
 
-    #[test]
-    fn group_mentions_ask_past_five_people() {
-        let group = |name: &str, member_count| matty_api::models::Group {
-            name: name.into(),
-            member_count,
-            allow_reference: true,
-            ..Default::default()
-        };
-        let groups = [group("design-team", 4), group("qa.leads", 3)];
-        assert_eq!(groups_to_ask_about("hi @design-team", &groups), None);
-        assert_eq!(
-            groups_to_ask_about("@Design-Team and @qa.leads.", &groups),
-            Some((vec!["@design-team".into(), "@qa.leads".into()], 7))
-        );
-        assert_eq!(
-            groups_to_ask_about("`@design-team` @qa.leads @qa.leads", &groups),
-            None
-        );
-        assert_eq!(
-            groups_to_ask_about("ada@design-team.example", &groups),
-            None
-        );
-    }
     use super::*;
     use gpui_kit::{AppContext as _, Entity};
 
@@ -1905,6 +1802,7 @@ mod tests {
         assert_eq!(check("@ada.lovelace @developers @here"), None);
         assert_eq!(check("`@ada.lovlace` and mail ada@ada.lovlace"), None);
         assert_eq!(check("```\n@ada.lovlace\n```"), None);
+        assert_eq!(check("https://medium.com/@ada.lovlace"), None);
         // Two members as close: no single answer.
         assert_eq!(check("@cob"), None);
         // Too far from anyone.
@@ -1964,6 +1862,8 @@ mod tests {
             crate::surface::heard(&view, cx, |event: &ChannelEvent| match event {
                 ChannelEvent::Send { .. }
                 | ChannelEvent::Schedule { .. }
+                | ChannelEvent::HoldForOnline { .. }
+                | ChannelEvent::HoldUntil { .. }
                 | ChannelEvent::Post(PostEvent::Acknowledge { .. }) => Some(event.clone()),
                 _ => None,
             })
@@ -2138,6 +2038,75 @@ mod tests {
             deleted.borrow().as_slice(),
             [crate::scheduled::ScheduledEvent::Delete("s1".into())]
         );
+    }
+
+    /// A message held on this computer takes its priority and its weekly
+    /// repeats with it.
+    #[gpui_kit::test]
+    fn a_held_message_keeps_its_priority_and_repeats(cx: &mut gpui_kit::TestAppContext) {
+        let features = Features {
+            scheduled: false,
+            ..Features::all()
+        };
+        let (view, cx, events) = channel_view(features, cx);
+        let urgent = |view: &mut ChannelView| {
+            view.priority = Choice {
+                level: Level::Urgent,
+                ..Default::default()
+            }
+        };
+        type_and(&view, cx, "standup notes", |view, window, cx| {
+            urgent(view);
+            view.schedule_weekly(1_793_869_200_000, 3, window, cx);
+            assert_eq!(view.priority, Choice::default());
+        });
+        type_and(&view, cx, "when you're back", |view, window, cx| {
+            urgent(view);
+            view.hold_for_online(window, cx);
+            assert_eq!(view.priority, Choice::default());
+        });
+        let held: Vec<_> = events
+            .borrow()
+            .iter()
+            .filter_map(|event| match event {
+                ChannelEvent::HoldUntil {
+                    priority, weeks, ..
+                } => Some((priority.clone(), *weeks)),
+                ChannelEvent::HoldForOnline { priority, .. } => Some((priority.clone(), 1)),
+                _ => None,
+            })
+            .map(|(priority, weeks)| (priority.map(|priority| priority.priority), weeks))
+            .collect();
+        let urgent = Some(matty_api::models::PostPriority::URGENT.to_owned());
+        assert_eq!(held, [(urgent.clone(), 3), (urgent, 1)]);
+    }
+
+    /// Discard on an old draft takes it out of Drafts at once.
+    #[gpui_kit::test]
+    fn discarding_an_old_draft_saves_that(cx: &mut gpui_kit::TestAppContext) {
+        let (view, cx, _) = channel_view(Features::all(), cx);
+        let saves = cx.update(|_, cx| {
+            crate::surface::heard(&view, cx, |event: &ChannelEvent| match event {
+                ChannelEvent::Post(PostEvent::SaveDraft(saved)) => Some(saved.text.clone()),
+                _ => None,
+            })
+        });
+        cx.update(|window, cx| {
+            let key = crate::composer_draft::DraftKey::channel("general");
+            let old = crate::composer_draft::Kept {
+                text: "half a sentence".into(),
+                uploads: Vec::new(),
+                update_at: crate::channel::now_ms() - 3 * 86_400_000,
+            };
+            crate::composer_draft::DraftBook::put(key, old, cx);
+            view.update(cx, |view, cx| view.refresh_draft(window, cx));
+        });
+        view.update_in(cx, |view, window, cx| {
+            assert_eq!(view.composer.read(cx).value(cx), "half a sentence");
+            view.discard_old_draft(window, cx);
+        });
+        cx.run_until_parked();
+        assert_eq!(*saves.borrow(), [""]);
     }
 
     /// With the server's gates off, none of it shows and nothing is sent.

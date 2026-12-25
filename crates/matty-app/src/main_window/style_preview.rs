@@ -28,7 +28,6 @@ pub(super) struct Look {
 }
 
 impl Look {
-    /// `style` as it shows in `mode`.
     pub(super) fn of(style: &StyleSpec, mode: ThemeMode) -> Self {
         Self {
             colors: style::theme_from(style, mode).colors,

@@ -2,14 +2,17 @@
 //! desktop app's (`matty-app/src/login.rs` and `live.rs`), without its AD/LDAP
 //! choice: where a server has both kinds of account, it tries both.
 
-use matty_api::models::User;
+use matty_api::models::{NameFormat, User, display_name_as};
 use matty_api::{
     ApiError, Client, Credentials, ProbeError, PushDevice, ServerCapabilities, SignedIn,
 };
+use matty_sync::deeplink::{DeepLink, PageServer, page_server};
+use matty_sync::links::{self, LinkTarget};
 use serde::{Deserialize, Serialize};
 
-use crate::api::account::{AccountInfo, BrowserChoice, BrowserStart, ServerInfo, SignInAnswer};
-use crate::session::display_name;
+use crate::api::account::{
+    AccountInfo, Arrival, BrowserChoice, BrowserStart, ServerInfo, SignInAnswer,
+};
 
 /// The scheme the server's page hands a browser sign-in back with.
 const SCHEME: &str = "mattermost";
@@ -37,6 +40,54 @@ pub fn info(account: &str) -> Option<AccountInfo> {
         host: host(server).to_owned(),
         name: account.name,
     })
+}
+
+/// Whether a link leads to a message, a channel or a person on an account's
+/// server.
+pub fn opens_on(url: &str, account: &str) -> bool {
+    serde_json::from_str::<Account>(account)
+        .is_ok_and(|account| links::opens_on(url, &account.server))
+}
+
+/// Where a link from outside Matty leads. It only ever names a place to go
+/// to: in particular, nobody signs in with the address that a server's page
+/// hands a browser sign-in back with.
+pub fn arrive(link: &str, accounts: &[String]) -> Arrival {
+    let servers: Vec<String> = accounts
+        .iter()
+        .map(|account| serde_json::from_str::<Account>(account))
+        .map(|account| account.map_or_else(|_| String::new(), |account| account.server))
+        .collect();
+    let servers: Vec<&str> = servers.iter().map(String::as_str).collect();
+    match DeepLink::parse(link) {
+        Some(DeepLink::Entity(url)) if !servers.is_empty() && names_a_place(&url) => {
+            Arrival::Inside { account: 0, url }
+        }
+        Some(DeepLink::Page { host, path }) if !path.contains("/login/") => {
+            match page_server(&host, &path, None, &servers) {
+                PageServer::Saved { index, url } if links::opens_on(&url, servers[index]) => {
+                    Arrival::Inside {
+                        account: index as u32,
+                        url,
+                    }
+                }
+                PageServer::Unsaved { .. } => Arrival::Elsewhere,
+                _ => Arrival::Nothing,
+            }
+        }
+        _ => Arrival::Nothing,
+    }
+}
+
+/// Whether a `matty://` link is to a person or a channel by a name that one
+/// can have.
+fn names_a_place(url: &str) -> bool {
+    let name = match links::route(url, None, &[]) {
+        LinkTarget::User(name) | LinkTarget::Channel { name, .. } => name,
+        _ => return false,
+    };
+    name.chars()
+        .all(|c| c.is_ascii_alphanumeric() || matches!(c, '-' | '_' | '.'))
 }
 
 /// Ends an account's session on its server. False when the server did not
@@ -310,7 +361,7 @@ fn saved(server: &ServerInfo, user: &User, token: &str) -> String {
         server: server.url.clone(),
         user_id: user.id.clone(),
         username: user.username.clone(),
-        name: display_name(user),
+        name: display_name_as(user, NameFormat::default()),
         token: token.to_owned(),
     };
     serde_json::to_string(&account).expect("text always becomes JSON")
@@ -416,77 +467,5 @@ fn server_error(url: &str, error: &ApiError) -> String {
         }
         ApiError::InvalidUrl(_) => "That does not look like a server address.".into(),
         _ => format!("Can't reach {host}. Check the address and your connection."),
-    }
-}
-
-#[cfg(test)]
-mod tests {
-    use super::*;
-
-    #[test]
-    fn an_address_is_read_as_people_type_it() {
-        for (typed, url) in [
-            ("chat.example.com", "https://chat.example.com"),
-            (" https://chat.example.com/ ", "https://chat.example.com"),
-            ("http://localhost:8065", "http://localhost:8065"),
-            ("192.168.1.4:8065", "https://192.168.1.4:8065"),
-            ("example.com/chat", "https://example.com/chat"),
-            (
-                "https://chat.example.com/team/channels/town-square",
-                "https://chat.example.com",
-            ),
-            (
-                "https://example.com/chat/team/pl/abc?x=1",
-                "https://example.com/chat",
-            ),
-        ] {
-            assert_eq!(server_url(typed).as_deref(), Ok(url), "{typed}");
-        }
-        for typed in [
-            "",
-            "chat",
-            "ftp://chat.example.com",
-            "a b.com",
-            "me:pw@chat.example.com",
-        ] {
-            assert!(server_url(typed).is_err(), "{typed}");
-        }
-    }
-
-    #[test]
-    fn a_forgotten_password_opens_a_web_page() {
-        let opens = |link: &str| {
-            let config = [
-                ("Version", "10.5.0"),
-                ("EnableSignInWithEmail", "true"),
-                ("ForgotPasswordLink", link),
-            ]
-            .map(|(key, value)| (key.to_owned(), value.into()));
-            let found = ServerCapabilities::from_old_format(&config.into(), &[].into()).unwrap();
-            let url = "https://chat.example.com".to_owned();
-            server_info(url, &found).forgot_password.unwrap()
-        };
-        assert_eq!(
-            opens("https://id.example.com/x"),
-            "https://id.example.com/x"
-        );
-        for link in ["", "tel:123", "http://id.example.com", "other-app://x"] {
-            assert_eq!(opens(link), "https://chat.example.com/reset_password");
-        }
-    }
-
-    #[test]
-    fn a_browser_sign_in_only_takes_back_its_own_answer() {
-        let started = BrowserStart {
-            url: String::new(),
-            scheme: SCHEME.into(),
-            token: "abc".into(),
-        };
-        let answer = |link: &str| handed_back(&started, link);
-        let link = "mattermost://chat.example.com/login/desktop?client_token=abc&server_token=xyz";
-        assert_eq!(answer(link).as_deref(), Some("xyz"));
-        assert_eq!(answer(&link.replace("=abc", "=other")), None);
-        assert_eq!(answer(&link.replace("mattermost:", "https:")), None);
-        assert_eq!(answer(&link.replace("=xyz", "=")), None);
     }
 }

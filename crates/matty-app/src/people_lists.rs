@@ -127,7 +127,6 @@ impl<K: Kind> PeopleList<K> {
         changed
     }
 
-    /// Whether `user_id` is on the list.
     pub fn has(user_id: &str, cx: &App) -> bool {
         cx.try_global::<Self>()
             .is_some_and(|list| list.people.contains(user_id))

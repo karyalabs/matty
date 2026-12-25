@@ -164,7 +164,6 @@ pub struct AttachmentCard {
     pub actions: Vec<crate::interactive::ActionCard>,
 }
 
-/// One field of an attachment.
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub struct AttachmentFieldCard {
     pub title: SharedString,
@@ -434,6 +433,9 @@ pub fn link_card(url: &str, graph: &matty_api::models::OpenGraph) -> LinkCard {
     }
 }
 
+/// What may close a sentence or wrap a link right after its address.
+pub(crate) const AFTER_LINK: [char; 11] = ['.', ',', ';', ':', '!', '?', ')', '>', '"', '\'', ']'];
+
 /// The first web link in a draft, for the preview above the composer
 /// (#188): a word that starts with `http://` or `https://`, without the
 /// punctuation that closes a sentence or wraps the link.
@@ -445,7 +447,7 @@ pub fn first_link(text: &str) -> Option<String> {
             .flatten()
             .min()
             .map_or(word, |at| &word[at..]);
-        let link = word.trim_end_matches(['.', ',', ';', ':', '!', '?', ')', '>', '"', '\'', ']']);
+        let link = word.trim_end_matches(AFTER_LINK);
         let host = link
             .strip_prefix("https://")
             .or_else(|| link.strip_prefix("http://"))?;
@@ -483,9 +485,6 @@ pub type Interactive<'a> = (
     crate::interactive::ActionHandler,
 );
 
-/// The cards under the post `id`. `collapsed` hides their images, as the
-/// web app's per-post preview toggle does; `on_toggle` flips it.
-/// `on_image` opens a linked image in the lightbox (#152).
 /// Whether the user stopped previews from `embed`'s site (#1522): a
 /// link card or a linked image; quoted posts and attachments always show.
 pub fn preview_muted(embed: &Embed, cx: &gpui_kit::App) -> bool {
@@ -506,11 +505,15 @@ pub fn shown_embeds(embeds: &[Embed], cx: &gpui_kit::App) -> Vec<Embed> {
         .collect()
 }
 
+/// The cards under the post `id`. `collapsed` hides their images, as the
+/// web app's per-post preview toggle does; `on_toggle` flips it.
+/// `on_image` opens a linked image in the lightbox (#152).
 #[allow(clippy::too_many_arguments)]
 pub fn post_embeds(
     id: &str,
     embeds: &[Embed],
     collapsed: bool,
+    density: crate::ui::embed::MessageDensity,
     on_toggle: ToggleHandler,
     on_image: ImageHandler,
     on_jump: OnJump,
@@ -519,7 +522,6 @@ pub fn post_embeds(
     cx: &App,
 ) -> impl IntoElement + use<> {
     let theme = crate::ui::theme::UiTheme::read(cx).clone();
-    let density = crate::channel::message_density(cx);
     col(&theme, 2.)
         .pt(theme.space(1.))
         .children(embeds.iter().enumerate().map(|(index, embed)| {
@@ -569,7 +571,7 @@ pub fn post_embeds(
                         .into_any_element()
                 }
                 Embed::Permalink(quoted) => {
-                    quoted_element(element_id, id, index, quoted, on_jump.clone(), cx)
+                    quoted_element(element_id, id, index, quoted, on_jump.clone(), density, cx)
                 }
                 Embed::Image(image) => image_element(
                     element_id,
@@ -612,9 +614,9 @@ fn quoted_element(
     index: usize,
     quoted: &QuotedPost,
     on_jump: OnJump,
+    density: crate::ui::embed::MessageDensity,
     cx: &App,
 ) -> gpui_kit::AnyElement {
-    let density = crate::channel::message_density(cx);
     let mut card = QuotedMessage::new(element_id, quoted.author.clone())
         .density(density)
         .body(markdown(
@@ -623,7 +625,10 @@ fn quoted_element(
             cx,
         ));
     if let Some(picture) = crate::avatars::image(&quoted.author_id, cx) {
-        card = card.avatar(picture);
+        card = card.avatar(crate::decoded_images::source(
+            &picture,
+            crate::decoded_images::Fit::Icon,
+        ));
     }
     if let Some(time) = quoted_time(quoted, cx) {
         card = card.timestamp(time);
@@ -1047,6 +1052,7 @@ mod tests {
                 "p1",
                 &self.embeds,
                 self.collapsed,
+                crate::channel::message_density(cx),
                 Rc::new(move |collapsed, _, _| toggled.set(Some(collapsed))),
                 Rc::new(move |url, _, _| opened.borrow_mut().push(url)),
                 Rc::new(|_, _, _, _| {}),

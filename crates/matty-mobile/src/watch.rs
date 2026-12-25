@@ -1,13 +1,15 @@
 //! The accounts that are not open. Each stays connected, so a list of servers
 //! can say what is unread on them.
 
-use std::collections::HashMap;
-use std::sync::{Mutex, PoisonError};
+use std::collections::{HashMap, HashSet};
+use std::sync::{Arc, Mutex, PoisonError};
 use std::thread::JoinHandle;
 use std::time::{Duration, Instant};
 
 use matty_api::ws::ConnectionState;
-use matty_sync::{ChangeSet, Command, Connection, SyncHandle, total_unreads};
+use matty_sync::{
+    ChangeSet, Command, Connection, SidebarSection, SyncHandle, TeamWithUnreads, total_unreads,
+};
 
 use crate::api::account::Elsewhere;
 use crate::session::{self, Workspace};
@@ -42,6 +44,7 @@ pub fn start(
         .name("matty-watch".into())
         .spawn(move || {
             let mut sidebars = HashMap::new();
+            let mut joined: Arc<[TeamWithUnreads]> = Arc::default();
             let mut last = None;
             while let Ok(change) = changes.recv_blocking() {
                 let mut ended = false;
@@ -50,8 +53,12 @@ pub fn start(
                         sidebars.insert(team_id, sections);
                     }
                     // A team the user left takes its channels with it.
-                    ChangeSet::Unreads { teams } => sidebars
-                        .retain(|id, _| id.is_empty() || teams.iter().any(|team| &team.id == id)),
+                    ChangeSet::Unreads { teams } => {
+                        sidebars.retain(|id: &String, _| {
+                            id.is_empty() || teams.iter().any(|team| &team.id == id)
+                        });
+                        joined = teams;
+                    }
                     ChangeSet::Connection(
                         Connection::Expired
                         | Connection::SignedOut
@@ -60,7 +67,7 @@ pub fn start(
                     _ => continue,
                 }
                 let sections = sidebars.values().flat_map(|sections| sections.iter());
-                let (mentions, unread) = total_unreads(sections, false);
+                let (mentions, unread) = count(&joined, sections);
                 let now = Elsewhere {
                     mentions: i32::try_from(mentions).unwrap_or(i32::MAX),
                     unread,
@@ -75,8 +82,31 @@ pub fn start(
         .map_err(|error| error.to_string())?;
     sync.send(Command::ShowCache);
     sync.send(Command::Connect { client });
-    watches(|watches| watches.insert(key, Watch { sync, thread }));
+    watches(|watches| watches.insert(key.clone(), Watch { sync, thread }));
+    // It was opened meanwhile, which asked to stop this too early.
+    if session::is_open(&key) {
+        stop(&key);
+    }
     Ok(())
+}
+
+/// The mentions on a server, and whether anything unmuted is unread. The teams
+/// count those in their threads too, but no direct messages, which show in the
+/// sidebar of each team. The app counts the same for the open account.
+fn count<'a>(
+    teams: &[TeamWithUnreads],
+    sections: impl Iterator<Item = &'a SidebarSection> + Clone,
+) -> (i64, bool) {
+    let (_, unread) = total_unreads(sections.clone(), false);
+    let mut seen = HashSet::new();
+    let direct = sections
+        .flat_map(|section| &section.channels)
+        .filter(|channel| matches!(channel.kind.as_str(), "D" | "G") && seen.insert(&channel.id))
+        .map(|channel| channel.unreads.mentions);
+    // Without `@channel` and the like in muted channels.
+    let named = teams.iter().map(|team| team.mentions - team.wide_mentions);
+    let mentions = named.chain(direct).sum();
+    (mentions, unread || mentions > 0)
 }
 
 /// Stops watching the account with this `key`.
