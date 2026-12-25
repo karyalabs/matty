@@ -292,22 +292,23 @@ class _CreateChannelScreenState extends State<CreateChannelScreen> {
   );
 }
 
+/// Leaves a channel, once the user is sure.
+Future<void> leaveChannel(BuildContext context, ChannelRow channel) async {
+  final sure = await confirm(
+    context,
+    title: 'Leave ${channel.name}?',
+    text: channel.kind == .private
+        ? 'Someone in it has to add you before you can come back.'
+        : 'You can join again whenever you like.',
+    action: 'Leave',
+  );
+  if (!sure || !context.mounted) return;
+  unawaited(rust.leaveChannel(channelId: channel.id));
+  Navigator.popUntil(context, (route) => route.isFirst);
+}
+
 /// What a channel is for and who is in it.
 class const ChannelDetails(final ChannelRow channel, {super.key}) extends StatelessWidget {
-  Future<void> _leave(BuildContext context) async {
-    final sure = await confirm(
-      context,
-      title: 'Leave ${channel.name}?',
-      text: channel.kind == .private
-          ? 'Someone in it has to add you before you can come back.'
-          : 'You can join again whenever you like.',
-      action: 'Leave',
-    );
-    if (!sure || !context.mounted) return;
-    unawaited(rust.leaveChannel(channelId: channel.id));
-    Navigator.popUntil(context, (route) => route.isFirst);
-  }
-
   Future<void> _archive(BuildContext context) async {
     final sure = await confirm(
       context,
@@ -446,7 +447,7 @@ class const ChannelDetails(final ChannelRow channel, {super.key}) extends Statel
               icon: LucideIcons.logOut,
               title: 'Leave channel',
               danger: true,
-              onTap: () => _leave(context),
+              onTap: () => leaveChannel(context, row),
             ),
           if (about?.canArchive ?? false)
             _More(
