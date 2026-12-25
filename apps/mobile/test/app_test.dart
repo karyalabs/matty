@@ -405,7 +405,6 @@ void main() {
   }, variant: _phones);
 
   testWidgets('a screen reader hears what a list shows without words', (tester) async {
-    final handle = tester.ensureSemantics();
     tester.view
       ..physicalSize = const Size(400, 1500)
       ..devicePixelRatio = 1;
@@ -425,12 +424,14 @@ void main() {
     expect(home('Design'), 'Design, Unread');
     expect(home('Launch v2'), 'Launch v2, 1 mention, Unread');
     expect(home('Standup'), 'Standup');
+    expect(home('Design Crit'), 'Design Crit, Private');
     expect(heard(tabNamed('Messages')), 'Messages, 1 mention');
     await tester.tap(find.byType(TeamTitle));
     await tester.pumpAndSettle();
     Finder team(String name) =>
         find.descendant(of: find.byType(MenuItemButton), matching: find.text(name));
-    expect(heard(team('Lumen Labs')), 'Lumen Labs, 1 mention, Unread');
+    expect(heard(team('Lumen Labs')), 'Lumen Labs, 1 mention, Unread, selected');
+    expect(heard(team('Open Source')), 'Open Source');
     await tester.tap(team('Lumen Labs'));
     await tester.pumpAndSettle();
     await tester.tap(tabNamed('Messages'));
@@ -439,7 +440,6 @@ void main() {
       heard(find.byType(MessageTile).first),
       allOf(startsWith('Lena'), endsWith('Online, Unread')),
     );
-    handle.dispose();
   });
 
   testWidgets('the user says how they are, and how the app looks', (tester) async {

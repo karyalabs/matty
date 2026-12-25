@@ -154,6 +154,7 @@ class const _OpenChannelTile(
     return MergeSemantics(
       child: Semantics(
         button: true,
+        value: channel.kind == .private ? 'Private' : null,
         child: InkWell(
           onTap: joining ? null : onTap,
           child: Container(

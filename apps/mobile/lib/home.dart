@@ -231,6 +231,9 @@ class const HomeRow({
   final String? note,
   final bool strong = false,
   final Widget? badge,
+
+  /// What only its icon or its color shows, for a screen reader.
+  final List<String> about = const [],
 }) extends StatelessWidget {
   @override
   Widget build(BuildContext context) {
@@ -240,7 +243,7 @@ class const HomeRow({
     final weight = strong ? FontWeight.w600 : FontWeight.w400;
     return Semantics(
       button: true,
-      value: strong ? 'Unread' : null,
+      value: [...about, if (strong) 'Unread'].join(', '),
       child: InkWell(
         onTap: onTap,
         child: Container(
@@ -324,6 +327,7 @@ class const TeamTitle({super.key}) extends StatelessWidget {
             leadingIcon: Icon(other.id == team.id ? LucideIcons.check : null, size: 20),
             trailingIcon: other.mentions > 0 ? MentionBadge(other.mentions) : null,
             child: Semantics(
+              selected: other.id == team.id,
               value: other.unread ? 'Unread' : null,
               child: Text(other.name, style: TextStyle(fontWeight: other.unread ? .w600 : .w400)),
             ),
@@ -414,6 +418,7 @@ class const ChannelTile(final ChannelRow row, {super.key}) extends StatelessWidg
         .direct => LucideIcons.userRound,
       },
       label: row.name,
+      about: [if (row.kind == .private) 'Private', if (row.muted) 'Muted'],
       strong: row.unread || row.mentions > 0,
       badge: row.mentions > 0 ? MentionBadge(row.mentions) : null,
       onTap: () => openConversation(context, row),

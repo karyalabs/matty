@@ -1691,6 +1691,7 @@ void main() {
     await tester.pageBack();
     await tester.pumpAndSettle();
 
+    expect(tester.getSemantics(find.widgetWithText(ChannelTile, 'Plaza')).value, 'Muted');
     await tester.tap(find.text('Example'));
     await tester.pumpAndSettle();
     await tester.tap(find.text('Lab'));
