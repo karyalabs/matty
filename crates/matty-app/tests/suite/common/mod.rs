@@ -92,7 +92,7 @@ pub fn release(cx: &mut VisualTestContext, at: Point<Pixels>, count: usize) {
 /// The window used as a person does: what it shows, by accessible name, and
 /// the pointer and the keys on it.
 pub trait Drive {
-    /// Everything on screen, in paint order.
+    /// Everything on screen, top to bottom, then left to right.
     fn seen(&mut self) -> Vec<ElementSnapshot>;
     /// Presses and releases `button` at `at`, without moving there first.
     fn mouse(&mut self, at: Point<Pixels>, button: MouseButton);
@@ -102,7 +102,8 @@ pub trait Drive {
     fn settle(&mut self);
     fn in_text_field(&mut self) -> bool;
 
-    /// The accessible name of everything drawn, in paint order.
+    /// The accessible name of everything drawn, in the order of
+    /// [`Self::seen`].
     fn labels(&mut self) -> Vec<String> {
         let seen = self.seen();
         let labels = seen.iter().filter_map(|element| element.label());
@@ -113,7 +114,7 @@ pub trait Drive {
         self.find(label).is_some()
     }
 
-    /// What is labelled `label`, in paint order.
+    /// What is labelled `label`, in the order of [`Self::seen`].
     fn all(&mut self, label: &str) -> Vec<ElementSnapshot> {
         let mut seen = self.seen();
         seen.retain(|element| element.label() == Some(label));
@@ -145,8 +146,8 @@ pub trait Drive {
         self.bounds(label).center()
     }
 
-    /// The middle of the last element labelled `label`: a dialog's over the
-    /// window's, the newest post's.
+    /// The middle of the lowest element labelled `label`, such as the
+    /// newest post's.
     #[track_caller]
     fn last(&mut self, label: &str) -> Point<Pixels> {
         match self.all(label).last() {

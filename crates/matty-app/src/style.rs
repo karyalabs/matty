@@ -435,7 +435,7 @@ pub const META: TypeStyle = TypeStyle {
     line: 16.,
     weight: FontWeight::NORMAL,
 };
-/// Sidebar category names, rendered uppercase.
+/// Small labels and headings over a part of a pane, card or menu.
 pub const LABEL: TypeStyle = TypeStyle {
     size: 12.,
     line: 16.,
@@ -694,7 +694,7 @@ pub fn scaled(theme: &UiTheme, pixels: f32) -> Pixels {
     theme.spacing.unit * (pixels / 4.)
 }
 
-/// Returns `pixels` as [`Pixels`] unscaled, for one-pixel hairlines.
+/// One pixel, for hairlines, whatever the zoom.
 pub const fn hairline() -> Pixels {
     px(1.)
 }
