@@ -1389,6 +1389,42 @@ void main() {
     core.dispose();
   });
 
+  testWidgets('an automatic reply is a message that nobody edits', (tester) async {
+    await begin(tester);
+    await findServer(tester);
+    await signIn(tester, 'ada', 'right');
+    await waitFor(tester, () => shows('Design') && core.loaded);
+    const away = 'system_auto_responder';
+    server
+      ..say('bea', 'design', 'I am away until Monday.', type: away)
+      ..say('bea', 'design', 'Now I am here.')
+      ..say('ada', 'design', 'Back at two.', type: away)
+      ..say('ada', 'design', 'Hello again.');
+    await tester.tap(find.text('Design'));
+    await waitFor(tester, () => shows('Hello again.'));
+    final posts = core.channels['design']!;
+    expect(
+      [
+        for (final post in posts.sublist(posts.length - 4))
+          (post.author, post.autoReply, post.system, post.continues, post.canEdit),
+      ],
+      [
+        ('Bea Ortiz', true, false, false, false),
+        ('Bea Ortiz', false, false, false, false),
+        ('Ada Lovelace', true, false, false, false),
+        ('Ada Lovelace', false, false, false, true),
+      ],
+    );
+    expect(find.text('AUTOMATIC REPLY'), findsNWidgets(2));
+    expect(find.bySemanticsLabel(RegExp('Automatic reply')), findsWidgets);
+
+    await tester.longPress(find.text('Back at two.', findRichText: true));
+    await tester.pumpAndSettle();
+    expect(shows('Copy text'), isTrue);
+    expect(shows('Edit message'), isFalse);
+    core.dispose();
+  });
+
   testWidgets('an integration\'s card and form fit large text', (tester) async {
     await begin(tester);
     server.offerDeploy();

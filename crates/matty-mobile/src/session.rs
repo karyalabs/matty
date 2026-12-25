@@ -25,7 +25,9 @@ use matty_notify::{KeywordList, Level, MentionKeys};
 use matty_store::posts::ThreadSummary;
 use matty_store::sidebar::{SidebarChannel, SidebarSection};
 use matty_sync::acknowledgements::{UNDO_WINDOW_MS, acknowledged, not_acknowledged};
-use matty_sync::authors::{AiGenerated, ai_generated, from_webhook, webhook_icon, webhook_name};
+use matty_sync::authors::{
+    AUTO_REPLY, AiGenerated, ai_generated, from_webhook, webhook_icon, webhook_name,
+};
 use matty_sync::ephemeral::{is_ephemeral, take_ephemeral, with_ephemeral, with_thread_ephemeral};
 use matty_sync::links::{self, LinkTarget, Opening};
 use matty_sync::slash::{self, Builtin, Line, Local, Slash};
@@ -3390,8 +3392,11 @@ impl State {
             let private = is_ephemeral(post);
             let first_unread = !line_placed && !mine && !private && post.create_at > read_until;
             line_placed |= first_unread;
-            let system = !private && post.kind.starts_with("system_");
+            let auto_reply = post.kind == AUTO_REPLY;
+            let system = !private && !auto_reply && post.kind.starts_with("system_");
             let unsent = post.id == post.pending_post_id;
+            // The server lets nobody change what it sent for someone.
+            let own_words = mine && may_edit && !unsent && !system && !private && !auto_reply;
             let failed = self
                 .failed
                 .get(&post.channel_id)
@@ -3402,6 +3407,7 @@ impl State {
             let continues = !first_unread
                 && !system
                 && !private
+                && !auto_reply
                 && !post.is_pinned
                 && priority.is_none()
                 && !self.saved.contains(&post.id)
@@ -3410,6 +3416,7 @@ impl State {
                 && rows.last().is_some_and(|above| {
                     !above.system
                         && !above.private
+                        && !above.auto_reply
                         && above.webhook.is_none()
                         && above.ai_generated.is_none()
                         && above.user_id == post.user_id
@@ -3430,6 +3437,7 @@ impl State {
                     AiGenerated::PostedBy(username) => username.to_owned(),
                 }),
                 bot: !system && self.is_bot(post),
+                auto_reply,
                 priority,
                 acks: self.acks(post, can_pin && !unsent && !private),
                 mine,
@@ -3440,11 +3448,7 @@ impl State {
                 // As the server allows: only one's own.
                 has_versions: mine && post.edit_at != 0 && !self.demo,
                 sending: unsent && failed.is_none(),
-                can_edit: mine
-                    && may_edit
-                    && !unsent
-                    && !system
-                    && !private
+                can_edit: own_words
                     && self
                         .edit_limit
                         .is_none_or(|limit| now - post.create_at < limit),
@@ -3457,11 +3461,7 @@ impl State {
                     && !private
                     && (reactions.len() as u64) < self.most_reactions,
                 can_pin: can_pin && !private,
-                can_remove_preview: mine
-                    && may_edit
-                    && !unsent
-                    && !private
-                    && matches!(preview, Some(Preview::Page { .. })),
+                can_remove_preview: own_words && matches!(preview, Some(Preview::Page { .. })),
                 can_flag: !system
                     && !private
                     && !unsent

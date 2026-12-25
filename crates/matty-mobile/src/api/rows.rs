@@ -1029,6 +1029,8 @@ pub struct PostRow {
     pub author: String,
     /// A bot or an integration wrote it.
     pub bot: bool,
+    /// The server sent it for its author, who is out of office.
+    pub auto_reply: bool,
     /// An AI agent wrote it: the username of who posted it for the agent, or
     /// empty when the agent did.
     pub ai_generated: Option<String>,

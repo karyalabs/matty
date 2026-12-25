@@ -426,9 +426,11 @@ class FakeServer._(final HttpServer _http, final bool _log) {
     List<Map<String, Object?>> cards = const [],
     Map<String, Object?> props = const {},
     Map<String, Object?> metadata = const {},
+    String type = '',
   }) {
     final id = 'said${_posts.length}';
     final post = _post(id, user, channel, text, at ?? DateTime.now(), root: root);
+    post['type'] = type;
     post['metadata'] = {'embeds': embeds, 'images': images, ...metadata};
     post['props'] = {
       ...props,

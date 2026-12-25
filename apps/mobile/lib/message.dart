@@ -127,6 +127,7 @@ class const Message(
                       name,
                       Wrap(spacing: 8, crossAxisAlignment: .center, children: marks),
                     ],
+                    if (post.autoReply) const AutoReplyTag(),
                     if (post.priority case final priority?) PriorityTag(priority),
                     if (post.aiGenerated case final by?)
                       Row(
