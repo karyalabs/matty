@@ -234,6 +234,10 @@
             }).catch(() => {});
           });
         }
+        // The first look at the time zone loads the browser's date tables,
+        // over ten milliseconds that the app would spend as it starts. The
+        // downloads are on their way, so it costs nothing here.
+        new Intl.DateTimeFormat().resolvedOptions();
         // The app reads the demo workspace from window.mattyDemo as it
         // starts. scripts/web gzips it, since hosts only compress text.
         const demo = !showDemo

@@ -22,6 +22,13 @@ const MIGRATIONS: &[&str] = &[
     include_str!("../migrations/0011_pinned_index.sql"),
 ];
 
+/// The schema every migration together leaves, for a new database: running
+/// them one by one takes more than twice as long, and the web app starts
+/// with an empty database at each launch. Written by the test
+/// `a_new_database_gets_the_schema_the_migrations_leave`, which also fails
+/// when a new migration is missing from it.
+const SCHEMA: &str = include_str!("../migrations/schema.sql");
+
 /// The schema version a fresh database migrates to.
 pub const LATEST_VERSION: i64 = MIGRATIONS.len() as i64;
 
@@ -59,8 +66,12 @@ pub(crate) fn migrate_to(conn: &mut Connection, target: i64) -> Result<()> {
     if current >= target {
         return Ok(());
     }
-    for sql in &MIGRATIONS[current as usize..target as usize] {
-        tx.execute_batch(sql)?;
+    if current == 0 && target == LATEST_VERSION {
+        tx.execute_batch(SCHEMA)?;
+    } else {
+        for sql in &MIGRATIONS[current as usize..target as usize] {
+            tx.execute_batch(sql)?;
+        }
     }
     tx.execute("DELETE FROM schema_version", [])?;
     tx.execute("INSERT INTO schema_version (version) VALUES (?1)", [target])?;

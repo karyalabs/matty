@@ -567,7 +567,7 @@ index e051079..03a60ce 100644
      ///
      /// This method should only be called as part of the paint phase of element drawing.
 diff --git a/crates/gpui_renderer_wgpu/src/wgpu_atlas.rs b/crates/gpui_renderer_wgpu/src/wgpu_atlas.rs
-index 16ca79b..e3db5a6 100644
+index fbecae8..ff1a156 100644
 --- a/crates/gpui_renderer_wgpu/src/wgpu_atlas.rs
 +++ b/crates/gpui_renderer_wgpu/src/wgpu_atlas.rs
 @@ -514,6 +514,16 @@ impl WgpuAtlasTextures {
