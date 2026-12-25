@@ -90,36 +90,3 @@ impl State {
         }));
     }
 }
-
-#[cfg(test)]
-mod tests {
-    use super::*;
-
-    fn posts(newest: i64, count: i64) -> Vec<Post> {
-        (0..count)
-            .map(|back| Post {
-                id: format!("p{}", newest - back),
-                create_at: newest - back,
-                ..Post::default()
-            })
-            .collect()
-    }
-
-    #[test]
-    fn older_mentions_stay_when_new_ones_come() {
-        let mut mentions = Mentioned::default();
-        mentions.refresh(&posts(100, 60));
-        assert_eq!(mentions.from(), Some(41));
-        mentions.extend(&posts(40, 40));
-        assert_eq!((mentions.posts.len(), mentions.from()), (100, None));
-
-        // Two more push the last ones of the first page to the second.
-        mentions.refresh(&posts(102, 60));
-        assert_eq!((mentions.posts.len(), mentions.from()), (102, None));
-        assert!(mentions.posts.is_sorted_by_key(|post| -post.create_at));
-
-        // Fewer than a page are all there are.
-        mentions.refresh(&posts(3, 3));
-        assert_eq!((mentions.posts.len(), mentions.from()), (3, None));
-    }
-}

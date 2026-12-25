@@ -7,7 +7,7 @@ import 'dart:typed_data';
 /// A small stand-in for a Mattermost server: one team, a few channels, and
 /// `ada`, whose password is `right`. It keeps what it is sent until it stops.
 ///
-/// Run it with `dart test/server.dart` to sign in to it from a simulator
+/// Run it with `dart tool/server.dart` to sign in to it from a simulator
 /// at `http://localhost:8066`. It asks `mfa` for the code 123456 as well.
 Future<void> main() async {
   final server = await FakeServer.start(port: 8066, log: true);
@@ -1090,9 +1090,6 @@ class FakeServer._(final HttpServer _http, final bool _log) {
       utf8.encode('Step,Owner,Day\nIcons,Bea,Monday\nPage,Cyd,Tuesday\nLaunch,Ada,Friday\n'),
     ),
   };
-
-  /// What the files here are called.
-  Iterable<String> get fileNames => _files.values.map((file) => file.$1);
 
   /// The name and contents of the file a form sends.
   Future<(String, List<int>)> _sent(HttpRequest request) async {
