@@ -1225,6 +1225,48 @@ fn typing_a_reply_tells_the_thread(cx: &mut TestAppContext) {
     });
 }
 
+/// #1853: typing a mention in a thread asks once for the names in its
+/// channel, open or not, and a slip in one then asks before it goes.
+#[gpui_kit::test]
+fn a_mistyped_mention_in_a_thread_of_another_channel_asks_first(cx: &mut TestAppContext) {
+    let (main, cx) = in_town(cx);
+    let written = |id: &str, root: &str| matty_api::models::Post {
+        root_id: root.into(),
+        ..crate::live::tests::written(id, "general", "ada", "hello")
+    };
+    main.update_in(cx, |this, window, cx| {
+        this.open_thread("general-1".into(), cx);
+        let thread = [written("general-1", ""), written("r1", "general-1")];
+        this.apply(&change::thread("general-1", thread), window, cx);
+        this.apply(&change::stats("general", 2, 0), window, cx);
+        let composer = this.right_pane.read(cx).composer.clone();
+        composer.update(cx, |composer, cx| composer.focus(window, cx));
+    });
+    crate::surface::draw(cx);
+    cx.simulate_input("@grace.hoper hi @gra");
+    main.update_in(cx, |this, window, cx| {
+        let asked = {
+            let sent = this.live.as_ref().unwrap().sent.borrow();
+            let members = |command: &&Command| {
+                matches!(command, Command::Request(Request::ChannelMembers { channel_id })
+                    if channel_id == "general")
+            };
+            sent.iter().filter(members).count()
+        };
+        assert_eq!(asked, 1);
+        let members = ChangeSet::ChannelMembers {
+            channel_id: "general".into(),
+            users: vec![crate::live::tests::user("grace", "grace.hopper")].into(),
+            admins: Vec::new().into(),
+        };
+        this.apply(&members, window, cx);
+        this.right_pane.update(cx, |pane, cx| {
+            pane.send_past_private_link("hi @grace.hoper".into(), window, cx);
+            assert!(pane.any_dialog_open(cx), "it asks first");
+        });
+    });
+}
+
 /// A click on a file a pop-out saved already opens it, as in the main
 /// window.
 #[gpui_kit::test]

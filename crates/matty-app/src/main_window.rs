@@ -128,7 +128,7 @@ use matty_sync::{
 use web_time::Instant;
 
 /// Channel info loads the member list as it opens up to this many members.
-const MEMBERS_AT_OPEN: usize = 200;
+pub(crate) const MEMBERS_AT_OPEN: usize = 200;
 
 /// The longest a switch keeps the previous channel on screen while sync
 /// sends the new one's posts ([`PendingOpen`]), before it shows the new
@@ -740,9 +740,6 @@ pub struct MainWindow {
     /// The open channel waiting for the user to reach its newest message
     /// before it is read (#1897).
     reading_down: Option<SharedString>,
-    /// The channel whose member list was asked for as a mention was
-    /// typed (#1853), so it is asked once.
-    members_asked: Option<SharedString>,
     /// The channel Alt+Shift+Up/Down last reached: while it is open,
     /// Escape reads it and moves on to the next unread (#223).
     triaging: Option<SharedString>,
@@ -1668,7 +1665,6 @@ impl MainWindow {
             _persistent_task: None,
             kept_unread: None,
             reading_down: None,
-            members_asked: None,
             triaging: None,
             triage_walk: Vec::new(),
             triage_on_load: None,

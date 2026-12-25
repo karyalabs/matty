@@ -26,6 +26,7 @@ Fixed, Removed.
 - Attaching a long or wide picture, such as a screenshot of a whole page, shows a sharp thumbnail again.
 - Custom emoji are sharp again with a larger text size and when you point at them.
 - Attaching a file from a network folder that doesn't say how long its files are no longer sends an empty file.
+- A misspelled @mention in a thread reply now asks **Did you mean @…?** before it goes, as in the channel. Threads and channels in their own window ask too.
 
 ## [1.3.1] - 2026-12-25
 

@@ -20,7 +20,7 @@ use crate::confirm::Confirm;
 use crate::menu_commands;
 use crate::priority::{Choice, Features};
 use crate::sidebar::{ChannelKind, Presence};
-use crate::style::{TypeStyleExt as _, link_xs, metrics, muted_icon, one_line, outline, row};
+use crate::style::{TypeStyleExt as _, link_xs, metrics, muted_icon, one_line, row};
 use crate::surface::{PostEvent, PostHost as _, sends};
 use crate::t;
 use crate::ui::menu::MenuItem;
@@ -563,45 +563,6 @@ impl ChannelView {
         .ask(&self.channel_wide, window, cx, |this, window, cx| {
             if let Some(text) = this.held_send.take() {
                 this.send_uploaded(text, window, cx);
-            }
-        })
-    }
-
-    /// "Did you mean @…?" (#1853): Use @… sends the message with the
-    /// mention fixed, Send as written sends it as it is, Go back keeps
-    /// it in the composer.
-    pub(super) fn mistyped_dialog(
-        &self,
-        window: &mut Window,
-        cx: &mut Context<Self>,
-    ) -> impl IntoElement + use<> {
-        let (typed, meant) = self.mistyped.clone().unwrap_or_default();
-        let as_written = outline(
-            "channel.mistyped.as-written",
-            t!("chan-mistyped-as-written"),
-        )
-        .on_click(cx.listener(|this, _, window, cx| {
-            this.mistyped_check.close(window, cx);
-            this.mistyped = None;
-            if let Some(text) = this.held_send.take() {
-                this.send_past_mistyped(text, window, cx);
-            }
-        }));
-        Confirm {
-            id: "channel.mistyped".into(),
-            title: t!("chan-mistyped-title", name = meant.clone()),
-            detail: t!("chan-mistyped-description", typed = typed),
-            cancel: t!("chan-no-file-back"),
-            action: t!("chan-mistyped-fix", name = meant),
-            action_id: Some("channel.mistyped.fix"),
-            other: Some(as_written.into_any_element()),
-            ..Default::default()
-        }
-        .ask(&self.mistyped_check, window, cx, |this, window, cx| {
-            let fix = this.mistyped.take();
-            if let (Some(text), Some((typed, meant))) = (this.held_send.take(), fix) {
-                let fixed: SharedString = fix_mention(&text, &typed, &meant).into();
-                this.send_past_mistyped(fixed, window, cx);
             }
         })
     }

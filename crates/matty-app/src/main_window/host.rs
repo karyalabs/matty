@@ -3,9 +3,7 @@
 
 use gpui_kit::{App, Context, Entity, SharedString, Task, Window};
 
-use super::{
-    ConnectionState, Listing, MEMBERS_AT_OPEN, MainWindow, VIEW_DEBOUNCE, download_folder,
-};
+use super::{ConnectionState, Listing, MainWindow, VIEW_DEBOUNCE, download_folder};
 use crate::attachments::{Downloads, FileDownload, RecentDownloads};
 use crate::channel::{ChannelEvent, ChannelView, RemindAt};
 use crate::later::Later as _;
@@ -341,22 +339,6 @@ impl WindowHost for MainWindow {
             return;
         };
         match event {
-            // The mistyped mention check (#1853) needs the whole member
-            // list: ask for it once as a mention is typed.
-            ChannelEvent::Post(PostEvent::SuggestPeople(_)) => {
-                if let Some(live) = &self.live
-                    && !live.members_loaded()
-                    && self.members_asked.as_ref() != Some(here)
-                    && self
-                        .channel
-                        .read(cx)
-                        .model()
-                        .is_some_and(|model| model.members <= MEMBERS_AT_OPEN)
-                {
-                    self.members_asked = Some(here.clone());
-                    live.load_members(here);
-                }
-            }
             ChannelEvent::Rename { name, .. } => self.rename_row(here, name.clone(), cx),
             // A mute chosen here replaces a timed one.
             ChannelEvent::SetNotifications { .. } => self.set_mute_end(here, None, cx),

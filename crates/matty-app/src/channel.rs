@@ -10,7 +10,8 @@ pub(crate) mod links_dialog;
 pub(crate) mod outgoing;
 pub(crate) mod tick_tasks;
 pub(crate) use outgoing::{
-    mentions_attachment, mentions_secret, repeats_recent, substituted, substitution,
+    fix_mention, mentions_attachment, mentions_secret, mistyped_mention, repeats_recent,
+    substituted, substitution,
 };
 
 use gpui_icons::{LucideIcon, lucide};
@@ -2223,6 +2224,13 @@ pub(crate) struct PrivateLinks(pub HashMap<String, (String, String)>);
 
 impl gpui_kit::Global for PrivateLinks {}
 
+/// The usernames of everyone in a channel, by its id, once its whole
+/// member list came: for the mistyped mention check (#1853).
+#[derive(Default)]
+pub(crate) struct MemberNames(pub HashMap<String, Vec<String>>);
+
+impl gpui_kit::Global for MemberNames {}
+
 pub(crate) fn remember_private_link(post_id: &str, channel: String, name: String, cx: &mut App) {
     let mut links = cx.try_global::<PrivateLinks>().cloned().unwrap_or_default();
     links.0.insert(post_id.to_owned(), (channel, name));
@@ -3378,12 +3386,6 @@ pub struct ChannelView {
     /// Asks before @all, @channel or @here notifies a big channel (#960),
     /// holding the message until the answer.
     channel_wide: DialogHandle,
-
-    /// Asks "Did you mean @…?" before a mention that names nobody here
-    /// but nearly names a member goes (#1853), holding the message in
-    /// `held_send` and the handle typed and meant in `mistyped`.
-    mistyped_check: DialogHandle,
-    mistyped: Option<(String, String)>,
     /// The unread place offered at the end of this one (#1857).
     next_unread: Option<NextUnread>,
     /// The first posts of the folded runs the user opened (#1724).
@@ -3402,9 +3404,6 @@ pub struct ChannelView {
     convert: DialogHandle,
     /// The name menu's commands, for the command palette to list.
     commands: Vec<ChannelCommand>,
-    /// Everyone the server named for a typed `@` here, by lowercase
-    /// username, so the draft's reach names only real people (#1531).
-    known_people: std::collections::HashMap<String, SharedString>,
     /// Posts that arrived while the reader was scrolled up; the jump pill
     /// counts them until the list is back at the end.
     unseen: usize,
@@ -3689,21 +3688,24 @@ impl PostHost for ChannelView {
         crate::surface::guard_question(&model.id, &model.name, model.guests, model.shared, cx)
     }
 
-    /// The mistyped mention check (#1853), the other questions, then the
-    /// message.
-    fn send_past_private_link(
+    fn send_past_mistyped(
         &mut self,
         text: SharedString,
         window: &mut Window,
         cx: &mut Context<Self>,
     ) {
-        if let Some(fix) = self.mistyped_mention(&text, cx) {
+        if let Some(ask) = self.asks_persistent(&text, cx) {
             self.held_send = Some(text);
-            self.mistyped = Some(fix);
-            self.mistyped_check.open(window, cx);
+            self.persistent_ask = Some(ask);
+            self.persistent.open(window, cx);
             return;
         }
-        self.send_past_mistyped(text, window, cx);
+        if self.asks_channel_wide(&text, cx) {
+            self.held_send = Some(text);
+            self.channel_wide.open(window, cx);
+            return;
+        }
+        self.send_uploaded(text, window, cx);
     }
 
     fn send_uploaded(&mut self, text: SharedString, window: &mut Window, cx: &mut Context<Self>) {
@@ -4368,9 +4370,6 @@ impl ChannelView {
             add_members_for: None,
             leave: DialogHandle::new(false),
             channel_wide: DialogHandle::new(false),
-
-            mistyped_check: DialogHandle::new(false),
-            mistyped: None,
             next_unread: None,
             unfolded: HashSet::new(),
             also_next: None,
@@ -4380,7 +4379,6 @@ impl ChannelView {
             archive: DialogHandle::new(false),
             commands: Vec::new(),
             convert: DialogHandle::new(false),
-            known_people: std::collections::HashMap::new(),
             dialogs: None,
             transcript: None,
             above: None,
@@ -5836,8 +5834,7 @@ impl ChannelView {
     }
 
     pub fn set_admins(&mut self, admins: Vec<SharedString>, cx: &mut Context<Self>) {
-        // Admins come with the full member list alone, which the
-        // mistyped mention check needs (#1853).
+        // Admins come with the full member list alone.
         if let Some(model) = self.model_if(|model| model.admins != admins || !model.members_loaded)
         {
             model.admins = admins;
@@ -6261,51 +6258,6 @@ impl ChannelView {
         });
     }
 
-    /// A mention in `text` that is a slip away from a member's name
-    /// (#1853). Only asked once the channel's whole member list is
-    /// known, so someone who simply hasn't posted isn't taken for a slip.
-    fn mistyped_mention(&self, text: &str, cx: &App) -> Option<(String, String)> {
-        let model = self.model.as_ref()?;
-        if !model.members_loaded || !crate::settings::get(cx).mention_check || !text.contains('@') {
-            return None;
-        }
-        let names: Vec<&str> = model
-            .profiles
-            .iter()
-            .map(|profile| profile.username.as_str())
-            .collect();
-        // Groups, and people the server named for an `@` query, are real
-        // handles even when not members.
-        let others: Vec<&str> = crate::user_groups::UserGroups::read(cx)
-            .iter()
-            .map(|group| group.name.as_str())
-            .chain(self.known_people.keys().map(String::as_str))
-            .collect();
-        outgoing::mistyped_mention(text, &names, &others)
-    }
-
-    /// Sends past the mistyped mention check: the other questions, then
-    /// the message.
-    fn send_past_mistyped(
-        &mut self,
-        text: SharedString,
-        window: &mut Window,
-        cx: &mut Context<Self>,
-    ) {
-        if let Some(ask) = self.asks_persistent(&text, cx) {
-            self.held_send = Some(text);
-            self.persistent_ask = Some(ask);
-            self.persistent.open(window, cx);
-            return;
-        }
-        if self.asks_channel_wide(&text, cx) {
-            self.held_send = Some(text);
-            self.channel_wide.open(window, cx);
-            return;
-        }
-        self.send_uploaded(text, window, cx);
-    }
-
     /// The preview's stand-in for sync taking a send
     /// ([`crate::preview::send_confirms_after`]): the server's copy, under
     /// its own id, replaces the composer's row as sync's patch does.
@@ -6347,10 +6299,7 @@ impl ChannelView {
         people: Vec<UserProfile>,
         cx: &mut Context<Self>,
     ) {
-        for person in &people {
-            self.known_people
-                .insert(person.username.to_lowercase(), person.display_name.clone());
-        }
+        self.learn_handles(&people);
         if self.people.answer(&term, people) {
             let suggestions = self.suggestions('@', &term, cx);
             self.composer
@@ -9256,7 +9205,6 @@ impl ChannelView {
             || self.add_members.read(cx).handle.is_open()
             || self.leave.is_open()
             || self.channel_wide.is_open()
-            || self.mistyped_check.is_open()
             || self.persistent.is_open()
             || self.archive.is_open()
             || self.convert.is_open()
@@ -9276,7 +9224,6 @@ impl ChannelView {
             .child(self.add_members_dialog(window, cx))
             .child(self.leave_dialog(window, cx))
             .child(self.channel_wide_dialog(window, cx))
-            .child(self.mistyped_dialog(window, cx))
             .child(self.persistent_dialog(window, cx))
             .child(self.archive_dialog(window, cx))
             .child(self.convert_dialog(window, cx))

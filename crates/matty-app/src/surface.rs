@@ -4,6 +4,7 @@
 //! [`PostEvent`] what both ask the window to do. The post rows themselves
 //! are [`crate::post_row`]'s.
 
+use std::collections::HashMap;
 use std::ops::DerefMut;
 use std::sync::Arc;
 
@@ -39,7 +40,7 @@ use crate::scheduled::{ScheduleDialog, ScheduleDialogEvent};
 use crate::settings::{ClockFormat, SettingsChanged, SettingsStore};
 use crate::sidebar::ChannelRow;
 use crate::slash::{Change, Line, Local, Place, Request};
-use crate::style::{self, TypeStyleExt as _, ghost_sm, glyph, id, metrics, outline_sm};
+use crate::style::{self, TypeStyleExt as _, ghost_sm, glyph, id, metrics, outline, outline_sm};
 use crate::t;
 use crate::ui::{
     attachment::Attachment,
@@ -436,6 +437,17 @@ pub struct Surface {
     /// leads to.
     private_link_check: DialogHandle,
     private_link: Option<SharedString>,
+    /// Asks "Did you mean @…?" before a mention that names nobody here
+    /// but nearly names a member goes (#1853), holding the message in
+    /// `held_send` and the handle typed and meant in `mistyped`.
+    mistyped_check: DialogHandle,
+    mistyped: Option<(String, String)>,
+    /// The channel and thread whose [`channel::MemberNames`] were asked
+    /// for as a mention was typed, so they are asked once.
+    pub(crate) members_asked: Option<(SharedString, SharedString)>,
+    /// Everyone the server named for a typed `@` here, by lowercase
+    /// username, so the draft's reach names only real people (#1531).
+    pub(crate) known_people: HashMap<String, SharedString>,
     pub(crate) picker_open: bool,
     /// The picker is open for the edit box, not to react.
     pub(crate) picker_edits: bool,
@@ -635,6 +647,10 @@ impl Surface {
             duplicate: DialogHandle::new(false),
             private_link_check: DialogHandle::new(false),
             private_link: None,
+            mistyped_check: DialogHandle::new(false),
+            mistyped: None,
+            members_asked: None,
+            known_people: HashMap::new(),
             editing: None,
             delete: DialogHandle::new(false),
             deleting: None,
@@ -765,6 +781,39 @@ impl Surface {
         self.me = name;
     }
 
+    /// Remembers the people the server named for a typed `@`.
+    pub(crate) fn learn_handles(&mut self, people: &[UserProfile]) {
+        for person in people {
+            self.known_people
+                .insert(person.username.to_lowercase(), person.display_name.clone());
+        }
+    }
+
+    /// A mention in `text` that is a slip away from the name of a member
+    /// of `channel` (#1853). Only asked once the channel's whole member
+    /// list is known, so someone who simply hasn't posted isn't taken for
+    /// a slip.
+    fn mistyped_mention(&self, text: &str, channel: &str, cx: &App) -> Option<(String, String)> {
+        if !text.contains('@') || !crate::settings::get(cx).mention_check {
+            return None;
+        }
+        let members = cx
+            .try_global::<channel::MemberNames>()?
+            .0
+            .get(channel)?
+            .iter()
+            .map(String::as_str)
+            .collect::<Vec<_>>();
+        // Groups, and people the server named for an `@` query, are real
+        // handles even when not members.
+        let others: Vec<&str> = crate::user_groups::UserGroups::read(cx)
+            .iter()
+            .map(|group| group.name.as_str())
+            .chain(self.known_people.keys().map(String::as_str))
+            .collect();
+        channel::mistyped_mention(text, &members, &others)
+    }
+
     pub fn set_directory(&mut self, rows: Arc<[ChannelRow]>) {
         self.directory = rows;
     }
@@ -883,14 +932,33 @@ pub(crate) trait PostHost:
     /// The channel's name and what "Send to this channel?" says of it
     /// (#1669), when the user asked to confirm each message there.
     fn guard_question(&self, cx: &App) -> Option<(SharedString, SharedString)>;
-    /// Sends past the private link check: the view's own questions, then
-    /// the message.
-    fn send_past_private_link(
+    /// Sends past the mistyped mention check: the view's own questions,
+    /// then the message.
+    fn send_past_mistyped(
         &mut self,
         text: SharedString,
         window: &mut Window,
         cx: &mut Context<Self>,
     );
+    /// Sends past the private link check: the mistyped mention check
+    /// (#1853), then the rest.
+    fn send_past_private_link(
+        &mut self,
+        text: SharedString,
+        window: &mut Window,
+        cx: &mut Context<Self>,
+    ) {
+        let fix = self
+            .place_ids()
+            .and_then(|(here, _)| self.mistyped_mention(&text, &here, cx));
+        if let Some(fix) = fix {
+            self.held_send = Some(text);
+            self.mistyped = Some(fix);
+            self.mistyped_check.open(window, cx);
+            return;
+        }
+        self.send_past_mistyped(text, window, cx);
+    }
     /// Sends past the duplicate check (#1537): the private link check
     /// (#2035), then the rest.
     fn send_past_duplicate(
@@ -3098,6 +3166,7 @@ pub(crate) trait PostHost:
             || self.no_attachment.is_open()
             || self.duplicate.is_open()
             || self.private_link_check.is_open()
+            || self.mistyped_check.is_open()
             || self.ticks.is_open()
             || self.delete.is_open()
             || self.file_rename.read(cx).handle.is_open()
@@ -3107,7 +3176,7 @@ pub(crate) trait PostHost:
             || self.links_dialog.read(cx).is_open()
     }
 
-    fn shared_dialogs(&mut self, window: &mut Window, cx: &mut Context<Self>) -> [AnyElement; 10] {
+    fn shared_dialogs(&mut self, window: &mut Window, cx: &mut Context<Self>) -> [AnyElement; 11] {
         let held = |step: fn(&mut Self, SharedString, &mut Window, &mut Context<Self>)| {
             move |this: &mut Self, window: &mut Window, cx: &mut Context<Self>| {
                 if let Some(text) = this.held_send.take() {
@@ -3131,6 +3200,13 @@ pub(crate) trait PostHost:
         )
         .child(self.reply_editor.clone());
         let asks = |ask: &str| SharedString::from(format!("{}.{ask}", Self::VIEW));
+        let (typed, meant) = self.mistyped.clone().unwrap_or_default();
+        let as_written = outline(asks("mistyped.as-written"), t!("chan-mistyped-as-written"))
+            .on_click(cx.listener(move |this, _, window, cx| {
+                this.mistyped_check.close(window, cx);
+                this.mistyped = None;
+                held(Self::send_past_mistyped)(this, window, cx);
+            }));
         [
             self.link_check
                 .dialog(
@@ -3223,6 +3299,30 @@ pub(crate) trait PostHost:
                 window,
                 cx,
                 held(Self::send_past_private_link),
+            )
+            .into_any_element(),
+            // Use @… sends the message with the mention fixed, Send as
+            // written sends it as it is, Go back keeps it in the composer.
+            Confirm {
+                id: asks("mistyped"),
+                title: t!("chan-mistyped-title", name = meant.clone()),
+                detail: t!("chan-mistyped-description", typed = typed),
+                cancel: t!("chan-no-file-back"),
+                action: t!("chan-mistyped-fix", name = meant),
+                other: Some(as_written.into_any_element()),
+                ..Default::default()
+            }
+            .ask(
+                &self.mistyped_check,
+                window,
+                cx,
+                |this: &mut Self, window, cx| {
+                    let fix = this.mistyped.take();
+                    if let (Some(text), Some((typed, meant))) = (this.held_send.take(), fix) {
+                        let fixed = channel::fix_mention(&text, &typed, &meant);
+                        this.send_past_mistyped(fixed.into(), window, cx);
+                    }
+                },
             )
             .into_any_element(),
             dialog(asks("file-rename"), &file_rename, rename_popup, window, cx).into_any_element(),

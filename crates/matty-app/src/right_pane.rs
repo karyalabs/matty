@@ -1569,7 +1569,7 @@ impl PostHost for RightPaneView {
             .unwrap_or(crate::channel::DEFAULT_MAX_POST_SIZE)
     }
 
-    fn send_past_private_link(
+    fn send_past_mistyped(
         &mut self,
         text: SharedString,
         window: &mut Window,
@@ -3513,6 +3513,7 @@ impl RightPaneView {
             self.suggestion_at = None;
             cx.notify();
         }
+        self.learn_handles(&people);
         if self.people.answer(&term, people) {
             let suggestions = self.suggestions('@', &term, cx);
             self.composer
@@ -9782,6 +9783,38 @@ mod tests {
         cx.simulate_click(send.center(), Default::default());
         cx.run_until_parked();
         assert_eq!(replies(&events), [text]);
+    }
+
+    /// #1853: a mention a letter off a member's name asks before the reply
+    /// goes, as in the channel, and Use @… sends it with the name fixed.
+    #[gpui_kit::test]
+    fn a_reply_with_a_mistyped_mention_asks_first(cx: &mut TestAppContext) {
+        use gpui_kit::test::TestQueryExt as _;
+        let (view, events, cx) = pane(cx);
+        cx.update(|_, cx| {
+            let names = vec!["ada.lovelace".to_string(), "bob".into()];
+            cx.default_global::<crate::channel::MemberNames>()
+                .0
+                .insert("town".into(), names);
+        });
+        let mut model = thread(0..1, false, false);
+        model.channel_id = "town".into();
+        show(&view, model, cx);
+        for (button, sent) in [
+            ("Use @ada.lovelace", "thanks @ada.lovelace"),
+            ("Send as written", "thanks @ada.lovlace"),
+        ] {
+            let before = replies(&events).len();
+            reply(&view, "thanks @ada.lovlace", cx);
+            assert_eq!(replies(&events).len(), before, "it asks first");
+            draw(cx);
+            let button = cx.update(|window, _| window.find_by_label(button).bounds());
+            cx.simulate_click(button.center(), Default::default());
+            cx.run_until_parked();
+            assert_eq!(replies(&events)[before..], [sent]);
+        }
+        reply(&view, "thanks @bob", cx);
+        assert_eq!(replies(&events).len(), 3, "a right name just goes");
     }
 
     /// #1718: "Collapse previews" for a channel holds in its threads, and

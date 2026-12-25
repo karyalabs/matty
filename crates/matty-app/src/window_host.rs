@@ -704,6 +704,18 @@ pub(crate) trait WindowHost: Sized + 'static {
         }
     }
 
+    /// The mistyped mention check (#1853) needs the whole member list:
+    /// asks for it once as a mention is typed in `view`.
+    fn ask_members<V: PostHost>(&self, view: &Entity<V>, cx: &mut Context<Self>) {
+        let place = view.read(cx).place_ids();
+        if place != view.read(cx).members_asked
+            && let (Some((channel, _)), Some(live)) = (&place, self.live())
+            && live.ask_member_names(channel)
+        {
+            view.update(cx, |view, _| view.members_asked = place);
+        }
+    }
+
     fn suggest_people(&self, term: &SharedString, channel_id: Option<String>) {
         if let Some(live) = self.live() {
             live.send(Request::SuggestPeople {
@@ -809,6 +821,11 @@ pub(crate) trait WindowHost: Sized + 'static {
     /// What the last change means for the uploads, copies and links this
     /// window asked for, and what the server refused it.
     fn apply_answers(&mut self, update: &mut Update, window: &mut Window, cx: &mut Context<Self>) {
+        if let Some((channel, names)) = update.member_names.take() {
+            cx.default_global::<channel::MemberNames>()
+                .0
+                .insert(channel, names);
+        }
         if let Some(image) = update.copy_image.take() {
             self.copy_image(&image, cx);
         }
@@ -873,7 +890,10 @@ pub(crate) trait WindowHost: Sized + 'static {
             PostEvent::Acknowledge { post, acknowledged } => {
                 self.acknowledge(post, *acknowledged, cx)
             }
-            PostEvent::SuggestPeople(term) => self.suggest_people(term, channel),
+            PostEvent::SuggestPeople(term) => {
+                self.ask_members(view, cx);
+                self.suggest_people(term, channel)
+            }
             PostEvent::App(ask) => self.with_live(|live| live.run_app(ask)),
             PostEvent::ProfileShown(user_id) => {
                 self.with_live(|live| live.want_profile_attributes(user_id))

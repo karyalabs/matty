@@ -682,6 +682,9 @@ pub struct Update {
     pub profile_attributes: Option<UserProfile>,
     /// The ids of the open channel's admins, when its members loaded.
     pub admins: Option<Vec<SharedString>>,
+    /// A channel's whole member list, open or not: its id and everyone's
+    /// username, for [`crate::channel::MemberNames`].
+    pub member_names: Option<(String, Vec<String>)>,
     /// The people Add members offers for the open channel (#208).
     pub addable: Option<Vec<UserProfile>>,
     /// The teams the open group message may become a channel in, as
@@ -2770,6 +2773,22 @@ impl Live {
         }
     }
 
+    /// Loads everyone's name in `channel_id`, open or a thread's, unless
+    /// the channel is big or its size isn't known yet; they come as
+    /// [`Update::member_names`]. Returns whether it asked.
+    pub fn ask_member_names(&self, channel_id: &str) -> bool {
+        let small = self.known_stats.get(channel_id).is_some_and(|stats| {
+            usize::try_from(stats.member_count)
+                .is_ok_and(|members| members <= crate::main_window::MEMBERS_AT_OPEN)
+        });
+        if small {
+            self.send(Request::ChannelMembers {
+                channel_id: channel_id.to_owned(),
+            });
+        }
+        small
+    }
+
     /// Makes a member of `channel_id` its admin, or a plain member again;
     /// the server's list follows.
     pub fn set_channel_admin(&self, channel_id: &str, user_id: &str, admin: bool) {
@@ -4652,14 +4671,17 @@ impl Live {
                 channel_id,
                 users,
                 admins,
-            } if self.is_open(channel_id) => {
+            } => {
+                let here = || users.iter().filter(|user| user.delete_at == 0);
+                let names = here().map(|user| user.username.clone()).collect();
+                update.member_names = Some((channel_id.clone(), names));
+                // A thread's channel, asked for its names alone.
+                if !self.is_open(channel_id) {
+                    return update;
+                }
                 self.learn_users(users);
                 self.view.members = Some(Members {
-                    user_ids: users
-                        .iter()
-                        .filter(|user| user.delete_at == 0)
-                        .map(|user| user.id.clone())
-                        .collect(),
+                    user_ids: here().map(|user| user.id.clone()).collect(),
                     admins: admins.iter().cloned().collect(),
                 });
                 update.profiles = Some(self.profiles());
