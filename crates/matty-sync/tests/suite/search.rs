@@ -70,6 +70,7 @@ fn search(id: u64, terms: &str, page: u32, all_teams: bool) -> Command {
         time_zone_offset: 0,
         page,
         all_teams,
+        cached_first: true,
     }
 }
 
@@ -147,6 +148,17 @@ async fn cached_matches_come_first_and_the_servers_answer_after() {
             found(7, Answered::CacheFirst, 0, &["p2", "p1"]),
             found(7, Answered::Server, 0, &["p9", "p1"]),
         ]
+    );
+
+    // The phone app only wants the server's.
+    let mut asked = search(8, "lunch", 0, false);
+    if let Command::Search { cached_first, .. } = &mut asked {
+        *cached_first = false;
+    }
+    sync.send(asked);
+    assert_eq!(
+        answers(&changes, 1).await,
+        [found(8, Answered::Server, 0, &["p9", "p1"])]
     );
 }
 

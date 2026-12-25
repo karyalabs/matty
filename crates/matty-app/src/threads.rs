@@ -1955,7 +1955,10 @@ impl Render for ThreadsView {
             })
             .child(self.filter_row(filtering, cx))
             .child(
-                if row_indices.is_empty() && snoozed == 0 && !(filtered && self.model.more) {
+                if row_indices.is_empty()
+                    && snoozed == 0
+                    && !(self.model.more && (filtered || self.model.failed || self.loading_more))
+                {
                     self.empty(filtered, cx).into_any_element()
                 } else {
                     div()
@@ -2235,6 +2238,33 @@ mod tests {
         assert_eq!(events.borrow().len(), 2, "every thread is listed");
         assert!(cx.debug_bounds("threads.more").is_none());
         assert!(cx.debug_bounds("threads.end").is_some(), "the end says so");
+    }
+
+    /// Nothing is cached and the list did not load: Retry shows, not "you
+    /// follow no threads".
+    #[gpui_kit::test]
+    fn an_empty_list_that_did_not_load_offers_retry(cx: &mut gpui_kit::TestAppContext) {
+        cx.update(crate::init_for_tests);
+        let model = ThreadsModel {
+            threads: Vec::new(),
+            loading: false,
+            more: true,
+            failed: true,
+        };
+        let window = cx.add_window(|window, cx| ThreadsView::new(model, "me", window, cx));
+        let view = window.root(cx).unwrap();
+        let events = cx.update(|cx| {
+            crate::surface::heard(&view, cx, |event: &ThreadsEvent| {
+                matches!(event, ThreadsEvent::LoadMore).then_some(())
+            })
+        });
+        let mut cx = gpui_kit::VisualTestContext::from_window(window.into(), cx);
+        draw(&mut cx);
+        let retry = cx.debug_bounds("threads.more.retry").expect("Retry shows");
+        cx.simulate_click(retry.center(), Default::default());
+        draw(&mut cx);
+        assert_eq!(events.borrow().len(), 1);
+        assert!(cx.debug_bounds("threads.more").is_some(), "it is loading");
     }
 
     /// #1510: a filter narrows the loaded threads and waits for the user

@@ -68,7 +68,7 @@ async fn browse_people_and_create_answer_with_their_change_sets() {
 }
 
 #[tokio::test(flavor = "multi_thread")]
-async fn a_search_answers_with_its_posts_and_their_authors_first() {
+async fn a_search_answers_with_its_posts_and_then_authors_not_in_the_cache() {
     let server = server().await;
     on(&server, "POST", "teams/t1/posts/search").and(wiremock::matchers::body_partial_json(json!({"terms": "lunch from:ada", "time_zone_offset": 3600}))).once(json!({
             "order": ["p2", "p1"],
@@ -92,6 +92,7 @@ async fn a_search_answers_with_its_posts_and_their_authors_first() {
         time_zone_offset: 3600,
         page: 0,
         all_teams: false,
+        cached_first: true,
     });
     let (terms, posts) = wait_for!(
         changes, ChangeSet::Search { terms, posts, .. } => (terms, posts)
@@ -126,6 +127,7 @@ async fn an_all_teams_search_asks_the_whole_server() {
         time_zone_offset: 0,
         page: 0,
         all_teams: true,
+        cached_first: true,
     });
     let posts = wait_for!(changes, ChangeSet::Search { posts, .. } => posts);
     assert_eq!(posts[0].id, "p1");

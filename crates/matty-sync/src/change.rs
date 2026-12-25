@@ -416,9 +416,10 @@ pub enum ChangeSet {
         total: i64,
     },
     /// Search results, newest first: the answer to
-    /// [`Command::Search`](crate::Command::Search). Their authors come
-    /// ahead in [`ChangeSet::Users`]. A first page this computer has
-    /// matches for comes twice: see [`Answered`].
+    /// [`Command::Search`](crate::Command::Search). Authors in the cache come
+    /// ahead in [`ChangeSet::Users`], and the others follow in another. A
+    /// first page this computer has matches for comes twice: see
+    /// [`Answered`].
     Search {
         /// The search they answer, as the command gave it.
         id: u64,
@@ -447,8 +448,8 @@ pub enum ChangeSet {
         error: CommandError,
     },
     /// A channel's newest posts, oldest first: the answer to
-    /// [`Command::Peek`](crate::Command::Peek). Their authors come ahead in
-    /// [`ChangeSet::Users`].
+    /// [`Command::Peek`](crate::Command::Peek). Authors in the cache come
+    /// ahead in [`ChangeSet::Users`], and the others follow in another.
     Peeked {
         /// The channel.
         channel_id: String,
@@ -456,8 +457,9 @@ pub enum ChangeSet {
         posts: Arc<[Post]>,
     },
     /// A listing of posts outside their channel: the answer to
-    /// [`Command::LoadListing`](crate::Command::LoadListing). Their authors
-    /// come ahead in [`ChangeSet::Users`].
+    /// [`Command::LoadListing`](crate::Command::LoadListing). Authors in the
+    /// cache come ahead in [`ChangeSet::Users`], and the others follow in
+    /// another.
     Listing {
         /// Which listing.
         listing: Listing,
@@ -557,7 +559,8 @@ pub enum ChangeSet {
     AccessTokens {
         /// The token just made, with its secret.
         created: Option<Arc<matty_api::AccessToken>>,
-        /// All of the user's tokens, without secrets.
+        /// All of the user's tokens, without secrets; only the one just made
+        /// when the list did not load after it.
         tokens: Arc<[matty_api::AccessToken]>,
     },
     /// The team's people who are not in a channel, for Add members: the
@@ -763,6 +766,9 @@ pub struct Integrations {
     pub secret: Option<String>,
     /// The connection just checked works (#1317).
     pub validated: bool,
+    /// Why some of the lists did not load, when asking again may help; each
+    /// of those then holds only what a change just made.
+    pub failed: Option<String>,
 }
 
 /// Something a link names that the app cannot find on its own (#85, #103).
@@ -849,7 +855,7 @@ pub enum Connection {
     TeamFailed {
         /// The team.
         team_id: String,
-        /// What went wrong, for the log and a retry banner.
+        /// What went wrong, for the log.
         error: String,
     },
     /// The account could not load at all; sync tries again by itself.
@@ -996,7 +1002,8 @@ pub enum Answered {
     Cache,
     /// This computer, ahead of the server: its answer follows as another
     /// [`ChangeSet::Search`] to put in this one's place, or as a
-    /// [`ChangeSet::SearchFailed`]. Not sent when nothing here matches.
+    /// [`ChangeSet::SearchFailed`]. Only sent when
+    /// asked for, and when something here matches.
     CacheFirst,
 }
 
@@ -1015,7 +1022,8 @@ pub enum Listing {
     Mentions {
         /// The team.
         team_id: String,
-        /// The mention keys, space separated, such as `@ada ada deploy`.
+        /// The mention keys, space separated, such as `@ada ada deploy`; one
+        /// of several words is in double quotes.
         terms: String,
     },
     /// The earlier versions of one of the user's posts (#963), newest

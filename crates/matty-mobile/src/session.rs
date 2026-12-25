@@ -26,8 +26,8 @@ use matty_store::sidebar::{SidebarChannel, SidebarSection};
 use matty_sync::ephemeral::{is_ephemeral, take_ephemeral, with_ephemeral, with_thread_ephemeral};
 use matty_sync::links::{self, LinkTarget, Opening};
 use matty_sync::{
-    Answered, ChangeSet, Command, CommandError, Connection, DownloadState, LinkAnswer, LinkQuery,
-    Listing, Picture, Request, SyncHandle, UploadState,
+    ChangeSet, Command, CommandError, Connection, DownloadState, LinkAnswer, LinkQuery, Listing,
+    Picture, Request, SyncHandle, UploadState,
 };
 
 use crate::account::{self, Account};
@@ -691,6 +691,8 @@ impl Session {
             time_zone_offset,
             page,
             all_teams: false,
+            // The screen waits for the server's answer.
+            cached_first: false,
         });
     }
 
@@ -1496,12 +1498,6 @@ impl State {
                     self.found.problem = Some(failure(&error));
                     found = true;
                 }
-                // The screen waits for the server's answer, not what this
-                // phone found ahead of it.
-                ChangeSet::Search {
-                    by: Answered::CacheFirst,
-                    ..
-                } => {}
                 ChangeSet::Search {
                     terms,
                     page,

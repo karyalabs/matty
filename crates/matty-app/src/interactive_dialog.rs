@@ -13,6 +13,7 @@ mod lookup;
 
 use std::collections::HashMap;
 use std::sync::Arc;
+use std::sync::atomic::{AtomicU64, Ordering};
 
 use gpui_kit::base::v_flex;
 use gpui_kit::{
@@ -53,6 +54,8 @@ pub struct MenuSources {
 /// What the dialog asks the window to send.
 #[derive(Clone, Debug, PartialEq)]
 pub struct DialogSubmit {
+    /// Which form this is, echoed in the answer.
+    pub number: u64,
     pub url: String,
     pub callback_id: String,
     pub state: String,
@@ -67,7 +70,7 @@ impl DialogSubmit {
     /// The sync command, from the channel the user is in and its team.
     pub fn command(&self, channel_id: String, team_id: String) -> matty_sync::Command {
         matty_sync::Request::SubmitDialog {
-            number: 0,
+            number: self.number,
             url: self.url.clone(),
             callback_id: self.callback_id.clone(),
             state: self.state.clone(),
@@ -109,16 +112,19 @@ pub enum DialogChange {
     Open(Arc<OpenDialogRequest>),
     /// The integration answered a submission.
     Answered {
-        callback_id: String,
+        number: u64,
         cancelled: bool,
         answer: SubmitDialogResponse,
     },
-    /// The submission did not reach it.
-    Failed(SharedString),
+    /// The submission did not reach it. Offline, nobody says which form's.
+    Failed {
+        number: Option<u64>,
+        error: SharedString,
+    },
     /// An App's options for a dynamic select, `(value, label)`, for what
     /// the user had typed.
     Options {
-        callback_id: String,
+        number: u64,
         field: String,
         query: String,
         options: Vec<(SharedString, SharedString)>,
@@ -132,34 +138,37 @@ impl DialogChange {
         Some(match change {
             ChangeSet::OpenDialog(request) => Self::Open(request.clone()),
             ChangeSet::DialogSubmitted {
-                callback_id,
+                number,
                 cancelled,
                 answer,
                 ..
             } => Self::Answered {
-                callback_id: callback_id.clone(),
+                number: *number,
                 cancelled: *cancelled,
                 answer: answer.clone(),
             },
             ChangeSet::Failed(CommandError::Server {
                 action: "submit dialog",
+                target,
                 error,
-                ..
-            }) => Self::Failed(crate::t!(
-                "notice-integration-refused",
-                error = error.to_string()
-            )),
+            }) => Self::Failed {
+                number: target.parse().ok(),
+                error: crate::t!("notice-integration-refused", error = error.to_string()),
+            },
             ChangeSet::Failed(CommandError::Offline {
                 action: "submit dialog",
-            }) => Self::Failed("You're offline. Try again once you're back online.".into()),
+            }) => Self::Failed {
+                number: None,
+                error: "You're offline. Try again once you're back online.".into(),
+            },
             ChangeSet::AppLookup {
-                callback_id,
+                number,
                 field,
                 query,
                 options,
                 ..
             } => Self::Options {
-                callback_id: callback_id.clone(),
+                number: *number,
                 field: field.clone(),
                 query: query.clone(),
                 options: options
@@ -332,6 +341,9 @@ impl DialogField {
 
 /// An open dialog.
 struct Shown {
+    /// Its own number. Two forms, or two steps of one, can share a callback
+    /// id, so an answer names this instead.
+    number: u64,
     request: Arc<OpenDialogRequest>,
     fields: Vec<DialogField>,
     /// Problems by field name, ours or the integration's.
@@ -397,24 +409,26 @@ impl InteractiveDialogView {
             DialogChange::Open(request) if here => self.open(request, &sources(), window, cx),
             DialogChange::Open(_) => {}
             DialogChange::Answered {
-                callback_id,
+                number,
                 cancelled: false,
                 answer,
-            } => self.answered(&callback_id, answer, sources, window, cx),
+            } => self.answered(number, answer, sources, window, cx),
             DialogChange::Answered { .. } => {}
-            DialogChange::Failed(error) => {
-                if let Some(shown) = self.shown.as_mut().filter(|shown| shown.submitting) {
+            DialogChange::Failed { number, error } => {
+                if let Some(shown) = self.shown.as_mut().filter(|shown| {
+                    shown.submitting && number.is_none_or(|number| number == shown.number)
+                }) {
                     shown.submitting = false;
                     shown.error = Some(error);
                     cx.notify();
                 }
             }
             DialogChange::Options {
-                callback_id,
+                number,
                 field,
                 query,
                 options,
-            } => self.lookup_options(&callback_id, &field, &query, options, cx),
+            } => self.lookup_options(number, &field, &query, options, cx),
         }
     }
 
@@ -448,7 +462,11 @@ impl InteractiveDialogView {
             .filter(|element| !element.name.is_empty())
             .map(|element| DialogField::new(element.clone(), sources, window, cx))
             .collect();
+        // Every window's forms count on the same numbers, since each hears
+        // the answers to all.
+        static NEXT: AtomicU64 = AtomicU64::new(1);
         self.shown = Some(Shown {
+            number: NEXT.fetch_add(1, Ordering::Relaxed),
             request,
             fields,
             errors: HashMap::new(),
@@ -475,7 +493,7 @@ impl InteractiveDialogView {
     /// The integration's answer to the submission.
     fn answered(
         &mut self,
-        callback_id: &str,
+        number: u64,
         answer: SubmitDialogResponse,
         sources: impl FnOnce() -> MenuSources,
         window: &mut Window,
@@ -484,7 +502,7 @@ impl InteractiveDialogView {
         let Some(shown) = self
             .shown
             .as_mut()
-            .filter(|shown| shown.submitting && shown.request.dialog.callback_id == callback_id)
+            .filter(|shown| shown.submitting && shown.number == number)
         else {
             return;
         };
@@ -565,6 +583,7 @@ impl InteractiveDialogView {
             shown.sent = step;
             let dialog = &shown.request.dialog;
             cx.emit(InteractiveDialogEvent::Submit(DialogSubmit {
+                number: shown.number,
                 url: shown.request.url.clone(),
                 callback_id: dialog.callback_id.clone(),
                 state: dialog.state.clone(),
@@ -585,6 +604,7 @@ impl InteractiveDialogView {
         let dialog = &shown.request.dialog;
         if dialog.notify_on_cancel {
             cx.emit(InteractiveDialogEvent::Submit(DialogSubmit {
+                number: shown.number,
                 url: shown.request.url.clone(),
                 callback_id: dialog.callback_id.clone(),
                 state: dialog.state.clone(),
@@ -787,6 +807,7 @@ impl InteractiveDialogView {
         );
         submission.insert("selected_field".to_owned(), Value::String(name.to_owned()));
         let submit = DialogSubmit {
+            number: shown.number,
             url: dialog.source_url.clone(),
             callback_id: dialog.callback_id.clone(),
             state: dialog.state.clone(),
@@ -1001,7 +1022,7 @@ mod tests {
         });
         assert!(matches!(
             DialogChange::from_change(&failed),
-            Some(DialogChange::Failed(error)) if error.contains("Bad gateway")
+            Some(DialogChange::Failed { error, .. }) if error.contains("Bad gateway")
         ));
         let other = ChangeSet::Failed(CommandError::Offline {
             action: "run action",
@@ -1175,7 +1196,7 @@ mod tests {
                     ..SubmitDialogResponse::default()
                 };
                 let change = DialogChange::Answered {
-                    callback_id: "deploy".into(),
+                    number: sent.borrow().last().unwrap().number,
                     cancelled: false,
                     answer,
                 };
@@ -1212,7 +1233,7 @@ mod tests {
                     ..Default::default()
                 };
                 let change = DialogChange::Answered {
-                    callback_id: "deploy".into(),
+                    number: sent.borrow().last().unwrap().number,
                     cancelled: false,
                     answer: SubmitDialogResponse {
                         kind: "form".into(),
@@ -1236,10 +1257,24 @@ mod tests {
             assert_eq!(sent[2].submission["window"], Value::from("tonight"));
             assert_eq!(sent[2].submission["reason"], Value::from("ship it"));
         }
+        // A late answer to the first step, of the same callback id, is not
+        // this step's.
+        let late = sent.borrow()[1].number;
         cx.update(|window, cx| {
             dialog.update(cx, |dialog, cx| {
                 let change = DialogChange::Answered {
-                    callback_id: "deploy".into(),
+                    number: late,
+                    cancelled: false,
+                    answer: SubmitDialogResponse::default(),
+                };
+                dialog.apply(change, true, MenuSources::default, window, cx);
+            })
+        });
+        dialog.read_with(&cx, |dialog, _| assert!(dialog.is_open()));
+        cx.update(|window, cx| {
+            dialog.update(cx, |dialog, cx| {
+                let change = DialogChange::Answered {
+                    number: sent.borrow().last().unwrap().number,
                     cancelled: false,
                     answer: SubmitDialogResponse::default(),
                 };
@@ -1291,7 +1326,7 @@ mod tests {
             cx.update(|window, cx| {
                 dialog.update(cx, |dialog, cx| {
                     let change = DialogChange::Answered {
-                        callback_id: "plan".into(),
+                        number: sent.borrow().last().unwrap().number,
                         cancelled: false,
                         answer,
                     };

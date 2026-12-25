@@ -110,3 +110,42 @@ async fn a_changed_setting_is_saved_as_the_users_and_echoed() {
         assert_eq!(sent["value"], value);
     }
 }
+
+/// What was removed on another device while Matty was closed goes at sign in
+/// and does not come back with the next change.
+#[tokio::test(flavor = "multi_thread")]
+async fn a_preference_removed_elsewhere_does_not_come_back() {
+    let server = server().await;
+    on(&server, "PUT", format!("users/{ME}/preferences"))
+        .answer(json!({"status": "OK"}))
+        .await;
+    let preference = |category: &str, name: &str| Preference {
+        category: category.into(),
+        name: name.into(),
+        value: "true".into(),
+        ..Preference::default()
+    };
+    let store = matty_store::Store::open_in_memory().unwrap();
+    let removed = [
+        preference("matty_hidden_users", "u2"),
+        preference("flagged_post", "p1"),
+    ];
+    matty_store::sidebar::upsert_preferences(store.conn(), &removed).unwrap();
+    let (sync, changes) = crate::common::spawned_over(store, &server);
+    let saved = wait_for!(changes, ChangeSet::Saved(saved) => saved);
+    assert!(saved.is_empty(), "{saved:?}");
+    wait_for!(
+        changes,
+        ChangeSet::Connection(matty_sync::Connection::Loaded)
+    );
+    sync.send(Command::SetPreferences {
+        preferences: vec![preference("advanced_settings", "send_on_ctrl_enter")],
+    });
+    let all = wait_for!(
+        changes, ChangeSet::AccountPreferences(all) if !all.is_empty() => all
+    );
+    assert_eq!(
+        triples(&all),
+        [("advanced_settings", "send_on_ctrl_enter", "true")]
+    );
+}

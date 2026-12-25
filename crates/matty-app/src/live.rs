@@ -2890,6 +2890,7 @@ impl Live {
             time_zone_offset: offset,
             page: 0,
             all_teams: self.view.search_all_teams,
+            cached_first: true,
         });
     }
 
@@ -2923,6 +2924,7 @@ impl Live {
             time_zone_offset: offset,
             page: page + 1,
             all_teams: self.view.search_all_teams,
+            cached_first: true,
         });
         self.view.search_page = (page + 1, more, true);
         self.search_model()

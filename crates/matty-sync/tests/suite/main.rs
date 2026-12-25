@@ -28,6 +28,7 @@ mod outbox;
 mod peek;
 mod prefetch;
 mod priority;
+mod requests;
 mod resync;
 mod search;
 mod sidebar_menu;

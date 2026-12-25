@@ -3,8 +3,9 @@
 // path to the same one there. /matty/download/<kind> sends
 // you to that file of the newest release on GitHub; the build wrote their
 // addresses into release.json. Each download adds one to a counter for that
-// day, file kind, version and whether the request looked automated. Nothing
-// about the person (address, browser, referrer) is read or kept.
+// day, file kind, version and whether the request looked automated, judged
+// from the browser's name (User-Agent). Nothing about the person (address,
+// browser, referrer) is kept.
 // /matty/api/ping is the app's anonymous usage count (UsageCounter below),
 // and /matty/api/open counts openings of the web app and the demo.
 import { DurableObject } from "cloudflare:workers";
@@ -180,8 +181,7 @@ export default {
     if (match) {
       const release = await (await env.ASSETS.fetch(new URL("/matty/release.json", url))).json();
       const kind = match[1];
-      const file = release.files[kind];
-      if (!file) return Response.redirect(new URL("/matty/#download", url), 302);
+      if (!Object.hasOwn(release.files, kind)) return Response.redirect(new URL("/matty/#download", url), 302);
       if (request.method === "GET" && url.searchParams.get("count") !== "0") {
         const automated = AUTOMATED.test(request.headers.get("User-Agent") || "bot");
         const day = new Date().toISOString().slice(0, 10);
@@ -189,7 +189,7 @@ export default {
       }
       return new Response(null, {
         status: 302,
-        headers: { Location: file.url, "Cache-Control": "no-store" },
+        headers: { Location: release.files[kind].url, "Cache-Control": "no-store" },
       });
     }
     if (url.pathname === "/matty/download" || url.pathname === "/matty/download/") {

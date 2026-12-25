@@ -281,6 +281,32 @@ fn a_fetched_post_takes_the_place_of_its_optimistic_row() {
     assert_eq!(ids(&window), ["p-2", "p-3", "real-1", "real-9"]);
 }
 
+/// History that loads while a send waits can hold the same words, said
+/// before: that post is not the send.
+#[test]
+fn an_older_post_with_the_same_text_leaves_the_unsent_one() {
+    let store = Store::open_in_memory().unwrap();
+    let conn = store.conn();
+    let hour = 3_600_000;
+    let mut optimistic = post("p-1", "c", 2 * hour);
+    optimistic.pending_post_id = "p-1".into();
+    optimistic.message = "ok".into();
+    posts::insert_posts(conn, &[optimistic]).unwrap();
+    let mut old = post("old", "c", hour);
+    old.message = "ok".into();
+    posts::insert_posts(conn, &[old]).unwrap();
+    let window = posts::posts_window(conn, "c", Window::Latest, 10, false).unwrap();
+    assert_eq!(ids(&window), ["old", "p-1"]);
+
+    // The send itself still replaces its row, on a server whose clock is
+    // a little behind this computer's.
+    let mut real = post("real", "c", 2 * hour - 30_000);
+    real.message = "ok".into();
+    posts::insert_posts(conn, &[real]).unwrap();
+    let window = posts::posts_window(conn, "c", Window::Latest, 10, false).unwrap();
+    assert_eq!(ids(&window), ["old", "real"]);
+}
+
 /// #163: the Pinned pane offline lists a channel's live pins as cached.
 #[test]
 fn pinned_lists_a_channels_live_pins_with_reactions() {

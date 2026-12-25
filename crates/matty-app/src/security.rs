@@ -460,7 +460,17 @@ impl SecurityView {
         tokens.busy = false;
         match result {
             Ok(answer) => {
-                tokens.list = Some(answer.tokens);
+                let mut list = answer.tokens.to_vec();
+                // The rest of the list may not have come with a new token.
+                if answer.created.is_some() {
+                    let old = tokens.list.iter().flat_map(|old| old.iter());
+                    for one in old {
+                        if !list.iter().any(|new| new.id == one.id) {
+                            list.push(one.clone());
+                        }
+                    }
+                }
+                tokens.list = Some(list.into());
                 tokens.confirm_delete = None;
                 tokens.error = None;
                 if let Some(created) = answer.created {
@@ -1327,6 +1337,18 @@ mod tests {
                 let tokens = view.tokens.as_ref().unwrap();
                 assert_eq!(tokens.created.as_ref().unwrap().token, "secret");
                 assert!(!tokens.creating);
+                // Only the new one came with it: the others stay listed.
+                view.set_tokens(
+                    Ok(crate::live::AccessTokens {
+                        created: Some(Arc::new(token("t2", "secret"))),
+                        tokens: Arc::from([token("t2", "")]),
+                    }),
+                    window,
+                    cx,
+                );
+                let list = view.tokens.as_ref().unwrap().list.as_ref().unwrap();
+                let ids: Vec<_> = list.iter().map(|token| token.id.as_str()).collect();
+                assert_eq!(ids, ["t2", "t1"]);
                 view.token_action(
                     Request::SetAccessTokenActive {
                         token_id: "t1".into(),

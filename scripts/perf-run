@@ -16,8 +16,9 @@ The journey:
      well, and scroll the two panes in turn, up and back down, then close
      the second pane.
   4. Type a sentence into the composer, one key at a time, and clear it.
-  5. Move to another channel, let the window settle, then touch nothing for
-     --idle seconds (default 10). The report asserts that no frame was drawn.
+  5. Stay in the long channel, take focus out of the composer, let the window
+     settle, then touch nothing for --idle seconds (default 10). The report
+     asserts that no frame was drawn.
 
 Linux (and this repository's cloud container): needs Xvfb and xdotool. With
 no DISPLAY, or with --xvfb, the script starts its own Xvfb.
@@ -245,6 +246,9 @@ def journey(args, perf_log):
         time.sleep(1)
 
     env = {**os.environ, "HOME": str(home), "MATTY_PERF_LOG": str(perf_log)}
+    # On Linux these come before HOME, and point at your own Matty's files.
+    for name in ("XDG_CONFIG_HOME", "XDG_DATA_HOME", "XDG_STATE_HOME", "XDG_CACHE_HOME"):
+        env.pop(name, None)
     if display:
         env["DISPLAY"] = display
     if args.server:
@@ -438,8 +442,7 @@ def manual_journey(args, pid):
     log(f"idle, composer focused: hands off for {args.settle + args.idle_focused:.0f} s")
     notes = {"split": split, "focused": idle_window(args, pid, args.idle_focused)}
     step(
-        "Press Option-Down once, click an empty spot in the title bar, then let "
-        "go of the mouse and keyboard."
+        "Click an empty spot in the title bar, then let go of the mouse and keyboard."
     )
     log(f"idle: hands off for {args.settle + args.idle:.0f} s")
     notes.update(idle_window(args, pid, args.idle))
