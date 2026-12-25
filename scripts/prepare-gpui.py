@@ -31,8 +31,10 @@ def keep_times(folder, name, content):
     """Give the freshly written vendor/`name` the file times it had before, if
     `content` is what it held last. CI clears vendor/ before each job but
     keeps target/, and cargo goes by file times: new ones made it build GPUI,
-    and all that uses it, on every run."""
-    stamp_file = ROOT / "target" / f"{name}.times"
+    and all that uses it, on every run. On GitHub's machines the times are in
+    MATTY_VENDOR_TIMES (.github/actions/build-cache)."""
+    times = Path(os.environ.get("MATTY_VENDOR_TIMES") or ROOT / "target")
+    stamp_file = times / f"{name}.times"
     try:
         kept, time = stamp_file.read_text().split()
         time = int(time)
@@ -40,7 +42,7 @@ def keep_times(folder, name, content):
         kept, time = None, 0
     if kept != content:
         time = time_ns()
-        stamp_file.parent.mkdir(exist_ok=True)
+        stamp_file.parent.mkdir(parents=True, exist_ok=True)
         stamp_file.write_text(f"{content} {time}")
     for parent, folders, files in os.walk(folder):
         if ".git" in folders:
@@ -88,11 +90,7 @@ def prepare_base():
     apply patches/gpui-base in order. A stamp of the crate and the patches
     lets a warm run skip the download."""
     lock = (ROOT / "Cargo.lock").read_text()
-    entry = lock.split('name = "gpui-base"\n', 1)[1].split("\n\n", 1)[0]
-    fields = dict(
-        line.split(" = ", 1) for line in entry.splitlines() if " = " in line
-    )
-    version = fields["version"].strip('"')
+    version = lock.split('name = "gpui-base"\nversion = "', 1)[1].split('"', 1)[0]
     patches = sorted(BASE_PATCHES.glob("*.patch"))
     stamp = hashlib.sha256(version.encode())
     for patch in patches:
@@ -119,12 +117,11 @@ def prepare_base():
         # paths as the repository's and skip them without an error.
         env = dict(os.environ, GIT_CEILING_DIRECTORIES=str(Path(tmp)))
         for patch in patches:
-            for check in (["--check"], []):
-                subprocess.check_call(
-                    ["git", "-c", "core.autocrlf=false", "apply", *check, str(patch)],
-                    cwd=source,
-                    env=env,
-                )
+            subprocess.check_call(
+                ["git", "-c", "core.autocrlf=false", "apply", str(patch)],
+                cwd=source,
+                env=env,
+            )
             subprocess.check_call(
                 ["git", "apply", "--reverse", "--check", str(patch)], cwd=source, env=env
             )

@@ -14,7 +14,7 @@ import random
 
 import content as C
 
-START, END = 40, 200  # days ago: right before the story, back about half a year
+START, END = 22, 200  # days ago: right before the story, back about half a year
 
 PEOPLE = [p for p in C.EVERYONE if p != C.ME]
 

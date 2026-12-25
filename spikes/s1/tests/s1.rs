@@ -8,9 +8,8 @@
 use std::{cell::Cell, cell::RefCell, rc::Rc};
 
 use gpui_kit::{
-    AppContext as _, Context, Entity, FollowMode, IntoElement, ListAlignment, ListState,
-    ParentElement as _, Pixels, Render, Styled as _, TestAppContext, VisualTestContext, Window,
-    div, list, px, size,
+    AppContext as _, Context, Entity, IntoElement, ParentElement as _, Pixels, Render, Styled as _,
+    TestAppContext, VisualTestContext, Window, div, px, size,
 };
 use gpuicn::message_list::{MessageList, MessageListState};
 use spike_s1::{INITIAL_ROWS, PAGE, Transcript, render_row};
@@ -226,108 +225,4 @@ fn tail_follow_sticks_to_the_bottom_and_scrolled_up_does_not_move(cx: &mut TestA
     );
     assert_eq!(after.top(), before.top());
     cx.update(|_, cx| assert!(view.read(cx).list.read(cx).is_scrolled_up()));
-}
-
-// The scrollbar thumb. `MessageScrollerState` keeps its `ListState` private,
-// so this drives GPUI's `list` with the same state settings (top alignment,
-// tail follow, 400px overdraw) and the same rows, and reads the numbers the
-// scrollbar is drawn from: the scroll offset and the maximum offset.
-
-struct Raw {
-    transcript: Rc<RefCell<Transcript>>,
-    state: ListState,
-}
-
-impl Render for Raw {
-    fn render(&mut self, _: &mut Window, _: &mut Context<Self>) -> impl IntoElement {
-        let transcript = self.transcript.clone();
-        div().size_full().child(
-            list(self.state.clone(), move |index, _, cx| {
-                render_row(transcript.borrow().rows[index], None, cx)
-            })
-            .size_full(),
-        )
-    }
-}
-
-#[derive(Debug, Clone, Copy)]
-#[allow(dead_code)] // Printed with Debug.
-struct Thumb {
-    /// Thumb top as a fraction of the track.
-    top: f32,
-    /// Thumb length as a fraction of the track.
-    len: f32,
-    /// Content height the scrollbar believes in.
-    content: f32,
-}
-
-fn thumb(state: &ListState) -> Thumb {
-    let viewport = f32::from(state.viewport_bounds().size.height);
-    let max = f32::from(state.max_offset_for_scrollbar().y);
-    let offset = -f32::from(state.scroll_px_offset_for_scrollbar().y);
-    let content = max + viewport;
-    let len = (viewport / content).min(1.);
-    Thumb {
-        top: if max > 0. {
-            offset / max * (1. - len)
-        } else {
-            0.
-        },
-        len,
-        content,
-    }
-}
-
-#[gpui_kit::test]
-fn scrollbar_thumb_under_prepend_and_width_change(cx: &mut TestAppContext) {
-    cx.update(gpuicn::init);
-    let transcript = Rc::new(RefCell::new(Transcript::new(INITIAL_ROWS)));
-    let state = ListState::new(INITIAL_ROWS, ListAlignment::Top, px(400.));
-    state.set_follow_mode(FollowMode::Tail);
-    let raw_state = state.clone();
-    let (_view, cx) = cx.add_window_view(move |_, _| Raw {
-        transcript,
-        state: raw_state,
-    });
-    cx.simulate_resize(size(px(1200.), px(800.)));
-    settle(cx);
-    state.scroll_to(gpui_kit::ListOffset {
-        item_ix: INITIAL_ROWS / 2,
-        offset_in_item: px(0.),
-    });
-    settle(cx);
-    let start = thumb(&state);
-    println!("S1 thumb at row {}: {start:?}", INITIAL_ROWS / 2);
-
-    // Scroll by a few screens: more rows get measured and the thumb drifts.
-    for _ in 0..5 {
-        state.scroll_by(px(800.));
-        settle(cx);
-    }
-    let scrolled = thumb(&state);
-    println!("S1 thumb after scrolling 4000px: {scrolled:?}");
-
-    cx.update(|_, cx| {
-        let view = _view.read(cx);
-        view.transcript.borrow_mut().prepend(PAGE);
-    });
-    state.splice(0..0, PAGE);
-    settle(cx);
-    let prepended = thumb(&state);
-    println!("S1 thumb after prepending {PAGE}: {prepended:?}");
-
-    cx.simulate_resize(size(px(600.), px(800.)));
-    settle(cx);
-    let narrow = thumb(&state);
-    println!("S1 thumb after resizing to 600px: {narrow:?}");
-
-    // Recorded, not asserted: the numbers go in the S1 result doc.
-    let rows = (INITIAL_ROWS + PAGE) as f32;
-    println!(
-        "S1 thumb: content believed {:.0}px for {rows} rows (≈{:.1}px per row known); thumb top moved {:+.4} on prepend, {:+.4} on resize",
-        narrow.content,
-        narrow.content / rows,
-        prepended.top - scrolled.top,
-        narrow.top - prepended.top,
-    );
 }

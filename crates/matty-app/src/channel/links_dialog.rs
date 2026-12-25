@@ -111,11 +111,7 @@ impl EventEmitter<LinksEvent> for LinksDialog {}
 impl LinksDialog {
     pub fn new(window: &mut Window, cx: &mut Context<Self>) -> Self {
         let handle = DialogHandle::new(false);
-        let command = cx.new(|cx| {
-            let mut state = CommandState::new(Vec::new(), window, cx);
-            state.set_placeholder(t!("chan-links-placeholder"), window, cx);
-            state
-        });
+        let command = cx.new(|cx| CommandState::new(Vec::new(), window, cx));
         let close = handle.clone();
         let subscription = cx.subscribe_in(
             &command,
@@ -212,11 +208,7 @@ impl Render for LinksDialog {
     fn render(&mut self, window: &mut Window, cx: &mut Context<Self>) -> impl IntoElement {
         let theme = UiTheme::read(cx).clone();
         let query = self.command.read(cx).query(cx);
-        let shown = self
-            .links
-            .iter()
-            .filter(|link| shown_for(link, &query))
-            .count();
+        let shown = self.command.read(cx).matched_count();
         let copied = self.copied.as_ref() == Some(&query);
         let popup = command_dialog_popup("links.popup", &self.command, cx)
             .max_w(style::scaled(&theme, style::metrics::SWITCHER_MAX_WIDTH))
@@ -242,7 +234,7 @@ impl Render for LinksDialog {
                             .on_click(cx.listener(
                                 move |this, _, _, cx| {
                                     let query = this.command.read(cx).query(cx);
-                                    let clean = super::format_bar::cleans_links(cx);
+                                    let clean = crate::settings::get(cx).clean_links;
                                     cx.write_to_clipboard(gpui_kit::ClipboardItem::new_string(
                                         link_list(&this.links, &query, clean),
                                     ));
@@ -255,8 +247,7 @@ impl Render for LinksDialog {
             });
         let element = dialog("links", &self.handle, popup, window, cx);
         if std::mem::take(&mut self.focus_field) && self.handle.is_open() {
-            let field = gpui_kit::Focusable::focus_handle(self.command.read(cx), cx);
-            window.focus(&field, cx);
+            self.command.update(cx, |state, cx| state.focus(window, cx));
         }
         element
     }

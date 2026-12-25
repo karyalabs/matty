@@ -149,10 +149,7 @@ impl MainWindow {
             for _ in 0..checks {
                 cx.background_executor().timer(every).await;
                 let owner = cx.background_spawn(async { url_handler::owner() }).await;
-                let other = match owner {
-                    url_handler::Owner::Other(app) => Some(SharedString::from(app)),
-                    url_handler::Owner::Matty | url_handler::Owner::Nobody => None,
-                };
+                let other = owner.map(SharedString::from);
                 let done = other.is_none();
                 let waiting = this
                     .update(cx, |this, cx| {

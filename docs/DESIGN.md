@@ -819,13 +819,8 @@ machine falls back to Plex, and Settings says so.
   ("Send  ↵", or ⌘↵ when the setting says so), the right pane's expand,
   close, attach, emoji and reply, the sidebar's pencil, and the message
   hover actions. The label is the aria label, so pointer and screen reader
-  users hear the same name (`design-51`).
-- **Contrast** (PLAN §8): every text token reads at 4.5:1 on each surface
-  it sits on and every presence color at 3:1, in both themes, checked by
-  the tests in `style/palette.rs`. Dark `primary` moved from `#4a6de8` (3.97:1 as a
-  link) to `#6688f2` with near-black text on buttons; light `destructive`
-  to `#d42020` so sign-in errors pass on the sidebar surface; light `away`
-  to `#cc7a00` for the presence dot and favorite star (`design-53`).
+  users hear the same name (`design-51`). The tooltip drops while a menu or
+  popover opened from its control is open (`style::tipped_when`).
 - **Motion** (DESIGN §1, PLAN §5 and §8): the connection banner slides open
   and closed over 200ms and a sidebar category's chevron turns from right to
   down over 150ms, both through gpuicn's `transition_value`, so the theme's
@@ -841,28 +836,7 @@ machine falls back to Plex, and Settings says so.
   does ("Join #design", "Message Priya Nair", "Open thread, 3 replies").
   `scripts/check-accessible-names.py` lists any Button that slipped
   (`design-55`). Nothing changes on screen.
-- **Sizes live in `style.rs`** (DESIGN §3, §5): the audit of every size
-  literal outside `style.rs` moved the ones views repeated into `metrics`
-  (`ICON_SMALL` 14, `ICON_TINY` 12, `ROW_SLOT` 20, `TYPING_LINE` 20,
-  `EMPTY_MAX_WIDTH` 420, `THREADS_LIST_WIDTH` 360, `DRAFTS_MAX_WIDTH` 760)
-  and pointed the quick switcher at `SWITCHER_MAX_WIDTH`. The right pane's
-  limits in §4 now match the code (320 to 640). Pixels are identical
-  (`design-56`).
-- **Dark sweep** (DESIGN §2): a pass over every dialog, pane, menu and
-  popover in dark mode. Dark `muted` was `#1d2027`, one step from `card`
-  and `popover` (`#1c1f26`), so avatar fallbacks and icon frames vanished
-  on the profile card, New message and Browse dialogs and the quick
-  switcher; it is now `#262a33` (1.15:1 on `popover`, `muted-foreground`
-  still 4.66:1 on it). Tooltips no longer linger over a menu or popover
-  opened from their control: `style::tipped_when` drops the tooltip while
-  the emoji picker or a post's action menu is open. Light mode only gains
-  the tooltip fix (`design-57`).
-- **Focus sweep** (DESIGN §4.4): Tab through the whole window in both
-  themes. Every control shows the `ring`, including the pane divider. Three
-  stops drew nothing: the zero-size hosts for the post, right-pane and
-  sidebar context menus; they are disabled now and out of the tab order.
-  The channel list is one tab stop with Up/Down between rows (gpuicn 0.9.1
-  roving focus), as DESIGN §4.4 asked (`design-58`).
+- **Focus**: the channel list is one tab stop, with Up/Down between rows.
 
 ## 5. Components
 

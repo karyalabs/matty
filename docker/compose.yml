@@ -50,7 +50,6 @@ services:
       # Integrations and slash commands, for the recorder and live tests.
       MM_SERVICESETTINGS_ENABLEINCOMINGWEBHOOKS: "true"
       MM_SERVICESETTINGS_ENABLECOMMANDS: "true"
-      MM_SERVICESETTINGS_ENABLECUSTOMSLASHCOMMANDS: "true"
       MM_SERVICESETTINGS_ENABLEPOSTUSERNAMEOVERRIDE: "true"
       MM_SERVICESETTINGS_ENABLEUSERACCESSTOKENS: "true"
       # The web build (scripts/web serve) calls the server from another
@@ -60,7 +59,6 @@ services:
       MM_SERVICESETTINGS_CORSEXPOSEDHEADERS: "Token ETag X-Request-Id X-Ratelimit-Limit X-Ratelimit-Remaining X-Ratelimit-Reset"
       # disabled, default_off, default_on or always_on.
       MM_SERVICESETTINGS_COLLAPSEDTHREADS: ${MATTY_CRT:-default_on}
-      MM_SERVICESETTINGS_ENABLEPOSTPRIORITY: "true"
       MM_TEAMSETTINGS_ENABLEOPENSERVER: "true"
       MM_EMAILSETTINGS_SENDEMAILNOTIFICATIONS: "false"
       MM_EMAILSETTINGS_REQUIREEMAILVERIFICATION: "false"

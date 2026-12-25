@@ -13,7 +13,6 @@ use gpui_kit::{
 };
 
 use crate::fields::{FocusSoon as _, TextEntity as _};
-use crate::settings::RecentServer;
 use crate::style::{self, TypeStyleExt as _, col, ghost, glyph, id, muted_icon, row, scaled};
 use crate::t;
 use crate::ui::{
@@ -310,14 +309,8 @@ pub fn normalize_server_url(input: &str) -> Result<String, SharedString> {
     if trimmed.is_empty() {
         return Err(t!("login-address-empty"));
     }
-    let with_scheme = if trimmed.contains("://") {
-        trimmed.to_string()
-    } else {
-        format!("https://{trimmed}")
-    };
-    let Some((scheme, rest)) = with_scheme.split_once("://") else {
-        return Err(t!("login-address-invalid"));
-    };
+    let (scheme, rest) = trimmed.split_once("://").unwrap_or(("https", trimmed));
+    let with_scheme = format!("{scheme}://{rest}");
     if scheme != "https" && scheme != "http" {
         return Err(t!("login-address-scheme"));
     }
@@ -340,12 +333,6 @@ pub fn normalize_server_url(input: &str) -> Result<String, SharedString> {
     Ok(base.to_string())
 }
 
-/// `chat.example.com` from `https://chat.example.com/sub`.
-fn server_host(url: &str) -> &str {
-    let rest = url.split_once("://").map_or(url, |(_, rest)| rest);
-    rest.split(['/', '?', '#']).next().unwrap_or(rest)
-}
-
 pub struct LoginView {
     model: LoginModel,
     server: Entity<InputState>,
@@ -363,8 +350,6 @@ pub struct LoginView {
     offer_token: bool,
     /// The person picked AD/LDAP where the server offers both.
     picked_ldap: bool,
-    /// Servers whose check went through before, newest first.
-    recent: Vec<RecentServer>,
     /// The URL last sent to be checked, remembered once it goes through.
     checking: Option<String>,
     focus: FocusHandle,
@@ -438,7 +423,6 @@ impl LoginView {
                 _ => {}
             },
         ));
-        let recent = crate::settings::get(cx).recent_servers.clone();
         let view = Self {
             model,
             server,
@@ -451,7 +435,6 @@ impl LoginView {
             scheme_owner: None,
             offer_token: false,
             picked_ldap: false,
-            recent,
             checking: None,
             focus: cx.focus_handle(),
             first_provider: cx.focus_handle(),
@@ -484,7 +467,7 @@ impl LoginView {
                 model.step = LoginStep::Server;
                 model.error = None;
             } else if let LoginStep::Methods(server) = &model.step {
-                self.remember_server(&url, &server.name, cx);
+                crate::settings::change(cx, |s| s.remember_server(&url, &server.name));
             }
         }
         let step_changed = model.step != self.model.step;
@@ -578,12 +561,6 @@ impl LoginView {
             ldap_only,
             mfa_token,
         }
-    }
-
-    /// Puts `url` first among the recent servers, here and in settings.
-    fn remember_server(&mut self, url: &str, name: &str, cx: &mut Context<Self>) {
-        crate::settings::change(cx, |settings| settings.remember_server(url, name));
-        self.recent = crate::settings::get(cx).recent_servers.clone();
     }
 
     /// The server step's address changed: a complaint about the old one
@@ -687,13 +664,12 @@ impl LoginView {
             .size(ButtonSize::Lg)
             .w_full()
             .disabled(busy)
-            .aria_label(label.clone())
             .on_click(cx.listener(move |this, _, _, cx| this.submit(submit, cx)))
             .when(busy, |button| {
                 button
                     .child(Spinner::new(id!("{id}.spinner")).color(theme.colors.primary_foreground))
             })
-            .child(label)
+            .label(label)
     }
 
     /// The password, with Show and Hide at its end (#2172).
@@ -764,8 +740,8 @@ impl LoginView {
     /// Nothing says this person has a server: none checked before, none
     /// that just signed them out, not adding a second, and whoever hosts
     /// this copy named none.
-    fn may_need_demo(&self) -> bool {
-        self.recent.is_empty()
+    fn may_need_demo(&self, cx: &App) -> bool {
+        crate::settings::get(cx).recent_servers.is_empty()
             && self.model.notice.is_none()
             && !self.model.adding
             && crate::site::server().is_none()
@@ -783,11 +759,12 @@ impl LoginView {
                     .children(self.error_line(cx)),
             )
             .child(self.primary("login.continue", t!("login-continue"), Submit::Server, cx))
-            .when(!self.recent.is_empty(), |step| {
-                step.child(self.recent_servers(cx))
-            })
+            .when(
+                !crate::settings::get(cx).recent_servers.is_empty(),
+                |step| step.child(self.recent_servers(cx)),
+            )
             // A first look, only for someone who has no server yet.
-            .when(self.may_need_demo(), |step| {
+            .when(self.may_need_demo(cx), |step| {
                 step.child(
                     h_flex()
                         .flex_wrap()
@@ -811,8 +788,9 @@ impl LoginView {
     fn recent_servers(&self, cx: &mut Context<Self>) -> impl IntoElement + use<> {
         let theme = UiTheme::read(cx).clone();
         let muted = theme.colors.muted_foreground;
-        let rows = self.recent.iter().enumerate().map(|(index, server)| {
-            let host = server_host(&server.url).to_string();
+        let recent = crate::settings::get(cx).recent_servers.clone();
+        let rows = recent.iter().enumerate().map(|(index, server)| {
+            let host = crate::live::url_host(&server.url).to_string();
             let url = server.url.clone();
             Button::new(gpui_kit::ElementId::NamedInteger(
                 "login.recent".into(),
@@ -997,9 +975,8 @@ impl LoginView {
                 t!("login-token-show-toggle")
             });
         card = card.child(
-            v_flex()
+            col(&theme, 3.)
                 .items_center()
-                .gap(theme.space(3.))
                 .pt(theme.space(1.))
                 .child(token_toggle)
                 .when(self.show_token, |col| {
@@ -1195,8 +1172,7 @@ impl LoginView {
                                     this.model.error = None;
                                     cx.emit(LoginEvent::UseToken);
                                 }))
-                                .aria_label(t!("login-use-token"))
-                                .child(t!("login-use-token")),
+                                .label(t!("login-use-token")),
                         )
                     }),
             )
@@ -1212,8 +1188,7 @@ impl LoginView {
             .size(ButtonSize::Sm)
             .disabled(self.model.busy)
             .on_click(cx.listener(|_, _, _, cx| cx.emit(LoginEvent::ClaimLinks)))
-            .aria_label(t!("login-claim-links"))
-            .child(t!("login-claim-links"));
+            .label(t!("login-claim-links"));
         let dismiss = Button::new("login.browser.keep-links")
             .variant(ButtonVariant::Ghost)
             .size(ButtonSize::Sm)
@@ -1221,8 +1196,7 @@ impl LoginView {
                 this.scheme_owner = None;
                 cx.notify();
             }))
-            .aria_label(t!("login-continue-anyway"))
-            .child(t!("login-continue-anyway"));
+            .label(t!("login-continue-anyway"));
         Some(
             Alert::new("login.browser.scheme")
                 .variant(AlertVariant::Info)
@@ -1412,6 +1386,7 @@ const DEMO_URL: &str = "https://demo.karyalabs.dev/matty/";
 #[cfg(test)]
 mod tests {
     use super::*;
+    use crate::settings::RecentServer;
 
     fn methods(password: bool, ldap: bool) -> SignInMethods {
         SignInMethods {
@@ -1686,10 +1661,7 @@ mod tests {
             self.redraw();
             self.cx.update(|window, _| {
                 use gpui_kit::test::TestQueryExt as _;
-                window
-                    .elements()
-                    .into_iter()
-                    .any(|element| element.label().is_some_and(|l| l == label))
+                !window.find_all_by_label(label).is_empty()
             })
         }
 
@@ -1697,13 +1669,7 @@ mod tests {
             self.redraw();
             let at = self.cx.update(|window, _| {
                 use gpui_kit::test::TestQueryExt as _;
-                window
-                    .elements()
-                    .into_iter()
-                    .find(|element| element.label().is_some_and(|l| l == label))
-                    .unwrap_or_else(|| panic!("nothing is labelled {label:?}"))
-                    .bounds()
-                    .center()
+                window.find_all_by_label(label)[0].bounds().center()
             });
             self.cx.simulate_click(at, gpui_kit::Modifiers::none());
             self.redraw();
@@ -1851,9 +1817,8 @@ mod tests {
             ..at_methods()
         });
         assert!(card.shows("Continue"));
-        let view = card.view.clone();
         card.cx
-            .update(|_, cx| assert!(view.read(cx).recent.is_empty()));
+            .update(|_, cx| assert!(crate::settings::get(cx).recent_servers.is_empty()));
         card.press("enter");
         assert_eq!(
             card.sent().last(),
@@ -1930,15 +1895,6 @@ mod tests {
             card.sent().last(),
             Some(&LoginEvent::CheckServer("https://chat.example.com".into()))
         );
-    }
-
-    #[test]
-    fn a_host_drops_the_scheme_and_path() {
-        assert_eq!(
-            server_host("https://chat.example.com/sub"),
-            "chat.example.com"
-        );
-        assert_eq!(server_host("http://localhost:8065"), "localhost:8065");
     }
 
     #[test]

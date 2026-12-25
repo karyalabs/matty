@@ -257,14 +257,11 @@ fn refind<H: PostHost>(host: &mut H, cx: &mut Context<H>) {
 
 /// Turns an option on or off and finds again, keeping the match shown
 /// when it still matches.
-fn set_options<H: PostHost>(host: &mut H, options: FindOptions, cx: &mut Context<H>) {
+fn set_options<H: PostHost>(host: &mut H, set: fn(&mut FindOptions), cx: &mut Context<H>) {
     let Some(find) = host.find.as_mut() else {
         return;
     };
-    if find.options == options {
-        return;
-    }
-    find.options = options;
+    set(&mut find.options);
     refresh(host);
     host.show_find_match(cx);
 }
@@ -368,11 +365,7 @@ pub(crate) fn bar<H: PostHost>(host: &H, cx: &mut Context<H>) -> Option<impl Int
                 })
         };
     let option = |set: fn(&mut FindOptions)| -> Change<H> {
-        Box::new(move |this, cx| {
-            let mut next = options;
-            set(&mut next);
-            set_options(this, next, cx)
-        })
+        Box::new(move |this, cx| set_options(this, set, cx))
     };
     let listing = find.listing;
     let list = (listing && count > 0).then(|| {

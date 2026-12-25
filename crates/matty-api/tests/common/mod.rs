@@ -1,10 +1,22 @@
 //! Mock answers the tests of this crate and of `matty-sync` share.
 #![allow(dead_code)] // Each test file uses some of these.
 
+use matty_api::{Client, Credentials, models::User};
 use serde::{Serialize, de::DeserializeOwned};
 use serde_json::{Value, json};
 use wiremock::matchers::{method, path, query_param};
 use wiremock::{Match, Mock, MockBuilder, MockServer, Request, ResponseTemplate};
+
+/// Signs in to the real server at `url` as `login`.
+pub async fn sign_in(url: &str, login: &str, password: &str) -> (Client, User) {
+    let credentials = Credentials {
+        login_id: login.into(),
+        password: password.into(),
+        ..Default::default()
+    };
+    let signed_in = Client::new(url).unwrap().login(&credentials).await.unwrap();
+    (signed_in.client, signed_in.user)
+}
 
 /// The answer a Mattermost 10.5 server gave, recorded as `name`.
 pub fn fixture<T: DeserializeOwned>(name: &str) -> T {
@@ -14,6 +26,11 @@ pub fn fixture<T: DeserializeOwned>(name: &str) -> T {
     );
     let bytes = std::fs::read(&path).unwrap_or_else(|error| panic!("{path}: {error}"));
     serde_json::from_slice(&bytes).unwrap_or_else(|error| panic!("{name}: {error}"))
+}
+
+/// The answer written by hand as `name`, in the folder above the recordings.
+pub fn written<T: DeserializeOwned>(name: &str) -> T {
+    fixture(&format!("../{name}"))
 }
 
 /// [`fixture`] as it came.
@@ -107,4 +124,14 @@ pub fn made(body: impl Serialize) -> ResponseTemplate {
 pub fn refused(status: u16, id: &str, message: &str) -> ResponseTemplate {
     ResponseTemplate::new(status)
         .set_body_json(json!({"id": id, "message": message, "status_code": status}))
+}
+
+/// A link bookmark in channel `c1`, as the server sends it.
+pub fn bookmark(id: &str, order: i64) -> Value {
+    json!({
+        "id": id, "create_at": order + 1, "update_at": 1, "delete_at": 0,
+        "channel_id": "c1", "owner_id": "me", "file_id": "",
+        "display_name": id.to_uppercase(), "sort_order": order,
+        "link_url": format!("https://example.com/{id}"), "type": "link"
+    })
 }

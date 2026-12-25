@@ -1,18 +1,8 @@
 import test from "node:test";
 import assert from "node:assert/strict";
-import { registerHooks } from "node:module";
+import { worker } from "./load-worker.mjs";
 
 test("download redirects work with or without the browser opt-out", async () => {
-  const hooks = registerHooks({
-    resolve(specifier, context, next) {
-      if (specifier === "cloudflare:workers") {
-        return { url: "data:text/javascript,export class DurableObject {}", shortCircuit: true };
-      }
-      return next(specifier, context);
-    },
-  });
-  const { default: worker } = await import("./worker.js");
-  hooks.deregister();
   const file = "https://example.org/matty.dmg";
   let added = 0;
   const env = {

@@ -40,17 +40,10 @@ fn join_a_team_dismisses_from_every_team(cx: &mut gpui_kit::TestAppContext) {
     cx.simulate_resize(gpui_kit::size(gpui_kit::px(1400.), gpui_kit::px(900.)));
     cx.run_until_parked();
     let grip = cx.last("Resize sidebar");
+    let to = grip + gpui_kit::point(gpui_kit::px(300.), gpui_kit::px(0.));
     cx.simulate_mouse_down(grip, MouseButton::Left, Modifiers::none());
-    cx.simulate_mouse_move(
-        grip + gpui_kit::point(gpui_kit::px(300.), gpui_kit::px(0.)),
-        Some(MouseButton::Left),
-        Modifiers::none(),
-    );
-    cx.simulate_mouse_up(
-        grip + gpui_kit::point(gpui_kit::px(300.), gpui_kit::px(0.)),
-        MouseButton::Left,
-        Modifiers::none(),
-    );
+    cx.simulate_mouse_move(to, Some(MouseButton::Left), Modifiers::none());
+    cx.simulate_mouse_up(to, MouseButton::Left, Modifiers::none());
     cx.run_until_parked();
     let open = |cx: &mut VisualTestContext| {
         cx.click_last("Join another team");

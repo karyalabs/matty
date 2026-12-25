@@ -147,11 +147,6 @@ pub fn people(cx: &App) -> Vec<String> {
     people
 }
 
-/// How many messages the user hid on this device (#1566).
-pub fn hidden_posts(cx: &App) -> usize {
-    crate::settings::get(cx).hidden_posts.len()
-}
-
 /// "Show all" on the settings page (#1574): every hidden message comes
 /// back on this device.
 pub fn show_all_posts(cx: &mut App) {

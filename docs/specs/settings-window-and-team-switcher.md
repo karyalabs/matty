@@ -5,27 +5,8 @@ https://claude.ai/artifact/EHhFFEKvpn5X5NpgqoguTy (sources in project files
 `matty/settings-redesign/round-1/project/`). Decisions taken on the cards: Settings is
 **its own window**; the team rail is **removed**, not kept as an option.
 
-This document is the contract. The implementation thread (Opus 5.5) builds it as the
-GitHub issues listed at the end; the design thread (Fable) reviews the result against
-this text and the mockups. Anything not covered here follows `docs/DESIGN.md` and the
-existing code's conventions.
-
-## 0. What is wrong today (so the fix is not accidental)
-
-- `main_window/preferences.rs` renders a gpuicn `Drawer` from the right edge over the
-  chat, 760px wide. It is neither a page nor a window; it hides half the chat and has no
-  room.
-- Every choice is a full-width joined `ToggleGroup`; group labels are uppercase `LABEL`;
-  "Synced with your Mattermost account" repeats under every synced control.
-- Appearance is one ~2,000px scroll that mixes theme, colours, saved styles, text size,
-  fonts, message display, clock, names and motion.
-- Sign out lives under Advanced; Check for updates lives under Advanced.
-- `Settings.format_bar`, `Settings.skin_tone` and `Settings.cache_size_mb` exist with no
-  UI in Preferences.
-- The sidebar header's team button (`sidebar.rs`, id `sidebar.team`, label "Team
-  menu") has no `on_click`: it does nothing.
-- The rail (`rail.rs`, 56px) holds servers (round, from two) and teams (squares, from
-  two) and the Join/Add buttons; Arya's colleagues find it a waste of space.
+This document is the contract. Anything not covered here follows `docs/DESIGN.md` and
+the existing code's conventions.
 
 ## 1. Settings window
 
@@ -86,7 +67,7 @@ existing code's conventions.
 - **Group:** label row (13px/600 `foreground`, no uppercase) with an optional tag at the
   right: `☁ Synced with your Mattermost account` or a plain META note such as "This
   computer only"; then one card.
-- **Card:** gpuicn `ItemGroup` (new, §3.2): 1px `border`, radius `lg` (8px), rows
+- **Card:** gpuicn `ItemGroup`: 1px `border`, radius `lg` (8px), rows
   separated by hairlines.
 - **Row:** gpuicn `Item`: title `UI` 13.5px `foreground`, description META 12px
   `muted-foreground` (one line, may be omitted), control at the right, vertically
@@ -209,7 +190,7 @@ Tags: **synced** = a server preference (`set_synced` / notify props), **local** 
   `ShowShortcuts` action and the title bar "?" open Settings on this page; the
   shortcuts dialog is deleted.
 - Teams and servers: Cmd+Alt+1–9 teams, Cmd+1–9 servers (as today), plus the new
-  Cmd+Alt+Up/Down for previous/next team (§2.4).
+  Cmd+Alt+Up/Down for previous/next team.
 
 **Advanced**
 - Logs (local): "Log detail" Select; "Logs" with "Open folder" button.
@@ -239,129 +220,4 @@ Tags: **synced** = a server preference (`set_synced` / notify props), **local** 
 
 ## 2. Team switcher
 
-### 2.1 The header button
-
-- `sidebar.rs::header`'s team button becomes a gpuicn `Menu` trigger: team name in
-  `TITLE`, chevron, and, when another team or another server has mentions, a count
-  pill (`mention` colours: `sidebar-primary`/`sidebar-primary-foreground`, i.e. white on
-  Denim); when only unread (no mentions) elsewhere, an 8px dot in `sidebar-foreground`
-  at 72%. The count sums mentions in other teams of this server plus other servers.
-  Tooltip "Switch team or server".
-- With one server and one team the button still opens the menu (it holds Join team and
-  Add server), but shows no badge.
-
-### 2.2 The menu
-
-Width 300px, anchored under the header button, gpuicn `Menu` with the new rich items
-(§3.1):
-
-1. Label "TEAMS ON <HOST>" (the server's display name, upper-case label style).
-2. One radio item per team of the current server in rail order: 24px square icon
-   (team icon or initials on a per-team colour, as the rail draws it), name (`UI_STRONG`
-   when unread), trailing mention pill or unread dot, shortcut `⌘⌥1`… for the first
-   nine. The current team is checked (`primary` check) and highlighted. Selecting
-   switches team as `RailEvent::Select` does today.
-3. "Join another team…" with a `Plus` icon (today's `RailEvent::Join`).
-4. Separator, label "OTHER SERVERS" (only with two or more saved servers): one item per
-   other server: 24px round icon/initials, name, host as description, trailing mention
-   pill / unread dot, shortcut `⌘2`… (its Cmd+number). Selecting switches server as the
-   rail's click does today, landing on that server's last team.
-5. "Add server…" with a `Plus` icon (`AddServer`).
-6. Separator, "Manage servers…" with a `Settings` icon, trailing META "Settings"; opens
-   Settings on the Servers section.
-
-Keyboard inside the menu as gpuicn's Menu already does (Up/Down, Enter, Esc, type to
-jump). Cmd+Alt+1–9 and Cmd+1–9 keep working from anywhere.
-
-### 2.3 Removing the rail
-
-- Delete `rail.rs`'s view; keep its model (`Team`, `Server`, unread bookkeeping,
-  `set_unread`, ordering, the server remove dialog) as `teams.rs` (`TeamsModel`), which
-  feeds the header button, the menu and the Servers settings page. The sortable server
-  order moves to the Servers page.
-- `DESIGN.md` §4: drop the 56px column from the diagram and the "Team rail" bullet;
-  describe the header switcher and its badge in the Sidebar bullet. `PLAN.md` §4.1
-  likewise. Update `docs/screenshots/readme/*` and the README screenshots.
-- The sidebar's default width stays 240; the window simply gains 56px of chat.
-- `update_badge` (dock badge) reads the model, not the rail view.
-- Window shortcuts that referred to "the rail" in comments and strings (`rail-*` in the
-  locales) move to `teams-*` / `switcher-*` keys; remove unused strings.
-
-### 2.4 New shortcut
-
-- Cmd+Alt+Up / Cmd+Alt+Down (Ctrl+Alt elsewhere): previous / next team on this server,
-  wrapping; listed in Keyboard. (Mattermost's own binding.)
-
-## 3. gpuicn additions (ship first, release 0.10.x, then bump Matty's pin)
-
-Matty pins gpuicn `=0.10.0` (matty#730). The first Matty PR of this work bumps to the
-release that carries §3.1 and §3.2.
-
-### 3.1 Rich `MenuItem`
-
-Add to `MenuItem` (registry `menu`): `.icon(impl IntoElement)` (16px slot at the left),
-`.description(impl Into<SharedString>)` (META line under the label), `.trailing(impl
-IntoElement)` (right-aligned slot before the shortcut, for pills and dots),
-`.shortcut(impl Into<SharedString>)` (rendered with `Kbd`-style META text at the far
-right, as shadcn's `DropdownMenuShortcut`). Radio and checked items keep their check at
-the left when there is no icon and move it to the right of the trailing slot when
-there is one (shadcn puts the indicator at the left; with an icon, the right keeps the
-icon column aligned: follow the mockup). Height 36px with an icon or description, 32px
-otherwise. Add a preview to the gallery and a test that the shortcut text renders.
-
-### 3.2 `Item` and `ItemGroup`
-
-Port shadcn/ui's `Item` (`item.tsx`: `Item`, `ItemGroup`, `ItemMedia`, `ItemContent`,
-`ItemTitle`, `ItemDescription`, `ItemActions`, `ItemSeparator`) as registry `item`:
-`Item::new(id).media(el).title(text).description(text).actions(el)`, variants
-`default` (no border), `outline` (bordered card), `muted`; sizes `default` (min 48px,
-padding 10px 16px) and `sm`; `.stacked(true)` puts the actions under the content, full
-width. `ItemGroup::new(id)` lays Items in a column with hairline separators and, in the
-`outline` variant, the card border and radius `lg`. Items can be `Button`-like
-(`.on_click`) for list rows that open something. Accessible names: the title is the
-row's label; an `Item` with a control forwards `aria-labelledby` so a `Switch` in it
-is announced with the title. Gallery preview and a layout test (control stays on the
-title's row at 320px width, stacked puts it under).
-
-## 4. Order of work and issues
-
-Stack order; each item is one PR with before/after screenshots (light and dark, same
-view and window size; `cargo build -p matty`, Xvfb at 1200×800 and the Settings
-window at 880×640) attached to the PR (AGENTS.md).
-
-1. gpuicn: rich `MenuItem` (§3.1).
-2. gpuicn: `Item` + `ItemGroup` (§3.2). Release gpuicn.
-3. matty: bump gpuicn, Settings window shell: host (window / web overlay), section
-   list, search field (no filtering yet), page/group/row grammar with `Item`, General,
-   Keyboard and Advanced pages, Notifications page relaid; delete the drawer and the
-   shortcuts dialog; rename Preferences → Settings everywhere; `OpenSettings(Section)`.
-   (§1.1, §1.2, §1.3 General/Keyboard/Advanced/Notifications)
-4. matty: Appearance page (§1.3 Appearance: gallery, fork semantics, share menu, card
-   ⋯ menu, toasts).
-5. matty: Messages page (§1.3 Messages, incl. format bar and skin tone rows).
-6. matty: team switcher menu and rail removal (§2); Servers page (§1.3 Servers) in the
-   same PR or the next, since both read `TeamsModel`.
-7. matty: search across settings (§1.4).
-8. matty: docs: DESIGN.md §4, PLAN.md §4.1/§7, README screenshots.
-
-3 and 6 are independent and can run in parallel after 2.
-
-## 5. Acceptance (what the review checks)
-
-- Cmd+, opens one Settings window at the saved size; it looks like the mockups in
-  light (Denim) and dark (Onyx), and still looks right under Graphite and Porcelain.
-- No full-width toggle groups; no uppercase group labels; "Synced…" appears once per
-  group as a tag.
-- Every row in §1.3 exists with its control type; the three NEW rows change
-  `Settings` and take effect (format bar shows/hides, skin tone changes the picker,
-  cache limit is honoured by the image cache).
-- Editing a preset forks a saved style; editing a saved style edits it in place;
-  share/paste/open still round-trip (existing tests in `style_library.rs` pass).
-- The rail is gone; the header menu lists teams and servers with badges and shortcuts;
-  Cmd+Alt+1–9, Cmd+1–9 and Cmd+Alt+Up/Down switch; other-team mentions show on the
-  header button; the dock badge still counts.
-- Search finds "skin" under Messages and "update" under General.
-- Web build: Settings opens as the overlay, Esc closes it.
-- Keyboard-only: the section list, every control and the team menu are reachable;
-  `scripts/check-accessible-names.py` passes.
-- CI green; integration label not needed.
+Replaced by `sidebar-places-and-switching.md` §6 (servers) and §7 (team tabs).

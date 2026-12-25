@@ -288,16 +288,10 @@ impl MainWindow {
                 if from >= servers.len() || to >= servers.len() {
                     return;
                 }
-                let current = model.current_server().map(|shown| {
-                    let key = servers[shown].key.clone();
-                    let server = servers.remove(from);
-                    servers.insert(to, server);
-                    servers.iter().position(|s| s.key == key).unwrap_or(shown)
-                });
-                if current.is_none() {
-                    let server = servers.remove(from);
-                    servers.insert(to, server);
-                }
+                let shown = model.current_server().map(|at| servers[at].key.clone());
+                let server = servers.remove(from);
+                servers.insert(to, server);
+                let current = shown.and_then(|key| servers.iter().position(|s| s.key == key));
                 model.set_servers(servers, current, cx);
             });
             return;
@@ -520,13 +514,7 @@ impl MainWindow {
         let Some(id) = self.joining.clone() else {
             return;
         };
-        if self
-            .teams_model
-            .read(cx)
-            .teams()
-            .iter()
-            .any(|team| team.id == id)
-        {
+        if self.teams_model.read(cx).team(&id).is_some() {
             self.joining = None;
             self.switch_team(id, window, cx);
         }
@@ -539,13 +527,7 @@ impl MainWindow {
             return;
         }
         let team = self.current_team(cx).and_then(|id| {
-            let teams = self.teams_model.read(cx);
-            let name = teams
-                .teams()
-                .iter()
-                .find(|team| team.id == id)?
-                .name
-                .clone();
+            let name = self.teams_model.read(cx).team(&id)?.name.clone();
             Some((id, name))
         });
         if let Some((id, name)) = team {
@@ -644,15 +626,12 @@ impl MainWindow {
         window: &mut Window,
         cx: &mut Context<Self>,
     ) {
-        let name = self
+        let (name, icon) = self
             .teams_model
             .read(cx)
-            .teams()
-            .iter()
-            .find(|team| team.id == id)
+            .team(&id)
             .map(|team| (team.name.clone(), team.icon))
             .unwrap_or_default();
-        let (name, icon) = name;
         let team = crate::team_settings::TeamSettings {
             id: id.clone(),
             name,

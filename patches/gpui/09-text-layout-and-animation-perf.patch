@@ -117,10 +117,10 @@ index 161bbf3c7f51f4653fab9a106950e1c48d0e3bd5..058897d4df24323ce43792c416fd34fe
                                      if started_loading.elapsed() > LOADING_DELAY
                                          && let Some(loading) = self.style.loading.as_ref()
 diff --git a/crates/gpui/src/text_system/line_layout.rs b/crates/gpui/src/text_system/line_layout.rs
-index 5f586d1a9dde7a48af504c511aed124368e96a0c..b5fdaf0b34d09127a6a01f641c4772213d9e6cc4 100644
+index 5f586d1a9dde7a48af504c511aed124368e96a0c..83625579a55519193fcf873b0f7eb5b3635c427d 100644
 --- a/crates/gpui/src/text_system/line_layout.rs
 +++ b/crates/gpui/src/text_system/line_layout.rs
-@@ -653,17 +653,38 @@ impl WrappedLineLayout {
+@@ -653,17 +653,36 @@ impl WrappedLineLayout {
      }
  }
  
@@ -129,13 +129,11 @@ index 5f586d1a9dde7a48af504c511aed124368e96a0c..b5fdaf0b34d09127a6a01f641c477221
 -fn keep_held_layouts<V>(
 -    cache: &mut FxHashMap<Arc<CacheKey>, Arc<V>>,
 +const MAX_CACHED_LINES: usize = 4096;
-+const MAX_CACHED_WRAPPED_LINES: usize = 4096;
 +
 +fn retain_unused<V>(
 +    retained: &mut FxHashMap<Arc<CacheKey>, (u64, Arc<V>)>,
      unused: &mut FxHashMap<Arc<CacheKey>, Arc<V>>,
 +    frame: u64,
-+    max_entries: usize,
  ) {
 -    unused.retain(|_, layout| Arc::strong_count(layout) > 1);
 -    if unused.len() > cache.len() {
@@ -143,7 +141,7 @@ index 5f586d1a9dde7a48af504c511aed124368e96a0c..b5fdaf0b34d09127a6a01f641c477221
 +    for (key, layout) in unused.drain() {
 +        retained.insert(key, (frame, layout));
 +    }
-+    evict_retained(retained, max_entries);
++    evict_retained(retained, MAX_CACHED_LINES);
 +}
 +
 +fn evict_retained<V>(retained: &mut FxHashMap<Arc<CacheKey>, (u64, Arc<V>)>, max_entries: usize) {
@@ -167,7 +165,7 @@ index 5f586d1a9dde7a48af504c511aed124368e96a0c..b5fdaf0b34d09127a6a01f641c477221
  }
  
  pub(crate) struct LineLayoutCache {
-@@ -672,7 +693,7 @@ pub(crate) struct LineLayoutCache {
+@@ -672,7 +691,7 @@ pub(crate) struct LineLayoutCache {
      platform_text_system: Arc<dyn PlatformTextSystem>,
      /// Advances when [`TextSystem::add_fonts`] successfully changes the font database.
      font_generation: Arc<AtomicUsize>,
@@ -176,7 +174,7 @@ index 5f586d1a9dde7a48af504c511aed124368e96a0c..b5fdaf0b34d09127a6a01f641c477221
      cached_font_generation: AtomicUsize,
  }
  
-@@ -686,6 +707,9 @@ struct WrapScratch {
+@@ -686,6 +705,9 @@ struct WrapScratch {
  struct LineLayoutCacheState {
      previous_frame: FrameCache,
      current_frame: FrameCache,
@@ -186,7 +184,7 @@ index 5f586d1a9dde7a48af504c511aed124368e96a0c..b5fdaf0b34d09127a6a01f641c477221
  }
  
  #[derive(Default)]
-@@ -740,6 +764,7 @@ impl LineLayoutCache {
+@@ -740,6 +762,7 @@ impl LineLayoutCache {
          let LineLayoutCacheState {
              previous_frame,
              current_frame,
@@ -194,7 +192,7 @@ index 5f586d1a9dde7a48af504c511aed124368e96a0c..b5fdaf0b34d09127a6a01f641c477221
          } = &mut *state;
  
          for key in &previous_frame.used_lines[range.start.lines_index..range.end.lines_index] {
-@@ -774,20 +799,27 @@ impl LineLayoutCache {
+@@ -774,20 +797,25 @@ impl LineLayoutCache {
  
      pub fn finish_frame(&self) {
          let _font_generation = self.clear_if_font_generation_changed();
@@ -219,7 +217,6 @@ index 5f586d1a9dde7a48af504c511aed124368e96a0c..b5fdaf0b34d09127a6a01f641c477221
 +            &mut state.retained_wrapped_lines,
 +            &mut state.current_frame.wrapped_lines,
 +            frame,
-+            MAX_CACHED_WRAPPED_LINES,
          );
 -        keep_held_layouts(&mut previous_frame.lines, &mut current_frame.lines);
 -        current_frame.used_lines.clear();
@@ -228,14 +225,13 @@ index 5f586d1a9dde7a48af504c511aed124368e96a0c..b5fdaf0b34d09127a6a01f641c477221
 +            &mut state.retained_lines,
 +            &mut state.current_frame.lines,
 +            frame,
-+            MAX_CACHED_LINES,
 +        );
 +        state.current_frame.used_lines.clear();
 +        state.current_frame.used_wrapped_lines.clear();
      }
  
      #[cfg(test)]
-@@ -824,8 +856,17 @@ impl LineLayoutCache {
+@@ -824,8 +852,17 @@ impl LineLayoutCache {
          drop(state);
  
          let mut state = self.state.borrow_mut();
@@ -255,7 +251,7 @@ index 5f586d1a9dde7a48af504c511aed124368e96a0c..b5fdaf0b34d09127a6a01f641c477221
              state
                  .current_frame
                  .wrapped_lines
-@@ -902,8 +943,15 @@ impl LineLayoutCache {
+@@ -902,8 +939,15 @@ impl LineLayoutCache {
          let LineLayoutCacheState {
              previous_frame,
              current_frame,
@@ -272,7 +268,7 @@ index 5f586d1a9dde7a48af504c511aed124368e96a0c..b5fdaf0b34d09127a6a01f641c477221
              current_frame.lines.insert(key.clone(), layout.clone());
              current_frame.used_lines.push(key);
              layout
-@@ -1109,10 +1157,46 @@ mod tests {
+@@ -1109,10 +1153,46 @@ mod tests {
              text_system.finish_frame();
          }
  
@@ -320,22 +316,15 @@ index 5f586d1a9dde7a48af504c511aed124368e96a0c..b5fdaf0b34d09127a6a01f641c477221
          ShapedGlyph {
              id: GlyphId(0),
 diff --git a/crates/gpui_renderer_wgpu/src/cosmic_text_system.rs b/crates/gpui_renderer_wgpu/src/cosmic_text_system.rs
-index d63da25e3a04d9eeb9129e4bc926dec295f62334..68975f09ac55739502fd8de7fd3cdffba03ee3a9 100644
+index d63da25e3a04d9eeb9129e4bc926dec295f62334..7c6adf9678ab6c1c8eff0bcb2e9d383f6a87cf51 100644
 --- a/crates/gpui_renderer_wgpu/src/cosmic_text_system.rs
 +++ b/crates/gpui_renderer_wgpu/src/cosmic_text_system.rs
-@@ -1088,6 +1088,15 @@ fn compute_run_spans(
+@@ -1078,7 +1078,7 @@ fn compute_run_spans(
+     if run_end <= run_offset {
          return spans;
      }
-     let run_text = &text[run_offset..run_end];
-+    if run_text.is_ascii() && run_text.bytes().all(|byte| covers(primary, byte as char)) {
-+        spans.push(RunSpan {
-+            start: run_offset,
-+            end: run_end,
-+            slot: None,
-+            font_id: primary,
-+        });
-+        return spans;
-+    }
-     let mut span_start = run_offset;
-     let mut span_slot: Option<usize> = None;
-     let mut span_font_id = primary;
+-    if fallback_chain.is_empty() {
++    if fallback_chain.is_empty() || text[run_offset..run_end].is_ascii() {
+         spans.push(RunSpan {
+             start: run_offset,
+             end: run_end,

@@ -38,16 +38,6 @@ impl MainWindow {
         window: &mut Window,
         cx: &mut Context<Self>,
     ) {
-        if !matches!(
-            change,
-            matty_sync::ChangeSet::CommandSuggestions { .. }
-                | matty_sync::ChangeSet::CommandRan { .. }
-                | matty_sync::ChangeSet::Failed(matty_sync::CommandError::Offline {
-                    action: "run command"
-                })
-        ) {
-            return;
-        }
         self.channel
             .update(cx, |view, cx| view.slash_change(change, window, cx));
         self.right_pane

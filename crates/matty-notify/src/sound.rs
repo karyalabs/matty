@@ -143,11 +143,7 @@ impl Sound {
 /// One tone of a chime: its pitch in hertz, and when it starts and how long
 /// it lasts, in seconds.
 #[derive(Clone, Copy, Debug, PartialEq)]
-pub(crate) struct Tone {
-    pub frequency: f32,
-    pub at: f64,
-    pub length: f64,
-}
+pub(crate) struct Tone(pub f32, pub f64, pub f64);
 
 impl Sound {
     /// The chime the web build plays for it with Web Audio, a shape of its
@@ -155,85 +151,23 @@ impl Sound {
     #[cfg_attr(not(target_family = "wasm"), allow(dead_code))]
     pub(crate) fn chime(self) -> &'static [Tone] {
         match self {
-            Sound::Bing => &[Tone {
-                frequency: 1318.5,
-                at: 0.0,
-                length: 0.35,
-            }],
+            Sound::Bing => &[Tone(1318.5, 0.0, 0.35)],
             Sound::Crackle => &[
-                Tone {
-                    frequency: 880.0,
-                    at: 0.0,
-                    length: 0.05,
-                },
-                Tone {
-                    frequency: 1046.5,
-                    at: 0.07,
-                    length: 0.05,
-                },
-                Tone {
-                    frequency: 880.0,
-                    at: 0.14,
-                    length: 0.05,
-                },
+                Tone(880.0, 0.0, 0.05),
+                Tone(1046.5, 0.07, 0.05),
+                Tone(880.0, 0.14, 0.05),
             ],
-            Sound::Down => &[
-                Tone {
-                    frequency: 987.8,
-                    at: 0.0,
-                    length: 0.14,
-                },
-                Tone {
-                    frequency: 659.3,
-                    at: 0.14,
-                    length: 0.25,
-                },
-            ],
-            Sound::Hello => &[
-                Tone {
-                    frequency: 783.99,
-                    at: 0.0,
-                    length: 0.12,
-                },
-                Tone {
-                    frequency: 1046.5,
-                    at: 0.12,
-                    length: 0.3,
-                },
-            ],
+            Sound::Down => &[Tone(987.8, 0.0, 0.14), Tone(659.3, 0.14, 0.25)],
+            Sound::Hello => &[Tone(783.99, 0.0, 0.12), Tone(1046.5, 0.12, 0.3)],
             Sound::Ripple => &[
-                Tone {
-                    frequency: 1046.5,
-                    at: 0.0,
-                    length: 0.12,
-                },
-                Tone {
-                    frequency: 1174.7,
-                    at: 0.08,
-                    length: 0.12,
-                },
-                Tone {
-                    frequency: 1318.5,
-                    at: 0.16,
-                    length: 0.25,
-                },
+                Tone(1046.5, 0.0, 0.12),
+                Tone(1174.7, 0.08, 0.12),
+                Tone(1318.5, 0.16, 0.25),
             ],
             Sound::Upstairs => &[
-                Tone {
-                    frequency: 523.25,
-                    at: 0.0,
-                    length: 0.1,
-                },
-                Tone {
-                    frequency: 659.3,
-                    at: 0.1,
-                    length: 0.1,
-                },
-                Tone {
-                    frequency: 783.99,
-                    at: 0.2,
-                    length: 0.25,
-                },
+                Tone(523.25, 0.0, 0.1),
+                Tone(659.3, 0.1, 0.1),
+                Tone(783.99, 0.2, 0.25),
             ],
         }
     }
@@ -318,18 +252,21 @@ mod tests {
         assert_eq!(Sound::from_prop(Some("Klaxon")), Sound::Bing);
     }
 
+    fn all_differ<T: PartialEq>(all: &[T]) -> bool {
+        (1..all.len()).all(|n| !all[..n].contains(&all[n]))
+    }
+
     #[test]
     fn every_sound_has_its_own_chime_that_fits_in_half_a_second() {
-        let mut chimes: Vec<_> = Sound::ALL.iter().map(|sound| sound.chime()).collect();
+        let chimes: Vec<_> = Sound::ALL.iter().map(|sound| sound.chime()).collect();
         for chime in &chimes {
             assert!(!chime.is_empty());
-            for tone in *chime {
-                assert!(tone.at + tone.length <= 0.5, "{tone:?}");
-                assert!((200.0..2000.0).contains(&tone.frequency), "{tone:?}");
+            for tone @ Tone(frequency, at, length) in *chime {
+                assert!(at + length <= 0.5, "{tone:?}");
+                assert!((200.0..2000.0).contains(frequency), "{tone:?}");
             }
         }
-        chimes.dedup();
-        assert_eq!(chimes.len(), Sound::ALL.len());
+        assert!(all_differ(&chimes));
     }
 
     /// The Mattermost files are the format the platform's players read,
@@ -337,7 +274,7 @@ mod tests {
     #[cfg(any(target_os = "linux", target_os = "macos"))]
     #[test]
     fn every_sound_has_its_own_mattermost_file() {
-        let mut files: Vec<_> = Sound::ALL.iter().map(|s| s.mattermost_file()).collect();
+        let files: Vec<_> = Sound::ALL.iter().map(|s| s.mattermost_file()).collect();
         for file in &files {
             if cfg!(target_os = "linux") {
                 assert!(file.starts_with(b"OggS"));
@@ -346,8 +283,7 @@ mod tests {
             }
             assert!(file.len() < 128 * 1024, "{}", file.len());
         }
-        files.dedup();
-        assert_eq!(files.len(), Sound::ALL.len());
+        assert!(all_differ(&files));
         assert_eq!(
             Sound::Bing.file_name(),
             format!("bing.{}", Sound::EXTENSION)

@@ -12,7 +12,7 @@ use matty_api::ProfilePatch;
 use matty_api::models::ProfileField;
 use serde_json::Value;
 
-use crate::fields::{FocusSoon as _, TextEntity as _};
+use crate::fields::{FocusSoon as _, TextEntity as _, save_on_enter};
 use crate::style::{
     self, TypeStyleExt as _, actions_row, closes, col, ghost_sm, outline, outline_sm, primary, row,
 };
@@ -23,7 +23,7 @@ use crate::ui::{
     avatar::{Avatar, AvatarSize},
     dialog::{DialogHandle, dialog, dialog_description, dialog_popup, dialog_title},
     field::Field,
-    input::{InputEvent, InputState},
+    input::InputState,
     select::{Select, SelectEvent, SelectItem, SelectState},
     theme::UiTheme,
 };
@@ -297,17 +297,8 @@ impl ProfileEditor {
             &inputs.email,
             &inputs.password,
         ]
-        .into_iter()
-        .map(|input| {
-            cx.subscribe_in(input, window, |this, _, event: &InputEvent, window, cx| {
-                match event {
-                    InputEvent::PressEnter { .. } => this.save(window, cx),
-                    // The Save button and the username hint follow the text.
-                    _ => cx.notify(),
-                }
-            })
-        })
-        .collect();
+        .map(|input| save_on_enter(input, Self::save, window, cx))
+        .into();
         Self {
             dialog: DialogHandle::new(false),
             inputs,
@@ -380,13 +371,11 @@ impl ProfileEditor {
                     let input = cx.new(|cx| InputState::new(window, cx));
                     let text = before.as_str().unwrap_or_default().to_string();
                     input.set_text(text, window, cx);
-                    self._attribute_subscriptions.push(cx.subscribe_in(
+                    self._attribute_subscriptions.push(save_on_enter(
                         &input,
+                        Self::save,
                         window,
-                        |this, _, event: &InputEvent, window, cx| match event {
-                            InputEvent::PressEnter { .. } => this.save(window, cx),
-                            _ => cx.notify(),
-                        },
+                        cx,
                     ));
                     AttributeControl::Text(input)
                 }

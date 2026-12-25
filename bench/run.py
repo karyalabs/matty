@@ -67,13 +67,11 @@ class MacDriver:
             print("building the input driver (swiftc)…")
             subprocess.run(["swiftc", "-O", "-o", str(binary), str(src)], check=True)
         self.proc = subprocess.Popen([str(binary)], stdin=subprocess.PIPE, stdout=subprocess.PIPE, text=True, bufsize=1)
-        self.lock = threading.Lock()
 
     def cmd(self, line: str) -> str:
-        with self.lock:
-            self.proc.stdin.write(line + "\n")
-            self.proc.stdin.flush()
-            reply = self.proc.stdout.readline().strip()
+        self.proc.stdin.write(line + "\n")
+        self.proc.stdin.flush()
+        reply = self.proc.stdout.readline().strip()
         if not reply.startswith("ok"):
             raise RuntimeError(f"driver: {line!r} -> {reply!r}")
         return reply[2:].strip()
@@ -101,7 +99,6 @@ class X11Driver:
         self.gc_b = self.win.create_gc(foreground=s.black_pixel)
         self.rect = (0, 0, MARK_W, MARK_H)
         self.value = 0
-        self.lock = threading.Lock()
 
     def _draw(self):
         _, _, w, h = self.rect
@@ -126,85 +123,81 @@ class X11Driver:
         return out.stdout.strip()
 
     def cmd(self, line: str) -> str:
-        with self.lock:
-            words = line.split()
-            if words and words[0].startswith("@"):
-                self.value = int(words[0][1:])
-                self._draw()
-                words = words[1:]
-                if not words:
-                    return str(time.monotonic_ns())
-            op, args = words[0], words[1:]
-            if op in ("key", "char", "type"):
-                self._refocus()
-                # Under Xvfb, Matty sometimes holds keyboard input until the
-                # pointer moves; nudge it after each key (Linux dry runs only).
-                self._nudge = True
-            keymap = {"return": "Return", "escape": "Escape", "down": "Down", "up": "Up", "delete": "BackSpace",
-                      "pageup": "Prior", "pagedown": "Next", "space": "space", "a": "a", "k": "k", "q": "q"}
-            if op == "check":
-                return "ax=1 screen=1"
-            if op == "screen":
-                return f"{self.screen.width_in_pixels} {self.screen.height_in_pixels} 1.0"
-            if op == "markrect":
-                x, y, w, h = map(int, args)
-                self.rect = (x, y, w, h)
-                self.win.configure(x=x, y=y, width=w, height=h, stack_mode=self.X.Above)
-                self.win.map()
-                self.d.sync()
-                time.sleep(0.05)
-                self._draw()
-            elif op == "key":
-                mods = [{"cmd": "ctrl", "alt": "alt", "shift": "shift", "ctrl": "ctrl"}[m]
-                        for m in (args[1].split(",") if len(args) > 1 else [])]
-                self.xdo("key", "+".join([*mods, keymap.get(args[0], args[0])]))
-            elif op == "char":
-                self.xdo("type", " " if args[0] == "space" else args[0])
-            elif op == "type":
-                self.xdo("type", "--delay", args[0], " ".join(args[1:]))
-            elif op == "move":
-                self.xdo("mousemove", args[0], args[1])
-            elif op == "click":
-                self.xdo("mousemove", args[0], args[1], "click", "1")
-            elif op == "scroll":
-                # X has no pixel scrolling: one wheel click per event (about 50px in GPUI).
-                dy, count, interval = int(args[0]), int(args[1]), float(args[2])
-                button = "4" if dy > 0 else "5"
-                start = time.monotonic()
-                for i in range(count):
-                    subprocess.run(["xdotool", "click", button], check=True)
-                    delay = start + (i + 1) * interval / 1000 - time.monotonic()
-                    if delay > 0:
-                        time.sleep(delay)
-            elif op in ("place", "windows"):
-                pid = args[0]
-                ids = self.xdo("search", "--pid", pid).split()
-                if op == "place" and ids:
-                    x, y, w, h = args[1:5]
-                    self.xdo("windowsize", ids[-1], w, h)
-                    self.xdo("windowmove", ids[-1], x, y)
-                    time.sleep(0.2)
-                rects = []
-                for wid in ids:
-                    geo = self.xdo("getwindowgeometry", "--shell", wid)
-                    g = dict(line.split("=") for line in geo.splitlines() if "=" in line)
-                    if int(g["WIDTH"]) > 100:
-                        rects.append(f"{g['X']},{g['Y']},{g['WIDTH']},{g['HEIGHT']}")
-                if op == "place":
-                    return rects[-1].replace(",", " ") if rects else "0 0 0 0"
-                return " ".join(rects)
-            elif op == "front":
-                ids = self.xdo("search", "--pid", args[0]).split()
-                if ids:
-                    self.focus_wid = ids[-1]
-                    self.xdo("windowfocus", ids[-1])
-            elif op == "sleep":
-                time.sleep(float(args[0]) / 1000)
-            if getattr(self, "_nudge", False):
-                self._nudge = False
-                self.xdo("mousemove_relative", "--", "1", "0")
-                self.xdo("mousemove_relative", "--", "-1", "0")
-            return str(time.monotonic_ns())
+        words = line.split()
+        if words and words[0].startswith("@"):
+            self.value = int(words[0][1:])
+            self._draw()
+            words = words[1:]
+            if not words:
+                return str(time.monotonic_ns())
+        op, args = words[0], words[1:]
+        if op in ("key", "char", "type"):
+            self._refocus()
+            # Under Xvfb, Matty sometimes holds keyboard input until the
+            # pointer moves; nudge it after each key (Linux dry runs only).
+            self._nudge = True
+        keymap = {"return": "Return", "escape": "Escape", "down": "Down", "up": "Up", "delete": "BackSpace"}
+        if op == "check":
+            return "ax=1 screen=1"
+        if op == "screen":
+            return f"{self.screen.width_in_pixels} {self.screen.height_in_pixels} 1.0"
+        if op == "markrect":
+            x, y, w, h = map(int, args)
+            self.rect = (x, y, w, h)
+            self.win.configure(x=x, y=y, width=w, height=h, stack_mode=self.X.Above)
+            self.win.map()
+            self.d.sync()
+            time.sleep(0.05)
+            self._draw()
+        elif op == "key":
+            mods = [{"cmd": "ctrl", "alt": "alt", "shift": "shift", "ctrl": "ctrl"}[m]
+                    for m in (args[1].split(",") if len(args) > 1 else [])]
+            self.xdo("key", "+".join([*mods, keymap.get(args[0], args[0])]))
+        elif op == "char":
+            self.xdo("type", " " if args[0] == "space" else args[0])
+        elif op == "type":
+            self.xdo("type", "--delay", args[0], " ".join(args[1:]))
+        elif op == "move":
+            self.xdo("mousemove", args[0], args[1])
+        elif op == "click":
+            self.xdo("mousemove", args[0], args[1], "click", "1")
+        elif op == "scroll":
+            # X has no pixel scrolling: one wheel click per event (about 50px in GPUI).
+            dy, count, interval = int(args[0]), int(args[1]), float(args[2])
+            button = "4" if dy > 0 else "5"
+            start = time.monotonic()
+            for i in range(count):
+                subprocess.run(["xdotool", "click", button], check=True)
+                delay = start + (i + 1) * interval / 1000 - time.monotonic()
+                if delay > 0:
+                    time.sleep(delay)
+        elif op in ("place", "windows"):
+            pid = args[0]
+            ids = self.xdo("search", "--pid", pid).split()
+            if op == "place" and ids:
+                x, y, w, h = args[1:5]
+                self.xdo("windowsize", ids[-1], w, h)
+                self.xdo("windowmove", ids[-1], x, y)
+                time.sleep(0.2)
+            rects = []
+            for wid in ids:
+                geo = self.xdo("getwindowgeometry", "--shell", wid)
+                g = dict(line.split("=") for line in geo.splitlines() if "=" in line)
+                if int(g["WIDTH"]) > 100:
+                    rects.append(f"{g['X']},{g['Y']},{g['WIDTH']},{g['HEIGHT']}")
+            if op == "place":
+                return rects[-1].replace(",", " ") if rects else "0 0 0 0"
+            return " ".join(rects)
+        elif op == "front":
+            ids = self.xdo("search", "--pid", args[0]).split()
+            if ids:
+                self.focus_wid = ids[-1]
+                self.xdo("windowfocus", ids[-1])
+        if getattr(self, "_nudge", False):
+            self._nudge = False
+            self.xdo("mousemove_relative", "--", "1", "0")
+            self.xdo("mousemove_relative", "--", "-1", "0")
+        return str(time.monotonic_ns())
 
     def close(self):
         self.win.destroy()
@@ -545,7 +538,6 @@ class Sampler(threading.Thread):
         self.pid, self.interval = pid, interval
         self.file = open(path, "a")
         self.stop_flag = threading.Event()
-        self.scenario = ""
 
     def run(self):
         while not self.stop_flag.is_set():
@@ -553,7 +545,7 @@ class Sampler(threading.Thread):
             tree = process_tree(self.pid)
             if tree:
                 self.file.write(json.dumps({
-                    "t": t, "scenario": self.scenario, "procs": len(tree),
+                    "t": t, "procs": len(tree),
                     "rss_mb": sum(v[0] for v in tree.values()) / 1024,
                     "cpu_s": sum(v[1] for v in tree.values()),
                     "per_proc": {str(pid): [round(v[0] / 1024, 1), v[1]] for pid, v in tree.items()},
@@ -583,7 +575,6 @@ class Recorder:
     def __init__(self, path: Path, rect: tuple[int, int, int, int], scale: float, fps: int):
         x, y, w, h = rect
         px = [int(round(v * scale)) // 2 * 2 for v in (x, y, w, h)]
-        self.path = path
         if MAC:
             src = ["-f", "avfoundation", "-capture_cursor", "0", "-framerate", str(fps),
                    "-pixel_format", "uyvy422", "-i", f"{avfoundation_screen()}:none"]
@@ -783,14 +774,12 @@ class Session:
         self.sampler: Sampler | None = None
         self.scenario = ""
         self.rect = (WIN_X, WIN_Y, WIN_W, WIN_H)
-        w, h, scale = driver.cmd("screen").split()
-        self.screen = (int(w), int(h))
-        self.scale = float(scale)
+        self.scale = float(driver.cmd("screen").split()[2])
         self.recorder: Recorder | None = None
         self.launches = 0
 
     # Input with a marker.
-    def mark(self, name: str, op: str = "", **extra) -> int:
+    def mark(self, name: str, op: str = "", **extra) -> None:
         self.seq += 1
         t = time.monotonic()
         self.driver.cmd(f"@{self.seq} {op}".strip())
@@ -799,7 +788,6 @@ class Session:
         self.events.write(json.dumps({"seq": self.seq, "t": t, "wall": time.time(), "name": name,
                                       "scenario": self.scenario, **extra}) + "\n")
         self.events.flush()
-        return self.seq
 
     def do(self, op: str) -> None:
         self.driver.cmd(op)
@@ -824,7 +812,6 @@ class Session:
         self.proc = self.app.spawn()
         self.driver.cmd(f"target {self.proc.pid}")
         self.sampler = Sampler(self.proc.pid, self.dir / "samples.jsonl")
-        self.sampler.scenario = self.scenario
         self.sampler.start()
 
     def wait_window(self, limit: float = 60) -> tuple[int, int, int, int]:
@@ -901,8 +888,6 @@ class Session:
         if not scenario.startswith("startup") and self.proc and self.proc.poll() is None:
             self.require_signed_in(scenario)
         self.scenario = scenario
-        if self.sampler:
-            self.sampler.scenario = scenario
         print(f"  [{self.app.key}] {scenario}", flush=True)
         x, y, w, h = self.rect
         region = (x, y, max(w, MARK_W), h + 4 + MARK_H)
@@ -992,11 +977,9 @@ def run_app(app: App, driver, run_dir: Path, server: dict, args) -> None:
             s.begin(f"startup-{i + 1}")
             s.mark("launch")
             s.launch()
-            try:
-                s.wait_window()
-                s.after_launch()
-            finally:
-                s.wait(args.startup_wait)
+            s.wait_window()
+            s.after_launch()
+            s.wait(args.startup_wait)
             s.end()
             s.require_signed_in(f"startup-{i + 1}")
             if i < args.starts - 1:

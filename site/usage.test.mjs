@@ -1,23 +1,8 @@
 import test from "node:test";
 import assert from "node:assert/strict";
-import { registerHooks } from "node:module";
-
-const load = async () => {
-  const hooks = registerHooks({
-    resolve(specifier, context, next) {
-      if (specifier === "cloudflare:workers") {
-        return { url: "data:text/javascript,export class DurableObject {}", shortCircuit: true };
-      }
-      return next(specifier, context);
-    },
-  });
-  const worker = await import("./worker.js");
-  hooks.deregister();
-  return worker;
-};
+import { worker } from "./load-worker.mjs";
 
 test("the usage count takes only the app's query and keeps only flags", async () => {
-  const { default: worker } = await load();
   const added = [];
   const env = { USAGE: { idFromName: () => "all", get: () => ({ add: (day, ping) => added.push(ping) }) } };
   const post = (query, method = "POST", headers = {}) =>
@@ -39,7 +24,6 @@ test("the usage count takes only the app's query and keeps only flags", async ()
 });
 
 test("openings of the web app and the demo are counted, except for browsers that ask not to be", async () => {
-  const { default: worker } = await load();
   const added = [];
   const env = { USAGE: { idFromName: () => "all", get: () => ({ addOpen: (day, page, automated) => added.push([page, automated]) }) } };
   const open = async (page, headers = {}, method = "POST") =>

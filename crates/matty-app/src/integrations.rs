@@ -142,15 +142,7 @@ fn url_problem(url: &str) -> Option<SharedString> {
 /// 3 to 22 lowercase letters, digits, `.`, `-` or `_`, starting with a
 /// letter.
 fn username_problem(username: &str) -> Option<SharedString> {
-    let plain = username
-        .chars()
-        .all(|c| c.is_ascii_lowercase() || c.is_ascii_digit() || matches!(c, '.' | '-' | '_'));
-    let starts = username
-        .chars()
-        .next()
-        .is_some_and(|c| c.is_ascii_lowercase());
-    (!(3..=22).contains(&username.chars().count()) || !plain || !starts)
-        .then(|| t!("integrations-username-invalid"))
+    crate::profile_editor::username_problem(username).map(|_| t!("integrations-username-invalid"))
 }
 
 /// Words or URLs typed into one field, split on commas and spaces.
@@ -273,25 +265,16 @@ impl IntegrationsView {
         let grant_user = input(SharedString::default(), window, cx);
         let grant_password = cx.new(|cx| InputState::new(window, cx).masked(true));
         let audiences = input(t!("integrations-audiences-placeholder"), window, cx);
-        let select =
-            |items: Vec<SelectItem>, first: &str, window: &mut Window, cx: &mut Context<Self>| {
-                let first: SharedString = first.to_owned().into();
-                cx.new(|cx| {
-                    let mut state = SelectState::new(items, window, cx);
-                    if !first.is_empty() {
-                        state.set_value(Some(first), window, cx);
-                    }
-                    state
-                })
-            };
-        let channel = select(Vec::new(), "", window, cx);
-        let out_channel = select(Vec::new(), ANY_CHANNEL, window, cx);
+        let select = |items: Vec<SelectItem>, window: &mut Window, cx: &mut Context<Self>| {
+            cx.new(|cx| SelectState::new(items, window, cx))
+        };
+        let channel = select(Vec::new(), window, cx);
+        let out_channel = select(Vec::new(), window, cx);
         let method = select(
             vec![
                 SelectItem::new("P", "POST"), // i18n-ignore
                 SelectItem::new("G", "GET"),  // i18n-ignore
             ],
-            "P",
             window,
             cx,
         );
@@ -300,7 +283,6 @@ impl IntegrationsView {
                 SelectItem::new("0", t!("integrations-when-first")),
                 SelectItem::new("1", t!("integrations-when-starts")),
             ],
-            "0",
             window,
             cx,
         );
@@ -312,7 +294,6 @@ impl IntegrationsView {
                 ), // i18n-ignore
                 SelectItem::new("application/json", "application/json"), // i18n-ignore
             ],
-            "application/x-www-form-urlencoded",
             window,
             cx,
         );
@@ -321,7 +302,6 @@ impl IntegrationsView {
                 SelectItem::new(CLIENT_CREDENTIALS, t!("integrations-grant-client")),
                 SelectItem::new(PASSWORD_GRANT, t!("integrations-grant-password")),
             ],
-            CLIENT_CREDENTIALS,
             window,
             cx,
         );
@@ -344,18 +324,14 @@ impl IntegrationsView {
             &grant_password,
             &audiences,
         ] {
-            subscriptions.push(cx.subscribe_in(
-                field,
-                window,
-                |this: &mut Self, _, event: &InputEvent, window, cx| {
-                    if matches!(event, InputEvent::PressEnter { .. }) {
-                        this.save(window, cx);
-                    } else {
-                        this.retype();
-                        cx.notify();
-                    }
-                },
-            ));
+            subscriptions.push(cx.subscribe(field, |this, _, event: &InputEvent, cx| {
+                if matches!(event, InputEvent::PressEnter { .. }) {
+                    this.save(cx);
+                } else {
+                    this.retype();
+                    cx.notify();
+                }
+            }));
         }
         for select in [
             &channel,
@@ -567,43 +543,27 @@ impl IntegrationsView {
         ] {
             input.set_text(text, window, cx);
         }
-        let grant = if connection.grant_type == PASSWORD_GRANT {
-            PASSWORD_GRANT
-        } else {
-            CLIENT_CREDENTIALS
-        };
-        Self::set_choice(&self.grant, grant, window, cx);
         self.trusted = app.is_trusted;
         let first = self
             .channels
             .first()
             .map(|(id, _)| id.to_string())
             .unwrap_or_default();
-        let channel = if hook.channel_id.is_empty() {
-            first
-        } else {
-            hook.channel_id.clone()
-        };
-        Self::set_choice(&self.channel, &channel, window, cx);
-        let out_channel = if outgoing.channel_id.is_empty() {
-            ANY_CHANNEL.to_owned()
-        } else {
-            outgoing.channel_id.clone()
-        };
-        Self::set_choice(&self.out_channel, &out_channel, window, cx);
-        let method = if command.method.is_empty() {
-            "P"
-        } else {
-            &command.method
-        };
-        Self::set_choice(&self.method, method, window, cx);
+        for (select, value, default) in [
+            (&self.grant, &connection.grant_type, CLIENT_CREDENTIALS),
+            (&self.channel, &hook.channel_id, &first),
+            (&self.out_channel, &outgoing.channel_id, ANY_CHANNEL),
+            (&self.method, &command.method, "P"),
+            (
+                &self.content_type,
+                &outgoing.content_type,
+                "application/x-www-form-urlencoded",
+            ),
+        ] {
+            let value = if value.is_empty() { default } else { value };
+            Self::set_choice(select, value, window, cx);
+        }
         Self::set_choice(&self.when, &outgoing.trigger_when.to_string(), window, cx);
-        let content_type = if outgoing.content_type.is_empty() {
-            "application/x-www-form-urlencoded"
-        } else {
-            &outgoing.content_type
-        };
-        Self::set_choice(&self.content_type, content_type, window, cx);
         self.autocomplete = command.auto_complete;
         self.editing = id;
         self.check = Check::NotYet;
@@ -726,12 +686,8 @@ impl IntegrationsView {
 
     /// Asks for a new token for the bot with `user_id`.
     fn make_token(&mut self, user_id: String, cx: &mut Context<Self>) {
-        let username = self
-            .loaded
-            .as_ref()
-            .and_then(|loaded| loaded.bots.iter().find(|bot| bot.user_id == user_id))
-            .map(|bot| bot.username.clone())
-            .unwrap_or_default();
+        let loaded = self.loaded.clone().unwrap_or_default();
+        let username = found(&loaded.bots, Some(&user_id), |bot| &bot.user_id).username;
         self.mode = Mode::Saving;
         self.making_token = true;
         self.error = None;
@@ -808,7 +764,7 @@ impl IntegrationsView {
         cx.notify();
     }
 
-    fn save(&mut self, _: &mut Window, cx: &mut Context<Self>) {
+    fn save(&mut self, cx: &mut Context<Self>) {
         if self.mode != Mode::Form {
             return;
         }
@@ -1582,12 +1538,7 @@ impl IntegrationsView {
         let theme = UiTheme::read(cx).clone();
         let loaded = self.loaded.clone().unwrap_or_default();
         if self.kind == Kind::Bots {
-            let username = loaded
-                .bots
-                .iter()
-                .find(|bot| bot.user_id == id)
-                .map(|bot| bot.username.clone())
-                .unwrap_or_default();
+            let username = found(&loaded.bots, Some(id), |bot| &bot.user_id).username;
             let user_id = id.to_owned();
             return col(&theme, 3.)
                 .child(
@@ -1607,21 +1558,11 @@ impl IntegrationsView {
             Kind::Webhooks => (t!("integrations-hook-created"), self.hook_url(id)),
             Kind::Commands => (
                 t!("integrations-command-created"),
-                loaded
-                    .commands
-                    .iter()
-                    .find(|command| command.id == id)
-                    .map(|command| command.token.clone())
-                    .unwrap_or_default(),
+                found(&loaded.commands, Some(id), |command| &command.id).token,
             ),
             Kind::Outgoing => (
                 t!("integrations-outgoing-created"),
-                loaded
-                    .outgoing
-                    .iter()
-                    .find(|hook| hook.id == id)
-                    .map(|hook| hook.token.clone())
-                    .unwrap_or_default(),
+                found(&loaded.outgoing, Some(id), |hook| &hook.id).token,
             ),
         };
         self.secret_view(note, secret, cx)
@@ -1773,22 +1714,17 @@ impl Render for IntegrationsView {
                 .child(t!("integrations-loading"))
                 .into_any_element(),
             Mode::Form | Mode::Saving => self.form(cx),
-            Mode::Created(id) => {
-                let id = id.clone();
-                self.created(&id, cx)
-            }
+            Mode::Created(id) => self.created(id, cx),
             Mode::Secret(token) => {
-                let token = token.clone();
                 let note = if self.kind == Kind::Apps {
                     t!("integrations-secret-created")
                 } else {
                     t!("integrations-token-created")
                 };
-                self.secret_view(note, token, cx)
+                self.secret_view(note, token.clone(), cx)
             }
             Mode::AppMade { id, secret } => {
-                let (id, secret) = (id.clone(), secret.clone());
-                self.secret_view(t!("integrations-app-made", id = id), secret, cx)
+                self.secret_view(t!("integrations-app-made", id = id), secret.clone(), cx)
             }
         };
         let footer = style::row(&theme, 2.);
@@ -1828,7 +1764,7 @@ impl Render for IntegrationsView {
                 .child(
                     primary("integrations.save", t!("integrations-save"))
                         .disabled(self.mode == Mode::Saving)
-                        .on_click(cx.listener(|this, _, window, cx| this.save(window, cx))),
+                        .on_click(cx.listener(|this, _, _, cx| this.save(cx))),
                 ),
             Mode::Created(_) | Mode::Secret(_) | Mode::AppMade { .. } => {
                 footer.child(div().flex_1()).child(
@@ -1873,14 +1809,10 @@ impl Render for IntegrationsView {
             .when(self.mode == Mode::List, |column| {
                 column.child(tabs.on_change(cx.listener(
                     move |this, value: &SharedString, _, cx| {
-                        this.kind = match value.as_ref() {
-                            "commands" => Kind::Commands,
-                            "bots" => Kind::Bots,
-                            "apps" => Kind::Apps,
-                            "connections" => Kind::Connections,
-                            "outgoing" => Kind::Outgoing,
-                            _ => Kind::Webhooks,
-                        };
+                        this.kind = Kind::available(cx)
+                            .into_iter()
+                            .find(|kind| kind.id() == value.as_ref())
+                            .unwrap_or(this.kind);
                         this.confirm_delete = None;
                         this.confirm_secret = None;
                         cx.notify();

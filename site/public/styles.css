@@ -83,10 +83,9 @@ kbd { display: inline-block; min-width: 1.6em; padding: 0 6px; text-align: cente
 .maker { color: var(--fg); padding: 6px 12px 6px 0; border-right: 1px solid var(--line-strong); }
 .maker svg { width: 24px; height: 24px; }
 .brand { display: flex; align-items: center; gap: 10px; color: var(--fg); text-decoration: none; font-weight: 600; font-size: 18px; letter-spacing: -0.01em; }
-.nav nav { display: flex; gap: 4px; }
+.nav nav { display: flex; align-items: center; gap: 4px; }
 .nav nav a { color: var(--muted); text-decoration: none; font-size: 15px; font-weight: 500; padding: 6px 10px; border-radius: 8px; }
 .nav nav a:hover { color: var(--fg); background: var(--sunken); }
-.nav nav { align-items: center; }
 .nav nav a.star { display: inline-flex; align-items: center; gap: 7px; margin-left: 8px; padding: 6px 12px; white-space: nowrap; color: var(--fg); background: var(--surface); border: 1px solid var(--line-strong); }
 .nav nav a.star:hover { background: var(--surface); border-color: var(--faint); }
 .star .i { width: 17px; height: 17px; }
@@ -329,8 +328,7 @@ section { padding: 96px 0; }
 .memory p { color: var(--muted); font-size: clamp(18px, 1.5vw, 21px); line-height: 1.5; margin-top: 20px; max-width: 26em; }
 .cubes { display: none; }
 .staged .cubes { display: inline; }
-.cubes-chart { margin: 0; }
-.cubes-chart { --tall: clamp(300px, 44vw, 620px); }
+.cubes-chart { margin: 0; --tall: clamp(300px, 44vw, 620px); }
 .cubes-chart .solid { height: var(--tall); }
 .squares { width: min(100%, var(--tall)); margin: 0 auto 20px; }
 .squares rect { fill: var(--faint); }

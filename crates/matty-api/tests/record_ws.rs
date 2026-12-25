@@ -15,6 +15,8 @@
 
 #![allow(clippy::unwrap_used)]
 
+mod common;
+
 use std::{
     collections::BTreeMap,
     sync::{Arc, Mutex},
@@ -22,25 +24,13 @@ use std::{
 };
 
 use futures_util::{SinkExt, StreamExt};
-use matty_api::{
-    Client, Credentials, NewPost, PostPatch,
-    models::{Preference, User},
-    ws::WsConnection,
-};
+use matty_api::{Client, NewPost, PostPatch, models::Preference, ws::WsConnection};
 use serde_json::{Value, json};
 use tokio_tungstenite::tungstenite::Message;
 
-type Recorded = Arc<Mutex<BTreeMap<String, Value>>>;
+use common::sign_in;
 
-async fn sign_in(url: &str, login: &str, password: &str) -> (Client, User) {
-    let credentials = Credentials {
-        login_id: login.into(),
-        password: password.into(),
-        ..Default::default()
-    };
-    let signed_in = Client::new(url).unwrap().login(&credentials).await.unwrap();
-    (signed_in.client, signed_in.user)
-}
+type Recorded = Arc<Mutex<BTreeMap<String, Value>>>;
 
 /// Opens a raw WebSocket as `token`'s user and records every event frame
 /// exactly as the server sent it, keeping, per event name, the one with the
@@ -447,7 +437,19 @@ async fn record_ws_fixtures() {
         .await;
 
     // Custom emoji (multipart) and config.
-    upload_emoji(&url, &password, &admin_user.id, &format!("ws_{suffix}")).await;
+    // A 1x1 PNG.
+    const PNG: &[u8] = &[
+        0x89, 0x50, 0x4e, 0x47, 0x0d, 0x0a, 0x1a, 0x0a, 0x00, 0x00, 0x00, 0x0d, 0x49, 0x48, 0x44,
+        0x52, 0x00, 0x00, 0x00, 0x01, 0x00, 0x00, 0x00, 0x01, 0x08, 0x02, 0x00, 0x00, 0x00, 0x90,
+        0x77, 0x53, 0xde, 0x00, 0x00, 0x00, 0x0c, 0x49, 0x44, 0x41, 0x54, 0x08, 0xd7, 0x63, 0xf8,
+        0xcf, 0xc0, 0x00, 0x00, 0x03, 0x01, 0x01, 0x00, 0x18, 0xdd, 0x8d, 0xb0, 0x00, 0x00, 0x00,
+        0x00, 0x49, 0x45, 0x4e, 0x44, 0xae, 0x42, 0x60, 0x82,
+    ];
+    let name = format!("ws_{suffix}");
+    admin
+        .create_emoji(&admin_user.id, &name, PNG.to_vec(), "e.png".into())
+        .await
+        .unwrap();
     let mut config = rest(&admin, "GET", "config", json!(null)).await;
     let enabled = config["ServiceSettings"]["EnableGifPicker"]
         .as_bool()
@@ -471,44 +473,6 @@ async fn record_ws_fixtures() {
         std::fs::write(format!("{dir}/{name}.json"), text + "\n").unwrap();
     }
     eprintln!("recorded: {:?}", events.keys().collect::<Vec<_>>());
-}
-
-/// `POST emoji` is multipart, which the client does not speak, so this uses
-/// reqwest directly with its own admin session.
-async fn upload_emoji(url: &str, password: &str, creator: &str, name: &str) {
-    // A 1x1 PNG.
-    const PNG: &[u8] = &[
-        0x89, 0x50, 0x4e, 0x47, 0x0d, 0x0a, 0x1a, 0x0a, 0x00, 0x00, 0x00, 0x0d, 0x49, 0x48, 0x44,
-        0x52, 0x00, 0x00, 0x00, 0x01, 0x00, 0x00, 0x00, 0x01, 0x08, 0x02, 0x00, 0x00, 0x00, 0x90,
-        0x77, 0x53, 0xde, 0x00, 0x00, 0x00, 0x0c, 0x49, 0x44, 0x41, 0x54, 0x08, 0xd7, 0x63, 0xf8,
-        0xcf, 0xc0, 0x00, 0x00, 0x03, 0x01, 0x01, 0x00, 0x18, 0xdd, 0x8d, 0xb0, 0x00, 0x00, 0x00,
-        0x00, 0x49, 0x45, 0x4e, 0x44, 0xae, 0x42, 0x60, 0x82,
-    ];
-    let boundary = "mattyboundary";
-    let meta = json!({"creator_id": creator, "name": name}).to_string();
-    let mut body = format!(
-        "--{boundary}\r\nContent-Disposition: form-data; name=\"emoji\"\r\n\r\n{meta}\r\n--{boundary}\r\nContent-Disposition: form-data; name=\"image\"; filename=\"e.png\"\r\nContent-Type: image/png\r\n\r\n"
-    )
-    .into_bytes();
-    body.extend_from_slice(PNG);
-    body.extend_from_slice(format!("\r\n--{boundary}--\r\n").as_bytes());
-    let token = session_token(url, "admin", password).await;
-    let response = reqwest::Client::new()
-        .post(format!("{url}/api/v4/emoji"))
-        .header("Authorization", format!("Bearer {token}"))
-        .header(
-            "Content-Type",
-            format!("multipart/form-data; boundary={boundary}"),
-        )
-        .body(body)
-        .send()
-        .await
-        .unwrap();
-    assert!(
-        response.status().is_success(),
-        "{}",
-        response.text().await.unwrap()
-    );
 }
 
 /// A token from a separate session (the client keeps its own private).

@@ -218,12 +218,10 @@ pub fn scan(cx: &mut App, done: impl FnOnce(&mut App) + 'static) {
             })
             .await;
         cx.update(|cx| {
-            if cx.has_global::<Families>() {
-                let families = cx.global_mut::<Families>();
-                families.names = names;
-                families.mono = Some(mono);
-                families.scanning = false;
-            }
+            let families = cx.global_mut::<Families>();
+            families.names = names;
+            families.mono = Some(mono);
+            families.scanning = false;
             done(cx);
         });
     })

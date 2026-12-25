@@ -8,7 +8,7 @@
 //!
 //! `scripts/demo/run` runs the whole pipeline: dev server, seed, snapshot.
 
-use std::collections::{BTreeMap, BTreeSet};
+use std::collections::BTreeSet;
 use std::error::Error;
 use std::path::{Path, PathBuf};
 use std::time::{Duration, SystemTime, UNIX_EPOCH};
@@ -74,13 +74,11 @@ fn main() -> Result<()> {
 struct Seen {
     teams: BTreeSet<String>,
     channels: BTreeSet<String>,
-    /// Users by id, with their picture's update time.
-    users: BTreeMap<String, i64>,
+    users: BTreeSet<String>,
     /// Thread roots with replies.
     roots: BTreeSet<String>,
     /// Image file ids.
     images: BTreeSet<String>,
-    me: Option<matty_api::models::User>,
 }
 
 impl Seen {
@@ -92,7 +90,7 @@ impl Seen {
                     for channel in section.channels.iter() {
                         self.channels.insert(channel.id.clone());
                         if let Some(user) = &channel.dm_user {
-                            self.users.insert(user.id.clone(), user.last_picture_update);
+                            self.users.insert(user.id.clone());
                         }
                     }
                 }
@@ -103,10 +101,9 @@ impl Seen {
             }
             ChangeSet::Users(users) => {
                 for user in users.iter() {
-                    self.users.insert(user.id.clone(), user.last_picture_update);
+                    self.users.insert(user.id.clone());
                 }
             }
-            ChangeSet::Me(user) => self.me = Some((**user).clone()),
             _ => {}
         }
     }
@@ -122,7 +119,7 @@ impl Seen {
                 }
             }
             for user in &post.participants {
-                self.users.insert(user.id.clone(), user.last_picture_update);
+                self.users.insert(user.id.clone());
             }
         }
     }
@@ -240,7 +237,7 @@ async fn snapshot(args: Args) -> Result<()> {
     let pictures = [
         (
             Picture::Avatar,
-            seen.users.keys().cloned().collect::<Vec<_>>(),
+            seen.users.iter().cloned().collect::<Vec<_>>(),
         ),
         (Picture::Emoji, ids(&database, "SELECT id FROM emoji")?),
         (Picture::TeamIcon, seen.teams.iter().cloned().collect()),

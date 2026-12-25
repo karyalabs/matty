@@ -321,6 +321,14 @@ impl Slash {
         self.line.as_deref()
     }
 
+    /// What the server has suggested for `line`.
+    fn answers(&self, line: &str) -> &[CommandSuggestion] {
+        self.server
+            .get(line)
+            .and_then(Option::as_deref)
+            .unwrap_or_default()
+    }
+
     /// The server's suggestions for the command line, each the whole line
     /// it completes to; one that would leave the line as it is is left out.
     pub fn line_suggestions(&self) -> Vec<ComposerSuggestion> {
@@ -329,24 +337,13 @@ impl Slash {
         };
         let typed = line.trim_end();
         let mut rows: Vec<ComposerSuggestion> = self
-            .server
-            .get(line)
-            .cloned()
-            .flatten()
-            .unwrap_or_default()
-            .into_iter()
+            .answers(line)
+            .iter()
             .filter(|found| {
                 let complete = found.complete.trim_end();
                 !complete.is_empty() && format!("/{complete}") != typed
             })
-            .map(|found| {
-                row(
-                    format!("/{}", found.complete.trim_end()),
-                    &found.hint,
-                    &found.description,
-                    LucideIcon::CornerDownRight,
-                )
-            })
+            .map(argument_row)
             .collect();
         rows.dedup_by(|a, b| a.value == b.value);
         rows.truncate(LIMIT);
@@ -417,14 +414,7 @@ impl Slash {
                 )
             })
             .collect();
-        let server = |line: String| {
-            self.server
-                .get(&line)
-                .cloned()
-                .flatten()
-                .unwrap_or_default()
-        };
-        for found in server(format!("/{query}")) {
+        for found in self.answers(&format!("/{query}")) {
             let name = found.complete.trim().to_owned();
             if name.is_empty() || name.contains(char::is_whitespace) {
                 continue;
@@ -443,17 +433,11 @@ impl Slash {
         let rows = names.into_iter().map(|(name, hint, description)| {
             row(format!("/{name}"), &hint, &description, LucideIcon::Slash)
         });
-        let arguments = server(format!("/{query} "))
-            .into_iter()
+        let arguments = self
+            .answers(&format!("/{query} "))
+            .iter()
             .filter(|found| !found.complete.trim().is_empty())
-            .map(|found| {
-                row(
-                    format!("/{}", found.complete.trim_end()),
-                    &found.hint,
-                    &found.description,
-                    LucideIcon::CornerDownRight,
-                )
-            });
+            .map(argument_row);
         let mut rows: Vec<ComposerSuggestion> = rows.chain(arguments).collect();
         rows.dedup_by(|a, b| a.value == b.value);
         rows.truncate(LIMIT);
@@ -544,6 +528,15 @@ fn row(value: String, hint: &str, description: &str, icon: LucideIcon) -> Compos
         Some(detail) => row.description(detail),
         None => row,
     }
+}
+
+fn argument_row(found: &CommandSuggestion) -> ComposerSuggestion {
+    row(
+        format!("/{}", found.complete.trim_end()),
+        &found.hint,
+        &found.description,
+        LucideIcon::CornerDownRight,
+    )
 }
 
 /// What a change set means for a view showing `channel_id`, in the thread
@@ -689,10 +682,8 @@ mod tests {
     fn suggestion(complete: &str, hint: &str, description: &str) -> CommandSuggestion {
         CommandSuggestion {
             complete: complete.into(),
-            suggestion: complete.rsplit(' ').next().unwrap_or_default().into(),
             hint: hint.into(),
             description: description.into(),
-            icon_data: String::new(),
         }
     }
 
@@ -712,10 +703,6 @@ mod tests {
                 command.trigger
             );
         }
-        assert_eq!(
-            BUILTINS[0].description().as_ref(),
-            "Set your status to away"
-        );
     }
 
     #[test]

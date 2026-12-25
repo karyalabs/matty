@@ -1,5 +1,5 @@
 diff --git a/crates/gpui/src/elements/text.rs b/crates/gpui/src/elements/text.rs
-index 0a6e8b8f7a1777386ef5c83346052875738ed10a..988eb89087064667e853864b29cae29c59a06f72 100644
+index 0a6e8b8f7a1777386ef5c83346052875738ed10a..26c54bff9c914b50f4d351ca2139ad7b1f28d37f 100644
 --- a/crates/gpui/src/elements/text.rs
 +++ b/crates/gpui/src/elements/text.rs
 @@ -707,13 +707,12 @@ impl TextMeasure {
@@ -18,7 +18,7 @@ index 0a6e8b8f7a1777386ef5c83346052875738ed10a..988eb89087064667e853864b29cae29c
                  line_wrapper.truncate_wrapped_line(
                      text.clone(),
                      wrap_width,
-@@ -722,29 +721,44 @@ impl TextMeasure {
+@@ -722,29 +721,35 @@ impl TextMeasure {
                      &runs,
                      truncate_from,
                  )
@@ -49,20 +49,11 @@ index 0a6e8b8f7a1777386ef5c83346052875738ed10a..988eb89087064667e853864b29cae29c
 +                let approx_width = f32::from(font_size) * (text.len() as f32);
 +                let clearly_overflows = ascii_single_line
 +                    && approx_width * 0.45 > f32::from(truncate_width) * 1.25;
-+                if clearly_overflows {
-+                    let mut line_wrapper =
-+                        cx.text_system().line_wrapper(text_style.font(), font_size);
-+                    line_wrapper.truncate_line(
-+                        text.clone(),
-+                        truncate_width,
-+                        &truncation_affix,
-+                        &runs,
-+                        truncate_from,
-+                    )
-+                } else if let Some(unclipped) = window
-+                    .text_system()
-+                    .shape_text(text.clone(), font_size, &runs, None, None)
-+                    .log_err()
++                if !clearly_overflows
++                    && let Some(unclipped) = window
++                        .text_system()
++                        .shape_text(text.clone(), font_size, &runs, None, None)
++                        .log_err()
 +                    && unclipped
 +                        .iter()
 +                        .all(|line| line.size(line_height).width <= truncate_width)
@@ -85,7 +76,7 @@ index 0a6e8b8f7a1777386ef5c83346052875738ed10a..988eb89087064667e853864b29cae29c
              }
          } else {
              (text.clone(), Cow::Borrowed(runs.as_slice()))
-@@ -752,18 +766,22 @@ impl TextMeasure {
+@@ -752,18 +757,22 @@ impl TextMeasure {
          let len = text.len();
  
          // Text that fails to shape is measured as empty.
@@ -121,7 +112,7 @@ index 0a6e8b8f7a1777386ef5c83346052875738ed10a..988eb89087064667e853864b29cae29c
          let mut size: Size<Pixels> = Size::default();
          for line in &lines {
 diff --git a/crates/gpui/src/text_system.rs b/crates/gpui/src/text_system.rs
-index b42d7622f4ebbc8026f083a4bc2a198fbfb83e46..df667cbcd4005d98a3b0d031bffd4b2f876edd52 100644
+index b42d7622f4ebbc8026f083a4bc2a198fbfb83e46..82552cc04138a795a8fd194cc9b5b67e976321ed 100644
 --- a/crates/gpui/src/text_system.rs
 +++ b/crates/gpui/src/text_system.rs
 @@ -840,18 +840,18 @@ impl WindowTextSystem {
@@ -163,7 +154,7 @@ index b42d7622f4ebbc8026f083a4bc2a198fbfb83e46..df667cbcd4005d98a3b0d031bffd4b2f
 -                max_wrap_lines.map(|max| max.saturating_sub(wrapped_lines)),
 -            );
 +            let (line_text, layout) = if let Some(owned) = owned_text {
-+                let (_, layout) = self.line_layout_cache.layout_wrapped_line_with_text(
++                let (_, layout) = self.line_layout_cache.layout_wrapped_line(
 +                    &owned,
 +                    font_size,
 +                    &font_runs,
@@ -172,7 +163,7 @@ index b42d7622f4ebbc8026f083a4bc2a198fbfb83e46..df667cbcd4005d98a3b0d031bffd4b2f
 +                );
 +                (owned, layout)
 +            } else {
-+                self.line_layout_cache.layout_wrapped_line_with_text(
++                self.line_layout_cache.layout_wrapped_line(
 +                    line_text,
 +                    font_size,
 +                    &font_runs,
@@ -183,7 +174,7 @@ index b42d7622f4ebbc8026f083a4bc2a198fbfb83e46..df667cbcd4005d98a3b0d031bffd4b2f
              wrapped_lines += layout.wrap_boundaries.len();
  
              lines.push(WrappedLine {
-@@ -919,33 +930,74 @@ impl WindowTextSystem {
+@@ -919,33 +930,17 @@ impl WindowTextSystem {
  
          let mut split_lines = text.split('\n');
  
@@ -218,95 +209,24 @@ index b42d7622f4ebbc8026f083a4bc2a198fbfb83e46..df667cbcd4005d98a3b0d031bffd4b2f
          } else {
 -            let end = text.len();
 -            process_line(text, 0, end);
-+            let line_len = text.len();
-+            font_runs.clear();
-+            let mut decoration_runs = <Vec<DecorationRun>>::new();
-+            let mut remaining = line_len;
-+            while remaining > 0 {
-+                let Some(run) = runs.peek_mut() else {
-+                    log::warn!("`TextRun`s do not cover the entire to be shaped text");
-+                    break;
-+                };
-+                let run_len_within_line = cmp::min(remaining, run.len);
-+                let decoration_changed = if let Some(last_run) = decoration_runs.last_mut()
-+                    && last_run.color == run.color
-+                    && last_run.underline == run.underline
-+                    && last_run.strikethrough == run.strikethrough
-+                    && last_run.background_color == run.background_color
-+                {
-+                    last_run.len += run_len_within_line as u32;
-+                    false
-+                } else {
-+                    decoration_runs.push(DecorationRun {
-+                        len: run_len_within_line as u32,
-+                        color: run.color,
-+                        background_color: run.background_color,
-+                        underline: run.underline,
-+                        strikethrough: run.strikethrough,
-+                    });
-+                    true
-+                };
-+                let font_id = self.resolve_font(&run.font);
-+                if let Some(font_run) = font_runs.last_mut()
-+                    && font_id == font_run.font_id
-+                    && !decoration_changed
-+                {
-+                    font_run.len += run_len_within_line;
-+                } else {
-+                    font_runs.push(FontRun {
-+                        len: run_len_within_line,
-+                        font_id,
-+                    });
-+                }
-+                run.len -= run_len_within_line;
-+                if run.len == 0 {
-+                    runs.next();
-+                }
-+                remaining -= run_len_within_line;
-+            }
-+            let layout = self.line_layout_cache.layout_wrapped_line(
-+                &text,
-+                font_size,
-+                &font_runs,
-+                wrap_width,
-+                max_wrap_lines,
-+            );
-+            lines.push(WrappedLine {
-+                layout,
-+                decoration_runs,
-+                text,
-+            });
++            process_line(&text, Some(text.clone()));
          }
  
          self.font_runs_buffer.set(font_runs);
 diff --git a/crates/gpui/src/text_system/line_layout.rs b/crates/gpui/src/text_system/line_layout.rs
-index 8040ca8d8783864ddb0997f8b0bcbb5f5ecf4c98..f2e478728269e38409410ba89b240f758af7cc42 100644
+index 43c5bff2ce976ffece389fbab310f876f481d300..bd993fb48fe3de4fb7015e744e9b670722de3ae4 100644
 --- a/crates/gpui/src/text_system/line_layout.rs
 +++ b/crates/gpui/src/text_system/line_layout.rs
-@@ -848,6 +848,22 @@ impl LineLayoutCache {
+@@ -843,7 +843,7 @@ impl LineLayoutCache {
+         runs: &[FontRun],
          wrap_width: Option<Pixels>,
          max_lines: Option<usize>,
-     ) -> Arc<WrappedLineLayout>
-+    where
-+        Text: AsRef<str>,
-+        SharedString: From<Text>,
-+    {
-+        self.layout_wrapped_line_with_text(text, font_size, runs, wrap_width, max_lines)
-+            .1
-+    }
-+
-+    pub(crate) fn layout_wrapped_line_with_text<Text>(
-+        &self,
-+        text: Text,
-+        font_size: Pixels,
-+        runs: &[FontRun],
-+        wrap_width: Option<Pixels>,
-+        max_lines: Option<usize>,
+-    ) -> Arc<WrappedLineLayout>
 +    ) -> (SharedString, Arc<WrappedLineLayout>)
      where
          Text: AsRef<str>,
          SharedString: From<Text>,
-@@ -863,8 +879,8 @@ impl LineLayoutCache {
+@@ -859,8 +859,8 @@ impl LineLayoutCache {
          } as &dyn AsCacheKeyRef;
  
          let state = self.state.borrow();
@@ -317,7 +237,7 @@ index 8040ca8d8783864ddb0997f8b0bcbb5f5ecf4c98..f2e478728269e38409410ba89b240f75
          }
          drop(state);
  
-@@ -880,12 +896,13 @@ impl LineLayoutCache {
+@@ -876,12 +876,13 @@ impl LineLayoutCache {
                      .map(|(key, (_, layout))| (key, layout))
              });
          if let Some((key, layout)) = cached_entry {
@@ -332,7 +252,7 @@ index 8040ca8d8783864ddb0997f8b0bcbb5f5ecf4c98..f2e478728269e38409410ba89b240f75
          } else {
              drop(state);
              let text = SharedString::from(text);
-@@ -906,7 +923,7 @@ impl LineLayoutCache {
+@@ -902,7 +903,7 @@ impl LineLayoutCache {
                  wrap_width,
              });
              let key = Arc::new(CacheKey {
@@ -341,7 +261,7 @@ index 8040ca8d8783864ddb0997f8b0bcbb5f5ecf4c98..f2e478728269e38409410ba89b240f75
                  font_size,
                  runs: SmallVec::from(runs),
                  wrap_width,
-@@ -921,7 +938,7 @@ impl LineLayoutCache {
+@@ -917,7 +918,7 @@ impl LineLayoutCache {
                  .insert(key.clone(), layout.clone());
              state.current_frame.used_wrapped_lines.push(key);
  
@@ -350,8 +270,35 @@ index 8040ca8d8783864ddb0997f8b0bcbb5f5ecf4c98..f2e478728269e38409410ba89b240f75
          }
      }
  
+@@ -1454,11 +1455,11 @@ mod tests {
+         }];
+ 
+         let cold_cache = LineLayoutCache::new(Arc::new(NoopTextSystem::new()), Arc::default());
+-        let cold = cold_cache.layout_wrapped_line("ab", px(0.), &runs, Some(px(0.)), None);
++        let (_, cold) = cold_cache.layout_wrapped_line("ab", px(0.), &runs, Some(px(0.)), None);
+ 
+         let warm_cache = LineLayoutCache::new(Arc::new(NoopTextSystem::new()), Arc::default());
+         warm_cache.layout_wrapped_line("ab", px(0.), &runs, Some(-px(0.)), None);
+-        let warm = warm_cache.layout_wrapped_line("ab", px(0.), &runs, Some(px(0.)), None);
++        let (_, warm) = warm_cache.layout_wrapped_line("ab", px(0.), &runs, Some(px(0.)), None);
+ 
+         assert_eq!(warm.wrap_boundaries, cold.wrap_boundaries);
+     }
+@@ -1472,10 +1473,10 @@ mod tests {
+         }];
+         let cache = LineLayoutCache::new(Arc::new(NoopTextSystem::new()), Arc::default());
+ 
+-        let unclamped = cache.layout_wrapped_line(text, px(14.), &runs, Some(px(50.)), None);
++        let (_, unclamped) = cache.layout_wrapped_line(text, px(14.), &runs, Some(px(50.)), None);
+         assert!(unclamped.wrap_boundaries.len() > 1);
+ 
+-        let clamped = cache.layout_wrapped_line(text, px(14.), &runs, Some(px(50.)), Some(1));
++        let (_, clamped) = cache.layout_wrapped_line(text, px(14.), &runs, Some(px(50.)), Some(1));
+         assert!(clamped.wrap_boundaries.is_empty());
+     }
+ }
 diff --git a/crates/gpui_renderer_wgpu/src/cosmic_text_system.rs b/crates/gpui_renderer_wgpu/src/cosmic_text_system.rs
-index 68975f09ac55739502fd8de7fd3cdffba03ee3a9..ccb10eef9d5ccde1e0af71f17a1e3d6bca2c76e0 100644
+index 7c6adf9678ab6c1c8eff0bcb2e9d383f6a87cf51..20a5982a5ee20358081cc189d7f2fbc63d9c5069 100644
 --- a/crates/gpui_renderer_wgpu/src/cosmic_text_system.rs
 +++ b/crates/gpui_renderer_wgpu/src/cosmic_text_system.rs
 @@ -63,6 +63,7 @@ struct CosmicTextSystemState {
@@ -366,61 +313,33 @@ index 68975f09ac55739502fd8de7fd3cdffba03ee3a9..ccb10eef9d5ccde1e0af71f17a1e3d6b
      missing_glyph_sink: Option<Arc<dyn MissingGlyphSink>>,
  }
  
-+const MAX_NON_ASCII_COVERAGE_CACHE: usize = 4096;
++const MAX_COVERAGE_CACHE: usize = 4096;
 +
  struct LoadedFont {
      font: Arc<CosmicTextFont>,
      features: CosmicFontFeatures,
-@@ -77,6 +80,48 @@ struct LoadedFont {
+@@ -77,6 +80,20 @@ struct LoadedFont {
      /// resolved at load time so `layout_line` shares one chain across faces.
      /// `Arc` keeps clone cheap on the per-run hot path.
      user_fallback_chain: Arc<[(FontId, SharedString)]>,
-+    ascii_coverage: [u64; 2],
-+    non_ascii_coverage: FxHashMap<char, bool>,
++    coverage: FxHashMap<char, bool>,
 +}
 +
 +impl LoadedFont {
-+    fn new(
-+        font: Arc<CosmicTextFont>,
-+        features: CosmicFontFeatures,
-+        has_color_glyphs: bool,
-+        user_fallback_chain: Arc<[(FontId, SharedString)]>,
-+    ) -> Self {
-+        let mut ascii_coverage = [0u64; 2];
-+        let charmap = font.as_swash().charmap();
-+        for byte in 0u8..128 {
-+            if charmap.map(byte as char) != 0 {
-+                ascii_coverage[(byte / 64) as usize] |= 1u64 << (byte % 64);
-+            }
-+        }
-+        Self {
-+            font,
-+            features,
-+            has_color_glyphs,
-+            user_fallback_chain,
-+            ascii_coverage,
-+            non_ascii_coverage: FxHashMap::default(),
-+        }
-+    }
-+
 +    fn covers(&mut self, ch: char) -> bool {
-+        let code = ch as u32;
-+        if code < 128 {
-+            return (self.ascii_coverage[(code / 64) as usize] & (1u64 << (code % 64))) != 0;
-+        }
-+        if let Some(&covered) = self.non_ascii_coverage.get(&ch) {
++        if let Some(&covered) = self.coverage.get(&ch) {
 +            return covered;
 +        }
 +        let covered = self.font.as_swash().charmap().map(ch) != 0;
-+        if self.non_ascii_coverage.len() < MAX_NON_ASCII_COVERAGE_CACHE {
-+            self.non_ascii_coverage.insert(ch, covered);
++        if self.coverage.len() < MAX_COVERAGE_CACHE {
++            self.coverage.insert(ch, covered);
 +        }
 +        covered
 +    }
  }
  
  struct FontMatchProperties {
-@@ -147,6 +192,7 @@ impl CosmicTextSystem {
+@@ -147,6 +164,7 @@ impl CosmicTextSystem {
              pending_glyph_images: FxHashMap::default(),
              loaded_fonts: Vec::new(),
              loaded_font_ids_by_key: FxHashMap::default(),
@@ -428,7 +347,7 @@ index 68975f09ac55739502fd8de7fd3cdffba03ee3a9..ccb10eef9d5ccde1e0af71f17a1e3d6b
              font_ids_by_family_cache: FxHashMap::default(),
              system_font_fallback: system_font_fallback.to_string(),
              missing_glyph_sink: None,
-@@ -166,6 +212,7 @@ impl CosmicTextSystem {
+@@ -166,6 +184,7 @@ impl CosmicTextSystem {
              pending_glyph_images: FxHashMap::default(),
              loaded_fonts: Vec::new(),
              loaded_font_ids_by_key: FxHashMap::default(),
@@ -436,21 +355,12 @@ index 68975f09ac55739502fd8de7fd3cdffba03ee3a9..ccb10eef9d5ccde1e0af71f17a1e3d6b
              font_ids_by_family_cache: FxHashMap::default(),
              system_font_fallback: system_font_fallback.to_string(),
              missing_glyph_sink: None,
-@@ -458,13 +505,16 @@ impl CosmicTextSystemState {
- 
-             let font_id = FontId(self.loaded_fonts.len());
-             loaded_font_ids.push(font_id);
--            self.loaded_fonts.push(LoadedFont {
-+            self.loaded_fonts.push(LoadedFont::new(
-                 font,
--                features: cosmic_features.clone(),
--                has_color_glyphs: has_color_glyphs(self.font_system.db(), database_id),
--                user_fallback_chain: Arc::clone(&user_fallback_chain),
--            });
-+                cosmic_features.clone(),
-+                has_color_glyphs(self.font_system.db(), database_id),
-+                Arc::clone(&user_fallback_chain),
-+            ));
+@@ -463,8 +482,12 @@ impl CosmicTextSystemState {
+                 features: cosmic_features.clone(),
+                 has_color_glyphs: has_color_glyphs(self.font_system.db(), database_id),
+                 user_fallback_chain: Arc::clone(&user_fallback_chain),
++                coverage: FxHashMap::default(),
+             });
              self.loaded_font_ids_by_key.insert(key, font_id);
 +            self.loaded_font_ids_by_cosmic_id
 +                .entry(database_id)
@@ -458,7 +368,7 @@ index 68975f09ac55739502fd8de7fd3cdffba03ee3a9..ccb10eef9d5ccde1e0af71f17a1e3d6b
          }
  
          Ok(loaded_font_ids)
-@@ -591,24 +641,23 @@ impl CosmicTextSystemState {
+@@ -591,12 +614,8 @@ impl CosmicTextSystemState {
      /// current use of this field is for the *input* of `layout_line`, and so it's fine to use
      /// `font_id_for_cosmic_id` when computing the *output* of `layout_line`.
      fn font_id_for_cosmic_id(&mut self, id: cosmic_text::fontdb::ID) -> Result<FontId> {
@@ -473,27 +383,19 @@ index 68975f09ac55739502fd8de7fd3cdffba03ee3a9..ccb10eef9d5ccde1e0af71f17a1e3d6b
          } else {
              let font = self
                  .font_system
-                 .get_font(id, cosmic_text::Weight::NORMAL)
-                 .context("failed to get fallback font from cosmic-text font system")?;
-             let font_id = FontId(self.loaded_fonts.len());
--            self.loaded_fonts.push(LoadedFont {
-+            self.loaded_fonts.push(LoadedFont::new(
-                 font,
--                features: CosmicFontFeatures::new(),
--                has_color_glyphs: has_color_glyphs(self.font_system.db(), id),
--                user_fallback_chain: Arc::from(Vec::new()),
--            });
-+                CosmicFontFeatures::new(),
-+                has_color_glyphs(self.font_system.db(), id),
-+                Arc::from(Vec::new()),
-+            ));
+@@ -608,7 +627,11 @@ impl CosmicTextSystemState {
+                 features: CosmicFontFeatures::new(),
+                 has_color_glyphs: has_color_glyphs(self.font_system.db(), id),
+                 user_fallback_chain: Arc::from(Vec::new()),
++                coverage: FxHashMap::default(),
+             });
 +            self.loaded_font_ids_by_cosmic_id
 +                .entry(id)
 +                .or_insert(font_id);
  
              Ok(font_id)
          }
-@@ -736,20 +785,26 @@ impl CosmicTextSystemState {
+@@ -736,20 +759,26 @@ impl CosmicTextSystemState {
                  });
                  spans
              } else {
@@ -528,7 +430,7 @@ index 68975f09ac55739502fd8de7fd3cdffba03ee3a9..ccb10eef9d5ccde1e0af71f17a1e3d6b
                      &is_emoji_font,
                  )
              };
-@@ -1070,7 +1125,7 @@ fn compute_run_spans(
+@@ -1070,7 +1099,7 @@ fn compute_run_spans(
      run_len: usize,
      primary: FontId,
      fallback_chain: &[(FontId, SharedString)],
@@ -537,7 +439,7 @@ index 68975f09ac55739502fd8de7fd3cdffba03ee3a9..ccb10eef9d5ccde1e0af71f17a1e3d6b
      is_emoji_font: &impl Fn(FontId) -> bool,
  ) -> SmallVec<[RunSpan; 4]> {
      let mut spans = SmallVec::new();
-@@ -1149,7 +1204,7 @@ fn emoji_slot(
+@@ -1140,7 +1169,7 @@ fn emoji_slot(
      grapheme: &str,
      ch: char,
      fallback_chain: &[(FontId, SharedString)],
@@ -546,7 +448,7 @@ index 68975f09ac55739502fd8de7fd3cdffba03ee3a9..ccb10eef9d5ccde1e0af71f17a1e3d6b
      is_emoji_font: &impl Fn(FontId) -> bool,
  ) -> Option<usize> {
      if !has_emoji_presentation(grapheme, ch) {
-@@ -1214,7 +1269,7 @@ fn pick_covering_slot(
+@@ -1205,7 +1234,7 @@ fn pick_covering_slot(
      current: Option<usize>,
      primary: FontId,
      fallback_chain: &[(FontId, SharedString)],
@@ -555,7 +457,7 @@ index 68975f09ac55739502fd8de7fd3cdffba03ee3a9..ccb10eef9d5ccde1e0af71f17a1e3d6b
  ) -> Option<usize> {
      if (ch as u32) <= 0x7F {
          return None;
-@@ -1222,9 +1277,11 @@ fn pick_covering_slot(
+@@ -1213,9 +1242,11 @@ fn pick_covering_slot(
      if covers(primary, ch) {
          return None;
      }
@@ -570,7 +472,7 @@ index 68975f09ac55739502fd8de7fd3cdffba03ee3a9..ccb10eef9d5ccde1e0af71f17a1e3d6b
      }
  
      fallback_chain
-@@ -1232,10 +1289,10 @@ fn pick_covering_slot(
+@@ -1223,10 +1254,10 @@ fn pick_covering_slot(
          .position(|(fb_id, _)| covers(*fb_id, ch))
  }
  
@@ -584,7 +486,7 @@ index 68975f09ac55739502fd8de7fd3cdffba03ee3a9..ccb10eef9d5ccde1e0af71f17a1e3d6b
  }
  
  fn cosmic_font_features(features: &FontFeatures) -> Result<CosmicFontFeatures> {
-@@ -1897,9 +1954,9 @@ mod tests {
+@@ -1888,9 +1919,9 @@ mod tests {
      fn primary_wins_over_current_fallback_when_primary_covers() {
          let primary = fid(0);
          let fb = chain(&[1, 2]);
@@ -596,7 +498,7 @@ index 68975f09ac55739502fd8de7fd3cdffba03ee3a9..ccb10eef9d5ccde1e0af71f17a1e3d6b
              None
          );
      }
-@@ -1908,8 +1965,8 @@ mod tests {
+@@ -1899,8 +1930,8 @@ mod tests {
      fn primary_preferred_over_fallback_when_both_cover() {
          let primary = fid(0);
          let fb = chain(&[1]);
@@ -607,7 +509,7 @@ index 68975f09ac55739502fd8de7fd3cdffba03ee3a9..ccb10eef9d5ccde1e0af71f17a1e3d6b
      }
  
      #[test]
-@@ -1917,9 +1974,9 @@ mod tests {
+@@ -1908,9 +1939,9 @@ mod tests {
          let primary = fid(0);
          let fb = chain(&[1, 2, 3]);
          // only fallback 2 at index 1 covers.
@@ -619,7 +521,7 @@ index 68975f09ac55739502fd8de7fd3cdffba03ee3a9..ccb10eef9d5ccde1e0af71f17a1e3d6b
              Some(1)
          );
      }
-@@ -1928,11 +1985,11 @@ mod tests {
+@@ -1919,11 +1950,11 @@ mod tests {
      fn no_coverage_returns_primary() {
          let primary = fid(0);
          let fb = chain(&[1, 2]);
@@ -633,7 +535,7 @@ index 68975f09ac55739502fd8de7fd3cdffba03ee3a9..ccb10eef9d5ccde1e0af71f17a1e3d6b
              None
          );
      }
-@@ -1941,18 +1998,18 @@ mod tests {
+@@ -1932,18 +1963,18 @@ mod tests {
      fn empty_chain_always_returns_primary() {
          let primary = fid(0);
          let fb: SmallVec<[(FontId, SharedString); 4]> = SmallVec::new();
@@ -656,7 +558,7 @@ index 68975f09ac55739502fd8de7fd3cdffba03ee3a9..ccb10eef9d5ccde1e0af71f17a1e3d6b
          let slots: Vec<_> = spans
              .iter()
              .map(|span| (&text[span.start..span.end], span.slot))
-@@ -1975,9 +2032,9 @@ mod tests {
+@@ -1966,9 +1997,9 @@ mod tests {
      fn emoji_presentation_without_an_emoji_font_keeps_the_primary() {
          let primary = fid(0);
          let fb = chain(&[1]);
@@ -668,7 +570,7 @@ index 68975f09ac55739502fd8de7fd3cdffba03ee3a9..ccb10eef9d5ccde1e0af71f17a1e3d6b
          assert_eq!(spans.len(), 1);
          assert_eq!(spans[0].slot, None);
      }
-@@ -1995,9 +2052,9 @@ mod tests {
+@@ -1986,9 +2017,9 @@ mod tests {
      fn run_spans_with_no_chain_emit_one_primary_span() {
          let primary = fid(0);
          let fb: SmallVec<[(FontId, SharedString); 4]> = SmallVec::new();
@@ -680,7 +582,7 @@ index 68975f09ac55739502fd8de7fd3cdffba03ee3a9..ccb10eef9d5ccde1e0af71f17a1e3d6b
          assert_eq!(spans.as_slice(), &[span(0, text.len(), None, primary)]);
      }
  
-@@ -2006,7 +2063,7 @@ mod tests {
+@@ -1997,7 +2028,7 @@ mod tests {
          let primary = fid(0);
          let fb = chain(&[1]);
          // primary covers ascii. fallback covers cjk.
@@ -689,7 +591,7 @@ index 68975f09ac55739502fd8de7fd3cdffba03ee3a9..ccb10eef9d5ccde1e0af71f17a1e3d6b
              if id == primary {
                  ch.is_ascii()
              } else {
-@@ -2014,7 +2071,7 @@ mod tests {
+@@ -2005,7 +2036,7 @@ mod tests {
              }
          };
          let text = "a字b";
@@ -698,7 +600,7 @@ index 68975f09ac55739502fd8de7fd3cdffba03ee3a9..ccb10eef9d5ccde1e0af71f17a1e3d6b
          // '字' is 3 bytes so split is at 1 then 4.
          assert_eq!(
              spans.as_slice(),
-@@ -2030,7 +2087,7 @@ mod tests {
+@@ -2021,7 +2052,7 @@ mod tests {
      fn run_spans_respect_run_offset() {
          let primary = fid(0);
          let fb = chain(&[1]);
@@ -707,7 +609,7 @@ index 68975f09ac55739502fd8de7fd3cdffba03ee3a9..ccb10eef9d5ccde1e0af71f17a1e3d6b
              if id == primary {
                  ch.is_ascii()
              } else {
-@@ -2041,7 +2098,7 @@ mod tests {
+@@ -2032,7 +2063,7 @@ mod tests {
          let text = "xx字y";
          let run_offset = 2;
          let run_len = text.len() - run_offset;
@@ -716,7 +618,7 @@ index 68975f09ac55739502fd8de7fd3cdffba03ee3a9..ccb10eef9d5ccde1e0af71f17a1e3d6b
          assert_eq!(
              spans.as_slice(),
              &[span(2, 5, Some(0), fid(1)), span(5, 6, None, primary)]
-@@ -2055,7 +2112,7 @@ mod tests {
+@@ -2046,7 +2077,7 @@ mod tests {
          // primary covers ascii only. fallback covers the base char.
          // combining mark must stay in the fallback span even when fallback
          // does not advertise coverage of it.
@@ -725,7 +627,7 @@ index 68975f09ac55739502fd8de7fd3cdffba03ee3a9..ccb10eef9d5ccde1e0af71f17a1e3d6b
              if id == primary {
                  ch.is_ascii()
              } else {
-@@ -2064,7 +2121,7 @@ mod tests {
+@@ -2055,7 +2086,7 @@ mod tests {
          };
          // \u{0905} devanagari short a + \u{0902} candrabindu mark.
          let text = "\u{0905}\u{0902}";
@@ -734,7 +636,7 @@ index 68975f09ac55739502fd8de7fd3cdffba03ee3a9..ccb10eef9d5ccde1e0af71f17a1e3d6b
          assert_eq!(spans.as_slice(), &[span(0, text.len(), Some(0), fid(1))]);
      }
  
-@@ -2073,10 +2130,10 @@ mod tests {
+@@ -2064,10 +2095,10 @@ mod tests {
          let primary = fid(0);
          let fb = chain(&[1]);
          // only fallback covers the emoji codepoints. zwj must not split.
@@ -747,7 +649,7 @@ index 68975f09ac55739502fd8de7fd3cdffba03ee3a9..ccb10eef9d5ccde1e0af71f17a1e3d6b
          assert_eq!(spans.as_slice(), &[span(0, text.len(), Some(0), fid(1))]);
      }
  
-@@ -2084,7 +2141,7 @@ mod tests {
+@@ -2075,7 +2106,7 @@ mod tests {
      fn run_spans_collapse_adjacent_same_slot() {
          let primary = fid(0);
          let fb = chain(&[1]);
@@ -756,7 +658,7 @@ index 68975f09ac55739502fd8de7fd3cdffba03ee3a9..ccb10eef9d5ccde1e0af71f17a1e3d6b
              if id == primary {
                  ch.is_ascii()
              } else {
-@@ -2092,7 +2149,7 @@ mod tests {
+@@ -2083,7 +2114,7 @@ mod tests {
              }
          };
          let text = "字字字";
@@ -765,7 +667,7 @@ index 68975f09ac55739502fd8de7fd3cdffba03ee3a9..ccb10eef9d5ccde1e0af71f17a1e3d6b
          assert_eq!(spans.as_slice(), &[span(0, text.len(), Some(0), fid(1))]);
      }
  
-@@ -2100,8 +2157,8 @@ mod tests {
+@@ -2091,8 +2122,8 @@ mod tests {
      fn run_spans_empty_run_returns_no_spans() {
          let primary = fid(0);
          let fb = chain(&[1]);

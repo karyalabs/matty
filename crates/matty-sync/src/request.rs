@@ -296,9 +296,8 @@ pub enum Request {
         /// The emoji, text and expiry.
         status: Option<matty_api::models::CustomStatus>,
     },
-    /// Replaces the user's notification preferences, such as
-    /// `mention_keys`, with this whole map;
-    /// [`ChangeSet::Users`](ChangeSet::Users) follows.
+    /// Replaces the user's notification preferences, such as `mention_keys`,
+    /// with this whole map; [`ChangeSet::Users`] follows.
     SetNotifyProps {
         /// Every key, changed or not: the server replaces the map.
         notify_props: std::collections::HashMap<String, String>,
@@ -324,17 +323,15 @@ pub enum Request {
         /// The image's bytes and file name, or `None` to remove it.
         picture: Option<(Vec<u8>, String)>,
     },
-    /// Adds a custom emoji called `name` from an image file's bytes and
-    /// name (#209). [`ChangeSet::CustomEmoji`](ChangeSet::CustomEmoji)
-    /// follows.
+    /// Adds a custom emoji called `name` from an image file's bytes and name
+    /// (#209). [`ChangeSet::CustomEmoji`] follows.
     AddEmoji {
         /// The shortcode, without colons.
         name: String,
         /// The image's bytes and file name.
         image: (Vec<u8>, String),
     },
-    /// Removes a custom emoji. [`ChangeSet::CustomEmoji`](ChangeSet::CustomEmoji)
-    /// follows.
+    /// Removes a custom emoji. [`ChangeSet::CustomEmoji`] follows.
     DeleteEmoji {
         /// The emoji's id.
         emoji_id: String,
@@ -346,8 +343,7 @@ pub enum Request {
         /// The other people.
         user_ids: Vec<String>,
     },
-    /// Joins a public channel;
-    /// [`ChangeSet::ChannelReady`](ChangeSet::ChannelReady) follows.
+    /// Joins a public channel; [`ChangeSet::ChannelReady`] follows.
     JoinChannel {
         /// The channel.
         channel_id: String,
@@ -379,17 +375,13 @@ pub enum Request {
         /// The channel.
         channel_id: String,
     },
-    /// Makes a public channel private (#208); the channel comes back in
-    /// [`ChangeSet::Channel`](ChangeSet::Channel).
-    ConvertToPrivate {
+    /// Makes a public channel private (#208), or a private one public; the
+    /// channel comes back in [`ChangeSet::Channel`].
+    SetChannelPrivacy {
         /// The channel.
         channel_id: String,
-    },
-    /// Makes a private channel public; the channel comes back in
-    /// [`ChangeSet::Channel`](ChangeSet::Channel).
-    ConvertToPublic {
-        /// The channel.
-        channel_id: String,
+        /// Whether it becomes private.
+        private: bool,
     },
     /// Turns a group message into a private channel in `team_id`; the
     /// channel comes back in [`ChangeSet::Channel`](ChangeSet::Channel)
@@ -404,9 +396,8 @@ pub enum Request {
         /// The name people see.
         display_name: String,
     },
-    /// Lists the server's teams open to join that the user is not in
-    /// (#745); [`ChangeSet::JoinableTeams`](ChangeSet::JoinableTeams)
-    /// answers.
+    /// Lists the server's teams open to join that the user is not in (#745);
+    /// [`ChangeSet::JoinableTeams`] answers.
     BrowseTeams,
     /// Joins an open team; once its channels are in,
     /// [`ChangeSet::TeamJoined`](ChangeSet::TeamJoined) follows.
@@ -452,8 +443,7 @@ pub enum Request {
         props: std::collections::HashMap<String, String>,
     },
     /// Finds the server's people who are not on a team, for Invite people
-    /// (#962); [`ChangeSet::TeamNonMembers`](ChangeSet::TeamNonMembers)
-    /// answers.
+    /// (#962); [`ChangeSet::TeamNonMembers`] answers.
     TeamNonMembers {
         /// The team.
         team_id: String,
@@ -466,15 +456,13 @@ pub enum Request {
         /// The team.
         team_id: String,
     },
-    /// The ids of a team's admins, for the Team Admin tag on profile
-    /// cards; [`ChangeSet::TeamAdmins`](ChangeSet::TeamAdmins)
-    /// answers.
+    /// The ids of a team's admins, for the Team Admin tag on profile cards;
+    /// [`ChangeSet::TeamAdmins`] answers.
     TeamAdmins {
         /// The team.
         team_id: String,
     },
-    /// A team's people and admins (#988);
-    /// [`ChangeSet::TeamPeople`](ChangeSet::TeamPeople) answers.
+    /// A team's people and admins (#988); [`ChangeSet::TeamPeople`] answers.
     TeamPeople {
         /// The team.
         team_id: String,
@@ -519,22 +507,19 @@ pub enum Request {
         /// The team.
         team_id: String,
     },
-    /// Sets a team's icon from an image file's bytes and name, or with
-    /// `None` removes it; the team comes back in
-    /// [`ChangeSet::TeamSettings`](ChangeSet::TeamSettings).
+    /// Sets a team's icon from an image file's bytes and name, or with `None`
+    /// removes it; the team comes back in [`ChangeSet::TeamSettings`].
     SetTeamIcon {
         /// The team.
         team_id: String,
         /// The image's bytes and file name, or `None` to remove it.
         icon: Option<(Vec<u8>, String)>,
     },
-    /// The user's signed-in sessions (#964);
-    /// [`ChangeSet::Sessions`](ChangeSet::Sessions) answers.
+    /// The user's signed-in sessions (#964); [`ChangeSet::Sessions`] answers.
     Sessions,
     /// Whether the user still has to accept the server's custom terms of
-    /// service, which an acceptance older than `re_acceptance_days` (0:
-    /// never too old) needs again; [`ChangeSet::Terms`](ChangeSet::Terms)
-    /// answers.
+    /// service, which an acceptance older than `re_acceptance_days` (0: never
+    /// too old) needs again; [`ChangeSet::Terms`] answers.
     CheckTerms {
         /// Days an acceptance lasts, from the server's config.
         re_acceptance_days: u64,
@@ -554,8 +539,7 @@ pub enum Request {
         session_id: String,
     },
     /// The OAuth 2.0 apps the user let act for them (#958);
-    /// [`ChangeSet::AuthorizedApps`](ChangeSet::AuthorizedApps)
-    /// answers.
+    /// [`ChangeSet::AuthorizedApps`] answers.
     AuthorizedApps,
     /// Takes back the user's permission for an OAuth 2.0 app; the apps
     /// come back in [`ChangeSet::AuthorizedApps`](ChangeSet::AuthorizedApps).
@@ -563,8 +547,7 @@ pub enum Request {
         /// The app's client ID.
         client_id: String,
     },
-    /// Changes the user's password (#964);
-    /// [`ChangeSet::PasswordChanged`](ChangeSet::PasswordChanged)
+    /// Changes the user's password (#964); [`ChangeSet::PasswordChanged`]
     /// answers, or a failure.
     ChangePassword {
         /// The password now.
@@ -573,33 +556,28 @@ pub enum Request {
         new: String,
     },
     /// Deactivates the user's own account, where the server allows it
-    /// (`EnableUserDeactivation`);
-    /// [`ChangeSet::Deactivated`](ChangeSet::Deactivated) answers,
-    /// or a failure.
+    /// (`EnableUserDeactivation`); [`ChangeSet::Deactivated`] answers, or a
+    /// failure.
     DeactivateAccount,
-    /// A new multi-factor secret to set up an authenticator app with
-    /// (#1049); [`ChangeSet::MfaSecret`](ChangeSet::MfaSecret)
-    /// answers.
+    /// A new multi-factor secret to set up an authenticator app with (#1049);
+    /// [`ChangeSet::MfaSecret`] answers.
     MfaSecret,
     /// Turns multi-factor authentication on with a `code` from the app, or
-    /// off (#1049); [`ChangeSet::Mfa`](ChangeSet::Mfa) answers, or
-    /// a failure.
+    /// off (#1049); [`ChangeSet::Mfa`] answers, or a failure.
     SetMfa {
         /// On or off.
         activate: bool,
         /// A code from the app; empty to turn it off.
         code: String,
     },
-    /// A user group's people (#1057);
-    /// [`ChangeSet::GroupMembers`](ChangeSet::GroupMembers) answers.
+    /// A user group's people (#1057); [`ChangeSet::GroupMembers`] answers.
     GroupMembers {
         /// The group.
         group_id: String,
     },
-    /// Makes, renames, archives or changes the people of a custom user
-    /// group (#1068). [`ChangeSet::Groups`](ChangeSet::Groups) and,
-    /// for an existing group,
-    /// [`ChangeSet::GroupMembers`](ChangeSet::GroupMembers) answer.
+    /// Makes, renames, archives or changes the people of a custom user group
+    /// (#1068). [`ChangeSet::Groups`] and, for an existing group,
+    /// [`ChangeSet::GroupMembers`] answer.
     ChangeGroup(GroupChange),
     /// A team's incoming webhooks and custom slash commands (#1071);
     /// [`ChangeSet::Integrations`](ChangeSet::Integrations) answers.
@@ -614,8 +592,7 @@ pub enum Request {
         file_id: String,
     },
     /// Makes or deletes an incoming webhook or a custom slash command
-    /// (#1071); the team's lists come back in
-    /// [`ChangeSet::Integrations`](ChangeSet::Integrations).
+    /// (#1071); the team's lists come back in [`ChangeSet::Integrations`].
     ChangeIntegration(IntegrationChange),
     /// The user's personal access tokens;
     /// [`ChangeSet::AccessTokens`](ChangeSet::AccessTokens) answers.
@@ -683,8 +660,7 @@ pub enum Request {
     /// [`ChangeSet::TeamMembers`](ChangeSet::TeamMembers) answers.
     TeamRoles,
     /// Finds the team's people who are not in a channel, for Add members
-    /// (#208); [`ChangeSet::NonMembers`](ChangeSet::NonMembers)
-    /// answers.
+    /// (#208); [`ChangeSet::NonMembers`] answers.
     NonMembers {
         /// The channel's team.
         team_id: String,
@@ -702,16 +678,14 @@ pub enum Request {
     },
     /// Loads the user's own custom profile attributes for editing, after
     /// setting `values` (by field id) when given;
-    /// [`ChangeSet::OwnProfileAttributes`](ChangeSet::OwnProfileAttributes)
-    /// answers, and [`ChangeSet::ProfileAttributes`](ChangeSet::ProfileAttributes)
-    /// for their profile.
+    /// [`ChangeSet::OwnProfileAttributes`] answers, and
+    /// [`ChangeSet::ProfileAttributes`] for their profile.
     OwnProfileAttributes {
         /// The values to set first.
         values: Option<std::collections::HashMap<String, serde_json::Value>>,
     },
     /// Asks whether people may report messages in `team_id`'s channels;
-    /// [`ChangeSet::ContentFlagging`](ChangeSet::ContentFlagging)
-    /// answers.
+    /// [`ChangeSet::ContentFlagging`] answers.
     ContentFlagging {
         /// The team.
         team_id: String,
@@ -743,9 +717,8 @@ pub enum Request {
         /// Why, in the reporter's words; may be empty.
         comment: String,
     },
-    /// Finds the teams everyone in a group message is in, where it may
-    /// become a private channel;
-    /// [`ChangeSet::CommonTeams`](ChangeSet::CommonTeams) answers.
+    /// Finds the teams everyone in a group message is in, where it may become
+    /// a private channel; [`ChangeSet::CommonTeams`] answers.
     CommonTeams {
         /// The group message.
         channel_id: String,
@@ -776,15 +749,13 @@ pub enum Request {
         channel_id: String,
     },
     /// Loads a channel's people and its admins (#208);
-    /// [`ChangeSet::ChannelMembers`](ChangeSet::ChannelMembers)
-    /// answers.
+    /// [`ChangeSet::ChannelMembers`] answers.
     ChannelMembers {
         /// The channel.
         channel_id: String,
     },
     /// Makes a member a channel admin, or a plain member again (#208); the
-    /// channel's people come back in
-    /// [`ChangeSet::ChannelMembers`](ChangeSet::ChannelMembers).
+    /// channel's people come back in [`ChangeSet::ChannelMembers`].
     SetChannelAdmin {
         /// The channel.
         channel_id: String,
@@ -794,9 +765,8 @@ pub enum Request {
         admin: bool,
     },
     /// Presses an interactive message's button, or picks `selected_option`
-    /// from its menu (#211);
-    /// [`ChangeSet::PostActionDone`](ChangeSet::PostActionDone) or a
-    /// failure answers.
+    /// from its menu (#211); [`ChangeSet::PostActionDone`] or a failure
+    /// answers.
     RunPostAction {
         /// The post.
         post_id: String,
@@ -809,8 +779,7 @@ pub enum Request {
     },
     /// Sends an interactive dialog's values to its integration, or with
     /// `cancelled` set and no values, that the user closed it (#211);
-    /// [`ChangeSet::DialogSubmitted`](ChangeSet::DialogSubmitted) or
-    /// a failure answers.
+    /// [`ChangeSet::DialogSubmitted`] or a failure answers.
     SubmitDialog {
         /// The dialog's integration URL.
         url: String,
@@ -844,9 +813,8 @@ pub enum Request {
         /// The line so far, from its `/`.
         user_input: String,
     },
-    /// Runs a slash command on the server (#210);
-    /// [`ChangeSet::CommandRan`](ChangeSet::CommandRan) answers, or
-    /// offline a failure with the action `run command`.
+    /// Runs a slash command on the server (#210); [`ChangeSet::CommandRan`]
+    /// answers, or offline a failure with the action `run command`.
     ExecuteCommand {
         /// The channel's team; empty for a direct or group message.
         team_id: String,
@@ -930,9 +898,7 @@ impl Request {
             Self::ArchiveChannel { .. } => "archive channel",
             Self::UnarchiveChannel { .. } => "unarchive channel",
             Self::RemoveMember { .. } => "remove member",
-            Self::ConvertToPrivate { .. } | Self::ConvertToPublic { .. } => {
-                "change channel privacy"
-            }
+            Self::SetChannelPrivacy { .. } => "change channel privacy",
             Self::ConvertGroup { .. } => "convert the group message",
             Self::ChannelMembers { .. } => "load channel members",
             Self::ChannelFiles { .. } => "load channel files",
@@ -1064,8 +1030,7 @@ impl Request {
             | Self::NonMembers { channel_id, .. }
             | Self::CommonTeams { channel_id }
             | Self::JumpToDate { channel_id, .. }
-            | Self::ConvertToPrivate { channel_id }
-            | Self::ConvertToPublic { channel_id }
+            | Self::SetChannelPrivacy { channel_id, .. }
             | Self::ConvertGroup { channel_id, .. }
             | Self::PatchChannel { channel_id, .. }
             | Self::SetChannelNotifications { channel_id, .. }
@@ -1281,12 +1246,11 @@ impl Request {
                 let member = client.my_channel_member(&channel_id).await.ok();
                 Some(Loaded::channel(channel, member))
             }
-            Self::ConvertToPublic { channel_id } => {
-                let channel = client.set_channel_privacy(&channel_id, false).await?;
-                Some(Loaded::channel(channel, None))
-            }
-            Self::ConvertToPrivate { channel_id } => {
-                let channel = client.set_channel_privacy(&channel_id, true).await?;
+            Self::SetChannelPrivacy {
+                channel_id,
+                private,
+            } => {
+                let channel = client.set_channel_privacy(&channel_id, private).await?;
                 Some(Loaded::channel(channel, None))
             }
             Self::ConvertGroup {
@@ -1409,8 +1373,6 @@ impl Request {
                 client.burn_post(&post_id).await?;
                 Some(Loaded::Deleted { post_id })
             }
-            // Its time ran out: the server leaves it out from now on, so
-            // the copy here goes too.
             Self::ForgetPost { post_id } => Some(Loaded::Deleted { post_id }),
             Self::FlagPost {
                 post_id,
@@ -1585,8 +1547,8 @@ impl Request {
                 };
                 // A dialog showing an App's form goes back to the App (#226).
                 if crate::apps::is_app_dialog(&submit.url) {
-                    crate::apps::submit(client.clone(), submit, results.clone()).await;
-                    return Ok(None);
+                    let changes = crate::apps::submitted(client, &submit).await;
+                    return Ok(Some(Loaded::Changes(changes)));
                 }
                 let answer = client.submit_dialog(&submit).await?;
                 Some(Loaded::change(ChangeSet::DialogSubmitted {
@@ -1675,11 +1637,7 @@ impl Request {
             Self::CheckTerms { re_acceptance_days } => {
                 let terms = client.terms_of_service().await?;
                 let accepted = client.user_terms_of_service(user_id).await?;
-                let now = web_time::SystemTime::now()
-                    .duration_since(web_time::UNIX_EPOCH)
-                    .map_or(0, |since| {
-                        i64::try_from(since.as_millis()).unwrap_or(i64::MAX)
-                    });
+                let now = matty_store::posts::now_ms();
                 Some(Loaded::change(ChangeSet::Terms(
                     terms_needed(&terms, accepted.as_ref(), re_acceptance_days, now)
                         .then(|| Arc::new(terms)),
@@ -2117,14 +2075,12 @@ pub(crate) fn command_names(
         .filter(|command| command.trigger.to_lowercase().starts_with(&typed))
         .map(|command| matty_api::models::CommandSuggestion {
             complete: command.trigger.clone(),
-            suggestion: command.trigger.clone(),
             hint: command.auto_complete_hint.clone(),
             description: if command.auto_complete_desc.is_empty() {
                 command.description.clone()
             } else {
                 command.auto_complete_desc.clone()
             },
-            icon_data: String::new(),
         })
         .collect();
     found.sort_by(|a, b| a.complete.cmp(&b.complete));

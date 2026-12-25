@@ -166,14 +166,9 @@ class Xdo:
         self.run("click", "--repeat", str(clicks), "--delay", str(delay_ms), "4" if up else "5")
 
 
-class Manual:
-    """Prompts a person for each step, for platforms without xdotool."""
-
-    def __init__(self):
-        pass
-
-    def step(self, text):
-        input(f"\n>>> {text}\n    Press Return here when done. ")
+def step(text):
+    """Prompts a person for a step, for platforms without xdotool."""
+    input(f"\n>>> {text}\n    Press Return here when done. ")
 
 
 def sign_in(xdo, server, login, password):
@@ -421,29 +416,28 @@ def split_journey(args, xdo, perf_log):
 
 
 def manual_journey(args, pid):
-    person = Manual()
     if args.server:
-        person.step(f"Sign in to {args.server} as {args.login}.")
-    person.step("Press Option-Down eight times, a second apart, then Option-Up eight times.")
-    person.step(
+        step(f"Sign in to {args.server} as {args.login}.")
+    step("Press Option-Down eight times, a second apart, then Option-Up eight times.")
+    step(
         f"Press Command-K, type {args.long_channel}, press Return, then scroll the "
         "transcript up a long way and back down."
     )
     split_start = time.time()
-    person.step(
+    step(
         f"Press Command-\\ to open split view, then Command-K, type {args.long_channel} "
         "and press Return to show it in the second pane too. Scroll the left pane up "
         "a long way and back down, then the right pane, then both in turn. Press "
         "Command-Option-W to close the second pane."
     )
     split = {"start_ms": split_start * 1000, "end_ms": time.time() * 1000}
-    person.step(
+    step(
         "Click into the composer and type a sentence at an even pace, then select "
         "it all and delete it. Do not send it. Leave the composer focused."
     )
     log(f"idle, composer focused: hands off for {args.settle + args.idle_focused:.0f} s")
     notes = {"split": split, "focused": idle_window(args, pid, args.idle_focused)}
-    person.step(
+    step(
         "Press Option-Down once, click an empty spot in the title bar, then let "
         "go of the mouse and keyboard."
     )
@@ -483,24 +477,16 @@ def summarize(events, notes):
     glyphs = [e["ms"] for e in events if e.get("ev") == "key_to_glyph"]
     if glyphs:
         summary["key_to_glyph"] = stats(glyphs)
-    if epoch is not None and "idle_start_ms" in notes:
-        lo = notes["idle_start_ms"] - epoch
-        hi = notes["idle_end_ms"] - epoch
-        idle = [e for e in frames if lo <= e["t"] <= hi]
-        summary["idle_frames"] = {
-            "count": len(idle),
-            "seconds": round((hi - lo) / 1000, 1),
-            "inputs": sorted({e["input"] for e in idle}),
-        }
-    focused = notes.get("focused", {})
-    if epoch is not None and "idle_start_ms" in focused:
-        lo = focused["idle_start_ms"] - epoch
-        hi = focused["idle_end_ms"] - epoch
-        summary["idle_frames_focused"] = {
-            "count": sum(1 for e in frames if lo <= e["t"] <= hi),
-            "seconds": round((hi - lo) / 1000, 1),
-            "inputs": [],
-        }
+    for key, window in (("idle_frames", notes), ("idle_frames_focused", notes.get("focused", {}))):
+        if epoch is not None and "idle_start_ms" in window:
+            lo = window["idle_start_ms"] - epoch
+            hi = window["idle_end_ms"] - epoch
+            idle = [e for e in frames if lo <= e["t"] <= hi]
+            summary[key] = {
+                "count": len(idle),
+                "seconds": round((hi - lo) / 1000, 1),
+                "inputs": sorted({e["input"] for e in idle}),
+            }
     if "idle_cpu_pct" in notes:
         summary["idle_cpu"] = {"value": notes["idle_cpu_pct"], "unit": "%"}
     if notes.get("idle_rss_mb") is not None:
@@ -578,7 +564,6 @@ def report(summary, notes, baseline):
         + (" Baseline |" if baseline else ""),
         "| --- | --- | --- | --- |" + (" --- |" if baseline else ""),
     ]
-    failed = []
     for key, name, budget, check in BUDGETS:
         s = summary.get(key)
         if s is None:
@@ -589,8 +574,6 @@ def report(summary, notes, baseline):
             ok = check(s)
             verdict = "**Pass**" if ok else "**Fail**"
             result = describe(key, s)
-            if not ok:
-                failed.append(key)
         row = f"| {name} | {budget} | {result} | {verdict} |"
         if baseline:
             b = baseline.get(key)
@@ -616,7 +599,7 @@ def report(summary, notes, baseline):
             "Preview mode has no server: every switch is cached and no WebSocket is "
             "connected. Run with --server for PLAN §9's idle-with-WebSocket figure.",
         ]
-    return "\n".join(lines) + "\n", failed
+    return "\n".join(lines) + "\n"
 
 
 def main():
@@ -663,7 +646,7 @@ def main():
 
     summary = summarize(read_log(perf_log), notes)
     baseline = json.loads(args.baseline.read_text()) if args.baseline else None
-    text, failed = report(summary, notes, baseline)
+    text = report(summary, notes, baseline)
     (args.out / "summary.json").write_text(json.dumps(summary, indent=2) + "\n")
     (args.out / "report.md").write_text(text)
     print(text, end="")

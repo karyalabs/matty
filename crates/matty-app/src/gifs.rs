@@ -8,7 +8,6 @@
 //! One [`GifSearch`] serves every composer, as only one picker is open at
 //! a time; each composer keeps a [`ComposerGifs`] with its own picker.
 
-use std::rc::Rc;
 use std::time::Duration;
 
 use gpui_kit::base::v_flex;
@@ -102,10 +101,8 @@ impl GifSearch {
             cx.emit(Ask { query, offset: 0 });
             return;
         }
-        self.settle = Some(cx.after(SETTLE, move |this, cx| {
-            if this.query.as_deref() == Some(query.as_str()) {
-                cx.emit(Ask { query, offset: 0 });
-            }
+        self.settle = Some(cx.after(SETTLE, move |_, cx| {
+            cx.emit(Ask { query, offset: 0 });
         }));
     }
 
@@ -312,9 +309,7 @@ impl ComposerGifs {
 
     /// Focuses the GIF search when its tab shows.
     pub fn open(&mut self, window: &mut Window, cx: &mut Context<Self>) {
-        if self.showing {
-            self.picker.update(cx, |picker, cx| picker.open(window, cx));
-        }
+        self.picker.update(cx, |picker, cx| picker.open(window, cx));
     }
 
     /// Brings the picker up to the search.
@@ -412,13 +407,6 @@ pub fn enabled(cx: &App) -> bool {
     crate::priority::Features::read(cx).gifs
 }
 
-/// Forwards the app's GIF searches to sync for as long as the
-/// subscription lives.
-pub fn forward(cx: &mut App, send: Rc<dyn Fn(Ask)>) -> Subscription {
-    let search = GifSearch::global(cx);
-    cx.subscribe(&search, move |_, ask: &Ask, _| send(ask.clone()))
-}
-
 /// Sync's answer, for the app's search.
 pub fn answered(query: &str, offset: u32, page: Option<&GifPage>, cx: &mut App) {
     let search = GifSearch::global(cx);
@@ -444,6 +432,8 @@ pub fn reset(cx: &mut App) {
 
 #[cfg(test)]
 mod tests {
+    use std::rc::Rc;
+
     use super::*;
 
     fn gif(id: &str) -> Gif {
@@ -470,7 +460,9 @@ mod tests {
         let search = cx.update(GifSearch::global);
         let _forward = cx.update(|cx| {
             let asked = asked.clone();
-            forward(cx, Rc::new(move |ask| asked.borrow_mut().push(ask)))
+            cx.subscribe(&search, move |_, ask: &Ask, _| {
+                asked.borrow_mut().push(ask.clone());
+            })
         });
         search.update(cx, |search, cx| search.search("", cx));
         assert_eq!(
@@ -501,7 +493,9 @@ mod tests {
         let search = cx.update(GifSearch::global);
         let _forward = cx.update(|cx| {
             let asked = asked.clone();
-            forward(cx, Rc::new(move |ask| asked.borrow_mut().push(ask)))
+            cx.subscribe(&search, move |_, ask: &Ask, _| {
+                asked.borrow_mut().push(ask.clone());
+            })
         });
         search.update(cx, |search, cx| search.search("ca", cx));
         search.update(cx, |search, cx| search.search("cat", cx));

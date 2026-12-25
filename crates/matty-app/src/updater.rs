@@ -381,7 +381,7 @@ impl UpdatePrompt {
                 let Ok((channel, staged)) = this.update(cx, |this, _| {
                     this.checking = true;
                     let staged = this.ready.as_ref().map(|ready| ready.version.clone());
-                    (this.channel.feed(), staged)
+                    (this.channel, staged)
                 }) else {
                     return;
                 };
@@ -464,9 +464,6 @@ impl UpdatePrompt {
 
     /// Offers the ready update again once the composers are free.
     fn rearm(&mut self, window: &mut Window, cx: &mut Context<Self>) {
-        if self.ready.is_none() {
-            return;
-        }
         self.prompted = false;
         self.snoozed = false;
         self.deferral = Deferral::default();
@@ -575,6 +572,13 @@ mod tests {
     use super::*;
     use gpui_kit::TestAppContext;
 
+    fn ready() -> Ready {
+        Ready {
+            version: Version::new(0, 2, 0),
+            staged: None,
+        }
+    }
+
     #[test]
     fn an_update_is_news_once() {
         assert!(updated_since(Some("0.1.0-beta.34"), "0.1.0-beta.35"));
@@ -616,10 +620,7 @@ mod tests {
             let toasts = cx.new(ToastState::new);
             let prompt = cx.new(|cx| {
                 let mut prompt = UpdatePrompt::new(toasts.clone(), cx);
-                prompt.ready = Some(Ready {
-                    version: Version::new(0, 2, 0),
-                    staged: None,
-                });
+                prompt.ready = Some(ready());
                 prompt
             });
             (toasts, prompt)
@@ -679,10 +680,7 @@ mod tests {
         let prompt = cx.update(|_, cx| {
             cx.new(|cx| {
                 let mut prompt = UpdatePrompt::new(toasts.clone(), cx);
-                prompt.ready = Some(Ready {
-                    version: Version::new(0, 2, 0),
-                    staged: None,
-                });
+                prompt.ready = Some(ready());
                 prompt
             })
         });
@@ -714,13 +712,7 @@ mod tests {
             cx.update(|window, cx| window.draw(cx).clear(cx));
             let at = cx.update(|window, _| {
                 use gpui_kit::test::TestQueryExt as _;
-                window
-                    .elements()
-                    .into_iter()
-                    .find(|element| element.label().is_some_and(|l| l == label))
-                    .unwrap_or_else(|| panic!("nothing is labelled {label:?}"))
-                    .bounds()
-                    .center()
+                window.find_all_by_label(label)[0].bounds().center()
             });
             cx.simulate_click(at, gpui_kit::Modifiers::none());
             cx.run_until_parked();
@@ -779,13 +771,7 @@ mod tests {
         assert!(!showing(cx, TOAST));
 
         // A new version offers its prompt at once, in place of the answer.
-        finish(
-            cx,
-            Outcome::New(Ready {
-                version: Version::new(0, 2, 0),
-                staged: None,
-            }),
-        );
+        finish(cx, Outcome::New(ready()));
         assert!(showing(cx, TOAST));
         assert!(!showing(cx, CHECK_TOAST));
 

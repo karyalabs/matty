@@ -10,7 +10,7 @@ use gpui_icons::{LucideIcon, lucide};
 use gpui_kit::base::{h_flex, v_flex};
 use gpui_kit::{
     AnyElement, App, Div, InteractiveElement as _, IntoElement, ParentElement as _, SharedString,
-    Styled as _, Window, div, px,
+    StatefulInteractiveElement as _, Styled as _, Window, div, prelude::FluentBuilder as _, px,
 };
 
 use crate::actions::{self, HistoryBack, HistoryForward, ToggleSidebar};
@@ -133,7 +133,6 @@ pub(crate) fn navigation(chrome: PaneChrome, cx: &App) -> Div {
 /// row: they open their listing beside the current place and show pressed
 /// while it is open; pressed, a click closes the right pane (spec §3).
 pub fn panels(chrome: PaneChrome, separated: bool, cx: &App) -> Option<AnyElement> {
-    use gpui_kit::prelude::FluentBuilder as _;
     if !chrome.destinations {
         return None;
     }
@@ -214,9 +213,6 @@ pub fn panels(chrome: PaneChrome, separated: bool, cx: &App) -> Option<AnyElemen
 /// The browser keeps its own list, so Matty on the web has none.
 fn downloads(cx: &App) -> Option<AnyElement> {
     use crate::attachments::{FileDownload, RecentDownloads};
-    use crate::style::TypeStyleExt as _;
-    use gpui_kit::prelude::FluentBuilder as _;
-    use gpui_kit::{InteractiveElement as _, StatefulInteractiveElement as _};
     if cfg!(target_family = "wasm") {
         return None;
     }
@@ -383,12 +379,6 @@ pub fn trailing(chrome: PaneChrome, window: &Window) -> Option<AnyElement> {
     })
 }
 
-/// Whether the header ends in window controls, so its own right padding
-/// goes and the controls sit flush with the window's edge.
-pub fn has_controls(chrome: PaneChrome, window: &Window) -> bool {
-    chrome.controls && draws_window_controls(window)
-}
-
 /// The window's frame where Matty decorates it itself (Linux under client-
 /// side decorations): the shadow, the border, and the band along each edge
 /// that resizes the window, kept clear of the content so a press there never
@@ -445,8 +435,6 @@ where
 /// Toggle sidebar; while the sidebar is hidden it carries what waits there
 /// and resting on it peeks the sidebar.
 fn toggle(chrome: PaneChrome, cx: &App) -> impl IntoElement {
-    use gpui_kit::prelude::FluentBuilder as _;
-    use gpui_kit::{InteractiveElement as _, StatefulInteractiveElement as _};
     let theme = UiTheme::read(cx);
     let ring = theme.colors.background;
     let mark = if !chrome.sidebar_hidden {
@@ -606,8 +594,10 @@ fn frame_inner(
             .border_b(style::hairline())
             .border_color(theme.colors.border)
     };
+    let trailing =
+        trailing(chrome, window).map(|controls| edge(exclude_from_drag(div())).child(controls));
     let stacked = (!compact && chrome.leading && chrome.sidebar_hidden && chrome.stacked)
-        || (chrome.controls_row && has_controls(chrome, window));
+        || (chrome.controls_row && trailing.is_some());
     let leading = (chrome.leading && chrome.sidebar_hidden).then(|| {
         edge(div()).flex_shrink(1.).min_w_0().child(if compact {
             exclude_from_drag(div())
@@ -623,15 +613,11 @@ fn frame_inner(
     // A phone keeps them in the channel's menu.
     let panels = if compact && gpui_kit::is_mobile() {
         chrome.destinations.then(|| downloads(cx)).flatten()
-    } else if compact {
-        panels(chrome, false, cx)
     } else {
-        let separated = !stacked && matches!(id, "channel.header" | "pane.header");
+        let separated = !compact && !stacked && matches!(id, "channel.header" | "pane.header");
         panels(chrome, separated, cx)
     }
     .map(|group| edge(exclude_from_drag(div())).child(group));
-    let trailing =
-        trailing(chrome, window).map(|controls| edge(exclude_from_drag(div())).child(controls));
     if leading.is_none() && panels.is_none() && trailing.is_none() && !chrome.drag {
         return header;
     }

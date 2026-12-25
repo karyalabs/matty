@@ -7,13 +7,14 @@ use gpui_kit::{
     Styled as _, Window, div, prelude::FluentBuilder as _,
 };
 
-use crate::style::{actions_row, ghost, outline};
+use crate::style::{actions_row, cancel, ghost};
 use crate::t;
 use crate::ui::{
     calendar::{Calendar, CalendarDate, CalendarState},
     dialog::{DialogHandle, dialog, dialog_description, dialog_popup, dialog_title},
     theme::UiTheme,
 };
+use crate::when::today;
 
 /// The first and last day picked, both included.
 pub struct SearchBetweenEvent {
@@ -34,13 +35,6 @@ impl EventEmitter<SearchBetweenEvent> for SearchBetween {}
 /// leave out the day they name, so each goes a day further out.
 pub fn between_terms(from: CalendarDate, to: CalendarDate) -> String {
     format!("after:{} before:{}", from.add_days(-1), to.add_days(1))
-}
-
-/// Today where the user is.
-fn today() -> CalendarDate {
-    let now = crate::clock::now();
-    CalendarDate::new(now.year() as i32, now.month() as u8, now.day() as u8)
-        .unwrap_or_else(CalendarDate::today_utc)
 }
 
 impl SearchBetween {
@@ -123,14 +117,11 @@ impl Render for SearchBetween {
                             ),
                         )
                     })
-                    .child(
-                        outline("search-between.cancel", t!("search-between-cancel")).on_click(
-                            cx.listener(|this, _, window, cx| {
-                                this.from = None;
-                                this.handle.close(window, cx);
-                            }),
-                        ),
-                    ),
+                    .child(cancel(
+                        "search-between.cancel",
+                        t!("search-between-cancel"),
+                        &self.handle,
+                    )),
             );
         dialog("search-between", &self.handle, popup, window, cx)
     }

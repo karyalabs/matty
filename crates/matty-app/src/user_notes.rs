@@ -20,13 +20,13 @@ use gpui_kit::{
 };
 use matty_api::models::Preference;
 
-use crate::fields::FocusSoon as _;
+use crate::fields::{FocusSoon as _, save_on_enter};
 use crate::people_lists::Save;
 use crate::style::{cancel, col, primary, row};
 use crate::t;
 use crate::ui::{
     dialog::{DialogHandle, dialog_description, dialog_title},
-    input::{Input, InputEvent, InputState},
+    input::{Input, InputState},
     theme::UiTheme,
 };
 
@@ -75,22 +75,22 @@ pub fn alias(channel_id: &str, cx: &App) -> Option<SharedString> {
     note(&alias_key(channel_id), cx).map(SharedString::from)
 }
 
+/// The notes kept under `prefix`, each by the rest of its key.
+fn under<'a>(prefix: &'static str, cx: &'a App) -> impl Iterator<Item = (&'a str, &'a str)> {
+    let notes = cx.try_global::<UserNotes>().into_iter();
+    notes
+        .flat_map(|notes| notes.notes.iter())
+        .filter_map(move |(key, value)| Some((key.strip_prefix(prefix)?, value.as_str())))
+}
+
 /// Every row's own name, by channel id.
 pub fn aliases(cx: &App) -> HashMap<String, SharedString> {
     if sharing(cx) {
         return HashMap::new();
     }
-    cx.try_global::<UserNotes>()
-        .map_or_else(HashMap::new, |notes| {
-            notes
-                .notes
-                .iter()
-                .filter_map(|(key, name)| {
-                    key.strip_prefix(ALIAS_PREFIX)
-                        .map(|id| (id.to_string(), SharedString::from(name.clone())))
-                })
-                .collect()
-        })
+    under(ALIAS_PREFIX, cx)
+        .map(|(id, name)| (id.to_string(), SharedString::from(name.to_string())))
+        .collect()
 }
 
 /// The user's notes on people, by user id (#1765); none while sharing
@@ -124,17 +124,9 @@ pub fn tag_key(channel_id: &str) -> String {
 
 /// Every row's color tag name, by channel id.
 pub fn tags(cx: &App) -> HashMap<String, String> {
-    cx.try_global::<UserNotes>()
-        .map_or_else(HashMap::new, |notes| {
-            notes
-                .notes
-                .iter()
-                .filter_map(|(key, tag)| {
-                    key.strip_prefix(TAG_PREFIX)
-                        .map(|id| (id.to_string(), tag.clone()))
-                })
-                .collect()
-        })
+    under(TAG_PREFIX, cx)
+        .map(|(id, tag)| (id.to_string(), tag.to_string()))
+        .collect()
 }
 
 /// The color tag on `channel_id`, as a short upright bar for a line
@@ -188,27 +180,17 @@ pub const HIDDEN_UNTIL_NEW: &str = "new";
 /// The channels hidden from the sidebar until something new is posted
 /// in them (#1863), by id.
 pub fn hidden_until_new(cx: &App) -> std::collections::HashSet<String> {
-    cx.try_global::<UserNotes>()
-        .map_or_else(Default::default, |notes| {
-            notes
-                .notes
-                .iter()
-                .filter(|(_, value)| value.as_str() == HIDDEN_UNTIL_NEW)
-                .filter_map(|(key, _)| key.strip_prefix(HIDDEN_PREFIX).map(str::to_string))
-                .collect()
-        })
+    under(HIDDEN_PREFIX, cx)
+        .filter(|(_, value)| *value == HIDDEN_UNTIL_NEW)
+        .map(|(id, _)| id.to_string())
+        .collect()
 }
 
 /// The channels hidden from the sidebar, by id.
 pub fn hidden(cx: &App) -> std::collections::HashSet<String> {
-    cx.try_global::<UserNotes>()
-        .map_or_else(Default::default, |notes| {
-            notes
-                .notes
-                .keys()
-                .filter_map(|key| key.strip_prefix(HIDDEN_PREFIX).map(str::to_string))
-                .collect()
-        })
+    under(HIDDEN_PREFIX, cx)
+        .map(|(id, _)| id.to_string())
+        .collect()
 }
 
 /// The preference category that holds the user's own links for a
@@ -329,32 +311,17 @@ pub fn due(post_id: &str, cx: &App) -> Option<jiff::civil::Date> {
 
 /// The saved messages whose do-by date is `on`, by post id (#1744).
 pub fn due_on(on: jiff::civil::Date, cx: &App) -> Vec<String> {
-    cx.try_global::<UserNotes>().map_or_else(Vec::new, |notes| {
-        notes
-            .notes
-            .iter()
-            .filter_map(|(key, value)| {
-                let post = key.strip_prefix(DUE_PREFIX)?;
-                (value.parse::<jiff::civil::Date>().ok()? == on).then(|| post.to_string())
-            })
-            .collect()
-    })
+    let due = due_dates(cx).into_iter();
+    due.filter(|(_, date)| *date == on)
+        .map(|(post, _)| post)
+        .collect()
 }
 
 /// Every saved message's do-by date, by post id (#1747).
 pub fn due_dates(cx: &App) -> Vec<(String, jiff::civil::Date)> {
-    cx.try_global::<UserNotes>().map_or_else(Vec::new, |notes| {
-        notes
-            .notes
-            .iter()
-            .filter_map(|(key, value)| {
-                Some((
-                    key.strip_prefix(DUE_PREFIX)?.to_string(),
-                    value.parse().ok()?,
-                ))
-            })
-            .collect()
-    })
+    under(DUE_PREFIX, cx)
+        .filter_map(|(post, value)| Some((post.to_string(), value.parse().ok()?)))
+        .collect()
 }
 
 /// Sets the saved message `post_id`'s do-by date, or clears it.
@@ -451,12 +418,18 @@ pub fn load(preferences: &[Preference], cx: &mut App) {
     }
 }
 
-/// The note about `user_id`, if there is one.
+/// The note about `user_id` to show, if there is one.
 pub fn note(user_id: &str, cx: &App) -> Option<String> {
     // While sharing the screen, notes and own names stay out of sight.
     if sharing(cx) && private(user_id) {
         return None;
     }
+    stored(user_id, cx)
+}
+
+/// The note about `user_id` even while [`note`] keeps it out of sight, to
+/// put it back after an undo.
+pub fn stored(user_id: &str, cx: &App) -> Option<String> {
     cx.try_global::<UserNotes>()?.notes.get(user_id).cloned()
 }
 
@@ -496,8 +469,17 @@ pub fn editable(cx: &App) -> bool {
         .is_some_and(|notes| notes.save.is_some())
 }
 
+/// Whether to offer writing notes and own names. Not while sharing the
+/// screen: the editor would show the one there is, or write over it.
+pub fn offered(cx: &App) -> bool {
+    editable(cx) && !sharing(cx)
+}
+
 /// Opens the editor for the note about `user_id`, called `name`.
 pub fn edit(user_id: SharedString, name: SharedString, window: &mut Window, cx: &mut App) {
+    if !offered(cx) {
+        return;
+    }
     if let Some(edit) = cx.try_global::<UserNotes>().and_then(|n| n.edit.clone()) {
         edit(user_id, name, window, cx);
     }
@@ -565,13 +547,7 @@ pub struct NoteEditor {
 impl NoteEditor {
     pub fn new(window: &mut Window, cx: &mut Context<Self>) -> Self {
         let input = cx.new(|cx| InputState::new(window, cx).placeholder(t!("note-placeholder")));
-        let subscription =
-            cx.subscribe_in(&input, window, |this, _, event: &InputEvent, window, cx| {
-                if let InputEvent::PressEnter { .. } = event {
-                    this.save(window, cx);
-                }
-                cx.notify();
-            });
+        let subscription = save_on_enter(&input, Self::save, window, cx);
         Self {
             input,
             handle: DialogHandle::new(false),
@@ -611,6 +587,20 @@ impl NoteEditor {
         self.handle.open(window, cx);
         self.focus_input = true;
         cx.notify();
+    }
+
+    /// Types `text` over what the field holds and saves it.
+    #[cfg(test)]
+    pub(crate) fn type_for_tests(
+        &mut self,
+        text: &str,
+        window: &mut Window,
+        cx: &mut Context<Self>,
+    ) {
+        let text = SharedString::from(text.to_owned());
+        self.input
+            .update(cx, |input, cx| input.set_value(text, window, cx));
+        self.save(window, cx);
     }
 
     fn save(&mut self, window: &mut Window, cx: &mut Context<Self>) {

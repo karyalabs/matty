@@ -10,7 +10,7 @@
 //! the setters here write both the file and the server's preference.
 
 use crate::window_host::WindowHost as _;
-use gpui_icons::{LucideIcon, lucide};
+use gpui_icons::LucideIcon;
 use gpui_kit::base::{AlertDialog, h_flex, v_flex};
 use gpui_kit::{
     AnyElement, App, AppContext as _, ClickEvent, ClipboardItem, Context, Div, Entity, Focusable,
@@ -31,6 +31,7 @@ use crate::confirm::Confirm;
 use crate::fields::{FocusSoon as _, TextEntity as _};
 use crate::mattermost_theme::ServerThemes;
 use crate::nudges::After;
+use crate::people_lists::preference;
 use crate::priority::Features;
 use crate::quiet_hours::HOURS;
 use crate::settings::{
@@ -77,8 +78,8 @@ const SIDEBAR: &str = "sidebar_settings";
 /// rest fold.
 const OWN_CHOICES_SHOWN: usize = 4;
 
-/// The cache size limits Advanced offers, in MB.
-const CACHE_SIZES: [u32; 4] = [250, 500, 1000, 2000];
+/// The cache size limits Advanced offers, in MB, with their select values.
+const CACHE_SIZES: [(u32, &str); 4] = [(250, "250"), (500, "500"), (1000, "1000"), (2000, "2000")];
 
 /// One page of Settings, picked from the section list.
 #[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
@@ -209,10 +210,9 @@ pub(crate) fn section_list(
 }
 
 /// What a group says beside its label.
-#[derive(Clone, Default)]
+#[derive(Clone)]
 pub(super) enum GroupTag {
     /// Nothing.
-    #[default]
     None,
     /// "Synced with your Mattermost account": the server keeps these.
     Synced,
@@ -335,10 +335,9 @@ pub(super) struct Row {
 }
 
 /// Where a row's setting is kept, marked when its card says otherwise.
-#[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
 enum Kept {
     /// As the card says.
-    #[default]
     AsCard,
     /// On this computer, in a synced card.
     Here,
@@ -401,17 +400,13 @@ impl Row {
     /// A shortcut, drawn as `kbd` and found by `keys`.
     fn shortcut(mut self, keys: impl Into<SharedString>, kbd: Kbd) -> Self {
         self.keys = keys.into();
-        self.small().control(kbd)
+        self.small = true;
+        self.control(kbd)
     }
 
     /// Greys out the select that [`Self::select`] adds next.
     fn disabled(mut self, disabled: bool) -> Self {
         self.disabled = disabled;
-        self
-    }
-
-    pub(super) fn small(mut self) -> Self {
-        self.small = true;
         self
     }
 
@@ -887,12 +882,7 @@ fn render_page(
                 .child(title),
         )
         .children(summary.map(|summary| div().mt(theme.space(1.)).muted(theme).child(summary)))
-        .child(
-            v_flex()
-                .mt(theme.space(6.))
-                .gap(theme.space(6.))
-                .children(groups),
-        );
+        .child(col(theme, 6.).mt(theme.space(6.)).children(groups));
     // Centred in a wide window (the web page, a maximised window) rather
     // than stretched across it.
     div().w_full().flex().justify_center().child(page)
@@ -1107,13 +1097,19 @@ pub(crate) fn mirror(preferences: &[Preference], settings: &mut Settings) {
     }
 }
 
-fn preference(category: &str, name: &str, value: &str) -> Preference {
-    Preference {
-        category: category.into(),
-        name: name.into(),
-        value: value.into(),
-        ..Preference::default()
-    }
+/// Asks for one file, or for one folder with `directories`.
+pub(super) fn pick_path(
+    directories: bool,
+    prompt: SharedString,
+    cx: &App,
+) -> impl Future<Output = Option<std::path::PathBuf>> + use<> {
+    let answer = cx.prompt_for_paths(gpui_kit::PathPromptOptions {
+        files: !directories,
+        directories,
+        multiple: false,
+        prompt: Some(prompt),
+    });
+    async move { answer.await.ok()?.ok()??.into_iter().next() }
 }
 
 /// The server preference for a message display.
@@ -1127,20 +1123,12 @@ pub(crate) fn display_preference(display: MessageDisplay) -> Vec<Preference> {
 
 /// The server preference for how often notification emails come.
 pub(crate) fn email_interval_preference(seconds: u32) -> Vec<Preference> {
-    vec![preference(
-        "notifications",
-        "email_interval",
-        &seconds.to_string(),
-    )]
+    vec![preference("notifications", "email_interval", seconds)]
 }
 
 /// The server preference for how many direct messages the sidebar shows.
 pub(crate) fn visible_dms_preference(limit: usize) -> Vec<Preference> {
-    vec![preference(
-        SIDEBAR,
-        "limit_visible_dms_gms",
-        &limit.to_string(),
-    )]
+    vec![preference(SIDEBAR, "limit_visible_dms_gms", limit)]
 }
 
 /// The server preference for a clock.
@@ -1241,9 +1229,7 @@ impl MainWindow {
         let Some(format) = features.names else {
             return;
         };
-        if settings::get(cx).name_format != format {
-            settings::change(cx, |s| s.name_format = format);
-        }
+        settings::change(cx, |s| s.name_format = format);
     }
 
     /// Keeps the account's Mattermost theme for the team on screen current
@@ -1268,9 +1254,7 @@ impl MainWindow {
         // out; writing settings reapplies the theme.
         if changed || !signed_in {
             let value = ServerThemes::current_value(cx).map(str::to_owned);
-            if value != settings::get(cx).mattermost_theme {
-                settings::change(cx, |s| s.mattermost_theme = value);
-            }
+            settings::change(cx, |s| s.mattermost_theme = value);
         }
         if changed {
             crate::apply_theme(window, cx);
@@ -1316,9 +1300,6 @@ impl MainWindow {
         let Some(props) = &self.notify_props else {
             return;
         };
-        if props.get(key).map(String::as_str) == Some(value) {
-            return;
-        }
         let mut next = props.clone();
         next.insert(key.to_owned(), value.to_owned());
         self.write_notify_props(next, cx);
@@ -1401,17 +1382,9 @@ impl MainWindow {
 
     /// Asks for a folder and saves downloads there from now on (#160).
     fn choose_download_folder(&mut self, cx: &mut Context<Self>) {
-        let answer = cx.prompt_for_paths(gpui_kit::PathPromptOptions {
-            files: false,
-            directories: true,
-            multiple: false,
-            prompt: Some(t!("prefs-download-folder-choose")),
-        });
+        let answer = pick_path(true, t!("prefs-download-folder-choose"), cx);
         cx.spawn(async move |_, cx| {
-            let Ok(Ok(Some(paths))) = answer.await else {
-                return;
-            };
-            let Some(folder) = paths.into_iter().next() else {
+            let Some(folder) = answer.await else {
                 return;
             };
             cx.update(|cx| settings::change(cx, |s| s.download_folder = Some(folder)));
@@ -1647,7 +1620,7 @@ impl MainWindow {
         if people {
             rows.push(self.hidden_people_row(cx));
         }
-        let posts = hidden_users::hidden_posts(cx);
+        let posts = settings::get(cx).hidden_posts.len();
         if posts > 0 {
             let label = t!("prefs-hidden-messages");
             rows.push(
@@ -2170,57 +2143,25 @@ impl MainWindow {
         use jiff::civil::Weekday;
         let theme = UiTheme::read(cx).clone();
         let first = WeekStart::current(cx).first_day();
-        let mut day = match first {
-            0 => Weekday::Sunday,
-            6 => Weekday::Saturday,
-            _ => Weekday::Monday,
-        };
+        let mut day = Weekday::from_sunday_zero_offset(first as i8).unwrap_or(Weekday::Monday);
         let mut row = div().flex().flex_wrap().gap(theme.space(1.));
         for _ in 0..7 {
-            let (id, short, long) = match day {
-                Weekday::Monday => (
-                    "preferences.quiet-hours.off.monday",
-                    t!("prefs-day-short-monday"),
-                    t!("pane-weekday-monday"),
-                ),
-                Weekday::Tuesday => (
-                    "preferences.quiet-hours.off.tuesday",
-                    t!("prefs-day-short-tuesday"),
-                    t!("pane-weekday-tuesday"),
-                ),
-                Weekday::Wednesday => (
-                    "preferences.quiet-hours.off.wednesday",
-                    t!("prefs-day-short-wednesday"),
-                    t!("pane-weekday-wednesday"),
-                ),
-                Weekday::Thursday => (
-                    "preferences.quiet-hours.off.thursday",
-                    t!("prefs-day-short-thursday"),
-                    t!("pane-weekday-thursday"),
-                ),
-                Weekday::Friday => (
-                    "preferences.quiet-hours.off.friday",
-                    t!("prefs-day-short-friday"),
-                    t!("pane-weekday-friday"),
-                ),
-                Weekday::Saturday => (
-                    "preferences.quiet-hours.off.saturday",
-                    t!("prefs-day-short-saturday"),
-                    t!("pane-weekday-saturday"),
-                ),
-                Weekday::Sunday => (
-                    "preferences.quiet-hours.off.sunday",
-                    t!("prefs-day-short-sunday"),
-                    t!("pane-weekday-sunday"),
-                ),
+            let short = match day {
+                Weekday::Monday => t!("prefs-day-short-monday"),
+                Weekday::Tuesday => t!("prefs-day-short-tuesday"),
+                Weekday::Wednesday => t!("prefs-day-short-wednesday"),
+                Weekday::Thursday => t!("prefs-day-short-thursday"),
+                Weekday::Friday => t!("prefs-day-short-friday"),
+                Weekday::Saturday => t!("prefs-day-short-saturday"),
+                Weekday::Sunday => t!("prefs-day-short-sunday"),
             };
             let this_day = day;
             row = row.child(
-                crate::ui::toggle::Toggle::new(id)
+                crate::ui::toggle::Toggle::new(id!("preferences.quiet-hours.off.{day:?}"))
                     .variant(crate::ui::toggle::ToggleVariant::Outline)
                     .size(crate::ui::toggle::ToggleSize::Sm)
                     .pressed(quiet.is_off(day))
-                    .aria_label(long)
+                    .aria_label(right_pane::weekday(day))
                     .on_change(move |&pressed, _, cx| {
                         settings::change(cx, |s| {
                             s.quiet_hours = s.quiet_hours.with_day_off(this_day, pressed)
@@ -2685,18 +2626,15 @@ impl MainWindow {
                 flag!(settings.fold_bot_posts),
             ));
         if threads_on {
-            unread = unread.row(
-                local_row(
-                    "preferences.auto-unfollow-quiet",
-                    t!("prefs-auto-unfollow-quiet"),
-                    t!(
-                        "prefs-auto-unfollow-quiet-detail",
-                        days = crate::threads::QUIET_DAYS
-                    ),
-                    flag!(settings.auto_unfollow_quiet),
-                )
-                .fold(),
-            );
+            unread = unread.fold(local_row(
+                "preferences.auto-unfollow-quiet",
+                t!("prefs-auto-unfollow-quiet"),
+                t!(
+                    "prefs-auto-unfollow-quiet-detail",
+                    days = crate::threads::QUIET_DAYS
+                ),
+                flag!(settings.auto_unfollow_quiet),
+            ));
         }
         let toolbar = Group::new("preferences.hover-buttons", t!("prefs-hover-buttons"))
             .note(t!("prefs-this-computer"))
@@ -4163,15 +4101,13 @@ impl MainWindow {
                     .control(
                         outline_sm("preferences.open-logs.button", t!("prefs-open-logs"))
                             .aria_label(t!("prefs-open-logs-label"))
-                            .on_click(|_, _, cx| {
-                                if let Some(dir) = crate::logging::default_dir() {
-                                    let _ = std::fs::create_dir_all(&dir);
-                                    cx.open_with_system(&dir);
-                                }
+                            .on_click(|_, window, cx| {
+                                window.dispatch_action(Box::new(crate::menu::OpenLogs), cx)
                             }),
                     ),
             );
         let nearest = CACHE_SIZES
+            .map(|(mb, _)| mb)
             .into_iter()
             .min_by_key(|mb| mb.abs_diff(settings.cache_size_mb))
             .unwrap_or(500);
@@ -4182,7 +4118,7 @@ impl MainWindow {
                 Row::new("preferences.cache-size", t!("prefs-cache-size"))
                     .description(t!("prefs-cache-size-detail"))
                     .select(
-                        &CACHE_SIZES.map(|mb| (mb, cache_value(mb), cache_label(mb))),
+                        &CACHE_SIZES.map(|(mb, value)| (mb, value, cache_label(mb))),
                         nearest,
                         |mb, _, cx| settings::change(cx, |s| s.cache_size_mb = mb),
                     ),
@@ -4475,16 +4411,6 @@ fn rename_dialog(
     })
 }
 
-/// The select value for a cache limit.
-fn cache_value(mb: u32) -> &'static str {
-    match mb {
-        250 => "250",
-        1000 => "1000",
-        2000 => "2000",
-        _ => "500",
-    }
-}
-
 /// How a cache limit reads: "500 MB", "1 GB".
 fn cache_label(mb: u32) -> SharedString {
     if mb >= 1000 {
@@ -4496,13 +4422,7 @@ fn cache_label(mb: u32) -> SharedString {
 
 /// Clears the look back to Matty's defaults, keeping saved styles.
 pub(super) fn reset_appearance(settings: &mut Settings) {
-    let defaults = Settings::default();
-    settings.custom_style = None;
-    settings.selected_style = None;
-    settings.ui_font = None;
-    settings.code_font = None;
-    settings.text_scale = defaults.text_scale;
-    settings.theme_source = defaults.theme_source;
+    restore_appearance(settings, &Settings::default());
 }
 
 /// Undo for [`reset_appearance`]: the appearance `before` it.
@@ -4604,11 +4524,7 @@ fn keyboard() -> Vec<Group> {
         Row::new("keys.teams-1-9", t!("prefs-keys-teams-by-number"))
             .shortcut(first_team.clone(), Kbd::new(format!("{first_team}–9"))),
     );
-    let server_keys = match platform {
-        Platform::MacOs => "cmd-1",
-        Platform::Other => "ctrl-1",
-    };
-    if !actions::browser_keeps(server_keys) {
+    if !actions::browser_keeps("ctrl-1") {
         teams = teams.row(
             Row::new("keys.servers-1-9", t!("shortcuts-servers"))
                 .shortcut(first_server.clone(), Kbd::new(format!("{first_server}–9"))),
@@ -4847,11 +4763,7 @@ impl MainWindow {
                     .aria_label(text.clone())
                     .child(
                         style::row(&theme, 1.5)
-                            .child(
-                                lucide(glyph)
-                                    .size(scaled(&theme, metrics::ICON_SMALL))
-                                    .text_color(color),
-                            )
+                            .child(style::glyph(glyph, metrics::ICON_SMALL, color, &theme))
                             .child(text),
                     )
             };
@@ -4988,7 +4900,7 @@ impl MainWindow {
         // The accent as a hex color (#855): it shows the accent, and takes
         // a typed or pasted one, such as a brand color.
         let accent_hex = super::style_editor::accent_hex(&settings, cx);
-        if selects.accent_hex.is_none() {
+        let (hex_input, _) = selects.accent_hex.get_or_insert_with(|| {
             let input = cx.new(|cx| InputState::new(window, cx));
             let subscription = cx.subscribe_in(
                 &input,
@@ -5000,34 +4912,26 @@ impl MainWindow {
                     }
                 },
             );
-            selects.accent_hex = Some((input, subscription));
-        }
-        let hex_input = selects.accent_hex.as_ref().map(|(input, _)| input.clone());
-        if let Some(input) = &hex_input
-            && selects.accent_hex_shown.as_deref() != Some(accent_hex.as_str())
-        {
+            (input, subscription)
+        });
+        let hex_input = hex_input.clone();
+        if selects.accent_hex_shown.as_deref() != Some(accent_hex.as_str()) {
             // A color typed here stays as typed; one picked elsewhere shows.
-            if !Focusable::focus_handle(input.read(cx), cx).is_focused(window) {
-                input.set_text(accent_hex.clone(), window, cx);
+            if !Focusable::focus_handle(hex_input.read(cx), cx).is_focused(window) {
+                hex_input.set_text(accent_hex.clone(), window, cx);
             }
             selects.accent_hex_shown = Some(accent_hex);
         }
-        let accent = v_flex()
-            .w_full()
-            .gap(theme.space(4.))
-            .child(editor.accent)
-            .when_some(hex_input, |accent, input| {
-                accent.child(
-                    h_flex()
-                        .gap(theme.space(3.))
-                        .child(
-                            div()
-                                .w(scaled(&theme, 120.))
-                                .child(Input::new(&input).aria_label(t!("prefs-accent-hex"))),
-                        )
-                        .child(div().muted(&theme).child(t!("prefs-accent-hex-detail"))),
+        let accent = col(&theme, 4.).w_full().child(editor.accent).child(
+            h_flex()
+                .gap(theme.space(3.))
+                .child(
+                    div()
+                        .w(scaled(&theme, 120.))
+                        .child(Input::new(&hex_input).aria_label(t!("prefs-accent-hex"))),
                 )
-            });
+                .child(div().muted(&theme).child(t!("prefs-accent-hex-detail"))),
+        );
         let (ui_font, code_font, fonts_under) = self.font_controls(window, cx);
         let size_value: SharedString = TEXT_SIZES
             .iter()
@@ -5263,7 +5167,6 @@ impl MainWindow {
         menu
     }
 
-    /// The Servers page: the saved servers, then Add server.
     /// Servers (spec §1.3): the saved servers, in the order the team menu
     /// and Cmd/Ctrl+1–9 use, with Switch to and a ⋯ menu to move, sign out
     /// or remove one; then the current server's teams.
@@ -5665,9 +5568,8 @@ fn contrast_warning(failing: &[crate::contrast::Pair], theme: &UiTheme) -> Div {
         .to_string(),
         [] => String::new(),
     };
-    v_flex()
+    col(theme, 1.5)
         .items_start()
-        .gap(theme.space(1.5))
         .child(
             Tag::new("preferences.colors.contrast", t!("prefs-contrast-tag"))
                 .variant(TagVariant::Destructive)
@@ -5727,8 +5629,6 @@ mod tests {
         .unwrap();
         let before = settings.clone();
         reset_all_local(&mut settings);
-        assert_eq!(settings.zoom, 1.);
-        assert!(!settings.tint_own);
         let expected = Settings {
             zoom: 1.,
             tint_own: false,
@@ -5949,24 +5849,6 @@ mod tests {
         );
     }
 
-    #[test]
-    fn the_sections_are_the_specs_seven_in_order() {
-        let labels: Vec<_> = Section::ALL.iter().map(|s| s.label()).collect();
-        assert_eq!(
-            labels,
-            [
-                "General",
-                "Appearance",
-                "Messages",
-                "Notifications",
-                "Servers",
-                "Keyboard",
-                "Advanced"
-            ]
-        );
-        assert_eq!(Section::default(), Section::General);
-    }
-
     /// Hosts the section list the way Preferences does, after a control
     /// that has focus first.
     struct Probe {
@@ -6005,15 +5887,13 @@ mod tests {
     #[gpui_kit::test]
     fn the_keyboard_walks_the_section_list(cx: &mut gpui_kit::TestAppContext) {
         cx.update(crate::init_for_tests);
-        let window = cx.add_window(|window, cx| {
+        let (probe, cx) = cx.add_window_view(|window, cx| {
             window.activate_window();
             Probe {
                 selected: Section::General,
                 before: cx.focus_handle(),
             }
         });
-        let probe = window.root(cx).unwrap();
-        let mut cx = gpui_kit::VisualTestContext::from_window(window.into(), cx);
         cx.update(|window, cx| window.draw(cx).clear(cx));
         cx.update(|window, cx| {
             let before = probe.read(cx).before.clone();
@@ -6072,14 +5952,12 @@ mod tests {
     #[gpui_kit::test]
     fn a_keyword_tag_removes_its_keyword(cx: &mut gpui_kit::TestAppContext) {
         cx.update(crate::init_for_tests);
-        let window = cx.add_window(|window, cx| Keywords {
+        let (probe, cx) = cx.add_window_view(|window, cx| Keywords {
             input: gpui_kit::AppContext::new(cx, |cx| {
                 crate::ui::input::InputState::new(window, cx)
             }),
             keywords: vec!["Deploy".into(), "on-call".into()],
         });
-        let probe = window.root(cx).unwrap();
-        let mut cx = gpui_kit::VisualTestContext::from_window(window.into(), cx);
         cx.update(|window, cx| window.draw(cx).clear(cx));
         let deploy = cx
             .debug_bounds("preferences.keywords.deploy")

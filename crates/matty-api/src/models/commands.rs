@@ -2,7 +2,6 @@
 //! suggestions for what the user is typing, and what running one answers.
 
 use serde::{Deserialize, Serialize};
-use serde_json::Value;
 
 use super::null_as_default;
 
@@ -12,10 +11,6 @@ use super::null_as_default;
 #[derive(Clone, Debug, Default, PartialEq, Deserialize, Serialize)]
 #[serde(default)]
 pub struct SlashCommand {
-    /// Empty for the server's own commands.
-    pub id: String,
-    /// Empty for the server's own commands.
-    pub team_id: String,
     /// What follows the `/`, such as `shrug`.
     pub trigger: String,
     /// Whether autocomplete offers it.
@@ -24,12 +19,8 @@ pub struct SlashCommand {
     pub auto_complete_desc: String,
     /// Its arguments, such as `[message]`.
     pub auto_complete_hint: String,
-    /// The integration's name for it.
-    pub display_name: String,
     /// The integration's description.
     pub description: String,
-    /// Set when a plugin registered it.
-    pub plugin_id: String,
     /// Set when it was deleted.
     pub delete_at: i64,
 }
@@ -71,6 +62,12 @@ pub struct CustomCommand {
     /// Who made it.
     #[serde(deserialize_with = "null_as_default")]
     pub creator_id: String,
+    /// Name its posts show instead of the user's; Matty only sends it back.
+    #[serde(deserialize_with = "null_as_default")]
+    pub username: String,
+    /// Picture its posts show; Matty only sends it back.
+    #[serde(deserialize_with = "null_as_default")]
+    pub icon_url: String,
     /// Created, in epoch milliseconds.
     pub create_at: i64,
     /// Deleted, in epoch milliseconds, or 0.
@@ -96,6 +93,15 @@ pub struct IncomingWebhook {
     /// Who made it.
     #[serde(deserialize_with = "null_as_default")]
     pub user_id: String,
+    /// Name its posts show instead of the user's; Matty only sends it back.
+    #[serde(deserialize_with = "null_as_default")]
+    pub username: String,
+    /// Picture its posts show; Matty only sends it back.
+    #[serde(deserialize_with = "null_as_default")]
+    pub icon_url: String,
+    /// Posts go to its channel only, whatever a request names; Matty only
+    /// sends it back.
+    pub channel_locked: bool,
     /// Created, in epoch milliseconds.
     pub create_at: i64,
     /// Deleted, in epoch milliseconds, or 0.
@@ -137,6 +143,12 @@ pub struct OutgoingWebhook {
     /// `application/x-www-form-urlencoded` or `application/json`.
     #[serde(deserialize_with = "null_as_default")]
     pub content_type: String,
+    /// Name its posts show instead of the user's; Matty only sends it back.
+    #[serde(deserialize_with = "null_as_default")]
+    pub username: String,
+    /// Picture its posts show; Matty only sends it back.
+    #[serde(deserialize_with = "null_as_default")]
+    pub icon_url: String,
     /// Created, in epoch milliseconds.
     pub create_at: i64,
     /// Deleted, in epoch milliseconds, or 0.
@@ -157,11 +169,6 @@ pub struct Bot {
     /// What it is for.
     #[serde(deserialize_with = "null_as_default")]
     pub description: String,
-    /// Who made it.
-    #[serde(deserialize_with = "null_as_default")]
-    pub owner_id: String,
-    /// Created, in epoch milliseconds.
-    pub create_at: i64,
     /// Disabled, in epoch milliseconds, or 0.
     pub delete_at: i64,
 }
@@ -198,6 +205,9 @@ pub struct OAuthApp {
     pub homepage: String,
     /// Trusted apps sign people in without asking them first.
     pub is_trusted: bool,
+    /// The Mattermost app it belongs to; Matty only sends it back.
+    #[serde(deserialize_with = "null_as_default")]
+    pub mattermost_app_id: String,
 }
 
 /// An outgoing OAuth connection (`oauth/outgoing_connections`): the
@@ -267,18 +277,12 @@ pub struct CommandSuggestion {
     /// such as `jira create`.
     #[serde(rename = "Complete")]
     pub complete: String,
-    /// The part this suggestion adds, such as `create`.
-    #[serde(rename = "Suggestion")]
-    pub suggestion: String,
     /// What comes after it, such as `[issue type]`.
     #[serde(rename = "Hint")]
     pub hint: String,
     /// What it does.
     #[serde(rename = "Description")]
     pub description: String,
-    /// An icon as a URL or a data URL; Matty does not draw it.
-    #[serde(rename = "IconData")]
-    pub icon_data: String,
 }
 
 /// The body of `commands/execute`.
@@ -300,33 +304,12 @@ pub struct ExecuteCommand {
 #[derive(Clone, Debug, Default, PartialEq, Deserialize, Serialize)]
 #[serde(default)]
 pub struct CommandResponse {
-    /// `ephemeral` (only the user sees the text; the server also sends it
-    /// as an `ephemeral_message` event) or `in_channel` (the server posted
-    /// it). Empty means `ephemeral`.
-    pub response_type: String,
-    /// The answer's text.
-    pub text: String,
-    /// The channel the answer went to, when not the one typed in.
-    pub channel_id: String,
     /// A place to go: a URL, or a path on this server such as
     /// `/team/channels/town-square`.
     pub goto_location: String,
-    /// Set when the integration opens an interactive dialog; the server
-    /// then sends `open_dialog`.
-    pub trigger_id: String,
     /// Text only the user sees that the server does not send as an event,
     /// as Apps framework commands answer.
     pub ephemeral_text: String,
-    /// Further answers; Matty reads none of them.
-    #[serde(deserialize_with = "null_as_default")]
-    pub extra_responses: Vec<Value>,
-}
-
-impl CommandResponse {
-    /// Whether only the user sees the answer.
-    pub fn is_ephemeral(&self) -> bool {
-        self.response_type.is_empty() || self.response_type == "ephemeral"
-    }
 }
 
 fn is_zero(value: &i64) -> bool {

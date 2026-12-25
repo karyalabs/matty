@@ -32,7 +32,7 @@ mod browser;
 mod events;
 mod reconnect;
 mod seq;
-pub use events::{Event, PostUnread, Posted, ThreadReadChanged, WsEvent};
+pub use events::{PostUnread, Posted, ThreadReadChanged, WsEvent};
 pub use reconnect::{
     Backoff, ClientDialer, ConnectionState, Dialed, Dialer, Jitter, WsClient, WsSignal,
 };
@@ -73,10 +73,6 @@ impl Default for WsConfig {
         }
     }
 }
-
-/// A byte stream a WebSocket can run over.
-pub trait Transport: AsyncRead + AsyncWrite + Unpin + Send + 'static {}
-impl<T: AsyncRead + AsyncWrite + Unpin + Send + 'static> Transport for T {}
 
 /// An open WebSocket, in tungstenite's frames: tokio-tungstenite's stream on
 /// the desktop, the browser's `WebSocket` on the web.
@@ -188,8 +184,6 @@ pub struct Hello {
     /// Identifies this connection; a reconnect that sends it back resumes
     /// the event stream (PLAN §6.4).
     pub connection_id: String,
-    /// Server version and build, such as `10.5.14.13836...`.
-    pub server_version: String,
 }
 
 enum Command {
@@ -222,20 +216,12 @@ impl WsConnection {
     pub async fn connect(
         client: &Client,
     ) -> Result<(Self, mpsc::UnboundedReceiver<WsMessage>), ApiError> {
-        Self::connect_with(client, WsConfig::default()).await
+        Self::resume(client, WsConfig::default(), None).await
     }
 
-    /// [`WsConnection::connect`] with liveness settings.
-    pub async fn connect_with(
-        client: &Client,
-        config: WsConfig,
-    ) -> Result<(Self, mpsc::UnboundedReceiver<WsMessage>), ApiError> {
-        Self::resume(client, config, None).await
-    }
-
-    /// [`WsConnection::connect_with`], asking the server to resume the event
-    /// stream `resume` names. The server either replays what was missed
-    /// under the same `connection_id`, or starts over with a new one.
+    /// [`WsConnection::connect`] with liveness settings, asking the server to
+    /// resume the event stream `resume` names. The server either replays what
+    /// was missed under the same `connection_id`, or starts over with a new one.
     pub async fn resume(
         client: &Client,
         config: WsConfig,
@@ -275,7 +261,7 @@ impl WsConnection {
     /// Runs the WebSocket protocol for `client`'s server over a stream that
     /// is already open, such as an in-memory pipe in tests or a proxy tunnel.
     pub async fn connect_over(
-        stream: impl Transport,
+        stream: impl AsyncRead + AsyncWrite + Unpin + Send + 'static,
         client: &Client,
         config: WsConfig,
         resume: Option<&Resume>,
@@ -318,7 +304,6 @@ impl WsConnection {
         if let Some(resume) = resume.filter(|r| !r.connection_id.is_empty()) {
             let hello = Hello {
                 connection_id: resume.connection_id.clone(),
-                server_version: String::new(),
             };
             crate::rt::spawn(run(socket, command_rx, events, config));
             return Ok((Self { hello, commands }, receiver));
@@ -358,8 +343,7 @@ impl WsConnection {
     }
 
     /// The `hello` the server sent on connecting. For a resumed connection,
-    /// which gets no `hello`, the resumed `connection_id` and an empty
-    /// version.
+    /// which gets no `hello`, the resumed `connection_id`.
     pub fn hello(&self) -> &Hello {
         &self.hello
     }

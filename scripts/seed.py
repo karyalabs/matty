@@ -274,7 +274,7 @@ def seeded_so_far(api: Api, channel_id: str) -> int:
 def seed_channel(sessions: dict[str, Api], members: list[dict], channel: dict,
                  count: int, rnd: random.Random, names: dict) -> dict:
     """Writes `count` posts, threads and reactions into one channel."""
-    result = {"written": 0, "threads": [], "images": [], "pinned": [], "markdown": []}
+    result = {"written": 0, "threads": [], "images": [], "pinned": []}
     admin = sessions[ADMIN]
     start = seeded_so_far(admin, channel["id"]) if count else 0
     roots: list[str] = []
@@ -309,8 +309,6 @@ def seed_channel(sessions: dict[str, Api], members: list[dict], channel: dict,
             roots.append(post["id"])
         if "file_ids" in body:
             result["images"].append(post["id"])
-        if is_markdown and n < len(MARKDOWN):
-            result["markdown"].append(post["id"])
         if rnd.random() < 0.15:
             for reactor in rnd.sample(members, k=min(len(members), rnd.randint(1, 4))):
                 emoji = rnd.choice(["+1", "heart", "tada", "eyes", "joy", rnd.choice(EMOJI)])
@@ -447,7 +445,6 @@ def main() -> None:
             "thread_roots": ids("thread_roots", r["threads"]),
             "image_posts": ids("image_posts", r["images"]),
             "pinned_posts": ids("pinned_posts", r["pinned"]),
-            "markdown_posts": ids("markdown_posts", r["markdown"]),
         }
 
     entries = [channel_entry(*p) for p in plan]
@@ -468,13 +465,11 @@ def main() -> None:
         "server": args.server,
         "password": PASSWORD,
         "admin": {"username": ADMIN, "id": admin["id"]},
-        "tester": {"username": TESTER, "id": tester["id"], "mfa": False, "auth_service": ""},
+        "tester": {"username": TESTER, "id": tester["id"]},
         "users": [{"username": u["username"], "id": u["id"]} for u in users],
         "teams": [{"name": t["name"], "id": t["id"]} for t in teams],
         "channels": entries,
         "emoji": [{"name": e["name"], "id": e["id"]} for e in emoji],
-        "saved_posts": saved,
-        "markdown_samples": MARKDOWN,
     }
     OUTPUT.write_text(json.dumps(output, indent=2) + "\n")
     print(f"wrote {OUTPUT.relative_to(ROOT)} in {time.monotonic() - started:.1f}s")

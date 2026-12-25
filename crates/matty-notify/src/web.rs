@@ -94,12 +94,7 @@ impl Notifier for Browser {
                 return;
             }
         };
-        let target = Clicked {
-            channel_id: notification.channel_id.clone(),
-            post_id: notification.post_id.clone(),
-            root_id: notification.root_id.clone(),
-            activation_token: None,
-        };
+        let target = Clicked::from(notification);
         let clicked = self.clicked.clone();
         let this = shown.clone();
         let on_click = Closure::once_into_js(move || {
@@ -207,13 +202,17 @@ pub(crate) fn play(sound: Sound) {
     });
 }
 
-fn play_tone(context: &AudioContext, start: f64, tone: &Tone) -> Result<(), wasm_bindgen::JsValue> {
+fn play_tone(
+    context: &AudioContext,
+    start: f64,
+    &Tone(frequency, at, length): &Tone,
+) -> Result<(), wasm_bindgen::JsValue> {
     let oscillator = context.create_oscillator()?;
     oscillator.set_type(OscillatorType::Sine);
-    oscillator.frequency().set_value(tone.frequency);
+    oscillator.frequency().set_value(frequency);
     let gain = context.create_gain()?;
-    let begin = start + tone.at;
-    let end = begin + tone.length;
+    let begin = start + at;
+    let end = begin + length;
     // A quick rise and a fading tail, so the tone does not click.
     gain.gain().set_value_at_time(0.0, begin)?;
     gain.gain()

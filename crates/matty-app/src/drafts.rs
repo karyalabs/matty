@@ -287,18 +287,12 @@ impl DraftsView {
         cx.notify();
     }
 
-    fn remove(&mut self, draft: &Draft, cx: &mut Context<Self>) {
-        let mut idx = 0;
-        self.model.drafts.retain(|d| {
-            let keep = d != draft;
-            if !keep && idx < self.previews.len() {
-                self.previews.remove(idx);
-            } else {
-                idx += 1;
-            }
-            keep
-        });
-        cx.notify();
+    /// Takes the drafts `gone` picks out of the list.
+    fn take(&mut self, gone: impl Fn(&Draft) -> bool, cx: &mut Context<Self>) -> Vec<Draft> {
+        let drafts = std::mem::take(&mut self.model.drafts);
+        let (taken, drafts) = drafts.into_iter().partition(gone);
+        self.set_model(DraftsModel { drafts }, cx);
+        taken
     }
 
     fn ask(&mut self, confirm: Confirm, window: &mut Window, cx: &mut Context<Self>) {
@@ -340,26 +334,18 @@ impl DraftsView {
                 cx.emit(DraftsEvent::Send(draft));
             }
             Confirm::Delete(draft) => {
-                self.remove(&draft, cx);
+                self.take(|other| *other == draft, cx);
                 cx.emit(DraftsEvent::Delete(draft));
             }
             Confirm::DeleteAll => {
-                self.previews.clear();
-                for draft in std::mem::take(&mut self.model.drafts) {
+                for draft in self.take(|_| true, cx) {
                     cx.emit(DraftsEvent::Delete(draft));
                 }
-                cx.notify();
             }
             Confirm::DeleteOld => {
-                let (old, kept): (Vec<_>, Vec<_>) = std::mem::take(&mut self.model.drafts)
-                    .into_iter()
-                    .partition(|draft| draft.stale);
-                self.previews = kept.iter().map(|draft| preview_text(&draft.body)).collect();
-                self.model.drafts = kept;
-                for draft in old {
+                for draft in self.take(|draft| draft.stale, cx) {
                     cx.emit(DraftsEvent::Delete(draft));
                 }
-                cx.notify();
             }
         }
     }

@@ -115,27 +115,6 @@ pub(super) fn reset_accent_picker(cx: &mut App) {
     }
 }
 
-/// A theme's thumbnail for the gallery.
-#[derive(Clone, Copy)]
-pub(super) struct StyleCard(Look);
-
-impl StyleCard {
-    /// `style` as it shows in `mode`.
-    pub(super) fn of(style: &StyleSpec, mode: ThemeMode) -> Self {
-        Self(Look::of(style, mode))
-    }
-
-    /// A Mattermost theme, in its own light or dark.
-    pub(super) fn mattermost(theme: &crate::mattermost_theme::Theme) -> Self {
-        Self(Look::mattermost(theme))
-    }
-
-    /// A tiny window, 92px tall, in the theme's colors.
-    pub(super) fn render(self) -> Div {
-        style_preview::thumbnail(&self.0, 92.)
-    }
-}
-
 /// What the contrast rules found for a theme, over light and dark.
 pub(super) struct Readability {
     /// How many color pairs were checked.
@@ -174,7 +153,7 @@ impl Readability {
         failing.sort_by(|a, b| a.0.total_cmp(&b.0));
         let adjusted = [ThemeMode::Light, ThemeMode::Dark]
             .into_iter()
-            .any(|mode| !palette::tokens(&spec.colors, mode).adjusted.is_empty());
+            .any(|mode| palette::tokens(&spec.colors, mode).adjusted);
         Self {
             checked,
             failing: failing.into_iter().map(|(_, name)| name).collect(),

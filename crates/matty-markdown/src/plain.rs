@@ -99,12 +99,7 @@ fn collect_tables(blocks: &[Block], tables: &mut Vec<String>) {
                             .map(|cell| {
                                 let mut text = String::new();
                                 inlines_plain(cell, &mut text);
-                                spreadsheet_safe(
-                                    text.split(['\t', '\n', '\r'])
-                                        .collect::<Vec<_>>()
-                                        .join(" ")
-                                        .trim(),
-                                )
+                                spreadsheet_safe(text.replace(['\t', '\n', '\r'], " ").trim())
                             })
                             .collect::<Vec<_>>()
                             .join("\t")

@@ -55,7 +55,6 @@ struct Drawn {
 
 /// The open menu's items at each level, in order.
 fn drawn(cx: &mut VisualTestContext) -> Vec<Drawn> {
-    use gpui_kit::test::TestQueryExt as _;
     cx.redraw();
     let popups: Vec<_> = (0..4)
         .map_while(|level| {
@@ -69,33 +68,30 @@ fn drawn(cx: &mut VisualTestContext) -> Vec<Drawn> {
             )
         })
         .collect();
-    cx.update(|window, _| {
-        window
-            .elements()
-            .into_iter()
-            .filter_map(|element| {
-                use gpui_kit::Role::{MenuItem, MenuItemCheckBox, MenuItemRadio};
-                if !matches!(element.role()?, MenuItem | MenuItemCheckBox | MenuItemRadio) {
-                    return None;
-                }
-                let ElementId::Name(id) = element.path().last()? else {
-                    return None;
-                };
-                // The deepest popup that holds it: a submenu overlaps none
-                // of its parent.
-                let level = popups
-                    .iter()
-                    .rposition(|popup| popup.contains(&element.bounds().center()))
-                    .unwrap_or(0);
-                Some(Drawn {
-                    level,
-                    id: id.to_string(),
-                    enabled: element.disabled() != Some(true),
-                    submenu: element.expanded().is_some(),
-                })
+    cx.seen()
+        .into_iter()
+        .filter_map(|element| {
+            use gpui_kit::Role::{MenuItem, MenuItemCheckBox, MenuItemRadio};
+            if !matches!(element.role()?, MenuItem | MenuItemCheckBox | MenuItemRadio) {
+                return None;
+            }
+            let ElementId::Name(id) = element.path().last()? else {
+                return None;
+            };
+            // The deepest popup that holds it: a submenu overlaps none
+            // of its parent.
+            let level = popups
+                .iter()
+                .rposition(|popup| popup.contains(&element.bounds().center()))
+                .unwrap_or(0);
+            Some(Drawn {
+                level,
+                id: id.to_string(),
+                enabled: element.disabled() != Some(true),
+                submenu: element.expanded().is_some(),
             })
-            .collect()
-    })
+        })
+        .collect()
 }
 
 /// Every item of the open menu that does something, by the menu level it is
@@ -344,51 +340,23 @@ fn the_channel_menu_leaves_changing_the_channel_to_its_info(cx: &mut TestAppCont
     ] {
         click("Channel info", MouseButton::Left, cx);
         click(button, MouseButton::Left, cx);
-        assert!(!dialogs(cx).is_empty(), "{button} opens a dialog");
+        assert!(dialog_open(cx), "{button} opens a dialog");
         press("escape", cx);
-        assert!(dialogs(cx).is_empty(), "{button}: Escape closes it");
+        assert!(!dialog_open(cx), "{button}: Escape closes it");
         click("Close", MouseButton::Left, cx);
     }
 }
 
-/// The labels of the dialogs on screen.
-fn dialogs(cx: &mut VisualTestContext) -> Vec<String> {
-    use gpui_kit::test::TestQueryExt as _;
+fn dialog_open(cx: &mut VisualTestContext) -> bool {
+    use gpui_kit::Role::{AlertDialog, Dialog};
     cx.redraw();
-    cx.update(|window, _| {
-        window
-            .elements()
-            .into_iter()
-            .filter(|element| {
-                matches!(
-                    element.role(),
-                    Some(gpui_kit::Role::Dialog | gpui_kit::Role::AlertDialog)
-                )
-            })
-            .map(|element| element.label().unwrap_or_default().to_owned())
-            .collect()
-    })
-}
-
-/// What the element labelled `label` holds.
-fn value(label: &str, cx: &mut VisualTestContext) -> String {
-    use gpui_kit::test::TestQueryExt as _;
-    cx.redraw();
-    cx.update(|window, _| {
-        let elements = window.find_all_by_label(label);
-        let values: Vec<_> = elements.iter().filter_map(|e| e.value()).collect();
-        values.join("|")
-    })
+    let mut seen = cx.seen().into_iter();
+    seen.any(|element| matches!(element.role(), Some(Dialog | AlertDialog)))
 }
 
 /// Runs the palette's first row for `query`, from wherever focus is.
 fn run(query: &str, cx: &mut VisualTestContext) {
-    let keys = if cfg!(target_os = "macos") {
-        "cmd-shift-p"
-    } else {
-        "ctrl-shift-p"
-    };
-    press(keys, cx);
+    press("secondary-shift-p", cx);
     cx.simulate_input(query);
     press("enter", cx);
     cx.redraw();
@@ -426,21 +394,16 @@ fn the_palette_formats_the_draft(cx: &mut TestAppContext) {
     let cx = &mut cx;
     cx.dispatch_action(actions::FocusComposer);
     cx.redraw();
-    let (all, bold) = if cfg!(target_os = "macos") {
-        ("cmd-a", "cmd-b")
-    } else {
-        ("ctrl-a", "ctrl-b")
-    };
     cx.simulate_input("hello");
-    press(all, cx);
-    press(bold, cx);
-    assert_eq!(value("Message", cx), "**hello**");
-    press(all, cx);
+    press("secondary-a", cx);
+    press("secondary-b", cx);
+    assert_eq!(cx.message(), "**hello**");
+    press("secondary-a", cx);
     run("Bold", cx);
-    assert_eq!(value("Message", cx), "hello");
-    press(all, cx);
+    assert_eq!(cx.message(), "hello");
+    press("secondary-a", cx);
     run("Checklist", cx);
-    assert_eq!(value("Message", cx), "- [ ] hello");
+    assert_eq!(cx.message(), "- [ ] hello");
 }
 
 /// The Menu key and Shift+F10 on a focused sidebar row open that row's
@@ -449,17 +412,12 @@ fn the_palette_formats_the_draft(cx: &mut TestAppContext) {
 fn a_key_opens_the_focused_rows_menu(cx: &mut TestAppContext) {
     let (_, mut cx) = open(cx);
     let cx = &mut cx;
-    use gpui_kit::test::TestQueryExt as _;
     // Tab into the list, at the open channel.
     let there = (0..200).any(|_| {
         cx.update(|window, cx| window.focus_next(cx));
         cx.redraw();
-        cx.update(|window, _| {
-            window
-                .find_all_by_label("general, current destination")
-                .iter()
-                .any(|row| row.focused() == Some(true))
-        })
+        let rows = cx.all("general, current destination");
+        rows.iter().any(|row| row.focused() == Some(true))
     });
     assert!(there, "Tab reaches the open channel's row");
     for key in ["menu", "shift-f10"] {
@@ -518,8 +476,8 @@ fn a_letter_in_the_open_menu_runs_one_command(cx: &mut TestAppContext) {
         if item.is_empty() {
             press("escape", cx);
         }
-        assert!(dialogs(cx).is_empty(), "{keys:?} opens nothing");
-        assert_eq!(value("Message", cx), "", "{keys:?} types nothing");
+        assert!(!dialog_open(cx), "{keys:?} opens nothing");
+        assert_eq!(cx.message(), "", "{keys:?} types nothing");
         let after = named(&view, cx);
         assert!(before.keys().eq(after.keys()), "{keys:?}");
         let changed: Vec<_> = after

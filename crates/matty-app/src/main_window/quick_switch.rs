@@ -95,9 +95,6 @@ impl MainWindow {
     /// Direct messages closed this session that are still closed, the
     /// latest first (#1736).
     fn reopenable(&self, cx: &Context<Self>) -> Vec<(SharedString, SharedString)> {
-        if self.recently_closed.is_empty() {
-            return Vec::new();
-        }
         let model = self.sidebar.read(cx).model();
         let open: std::collections::HashSet<&SharedString> =
             model.rows().filter_map(|row| row.person.as_ref()).collect();
@@ -277,10 +274,8 @@ impl MainWindow {
             .sidebar
             .read(cx)
             .model()
-            .rows()
-            .find(|row| &row.id == channel)
-            .map(|row| row.name.clone())
-            .unwrap_or_else(|| "the channel".into());
+            .row(channel)
+            .map_or_else(|| "the channel".into(), |row| row.name.clone());
         self.show_notice(
             format!("add-to.{}.{channel}", user.user_id),
             crate::ui::toast::Notice::new(format!("Added {} to #{name}", user.display_name))

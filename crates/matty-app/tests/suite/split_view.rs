@@ -15,26 +15,15 @@ use matty_app::channel::ChannelEvent;
 use matty_app::settings::{SettingsStore, SplitPlace};
 use matty_app::surface::PostEvent;
 
-fn close_pane_keys() -> &'static str {
-    if cfg!(target_os = "macos") {
-        "cmd-alt-w"
-    } else {
-        "ctrl-alt-w"
-    }
-}
-
 #[gpui_kit::test]
 fn two_channels_side_by_side_follow_focus(cx: &mut gpui_kit::TestAppContext) {
     // The preview's split, saved as a server's is, with an unread channel.
     let (mut cx, main) = split_window(cx, "town-square");
     let unread = |cx: &mut VisualTestContext, id: &str| {
-        let main = main.clone();
         cx.update(|_, cx| matty_app::test_support::is_unread(&main, id, cx))
     };
-    let split = |cx: &mut VisualTestContext| {
-        let main = main.clone();
-        cx.update(|_, cx| matty_app::test_support::split(&main, cx))
-    };
+    let split =
+        |cx: &mut VisualTestContext| cx.update(|_, cx| matty_app::test_support::split(&main, cx));
 
     // The saved split is back, beside the main channel, which keeps focus:
     // the second channel shows but is not read.
@@ -98,7 +87,7 @@ fn two_channels_side_by_side_follow_focus(cx: &mut gpui_kit::TestAppContext) {
     // forgets it.
     cx.press("f6");
     assert!(cx.has("Right pane, general, focused"));
-    cx.press(close_pane_keys());
+    cx.press("secondary-alt-w");
     assert!(split(&mut cx).is_none());
     assert!(!cx.labels().iter().any(|l| l.starts_with("Right pane")));
     let saved = cx.update(|_, cx| SettingsStore::global(cx).read(cx).get().splits.len());
@@ -180,15 +169,7 @@ fn a_direct_message_asked_for_in_the_second_pane_opens_there(cx: &mut gpui_kit::
     assert!(cx.has("Right pane, Lena Fischer, focused"));
 
     // So does a channel from the quick switcher.
-    let keys = if cfg!(target_os = "macos") {
-        "cmd-k"
-    } else {
-        "ctrl-k"
-    };
-    cx.press(keys);
-    // The field takes focus on the frame after the dialog mounts, which a
-    // test window never asks for; a click puts it there.
-    cx.click("Search commands");
+    cx.press("secondary-k");
     cx.write("help-desk");
     cx.press("enter");
     assert_eq!(second(&mut cx, &main).as_deref(), Some("help-desk"));
@@ -215,12 +196,7 @@ fn leaving_or_archiving_the_second_channel_closes_its_pane(cx: &mut gpui_kit::Te
 
     // Archiving it does too.
     cx.click("help-desk");
-    let keys = if cfg!(target_os = "macos") {
-        "cmd-\\"
-    } else {
-        "ctrl-\\"
-    };
-    cx.press(keys);
+    cx.press("secondary-\\");
     assert_eq!(second(&mut cx, &main).as_deref(), Some("general"));
     cx.update(|_, cx| matty_app::test_support::split_event(&main, ChannelEvent::Archive, cx));
     cx.run_until_parked();
@@ -291,11 +267,7 @@ fn a_draft_in_a_folded_away_pane_is_marked(cx: &mut gpui_kit::TestAppContext) {
     let before = count(&mut cx);
 
     // A draft in each pane, side by side: neither is marked.
-    cx.simulate_keystrokes(if cfg!(target_os = "macos") {
-        "cmd-shift-l"
-    } else {
-        "ctrl-shift-l"
-    });
+    cx.simulate_keystrokes("secondary-shift-l");
     cx.simulate_input("left draft");
     cx.press_and_settle("f6");
     assert!(cx.has("Right pane, town-square, focused"));

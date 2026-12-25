@@ -29,9 +29,14 @@ env:
   FLUTTER_VERSION: 3.50.4
 
 jobs:
+  # Two machines, since each half builds the Rust library its own way.
   mobile:
     runs-on: ubuntu-latest
     timeout-minutes: 30
+    strategy:
+      fail-fast: false
+      matrix:
+        check: [lint, test]
     steps:
       - uses: actions/checkout@v4
       - name: Flutter
@@ -41,10 +46,23 @@ jobs:
           echo "$RUNNER_TEMP/flutter/bin" >> "$GITHUB_PATH"
       - uses: Swatinem/rust-cache@v2
         with:
-          shared-key: mobile
+          shared-key: mobile-${{ matrix.check }}
           save-if: ${{ github.ref == 'refs/heads/master' }}
+      # The bridge generator and cargo-expand take over two minutes to build.
+      # rust-cache clears everything in target/ that is not the workspace's.
+      # Saved before the checks, so a failing test does not lose them.
+      - uses: actions/cache/restore@v4
+        id: tools
+        with:
+          path: target/mobile-tools/bin
+          key: mobile-tools-${{ runner.os }}-${{ hashFiles('scripts/mobile') }}
       - run: scripts/mobile setup
-      - run: scripts/mobile check
+      - uses: actions/cache/save@v4
+        if: steps.tools.outputs.cache-hit != 'true'
+        with:
+          path: target/mobile-tools/bin
+          key: ${{ steps.tools.outputs.cache-primary-key }}
+      - run: scripts/mobile check ${{ matrix.check }}
 
   # Signs in to a real server, reads a channel and writes in it.
   server:

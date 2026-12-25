@@ -8,9 +8,7 @@ use serde_json::{Value, json};
 use super::paged;
 use crate::{
     Client, Result,
-    models::{
-        Channel, ChannelMember, PostList, Reaction, SearchResults, Team, User, UserAutocomplete,
-    },
+    models::{Channel, ChannelMember, PostList, SearchResults, Team, User, UserAutocomplete},
 };
 
 /// Mattermost's channel name rules: 2 to 64 lowercase letters, digits,
@@ -211,9 +209,6 @@ endpoints! {
     /// `POST posts/{post_id}/unpin`.
     unpin_post(post_id: &str) -> () = post_ok("posts/{post_id}/unpin", &json!({}));
 
-    /// `GET posts/{post_id}/reactions`. The server answers `null` for none.
-    post_reactions(post_id: &str) -> Vec<Reaction> = get_list("posts/{post_id}/reactions");
-
     /// `GET teams/{team_id}/channels`: one page of the team's public
     /// channels, for browsing.
     public_channels(team_id: &str, page: u32, per_page: u32) -> Vec<Channel>
@@ -296,15 +291,6 @@ endpoints! {
     /// for starting a direct message where any two people may talk.
     active_users(page: u32, per_page: u32) -> Vec<User>
         = page_of("users", &[("active", "true")], page, per_page);
-
-    /// `POST teams/{team_id}/channels/search`: public channels whose name
-    /// matches `term`.
-    search_channels(team_id: &str, term: &str) -> Vec<Channel>
-        = post("teams/{team_id}/channels/search", &json!({ "term": term }));
-
-    /// `GET teams/{team_id}/channels/autocomplete`: channels for `~name`.
-    autocomplete_channels(team_id: &str, name: &str) -> Vec<Channel>
-        = get_query("teams/{team_id}/channels/autocomplete", &[("name", name.to_owned())]);
 
     /// `POST channels/{channel_id}/members`: joins a public channel, or adds
     /// someone to a channel.

@@ -9,12 +9,12 @@ use gpui_kit::{
     SharedString, Styled as _, Window, div, prelude::FluentBuilder as _,
 };
 
-use crate::fields::{FocusSoon as _, TextEntity as _};
+use crate::fields::{FocusSoon as _, TextEntity as _, save_on_enter};
 use crate::style::{TypeStyleExt as _, actions_row, cancel, col, outline_sm, primary, row};
 use crate::t;
 use crate::ui::{
     dialog::{DialogHandle, dialog_description, dialog_title},
-    input::{Input, InputEvent, InputState},
+    input::{Input, InputState},
     theme::UiTheme,
 };
 
@@ -78,12 +78,7 @@ impl EventEmitter<FileMoved> for FileRename {}
 impl FileRename {
     pub fn new(window: &mut Window, cx: &mut Context<Self>) -> Self {
         let input = cx.new(|cx| InputState::new(window, cx));
-        let subscription =
-            cx.subscribe_in(&input, window, |this, _, event: &InputEvent, window, cx| {
-                if let InputEvent::PressEnter { .. } = event {
-                    this.save(window, cx);
-                }
-            });
+        let subscription = save_on_enter(&input, Self::save, window, cx);
         Self {
             input,
             handle: DialogHandle::new(false),

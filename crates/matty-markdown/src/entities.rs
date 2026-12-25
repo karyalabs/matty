@@ -94,10 +94,7 @@ pub(crate) struct Entity {
 pub(crate) fn find(text: &str, is_emoji: &dyn Fn(&str) -> bool) -> Vec<Entity> {
     let mut found = Vec::new();
     let mut at = 0;
-    while at < text.len() {
-        let Some(c) = text[at..].chars().next() else {
-            break;
-        };
+    while let Some(c) = text[at..].chars().next() {
         let entity = match c {
             '@' => mention(text, at),
             '~' => channel(text, at),

@@ -2,7 +2,6 @@
 
 format-strikethrough = Strikethrough
 format-link = Link
-format-code-block = Code block
 # The formatting bar's menu of normal text and headings, and its items.
 format-text-style = Text style
 format-normal-text = Normal text

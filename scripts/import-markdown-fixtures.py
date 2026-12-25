@@ -233,6 +233,11 @@ class Canonical(html.parser.HTMLParser):
         self.skip_depth = 0
         self.code_lang: str | None = None
 
+    def replace(self, text):
+        self.out.append(text)
+        self.closers.append("")
+        self.skip_depth = 1
+
     def handle_starttag(self, tag, attrs):
         attrs = dict(attrs)
         if self.skip_depth:
@@ -247,10 +252,7 @@ class Canonical(html.parser.HTMLParser):
             return
         if "data-channel-mention" in attrs:
             name = attrs["data-channel-mention"].lower()
-            self.out.append(f'<a href="matty://channel/{escape(name)}">~{escape(name)}</a>')
-            self.closers.append("")
-            self.skip_depth = 1
-            return
+            return self.replace(f'<a href="matty://channel/{escape(name)}">~{escape(name)}</a>')
         if "data-hashtag" in attrs:
             tag_name = attrs["data-hashtag"].lstrip("#")
             self.out.append(f'<a href="matty://hashtag/{escape(tag_name)}">')
@@ -259,23 +261,14 @@ class Canonical(html.parser.HTMLParser):
         if "data-emoticon" in attrs:
             name = attrs["data-emoticon"]
             self.emoji.append(name)
-            self.out.append(f'<a href="matty://emoji/{escape(name)}">:{escape(name)}:</a>')
-            self.closers.append("")
-            self.skip_depth = 1
-            return
+            return self.replace(f'<a href="matty://emoji/{escape(name)}">:{escape(name)}:</a>')
         if tag == "div" and "data-codeblock-code" in attrs:
             lang = attrs.get("data-codeblock-language") or ""
             code = attrs["data-codeblock-code"]
             head = f'<pre lang="{escape(lang)}">' if lang else "<pre>"
-            self.out.append(f"{head}{escape(code)}\n</pre>")
-            self.closers.append("")
-            self.skip_depth = 1
-            return
+            return self.replace(f"{head}{escape(code)}\n</pre>")
         if tag == "div" and "data-latex" in attrs:
-            self.out.append(f'<pre lang="latex">{escape(attrs["data-latex"])}</pre>')
-            self.closers.append("")
-            self.skip_depth = 1
-            return
+            return self.replace(f'<pre lang="latex">{escape(attrs["data-latex"])}</pre>')
         if tag not in KEEP:
             self.closers.append("")
             return

@@ -101,18 +101,6 @@ async fn a_refused_token_says_the_session_expired() {
         ))
         .mount(&server)
         .await;
-    let sync = matty_sync::spawn(matty_store::Store::open_in_memory().unwrap()).unwrap();
-    let changes = sync.subscribe();
-    sync.send(matty_sync::Command::Connect {
-        client: matty_api::Client::new(server.uri())
-            .unwrap()
-            .with_token("old"),
-    });
-    common::next(&changes, |c| {
-        matches!(
-            c,
-            matty_sync::ChangeSet::Connection(matty_sync::Connection::Expired)
-        )
-    })
-    .await;
+    let (_sync, changes) = common::spawned(&server);
+    wait_for!(changes, ChangeSet::Connection(Connection::Expired));
 }

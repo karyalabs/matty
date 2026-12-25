@@ -219,6 +219,7 @@ impl Render for MessagingHelpView {
 #[cfg(test)]
 mod tests {
     use super::*;
+    use crate::surface::draw;
 
     /// The pages are taller than the dialog. Scrolling one shows its
     /// scrollbar, as in every other scrolling pane, and dragging the thumb
@@ -232,10 +233,6 @@ mod tests {
             help.page = Page::Formatting;
             help
         });
-        let draw = |cx: &mut gpui_kit::VisualTestContext| {
-            cx.run_until_parked();
-            cx.update(|window, cx| window.draw(cx).clear(cx));
-        };
         draw(cx);
         let scrolled = |cx: &mut gpui_kit::VisualTestContext| {
             cx.update(|_, cx| -view.read(cx).scroll.offset().y)

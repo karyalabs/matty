@@ -40,17 +40,10 @@ impl Global for ThreadSnooze {}
 impl ThreadSnooze {
     pub fn new(save: Save) -> Self {
         Self {
-            until: Rc::default(),
-            pins: Rc::default(),
-            mentions: Rc::default(),
             save: Some(save),
+            ..Self::default()
         }
     }
-}
-
-/// The snoozes in the user's preferences.
-pub fn from_preferences(preferences: &[Preference]) -> HashMap<String, i64> {
-    times_in(preferences, CATEGORY)
 }
 
 fn times_in(preferences: &[Preference], category: &str) -> HashMap<String, i64> {
@@ -63,7 +56,7 @@ fn times_in(preferences: &[Preference], category: &str) -> HashMap<String, i64> 
 
 /// Takes the snoozes from the user's preferences.
 pub fn load(preferences: &[Preference], cx: &mut App) {
-    let until = from_preferences(preferences);
+    let until = times_in(preferences, CATEGORY);
     let pins = times_in(preferences, PIN_CATEGORY);
     let mentions = times_in(preferences, MENTION_CATEGORY);
     let mut snoozes = cx.try_global::<ThreadSnooze>().cloned().unwrap_or_default();
@@ -185,17 +178,18 @@ pub fn set_mention(post_id: &str, until_ms: Option<i64>, cx: &mut App) {
     );
 }
 
+fn ended_in(times: &HashMap<String, i64>, now_ms: i64) -> Vec<String> {
+    times
+        .iter()
+        .filter(|(_, until)| **until <= now_ms)
+        .map(|(id, _)| id.clone())
+        .collect()
+}
+
 /// Mention snoozes that ended, which nothing needs any more.
 pub fn ended_mentions(now_ms: i64, cx: &App) -> Vec<String> {
     cx.try_global::<ThreadSnooze>()
-        .map(|snoozes| {
-            snoozes
-                .mentions
-                .iter()
-                .filter(|(_, until)| **until <= now_ms)
-                .map(|(post, _)| post.clone())
-                .collect()
-        })
+        .map(|snoozes| ended_in(&snoozes.mentions, now_ms))
         .unwrap_or_default()
 }
 
@@ -213,14 +207,7 @@ pub fn snoozed(now_ms: i64, cx: &App) -> usize {
 /// Snoozes that ended, which nothing needs any more.
 pub fn ended(now_ms: i64, cx: &App) -> Vec<String> {
     cx.try_global::<ThreadSnooze>()
-        .map(|snoozes| {
-            snoozes
-                .until
-                .iter()
-                .filter(|(_, until)| **until <= now_ms)
-                .map(|(root, _)| root.clone())
-                .collect()
-        })
+        .map(|snoozes| ended_in(&snoozes.until, now_ms))
         .unwrap_or_default()
 }
 
@@ -259,7 +246,7 @@ mod tests {
         other.category = "matty_saved_done".into();
         let mut broken = preference(CATEGORY, "y", 5);
         broken.value = "soon".into();
-        let loaded = from_preferences(&[preference(CATEGORY, "root", 42), other, broken]);
+        let loaded = times_in(&[preference(CATEGORY, "root", 42), other, broken], CATEGORY);
         assert_eq!(loaded, HashMap::from([("root".to_string(), 42)]));
     }
 }

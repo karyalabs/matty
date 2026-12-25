@@ -231,7 +231,6 @@ def main() -> None:
     get("users_me", "users/me")
     get("my_teams", "users/me/teams")
     get("my_team_members", "users/me/teams/members")
-    get("team_unreads", f"users/{me}/teams/unread")
     get("my_channels", f"users/me/teams/{team}/channels")
     get("my_channel_members", f"users/{me}/teams/{team}/channels/members")
     get("sidebar_categories", f"users/me/teams/{team}/channels/categories")
@@ -241,9 +240,6 @@ def main() -> None:
     get("channel_stats", f"channels/{design}/stats")
     save("users_by_ids", tester.call("POST", "users/ids", [me]))
     save("statuses", tester.call("POST", "users/status/ids", [me]))
-    save("login_invalid_credentials", tester.call(
-        "POST", "users/login", {"login_id": seed["tester"]["username"], "password": "wrong"},
-        auth=False, ok_error=True))
 
     # Reading posts. The tester has not viewed busy, so it is unread from the start.
     get("posts_around_unread", f"users/{me}/channels/{busy['id']}/posts/unread?limit_before=10&limit_after=10")
@@ -305,27 +301,20 @@ def main() -> None:
     get("user_threads_unread", f"users/{me}/teams/{team}/threads?unread=true")
     save("thread_read", tester.call(
         "PUT", f"users/{me}/teams/{team}/threads/{root_post['id']}/read/{int(time.time() * 1000)}", {}))
-    tester.call("DELETE", f"users/{me}/teams/{team}/threads/{root_post['id']}/following")
-    tester.call("PUT", f"users/{me}/teams/{team}/threads/{root_post['id']}/following", {})
 
     # Read state.
     save("channel_viewed", tester.call("POST", "channels/members/me/view", {
         "channel_id": busy["id"], "prev_channel_id": random_ch, "collapsed_threads_supported": True}))
     # M1 features: search, saved and pinned posts, browsing, DMs, autocomplete.
     users = {u["username"]: u["id"] for u in seed["users"]}
-    findable = tester.call("POST", "posts", {"channel_id": random_ch,
-                                             "message": "The recorder hides a zebrafish here"})
+    tester.call("POST", "posts", {"channel_id": random_ch,
+                                  "message": "The recorder hides a zebrafish here"})
     save("search_posts", tester.call("POST", f"teams/{team}/posts/search", {
         "terms": "zebrafish", "is_or_search": False, "time_zone_offset": 0, "page": 0, "per_page": 20,
         "include_deleted_channels": False}))
     get("saved_posts", f"users/{me}/posts/flagged?page=0&per_page=20")
     get("pinned_posts", f"channels/{busy['id']}/pinned")
-    tester.call("POST", f"posts/{findable['id']}/pin", {})
-    tester.call("POST", f"posts/{findable['id']}/unpin", {})
-    get("reactions", f"posts/{post['id']}/reactions")
     get("public_channels", f"teams/{team}/channels?page=0&per_page=60")
-    save("search_channels", tester.call("POST", f"teams/{team}/channels/search", {"term": "des"}))
-    get("autocomplete_channels", f"teams/{team}/channels/autocomplete?name=eng")
     empty = channels[("dev", "empty")]["id"]
     tester.call("DELETE", f"channels/{empty}/members/{me}")
     save("channel_member_added", tester.call("POST", f"channels/{empty}/members", {"user_id": me}))
@@ -363,20 +352,17 @@ def record_integrations(save, server: str, tester: Session, admin: Session, team
         ]}]}})
     post_id = post["id"]
     save("post_interactive", tester.call("GET", f"posts/{post_id}"))
-    tester.call("POST", f"posts/{post_id}/actions/region", {"selected_option": "us"})
     tester.call("POST", f"posts/{post_id}/actions/details", {})
     save("post_action", tester.call("POST", f"posts/{post_id}/actions/approve", {}))
     save("post_interactive_updated", tester.call("GET", f"posts/{post_id}"))
 
-    def submit(name: str, cancelled: bool = False):
+    def submit(name: str):
         return tester.call("POST", "actions/dialogs/submit", {
             "type": "dialog_submission", "url": f"{hook}/dialog", "callback_id": "recorder-dialog",
-            "state": "recorder-state", "channel_id": channel, "team_id": team, "cancelled": cancelled,
-            "submission": {} if cancelled else {"name": name, "agree": True, "age": 3}}, ok_error=True)
+            "state": "recorder-state", "channel_id": channel, "team_id": team, "cancelled": False,
+            "submission": {"name": name, "agree": True, "age": 3}}, ok_error=True)
     save("dialog_submit_errors", submit("bad"))
     save("dialog_submit_error", submit("fail"))
-    submit("Ada")
-    submit("", cancelled=True)
 
     # Slash commands: the server's own and an integration's.
     if not any(c["trigger"] == "recorder" for c in admin.call("GET", f"commands?team_id={team}&custom_only=true")):

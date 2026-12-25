@@ -118,6 +118,14 @@ impl Duration {
         Self::DateAndTime,
     ];
 
+    /// The duration to offer again: a picked date means nothing next time.
+    pub fn reusable(self) -> Self {
+        match self {
+            Self::DateAndTime => Self::Today,
+            other => other,
+        }
+    }
+
     pub fn from_server(name: &str) -> Self {
         Self::ALL
             .into_iter()
@@ -196,7 +204,11 @@ pub fn to_server(
     CustomStatus {
         emoji: emoji.to_string(),
         text: text.to_string(),
-        duration: duration.server_name().to_string(),
+        // The server takes no word for a status that stays.
+        duration: match duration {
+            Duration::DontClear => String::new(),
+            duration => duration.server_name().to_string(),
+        },
         expires_at: end.map(|end| end.to_string()).unwrap_or_default(),
     }
 }
@@ -278,6 +290,21 @@ mod tests {
             StatusLine::from_server(&CustomStatus::default(), before),
             None
         );
+    }
+
+    #[test]
+    fn a_status_that_stays_names_no_preset_and_no_end() {
+        let now = zoned("2026-10-23T15:20:00+02:00[Europe/Berlin]");
+        let stays = to_server("house", "At home", Duration::DontClear, None, &now);
+        assert_eq!(
+            serde_json::to_value(&stays).unwrap(),
+            serde_json::json!({"emoji": "house", "text": "At home", "duration": ""})
+        );
+        let line = StatusLine::from_server(&stays, now.timestamp()).unwrap();
+        assert_eq!((line.duration, line.until), (Duration::DontClear, None));
+        let ends = to_server("house", "At home", Duration::OneHour, None, &now);
+        assert_eq!(ends.duration, "one_hour");
+        assert_eq!(ends.expires_at, "2026-10-23T14:20:00Z");
     }
 
     #[test]

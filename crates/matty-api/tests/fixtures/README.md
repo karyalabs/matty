@@ -15,8 +15,8 @@ by hand from Mattermost's `format=old` client config and license (every value
 a string) and cover the keys `ServerCapabilities` reads. #19 replaces them
 with responses recorded from each supported server version.
 
-`command*.json`, `commands_autocomplete.json` and `post_interactive.json`
-at this level are written by hand from Mattermost 10.5's models, for the
+`command_suggestions.json`, `commands_autocomplete.json` and
+`post_interactive.json` at this level are written by hand from Mattermost 10.5's models, for the
 slash command (#210) and interactive message (#211) tests: they cover what a
 plugin offers (subcommands with icons) and what the dev server cannot send.
 The recorder records the same endpoints from the dev server into `v*/`:

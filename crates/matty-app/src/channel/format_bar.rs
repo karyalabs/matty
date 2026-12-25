@@ -306,11 +306,6 @@ pub(crate) fn clean_link(pasted: &str) -> Option<String> {
     Some(clean)
 }
 
-/// Whether pasted links lose their tracking parameters: the setting.
-pub(crate) fn cleans_links(cx: &App) -> bool {
-    crate::settings::get(cx).clean_links
-}
-
 /// Pastes text the way the message box prefers it: a link over selected
 /// text, copied cells as a table, code in a fence, an address without its
 /// tracking. `false` leaves it to go in as it is.
@@ -368,7 +363,7 @@ pub(crate) fn paste_clean_link(
     window: &mut Window,
     cx: &mut App,
 ) -> bool {
-    if !cleans_links(cx) {
+    if !crate::settings::get(cx).clean_links {
         return false;
     }
     let Some(clean) = item.text().as_deref().and_then(clean_link) else {
@@ -393,7 +388,7 @@ pub(crate) fn paste_link_over_selection(
     let Some(mut pasted) = item.text() else {
         return false;
     };
-    if cleans_links(cx)
+    if crate::settings::get(cx).clean_links
         && let Some(clean) = clean_link(&pasted)
     {
         pasted = clean;
@@ -550,11 +545,6 @@ fn code_line(line: &str) -> bool {
     shaped || key_value || (keyword && (call || indented || line.ends_with([':', '{', ';'])))
 }
 
-/// Whether pasted code becomes a code block: the setting.
-fn fences_code(cx: &App) -> bool {
-    crate::settings::get(cx).paste_code_blocks
-}
-
 /// Pastes code as a fenced block on lines of its own (see
 /// [`pasted_code`]), except inside code. The text goes in first and the
 /// fence second, as two edits, so one undo leaves the paste as it was
@@ -565,7 +555,7 @@ pub(crate) fn paste_code(
     window: &mut Window,
     cx: &mut App,
 ) -> bool {
-    if !fences_code(cx) {
+    if !crate::settings::get(cx).paste_code_blocks {
         return false;
     }
     let pasted = item.text().unwrap_or_default();
@@ -736,11 +726,9 @@ pub(crate) fn renumber_list(value: &str, caret: usize) -> Option<(Range<usize>, 
             }
         };
         let renumbered = format!("{}{number}{}", &line[..indent], &item[digits..]);
-        if caret > line_start + indent {
+        if caret >= line_start + indent + digits {
             let shift = renumbered.len() as isize - line.len() as isize;
-            if caret > line_start + line.len() || caret >= line_start + indent + digits {
-                new_caret = new_caret.saturating_add_signed(shift);
-            }
+            new_caret = new_caret.saturating_add_signed(shift);
         }
         text.push_str(&renumbered);
     }
@@ -970,17 +958,14 @@ fn list_marker(line: &str) -> Option<(Marker<'_>, &str)> {
     if let Some(rest) = line.strip_prefix("> ") {
         return Some((Marker::Fixed("> "), rest));
     }
-    let digits = line.chars().take_while(char::is_ascii_digit).count();
-    if digits == 0 || digits > 9 {
+    let mark = numbered_mark(line)?;
+    let digits = mark - 2;
+    if digits > 9 {
         return None;
     }
-    let delimiter = line[digits..]
-        .chars()
-        .next()
-        .filter(|c| *c == '.' || *c == ')')?;
-    let rest = line[digits + 1..].strip_prefix(' ')?;
     let number = line[..digits].parse().ok()?;
-    Some((Marker::Number(number, delimiter), rest))
+    let delimiter = char::from(line.as_bytes()[digits]);
+    Some((Marker::Number(number, delimiter), &line[mark..]))
 }
 
 /// Tab or Shift+Tab on list lines (#1521): every line `selection` touches
@@ -1445,11 +1430,6 @@ fn table_around(value: &str, caret: usize) -> Option<(Vec<(usize, &str)>, usize)
     if in_code(value, caret) {
         return None;
     }
-    table_lines(value, caret)
-}
-
-/// [`table_around`], in code too.
-fn table_lines(value: &str, caret: usize) -> Option<(Vec<(usize, &str)>, usize)> {
     let rows = placed_lines(value);
     let here = rows.iter().rposition(|(start, _)| *start <= caret)?;
     let is_row = |line: &str| line.trim_start().starts_with('|');
@@ -1646,11 +1626,7 @@ pub(crate) fn tidy_table(value: &str, caret: usize) -> Option<(Range<usize>, Str
             let text = raw.trim();
             if index == here && range.start <= caret && caret <= range.end {
                 let offset = caret.saturating_sub(range.start + lead).min(text.len());
-                let offset = (0..=offset)
-                    .rev()
-                    .find(|at| text.is_char_boundary(*at))
-                    .unwrap_or(0);
-                at = Some((index, column, offset));
+                at = Some((index, column, text.floor_char_boundary(offset)));
             }
             row.push(text.to_string());
         }
@@ -1747,7 +1723,7 @@ pub(crate) fn table_tab(
     back: bool,
 ) -> Option<(Option<RowInsert>, Range<usize>)> {
     let caret = selection.start;
-    let (rows, here) = table_lines(value, caret)?;
+    let (rows, here) = table_around(value, caret)?;
     let cells: Vec<Range<usize>> = rows
         .iter()
         .filter(|(_, line)| !is_delimiter(line))
@@ -1770,15 +1746,10 @@ pub(crate) fn table_tab(
         }
     };
     let text_of = |cell: &Range<usize>| {
-        let inner = &value[cell.clone()];
-        let start = cell.start + (inner.len() - inner.trim_start().len());
-        let end = cell.start + inner.trim_end().len();
-        if start < end {
-            start..end
-        } else {
+        trimmed(value, cell.clone()).unwrap_or_else(|| {
             let at = (cell.start + 1).min(cell.end);
             at..at
-        }
+        })
     };
     if back {
         // Shift+Tab from the first cell leaves the composer as usual.
@@ -1815,12 +1786,7 @@ pub(crate) fn indent_key(
         let input = input.read(cx);
         (input.value(), input.selected_range())
     };
-    let table = if in_code(&value, selection.start) {
-        None
-    } else {
-        table_tab(&value, &selection, mods.shift)
-    };
-    if let Some((insert, after)) = table {
+    if let Some((insert, after)) = table_tab(&value, &selection, mods.shift) {
         let input = input.clone();
         window.defer(cx, move |window, cx| {
             input.update(cx, |input, cx| {
@@ -2168,8 +2134,6 @@ pub(crate) fn preview_box(
 
 #[cfg(test)]
 mod tests {
-    use super::indent_lines;
-
     #[test]
     fn a_pasted_list_drops_old_marks_and_follows_the_caret_s_list() {
         let text = "• Ada\r\n\n2. Grace\n- [ ] Linus\n  Ken  \n* 3. Tag";
@@ -2232,16 +2196,21 @@ mod tests {
         );
     }
 
+    /// `value` with an edit made, and the caret after it.
+    fn applied(
+        value: &str,
+        (range, text, caret): (Range<usize>, String, usize),
+    ) -> (String, usize) {
+        let done = format!("{}{}{}", &value[..range.start], text, &value[range.end..]);
+        (done, caret)
+    }
+
     #[test]
     fn a_table_grows_a_row_or_a_column_with_the_caret_in_the_new_cell() {
         let value = "Plan:\n\n| Name | Role |\n| --- | --- |\n| Ada | engineer |\n\nThanks";
-        let apply = |value: &str, (range, text, caret): (Range<usize>, String, usize)| {
-            let grown = format!("{}{}{}", &value[..range.start], text, &value[range.end..]);
-            (grown, caret)
-        };
         // A row under the caret's; on the header it goes under the delimiter.
         let on_header = value.find("Name").unwrap();
-        let (grown, caret) = apply(value, grow_table(value, on_header, false).unwrap());
+        let (grown, caret) = applied(value, grow_table(value, on_header, false).unwrap());
         assert_eq!(
             grown,
             "Plan:\n\n| Name | Role     |\n| ---- | -------- |\n|      |          |\n\
@@ -2251,7 +2220,7 @@ mod tests {
         assert_eq!(caret, row + 2);
         // A column after the caret's, the delimiter row included.
         let in_name = value.find("Ada").unwrap();
-        let (grown, caret) = apply(value, grow_table(value, in_name, true).unwrap());
+        let (grown, caret) = applied(value, grow_table(value, in_name, true).unwrap());
         assert_eq!(
             grown,
             "Plan:\n\n| Name |     | Role     |\n| ---- | --- | -------- |\n\
@@ -2266,13 +2235,9 @@ mod tests {
     fn a_table_loses_the_caret_s_row_or_column_but_keeps_its_header() {
         let value =
             "Plan:\n\n| Name | Role |\n| --- | --- |\n| Ada | engineer |\n| Bo | ops |\n\nThanks";
-        let apply = |value: &str, (range, text, caret): (Range<usize>, String, usize)| {
-            let shrunk = format!("{}{}{}", &value[..range.start], text, &value[range.end..]);
-            (shrunk, caret)
-        };
         // Ada's row goes; the caret lands in the row that took its place.
         let on_ada = value.find("engineer").unwrap();
-        let (shrunk, caret) = apply(value, shrink_table(value, on_ada, false).unwrap());
+        let (shrunk, caret) = applied(value, shrink_table(value, on_ada, false).unwrap());
         assert_eq!(
             shrunk,
             "Plan:\n\n| Name | Role |\n| ---- | ---- |\n| Bo   | ops  |\n\nThanks"
@@ -2280,7 +2245,7 @@ mod tests {
         assert_eq!(caret, shrunk.find("ops").unwrap());
         // The last body row going sends the caret back to the header.
         let on_bo = shrunk.find("Bo").unwrap();
-        let (header_only, caret) = apply(&shrunk, shrink_table(&shrunk, on_bo, false).unwrap());
+        let (header_only, caret) = applied(&shrunk, shrink_table(&shrunk, on_bo, false).unwrap());
         assert_eq!(
             header_only,
             "Plan:\n\n| Name | Role |\n| ---- | ---- |\n\nThanks"
@@ -2290,7 +2255,7 @@ mod tests {
         assert!(shrink_table(value, value.find("Name").unwrap(), false).is_none());
         assert!(shrink_table(value, value.find("---").unwrap(), false).is_none());
         // The Role column goes from every row, the delimiter row included.
-        let (shrunk, caret) = apply(value, shrink_table(value, on_ada, true).unwrap());
+        let (shrunk, caret) = applied(value, shrink_table(value, on_ada, true).unwrap());
         assert_eq!(
             shrunk,
             "Plan:\n\n| Name |\n| ---- |\n| Ada  |\n| Bo   |\n\nThanks"
@@ -2304,14 +2269,9 @@ mod tests {
 
     #[test]
     fn a_numbered_list_counts_up_again_by_level_from_its_first_number() {
-        let apply = |value: &str, caret: usize| {
-            let (range, text, caret) = renumber_list(value, caret).unwrap();
-            let done = format!("{}{}{}", &value[..range.start], text, &value[range.end..]);
-            (done, caret)
-        };
         let value = "Steps:\n1. pack\n2. drive\n2. park\n  1. left lot\n  5. right lot\n    more words\n5. walk\n\n1. after";
         let at = value.find("park").unwrap();
-        let (done, caret) = apply(value, at);
+        let (done, caret) = applied(value, renumber_list(value, at).unwrap());
         assert_eq!(
             done,
             "Steps:\n1. pack\n2. drive\n3. park\n  1. left lot\n  2. right lot\n    more words\n4. walk\n\n1. after"
@@ -2320,7 +2280,7 @@ mod tests {
         // A list that starts at 3 keeps doing so; one past 9 moves the caret.
         let value = "3) a\n3) b\n3) c\n3) d\n3) e\n3) f\n3) g\n3) h";
         let at = value.rfind('h').unwrap();
-        let (done, caret) = apply(value, at);
+        let (done, caret) = applied(value, renumber_list(value, at).unwrap());
         assert_eq!(done, "3) a\n4) b\n5) c\n6) d\n7) e\n8) f\n9) g\n10) h");
         assert_eq!(caret, done.rfind('h').unwrap());
         // In step already, not a numbered line, or in code: nothing to do.
@@ -2501,7 +2461,6 @@ mod tests {
 
     #[test]
     fn clean_link_drops_only_tracking_keys() {
-        use super::clean_link;
         assert_eq!(
             clean_link("https://example.com/a?id=4&utm_source=x&UTM_Medium=y&fbclid=z#top")
                 .as_deref(),

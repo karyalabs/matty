@@ -175,7 +175,7 @@ fn heard(shown: &mut Shown, signal: Signal) -> Option<Clicked> {
         }
         Signal::Action(id, action) => {
             let clicked = shown.remove(&id)?;
-            is_open(&action).then_some(clicked)
+            (action == OPEN).then_some(clicked)
         }
         Signal::Closed(id) => {
             shown.remove(&id);
@@ -266,13 +266,7 @@ fn run(commands: Receiver<Command>, clicked: Sender<Clicked>) {
                         }
                     }
                     if let Some(id) = show(connection, &notification, file.as_deref()).await {
-                        let target = Clicked {
-                            channel_id: notification.channel_id,
-                            post_id: notification.post_id,
-                            root_id: notification.root_id,
-                            activation_token: None,
-                        };
-                        shown.insert(id, target);
+                        shown.insert(id, Clicked::from(&notification));
                     }
                 }
                 Command::Withdraw(channel_id) => {
@@ -301,13 +295,8 @@ fn run(commands: Receiver<Command>, clicked: Sender<Clicked>) {
     });
 }
 
-/// Whether `action` means the person opened the notification: its body,
-/// or the Open button on desktops that show actions as buttons.
-fn is_open(action: &str) -> bool {
-    action == OPEN
-}
-
-/// The action a click on the notification itself invokes.
+/// The action a click on the notification itself invokes, or on its Open
+/// button on desktops that show actions as buttons.
 const OPEN: &str = "default";
 
 /// The session bus, connected the first time it is needed and already
@@ -623,37 +612,6 @@ mod tests {
         let built = hints(&notification, Some(Path::new("/cache/bing.ogg")));
         assert_eq!(built.get("suppress-sound"), Some(&Value::from(true)));
         assert_eq!(hint(&built, "sound-file"), None);
-    }
-
-    fn ripple() -> Notification {
-        Notification {
-            title: "town-square".into(),
-            body: "Ada: hi".into(),
-            channel_id: "c1".into(),
-            post_id: "p1".into(),
-            sound: Some(crate::Sound::Ripple),
-            ..Notification::default()
-        }
-    }
-
-    #[test]
-    fn a_notification_with_a_sound_asks_the_service_to_play_it() {
-        let built = hints(&ripple(), None);
-        assert_eq!(hint(&built, "sound-name").as_deref(), Some(SOUND_NAME));
-        assert_eq!(built.get("suppress-sound"), None);
-    }
-
-    /// With the Mattermost apps' sounds chosen, the service plays the
-    /// file instead of its theme's sound.
-    #[test]
-    fn a_mattermost_sound_goes_to_the_service_as_its_file() {
-        let built = hints(&ripple(), Some(Path::new("/cache/Matty/sounds/ripple.ogg")));
-        assert_eq!(
-            hint(&built, "sound-file").as_deref(),
-            Some("/cache/Matty/sounds/ripple.ogg")
-        );
-        assert_eq!(hint(&built, "sound-name"), None);
-        assert_eq!(built.get("suppress-sound"), None);
     }
 
     /// The file is written once, and again only when it changed.

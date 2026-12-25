@@ -2,8 +2,8 @@
 //! the app.
 
 use crate::common::{
-    self, asked, connected, made, next, on, opened, refused, server, server_licensed, until,
-    wait_for,
+    self, asked, bookmark, connected, made, next, on, opened, refused, server, server_licensed,
+    until, wait_for,
 };
 use matty_api::models::{AppBinding, AppCall, AppContext, ChannelBookmark};
 use matty_api::ws::WsEvent;
@@ -13,15 +13,6 @@ use matty_sync::{
 use serde_json::json;
 use wiremock::ResponseTemplate;
 use wiremock::matchers::{body_json, body_partial_json};
-
-fn bookmark(id: &str, order: i64) -> serde_json::Value {
-    json!({
-        "id": id, "create_at": order + 1, "update_at": 1, "delete_at": 0,
-        "channel_id": "c1", "owner_id": "me", "file_id": "",
-        "display_name": id.to_uppercase(), "sort_order": order,
-        "link_url": format!("https://example.com/{id}"), "type": "link"
-    })
-}
 
 fn ids(change: &ChangeSet) -> Vec<String> {
     let ChangeSet::Bookmarks { bookmarks, .. } = change else {
@@ -136,11 +127,9 @@ async fn a_file_bookmark_uploads_its_file_first() {
         file_name: "plan.pdf".into(),
         bytes: b"%PDF-1.7".to_vec(),
     }));
-    let ChangeSet::Bookmarks { bookmarks, .. } =
-        next(&changes, |c| is_bookmarks(c) && !ids(c).is_empty()).await
-    else {
-        unreachable!()
-    };
+    let bookmarks = wait_for!(
+        changes, ChangeSet::Bookmarks { bookmarks, .. } if !bookmarks.is_empty() => bookmarks
+    );
     assert_eq!(bookmarks[0].file_id, "f1");
 }
 

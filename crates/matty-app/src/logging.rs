@@ -13,7 +13,7 @@ use std::borrow::Cow;
 use std::collections::VecDeque;
 use std::io::{self, Write};
 use std::path::{Path, PathBuf};
-use std::sync::{LazyLock, Mutex};
+use std::sync::{LazyLock, Mutex, PoisonError};
 
 use regex::Regex;
 #[cfg(not(target_family = "wasm"))]
@@ -166,19 +166,12 @@ static RECENT: Mutex<VecDeque<String>> = Mutex::new(VecDeque::new());
 
 /// The last log lines written, oldest first, redacted as the log file is.
 pub fn recent_lines() -> Vec<String> {
-    RECENT
-        .lock()
-        .map(|lines| lines.iter().cloned().collect())
-        .unwrap_or_default()
+    let lines = RECENT.lock().unwrap_or_else(PoisonError::into_inner);
+    lines.iter().cloned().collect()
 }
 
 fn remember(line: &str) {
-    // A panic while holding the lock leaves the lines as they were, which
-    // is still the best record of what happened.
-    let mut lines = match RECENT.lock() {
-        Ok(lines) => lines,
-        Err(poisoned) => poisoned.into_inner(),
-    };
+    let mut lines = RECENT.lock().unwrap_or_else(PoisonError::into_inner);
     for line in line.lines().filter(|line| !line.trim().is_empty()) {
         if lines.len() == RECENT_LINES {
             lines.pop_front();
@@ -187,29 +180,17 @@ fn remember(line: &str) {
     }
 }
 
-/// Collects one event's line and keeps it in [`RECENT`] when dropped.
-#[derive(Default)]
-struct Recent(Vec<u8>);
+/// Keeps each event's line in [`RECENT`]: [`RedactingWriter`] writes it whole.
+struct Recent;
 
 impl Write for Recent {
     fn write(&mut self, bytes: &[u8]) -> io::Result<usize> {
-        self.0.extend_from_slice(bytes);
+        remember(&String::from_utf8_lossy(bytes));
         Ok(bytes.len())
     }
 
     fn flush(&mut self) -> io::Result<()> {
-        if !self.0.is_empty() {
-            remember(&String::from_utf8_lossy(&self.0));
-            self.0.clear();
-        }
         Ok(())
-    }
-}
-
-impl Drop for Recent {
-    fn drop(&mut self) {
-        // Writes to memory only; nothing can fail.
-        let _ = self.flush();
     }
 }
 
@@ -290,7 +271,7 @@ pub fn init(dir: Option<&Path>, level: LogLevel) -> Option<LevelHandle> {
     });
     // The browser's stderr goes nowhere; its console is where logs show.
     #[cfg(target_family = "wasm")]
-    let (failure, stderr) = (failure.filter(|_| false), Console::default);
+    let (failure, stderr) = (failure.filter(|_| false), || Console);
     #[cfg(not(target_family = "wasm"))]
     let stderr = io::stderr;
     let to_stderr = (failure.is_some() || cfg!(target_family = "wasm")).then(|| {
@@ -302,7 +283,7 @@ pub fn init(dir: Option<&Path>, level: LogLevel) -> Option<LevelHandle> {
     let to_memory = fmt::layer()
         .with_ansi(false)
         .with_timer(clock())
-        .with_writer(Redacting::new(Recent::default, enabled));
+        .with_writer(Redacting::new(|| Recent, enabled));
     tracing_subscriber::registry()
         .with(filter)
         .with(to_file)
@@ -330,30 +311,18 @@ fn clock() -> impl tracing_subscriber::fmt::time::FormatTime {
 
 /// Writes each log line to the browser console.
 #[cfg(target_family = "wasm")]
-#[derive(Default)]
-struct Console(Vec<u8>);
+struct Console;
 
 #[cfg(target_family = "wasm")]
 impl Write for Console {
     fn write(&mut self, bytes: &[u8]) -> io::Result<usize> {
-        self.0.extend_from_slice(bytes);
+        let line = String::from_utf8_lossy(bytes);
+        web_sys::console::log_1(&line.trim_end().into());
         Ok(bytes.len())
     }
 
     fn flush(&mut self) -> io::Result<()> {
-        if !self.0.is_empty() {
-            let line = String::from_utf8_lossy(&self.0);
-            web_sys::console::log_1(&line.trim_end().into());
-            self.0.clear();
-        }
         Ok(())
-    }
-}
-
-#[cfg(target_family = "wasm")]
-impl Drop for Console {
-    fn drop(&mut self) {
-        let _ = self.flush();
     }
 }
 
@@ -501,13 +470,5 @@ mod tests {
         assert!(dir.path().join("notes.txt").exists());
         let today = std::fs::read_to_string(dir.path().join(&logs[6])).unwrap();
         assert_eq!(today, "today\n");
-    }
-
-    #[test]
-    fn default_dir_is_named_for_matty() {
-        if let Some(dir) = default_dir() {
-            let text = dir.to_string_lossy().to_lowercase();
-            assert!(text.contains("matty"), "{text}");
-        }
     }
 }

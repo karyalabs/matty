@@ -22,7 +22,6 @@ pub(crate) async fn download(
     #[cfg(target_family = "wasm")]
     let state = {
         let _ = folder;
-        let _ = &results;
         match client.file(&file_id, None).await {
             Ok(matty_api::Fetched::Fresh { bytes, .. }) => {
                 match crate::web::save_download(&name, &bytes) {

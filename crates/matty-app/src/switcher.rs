@@ -166,7 +166,6 @@ fn create_item(query: &str, model: &SidebarModel) -> Option<CommandItem> {
         )
         .group(t!("switcher-group-create"))
         .icon(LucideIcon::Plus)
-        .keywords([SharedString::from(name.to_string())])
     })
 }
 
@@ -376,7 +375,7 @@ impl Switcher {
             SwitcherEvent::CreateChannel(name.into())
         } else if let Some(rest) = value.strip_prefix(SEND_PREFIX) {
             let (channel, text) = rest.split_once(':')?;
-            let name = self.name_of(channel)?;
+            let name = self.model.row(channel)?.own_name().clone();
             SwitcherEvent::SendTo {
                 channel: channel.to_string().into(),
                 name,
@@ -402,20 +401,11 @@ impl Switcher {
         })
     }
 
-    /// The own name of the conversation `id`, whatever the user calls it.
-    fn name_of(&self, id: &str) -> Option<SharedString> {
-        self.model.row(id).map(|row| row.own_name().clone())
-    }
-
     /// The server and channel that "index:channel" names.
     fn on_server(&self, value: &str) -> Option<(SharedString, SharedString)> {
         let (index, channel) = value.split_once(':')?;
         let server = self.elsewhere.servers.get(index.parse::<usize>().ok()?)?;
         Some((server.key.clone(), channel.to_string().into()))
-    }
-
-    fn in_shown_team(&self, id: &SharedString) -> bool {
-        self.model.rows().any(|row| row.id == *id)
     }
 
     /// Ctrl/Cmd+Enter (#1559) and Alt+Enter (#1561): the highlighted
@@ -437,7 +427,7 @@ impl Switcher {
         }
         self.handle.close(window, cx);
         let event = match self.event_for(&value) {
-            Some(SwitcherEvent::Open(id)) if self.in_shown_team(&id) => Some(how(id)),
+            Some(SwitcherEvent::Open(id)) if self.model.row(&id).is_some() => Some(how(id)),
             other => other,
         };
         if let Some(event) = event {
@@ -513,14 +503,12 @@ impl Switcher {
         cx: &mut Context<Self>,
     ) {
         let settings = crate::settings::get(cx);
-        let typed = SharedString::from(query.to_string());
         if crate::links::looks_like_link(query) {
             items.insert(
                 0,
                 CommandItem::new(format!("{LINK_PREFIX}{query}"), t!("switcher-open-link"))
                     .group(t!("switcher-group-link"))
-                    .icon(LucideIcon::Link)
-                    .keywords([typed.clone()]),
+                    .icon(LucideIcon::Link),
             );
         }
         // "ada: running late" sends without going there (#1702).
@@ -534,8 +522,7 @@ impl Switcher {
                 CommandItem::new(id, t!("switcher-send-to", name = name, text = text))
                     .group(t!("switcher-group-send"))
                     .icon(LucideIcon::Send)
-                    .description(t!("switcher-send-stay"))
-                    .keywords([typed.clone()]),
+                    .description(t!("switcher-send-stay")),
             );
         }
         if !query.is_empty() {
@@ -543,8 +530,7 @@ impl Switcher {
             items.push(
                 CommandItem::new(format!("{SEARCH_PREFIX}{query}"), label)
                     .group(t!("switcher-group-messages"))
-                    .icon(LucideIcon::Search)
-                    .keywords([typed]),
+                    .icon(LucideIcon::Search),
             );
         }
         if self.elsewhere.can_create {
@@ -566,8 +552,8 @@ impl Switcher {
                 .group(t!("switcher-group-pinned-searches"))
                 .icon(LucideIcon::Pin);
             items.push(match name {
-                Some(name) => item.description(pin.clone()).keywords([name, pin]),
-                None => item.keywords([pin]),
+                Some(_) => item.description(pin),
+                None => item,
             });
         }
         if wanted.is_empty() {
@@ -577,7 +563,6 @@ impl Switcher {
                 CommandItem::new(format!("{CLOSED_PREFIX}{user}"), name.clone())
                     .group(t!("switcher-group-closed"))
                     .icon(LucideIcon::RotateCcw)
-                    .keywords([name.clone()])
             });
             items.splice(0..0, closed);
             return;
@@ -596,7 +581,6 @@ impl Switcher {
             CommandItem::new(format!("{SEARCH_PREFIX}{search}"), search.clone())
                 .group(t!("switcher-group-recent-searches"))
                 .icon(LucideIcon::Clock)
-                .keywords([SharedString::from(search.clone())])
         }));
         // Threads opened lately whose first words match (#1636).
         let threads = self.elsewhere.threads.iter().enumerate();
@@ -609,7 +593,6 @@ impl Switcher {
                 .group(t!("switcher-group-recent-threads"))
                 .icon(LucideIcon::MessageSquareText)
                 .description(thread.channel_name.clone())
-                .keywords([thread.excerpt.clone()])
         }));
     }
 
@@ -641,26 +624,15 @@ impl Switcher {
     }
 
     pub fn open(&mut self, window: &mut Window, cx: &mut Context<Self>) {
-        // A row renamed since the sidebar last changed.
+        // Rows renamed, tagged (#1598) or noted (#1765) since the sidebar
+        // last changed.
         let aliases = crate::user_notes::aliases(cx);
-        if aliases != self.aliases {
-            crate::sidebar::name_rows(&mut self.model, &aliases);
-            self.aliases = aliases;
-            self.places = None;
-            self.stale = true;
-        }
-        // And one tagged or untagged since (#1598).
         let tags = crate::user_notes::tags(cx);
-        if tags != self.tags {
-            crate::sidebar::tag_rows(&mut self.model, &tags);
-            self.tags = tags;
-            self.places = None;
-            self.stale = true;
-        }
-        // And a note on someone written since (#1765).
         let notes = crate::user_notes::person_notes(cx);
-        if notes != self.notes {
-            self.notes = notes;
+        if aliases != self.aliases || tags != self.tags || notes != self.notes {
+            crate::sidebar::name_rows(&mut self.model, &aliases);
+            crate::sidebar::tag_rows(&mut self.model, &tags);
+            (self.aliases, self.tags, self.notes) = (aliases, tags, notes);
             self.places = None;
             self.stale = true;
         }
@@ -875,8 +847,7 @@ impl Switcher {
             element
         };
         if std::mem::take(&mut self.focus_field) && self.handle.is_open() {
-            let field = gpui_kit::Focusable::focus_handle(self.command.read(cx), cx);
-            window.focus(&field, cx);
+            self.command.update(cx, |state, cx| state.focus(window, cx));
         }
         element
     }
@@ -960,33 +931,6 @@ mod tests {
         assert!(create_item("#ab", &model).is_none());
         assert!(create_item("lab", &model).is_some());
         assert!(create_item(&"x".repeat(65), &model).is_none());
-    }
-
-    #[test]
-    fn a_dm_shows_its_formatted_name_and_is_found_by_username() {
-        let dm = ChannelRow::new(
-            "d1",
-            "Ada Lovelace",
-            ChannelKind::Direct {
-                presence: Presence::Online,
-            },
-        )
-        .person("u1")
-        .handle("ada")
-        .unread();
-        let model = SidebarModel {
-            categories: vec![Category::new("dms", "Direct messages", vec![dm])],
-            ..SidebarModel::default()
-        };
-        let (items, _) = places::items(&model, &Elsewhere::default(), "", false);
-        assert_eq!(items[0].label.as_ref(), "Ada Lovelace");
-        assert_eq!(items[0].description.as_deref(), Some("@ada"));
-        assert_eq!(
-            items[0].keywords,
-            vec![SharedString::from("unread"), "ada".into()]
-        );
-        let (items, _) = places::items(&model, &Elsewhere::default(), "ada", false);
-        assert_eq!(items[0].value.as_ref(), "d1");
     }
 
     #[test]

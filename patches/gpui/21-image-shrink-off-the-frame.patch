@@ -14,7 +14,7 @@ index 024615d..255995e 100644
  /// A source of assets for this app to use.
  pub trait AssetSource: 'static + Send + Sync {
 diff --git a/crates/gpui/src/assets/downscale.rs b/crates/gpui/src/assets/downscale.rs
-index 5712534..c54b834 100644
+index 5712534..2c15b0a 100644
 --- a/crates/gpui/src/assets/downscale.rs
 +++ b/crates/gpui/src/assets/downscale.rs
 @@ -4,7 +4,13 @@
@@ -32,7 +32,7 @@ index 5712534..c54b834 100644
  
  /// An image is shrunk only when it's drawn this many times smaller than its source. Below that,
  /// a bilinear tap still covers the pixels between samples well enough.
-@@ -242,3 +248,378 @@ mod tests {
+@@ -242,3 +248,375 @@ mod tests {
          assert_eq!(shrunk, [0, 0, 255, 128]);
      }
  }
@@ -169,9 +169,6 @@ index 5712534..c54b834 100644
 +        let job = jobs.get_mut(&picture)?;
 +        let index = job.done.iter().position(|(done, _, _)| *done == size)?;
 +        let (_, bytes, _) = job.done.remove(index);
-+        if job.running.is_none() && job.wanted.is_none() && job.done.is_empty() {
-+            jobs.remove(&picture);
-+        }
 +        Some(bytes)
 +    }
 +
@@ -319,8 +316,8 @@ index 5712534..c54b834 100644
 +            shrinks.take(key, device_size(200, 100)).is_some(),
 +            "the thumbnail's"
 +        );
-+        assert_eq!(shrinks.jobs(), 0, "nothing is left once drawn");
 +        shrinks.finish_frame();
++        assert_eq!(shrinks.jobs(), 0, "nothing is left once drawn");
 +    }
 +
 +    #[test]
@@ -412,10 +409,10 @@ index 5712534..c54b834 100644
 +    output
 +}
 diff --git a/crates/gpui/src/window.rs b/crates/gpui/src/window.rs
-index b2519a4..cb88a22 100644
+index e051079..03a60ce 100644
 --- a/crates/gpui/src/window.rs
 +++ b/crates/gpui/src/window.rs
-@@ -1788,6 +1788,7 @@ pub struct Window {
+@@ -1756,6 +1756,7 @@ pub struct Window {
      is_minimizable: bool,
      sprite_atlas: Arc<dyn PlatformAtlas>,
      image_atlas_cache: WindowImageAtlasCache,
@@ -423,7 +420,7 @@ index b2519a4..cb88a22 100644
      last_atlas_scale_factor: f32,
      text_system: Rc<WindowTextSystem>,
      glyph_cache: WindowGlyphCache,
-@@ -3029,6 +3030,22 @@ impl Window {
+@@ -2997,6 +2998,22 @@ impl Window {
              is_minimizable,
              sprite_atlas,
              image_atlas_cache: WindowImageAtlasCache::new(MAX_INACTIVE_IMAGE_ATLAS_BYTES),
@@ -446,7 +443,7 @@ index b2519a4..cb88a22 100644
              last_atlas_scale_factor: scale_factor,
              text_system,
              glyph_cache: WindowGlyphCache::new(),
-@@ -4726,6 +4743,7 @@ impl Window {
+@@ -4692,6 +4709,7 @@ impl Window {
              self.sprite_atlas.as_ref(),
              &self.rendered_frame.painted_images,
          );
@@ -454,7 +451,7 @@ index b2519a4..cb88a22 100644
          let current_focus_path = self.rendered_frame.focus_path();
          let current_window_active = self.rendered_frame.window_active;
          let mut focus_before_listeners = self.focus;
-@@ -6438,7 +6456,7 @@ impl Window {
+@@ -6404,7 +6422,7 @@ impl Window {
          // the renderers would otherwise sample only some of its pixels.
          let source_size = data.size(frame_index);
          let scale_factor = self.scale_factor();
@@ -463,7 +460,7 @@ index b2519a4..cb88a22 100644
              image_id: data.id,
              frame_index,
              size: crate::assets::image_atlas_size(
-@@ -6448,6 +6466,12 @@ impl Window {
+@@ -6414,6 +6432,12 @@ impl Window {
                      .map(|pixels| pixels.as_f32() * scale_factor),
              ),
          };
@@ -476,7 +473,7 @@ index b2519a4..cb88a22 100644
          let frame_size = params.size;
          let tile_bytes = (frame_size.width.0.max(0) as usize)
              .saturating_mul(frame_size.height.0.max(0) as usize)
-@@ -6471,6 +6495,7 @@ impl Window {
+@@ -6437,6 +6461,7 @@ impl Window {
                  Ok(Some((params.size, bytes)))
              })?
              .expect("Callback above only returns Some");
@@ -484,7 +481,7 @@ index b2519a4..cb88a22 100644
  
          let frame_bytes = if frame_size.width.0 > 512 || frame_size.height.0 > 512 {
              self.sprite_atlas
-@@ -6545,6 +6570,84 @@ impl Window {
+@@ -6511,6 +6536,84 @@ impl Window {
          Ok(())
      }
  
@@ -570,10 +567,10 @@ index b2519a4..cb88a22 100644
      ///
      /// This method should only be called as part of the paint phase of element drawing.
 diff --git a/crates/gpui_renderer_wgpu/src/wgpu_atlas.rs b/crates/gpui_renderer_wgpu/src/wgpu_atlas.rs
-index 1ab804d..1b25bf2 100644
+index 16ca79b..e3db5a6 100644
 --- a/crates/gpui_renderer_wgpu/src/wgpu_atlas.rs
 +++ b/crates/gpui_renderer_wgpu/src/wgpu_atlas.rs
-@@ -514,6 +514,39 @@ impl WgpuAtlasTextures {
+@@ -514,6 +514,16 @@ impl WgpuAtlasTextures {
          bounds: Bounds<DevicePixels>,
          bytes: &[u8],
      ) {
@@ -584,30 +581,7 @@ index 1ab804d..1b25bf2 100644
 +            && texture.cpu_data.is_none()
 +        {
 +            let data = swizzle_upload_data(bytes, texture.format);
-+            let bytes_per_pixel = texture.bytes_per_pixel() as u32;
-+            self.queue.write_texture(
-+                wgpu::TexelCopyTextureInfo {
-+                    texture: &texture.texture,
-+                    mip_level: 0,
-+                    origin: wgpu::Origin3d {
-+                        x: bounds.origin.x.0 as u32,
-+                        y: bounds.origin.y.0 as u32,
-+                        z: 0,
-+                    },
-+                    aspect: wgpu::TextureAspect::All,
-+                },
-+                &data,
-+                wgpu::TexelCopyBufferLayout {
-+                    offset: 0,
-+                    bytes_per_row: Some(bounds.size.width.0 as u32 * bytes_per_pixel),
-+                    rows_per_image: None,
-+                },
-+                wgpu::Extent3d {
-+                    width: bounds.size.width.0 as u32,
-+                    height: bounds.size.height.0 as u32,
-+                    depth_or_array_layers: 1,
-+                },
-+            );
++            texture.write_tile(&self.queue, bounds, &data);
 +            return;
 +        }
          let data = self

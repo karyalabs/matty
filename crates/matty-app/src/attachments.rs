@@ -224,7 +224,7 @@ impl Upload {
     }
 
     /// An upload for a file the browser handed over.
-    pub fn from_picked(id: impl Into<SharedString>, file: Arc<PickedFile>) -> Self {
+    fn from_picked(id: impl Into<SharedString>, file: Arc<PickedFile>) -> Self {
         Self {
             id: id.into(),
             name: file.name.clone(),
@@ -425,7 +425,6 @@ pub enum SendGate {
 pub struct UploadTray {
     prefix: &'static str,
     uploads: Vec<Upload>,
-    seq: usize,
     max_file_size: u64,
     notice: Option<SharedString>,
     queued: bool,
@@ -437,7 +436,6 @@ impl UploadTray {
         Self {
             prefix,
             uploads: Vec::new(),
-            seq: 0,
             max_file_size: DEFAULT_MAX_FILE_SIZE,
             notice: None,
             queued: false,
@@ -526,17 +524,13 @@ impl UploadTray {
     pub fn add(&mut self, sources: impl IntoIterator<Item = UploadSource>) -> Vec<Upload> {
         let files = sources
             .into_iter()
-            .map(|source| match source {
-                UploadSource::Path(path) => Upload::from_path("", path),
-                UploadSource::Image(image) => Upload::from_image("", image),
-                UploadSource::Picked(file) => Upload::from_picked("", file),
-            })
+            .map(|source| Upload::from_source("", source))
             .collect();
         self.admit(files)
     }
 
     /// [`Self::add`] for files whose name and size are known; each
-    /// accepted one gets the tray's next id.
+    /// accepted one gets an id of its own.
     pub fn admit(&mut self, files: Vec<Upload>) -> Vec<Upload> {
         let mut too_big: Vec<&Upload> = Vec::new();
         let mut too_many: Vec<&Upload> = Vec::new();
@@ -552,9 +546,8 @@ impl UploadTray {
                 if file.size == 0 {
                     empty.push(file);
                 }
-                self.seq += 1;
                 let mut upload = file.clone();
-                upload.id = format!("{}-{}", self.prefix, self.seq).into();
+                upload.id = self.next_id();
                 upload.status = AttachmentStatus::Uploading(0.);
                 upload.queued = false;
                 self.uploads.push(upload.clone());
@@ -599,6 +592,15 @@ impl UploadTray {
         accepted
     }
 
+    /// An id no other tray gives out: every window's uploads go through
+    /// one sync engine, which knows them by id.
+    fn next_id(&self) -> SharedString {
+        use std::sync::atomic::{AtomicUsize, Ordering};
+        static LAST: AtomicUsize = AtomicUsize::new(0);
+        let number = LAST.fetch_add(1, Ordering::Relaxed) + 1;
+        format!("{}-{number}", self.prefix).into()
+    }
+
     /// Records sync's progress for a file. True when a waiting send is
     /// now due.
     pub fn set_status(&mut self, id: &str, status: AttachmentStatus) -> bool {
@@ -638,9 +640,9 @@ impl UploadTray {
     /// same file (the server names a file when it is uploaded). Returns it
     /// to upload.
     pub fn rename(&mut self, id: &str, name: SharedString) -> Option<Upload> {
+        let next = self.next_id();
         let upload = self.uploads.iter_mut().find(|upload| upload.id == id)?;
-        self.seq += 1;
-        upload.id = format!("{}-{}", self.prefix, self.seq).into();
+        upload.id = next;
         upload.name = name;
         upload.status = AttachmentStatus::Uploading(0.);
         upload.queued = false;
@@ -719,20 +721,12 @@ impl UploadTray {
         if !self.queued {
             return false;
         }
-        if self
-            .uploads
-            .iter()
-            .any(|upload| upload.status == AttachmentStatus::Failed)
-        {
-            self.queued = false;
+        let gate = self.gate(true);
+        self.queued = gate == SendGate::Wait;
+        if gate == SendGate::Blocked {
             self.notice = Some(t!("attachments-upload-failed"));
-            return false;
         }
-        if self.uploads.iter().all(Upload::is_ready) {
-            self.queued = false;
-            return true;
-        }
-        false
+        gate == SendGate::Now
     }
 }
 
@@ -1060,25 +1054,15 @@ pub fn listed_file(
 type ImageHandler = dyn Fn(usize, &mut Window, &mut App);
 type FileHandler = dyn Fn(SharedString, &mut Window, &mut App);
 
-/// A post's files under its text: image thumbnails first, then cards.
-/// `on_image` gets the index among the images, for a lightbox; `on_file`
-/// gets a card's file id, to open or download it.
-pub fn post_files(
-    prefix: &str,
-    files: &[PostFile],
-    on_image: impl Fn(usize, &mut Window, &mut App) + 'static,
-    on_file: impl Fn(SharedString, &mut Window, &mut App) + 'static,
-    cx: &App,
-) -> gpui_kit::Div {
-    post_files_with_menu(prefix, files, on_image, on_file, None, cx)
-}
-
 /// What a right-click on one of a post's files does: the file's id and
 /// where the pointer was.
 pub type FileMenu = dyn Fn(SharedString, gpui_kit::Point<gpui_kit::Pixels>, &mut Window, &mut App);
 
-/// [`post_files`] with `on_menu` for a right-click on a file or image.
-pub fn post_files_with_menu(
+/// A post's files under its text: image thumbnails first, then cards.
+/// `on_image` gets the index among the images, for a lightbox; `on_file`
+/// gets a card's file id, to open or download it; `on_menu` is for a
+/// right-click on either.
+pub fn post_files(
     prefix: &str,
     files: &[PostFile],
     on_image: impl Fn(usize, &mut Window, &mut App) + 'static,
@@ -1354,18 +1338,10 @@ fn thumbnail(name: &str, source: &UploadSource) -> Option<ImageSource> {
 /// or an archive: its type's icon on a card. The lightbox takes pictures
 /// only, so the card is one.
 fn icon_card(icon: LucideIcon, name: SharedString, theme: &UiTheme) -> LightboxImage {
+    use crate::style::palette::css_hex as hex;
     const WIDTH: u32 = 480;
     const HEIGHT: u32 = 320;
     const ICON: u32 = 96;
-    let hex = |color: gpui_kit::Rgba| {
-        let byte = |part: f32| (part * 255.).round() as u8;
-        format!(
-            "#{:02x}{:02x}{:02x}",
-            byte(color.r),
-            byte(color.g),
-            byte(color.b)
-        )
-    };
     let svg = format!(
         r#"<svg xmlns="http://www.w3.org/2000/svg" width="{WIDTH}" height="{HEIGHT}"><rect width="{WIDTH}" height="{HEIGHT}" rx="12" fill="{}"/><g color="{}" transform="translate({} {}) scale({})">{}</g></svg>"#, // i18n-ignore: markup
         hex(theme.colors.card),
@@ -1462,11 +1438,8 @@ pub fn format_size(bytes: u64) -> String {
 mod tests {
     use super::*;
 
-    /// #194: a file queued offline counts as ready, so Send goes now and
-    /// a waiting send is due; once it uploads it is no longer queued.
     #[test]
     fn only_a_picture_drawn_past_its_preview_needs_the_file() {
-        use super::outgrows_preview;
         assert!(outgrows_preview(Some(4000.), 2400.));
         assert!(!outgrows_preview(Some(4000.), 1900.));
         // The preview is the whole picture.
@@ -1518,29 +1491,29 @@ mod tests {
         assert_eq!(names(&tray), ["c.png", "a.png", "b.png"]);
     }
 
-    type Seen = std::rc::Rc<std::cell::Cell<Option<gpui_kit::Bounds<gpui_kit::Pixels>>>>;
-
-    /// A post's files in an 800px column, recording their laid-out bounds.
-    struct FilesView {
+    /// A post's files in a 900px column, keeping the cards clicked.
+    #[derive(Default)]
+    struct Cards {
         files: Vec<PostFile>,
-        seen: Seen,
+        opened: Rc<std::cell::RefCell<Vec<SharedString>>>,
     }
 
-    impl gpui_kit::Render for FilesView {
+    impl gpui_kit::Render for Cards {
         fn render(
             &mut self,
             _: &mut Window,
             cx: &mut gpui_kit::Context<Self>,
         ) -> impl gpui_kit::IntoElement {
-            let seen = self.seen.clone();
+            let opened = self.opened.clone();
             div()
-                .w(gpui_kit::px(800.))
-                .on_children_prepainted(move |children, _, _| seen.set(children.first().copied()))
+                .debug_selector(|| "files".into())
+                .w(gpui_kit::px(900.))
                 .child(post_files(
-                    "test",
+                    "cards",
                     &self.files,
                     |_, _, _| {},
-                    |_, _, _| {},
+                    move |file, _, _| opened.borrow_mut().push(file),
+                    None,
                     cx,
                 ))
         }
@@ -1551,15 +1524,14 @@ mod tests {
         files: Vec<PostFile>,
         cx: &mut gpui_kit::TestAppContext,
     ) -> gpui_kit::Size<gpui_kit::Pixels> {
-        let seen = Seen::default();
-        let recorded = seen.clone();
-        let (_, cx) = cx.add_window_view(move |_, _| FilesView {
+        let (_, cx) = cx.add_window_view(move |_, _| Cards {
             files,
-            seen: recorded,
+            ..Default::default()
         });
         cx.update(|window, _| window.refresh());
         cx.run_until_parked();
-        seen.get().expect("the files were laid out").size
+        let files = cx.debug_bounds("files");
+        files.expect("the files were laid out").size
     }
 
     #[gpui_kit::test]
@@ -1607,21 +1579,6 @@ mod tests {
         assert!(matches!(file(None, 0, 0).shown_as(), Shown::Loading));
     }
 
-    struct Cards(Vec<PostFile>);
-
-    impl gpui_kit::Render for Cards {
-        fn render(
-            &mut self,
-            _: &mut Window,
-            cx: &mut gpui_kit::Context<Self>,
-        ) -> impl gpui_kit::IntoElement {
-            div()
-                .debug_selector(|| "files".into())
-                .w(gpui_kit::px(900.))
-                .child(post_files("cards", &self.0, |_, _, _| {}, |_, _, _| {}, cx))
-        }
-    }
-
     /// A file card under a message names a file in full on hover when its
     /// name is cut off, as gpuicn's card does.
     #[gpui_kit::test]
@@ -1631,8 +1588,10 @@ mod tests {
             name: "Quarterly planning notes for the design review, final draft (2).pdf".into(),
             ..notes()
         };
-        let window = cx.add_window(|_, _| Cards(vec![file]));
-        let mut cx = gpui_kit::VisualTestContext::from_window(window.into(), cx);
+        let (_, cx) = cx.add_window_view(|_, _| Cards {
+            files: vec![file],
+            ..Default::default()
+        });
         for _ in 0..2 {
             cx.run_until_parked();
             cx.update(|window, cx| window.draw(cx).clear(cx));
@@ -1683,14 +1642,12 @@ mod tests {
         let photo = png(&bytes);
         let mut tray = UploadTray::new("t");
         tray.add([UploadSource::Image(photo.clone())]);
-        let window = cx.add_window(|_, cx| TrayView {
+        let (view, cx) = cx.add_window_view(|_, cx| TrayView {
             tray,
             lightbox: cx.new(|_| LightboxState::new([])),
             _preview: None,
         });
-        let view = window.root(cx).unwrap();
         let lightbox = view.read_with(cx, |view, _| view.lightbox.clone());
-        let mut cx = gpui_kit::VisualTestContext::from_window(window.into(), cx);
         let draw = |cx: &mut gpui_kit::VisualTestContext| {
             cx.update(|window, cx| {
                 window.refresh();
@@ -1701,20 +1658,20 @@ mod tests {
 
         // The photo is decoded already, so the lightbox draws it while its
         // size is still being read.
-        lightbox.update(&mut cx, |state, cx| {
+        lightbox.update(cx, |state, cx| {
             let source = crate::decoded_images::source(&photo, crate::decoded_images::Fit::Full);
             state.set_images([LightboxImage::new(source, "photo.png")], 0, cx);
         });
-        draw(&mut cx);
+        draw(cx);
         cx.run_until_parked();
-        view.update(&mut cx, |view, cx| {
+        view.update(cx, |view, cx| {
             let lightbox = view.lightbox.clone();
             view._preview = Some(view.tray.preview(0, &lightbox, |view| &view.tray, cx));
         });
-        draw(&mut cx);
+        draw(cx);
         let width =
             |state: &LightboxState| f32::from(state.drawn_size(0).expect("the photo").width);
-        let (zoomed, pan) = lightbox.update(&mut cx, |state, cx| {
+        let (zoomed, pan) = lightbox.update(cx, |state, cx| {
             let fitted = width(state);
             state.zoom_in(cx);
             state.zoom_in(cx);
@@ -1727,8 +1684,8 @@ mod tests {
 
         // Now the size lands.
         cx.run_until_parked();
-        draw(&mut cx);
-        lightbox.update(&mut cx, |state, cx| {
+        draw(cx);
+        lightbox.update(cx, |state, cx| {
             assert_eq!(
                 state.current().and_then(|image| image.size),
                 Some(size(px(2000.), px(1500.)))
@@ -1818,37 +1775,15 @@ mod tests {
         );
     }
 
-    struct CardsProbe {
-        opened: Rc<std::cell::RefCell<Vec<SharedString>>>,
-    }
-
-    impl gpui_kit::Render for CardsProbe {
-        fn render(
-            &mut self,
-            _: &mut Window,
-            cx: &mut gpui_kit::Context<Self>,
-        ) -> impl gpui_kit::IntoElement {
-            let opened = self.opened.clone();
-            div().size(gpui_kit::px(400.)).child(post_files(
-                "probe",
-                &[notes()],
-                |_, _, _| {},
-                move |file, _, _| opened.borrow_mut().push(file),
-                cx,
-            ))
-        }
-    }
-
     #[gpui_kit::test]
     fn a_file_card_asks_for_its_file_in_every_download_state(cx: &mut gpui_kit::TestAppContext) {
         use gpui_kit::{Modifiers, point, px};
         cx.update(crate::init_for_tests);
         let opened = Rc::new(std::cell::RefCell::new(Vec::new()));
-        let window = cx.add_window({
-            let opened = opened.clone();
-            move |_, _| CardsProbe { opened }
+        let (_, cx) = cx.add_window_view(|_, _| Cards {
+            files: vec![notes()],
+            opened: opened.clone(),
         });
-        let mut cx = gpui_kit::VisualTestContext::from_window(window.into(), cx);
         let states = [
             None,
             Some(FileDownload::Downloading {
@@ -1891,6 +1826,23 @@ mod tests {
         tray
     }
 
+    /// Every upload goes through one sync engine, which knows it by its id:
+    /// two composers, or two windows, must not both have an "upload-1".
+    #[test]
+    fn files_in_two_composers_never_share_an_id() {
+        let mut trays = [UploadTray::new("upload"), UploadTray::new("upload")];
+        let ids = trays.each_mut().map(|tray| {
+            let added = tray.admit(vec![file("a.txt", 5)]).remove(0).id;
+            let renamed = tray.rename(&added, "b.txt".into()).unwrap().id;
+            assert!(tray.renamable(&renamed));
+            [added, renamed]
+        });
+        let mut all = ids.concat();
+        all.sort();
+        all.dedup();
+        assert_eq!(all.len(), 4, "{ids:?}");
+    }
+
     #[test]
     fn an_empty_file_goes_with_a_word_about_it() {
         let mut tray = UploadTray::new("upload");
@@ -1914,7 +1866,6 @@ mod tests {
         let accepted = tray.admit(vec![file("demo.mov", 120 * 1024 * 1024), file("a.txt", 5)]);
         assert_eq!(accepted.len(), 1);
         assert_eq!(accepted[0].name.as_ref(), "a.txt");
-        assert_eq!(accepted[0].id.as_ref(), "upload-1");
         assert_eq!(
             tray.notice().map(|n| n.as_ref()),
             Some("demo.mov is 120 MB. Files must be under 50 MB.")
@@ -2049,17 +2000,16 @@ mod tests {
         use gpui_kit::{FileDropEvent, InputEvent as _, point, px};
         cx.update(crate::init_for_tests);
         let dropped = Rc::new(std::cell::RefCell::new(Vec::new()));
-        let window = cx.add_window({
+        let (_, cx) = cx.add_window_view({
             let dropped = dropped.clone();
             move |_, _| DropProbe { dropped }
         });
-        let mut cx = gpui_kit::VisualTestContext::from_window(window.into(), cx);
         let draw = |cx: &mut gpui_kit::VisualTestContext| {
             cx.update(|window, cx| window.draw(cx).clear(cx))
         };
         let paths = || ExternalPaths(vec![PathBuf::from("/tmp/notes.pdf")].into());
         let at = point(px(200.), px(200.));
-        draw(&mut cx);
+        draw(cx);
         assert!(
             cx.debug_bounds("drop-overlay").is_none(),
             "nothing until a drag"
@@ -2075,7 +2025,7 @@ mod tests {
                 cx,
             )
         });
-        draw(&mut cx);
+        draw(cx);
         let overlay = cx
             .debug_bounds("drop-overlay")
             .expect("shown on drag-enter");
@@ -2084,7 +2034,7 @@ mod tests {
         cx.update(|window, cx| {
             window.dispatch_event(FileDropEvent::Exited.to_platform_input(), cx)
         });
-        draw(&mut cx);
+        draw(cx);
         assert!(cx.debug_bounds("drop-overlay").is_none(), "gone on leave");
 
         // Text from another app is not for uploading: nothing here takes it.
@@ -2101,7 +2051,7 @@ mod tests {
                 .accepts_drop
         });
         assert!(!accepted);
-        draw(&mut cx);
+        draw(cx);
         assert!(
             cx.debug_bounds("drop-overlay").is_none(),
             "text shows no overlay"
@@ -2120,14 +2070,14 @@ mod tests {
                 cx,
             );
         });
-        draw(&mut cx);
+        draw(cx);
         cx.update(|window, cx| {
             window.dispatch_event(
                 FileDropEvent::Submit { position: at }.to_platform_input(),
                 cx,
             )
         });
-        draw(&mut cx);
+        draw(cx);
         assert_eq!(
             dropped.borrow().as_slice(),
             [PathBuf::from("/tmp/notes.pdf")]

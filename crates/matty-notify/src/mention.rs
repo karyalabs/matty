@@ -162,19 +162,21 @@ fn is_username(username: &str, key: &str) -> bool {
             .eq_ignore_ascii_case(username)
 }
 
+/// What one list of `notify_props` holds, username entries included.
+fn entries(props: &HashMap<String, String>, list: KeywordList) -> impl Iterator<Item = &str> {
+    let keys = props.get(list.prop()).into_iter();
+    keys.flat_map(|keys| keys.split(','))
+        .map(str::trim)
+        .filter(|key| !key.is_empty())
+}
+
 /// The user's own keywords in one list of `notify_props`, as Preferences
 /// shows them: without the username entries Mattermost keeps there.
 pub fn keywords(username: &str, props: &HashMap<String, String>, list: KeywordList) -> Vec<String> {
-    props
-        .get(list.prop())
-        .map(|keys| {
-            keys.split(',')
-                .map(str::trim)
-                .filter(|key| !key.is_empty() && !is_username(username, key))
-                .map(str::to_owned)
-                .collect()
-        })
-        .unwrap_or_default()
+    entries(props, list)
+        .filter(|key| !is_username(username, key))
+        .map(str::to_owned)
+        .collect()
 }
 
 /// `props` with the keywords typed in Preferences added to `list`. Typing
@@ -215,16 +217,7 @@ fn edit_list(
     list: KeywordList,
     edit: impl FnOnce(&mut Vec<String>),
 ) -> HashMap<String, String> {
-    let mut keys: Vec<String> = props
-        .get(list.prop())
-        .map(|keys| {
-            keys.split(',')
-                .map(str::trim)
-                .filter(|key| !key.is_empty())
-                .map(str::to_owned)
-                .collect()
-        })
-        .unwrap_or_default();
+    let mut keys: Vec<String> = entries(props, list).map(str::to_owned).collect();
     edit(&mut keys);
     let mut props = props.clone();
     props.insert(list.prop().into(), keys.join(","));
@@ -292,9 +285,6 @@ fn word_char(c: char) -> bool {
 /// is also split at `.`, `-` and `:`, so `deploy-bot` and
 /// `ci.example.com/deploy` have `deploy`, but `@arya.jha` is someone else.
 pub fn has_word(message: &str, key: &str) -> bool {
-    if key.is_empty() {
-        return false;
-    }
     let haystack = message.to_lowercase();
     has_word_lower(&haystack, key, false)
 }
@@ -303,27 +293,10 @@ fn has_word_lower(haystack: &str, key: &str, with_at: bool) -> bool {
     if key.is_empty() {
         return false;
     }
-    let needle: std::borrow::Cow<'_, str> = if with_at {
-        let mut s = String::with_capacity(key.len() + 1);
-        s.push('@');
-        if key.is_ascii() {
-            s.push_str(key);
-            s.make_ascii_lowercase();
-        } else {
-            s.extend(key.chars().flat_map(char::to_lowercase));
-        }
-        std::borrow::Cow::Owned(s)
-    } else if key.is_ascii() {
-        if key.bytes().any(|b| b.is_ascii_uppercase()) {
-            std::borrow::Cow::Owned(key.to_ascii_lowercase())
-        } else {
-            std::borrow::Cow::Borrowed(key)
-        }
-    } else {
-        std::borrow::Cow::Owned(key.to_lowercase())
-    };
+    let key = key.to_lowercase();
+    let needle = if with_at { format!("@{key}") } else { key };
     let at_key = needle.starts_with('@');
-    haystack.match_indices(needle.as_ref()).any(|(at, _)| {
+    haystack.match_indices(needle.as_str()).any(|(at, _)| {
         let head = &haystack[..at];
         let before = head.chars().next_back();
         // `mail@arya` is no mention, and `@arya` is not the keyword `arya`.

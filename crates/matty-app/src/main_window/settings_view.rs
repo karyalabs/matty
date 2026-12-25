@@ -102,10 +102,8 @@ pub(super) struct PageSelect {
     _subscription: Subscription,
 }
 
-/// A saved server's place when its menu was built: index, count, shown.
-/// A server's place, whether it is shown, and whether its notifications
-/// are paused (#1661).
-/// And the style chosen for the server (#1694).
+/// A saved server's place when its menu was built: index, count, shown,
+/// paused (#1661), and the style chosen for it (#1694).
 pub(super) type MenuPlace = (usize, usize, bool, bool, Option<String>);
 
 /// A rename dialog's field, filled with the name as it opens.

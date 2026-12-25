@@ -16,9 +16,7 @@ use crate::confirm::Confirm;
 use crate::menu_commands;
 use crate::priority::{Choice, Features};
 use crate::sidebar::{ChannelKind, Presence};
-use crate::style::{
-    TypeStyleExt as _, actions_row, link_xs, metrics, muted_icon, one_line, outline, row,
-};
+use crate::style::{TypeStyleExt as _, link_xs, metrics, muted_icon, one_line, outline, row};
 use crate::surface::{PostEvent, PostHost as _, sends};
 use crate::t;
 use crate::ui::menu::MenuItem;
@@ -44,7 +42,7 @@ fn group_named<'a>(
 }
 
 /// A quiet line above the composer: `icon`, then `text`.
-fn hint(icon: LucideIcon, text: impl IntoElement, theme: &UiTheme) -> Div {
+pub(crate) fn hint(icon: LucideIcon, text: impl IntoElement, theme: &UiTheme) -> Div {
     row(theme, 1.5)
         .pb(theme.space(1.5))
         .muted(theme)
@@ -53,7 +51,7 @@ fn hint(icon: LucideIcon, text: impl IntoElement, theme: &UiTheme) -> Div {
 }
 
 /// A link in a line around the composer.
-fn hint_link(id: &'static str, label: SharedString, theme: &UiTheme) -> Stateful<Div> {
+pub(crate) fn hint_link(id: &'static str, label: SharedString, theme: &UiTheme) -> Stateful<Div> {
     div()
         .id(id)
         .text_color(theme.colors.link())
@@ -570,15 +568,9 @@ impl ChannelView {
         window: &mut Window,
         cx: &mut Context<Self>,
     ) -> impl IntoElement + use<> {
-        use crate::ui::{
-            alert_dialog::{alert_dialog, alert_dialog_action, alert_dialog_cancel},
-            button::ButtonVariant,
-            dialog::{dialog_description, dialog_popup, dialog_title},
-        };
-        let theme = UiTheme::read(cx).clone();
         let interval = Features::read(cx).interval_minutes;
         let ask = self.persistent_ask.clone().unwrap_or(PersistentAsk::TooFew);
-        let (title, description) = match &ask {
+        let (title, detail) = match &ask {
             PersistentAsk::Confirm { person } => {
                 let detail = match person {
                     Some(person) => {
@@ -591,57 +583,43 @@ impl ChannelView {
                     }
                     None => t!("persistent-confirm-description", count = interval),
                 };
-                (t!("persistent-confirm-title"), Some(detail))
+                (t!("persistent-confirm-title"), detail)
             }
             PersistentAsk::ChannelWide(mention) => {
                 let title = t!("persistent-channel-wide", mention = mention.clone());
-                (title, None)
+                (title, SharedString::default())
             }
             PersistentAsk::TooFew => {
                 let detail = t!("persistent-too-few-description");
-                (t!("persistent-too-few-title"), Some(detail))
+                (t!("persistent-too-few-title"), detail)
             }
             PersistentAsk::TooMany { max, count } => {
                 let (max, count) = (*max, *count);
                 let detail = t!("persistent-too-many-description", max = max, count = count);
-                (t!("persistent-too-many-title"), Some(detail))
+                (t!("persistent-too-many-title"), detail)
             }
         };
-        let sends = matches!(ask, PersistentAsk::Confirm { .. });
-        let cancel = sends.then(|| {
-            alert_dialog_cancel("channel.persistent.cancel")
-                .variant(ButtonVariant::Outline)
-                .label(t!("chan-cancel"))
-        });
-        let confirm = if sends {
-            t!("persistent-send")
+        let (cancel, action) = if matches!(ask, PersistentAsk::Confirm { .. }) {
+            (t!("chan-cancel"), t!("persistent-send"))
         } else {
-            t!("persistent-got-it")
+            (SharedString::default(), t!("persistent-got-it"))
         };
-        let popup = dialog_popup("channel.persistent.popup", t!("priority-persistent"), cx)
-            .child(dialog_title("channel.persistent.title", cx).child(title))
-            .children(description.map(|description| {
-                dialog_description("channel.persistent.description", cx).child(description)
-            }))
-            .child(
-                actions_row(&theme)
-                    .children(cancel)
-                    .child(alert_dialog_action("channel.persistent.confirm").label(confirm)),
-            );
-        let view = cx.entity().downgrade();
-        alert_dialog("channel.persistent", &self.persistent, popup, window, cx).on_ok(
-            move |_, window, cx| {
-                view.update(cx, |this, cx| {
-                    let ask = this.persistent_ask.take();
-                    let text = this.held_send.take();
-                    if let (Some(PersistentAsk::Confirm { .. }), Some(text)) = (ask, text) {
-                        this.send_confirmed(text, window, cx);
-                    }
-                })
-                .ok();
-                true
-            },
-        )
+        Confirm {
+            id: "channel.persistent".into(),
+            name: Some(t!("priority-persistent")),
+            title,
+            detail,
+            cancel,
+            action,
+            ..Default::default()
+        }
+        .ask(&self.persistent, window, cx, |this, window, cx| {
+            let ask = this.persistent_ask.take();
+            let text = this.held_send.take();
+            if let (Some(PersistentAsk::Confirm { .. }), Some(text)) = (ask, text) {
+                this.send_confirmed(text, window, cx);
+            }
+        })
     }
 
     pub(super) fn channel_wide_dialog(
@@ -1332,11 +1310,7 @@ impl ChannelView {
     /// edits it. Screen sharing hides it with the other notes.
     pub(super) fn note_hint(&self, cx: &mut Context<Self>) -> Option<AnyElement> {
         let model = self.model.as_ref()?;
-        let on = crate::settings::get(cx)
-            .notes_on_composer
-            .iter()
-            .any(|id| *id == *model.id);
-        if !on {
+        if !super::lists(&crate::settings::get(cx).notes_on_composer, &model.id) {
             return None;
         }
         let key = crate::user_notes::channel_key(&model.id);
@@ -1529,15 +1503,13 @@ pub(super) fn find_time(text: &str) -> Option<(std::ops::Range<usize>, u16)> {
                 at = close.max(end);
                 continue;
             }
-            {
-                let mut hour = hour % 24;
-                match meridiem.as_deref() {
-                    Some("pm") if hour < 12 => hour += 12,
-                    Some("am") if hour == 12 => hour = 0,
-                    _ => {}
-                }
-                return Some((start..end, hour * 60 + minute.unwrap_or(0)));
+            let mut hour = hour;
+            match meridiem.as_deref() {
+                Some("pm") if hour < 12 => hour += 12,
+                Some("am") if hour == 12 => hour = 0,
+                _ => {}
             }
+            return Some((start..end, hour * 60 + minute.unwrap_or(0)));
         }
         at = end.max(start + 1);
     }
@@ -1557,16 +1529,22 @@ pub(super) fn their_time(
         .at((minutes / 60) as i8, (minutes % 60) as i8, 0, 0)
         .to_zoned(now.time_zone().clone())
         .ok()?;
-    let theirs = mine.with_time_zone(zone.clone());
-    if theirs.offset() == mine.offset() {
+    in_zone(&mine, zone)
+}
+
+/// The time of day `stated` is in `zone`, and its day there against its
+/// own: 1, -1 or 0. `None` when the offsets agree.
+fn in_zone(stated: &jiff::Zoned, zone: &jiff::tz::TimeZone) -> Option<(u16, i8)> {
+    let there = stated.with_time_zone(zone.clone());
+    if there.offset() == stated.offset() {
         return None;
     }
-    let days = match theirs.date().cmp(&mine.date()) {
+    let days = match there.date().cmp(&stated.date()) {
         std::cmp::Ordering::Greater => 1,
         std::cmp::Ordering::Less => -1,
         std::cmp::Ordering::Equal => 0,
     };
-    Some((theirs.hour() as u16 * 60 + theirs.minute() as u16, days))
+    Some((there.hour() as u16 * 60 + there.minute() as u16, days))
 }
 
 /// Whether `text` ends in a question (#2039): its last line with words,
@@ -1673,16 +1651,7 @@ pub(super) fn zoned_in(
         .at((minutes / 60) as i8, (minutes % 60) as i8, 0, 0)
         .to_zoned(there)
         .ok()?;
-    let mine = stated.with_time_zone(zone.clone());
-    if mine.offset() == stated.offset() {
-        return None;
-    }
-    let days = match mine.date().cmp(&stated.date()) {
-        std::cmp::Ordering::Greater => 1,
-        std::cmp::Ordering::Less => -1,
-        std::cmp::Ordering::Equal => 0,
-    };
-    Some((mine.hour() as u16 * 60 + mine.minute() as u16, days))
+    in_zone(&stated, zone)
 }
 
 /// How long a draft sits untouched before the composer says how old it

@@ -103,7 +103,6 @@ let keycodes: [String: CGKeyCode] = [
     "`": 50, " ": 49,
     "return": 36, "enter": 36, "tab": 48, "space": 49, "delete": 51, "backspace": 51,
     "escape": 53, "esc": 53, "left": 123, "right": 124, "down": 125, "up": 126,
-    "pageup": 116, "pagedown": 121, "home": 115, "end": 119, "f5": 96,
 ]
 let shifted: [Character: Character] = [
     "!": "1", "@": "2", "#": "3", "$": "4", "%": "5", "^": "6", "&": "7", "*": "8",
@@ -251,9 +250,6 @@ func handle(_ raw: String) -> String {
         panel.orderFrontRegardless()
         setMarker(markerView.value)
         return "ok"
-    case "markhide":
-        panel.orderOut(nil)
-        return "ok"
     case "key":
         guard let name = args.first, let code = keycodes[name.lowercased()] else { return "err unknown key" }
         press(code, flags(args.count > 1 ? args[1] : ""))
@@ -304,8 +300,6 @@ func handle(_ raw: String) -> String {
         return "ok \(steals)"
     case "front":
         NSRunningApplication(processIdentifier: pid_t(num(0)))?.activate(options: [.activateAllWindows])
-    case "sleep":
-        usleep(UInt32(num(0) * 1000))
     case "quit":
         print("ok"); exit(0)
     default:

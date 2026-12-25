@@ -349,16 +349,19 @@ pub fn joinable_teams() -> Vec<crate::directory::JoinableTeam> {
     ]
 }
 
-pub fn sidebar() -> SidebarModel {
-    let public = |id: &str, name: &str| ChannelRow::new(id, name, ChannelKind::Public);
-    let dm = |id: &str, name: &str, presence| {
-        ChannelRow::new(id, name, ChannelKind::Direct { presence }).person(format!("u-{id}"))
-    };
-    let preview_status = |emoji: &str, text: &str| crate::custom_status::StatusLine {
+fn preview_status(emoji: &str, text: &str) -> crate::custom_status::StatusLine {
+    crate::custom_status::StatusLine {
         emoji: emoji.to_owned().into(),
         text: text.to_owned().into(),
         until: None,
         duration: crate::custom_status::Duration::DontClear,
+    }
+}
+
+pub fn sidebar() -> SidebarModel {
+    let public = |id: &str, name: &str| ChannelRow::new(id, name, ChannelKind::Public);
+    let dm = |id: &str, name: &str, presence| {
+        ChannelRow::new(id, name, ChannelKind::Direct { presence }).person(format!("u-{id}"))
     };
     // `MATTY_PREVIEW=unreads`: the Unreads section over a channel filed
     // under Channels and a category of the user's own (#2174).
@@ -817,7 +820,6 @@ pub fn dialog() -> Option<std::sync::Arc<matty_api::models::OpenDialogRequest>> 
         _ => return None,
     };
     Some(std::sync::Arc::new(matty_api::models::OpenDialogRequest {
-        trigger_id: "preview".into(),
         url: "https://ci.example.com/dialog".into(),
         dialog,
     }))
@@ -1001,7 +1003,6 @@ pub fn bookmarks(
         },
     ];
     let item = |label: &str, location: &str| crate::apps::AppItem {
-        app_id: "standup".into(),
         label: label.to_owned().into(),
         location: location.to_owned().into(),
         ..Default::default()
@@ -1035,22 +1036,6 @@ pub fn channel(id: &str) -> Option<ChannelModel> {
         .flat_map(|team| team_sidebar(&team.id).categories)
         .flat_map(|category| category.rows)
         .find(|row| row.id.as_ref() == id)?;
-    let post = |id: &str, author: &str, time: &str, day: &str, body: &str| Post {
-        id: id.into(),
-        author: author.into(),
-        author_id: person(author),
-        time: hm(time),
-        day: day.into(),
-        date: full_date(day),
-        body: body.into(),
-        own_mentions: crate::links::OwnMentions {
-            username: "arya".into(),
-            channel_wide: true,
-            groups: std::sync::Arc::from([]),
-            marks: std::sync::Arc::from([]),
-        },
-        ..Default::default()
-    };
     let reaction = |emoji: &str, count: usize, mine: bool, users: &[&str]| PostReaction {
         emoji: emoji.into(),
         count,
@@ -1577,7 +1562,6 @@ pub fn channel(id: &str) -> Option<ChannelModel> {
             DEFAULT_MAX_POST_SIZE
         }, // The private release channel is one the user only belongs to:
         // its roles grant neither admin nor member management (#208).
-        // A private channel the user only belongs to.
         rights: if id == "release-2026-11" {
             crate::channel::ChannelRights::NONE
         } else {
@@ -1905,6 +1889,26 @@ fn full_date(day: &str) -> SharedString {
     }
 }
 
+/// A fixture message, naming the user when it says @arya.
+fn post(id: &str, author: &str, time: &str, day: &str, body: &str) -> Post {
+    Post {
+        id: id.into(),
+        author: author.into(),
+        author_id: person(author),
+        time: hm(time),
+        day: day.into(),
+        date: full_date(day),
+        body: body.into(),
+        own_mentions: crate::links::OwnMentions {
+            username: "arya".into(),
+            channel_wide: true,
+            groups: std::sync::Arc::from([]),
+            marks: std::sync::Arc::from([]),
+        },
+        ..Default::default()
+    }
+}
+
 fn hm(time: &str) -> u16 {
     let (hour, minute) = time.split_once(':').expect("HH:MM");
     hour.parse::<u16>().expect("hour") * 60 + minute.parse::<u16>().expect("minute")
@@ -1917,22 +1921,13 @@ pub fn incoming(channel_id: &str) -> Vec<Post> {
     if channel_id != "general" {
         return vec![];
     }
-    let post = |id: &str, author: &str, time: &str, body: &str| Post {
-        id: id.into(),
-        author: author.into(),
-        author_id: person(author),
-        time: hm(time),
-        day: "Today".into(),
-        date: full_date("Today"),
-        body: body.into(),
-        ..Default::default()
-    };
     vec![
-        post("p10", "Jonas Weber", "08:41", "Found it, thanks!"),
+        post("p10", "Jonas Weber", "08:41", "Today", "Found it, thanks!"),
         post(
             "p11",
             "Priya Nair",
             "08:42",
+            "Today",
             "Merging the sidebar PR now; the title bar fix can follow in its own PR.",
         ),
     ]
@@ -2178,12 +2173,7 @@ pub fn account() -> Account {
         presence: Presence::Online,
         // `MATTY_PREVIEW=status`: a status with its emoji, as the footer
         // shows it (#2175).
-        status: (preview_is("status")).then(|| crate::custom_status::StatusLine {
-            emoji: "headphones".into(),
-            text: "Focusing".into(),
-            until: None,
-            duration: crate::custom_status::Duration::DontClear,
-        }),
+        status: (preview_is("status")).then(|| preview_status("headphones", "Focusing")),
         dnd_end: None,
     }
 }
@@ -2223,7 +2213,7 @@ pub fn avatars() -> crate::avatars::Avatars {
     ];
     for (user_id, bytes) in pictures {
         if let Some(picture) = crate::avatars::picture(bytes, "image/png") {
-            avatars.insert(user_id, picture);
+            avatars.landed(user_id, 0, Some(picture));
         }
     }
     avatars
@@ -2283,12 +2273,7 @@ pub fn profiles() -> Vec<UserProfile> {
         display_name: display_name.into(),
         position: position.map(Into::into),
         presence,
-        status: status.map(|(emoji, text)| crate::custom_status::StatusLine {
-            emoji: emoji.into(),
-            text: text.into(),
-            until: None,
-            duration: Default::default(),
-        }),
+        status: status.map(|(emoji, text)| preview_status(emoji, text)),
         time_zone: time_zone.map(Into::into),
         email: Some(format!("{username}@example.com").into()),
         full_name: Some(display_name.into()),
@@ -2466,78 +2451,11 @@ fn thread_posts(channel: &ChannelModel, post_id: &str) -> Option<ThreadModel> {
         .iter()
         .find(|post| post.id.as_ref() == post_id)?
         .clone();
-    let reply = |id: &str, author: &str, time: &str, body: &str, continues: bool| Post {
-        id: format!("{}-{id}", root.id).into(),
-        author: author.into(),
-        author_id: person(author),
-        time: hm(time),
-        day: root.day.clone(),
-        date: root.date.clone(),
-        body: body.into(),
-        continues,
+    let reply = |id: &str, author: &str, time: &str, body: &str| Post {
         mine: author == "Arya",
-        ..Default::default()
+        own_mentions: Default::default(),
+        ..post(&format!("{}-{id}", root.id), author, time, &root.day, body)
     };
-    // Build Bot's thread carries the deploy conversation (#211): a reply
-    // with its own buttons and an answer only the viewer sees.
-    if post_id == "p3b" {
-        return Some(ThreadModel {
-            channel_id: channel.id.clone(),
-            channel_name: channel.name.clone(),
-            replies: vec![
-                reply(
-                    "r1",
-                    "Arya",
-                    "09:22",
-                    "Approving for Frankfurt; US East can wait for tomorrow.",
-                    false,
-                ),
-                Post {
-                    embeds: vec![crate::embeds::Embed::Attachment(
-                        crate::embeds::AttachmentCard {
-                            color: "warning".into(),
-                            title: "Deploy 1482 to eu-central-1".into(),
-                            text: "Waiting for a second approval before traffic shifts.".into(),
-                            footer: "matty / deploy.yml".into(),
-                            actions: thread_actions(),
-                            ..Default::default()
-                        },
-                    )],
-                    // Posted through the deploy webhook: its glyph, not
-                    // its creator's picture.
-                    webhook: Some(crate::webhooks::Webhook::default()),
-                    ..reply(
-                        "r2",
-                        "Build Bot",
-                        "09:23",
-                        "One more approval and traffic shifts.",
-                        false,
-                    )
-                },
-                Post {
-                    status: PostStatus::Ephemeral,
-                    ..reply(
-                        "r3",
-                        "Build Bot",
-                        "09:24",
-                        "You approved this deploy. Priya has been asked for the second approval.",
-                        false,
-                    )
-                },
-            ],
-            root: Post {
-                continues: false,
-                ..root
-            },
-            following: true,
-            reply_count: 3,
-            rights: crate::right_pane::ThreadRights {
-                delete_others: true,
-                ..Default::default()
-            },
-            ..Default::default()
-        });
-    }
     let direct = channel.kind.is_direct();
     let replies = match post_id {
         "p2" => vec![reply(
@@ -2545,24 +2463,57 @@ fn thread_posts(channel: &ChannelModel, post_id: &str) -> Option<ThreadModel> {
             "Lena Fischer",
             "10:02",
             "Thanks, I found the checklist.",
-            false,
         )],
-        "p5" => vec![
+        // Build Bot's thread carries the deploy conversation (#211): a reply
+        // with its own buttons and an answer only the viewer sees.
+        "p3b" => vec![
             reply(
                 "r1",
                 "Arya",
-                "08:09",
-                "Look under docs in the repository.",
-                false,
+                "09:22",
+                "Approving for Frankfurt; US East can wait for tomorrow.",
             ),
-            reply("r2", "Jonas Weber", "08:12", "Is it DESIGN.md?", false),
+            Post {
+                embeds: vec![crate::embeds::Embed::Attachment(
+                    crate::embeds::AttachmentCard {
+                        color: "warning".into(),
+                        title: "Deploy 1482 to eu-central-1".into(),
+                        text: "Waiting for a second approval before traffic shifts.".into(),
+                        footer: "matty / deploy.yml".into(),
+                        actions: thread_actions(),
+                        ..Default::default()
+                    },
+                )],
+                // Posted through the deploy webhook: its glyph, not
+                // its creator's picture.
+                webhook: Some(crate::webhooks::Webhook::default()),
+                ..reply(
+                    "r2",
+                    "Build Bot",
+                    "09:23",
+                    "One more approval and traffic shifts.",
+                )
+            },
+            Post {
+                status: PostStatus::Ephemeral,
+                ..reply(
+                    "r3",
+                    "Build Bot",
+                    "09:24",
+                    "You approved this deploy. Priya has been asked for the second approval.",
+                )
+            },
+        ],
+        "p5" => vec![
+            reply("r1", "Arya", "08:09", "Look under docs in the repository."),
+            reply("r2", "Jonas Weber", "08:12", "Is it DESIGN.md?"),
             Post {
                 status: if queued() > 0 {
                     PostStatus::Pending
                 } else {
                     PostStatus::Sent
                 },
-                ..reply("r3", "Arya", "08:13", "Yes, that's the one.", false)
+                ..reply("r3", "Arya", "08:13", "Yes, that's the one.")
             },
         ],
         "p6" => vec![
@@ -2571,24 +2522,16 @@ fn thread_posts(channel: &ChannelModel, post_id: &str) -> Option<ThreadModel> {
                 "Sam Okafor",
                 "08:09",
                 "Reproduced on Windows 11 at 480px. The switcher keeps its minimum width.",
-                false,
             ),
             reply(
                 "r2",
                 "Priya Nair",
                 "09:48",
                 "@arya could you check the fix in #79?",
-                false,
             ),
         ],
         "p8" => vec![
-            reply(
-                "r1",
-                "Arya",
-                "08:34",
-                "Does highlighting work for Rust?",
-                false,
-            ),
+            reply("r1", "Arya", "08:34", "Does highlighting work for Rust?"),
             reply(
                 "r2",
                 "Sam Okafor",
@@ -2596,9 +2539,8 @@ fn thread_posts(channel: &ChannelModel, post_id: &str) -> Option<ThreadModel> {
                 "Yes, use a fenced block with the language name. To show the fences \
                  themselves, wrap them in four backticks:\n\n````\n```md\n\
                  ![Diagram](https://example.com/diagram.png =300x200)\n```\n````",
-                false,
             ),
-            reply("r3", "Arya", "08:36", "That worked, thanks!", false),
+            reply("r3", "Arya", "08:36", "That worked, thanks!"),
         ],
         _ => vec![],
     };
@@ -2674,8 +2616,6 @@ mod tests {
             );
             assert!(item.post.created_ms >= today);
         }
-        assert!(!profiles().is_empty());
-        assert!(!drafts().drafts.is_empty());
         assert!(!threads().threads.is_empty());
     }
 

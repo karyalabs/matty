@@ -321,7 +321,7 @@ impl WindowHost for PopOutView {
             ChannelEvent::OpenPermalink { channel, post } => self.ask(
                 Ask::Show {
                     channel: channel.clone(),
-                    post: Some(post.clone()),
+                    post: post.clone(),
                 },
                 cx,
             ),
@@ -412,11 +412,6 @@ impl WindowHost for PopOutView {
                 }
                 self.search(pane, query, window, cx);
             }
-            RightPaneEvent::SearchMore => {
-                if let Some(model) = self.live.as_mut().and_then(Live::search_more) {
-                    pane.update(cx, |pane, cx| pane.set_search(model, window, cx));
-                }
-            }
             RightPaneEvent::Close => self.close(window, cx),
             RightPaneEvent::Post(PostEvent::Slash(request)) => self.slash(request, cx),
             RightPaneEvent::SetSaved { post, saved } => {
@@ -448,7 +443,7 @@ impl WindowHost for PopOutView {
             RightPaneEvent::Jump { channel, post } => self.ask(
                 Ask::Show {
                     channel: channel.clone(),
-                    post: Some(post.clone()),
+                    post: post.clone(),
                 },
                 cx,
             ),

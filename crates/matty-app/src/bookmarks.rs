@@ -20,7 +20,7 @@ use matty_api::models::{BookmarkKind, ChannelBookmark};
 
 use crate::attachments::{Upload, UploadSource};
 use crate::confirm::Confirm;
-use crate::fields::{FocusSoon as _, TextEntity as _};
+use crate::fields::{FocusSoon as _, TextEntity as _, save_on_enter};
 use crate::style::{
     self, TypeStyleExt as _, actions_row, closes, col, id, metrics, muted_icon, outline, primary,
     row, scaled,
@@ -31,7 +31,7 @@ use crate::ui::{
     button::{Button, ButtonSize, ButtonVariant, style_button},
     dialog::{DialogHandle, dialog, dialog_popup},
     field::Field,
-    input::{InputEvent, InputState},
+    input::InputState,
     menu::{Menu, MenuItem, MenuState},
     sortable::{Sortable, SortableGroup, SortableRow},
     theme::UiTheme,
@@ -279,17 +279,8 @@ impl BookmarkEditor {
         let link = input("https://example.com".into(), window, cx);
         let emoji = input(t!("bookmark-emoji-placeholder"), window, cx);
         let subscriptions = [&name, &link, &emoji]
-            .into_iter()
-            .map(|input| {
-                cx.subscribe_in(input, window, |this, _, event: &InputEvent, window, cx| {
-                    if let InputEvent::PressEnter { .. } = event {
-                        this.save(window, cx);
-                    } else {
-                        cx.notify();
-                    }
-                })
-            })
-            .collect();
+            .map(|input| save_on_enter(input, Self::save, window, cx))
+            .into();
         Self {
             editing: None,
             file: None,
@@ -827,24 +818,15 @@ impl BookmarksBar {
         let at = model.bookmarks.iter().position(|b| b.id == bookmark.id);
         let last = model.bookmarks.len().saturating_sub(1);
         let id = |name: &str| id!("{prefix}.{}.{name}", bookmark.id);
-        let item = |name: &str, label: SharedString, run: BarAction| {
-            let item = MenuItem::new(id(name), label)
-                .on_click(cx.listener(move |this, _, window, cx| run(this, window, cx)));
-            match name {
-                "open" => item.icon(LucideIcon::ExternalLink),
-                "download" => item.icon(LucideIcon::Download),
-                "copy" => item.icon(LucideIcon::Link),
-                "edit" => item.icon(LucideIcon::Pencil),
-                "left" => item.icon(LucideIcon::ArrowLeft),
-                "right" => item.icon(LucideIcon::ArrowRight),
-                "delete" => item.icon(LucideIcon::Trash2),
-                _ => item,
-            }
+        let item = |(name, icon): (&str, LucideIcon), label: SharedString, run: BarAction| {
+            MenuItem::new(id(name), label)
+                .icon(icon)
+                .on_click(cx.listener(move |this, _, window, cx| run(this, window, cx)))
         };
         let mut items = Vec::new();
         let open = bookmark.clone();
         items.push(item(
-            "open",
+            ("open", LucideIcon::ExternalLink),
             if bookmark.link().is_some() {
                 t!("bookmark-open-link")
             } else {
@@ -855,14 +837,14 @@ impl BookmarksBar {
         if let Target::File { file_id, .. } = &bookmark.target {
             let file_id = file_id.clone();
             items.push(item(
-                "download",
+                ("download", LucideIcon::Download),
                 t!("bookmark-download"),
                 Box::new(move |_, _, cx| cx.emit(BarEvent::SaveFile(file_id.clone()))),
             ));
         }
         if let Some(url) = bookmark.link().cloned() {
             items.push(item(
-                "copy",
+                ("copy", LucideIcon::Link),
                 t!("bookmark-copy-link"),
                 Box::new(move |_, _, cx| {
                     cx.write_to_clipboard(gpui_kit::ClipboardItem::new_string(url.to_string()))
@@ -875,14 +857,14 @@ impl BookmarksBar {
         items.push(MenuItem::separator());
         let edit = bookmark.clone();
         items.push(item(
-            "edit",
+            ("edit", LucideIcon::Pencil),
             t!("bookmark-edit-item"),
             Box::new(move |this, window, cx| this.edit(edit.clone(), window, cx)),
         ));
         let (left, right) = (bookmark.id.clone(), bookmark.id.clone());
         items.push(
             item(
-                "left",
+                ("left", LucideIcon::ArrowLeft),
                 t!("bookmark-move-left"),
                 Box::new(move |this, _, cx| this.shift(&left, -1, cx)),
             )
@@ -890,7 +872,7 @@ impl BookmarksBar {
         );
         items.push(
             item(
-                "right",
+                ("right", LucideIcon::ArrowRight),
                 t!("bookmark-move-right"),
                 Box::new(move |this, _, cx| this.shift(&right, 1, cx)),
             )
@@ -899,7 +881,7 @@ impl BookmarksBar {
         items.push(MenuItem::separator());
         let delete = bookmark.clone();
         items.push(item(
-            "delete",
+            ("delete", LucideIcon::Trash2),
             t!("bookmark-delete-item"),
             Box::new(move |this, window, cx| this.ask_delete(delete.clone(), window, cx)),
         ));
@@ -1181,10 +1163,14 @@ mod tests {
     /// asks.
     fn host(
         cx: &mut gpui_kit::TestAppContext,
-    ) -> (gpui_kit::VisualTestContext, Entity<BookmarksBar>, Events) {
+    ) -> (
+        &mut gpui_kit::VisualTestContext,
+        Entity<BookmarksBar>,
+        Events,
+    ) {
         cx.update(crate::init_for_tests);
         let events = Rc::new(RefCell::new(Vec::new()));
-        let window = cx.add_window({
+        let (host, cx) = cx.add_window_view({
             let events = events.clone();
             move |window, cx| {
                 let bar = cx.new(|cx| BookmarksBar::new(window, cx));
@@ -1205,8 +1191,7 @@ mod tests {
                 Host { bar }
             }
         });
-        let cx = gpui_kit::VisualTestContext::from_window(window.into(), cx);
-        let bar = window.read_with(&cx, |host, _| host.bar.clone()).unwrap();
+        let bar = host.read_with(cx, |host, _| host.bar.clone());
         (cx, bar, events)
     }
 
@@ -1232,7 +1217,7 @@ mod tests {
     #[gpui_kit::test]
     fn dragging_a_chip_reorders_the_bar(cx: &mut gpui_kit::TestAppContext) {
         use gpui_kit::{Modifiers, MouseButton, point, px};
-        let (mut cx, bar, events) = host(cx);
+        let (cx, bar, events) = host(cx);
         cx.update(|window, cx| window.draw(cx).clear(cx));
         let a = cx.debug_bounds("bookmark-a").expect("a is drawn");
         let b = cx.debug_bounds("bookmark-b").expect("b is drawn");
@@ -1249,7 +1234,7 @@ mod tests {
         cx.simulate_mouse_move(target, MouseButton::Left, Modifiers::none());
         cx.simulate_mouse_up(target, MouseButton::Left, Modifiers::none());
         cx.update(|window, cx| window.draw(cx).clear(cx));
-        assert_eq!(order(&cx, &bar), ["b", "a"]);
+        assert_eq!(order(cx, &bar), ["b", "a"]);
         assert_eq!(
             events.borrow().last(),
             Some(&BarEvent::Ask(BookmarkAsk::Move {
@@ -1263,7 +1248,7 @@ mod tests {
     /// Alt+Shift+Right on a focused chip moves it one place right.
     #[gpui_kit::test]
     fn alt_shift_right_moves_the_focused_chip(cx: &mut gpui_kit::TestAppContext) {
-        let (mut cx, bar, _) = host(cx);
+        let (cx, bar, _) = host(cx);
         cx.update(|window, cx| {
             window.activate_window();
             window.draw(cx).clear(cx);
@@ -1272,17 +1257,17 @@ mod tests {
         });
         cx.simulate_keystrokes("alt-shift-right");
         cx.update(|window, cx| window.draw(cx).clear(cx));
-        assert_eq!(order(&cx, &bar), ["b", "a"]);
+        assert_eq!(order(cx, &bar), ["b", "a"]);
     }
 
     /// Adding a link goes out as an add, and moving one shows at once and
     /// goes out as a move; clicking one opens it.
     #[gpui_kit::test]
     fn adding_and_reordering_a_bookmark(cx: &mut gpui_kit::TestAppContext) {
-        let (mut cx, bar, events) = host(cx);
-        assert!(bar.read_with(&cx, |bar, _| bar.shows("c") && !bar.shows("d")));
+        let (cx, bar, events) = host(cx);
+        assert!(bar.read_with(cx, |bar, _| bar.shows("c") && !bar.shows("d")));
 
-        click(&mut cx, "bookmark-b");
+        click(cx, "bookmark-b");
         assert_eq!(
             events.borrow().last(),
             Some(&BarEvent::OpenLink("https://example.com/b".into()))
@@ -1290,15 +1275,15 @@ mod tests {
 
         // Add a bookmark offers a link or a file; a bad link is refused,
         // a good one goes out.
-        click(&mut cx, "bookmarks-add");
-        let menu = bar.read_with(&cx, |bar, _| bar.add_menu.clone());
-        assert!(menu.read_with(&cx, |menu, _| menu.is_open()));
+        click(cx, "bookmarks-add");
+        let menu = bar.read_with(cx, |bar, _| bar.add_menu.clone());
+        assert!(menu.read_with(cx, |menu, _| menu.is_open()));
         cx.update(|window, cx| {
             menu.update(cx, |menu, cx| menu.close(false, window, cx));
             bar.update(cx, |bar, cx| bar.add(window, cx));
         });
-        let editor = bar.read_with(&cx, |bar, _| bar.editor.clone());
-        assert!(editor.read_with(&cx, |editor, _| editor.handle.is_open()));
+        let editor = bar.read_with(cx, |bar, _| bar.editor.clone());
+        assert!(editor.read_with(cx, |editor, _| editor.handle.is_open()));
         cx.update(|window, cx| {
             editor.update(cx, |editor, cx| {
                 editor
@@ -1306,8 +1291,8 @@ mod tests {
                     .update(cx, |input, cx| input.set_value("not a link", window, cx));
             })
         });
-        click(&mut cx, "bookmark-edit-save");
-        assert!(editor.read_with(&cx, |editor, _| editor.tried && editor.handle.is_open()));
+        click(cx, "bookmark-edit-save");
+        assert!(editor.read_with(cx, |editor, _| editor.tried && editor.handle.is_open()));
         cx.update(|window, cx| {
             editor.update(cx, |editor, cx| {
                 editor.link.update(cx, |input, cx| {
@@ -1318,7 +1303,7 @@ mod tests {
                     .update(cx, |input, cx| input.set_value(":book:", window, cx));
             })
         });
-        click(&mut cx, "bookmark-edit-save");
+        click(cx, "bookmark-edit-save");
         assert_eq!(
             events.borrow().last(),
             Some(&BarEvent::Ask(BookmarkAsk::Add {
@@ -1328,19 +1313,11 @@ mod tests {
                 emoji: "book".into(),
             }))
         );
-        assert!(!editor.read_with(&cx, |editor, _| editor.handle.is_open()));
+        assert!(!editor.read_with(cx, |editor, _| editor.handle.is_open()));
 
         // Move b left: the bar shows it first at once.
-        bar.update(&mut cx, |bar, cx| bar.shift(&"b".into(), -1, cx));
-        let order: Vec<String> = bar.read_with(&cx, |bar, _| {
-            bar.model()
-                .unwrap()
-                .bookmarks
-                .iter()
-                .map(|b| b.id.to_string())
-                .collect()
-        });
-        assert_eq!(order, ["b", "a"]);
+        bar.update(cx, |bar, cx| bar.shift(&"b".into(), -1, cx));
+        assert_eq!(order(cx, &bar), ["b", "a"]);
         assert_eq!(
             events.borrow().last(),
             Some(&BarEvent::Ask(BookmarkAsk::Move {
@@ -1351,21 +1328,13 @@ mod tests {
         );
         // Already first: nothing moves.
         let before = events.borrow().len();
-        bar.update(&mut cx, |bar, cx| bar.shift(&"b".into(), -1, cx));
+        bar.update(cx, |bar, cx| bar.shift(&"b".into(), -1, cx));
         assert_eq!(events.borrow().len(), before);
 
         // A drop on the bar (gpuicn's horizontal Sortable) lands through
         // move_to: b goes back to the end.
-        bar.update(&mut cx, |bar, cx| bar.move_to(&"b".into(), 1, cx));
-        let order: Vec<String> = bar.read_with(&cx, |bar, _| {
-            bar.model()
-                .unwrap()
-                .bookmarks
-                .iter()
-                .map(|b| b.id.to_string())
-                .collect()
-        });
-        assert_eq!(order, ["a", "b"]);
+        bar.update(cx, |bar, cx| bar.move_to(&"b".into(), 1, cx));
+        assert_eq!(order(cx, &bar), ["a", "b"]);
         assert_eq!(
             events.borrow().last(),
             Some(&BarEvent::Ask(BookmarkAsk::Move {
@@ -1376,11 +1345,11 @@ mod tests {
         );
         // Past the end, or onto its own place: nothing moves.
         let before = events.borrow().len();
-        bar.update(&mut cx, |bar, cx| bar.move_to(&"b".into(), 5, cx));
-        bar.update(&mut cx, |bar, cx| bar.move_to(&"b".into(), 1, cx));
+        bar.update(cx, |bar, cx| bar.move_to(&"b".into(), 5, cx));
+        bar.update(cx, |bar, cx| bar.move_to(&"b".into(), 1, cx));
         assert_eq!(events.borrow().len(), before);
         // The chips still draw and open inside the sortable row.
-        click(&mut cx, "bookmark-a");
+        click(cx, "bookmark-a");
         assert_eq!(
             events.borrow().last(),
             Some(&BarEvent::OpenLink("https://example.com/a".into()))
@@ -1429,13 +1398,13 @@ mod tests {
     /// uploads and adds.
     #[gpui_kit::test]
     fn adding_a_file_bookmark(cx: &mut gpui_kit::TestAppContext) {
-        let (mut cx, bar, events) = host(cx);
+        let (cx, bar, events) = host(cx);
         let dir = std::env::temp_dir().join(format!("matty-bookmark-{}", std::process::id()));
         std::fs::create_dir_all(&dir).unwrap();
         let path = dir.join("plan.pdf");
         std::fs::write(&path, b"%PDF-1.7").unwrap();
 
-        let editor = bar.read_with(&cx, |bar, _| bar.editor.clone());
+        let editor = bar.read_with(cx, |bar, _| bar.editor.clone());
         cx.update(|window, cx| {
             let file = Upload::from_path("bookmark-file", path.clone());
             let size = file.size;
@@ -1459,7 +1428,7 @@ mod tests {
                     .update(cx, |input, cx| input.set_value(":memo:", window, cx));
             })
         });
-        click(&mut cx, "bookmark-edit-save");
+        click(cx, "bookmark-edit-save");
         cx.run_until_parked();
         let ask = BookmarkAsk::AddFile {
             channel_id: "c".into(),
@@ -1469,11 +1438,11 @@ mod tests {
             bytes: std::sync::Arc::from(&b"%PDF-1.7"[..]),
         };
         assert_eq!(events.borrow().last(), Some(&BarEvent::Ask(ask.clone())));
-        assert!(!editor.read_with(&cx, |editor, _| editor.handle.is_open()));
+        assert!(!editor.read_with(cx, |editor, _| editor.handle.is_open()));
         // Adding a link afterwards starts without the file.
         cx.update(|window, cx| bar.update(cx, |bar, cx| bar.add(window, cx)));
         assert_eq!(
-            editor.read_with(&cx, |editor, _| editor.title()),
+            editor.read_with(cx, |editor, _| editor.title()),
             "Add a bookmark"
         );
         let matty_sync::Command::Bookmark(command) = ask.command() else {

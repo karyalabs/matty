@@ -8,17 +8,15 @@
 use std::collections::HashMap;
 
 use gpui_kit::{App, Global, SharedString};
-use jiff::{Zoned, civil::Time};
+use jiff::Zoned;
 use matty_api::models::Preference;
 
+use crate::nudges::After;
 use crate::settings::ClockFormat;
 use crate::t;
 
 /// The preference category that holds each timed mute's end.
 pub const CATEGORY: &str = "matty_mute_until";
-
-/// How long "Until tomorrow" lasts: until this hour the next morning.
-const MORNING: i8 = 9;
 
 /// The choices under "Mute channel".
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
@@ -60,16 +58,7 @@ impl MuteFor {
         match self {
             Self::Hour => Some(hours(1)),
             Self::EightHours => Some(hours(8)),
-            Self::Tomorrow => {
-                let morning = now
-                    .date()
-                    .tomorrow()
-                    .ok()?
-                    .to_datetime(Time::constant(MORNING, 0, 0, 0))
-                    .to_zoned(now.time_zone().clone())
-                    .ok()?;
-                Some(morning.timestamp().as_millisecond())
-            }
+            Self::Tomorrow => Some(After::TomorrowMorning.due_ms(now)),
             Self::Unmuted => None,
         }
     }
@@ -91,22 +80,13 @@ pub fn expiries(preferences: &[Preference]) -> HashMap<SharedString, i64> {
 /// The preference that records `channel`'s mute ending at `until`, or
 /// clears it with 0.
 pub fn preference(channel: &str, until: Option<i64>) -> Preference {
-    Preference {
-        user_id: String::new(),
-        category: CATEGORY.to_string(),
-        name: channel.to_string(),
-        value: until.unwrap_or(0).to_string(),
-    }
+    crate::people_lists::preference(CATEGORY, channel, until.unwrap_or(0))
 }
 
 /// "until 14:00", or "until tomorrow, 09:00", for a mute ending at `until`.
 pub fn until_label(until: i64, now: &Zoned, clock: ClockFormat) -> Option<SharedString> {
-    let end = jiff::Timestamp::from_millisecond(until)
-        .ok()?
-        .to_zoned(now.time_zone().clone());
-    let minutes = (end.hour() as u16) * 60 + end.minute() as u16;
-    let time = clock.format(minutes);
-    Some(if end.date() == now.date() {
+    let (day, _, time) = crate::scheduled::when(until, now, clock)?;
+    Some(if day == "today" {
         t!("mute-until-today", time = time)
     } else {
         t!("mute-until-tomorrow", time = time)

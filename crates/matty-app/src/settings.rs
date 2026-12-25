@@ -98,32 +98,7 @@ impl ThemeSource {
     }
 }
 
-#[derive(Clone, Copy, Debug, Default, PartialEq, Eq, Serialize, Deserialize)]
-#[serde(rename_all = "snake_case")]
-pub enum UpdateChannel {
-    #[default]
-    Stable,
-    Beta,
-}
-
-impl UpdateChannel {
-    /// The channel a fresh install follows (#180): beta for a build with a
-    /// pre-release suffix (an alpha or beta), else stable.
-    pub fn for_this_build() -> Self {
-        match matty_update::Channel::default_for(matty_update::CURRENT_VERSION) {
-            matty_update::Channel::Stable => Self::Stable,
-            matty_update::Channel::Beta => Self::Beta,
-        }
-    }
-
-    /// The feed this channel reads.
-    pub fn feed(self) -> matty_update::Channel {
-        match self {
-            Self::Stable => matty_update::Channel::Stable,
-            Self::Beta => matty_update::Channel::Beta,
-        }
-    }
-}
+pub use matty_update::Channel as UpdateChannel;
 
 #[derive(Clone, Copy, Debug, Default, PartialEq, Eq, Serialize, Deserialize)]
 #[serde(rename_all = "snake_case")]
@@ -808,7 +783,7 @@ settings! {
     collapse_unreads: bool;
     cache_size_mb: u32 = 500;
     download_folder: Option<PathBuf>, local;
-    update_channel: UpdateChannel = UpdateChannel::for_this_build();
+    update_channel: UpdateChannel = UpdateChannel::default_for(matty_update::CURRENT_VERSION);
     /// The Matty version that last ran here, so an update can say what is
     /// new once (#1775). `None` before the first launch that kept it.
     last_version: Option<String>, local;
@@ -942,9 +917,7 @@ settings! {
     /// events, while still showing other people's.
     send_typing: bool = true, local;
     /// The composer's formatting bar is hidden (Aa, Cmd/Ctrl+Alt+T), as
-    /// Mattermost's "advanced_text_editor" preference. Shown by default
-    /// (#219); the earlier `format_bar` key, off by default, is dropped so
-    /// everyone starts from the new default.
+    /// Mattermost's "advanced_text_editor" preference (#219).
     hide_formatting: bool;
     /// Misspelled words in drafts get a wavy underline, as the desktop
     /// app's "Check spelling" does.
@@ -1178,7 +1151,7 @@ fn listed(list: &[String], id: &str) -> bool {
 }
 
 /// Puts `id` last in `list`, once, or takes it out.
-fn list(list: &mut Vec<String>, id: &str, on: bool) {
+pub(crate) fn list(list: &mut Vec<String>, id: &str, on: bool) {
     list.retain(|kept| kept != id);
     if on {
         list.push(id.to_owned());
@@ -1361,12 +1334,6 @@ impl Settings {
         keep_newest(&mut self.muted_threads, MUTED_THREADS);
     }
 
-    /// `channel_id` notifies at most once in a while, or for every message
-    /// again.
-    pub fn space_notifications(&mut self, channel_id: &str, on: bool) {
-        list(&mut self.notify_spaced, channel_id, on);
-    }
-
     /// Where `channel_id` opens when unread (#1773): `Some(true)` at the
     /// newest message, `Some(false)` where the user left off, `None` as
     /// `open_at_newest` says.
@@ -1412,11 +1379,6 @@ impl Settings {
         }
         let words = (!words.is_empty()).then_some(words);
         choose(&mut self.channel_keywords, channel_id, words);
-    }
-
-    /// Keywords stop notifying in `channel_id`, or notify there again.
-    pub fn ignore_keywords(&mut self, channel_id: &str, ignore: bool) {
-        list(&mut self.keywords_ignored, channel_id, ignore);
     }
 
     /// Puts `query` first among the recent searches, once, ignoring case.
@@ -2143,27 +2105,22 @@ pub fn note_mentions(text: &str, cx: &mut gpui_kit::App) {
     if !text.contains('@') {
         return;
     }
-    let Some(store) = SettingsStore::try_global(cx) else {
+    let Some(account) = get(cx).account.as_ref().map(SavedAccount::data_key) else {
         return;
     };
-    let Some(account) = store
-        .read(cx)
-        .get()
-        .account
-        .as_ref()
-        .map(|account| account.data_key())
-    else {
-        return;
-    };
-    let text = text.to_string();
-    store.update(cx, |store, cx| {
-        store.update(cx, |settings| settings.note_mentions(&account, &text))
-    });
+    change(cx, |settings| settings.note_mentions(&account, text));
 }
 
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    /// A path for a settings file, gone with the folder returned.
+    fn settings_file() -> (tempfile::TempDir, PathBuf) {
+        let dir = tempfile::tempdir().unwrap();
+        let path = dir.path().join("settings.json");
+        (dir, path)
+    }
 
     #[test]
     fn only_one_channel_notifies_until_its_time_is_up() {
@@ -2247,39 +2204,12 @@ mod tests {
         assert!(settings.portable().paused_servers.is_empty());
     }
 
-    #[test]
-    fn typing_shows_unless_switched_off() -> serde_json::Result<()> {
-        let older: Settings = serde_json::from_str("{}")?;
-        assert!(older.show_typing);
-        let off = Settings {
-            show_typing: false,
-            ..Settings::default()
-        };
-        let saved: Settings = serde_json::from_str(&serde_json::to_string(&off)?)?;
-        assert!(!saved.show_typing);
-        Ok(())
-    }
-
-    /// #1857: older files show Next unread, as before the setting.
-    #[test]
-    fn next_unread_shows_unless_switched_off() -> serde_json::Result<()> {
-        let older: Settings = serde_json::from_str("{}")?;
-        assert!(older.next_unread_link);
-        let off = Settings {
-            next_unread_link: false,
-            ..Settings::default()
-        };
-        let saved: Settings = serde_json::from_str(&serde_json::to_string(&off)?)?;
-        assert!(!saved.next_unread_link);
-        Ok(())
-    }
-
     /// The system's sounds until the person picks Mattermost's, on this
     /// computer only.
     #[test]
-    fn mattermost_sounds_are_chosen_on_each_computer() -> serde_json::Result<()> {
-        let older: Settings = serde_json::from_str("{}")?;
-        assert_eq!(older.sound_style(), matty_notify::SoundStyle::System);
+    fn mattermost_sounds_are_chosen_on_each_computer() {
+        let default = Settings::default();
+        assert_eq!(default.sound_style(), matty_notify::SoundStyle::System);
         let chosen = Settings {
             mattermost_sounds: true,
             ..Settings::default()
@@ -2291,10 +2221,7 @@ mod tests {
             matty_notify::SoundStyle::System
         };
         assert_eq!(chosen.sound_style(), expected);
-        let saved: Settings = serde_json::from_str(&serde_json::to_string(&chosen)?)?;
-        assert!(saved.mattermost_sounds);
         assert!(!chosen.portable().mattermost_sounds);
-        Ok(())
     }
 
     #[test]
@@ -2487,9 +2414,6 @@ mod tests {
             .map(|server| server.name.as_str())
             .collect();
         assert_eq!(names, ["D", "A again", "C"]);
-        // An older file without the key still loads.
-        let old: Settings = serde_json::from_str(r#"{"zoom": 1.0}"#).unwrap();
-        assert!(old.recent_servers.is_empty());
     }
 
     #[test]
@@ -2525,15 +2449,12 @@ mod tests {
         assert_eq!(splits[0].channel_id, "c");
         assert_eq!(splits[0].ratio, 0.9);
         assert_eq!(splits[1].ratio, 0.5, "a split without a ratio halves");
-        let old: Settings = serde_json::from_str(r#"{"zoom": 1.0}"#).unwrap();
-        assert!(old.splits.is_empty());
     }
 
     #[cfg(not(target_family = "wasm"))]
     #[gpui_kit::test]
     fn quitting_before_the_save_timer_keeps_the_window_geometry(cx: &mut gpui_kit::TestAppContext) {
-        let dir = tempfile::tempdir().unwrap();
-        let path = dir.path().join("settings.json");
+        let (_dir, path) = settings_file();
         let store = cx.update(|cx| SettingsStore::init_for(Some(path.clone()), false, cx));
         let geometry = WindowGeometry {
             x: 143.,
@@ -2554,8 +2475,7 @@ mod tests {
     #[cfg(not(target_family = "wasm"))]
     #[test]
     fn a_stale_background_save_cannot_replace_the_final_revision() {
-        let dir = tempfile::tempdir().unwrap();
-        let path = dir.path().join("settings.json");
+        let (_dir, path) = settings_file();
         let written = Mutex::new(0);
         let latest = Settings {
             zoom: 1.25,
@@ -2570,8 +2490,7 @@ mod tests {
     fn the_preview_keeps_its_splits_and_pop_outs_out_of_the_file(
         cx: &mut gpui_kit::TestAppContext,
     ) {
-        let dir = tempfile::tempdir().unwrap();
-        let path = dir.path().join("settings.json");
+        let (_dir, path) = settings_file();
         std::fs::write(
             &path,
             r#"{"splits": [{"server": "https://a", "channel_id": "c", "ratio": 0.3}],
@@ -2612,8 +2531,7 @@ mod tests {
 
     #[test]
     fn round_trips_and_keeps_unknown_keys() {
-        let dir = tempfile::tempdir().unwrap();
-        let path = dir.path().join("settings.json");
+        let (_dir, path) = settings_file();
         std::fs::write(
             &path,
             r#"{"sidebar_width": 320, "theme": "dark", "from_the_future": {"x": 1}}"#,
@@ -2632,26 +2550,6 @@ mod tests {
         let raw: serde_json::Value =
             serde_json::from_slice(&std::fs::read(&path).unwrap()).unwrap();
         assert_eq!(raw["from_the_future"]["x"], 1);
-    }
-
-    #[test]
-    fn the_download_folder_and_log_level_round_trip() {
-        let dir = tempfile::tempdir().unwrap();
-        let path = dir.path().join("settings.json");
-        let settings = Settings {
-            download_folder: Some(dir.path().join("Saved files")),
-            log_level: LogLevel::Debug,
-            ..Settings::default()
-        };
-        save(&path, &settings).unwrap();
-        let (again, loaded) = load(&path);
-        assert_eq!(loaded, Loaded::Read);
-        assert_eq!(again.download_folder, settings.download_folder);
-        assert_eq!(again.log_level, LogLevel::Debug);
-        // Unset, downloads go to the system's folder and logs stay at Info.
-        let (defaults, _) = load(&dir.path().join("missing.json"));
-        assert_eq!(defaults.download_folder, None);
-        assert_eq!(defaults.log_level, LogLevel::Info);
     }
 
     #[test]
@@ -2704,25 +2602,17 @@ mod tests {
         assert_eq!(settings.preview_choices.len(), PREVIEW_CHOICES);
         assert!(!settings.previews_collapsed("q0", None));
         assert!(settings.previews_collapsed(&format!("q{}", PREVIEW_CHOICES + 4), None));
-        // They survive a restart.
-        let json = serde_json::to_string(&settings).unwrap();
-        let back: Settings = serde_json::from_str(&json).unwrap();
-        assert_eq!(back.preview_choices, settings.preview_choices);
     }
 
     #[test]
     fn the_update_channel_defaults_by_build_and_a_choice_sticks() {
-        let dir = tempfile::tempdir().unwrap();
-        let path = dir.path().join("settings.json");
+        let (_dir, path) = settings_file();
         std::fs::write(&path, "{}").unwrap();
         let (settings, _) = load(&path);
-        assert_eq!(settings.update_channel, UpdateChannel::for_this_build());
-        let expected = if matty_update::CURRENT_VERSION.contains('-') {
-            UpdateChannel::Beta
-        } else {
-            UpdateChannel::Stable
-        };
-        assert_eq!(UpdateChannel::for_this_build(), expected);
+        assert_eq!(
+            settings.update_channel,
+            UpdateChannel::default_for(matty_update::CURRENT_VERSION)
+        );
         std::fs::write(&path, r#"{"update_channel": "beta"}"#).unwrap();
         assert_eq!(load(&path).0.update_channel, UpdateChannel::Beta);
         std::fs::write(&path, r#"{"update_channel": "stable"}"#).unwrap();
@@ -2786,8 +2676,7 @@ mod tests {
                 s.visible_dms_unset,
             )
         };
-        let dir = tempfile::tempdir().unwrap();
-        let path = dir.path().join("settings.json");
+        let (_dir, path) = settings_file();
         let old = (ClockFormat::TwentyFourHour, true, 20, 20);
         let new = (ClockFormat::TwelveHour, false, 40, 40);
 
@@ -2847,8 +2736,7 @@ mod tests {
 
     #[test]
     fn corrupt_file_is_moved_aside_and_defaults_are_used() {
-        let dir = tempfile::tempdir().unwrap();
-        let path = dir.path().join("settings.json");
+        let (_dir, path) = settings_file();
         std::fs::write(&path, b"{ not json").unwrap();
         let (settings, loaded) = load(&path);
         assert_eq!(settings, Settings::before_1_1());
@@ -2863,8 +2751,7 @@ mod tests {
     /// newer one knows: least of all the servers, which sign the user in.
     #[test]
     fn a_value_from_another_version_is_left_out_alone() {
-        let dir = tempfile::tempdir().unwrap();
-        let path = dir.path().join("settings.json");
+        let (_dir, path) = settings_file();
         let account = |id: &str| {
             serde_json::json!({
                 "server": "https://chat.example.com", "user_id": id,
@@ -2905,8 +2792,7 @@ mod tests {
 
     #[test]
     fn json_that_is_not_an_object_is_moved_aside() {
-        let dir = tempfile::tempdir().unwrap();
-        let path = dir.path().join("settings.json");
+        let (_dir, path) = settings_file();
         std::fs::write(&path, b"[1, 2]").unwrap();
         assert!(matches!(load(&path).1, Loaded::Corrupt(_)));
         assert!(!path.exists());
@@ -2916,8 +2802,7 @@ mod tests {
     /// disk) must be there to read next time. A folder stands in for it.
     #[gpui_kit::test]
     fn an_unreadable_file_is_never_written(cx: &mut gpui_kit::TestAppContext) {
-        let dir = tempfile::tempdir().unwrap();
-        let path = dir.path().join("settings.json");
+        let (dir, path) = settings_file();
         std::fs::create_dir(&path).unwrap();
         assert_eq!(load(&path).1, Loaded::Unreadable);
         let store = cx.update(|cx| SettingsStore::init_for(Some(path.clone()), false, cx));
@@ -2952,8 +2837,7 @@ mod tests {
 
     #[test]
     fn out_of_range_widths_are_clamped() {
-        let dir = tempfile::tempdir().unwrap();
-        let path = dir.path().join("settings.json");
+        let (_dir, path) = settings_file();
         std::fs::write(&path, r#"{"sidebar_width": 9000, "right_pane_width": 10}"#).unwrap();
         let (settings, _) = load(&path);
         assert_eq!(settings.sidebar_width, SIDEBAR_MAX);

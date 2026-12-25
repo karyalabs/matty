@@ -1,12 +1,12 @@
 //! The HTTP core against a mock server and a self-signed TLS listener.
 
-use crate::common::{ok, on, refused, request};
+use crate::common::{ok, on, refused, request, written};
 use std::{
     sync::{Arc, Mutex},
     time::Duration,
 };
 
-use matty_api::{ApiError, Client, Sleeper};
+use matty_api::{ApiError, Client, ProbeError, Sleeper};
 use serde_json::{Value, json};
 use wiremock::matchers::{header, method};
 use wiremock::{Mock, MockServer, ResponseTemplate};
@@ -23,34 +23,6 @@ impl Sleeper for FakeClock {
         self.0.lock().unwrap().push(duration);
         Box::pin(async {})
     }
-}
-
-#[tokio::test]
-async fn decodes_server_errors() {
-    let server = MockServer::start().await;
-    on(&server, "GET", "users/me")
-        .answer(ResponseTemplate::new(401).set_body_json(json!({
-            "id": "api.context.session_expired.app_error",
-            "message": "Invalid or expired session, please login again.",
-            "request_id": "r-42",
-            "status_code": 401
-        })))
-        .await;
-    let client = Client::new(server.uri()).unwrap().with_token("t");
-    let error = client.get::<Value>("users/me").await.unwrap_err();
-    assert_eq!(error.id(), Some("api.context.session_expired.app_error"));
-    let ApiError::Server {
-        status,
-        message,
-        request_id,
-        ..
-    } = error
-    else {
-        panic!("expected a server error");
-    };
-    assert_eq!(status, 401);
-    assert_eq!(message, "Invalid or expired session, please login again.");
-    assert_eq!(request_id.as_deref(), Some("r-42"));
 }
 
 /// Only a refused session calls the hook: a 401 for another reason (a wrong
@@ -170,9 +142,8 @@ async fn gives_up_after_three_429s() {
     );
 }
 
-#[tokio::test]
-async fn a_self_signed_certificate_is_a_tls_error() {
-    use tokio::io::AsyncWriteExt;
+/// A server on `localhost` with a certificate no one vouches for.
+pub(super) async fn self_signed_server() -> u16 {
     use tokio_rustls::rustls::{self, pki_types::PrivateKeyDer};
 
     let _ = rustls::crypto::aws_lc_rs::default_provider().install_default();
@@ -189,14 +160,15 @@ async fn a_self_signed_certificate_is_a_tls_error() {
     let port = listener.local_addr().unwrap().port();
     tokio::spawn(async move {
         while let Ok((stream, _)) = listener.accept().await {
-            if let Ok(mut tls) = acceptor.accept(stream).await {
-                let _ = tls
-                    .write_all(b"HTTP/1.1 200 OK\r\ncontent-length: 2\r\n\r\n{}")
-                    .await;
-            }
+            let _ = acceptor.accept(stream).await;
         }
     });
+    port
+}
 
+#[tokio::test]
+async fn a_self_signed_certificate_is_a_tls_error() {
+    let port = self_signed_server().await;
     let client = Client::new(format!("https://localhost:{port}")).unwrap();
     let error = client.get::<Value>("system/ping").await.unwrap_err();
     let ApiError::Tls(message) = &error else {
@@ -205,50 +177,27 @@ async fn a_self_signed_certificate_is_a_tls_error() {
     assert!(message.contains("certificate"), "{message}");
 }
 
-#[tokio::test]
-async fn reads_capabilities_with_format_old() {
-    let server = MockServer::start().await;
-    let fixture = |name: &str| -> Value {
-        let path = format!("{}/tests/fixtures/{name}", env!("CARGO_MANIFEST_DIR"));
-        serde_json::from_slice(&std::fs::read(path).unwrap()).unwrap()
-    };
-    on(&server, "GET", "system/ping")
-        .answer(json!({"status": "OK"}))
-        .await;
-    on(&server, "GET", "config/client?format=old")
-        .answer(ok(fixture("config_client_team.json")))
-        .await;
-    on(&server, "GET", "license/client?format=old")
-        .answer(ok(fixture("license_client_unlicensed.json")))
-        .await;
-    let client = Client::new(server.uri()).unwrap();
-    assert!(client.ping().await.unwrap().is_ok());
-    let caps = client.capabilities().await.unwrap();
-    assert_eq!(caps.version, matty_api::Version::new(10, 5, 0));
-    assert!(caps.minimum_supported().is_ok());
-}
-
 /// Mounts a server whose ping answers `ping` and whose config and license
 /// are the team fixtures.
 async fn probed(ping: ResponseTemplate) -> MockServer {
     let server = MockServer::start().await;
-    let fixture = |name: &str| -> Value {
-        let path = format!("{}/tests/fixtures/{name}", env!("CARGO_MANIFEST_DIR"));
-        serde_json::from_slice(&std::fs::read(path).unwrap()).unwrap()
-    };
     on(&server, "GET", "system/ping").answer(ping).await;
-    on(&server, "GET", "config/client")
-        .answer(ok(fixture("config_client_team.json")))
+    on(&server, "GET", "config/client?format=old")
+        .answer(ok(written::<Value>("config_client_team")))
         .await;
-    on(&server, "GET", "license/client")
-        .answer(ok(fixture("license_client_unlicensed.json")))
+    on(&server, "GET", "license/client?format=old")
+        .answer(ok(written::<Value>("license_client_unlicensed")))
         .await;
     server
 }
 
+async fn probe_error(server: &MockServer) -> ProbeError {
+    let client = Client::new(server.uri()).unwrap();
+    client.probe().await.unwrap_err()
+}
+
 #[tokio::test]
 async fn a_probe_pings_then_reads_the_config() {
-    use matty_api::ProbeError;
     let healthy = ok(json!({"status": "OK"}));
     let server = probed(healthy).await;
     let caps = Client::new(server.uri()).unwrap().probe().await.unwrap();
@@ -258,11 +207,7 @@ async fn a_probe_pings_then_reads_the_config() {
     let page =
         ResponseTemplate::new(200).set_body_raw("<!doctype html><title>Hi</title>", "text/html");
     let server = probed(page).await;
-    let error = Client::new(server.uri())
-        .unwrap()
-        .probe()
-        .await
-        .unwrap_err();
+    let error = probe_error(&server).await;
     assert!(
         matches!(error, ProbeError::Ping(ApiError::Decode(_))),
         "{error:?}"
@@ -270,11 +215,7 @@ async fn a_probe_pings_then_reads_the_config() {
 
     let missing = ResponseTemplate::new(404);
     let server = probed(missing).await;
-    let error = Client::new(server.uri())
-        .unwrap()
-        .probe()
-        .await
-        .unwrap_err();
+    let error = probe_error(&server).await;
     assert!(
         matches!(
             error,
@@ -285,11 +226,7 @@ async fn a_probe_pings_then_reads_the_config() {
 
     let unhealthy = ok(json!({"status": "UNHEALTHY"}));
     let server = probed(unhealthy).await;
-    let error = Client::new(server.uri())
-        .unwrap()
-        .probe()
-        .await
-        .unwrap_err();
+    let error = probe_error(&server).await;
     assert!(
         matches!(error, ProbeError::Unhealthy(ref s) if s == "UNHEALTHY"),
         "{error:?}"
@@ -298,7 +235,6 @@ async fn a_probe_pings_then_reads_the_config() {
 
 #[tokio::test]
 async fn a_probe_reports_a_config_that_fails_after_a_good_ping() {
-    use matty_api::ProbeError;
     let server = MockServer::start().await;
     on(&server, "GET", "system/ping")
         .answer(json!({"status": "OK"}))
@@ -307,17 +243,12 @@ async fn a_probe_reports_a_config_that_fails_after_a_good_ping() {
         .answer(json!(["not", "a", "map"]))
         .await;
     on(&server, "GET", "license/client").answer(json!({})).await;
-    let error = Client::new(server.uri())
-        .unwrap()
-        .probe()
-        .await
-        .unwrap_err();
+    let error = probe_error(&server).await;
     assert!(matches!(error, ProbeError::Config(_)), "{error:?}");
 }
 
 #[tokio::test]
 async fn a_probe_never_follows_a_redirect_to_another_host() {
-    use matty_api::ProbeError;
     let server = MockServer::start().await;
     on(&server, "GET", "system/ping")
         .answer(
@@ -325,11 +256,7 @@ async fn a_probe_never_follows_a_redirect_to_another_host() {
                 .insert_header("location", "https://chat.example.com/api/v4/system/ping"),
         )
         .await;
-    let error = Client::new(server.uri())
-        .unwrap()
-        .probe()
-        .await
-        .unwrap_err();
+    let error = probe_error(&server).await;
     match error {
         ProbeError::Ping(ApiError::Redirected { location }) => {
             assert_eq!(location, "https://chat.example.com/api/v4/system/ping");

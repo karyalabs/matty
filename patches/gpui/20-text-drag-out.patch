@@ -652,10 +652,10 @@ index b49a6f4c5557fd941c9949fe453a773f26bb8967..f8141d7b9c7c2e00b9ba7c03d415d334
 +    }
  }
 diff --git a/crates/gpui/src/window.rs b/crates/gpui/src/window.rs
-index 9af3201d02785cd1f39cd9be226db1b2d451e0a0..b2519a40428f3f6a6334329f48e921e8ad513900 100644
+index 4a3b330995afc1d82cf8b40edfefea72847c4da6..e051079cc14d49c56ee48bf8fd600d8628b87e21 100644
 --- a/crates/gpui/src/window.rs
 +++ b/crates/gpui/src/window.rs
-@@ -4975,8 +4975,7 @@ impl Window {
+@@ -4941,8 +4941,7 @@ impl Window {
          } else if let Some(mut drag_element) = active_drag_element {
              drag_element.paint(self, cx);
              if let Some((text, moved)) = cx
@@ -665,7 +665,7 @@ index 9af3201d02785cd1f39cd9be226db1b2d451e0a0..b2519a40428f3f6a6334329f48e921e8
                  .and_then(|preview| preview.at(self.mouse_position, self.scale_factor))
              {
                  self.next_frame.scene.set_overlay(text, moved);
-@@ -7080,8 +7079,9 @@ impl Window {
+@@ -7046,8 +7045,9 @@ impl Window {
      }
  
      fn reset_cursor_style(&self, cx: &mut App) {
@@ -677,7 +677,7 @@ index 9af3201d02785cd1f39cd9be226db1b2d451e0a0..b2519a40428f3f6a6334329f48e921e8
              // A drag can start before the next paint records its cursor in the frame.
              let style = cx
                  .active_drag_cursor_style()
-@@ -7211,6 +7211,7 @@ impl Window {
+@@ -7177,6 +7177,7 @@ impl Window {
              PlatformInput::MouseExited(mouse_exited) => {
                  self.pointer_inside = false;
                  self.modifiers = mouse_exited.modifiers;
@@ -685,7 +685,7 @@ index 9af3201d02785cd1f39cd9be226db1b2d451e0a0..b2519a40428f3f6a6334329f48e921e8
                  PlatformInput::MouseExited(mouse_exited)
              }
              PlatformInput::ModifiersChanged(modifiers_changed) => {
-@@ -7249,7 +7250,7 @@ impl Window {
+@@ -7215,7 +7216,7 @@ impl Window {
                      PlatformInput::MouseMove(MouseMoveEvent {
                          position,
                          pressed_button: Some(MouseButton::Left),
@@ -694,7 +694,7 @@ index 9af3201d02785cd1f39cd9be226db1b2d451e0a0..b2519a40428f3f6a6334329f48e921e8
                      })
                  }
                  FileDropEvent::TextEntered { position, text } => {
-@@ -7270,7 +7271,7 @@ impl Window {
+@@ -7236,7 +7237,7 @@ impl Window {
                      PlatformInput::MouseMove(MouseMoveEvent {
                          position,
                          pressed_button: Some(MouseButton::Left),
@@ -703,7 +703,7 @@ index 9af3201d02785cd1f39cd9be226db1b2d451e0a0..b2519a40428f3f6a6334329f48e921e8
                      })
                  }
                  FileDropEvent::Pending { position } => {
-@@ -7279,7 +7280,7 @@ impl Window {
+@@ -7245,7 +7246,7 @@ impl Window {
                      PlatformInput::MouseMove(MouseMoveEvent {
                          position,
                          pressed_button: Some(MouseButton::Left),
@@ -712,7 +712,7 @@ index 9af3201d02785cd1f39cd9be226db1b2d451e0a0..b2519a40428f3f6a6334329f48e921e8
                      })
                  }
                  FileDropEvent::Submit { position } => {
-@@ -7289,13 +7290,16 @@ impl Window {
+@@ -7255,13 +7256,16 @@ impl Window {
                      PlatformInput::MouseUp(MouseUpEvent {
                          button: MouseButton::Left,
                          position,
@@ -730,7 +730,7 @@ index 9af3201d02785cd1f39cd9be226db1b2d451e0a0..b2519a40428f3f6a6334329f48e921e8
                      }
                      self.refresh();
                      PlatformInput::FileDrop(FileDropEvent::Exited)
-@@ -7638,6 +7642,7 @@ impl Window {
+@@ -7602,6 +7606,7 @@ impl Window {
                  // If this was a mouse up event, cancel the active drag and redraw
                  // the window.
                  cx.active_drag = None;
@@ -738,7 +738,7 @@ index 9af3201d02785cd1f39cd9be226db1b2d451e0a0..b2519a40428f3f6a6334329f48e921e8
                  self.refresh();
              }
          }
-@@ -7652,12 +7657,21 @@ impl Window {
+@@ -7616,12 +7621,21 @@ impl Window {
          self.reset_cursor_style(cx);
      }
  
@@ -762,7 +762,7 @@ index 9af3201d02785cd1f39cd9be226db1b2d451e0a0..b2519a40428f3f6a6334329f48e921e8
              .and_then(|preview| preview.at(self.mouse_position, self.scale_factor))
          else {
              return;
-@@ -9598,7 +9612,9 @@ mod tests {
+@@ -9562,7 +9576,9 @@ mod tests {
      use smallvec::SmallVec;
  
      use crate::executor::TaskExt as _;
@@ -773,7 +773,7 @@ index 9af3201d02785cd1f39cd9be226db1b2d451e0a0..b2519a40428f3f6a6334329f48e921e8
      use crate::{
          AnyElement, AnyWindowHandle, App, AppContext as _, AtlasKey, BackGestureEvent,
          BackGesturePhase, Bounds, ContentMask, Context, Corners, CursorStyle, DevicePixels,
-@@ -11226,6 +11242,146 @@ mod tests {
+@@ -11190,6 +11206,146 @@ mod tests {
          assert_eq!(view.clicks.get(), 0, "ending a drag clicks nothing");
      }
  
@@ -933,7 +933,7 @@ index cbc962bcffe742c4a2f7ba84906eaf68aa3ff77d..b52f504f9376bec4b27514bf96cbe4c9
  mod serial;
  mod window;
 diff --git a/crates/gpui_platform_linux/src/linux/wayland/client.rs b/crates/gpui_platform_linux/src/linux/wayland/client.rs
-index a9e3d96f503143ca2201b1d265ee21750c10ad5e..d3f953ab084c865c7b2d69fe4646368432074fb7 100644
+index 85d1d64fbe7bc193b22e3167909fa118ced8fc84..e4cef3df8ca375cc364d5b8befd50003bd02b5a7 100644
 --- a/crates/gpui_platform_linux/src/linux/wayland/client.rs
 +++ b/crates/gpui_platform_linux/src/linux/wayland/client.rs
 @@ -96,6 +96,7 @@ use crate::linux::{
@@ -1292,49 +1292,31 @@ index a9e3d96f503143ca2201b1d265ee21750c10ad5e..d3f953ab084c865c7b2d69fe46463684
          fn refuse(&self, _serial: u32) {
              self.refused.set(true);
              self.accepted.borrow_mut().push(None);
-@@ -3574,6 +3759,67 @@ mod tests {
+@@ -3575,6 +3760,49 @@ mod tests {
          assert!(drag.text.is_none());
      }
  
 +    #[test]
 +    fn text_of_a_box_here_is_moved_unless_the_compositor_says_copy() {
 +        let mut drag = drag_state();
-+        let data_offer = FakeDataOffer::new("own");
-+        let generation = drag.begin_uri_read();
-+        let text = gpui::DraggedText::new("words").movable(true);
-+        drag.complete_uri_read(
-+            generation,
-+            1,
-+            data_offer.clone(),
-+            "window",
-+            Some((ExternalDragContent::Text(text), "text/plain".to_string())),
-+        );
++        let text = gpui::DraggedText::new("words");
++        let data_offer = enter_text(&mut drag, "own", text.clone().movable(true));
 +        drag.set_text_accepted(true);
 +        assert_eq!(
 +            data_offer.accepted.take(),
-+            [Some("move text/plain".to_string())]
++            [Some("move UTF8_STRING".to_string())]
 +        );
 +        assert_eq!(drag.choose_action(&data_offer, false), None, "as asked");
-+        assert_eq!(drag.choose_action(&data_offer, true), Some("window"));
++        assert_eq!(drag.choose_action(&data_offer, true), Some("window A"));
 +        assert_eq!(drag.choose_action(&data_offer, true), None, "known");
-+        assert_eq!(drag.choose_action(&data_offer, false), Some("window"));
++        assert_eq!(drag.choose_action(&data_offer, false), Some("window A"));
 +        let other = FakeDataOffer::new("another");
 +        assert_eq!(drag.choose_action(&other, true), None);
 +
 +        // Another application's text is always a copy, which is no news.
-+        let generation = drag.begin_uri_read();
-+        drag.complete_uri_read(
-+            generation,
-+            2,
-+            other.clone(),
-+            "window",
-+            Some((
-+                ExternalDragContent::Text(gpui::DraggedText::new("words")),
-+                "text/plain".to_string(),
-+            )),
-+        );
++        let other = enter_text(&mut drag, "another", text);
 +        drag.set_text_accepted(true);
-+        assert_eq!(other.accepted.take(), [Some("text/plain".to_string())]);
++        assert_eq!(other.accepted.take(), [Some("UTF8_STRING".to_string())]);
 +        assert_eq!(drag.choose_action(&other, true), None);
 +    }
 +
@@ -1667,10 +1649,10 @@ index 5dc6407686a63044d3b3c496be7855d244fa02c0..7a3a314e4780eb55148f89dbe0ebd78b
  
              let count: NSUInteger = msg_send![dragging_items, count];
 diff --git a/crates/gpui_renderer_wgpu/src/wgpu_renderer.rs b/crates/gpui_renderer_wgpu/src/wgpu_renderer.rs
-index cd426e9b8c2735ef58b4ede91100800da3891482..8dd67c1a560a58446cdc1410820ab452622d0e67 100644
+index 14d4de02cd441e8a2172fef03864e62dfdec6a08..940a60367d8aaf00e999db93a592fc8863f23980 100644
 --- a/crates/gpui_renderer_wgpu/src/wgpu_renderer.rs
 +++ b/crates/gpui_renderer_wgpu/src/wgpu_renderer.rs
-@@ -1095,6 +1095,55 @@ impl WgpuRenderer {
+@@ -1128,6 +1128,55 @@ impl WgpuRenderer {
          self.max_texture_size
      }
  
@@ -1726,7 +1708,7 @@ index cd426e9b8c2735ef58b4ede91100800da3891482..8dd67c1a560a58446cdc1410820ab452
      pub fn draw(&mut self, scene: &Scene) -> bool {
          #[cfg(target_family = "wasm")]
          if self.device_lost() {
-@@ -1703,6 +1752,94 @@ impl WgpuRendererCore {
+@@ -1681,6 +1730,94 @@ impl WgpuRendererCore {
          Ok(())
      }
  
@@ -1821,7 +1803,7 @@ index cd426e9b8c2735ef58b4ede91100800da3891482..8dd67c1a560a58446cdc1410820ab452
      fn ensure_depth_texture(&mut self, size: Size<DevicePixels>) {
          let width = size.width.0 as u32;
          let height = size.height.0 as u32;
-@@ -2720,107 +2857,9 @@ impl WgpuHeadlessRenderer {
+@@ -2669,107 +2806,9 @@ impl WgpuHeadlessRenderer {
              .render_target
              .as_ref()
              .ok_or_else(|| anyhow::anyhow!("Headless render target was not created"))?;

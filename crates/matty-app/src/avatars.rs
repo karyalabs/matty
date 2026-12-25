@@ -211,11 +211,6 @@ impl Pictures {
             }
         }
     }
-
-    /// Puts a picture up directly, for the preview fixtures.
-    pub fn insert(&self, id: &str, image: Arc<Image>) {
-        self.landed(id, 0, Some(image));
-    }
 }
 
 /// The user's picture from the app's [`Avatars`], if one is up.
@@ -319,10 +314,7 @@ mod tests {
     }
 
     fn png() -> Arc<Image> {
-        Arc::new(Image::from_bytes(
-            gpui_kit::ImageFormat::Png,
-            b"\x89PNG\r\n\x1a\n".to_vec(),
-        ))
+        crate::attachments::png(b"\x89PNG\r\n\x1a\n")
     }
 
     #[test]
@@ -365,10 +357,7 @@ mod tests {
         assert_eq!(asked.borrow().last(), Some(&("u1".to_owned(), Some(20))));
         assert!(Arc::ptr_eq(&avatars.image("u1").unwrap(), &old));
         assert_eq!(asked.borrow().len(), 2, "not asked twice");
-        let new = Arc::new(Image::from_bytes(
-            gpui_kit::ImageFormat::Png,
-            b"\x89PNG\r\n\x1a\nnew".to_vec(),
-        ));
+        let new = crate::attachments::png(b"\x89PNG\r\n\x1a\nnew");
         assert!(avatars.landed("u1", 20, Some(new.clone())));
         assert!(Arc::ptr_eq(&avatars.image("u1").unwrap(), &new));
         // A late answer for the old version does not win.
@@ -422,7 +411,7 @@ mod tests {
     #[test]
     fn without_sync_nothing_is_asked() {
         let avatars = Avatars::default();
-        avatars.insert("u1", png());
+        avatars.landed("u1", 0, Some(png()));
         assert!(avatars.image("u1").is_some());
         assert!(avatars.image("u2").is_none());
         assert!(avatars.image("").is_none());
