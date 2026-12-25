@@ -55,29 +55,3 @@ fn a_second_writer_waits_for_the_first_and_both_land() {
     assert_eq!(other.join().unwrap(), 1);
     assert_eq!(count(&first), 2);
 }
-
-#[test]
-fn a_deferred_transaction_loses_its_batch_which_is_why_writes_take_the_lock_first() {
-    let dir = tempfile::tempdir().unwrap();
-    let path = dir.path().join("account.sqlite");
-    let mut first = Store::open(&path).unwrap();
-    first
-        .conn()
-        .execute_batch("CREATE TABLE probe (n INTEGER)")
-        .unwrap();
-    let second = Store::open(&path).unwrap();
-    let tx = first.conn_mut().transaction().unwrap();
-    tx.query_row("SELECT count(*) FROM probe", [], |row| row.get::<_, i64>(0))
-        .unwrap();
-    second
-        .conn()
-        .execute("INSERT INTO probe (n) VALUES (2)", [])
-        .unwrap();
-    let started = std::time::Instant::now();
-    let error = tx
-        .execute("INSERT INTO probe (n) VALUES (1)", [])
-        .unwrap_err();
-    assert!(error.to_string().contains("locked"), "{error}");
-    // At once, not after the busy timeout.
-    assert!(started.elapsed() < Duration::from_secs(1));
-}

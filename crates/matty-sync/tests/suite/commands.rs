@@ -1,6 +1,6 @@
 //! Commands the views send (#39), against a mock server.
 
-use crate::common::{ME, connected, get, next, ok, on, refused, request, server, wait_for};
+use crate::common::{ME, connected, get, next, ok, on, refused, request, server, until, wait_for};
 use matty_sync::{ChangeSet, Command, CommandError, Connection};
 use serde_json::json;
 use wiremock::ResponseTemplate;
@@ -135,7 +135,7 @@ impl wiremock::Respond for SlowEdit {
     }
 }
 
-const SLOW: std::time::Duration = std::time::Duration::from_millis(800);
+const SLOW: std::time::Duration = std::time::Duration::from_millis(300);
 
 /// An edit and its Undo, sent one right after the other, reach the server
 /// in that order even when the edit's request is slow: the Undo waits for
@@ -161,14 +161,8 @@ async fn a_posts_edits_reach_the_server_in_the_order_they_were_made() {
             file_ids: None,
         });
     }
-    // Both answered: the slow edit, then the Undo after it.
-    for _ in 0..100 {
-        if arrived.lock().unwrap().len() == 2 {
-            break;
-        }
-        tokio::time::sleep(std::time::Duration::from_millis(50)).await;
-    }
-    tokio::time::sleep(SLOW).await;
+    // The slow edit arrives, then the Undo after it.
+    assert!(until(async || arrived.lock().unwrap().len() == 2).await);
     let arrived = arrived.lock().unwrap().clone();
     let order: Vec<&str> = arrived
         .iter()

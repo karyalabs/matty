@@ -90,10 +90,13 @@ pub struct CustomStatus {
     pub emoji: String,
     /// The text, up to 100 characters.
     pub text: String,
-    /// The preset it clears after: `dont_clear`, `thirty_minutes`,
-    /// `one_hour`, `four_hours`, `today`, `this_week` or `date_and_time`.
+    /// The preset it clears after: `thirty_minutes`, `one_hour`,
+    /// `four_hours`, `today`, `this_week` or `date_and_time`; empty when it
+    /// does not clear. The server refuses any other word.
     pub duration: String,
-    /// When it clears, as RFC 3339; empty when it does not.
+    /// When it clears, as RFC 3339; empty when it does not, and then left
+    /// out, since the server refuses one that is not a time.
+    #[serde(skip_serializing_if = "String::is_empty")]
     pub expires_at: String,
 }
 

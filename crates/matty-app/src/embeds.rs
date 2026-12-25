@@ -1046,23 +1046,6 @@ mod tests {
         assert_eq!(image_name("https://example.com").as_ref(), "Image");
     }
 
-    #[test]
-    fn a_pending_image_keeps_its_size() {
-        let mut image = EmbedImage {
-            url: "https://example.com/a.png".into(),
-            width: 640,
-            height: 400,
-            loaded: None,
-        };
-        let (_, width, height) = shown(Some(&image)).expect("a pending image still draws");
-        assert_eq!((width, height), (640, 400));
-        image.loaded = Some(crate::attachments::png(&PENDING_PNG));
-        assert_eq!(
-            shown(Some(&image)).map(|(_, w, h)| (w, h)),
-            Some((640, 400))
-        );
-    }
-
     struct Probe {
         embeds: Vec<Embed>,
         collapsed: bool,

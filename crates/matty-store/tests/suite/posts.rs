@@ -156,6 +156,71 @@ fn replace_pending_keeps_the_position() {
 }
 
 #[test]
+fn an_older_copy_of_a_post_does_not_undo_an_edit_or_a_delete() {
+    let store = Store::open_in_memory().unwrap();
+    let conn = store.conn();
+    let sent = Post {
+        update_at: 10,
+        ..post("p", "c", 10)
+    };
+    let edited = Post {
+        message: "edited".into(),
+        update_at: 20,
+        metadata: PostMetadata {
+            reactions: vec![reaction("p", "bea", "heart", 20)],
+            ..PostMetadata::default()
+        },
+        ..sent.clone()
+    };
+    posts::insert_posts(conn, &[sent.clone(), edited]).unwrap();
+    posts::insert_posts(conn, std::slice::from_ref(&sent)).unwrap();
+    posts::replace_pending(conn, "pending", &sent).unwrap();
+    let stored = posts::post(conn, "p").unwrap().unwrap();
+    assert_eq!((stored.message.as_str(), stored.update_at), ("edited", 20));
+    assert_eq!(stored.metadata.reactions.len(), 1);
+
+    // `post_deleted` does not always say when.
+    for (id, at, deleted) in [("dated", 30, 30), ("undated", 0, 1)] {
+        let live = Post {
+            update_at: 10,
+            ..post(id, "c", 10)
+        };
+        posts::insert_posts(conn, std::slice::from_ref(&live)).unwrap();
+        posts::mark_deleted(conn, id, at).unwrap();
+        posts::insert_posts(conn, std::slice::from_ref(&live)).unwrap();
+        assert_eq!(posts::post(conn, id).unwrap().unwrap().delete_at, deleted);
+        // A newer one does.
+        let kept = Post {
+            update_at: 40,
+            ..live
+        };
+        posts::insert_posts(conn, &[kept]).unwrap();
+        assert_eq!(posts::post(conn, id).unwrap().unwrap().delete_at, 0);
+    }
+}
+
+#[test]
+fn the_servers_post_replaces_one_from_a_clock_that_is_ahead() {
+    let store = Store::open_in_memory().unwrap();
+    let conn = store.conn();
+    let pending = Post {
+        pending_post_id: "pending".into(),
+        update_at: 9_000,
+        ..post("pending", "c", 9_000)
+    };
+    posts::insert_posts(conn, &[pending]).unwrap();
+    let server = Post {
+        update_at: 20,
+        message: "as the server has it".into(),
+        ..post("real", "c", 20)
+    };
+    posts::replace_pending(conn, "pending", &server).unwrap();
+    let stored = posts::post(conn, "real").unwrap().unwrap();
+    assert_eq!(stored.message, "as the server has it");
+    assert_eq!((stored.create_at, stored.update_at), (20, 20));
+}
+
+#[test]
 fn server_post_arriving_first_drops_the_optimistic_row() {
     let store = Store::open_in_memory().unwrap();
     let conn = store.conn();

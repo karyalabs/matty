@@ -8,7 +8,7 @@ use matty_api::models::Post;
 use matty_store::outbox::{self, Outgoing};
 use matty_store::posts::{self, Window};
 use matty_store::{Store, sidebar};
-use matty_sync::{ChangeSet, Connection};
+use matty_sync::{ChangeSet, Command, Connection};
 use serde_json::{Value, json};
 use wiremock::{MockServer, ResponseTemplate};
 
@@ -80,6 +80,7 @@ fn cache(dir: &Path) -> PathBuf {
         ..Post::default()
     };
     posts::insert_posts(store.conn(), &[post("p1", 1000), post("p2", 2000)]).unwrap();
+    posts::set_cursor(store.conn(), &posts::channel_since_key("c1"), "2000").unwrap();
     posts::set_cursor(store.conn(), "me", ME).unwrap();
     path
 }
@@ -88,7 +89,15 @@ fn cache(dir: &Path) -> PathBuf {
 /// once the load ends: posts deleted or edited while Matty was closed
 /// reach no event and no latest page.
 async fn resync(server: &MockServer, path: &Path) -> Store {
+    resync_with(server, path, None).await
+}
+
+/// [`resync`] with `command` sent as the app starts.
+async fn resync_with(server: &MockServer, path: &Path, command: Option<Command>) -> Store {
     let (sync, changes) = spawned_over(Store::open(path).unwrap(), server);
+    if let Some(command) = command {
+        sync.send(command);
+    }
     let wait = |target: Connection| {
         let changes = changes.clone();
         async move {
@@ -144,6 +153,37 @@ async fn since_adds_new_posts_and_marks_deletes() {
             .unwrap()
             .is_some()
     );
+    server.verify().await;
+}
+
+/// The channel left open last time loads its latest page before the
+/// catch-up. A post deleted while Matty was closed that is older than the
+/// page is only in the catch-up's answer, so the page must not move where
+/// that starts.
+#[tokio::test(flavor = "multi_thread")]
+async fn opening_a_channel_first_does_not_hide_what_was_deleted_while_closed() {
+    let server = server(4000).await;
+    // The rest of the account comes after the open channel, as on a real
+    // server.
+    on(&server, "GET", "emoji")
+        .instead(ok(json!([])).set_delay(Duration::from_millis(300)))
+        .await;
+    on(&server, "GET", "channels/c1/posts")
+        .and(wiremock::matchers::query_param_is_missing("since"))
+        .answer(ok(list(&[post_json("p3", 4000, 0)])))
+        .await;
+    on(&server, "GET", "channels/c1/posts?since=2000")
+        .once(ok(list(&[
+            post_json("p3", 4000, 0),
+            post_json("p1", 1000, 3000),
+        ])))
+        .await;
+    let dir = tempfile::tempdir().unwrap();
+    let open = Command::OpenChannel {
+        channel_id: "c1".into(),
+    };
+    let store = resync_with(&server, &cache(dir.path()), Some(open)).await;
+    assert_eq!(window(&store), ["p2", "p3"]);
     server.verify().await;
 }
 
