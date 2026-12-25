@@ -117,6 +117,9 @@ class MattyCore extends ChangeNotifier {
   CoreEvent_Found? found;
   List<ActivityRow>? saved;
 
+  /// What the user's messages said before they were edited, by message id.
+  final versions = <String, List<Version>>{};
+
   /// More about the open channels, by channel id.
   final about = <String, ChannelAbout>{};
 
@@ -438,6 +441,7 @@ class MattyCore extends ChangeNotifier {
     _stopTimers();
     members.clear();
     about.clear();
+    versions.clear();
     notLoaded.clear();
     pinned.clear();
     files.clear();
@@ -544,6 +548,8 @@ class MattyCore extends ChangeNotifier {
         saved = event.rows;
       case CoreEvent_About():
         about[event.channelId] = event.about;
+      case CoreEvent_Versions():
+        versions[event.postId] = event.rows;
       case CoreEvent_Pinned():
         pinned[event.channelId] = event.rows;
       case CoreEvent_Devices():

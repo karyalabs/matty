@@ -413,14 +413,9 @@ pub fn last_online(at: i64, now: &jiff::Zoned) -> Option<SharedString> {
         let then = Timestamp::from_millisecond(at)
             .ok()?
             .to_zoned(now.time_zone().clone());
-        let format = if then.year() == now.year() {
-            "%B %-d"
-        } else {
-            "%B %-d, %Y"
-        };
         Some(t!(
             "profile-last-online-date",
-            date = then.strftime(format).to_string()
+            date = clock::long_date(then.date(), false, then.year() != now.year())
         ))
     }
 }
@@ -1635,6 +1630,11 @@ mod tests {
         assert_eq!(
             label(400 * 24 * 60).as_deref(),
             Some("Last online October 19, 2025")
+        );
+        crate::clock::set_date_style(crate::clock::DateStyle::DayFirst);
+        assert_eq!(
+            label(3 * 24 * 60).as_deref(),
+            Some("Last online 20 November")
         );
     }
 

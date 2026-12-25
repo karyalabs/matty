@@ -232,15 +232,8 @@ fn downloads(cx: &App) -> Option<AnyElement> {
         .offset(px(6.))
         .trigger_with(move |open, _, _| {
             let theme = trigger_theme;
-            let button = div()
-                .id("chrome.downloads.button")
-                .centered()
-                .w(scaled(&theme, 28.))
-                .h(scaled(&theme, 28.))
-                .rounded(theme.radius.md)
-                .cursor_pointer()
+            let button = ghost_icon("chrome.downloads.button", tip.clone())
                 .when(open, |button| button.bg(theme.colors.accent))
-                .hover(|button| button.bg(theme.colors.accent))
                 .child(muted_icon(
                     if arriving {
                         LucideIcon::LoaderCircle

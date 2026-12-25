@@ -43,6 +43,8 @@ pub struct AddToDictionary {
 struct Spelling {
     /// `None` until loaded; then `None` inside when there is no checker.
     speller: Option<Option<Rc<RefCell<Speller>>>>,
+    /// The words of "Ignore Spelling", for each checker loaded.
+    ignored: Vec<SharedString>,
     composers: Vec<WeakEntity<ComposerState>>,
 }
 
@@ -64,6 +66,9 @@ fn speller(cx: &mut App) -> Option<Rc<RefCell<Speller>>> {
                 for word in &added {
                     speller.ignore(word);
                 }
+                for word in &cx.default_global::<Spelling>().ignored {
+                    speller.ignore(word);
+                }
             }
             None => tracing::info!("no spell checker for this language; drafts are not checked"),
         }
@@ -83,7 +88,11 @@ pub(crate) fn check(composer: &Entity<ComposerState>, cx: &mut App) {
     spelling.composers.push(composer.downgrade());
     if !cx.has_global::<IgnoreRegistered>() {
         cx.set_global(IgnoreRegistered);
-        cx.on_action(|action: &IgnoreSpelling, cx| ignore(&action.word, cx));
+        cx.on_action(|action: &IgnoreSpelling, cx| {
+            let spelling = cx.default_global::<Spelling>();
+            spelling.ignored.push(action.word.clone());
+            ignore(&action.word, cx);
+        });
         cx.on_action(|action: &AddToDictionary, cx| add_to_dictionary(&action.word, cx));
         // Turning checking off clears the underlines; on, checks again.
         // Another language loads its dictionary and checks again.
@@ -210,6 +219,7 @@ fn underline(composer: &Entity<ComposerState>, cx: &mut App) {
         return;
     }
     let Some(speller) = speller(cx) else {
+        composer.update(cx, |state, cx| state.set_misspellings(Vec::new(), cx));
         return;
     };
     let text = composer.read(cx).value(cx);
@@ -377,5 +387,12 @@ mod tests {
         assert_eq!(underlined(cx), ["wrold"], "added words are not underlined");
         let kept = cx.update(|_, cx| crate::settings::get(cx).dictionary.clone());
         assert_eq!(kept, ["agian"], "the settings keep added words");
+
+        // A language with no dictionary checks nothing and marks nothing.
+        cx.update(|_, cx| {
+            cx.default_global::<Spelling>().speller = Some(None);
+            underline_all(cx);
+        });
+        assert!(underlined(cx).is_empty(), "old marks go with the checker");
     }
 }

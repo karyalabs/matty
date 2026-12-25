@@ -111,7 +111,7 @@ pub fn channel_model(
         }
         let stamp = when(post.create_at, viewer.zone, today);
         let day = stamp.1.clone();
-        if !viewer.join_leave && Verb::of(&post.kind).is_some() && !involves(post, viewer.user_id) {
+        if !viewer.join_leave && matty_sync::joins::is_others(post, viewer.user_id) {
             continue;
         }
         if let Some(entry) = Activity::of(post, users, viewer) {
@@ -552,15 +552,6 @@ fn system_post(
         body: text.into(),
         ..Default::default()
     }
-}
-
-/// Whether a join or leave is the viewer's own: they joined or left, or
-/// someone added or removed them, or they added or removed someone.
-fn involves(post: &ApiPost, user_id: &str) -> bool {
-    post.user_id == user_id
-        || ["addedUserId", "removedUserId", "userId"]
-            .iter()
-            .any(|key| prop(post, key) == user_id)
 }
 
 /// A string prop, or empty.

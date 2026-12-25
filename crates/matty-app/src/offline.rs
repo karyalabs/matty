@@ -62,6 +62,11 @@ pub fn refusal(action: &str) -> Option<SharedString> {
         "join channel" => t!("offline-join-channel"),
         "leave channel" => t!("offline-leave-channel"),
         "join team" => t!("offline-join-team"),
+        "create team" => t!("offline-create-team"),
+        "create a group" => t!("offline-create-group"),
+        "change a group" => t!("offline-change-group"),
+        "convert the group message" => t!("offline-convert-group-message"),
+        "send a test notification" => t!("offline-test-notification"),
         "leave team" => t!("offline-leave-team"),
         "archive channel" => t!("offline-archive-channel"),
         "unarchive channel" => t!("offline-unarchive-channel"),
@@ -78,7 +83,6 @@ pub fn refusal(action: &str) -> Option<SharedString> {
         "save your profile" | "save your profile attributes" => t!("offline-save-your-profile"),
         "change your picture" => t!("offline-change-your-picture"),
         "remove your picture" => t!("offline-remove-your-picture"),
-        "send a test notification" => t!("offline-test-notification"),
         "answer the terms of service" => t!("offline-answer-terms"),
         _ => return None,
     })
@@ -266,5 +270,18 @@ mod tests {
         assert!(pane_empty("thread").1.contains("hasn't saved this thread"));
         assert!(pane_empty("saved").1.contains("saved messages"));
         assert!(pane_empty("pinned").1.contains("pinned messages"));
+    }
+
+    #[test]
+    fn teams_groups_and_the_test_notification_are_refused_by_name() {
+        for action in [
+            "create team",
+            "create a group",
+            "change a group",
+            "convert the group message",
+            "send a test notification",
+        ] {
+            assert!(notice(action).is_some(), "{action}");
+        }
     }
 }

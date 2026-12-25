@@ -221,6 +221,19 @@ pub(crate) fn offer_undo(
     });
 }
 
+/// Says `text` in the main window: something failed that was asked for by
+/// code with no window of its own.
+#[cfg(not(any(target_family = "wasm", target_os = "ios")))]
+pub(crate) fn say_error(text: SharedString, cx: &mut App) {
+    let toasts = cx.try_global::<UndoToasts>();
+    if let Some(toasts) = toasts.and_then(|toasts| toasts.0.upgrade()) {
+        toasts.update(cx, |toasts, cx| {
+            let notice = Notice::new(text.clone()).timeout(Duration::from_secs(8));
+            toasts.push(format!("error.{text}"), notice, cx);
+        });
+    }
+}
+
 /// An announcement's words for the banner, with where its links are: the
 /// banner is one line in the server's colors, so it keeps Markdown's links
 /// and drops the rest of the markup.
@@ -424,6 +437,8 @@ mod thread_unread_tests;
 mod triage;
 #[cfg(test)]
 mod upload_tests;
+#[cfg(test)]
+mod urgent_words_tests;
 #[cfg(target_os = "windows")]
 pub(crate) mod window_geometry;
 
@@ -503,6 +518,8 @@ pub struct MainWindow {
     highlight_keywords: Entity<InputState>,
     /// Preferences' field for a new muted word (#1493).
     muted_words: Entity<InputState>,
+    /// Preferences' field for a new urgent word (#2047).
+    urgent_words: Entity<InputState>,
     /// The field that adds an issue-key link rule (#1507).
     link_rules: Entity<InputState>,
     category_rules: Entity<InputState>,
@@ -1085,7 +1102,23 @@ impl MainWindow {
         )
         .detach();
         let group_editor = cx.new(|cx| GroupEditorView::new(window, cx));
-        Self::relay(&group_editor, cx);
+        cx.subscribe_in(
+            &group_editor,
+            window,
+            |this, editor, request: &Request, window, cx| {
+                // Offline, the editor opens again with what was changed.
+                let action = match request {
+                    Request::ChangeGroup(GroupChange::Create { .. }) => "create a group", // i18n-ignore
+                    _ => "change a group", // i18n-ignore
+                };
+                if this.refused_offline(action, cx) {
+                    let handle = editor.read(cx).handle().clone();
+                    return handle.open(window, cx);
+                }
+                this.send(request.clone());
+            },
+        )
+        .detach();
         let integrations = cx.new(|cx| IntegrationsView::new(window, cx));
         Self::relay(&integrations, cx);
         let new_message = cx.new(|cx| NewMessageView::new(window, cx));
@@ -1426,6 +1459,11 @@ impl MainWindow {
             Self::add_muted_words,
             true,
         );
+        let urgent_words = field(
+            t!("prefs-urgent-words-placeholder"),
+            Self::add_urgent_words,
+            true,
+        );
         let link_rules = field(
             t!("prefs-link-rules-placeholder"),
             Self::add_link_rule,
@@ -1521,6 +1559,7 @@ impl MainWindow {
             keywords,
             highlight_keywords,
             muted_words,
+            urgent_words,
             link_rules,
             category_rules,
             mention_lists,
@@ -3106,6 +3145,10 @@ impl MainWindow {
         self.outbox.clear();
         about::forget_server(cx);
         self.refresh_about(cx);
+        if UserGroups::available(cx) {
+            cx.remove_global::<UserGroups>();
+            self.account.update(cx, |view, cx| view.refresh_items(cx));
+        }
     }
 
     /// An open About Matty lists the servers signed in now.
@@ -4829,8 +4872,11 @@ impl MainWindow {
             });
         } else {
             self.pending_open = None;
-            self.channel
-                .update(cx, |view, cx| view.set_model(Some(model), window, cx));
+            self.channel.update(cx, |view, cx| {
+                view.set_model(Some(model), window, cx);
+                // Loading starts afresh, also in the channel already shown.
+                view.set_load_failed(false, cx);
+            });
         }
         if let Some(sidebar) = sidebar {
             self.apply_update(sidebar, window, cx);
@@ -4894,9 +4940,7 @@ impl MainWindow {
                 private,
                 like,
             } => {
-                if let Some(like) = like.clone() {
-                    self.pending_like = Some((url.clone(), like));
-                }
+                self.pending_like = like.clone().map(|like| (url.clone(), like));
                 self.create_channel(
                     name.clone(),
                     url.clone(),
@@ -7944,6 +7988,7 @@ impl MainWindow {
         let app = AppState {
             dnd: self.holding_notifications(cx),
             dnd_allowed: DndAllowed::people(cx),
+            urgent_words: settings::get(cx).urgent_words.clone(),
             focused: window.is_window_active(),
             visible_channel: (!self.threads_open && !self.drafts_open)
                 .then(|| self.shown_channel(cx).map(|id| id.to_string()))
@@ -8413,7 +8458,8 @@ impl MainWindow {
     }
 
     /// Shows the reminders whose time came (#1700). While notifications
-    /// wait, so do these, rather than being lost.
+    /// wait or the screen is shared, so do these, rather than being lost:
+    /// screen sharing mode would hide their text, which is all they hold.
     fn fire_memos(&mut self, cx: &mut Context<Self>) {
         let now = channel::now_ms();
         let due: Vec<Memo> = settings::get(cx)
@@ -8422,7 +8468,7 @@ impl MainWindow {
             .filter(|memo| memo.due_ms <= now)
             .cloned()
             .collect();
-        if due.is_empty() || self.holds_back(cx) {
+        if due.is_empty() || self.holding_notifications(cx) || user_notes::sharing(cx) {
             return;
         }
         // A repeating one comes back at its next time (#1741).
@@ -8469,11 +8515,7 @@ impl MainWindow {
             self.show_notice(
                 format!("memo-due.{now}.{index}"),
                 Notice::new(title)
-                    .description(if user_notes::sharing(cx) {
-                        String::new()
-                    } else {
-                        memo.text
-                    })
+                    .description(memo.text)
                     .action(t!("memo-snooze"), snooze)
                     .cancel(if open.is_some() {
                         t!("memo-open-channel")
@@ -8555,6 +8597,18 @@ impl MainWindow {
         }));
     }
 
+    /// Adds a reply reminder and times it, or says there is no room for
+    /// more. Returns whether it waits.
+    fn keep_nudge(&mut self, nudge: Nudge, cx: &mut Context<Self>) -> bool {
+        let mut kept = false;
+        settings::change(cx, |s| kept = nudges::add(&mut s.nudges, nudge));
+        if !kept {
+            self.push_error(t!("nudge-full", max = nudges::MAX).to_string(), cx);
+        }
+        self.time_nudges(cx);
+        kept
+    }
+
     /// Waits for a reply to the post `request` names (#1525).
     fn arm_nudge(&mut self, request: crate::nudges::Request, cx: &mut Context<Self>) {
         let Some(account) = self.account_key(cx) else {
@@ -8592,8 +8646,9 @@ impl MainWindow {
             due_ms: request.due_ms,
             awaited: live.mentioned_people(&request.body),
         };
-        settings::change(cx, |s| nudges::add(&mut s.nudges, nudge));
-        self.time_nudges(cx);
+        if !self.keep_nudge(nudge, cx) {
+            return;
+        }
         let clock = settings::get(cx).clock;
         let when = scheduled::when_label(request.due_ms, &clock::now(), clock);
         self.toast(
@@ -8713,8 +8768,9 @@ impl MainWindow {
         nudge.due_ms = crate::nudges::After::TomorrowMorning.due_ms(&now);
         nudge.armed_ms = now.timestamp().as_millisecond();
         let when = scheduled::when_label(nudge.due_ms, &now, ClockFormat::current(cx));
-        settings::change(cx, |s| nudges::add(&mut s.nudges, nudge));
-        self.time_nudges(cx);
+        if !self.keep_nudge(nudge, cx) {
+            return;
+        }
         self.toast(
             "nudge-again",
             t!("nudge-set", when = when.to_string()),
@@ -9287,6 +9343,7 @@ impl MainWindow {
         window: &mut Window,
         cx: &mut Context<Self>,
     ) {
+        use crate::deeplink::DeepLink;
         use crate::links::LinkTarget;
         let (server, teams, team) = if let Some(live) = &self.live {
             (
@@ -9308,6 +9365,13 @@ impl MainWindow {
         match links::route(url, server.as_deref(), &names) {
             LinkTarget::External(url) if external => {
                 if self.open_on_other_server(&url, window, cx) {
+                    return;
+                }
+                // A `mattermost://` page is Matty's own to open.
+                if let Some(DeepLink::Page { host, path }) = DeepLink::parse(&url) {
+                    // The link may have been clicked in a pop-out.
+                    window.activate_window();
+                    self.open_page(&host, &path, window, cx);
                     return;
                 }
                 match links::opens_directly(&url) {

@@ -25,6 +25,26 @@ use crate::load::Loaded;
 /// The most bookmarks a channel holds, as the server allows.
 pub const MAX_BOOKMARKS: usize = 50;
 
+/// Mattermost's limit on a bookmark's name, in characters.
+pub const MAX_BOOKMARK_NAME: usize = 64;
+
+/// A bookmark's link as typed, made whole: `example.com` becomes
+/// `https://example.com`. `None` when it is no web link.
+pub fn bookmark_link(text: &str) -> Option<String> {
+    let text = text.trim();
+    if text.is_empty() || text.contains(char::is_whitespace) {
+        return None;
+    }
+    let full = if text.contains("://") {
+        text.to_owned()
+    } else {
+        format!("https://{text}")
+    };
+    let url = url::Url::parse(&full).ok()?;
+    (matches!(url.scheme(), "http" | "https") && url.host_str().is_some_and(|h| !h.is_empty()))
+        .then_some(full)
+}
+
 /// A change to a channel's bookmarks the user asked for.
 #[derive(Clone, Debug, PartialEq, Eq)]
 #[non_exhaustive]
@@ -52,7 +72,7 @@ pub enum BookmarkCommand {
         /// The file's name on the server.
         file_name: String,
         /// The file's contents.
-        bytes: Vec<u8>,
+        bytes: Arc<[u8]>,
     },
     /// Changes a bookmark's name, address (for a link) or emoji.
     Edit {
@@ -271,7 +291,7 @@ async fn run(
                     channel_id: channel_id.clone(),
                     client_id: "bookmark".into(),
                     file_name,
-                    bytes,
+                    bytes: bytes.to_vec(),
                 };
                 let file = client
                     .upload_bookmark_file(upload, Arc::new(|_, _| {}))
@@ -447,4 +467,24 @@ pub(crate) fn event(
         _ => return Ok(()),
     };
     write(conn, loaded, dirty)
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn links_are_made_whole_or_refused() {
+        assert_eq!(
+            bookmark_link("example.com/docs").as_deref(),
+            Some("https://example.com/docs")
+        );
+        assert_eq!(
+            bookmark_link(" http://a.example ").as_deref(),
+            Some("http://a.example")
+        );
+        assert_eq!(bookmark_link("not a link"), None);
+        assert_eq!(bookmark_link("ftp://example.com"), None);
+        assert_eq!(bookmark_link(""), None);
+    }
 }

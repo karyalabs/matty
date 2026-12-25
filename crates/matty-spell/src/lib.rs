@@ -37,7 +37,7 @@ impl Speller {
     pub fn system() -> Option<Self> {
         #[cfg(target_os = "macos")]
         {
-            Some(Self::with(Backend::MacOs(macos::Checker::new())))
+            Some(Self::with(Backend::MacOs(macos::Checker)))
         }
         #[cfg(not(target_os = "macos"))]
         {
@@ -108,51 +108,24 @@ impl Speller {
 
     /// The byte ranges of the misspelled words in a Markdown draft.
     pub fn misspelled(&self, text: &str) -> Vec<Range<usize>> {
-        let ranges: Vec<Range<usize>> = words(text).collect();
-        if ranges.is_empty() {
-            return Vec::new();
-        }
-        let mut unique: HashMap<&str, bool> = HashMap::new();
+        // One call to the system for all the new words, not one per word.
         #[cfg(target_os = "macos")]
-        let mut uncached: Vec<&str> = Vec::new();
-        for range in &ranges {
-            let word = &text[range.clone()];
-            if unique.contains_key(word) {
-                continue;
+        if let Backend::MacOs(checker) = &self.backend {
+            if self.cache.borrow().len() >= SPELL_CACHE_CAP {
+                self.cache.borrow_mut().clear();
             }
-            if self.is_ignored(word) {
-                unique.insert(word, true);
-                continue;
-            }
-            #[cfg(target_os = "macos")]
-            if matches!(self.backend, Backend::MacOs(_)) {
-                if let Some(&cached) = self.cache.borrow().get(word) {
-                    unique.insert(word, cached);
-                } else {
-                    unique.insert(word, true);
-                    uncached.push(word);
-                }
-                continue;
-            }
-            unique.insert(word, self.check_backend(word));
-        }
-        #[cfg(target_os = "macos")]
-        if let Backend::MacOs(checker) = &self.backend
-            && !uncached.is_empty()
-        {
+            let mut seen = HashSet::new();
+            let uncached: Vec<&str> = words(text)
+                .map(|range| &text[range])
+                .filter(|word| !self.is_ignored(word) && !self.cache.borrow().contains_key(*word))
+                .filter(|word| seen.insert(*word))
+                .collect();
             let checked = checker.check_many(&uncached);
-            let mut cache = self.cache.borrow_mut();
-            if cache.len() + uncached.len() > SPELL_CACHE_CAP {
-                cache.clear();
-            }
-            for (word, ok) in uncached.into_iter().zip(checked) {
-                unique.insert(word, ok);
-                cache.insert(word.to_owned(), ok);
-            }
+            let checked = uncached.into_iter().map(str::to_owned).zip(checked);
+            self.cache.borrow_mut().extend(checked);
         }
-        ranges
-            .into_iter()
-            .filter(|range| !unique.get(&text[range.clone()]).copied().unwrap_or(true))
+        words(text)
+            .filter(|range| !self.check(&text[range.clone()]))
             .collect()
     }
 
