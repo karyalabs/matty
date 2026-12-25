@@ -2903,18 +2903,19 @@ class RustLibApiImpl extends RustLibApiImplPlatform implements RustLibApi {
   Card dco_decode_card(dynamic raw) {
     // Codec=Dco (DartCObject based), see doc to use other codecs
     final arr = raw as List<dynamic>;
-    if (arr.length != 9)
-      throw Exception('unexpected arr length: expect 9 but see ${arr.length}');
+    if (arr.length != 10)
+      throw Exception('unexpected arr length: expect 10 but see ${arr.length}');
     return Card(
       color: dco_decode_opt_box_autoadd_u_32(arr[0]),
       above: dco_decode_list_rich_block(arr[1]),
       author: dco_decode_String(arr[2]),
       title: dco_decode_String(arr[3]),
       link: dco_decode_opt_String(arr[4]),
-      text: dco_decode_list_rich_block(arr[5]),
-      fields: dco_decode_list_card_field(arr[6]),
-      footer: dco_decode_String(arr[7]),
-      image: dco_decode_opt_box_autoadd_image_tile(arr[8]),
+      disguise: dco_decode_opt_box_autoadd_disguise(arr[5]),
+      text: dco_decode_list_rich_block(arr[6]),
+      fields: dco_decode_list_card_field(arr[7]),
+      footer: dco_decode_String(arr[8]),
+      image: dco_decode_opt_box_autoadd_image_tile(arr[9]),
     );
   }
 
@@ -4066,6 +4067,7 @@ class RustLibApiImpl extends RustLibApiImplPlatform implements RustLibApi {
     var var_author = sse_decode_String(deserializer);
     var var_title = sse_decode_String(deserializer);
     var var_link = sse_decode_opt_String(deserializer);
+    var var_disguise = sse_decode_opt_box_autoadd_disguise(deserializer);
     var var_text = sse_decode_list_rich_block(deserializer);
     var var_fields = sse_decode_list_card_field(deserializer);
     var var_footer = sse_decode_String(deserializer);
@@ -4076,6 +4078,7 @@ class RustLibApiImpl extends RustLibApiImplPlatform implements RustLibApi {
       author: var_author,
       title: var_title,
       link: var_link,
+      disguise: var_disguise,
       text: var_text,
       fields: var_fields,
       footer: var_footer,
@@ -5557,6 +5560,7 @@ class RustLibApiImpl extends RustLibApiImplPlatform implements RustLibApi {
     sse_encode_String(self.author, serializer);
     sse_encode_String(self.title, serializer);
     sse_encode_opt_String(self.link, serializer);
+    sse_encode_opt_box_autoadd_disguise(self.disguise, serializer);
     sse_encode_list_rich_block(self.text, serializer);
     sse_encode_list_card_field(self.fields, serializer);
     sse_encode_String(self.footer, serializer);

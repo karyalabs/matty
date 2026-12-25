@@ -279,10 +279,12 @@ class FakeServer._(final HttpServer _http, final bool _log) {
     List<Map<String, Object?>> embeds = const [],
     Map<String, Object?> images = const {},
     List<String> mentions = const [],
+    List<Map<String, Object?>> cards = const [],
   }) {
     final id = 'said${_posts.length}';
     final post = _post(id, user, channel, text, at ?? DateTime.now(), root: root);
     post['metadata'] = {'embeds': embeds, 'images': images};
+    if (cards.isNotEmpty) post['props'] = {'attachments': cards};
     if (file != null) {
       final fileId = 'file${_files.length}';
       _files[fileId] = file;

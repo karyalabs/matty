@@ -729,6 +729,8 @@ pub struct Card {
     pub title: String,
     /// The web page its title opens.
     pub link: Option<String>,
+    /// The title names another site than that.
+    pub disguise: Option<Disguise>,
     /// Its text.
     pub text: Vec<RichBlock>,
     /// Its facts.

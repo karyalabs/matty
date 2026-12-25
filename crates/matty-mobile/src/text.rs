@@ -324,12 +324,9 @@ impl Reader<'_> {
                         let from = out.len();
                         self.walk(children, &s, out);
                         let label: String = out[from..].iter().map(|s| s.text.as_str()).collect();
-                        if let Some(Mismatch { shown, real }) = links::mismatch(&label, url) {
+                        if let Some(sites) = disguise(&label, url) {
                             for span in &mut out[from..] {
-                                span.disguise = Some(Disguise {
-                                    shown: shown.clone(),
-                                    real: real.clone(),
-                                });
+                                span.disguise = Some(sites.clone());
                             }
                         }
                         continue;
@@ -345,6 +342,7 @@ impl Reader<'_> {
                         alt.clone()
                     };
                     s.url = openable(url);
+                    s.disguise = disguise(&s.text, url);
                 }
                 Inline::SoftBreak | Inline::HardBreak => s.text = "\n".into(),
             }
@@ -371,6 +369,12 @@ fn show_emoji(name: &str, span: &mut Span) {
             span.custom_emoji = Some(name.to_owned());
         }
     }
+}
+
+/// The site `label` names and the one `url` goes to, when they differ.
+pub fn disguise(label: &str, url: &str) -> Option<Disguise> {
+    let Mismatch { shown, real } = links::mismatch(label, url)?;
+    Some(Disguise { shown, real })
 }
 
 /// `url` when a tap may open it: a web page, an email or a phone number. Anyone can write a

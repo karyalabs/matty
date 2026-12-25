@@ -135,6 +135,9 @@ class Card {
   /// The web page its title opens.
   final String? link;
 
+  /// The title names another site than that.
+  final Disguise? disguise;
+
   /// Its text.
   final List<RichBlock> text;
 
@@ -153,6 +156,7 @@ class Card {
     required this.author,
     required this.title,
     this.link,
+    this.disguise,
     required this.text,
     required this.fields,
     required this.footer,
@@ -166,6 +170,7 @@ class Card {
       author.hashCode ^
       title.hashCode ^
       link.hashCode ^
+      disguise.hashCode ^
       text.hashCode ^
       fields.hashCode ^
       footer.hashCode ^
@@ -181,6 +186,7 @@ class Card {
           author == other.author &&
           title == other.title &&
           link == other.link &&
+          disguise == other.disguise &&
           text == other.text &&
           fields == other.fields &&
           footer == other.footer &&

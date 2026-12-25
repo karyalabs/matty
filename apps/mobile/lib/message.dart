@@ -324,7 +324,7 @@ class const Blocks(final List<RichBlock> blocks, {super.key}) extends StatelessW
             AttachedImage(
               image,
               onTap: () => url != null
-                  ? followLink(context, url)
+                  ? followLink(context, url, disguise: null)
                   : Navigator.push(
                       context,
                       MaterialPageRoute<void>(

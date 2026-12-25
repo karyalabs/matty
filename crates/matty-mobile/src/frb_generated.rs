@@ -2913,6 +2913,7 @@ impl SseDecode for crate::api::rows::Card {
         let mut var_author = <String>::sse_decode(deserializer);
         let mut var_title = <String>::sse_decode(deserializer);
         let mut var_link = <Option<String>>::sse_decode(deserializer);
+        let mut var_disguise = <Option<crate::api::rows::Disguise>>::sse_decode(deserializer);
         let mut var_text = <Vec<crate::api::rows::RichBlock>>::sse_decode(deserializer);
         let mut var_fields = <Vec<crate::api::rows::CardField>>::sse_decode(deserializer);
         let mut var_footer = <String>::sse_decode(deserializer);
@@ -2923,6 +2924,7 @@ impl SseDecode for crate::api::rows::Card {
             author: var_author,
             title: var_title,
             link: var_link,
+            disguise: var_disguise,
             text: var_text,
             fields: var_fields,
             footer: var_footer,
@@ -4577,6 +4579,7 @@ impl flutter_rust_bridge::IntoDart for crate::api::rows::Card {
             self.author.into_into_dart().into_dart(),
             self.title.into_into_dart().into_dart(),
             self.link.into_into_dart().into_dart(),
+            self.disguise.into_into_dart().into_dart(),
             self.text.into_into_dart().into_dart(),
             self.fields.into_into_dart().into_dart(),
             self.footer.into_into_dart().into_dart(),
@@ -5715,6 +5718,7 @@ impl SseEncode for crate::api::rows::Card {
         <String>::sse_encode(self.author, serializer);
         <String>::sse_encode(self.title, serializer);
         <Option<String>>::sse_encode(self.link, serializer);
+        <Option<crate::api::rows::Disguise>>::sse_encode(self.disguise, serializer);
         <Vec<crate::api::rows::RichBlock>>::sse_encode(self.text, serializer);
         <Vec<crate::api::rows::CardField>>::sse_encode(self.fields, serializer);
         <String>::sse_encode(self.footer, serializer);

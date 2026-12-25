@@ -640,7 +640,10 @@ class const IntegrationCard(final Card card, {super.key}) extends StatelessWidge
                   Semantics(
                     container: true,
                     link: true,
-                    child: InkWell(onTap: () => followLink(context, link), child: title),
+                    child: InkWell(
+                      onTap: () => followLink(context, link, disguise: card.disguise),
+                      child: title,
+                    ),
                   )
                 else
                   title,

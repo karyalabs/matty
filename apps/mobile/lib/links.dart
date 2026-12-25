@@ -15,7 +15,7 @@ import 'src/rust/api/rows.dart';
 
 /// Goes where a link leads: to a message, a channel or a person here, or else
 /// to the browser. Asks first when its text names another site.
-Future<void> followLink(BuildContext context, String url, {Disguise? disguise}) async {
+Future<void> followLink(BuildContext context, String url, {required Disguise? disguise}) async {
   if (disguise case Disguise(:final shown, :final real)) {
     final sure = await confirm(
       context,
@@ -116,7 +116,7 @@ class const LinkPreview(final Preview preview, {super.key}) extends StatelessWid
     final isWide = image != null && image.width >= 300 && image.width >= image.height * 1.3;
     return _Box(
       isLink: true,
-      onTap: () => followLink(context, page.url),
+      onTap: () => followLink(context, page.url, disguise: null),
       child: Column(
         crossAxisAlignment: .stretch,
         children: [
@@ -176,7 +176,7 @@ class const LinkPreview(final Preview preview, {super.key}) extends StatelessWid
     final time = Moment(quote.at).short(context);
     return _Box(
       isLink: false,
-      onTap: () => followLink(context, quote.url),
+      onTap: () => followLink(context, quote.url, disguise: null),
       child: Padding(
         padding: const .all(12),
         child: Column(

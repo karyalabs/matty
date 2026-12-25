@@ -149,7 +149,7 @@ class Notifications(final MattyCore _core, final GlobalKey<NavigatorState> _navi
       await _core.until(() => _core.sections.isNotEmpty, const Duration(seconds: 15));
       final context = _navigator.currentContext;
       if (context == null || !context.mounted || _core.accounts.open != key) return;
-      await followLink(context, rust.linkTo(postId: post));
+      await followLink(context, rust.linkTo(postId: post), disguise: null);
     }
   }
 }
