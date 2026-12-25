@@ -30,7 +30,6 @@ class const RepliesScreen(
   Widget build(BuildContext context) {
     // It says when they change.
     Core.of(context);
-    final text = TextTheme.of(context);
     final replies = rust.savedReplies(
       channelId: channelId,
       rootId: rootId,
@@ -56,17 +55,14 @@ class const RepliesScreen(
                 final reply = replies[index];
                 return ListTile(
                   contentPadding: const .symmetric(horizontal: 16, vertical: 4),
-                  title: Text(reply.title, maxLines: 1, overflow: .ellipsis),
-                  subtitle: reply.name.isEmpty && !reply.text.contains('\n')
+                  title: Text(
+                    reply.name.isEmpty ? reply.filled : reply.name,
+                    maxLines: 3,
+                    overflow: .ellipsis,
+                  ),
+                  subtitle: reply.name.isEmpty
                       ? null
-                      : Text(
-                          reply.filled,
-                          maxLines: 2,
-                          overflow: .ellipsis,
-                          style: text.bodyMedium!.copyWith(
-                            color: ColorScheme.of(context).onSurfaceVariant,
-                          ),
-                        ),
+                      : Text(reply.filled, maxLines: 2, overflow: .ellipsis),
                   onTap: () => Navigator.pop(context, reply.filled),
                   onLongPress: () => showActions(
                     context,
