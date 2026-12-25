@@ -175,7 +175,7 @@ own notifications as before.
 | "Apple does not accept the app ID … with this key" | The key is restricted to other apps, or belongs to another team than the app. |
 | "cannot reach Apple's service" | Open the way out to `api.push.apple.com`, port 443. The plugin keeps trying, at most ten minutes apart. |
 | The status is ready, but the app never asks | Quit the app and open it again. Someone who refused once has to allow it in the iPhone's Settings. |
-| The app asked, but nothing arrives | See the table in step 6. In the log, "Matty could not send a notification" says what Apple answered. With an app run from Xcode the key needs Sandbox. |
+| The app asked, but nothing arrives | See the table in step 6. In the log, "Matty could not send a notification" says what Apple answered. `DeviceTokenNotForTopic` means that the app ID in step 5 is not that of the app on the phone. With an app run from Xcode the key needs Sandbox. |
 | Some messages arrive and others don't | The server decides by each user's own settings. By default these are mentions and direct messages, and none while they look at that channel elsewhere. |
 
 ## Afterwards
@@ -219,7 +219,9 @@ like any request to the server.
 - The plugin keeps the device with the session that sent it, one for each
   session, and sends nothing once that session has ended, on the phone or
   anywhere else. It asks the server about the session each time.
-- It forgets a device when Apple says that the app is gone from it.
+- It forgets a device when Apple says that the app is gone from it. When Apple
+  says that the device has another app, the app ID in the settings may be wrong,
+  so it forgets the device only if others got notifications with that app ID.
 
 The app sends its device each time it starts and after signing in.
 
