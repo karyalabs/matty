@@ -173,6 +173,7 @@ class _ConversationState extends State<Conversation> {
   bool _shown = false;
 
   late final MattyCore _core;
+  late final int _workspace;
   late final Place _place = (channel: widget.channel.id, root: widget.rootId);
   late final StreamSubscription<String> _failures;
 
@@ -196,6 +197,7 @@ class _ConversationState extends State<Conversation> {
   void initState() {
     super.initState();
     _core = Core.read(context);
+    _workspace = _core.workspace;
     _level = _core.screens[_isThread ? widget.rootId : widget.channel.id] ?? 1;
     _core.places.value = [..._core.places.value, _place];
     if (_center != null) WidgetsBinding.instance.addPostFrameCallback((_) => _settle());
@@ -411,7 +413,11 @@ class _ConversationState extends State<Conversation> {
               Composer(
                 longest: core.longestMessage,
                 draft: core.draft(channel.id, widget.rootId)?.text,
-                onLeave: (text) => core.saveDraft(channel.id, widget.rootId, text),
+                onLeave: (text) {
+                  if (core.workspace == _workspace) {
+                    core.saveDraft(channel.id, widget.rootId, text);
+                  }
+                },
                 onTyping: () => rust.typing(channelId: channel.id, rootId: widget.rootId),
                 hint: _isThread ? 'Reply' : 'Message ${widget.channel.name}',
                 files: core.attached(channel.id, widget.rootId),
@@ -644,16 +650,19 @@ class _ComposerState extends State<Composer> {
 
   /// The phone may close an app that is not on screen.
   late final AppLifecycleListener _app;
+  late final StreamSubscription<void> _leaving;
 
   @override
   void initState() {
     super.initState();
     _app = AppLifecycleListener(onHide: () => widget.onLeave(_text.text));
+    _leaving = Core.read(context).leaving.stream.listen((_) => widget.onLeave(_text.text));
   }
 
   @override
   void dispose() {
     _app.dispose();
+    _leaving.cancel();
     widget.onLeave(_text.text);
     _text.dispose();
     super.dispose();

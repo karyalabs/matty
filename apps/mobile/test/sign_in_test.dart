@@ -654,6 +654,22 @@ void main() {
     await tester.tap(find.byType(TeamTitle));
     await tester.pumpAndSettle();
 
+    // What is being written stays on the server it is for. A notification from
+    // the other closes the screen and opens that one.
+    final secondOne = core.accounts.all.last;
+    await tester.tap(find.text('Town Square'));
+    await waitFor(tester, () => find.byType(Conversation).evaluate().isNotEmpty);
+    await tester.pump(const Duration(seconds: 1));
+    await tester.enterText(find.byType(TextField), 'Not for the other server');
+    tester.state<NavigatorState>(find.byType(Navigator).first).popUntil((route) => route.isFirst);
+    unawaited(core.show(firstOne));
+    await waitFor(tester, () => core.me?.server == firstHost && core.loaded);
+    expect(find.byType(Conversation), findsNothing);
+    expect(core.drafts, isEmpty);
+    unawaited(core.show(secondOne));
+    await waitFor(tester, () => core.me?.server == secondHost && core.loaded);
+    await waitFor(tester, () => core.draft('town', '')?.text == 'Not for the other server');
+
     // Each keeps the team that was open.
     core.showTeam('lab');
     await waitFor(tester, () => shows('Bench'));

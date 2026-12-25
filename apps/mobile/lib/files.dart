@@ -43,6 +43,8 @@ Future<void> attachFiles(BuildContext context, String channelId, String rootId) 
         ],
       ),
     };
+    // Another account may have opened meanwhile.
+    if (!context.mounted) return;
     for (final file in picked) {
       // An iPhone does not say what a photo is called.
       final name = file.name.startsWith('image_picker')
@@ -132,13 +134,17 @@ class const AttachedFiles(
   required final ValueChanged<Attachment> onDetach,
 }) extends StatelessWidget {
   @override
-  Widget build(BuildContext context) => SingleChildScrollView(
-    scrollDirection: .horizontal,
-    padding: const .fromLTRB(10, 0, 10, 8),
-    child: Row(
-      crossAxisAlignment: .start,
-      spacing: 8,
-      children: [for (final file in files) _file(context, file)],
+  Widget build(BuildContext context) => Align(
+    alignment: .centerStart,
+    heightFactor: 1,
+    child: SingleChildScrollView(
+      scrollDirection: .horizontal,
+      padding: const .fromLTRB(10, 0, 10, 8),
+      child: Row(
+        crossAxisAlignment: .start,
+        spacing: 8,
+        children: [for (final file in files) _file(context, file)],
+      ),
     ),
   );
 

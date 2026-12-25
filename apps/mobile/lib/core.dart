@@ -200,6 +200,7 @@ class MattyCore extends ChangeNotifier {
 
   /// Opens the made-up demo workspace.
   void openDemo() {
+    leaving.add(null);
     accounts.open = Accounts.demo;
     unawaited(accounts.save());
     _listen(rust.openDemo());
@@ -230,6 +231,7 @@ class MattyCore extends ChangeNotifier {
 
   Future<void> _open(SavedAccount account) async {
     final (files, cache) = await appFolders();
+    leaving.add(null);
     accounts.open = account.key;
     _unwatch(account);
     _listen(
@@ -363,8 +365,17 @@ class MattyCore extends ChangeNotifier {
     await endSessions();
   }
 
+  /// Told right before another workspace opens, while the one that is open can
+  /// still keep what is being written.
+  final leaving = StreamController<void>.broadcast(sync: true);
+
+  /// Counts the workspaces opened so far. A screen of one that is closed must
+  /// not send anything to the next.
+  int workspace = 0;
+
   /// Drops everything about the workspace that was open.
   void _forget() {
+    workspace++;
     expired = false;
     online = true;
     loaded = false;
@@ -743,6 +754,8 @@ class MattyCore extends ChangeNotifier {
     final (width, height) = file.isPicture && !file.name.toLowerCase().endsWith('.heic')
         ? await _shape(file.path)
         : (0, 0);
+    // Taken off meanwhile, or another account is open.
+    if (!_attached.values.any((files) => files.contains(file))) return;
     final read = await rust.upload(
       id: file.id,
       channelId: channelId,
@@ -811,6 +824,7 @@ class MattyCore extends ChangeNotifier {
     _events?.cancel();
     accounts.all.forEach(_unwatch);
     _stopTimers();
+    leaving.close();
     opened.close();
     failures.close();
     passwordChanged.close();
