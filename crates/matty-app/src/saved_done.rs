@@ -9,13 +9,9 @@ use std::rc::Rc;
 
 use gpui_kit::{App, Global};
 use matty_api::models::Preference;
+pub use matty_sync::choices::{MENTION_DONE as MENTION_CATEGORY, SAVED_DONE as CATEGORY};
 
 use crate::people_lists::{Save, names_in, preference};
-
-/// The preference category that holds the marks.
-pub const CATEGORY: &str = "matty_saved_done";
-/// The category that marks mentions handled (#1638), the same way.
-pub const MENTION_CATEGORY: &str = "matty_mention_done";
 
 /// The saved messages marked done, and how the signed-in window saves a
 /// change.

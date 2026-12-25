@@ -1,0 +1,675 @@
+//! What a launch and a reconnect ask the server about the cached channels,
+//! and that a channel they leave alone has what it missed once it is read.
+
+use std::collections::BTreeMap;
+use std::path::PathBuf;
+use std::sync::atomic::{AtomicBool, AtomicUsize, Ordering};
+use std::sync::{Arc, Mutex};
+use std::time::Duration;
+
+use futures_util::{SinkExt, StreamExt};
+use matty_api::Client;
+use matty_api::models::Post;
+use matty_store::{Store, posts};
+use matty_sync::{ChangeSet, Command, Connection, SyncHandle};
+use serde_json::{Value, json};
+use tokio::net::{TcpListener, TcpStream};
+use tokio::sync::broadcast;
+use tokio_tungstenite::tungstenite::Message;
+use wiremock::matchers::{method, path_regex};
+use wiremock::{Mock, MockServer, Request, ResponseTemplate};
+
+use crate::common::{ME, fixture, get, ok, until, wait_for};
+
+const DAY: i64 = 24 * 60 * 60 * 1000;
+
+type Changes = async_channel::Receiver<ChangeSet>;
+
+/// The posts of each channel, as the server has them.
+type Channels = Arc<Mutex<BTreeMap<String, BTreeMap<String, Post>>>>;
+
+/// A server with a socket, whose channels hold one post each, "old", and an
+/// account that has them all cached.
+struct Town {
+    /// Runs while this does.
+    _api: MockServer,
+    url: String,
+    channels: Channels,
+    /// The channels asked to catch up, with their `since`.
+    asks: Arc<Mutex<Vec<(String, i64)>>>,
+    /// How many latest pages were asked for.
+    pages: Arc<AtomicUsize>,
+    /// Whether asking for posts fails.
+    failing: Arc<AtomicBool>,
+    /// Whether posts take a while to come.
+    slow: Arc<AtomicBool>,
+    /// Whether the server resumes a socket that comes back.
+    resumes: Arc<AtomicBool>,
+    sockets: Arc<AtomicUsize>,
+    /// What the connected sockets send.
+    events: broadcast::Sender<Value>,
+    dir: tempfile::TempDir,
+}
+
+fn post(id: &str, channel_id: &str, at: i64) -> Post {
+    Post {
+        id: id.into(),
+        channel_id: channel_id.into(),
+        user_id: "ada".into(),
+        create_at: at,
+        update_at: at,
+        message: id.into(),
+        ..Post::default()
+    }
+}
+
+/// `c000` and on; the last one has the newest post.
+fn name(index: usize) -> String {
+    format!("c{index:03}")
+}
+
+fn old(channel_id: &str) -> String {
+    format!("{channel_id}-old")
+}
+
+fn list(posts: impl Iterator<Item = Post>) -> ResponseTemplate {
+    let mut posts: Vec<Post> = posts.collect();
+    posts.sort_by_key(|post| std::cmp::Reverse(post.create_at));
+    let order: Vec<_> = posts.iter().map(|post| post.id.clone()).collect();
+    let posts: BTreeMap<_, _> = posts.into_iter().map(|p| (p.id.clone(), p)).collect();
+    ok(json!({"order": order, "posts": posts}))
+}
+
+/// The channel in `channels/{id}/...` or `users/{me}/channels/{id}/...`.
+fn channel_in(request: &Request) -> String {
+    let mut parts = request.url.path().split('/');
+    parts.find(|part| *part == "channels").unwrap();
+    parts.next().unwrap().to_owned()
+}
+
+impl Town {
+    async fn new(count: usize) -> Self {
+        let ids: Vec<String> = (0..count).map(name).collect();
+        let channels: Channels = Arc::new(Mutex::new(
+            ids.iter()
+                .zip(1000..)
+                .map(|(id, at)| (id.clone(), [(old(id), post(&old(id), id, at))].into()))
+                .collect(),
+        ));
+        let dir = tempfile::tempdir().unwrap();
+        {
+            let store = Store::open(&dir.path().join("account.sqlite")).unwrap();
+            posts::set_cursor(store.conn(), "me", ME).unwrap();
+            for post in channels.lock().unwrap().values().flat_map(BTreeMap::values) {
+                posts::insert_posts(store.conn(), std::slice::from_ref(post)).unwrap();
+                posts::note_seen(store.conn(), post).unwrap();
+            }
+        }
+        let api = MockServer::start().await;
+        let members: Vec<Value> = ids
+            .iter()
+            .map(|id| json!({"channel_id": id, "user_id": ME}))
+            .collect();
+        for mock in [
+            get("users/me", json!({"id": ME, "username": "me"})),
+            get("config/client", fixture("config_client")),
+            get("license/client", fixture("license_client")),
+            get("users/me/preferences", json!([])),
+            get(
+                "users/me/teams",
+                json!([{"id": "t1", "name": "one", "type": "O"}]),
+            ),
+            get(
+                &format!("users/{ME}/teams/t1/channels/members"),
+                json!(members),
+            ),
+            get(
+                "users/me/teams/t1/channels/categories",
+                json!({"categories": [], "order": []}),
+            ),
+            get("emoji", json!([])),
+        ] {
+            mock.mount(&api).await;
+        }
+        let failing = Arc::new(AtomicBool::new(false));
+        let held = channels.clone();
+        Mock::given(method("GET"))
+            .and(path_regex("/users/me/teams/t1/channels$"))
+            .respond_with(move |_: &Request| {
+                // As on the server, a post or an edit moves a channel's
+                // time, a delete or a reaction does not.
+                let time = |posts: &BTreeMap<String, Post>| {
+                    let times = posts.values().map(|post| post.create_at.max(post.edit_at));
+                    times.max().unwrap_or(0)
+                };
+                let held = held.lock().unwrap();
+                let channels = held.iter().map(|(id, posts)| {
+                    json!({"id": id, "team_id": "t1", "type": "O", "name": id,
+                           "display_name": id, "last_post_at": time(posts)})
+                });
+                ok(channels.collect::<Vec<_>>())
+            })
+            .mount(&api)
+            .await;
+        let asks: Arc<Mutex<Vec<(String, i64)>>> = Arc::default();
+        let slow = Arc::new(AtomicBool::new(false));
+        let (held, fails, log) = (channels.clone(), failing.clone(), asks.clone());
+        let (delays, pages) = (slow.clone(), Arc::<AtomicUsize>::default());
+        let counted = pages.clone();
+        Mock::given(method("GET"))
+            .and(path_regex("/channels/[^/]+/posts(/unread)?$"))
+            .respond_with(move |request: &Request| {
+                let channel_id = channel_in(request);
+                let held = held.lock().unwrap()[&channel_id].clone().into_values();
+                let mut query = request.url.query_pairs();
+                let answer = if let Some((_, since)) = query.find(|(key, _)| key == "since") {
+                    let since = since.parse().unwrap();
+                    log.lock().unwrap().push((channel_id, since));
+                    if fails.load(Ordering::Relaxed) {
+                        return ResponseTemplate::new(500);
+                    }
+                    list(held.filter(|post| post.update_at > since))
+                } else {
+                    counted.fetch_add(1, Ordering::Relaxed);
+                    if fails.load(Ordering::Relaxed) {
+                        return ResponseTemplate::new(500);
+                    }
+                    list(held.filter(|post| post.delete_at == 0))
+                };
+                let wait = if delays.load(Ordering::Relaxed) {
+                    500
+                } else {
+                    0
+                };
+                answer.set_delay(Duration::from_millis(wait))
+            })
+            .mount(&api)
+            .await;
+        let resumes = Arc::new(AtomicBool::new(true));
+        let sockets = Arc::<AtomicUsize>::default();
+        let events = broadcast::channel(256).0;
+        let url = socket_before(&api, resumes.clone(), sockets.clone(), events.clone()).await;
+        Self {
+            _api: api,
+            url,
+            channels,
+            asks,
+            pages,
+            failing,
+            slow,
+            resumes,
+            sockets,
+            events,
+            dir,
+        }
+    }
+
+    fn cache(&self) -> PathBuf {
+        self.dir.path().join("account.sqlite")
+    }
+
+    /// Starts Matty with `open` on screen, and waits for its catch-up.
+    async fn launch(&self, open: &[&str]) -> (SyncHandle, Changes) {
+        let sync = self.start(open);
+        let changes = sync.subscribe();
+        wait_for!(changes, ChangeSet::Connection(Connection::Resynced));
+        let up = async || self.sockets.load(Ordering::Relaxed) > 0;
+        assert!(until(up).await, "the socket did not connect");
+        (sync, changes)
+    }
+
+    fn start(&self, open: &[&str]) -> SyncHandle {
+        let sync = matty_sync::spawn_at(self.cache(), None).unwrap();
+        for channel_id in open {
+            let channel_id = (*channel_id).into();
+            sync.send(Command::OpenChannel { channel_id });
+        }
+        sync.send(Command::Connect {
+            client: Client::new(&self.url).unwrap().with_token("token"),
+        });
+        sync
+    }
+
+    /// Quits, and waits until the cache is written.
+    async fn quit(&self, sync: SyncHandle, changes: Changes) {
+        drop(sync);
+        while changes.recv().await.is_ok() {}
+        self.sockets.store(0, Ordering::Relaxed);
+    }
+
+    /// `channel_id` as the server has it changes.
+    fn change(&self, channel_id: &str, change: impl FnOnce(&mut BTreeMap<String, Post>)) {
+        change(self.channels.lock().unwrap().get_mut(channel_id).unwrap());
+    }
+
+    fn add(&self, post: Post) {
+        let channel_id = post.channel_id.clone();
+        self.change(&channel_id, |posts| {
+            posts.insert(post.id.clone(), post);
+        });
+    }
+
+    /// A post is added and sent over the socket.
+    fn send(&self, post: Post) {
+        let data = json!({"post": json!(post).to_string(), "channel_type": "O"});
+        self.add(post);
+        self.events
+            .send(json!({"event": "posted", "data": data}))
+            .unwrap();
+    }
+
+    /// A post that is sent lands in the cache.
+    async fn live(&self, post: Post) {
+        let id = post.id.clone();
+        self.send(post);
+        let store = Store::open(&self.cache()).unwrap();
+        let landed = async || posts::exists(store.conn(), &id).unwrap();
+        assert!(until(landed).await, "{id} did not arrive");
+    }
+
+    fn delete(&self, post_id: &str, channel_id: &str, at: i64) {
+        self.change(channel_id, |posts| {
+            let post = posts.get_mut(post_id).unwrap();
+            (post.delete_at, post.update_at) = (at, at);
+        });
+    }
+
+    /// The channels asked to catch up since the last call.
+    fn asked(&self) -> Vec<String> {
+        let asks = std::mem::take(&mut *self.asks.lock().unwrap());
+        asks.into_iter().map(|(channel_id, _)| channel_id).collect()
+    }
+}
+
+/// Serves `api` at another address, where a socket connects too.
+async fn socket_before(
+    api: &MockServer,
+    resumes: Arc<AtomicBool>,
+    sockets: Arc<AtomicUsize>,
+    events: broadcast::Sender<Value>,
+) -> String {
+    let listener = TcpListener::bind("127.0.0.1:0").await.unwrap();
+    let url = format!("http://{}", listener.local_addr().unwrap());
+    let api = *api.address();
+    tokio::spawn(async move {
+        while let Ok((mut stream, _)) = listener.accept().await {
+            let (resumes, sockets) = (resumes.clone(), sockets.clone());
+            let mut events = events.subscribe();
+            tokio::spawn(async move {
+                let mut head = [0; 256];
+                let length = stream.peek(&mut head).await.unwrap_or(0);
+                let head = String::from_utf8_lossy(&head[..length]);
+                if !head.starts_with("GET /api/v4/websocket") {
+                    let mut api = TcpStream::connect(api).await.unwrap();
+                    let _ = tokio::io::copy_bidirectional(&mut stream, &mut api).await;
+                    return;
+                }
+                let mut seq = 1;
+                let resumed = head.contains("connection_id=") && resumes.load(Ordering::Relaxed);
+                if resumed {
+                    let (_, next) = head.split_once("sequence_number=").unwrap();
+                    let digits = next.split(|c: char| !c.is_ascii_digit()).next();
+                    seq = digits.unwrap().parse().unwrap();
+                }
+                let mut socket = tokio_tungstenite::accept_async(stream).await.unwrap();
+                let id = sockets.fetch_add(1, Ordering::Relaxed);
+                if !resumed {
+                    // Late, as over a slow network: Matty has gone on.
+                    if id > 0 {
+                        tokio::time::sleep(Duration::from_millis(300)).await;
+                    }
+                    let hello = json!({"event": "hello", "seq": 0,
+                                       "data": {"connection_id": format!("socket{id}")}});
+                    let _ = socket.send(Message::text(hello.to_string())).await;
+                }
+                loop {
+                    tokio::select! {
+                        Ok(mut event) = events.recv() => {
+                            event["seq"] = seq.into();
+                            seq += 1;
+                            let _ = socket.send(Message::text(event.to_string())).await;
+                        }
+                        message = socket.next() => if !matches!(message, Some(Ok(_))) {
+                            break;
+                        },
+                    }
+                }
+            });
+        }
+    });
+    url
+}
+
+/// Waits until `channel_id` shows `shown`.
+async fn shows(changes: &Changes, channel_id: &str, shown: &[&str]) {
+    let mut last = Vec::new();
+    let found = async {
+        loop {
+            if let ChangeSet::Posts {
+                channel_id: id,
+                posts,
+            } = changes.recv().await.unwrap()
+                && id == channel_id
+            {
+                last = posts.iter().map(|post| post.message.clone()).collect();
+                if last == shown {
+                    break;
+                }
+            }
+        }
+    };
+    let found = tokio::time::timeout(Duration::from_secs(15), found).await;
+    assert!(found.is_ok(), "{channel_id} shows {last:?}, not {shown:?}");
+}
+
+fn open(sync: &SyncHandle, channel_id: &str) {
+    sync.send(Command::OpenChannel {
+        channel_id: channel_id.into(),
+    });
+}
+
+fn close(sync: &SyncHandle, channel_id: &str) {
+    sync.send(Command::CloseChannel {
+        channel_id: channel_id.into(),
+    });
+}
+
+/// Drops the socket and connects again, and waits for the catch-up.
+async fn reconnect(sync: &SyncHandle, changes: &Changes) {
+    sync.send(Command::Reconnect);
+    wait_for!(changes, ChangeSet::Connection(Connection::Resynced));
+}
+
+#[tokio::test(flavor = "multi_thread")]
+async fn channels_with_nothing_new_cost_no_request() {
+    let town = Town::new(120).await;
+    let (sync, changes) = town.launch(&["c005"]).await;
+    assert_eq!(town.asked(), ["c005"], "at launch");
+    reconnect(&sync, &changes).await;
+    assert_eq!(town.asked(), ["c005"], "at a reconnect");
+}
+
+#[tokio::test(flavor = "multi_thread")]
+async fn the_channels_with_the_newest_posts_catch_up_and_the_rest_when_they_open() {
+    let town = Town::new(120).await;
+    for (index, at) in (0..120).zip(2000..) {
+        let channel_id = name(index);
+        town.add(post(&format!("{channel_id}-new"), &channel_id, at));
+    }
+    let (sync, changes) = town.launch(&["c005"]).await;
+    let mut asked = town.asked();
+    assert_eq!(asked.remove(0), "c005", "what is on screen goes first");
+    asked.sort();
+    assert_eq!(asked, (70..120).map(name).collect::<Vec<_>>());
+
+    open(&sync, "c050");
+    shows(&changes, "c050", &["c050-old", "c050-new"]).await;
+    assert!(until(async || town.asked() == ["c050"]).await);
+
+    // What one catch-up brought, the next does not ask for again.
+    reconnect(&sync, &changes).await;
+    let mut asked = town.asked();
+    asked.retain(|channel_id| channel_id != "c005" && channel_id != "c050");
+    asked.sort();
+    assert_eq!(
+        asked,
+        (19..70).filter(|i| *i != 50).map(name).collect::<Vec<_>>()
+    );
+}
+
+/// A delete does not move a channel's time, so nothing tells Matty of one it
+/// missed. A restart, a reconnect and a post that arrives before the channel
+/// opens all leave that to find.
+#[tokio::test(flavor = "multi_thread")]
+async fn a_delete_missed_off_screen_shows_when_the_channel_opens() {
+    let town = Town::new(3).await;
+    town.add(post("doomed", "c000", 1500));
+    let (sync, changes) = town.launch(&["c002"]).await;
+    // Seen, then left.
+    open(&sync, "c000");
+    shows(&changes, "c000", &["c000-old", "doomed"]).await;
+    close(&sync, "c000");
+    town.quit(sync, changes).await;
+    town.asked();
+
+    town.delete("doomed", "c000", 1600);
+    let (sync, changes) = town.launch(&["c002"]).await;
+    reconnect(&sync, &changes).await;
+    town.quit(sync, changes).await;
+    let (sync, changes) = town.launch(&["c002"]).await;
+    town.live(post("live", "c000", 1700)).await;
+    assert!(!town.asked().contains(&"c000".to_owned()));
+
+    open(&sync, "c000");
+    shows(&changes, "c000", &["c000-old", "live"]).await;
+    assert_eq!(town.asked(), ["c000"]);
+    // It has all its news now, and opening it again asks nothing.
+    close(&sync, "c000");
+    open(&sync, "c000");
+    open(&sync, "c001");
+    assert!(until(async || town.asked() == ["c001"]).await);
+}
+
+#[tokio::test(flavor = "multi_thread")]
+async fn a_message_and_an_edit_missed_off_screen_are_there_when_the_channel_opens() {
+    let town = Town::new(3).await;
+    let (sync, changes) = town.launch(&["c002"]).await;
+    town.add(post("missed", "c000", 2000));
+    town.change("c001", |posts| {
+        let post = posts.get_mut("c001-old").unwrap();
+        (post.message, post.edit_at, post.update_at) = ("edited".into(), 2100, 2100);
+    });
+    reconnect(&sync, &changes).await;
+    town.quit(sync, changes).await;
+    let store = Store::open(&town.cache()).unwrap();
+    let stored = |id: &str| posts::post(store.conn(), id).unwrap().unwrap().message;
+    assert_eq!(stored("missed"), "missed");
+    assert_eq!(stored("c001-old"), "edited");
+}
+
+#[tokio::test(flavor = "multi_thread")]
+async fn a_catch_up_that_failed_or_was_cut_short_starts_again_at_the_same_place() {
+    let town = Town::new(3).await;
+    town.add(post("missed", "c000", 2000));
+    town.failing.store(true, Ordering::Relaxed);
+    let (sync, changes) = town.launch(&["c002"]).await;
+    // Newer than the missed one.
+    town.live(post("live", "c000", 3000)).await;
+    town.quit(sync, changes).await;
+
+    town.failing.store(false, Ordering::Relaxed);
+    town.slow.store(true, Ordering::Relaxed);
+    town.asked();
+    let sync = town.start(&["c002"]);
+    let changes = sync.subscribe();
+    assert!(until(async || town.asked().contains(&"c000".to_owned())).await);
+    town.quit(sync, changes).await;
+
+    town.slow.store(false, Ordering::Relaxed);
+    let (_sync, changes) = town.launch(&["c000"]).await;
+    let last = town.asks.lock().unwrap().last().cloned();
+    assert_eq!(last, Some(("c000".to_owned(), 1000)));
+    shows(&changes, "c000", &["c000-old", "missed", "live"]).await;
+}
+
+#[tokio::test(flavor = "multi_thread")]
+async fn a_channel_that_failed_to_catch_up_tries_again_when_it_opens() {
+    let town = Town::new(1).await;
+    town.add(post("doomed", "c000", 1500));
+    let (sync, changes) = town.launch(&["c000"]).await;
+    town.delete("doomed", "c000", 1600);
+    town.failing.store(true, Ordering::Relaxed);
+    reconnect(&sync, &changes).await;
+    town.failing.store(false, Ordering::Relaxed);
+    close(&sync, "c000");
+    open(&sync, "c000");
+    shows(&changes, "c000", &["c000-old"]).await;
+}
+
+/// After a long gap the latest page takes the place of the cached posts, and
+/// of one that arrived while that page was on its way.
+#[tokio::test(flavor = "multi_thread")]
+async fn a_post_that_arrives_while_a_channel_starts_over_is_kept() {
+    let town = Town::new(3).await;
+    town.add(post("missed", "c000", DAY));
+    town.slow.store(true, Ordering::Relaxed);
+    let sync = town.start(&[]);
+    let changes = sync.subscribe();
+    wait_for!(changes, ChangeSet::Connection(Connection::Loaded));
+    assert!(until(async || town.pages.load(Ordering::Relaxed) == 1).await);
+    town.live(post("live", "c000", DAY + 1)).await;
+    wait_for!(changes, ChangeSet::Connection(Connection::Resynced));
+    assert!(until(async || town.asked() == ["c000"]).await);
+    let store = Store::open(&town.cache()).unwrap();
+    let live = async || posts::exists(store.conn(), "live").unwrap();
+    assert!(until(live).await);
+}
+
+/// An event the cache could not store does not come again. The channel's
+/// catch-up brings it, also after a later event that was stored.
+#[tokio::test(flavor = "multi_thread")]
+async fn a_post_the_cache_could_not_store_comes_with_the_catch_up() {
+    let town = Town::new(3).await;
+    let (sync, changes) = town.launch(&["c002"]).await;
+    let store = Store::open(&town.cache()).unwrap();
+    let full = "CREATE TRIGGER full BEFORE INSERT ON posts WHEN NEW.id = 'lost'
+                BEGIN SELECT RAISE(ABORT, 'disk full'); END";
+    store.conn().execute_batch(full).unwrap();
+    town.asked();
+    town.send(post("lost", "c002", 1500));
+    assert!(until(async || town.asked() == ["c002"]).await);
+    store.conn().execute_batch("DROP TRIGGER full").unwrap();
+    town.live(post("live", "c002", 1600)).await;
+    reconnect(&sync, &changes).await;
+    shows(&changes, "c002", &["c002-old", "lost", "live"]).await;
+}
+
+/// The server's `hello` says it could not resume after Matty has gone on
+/// with the socket and caught up. What came between is in neither.
+#[tokio::test(flavor = "multi_thread")]
+async fn a_socket_the_server_cannot_resume_misses_nothing_before_its_hello() {
+    let town = Town::new(3).await;
+    let (sync, changes) = town.launch(&["c002"]).await;
+    town.resumes.store(false, Ordering::Relaxed);
+    town.asked();
+    sync.send(Command::Reconnect);
+    assert!(until(async || town.asked() == ["c002"]).await);
+    town.add(post("between", "c002", 1500));
+    shows(&changes, "c002", &["c002-old", "between"]).await;
+    assert_eq!(town.asked(), ["c002"]);
+}
+
+/// A post that arrives before the first page of a channel the cache never
+/// held does not stand for that page.
+#[tokio::test(flavor = "multi_thread")]
+async fn a_post_that_comes_before_a_channels_first_page_does_not_replace_it() {
+    let town = Town::new(1).await;
+    let store = Store::open(&town.cache()).unwrap();
+    for table in ["posts", "sync_cursors WHERE key LIKE 'posts_since:%'"] {
+        let forget = format!("DELETE FROM {table}");
+        store.conn().execute(&forget, []).unwrap();
+    }
+    drop(store);
+    town.failing.store(true, Ordering::Relaxed);
+    let sync = town.start(&["c000"]);
+    let changes = sync.subscribe();
+    wait_for!(
+        changes,
+        ChangeSet::Connection(Connection::ChannelFailed { .. })
+    );
+    assert!(until(async || town.sockets.load(Ordering::Relaxed) > 0).await);
+    town.failing.store(false, Ordering::Relaxed);
+    town.slow.store(true, Ordering::Relaxed);
+    town.pages.store(0, Ordering::Relaxed);
+    sync.send(Command::Reconnect);
+    assert!(until(async || town.pages.load(Ordering::Relaxed) > 0).await);
+    town.live(post("live", "c000", DAY)).await;
+    shows(&changes, "c000", &["c000-old", "live"]).await;
+}
+
+/// A busy channel does not wait for its opening, when all that arrived
+/// would come again.
+#[tokio::test(flavor = "multi_thread")]
+async fn a_busy_channel_catches_up_before_it_opens() {
+    let town = Town::new(3).await;
+    town.add(post("doomed", "c000", 1500));
+    let (sync, changes) = town.launch(&["c002"]).await;
+    town.quit(sync, changes).await;
+    town.delete("doomed", "c000", 1600);
+    let (_sync, _changes) = town.launch(&["c002"]).await;
+    town.asked();
+    for at in 2000..2100 {
+        town.live(post(&format!("live{at}"), "c000", at)).await;
+    }
+    assert!(until(async || town.asks.lock().unwrap().len() == 1).await);
+    assert_eq!(town.asked(), ["c000"]);
+}
+
+/// An answer from before the socket dropped says nothing about what came
+/// after it.
+#[tokio::test(flavor = "multi_thread")]
+async fn an_answer_from_before_a_gap_does_not_end_the_catch_up() {
+    let town = Town::new(3).await;
+    town.add(post("doomed", "c000", 1500));
+    let (sync, changes) = town.launch(&["c002"]).await;
+    town.quit(sync, changes).await;
+    let (sync, changes) = town.launch(&["c002"]).await;
+    town.asked();
+
+    town.slow.store(true, Ordering::Relaxed);
+    open(&sync, "c000");
+    assert!(until(async || town.asked() == ["c000"]).await);
+    close(&sync, "c000");
+    town.delete("doomed", "c000", 1600);
+    reconnect(&sync, &changes).await;
+
+    open(&sync, "c000");
+    shows(&changes, "c000", &["c000-old"]).await;
+}
+
+/// However long the gap, a channel on screen keeps the posts the user is
+/// reading: it gets what changed, not the latest page. But the server sends
+/// no more than 1000 changes, and does not say when it has more.
+#[tokio::test(flavor = "multi_thread")]
+async fn a_channel_on_screen_starts_over_only_when_too_much_changed() {
+    let town = Town::new(1).await;
+    let store = Store::open(&town.cache()).unwrap();
+    let cached = post("unknown to the server", "c000", 1000);
+    posts::insert_posts(store.conn(), &[cached]).unwrap();
+    drop(store);
+    for (from, count, kept) in [(DAY, 1, true), (2 * DAY, 1000, false)] {
+        for at in from..from + count {
+            town.add(post(&format!("new{at}"), "c000", at));
+        }
+        let (sync, changes) = town.launch(&["c000"]).await;
+        town.quit(sync, changes).await;
+        let store = Store::open(&town.cache()).unwrap();
+        let cached = posts::exists(store.conn(), "unknown to the server").unwrap();
+        assert_eq!(cached, kept, "{count} new posts");
+    }
+}
+
+#[tokio::test(flavor = "multi_thread")]
+async fn a_peek_and_a_thread_catch_their_channel_up() {
+    let town = Town::new(3).await;
+    town.add(post("doomed", "c000", 1500));
+    let (sync, changes) = town.launch(&["c002"]).await;
+    town.quit(sync, changes).await;
+    town.delete("doomed", "c000", 1600);
+    let (sync, changes) = town.launch(&["c002"]).await;
+    town.asked();
+
+    let channel_id = "c000".to_owned();
+    sync.send(Command::Peek { channel_id });
+    let peeked = |posts: &[Post]| posts.iter().map(|p| p.id.clone()).collect::<Vec<_>>();
+    let cached = wait_for!(changes, ChangeSet::Peeked { posts, .. } => peeked(&posts));
+    assert_eq!(cached, ["c000-old", "doomed"], "the cache answers at once");
+    let caught_up = wait_for!(changes, ChangeSet::Peeked { posts, .. } => peeked(&posts));
+    assert_eq!(caught_up, ["c000-old"]);
+    assert_eq!(town.asked(), ["c000"]);
+
+    sync.send(Command::OpenThread {
+        root_id: old("c001"),
+    });
+    assert!(until(async || town.asked() == ["c001"]).await);
+}

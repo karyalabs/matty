@@ -12,16 +12,11 @@ use std::rc::Rc;
 
 use gpui_kit::{App, Global};
 use matty_api::models::Preference;
+pub use matty_sync::choices::{
+    MENTION_SNOOZE as MENTION_CATEGORY, THREAD_PIN as PIN_CATEGORY, THREAD_SNOOZE as CATEGORY,
+};
 
 use crate::people_lists::{Save, preference};
-
-/// The preference category that holds the snoozes.
-pub const CATEGORY: &str = "matty_thread_snooze";
-/// The preference category that holds the pins (#1646).
-pub const PIN_CATEGORY: &str = "matty_thread_pin";
-/// The preference category that holds snoozed mentions (#1825), the post's
-/// id as name.
-pub const MENTION_CATEGORY: &str = "matty_mention_snooze";
 
 /// When each snoozed thread comes back, and how the signed-in window saves
 /// a change.

@@ -19,6 +19,7 @@ import 'links.dart';
 import 'message.dart';
 import 'parts.dart';
 import 'priority.dart';
+import 'replies.dart';
 import 'src/rust/api/actions.dart' as rust;
 import 'src/rust/api/commands.dart' show isCommand;
 import 'src/rust/api/rows.dart';
@@ -852,14 +853,13 @@ class _ConversationState extends State<Conversation> with ForAccount {
                   _ => null,
                 },
                 files: core.attached(channel.id, widget.rootId),
-                onAttach:
-                    (core.me?.takesFiles ?? true) || !_isThread && (core.me?.canPrioritize ?? false)
-                    ? () {
-                        if (mayGo('Attach it again.')) {
-                          unawaited(attachFiles(context, channel.id, widget.rootId));
-                        }
-                      }
-                    : null,
+                onAttach: () {
+                  if (mayGo('Attach it again.')) {
+                    unawaited(
+                      attachFiles(context, channel.id, widget.rootId, onReplies: _addReply),
+                    );
+                  }
+                },
                 onRetry: (file) => core.upload(channel.id, file),
                 onDetach: (file) => core.detach(channel.id, widget.rootId, file),
                 onChanged: (box) {
@@ -874,6 +874,16 @@ class _ConversationState extends State<Conversation> with ForAccount {
         ],
       ),
     );
+  }
+
+  Future<void> _addReply() async {
+    final reply = await pickReply(
+      context,
+      widget.channel.id,
+      widget.rootId,
+      written: _composer.currentState?._text.text ?? '',
+    );
+    if (reply != null && mayGo('Add it again.')) _composer.currentState?.insert(reply);
   }
 
   /// The messages on both sides of the one it opened at.
@@ -1243,6 +1253,16 @@ class _ComposerState extends State<Composer> {
     text: text,
     selection: .collapsed(offset: text.length),
   );
+
+  /// Puts [text] where the cursor is, in place of what is selected.
+  void insert(String text) {
+    final TextEditingValue(text: before, :selection) = _text.value;
+    final at = selection.isValid ? selection : TextSelection.collapsed(offset: before.length);
+    _text.value = TextEditingValue(
+      text: before.replaceRange(at.start, at.end, text),
+      selection: .collapsed(offset: at.start + text.length),
+    );
+  }
 
   /// Empties the box, if [line] is still all there is in it.
   bool clear(String line) {

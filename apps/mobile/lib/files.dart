@@ -21,7 +21,7 @@ import 'priority.dart';
 import 'src/rust/api/attachments.dart';
 import 'src/rust/api/rows.dart';
 
-enum _Source { photos, camera, files, priority }
+enum _Source { photos, camera, files, priority, replies }
 
 /// A file on the phone.
 typedef PickedFile = ({String path, String name});
@@ -31,8 +31,14 @@ typedef PickedFile = ({String path, String name});
 typedef NewAttachment = ({String path, String name, int size, bool named});
 
 /// Asks what to add to the message being written: files from somewhere, or in a
-/// channel its priority, where the server has that.
-Future<void> attachFiles(BuildContext context, String channelId, String rootId) async {
+/// channel its priority, where the server has that. [onReplies] asks for one of
+/// the user's saved replies.
+Future<void> attachFiles(
+  BuildContext context,
+  String channelId,
+  String rootId, {
+  required Future<void> Function() onReplies,
+}) async {
   final core = Core.read(context);
   final workspace = core.workspace;
   final source = await _ask(
@@ -40,8 +46,13 @@ Future<void> attachFiles(BuildContext context, String channelId, String rootId) 
     title: 'Add to message',
     files: core.me?.takesFiles ?? true,
     priority: rootId.isEmpty && (core.me?.canPrioritize ?? false),
+    replies: true,
   );
   if (source == null) return;
+  if (source == .replies) {
+    if (context.mounted) await onReplies();
+    return;
+  }
   final picked = source == .priority ? null : await _pick(core, source, many: true);
   if (picked != null && picked.isEmpty) return;
   // It is for the server it was picked for.
@@ -105,6 +116,7 @@ Future<_Source?> _ask(
   required String title,
   bool files = true,
   bool priority = false,
+  bool replies = false,
 }) => pickOne(
   context,
   title: title,
@@ -115,6 +127,7 @@ Future<_Source?> _ask(
       (.files, 'Files'),
     ],
     if (priority) (.priority, 'Priority'),
+    if (replies) (.replies, 'Saved replies'),
   ],
 );
 
@@ -135,7 +148,7 @@ Future<List<(XFile, {bool named})>> _pick(
       .camera => [?await ImagePicker().pickImage(source: .camera, requestFullMetadata: false)],
       .files when many => await openFiles(acceptedTypeGroups: any),
       .files => [?await selector.openFile(acceptedTypeGroups: any)],
-      .priority => const <XFile>[],
+      .priority || .replies => const <XFile>[],
     };
     return [for (final file in files) (file, named: source == .files || isNamed(file.name))];
   } on PlatformException catch (error) {

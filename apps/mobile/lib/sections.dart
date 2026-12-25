@@ -12,6 +12,7 @@ import 'src/rust/api/sections.dart' as rust;
 
 /// What can be done with a section of Home.
 Future<void> showSectionMenu(BuildContext context, ChannelSection section) {
+  context = lasting(context);
   final sections = Core.read(context).sections.where((other) => other.kept).toList();
   final at = sections.indexWhere((other) => other.id == section.id);
   final unread = section.channels.any((row) => row.unread || row.mentions > 0);
@@ -49,6 +50,7 @@ Future<void> showSectionMenu(BuildContext context, ChannelSection section) {
 
 /// What can be done with a channel or a direct message in a list.
 Future<void> showChannelMenu(BuildContext context, ChannelRow row) {
+  context = lasting(context);
   final place = rust.channelPlace(channelId: row.id);
   void move(bool up) => rust.moveChannel(sectionId: place.sectionId, channelId: row.id, up: up);
   return showActions(context, row.name, [

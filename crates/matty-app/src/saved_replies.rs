@@ -17,6 +17,8 @@ use gpui_kit::{
     SharedString, Window, div, prelude::FluentBuilder as _,
 };
 use matty_api::models::Preference;
+use matty_sync::replies;
+pub use matty_sync::replies::{CATEGORY, MAX_CHARS, encode};
 
 use crate::fields::{TextEntity as _, focus_once};
 use crate::menu_commands::act_in;
@@ -30,13 +32,6 @@ use crate::ui::{
     theme::UiTheme,
 };
 
-/// The preference category that holds the replies.
-pub const CATEGORY: &str = "matty_saved_replies";
-
-/// The longest reply a preference holds (Mattermost's limit on a
-/// preference's value, in characters).
-pub const MAX_CHARS: usize = 2000;
-
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub struct Reply {
     /// When it was saved (ms since the epoch), the preference's name.
@@ -45,41 +40,6 @@ pub struct Reply {
     /// The name the user gave it (#1721), shown in the menu instead of
     /// the first line.
     pub name: Option<SharedString>,
-}
-
-/// How a named reply is kept in its preference's value; a reply with no
-/// name is kept as its bare text, as before names existed.
-#[derive(serde::Serialize, serde::Deserialize)]
-struct Stored {
-    name: String,
-    text: String,
-}
-
-/// The preference value for a reply named `name` (blank: no name).
-pub fn encode(name: &str, text: &str) -> String {
-    let name = name.trim();
-    if name.is_empty() {
-        return text.to_string();
-    }
-    serde_json::to_string(&Stored {
-        name: name.to_string(),
-        text: text.to_string(),
-    })
-    .unwrap_or_else(|_| text.to_string())
-}
-
-/// The name and text kept in a preference value.
-fn decode(value: &str) -> (Option<SharedString>, SharedString) {
-    match serde_json::from_str::<Stored>(value) {
-        Ok(stored) if value.starts_with('{') => (named(&stored.name), stored.text.into()),
-        _ => (None, value.to_string().into()),
-    }
-}
-
-/// A reply's name as typed; blank is none.
-fn named(name: &str) -> Option<SharedString> {
-    let name = name.trim();
-    (!name.is_empty()).then(|| name.to_string().into())
 }
 
 /// Why a reply named `name` with `text` cannot be kept in `slot` (a new
@@ -107,36 +67,7 @@ impl Reply {
     /// The reply's name, or its first line with words in it, without
     /// Markdown's marks; either cut to fit a menu.
     pub fn title(&self) -> SharedString {
-        let cut = |line: &str, more: bool| -> SharedString {
-            let title: String = line.chars().take(48).collect();
-            if more || line.chars().count() > 48 {
-                return format!("{}…", title.trim_end()).into();
-            }
-            title.into()
-        };
-        if let Some(name) = &self.name {
-            return cut(name, false);
-        }
-        let plain = |line: &str| -> String {
-            line.trim_start_matches(['#', '>', ' '])
-                .chars()
-                .filter(|c| !matches!(c, '*' | '`' | '~'))
-                .collect::<String>()
-                .trim()
-                .to_string()
-        };
-        let lines: Vec<String> = self
-            .text
-            .lines()
-            .map(plain)
-            .filter(|line| !line.is_empty())
-            .collect();
-        let first = lines
-            .iter()
-            .position(|line| line.chars().any(char::is_alphanumeric))
-            .unwrap_or_default();
-        let line = lines.get(first).map(String::as_str).unwrap_or_default();
-        cut(line, lines.len() > first + 1)
+        replies::title(self.name.as_deref(), &self.text).into()
     }
 }
 
@@ -161,32 +92,19 @@ impl SavedReplies {
 
 /// The replies among the user's preferences, oldest slot first.
 pub fn from_preferences(preferences: &[Preference]) -> Vec<Reply> {
-    let mut replies: Vec<Reply> = preferences
-        .iter()
-        .filter(|p| p.category == CATEGORY && !p.value.trim().is_empty())
-        .filter_map(|p| {
-            let (name, text) = decode(&p.value);
-            Some(Reply {
-                slot: p.name.parse().ok()?,
-                text,
-                name,
-            })
-        })
-        .collect();
-    replies.sort_by_key(|reply| reply.slot);
+    let replies = replies::from_preferences(preferences).into_iter();
     replies
+        .map(|reply| Reply {
+            slot: reply.slot,
+            text: reply.text.into(),
+            name: reply.name.map(SharedString::from),
+        })
+        .collect()
 }
 
 /// The preference that writes `value` (see [`encode`]) to `slot`.
 pub fn preference(slot: i64, value: &str) -> Preference {
     crate::people_lists::preference(CATEGORY, &slot.to_string(), value)
-}
-
-/// A name for a reply saved at `now` (ms): the time, or just after the
-/// newest reply when the clock says otherwise.
-fn new_slot(replies: &[Reply], now: i64) -> i64 {
-    let newest = replies.iter().map(|reply| reply.slot).max();
-    newest.map_or(now, |newest| now.max(newest + 1))
 }
 
 /// Takes the replies from the user's preferences.
@@ -228,9 +146,12 @@ pub fn add(text: &str, cx: &mut App) {
 fn add_named(name: &str, text: &str, cx: &mut App) {
     update(true, cx, |replies| {
         let reply = Reply {
-            slot: new_slot(replies, crate::clock::now().timestamp().as_millisecond()),
+            slot: replies::new_slot(
+                replies.iter().map(|reply| reply.slot),
+                crate::clock::now().timestamp().as_millisecond(),
+            ),
             text: text.to_string().into(),
-            name: named(name),
+            name: replies::named(name).map(SharedString::from),
         };
         let slot = reply.slot;
         replies.push(reply);
@@ -323,7 +244,7 @@ pub fn add_shared(shared: Vec<(String, String)>, cx: &mut App) {
 /// Changes the reply in `slot` to `name` and `text`, keeping its slot so
 /// its pins stay (#1721).
 fn change(slot: i64, name: &str, text: &str, cx: &mut App) {
-    let (name, text) = (named(name), text.trim());
+    let (name, text) = (replies::named(name).map(SharedString::from), text.trim());
     update(true, cx, |replies| {
         let reply = replies.iter_mut().find(|reply| reply.slot == slot)?;
         if reply.text.as_ref() == text && reply.name == name {
@@ -482,14 +403,7 @@ pub struct Place {
 /// and `date`. A placeholder with nothing to fill it, and any other
 /// braces, stay as typed.
 pub fn fill(text: &str, place: &Place, date: &str) -> String {
-    let mut text = text.replace("{date}", date);
-    if !place.channel_name.is_empty() {
-        text = text.replace("{channel}", &place.channel_name);
-    }
-    if let Some(person) = place.person.as_deref().filter(|person| !person.is_empty()) {
-        text = text.replace("{name}", person);
-    }
-    text
+    replies::fill(text, &place.channel_name, place.person.as_deref(), date)
 }
 
 /// Today's date as the user's language writes it.
@@ -921,9 +835,9 @@ mod tests {
 
     #[test]
     fn a_new_reply_is_named_for_when_it_was_saved_and_sorts_last() {
-        assert_eq!(new_slot(&[], 500), 500);
-        assert_eq!(new_slot(&[reply(100, "a")], 500), 500);
-        assert_eq!(new_slot(&[reply(100, "a"), reply(900, "b")], 500), 901);
+        assert_eq!(replies::new_slot([].into_iter(), 500), 500);
+        assert_eq!(replies::new_slot([100].into_iter(), 500), 500);
+        assert_eq!(replies::new_slot([100, 900].into_iter(), 500), 901);
     }
 
     #[test]
