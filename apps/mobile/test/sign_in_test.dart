@@ -472,6 +472,14 @@ void main() {
     expect(find.textContaining('Note 61', findRichText: true), findsOneWidget);
     expect(core.away, contains('hiring'));
 
+    // What is around it stays when it is deleted.
+    final next = find.textContaining('Note 61', findRichText: true);
+    final below = tester.getCenter(next).dy;
+    await tester.runAsync(() => rust.deleteMessage(postId: 'note60'));
+    await waitFor(tester, () => message.evaluate().isEmpty);
+    expect(tester.getCenter(next).dy, moreOrLessEquals(below, epsilon: .01));
+    expect(find.byTooltip('Newest messages'), findsOneWidget);
+
     // Pages on both sides come without moving it.
     final had = core.channels['hiring']!.length;
     await tester.fling(list, const Offset(0, -6000), 6000);
@@ -1336,6 +1344,66 @@ void main() {
     await say('One more');
     expect(message('One more'), findsOneWidget);
     expect(code().pixels, 120, reason: 'a code block stays where it was scrolled to');
+
+    await tester.drag(find.byType(Scrollable).first, const Offset(0, 700));
+    await tester.pumpAndSettle();
+    final reading = message('Note 190');
+    final place = tester.getTopLeft(reading);
+    await say('Said ${'while they read further up ' * 9}');
+    await say('And this');
+    expect(tester.getTopLeft(reading), place);
+    expect(find.byTooltip('Newest messages'), findsNothing);
+    // Back at the newest, the next one shows. So does one's own from anywhere.
+    for (var tries = 0; tries < 6; tries++) {
+      await tester.drag(find.byType(Scrollable).first, const Offset(0, -500));
+      await tester.pumpAndSettle();
+    }
+    expect(message('And this'), findsOneWidget);
+    await say('Right here');
+    expect(message('Right here'), findsOneWidget);
+    await tester.drag(find.byType(Scrollable).first, const Offset(0, 700));
+    await tester.pumpAndSettle();
+    await tester.enterText(find.byType(TextField), 'My answer');
+    await tester.pump();
+    await tester.tap(find.byTooltip('Send'));
+    await waitFor(tester, () => core.channels['hiring']!.last.source == 'My answer');
+    expect(message('My answer'), findsWidgets);
+    core.dispose();
+  });
+
+  testWidgets('far up in a long channel there is a way back', (tester) async {
+    await begin(tester);
+    for (var n = 1; n <= 700; n++) {
+      server.say('bea', 'town', 'Line $n.', at: DateTime(2026, 12, 2, 9, n));
+    }
+    await findServer(tester);
+    await signIn(tester, 'ada', 'right');
+    await waitFor(tester, () => shows('Town Square') && core.loaded);
+    await tester.tap(find.text('Town Square'));
+    await waitFor(tester, () => find.byType(Message).evaluate().isNotEmpty);
+    final lines = find.textContaining(RegExp(r'^Line \d+\.$'), findRichText: true);
+    int line() => int.parse(
+      RegExp(r'\d+')
+          .firstMatch(tester.widget<RichText>(lines.hitTestable().first).text.toPlainText())![0]!,
+    );
+    Future<void> scroll(double by, bool Function() done) async {
+      for (var tries = 0; tries < 200 && !done(); tries++) {
+        await tester.drag(find.byType(Scrollable).first, Offset(0, by));
+        await tester.pump(const Duration(milliseconds: 50));
+        await tester.runAsync(() => Future<void>.delayed(const Duration(milliseconds: 10)));
+        if (done()) break;
+        await tester.pump();
+      }
+      expect(done(), isTrue);
+    }
+
+    await scroll(1500, () => core.away.contains('town'));
+    final before = line();
+    await waitFor(tester, () => true);
+    expect((line() - before).abs(), lessThan(5), reason: 'the same is on screen');
+    expect(core.channels['town']!.length, 600, reason: 'and no more of it loads');
+    await scroll(-1500, () => core.away.isEmpty);
+    expect(core.channels['town']!.last.source, 'Line 700.');
     core.dispose();
   });
 
