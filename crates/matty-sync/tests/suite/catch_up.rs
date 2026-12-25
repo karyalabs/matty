@@ -249,14 +249,19 @@ impl Town {
         });
     }
 
-    /// A post is added and sent over the socket, and lands in the cache.
-    async fn live(&self, post: Post) {
-        let id = post.id.clone();
+    /// A post is added and sent over the socket.
+    fn send(&self, post: Post) {
         let data = json!({"post": json!(post).to_string(), "channel_type": "O"});
         self.add(post);
         self.events
             .send(json!({"event": "posted", "data": data}))
             .unwrap();
+    }
+
+    /// A post that is sent lands in the cache.
+    async fn live(&self, post: Post) {
+        let id = post.id.clone();
+        self.send(post);
         let store = Store::open(&self.cache()).unwrap();
         let landed = async || posts::exists(store.conn(), &id).unwrap();
         assert!(until(landed).await, "{id} did not arrive");
@@ -518,6 +523,25 @@ async fn a_post_that_arrives_while_a_channel_starts_over_is_kept() {
     let store = Store::open(&town.cache()).unwrap();
     let live = async || posts::exists(store.conn(), "live").unwrap();
     assert!(until(live).await);
+}
+
+/// An event the cache could not store does not come again. The channel's
+/// catch-up brings it, also after a later event that was stored.
+#[tokio::test(flavor = "multi_thread")]
+async fn a_post_the_cache_could_not_store_comes_with_the_catch_up() {
+    let town = Town::new(3).await;
+    let (sync, changes) = town.launch(&["c002"]).await;
+    let store = Store::open(&town.cache()).unwrap();
+    let full = "CREATE TRIGGER full BEFORE INSERT ON posts WHEN NEW.id = 'lost'
+                BEGIN SELECT RAISE(ABORT, 'disk full'); END";
+    store.conn().execute_batch(full).unwrap();
+    town.asked();
+    town.send(post("lost", "c002", 1500));
+    assert!(until(async || town.asked() == ["c002"]).await);
+    store.conn().execute_batch("DROP TRIGGER full").unwrap();
+    town.live(post("live", "c002", 1600)).await;
+    reconnect(&sync, &changes).await;
+    shows(&changes, "c002", &["c002-old", "lost", "live"]).await;
 }
 
 /// The server's `hello` says it could not resume after Matty has gone on

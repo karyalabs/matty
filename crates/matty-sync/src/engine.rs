@@ -3308,6 +3308,9 @@ impl Engine {
     fn write_events(&mut self, events: Vec<WsEvent>, dirty: &mut Dirty) {
         if let Err(error) = self.apply_events(events, dirty) {
             tracing::error!(%error, "could not store server events");
+            if let Some(session) = &mut self.session {
+                session.catch_ups.missed();
+            }
             // They do not come again; what they changed does. While the
             // database keeps failing, not at every event.
             match self.events_lost_at.map(|at| at.elapsed()) {
@@ -3443,20 +3446,22 @@ impl Engine {
         let mut open = Vec::new();
         for channel_id in on_screen {
             let since = since(conn, &posts::channel_since_key(&channel_id))?;
-            // An open channel whose first page never came gets one.
-            if (since.is_some() || self.open_channels.contains(&channel_id))
-                && session.catch_ups.ask(&channel_id)
-            {
-                open.push((channel_id, since));
-            }
+            open.push((channel_id, since));
         }
+        let newest = if with_teams {
+            HashMap::new()
+        } else {
+            newest_posts(conn)?
+        };
+        // Nothing fails from here on, so what is marked as asked is asked.
+        open.retain(|(channel_id, since)| {
+            // An open channel whose first page never came gets one.
+            (since.is_some() || self.open_channels.contains(channel_id))
+                && session.catch_ups.ask(channel_id)
+        });
         let plan = load::ResyncPlan {
             user_id: session.user_id.clone(),
-            newest: if with_teams {
-                HashMap::new()
-            } else {
-                newest_posts(conn)?
-            },
+            newest,
             teams: if with_teams { teams } else { Vec::new() },
             open,
             behind,
@@ -3470,6 +3475,14 @@ impl Engine {
             self.loaded.clone(),
         ));
         Ok(())
+    }
+
+    /// The last peek shows again now that its channel has caught up, unless
+    /// another waits for its posts.
+    fn peek_again(&mut self, channel_id: &str) {
+        if self.peeking.is_none() && self.peeked.as_deref() == Some(channel_id) {
+            self.peeking = self.peeked.take();
+        }
     }
 
     /// The channels whose posts show: the open ones, and those of open
@@ -4386,9 +4399,7 @@ impl Engine {
                 if let Some(session) = &mut self.session {
                     session.catch_ups.answered(&channel_id, gap);
                 }
-                if self.peeked.as_ref() == Some(&channel_id) {
-                    self.peeking = self.peeked.take();
-                }
+                self.peek_again(&channel_id);
                 // A thread an unsent reply answers may be among the deleted.
                 dirty.outbox.insert(channel_id.clone());
                 dirty.channels.insert(channel_id);
@@ -4445,9 +4456,7 @@ impl Engine {
                 {
                     dirty.catch_up.insert(channel_id.clone());
                 }
-                if self.peeked.as_ref() == Some(&channel_id) {
-                    self.peeking = self.peeked.take();
-                }
+                self.peek_again(&channel_id);
                 self.floors.remove(&channel_id);
                 if let Some(oldest) = floor {
                     self.floors.insert(channel_id.clone(), oldest - 1);
