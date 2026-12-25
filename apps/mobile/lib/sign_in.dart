@@ -404,12 +404,21 @@ class _TokenScreenState extends State<TokenScreen> with _Asks {
 }
 
 /// Opens the account behind the sign-in screens, then closes them, so it is
-/// complete when it shows.
+/// complete when it shows. Done once they are out of sight.
 Future<void> _enter(BuildContext context, String account) async {
   TextInput.finishAutofillContext();
+  final core = Core.read(context);
   final navigator = Navigator.of(context);
-  await Core.read(context).openAccount(account);
-  navigator.popUntil((route) => route.isFirst);
+  final screen = ModalRoute.of(context);
+  core.entering = true;
+  try {
+    await core.openAccount(account);
+    navigator.popUntil((route) => route.isFirst);
+    if (screen != null && !screen.isFirst) await screen.completed;
+  } finally {
+    core.entering = false;
+    core.look();
+  }
 }
 
 /// Signs out, once the user is sure.
