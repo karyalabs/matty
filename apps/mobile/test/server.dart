@@ -188,6 +188,12 @@ class FakeServer._(final HttpServer _http, final bool _log) {
   /// Matty's plugin is there, which passes notifications on.
   bool notifies = false;
 
+  /// Whether that one can reach Apple already.
+  bool canNotify = true;
+
+  /// How often it was asked that.
+  int askedToNotify = 0;
+
   /// The phone it was told about last.
   Map<String, Object?>? phone;
 
@@ -787,7 +793,10 @@ class FakeServer._(final HttpServer _http, final bool _log) {
       return (200, done);
     }
     if (path.startsWith('/plugins/dev.karyalabs.matty/api/v1/') && notifies) {
-      if (request.method == 'GET') return (200, {'ready': true});
+      if (request.method == 'GET') {
+        askedToNotify++;
+        return (200, {'ready': canNotify});
+      }
       phone = body! as Map<String, Object?>;
       return (200, done);
     }

@@ -1146,7 +1146,26 @@ void main() {
     await findServer(tester);
     await signIn(tester, 'ada', 'right');
     await waitFor(tester, () => shows('Design') && core.loaded);
-    expect(phone.calls.map((call) => call.method), isNot(contains('register')));
+    bool asked() => phone.calls.any((call) => call.method == 'register');
+    expect(asked(), isFalse);
+
+    // An admin adds the plugin, which then tries its key with Apple first.
+    void comeBack() {
+      for (final state in const <AppLifecycleState>[.inactive, .hidden, .inactive, .resumed]) {
+        tester.binding.handleAppLifecycleStateChanged(state);
+      }
+    }
+
+    server
+      ..notifies = true
+      ..canNotify = false;
+    comeBack();
+    await waitFor(tester, () => server.askedToNotify == 1);
+    expect(asked(), isFalse);
+    server.canNotify = true;
+    comeBack();
+    await waitFor(tester, () => server.phone != null);
+    expect(asked(), isTrue);
     core.dispose();
     debugDefaultTargetPlatformOverride = null;
   });
