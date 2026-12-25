@@ -11,7 +11,7 @@ Fixed, Removed.
 
 ### Added
 
-- PDF attachments open inside Matty on macOS, Windows and Linux. Click a PDF to scroll through its pages, zoom, search with Ctrl+F or Cmd+F, follow its links, copy its text and print it (on macOS and Linux). A list beside the pages shows small pictures of them and the outline. **Download** is still one click away on the file and in the viewer. On the web, PDFs open as before. Thanks to Francis Lavoie, whose own viewer this builds on.
+- PDF attachments open inside Matty on macOS, Windows and Linux. Click a PDF to scroll through its pages, zoom, search with Ctrl+F or Cmd+F, follow its links, copy its text, print it (on macOS and Linux) and fill in its form fields, then save a copy. A list beside the pages shows small pictures of them and the outline. **Download** is still one click away on the file and in the viewer. On the web, PDFs open as before. Thanks to Francis Lavoie, whose own viewer this builds on.
 - More links to your server open in Matty: a group message, a team's home or Threads page, the server's own page, and the link in a notification email. Links in a preview card or on a profile open here too, as they do in a message.
 - Matty can be built to take web links from other apps on macOS, so that a link to your server clicked in Mail opens in Matty and every other link goes on to the browser you pick. The downloads don't have this turned on; `docs/DESIGN.md` says how to build it (#2458).
 
