@@ -58,17 +58,14 @@ impl MainWindow {
                 client_token,
                 server_token,
             } => {
-                let expected = self.sso.as_ref().map(|p| p.client_token.as_str());
-                let (Some(view), true) = (self.login.clone(), expected == Some(&*client_token))
-                else {
+                let waiting = self.sso.is_some();
+                let pending = self.sso.take_if(|p| p.client_token == client_token);
+                let (Some(view), Some(pending)) = (self.login.clone(), pending) else {
                     tracing::info!(
                         link = %deeplink::redacted(link),
-                        waiting = expected.is_some(),
+                        waiting,
                         "ignored an SSO hand-off that does not match the sign-in in progress"
                     );
-                    return;
-                };
-                let Some(pending) = self.sso.take() else {
                     return;
                 };
                 tracing::info!("finishing SSO sign-in");

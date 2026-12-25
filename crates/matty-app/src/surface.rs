@@ -5,7 +5,6 @@
 //! are [`crate::post_row`]'s.
 
 use std::ops::DerefMut;
-use std::rc::Rc;
 use std::sync::Arc;
 
 use gpui_icons::LucideIcon;
@@ -33,7 +32,7 @@ use crate::file_rename::{FileMoved, FileRename, FileRenamed};
 use crate::gifs::{ComposerGifs, ComposerGifsEvent};
 use crate::later::Later as _;
 use crate::post_menu::{self, Act};
-use crate::post_row::{self, LightboxMenu, MenuAction};
+use crate::post_row;
 use crate::profile::{ProfileAction, ProfileActions, UserProfile, profile_card};
 use crate::saved_replies;
 use crate::scheduled::{ScheduleDialog, ScheduleDialogEvent};
@@ -3561,45 +3560,58 @@ pub(crate) trait PostHost:
     /// A right-click on the lightbox's image `index`: Copy image (a file's
     /// original, fetched if need be), then what the file or link offers.
     fn lightbox_menu(&self, view: &WeakEntity<Self>, index: usize, cx: &App) -> Vec<MenuItem> {
-        let menu = match self.lightbox_items.get(index) {
-            Some(LightboxItem::File(file)) => {
-                let action = |run: fn(&mut Self, SharedString, &mut Context<Self>)| {
-                    let (view, file) = (view.clone(), file.clone());
-                    Rc::new(move |cx: &mut App| {
-                        view.update(cx, |this, cx| run(this, file.clone(), cx)).ok();
-                    }) as MenuAction
-                };
-                LightboxMenu {
-                    copy: Some(action(Self::copy_post_image)),
-                    download: Some(action(Self::open_post_file)),
-                    public_link: crate::priority::Features::read(cx)
-                        .public_links
-                        .then(|| action(Self::copy_post_file_link)),
-                    address: None,
-                }
-            }
-            Some(LightboxItem::Link(url)) => LightboxMenu {
-                copy: self
-                    .posts()
-                    .flat_map(|post| &post.embeds)
-                    .find_map(|embed| match embed {
-                        Embed::Image(image) if image.url == *url => image.loaded.clone(),
-                        _ => None,
-                    })
-                    .map(|image| {
-                        let view = view.clone();
-                        Rc::new(move |cx: &mut App| {
-                            let event = PostEvent::CopyLoadedImage(image.clone());
-                            view.update(cx, |_, cx| cx.emit(event.into())).ok();
-                        }) as MenuAction
-                    }),
-                download: None,
-                public_link: None,
-                address: Some(url.clone()),
-            },
-            Some(LightboxItem::Upload(_)) | None => return Vec::new(),
+        let item = |part: &str, label: SharedString, icon: LucideIcon| {
+            MenuItem::new(id!("{}.lightbox.{part}", Self::PREFIX), label).icon(icon)
         };
-        menu.items(Self::PREFIX)
+        let copy_image = || item("copy-image", t!("chan-copy-image"), LucideIcon::Image);
+        match self.lightbox_items.get(index) {
+            Some(LightboxItem::File(file)) => {
+                let runs =
+                    |item: MenuItem, run: fn(&mut Self, SharedString, &mut Context<Self>)| {
+                        let (view, file) = (view.clone(), file.clone());
+                        item.on_click(move |_, _, cx| {
+                            view.update(cx, |this, cx| run(this, file.clone(), cx)).ok();
+                        })
+                    };
+                let mut items = vec![runs(copy_image(), Self::copy_post_image)];
+                if crate::priority::Features::read(cx).public_links {
+                    let link = item("public-link", t!("chan-copy-public-link"), LucideIcon::Link);
+                    items.push(runs(link, Self::copy_post_file_link));
+                }
+                let download = item("download", t!("chan-download"), LucideIcon::Download);
+                items.push(runs(download, Self::open_post_file));
+                items
+            }
+            Some(LightboxItem::Link(url)) => {
+                let loaded =
+                    self.posts()
+                        .flat_map(|post| &post.embeds)
+                        .find_map(|embed| match embed {
+                            Embed::Image(image) if image.url == *url => image.loaded.clone(),
+                            _ => None,
+                        });
+                let copy = loaded.map(|image| {
+                    let view = view.clone();
+                    copy_image().on_click(move |_, _, cx| {
+                        let event = PostEvent::CopyLoadedImage(image.clone());
+                        view.update(cx, |_, cx| cx.emit(event.into())).ok();
+                    })
+                });
+                let (address, page) = (url.to_string(), url.clone());
+                let copy_address = item(
+                    "copy-address",
+                    t!("chan-copy-image-address"),
+                    LucideIcon::Link,
+                )
+                .on_click(move |_, _, cx| {
+                    cx.write_to_clipboard(gpui_kit::ClipboardItem::new_string(address.clone()))
+                });
+                let open = item("open", t!("chan-open-in-browser"), LucideIcon::ExternalLink)
+                    .on_click(move |_, _, cx| cx.open_url(&page));
+                copy.into_iter().chain([copy_address, open]).collect()
+            }
+            Some(LightboxItem::Upload(_)) | None => Vec::new(),
+        }
     }
 
     /// The lightbox, with Download for a file and Copy link and Open in
@@ -3636,13 +3648,11 @@ pub(crate) trait PostHost:
             Some(LightboxItem::File(id)) => {
                 let link = id.clone();
                 let public_link = crate::priority::Features::read(cx).public_links.then(|| {
-                    hook(
-                        "lightbox-public-link",
-                        button("public-link", t!("chan-copy-public-link"), LucideIcon::Link)
-                            .on_click(cx.listener(move |this, _, _, cx| {
-                                this.copy_post_file_link(link.clone(), cx)
-                            })),
-                    )
+                    button("public-link", t!("chan-copy-public-link"), LucideIcon::Link)
+                        .on_click(cx.listener(move |this, _, _, cx| {
+                            this.copy_post_file_link(link.clone(), cx)
+                        }))
+                        .into_any_element()
                 });
                 let download = hook(
                     "lightbox-download",
@@ -3676,15 +3686,14 @@ pub(crate) trait PostHost:
                     ),
                 ]
             }
-            Some(LightboxItem::Upload(id)) if self.tray.renamable(&id) => vec![hook(
-                "lightbox-rename",
-                button("rename", t!("file-rename-title"), LucideIcon::Pencil).on_click(
-                    cx.listener(move |this, _, window, cx| {
+            Some(LightboxItem::Upload(id)) if self.tray.renamable(&id) => vec![
+                button("rename", t!("file-rename-title"), LucideIcon::Pencil)
+                    .on_click(cx.listener(move |this, _, window, cx| {
                         this.lightbox_handle.close(window, cx);
                         this.ask_new_name(&id, window, cx);
-                    }),
-                ),
-            )],
+                    }))
+                    .into_any_element(),
+            ],
             Some(LightboxItem::Upload(_)) | None => Vec::new(),
         };
         lightbox(
@@ -3735,8 +3744,8 @@ pub(crate) fn heard<V: gpui_kit::EventEmitter<E>, E: 'static, T: 'static>(
     view: &Entity<V>,
     cx: &mut App,
     keep: impl Fn(&E) -> Option<T> + 'static,
-) -> Rc<std::cell::RefCell<Vec<T>>> {
-    let events = Rc::new(std::cell::RefCell::new(Vec::new()));
+) -> std::rc::Rc<std::cell::RefCell<Vec<T>>> {
+    let events = std::rc::Rc::new(std::cell::RefCell::new(Vec::new()));
     let kept = events.clone();
     cx.subscribe(view, move |_, event: &E, _| {
         kept.borrow_mut().extend(keep(event))
