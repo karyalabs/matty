@@ -2,7 +2,7 @@
 
 use gpui_kit::TestAppContext;
 use matty_api::ws::ConnectionState as Ws;
-use matty_sync::{ChangeSet, Connection};
+use matty_sync::{ChangeSet, Command, Connection};
 
 use super::thread_unread_tests::in_thread;
 use crate::attachments::{AttachmentStatus, UploadSource};
@@ -75,9 +75,18 @@ fn a_file_added_offline_is_kept_in_the_background(cx: &mut TestAppContext) {
     };
     let id = start(false, cx);
     assert_eq!(status_after(id, cx), AttachmentStatus::Ready);
-    // Back online before it was kept: it uploads, and there is no such file.
+    // Back online before it was kept: it uploads.
     let id = start(true, cx);
-    assert_eq!(status_after(id, cx), AttachmentStatus::Failed);
+    assert_eq!(
+        status_after(id.clone(), cx),
+        AttachmentStatus::Uploading(0.)
+    );
+    let sent = view.read_with(cx, |this, _| {
+        let live = this.live.as_ref().unwrap();
+        let uploads = |command: &&Command| matches!(command, Command::Upload { upload_id, .. } if *upload_id == *id);
+        live.sent.borrow().iter().filter(uploads).count()
+    });
+    assert_eq!(sent, 1);
     // The person moved on to another channel before it was kept.
     start(false, cx);
     let key = DraftKey::channel("elsewhere");
