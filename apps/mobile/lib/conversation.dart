@@ -38,9 +38,13 @@ Future<void> openConversation(
   final core = Core.read(context);
   if (core.opening) return;
   core.opening = true;
+  // Reading a channel can move the row that was tapped to another section, so
+  // what goes on is up to the screen, not the row.
+  final from = ModalRoute.of(context);
+  if (from != null) context = Navigator.of(context).context;
   final workspace = core.workspace;
   // Another account can open meanwhile, and this channel is not there.
-  bool goesOn() => context.mounted && core.workspace == workspace;
+  bool goesOn() => context.mounted && (from?.isActive ?? true) && core.workspace == workspace;
   final isThread = rootId.isNotEmpty;
   final id = isThread ? rootId : channel.id;
   List<PostRow>? posts() => isThread ? core.threads[id] : core.channels[id];
@@ -547,7 +551,7 @@ class _ConversationState extends State<Conversation> {
               ),
               icon: const Icon(LucideIcons.info, size: 22),
             )
-          else if (posts.length > 1)
+          else if (posts.length > 1 && (core.me?.display.threads ?? true))
             TextButton(
               onPressed: () =>
                   rust.followThread(rootId: widget.rootId, follow: !posts.first.following),
@@ -731,8 +735,7 @@ class _ConversationState extends State<Conversation> {
           : () => openConversation(
               context,
               widget.channel,
-              // Without collapsed reply threads a reply can be here too.
-              rootId: _core.inThread[post.id] ?? post.id,
+              rootId: post.rootId.isEmpty ? post.id : post.rootId,
             ),
       onEdit: () => setState(() {
         _stopEditing();

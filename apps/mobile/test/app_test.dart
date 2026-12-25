@@ -473,8 +473,9 @@ void main() {
     await waitFor(tester, () => find.text('Do not disturb').evaluate().isNotEmpty);
 
     await pick('Set a status', ['Out for lunch', 'Save']);
-    await waitFor(tester, () => find.text('Out for lunch').evaluate().isNotEmpty);
-    expect(find.textContaining('Until '), findsOneWidget);
+    await waitFor(tester, () => find.textContaining('Until ').evaluate().isNotEmpty);
+    await tester.pumpAndSettle();
+    expect(find.text('Out for lunch'), findsOneWidget);
     await expectLater(tester, meetsGuideline(iOSTapTargetGuideline));
     await tester.tap(find.byTooltip('Clear status'));
     await waitFor(tester, () => find.text('Set a status').evaluate().isNotEmpty);
@@ -485,8 +486,8 @@ void main() {
     await tester.enterText(find.byType(TextField).at(1), 'Hopper');
     await tester.enterText(find.byType(TextField).at(2), '');
     await tester.tap(find.text('Save'));
-    await tester.pumpAndSettle();
     await waitFor(tester, () => find.text('Grace Hopper').evaluate().isNotEmpty);
+    await tester.pumpAndSettle();
 
     Brightness shown() => Theme.of(tester.element(find.text('Appearance'))).brightness;
     expect(shown(), Brightness.light);

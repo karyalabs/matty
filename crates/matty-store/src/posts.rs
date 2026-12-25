@@ -83,6 +83,9 @@ pub fn insert_posts(conn: &Connection, posts: &[Post]) -> Result<()> {
          WHERE excluded.update_at > MAX(posts.update_at, posts.delete_at)
              OR (excluded.update_at = MAX(posts.update_at, posts.delete_at)
                  AND (posts.delete_at = 0 OR excluded.delete_at != 0))
+             -- A restored post keeps the time it was deleted as its version. A
+             -- copy from before the delete is older than that.
+             OR excluded.update_at = posts.delete_at
              OR posts.id = posts.pending_post_id",
     )?;
     let now = now_ms();

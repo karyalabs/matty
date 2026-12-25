@@ -92,13 +92,15 @@ class _MyNotifyScreenState extends State<MyNotifyScreen> {
                 },
               ),
             ),
-            Setting(
-              icon: LucideIcons.messagesSquare,
-              title: 'Replies in threads I follow',
-              about: 'Every reply, not only mentions.',
-              value: notify.replies,
-              onChanged: (on) => rust.changeMyNotify(change: .replies(on)),
-            ),
+            // Without threads, a reply is a message like any other.
+            if (me.display.threads)
+              Setting(
+                icon: LucideIcons.messagesSquare,
+                title: 'Replies in threads I follow',
+                about: 'Every reply, not only mentions.',
+                value: notify.replies,
+                onChanged: (on) => rust.changeMyNotify(change: .replies(on)),
+              ),
           ] else
             const Padding(
               padding: .all(16),

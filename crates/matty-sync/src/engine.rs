@@ -4952,10 +4952,13 @@ impl Engine {
         }
     }
 
-    /// Collapsed reply threads went off: the open channels were fetched
-    /// without their replies, so their newest page comes again with them
-    /// (#123).
-    fn fetch_replies(&self) {
+    /// Collapsed reply threads went off: the channels were fetched without
+    /// their replies, so the newest page of the open ones comes again with
+    /// them (#123), and that of the others when they open again.
+    fn fetch_replies(&mut self) {
+        if let Some(session) = &mut self.session {
+            session.fetched.retain(|id| self.open_channels.contains(id));
+        }
         let Some((client, _)) = self.signed_in() else {
             return;
         };

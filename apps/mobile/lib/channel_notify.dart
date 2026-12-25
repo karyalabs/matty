@@ -25,6 +25,8 @@ class const ChannelNotifyScreen(final ChannelRow channel, {super.key}) extends S
     final core = Core.of(context);
     final row = core.latest(channel);
     final notify = core.about[row.id]?.notify;
+    // Without threads, a reply is a message like any other.
+    final threads = core.me?.display.threads ?? true;
     final text = TextTheme.of(context);
 
     /// Changes one thing, unless the channel is muted: then nothing counts.
@@ -82,14 +84,15 @@ class const ChannelNotifyScreen(final ChannelRow channel, {super.key}) extends S
             value: notify?.ignoreEveryone ?? false,
             onChanged: change(NotifyChange.ignoreEveryone),
           ),
-          Setting(
-            title: 'Follow all new threads',
-            about: 'New threads here show in Threads.',
-            value: notify?.followThreads ?? false,
-            onChanged: change(NotifyChange.followThreads),
-          ),
+          if (threads)
+            Setting(
+              title: 'Follow all new threads',
+              about: 'New threads here show in Threads.',
+              value: notify?.followThreads ?? false,
+              onChanged: change(NotifyChange.followThreads),
+            ),
           // Last, so that nothing moves when it comes or goes.
-          if ((notify?.level ?? notify?.usual) == .mentions)
+          if (threads && (notify?.level ?? notify?.usual) == .mentions)
             Setting(
               title: 'Replies in threads I follow',
               about: 'Every reply, not only mentions.',

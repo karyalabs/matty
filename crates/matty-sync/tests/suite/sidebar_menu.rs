@@ -194,6 +194,40 @@ async fn choosing_collapsed_threads_tells_the_server_and_the_window() {
     assert_eq!(saved[0]["value"], "on");
 }
 
+/// A channel read before collapsed reply threads went off has none of its
+/// replies here, so it is read again when it opens next.
+#[tokio::test(flavor = "multi_thread")]
+async fn a_channel_seen_with_collapsed_threads_gets_its_replies_without_them() {
+    let server = common::server_with_config(json!({"CollapsedThreads": "default_on"})).await;
+    on(&server, "PUT", format!("users/{ME}/preferences"))
+        .answer(json!({"status": "OK"}))
+        .await;
+    let (sync, changes) = connected(&server).await;
+    let reads = async || common::times_asked(&server, "/channels/c1/posts/unread").await;
+    let open = || {
+        sync.send(Command::OpenChannel {
+            channel_id: "c1".into(),
+        });
+    };
+    let close = || {
+        sync.send(Command::CloseChannel {
+            channel_id: "c1".into(),
+        });
+    };
+    open();
+    assert!(until(async || reads().await > 0).await);
+    let before = reads().await;
+    close();
+    sync.send(Command::SetCollapsedThreads { on: false });
+    next(&changes, |c| {
+        matches!(c, ChangeSet::CollapsedThreads(false))
+    })
+    .await;
+    assert_eq!(reads().await, before);
+    open();
+    assert!(until(async || reads().await > before).await);
+}
+
 /// The categories requests the server received, as (method, path, body),
 /// once there are `count`.
 async fn category_requests(server: &MockServer, count: usize) -> Vec<(String, String, Value)> {

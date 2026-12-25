@@ -4,6 +4,7 @@ use std::collections::HashSet;
 use std::sync::{Arc, Mutex, MutexGuard, PoisonError, mpsc};
 use std::time::Duration;
 
+use matty_api::ServerCapabilities;
 use matty_api::models::{Draft, Emoji, Group, Post, PostImage, Preference, User};
 use matty_markdown::ImageDimensions;
 use matty_notify::MentionKeys;
@@ -987,6 +988,15 @@ fn lists_are_sent_when_they_change() {
     assert!(sent(vec![threads(true)]).is_empty());
 }
 
+/// What a server says of itself. How things show is known once it has.
+fn config() -> ChangeSet {
+    let version = [("Version".to_owned(), "10.5.0".into())]
+        .into_iter()
+        .collect();
+    let server = ServerCapabilities::from_old_format(&version, &Default::default());
+    ChangeSet::Config(Arc::new(server.unwrap()))
+}
+
 #[test]
 fn a_message_is_read_again_when_its_words_mean_something_else() {
     let app = App::open();
@@ -1058,6 +1068,7 @@ fn a_message_is_read_again_when_its_words_mean_something_else() {
         value: "false".into(),
         ..Preference::default()
     };
+    session.take(vec![config()]);
     for (id, message, change) in [
         ("keyword", "Time to deploy", ChangeSet::Me(user.into())),
         ("group", "Ask @devs", groups(&[])),

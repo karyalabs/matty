@@ -8,7 +8,7 @@ use matty_api::models::{Channel, ChannelStats, Draft, Post};
 use matty_store::sidebar::{SidebarChannel, SidebarSection, TeamWithUnreads, Unreads};
 use matty_sync::{ChangeSet, Connection, Listing};
 
-use super::{App, plain};
+use super::{App, config, plain};
 use crate::api::actions;
 use crate::api::rows::{ActivityKind, ActivityRow, ChannelRow, CoreEvent, PostRow};
 use crate::session::session;
@@ -90,6 +90,11 @@ fn mentions_from_while_the_phone_was_away_are_looked_for() {
 #[test]
 fn replies_show_in_their_channel_without_collapsed_threads() {
     let _app = settled();
+    session().take(vec![
+        config(),
+        ChangeSet::AccountPreferences([].into()),
+        ChangeSet::CollapsedThreads(false),
+    ]);
     let post = |id: &str, root_id: &str| Post {
         id: id.into(),
         root_id: root_id.into(),

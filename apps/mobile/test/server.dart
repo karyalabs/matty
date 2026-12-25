@@ -134,8 +134,40 @@ class FakeServer._(final HttpServer _http, final bool _log) {
   String? nameFormat;
   String namesHere = '';
 
-  /// Replies are only in their threads, not in the channel.
-  bool collapsesThreads = true;
+  /// Whether the server decides how names read, whether it has collapsed reply
+  /// threads, and whether it has previews of links.
+  bool namesLocked = false;
+  String threadsHere = 'default_on';
+  bool previewsHere = true;
+
+  /// Ada's other preferences: each category and name with its value.
+  final preferences = <(String, String), String>{};
+
+  /// Ada changes a preference on another device.
+  void prefer(String category, String name, String value) {
+    preferences[(category, name)] = value;
+    _tell('preferences_changed', {
+      'preferences': jsonEncode([
+        {'user_id': 'ada', 'category': category, 'name': name, 'value': value},
+      ]),
+    }, '');
+  }
+
+  /// Someone joins a channel, which a message there says.
+  void join(String user, String channel, {DateTime? at}) {
+    final text = '$user joined the channel.';
+    final post = _post('join${_posts.length}', user, channel, text, at ?? DateTime.now())
+      ..['type'] = 'system_join_channel'
+      ..['props'] = {'username': user};
+    _posts.add(post);
+    _tell('posted', {
+      'post': jsonEncode(post),
+      'channel_type': _channels[channel]!.$1,
+      'channel_display_name': _channels[channel]!.$2,
+      'sender_name': '@$user',
+      'team_id': 'team',
+    }, channel);
+  }
 
   /// Ada signs in with the company's directory, which has everything of her
   /// profile but the nickname.
@@ -144,6 +176,11 @@ class FakeServer._(final HttpServer _http, final bool _log) {
   /// What Ada changed about herself, and what the app sent for it last.
   final _profile = <String, Object?>{};
   Map<String, Object?>? patched;
+
+  /// Ada's custom status as the app sent it, and whether the server refuses
+  /// what she changes about herself.
+  Map<String, Object?>? status;
+  bool refusesProfile = false;
 
   /// The message Ada is to be reminded of, and when, in seconds.
   (String, int)? reminder;
@@ -914,9 +951,10 @@ class FakeServer._(final HttpServer _http, final bool _log) {
           'EnforceMultifactorAuthentication': '$mfaRequired',
           'EnableUserAccessTokens': '$hasTokens',
           'EnableSignUpWithGitLab': 'true',
-          'CollapsedThreads': collapsesThreads ? 'default_on' : 'disabled',
+          'CollapsedThreads': threadsHere,
           'TeammateNameDisplay': namesHere,
-          'EnableLinkPreviews': 'true',
+          'LockTeammateNameDisplay': '$namesLocked',
+          'EnableLinkPreviews': '$previewsHere',
           'SiteName': 'Example',
           'PasswordMinimumLength': '10',
           'SendPushNotifications': 'true',
@@ -938,8 +976,15 @@ class FakeServer._(final HttpServer _http, final bool _log) {
       ('GET', ['users', 'me']) => (200, {..._user('ada'), 'notify_props': ?settings}),
       ('PUT', ['users', 'me' || 'ada', 'patch']) ||
       ('POST', ['channels', _, 'members']) when refuses => refused(501, 'none', 'Not now.'),
+      ('PUT' || 'DELETE', ['users', 'me' || 'ada', 'status', 'custom']) => () {
+        if (refusesProfile) return refused(400, 'none', 'Not now, please.');
+        status = body as Map<String, Object?>?;
+        _profile['props'] = {if (status != null) 'customStatus': jsonEncode(status)};
+        return (200, done);
+      }(),
       ('PUT', ['users', 'me' || 'ada', 'patch']) => () {
         final change = body! as Map<String, Object?>;
+        if (refusesProfile) return refused(400, 'none', 'Not now, please.');
         if (change['notify_props'] case final Map<String, Object?> chosen) {
           settings = chosen.cast();
         } else {
@@ -1026,6 +1071,8 @@ class FakeServer._(final HttpServer _http, final bool _log) {
               'name': 'name_format',
               'value': format,
             },
+          for (final MapEntry(key: (category, name), :value) in preferences.entries)
+            {'user_id': 'ada', 'category': category, 'name': name, 'value': value},
         ],
       ),
       ('GET', ['users', 'me', 'teams']) => (
@@ -1187,6 +1234,8 @@ class FakeServer._(final HttpServer _http, final bool _log) {
             case 'favorite_channel':
               preference['value'] == 'true' ? _favorites.add(name) : _favorites.remove(name);
               _tell('sidebar_category_updated', {'updatedCategories': jsonEncode(_categories)}, '');
+            case final String category when category.endsWith('_settings'):
+              preferences[(category, name)] = preference['value']! as String;
           }
         }
         return (200, done);
@@ -1194,6 +1243,7 @@ class FakeServer._(final HttpServer _http, final bool _log) {
       ('POST', ['users', 'me', 'preferences', 'delete']) => () {
         for (final preference in (body! as List).cast<Map<String, Object?>>()) {
           _saved.remove(preference['name']);
+          preferences.remove((preference['category'], preference['name']));
         }
         return (200, done);
       }(),
