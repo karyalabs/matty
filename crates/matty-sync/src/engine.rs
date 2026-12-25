@@ -2389,6 +2389,13 @@ impl Engine {
             }
         }
         self.evict(evict_now);
+        // The user waits for the server now: a message stays queued until the
+        // socket is back, and an open channel gets no news.
+        if (!sends.is_empty() || !to_fetch.is_empty())
+            && let Some(session) = &self.session
+        {
+            session.socket.wanted();
+        }
         for channel_id in to_fetch {
             self.fetch_channel(&channel_id, true);
         }
@@ -6624,6 +6631,70 @@ mod tests {
         socket(ConnectionState::Connected {
             connection_id: id.into(),
         })
+    }
+
+    /// A message written after an outage does not wait out the backoff, nor
+    /// does a channel opened then; what goes on by itself changes nothing.
+    #[tokio::test(start_paused = true)]
+    async fn sending_and_opening_a_channel_redial_a_lost_socket() {
+        use matty_api::ws::{Backoff, Dialed, Dialer, Jitter, Resume, WsClient};
+        use std::sync::atomic::{AtomicUsize, Ordering};
+
+        struct Down(Arc<AtomicUsize>);
+        impl Dialer for Down {
+            fn dial(&self, _: Option<Resume>) -> matty_api::rt::BoxFuture<'static, Dialed> {
+                self.0.fetch_add(1, Ordering::Relaxed);
+                Box::pin(async { Err(matty_api::ApiError::Network("down".into())) })
+            }
+        }
+        struct Longest;
+        impl Jitter for Longest {
+            fn unit(&self) -> f64 {
+                1.0
+            }
+        }
+
+        let mut engine = connecting();
+        engine.me = Some("me".into());
+        let dials = Arc::new(AtomicUsize::new(0));
+        let backoff = Backoff {
+            base: Duration::from_secs(3600),
+            cap: Duration::from_secs(3600),
+            ..Backoff::default()
+        };
+        let (socket, _signals) = WsClient::start(Down(dials.clone()), backoff, Longest);
+        engine.session.as_mut().unwrap().socket = socket;
+        let dialed = async || {
+            tokio::time::sleep(Duration::from_secs(10)).await;
+            dials.swap(0, Ordering::Relaxed)
+        };
+        assert_eq!(dialed().await, 1);
+        let open = || Command::OpenChannel {
+            channel_id: "c1".into(),
+        };
+        let post = |id: &str| Command::SendPost {
+            pending_post_id: id.into(),
+            channel_id: "c1".into(),
+            root_id: String::new(),
+            message: "hello".into(),
+            file_ids: Vec::new(),
+            local_files: Vec::new(),
+            props: Default::default(),
+            priority: None,
+            kind: String::new(),
+        };
+        send(&mut engine, [open()]);
+        assert_eq!(dialed().await, 1);
+        send(&mut engine, [post("me:1")]);
+        assert_eq!(dialed().await, 1);
+        send(&mut engine, [post("me:2"), open(), post("me:3"), open()]);
+        assert_eq!(dialed().await, 1, "all of them share a dial");
+
+        let left = Command::CloseChannel {
+            channel_id: "c1".into(),
+        };
+        send(&mut engine, [Command::ShowCache, left]);
+        assert_eq!(dialed().await, 0);
     }
 
     /// The account's load can answer from before a preference changed here
