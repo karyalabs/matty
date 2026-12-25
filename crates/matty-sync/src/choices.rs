@@ -190,8 +190,9 @@ pub fn link_label(url: &str) -> String {
         .trim_start_matches("https://")
         .trim_start_matches("http://");
     let site = address.split(['/', '?', '#']).next().unwrap_or_default();
+    let site = site.split(':').next().unwrap_or_default().to_lowercase();
     match web_host(url) {
-        Some(host) if site.contains(['@', '\\']) => host,
+        Some(host) if site.strip_prefix("www.").unwrap_or(&site) != host => host,
         _ => address.trim_end_matches('/').to_owned(),
     }
 }
@@ -311,7 +312,15 @@ mod tests {
     fn a_link_is_not_named_after_a_site_it_does_not_go_to() {
         assert_eq!(link_label("https://e.test/a?b=c@d"), "e.test/a?b=c@d");
         assert_eq!(link_label("http://e.test/"), "e.test");
-        assert_eq!(link_label("https://bank.test@evil.test/a"), "evil.test");
+        assert_eq!(link_label("https://www.E.test:80/a"), "www.E.test:80/a");
+        for trick in [
+            "https://bank.test@evil.test/a",
+            "https://bank.test:x@evil.test/a",
+            "https:///bank.test@evil.test/a",
+            "https://\\bank.test@evil.test/a",
+        ] {
+            assert_eq!(link_label(trick), "evil.test", "{trick}");
+        }
         assert_eq!(link_label("https://evil.test\\@bank.test/a"), "evil.test");
     }
 
