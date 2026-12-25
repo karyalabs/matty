@@ -228,6 +228,9 @@ class MattyCore extends ChangeNotifier {
   /// What it adds to the suggestions for a word.
   final suggestions = StreamController<CoreEvent_Suggestions>.broadcast();
 
+  /// GIFs to pick from.
+  final gifs = StreamController<CoreEvent_Gifs>.broadcast();
+
   /// Where links into Matty lead.
   final linked = StreamController<CoreEvent_Linked>.broadcast();
 
@@ -765,6 +768,8 @@ class MattyCore extends ChangeNotifier {
         commands.add(event);
       case CoreEvent_Suggestions():
         suggestions.add(event);
+      case CoreEvent_Gifs():
+        gifs.add(event);
       case CoreEvent_Linked():
         linked.add(event);
       case CoreEvent_InThread():
@@ -1308,6 +1313,7 @@ class MattyCore extends ChangeNotifier {
     tokenCreated.close();
     notShown.close();
     linked.close();
+    gifs.close();
     commands.close();
     suggestions.close();
     // Not [places]: the conversations close after this and still leave it.
