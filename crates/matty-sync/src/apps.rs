@@ -71,6 +71,9 @@ pub enum AppCommand {
     /// A dynamic select on an App's form wants options for what the user
     /// typed; [`ChangeSet::AppLookup`] answers.
     Lookup {
+        /// The app's own number for the form, echoed in the answer: two forms
+        /// can share a callback id.
+        number: u64,
         /// The form's dialog callback id, echoed in the answer.
         callback_id: String,
         /// The form's dialog state, which carries its call and context.
@@ -86,6 +89,9 @@ pub enum AppCommand {
     /// user typed; the server asks the integration at `url`, and
     /// [`ChangeSet::AppLookup`] answers as for an App.
     DialogLookup {
+        /// The app's own number for the form, echoed in the answer: two forms
+        /// can share a callback id.
+        number: u64,
         /// The field's `data_source_url`.
         url: String,
         /// The dialog's callback id, echoed in the answer.
@@ -126,6 +132,20 @@ pub enum AppAnswer {
 /// Whether `url` is a dialog showing an App's form.
 pub fn is_app_dialog(url: &str) -> bool {
     url.starts_with(DIALOG_URL)
+}
+
+/// Takes what only an App's form may have out of an integration's `dialog`.
+/// Matty makes the dialogs of App forms itself, with the call to make in their
+/// state. An integration that wrote one could make the user call any App.
+pub(crate) fn keep_out(dialog: &mut Dialog) {
+    if is_app_dialog(&dialog.source_url) {
+        dialog.source_url.clear();
+    }
+    for element in &mut dialog.elements {
+        if element.data_source == DYNAMIC {
+            element.data_source.clear();
+        }
+    }
 }
 
 fn server_key(client: &Client) -> String {
@@ -186,6 +206,7 @@ pub(crate) fn command(
             }),
         },
         AppCommand::Lookup {
+            number,
             callback_id,
             state,
             field,
@@ -199,6 +220,7 @@ pub(crate) fn command(
                     None => Vec::new(),
                 };
                 let _ = results.send(Loaded::Changes(vec![ChangeSet::AppLookup {
+                    number,
                     callback_id,
                     field,
                     query,
@@ -207,6 +229,7 @@ pub(crate) fn command(
             });
         }
         AppCommand::DialogLookup {
+            number,
             url,
             callback_id,
             state,
@@ -242,6 +265,7 @@ pub(crate) fn command(
                     },
                 );
                 let _ = results.send(Loaded::Changes(vec![ChangeSet::AppLookup {
+                    number,
                     callback_id,
                     field,
                     query,
@@ -256,7 +280,7 @@ pub(crate) fn command(
 async fn app_options(client: &Client, request: &AppCallRequest) -> Vec<AppSelectOption> {
     match client.app_call(request).await {
         Ok(response) if response.kind == AppResponseKind::Ok => return response.lookup_items(),
-        Ok(response) => tracing::warn!(text = %response.text, "an App lookup was refused"),
+        Ok(response) => tracing::warn!(text = ?response.text, "an App lookup was refused"),
         Err(error) => tracing::warn!(%error, "an App lookup failed"),
     }
     Vec::new()
@@ -511,6 +535,7 @@ pub fn form_dialog(
         form.title.clone()
     };
     OpenDialogRequest {
+        trigger_id: String::new(),
         url: format!("{DIALOG_URL}{}", context.app_id),
         dialog: Dialog {
             callback_id: call_id.to_owned(),
@@ -649,8 +674,13 @@ fn submission_call(submit: &SubmitDialogRequest) -> Option<(String, AppCallReque
 
 /// Sends a submitted App form to the App. Its field errors come back to
 /// the form; anything else closes it and answers like a call.
-pub(crate) async fn submitted(client: &Client, submit: &SubmitDialogRequest) -> Vec<ChangeSet> {
+pub(crate) async fn submitted(
+    client: &Client,
+    number: u64,
+    submit: &SubmitDialogRequest,
+) -> Vec<ChangeSet> {
     let closed = |error: String, errors| ChangeSet::DialogSubmitted {
+        number,
         callback_id: submit.callback_id.clone(),
         cancelled: submit.cancelled,
         answer: SubmitDialogResponse {
@@ -683,10 +713,12 @@ pub(crate) async fn submitted(client: &Client, submit: &SubmitDialogRequest) -> 
         return vec![closed(error, errors)];
     }
     let mut changes = vec![closed(String::new(), HashMap::new())];
-    changes.extend(if response.kind == AppResponseKind::Call {
-        call_app(client, request, &call_id).await
-    } else {
-        answer(&request, response, &call_id)
+    changes.extend(match (response.kind, &response.call) {
+        (AppResponseKind::Call, Some(next)) => {
+            let next = AppCallRequest::new(next, request.context);
+            call_app(client, next, &call_id).await
+        }
+        _ => answer(&request, response, &call_id),
     });
     changes
 }
@@ -967,5 +999,28 @@ mod tests {
                 }
             }]
         );
+    }
+
+    /// Only Matty makes the dialogs of App forms.
+    #[test]
+    fn an_integration_cannot_pass_for_an_app() {
+        let mut dialog = Dialog {
+            source_url: format!("{DIALOG_URL}call"),
+            elements: vec![
+                DialogElement {
+                    data_source: DYNAMIC.into(),
+                    ..DialogElement::default()
+                },
+                DialogElement {
+                    data_source: "users".into(),
+                    ..DialogElement::default()
+                },
+            ],
+            ..Dialog::default()
+        };
+        keep_out(&mut dialog);
+        assert!(dialog.source_url.is_empty());
+        assert!(dialog.elements[0].data_source.is_empty());
+        assert_eq!(dialog.elements[1].data_source, "users");
     }
 }

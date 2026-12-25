@@ -435,7 +435,7 @@ pub const META: TypeStyle = TypeStyle {
     line: 16.,
     weight: FontWeight::NORMAL,
 };
-/// Sidebar category names, rendered uppercase.
+/// Small labels and headings over a part of a pane, card or menu.
 pub const LABEL: TypeStyle = TypeStyle {
     size: 12.,
     line: 16.,
@@ -694,7 +694,7 @@ pub fn scaled(theme: &UiTheme, pixels: f32) -> Pixels {
     theme.spacing.unit * (pixels / 4.)
 }
 
-/// Returns `pixels` as [`Pixels`] unscaled, for one-pixel hairlines.
+/// One pixel, for hairlines, whatever the zoom.
 pub const fn hairline() -> Pixels {
     px(1.)
 }
@@ -935,13 +935,16 @@ pub fn shown_presence(
     (tag != Some(crate::profile::AuthorTag::Bot)).then_some(presence)
 }
 
-/// The presence to show beside a message: none for offline. In a busy
-/// transcript a hollow ring on most faces is noise; Direct Messages, Members
-/// and the profile still show it.
+/// The presence to show beside a message: none for offline, or when the
+/// user turned it off. In a busy transcript a hollow ring on most faces is
+/// noise; Direct Messages, Members and the profile still show it.
 pub fn transcript_presence(
     presence: Option<crate::sidebar::Presence>,
+    cx: &App,
 ) -> Option<crate::sidebar::Presence> {
-    presence.filter(|presence| *presence != crate::sidebar::Presence::Offline)
+    presence.filter(|presence| {
+        *presence != crate::sidebar::Presence::Offline && crate::settings::get(cx).avatar_status
+    })
 }
 
 /// A presence badge's width, ring included, and its ring's on an avatar

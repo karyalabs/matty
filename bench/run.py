@@ -657,10 +657,10 @@ class Traffic(threading.Thread):
         next_focus = next_other = time.monotonic()
         while time.monotonic() < end:
             now = time.monotonic()
-            if now >= next_focus:
+            if self.rate_focus and now >= next_focus:
                 jobs.put(focus["id"])
                 next_focus += 1 / self.rate_focus
-            if now >= next_other:
+            if self.rate_other and now >= next_other:
                 jobs.put(r.choice(others)["id"])
                 next_other += 1 / self.rate_other
             time.sleep(0.005)
@@ -674,8 +674,10 @@ class Presence(threading.Thread):
     """Status flips and typing from other users while the client sits idle:
     what a busy server sends all day. Nobody it touches is on screen (no DM
     partner, nobody who posted in the open channel recently), so a client
-    that repaints, or burns CPU, does so for nothing it shows. Statuses are
-    put back as they were at the end."""
+    that repaints, or burns CPU, does so for nothing it shows. It is `ready`
+    once it has looked everything up and sends nothing until `go` is set, so
+    that every event falls inside the measured window. `restore` puts the
+    statuses back."""
 
     def __init__(self, server: dict, focus_channel: str, status_rate: float, typing_rate: float, seconds: float):
         super().__init__(daemon=True)
@@ -684,7 +686,8 @@ class Presence(threading.Thread):
         self.status_rate, self.typing_rate = status_rate, typing_rate
         self.sent = {"status": 0, "typing": 0}
         self.errors = 0
-        self.ready = threading.Event()
+        self.ready, self.go = threading.Event(), threading.Event()
+        self.before: dict[str, str] = {}
 
     api = Traffic.api
 
@@ -715,10 +718,11 @@ class Presence(threading.Thread):
         users = [u["id"] for u in self.api("GET", f"/users?in_team={team['id']}&per_page=200")
                  if u["id"] not in on_screen and not u.get("is_bot")][:150]
         typing_in = [c["id"] for c in chans if c["type"] in "OP" and c["id"] != focus["id"]][:40]
-        before = {s["user_id"]: s["status"] for s in self.api("POST", "/users/status/ids", users)} if users else {}
+        self.before = {s["user_id"]: s["status"] for s in self.api("POST", "/users/status/ids", users)} if users else {}
         self.ready.set()
         if not users or not typing_in:
             return
+        self.go.wait()
         r = random.Random(11)
         jobs: queue.Queue = queue.Queue()
 
@@ -753,7 +757,9 @@ class Presence(threading.Thread):
             jobs.put(None)
         for t in threads:
             t.join(timeout=30)
-        for uid, status in before.items():
+
+    def restore(self) -> None:
+        for uid, status in self.before.items():
             try:
                 self.api("PUT", f"/users/{uid}/status", {"user_id": uid, "status": status})
             except Exception:
@@ -853,10 +859,11 @@ class Session:
         if not self.proc:
             return
         try:
-            self.driver.cmd(f"front {self.proc.pid}")
-            time.sleep(0.3)
-            self.driver.cmd("key q cmd")
-            self.proc.wait(timeout=15)
+            if self.proc.poll() is None:
+                self.driver.cmd(f"front {self.proc.pid}")
+                time.sleep(0.3)
+                self.driver.cmd("key q cmd")
+                self.proc.wait(timeout=15)
         except Exception:
             try:
                 os.killpg(self.proc.pid, signal.SIGTERM)
@@ -885,7 +892,9 @@ class Session:
                  "and check its signed-in.png, then run again.")
 
     def begin(self, scenario: str) -> None:
-        if not scenario.startswith("startup") and self.proc and self.proc.poll() is None:
+        if not scenario.startswith("startup") and self.proc:
+            if self.proc.poll() is not None:
+                sys.exit(f"{self.app.label} exited before {scenario}; see {self.app.profile / 'app.log'}")
             self.require_signed_in(scenario)
         self.scenario = scenario
         print(f"  [{self.app.key}] {scenario}", flush=True)
@@ -895,6 +904,8 @@ class Session:
                 "marker": [0, h + 4, MARK_W, MARK_H], "fps": self.args.fps}
         (self.dir / f"{scenario}.json").write_text(json.dumps(meta))
         self.recorder = Recorder(self.dir / f"{scenario}.mp4", region, self.scale, self.args.fps) if not self.args.no_video else None
+        if MAC:
+            self.driver.cmd("steals")  # those from before are not this scenario's
         self.mark("begin")
 
     def end(self) -> None:
@@ -945,6 +956,17 @@ class Session:
 
 def run_app(app: App, driver, run_dir: Path, server: dict, args) -> None:
     s = Session(app, driver, run_dir, server, args)
+    try:
+        journey(s, app, server, args)
+    finally:
+        # On an error, neither the recording nor the app may run on.
+        if s.recorder:
+            s.recorder.stop()
+        s.quit()
+        s.events.close()
+
+
+def journey(s: Session, app: App, server: dict, args) -> None:
     scen = args.scenarios
     app.prepare(server["url"])
     print(f"{app.label} {app.version}")
@@ -1012,9 +1034,11 @@ def run_app(app: App, driver, run_dir: Path, server: dict, args) -> None:
         presence.start()
         presence.ready.wait(30)
         s.begin("idle-events")
+        presence.go.set()
         presence.join(args.idle + 30)
         s.mark("events-end", status=presence.sent["status"], typing=presence.sent["typing"], errors=presence.errors)
         s.end()
+        presence.restore()
 
     if "switch" in scen:
         targets = ["Firehose", "Markdown Zoo", "Long Reads", "Emoji Storm", "Gallery", "Megathread",
@@ -1023,7 +1047,7 @@ def run_app(app: App, driver, run_dir: Path, server: dict, args) -> None:
         s.begin("switch")
         for rnd in ("first", "again"):
             for t in targets:
-                s.do("key k cmd")
+                s.mark("popup", "key k cmd")
                 s.wait(0.6)
                 s.do(f"type 15 {t}")
                 s.wait(1.2)
@@ -1124,9 +1148,6 @@ def run_app(app: App, driver, run_dir: Path, server: dict, args) -> None:
         s.begin("settle")
         s.wait(args.idle)
         s.end()
-
-    s.quit()
-    s.events.close()
 
 
 # -- Entry -------------------------------------------------------------------
@@ -1262,6 +1283,8 @@ def refuse_running(apps) -> None:
     for app in apps:
         pattern = app.running_pattern() if isinstance(app, Browser) else app.command()[0]
         found = subprocess.run(["pgrep", "-f", pattern], capture_output=True, text=True).stdout.split()
+        # `--app matty=PATH` puts the path in this script's own command line.
+        found = [pid for pid in found if int(pid) != os.getpid()]
         if found:
             sys.exit(f"{app.label} ({pattern}) is already running as pid {', '.join(found)}; quit it first")
 
@@ -1290,6 +1313,7 @@ def setup(args, driver) -> None:
         time.sleep(3)
         got = driver.cmd(f"place {proc.pid} {WIN_X} {WIN_Y} {WIN_W} {WIN_H}").split()
         x, y, w, h = (int(v) for v in got) if got and got[2] != "0" else (WIN_X, WIN_Y, WIN_W, WIN_H)
+        driver.cmd(f"target {proc.pid}")
         driver.cmd(f"front {proc.pid}")
         time.sleep(0.5)
         signed_in_already = wait_signed_in(server, 8)
@@ -1335,7 +1359,8 @@ def setup(args, driver) -> None:
             subprocess.run(["screencapture", "-x", "-R", f"{x},{y},{w},{h}", str(shot)], check=False)
             print(f"{app.label}: check {shot}")
         try:
-            driver.cmd("key q cmd")
+            if proc.poll() is None:
+                driver.cmd("key q cmd")
             proc.wait(timeout=15)
         except Exception:
             os.killpg(proc.pid, signal.SIGTERM)

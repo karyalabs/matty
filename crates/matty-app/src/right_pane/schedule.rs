@@ -9,8 +9,8 @@ use crate::surface::PostHost as _;
 
 impl RightPaneView {
     /// Schedules the reply the composer holds for `at` (ms) and clears it,
-    /// as replying does. Blank text or files still uploading stay in the
-    /// composer.
+    /// as replying does. Blank or too long text, or files still uploading,
+    /// stay in the composer.
     pub(super) fn schedule_reply(&mut self, at: i64, window: &mut Window, cx: &mut Context<Self>) {
         let Some(RightPaneContent::Thread(thread)) = self.content.as_ref() else {
             return;
@@ -21,7 +21,7 @@ impl RightPaneView {
         }
         let text = self.composer.read(cx).value(cx);
         let body: SharedString = text.trim().to_string().into();
-        if body.is_empty() {
+        if body.is_empty() || body.chars().count() > self.max_post_size() {
             return;
         }
         let Some(files) = self.take_files(true, cx) else {

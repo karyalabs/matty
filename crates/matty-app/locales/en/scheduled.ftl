@@ -97,6 +97,7 @@ memo-channel-text = Come back to { $name }
 memo-open-channel = Open channel
 memo-at-time = At a time…
 memo-at-past = Pick a time still ahead.
+memo-full = { $max } reminders are already waiting. Remove one to add another.
 memo-repeat-once = Once
 memo-repeat-weekdays = Every weekday
 memo-repeat-weekly = Every week

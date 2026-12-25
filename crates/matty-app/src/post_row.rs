@@ -14,8 +14,8 @@ use gpui_kit::{
 
 use crate::burn::BurnRequest;
 use crate::channel::{
-    Post, PostKind, PostStatus, copy_prefix, message_density, pin_icon, post_editor, post_markers,
-    post_time, queued, queued_marker, quick_reaction_buttons, reaction_tooltip, save_icon,
+    Post, PostKind, PostStatus, copy_prefix, pin_icon, post_editor, post_markers, post_time,
+    queued, queued_marker, quick_reaction_buttons, reaction_tooltip, save_icon,
 };
 use crate::interactive::Menus;
 use crate::post_menu::{self, Act};
@@ -24,6 +24,7 @@ use crate::style::{
 };
 use crate::surface::{PostEvent, PostHost};
 use crate::t;
+use crate::ui::embed::MessageDensity;
 use crate::ui::menu::MenuItem;
 use crate::ui::{
     attachment::{Attachment, AttachmentStatus},
@@ -90,6 +91,8 @@ pub(crate) struct RowParts<'a> {
     pub author_zone: Option<&'a str>,
     /// A send still in its [`SendGrace`]: drawn as sent.
     pub settling: bool,
+    /// The spacing of the row and its cards.
+    pub density: MessageDensity,
 }
 
 /// How long a send shows as sent before it dims as pending: a server that
@@ -248,7 +251,7 @@ pub(crate) fn post_message<H: PostHost>(
         .continuation(
             parts.continuation && !queued(post, away) && waiting.is_none() && tasks.is_none(),
         )
-        .density(message_density(cx))
+        .density(parts.density)
         .highlight(parts.highlight)
         // A faint tint on the user's own messages (#1645), under any other
         // highlight; continuation rows get it too, so a run reads as one block.
@@ -299,7 +302,8 @@ pub(crate) fn post_message<H: PostHost>(
     if let Some(fold) = folded {
         return row.child(folded_body::<H>(&id, fold, cx));
     }
-    let mut row = row.child(body(view, post, parts.editor, parts.image_width, cx));
+    let look = (parts.image_width, parts.density);
+    let mut row = row.child(body(view, post, parts.editor, look, cx));
     if queued(post, away) {
         // Queued: a clock marks "Will send when back online" (#195).
         row = row.header_child(queued_marker(&theme));
@@ -400,6 +404,7 @@ pub(crate) fn post_message<H: PostHost>(
                 Button::new(element_id::<H>(&id, "join-meeting"))
                     .variant(ButtonVariant::Outline)
                     .size(ButtonSize::Sm)
+                    .aria_label(provider.join_label())
                     .child(
                         style::row(&theme, 1.5)
                             .child(glyph(
@@ -420,7 +425,14 @@ pub(crate) fn post_message<H: PostHost>(
     if let Some((menus, collapsed)) = parts.embeds.filter(|_| !post.embeds.is_empty()) {
         let shown = crate::embeds::shown_embeds(&post.embeds, cx);
         if !shown.is_empty() {
-            row = row.child(embeds(view, post, &shown, menus, collapsed, cx));
+            row = row.child(embeds(
+                view,
+                post,
+                &shown,
+                menus,
+                (collapsed, parts.density),
+                cx,
+            ));
         }
     }
     // While editing, the files are in the edit box, where they can go.
@@ -640,7 +652,7 @@ fn body<H: PostHost>(
     view: &WeakEntity<H>,
     post: &Post,
     editor: Option<&EditBox>,
-    image_width: f32,
+    (image_width, density): (f32, MessageDensity),
     cx: &App,
 ) -> AnyElement {
     let id = &post.id;
@@ -648,7 +660,7 @@ fn body<H: PostHost>(
         return edit_box(view, post, editor, cx);
     }
     if let PostKind::Unsupported(_) = &post.kind {
-        return unsupported_card(view, id, cx).into_any_element();
+        return unsupported_card(view, id, density, cx).into_any_element();
     }
     if post.burn == Some(crate::channel::Burn::Concealed) {
         let (view, reveal) = (view.clone(), id.clone());
@@ -657,6 +669,7 @@ fn body<H: PostHost>(
             element_id::<H>(id, "reveal"),
             &post.author,
             crate::priority::Features::read(cx).burn_on_read,
+            density,
             move |_, cx| {
                 send(
                     &view,
@@ -762,12 +775,13 @@ fn edited_in_text(post: &Post, cx: &App) -> bool {
 fn unsupported_card<H: PostHost>(
     view: &WeakEntity<H>,
     id: &SharedString,
+    density: MessageDensity,
     cx: &App,
 ) -> impl IntoElement + use<H> {
     let theme = UiTheme::read(cx).clone();
     let (view, open) = (view.clone(), id.clone());
     MessageEmbed::new(element_id::<H>(id, "unsupported"))
-        .density(message_density(cx))
+        .density(density)
         .mt(theme.space(1.))
         .body(
             style::col(&theme, 2.)
@@ -796,7 +810,7 @@ fn embeds<H: PostHost>(
     post: &Post,
     shown: &[crate::embeds::Embed],
     menus: &Menus,
-    collapsed: bool,
+    (collapsed, density): (bool, MessageDensity),
     cx: &App,
 ) -> AnyElement {
     // The real id: a choice names its post by it.
@@ -817,6 +831,7 @@ fn embeds<H: PostHost>(
         &id,
         shown,
         collapsed,
+        density,
         Rc::new(move |collapsed, _, cx| {
             with(&toggle_view, cx, |this, cx| {
                 this.collapse_post_previews(toggle_id.clone(), collapsed, cx)
@@ -868,7 +883,7 @@ pub(crate) fn author_status(prefix: &str, post: &Post, cx: &App) -> Option<AnyEl
 }
 
 /// A post's hover toolbar: Dismiss for an ephemeral post; for a sent one
-/// the quick reactions, the emoji picker and the pane's `extra` actions;
+/// the quick reactions, the emoji picker and the buttons the user chose;
 /// then More.
 pub(crate) fn hover_actions<H: PostHost>(
     view: &WeakEntity<H>,

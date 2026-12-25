@@ -9,6 +9,7 @@ mod demo;
 mod evict;
 mod forget;
 mod media;
+mod outbox;
 mod posts;
 mod schema;
 mod sidebar;

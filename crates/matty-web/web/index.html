@@ -97,7 +97,9 @@
         // to mattyKept too, which keeps it in IndexedDB with strict
         // durability; that copy goes back into localStorage before the app
         // starts. Only changed entries are written back, so a launch adds no
-        // localStorage write of its own.
+        // localStorage write of its own. Each change commits at once: left
+        // to commit on its own, one made as the page goes away is dropped,
+        // and the older copy would come back at the next launch.
         window.mattyKept = (() => {
           let opened;
           const store = (mode) => (opened ??= new Promise((resolve, reject) => {
@@ -106,10 +108,14 @@
             request.onsuccess = () => resolve(request.result);
             request.onerror = () => reject(request.error);
           })).then((db) => db.transaction("kept", mode, { durability: "strict" }).objectStore("kept"));
+          const change = (request) => store("readwrite").then((kept) => {
+            request(kept);
+            kept.transaction.commit();
+          });
           const quietly = (promise) => promise.catch((error) => console.warn("mattyKept:", error));
           return {
-            put: (key, value) => { quietly(store("readwrite").then((kept) => kept.put(value, key))); },
-            remove: (key) => { quietly(store("readwrite").then((kept) => kept.delete(key))); },
+            put: (key, value) => { quietly(change((kept) => kept.put(value, key))); },
+            remove: (key) => { quietly(change((kept) => kept.delete(key))); },
             restore: () => quietly(store("readonly").then((kept) => new Promise((resolve, reject) => {
               const request = kept.openCursor();
               request.onsuccess = () => {
