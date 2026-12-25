@@ -404,6 +404,17 @@ impl Session {
         self.sync.send(command);
     }
 
+    /// Takes in what a test makes the engine report.
+    #[cfg(test)]
+    pub fn apply(&self, change: ChangeSet) -> Vec<CoreEvent> {
+        lock(&self.state).apply(vec![change])
+    }
+
+    #[cfg(test)]
+    pub fn team(&self) -> String {
+        lock(&self.state).team.clone()
+    }
+
     pub fn show_team(&self, team_id: String) {
         lock(&self.state).show_team(team_id);
         self.send(Command::ShowCache);
@@ -1345,6 +1356,8 @@ impl State {
                             self.needs_mfa = true;
                         }
                         Connection::Loading => self.needs_mfa = false,
+                        // Some may have come while the phone was away.
+                        Connection::Resynced => self.ask_mentions(),
                         _ => {}
                     }
                     connection = true;

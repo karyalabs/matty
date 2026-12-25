@@ -779,4 +779,5 @@ fn the_user_changes_their_status_and_name() {
     );
 }
 
+mod reports;
 mod signing_in;
