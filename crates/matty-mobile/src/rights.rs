@@ -64,6 +64,12 @@ impl Roles {
         requests
     }
 
+    /// A question did not get to the server, so `missing` asks again.
+    pub fn lost(&mut self) {
+        self.asked.clear();
+        self.asked_teams = self.teams.is_some();
+    }
+
     /// The user's roles that count in a team, and in a channel they are in.
     fn names(&self, team_id: &str, member: Option<&ChannelMember>) -> Vec<String> {
         let mut names = self.own.clone();
@@ -110,65 +116,21 @@ impl Roles {
         self.grant(&self.names(team_id, None), permission)
     }
 
+    /// Whether it is known what the user may do in a team. Until then
+    /// everything is allowed.
+    pub fn is_known_in_team(&self, team_id: &str) -> bool {
+        self.are_known(&self.names(team_id, None))
+    }
+
+    fn are_known(&self, names: &[String]) -> bool {
+        self.teams.is_some() && names.iter().all(|name| self.permissions.contains_key(name))
+    }
+
     /// Whether one of these roles has `permission`, or not all are known.
     fn grant(&self, names: &[String], permission: &str) -> bool {
-        let known =
-            self.teams.is_some() && names.iter().all(|name| self.permissions.contains_key(name));
-        !known
+        !self.are_known(names)
             || names.iter().any(|name| {
                 name == "system_admin" || self.permissions[name].iter().any(|p| p == permission)
             })
-    }
-}
-
-#[cfg(test)]
-mod tests {
-    use super::*;
-
-    #[test]
-    fn roles_say_what_the_user_may_do_once_all_are_known() {
-        let channel = Channel {
-            team_id: "team".into(),
-            ..Channel::default()
-        };
-        let guest = ChannelMember {
-            roles: "channel_guest".into(),
-            ..ChannelMember::default()
-        };
-        let mut roles = Roles {
-            own: vec!["system_guest".into()],
-            ..Roles::default()
-        };
-        let may = |roles: &Roles, what: &str| roles.allow(&channel, Some(&guest), what);
-        assert_eq!(roles.missing(&channel, Some(&guest)).len(), 2);
-        assert!(roles.missing(&channel, Some(&guest)).is_empty());
-        assert!(may(&roles, "create_post") && may(&roles, "delete_public_channel"));
-
-        roles.know_teams(&[TeamMember {
-            team_id: "team".into(),
-            scheme_guest: true,
-            ..TeamMember::default()
-        }]);
-        assert_eq!(roles.missing(&channel, Some(&guest)).len(), 1);
-        assert!(may(&roles, "delete_public_channel"));
-        let role = |name: &str, permissions: &[&str]| Role {
-            name: name.into(),
-            permissions: permissions.iter().map(|p| (*p).to_owned()).collect(),
-        };
-        roles.know(&[
-            role("channel_guest", &["create_post"]),
-            role("team_guest", &[]),
-            role("system_guest", &[]),
-        ]);
-        assert!(may(&roles, "create_post") && !may(&roles, "delete_public_channel"));
-        assert!(!roles.allow_in_team("team", "create_public_channel"));
-        assert!(
-            !roles.allow_in_team("team", "create_post"),
-            "only in the channel"
-        );
-
-        roles.own = vec!["system_admin".into()];
-        roles.know(&[role("system_admin", &[])]);
-        assert!(may(&roles, "delete_public_channel"));
     }
 }

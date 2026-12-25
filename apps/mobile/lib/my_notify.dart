@@ -33,7 +33,7 @@ class _MyNotifyScreenState extends State<MyNotifyScreen> {
   Widget build(BuildContext context) {
     final me = Core.of(context).me!;
     final notify = me.notify;
-    return Scaffold(
+    return Screen(
       appBar: AppBar(titleSpacing: 0, title: const Text('Notifications'), bottom: const BarLine()),
       body: ListView(
         keyboardDismissBehavior: .onDrag,

@@ -45,7 +45,9 @@ use crate::profile::{AdminRole, AuthorTag, UserProfile};
 use crate::remote_images::RemoteImages;
 use crate::right_pane::{FoundFile, ListedPost, SearchHints, SearchModel, ThreadModel};
 use crate::settings::{NameFormat, SavedAccount};
-use crate::sidebar::{Category, CategoryKind, ChannelKind, ChannelRow, DEFAULT_CHANNEL, Presence};
+use crate::sidebar::{
+    Category, CategoryKind, ChannelKind, ChannelRow, DEFAULT_CHANNEL, Presence, Sorting,
+};
 use crate::team_members::TeamPerson;
 use crate::team_settings::TeamSettings;
 use crate::teams::TeamRights;
@@ -811,10 +813,7 @@ impl Arrival {
                 message: post.message.clone(),
                 preview: notification_preview(&post.message, post.file_ids.len()),
                 system: post.kind.starts_with("system_") && !added(post, me),
-                from_webhook: post
-                    .props
-                    .get("from_webhook")
-                    .is_some_and(|value| value.as_str() == Some("true")),
+                from_webhook: matty_sync::authors::from_webhook(post),
                 from_bot: post.props.get("from_bot").is_some_and(truthy),
                 silent: post
                     .props
@@ -839,7 +838,7 @@ impl Arrival {
                 post.kind.as_str(),
                 "system_join_channel" | "system_add_to_channel"
             ) && !added(post, me),
-            auto_reply: post.kind == "system_auto_responder"
+            auto_reply: post.kind == matty_sync::authors::AUTO_REPLY
                 || post.props.contains_key(crate::dnd::AUTO_REPLY_PROP)
                 || post.props.get("from_auto_responder").is_some_and(truthy),
         }
@@ -3010,6 +3009,7 @@ impl Live {
         self.show_listing(Listing::Mentions {
             team_id,
             terms: self.prefs.keys.search_terms(),
+            page: 0,
         });
     }
 
@@ -4119,12 +4119,12 @@ impl Live {
     /// the name the sidebar shows; or as the user placed them (`manual`).
     fn sorted<'a>(&self, section: &'a SidebarSection) -> Vec<&'a SidebarChannel> {
         let mut channels: Vec<&SidebarChannel> = section.channels.iter().collect();
-        match effective_sorting(section) {
-            "recent" => channels.sort_by_key(|channel| Reverse(channel.active_at)),
-            "alpha" => {
+        match Sorting::of(section) {
+            Sorting::Recent => channels.sort_by_key(|channel| Reverse(channel.active_at)),
+            Sorting::Alphabetical => {
                 channels.sort_by_cached_key(|channel| self.sidebar_name(channel).to_lowercase())
             }
-            _ => {}
+            Sorting::Manual => {}
         }
         channels
     }
@@ -4840,7 +4840,7 @@ impl Live {
                 self.my_groups = groups
                     .iter()
                     .filter(|group| {
-                        mine.contains(&group.id) && !group.name.is_empty() && group.delete_at == 0
+                        mine.contains(&group.id) && matty_sync::groups::is_mentionable(group)
                     })
                     .map(|group| group.name.clone())
                     .collect();
@@ -4909,7 +4909,7 @@ impl Live {
                     update.upload = Some((upload_id.as_str().into(), status));
                 }
             }
-            ChangeSet::Suggested { term, users } => {
+            ChangeSet::Suggested { term, users, .. } => {
                 update.suggested = Some((term.clone(), self.active_profiles(users)));
             }
             ChangeSet::Draft {
@@ -4934,6 +4934,7 @@ impl Live {
                 more,
                 files,
                 archived,
+                ..
             } => {
                 // Results from an archived channel open it to read, as
                 // Browse's do (#965).
@@ -6079,7 +6080,7 @@ impl Live {
                     Category::new(section.id.clone(), section.display_name.clone(), rows);
                 category.collapsed = section.collapsed;
                 category.kind = CategoryKind::from_server(&section.kind);
-                category.sorting = crate::sidebar::Sorting::from_server(effective_sorting(section));
+                category.sorting = Sorting::of(section);
                 category.muted = section.muted;
                 category
             })
@@ -6244,7 +6245,7 @@ pub async fn check_server(url: String) -> Result<(ServerCapabilities, Option<Arc
                     content_type,
                     ..
                 }) => image_format(&bytes, content_type.as_deref().unwrap_or_default())
-                    .map(|format| Arc::new(Image::from_bytes(format, bytes))),
+                    .map(|format| Arc::new(Image::from_bytes(format, bytes.into()))),
                 _ => None,
             },
             None => None,
@@ -6618,17 +6619,6 @@ fn sign_in_error(url: &str, with: SignInWith, error: &ApiError) -> SignInFailure
     SignInFailure::Message(message.into())
 }
 
-/// The sorting a category's channels follow. The server's default (an
-/// empty `sorting`) reads as the web app reads it: newest first for direct
-/// messages, A to Z for every other category.
-fn effective_sorting(section: &SidebarSection) -> &str {
-    match section.sorting.as_str() {
-        "" if section.kind == "direct_messages" => "recent",
-        "" => "alpha",
-        sorting => sorting,
-    }
-}
-
 /// An archived channel's row, to open it and read from Browse or search.
 fn archived_row(channel: &Channel) -> ChannelRow {
     let kind = if channel.kind == "P" {
@@ -6792,7 +6782,7 @@ pub(crate) mod tests {
             ChangeSet::Roles(roles.into())
         }
 
-        pub(super) fn stats(channel_id: &str, members: i64, pinned: i64) -> ChangeSet {
+        pub(crate) fn stats(channel_id: &str, members: i64, pinned: i64) -> ChangeSet {
             ChangeSet::Stats(Arc::new(ChannelStats {
                 channel_id: channel_id.into(),
                 member_count: members,
@@ -6826,7 +6816,7 @@ pub(crate) mod tests {
             ChangeSet::Image {
                 file_id: file_id.into(),
                 size,
-                bytes: Arc::from(bytes),
+                bytes: bytes.to_vec().into(),
                 content_type: "image/png".into(),
             }
         }
@@ -7713,11 +7703,11 @@ pub(crate) mod tests {
             let categories = live.categories(&[section]);
             assert_eq!(
                 categories[0].sorting,
-                crate::sidebar::Sorting::from_server(if sorting.is_empty() {
-                    "recent"
-                } else {
-                    sorting
-                })
+                match sorting {
+                    "alpha" => Sorting::Alphabetical,
+                    "manual" => Sorting::Manual,
+                    _ => Sorting::Recent,
+                }
             );
             categories[0]
                 .rows
@@ -7976,6 +7966,22 @@ pub(crate) mod tests {
         let update = live.apply(&change::users([bare]));
         assert_eq!(update.notify_props, None);
         assert!(live.prefs.keys.mentioned("the deploy is out"));
+    }
+
+    #[test]
+    fn only_groups_that_can_be_mentioned_are_mention_keys() {
+        let mut live = live();
+        let group = |name: &str, allow_reference: bool| matty_api::models::Group {
+            id: name.into(),
+            name: name.into(),
+            allow_reference,
+            ..Default::default()
+        };
+        live.apply(&ChangeSet::Groups {
+            groups: vec![group("design-team", true), group("payroll", false)].into(),
+            mine: vec!["design-team".to_owned(), "payroll".to_owned()].into(),
+        });
+        assert_eq!(live.prefs.keys.groups, ["design-team"]);
     }
 
     #[test]
@@ -10735,7 +10741,7 @@ pub(crate) mod tests {
         assert!(live.remote_images.asked("https://example.com/og.png"));
         let update = live.apply(&ChangeSet::RemoteImage {
             url: "https://example.com/og.png".into(),
-            bytes: Arc::from(&b"\x89PNG\r\n\x1a\n"[..]),
+            bytes: (&b"\x89PNG\r\n\x1a\n"[..]).into(),
             content_type: "image/png".into(),
         });
         let updated = patched(update);
@@ -10794,7 +10800,7 @@ pub(crate) mod tests {
             picture: matty_sync::Picture::Avatar,
             id: user_id.into(),
             version: 5,
-            image: image.map(|bytes| (Arc::from(bytes), "image/png".to_owned())),
+            image: image.map(|bytes| (bytes.to_vec().into(), "image/png".to_owned())),
         };
         let update = live.apply(&answer("ada", Some(b"\x89PNG\r\n\x1a\nface")));
         assert!(update.avatars, "the windows redraw");
@@ -10805,7 +10811,7 @@ pub(crate) mod tests {
             picture: matty_sync::Picture::Avatar,
             id: "eve".into(),
             version: 5,
-            image: Some((Arc::from(&b"<html>"[..]), "text/html".to_owned())),
+            image: Some(((&b"<html>"[..]).into(), "text/html".to_owned())),
         };
         assert!(!live.apply(&page).avatars);
         assert!(avatars.image("bob").is_none());
@@ -10827,7 +10833,7 @@ pub(crate) mod tests {
         assert_eq!(live.custom_emoji.id("shipit").as_deref(), Some("e1"));
         assert!(!live.custom_emoji.contains("tada"));
         let png = Some((
-            Arc::from(&b"\x89PNG\r\n\x1a\nimg"[..]),
+            (&b"\x89PNG\r\n\x1a\nimg"[..]).into(),
             "image/png".to_owned(),
         ));
         let landed = |picture, id: &str| ChangeSet::Picture {
@@ -10938,7 +10944,7 @@ pub(crate) mod tests {
         let update = live.apply(&ChangeSet::Image {
             file_id: "f1".into(),
             size: ImageSize::Preview,
-            bytes: Arc::from(&b"\x89PNG...."[..]),
+            bytes: (&b"\x89PNG...."[..]).into(),
             content_type: "image/jpeg".into(),
         });
         let (id, image) = update.full_image.unwrap();

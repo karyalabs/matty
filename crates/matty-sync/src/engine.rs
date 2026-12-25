@@ -7,6 +7,7 @@ use std::sync::Arc;
 use std::time::Duration;
 use web_time::Instant;
 
+use bytes::Bytes;
 use matty_api::capabilities::CollapsedThreads;
 use matty_api::models::{
     ChannelStats, Draft, Post, PostChange, Preference, Reaction, SidebarCategory, User,
@@ -20,6 +21,7 @@ use rusqlite::Connection as Db;
 use tokio::sync::mpsc;
 use tokio::task::JoinHandle;
 
+use crate::acknowledgements::acknowledged;
 use crate::change::{
     Answered, ChangeSet, CommandError, Connection, DownloadState, ImageSize, POSTS_WINDOW, Picture,
     UploadState,
@@ -401,6 +403,14 @@ pub enum Command {
         /// Muted or not.
         muted: bool,
     },
+    /// Closes or opens a category, as clicking its header does in the web app;
+    /// [`ChangeSet::Sidebar`](crate::ChangeSet::Sidebar) follows.
+    CollapseCategory {
+        /// The category.
+        category_id: String,
+        /// Closed or open.
+        collapsed: bool,
+    },
     /// Puts a category at `index` in its team's sidebar, as dragging its
     /// header does; [`ChangeSet::Sidebar`](crate::ChangeSet::Sidebar)
     /// follows.
@@ -498,7 +508,7 @@ pub enum Command {
         /// The file name the server stores.
         file_name: String,
         /// The contents.
-        bytes: Vec<u8>,
+        contents: matty_api::Contents,
     },
     /// Fetches one of a file's images, from the media cache or the server;
     /// [`ChangeSet::Image`](crate::ChangeSet::Image) answers. A file
@@ -526,6 +536,13 @@ pub enum Command {
     /// [`ChangeSet::RemoteImage`]: crate::ChangeSet::RemoteImage
     /// [`ChangeSet::RemoteImageMissing`]: crate::ChangeSet::RemoteImageMissing
     LoadRemoteImage {
+        /// The image's URL.
+        url: String,
+    },
+    /// The same for an image that shows without being asked for, from an
+    /// address whoever posts chooses, such as a webhook's icon: without the
+    /// proxy, never from this device or its own network.
+    LoadPublicImage {
         /// The image's URL.
         url: String,
     },
@@ -747,6 +764,19 @@ impl Dirty {
     }
 }
 
+/// An image asked for before the account loaded.
+enum WaitingImage {
+    /// An attached one.
+    File(String, ImageSize),
+    /// One from elsewhere on the web.
+    Outside {
+        /// Its address.
+        url: String,
+        /// Only from a public address.
+        public_only: bool,
+    },
+}
+
 /// The signed-in session the engine loads with.
 struct Session {
     client: Client,
@@ -763,7 +793,7 @@ struct Session {
     prefetch: Option<String>,
     /// Images asked for before the account loaded; they are fetched once
     /// it has. Dropping them left those tiles blank for the whole run (#881).
-    waiting_images: Vec<(String, ImageSize)>,
+    waiting_images: Vec<WaitingImage>,
     load: JoinHandle<()>,
     /// How many times in a row the account has failed to load.
     load_failures: u32,
@@ -1896,18 +1926,21 @@ impl Engine {
                     upload_id,
                     channel_id,
                     file_name,
-                    bytes,
+                    contents,
                 } => uploads.push(matty_api::Upload {
                     channel_id,
                     client_id: upload_id,
                     file_name,
-                    bytes,
+                    contents,
                 }),
                 Command::LoadImage { file_id, size } => {
                     images.push((file_id, size));
                 }
                 Command::LoadRemoteImage { url } => {
-                    remote_images.push(url);
+                    remote_images.push((url, false));
+                }
+                Command::LoadPublicImage { url } => {
+                    remote_images.push((url, true));
                 }
                 Command::LoadPicture {
                     picture,
@@ -2030,6 +2063,23 @@ impl Engine {
                         writes.push(category_write(self.me.as_deref(), category));
                     }
                 }
+                Command::CollapseCategory {
+                    category_id,
+                    collapsed,
+                } => {
+                    if let Some(mut category) = sidebar::category(&tx, &category_id)?
+                        && let Some(order) = sidebar::category_sort_order(&tx, &category_id)?
+                    {
+                        // Kept here at once, so that closing one and opening it
+                        // again does not wait for the server.
+                        category.collapsed = collapsed;
+                        sidebar::upsert_category(&tx, &category.team_id, &category, order)?;
+                        dirty.teams.insert(category.team_id.clone());
+                        if connected(self.session.as_ref()) {
+                            writes.push(category_write(self.me.as_deref(), category));
+                        }
+                    }
+                }
                 Command::PlaceCategory { category_id, index } => {
                     if let Some(category) = sidebar::category(&tx, &category_id)? {
                         let mut order = sidebar::category_order(&tx, &category.team_id)?;
@@ -2143,6 +2193,10 @@ impl Engine {
                 Command::LoadListing(listing) => {
                     if connected(self.session.as_ref()) {
                         writes.push(Write::Listing(listing));
+                    } else if listing.is_later_page() && !self.demo {
+                        dirty.failed(CommandError::Offline {
+                            action: "load recent mentions",
+                        });
                     } else {
                         dirty.direct.push(cached_listing(&tx, listing)?);
                     }
@@ -2308,8 +2362,8 @@ impl Engine {
         for (file_id, size) in images {
             self.image(file_id, size, dirty);
         }
-        for url in remote_images {
-            self.remote_image(url, dirty);
+        for (url, public_only) in remote_images {
+            self.remote_image(url, public_only, dirty);
         }
         for (picture, id, version) in pictures {
             self.picture(picture, id, version, dirty);
@@ -2676,7 +2730,7 @@ impl Engine {
             dirty.direct.push(ChangeSet::Image {
                 file_id,
                 size,
-                bytes: Arc::from(cached.bytes),
+                bytes: cached.bytes.into(),
                 content_type: cached.content_type,
             });
             return;
@@ -2685,7 +2739,9 @@ impl Engine {
             return;
         };
         if session.user_id.is_empty() {
-            session.waiting_images.push((file_id, size));
+            session
+                .waiting_images
+                .push(WaitingImage::File(file_id, size));
             return;
         }
         if !self.fetching.insert(key) {
@@ -2868,14 +2924,22 @@ impl Engine {
 
     /// Answers from the media cache, or fetches an outside image; it comes
     /// back as [`Loaded::RemoteImage`].
-    fn remote_image(&mut self, url: String, dirty: &mut Dirty) {
+    fn remote_image(&mut self, url: String, public_only: bool, dirty: &mut Dirty) {
         let key = matty_store::media::remote_key(&url);
         if let Some(cached) = self.cached_media(&key) {
             dirty.direct.push(ChangeSet::RemoteImage {
                 url,
-                bytes: Arc::from(cached.bytes),
+                bytes: cached.bytes.into(),
                 content_type: cached.content_type,
             });
+            return;
+        }
+        if let Some(session) = self.session.as_mut()
+            && session.user_id.is_empty()
+        {
+            session
+                .waiting_images
+                .push(WaitingImage::Outside { url, public_only });
             return;
         }
         let Some((client, _)) = self.ask_once(key) else {
@@ -2891,7 +2955,12 @@ impl Engine {
             // hosts (S3 buckets behind Figma's previews, #756) serve images
             // untyped; the app reads the format from the bytes and drops
             // what isn't one.
-            let image = (client.remote_image(&url, proxy).await)
+            let fetched = if public_only {
+                client.remote_public_image(&url, proxy).await
+            } else {
+                client.remote_image(&url, proxy).await
+            };
+            let image = fetched
                 .inspect_err(|error| tracing::debug!(%error, proxy, "no outside image"))
                 .ok()
                 .and_then(|fetched| fresh(fetched, "application/octet-stream"))
@@ -2922,7 +2991,7 @@ impl Engine {
                 picture,
                 id,
                 version,
-                image: Some((Arc::from(cached.bytes), cached.content_type)),
+                image: Some((cached.bytes.into(), cached.content_type)),
             });
             return;
         }
@@ -3508,8 +3577,13 @@ impl Engine {
                     .as_mut()
                     .map(|s| std::mem::take(&mut s.waiting_images))
                     .unwrap_or_default();
-                for (file_id, size) in waiting {
-                    self.image(file_id, size, dirty);
+                for image in waiting {
+                    match image {
+                        WaitingImage::File(file_id, size) => self.image(file_id, size, dirty),
+                        WaitingImage::Outside { url, public_only } => {
+                            self.remote_image(url, public_only, dirty);
+                        }
+                    }
                 }
             }
             Loaded::Team {
@@ -3826,7 +3900,7 @@ impl Engine {
                     dirty.direct.push(ChangeSet::Image {
                         file_id,
                         size,
-                        bytes: Arc::from(bytes),
+                        bytes,
                         content_type,
                     });
                 } else {
@@ -3846,7 +3920,7 @@ impl Engine {
                     self.keep_media(&key, &bytes, &content_type);
                     dirty.direct.push(ChangeSet::RemoteImage {
                         url,
-                        bytes: Arc::from(bytes),
+                        bytes,
                         content_type,
                     });
                 } else {
@@ -3868,17 +3942,27 @@ impl Engine {
                     picture,
                     id,
                     version,
-                    image: image.map(|(bytes, content_type)| (Arc::from(bytes), content_type)),
+                    image,
                 });
             }
-            Loaded::Suggested { term, users } => {
+            Loaded::Suggested {
+                channel_id,
+                term,
+                users,
+                members,
+            } => {
                 self.store_users(&users)?;
                 self.sent_users.extend(users.iter().map(|u| u.id.clone()));
                 let users: Arc<[User]> = Arc::from(users);
                 if !users.is_empty() {
                     dirty.direct.push(ChangeSet::Users(users.clone()));
                 }
-                dirty.direct.push(ChangeSet::Suggested { term, users });
+                dirty.direct.push(ChangeSet::Suggested {
+                    channel_id,
+                    term,
+                    users,
+                    members,
+                });
             }
             Loaded::Bookmarks(loaded) => {
                 let tx = self.store.write()?;
@@ -4795,6 +4879,9 @@ impl Engine {
                     ids.extend(posts.iter().flat_map(quoted_authors));
                     // A reaction's tooltip names everyone who reacted.
                     ids.extend(posts.iter().flat_map(reactors));
+                    // So does who acknowledged one.
+                    let acks = posts.iter().flat_map(acknowledged);
+                    ids.extend(acks.map(|ack| ack.user_id.clone()));
                 }
                 // A channel's intro names who made it.
                 ChangeSet::Channel { channel, .. } if !channel.creator_id.is_empty() => {
@@ -5123,7 +5210,11 @@ fn cached_listing(conn: &Db, listing: Listing) -> Result<ChangeSet, StoreError> 
                 .collect()
         }
         Listing::Pinned { channel_id } => posts::pinned(conn, channel_id)?,
-        Listing::Mentions { team_id, terms } => {
+        Listing::Mentions {
+            team_id,
+            terms,
+            page,
+        } => {
             let mut words = Vec::new();
             for (at, part) in terms.split('"').enumerate() {
                 match at % 2 {
@@ -5131,7 +5222,13 @@ fn cached_listing(conn: &Db, listing: Listing) -> Result<ChangeSet, StoreError> 
                     _ => words.push(part),
                 }
             }
-            crate::search_terms::mentioning(conn, team_id, &words, CACHED_MENTIONS)?
+            crate::search_terms::mentioning(
+                conn,
+                team_id,
+                &words,
+                *page as usize * CACHED_MENTIONS,
+                CACHED_MENTIONS,
+            )?
         }
         Listing::Unreads {
             channel_ids,
@@ -5356,7 +5453,7 @@ fn days(word: &str, offset: i32) -> Option<std::ops::Range<i64>> {
 
 /// How many recent mentions the cache lists, as a page of the server's
 /// search would.
-const CACHED_MENTIONS: usize = 60;
+const CACHED_MENTIONS: usize = crate::LISTING_PAGE as usize;
 
 /// The unread digest from the cache: channel by channel, in the digest's
 /// order, the first few posts after the user last viewed each one, oldest
@@ -5606,7 +5703,7 @@ pub(crate) fn link_previews(enabled: bool, preferences: &[Preference]) -> bool {
 
 /// What came back, with its type or `untyped`; nothing when the cached copy
 /// is still current.
-fn fresh(fetched: Fetched, untyped: &str) -> Option<(Vec<u8>, String)> {
+fn fresh(fetched: Fetched, untyped: &str) -> Option<(Bytes, String)> {
     match fetched {
         Fetched::Fresh {
             bytes,
@@ -6488,6 +6585,7 @@ mod tests {
         let mentions = Listing::Mentions {
             team_id: "t1".into(),
             terms: keys.search_terms(),
+            page: 0,
         };
         let ChangeSet::Listing { posts, .. } = cached_listing(store.conn(), mentions).unwrap()
         else {

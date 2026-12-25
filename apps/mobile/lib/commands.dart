@@ -8,9 +8,7 @@ import 'lists.dart';
 import 'sign_in.dart';
 import 'src/rust/api/commands.dart' as rust;
 import 'src/rust/api/rows.dart';
-
-/// The most commands that show without scrolling.
-const _whole = 5;
+import 'suggestions.dart';
 
 /// The slash commands of a channel or a thread: those to choose from while one
 /// is typed, and the one the server runs.
@@ -58,7 +56,7 @@ class Commands extends ChangeNotifier {
     switch (event) {
       case CoreEvent_Commands(:final channelId, :final rootId)
           when channelId == _channel.id && rootId == _rootId && event.text == _text:
-        rows = _joined(event.rows);
+        rows = joined(rows, event.rows, (row) => row.line);
         notifyListeners();
       case CoreEvent_CommandRan(:final channelId, :final rootId)
           when channelId == _channel.id && rootId == _rootId && running:
@@ -71,26 +69,23 @@ class Commands extends ChangeNotifier {
     }
   }
 
-  /// Those the server adds go where they move none that is already there: above
-  /// them while there is room, and the rest below.
-  List<rust.CommandRow> _joined(List<rust.CommandRow> now) {
-    final before = {for (final row in rows) row.line};
-    final kept = now.where((row) => before.contains(row.line));
-    final added = now.where((row) => !before.contains(row.line));
-    final room = (_whole - kept.length).clamp(0, _whole);
-    return [...added.take(room), ...kept, ...added.skip(room)];
-  }
-
   /// Does what a line says: a message goes to [post], and a command runs.
-  /// False when it has to stay in the box until the server has taken it.
-  bool send(BuildContext context, String text, ValueChanged<String> post) {
+  /// False when it has to stay in the box, for now or until the server has
+  /// taken it.
+  bool send(BuildContext context, String text, bool Function(String text) post) {
     void open(Widget screen) =>
         unawaited(Navigator.push(context, MaterialPageRoute<void>(builder: (_) => screen)));
-    final step = rust.sendLine(channelId: _channel.id, rootId: _rootId, text: text);
+    final step = rust.sendLine(
+      account: _core.account,
+      channelId: _channel.id,
+      rootId: _rootId,
+      text: text,
+    );
     if (step case rust.SendStep_Message(:final text)) {
-      post(text);
-      return true;
+      return post(text);
     }
+    // The session ended just now.
+    if (step == null) return false;
     if (step is rust.SendStep_Wait) {
       _line = text.trim();
       running = true;
@@ -129,65 +124,19 @@ class Commands extends ChangeNotifier {
   }
 }
 
-/// The commands to choose from, over the messages and right above the box.
+/// The commands to choose from.
 class const CommandList(
   final List<rust.CommandRow> rows, {
   super.key,
   required final ValueChanged<String> onPick,
 }) extends StatelessWidget {
   @override
-  Widget build(BuildContext context) {
-    if (rows.isEmpty) return const SizedBox.shrink();
-    final colors = ColorScheme.of(context);
-    final text = TextTheme.of(context);
-    final quiet = text.bodySmall!.copyWith(color: colors.onSurfaceVariant);
-    // All as high as one with two lines, so they stay where they are.
-    final height = 12 + MediaQuery.textScalerOf(context).scale(40);
-    return ConstrainedBox(
-      constraints: BoxConstraints(maxHeight: height * _whole + 1),
-      child: Material(
-        color: colors.surface,
-        shape: Border(top: BorderSide(color: colors.outlineVariant)),
-        child: ListView.builder(
-          // Another list starts at its top.
-          key: ValueKey(rows.first.line),
-          shrinkWrap: true,
-          padding: .zero,
-          itemExtent: height,
-          itemCount: rows.length,
-          itemBuilder: (context, index) {
-            final rust.CommandRow(:line, :hint, :description) = rows[index];
-            return MergeSemantics(
-              child: Semantics(
-                button: true,
-                child: InkWell(
-                  onTap: () => onPick(line),
-                  child: Padding(
-                    padding: const .symmetric(horizontal: 16),
-                    child: Column(
-                      mainAxisAlignment: .center,
-                      crossAxisAlignment: .start,
-                      children: [
-                        Text.rich(
-                          TextSpan(
-                            text: line,
-                            children: [if (hint.isNotEmpty) TextSpan(text: ' $hint', style: quiet)],
-                          ),
-                          maxLines: 1,
-                          overflow: .ellipsis,
-                          style: text.bodyLarge,
-                        ),
-                        if (description.isNotEmpty)
-                          Text(description, maxLines: 1, overflow: .ellipsis, style: quiet),
-                      ],
-                    ),
-                  ),
-                ),
-              ),
-            );
-          },
-        ),
-      ),
-    );
-  }
+  Widget build(BuildContext context) => ChoiceList(
+    count: rows.length,
+    first: rows.firstOrNull?.line,
+    itemBuilder: (context, index) {
+      final rust.CommandRow(:line, :hint, :description) = rows[index];
+      return ChoiceRow(title: line, hint: hint, detail: description, onTap: () => onPick(line));
+    },
+  );
 }

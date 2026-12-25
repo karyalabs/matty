@@ -13,6 +13,7 @@ import 'message.dart';
 import 'parts.dart';
 import 'src/rust/api/actions.dart' as rust;
 import 'src/rust/api/rows.dart';
+import 'src/rust/api/search.dart';
 
 /// How long a list may take before its screen opens without it.
 const _patience = Duration(milliseconds: 400);
@@ -82,7 +83,7 @@ class _BrowseScreenState extends State<BrowseScreen> with Waits {
             '${row.channel.name} ${row.channel.purpose}'.toLowerCase().contains(_filter))
           row,
     ];
-    return Scaffold(
+    return Screen(
       appBar: AppBar(
         titleSpacing: 0,
         title: const Text('Browse channels'),
@@ -211,7 +212,7 @@ class const CreateChannelScreen({super.key}) extends StatefulWidget {
   State<CreateChannelScreen> createState() => _CreateChannelScreenState();
 }
 
-class _CreateChannelScreenState extends State<CreateChannelScreen> {
+class _CreateChannelScreenState extends State<CreateChannelScreen> with ForAccount {
   final _name = TextEditingController();
   final _purpose = TextEditingController();
   late final StreamSubscription<ChannelRow> _opened;
@@ -242,12 +243,18 @@ class _CreateChannelScreenState extends State<CreateChannelScreen> {
   void _create() {
     if (_creating || _name.text.trim().isEmpty) return;
     ScaffoldMessenger.of(context).removeCurrentSnackBar();
-    rust.createChannel(name: _name.text, purpose: _purpose.text, private: _private);
+    if (!mayGo('Create it again.')) return;
+    rust.createChannel(
+      account: account,
+      name: _name.text,
+      purpose: _purpose.text,
+      private: _private,
+    );
     setState(() => _creating = true);
   }
 
   @override
-  Widget build(BuildContext context) => Scaffold(
+  Widget build(BuildContext context) => Screen(
     appBar: AppBar(
       titleSpacing: 0,
       title: const Text('Create channel'),
@@ -361,7 +368,7 @@ class const ChannelDetails(final ChannelRow channel, {super.key}) extends Statel
         }),
       ),
     ];
-    return Scaffold(
+    return Screen(
       appBar: AppBar(
         titleSpacing: 0,
         title: const Text('Details'),
@@ -417,6 +424,18 @@ class const ChannelDetails(final ChannelRow channel, {super.key}) extends Statel
               onTap: () => openChannelNotify(context, row),
             ),
           ],
+          // A group message has no name to search in.
+          if (row.kind != .group)
+            _More(
+              icon: LucideIcons.search,
+              title: 'Search messages and files',
+              onTap: () => Navigator.push(
+                context,
+                MaterialPageRoute<void>(
+                  builder: (_) => SearchScreen(searchInChannel(channelId: row.id), run: false),
+                ),
+              ),
+            ),
           _More(
             icon: LucideIcons.pin,
             title: 'Pinned messages',
@@ -524,7 +543,7 @@ class const EditChannelScreen(final ChannelRow channel, {super.key}) extends Sta
   State<EditChannelScreen> createState() => _EditChannelScreenState();
 }
 
-class _EditChannelScreenState extends State<EditChannelScreen> {
+class _EditChannelScreenState extends State<EditChannelScreen> with ForAccount {
   late final _name = TextEditingController(text: widget.channel.name);
   late final _purpose = TextEditingController(text: widget.channel.purpose);
   late final _header = TextEditingController(
@@ -564,13 +583,13 @@ class _EditChannelScreenState extends State<EditChannelScreen> {
     // What was wrong the last time.
     ScaffoldMessenger.of(context).removeCurrentSnackBar();
     if (!_isSaved(core)) {
-      unawaited(
-        rust.changeChannel(
-          channelId: widget.channel.id,
-          name: _name.text,
-          purpose: _purpose.text,
-          header: _header.text,
-        ),
+      if (!mayGo('Change it again.')) return;
+      rust.changeChannel(
+        account: account,
+        channelId: widget.channel.id,
+        name: _name.text,
+        purpose: _purpose.text,
+        header: _header.text,
       );
       setState(() => _saving = true);
       await core.until(() => !mounted || !_saving || _isSaved(core), const Duration(seconds: 30));
@@ -584,7 +603,7 @@ class _EditChannelScreenState extends State<EditChannelScreen> {
   }
 
   @override
-  Widget build(BuildContext context) => Scaffold(
+  Widget build(BuildContext context) => Screen(
     appBar: AppBar(
       titleSpacing: 0,
       title: const Text('Edit channel'),
@@ -654,7 +673,7 @@ class _MembersScreenState extends State<MembersScreen> with Waits {
   }
 
   @override
-  Widget build(BuildContext context) => Scaffold(
+  Widget build(BuildContext context) => Screen(
     appBar: AppBar(
       titleSpacing: 0,
       title: const Text('Members'),
@@ -667,7 +686,7 @@ class _MembersScreenState extends State<MembersScreen> with Waits {
           ),
       ],
     ),
-    body: _PeopleList(
+    body: PeopleList(
       Core.of(context).members[widget.channel.id],
       waiting: waiting,
       filter: _filter,
@@ -711,7 +730,7 @@ class _AddPeopleScreenState extends State<AddPeopleScreen> with Waits {
   }
 
   @override
-  Widget build(BuildContext context) => Scaffold(
+  Widget build(BuildContext context) => Screen(
     appBar: AppBar(
       titleSpacing: 0,
       title: const Text('Add people'),
@@ -722,7 +741,7 @@ class _AddPeopleScreenState extends State<AddPeopleScreen> with Waits {
         ),
       ],
     ),
-    body: _PeopleList(
+    body: PeopleList(
       Core.of(context).addable[widget.channel.id],
       waiting: waiting,
       filter: _filter,
@@ -740,8 +759,9 @@ class _AddPeopleScreenState extends State<AddPeopleScreen> with Waits {
 }
 
 /// People with a box to find one.
-class const _PeopleList(
+class const PeopleList(
   final List<PersonRow>? people, {
+  super.key,
   required final Widget Function() waiting,
   required final String filter,
   required final ValueChanged<String> onFilter,
@@ -771,9 +791,20 @@ class const _PeopleList(
 }
 
 extension PersonSearch on PersonRow {
-  /// [filter] is in lower case.
-  bool matches(String filter) => name.toLowerCase().contains(filter) || username.contains(filter);
+  /// [filter] is in lower case, and can be an @username.
+  bool matches(String filter) {
+    final wanted = _withoutAt(filter);
+    return name.toLowerCase().contains(wanted) || username.contains(wanted);
+  }
 }
+
+extension ChannelSearch on ChannelRow {
+  /// The same for a channel, or for the person a direct message is with.
+  bool matches(String filter) =>
+      name.toLowerCase().contains(userId == null ? filter : _withoutAt(filter));
+}
+
+String _withoutAt(String filter) => filter.replaceFirst(RegExp('^@+'), '');
 
 /// One person in a list. With [chosen] it can be ticked.
 class const PersonTile(

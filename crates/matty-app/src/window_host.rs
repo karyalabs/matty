@@ -529,8 +529,8 @@ pub(crate) trait WindowHost: Sized + 'static {
         }
     }
 
-    /// Reads a tray file off the UI thread and hands its bytes to sync,
-    /// which reports progress back through [`Live`].
+    /// Hands a tray file to sync, which reports progress back through
+    /// [`Live`].
     fn start_upload(
         &mut self,
         id: SharedString,
@@ -564,28 +564,23 @@ pub(crate) trait WindowHost: Sized + 'static {
             return;
         }
         crate::attachments::drop_kept(outbox.as_deref(), &id);
-        cx.spawn_in(window, async move |this, cx| {
-            let bytes = cx
+        cx.spawn(async move |this, cx| {
+            // A pasted picture's bytes are copied, so off the UI thread.
+            let contents = cx
                 .background_executor()
-                .spawn(async move { job.source.read() })
+                .spawn(async move { job.source.contents() })
                 .await;
-            this.update_in(cx, |this, window, cx| {
-                // Removed from the tray while it was being read.
+            this.update(cx, |this, _| {
+                // Removed from the tray meanwhile.
                 let Some(live) = this.live().filter(|live| live.upload_job(&id).is_some()) else {
                     return;
                 };
-                match bytes {
-                    Ok(bytes) => live.send(Command::Upload {
-                        upload_id: id.to_string(),
-                        channel_id: job.channel_id,
-                        file_name: job.name,
-                        bytes,
-                    }),
-                    Err(error) => {
-                        tracing::warn!(%error, "could not read a file to upload");
-                        this.set_upload_status(&id, AttachmentStatus::Failed, window, cx);
-                    }
-                }
+                live.send(Command::Upload {
+                    upload_id: id.to_string(),
+                    channel_id: job.channel_id,
+                    file_name: job.name,
+                    contents,
+                });
             })
             .ok();
         })
