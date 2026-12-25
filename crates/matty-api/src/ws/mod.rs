@@ -29,6 +29,8 @@ use crate::{ApiError, Client};
 
 #[cfg(target_family = "wasm")]
 mod browser;
+#[cfg(not(target_family = "wasm"))]
+mod dial;
 mod events;
 mod reconnect;
 mod seq;
@@ -241,10 +243,13 @@ impl WsConnection {
             let connector = Connector::Rustls(std::sync::Arc::new(tls::client_config(
                 tls::WEBSOCKET_ALPN,
             )?));
-            let (socket, _) = tokio_tungstenite::connect_async_tls_with_config(
+            let stream = dial::dial(&url)
+                .await
+                .map_err(|error| from_tungstenite(error.into()))?;
+            let (socket, _) = tokio_tungstenite::client_async_tls_with_config(
                 request,
+                stream,
                 None,
-                false,
                 Some(connector),
             )
             .await
