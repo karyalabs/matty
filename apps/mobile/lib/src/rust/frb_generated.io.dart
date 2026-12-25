@@ -84,6 +84,9 @@ abstract class RustLibApiImplPlatform extends BaseApiImpl<RustLibWire> {
   AuthorizedApp dco_decode_authorized_app(dynamic raw);
 
   @protected
+  BannerSettings dco_decode_banner_settings(dynamic raw);
+
+  @protected
   Bookmark dco_decode_bookmark(dynamic raw);
 
   @protected
@@ -103,6 +106,9 @@ abstract class RustLibApiImplPlatform extends BaseApiImpl<RustLibWire> {
 
   @protected
   AdminNote dco_decode_box_autoadd_admin_note(dynamic raw);
+
+  @protected
+  BannerSettings dco_decode_box_autoadd_banner_settings(dynamic raw);
 
   @protected
   BookmarkProblem dco_decode_box_autoadd_bookmark_problem(dynamic raw);
@@ -605,6 +611,9 @@ abstract class RustLibApiImplPlatform extends BaseApiImpl<RustLibWire> {
   AdminNote? dco_decode_opt_box_autoadd_admin_note(dynamic raw);
 
   @protected
+  BannerSettings? dco_decode_opt_box_autoadd_banner_settings(dynamic raw);
+
+  @protected
   BookmarkProblem? dco_decode_opt_box_autoadd_bookmark_problem(dynamic raw);
 
   @protected
@@ -884,6 +893,9 @@ abstract class RustLibApiImplPlatform extends BaseApiImpl<RustLibWire> {
   AuthorizedApp sse_decode_authorized_app(SseDeserializer deserializer);
 
   @protected
+  BannerSettings sse_decode_banner_settings(SseDeserializer deserializer);
+
+  @protected
   Bookmark sse_decode_bookmark(SseDeserializer deserializer);
 
   @protected
@@ -905,6 +917,11 @@ abstract class RustLibApiImplPlatform extends BaseApiImpl<RustLibWire> {
 
   @protected
   AdminNote sse_decode_box_autoadd_admin_note(SseDeserializer deserializer);
+
+  @protected
+  BannerSettings sse_decode_box_autoadd_banner_settings(
+    SseDeserializer deserializer,
+  );
 
   @protected
   BookmarkProblem sse_decode_box_autoadd_bookmark_problem(
@@ -1443,6 +1460,11 @@ abstract class RustLibApiImplPlatform extends BaseApiImpl<RustLibWire> {
   );
 
   @protected
+  BannerSettings? sse_decode_opt_box_autoadd_banner_settings(
+    SseDeserializer deserializer,
+  );
+
+  @protected
   BookmarkProblem? sse_decode_opt_box_autoadd_bookmark_problem(
     SseDeserializer deserializer,
   );
@@ -1757,6 +1779,12 @@ abstract class RustLibApiImplPlatform extends BaseApiImpl<RustLibWire> {
   void sse_encode_authorized_app(AuthorizedApp self, SseSerializer serializer);
 
   @protected
+  void sse_encode_banner_settings(
+    BannerSettings self,
+    SseSerializer serializer,
+  );
+
+  @protected
   void sse_encode_bookmark(Bookmark self, SseSerializer serializer);
 
   @protected
@@ -1786,6 +1814,12 @@ abstract class RustLibApiImplPlatform extends BaseApiImpl<RustLibWire> {
   @protected
   void sse_encode_box_autoadd_admin_note(
     AdminNote self,
+    SseSerializer serializer,
+  );
+
+  @protected
+  void sse_encode_box_autoadd_banner_settings(
+    BannerSettings self,
     SseSerializer serializer,
   );
 
@@ -2470,6 +2504,12 @@ abstract class RustLibApiImplPlatform extends BaseApiImpl<RustLibWire> {
   @protected
   void sse_encode_opt_box_autoadd_admin_note(
     AdminNote? self,
+    SseSerializer serializer,
+  );
+
+  @protected
+  void sse_encode_opt_box_autoadd_banner_settings(
+    BannerSettings? self,
     SseSerializer serializer,
   );
 

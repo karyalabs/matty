@@ -8,8 +8,8 @@ use matty_api::models::{ScheduledMetadata, ScheduledPost};
 use matty_sync::{BookmarkCommand, Command, ImageSize, Listing, MAX_BOOKMARK_NAME, Request};
 
 use super::rows::{
-    BookmarkProblem, ChannelRow, CoreEvent, EmojiChoice, FlagForm, ForwardHome, LinkStep,
-    NotifyChange, PersonRow, SendPriority,
+    AdminNote, BannerSettings, BookmarkProblem, ChannelRow, CoreEvent, EmojiChoice, FlagForm,
+    ForwardHome, LinkStep, NotifyChange, PersonRow, SendPriority,
 };
 use crate::frb_generated::StreamSink;
 use crate::session::{self, session};
@@ -192,6 +192,31 @@ pub fn change_channel(
             },
         });
     })
+}
+
+/// Changes the banner at a channel's top. False when the open account is not
+/// the one with the key `account`.
+#[frb(sync)]
+pub fn change_banner(account: String, channel_id: String, banner: BannerSettings) -> bool {
+    session::act_on(&account, |session| {
+        session.send(Request::PatchChannel {
+            channel_id,
+            patch: matty_api::ChannelPatch {
+                banner_info: Some(matty_api::models::ChannelBanner {
+                    enabled: banner.enabled,
+                    text: banner.text.trim().to_owned(),
+                    background_color: format!("#{:06x}", banner.color),
+                }),
+                ..Default::default()
+            },
+        });
+    })
+}
+
+/// How a banner would look.
+#[frb(sync)]
+pub fn banner_preview(text: String, color: u32) -> Option<AdminNote> {
+    session::channel_banner((&text, &format!("#{color:06x}")))
 }
 
 /// Archives a channel: nobody can write in it any more, and it leaves

@@ -53,14 +53,14 @@ use crate::api::choices::{Aside, Noted};
 use crate::api::commands::{CommandRow, SendStep};
 use crate::api::integrations::{Choice, ChoiceSource, Filled, FormProblem};
 use crate::api::rows::{
-    AccessToken, Acknowledgements, ActivityKind, ActivityRow, AdminNote, AuthorizedApp, Bookmark,
-    Bookmarks, Card, CardField, ChannelAbout, ChannelKind, ChannelNotify, ChannelRow, ClearAfter,
-    CoreEvent, Device, Display, DisplayChange, DraftFile, DraftRow, EmojiChoice, FileKind, FileRow,
-    FlagForm, ForwardHome, FoundFile, GifChoice, ImageTile, LinkPlace, LinkStep, Me, Meeting, Mfa,
-    MyNotify, MyNotifyChange, NotifyChange, NotifyLevel, NotifyWhen, OpenChannel, OwnEmoji,
-    PasswordProblem, PasswordRules, PersonRow, PostRow, Presence, Preview, Priority, Profile,
-    ProfileLocks, ReactionChip, ReplyTo, RichBlock, ScheduledRow, SendPriority, StatusLine,
-    TeamTab, Transfer, Version, Webhook,
+    AccessToken, Acknowledgements, ActivityKind, ActivityRow, AdminNote, AuthorizedApp,
+    BannerSettings, Bookmark, Bookmarks, Card, CardField, ChannelAbout, ChannelKind, ChannelNotify,
+    ChannelRow, ClearAfter, CoreEvent, Device, Display, DisplayChange, DraftFile, DraftRow,
+    EmojiChoice, FileKind, FileRow, FlagForm, ForwardHome, FoundFile, GifChoice, ImageTile,
+    LinkPlace, LinkStep, Me, Meeting, Mfa, MyNotify, MyNotifyChange, NotifyChange, NotifyLevel,
+    NotifyWhen, OpenChannel, OwnEmoji, PasswordProblem, PasswordRules, PersonRow, PostRow,
+    Presence, Preview, Priority, Profile, ProfileLocks, ReactionChip, ReplyTo, RichBlock,
+    ScheduledRow, SendPriority, StatusLine, TeamTab, Transfer, Version, Webhook,
 };
 use crate::display::{self, Settings};
 use crate::interactive::{self, Answer, Interactive};
@@ -3934,6 +3934,18 @@ impl State {
             banner: banner
                 .and_then(ChannelBanner::shown)
                 .and_then(channel_banner),
+            banner_settings: (self.channel_banners
+                && shared
+                && may(&format!("manage_{kind}_channel_banner")))
+            .then(|| {
+                let saved = channel.banner_info.clone().unwrap_or_default();
+                BannerSettings {
+                    enabled: saved.enabled,
+                    text: saved.text,
+                    // Gray at first, as in Mattermost.
+                    color: colors::parse(&saved.background_color).map_or(0xdddddd, rgb),
+                }
+            }),
             header: channel.header.clone(),
             header_blocks: self.blocks(channel_id, &channel.header),
             pinned: self.pinned.get(channel_id).copied().unwrap_or(0) as i32,
@@ -4725,7 +4737,7 @@ fn announcement(told: &Announcement) -> AdminNote {
 }
 
 /// What a channel's admins put at its top, in a color that is one.
-fn channel_banner((words, color): (&str, &str)) -> Option<AdminNote> {
+pub fn channel_banner((words, color): (&str, &str)) -> Option<AdminNote> {
     let color = colors::parse(color)?;
     Some(AdminNote {
         spans: text::linked_line(text::document(words)),
