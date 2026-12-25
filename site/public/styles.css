@@ -408,6 +408,7 @@ section { padding: 96px 0; }
 .bar-list .track span { display: block; width: var(--size); height: 100%; min-width: 2px; background: var(--accent); border-radius: 4px; }
 .bar-list .n { text-align: right; font-variant-numeric: tabular-nums; color: var(--fg); font-weight: 500; }
 
+.page .stat-note { margin-top: 16px; max-width: 48em; font-size: 14px; color: var(--muted); }
 .how { margin-top: 16px; }
 .how summary { cursor: pointer; font-size: 14px; font-weight: 500; color: var(--muted); width: fit-content; }
 .how summary:hover { color: var(--fg); }
