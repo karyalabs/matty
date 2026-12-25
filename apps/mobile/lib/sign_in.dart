@@ -164,7 +164,7 @@ class _SignInScreenState extends State<SignInScreen> with _Asks {
         if (_server.password && _server.ldap)
           ChoiceBar(
             _picked,
-            choices: const {false: 'Email or username', true: 'AD/LDAP'},
+            choices: const {false: 'Email', true: 'AD/LDAP'},
             onChanged: (picked) => setState(() {
               _picked = picked;
               problem = null;
