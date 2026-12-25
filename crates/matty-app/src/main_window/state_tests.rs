@@ -211,6 +211,7 @@ fn a_private_message_found_by_search_forwards_into_its_channel(cx: &mut TestAppC
         let results = ChangeSet::Search {
             terms: "roadmap".into(),
             page: 0,
+            all_teams: false,
             posts: found.into(),
             more: false,
             files: Default::default(),

@@ -163,6 +163,7 @@ pub(crate) enum Loaded {
     Search {
         terms: String,
         page: u32,
+        all_teams: bool,
         posts: Vec<matty_api::models::Post>,
         more: bool,
         files: Vec<matty_api::models::FileInfo>,
@@ -261,6 +262,14 @@ pub(crate) enum Loaded {
     WriteFailed {
         action: &'static str,
         target: String,
+        error: Option<String>,
+    },
+    /// A page of a search failed, which `WriteFailed` follows. `error` is as
+    /// there.
+    SearchFailed {
+        terms: String,
+        page: u32,
+        all_teams: bool,
         error: Option<String>,
     },
     /// A listing could not reach the server: the cache answers instead.

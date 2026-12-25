@@ -84,7 +84,7 @@ impl Session {
         if !state.may(channel_id, "use_group_mentions") {
             return None;
         }
-        let (names, people) = mentions::groups_to_ask_about(text, &state.user_groups)?;
+        let (names, people) = mentions::groups_to_ask_about(text, &state.groups.live)?;
         Some(Question {
             title: match &names[..] {
                 [name] => format!("Notify everyone in {name}?"),
@@ -221,32 +221,41 @@ impl State {
         let rows: Vec<Suggestion> = found
             .into_iter()
             .map(|(outside, _, _, user)| {
-                let label = self.names.of(user);
-                let who = if label == user.username {
-                    full_name(user)
-                } else {
-                    format!("@{}", user.username)
-                };
-                let position = user.position.trim();
-                let parts = [if outside { not_here } else { "" }, &who, position];
-                let parts: Vec<&str> = parts.into_iter().filter(|part| !part.is_empty()).collect();
-                Suggestion {
-                    value: format!("@{}", user.username),
-                    label,
-                    detail: parts.join(" · "),
-                    mark: SuggestionMark::Person {
-                        user_id: user.id.clone(),
-                        presence: self.presence(&user.id, &user.username),
-                    },
-                }
+                let value = format!("@{}", user.username);
+                self.person_suggestion(user, value, if outside { not_here } else { "" })
             })
             .collect();
-        for row in &rows {
+        self.ask_pictures(&rows);
+        rows
+    }
+
+    /// Someone's row, with a `note` before their other name and job title.
+    pub(super) fn person_suggestion(&self, user: &User, value: String, note: &str) -> Suggestion {
+        let label = self.names.of(user);
+        let who = if label == user.username {
+            full_name(user)
+        } else {
+            format!("@{}", user.username)
+        };
+        let parts = [note, &who, user.position.trim()];
+        let parts: Vec<&str> = parts.into_iter().filter(|part| !part.is_empty()).collect();
+        Suggestion {
+            value,
+            label,
+            detail: parts.join(" · "),
+            mark: SuggestionMark::Person {
+                user_id: user.id.clone(),
+                presence: self.presence(&user.id, &user.username),
+            },
+        }
+    }
+
+    pub(super) fn ask_pictures(&mut self, rows: &[Suggestion]) {
+        for row in rows {
             if let SuggestionMark::Person { user_id, .. } = &row.mark {
                 self.ask_avatar(user_id);
             }
         }
-        rows
     }
 
     /// The groups, then `@here`, `@channel` and `@all`, where they notify
@@ -260,7 +269,7 @@ impl State {
         };
         let mut rows = Vec::new();
         if self.may(channel_id, "use_group_mentions") {
-            let groups = mentions::matching_groups(&self.user_groups, query, 3);
+            let groups = mentions::matching_groups(&self.groups.live, query, 3);
             rows.extend(groups.into_iter().map(|group| {
                 let handle = format!("@{}", group.name);
                 if group.display_name.is_empty() {

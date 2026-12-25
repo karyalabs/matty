@@ -18,6 +18,8 @@ use gpui_kit::{
     StatefulInteractiveElement as _, Styled as _, Window, div, prelude::FluentBuilder as _, px,
 };
 
+use matty_sync::search_terms::{self, DatePreset, Naming, with_date};
+
 use crate::actions::{self, CloseRightPane};
 use crate::attachments::SendGate;
 use crate::channel::{
@@ -420,9 +422,6 @@ fn step(at: Option<usize>, count: usize, down: bool) -> Option<usize> {
 /// At most this many suggestions show at once.
 const SUGGESTIONS: usize = 6;
 
-/// The date modifiers search takes, as the server reads them (#207).
-const DATE_MODIFIERS: [&str; 3] = ["on:", "before:", "after:"];
-
 /// A weekday's name in the user's language.
 pub(crate) fn weekday(day: jiff::civil::Weekday) -> SharedString {
     use jiff::civil::Weekday::*;
@@ -524,124 +523,48 @@ impl SearchWith {
     }
 }
 
-/// A date preset under the search field (#1710).
-#[derive(Clone, Copy, Debug, PartialEq, Eq)]
-enum DatePreset {
-    Today,
-    Week,
-    Month,
-}
-
-impl DatePreset {
-    const ALL: [Self; 3] = [Self::Today, Self::Week, Self::Month];
-
-    /// The term it adds, as the server reads it: `after:` leaves its own
-    /// day out, so a week that starts on Monday is after the Sunday. The
-    /// week starts `first` days after Sunday (#1752).
-    fn term(self, today: jiff::civil::Date, first: u8) -> Option<String> {
-        let day = |date: jiff::civil::Date| date.strftime("%Y-%m-%d").to_string();
-        Some(match self {
-            Self::Today => format!("on:{}", day(today)),
-            Self::Week => {
-                let since = (i64::from(today.weekday().to_sunday_zero_offset()) - i64::from(first))
-                    .rem_euclid(7);
-                let back = since + 1;
-                format!(
-                    "after:{}",
-                    day(today.checked_sub(jiff::Span::new().days(back)).ok()?)
-                )
-            }
-            Self::Month => format!("after:{}", day(today.first_of_month().yesterday().ok()?)),
-        })
+/// What a date preset under the search field says (#1710).
+fn preset_label(preset: DatePreset) -> SharedString {
+    match preset {
+        DatePreset::Today => t!("pane-today"),
+        DatePreset::Week => t!("pane-search-this-week"),
+        DatePreset::Month => t!("pane-search-this-month"),
     }
-
-    fn label(self) -> SharedString {
-        match self {
-            Self::Today => t!("pane-today"),
-            Self::Week => t!("pane-search-this-week"),
-            Self::Month => t!("pane-search-this-month"),
-        }
-    }
-}
-
-/// `query` with its date terms swapped for `term`, so a preset replaces
-/// the date it had rather than stacking a second one.
-fn with_date(query: &str, term: &str) -> String {
-    query
-        .split_whitespace()
-        .filter(|word| {
-            !DATE_MODIFIERS
-                .iter()
-                .any(|modifier| word.starts_with(modifier))
-        })
-        .chain(std::iter::once(term))
-        .collect::<Vec<_>>()
-        .join(" ")
 }
 
 /// The suggestions for `query`'s last word when it starts with `from:` or
 /// `in:` (#129), or a date modifier (#207).
 fn suggestions(query: &str, hints: &SearchHints) -> Vec<Suggestion> {
-    if query.ends_with(char::is_whitespace) {
+    let Some(typed) = search_terms::typed(query) else {
         return Vec::new();
-    }
-    let word = query.rsplit(char::is_whitespace).next().unwrap_or("");
-    if let Some(today) = hints.today
-        && let Some((prefix, typed)) = DATE_MODIFIERS
-            .iter()
-            .find_map(|prefix| Some((*prefix, word.strip_prefix(prefix)?)))
-    {
-        return date_suggestions(prefix, typed, today);
-    }
+    };
     // `-from:` and `-in:` leave a person or a channel out, and suggest the
     // same names.
-    let (minus, word) = match word.strip_prefix('-') {
-        Some(rest) => ("-", rest),
-        None => ("", word),
+    let (mark, options): (_, Vec<_>) = match typed.naming {
+        Naming::Day => {
+            return hints.today.map_or_else(Vec::new, |today| {
+                date_suggestions(typed.term, typed.name, today)
+            });
+        }
+        Naming::Person => {
+            let people = hints.people.iter();
+            let people = people.map(|(handle, shown, id)| (handle, shown, Some(id)));
+            ('@', people.collect())
+        }
+        Naming::Channel => {
+            let channels = hints.channels.iter();
+            let channels = channels.map(|(handle, shown)| (handle, shown, None));
+            ('~', channels.collect())
+        }
     };
-    let (prefix, typed, options): (_, _, Vec<_>) = if let Some(typed) = word.strip_prefix("from:") {
-        (
-            "from:",
-            typed.trim_start_matches('@'),
-            hints
-                .people
-                .iter()
-                .map(|(handle, shown, id)| (handle, shown, Some(id)))
-                .collect(),
-        )
-    } else if let Some(typed) = word.strip_prefix("in:") {
-        (
-            "in:",
-            typed.trim_start_matches(['~', '#']),
-            hints
-                .channels
-                .iter()
-                .map(|(handle, shown)| (handle, shown, None))
-                .collect(),
-        )
-    } else {
-        return Vec::new();
-    };
-    let typed = typed.to_lowercase();
     options
         .into_iter()
-        .filter(|(handle, shown, _)| {
-            handle.to_lowercase().starts_with(&typed)
-                || shown
-                    .to_lowercase()
-                    .split_whitespace()
-                    .any(|part| part.starts_with(&typed))
-        })
-        .filter(|(handle, _, _)| handle.as_ref() != typed)
+        .filter(|(handle, shown, _)| typed.suggests(handle, shown).is_some())
         .take(SUGGESTIONS)
         .map(|(handle, shown, user_id)| Suggestion {
-            insert: format!("{minus}{prefix}{handle}").into(),
+            insert: format!("{}{handle}", typed.term).into(),
             label: shown.clone(),
-            detail: if prefix == "from:" {
-                format!("@{handle}").into()
-            } else {
-                format!("~{handle}").into()
-            },
+            detail: format!("{mark}{handle}").into(),
             user_id: user_id.cloned(),
         })
         .collect()
@@ -650,12 +573,8 @@ fn suggestions(query: &str, hints: &SearchHints) -> Vec<Suggestion> {
 /// The name typed after `from:` in `query`'s last word, which the server
 /// can suggest more people for than Matty has seen.
 fn typed_author(query: &str) -> Option<&str> {
-    if query.ends_with(char::is_whitespace) {
-        return None;
-    }
-    let word = query.rsplit(char::is_whitespace).next()?;
-    let word = word.strip_prefix('-').unwrap_or(word);
-    Some(word.strip_prefix("from:")?.trim_start_matches('@'))
+    let typed = search_terms::typed(query)?;
+    (typed.naming == Naming::Person).then_some(typed.name)
 }
 
 /// Search results to save as a file (#1868): the query, how many the
@@ -1963,9 +1882,14 @@ impl RightPaneView {
         cx.subscribe(
             &between,
             |this: &mut Self, _, event: &crate::search_between::SearchBetweenEvent, cx| {
-                let terms = crate::search_between::between_terms(event.from, event.to);
-                let query = with_date(&this.between_query, &terms);
-                cx.emit(RightPaneEvent::Search(query.into()));
+                let day = |day: crate::ui::calendar::CalendarDate| day.to_string().parse().ok();
+                let terms = day(event.from)
+                    .zip(day(event.to))
+                    .and_then(|(from, to)| search_terms::between(from, to));
+                if let Some(terms) = terms {
+                    let query = with_date(&this.between_query, &terms);
+                    cx.emit(RightPaneEvent::Search(query.into()));
+                }
             },
         )
         .detach();
@@ -5885,8 +5809,11 @@ impl RightPaneView {
                         .size(ButtonSize::Sm)
                         // The date in use shows a tick as well as its fill (#2169).
                         .when(on, |chip| chip.child(date_tick(&theme)))
-                        .label(preset.label())
-                        .aria_label(t!("pane-search-date", date = preset.label().to_string()))
+                        .label(preset_label(preset))
+                        .aria_label(t!(
+                            "pane-search-date",
+                            date = preset_label(preset).to_string()
+                        ))
                         .on_click(sends(RightPaneEvent::Search(run.clone().into()), cx)),
                 )
             }))
@@ -8252,44 +8179,6 @@ mod tests {
     use crate::attachments::UploadSource;
     use gpui_kit::{TestAppContext, VisualTestContext};
 
-    #[test]
-    fn a_date_preset_replaces_the_date_already_in_the_query() {
-        let today = jiff::civil::date(2026, 12, 10); // a Thursday
-        assert_eq!(
-            DatePreset::Today.term(today, 1).as_deref(),
-            Some("on:2026-12-10")
-        );
-        assert_eq!(
-            DatePreset::Week.term(today, 1).as_deref(),
-            Some("after:2026-12-06")
-        );
-        assert_eq!(
-            DatePreset::Week.term(today, 0).as_deref(),
-            Some("after:2026-12-05")
-        );
-        assert_eq!(
-            DatePreset::Week
-                .term(jiff::civil::date(2026, 12, 6), 1)
-                .as_deref(),
-            Some("after:2026-11-29")
-        );
-        assert_eq!(
-            DatePreset::Month.term(today, 1).as_deref(),
-            Some("after:2026-11-30")
-        );
-        let monday = jiff::civil::date(2026, 12, 7);
-        assert_eq!(
-            DatePreset::Week.term(monday, 1).as_deref(),
-            Some("after:2026-12-06")
-        );
-        assert_eq!(
-            with_date(
-                "deploy before:2026-01-01 from:ada on:2025-05-05",
-                "on:2026-12-10"
-            ),
-            "deploy from:ada on:2026-12-10"
-        );
-    }
     use crate::channel::queued;
 
     #[test]

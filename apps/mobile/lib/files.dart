@@ -17,17 +17,26 @@ import 'integrations.dart';
 import 'links.dart';
 import 'message.dart';
 import 'parts.dart';
+import 'priority.dart';
 import 'src/rust/api/rows.dart';
 
-enum _Source { photos, camera, files }
+enum _Source { photos, camera, files, priority }
 
 /// A file on the phone.
 typedef PickedFile = ({String path, String name});
 
-/// Asks where from, and adds what the user picks to the message being written.
+/// Asks what to add to the message being written: files from somewhere, or in a
+/// channel its priority, where the server has that.
 Future<void> attachFiles(BuildContext context, String channelId, String rootId) async {
   final core = Core.read(context);
-  final picked = await _pick(context, title: 'Attach', many: true);
+  final source = await _ask(
+    context,
+    title: 'Add to message',
+    priority: rootId.isEmpty && (core.me?.canPrioritize ?? false),
+  );
+  if (source == null || !context.mounted) return;
+  if (source == .priority) return choosePriority(context, channelId);
+  final picked = await _pick(core, source, many: true);
   // Another account may have opened meanwhile.
   if (!context.mounted) return;
   for (final (file, :named) in picked) {
@@ -38,40 +47,45 @@ Future<void> attachFiles(BuildContext context, String channelId, String rootId) 
 
 /// Asks for one file, and where from.
 Future<PickedFile?> pickFile(BuildContext context) async {
-  final picked = await _pick(context, title: 'Add a file', many: false);
+  final core = Core.read(context);
+  final source = await _ask(context, title: 'Add a file');
+  if (source == null) return null;
+  final picked = await _pick(core, source, many: false);
   if (picked.isEmpty) return null;
   final (file, :named) = picked.first;
   return (path: file.path, name: named ? file.name : _nameFor(file.name, const []));
 }
 
+Future<_Source?> _ask(BuildContext context, {required String title, bool priority = false}) =>
+    pickOne(
+      context,
+      title: title,
+      choices: [
+        (.photos, 'Photos and videos'),
+        (.camera, 'Take a photo'),
+        (.files, 'Files'),
+        if (priority) (.priority, 'Priority'),
+      ],
+    );
+
 /// What the user picks, and whether the phone knows its name.
 Future<List<(XFile, {bool named})>> _pick(
-  BuildContext context, {
-  required String title,
+  MattyCore core,
+  _Source source, {
   required bool many,
 }) async {
-  final core = Core.read(context);
-  final source = await pickOne(
-    context,
-    title: title,
-    choices: const [
-      (_Source.photos, 'Photos and videos'),
-      (_Source.camera, 'Take a photo'),
-      (_Source.files, 'Files'),
-    ],
-  );
   // Phones have to be told that any file will do.
   const any = [
     XTypeGroup(uniformTypeIdentifiers: ['public.item'], mimeTypes: ['*/*']),
   ];
   try {
     final files = switch (source) {
-      null => const <XFile>[],
       .photos when many => await ImagePicker().pickMultipleMedia(requestFullMetadata: false),
       .photos => [?await ImagePicker().pickMedia(requestFullMetadata: false)],
       .camera => [?await ImagePicker().pickImage(source: .camera, requestFullMetadata: false)],
       .files when many => await openFiles(acceptedTypeGroups: any),
       .files => [?await selector.openFile(acceptedTypeGroups: any)],
+      .priority => const <XFile>[],
     };
     return [
       for (final file in files) (file, named: source == .files || !_nameless.hasMatch(file.name)),
@@ -325,6 +339,12 @@ class const FileList(
 
   /// Says which channel each is in.
   final bool withChannel = false,
+
+  /// What else the list is narrowed by, before its own.
+  final List<Widget> narrowed = const [],
+
+  /// What it says without any files.
+  final String none = 'No files match.',
 }) extends StatefulWidget {
   @override
   State<FileList> createState() => _FileListState();
@@ -405,19 +425,16 @@ class _FileListState extends State<FileList> {
     return Column(
       crossAxisAlignment: .stretch,
       children: [
-        if (kinds.length > 1 || authors.length > 1 || _kind != null || _author != null)
-          Padding(
-            padding: const .symmetric(horizontal: 8),
-            child: Wrap(
-              children: [
-                _Narrow(_name(_kind), onPressed: () => _pickKind(kinds)),
-                _Narrow(_from(_author), onPressed: () => _pickAuthor(authors)),
-              ],
-            ),
-          ),
+        NarrowBar([
+          ...widget.narrowed,
+          if (kinds.length > 1 || authors.length > 1 || _kind != null || _author != null) ...[
+            Narrow(_name(_kind), onPressed: () => _pickKind(kinds)),
+            Narrow(_from(_author), onPressed: () => _pickAuthor(authors)),
+          ],
+        ]),
         Expanded(
           child: shown.isEmpty
-              ? const EmptyNote('No files match.')
+              ? EmptyNote(widget.files.isEmpty ? widget.none : 'No files match.')
               : ListView.builder(
                   keyboardDismissBehavior: .onDrag,
                   itemCount: shown.length,
@@ -431,18 +448,6 @@ class _FileListState extends State<FileList> {
       ],
     );
   }
-}
-
-/// What a list is narrowed to, and the way to change it.
-class const _Narrow(final String label, {required final VoidCallback onPressed})
-    extends StatelessWidget {
-  @override
-  Widget build(BuildContext context) => TextButton.icon(
-    onPressed: onPressed,
-    iconAlignment: .end,
-    icon: const Icon(LucideIcons.chevronDown, size: 16),
-    label: Text(label),
-  );
 }
 
 class const _FileTile(

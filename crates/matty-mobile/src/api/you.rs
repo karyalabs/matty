@@ -91,6 +91,17 @@ pub fn set_mfa(on: bool, code: String) {
     session::send(Request::SetMfa { activate: on, code });
 }
 
+/// Asks for the apps that act for the user, which `CoreEvent::Apps` answers, as
+/// it does `deauthorize_app`.
+pub fn load_apps() {
+    session::send(Request::AuthorizedApps);
+}
+
+/// Takes back an app's access to the user's account.
+pub fn deauthorize_app(id: String) {
+    session::send(Request::DeauthorizeApp { client_id: id });
+}
+
 /// Asks for the user's personal access tokens, which `CoreEvent::Tokens`
 /// answers, as it does the changes to them.
 pub fn load_tokens() {

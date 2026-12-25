@@ -62,7 +62,7 @@ class _ForwardPlaceScreenState extends State<ForwardPlaceScreen> {
 
   @override
   Widget build(BuildContext context) {
-    final channels = _channels.where((row) => row.name.toLowerCase().contains(_filter)).toList();
+    final channels = _channels.where((row) => row.matches(_filter)).toList();
     final known = {for (final channel in _channels) ?channel.userId};
     // Those the user has not written with yet.
     final people = _filter.isEmpty

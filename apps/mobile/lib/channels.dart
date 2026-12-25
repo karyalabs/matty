@@ -13,6 +13,7 @@ import 'message.dart';
 import 'parts.dart';
 import 'src/rust/api/actions.dart' as rust;
 import 'src/rust/api/rows.dart';
+import 'src/rust/api/search.dart';
 
 /// How long a list may take before its screen opens without it.
 const _patience = Duration(milliseconds: 400);
@@ -417,6 +418,18 @@ class const ChannelDetails(final ChannelRow channel, {super.key}) extends Statel
               onTap: () => openChannelNotify(context, row),
             ),
           ],
+          // A group message has no name to search in.
+          if (row.kind != .group)
+            _More(
+              icon: LucideIcons.search,
+              title: 'Search messages and files',
+              onTap: () => Navigator.push(
+                context,
+                MaterialPageRoute<void>(
+                  builder: (_) => SearchScreen(searchInChannel(channelId: row.id), run: false),
+                ),
+              ),
+            ),
           _More(
             icon: LucideIcons.pin,
             title: 'Pinned messages',
@@ -667,7 +680,7 @@ class _MembersScreenState extends State<MembersScreen> with Waits {
           ),
       ],
     ),
-    body: _PeopleList(
+    body: PeopleList(
       Core.of(context).members[widget.channel.id],
       waiting: waiting,
       filter: _filter,
@@ -722,7 +735,7 @@ class _AddPeopleScreenState extends State<AddPeopleScreen> with Waits {
         ),
       ],
     ),
-    body: _PeopleList(
+    body: PeopleList(
       Core.of(context).addable[widget.channel.id],
       waiting: waiting,
       filter: _filter,
@@ -740,8 +753,9 @@ class _AddPeopleScreenState extends State<AddPeopleScreen> with Waits {
 }
 
 /// People with a box to find one.
-class const _PeopleList(
+class const PeopleList(
   final List<PersonRow>? people, {
+  super.key,
   required final Widget Function() waiting,
   required final String filter,
   required final ValueChanged<String> onFilter,
@@ -771,9 +785,20 @@ class const _PeopleList(
 }
 
 extension PersonSearch on PersonRow {
-  /// [filter] is in lower case.
-  bool matches(String filter) => name.toLowerCase().contains(filter) || username.contains(filter);
+  /// [filter] is in lower case, and can be an @username.
+  bool matches(String filter) {
+    final wanted = _withoutAt(filter);
+    return name.toLowerCase().contains(wanted) || username.contains(wanted);
+  }
 }
+
+extension ChannelSearch on ChannelRow {
+  /// The same for a channel, or for the person a direct message is with.
+  bool matches(String filter) =>
+      name.toLowerCase().contains(userId == null ? filter : _withoutAt(filter));
+}
+
+String _withoutAt(String filter) => filter.replaceFirst(RegExp('^@+'), '');
 
 /// One person in a list. With [chosen] it can be ticked.
 class const PersonTile(

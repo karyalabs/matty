@@ -97,6 +97,14 @@ Future<void> newMfaKey() => RustLib.instance.api.crateApiYouNewMfaKey();
 Future<void> setMfa({required bool on_, required String code}) =>
     RustLib.instance.api.crateApiYouSetMfa(on_: on_, code: code);
 
+/// Asks for the apps that act for the user, which `CoreEvent::Apps` answers, as
+/// it does `deauthorize_app`.
+Future<void> loadApps() => RustLib.instance.api.crateApiYouLoadApps();
+
+/// Takes back an app's access to the user's account.
+Future<void> deauthorizeApp({required String id}) =>
+    RustLib.instance.api.crateApiYouDeauthorizeApp(id: id);
+
 /// Asks for the user's personal access tokens, which `CoreEvent::Tokens`
 /// answers, as it does the changes to them.
 Future<void> loadTokens() => RustLib.instance.api.crateApiYouLoadTokens();

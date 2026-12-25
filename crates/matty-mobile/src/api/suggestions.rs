@@ -6,7 +6,7 @@ use flutter_rust_bridge::frb;
 use crate::api::rows::Presence;
 use crate::session::session;
 
-/// Something to put in place of the word being typed.
+/// Something to put in place of the word being typed, in a message or a search.
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub struct Suggestion {
     /// What goes into the message, such as `@ada`.
@@ -36,6 +36,8 @@ pub enum SuggestionMark {
         /// Only those who were added see it.
         private: bool,
     },
+    /// A day, for a search.
+    Day,
     /// An emoji.
     Emoji {
         /// Its name.

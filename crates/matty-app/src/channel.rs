@@ -6704,7 +6704,9 @@ impl ChannelView {
         let mut items: Vec<MenuItem> = self
             .categories
             .iter()
-            .filter(|target| target.kind.takes(&model.kind) && !target.channels.contains(&model.id))
+            .filter(|target| {
+                target.kind.takes(model.kind.is_direct()) && !target.channels.contains(&model.id)
+            })
             .map(|target| {
                 emit(
                     format!("channel.menu.move.{}", target.id),

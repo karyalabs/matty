@@ -4,11 +4,12 @@
 use std::collections::HashMap;
 
 use flutter_rust_bridge::frb;
+use matty_api::models::{ScheduledMetadata, ScheduledPost};
 use matty_sync::{BookmarkCommand, Command, ImageSize, Listing, MAX_BOOKMARK_NAME, Request};
 
 use super::rows::{
     BookmarkProblem, ChannelRow, CoreEvent, EmojiChoice, FlagForm, ForwardHome, LinkStep,
-    NotifyChange, PersonRow,
+    NotifyChange, PersonRow, SendPriority,
 };
 use crate::frb_generated::StreamSink;
 use crate::session::{self, session};
@@ -101,11 +102,16 @@ pub fn show_newest(channel_id: String) {
     session::send(Command::LoadLatest { channel_id });
 }
 
-/// Searches the open team's messages and the user's direct ones. The answer
-/// is `CoreEvent::Found`. `utc_offset` is the phone's, in seconds, for terms
-/// such as `on:2026-12-24`.
-pub fn search(terms: String, page: u32, utc_offset: i32) {
-    session().search(terms, page, utc_offset);
+/// Searches the open team's messages and the user's direct ones, or those of
+/// `all_teams`. The answer is `CoreEvent::Found`. `utc_offset` is the phone's,
+/// in seconds, for terms such as `on:2026-12-24`.
+pub fn search(terms: String, utc_offset: i32, all_teams: bool) {
+    session().search(terms, utc_offset, all_teams);
+}
+
+/// Asks for the next page of what `search` found, also after that failed.
+pub fn search_more() {
+    session().search_more();
 }
 
 /// Loads the messages the user saved, which arrive as `CoreEvent::Saved`.
@@ -161,6 +167,14 @@ pub fn convert_channel(channel_id: String, private: bool) {
         channel_id,
         private,
     });
+}
+
+/// Marks `words` in one channel's messages, on this phone. Each may hold
+/// several, separated by commas. Answers with the words it marks from now on,
+/// for `open_account`.
+#[frb(sync)]
+pub fn set_channel_words(channel_id: String, words: Vec<String>) -> Vec<String> {
+    session().set_channel_words(channel_id, &words)
 }
 
 /// Loads a channel's pinned messages, which arrive as `CoreEvent::Pinned`.
@@ -271,6 +285,11 @@ pub fn load_members(channel_id: String) {
     session().load_members(channel_id);
 }
 
+/// Loads older mentions of the user. `CoreEvent::Activity` brings them.
+pub fn load_older_mentions() {
+    session().load_older_mentions();
+}
+
 /// Loads older threads the user follows. `CoreEvent::Activity` brings them.
 pub fn load_older_threads() {
     session().load_older_threads();
@@ -321,7 +340,14 @@ pub fn close_thread(root_id: String) {
 
 /// Sends a message, written in Markdown. `root_id` is the thread it replies
 /// to, or empty. `file_ids` are what `upload` answered with.
-pub fn send_message(channel_id: String, root_id: String, message: String, file_ids: Vec<String>) {
+pub fn send_message(
+    channel_id: String,
+    root_id: String,
+    message: String,
+    file_ids: Vec<String>,
+    priority: Option<SendPriority>,
+) {
+    let priority = session::priority(priority, &root_id).map(Box::new);
     session::send(Command::SendPost {
         pending_post_id: String::new(),
         channel_id,
@@ -330,9 +356,47 @@ pub fn send_message(channel_id: String, root_id: String, message: String, file_i
         file_ids,
         local_files: Vec::new(),
         props: HashMap::new(),
-        priority: None,
+        priority,
         kind: String::new(),
     });
+}
+
+/// Has the server send a message at a time in milliseconds since 1970.
+/// `CoreEvent::Scheduled` lists it then, or `CoreEvent::NotScheduled` says why
+/// not.
+pub fn schedule_message(
+    channel_id: String,
+    root_id: String,
+    message: String,
+    file_ids: Vec<String>,
+    at: i64,
+    priority: Option<SendPriority>,
+) {
+    let priority = session::priority(priority, &root_id);
+    session::send(Command::Schedule(Box::new(ScheduledPost {
+        channel_id,
+        root_id,
+        message,
+        file_ids,
+        scheduled_at: at,
+        metadata: ScheduledMetadata { priority },
+        ..ScheduledPost::default()
+    })));
+}
+
+/// Changes a scheduled message's text and time.
+pub fn change_scheduled(id: String, message: String, at: i64) {
+    session().change_scheduled(&id, message, at);
+}
+
+/// Sends a scheduled message now instead.
+pub fn send_scheduled_now(id: String) {
+    session::send(Command::SendScheduledNow { id });
+}
+
+/// Deletes a scheduled message, so that it is never sent.
+pub fn delete_scheduled(id: String) {
+    session::send(Command::DeleteScheduled { id });
 }
 
 /// What reporting a message in the open team asks, or null when the server
@@ -364,7 +428,7 @@ pub fn forward_home(post_id: String) -> Option<ForwardHome> {
 pub fn forward_message(post_id: String, channel_id: String, comment: String) {
     let link = session().link_to(&post_id);
     let message = matty_sync::forward::message(&comment, &link);
-    send_message(channel_id, String::new(), message, Vec::new());
+    send_message(channel_id, String::new(), message, Vec::new(), None);
 }
 
 /// Changes a message's text. The row changes once the server has it.

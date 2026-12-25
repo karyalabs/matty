@@ -8,8 +8,10 @@ import 'package:material_ui/material_ui.dart';
 import 'accounts.dart';
 import 'src/rust/api/account.dart' as rust;
 import 'src/rust/api/actions.dart' as rust;
+import 'src/rust/api/groups.dart' show GroupRow;
 import 'src/rust/api/integrations.dart' as rust;
 import 'src/rust/api/rows.dart';
+import 'src/rust/api/teams.dart' show JoinableTeam;
 
 /// What the app is showing.
 enum Stage {
@@ -27,7 +29,16 @@ enum Stage {
 const _appearanceKey = 'appearance';
 
 /// Until the server says otherwise.
-const _everything = TeamRights(browse: true, createPublic: true, createPrivate: true);
+const _everything = TeamRights(
+  browse: true,
+  createPublic: true,
+  createPrivate: true,
+  invite: false,
+  manage: false,
+  joinTeams: false,
+  leave: false,
+  createGroups: false,
+);
 
 /// A channel on screen, or the thread that [root] starts there.
 typedef Place = ({String channel, String root});
@@ -78,6 +89,9 @@ class MattyCore extends ChangeNotifier {
   /// The user's personal access tokens, or null until they are known.
   List<AccessToken>? tokens;
 
+  /// The apps that act for the user, or null until they are known.
+  List<AuthorizedApp>? apps;
+
   /// Tells the secret of a token just made.
   final tokenCreated = StreamController<String>.broadcast();
 
@@ -109,8 +123,28 @@ class MattyCore extends ChangeNotifier {
   bool olderThreads = false;
   bool olderThreadsFailed = false;
 
+  /// There are mentions from before this moment to load, and whether they could
+  /// not be. Null once all are there.
+  int? mentionsFrom;
+  bool olderMentionsFailed = false;
+
+  /// Until this moment [activity] has every mention and thread.
+  int? allFrom;
+
   /// Messages begun and not sent, newest first.
   List<DraftRow> drafts = const [];
+
+  /// What the server sends for the user later, soonest first.
+  List<ScheduledRow> scheduled = const [];
+  final _notScheduled = StreamController<void>.broadcast();
+
+  /// How the message being written in a channel is marked, by channel id.
+  final priorities = <String, SendPriority>{};
+
+  void prioritize(String channelId, SendPriority? priority) {
+    priority == null ? priorities.remove(channelId) : priorities[channelId] = priority;
+    notifyListeners();
+  }
 
   /// What the last search found, and what the user saved. Null until it is
   /// known.
@@ -146,7 +180,21 @@ class MattyCore extends ChangeNotifier {
   /// Where the user is signed in, once asked for.
   List<Device>? devices;
 
-  /// Who is in a channel, and who can be added to it, by channel id.
+  /// The teams the user can join, once asked for.
+  List<JoinableTeam>? joinable;
+
+  /// Who can be invited to a team, and how, by team id.
+  final invitable = <String, CoreEvent_Invitable>{};
+
+  /// Tells the team just joined, and what became of invites.
+  final teamJoined = StreamController<String>.broadcast();
+  final invited = StreamController<CoreEvent_Invited>.broadcast();
+
+  /// The server's user groups, or null when it has none.
+  List<GroupRow>? groups;
+
+  /// Who is in a channel, a team or a user group, and who can be added to a
+  /// channel, by id.
   final members = <String, List<PersonRow>>{};
   final addable = <String, List<PersonRow>>{};
 
@@ -277,6 +325,7 @@ class MattyCore extends ChangeNotifier {
         teamId: account.team,
         files: files.path,
         cache: cache.path,
+        channelWords: account.words,
       ),
     );
     for (final other in accounts.all) {
@@ -339,15 +388,33 @@ class MattyCore extends ChangeNotifier {
     unawaited(accounts.save());
   }
 
-  /// Keeps what the user searched for, to offer it again.
+  /// Keeps what the user searched for, to offer it again. A pinned search has
+  /// its place already.
   void rememberSearch(String terms) {
     final account = accounts.current;
-    if (account == null) return;
+    if (account == null || account.pinned.any((other) => _same(other, terms))) return;
     account.searches = [
       terms,
-      ...account.searches.where((other) => other.toLowerCase() != terms.toLowerCase()),
+      ...account.searches.where((other) => !_same(other, terms)),
     ].take(10).toList();
     unawaited(accounts.save());
+  }
+
+  static bool _same(String search, String other) => search.toLowerCase() == other.toLowerCase();
+
+  /// How many searches can be pinned.
+  static const mostPinned = 20;
+
+  /// Keeps a search above the recent ones, or puts it back among them.
+  void pinSearch(String terms, {required bool pin}) {
+    final account = accounts.current;
+    if (account == null || pin && account.pinned.length >= mostPinned) return;
+    account
+      ..pinned = [...account.pinned.where((other) => !_same(other, terms)), if (pin) terms]
+      ..searches = [...account.searches.where((other) => !_same(other, terms))];
+    if (!pin) rememberSearch(terms);
+    unawaited(accounts.save());
+    notifyListeners();
   }
 
   /// Forgets everything the user searched for.
@@ -355,6 +422,15 @@ class MattyCore extends ChangeNotifier {
     accounts.current?.searches = const [];
     unawaited(accounts.save());
     notifyListeners();
+  }
+
+  /// Marks [words] in a channel's messages from now on.
+  void setChannelWords(String channelId, List<String> words) {
+    final kept = rust.setChannelWords(channelId: channelId, words: words);
+    final account = accounts.current;
+    if (account == null) return;
+    account.words = {...account.words, channelId: kept}..removeWhere((_, words) => words.isEmpty);
+    unawaited(accounts.save());
   }
 
   void _listen(Stream<CoreEvent> events) {
@@ -419,6 +495,7 @@ class MattyCore extends ChangeNotifier {
     needsMfa = false;
     mfaKey = null;
     tokens = null;
+    apps = null;
     acting.clear();
     picked.clear();
     form = null;
@@ -433,12 +510,20 @@ class MattyCore extends ChangeNotifier {
     unreadThreads = 0;
     olderThreads = false;
     olderThreadsFailed = false;
+    mentionsFrom = null;
+    olderMentionsFailed = false;
+    allFrom = null;
     drafts = const [];
+    scheduled = const [];
+    priorities.clear();
     people = const [];
     found = null;
     saved = null;
     rights = _everything;
     directory = null;
+    joinable = null;
+    groups = null;
+    invitable.clear();
     devices = null;
     away.clear();
     _stopTimers();
@@ -533,6 +618,8 @@ class MattyCore extends ChangeNotifier {
       case CoreEvent_Home():
         me = event.me;
         teams = event.teams;
+        // Some servers only let people of one team write to each other.
+        if (teamId != event.teamId) people = const [];
         teamId = event.teamId;
         sections = event.sections;
         messages = event.messages;
@@ -566,6 +653,8 @@ class MattyCore extends ChangeNotifier {
       case CoreEvent_Tokens():
         tokens = event.rows;
         if (event.created case final created?) tokenCreated.add(created);
+      case CoreEvent_Apps():
+        apps = event.rows;
       case CoreEvent_ActionDone():
         acting.remove((event.postId, event.actionId));
       case CoreEvent_Form():
@@ -598,14 +687,32 @@ class MattyCore extends ChangeNotifier {
         unreadThreads = event.threads;
         olderThreads = event.older;
         olderThreadsFailed = event.olderFailed;
+        mentionsFrom = event.mentionsFrom;
+        olderMentionsFailed = event.mentionsFailed;
+        allFrom = event.allFrom;
       case CoreEvent_Drafts():
         _takeDrafts(event.rows);
+      case CoreEvent_Scheduled():
+        scheduled = event.rows;
+      case CoreEvent_NotScheduled():
+        failures.add(event.message);
+        _notScheduled.add(null);
       case CoreEvent_People():
         people = event.rows;
       case CoreEvent_Directory():
         directory = event.rows;
       case CoreEvent_Members():
         members[event.channelId] = event.rows;
+      case CoreEvent_Groups():
+        groups = event.rows;
+      case CoreEvent_JoinableTeams():
+        joinable = event.rows;
+      case CoreEvent_TeamJoined():
+        teamJoined.add(event.teamId);
+      case CoreEvent_Invitable():
+        invitable[event.teamId] = event;
+      case CoreEvent_Invited():
+        invited.add(event);
       case CoreEvent_Addable():
         addable[event.channelId] = event.rows;
       case CoreEvent_Typing():
@@ -932,6 +1039,69 @@ class MattyCore extends ChangeNotifier {
     ];
   }
 
+  /// What the server sends later in a channel, or in the thread [rootId]
+  /// starts there.
+  List<ScheduledRow> scheduledIn(String channelId, String rootId) => [
+    for (final row in scheduled)
+      if (row.channelId == channelId && row.rootId == rootId) row,
+  ];
+
+  /// Has the server send a message [at] a time, with what is attached. False
+  /// when it did not take it: then the draft and the files stay.
+  Future<bool> schedule(String channelId, String rootId, String text, DateTime at) async {
+    final here = workspace;
+    final before = {for (final row in scheduled) row.id};
+    // More can be written and attached meanwhile, and that stays.
+    final draftBefore = draft(channelId, rootId)?.text ?? '';
+    final files = [
+      for (final file in attached(channelId, rootId))
+        if (file.state case Transfer_Done(:final result)) result,
+    ];
+    var refused = false;
+    final refusals = _notScheduled.stream.listen((_) {
+      refused = true;
+      look();
+    });
+    unawaited(
+      rust.scheduleMessage(
+        channelId: channelId,
+        rootId: rootId,
+        message: text,
+        fileIds: files,
+        at: at.millisecondsSinceEpoch,
+        priority: rootId.isEmpty ? priorities[channelId] : null,
+      ),
+    );
+    bool taken() => scheduledIn(channelId, rootId).any((row) => !before.contains(row.id));
+    await until(() => refused || workspace != here || taken(), const Duration(seconds: 40));
+    unawaited(refusals.cancel());
+    if (_disposed || workspace != here || !taken()) return false;
+    final rest = _attached[(channelId, rootId)] = [
+      ...attached(channelId, rootId).where(
+        (file) => switch (file.state) {
+          Transfer_Done(:final result) => !files.contains(result),
+          _ => true,
+        },
+      ),
+    ];
+    if (rootId.isEmpty) priorities.remove(channelId);
+    // Also what was kept when the user left meanwhile.
+    final kept = draft(channelId, rootId)?.text ?? '';
+    unawaited(
+      rust.saveDraft(
+        channelId: channelId,
+        rootId: rootId,
+        text: kept == draftBefore || kept.trim() == text.trim() ? '' : kept,
+        fileIds: [
+          for (final file in rest)
+            if (file.state case Transfer_Done(:final result)) result,
+        ],
+      ),
+    );
+    notifyListeners();
+    return true;
+  }
+
   /// Where files the user opened are, by file id.
   final downloads = <String, Transfer>{};
 
@@ -963,7 +1133,10 @@ class MattyCore extends ChangeNotifier {
     _stopTimers();
     leaving.close();
     opened.close();
+    teamJoined.close();
+    invited.close();
     failures.close();
+    _notScheduled.close();
     passwordChanged.close();
     mfaChanged.close();
     tokenCreated.close();

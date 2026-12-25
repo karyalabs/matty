@@ -56,13 +56,14 @@ extension SuggestionMarkPatterns on SuggestionMark {
 /// }
 /// ```
 
-@optionalTypeArgs TResult maybeMap<TResult extends Object?>({TResult Function( SuggestionMark_Person value)?  person,TResult Function( SuggestionMark_Group value)?  group,TResult Function( SuggestionMark_Channel value)?  channel,TResult Function( SuggestionMark_Emoji value)?  emoji,required TResult orElse(),}){
+@optionalTypeArgs TResult maybeMap<TResult extends Object?>({TResult Function( SuggestionMark_Person value)?  person,TResult Function( SuggestionMark_Group value)?  group,TResult Function( SuggestionMark_Channel value)?  channel,TResult Function( SuggestionMark_Day value)?  day,TResult Function( SuggestionMark_Emoji value)?  emoji,required TResult orElse(),}){
 final _that = this;
 switch (_that) {
 case SuggestionMark_Person() when person != null:
 return person(_that);case SuggestionMark_Group() when group != null:
 return group(_that);case SuggestionMark_Channel() when channel != null:
-return channel(_that);case SuggestionMark_Emoji() when emoji != null:
+return channel(_that);case SuggestionMark_Day() when day != null:
+return day(_that);case SuggestionMark_Emoji() when emoji != null:
 return emoji(_that);case _:
   return orElse();
 
@@ -81,13 +82,14 @@ return emoji(_that);case _:
 /// }
 /// ```
 
-@optionalTypeArgs TResult map<TResult extends Object?>({required TResult Function( SuggestionMark_Person value)  person,required TResult Function( SuggestionMark_Group value)  group,required TResult Function( SuggestionMark_Channel value)  channel,required TResult Function( SuggestionMark_Emoji value)  emoji,}){
+@optionalTypeArgs TResult map<TResult extends Object?>({required TResult Function( SuggestionMark_Person value)  person,required TResult Function( SuggestionMark_Group value)  group,required TResult Function( SuggestionMark_Channel value)  channel,required TResult Function( SuggestionMark_Day value)  day,required TResult Function( SuggestionMark_Emoji value)  emoji,}){
 final _that = this;
 switch (_that) {
 case SuggestionMark_Person():
 return person(_that);case SuggestionMark_Group():
 return group(_that);case SuggestionMark_Channel():
-return channel(_that);case SuggestionMark_Emoji():
+return channel(_that);case SuggestionMark_Day():
+return day(_that);case SuggestionMark_Emoji():
 return emoji(_that);}
 }
 /// A variant of `map` that fallback to returning `null`.
@@ -102,13 +104,14 @@ return emoji(_that);}
 /// }
 /// ```
 
-@optionalTypeArgs TResult? mapOrNull<TResult extends Object?>({TResult? Function( SuggestionMark_Person value)?  person,TResult? Function( SuggestionMark_Group value)?  group,TResult? Function( SuggestionMark_Channel value)?  channel,TResult? Function( SuggestionMark_Emoji value)?  emoji,}){
+@optionalTypeArgs TResult? mapOrNull<TResult extends Object?>({TResult? Function( SuggestionMark_Person value)?  person,TResult? Function( SuggestionMark_Group value)?  group,TResult? Function( SuggestionMark_Channel value)?  channel,TResult? Function( SuggestionMark_Day value)?  day,TResult? Function( SuggestionMark_Emoji value)?  emoji,}){
 final _that = this;
 switch (_that) {
 case SuggestionMark_Person() when person != null:
 return person(_that);case SuggestionMark_Group() when group != null:
 return group(_that);case SuggestionMark_Channel() when channel != null:
-return channel(_that);case SuggestionMark_Emoji() when emoji != null:
+return channel(_that);case SuggestionMark_Day() when day != null:
+return day(_that);case SuggestionMark_Emoji() when emoji != null:
 return emoji(_that);case _:
   return null;
 
@@ -126,12 +129,13 @@ return emoji(_that);case _:
 /// }
 /// ```
 
-@optionalTypeArgs TResult maybeWhen<TResult extends Object?>({TResult Function( String userId,  Presence? presence)?  person,TResult Function()?  group,TResult Function( bool private)?  channel,TResult Function( String name,  String emoji)?  emoji,required TResult orElse(),}) {final _that = this;
+@optionalTypeArgs TResult maybeWhen<TResult extends Object?>({TResult Function( String userId,  Presence? presence)?  person,TResult Function()?  group,TResult Function( bool private)?  channel,TResult Function()?  day,TResult Function( String name,  String emoji)?  emoji,required TResult orElse(),}) {final _that = this;
 switch (_that) {
 case SuggestionMark_Person() when person != null:
 return person(_that.userId,_that.presence);case SuggestionMark_Group() when group != null:
 return group();case SuggestionMark_Channel() when channel != null:
-return channel(_that.private);case SuggestionMark_Emoji() when emoji != null:
+return channel(_that.private);case SuggestionMark_Day() when day != null:
+return day();case SuggestionMark_Emoji() when emoji != null:
 return emoji(_that.name,_that.emoji);case _:
   return orElse();
 
@@ -150,12 +154,13 @@ return emoji(_that.name,_that.emoji);case _:
 /// }
 /// ```
 
-@optionalTypeArgs TResult when<TResult extends Object?>({required TResult Function( String userId,  Presence? presence)  person,required TResult Function()  group,required TResult Function( bool private)  channel,required TResult Function( String name,  String emoji)  emoji,}) {final _that = this;
+@optionalTypeArgs TResult when<TResult extends Object?>({required TResult Function( String userId,  Presence? presence)  person,required TResult Function()  group,required TResult Function( bool private)  channel,required TResult Function()  day,required TResult Function( String name,  String emoji)  emoji,}) {final _that = this;
 switch (_that) {
 case SuggestionMark_Person():
 return person(_that.userId,_that.presence);case SuggestionMark_Group():
 return group();case SuggestionMark_Channel():
-return channel(_that.private);case SuggestionMark_Emoji():
+return channel(_that.private);case SuggestionMark_Day():
+return day();case SuggestionMark_Emoji():
 return emoji(_that.name,_that.emoji);}
 }
 /// A variant of `when` that fallback to returning `null`
@@ -170,12 +175,13 @@ return emoji(_that.name,_that.emoji);}
 /// }
 /// ```
 
-@optionalTypeArgs TResult? whenOrNull<TResult extends Object?>({TResult? Function( String userId,  Presence? presence)?  person,TResult? Function()?  group,TResult? Function( bool private)?  channel,TResult? Function( String name,  String emoji)?  emoji,}) {final _that = this;
+@optionalTypeArgs TResult? whenOrNull<TResult extends Object?>({TResult? Function( String userId,  Presence? presence)?  person,TResult? Function()?  group,TResult? Function( bool private)?  channel,TResult? Function()?  day,TResult? Function( String name,  String emoji)?  emoji,}) {final _that = this;
 switch (_that) {
 case SuggestionMark_Person() when person != null:
 return person(_that.userId,_that.presence);case SuggestionMark_Group() when group != null:
 return group();case SuggestionMark_Channel() when channel != null:
-return channel(_that.private);case SuggestionMark_Emoji() when emoji != null:
+return channel(_that.private);case SuggestionMark_Day() when day != null:
+return day();case SuggestionMark_Emoji() when emoji != null:
 return emoji(_that.name,_that.emoji);case _:
   return null;
 
@@ -356,6 +362,38 @@ as bool,
 
 
 }
+
+/// @nodoc
+
+
+class SuggestionMark_Day extends SuggestionMark {
+  const SuggestionMark_Day(): super._();
+  
+
+
+
+
+
+
+@override
+bool operator ==(Object other) {
+    return identical(this, other) || (other.runtimeType == runtimeType&&other is SuggestionMark_Day);
+}
+
+
+@override
+int get hashCode => runtimeType.hashCode;
+
+@override
+String toString() {
+    return 'SuggestionMark.day()';
+}
+
+
+}
+
+
+
 
 /// @nodoc
 

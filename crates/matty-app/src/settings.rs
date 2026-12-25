@@ -1344,16 +1344,7 @@ impl Settings {
     /// what the field holds: separated by commas, blanks and repeats
     /// left out.
     pub fn set_channel_words(&mut self, channel_id: &str, typed: &str) {
-        let mut words: Vec<String> = Vec::new();
-        for word in typed
-            .split(',')
-            .map(str::trim)
-            .filter(|word| !word.is_empty())
-        {
-            if !words.iter().any(|kept| kept.eq_ignore_ascii_case(word)) {
-                words.push(word.to_owned());
-            }
-        }
+        let words = matty_notify::typed_words(typed);
         let words = (!words.is_empty()).then_some(words);
         choose(&mut self.channel_keywords, channel_id, words);
     }

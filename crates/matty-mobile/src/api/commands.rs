@@ -3,6 +3,7 @@
 //! `CoreEvent::Commands` and `CoreEvent::CommandRan`.
 
 use flutter_rust_bridge::frb;
+use matty_sync::slash;
 
 use crate::session::session;
 
@@ -53,6 +54,12 @@ pub enum SendStep {
 #[frb(sync)]
 pub fn commands_for(channel_id: String, root_id: String, text: String) -> Vec<CommandRow> {
     session().commands_for(channel_id, root_id, &text)
+}
+
+/// Whether a line asks for something to be done, now, and is not a message.
+#[frb(sync)]
+pub fn is_command(text: String) -> bool {
+    slash::parse(&text, slash::Place::Channel) != slash::Line::Message
 }
 
 /// Finds out what a line is and does what Rust can do about it. Only a message

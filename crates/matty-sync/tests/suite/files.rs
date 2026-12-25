@@ -472,6 +472,25 @@ async fn an_image_asked_for_before_the_account_loads_still_comes() {
     assert_eq!((file_id.as_str(), &*bytes), ("f1", &b"png"[..]));
 }
 
+/// The same for images from elsewhere, such as a webhook's picture.
+#[tokio::test(flavor = "multi_thread")]
+async fn an_outside_image_asked_for_before_the_account_loads_still_comes() {
+    let server = server_slow_account(std::time::Duration::from_millis(500)).await;
+    let outside = wiremock::MockServer::start().await;
+    on(&outside, "GET", "/og.png")
+        .answer(
+            ResponseTemplate::new(200)
+                .insert_header("content-type", "image/png")
+                .set_body_bytes(b"png".to_vec()),
+        )
+        .await;
+    let (sync, changes) = spawned(&server);
+    let url = format!("{}/og.png", outside.uri());
+    sync.send(Command::LoadRemoteImage { url: url.clone() });
+    let answered = wait_for!(changes, ChangeSet::RemoteImage { url, .. } => url);
+    assert_eq!(answered, url);
+}
+
 /// A partial file from a run that ended in the middle of a download does not
 /// stop the next one.
 #[tokio::test(flavor = "multi_thread")]

@@ -3,6 +3,7 @@ import 'dart:async';
 import 'package:lucide_icons_flutter/lucide_icons.dart';
 import 'package:material_ui/material_ui.dart';
 
+import 'apps.dart';
 import 'core.dart';
 import 'dates.dart';
 import 'form.dart';
@@ -96,6 +97,12 @@ class _SecurityScreenState extends State<SecurityScreen> with Waits {
               LucideIcons.squareTerminal,
               'Personal access tokens',
               onTap: () => open(const TokensScreen()),
+            ),
+          if (core.me?.hasApps ?? false)
+            SettingRow(
+              LucideIcons.blocks,
+              'Authorized apps',
+              onTap: () => open(const AppsScreen()),
             ),
           const Divider(),
           Padding(

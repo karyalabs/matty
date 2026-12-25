@@ -1,5 +1,7 @@
 //! Signing in to a server, and opening the account again later.
 
+use std::collections::HashMap;
+
 use super::rows::CoreEvent;
 use crate::frb_generated::StreamSink;
 use crate::{account, session, watch};
@@ -197,18 +199,22 @@ pub fn forget_account(key: String, files: String, cache: String) -> bool {
 /// for its data and for what it can load again. The stream ends when the
 /// account is signed out or another workspace opens. When `account` or what
 /// the phone has of it cannot be read, the user has to sign in again.
+/// `channel_words` are what `set_channel_words` answered, by channel.
 pub fn open_account(
     events: StreamSink<CoreEvent>,
     account: String,
     team_id: String,
     files: String,
     cache: String,
+    channel_words: HashMap<String, Vec<String>>,
 ) {
     let changes = events.clone();
     let opened = session::open_account(&account, team_id, &files, &cache, move |event| {
         changes.add(event).is_ok()
     });
-    if opened.is_err() {
+    if opened.is_ok() {
+        session::with_session(|session| session.know_channel_words(channel_words));
+    } else {
         let _ = events.add(CoreEvent::SignedOut { expired: true });
     }
 }

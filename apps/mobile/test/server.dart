@@ -187,6 +187,49 @@ class FakeServer._(final HttpServer _http, final bool _log) {
   /// The message Ada is to be reminded of, and when, in seconds.
   (String, int)? reminder;
 
+  /// Whether the server sends messages later, which takes a license.
+  bool schedules = false;
+
+  /// Whether messages can be marked as important or urgent. To ask for an
+  /// acknowledgement takes a license too.
+  bool prioritizes = true;
+
+  /// How the last message was marked.
+  Object? priority;
+
+  /// What it sends later, by id.
+  final scheduled = <String, Map<String, Object?>>{};
+
+  /// Ada wrote messages for later: one for tomorrow morning in Town Square, a
+  /// reply for the week after, and one that could not be sent.
+  void planAhead() {
+    schedules = true;
+    final now = DateTime.now();
+    DateTime day(int days) => DateTime(now.year, now.month, now.day + days, 9);
+    for (final (channel, root, text, at, problem) in [
+      ('town', '', 'Good morning! The **demo** is at ten.', day(1), ''),
+      ('design', 'post3', 'Any news about the icons?', day(8), ''),
+      ('hiring', '', 'Notes from the interview', day(-1), 'no_channel_permission'),
+    ]) {
+      _schedule({
+        'channel_id': channel,
+        'root_id': root,
+        'message': text,
+        'scheduled_at': at.millisecondsSinceEpoch,
+        'error_code': problem,
+        if (channel == 'town')
+          'metadata': {
+            'priority': {'priority': 'urgent', 'requested_ack': true},
+          },
+      });
+    }
+  }
+
+  Map<String, Object?> _schedule(Map<String, Object?> sent) {
+    final id = sent['id'] as String? ?? 'later${++_made}';
+    return scheduled[id] = {'user_id': 'ada', 'create_at': 1, 'update_at': 1, ...sent, 'id': id};
+  }
+
   /// What Ada's roles do not let her do.
   final denied = <String>{};
 
@@ -202,6 +245,10 @@ class FakeServer._(final HttpServer _http, final bool _log) {
   /// is for, and whether it works.
   bool hasTokens = false;
   final tokens = <String, (String, bool)>{};
+
+  /// The apps Ada let act for her: what each is called and does. Null when the
+  /// server has no such apps.
+  Map<String, (String, String)>? apps;
 
   /// The last sign-in was to go to the directory only.
   bool? ldapOnly;
@@ -225,6 +272,9 @@ class FakeServer._(final HttpServer _http, final bool _log) {
     _tell('user_updated', {'user': jsonEncode(_user(user))}, '');
   }
 
+  /// Pictures of people do not load.
+  bool noPictures = false;
+
   /// Matty's plugin is there, which passes notifications on.
   bool notifies = false;
 
@@ -246,22 +296,54 @@ class FakeServer._(final HttpServer _http, final bool _log) {
   /// The groups that can be mentioned. Ada is in the first.
   List<String> groups = const [];
 
-  /// Whether a search finds `message`.
-  static bool _matches(String message, Map<String, Object?> search) {
+  /// Whether a search finds `post`: by its words, who wrote it, its channel
+  /// and its day.
+  bool _matches(Map<String, Object?> post, Map<String, Object?> search) {
     final terms = (search['terms']! as String).toLowerCase();
-    final any = search['is_or_search'] == true ? terms.split(' ') : [terms];
-    return any.any(message.toLowerCase().contains);
+    final message = (post['message']! as String).toLowerCase();
+    if (search['is_or_search'] == true) return terms.split(' ').any(message.contains);
+    final words = <String>[];
+    final day = DateTime.fromMillisecondsSinceEpoch(post['create_at']! as int)
+        .toIso8601String()
+        .substring(0, 10);
+    for (final word in terms.split(' ')) {
+      final fits = switch (word.split(':')) {
+        ['from', final user] => post['user_id'] == user,
+        ['in', final channel] => post['channel_id'] == channel.replaceFirst('@cyd', 'dm'),
+        ['on', final on] => day == on,
+        ['after', final after] => day.compareTo(after) > 0,
+        ['before', final before] => day.compareTo(before) < 0,
+        _ => null,
+      };
+      if (fits == null) words.add(word);
+      if (fits == false) return false;
+    }
+    return message.contains(words.join(' '));
   }
 
-  static Map<String, Object?> _group(String name) => {
-    'id': name,
-    'name': name,
-    'display_name': name,
-    'member_count': 6,
-    'source': 'custom',
-    'allow_reference': true,
-    'delete_at': 0,
+  /// How many searches were for every team.
+  int everywhere = 0;
+
+  /// The same groups once someone asked for them, with who is in each.
+  late final userGroups = <String, (Map<String, Object?>, Set<String>)>{
+    for (final name in groups)
+      name: (
+        {
+          'id': name,
+          'name': name,
+          'display_name': name,
+          'source': 'custom',
+          'allow_reference': true,
+          'delete_at': 0,
+        },
+        {if (name == groups.first) 'ada', 'bea'},
+      ),
   };
+
+  List<Map<String, Object?>> _groupsWith([String? user]) => [
+    for (final (group, people) in userGroups.values)
+      if (user == null || people.contains(user)) {...group, 'member_count': people.length},
+  ];
 
   /// The channels Ada is in.
   final _channels = {
@@ -277,6 +359,9 @@ class FakeServer._(final HttpServer _http, final bool _log) {
 
   /// A channel's messages wait for this when it opens.
   Future<void>? messages;
+
+  /// Held back until then: what is sent later.
+  Future<void>? planned;
 
   /// A channel whose messages the server cannot give.
   String broken = '';
@@ -320,29 +405,65 @@ class FakeServer._(final HttpServer _http, final bool _log) {
 
   final _favorites = <String>{};
 
-  List<Map<String, Object?>> get _categories => [
-    for (final (type, name, channels) in [
-      ('favorites', 'Favorites', _favorites),
-      (
-        'channels',
-        'Channels',
-        _channels.keys.where((id) => id != 'dm' && !_favorites.contains(id)),
-      ),
-      ('direct_messages', 'Direct Messages', ['dm'].where((id) => !_favorites.contains(id))),
-    ])
-      {
-        'id': type,
-        'team_id': 'team',
-        'user_id': 'ada',
-        'type': type,
-        'display_name': name,
-        'channel_ids': [...channels],
-      },
-  ];
+  /// Ada's sections as she changed them: their names, settings and channels by
+  /// id. Those she made are here from the start, the others once she changes
+  /// them.
+  final sections = <String, Map<String, Object?>>{};
+  List<String> _sectionOrder = ['favorites', 'channels', 'direct_messages'];
+
+  List<Map<String, Object?>> get _categories {
+    List<String> ids(String section) => [...?sections[section]?['channel_ids'] as List?];
+    final placed = {
+      ..._favorites,
+      for (final id in _sectionOrder)
+        if (id.startsWith('made')) ...ids(id),
+    };
+    return [
+      for (final id in _sectionOrder)
+        {
+          'team_id': 'team',
+          'user_id': 'ada',
+          'type': id.startsWith('made') ? 'custom' : id,
+          'display_name': switch (id) {
+            'favorites' => 'Favorites',
+            'channels' => 'Channels',
+            _ => 'Direct Messages',
+          },
+          ...?sections[id],
+          'id': id,
+          'channel_ids': switch (id) {
+            'favorites' => [..._favorites],
+            'channels' || 'direct_messages' =>
+              {
+                // In the order she gave them, then the rest.
+                ...ids(id).where((channel) => _channels.containsKey(channel)),
+                ..._channels.keys,
+              }.where((channel) {
+                final direct = channel == 'dm' || channel.startsWith('dm-');
+                return !placed.contains(channel) && direct == (id == 'direct_messages');
+              }).toList(),
+            _ => ids(id),
+          },
+        },
+    ];
+  }
+
+  void _changeSection(Map<String, Object?> section) {
+    final id = section['id']! as String;
+    sections[id] = section;
+    if (id == 'favorites') {
+      _favorites
+        ..clear()
+        ..addAll((section['channel_ids']! as List).cast());
+    }
+  }
 
   /// Ada's notification settings for a channel.
   Map<String, Object?> notify(String channel) => _notify[channel] ??= {'mark_unread': 'all'};
   final _notify = <String, Map<String, Object?>>{};
+
+  /// The channels Ada has not read.
+  final unseen = {'design'};
 
   /// The kind of license the server has, such as `enterprise`, or none.
   String license = '';
@@ -385,6 +506,20 @@ class FakeServer._(final HttpServer _http, final bool _log) {
   /// Whether Ada is in a second team, Lab.
   bool hasLab = false;
 
+  /// Who is in Ada's first team, and who is an admin of it.
+  final teamPeople = {..._users.keys};
+  final _teamAdmins = <String>{};
+
+  /// The addresses that were sent an invite.
+  final emailed = <String>[];
+
+  Map<String, Object?> _teamMember(String team, String user) => {
+    'team_id': team,
+    'user_id': user,
+    'roles': _teamAdmins.contains(user) ? 'team_user team_admin' : 'team_user',
+    'delete_at': 0,
+  };
+
   static const _lab = {
     'id': 'bench',
     'team_id': 'lab',
@@ -413,7 +548,7 @@ class FakeServer._(final HttpServer _http, final bool _log) {
   /// Someone else sends a message, perhaps with a file, or in a thread, or
   /// with what the server read from its link in [embeds] and [images], or for
   /// the people in [mentions].
-  void say(
+  String say(
     String user,
     String channel,
     String text, {
@@ -450,15 +585,16 @@ class FakeServer._(final HttpServer _http, final bool _log) {
       };
     }
     _posts.add(post);
-    final (kind, name) = _channels[channel]!;
+    final (kind, name) = _channels[channel] ?? ('O', 'Bench');
     _tell('posted', {
       'post': jsonEncode(post),
       'channel_type': kind,
       'channel_display_name': name,
       'sender_name': '@$user',
-      'team_id': 'team',
+      'team_id': channel == 'bench' ? 'lab' : 'team',
       if (mentions.isNotEmpty) 'mentions': jsonEncode(mentions),
     }, channel);
+    return id;
   }
 
   /// The message of the webhook called Alerts.
@@ -467,6 +603,7 @@ class FakeServer._(final HttpServer _http, final bool _log) {
 
   /// Messages in Design that matter, from Bea and from Ada.
   void prioritize() {
+    license = 'professional';
     Map<String, Object?> asking(String label) => {
       'priority': {'priority': label, 'requested_ack': true},
     };
@@ -536,9 +673,6 @@ class FakeServer._(final HttpServer _http, final bool _log) {
     say('ada', 'design', 'I deleted them.', embeds: [quote(_hooked)]);
     hook('cyd', 'dm', 'Your report is ready.', name: 'Reports');
   }
-
-  /// Whether messages can be urgent and ask for acknowledgements.
-  bool takesPriorities = true;
 
   /// Whether the server offers emoji to choose from.
   bool offersEmoji = true;
@@ -917,7 +1051,7 @@ class FakeServer._(final HttpServer _http, final bool _log) {
         ..write('<p>Signed in.</p><script>window.location.href = "$link"</script>');
       return request.response.close().ignore();
     }
-    if (path.startsWith('files')) return _file(request, path);
+    if (path.startsWith('files') && path != 'files/search') return _file(request, path);
     if (path == '/ci.png') {
       request.response
         ..headers.contentType = ContentType('image', 'png')
@@ -933,6 +1067,7 @@ class FakeServer._(final HttpServer _http, final bool _log) {
         ? jsonDecode(sent)
         : int.tryParse(sent);
     if (path.endsWith('/posts/unread')) await messages;
+    if (path.startsWith('posts/scheduled/')) await planned;
     if (path.endsWith('commands/execute')) await running;
     if (path.endsWith('status/custom') || path.endsWith('/patch')) await changing;
     if (path.endsWith('users/autocomplete')) await looking;
@@ -971,7 +1106,7 @@ class FakeServer._(final HttpServer _http, final bool _log) {
       response
         ..headers.contentType = ContentType.json
         ..write('{"status":"OK"}');
-    } else if (_pictures[user] case (_, final bytes)) {
+    } else if (_pictures[user] case (_, final bytes) when !noPictures) {
       response
         ..headers.contentType = ContentType('image', 'png')
         ..add(bytes);
@@ -1072,6 +1207,10 @@ class FakeServer._(final HttpServer _http, final bool _log) {
       phone = body! as Map<String, Object?>;
       return (200, done);
     }
+    if (path == '/oauth/deauthorize') {
+      apps!.remove((body! as Map<String, Object?>)['client_id']);
+      return (200, done);
+    }
     final parts = path.replaceFirst('users/ada/', 'users/me/').split('/');
     return switch ((request.method, parts)) {
       ('GET', ['system', 'ping']) => (200, done),
@@ -1086,11 +1225,12 @@ class FakeServer._(final HttpServer _http, final bool _log) {
           'EnableMultifactorAuthentication': '$mfa',
           'EnforceMultifactorAuthentication': '$mfaRequired',
           'EnableUserAccessTokens': '$hasTokens',
+          'EnableEmailInvitations': 'true',
+          'EnableCustomGroups': '${groups.isNotEmpty}',
+          'EnableOAuthServiceProvider': '${apps != null}',
           'EnableSignUpWithGitLab': 'true',
           'CollapsedThreads': threadsHere,
           'TeammateNameDisplay': namesHere,
-          'PostPriority': '$takesPriorities',
-          'PostAcknowledgements': '$takesPriorities',
           'EnableEmojiPicker': '$offersEmoji',
           'UniqueEmojiReactionLimitPerPost': '$mostReactions',
           'LockTeammateNameDisplay': '$namesLocked',
@@ -1099,6 +1239,8 @@ class FakeServer._(final HttpServer _http, final bool _log) {
           'PasswordMinimumLength': '10',
           'SendPushNotifications': 'true',
           'MaxPostSize': '4000',
+          'ScheduledPosts': '$schedules',
+          'PostPriority': '$prioritizes',
           'EnableConfirmNotificationsToChannel': '$asksFirst',
           'PasswordRequireNumber': 'true',
           for (final field in ['FirstName', 'LastName', 'Position', 'Picture'])
@@ -1108,12 +1250,40 @@ class FakeServer._(final HttpServer _http, final bool _log) {
       ('GET', ['license', 'client']) => (
         200,
         {
-          'IsLicensed': '${groups.isNotEmpty || license.isNotEmpty}',
+          'IsLicensed': '${groups.isNotEmpty || license.isNotEmpty || schedules}',
           if (license.isNotEmpty) 'SkuShortName': license,
         },
       ),
-      ('GET', ['groups']) => (200, groups.map(_group).toList()),
-      ('GET', ['users', 'me', 'groups']) => (200, groups.take(1).map(_group).toList()),
+      ('GET', ['groups']) => (200, _groupsWith()),
+      ('GET', ['users', 'me', 'groups']) => (200, _groupsWith('ada')),
+      ('POST', ['groups']) => () {
+        final {'group': group as Map<String, Object?>, 'user_ids': people as List} =
+            body! as Map<String, Object?>;
+        final id = 'group${userGroups.length}';
+        userGroups[id] = ({...group, 'id': id, 'delete_at': 0}, {...people.cast<String>()});
+        return (201, userGroups[id]!.$1);
+      }(),
+      ('PUT', ['groups', final id, 'patch']) => () {
+        userGroups[id]!.$1.addAll(body! as Map<String, Object?>);
+        return (200, userGroups[id]!.$1);
+      }(),
+      ('GET', ['groups', final id, 'members']) => (
+        200,
+        {
+          'members': [for (final user in userGroups[id]!.$2) _user(user)],
+          'total_member_count': userGroups[id]!.$2.length,
+        },
+      ),
+      ('POST' || 'DELETE', ['groups', final id, 'members']) => () {
+        final ids = ((body! as Map<String, Object?>)['user_ids']! as List).cast<String>();
+        final people = userGroups[id]!.$2;
+        request.method == 'POST' ? people.addAll(ids) : people.removeAll(ids);
+        return (200, const <Object>[]);
+      }(),
+      ('DELETE', ['groups', final id]) || ('POST', ['groups', final id, 'restore']) => () {
+        userGroups[id]!.$1['delete_at'] = request.method == 'DELETE' ? 1 : 0;
+        return (200, done);
+      }(),
       ('GET', ['users', 'me']) => (200, {..._user('ada'), 'notify_props': ?settings}),
       ('PUT' || 'DELETE', ['users', 'me' || 'ada', 'status', 'custom']) => () {
         if (refusesProfile) return refused(400, 'none', 'Not now, please.');
@@ -1143,6 +1313,18 @@ class FakeServer._(final HttpServer _http, final bool _log) {
         mfaOn = on;
         return (200, done);
       }(),
+      ('GET', ['users', 'me' || 'ada', 'oauth', 'apps', 'authorized']) => (
+        200,
+        [
+          for (final MapEntry(key: id, value: (name, description)) in apps!.entries)
+            {
+              'id': id,
+              'name': name,
+              'description': description,
+              'homepage': 'https://example.com/$id',
+            },
+        ],
+      ),
       ('GET', ['users', 'me' || 'ada', 'tokens']) => (
         200,
         [
@@ -1221,6 +1403,86 @@ class FakeServer._(final HttpServer _http, final bool _log) {
           if (hasLab) {'id': 'lab', 'name': 'lab', 'display_name': 'Lab', 'type': 'O'},
         ],
       ),
+      ('GET', ['teams']) => (
+        200,
+        [
+          for (final (id, name, about) in const [
+            ('team', 'Example', ''),
+            ('lab', 'Lab', 'Experiments, and what came of them'),
+          ])
+            {
+              'id': id,
+              'name': id,
+              'display_name': name,
+              'description': about,
+              'type': 'O',
+              'allow_open_invite': true,
+            },
+        ],
+      ),
+      ('POST', ['teams', 'members', 'invite'])
+          when request.uri.queryParameters['invite_id'] != 'labcode' =>
+        refused(400, 'api.team.add_user_to_team.invalid_invite_id.app_error', 'No such invite.'),
+      ('POST', ['teams', 'members', 'invite'] || ['teams', 'lab', 'members']) => () {
+        hasLab = true;
+        return (201, _teamMember('lab', 'ada'));
+      }(),
+      ('DELETE', ['teams', 'lab', 'members', 'ada']) => () {
+        hasLab = false;
+        return (200, done);
+      }(),
+      ('GET', ['teams', 'team']) => (
+        200,
+        {
+          'id': 'team',
+          'name': 'example',
+          'display_name': 'Example',
+          'type': 'O',
+          'invite_id': 'teamcode',
+        },
+      ),
+      ('GET', ['teams', 'team', 'members']) => (
+        200,
+        [for (final user in teamPeople) _teamMember('team', user)],
+      ),
+      ('POST', ['teams', 'team', 'members', 'batch']) => () {
+        final added = [
+          for (final member in (body! as List).cast<Map<String, Object?>>())
+            member['user_id']! as String,
+        ];
+        teamPeople.addAll(added);
+        return (
+          201,
+          [
+            for (final id in added) {'user_id': id},
+          ],
+        );
+      }(),
+      ('PUT', ['teams', 'team', 'members', final id, 'roles']) => () {
+        final roles = (body! as Map<String, Object?>)['roles']! as String;
+        roles.contains('team_admin') ? _teamAdmins.add(id) : _teamAdmins.remove(id);
+        return (200, done);
+      }(),
+      ('DELETE', ['teams', 'team', 'members', final id]) => () {
+        teamPeople.remove(id);
+        return (200, done);
+      }(),
+      ('POST', ['teams', 'team', 'invite', 'email']) => () {
+        final addresses = (body! as List).cast<String>();
+        final sent = addresses.where((address) => address != 'bea@example.com');
+        emailed.addAll(sent);
+        return (
+          200,
+          [
+            for (final address in addresses)
+              {
+                'email': address,
+                if (!sent.contains(address))
+                  'error': {'id': 'already', 'message': 'This person is already a team member.'},
+              },
+          ],
+        );
+      }(),
       ('GET', ['users', 'me', 'teams', 'lab', 'channels']) => (200, [_lab]),
       ('GET', ['users', 'me', 'teams', 'lab', 'channels', 'members']) => (
         200,
@@ -1257,9 +1519,9 @@ class FakeServer._(final HttpServer _http, final bool _log) {
             {
               'channel_id': id,
               'user_id': 'ada',
-              'msg_count': id == 'design' ? 0 : 1 << 20,
-              'msg_count_root': id == 'design' ? 0 : 1 << 20,
-              'last_viewed_at': id == 'design' ? 1 : DateTime.now().millisecondsSinceEpoch,
+              'msg_count': unseen.contains(id) ? 0 : 1 << 20,
+              'msg_count_root': unseen.contains(id) ? 0 : 1 << 20,
+              'last_viewed_at': unseen.contains(id) ? 1 : DateTime.now().millisecondsSinceEpoch,
               'notify_props': notify(id),
             },
         ],
@@ -1271,6 +1533,25 @@ class FakeServer._(final HttpServer _http, final bool _log) {
           'order': [for (final category in _categories) category['id']],
         },
       ),
+      ('POST', ['users', 'me', 'teams', 'team', 'channels', 'categories']) => () {
+        final id = 'made${sections.length}';
+        sections[id] = body! as Map<String, Object?>;
+        _sectionOrder.insert(1, id);
+        return (201, _categories.firstWhere((category) => category['id'] == id));
+      }(),
+      ('PUT', ['users', 'me', 'teams', 'team', 'channels', 'categories']) => () {
+        (body! as List).cast<Map<String, Object?>>().forEach(_changeSection);
+        return (200, body);
+      }(),
+      ('PUT', ['users', 'me', 'teams', 'team', 'channels', 'categories', 'order']) => () {
+        _sectionOrder = (body! as List).cast<String>().toList();
+        return (200, body);
+      }(),
+      ('DELETE', ['users', 'me', 'teams', 'team', 'channels', 'categories', final id]) => () {
+        sections.remove(id);
+        _sectionOrder.remove(id);
+        return (200, done);
+      }(),
       ('GET', ['emoji']) => (200, const <Object>[]),
       ('GET', ['users']) => (
         200,
@@ -1279,6 +1560,8 @@ class FakeServer._(final HttpServer _http, final bool _log) {
             if (switch (request.uri.queryParameters) {
               {'in_channel': final channel} => _in(channel).contains(id),
               {'not_in_channel': final channel} => !_in(channel).contains(id),
+              {'in_team': 'team'} => teamPeople.contains(id),
+              {'not_in_team': 'team'} => !teamPeople.contains(id),
               _ => true,
             })
               _user(id),
@@ -1338,13 +1621,21 @@ class FakeServer._(final HttpServer _http, final bool _log) {
         200,
         _posts.firstWhere((post) => post['id'] == id),
       ),
-      ('POST', ['teams', 'team' || 'lab', 'posts', 'search']) => (
+      ('POST', ['teams', 'team' || 'lab', 'posts', 'search']) => () {
+        final search = body! as Map<String, Object?>;
+        final page = search['page'] as int? ?? 0;
+        if (page > 0 && refusesOlder) return refused(503, 'none', 'Busy.');
+        final size = search['per_page'] as int? ?? 60;
+        final found = _byTime(_posts.where((post) => _matches(post, search))).toList().reversed;
+        return (200, _list(found.skip(page * size).take(size)));
+      }(),
+      ('POST', ['posts', 'search']) => () {
+        everywhere++;
+        return (200, _list(_posts.where((post) => _matches(post, body! as Map<String, Object?>))));
+      }(),
+      ('POST', ['files', 'search']) => (
         200,
-        _list(
-          _posts.where(
-            (post) => _matches(post['message']! as String, body! as Map<String, Object?>),
-          ),
-        ),
+        {'order': const <String>[], 'file_infos': const <String, Object>{}},
       ),
       ('POST', ['teams', 'team' || 'lab', 'files', 'search']) => () {
         final terms = ((body! as Map<String, Object?>)['terms']! as String).toLowerCase();
@@ -1440,7 +1731,7 @@ class FakeServer._(final HttpServer _http, final bool _log) {
         _members[id] = {other};
         return (201, _channel(id));
       }(),
-      ('GET', ['channels', final id]) => (200, _channel(id)),
+      ('GET', ['channels', final id]) => (200, id == 'bench' ? _lab : _channel(id)),
       ('PUT', ['channels', final id, 'patch']) => () {
         final patch = body! as Map<String, Object?>;
         if (patch['display_name'] == 'Taken') {
@@ -1452,6 +1743,10 @@ class FakeServer._(final HttpServer _http, final bool _log) {
         _updated[id] = DateTime.now().millisecondsSinceEpoch;
         _tell('channel_updated', {'channel': jsonEncode(_channel(id))}, id);
         return (200, _channel(id));
+      }(),
+      ('POST', ['channels', 'members', _, 'view']) => () {
+        unseen.remove((body! as Map<String, Object?>)['channel_id']);
+        return (200, done);
       }(),
       ('GET', ['channels', final id, 'members', 'me']) => (200, _member(id, 'ada')),
       ('GET', ['channels', final id, 'members']) => (
@@ -1549,6 +1844,7 @@ class FakeServer._(final HttpServer _http, final bool _log) {
                   'create_private_channel',
                   'create_public_channel',
                   'join_public_channels',
+                  'add_user_to_team',
                   'manage_team',
                 ],
                 if (name == 'channel_user') ...[
@@ -1579,6 +1875,20 @@ class FakeServer._(final HttpServer _http, final bool _log) {
         200,
         _threads(request.uri.queryParameters),
       ),
+      ('GET', ['posts', 'scheduled', 'team', final team]) => (
+        200,
+        {
+          if (team == 'team') team: [...scheduled.values],
+        },
+      ),
+      ('POST' || 'PUT', ['posts', 'schedule', ...]) => () {
+        final message = body! as Map<String, Object?>;
+        if (message['message'] == 'Refused') {
+          return refused(400, 'none', 'The server does not take this.');
+        }
+        return (200, _schedule(message));
+      }(),
+      ('DELETE', ['posts', 'schedule', final id]) => (200, scheduled.remove(id)),
       // Refused once, to try again.
       ('POST', ['posts'])
           when (body! as Map<String, Object?>)['message'] == 'Refused' && !_refused =>
@@ -1652,7 +1962,19 @@ class FakeServer._(final HttpServer _http, final bool _log) {
   /// server lists 25 at a time.
   int follows = 0;
 
-  /// Whether it refuses to list older threads.
+  /// Mentions Ada `times`, once a day, the last on 30 November.
+  void mentionOften(int times) => _posts.addAll([
+    for (var n = 0; n < times; n++)
+      _post(
+        'mention$n',
+        'bea',
+        'town',
+        'Question $n for @ada',
+        DateTime(2026, 11, 30, 12).subtract(Duration(days: n)),
+      ),
+  ]);
+
+  /// Whether it refuses to list older threads, mentions and messages found.
   bool refusesOlder = false;
 
   Map<String, Object?> _threads(Map<String, String> asked) {
@@ -1729,6 +2051,7 @@ class FakeServer._(final HttpServer _http, final bool _log) {
 
   Map<String, Object?> _write(Map<String, Object?> sent) {
     final id = 'made${++_made}';
+    priority = (sent['metadata'] as Map?)?['priority'];
     final post = {
       ..._post(
         id,
@@ -1741,6 +2064,7 @@ class FakeServer._(final HttpServer _http, final bool _log) {
       ),
       'pending_post_id': sent['pending_post_id'],
       'metadata': {
+        'priority': ?priority,
         'files': [
           for (final file in sent['file_ids'] as List? ?? const []) _info(file as String, id),
         ],

@@ -131,42 +131,55 @@ class const SuggestionList(
   Widget build(BuildContext context) => ChoiceList(
     count: rows.length,
     first: rows.firstOrNull?.value,
-    itemBuilder: (context, index) {
-      final row = rows[index];
-      final colors = ColorScheme.of(context);
-      return ChoiceRow(
-        title: row.label,
-        detail: row.detail,
-        leading: SizedBox.square(
-          dimension: 32,
-          child: switch (row.mark) {
-            rust.SuggestionMark_Person(:final userId, :final presence) => PresenceAvatar(
-              userId: userId,
-              name: row.label,
-              presence: presence,
-              size: 32,
-            ),
-            rust.SuggestionMark_Emoji(:final name, :final emoji) => Center(
-              child: ExcludeSemantics(
-                child: EmojiGlyph(name: name, emoji: emoji, size: 24),
-              ),
-            ),
-            final mark => Icon(
-              switch (mark) {
-                rust.SuggestionMark_Channel(private: true) => LucideIcons.lock,
-                rust.SuggestionMark_Channel() => LucideIcons.hash,
-                _ => LucideIcons.users,
-              },
-              size: 20,
-              color: colors.onSurfaceVariant,
-            ),
-          },
-        ),
-        onTap: () => onPick(row),
-      );
-    },
+    itemBuilder: (context, index) => SuggestionRow(rows[index], onPick: onPick),
   );
 }
+
+/// Someone, a channel, a day or an emoji to choose.
+class const SuggestionRow(
+  final rust.Suggestion row, {
+  super.key,
+  required final ValueChanged<rust.Suggestion> onPick,
+}) extends StatelessWidget {
+  @override
+  Widget build(BuildContext context) {
+    final colors = ColorScheme.of(context);
+    return ChoiceRow(
+      title: row.label,
+      detail: row.detail,
+      leading: SizedBox.square(
+        dimension: 32,
+        child: switch (row.mark) {
+          rust.SuggestionMark_Person(:final userId, :final presence) => PresenceAvatar(
+            userId: userId,
+            name: row.label,
+            presence: presence,
+            size: 32,
+          ),
+          rust.SuggestionMark_Emoji(:final name, :final emoji) => Center(
+            child: ExcludeSemantics(
+              child: EmojiGlyph(name: name, emoji: emoji, size: 24),
+            ),
+          ),
+          final mark => Icon(
+            switch (mark) {
+              rust.SuggestionMark_Channel(private: true) => LucideIcons.lock,
+              rust.SuggestionMark_Channel() => LucideIcons.hash,
+              rust.SuggestionMark_Day() => LucideIcons.calendar,
+              _ => LucideIcons.users,
+            },
+            size: 20,
+            color: colors.onSurfaceVariant,
+          ),
+        },
+      ),
+      onTap: () => onPick(row),
+    );
+  }
+}
+
+/// All rows are as high as one with two lines, so they stay where they are.
+double choiceHeight(BuildContext context) => 12 + MediaQuery.textScalerOf(context).scale(40);
 
 /// Rows to choose from, over the messages and right above the box.
 class const ChoiceList({
@@ -181,8 +194,7 @@ class const ChoiceList({
   Widget build(BuildContext context) {
     if (count == 0) return const SizedBox.shrink();
     final colors = ColorScheme.of(context);
-    // All as high as one with two lines, so they stay where they are.
-    final height = 12 + MediaQuery.textScalerOf(context).scale(40);
+    final height = choiceHeight(context);
     return ConstrainedBox(
       constraints: BoxConstraints(maxHeight: height * _whole + 1),
       child: Material(

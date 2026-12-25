@@ -184,6 +184,18 @@ pub fn keywords(username: &str, props: &HashMap<String, String>, list: KeywordLi
         .collect()
 }
 
+/// The words in what was typed, separated by commas, once each: blanks and
+/// repeats, ignoring case, are left out.
+pub fn typed_words(typed: &str) -> Vec<String> {
+    let mut words: Vec<String> = Vec::new();
+    for word in typed.split(',').map(str::trim) {
+        if !word.is_empty() && !words.iter().any(|kept| kept.eq_ignore_ascii_case(word)) {
+            words.push(word.to_owned());
+        }
+    }
+    words
+}
+
 /// `props` with the keywords typed in Preferences added to `list`. Typing
 /// may hold several, separated by commas; repeated (ignoring case), empty
 /// and username keywords drop out, and the entries already there keep
@@ -318,6 +330,15 @@ fn has_word_lower(haystack: &str, key: &str, with_at: bool) -> bool {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn typed_words_are_kept_once() {
+        assert_eq!(
+            typed_words(" failed, , Outage,FAILED"),
+            ["failed", "Outage"]
+        );
+        assert!(typed_words(" , ").is_empty());
+    }
 
     fn props(pairs: &[(&str, &str)]) -> HashMap<String, String> {
         pairs
