@@ -657,8 +657,11 @@ fn markdown_from_source(
     image_width: f32,
     cx: &App,
 ) -> MarkdownView {
-    // Table cells and headings are views of their own; they get the same
-    // plugins and link handling as the message around them.
+    // Table cells and headings with a link, an emoji, code and the like are
+    // views of their own; they get the same plugins and link handling as the
+    // message around them. The plugins leave plain, bold, italic and struck
+    // text alone, so the others are drawn as text: a view for each cell made
+    // a message with a large table slow to scroll.
     let blocks = {
         let image_sizes = image_sizes.to_vec();
         let on_link = on_link.clone();
@@ -666,6 +669,7 @@ fn markdown_from_source(
         let own = own.clone();
         MarkdownBlocks::new()
             .html_as_text()
+            .plain_text_directly()
             .inline(move |id, source, _, cx| {
                 with_message_plugins(
                     markdown_with(id, source, MarkdownBlocks::new().html_as_text(), cx),
@@ -1661,6 +1665,113 @@ mod tests {
             "in a dialog over it"
         );
         assert_eq!(hover("preview-message", cx), (false, true), "in a preview");
+    }
+
+    /// Two columns, a header and a row for each of `cells`, whose keyword is
+    /// "deploy": what each cell is drawn as. `None` for a Markdown view of its
+    /// own, else the text.
+    fn drawn_cells(cells: &[&str], cx: &mut TestAppContext) -> Vec<Option<String>> {
+        struct Table(SharedString);
+        impl Render for Table {
+            fn render(&mut self, _: &mut Window, cx: &mut Context<Self>) -> impl IntoElement {
+                message_body(
+                    "table",
+                    &self.0,
+                    &[],
+                    |_, _, _| {},
+                    None,
+                    &OwnMentions::default().with_marks(["deploy".to_owned()]),
+                    None,
+                    &ChannelMentions::named(&[("town-square", "Town Square")]),
+                    INLINE_IMAGE_MAX_WIDTH,
+                    cx,
+                )
+            }
+        }
+        let rows: String = cells
+            .iter()
+            .enumerate()
+            .map(|(row, cell)| format!("| {row} | {cell} |\n"))
+            .collect();
+        let body = format!("| Row | Cell |\n| --- | --- |\n{rows}");
+        cx.update(crate::init_for_tests);
+        let emoji = crate::emoji::CustomEmoji::default();
+        emoji.set(&[matty_api::models::Emoji {
+            name: "party_matty".into(),
+            ..Default::default()
+        }]);
+        cx.update(|cx| cx.set_global(emoji));
+        let window = cx.add_window(move |_, _| Table(body.into()));
+        let mut cx = VisualTestContext::from_window(window.into(), cx);
+        cx.simulate_accessibility_activation();
+        cx.run_until_parked();
+        cx.update(|window, cx| window.draw(cx).clear(cx));
+        let tree = cx
+            .update(|window, _| window.debug_a11y_tree_json())
+            .expect("an accessibility tree");
+        let tree: serde_json::Value = serde_json::from_str(&tree).expect("JSON");
+        let nodes = tree["nodes"].as_object().expect("nodes");
+        (0..cells.len())
+            .map(|row| {
+                let end = format!("md-cell-0-{}-1\")", row + 1);
+                let cell = |role: &str| {
+                    nodes.values().find(|node| {
+                        let id = node["element_id"].as_str().unwrap_or_default();
+                        id.ends_with(&end) && node["aria"]["role"] == role
+                    })
+                };
+                let text = cell("Label").map(|text| text["aria"]["value"].to_string());
+                assert_ne!(text.is_some(), cell("Document").is_some(), "{end}: {tree}");
+                text
+            })
+            .collect()
+    }
+
+    /// A table can have hundreds of cells, and a Markdown view for each is
+    /// slow. A cell without anything to click, load or color is drawn as text.
+    #[gpui_kit::test]
+    fn a_table_cell_of_plain_text_is_no_view(cx: &mut TestAppContext) {
+        let cells = [
+            ("words", "words"),
+            ("**bold** *it* ~~gone~~", "bold it gone"),
+            ("it took ~12 years", "it took ~12 years"),
+            ("no :such_emoji: here", "no :such_emoji: here"),
+            (r"a \| b \*c\* \@d", "a | b *c* @d"),
+            ("1 &lt; 2", "1 < 2"),
+            ("<b>as typed</b>", "<b>as typed</b>"),
+            ("1. one", "1. one"),
+            ("שלום עולם", "שלום עולם"),
+        ];
+        let drawn = drawn_cells(&cells.map(|(cell, _)| cell), cx);
+        assert_eq!(drawn, cells.map(|(_, text)| Some(format!("{text:?}"))));
+    }
+
+    /// Everything the message's plugins and link handling act on keeps its
+    /// view in a table cell.
+    #[gpui_kit::test]
+    fn a_table_cell_with_more_than_plain_text_keeps_its_view(cx: &mut TestAppContext) {
+        let cells = [
+            "see [run 7](https://ci.example.com/7)",
+            "https://ci.example.com/7",
+            "www.example.com",
+            "ops@example.com",
+            "@priya",
+            "~town-square",
+            "#release",
+            ":tada:",
+            "🎉",
+            ":)",
+            ":party_matty:",
+            "`code`",
+            "**a `nested` one**",
+            "the deploy is done",
+            "![chart](https://cdn.example.com/chart.png)",
+            "$x^2$",
+        ];
+        let drawn = drawn_cells(&cells, cx);
+        for (cell, drawn) in cells.iter().zip(drawn) {
+            assert_eq!(drawn, None, "{cell}");
+        }
     }
 
     /// As in Mattermost, hovering an emoji in a message shows it large

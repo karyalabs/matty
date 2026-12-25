@@ -14,6 +14,14 @@ Fixed, Removed.
 - The sidebar is much faster when you are in many channels: it draws the channels in view instead of all of them. With 300 channels, moving over it, scrolling it and Alt+Up and Alt+Down no longer lag.
 - After a dropped connection, Matty catches up in a few requests however many channels you're in, instead of one for each channel.
 - A new message takes far less work when you're in many channels, also while the window is hidden.
+- Messages with big tables scroll and open much faster. A long table made every step of scrolling slow, also the rows hidden behind **Show more**.
+- Menus and long suggestion lists open and scroll more smoothly.
+
+### Fixed
+
+- A message's action bar no longer stays shown after you scroll with the pointer resting on it.
+- Copy in a text field takes that field's selection.
+- Clicking a slider or radio button with the mouse no longer draws the keyboard focus ring.
 
 ## [1.3.1] - 2026-12-25
 
