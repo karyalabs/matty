@@ -71,6 +71,11 @@ pub fn short_date(date: Date) -> String {
     .to_string()
 }
 
+/// [`short_date`] after its weekday: "Wed Dec 16".
+pub fn day_and_date(date: Date) -> String {
+    format!("{} {}", date.strftime("%a"), short_date(date))
+}
+
 /// The user's time zone.
 pub fn zone() -> TimeZone {
     ZONE.with(|zone| {

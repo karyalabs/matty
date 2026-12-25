@@ -1,6 +1,7 @@
 //! What the app draws. Everything is ready to show: names are resolved,
 //! Markdown is parsed, and emoji are characters.
 
+use super::commands::CommandRow;
 use super::integrations::{CardAction, Choice, Form, FormProblem};
 
 /// Something changed on screen. Each event replaces what the last one of its
@@ -20,6 +21,13 @@ pub enum CoreEvent {
         channel_id: String,
         /// The messages.
         rows: Vec<ActivityRow>,
+    },
+    /// What one of the user's messages said, after `load_versions`.
+    Versions {
+        /// The message.
+        post_id: String,
+        /// The message as it is, then each earlier version, newest first.
+        rows: Vec<Version>,
     },
     /// A channel's files, newest first, after `load_files`.
     Files {
@@ -153,6 +161,29 @@ pub enum CoreEvent {
         typed: String,
         /// The choices.
         choices: Vec<Choice>,
+    },
+    /// The commands for what is in a box, now that the server has added its
+    /// own.
+    Commands {
+        /// The channel.
+        channel_id: String,
+        /// The thread, or empty.
+        root_id: String,
+        /// What was in the box.
+        text: String,
+        /// The commands.
+        rows: Vec<CommandRow>,
+    },
+    /// The server ran a command, or did not.
+    CommandRan {
+        /// The channel.
+        channel_id: String,
+        /// The thread, or empty.
+        root_id: String,
+        /// Why not, in the server's words.
+        problem: Option<String>,
+        /// A link to follow now, or empty.
+        goto: String,
     },
     /// What `search` found.
     Found {
@@ -645,6 +676,55 @@ pub struct ChannelAbout {
     pub can_convert: bool,
     /// What it notifies the user's phones about.
     pub notify: ChannelNotify,
+    /// The links and files kept at its top.
+    pub bookmarks: Bookmarks,
+}
+
+/// A channel's bookmarks, and what the user may do with them. All of it is
+/// false where the server has none.
+#[derive(Clone, Debug, Default)]
+pub struct Bookmarks {
+    /// The bookmarks, in their order.
+    pub rows: Vec<Bookmark>,
+    /// The user may add one, and there is room for it.
+    pub can_add: bool,
+    /// The user may change them.
+    pub can_edit: bool,
+    /// The user may delete them.
+    pub can_delete: bool,
+    /// The user may change their order.
+    pub can_move: bool,
+}
+
+/// A link or a file kept at the top of a channel.
+#[derive(Clone, Debug)]
+pub struct Bookmark {
+    /// Its id, which changes when someone edits another's.
+    pub id: String,
+    /// The name to show.
+    pub name: String,
+    /// The name of the emoji that stands before it, or empty.
+    pub emoji_name: String,
+    /// The character for that. Empty for a custom emoji, whose picture
+    /// `CoreEvent::CustomEmoji` has.
+    pub emoji: String,
+    /// What `follow_link` takes. Null for a file.
+    pub link: Option<String>,
+    /// Its name is another site than its link goes to.
+    pub disguise: Option<Disguise>,
+    /// The file. Null for a link.
+    pub file: Option<FileRow>,
+}
+
+/// Why a bookmark cannot be saved.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum BookmarkProblem {
+    /// Its link is not a web address.
+    Link,
+    /// A file's needs a name.
+    NoName,
+    /// Its name is longer than 64 characters.
+    LongName,
 }
 
 /// What a channel notifies the user's phones about.
@@ -804,6 +884,8 @@ pub struct PostRow {
     pub first_unread: bool,
     /// It was edited.
     pub edited: bool,
+    /// The user may see what it said before.
+    pub has_versions: bool,
     /// The server has not confirmed it yet.
     pub sending: bool,
     /// Why it could not be sent. It stays on the phone until the user tries
@@ -817,6 +899,8 @@ pub struct PostRow {
     pub can_react: bool,
     /// It can be pinned: its channel is not archived.
     pub can_pin: bool,
+    /// The user may report it to the team's content reviewers.
+    pub can_flag: bool,
     /// Mattermost wrote it, such as "Ada joined the channel".
     pub system: bool,
     /// Only the user can see it, until they dismiss it.
@@ -845,6 +929,26 @@ pub struct PostRow {
     pub replies: i32,
     /// When the newest of them was written, in milliseconds since 1970, or 0.
     pub last_reply_at: i64,
+}
+
+/// What reporting a message to the content reviewers asks.
+#[derive(Clone, Debug)]
+pub struct FlagForm {
+    /// The reasons to choose from.
+    pub reasons: Vec<String>,
+    /// A comment has to be written.
+    pub comment_required: bool,
+}
+
+/// What a message said before it was edited, or says now.
+#[derive(Clone, Debug)]
+pub struct Version {
+    /// When it was written so, in milliseconds since 1970.
+    pub at: i64,
+    /// The text.
+    pub blocks: Vec<RichBlock>,
+    /// The text as it was written, in Markdown.
+    pub source: String,
 }
 
 /// One paragraph-like part of a message.
@@ -1094,11 +1198,24 @@ pub enum Preview {
     },
 }
 
+/// The only place a message can be forwarded to, when it is not public: nobody
+/// else could open it.
+#[derive(Clone, Debug)]
+pub struct ForwardHome {
+    /// Where the message is.
+    pub channel: ChannelRow,
+    /// Why it stays there.
+    pub reason: String,
+}
+
 /// What to do with a link someone tapped.
 #[derive(Clone, Debug)]
 pub enum LinkStep {
     /// Open it outside Matty.
-    Outside,
+    Outside {
+        /// Ask first: it is no web page, so it may start another app.
+        ask: bool,
+    },
     /// Search for a hashtag.
     Search {
         /// What to search for.

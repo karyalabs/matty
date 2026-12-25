@@ -309,7 +309,9 @@ pub fn normalize_server_url(input: &str) -> Result<String, SharedString> {
     if trimmed.is_empty() {
         return Err(t!("login-address-empty"));
     }
-    let (scheme, rest) = trimmed.split_once("://").unwrap_or(("https", trimmed));
+    let typed = trimmed.split_once("://");
+    let (scheme, rest) = typed.unwrap_or(("https", trimmed));
+    let scheme = scheme.to_ascii_lowercase();
     let with_scheme = format!("{scheme}://{rest}");
     if scheme != "https" && scheme != "http" {
         return Err(t!("login-address-scheme"));
@@ -318,7 +320,11 @@ pub fn normalize_server_url(input: &str) -> Result<String, SharedString> {
     let host_only = host.rsplit_once(':').map_or(host, |(h, _)| h);
     if host_only.is_empty()
         || host_only.contains(char::is_whitespace)
-        || (!host_only.contains('.') && host_only != "localhost")
+        // One word is more likely a mistake, unless it came with a scheme.
+        || (typed.is_none()
+            && !host_only.contains('.')
+            && !host_only.starts_with('[')
+            && host_only != "localhost")
     {
         return Err(t!("login-address-invalid"));
     }
@@ -504,6 +510,8 @@ impl LoginView {
         if step_changed {
             self.show_token = false;
             self.show_password = false;
+            self.password
+                .update(cx, |field, cx| field.set_masked(true, window, cx));
             self.scheme_owner = None;
             self.offer_token = false;
             self.focus_step(window, cx);
@@ -896,7 +904,7 @@ impl LoginView {
                                             .variant(ButtonVariant::Link)
                                             .size(ButtonSize::Xs)
                                             .on_click(move |_, _, cx| cx.open_url(&url))
-                                            .child(t!("login-forgot-password")),
+                                            .label(t!("login-forgot-password")),
                                     )
                                 }),
                         ),
@@ -953,7 +961,7 @@ impl LoginView {
                             .variant(ButtonVariant::Link)
                             .size(ButtonSize::Xs)
                             .on_click(move |_, _, cx| cx.open_url(&url))
-                            .child(t!("login-sign-up")),
+                            .label(t!("login-sign-up")),
                     ),
             );
         }
@@ -1829,6 +1837,48 @@ mod tests {
     }
 
     #[gpui_kit::test]
+    fn the_password_is_hidden_again_after_the_code_step(cx: &mut gpui_kit::TestAppContext) {
+        let mut model = at_methods();
+        model.busy = false;
+        let mut card = Card::open(cx, model.clone());
+        let hidden = |card: &mut Card| {
+            let view = card.view.clone();
+            card.cx
+                .update(|_, cx| view.read(cx).password.read(cx).presentation().is_masked())
+        };
+        card.click("Show password");
+        assert!(!hidden(&mut card));
+        let LoginStep::Methods(at) = model.step.clone() else {
+            unreachable!()
+        };
+        card.set_model(LoginModel {
+            step: LoginStep::Mfa(at),
+            ..LoginModel::default()
+        });
+        card.click("Back to sign in");
+        assert!(card.shows("Show password"));
+        assert!(hidden(&mut card));
+    }
+
+    #[gpui_kit::test]
+    fn the_links_on_the_sign_in_card_are_named(cx: &mut gpui_kit::TestAppContext) {
+        let methods = SignInMethods {
+            forgot_password: Some("https://chat.example.com/reset_password".into()),
+            sign_up: Some("https://chat.example.com/signup_user_complete".into()),
+            ..methods(true, false)
+        };
+        let mut card = Card::open(
+            cx,
+            LoginModel {
+                step: LoginStep::Methods(server(methods)),
+                ..LoginModel::default()
+            },
+        );
+        assert!(card.shows(&t!("login-forgot-password")));
+        assert!(card.shows(&t!("login-sign-up")));
+    }
+
+    #[gpui_kit::test]
     fn changing_servers_clears_credentials(cx: &mut gpui_kit::TestAppContext) {
         let mut card = Card::open(
             cx,
@@ -1914,6 +1964,18 @@ mod tests {
     }
 
     #[test]
+    fn a_typed_scheme_takes_any_host() {
+        for (typed, url) in [
+            ("http://mattermost:8065", "http://mattermost:8065"),
+            ("HTTPS://chat.example.com", "https://chat.example.com"),
+            ("http://[::1]:8065/", "http://[::1]:8065"),
+            ("[fd00::2]", "https://[fd00::2]"),
+        ] {
+            assert_eq!(normalize_server_url(typed), Ok(url.into()), "{typed}");
+        }
+    }
+
+    #[test]
     fn copied_mattermost_pages_keep_the_server_mount() {
         for page in [
             "channels/town-square?from=chat#latest",
@@ -1941,5 +2003,7 @@ mod tests {
         assert!(normalize_server_url("ftp://files.example.com").is_err());
         assert!(normalize_server_url("not an address").is_err());
         assert!(normalize_server_url("justaword").is_err());
+        assert!(normalize_server_url("http://").is_err());
+        assert!(normalize_server_url("http://:8065").is_err());
     }
 }
