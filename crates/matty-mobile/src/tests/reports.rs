@@ -162,3 +162,47 @@ fn a_team_the_user_left_takes_its_channels_along() {
     }));
     assert_eq!(before - after, 1);
 }
+
+#[test]
+fn the_count_of_pinned_messages_follows() {
+    let (app, channel) = settled();
+    let id = "c1";
+    let about = |events: Vec<CoreEvent>| {
+        events.into_iter().find_map(|event| match event {
+            CoreEvent::About { about, .. } => Some(about.pinned),
+            _ => None,
+        })
+    };
+    session().apply(ChangeSet::Channel {
+        channel: Arc::new(Channel {
+            id: id.into(),
+            ..Channel::default()
+        }),
+        member: None,
+    });
+    session().apply(ChangeSet::Stats(Arc::new(ChannelStats {
+        channel_id: id.into(),
+        pinnedpost_count: 5,
+        ..ChannelStats::default()
+    })));
+    // One that is not on the phone, or was deleted.
+    let unpinned = session().apply(ChangeSet::PinCount {
+        channel_id: id.into(),
+        delta: -1,
+    });
+    assert_eq!(about(unpinned), Some(4));
+
+    // The user's own is counted once.
+    actions::open_channel(channel.clone());
+    let post = app.posts(&channel, |posts| !posts.is_empty()).remove(0).id;
+    quiet(&app);
+    session().apply(ChangeSet::Stats(Arc::new(ChannelStats {
+        channel_id: channel,
+        pinnedpost_count: 5,
+        ..ChannelStats::default()
+    })));
+    for (pinned, count) in [(true, 6), (false, 5)] {
+        actions::set_pinned(post.clone(), pinned);
+        assert_eq!(about(quiet(&app)), Some(count));
+    }
+}
