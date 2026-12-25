@@ -19,11 +19,12 @@ use gpui_kit::{
     SharedString, Styled as _, Window, div,
 };
 use matty_api::models::Preference;
+use matty_sync::choices;
 pub use matty_sync::choices::{
-    CHANNEL_NOTES as CHANNEL_CATEGORY, HIDDEN, HIDDEN_CHANNELS as HIDDEN_CATEGORY,
-    HIDDEN_UNTIL_NEW, NOTE_MAX, OWN_NAME_MAX as ALIAS_MAX, OWN_NAMES as ALIAS_CATEGORY,
-    PERSON_NOTES as CATEGORY, SAVED_DUE as DUE_CATEGORY, SAVED_NOTES as SAVED_CATEGORY,
-    TAGS as TAG_CATEGORY, one_line as clean,
+    CHANNEL_LINKS as LINKS_CATEGORY, CHANNEL_NOTES as CHANNEL_CATEGORY, HIDDEN,
+    HIDDEN_CHANNELS as HIDDEN_CATEGORY, HIDDEN_UNTIL_NEW, NOTE_MAX, OWN_NAME_MAX as ALIAS_MAX,
+    OWN_NAMES as ALIAS_CATEGORY, PERSON_NOTES as CATEGORY, SAVED_DUE as DUE_CATEGORY,
+    SAVED_NOTES as SAVED_CATEGORY, TAGS as TAG_CATEGORY, one_line as clean,
 };
 
 use crate::fields::{focus_once, save_on_enter};
@@ -167,10 +168,6 @@ pub fn hidden(cx: &App) -> std::collections::HashSet<String> {
         .collect()
 }
 
-/// The preference category that holds the user's own links for a
-/// channel (#1685), by channel id.
-pub const LINKS_CATEGORY: &str = "matty_channel_links";
-
 /// How a channel's own links are keyed among the notes.
 const LINKS_PREFIX: &str = "links:";
 
@@ -179,28 +176,19 @@ pub fn links_key(channel_id: &str) -> String {
     format!("{LINKS_PREFIX}{channel_id}")
 }
 
-/// At most this many links on a channel.
-pub const LINKS_MAX: usize = 10;
-
-/// At most this many characters in a link's name.
-pub const LINK_LABEL_MAX: usize = 40;
-
 /// The user's own links for `channel_id`, as (name, address), oldest
 /// first.
 pub fn my_links(channel_id: &str, cx: &App) -> Vec<(String, String)> {
     note(&links_key(channel_id), cx)
-        .and_then(|value| serde_json::from_str(&value).ok())
+        .map(|value| choices::parse_links(&value))
         .unwrap_or_default()
 }
 
 /// Adds `url` named `label` to the user's links for `channel_id`, or
-/// renames it there; the oldest goes when there are [`LINKS_MAX`].
+/// renames it there; the oldest goes when there are too many.
 pub fn add_link(channel_id: &str, label: &str, url: &str, cx: &mut App) {
     let mut links = my_links(channel_id, cx);
-    links.retain(|(_, kept)| kept != url);
-    let label: String = clean(label).chars().take(LINK_LABEL_MAX).collect();
-    links.push((label, url.to_string()));
-    crate::settings::keep_newest(&mut links, LINKS_MAX);
+    choices::add_link(&mut links, label, url);
     write_links(channel_id, &links, cx);
 }
 
@@ -224,17 +212,7 @@ pub fn remove_link(channel_id: &str, url: &str, cx: &mut App) {
 }
 
 fn write_links(channel_id: &str, links: &[(String, String)], cx: &mut App) {
-    // The oldest go until the list fits in one preference.
-    let mut links = links;
-    let mut value = serde_json::to_string(links).unwrap_or_default();
-    while value.chars().count() > Kind::Links.max() && !links.is_empty() {
-        links = &links[1..];
-        value = serde_json::to_string(links).unwrap_or_default();
-    }
-    if links.is_empty() {
-        value.clear();
-    }
-    set(&links_key(channel_id), &value, cx);
+    set(&links_key(channel_id), &choices::links_value(links), cx);
 }
 
 /// What a note is about, from its key.
@@ -255,7 +233,7 @@ impl Kind {
         match self {
             Kind::Alias => ALIAS_MAX,
             Kind::Tag | Kind::Hidden | Kind::Due => 16,
-            Kind::Links => 2000,
+            Kind::Links => choices::VALUE_MAX,
             _ => NOTE_MAX,
         }
     }

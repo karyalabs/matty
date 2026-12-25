@@ -12,6 +12,7 @@ import 'form.dart';
 import 'lists.dart';
 import 'message.dart';
 import 'notes.dart';
+import 'own_links.dart';
 import 'parts.dart';
 import 'sections.dart';
 import 'src/rust/api/actions.dart' as rust;
@@ -463,6 +464,12 @@ class const ChannelDetails(final ChannelRow channel, {super.key}) extends Statel
               onTap: () =>
                   openNote(context, .channel, row.id, hint: 'Who to ask, where to find things'),
             ),
+          _More(
+            icon: LucideIcons.link,
+            title: 'My links',
+            count: choices.channelLinks(channelId: row.id).length,
+            onTap: () => openOwnLinks(context, row.id),
+          ),
           if (about?.bookmarks case final bookmarks?
               when bookmarks.canAdd || bookmarks.rows.isNotEmpty)
             _More(

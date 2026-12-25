@@ -2156,12 +2156,8 @@ fn my_link_label(url: &str, post: &Post) -> String {
             .find(|(address, label)| address == url && !label.trim().is_empty() && label != url)
             .map(|(_, label)| label)
     };
-    titled.or_else(labelled).unwrap_or_else(|| {
-        url.trim_start_matches("https://")
-            .trim_start_matches("http://")
-            .trim_end_matches('/')
-            .to_string()
-    })
+    let titled = titled.or_else(labelled);
+    titled.unwrap_or_else(|| matty_sync::choices::link_label(url).to_string())
 }
 
 /// The transcript's list of `rows`: a channel too short to fill the view

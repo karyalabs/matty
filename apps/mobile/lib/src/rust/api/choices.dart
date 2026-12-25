@@ -9,7 +9,7 @@ import 'package:flutter_rust_bridge/flutter_rust_bridge_for_generated.dart';
 
 import 'rows.dart';
 
-// These function are ignored because they are on traits that is not defined in current crate (put an empty `#[frb]` on it to unignore): `assert_fields_are_eq`, `clone`, `clone`, `clone`, `clone`, `eq`, `eq`, `eq`, `eq`, `fmt`, `fmt`, `fmt`, `fmt`
+// These function are ignored because they are on traits that is not defined in current crate (put an empty `#[frb]` on it to unignore): `assert_fields_are_eq`, `clone`, `clone`, `clone`, `clone`, `clone`, `eq`, `eq`, `eq`, `eq`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`
 
 /// Puts a thread or a mention aside until a moment in milliseconds since 1970,
 /// or brings it back.
@@ -90,6 +90,59 @@ void hideChannel({required String channelId, HideUntil? until}) => RustLib
     .instance
     .api
     .crateApiChoicesHideChannel(channelId: channelId, until: until);
+
+/// The user's own links on a channel, oldest first.
+List<OwnLink> channelLinks({required String channelId}) =>
+    RustLib.instance.api.crateApiChoicesChannelLinks(channelId: channelId);
+
+/// The web links in a message that the user does not keep on its channel yet.
+List<OwnLink> newLinksIn({required String postId}) =>
+    RustLib.instance.api.crateApiChoicesNewLinksIn(postId: postId);
+
+/// Keeps a link on a channel, named after its address when `name` is empty. The
+/// oldest goes when there are ten. False when `url` is no web address, or the
+/// open account is not the one with the key `account`.
+bool keepLink({
+  required String account,
+  required String channelId,
+  required String name,
+  required String url,
+}) => RustLib.instance.api.crateApiChoicesKeepLink(
+  account: account,
+  channelId: channelId,
+  name: name,
+  url: url,
+);
+
+/// Keeps a link from a message on that message's channel. False when the open
+/// account is not the one with the key `account`.
+bool keepLinkOf({
+  required String account,
+  required String postId,
+  required OwnLink link,
+}) => RustLib.instance.api.crateApiChoicesKeepLinkOf(
+  account: account,
+  postId: postId,
+  link: link,
+);
+
+/// No longer keeps a link on a channel.
+void forgetLink({required String channelId, required String url}) => RustLib
+    .instance
+    .api
+    .crateApiChoicesForgetLink(channelId: channelId, url: url);
+
+/// Puts a channel's links back as they were. False when the open account is not
+/// the one with the key `account`.
+bool restoreLinks({
+  required String account,
+  required String channelId,
+  required List<OwnLink> links,
+}) => RustLib.instance.api.crateApiChoicesRestoreLinks(
+  account: account,
+  channelId: channelId,
+  links: links,
+);
 
 /// Sets the day a saved message is to be done by, such as `2026-12-25`, or
 /// none when that is empty.
@@ -174,6 +227,42 @@ enum Noted {
 
   /// A saved message.
   saved,
+}
+
+/// A link the user keeps on a channel, which only they see.
+class OwnLink {
+  /// What it is called.
+  final String name;
+
+  /// Where it goes.
+  final String url;
+
+  /// The site of that.
+  final String host;
+
+  /// Its name is another site than it goes to.
+  final Disguise? disguise;
+
+  const OwnLink({
+    required this.name,
+    required this.url,
+    required this.host,
+    this.disguise,
+  });
+
+  @override
+  int get hashCode =>
+      name.hashCode ^ url.hashCode ^ host.hashCode ^ disguise.hashCode;
+
+  @override
+  bool operator ==(Object other) =>
+      identical(this, other) ||
+      other is OwnLink &&
+          runtimeType == other.runtimeType &&
+          name == other.name &&
+          url == other.url &&
+          host == other.host &&
+          disguise == other.disguise;
 }
 
 /// Text the user keeps to send again.

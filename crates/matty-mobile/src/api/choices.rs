@@ -3,7 +3,7 @@
 
 use flutter_rust_bridge::frb;
 
-use super::rows::{ColorTag, PersonRow};
+use super::rows::{ColorTag, Disguise, PersonRow};
 use crate::session::{self, session};
 
 /// What can be put aside for a while.
@@ -48,6 +48,19 @@ pub struct Reply {
     pub text: String,
     /// What it says with those filled in.
     pub filled: String,
+}
+
+/// A link the user keeps on a channel, which only they see.
+#[derive(Clone, Debug)]
+pub struct OwnLink {
+    /// What it is called.
+    pub name: String,
+    /// Where it goes.
+    pub url: String,
+    /// The site of that.
+    pub host: String,
+    /// Its name is another site than it goes to.
+    pub disguise: Option<Disguise>,
 }
 
 /// Puts a thread or a mention aside until a moment in milliseconds since 1970,
@@ -121,6 +134,55 @@ pub fn tag_channel(channel_id: String, tag: String) {
 #[frb(sync)]
 pub fn hide_channel(channel_id: String, until: Option<HideUntil>) {
     session().hide_channel(&channel_id, until);
+}
+
+/// The user's own links on a channel, oldest first.
+#[frb(sync)]
+pub fn channel_links(channel_id: String) -> Vec<OwnLink> {
+    session().channel_links(&channel_id)
+}
+
+/// The web links in a message that the user does not keep on its channel yet.
+#[frb(sync)]
+pub fn new_links_in(post_id: String) -> Vec<OwnLink> {
+    session().new_links_in(&post_id)
+}
+
+/// Keeps a link on a channel, named after its address when `name` is empty. The
+/// oldest goes when there are ten. False when `url` is no web address, or the
+/// open account is not the one with the key `account`.
+#[frb(sync)]
+pub fn keep_link(account: String, channel_id: String, name: String, url: String) -> bool {
+    let Some(url) = matty_sync::bookmark_link(&url) else {
+        return false;
+    };
+    session::act_on(&account, |session| {
+        session.keep_link(&channel_id, &name, &url);
+    })
+}
+
+/// Keeps a link from a message on that message's channel. False when the open
+/// account is not the one with the key `account`.
+#[frb(sync)]
+pub fn keep_link_of(account: String, post_id: String, link: OwnLink) -> bool {
+    session::act_on(&account, |session| session.keep_link_of(&post_id, &link))
+}
+
+/// No longer keeps a link on a channel.
+#[frb(sync)]
+pub fn forget_link(channel_id: String, url: String) {
+    session().forget_link(&channel_id, &url);
+}
+
+/// Puts a channel's links back as they were. False when the open account is not
+/// the one with the key `account`.
+#[frb(sync)]
+pub fn restore_links(account: String, channel_id: String, links: Vec<OwnLink>) -> bool {
+    let links: Vec<_> = links
+        .into_iter()
+        .map(|link| (link.name, link.url))
+        .collect();
+    session::act_on(&account, |session| session.keep_links(&channel_id, &links))
 }
 
 /// Sets the day a saved message is to be done by, such as `2026-12-25`, or

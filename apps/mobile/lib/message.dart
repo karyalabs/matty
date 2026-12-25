@@ -14,9 +14,11 @@ import 'flag.dart';
 import 'forward.dart';
 import 'links.dart';
 import 'lists.dart';
+import 'own_links.dart';
 import 'parts.dart';
 import 'priority.dart';
 import 'src/rust/api/actions.dart' as rust;
+import 'src/rust/api/choices.dart' show OwnLink, newLinksIn;
 import 'src/rust/api/rows.dart';
 import 'versions.dart';
 
@@ -811,6 +813,7 @@ Future<void> showMessageMenu(
     builder: (context) {
       final colors = ColorScheme.of(context);
       final sent = !post.sending && post.failed == null && !post.private;
+      final newLinks = sent ? newLinksIn(postId: post.id) : const <OwnLink>[];
       void close(VoidCallback then) {
         Navigator.pop(context);
         then();
@@ -906,6 +909,12 @@ Future<void> showMessageMenu(
                     LucideIcons.link,
                     'Copy link',
                     () => copy(rust.linkTo(postId: post.id), 'Link copied'),
+                  ),
+                if (newLinks.isNotEmpty)
+                  (
+                    LucideIcons.link2,
+                    'Add to my links',
+                    () => keepLinkOf(screen, post.id, newLinks),
                   ),
                 if (sent && post.canPin)
                   (
