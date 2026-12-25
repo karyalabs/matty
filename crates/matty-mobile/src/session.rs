@@ -243,6 +243,7 @@ fn open(
             typing: Vec::new(),
             found: Found::default(),
             saved_posts: None,
+            saved_asked: false,
             away: HashSet::new(),
             uploads: HashMap::new(),
             uploaded: HashMap::new(),
@@ -477,6 +478,14 @@ impl Session {
         self.send(Command::OpenThread { root_id });
     }
 
+    /// Loads a list of messages. The saved ones are loaded again whenever they
+    /// change.
+    pub fn load_listing(&self, listing: Listing) {
+        let mut state = lock(&self.state);
+        state.saved_asked |= listing == Listing::Saved;
+        state.sync.send(Command::LoadListing(listing));
+    }
+
     pub fn mark_unread(&self, post_id: String) {
         {
             // The "New messages" line moves above it.
@@ -514,7 +523,7 @@ impl Session {
             emoji,
             text: text.trim().to_owned(),
             duration: match clear {
-                ClearAfter::Never => "dont_clear",
+                ClearAfter::Never => "",
                 ClearAfter::HalfHour => "thirty_minutes",
                 ClearAfter::Hour => "one_hour",
                 ClearAfter::FourHours => "four_hours",
@@ -796,6 +805,7 @@ struct State {
     found: Found,
     /// The messages the user saved, once asked for.
     saved_posts: Option<Arc<[Post]>>,
+    saved_asked: bool,
     /// Open channels whose messages stop short of the newest.
     away: HashSet<String>,
     /// Files on their way to the server by the app's id, and those there by
@@ -1238,7 +1248,9 @@ impl State {
                 ChangeSet::Saved(ids) => {
                     self.saved = ids.iter().cloned().collect();
                     saved = true;
-                    if self.saved_posts.is_some() {
+                    // Also while the list is still on its way: it may be from
+                    // before a message was saved.
+                    if self.saved_asked {
                         self.sync.send(Command::LoadListing(Listing::Saved));
                     }
                 }

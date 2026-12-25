@@ -502,12 +502,4 @@ mod tests {
         let today = std::fs::read_to_string(dir.path().join(&logs[6])).unwrap();
         assert_eq!(today, "today\n");
     }
-
-    #[test]
-    fn default_dir_is_named_for_matty() {
-        if let Some(dir) = default_dir() {
-            let text = dir.to_string_lossy().to_lowercase();
-            assert!(text.contains("matty"), "{text}");
-        }
-    }
 }

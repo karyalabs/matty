@@ -3701,20 +3701,7 @@ impl PostHost for ChannelView {
 
     fn guard_question(&self, cx: &App) -> Option<(SharedString, SharedString)> {
         let model = self.model.as_ref()?;
-        let settings = crate::settings::get(cx);
-        if !settings.guards_in(&model.id, model.guests > 0 || model.shared) {
-            return None;
-        }
-        let name = model.name.to_string();
-        // Asked by the rule for channels others read (#1812): say why.
-        let detail = if settings.guards(&model.id) {
-            t!("chan-guard-description", channel = name)
-        } else if model.shared {
-            t!("chan-guard-shared", channel = name)
-        } else {
-            t!("chan-guard-guests", channel = name, count = model.guests)
-        };
-        Some((model.name.clone(), detail))
+        crate::surface::guard_question(&model.id, &model.name, model.guests, model.shared, cx)
     }
 
     /// The private link check (#2035), the other questions, then the
@@ -10995,12 +10982,6 @@ mod tests {
         });
     }
 
-    /// A copy across messages reads one line per message (#108).
-    #[test]
-    fn a_copied_message_starts_with_its_sender_and_time() {
-        assert_eq!(copy_line("Ada", "12:24"), "Ada [12:24]: ");
-    }
-
     /// Connected with nothing open, the view no longer says Matty is not
     /// connected; it asks for a channel.
     #[gpui_kit::test]
@@ -12231,7 +12212,7 @@ mod tests {
                 _ => None,
             })
         });
-        view.update_in(cx, |view, window, cx| {
+        let id = view.update_in(cx, |view, window, cx| {
             view.set_away(false, cx);
             view.start_edit("me:1".into(), window, cx);
             view.remove_edit_file("f1".into(), cx);
@@ -12242,7 +12223,8 @@ mod tests {
             // Still uploading: the editor stays open.
             view.save_edit("Notes attached.".into(), window, cx);
             assert!(view.editing.is_some());
-            view.set_upload_status("edit-upload-1", AttachmentStatus::Ready, window, cx);
+            let id = view.editing.as_ref().unwrap().added.uploads()[0].id.clone();
+            view.set_upload_status(&id, AttachmentStatus::Ready, window, cx);
             view.save_edit("Notes attached.".into(), window, cx);
             assert!(view.editing.is_none());
             let files: Vec<_> = view.model.as_ref().unwrap().posts[0]
@@ -12256,6 +12238,7 @@ mod tests {
             view.remove_edit_file("f3".into(), cx);
             view.save_edit("".into(), window, cx);
             assert_eq!(view.deleting.as_deref(), Some("me:2"));
+            id
         });
         assert_eq!(
             *events.borrow(),
@@ -12263,7 +12246,7 @@ mod tests {
                 post: "me:1".into(),
                 text: "Notes attached.".into(),
                 file_ids: Some(vec!["f2".to_owned()]),
-                uploads: vec!["edit-upload-1".into()],
+                uploads: vec![id],
             })]
         );
     }

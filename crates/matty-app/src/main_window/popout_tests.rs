@@ -704,3 +704,32 @@ fn a_link_opens_from_every_window(cx: &mut TestAppContext) {
         Some("https://example.com/pasted")
     );
 }
+
+/// A link to a file, a network share or another app's address could run
+/// something, so it asks before the system opens it.
+#[gpui_kit::test]
+fn a_link_to_another_app_asks_first(cx: &mut TestAppContext) {
+    let (main, cx) = in_town(cx);
+    let (_window, popped) = pop_out(HERE, "general", cx);
+    let click = |url: &str| ChannelEvent::Post(PostEvent::OpenLink(url.to_owned().into()));
+    for url in [
+        "file:///etc/hosts",
+        "smb://example.com/share/run.exe",
+        "ms-msdt:/id",
+        "FILE:///etc/hosts",
+    ] {
+        emit(&popped, click(url), cx);
+        assert_eq!(cx.cx.opened_url(), None, "{url}");
+        main.read_with(cx, |this, cx| {
+            assert!(this.toasts.read(cx).contains("open-in-app"), "{url}")
+        });
+    }
+    for url in [
+        "mailto:ada@example.com",
+        "tel:+15550100",
+        "HTTPS://example.com",
+    ] {
+        emit(&popped, click(url), cx);
+        assert_eq!(cx.cx.opened_url().as_deref(), Some(url));
+    }
+}

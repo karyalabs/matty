@@ -194,7 +194,8 @@ Rules:
 `Check` runs the Rust side's lints and tests with every other crate's. The
 `Mobile` workflow runs `scripts/mobile check` when a pull request touches the
 app or its bridge: the generated code is up to date, formatting, `flutter
-analyze`, and `flutter test` over the real Rust library. It also signs in to a
+analyze`, and `flutter test` over the real Rust library. The tests run on a
+machine of their own, beside the rest. It also signs in to a
 real Mattermost server, reads a channel, writes in it and changes the user's
 status and name (`a_real_server` in `src/tests/signing_in.rs`).
 

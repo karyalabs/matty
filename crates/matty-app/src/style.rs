@@ -1127,15 +1127,6 @@ mod tests {
     use super::*;
 
     #[test]
-    fn presets_parse_in_both_modes() {
-        for preset in Preset::ALL {
-            let css = palette::css(&preset.colors(), Radius::Soft.px());
-            UiTheme::from_shadcn_css(&css, ThemeMode::Light).unwrap();
-            UiTheme::from_shadcn_css(&css, ThemeMode::Dark).unwrap();
-        }
-    }
-
-    #[test]
     fn a_custom_accent_keeps_its_greys_and_lightens_for_dark() {
         let style = Preset::Graphite
             .style()

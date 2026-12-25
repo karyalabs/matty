@@ -4,6 +4,8 @@
 use crate::common::{
     self, ME, connected, made, next, on, saved_preferences, sent, server, until, wait_for,
 };
+use matty_api::models::Preference;
+use matty_api::ws::WsEvent;
 use matty_sync::{ChangeSet, Command, Request};
 use serde_json::{Value, json};
 use wiremock::MockServer;
@@ -76,6 +78,54 @@ async fn closing_a_conversation_hides_it_and_tells_the_server() {
             ("favorite_channel".into(), "c1".into(), "true".into()),
         ]
     );
+}
+
+/// The server moves a favorite to its category and says so only with the
+/// preference: the event for the categories is empty.
+#[tokio::test(flavor = "multi_thread")]
+async fn a_new_favorite_moves_to_the_favorites() {
+    let server = server().await;
+    on(&server, "PUT", format!("users/{ME}/preferences"))
+        .answer(json!({"status": "OK"}))
+        .await;
+    let (sync, changes) = connected(&server).await;
+    until(async || {
+        let requests = server.received_requests().await.unwrap_or_default();
+        requests
+            .iter()
+            .any(|r| r.url.path().ends_with("/channels/categories"))
+    })
+    .await;
+    on(&server, "GET", "users/me/teams/t1/channels/categories")
+        .instead(json!({
+            "categories": [
+                {"id": "fav", "team_id": "t1", "type": "favorites", "display_name": "Favorites", "channel_ids": ["c1"]},
+                {"id": "cat", "team_id": "t1", "type": "channels", "display_name": "Channels", "channel_ids": []}
+            ],
+            "order": ["fav", "cat"]
+        }))
+        .await;
+
+    sync.send(Command::SetFavorite {
+        channel_id: "c1".into(),
+        favorite: true,
+    });
+    sync.send(Command::Event(Box::new(WsEvent::SidebarCategoryUpdated(
+        Vec::new(),
+    ))));
+    sync.send(Command::Event(Box::new(WsEvent::PreferencesChanged(vec![
+        Preference {
+            user_id: ME.into(),
+            category: "favorite_channel".into(),
+            name: "c1".into(),
+            value: "true".into(),
+        },
+    ]))));
+    let sections = wait_for!(
+        changes, ChangeSet::Sidebar { sections, .. }
+            if sections.iter().any(|s| s.kind == "favorites") => sections
+    );
+    assert_eq!(sections[0].channels[0].id, "c1");
 }
 
 #[tokio::test(flavor = "multi_thread")]
@@ -489,7 +539,7 @@ async fn a_custom_status_is_set_then_cleared_and_the_user_reloads() {
         status: Some(matty_api::models::CustomStatus {
             emoji: "calendar".into(),
             text: "In a meeting".into(),
-            duration: "dont_clear".into(),
+            duration: String::new(),
             expires_at: String::new(),
         }),
     });
@@ -505,7 +555,9 @@ async fn a_custom_status_is_set_then_cleared_and_the_user_reloads() {
     assert!(cleared, "the status was never cleared");
     let status = &requests("PUT").await[0];
     assert_eq!(status["emoji"], "calendar");
-    assert_eq!(status["duration"], "dont_clear");
+    // The server refuses an end that is not a time, so none is sent.
+    assert_eq!(status["duration"], "");
+    assert!(status.get("expires_at").is_none(), "{status}");
 }
 
 #[tokio::test(flavor = "multi_thread")]

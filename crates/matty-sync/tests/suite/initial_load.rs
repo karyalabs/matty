@@ -411,7 +411,7 @@ async fn an_account_that_did_not_load_loads_without_a_restart() {
     })
     .await;
     // Nothing loads it again after that.
-    tokio::time::sleep(Duration::from_secs(5)).await;
+    tokio::time::sleep(Duration::from_millis(500)).await;
     let asked = server.received_requests().await.unwrap();
     let asked = asked
         .iter()

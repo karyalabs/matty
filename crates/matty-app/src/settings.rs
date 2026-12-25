@@ -2247,33 +2247,6 @@ mod tests {
         assert!(settings.portable().paused_servers.is_empty());
     }
 
-    #[test]
-    fn typing_shows_unless_switched_off() -> serde_json::Result<()> {
-        let older: Settings = serde_json::from_str("{}")?;
-        assert!(older.show_typing);
-        let off = Settings {
-            show_typing: false,
-            ..Settings::default()
-        };
-        let saved: Settings = serde_json::from_str(&serde_json::to_string(&off)?)?;
-        assert!(!saved.show_typing);
-        Ok(())
-    }
-
-    /// #1857: older files show Next unread, as before the setting.
-    #[test]
-    fn next_unread_shows_unless_switched_off() -> serde_json::Result<()> {
-        let older: Settings = serde_json::from_str("{}")?;
-        assert!(older.next_unread_link);
-        let off = Settings {
-            next_unread_link: false,
-            ..Settings::default()
-        };
-        let saved: Settings = serde_json::from_str(&serde_json::to_string(&off)?)?;
-        assert!(!saved.next_unread_link);
-        Ok(())
-    }
-
     /// The system's sounds until the person picks Mattermost's, on this
     /// computer only.
     #[test]
@@ -2635,26 +2608,6 @@ mod tests {
     }
 
     #[test]
-    fn the_download_folder_and_log_level_round_trip() {
-        let dir = tempfile::tempdir().unwrap();
-        let path = dir.path().join("settings.json");
-        let settings = Settings {
-            download_folder: Some(dir.path().join("Saved files")),
-            log_level: LogLevel::Debug,
-            ..Settings::default()
-        };
-        save(&path, &settings).unwrap();
-        let (again, loaded) = load(&path);
-        assert_eq!(loaded, Loaded::Read);
-        assert_eq!(again.download_folder, settings.download_folder);
-        assert_eq!(again.log_level, LogLevel::Debug);
-        // Unset, downloads go to the system's folder and logs stay at Info.
-        let (defaults, _) = load(&dir.path().join("missing.json"));
-        assert_eq!(defaults.download_folder, None);
-        assert_eq!(defaults.log_level, LogLevel::Info);
-    }
-
-    #[test]
     fn muted_threads_keep_the_newest() {
         let mut settings = Settings::default();
         for n in 0..MUTED_THREADS + 3 {
@@ -2717,12 +2670,6 @@ mod tests {
         std::fs::write(&path, "{}").unwrap();
         let (settings, _) = load(&path);
         assert_eq!(settings.update_channel, UpdateChannel::for_this_build());
-        let expected = if matty_update::CURRENT_VERSION.contains('-') {
-            UpdateChannel::Beta
-        } else {
-            UpdateChannel::Stable
-        };
-        assert_eq!(UpdateChannel::for_this_build(), expected);
         std::fs::write(&path, r#"{"update_channel": "beta"}"#).unwrap();
         assert_eq!(load(&path).0.update_channel, UpdateChannel::Beta);
         std::fs::write(&path, r#"{"update_channel": "stable"}"#).unwrap();

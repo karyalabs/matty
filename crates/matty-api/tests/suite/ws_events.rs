@@ -263,6 +263,27 @@ fn broken_known_events_are_undecodable() {
     assert!(error.contains("post"), "{error}");
 }
 
+/// The error goes to the log, so it must not quote the message.
+#[test]
+fn an_undecodable_post_keeps_its_text_out_of_the_error() {
+    for post in [
+        r#"{"message": "the launch code", "create_at": "soon"}"#,
+        r#"{"message": "the launch code", "props": 1, "create_at": 5"#,
+        r#"{"message": "hi", "create_at": "the launch code"}"#,
+        r#""the launch code""#,
+    ] {
+        let raw: RawEvent = serde_json::from_value(json!({
+            "event": "posted", "data": {"post": post}, "seq": 3
+        }))
+        .unwrap();
+        let WsEvent::Undecodable { error, .. } = WsEvent::decode(&raw) else {
+            panic!("expected Undecodable");
+        };
+        assert!(error.contains("post"), "{error}");
+        assert!(!error.contains("launch"), "{error}");
+    }
+}
+
 #[test]
 fn group_changes_decode_to_groups_changed() {
     for name in [
