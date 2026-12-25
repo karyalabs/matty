@@ -245,7 +245,9 @@ def journey(args, perf_log):
         )
         time.sleep(1)
 
-    env = {**os.environ, "HOME": str(home), "MATTY_PERF_LOG": str(perf_log)}
+    env = {**os.environ, "HOME": str(home), "MATTY_PERF_LOG": str(perf_log),
+           # A measuring run is not an install (docs/usage-count.md).
+           "MATTY_NO_USAGE_COUNT": "1"}
     # On Linux these come before HOME, and point at your own Matty's files.
     for name in ("XDG_CONFIG_HOME", "XDG_DATA_HOME", "XDG_STATE_HOME", "XDG_CACHE_HOME"):
         env.pop(name, None)

@@ -8,9 +8,11 @@
 //! Nothing is sent until an hour after the person was told: on the
 //! welcome card for a new install, in the release notes for one that
 //! updates into counting ([`told`]). Nothing ever goes out from a debug
-//! build, a preview, the web demo or `matty --offline`. `MATTY_NO_USAGE_COUNT` or `DO_NOT_TRACK` in the
-//! environment, or a browser that asks sites not to track, turn it off and
-//! grey out the setting ([`blocked_by`]).
+//! build, a preview, the web demo or `matty --offline`.
+//! `MATTY_NO_USAGE_COUNT` or `DO_NOT_TRACK` in the environment, the
+//! variables only our test runs set (`usage::TEST_VARS`), or a browser that
+//! asks sites not to track, turn it off and grey out the setting
+//! ([`blocked_by`]).
 
 use std::time::Duration;
 

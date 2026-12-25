@@ -70,6 +70,10 @@ Cloudflare carries the request and handles it under
   department can set either for everyone, for example in
   `/etc/environment` on Linux, as a system environment variable on Windows,
   or with `launchctl setenv` on macOS.
+- `MATTY_BENCH_SESSION_FILE` or `MATTY_PERF_LOG` is set, which only our own
+  test and measuring runs do. Each run often starts from a copy of a
+  signed-in home, and every copy would count as a new install. A release
+  from before this check needs `MATTY_NO_USAGE_COUNT=1` in such a run.
 - On the web, the browser asks sites not to track: it sends
   [Global Privacy Control](https://www.w3.org/TR/gpc/)
   (`navigator.globalPrivacyControl`), or the older Do Not Track

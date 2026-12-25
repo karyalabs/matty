@@ -11,8 +11,8 @@
 //! installs all come out as sums, and no request can be tied to another.
 //! This is how Fedora's `countme` counts systems.
 //!
-//! Turned off by the `usage_count` setting, by [`OPT_OUT_VARS`] in the
-//! environment, by the browser's own signal ([`browser_signal`]), and in
+//! Turned off by the `usage_count` setting, by [`OPT_OUT_VARS`] or
+//! [`TEST_VARS`] in the environment, by the browser's own signal ([`browser_signal`]), and in
 //! every debug build. Plain Rust with no GPUI; the app
 //! decides when to call [`send`].
 
@@ -27,11 +27,23 @@ pub const PING_URL: &str = "https://karyalabs.dev/matty/api/ping";
 /// <https://consoledonottrack.com> convention many command-line tools honor.
 pub const OPT_OUT_VARS: [&str; 2] = ["MATTY_NO_USAGE_COUNT", "DO_NOT_TRACK"];
 
-/// The environment variable among [`OPT_OUT_VARS`] that turns the count
-/// off here, if one does. A browser has [`browser_signal`] instead.
+/// Environment variables only our own test and measuring runs set: the
+/// benchmark's session file and the perf log. They turn the count off like
+/// [`OPT_OUT_VARS`]. Such a run often starts from a copy of a signed-in
+/// home, and each copy would count as a new install.
+pub const TEST_VARS: [&str; 2] = ["MATTY_BENCH_SESSION_FILE", "MATTY_PERF_LOG"];
+
+/// The environment variable among [`OPT_OUT_VARS`] and [`TEST_VARS`] that
+/// turns the count off here, if one does. A browser has [`browser_signal`]
+/// instead.
 pub fn opted_out_by_env() -> Option<&'static str> {
-    OPT_OUT_VARS.into_iter().find(|name| {
-        std::env::var(name).is_ok_and(|value| !value.trim().is_empty() && value.trim() != "0")
+    opted_out_by(|name| std::env::var(name).ok())
+}
+
+/// [`opted_out_by_env`], with `read` as the environment.
+fn opted_out_by(read: impl Fn(&str) -> Option<String>) -> Option<&'static str> {
+    OPT_OUT_VARS.into_iter().chain(TEST_VARS).find(|name| {
+        read(name).is_some_and(|value| !value.trim().is_empty() && value.trim() != "0")
     })
 }
 
@@ -299,6 +311,20 @@ mod tests {
         let mut fresh = told(false);
         assert!(!fresh.launched(true));
         assert_eq!(fresh.due(at(MONDAY)), Some((true, true, true)));
+    }
+
+    #[test]
+    fn an_opt_out_or_a_test_run_turns_the_count_off() {
+        let with = |name: &'static str, value: &'static str| {
+            opted_out_by(move |asked| (asked == name).then(|| value.to_owned()))
+        };
+        assert_eq!(opted_out_by(|_| None), None);
+        assert_eq!(with("DO_NOT_TRACK", "0"), None);
+        assert_eq!(with("DO_NOT_TRACK", "1"), Some("DO_NOT_TRACK"));
+        for name in TEST_VARS {
+            assert_eq!(with(name, "/tmp/run/file"), Some(name));
+            assert_eq!(with(name, ""), None);
+        }
     }
 
     #[test]
