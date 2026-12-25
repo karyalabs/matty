@@ -105,6 +105,17 @@ pub fn blocks(
     blocks
 }
 
+/// A Markdown document, which names nobody and shows no pictures.
+pub fn document(text: &str) -> Vec<RichBlock> {
+    let known = Known {
+        keys: &MentionKeys::default(),
+        is_custom: &|_| false,
+        channel: &|_| None,
+        emoticons: false,
+    };
+    blocks(text, &known, &|_, _| None)
+}
+
 /// `blocks` as one run of text, for a line that shows a whole message.
 pub fn one_line(blocks: Vec<RichBlock>) -> Vec<Span> {
     let mut line: Vec<Span> = Vec::new();

@@ -17,6 +17,7 @@ use crate::ui::{
     input::{Input, InputState},
     theme::UiTheme,
 };
+use matty_sync::file_text::renamed;
 
 /// The name the user gave the tray file `id`.
 #[derive(Clone, Debug, PartialEq, Eq)]
@@ -30,35 +31,6 @@ pub struct FileRenamed {
 pub struct FileMoved {
     pub id: SharedString,
     pub earlier: bool,
-}
-
-/// The new name for a file called `old` when the user typed `typed`:
-/// trimmed, without path separators, always with the old extension. `None` when nothing changes or nothing is left.
-pub fn renamed(old: &str, typed: &str) -> Option<String> {
-    let typed: String = typed
-        .trim()
-        .chars()
-        .map(|c| if matches!(c, '/' | '\\') { '_' } else { c })
-        .collect();
-    let typed = typed.trim_matches('.');
-    if typed.is_empty() {
-        return None;
-    }
-    let extension = std::path::Path::new(old)
-        .extension()
-        .and_then(|extension| extension.to_str());
-    // The bytes stay what they were, so the extension does too.
-    let name = match extension {
-        Some(extension)
-            if !typed
-                .to_lowercase()
-                .ends_with(&format!(".{}", extension.to_lowercase())) =>
-        {
-            format!("{typed}.{extension}")
-        }
-        _ => typed.to_string(),
-    };
-    (name != old).then_some(name)
 }
 
 /// The rename dialog's body; its host wraps it in `dialog`.
@@ -181,32 +153,5 @@ impl Render for FileRename {
                             .on_click(cx.listener(|this, _, window, cx| this.save(window, cx))),
                     ),
             )
-    }
-}
-
-#[cfg(test)]
-mod tests {
-    use super::*;
-
-    #[test]
-    fn a_new_name_always_keeps_the_extension() {
-        assert_eq!(
-            renamed("image.png", " diagram "),
-            Some("diagram.png".into())
-        );
-        assert_eq!(
-            renamed("image.png", "diagram.jpg"),
-            Some("diagram.jpg.png".into())
-        );
-        assert_eq!(
-            renamed("image.png", "diagram.PNG"),
-            Some("diagram.PNG".into())
-        );
-        assert_eq!(renamed("notes", "plan"), Some("plan".into()));
-        assert_eq!(renamed("a.txt", "x/y"), Some("x_y.txt".into()));
-        assert_eq!(renamed("image.png", "image.png"), None);
-        assert_eq!(renamed("image.png", "image"), None);
-        assert_eq!(renamed("image.png", "  "), None);
-        assert_eq!(renamed("image.png", "..."), None);
     }
 }

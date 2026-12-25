@@ -214,6 +214,9 @@ abstract class RustLibApiImplPlatform extends BaseApiImpl<RustLibWire> {
   TeamRights dco_decode_box_autoadd_team_rights(dynamic raw);
 
   @protected
+  TextFile dco_decode_box_autoadd_text_file(dynamic raw);
+
+  @protected
   Transfer dco_decode_box_autoadd_transfer(dynamic raw);
 
   @protected
@@ -651,6 +654,9 @@ abstract class RustLibApiImplPlatform extends BaseApiImpl<RustLibWire> {
   StatusLine? dco_decode_opt_box_autoadd_status_line(dynamic raw);
 
   @protected
+  TextFile? dco_decode_opt_box_autoadd_text_file(dynamic raw);
+
+  @protected
   int? dco_decode_opt_box_autoadd_u_32(dynamic raw);
 
   @protected
@@ -760,6 +766,9 @@ abstract class RustLibApiImplPlatform extends BaseApiImpl<RustLibWire> {
 
   @protected
   TeamTab dco_decode_team_tab(dynamic raw);
+
+  @protected
+  TextFile dco_decode_text_file(dynamic raw);
 
   @protected
   TextInput dco_decode_text_input(dynamic raw);
@@ -988,6 +997,9 @@ abstract class RustLibApiImplPlatform extends BaseApiImpl<RustLibWire> {
 
   @protected
   TeamRights sse_decode_box_autoadd_team_rights(SseDeserializer deserializer);
+
+  @protected
+  TextFile sse_decode_box_autoadd_text_file(SseDeserializer deserializer);
 
   @protected
   Transfer sse_decode_box_autoadd_transfer(SseDeserializer deserializer);
@@ -1467,6 +1479,9 @@ abstract class RustLibApiImplPlatform extends BaseApiImpl<RustLibWire> {
   );
 
   @protected
+  TextFile? sse_decode_opt_box_autoadd_text_file(SseDeserializer deserializer);
+
+  @protected
   int? sse_decode_opt_box_autoadd_u_32(SseDeserializer deserializer);
 
   @protected
@@ -1578,6 +1593,9 @@ abstract class RustLibApiImplPlatform extends BaseApiImpl<RustLibWire> {
 
   @protected
   TeamTab sse_decode_team_tab(SseDeserializer deserializer);
+
+  @protected
+  TextFile sse_decode_text_file(SseDeserializer deserializer);
 
   @protected
   TextInput sse_decode_text_input(SseDeserializer deserializer);
@@ -1882,6 +1900,12 @@ abstract class RustLibApiImplPlatform extends BaseApiImpl<RustLibWire> {
   @protected
   void sse_encode_box_autoadd_team_rights(
     TeamRights self,
+    SseSerializer serializer,
+  );
+
+  @protected
+  void sse_encode_box_autoadd_text_file(
+    TextFile self,
     SseSerializer serializer,
   );
 
@@ -2489,6 +2513,12 @@ abstract class RustLibApiImplPlatform extends BaseApiImpl<RustLibWire> {
   );
 
   @protected
+  void sse_encode_opt_box_autoadd_text_file(
+    TextFile? self,
+    SseSerializer serializer,
+  );
+
+  @protected
   void sse_encode_opt_box_autoadd_u_32(int? self, SseSerializer serializer);
 
   @protected
@@ -2613,6 +2643,9 @@ abstract class RustLibApiImplPlatform extends BaseApiImpl<RustLibWire> {
 
   @protected
   void sse_encode_team_tab(TeamTab self, SseSerializer serializer);
+
+  @protected
+  void sse_encode_text_file(TextFile self, SseSerializer serializer);
 
   @protected
   void sse_encode_text_input(TextInput self, SseSerializer serializer);
