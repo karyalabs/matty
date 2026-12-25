@@ -208,6 +208,10 @@ class _ConversationState extends State<Conversation> with ForAccount {
 
   /// How far up the screen that message is, from 0 to 1.
   double _anchor = .5;
+
+  /// The first messages came when the screen was already there. They are laid
+  /// out for one frame before they show, so none is seen to move.
+  bool _placing = false;
   var _older = GlobalKey();
   var _newer = GlobalKey();
   final _list = GlobalKey();
@@ -327,7 +331,17 @@ class _ConversationState extends State<Conversation> with ForAccount {
     Core.of(context);
     final before = _posts;
     _look();
-    if (before != null && !identical(before, _posts)) {
+    if (before == null && _posts != null) {
+      _seekUnread(_posts!);
+      if (_center != null) {
+        _placing = true;
+        WidgetsBinding.instance.addPostFrameCallback((_) {
+          if (!mounted) return;
+          setState(() => _placing = false);
+          _settle();
+        });
+      }
+    } else if (before != null && !identical(before, _posts)) {
       _countMissed(before);
       final late = _posts!.length - _posts!.indexWhere((post) => post.firstUnread);
       // Fewer fit on the screen most likely, and the list goes to the newest.
@@ -784,7 +798,10 @@ class _ConversationState extends State<Conversation> with ForAccount {
                                   : posts.isEmpty
                                   ? const EmptyNote('No messages yet.')
                                   : center >= 0
-                                  ? _around(posts, center)
+                                  ? Opacity(
+                                      opacity: _placing ? 0 : 1,
+                                      child: _around(posts, center),
+                                    )
                                   : Align(
                                       alignment: _isThread ? .topCenter : .bottomCenter,
                                       // Reversed, so it opens at the newest message and stays there.
