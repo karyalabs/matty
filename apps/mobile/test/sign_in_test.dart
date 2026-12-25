@@ -1067,12 +1067,26 @@ void main() {
     final phone = _Phone(tester);
     await begin(tester);
     server.notifies = true;
+    server.notify('hiring')['mark_unread'] = 'mention';
     await findServer(tester);
     await signIn(tester, 'ada', 'right');
     await waitFor(tester, () => server.phone != null && core.loaded);
     final key = core.accounts.open!;
     expect(server.phone, {'token': 'c0ffee', 'sandbox': true, 'account': key});
     expect(phone.asked('badge'), {'count': core.waiting});
+
+    // The icon counts a mention, and not @all in a muted channel.
+    final before = core.waiting;
+    server
+      ..say('bea', 'hiring', 'Hello @all', mentions: const ['ada'])
+      ..say('bea', 'design', 'Look, @ada', mentions: const ['ada']);
+    await waitFor(
+      tester,
+      () => core.sections.any(
+        (section) => section.channels.any((row) => row.id == 'design' && row.mentions > 0),
+      ),
+    );
+    expect(phone.asked('badge'), {'count': before + 1});
 
     // Tapped while another conversation is open.
     await tester.tap(find.text('Design'));

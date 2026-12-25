@@ -92,7 +92,7 @@ pub fn start(
 
 /// The mentions on a server, and whether anything unmuted is unread. The teams
 /// count those in their threads too, but no direct messages, which show in the
-/// sidebar of each team.
+/// sidebar of each team. The app counts the same for the open account.
 fn count<'a>(
     teams: &[TeamWithUnreads],
     sections: impl Iterator<Item = &'a SidebarSection> + Clone,
@@ -102,7 +102,7 @@ fn count<'a>(
     let direct = sections
         .flat_map(|section| &section.channels)
         .filter(|channel| matches!(channel.kind.as_str(), "D" | "G") && seen.insert(&channel.id))
-        .map(|channel| channel.unreads.mentions - channel.unreads.wide_mentions);
+        .map(|channel| channel.unreads.mentions);
     // Without `@channel` and the like in muted channels.
     let named = teams.iter().map(|team| team.mentions - team.wide_mentions);
     let mentions = named.chain(direct).sum();

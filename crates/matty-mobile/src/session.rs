@@ -1394,7 +1394,9 @@ impl State {
                             id: team.id.clone(),
                             name: team.display_name.clone(),
                             unread: team.has_unreads,
-                            mentions: team.mentions as i32,
+                            // Without `@channel` and the like in muted
+                            // channels, as in `watch`.
+                            mentions: (team.mentions - team.wide_mentions) as i32,
                         })
                         .collect();
                     home = true;
