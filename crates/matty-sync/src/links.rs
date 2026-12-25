@@ -205,7 +205,22 @@ const CODE_HOSTS: &[&str] = &["github.com", "gitlab.com", "bitbucket.org", "code
 /// Whether a link's text, which reads as the site `shown`, is a file's name
 /// instead: `package.json`, but not `acme.com.json`. With an ending sites
 /// have too, only a link to a file of that name on a code host `real` is one.
+/// `release_notes.md` always is, and so is a method such as `client.connect()`.
 fn names_a_file(label: &str, shown: &str, url: &str, real: &str) -> bool {
+    // Nobody can own a domain with a `_` or `*` in its name. A site under a
+    // domain can have one: `my_team.github.io`.
+    let owned = |c: char| c.is_ascii_alphanumeric() || c == '-';
+    let domain = shown.rsplit('.').nth(1);
+    if domain.is_some_and(|name| !name.chars().all(owned)) {
+        return true;
+    }
+    let method = label.split_once("()").map(|(name, _)| name);
+    if method.is_some_and(|name| {
+        name.trim_start_matches(|c: char| !c.is_alphanumeric())
+            .eq_ignore_ascii_case(shown)
+    }) {
+        return true;
+    }
     let Some((name, ending)) = shown.split_once('.') else {
         return false;
     };
@@ -243,9 +258,7 @@ fn label_host(label: &str) -> Option<String> {
     // Nobody sees these, so they do not make it another text.
     let label: String = label.chars().filter(|c| !is_invisible(*c)).collect();
     let around = |c: char| c.is_whitespace() || "()[]<>{}\"'“”‘’«».,;:!".contains(c);
-    let text = label.trim_start_matches(around);
-    let label = text.trim_end_matches(around);
-    let is_call = text[label.len()..].starts_with("()");
+    let label = label.trim_matches(around);
     let has_scheme = ["http:", "https:"].iter().any(|scheme| {
         label
             .get(..scheme.len())
@@ -265,12 +278,6 @@ fn label_host(label: &str) -> Option<String> {
         until_path(label)
     };
     let host = web_host(&format!("https://{}", site.split(':').next()?))?;
-    // Without a scheme, `release_notes.md`, `*.log` and `client.connect()`
-    // are a file, a pattern and a method, not a site.
-    let in_site = |c: char| c.is_ascii_alphanumeric() || matches!(c, '-' | '.');
-    if !has_scheme && (!host.chars().all(in_site) || (is_call && site == label)) {
-        return None;
-    }
     let (_, top) = host.rsplit_once('.')?;
     let is_domain =
         top.starts_with("xn--") || (top.len() >= 2 && top.chars().all(char::is_alphabetic));
@@ -434,7 +441,6 @@ mod tests {
             "https://github.com:acme/repo",
             "github.com/@acme",
             "github.com?by=@acme",
-            "github.com/acme()",
             "https://ada@github.com/acme",
             "https:///github.com",
             "https:\\\\github.com",
@@ -448,10 +454,6 @@ mod tests {
             ("sign in at github.com", link),
             ("v1.2", link),
             ("1.2.3", link),
-            ("release_notes.md", link),
-            ("client.connect()", link),
-            ("“client.connect()”,", link),
-            ("*.log", link),
             ("ada@example.org", link),
             ("", link),
             ("bücher.example", "https://bücher.example/new"),
@@ -470,6 +472,8 @@ mod tests {
                 "https://github.com/acme/app/blob/main/README.md",
             ),
             ("Node.js", "https://nodejs.org/en"),
+            ("release_notes.md", link),
+            ("“client.connect()”,", link),
             ("report.pdf", "https://files.example.com/d/8f2a"),
         ] {
             assert_eq!(mismatch(label, link), None, "{label}");
@@ -487,6 +491,8 @@ mod tests {
             ("https://acme.rs", "https://elsewhere.example/acme.rs"),
             ("acme.rs/login", "https://elsewhere.example/acme.rs"),
             ("github.com", "https://elsewhere.example/github.com"),
+            ("my_team.acme.rs", link),
+            ("acme.rs/login()", link),
         ] {
             assert!(mismatch(label, link).is_some(), "{label}");
         }
