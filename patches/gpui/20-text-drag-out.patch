@@ -652,10 +652,10 @@ index b49a6f4c5557fd941c9949fe453a773f26bb8967..f8141d7b9c7c2e00b9ba7c03d415d334
 +    }
  }
 diff --git a/crates/gpui/src/window.rs b/crates/gpui/src/window.rs
-index 4a3b330995afc1d82cf8b40edfefea72847c4da6..e051079cc14d49c56ee48bf8fd600d8628b87e21 100644
+index 335e69152cf7ae308c3cf10f27c6a083d8eca067..8ef60d2f0a7081b71d65bc1165f8d2c2b4263ab1 100644
 --- a/crates/gpui/src/window.rs
 +++ b/crates/gpui/src/window.rs
-@@ -4941,8 +4941,7 @@ impl Window {
+@@ -4896,8 +4896,7 @@ impl Window {
          } else if let Some(mut drag_element) = active_drag_element {
              drag_element.paint(self, cx);
              if let Some((text, moved)) = cx
@@ -665,7 +665,7 @@ index 4a3b330995afc1d82cf8b40edfefea72847c4da6..e051079cc14d49c56ee48bf8fd600d86
                  .and_then(|preview| preview.at(self.mouse_position, self.scale_factor))
              {
                  self.next_frame.scene.set_overlay(text, moved);
-@@ -7046,8 +7045,9 @@ impl Window {
+@@ -7001,8 +7000,9 @@ impl Window {
      }
  
      fn reset_cursor_style(&self, cx: &mut App) {
@@ -677,7 +677,7 @@ index 4a3b330995afc1d82cf8b40edfefea72847c4da6..e051079cc14d49c56ee48bf8fd600d86
              // A drag can start before the next paint records its cursor in the frame.
              let style = cx
                  .active_drag_cursor_style()
-@@ -7177,6 +7177,7 @@ impl Window {
+@@ -7132,6 +7132,7 @@ impl Window {
              PlatformInput::MouseExited(mouse_exited) => {
                  self.pointer_inside = false;
                  self.modifiers = mouse_exited.modifiers;
@@ -685,7 +685,7 @@ index 4a3b330995afc1d82cf8b40edfefea72847c4da6..e051079cc14d49c56ee48bf8fd600d86
                  PlatformInput::MouseExited(mouse_exited)
              }
              PlatformInput::ModifiersChanged(modifiers_changed) => {
-@@ -7215,7 +7216,7 @@ impl Window {
+@@ -7170,7 +7171,7 @@ impl Window {
                      PlatformInput::MouseMove(MouseMoveEvent {
                          position,
                          pressed_button: Some(MouseButton::Left),
@@ -694,7 +694,7 @@ index 4a3b330995afc1d82cf8b40edfefea72847c4da6..e051079cc14d49c56ee48bf8fd600d86
                      })
                  }
                  FileDropEvent::TextEntered { position, text } => {
-@@ -7236,7 +7237,7 @@ impl Window {
+@@ -7191,7 +7192,7 @@ impl Window {
                      PlatformInput::MouseMove(MouseMoveEvent {
                          position,
                          pressed_button: Some(MouseButton::Left),
@@ -703,7 +703,7 @@ index 4a3b330995afc1d82cf8b40edfefea72847c4da6..e051079cc14d49c56ee48bf8fd600d86
                      })
                  }
                  FileDropEvent::Pending { position } => {
-@@ -7245,7 +7246,7 @@ impl Window {
+@@ -7200,7 +7201,7 @@ impl Window {
                      PlatformInput::MouseMove(MouseMoveEvent {
                          position,
                          pressed_button: Some(MouseButton::Left),
@@ -712,7 +712,7 @@ index 4a3b330995afc1d82cf8b40edfefea72847c4da6..e051079cc14d49c56ee48bf8fd600d86
                      })
                  }
                  FileDropEvent::Submit { position } => {
-@@ -7255,13 +7256,16 @@ impl Window {
+@@ -7210,13 +7211,16 @@ impl Window {
                      PlatformInput::MouseUp(MouseUpEvent {
                          button: MouseButton::Left,
                          position,
@@ -730,7 +730,7 @@ index 4a3b330995afc1d82cf8b40edfefea72847c4da6..e051079cc14d49c56ee48bf8fd600d86
                      }
                      self.refresh();
                      PlatformInput::FileDrop(FileDropEvent::Exited)
-@@ -7602,6 +7606,7 @@ impl Window {
+@@ -7527,6 +7531,7 @@ impl Window {
                  // If this was a mouse up event, cancel the active drag and redraw
                  // the window.
                  cx.active_drag = None;
@@ -738,7 +738,7 @@ index 4a3b330995afc1d82cf8b40edfefea72847c4da6..e051079cc14d49c56ee48bf8fd600d86
                  self.refresh();
              }
          }
-@@ -7616,12 +7621,21 @@ impl Window {
+@@ -7541,12 +7546,21 @@ impl Window {
          self.reset_cursor_style(cx);
      }
  
@@ -762,7 +762,7 @@ index 4a3b330995afc1d82cf8b40edfefea72847c4da6..e051079cc14d49c56ee48bf8fd600d86
              .and_then(|preview| preview.at(self.mouse_position, self.scale_factor))
          else {
              return;
-@@ -9562,7 +9576,9 @@ mod tests {
+@@ -9487,7 +9501,9 @@ mod tests {
      use smallvec::SmallVec;
  
      use crate::executor::TaskExt as _;
@@ -773,7 +773,7 @@ index 4a3b330995afc1d82cf8b40edfefea72847c4da6..e051079cc14d49c56ee48bf8fd600d86
      use crate::{
          AnyElement, AnyWindowHandle, App, AppContext as _, AtlasKey, BackGestureEvent,
          BackGesturePhase, Bounds, ContentMask, Context, Corners, CursorStyle, DevicePixels,
-@@ -11190,6 +11206,146 @@ mod tests {
+@@ -11115,6 +11131,146 @@ mod tests {
          assert_eq!(view.clicks.get(), 0, "ending a drag clicks nothing");
      }
  
