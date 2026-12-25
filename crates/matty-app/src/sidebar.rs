@@ -1248,9 +1248,30 @@ impl SidebarView {
         cx.notify();
     }
 
-    /// The rows as drawn: the whole model, or what the Unreads filter
-    /// leaves, so Alt+Up/Down walks what the user sees.
+    /// The rows as the keyboard walks them: what the user sees, without
+    /// the direct messages screen sharing mode hides (#1822) and the rows
+    /// the user hid (#1676).
     pub fn shown(&self) -> std::borrow::Cow<'_, SidebarModel> {
+        let mut shown = self.filtered();
+        if self.hide_direct || !self.hidden_rows.is_empty() {
+            let open = self.model.selected.as_ref();
+            for category in &mut shown.to_mut().categories {
+                category
+                    .rows
+                    .retain(|row| open == Some(&row.id) || !self.out_of_sight(row));
+            }
+        }
+        shown
+    }
+
+    /// Whether `row` is kept from the list while it is not open.
+    fn out_of_sight(&self, row: &ChannelRow) -> bool {
+        self.hide_direct && row.kind.is_direct()
+            || is_hidden(row, &self.hidden_rows, &self.hidden_until_new)
+    }
+
+    /// The whole model, or what the Unreads filter leaves.
+    fn filtered(&self) -> std::borrow::Cow<'_, SidebarModel> {
         use std::borrow::Cow;
         match &self.unreads_cache {
             _ if !self.unreads_only => Cow::Borrowed(&self.model),
@@ -1429,7 +1450,7 @@ impl SidebarView {
             t!("sidebar-copy-id"),
             SidebarEvent::CopyId(row.id.clone()),
         ));
-        if crate::user_notes::editable(cx) {
+        if crate::user_notes::offered(cx) {
             let key: SharedString = crate::user_notes::alias_key(&row.id).into();
             let name = row.own_name().clone();
             items.push(
@@ -3725,7 +3746,7 @@ impl Render for SidebarView {
         if self.unreads_only {
             sidebar = sidebar.child(self.filter_chip(cx));
             // The filtered list leaves rows out, so it does not reorder.
-            for category in &self.shown().categories {
+            for category in &self.filtered().categories {
                 let header = self.category_header(category, window, cx);
                 let rows: Vec<_> = self
                     .shown_rows(category)
@@ -3828,13 +3849,18 @@ fn shown_rows<'a>(
                 || ((row.unread || row.mentions > 0) && !collapse_unreads)
                 || selected == Some(&row.id)
         })
-        .filter(|row| {
-            !hidden.contains(row.id.as_ref())
-                || row.mentions > 0
-                || selected == Some(&row.id)
-                || (row.unread && until_new.contains(row.id.as_ref()))
-        })
+        .filter(|row| selected == Some(&row.id) || !is_hidden(row, hidden, until_new))
         .collect()
+}
+
+/// Whether the user hid `row` (#1676), and nothing in it brings it back.
+fn is_hidden(
+    row: &ChannelRow,
+    hidden: &std::collections::HashSet<String>,
+    until_new: &std::collections::HashSet<String>,
+) -> bool {
+    let id = row.id.as_ref();
+    hidden.contains(id) && row.mentions == 0 && !(row.unread && until_new.contains(id))
 }
 
 /// The category a user filed `channel_id` in by hand, a custom one or

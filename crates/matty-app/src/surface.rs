@@ -798,6 +798,31 @@ pub(crate) fn suggested_id<H: PostHost>(
 /// What a button on a profile card does in its view.
 type CardAction<V> = Box<dyn Fn(&mut V, &mut Window, &mut Context<V>)>;
 
+/// What to ask before a message goes to the channel `id`, if the user
+/// wants to be asked there: its name and why (#1669, #1812).
+pub(crate) fn guard_question(
+    id: &str,
+    name: &SharedString,
+    guests: usize,
+    shared: bool,
+    cx: &App,
+) -> Option<(SharedString, SharedString)> {
+    let settings = crate::settings::get(cx);
+    if !settings.guards_in(id, guests > 0 || shared) {
+        return None;
+    }
+    let channel = name.to_string();
+    // Asked by the rule for channels others read (#1812): say why.
+    let detail = if settings.guards(id) {
+        t!("chan-guard-description", channel = channel)
+    } else if shared {
+        t!("chan-guard-shared", channel = channel)
+    } else {
+        t!("chan-guard-guests", channel = channel, count = guests)
+    };
+    Some((name.clone(), detail))
+}
+
 /// A view that shows posts over a composer: the channel, or the thread
 /// pane. The required items are where the two differ; everything else is
 /// the same in both.
@@ -1931,6 +1956,11 @@ pub(crate) trait PostHost:
         }
         cx.notify();
         taken
+    }
+
+    /// Whether the file `id` is one added to the composer or the open edit.
+    fn has_upload(&self, id: &str) -> bool {
+        self.tray.has(id) || self.editing.as_ref().is_some_and(|edit| edit.added.has(id))
     }
 
     /// Sync reports an upload's progress; a send waiting on the files goes

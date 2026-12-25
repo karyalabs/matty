@@ -3690,6 +3690,13 @@ impl Live {
         }
         let mut model = ThreadModel {
             channel_name: self.channel_name(&channel_id).unwrap_or_default(),
+            guests: self
+                .known_stats
+                .get(&channel_id)
+                .map_or(0, |stats| usize::try_from(stats.guest_count).unwrap_or(0)),
+            shared: self
+                .channel_loc_anywhere(&channel_id)
+                .is_some_and(|(_, _, channel)| channel.shared),
             direct: self.is_direct(&channel_id),
             closed: if gone {
                 Some(t!("pane-root-gone-closed"))
@@ -5201,6 +5208,15 @@ impl Live {
                 }) {
                     self.load_members(&stats.channel_id);
                 }
+            }
+            // Asked for with a thread opened from another channel, whose
+            // reply box says when guests read it (#1812).
+            ChangeSet::Stats(stats) => {
+                self.known_stats
+                    .insert(stats.channel_id.clone(), stats.clone());
+                update.thread = self
+                    .thread_model()
+                    .filter(|thread| thread.channel_id.as_ref() == stats.channel_id);
             }
             ChangeSet::Roles(roles) => {
                 for role in roles.iter() {

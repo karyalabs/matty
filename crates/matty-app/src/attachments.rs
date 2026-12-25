@@ -425,7 +425,6 @@ pub enum SendGate {
 pub struct UploadTray {
     prefix: &'static str,
     uploads: Vec<Upload>,
-    seq: usize,
     max_file_size: u64,
     notice: Option<SharedString>,
     queued: bool,
@@ -437,7 +436,6 @@ impl UploadTray {
         Self {
             prefix,
             uploads: Vec::new(),
-            seq: 0,
             max_file_size: DEFAULT_MAX_FILE_SIZE,
             notice: None,
             queued: false,
@@ -536,7 +534,7 @@ impl UploadTray {
     }
 
     /// [`Self::add`] for files whose name and size are known; each
-    /// accepted one gets the tray's next id.
+    /// accepted one gets an id of its own.
     pub fn admit(&mut self, files: Vec<Upload>) -> Vec<Upload> {
         let mut too_big: Vec<&Upload> = Vec::new();
         let mut too_many: Vec<&Upload> = Vec::new();
@@ -552,9 +550,8 @@ impl UploadTray {
                 if file.size == 0 {
                     empty.push(file);
                 }
-                self.seq += 1;
                 let mut upload = file.clone();
-                upload.id = format!("{}-{}", self.prefix, self.seq).into();
+                upload.id = self.next_id();
                 upload.status = AttachmentStatus::Uploading(0.);
                 upload.queued = false;
                 self.uploads.push(upload.clone());
@@ -599,6 +596,15 @@ impl UploadTray {
         accepted
     }
 
+    /// An id no other tray gives out: every window's uploads go through
+    /// one sync engine, which knows them by id.
+    fn next_id(&self) -> SharedString {
+        use std::sync::atomic::{AtomicUsize, Ordering};
+        static LAST: AtomicUsize = AtomicUsize::new(0);
+        let number = LAST.fetch_add(1, Ordering::Relaxed) + 1;
+        format!("{}-{number}", self.prefix).into()
+    }
+
     /// Records sync's progress for a file. True when a waiting send is
     /// now due.
     pub fn set_status(&mut self, id: &str, status: AttachmentStatus) -> bool {
@@ -638,9 +644,9 @@ impl UploadTray {
     /// same file (the server names a file when it is uploaded). Returns it
     /// to upload.
     pub fn rename(&mut self, id: &str, name: SharedString) -> Option<Upload> {
+        let next = self.next_id();
         let upload = self.uploads.iter_mut().find(|upload| upload.id == id)?;
-        self.seq += 1;
-        upload.id = format!("{}-{}", self.prefix, self.seq).into();
+        upload.id = next;
         upload.name = name;
         upload.status = AttachmentStatus::Uploading(0.);
         upload.queued = false;
@@ -1891,6 +1897,23 @@ mod tests {
         tray
     }
 
+    /// Every upload goes through one sync engine, which knows it by its id:
+    /// two composers, or two windows, must not both have an "upload-1".
+    #[test]
+    fn files_in_two_composers_never_share_an_id() {
+        let mut trays = [UploadTray::new("upload"), UploadTray::new("upload")];
+        let ids = trays.each_mut().map(|tray| {
+            let added = tray.admit(vec![file("a.txt", 5)]).remove(0).id;
+            let renamed = tray.rename(&added, "b.txt".into()).unwrap().id;
+            assert!(tray.renamable(&renamed));
+            [added, renamed]
+        });
+        let mut all = ids.concat();
+        all.sort();
+        all.dedup();
+        assert_eq!(all.len(), 4, "{ids:?}");
+    }
+
     #[test]
     fn an_empty_file_goes_with_a_word_about_it() {
         let mut tray = UploadTray::new("upload");
@@ -1914,7 +1937,6 @@ mod tests {
         let accepted = tray.admit(vec![file("demo.mov", 120 * 1024 * 1024), file("a.txt", 5)]);
         assert_eq!(accepted.len(), 1);
         assert_eq!(accepted[0].name.as_ref(), "a.txt");
-        assert_eq!(accepted[0].id.as_ref(), "upload-1");
         assert_eq!(
             tray.notice().map(|n| n.as_ref()),
             Some("demo.mov is 120 MB. Files must be under 50 MB.")

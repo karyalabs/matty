@@ -402,6 +402,8 @@ mod redraw_tests;
 mod servers;
 pub(crate) mod settings_pages;
 mod settings_view;
+#[cfg(test)]
+mod sharing_tests;
 mod slash;
 pub(crate) mod sounds;
 mod split;
@@ -418,6 +420,8 @@ mod terms;
 #[cfg(test)]
 mod thread_unread_tests;
 mod triage;
+#[cfg(test)]
+mod upload_tests;
 #[cfg(target_os = "windows")]
 mod window_geometry;
 
@@ -818,6 +822,19 @@ pub struct MainWindow {
     /// A permalink's post to show once its channel, just joined, opens.
     link_jump: Option<(SharedString, SharedString)>,
     sidebar_shown: bool,
+}
+
+/// Whether notifications quote what was written: never while the screen is
+/// shared.
+fn shows_text(cx: &App) -> bool {
+    settings::get(cx).notification_text && !user_notes::sharing(cx)
+}
+
+/// How long until what is due at `next` (ms) is looked at: at most 20
+/// seconds, since a sleeping computer stops timers but not the clock, and
+/// at least one, since something held back stays due.
+fn look_again(next: i64) -> Duration {
+    Duration::from_millis((next - channel::now_ms()).clamp(1_000, 20_000) as u64)
 }
 
 impl MainWindow {
@@ -5228,7 +5245,7 @@ impl MainWindow {
     fn leave_channel(&mut self, id: SharedString, window: &mut Window, cx: &mut Context<Self>) {
         // A note on a channel left behind would only linger (#1526).
         let note_key = user_notes::channel_key(&id);
-        let note = user_notes::note(&note_key, cx);
+        let note = user_notes::stored(&note_key, cx);
         user_notes::set(&note_key, "", cx);
         self.send(Request::LeaveChannel {
             channel_id: id.to_string(),
@@ -6988,7 +7005,7 @@ impl MainWindow {
     }
 
     /// Whether screen sharing mode is holding notifications (#1813).
-    fn sharing_holds(&self, cx: &App) -> bool {
+    pub(super) fn sharing_holds(&self, cx: &App) -> bool {
         user_notes::sharing(cx) && settings::get(cx).sharing_quiet
     }
 
@@ -7334,7 +7351,7 @@ impl MainWindow {
     fn offer_undo_listing(&mut self, post: SharedString, listing: Listing, cx: &mut Context<Self>) {
         let kept = (listing == Listing::Saved).then(|| {
             (
-                user_notes::note(&user_notes::saved_key(&post), cx),
+                user_notes::stored(&user_notes::saved_key(&post), cx),
                 saved_done::done(&post, cx),
             )
         });
@@ -7766,7 +7783,7 @@ impl MainWindow {
                 .then(|| self.shown_channel(cx).map(|id| id.to_string()))
                 .flatten(),
             visible_thread,
-            show_preview: settings::get(cx).notification_text && !user_notes::sharing(cx),
+            show_preview: shows_text(cx),
             quiet_bots: settings::get(cx).quiet_bots,
             keywords_ignored: settings::get(cx).keywords_ignored.clone(),
             channel_keywords: settings::get(cx).channel_keywords.clone(),
@@ -8135,7 +8152,7 @@ impl MainWindow {
         }
         let today = clock::now().date();
         let told = today.to_string();
-        if settings::get(cx).due_told_on == told || self.holding_notifications(cx) {
+        if settings::get(cx).due_told_on == told || self.holds_back(cx) {
             return;
         }
         let due: Vec<String> = user_notes::due_on(today, cx)
@@ -8169,8 +8186,7 @@ impl MainWindow {
             self.memo_timer = None;
             return;
         };
-        let wait = (next - channel::now_ms()).clamp(0, 20_000) as u64;
-        self.memo_timer = Some(cx.after(Duration::from_millis(wait), move |this, cx| {
+        self.memo_timer = Some(cx.after(look_again(next), move |this, cx| {
             this.fire_memos(cx);
             this.time_memos(cx);
         }));
@@ -8230,7 +8246,7 @@ impl MainWindow {
             .filter(|memo| memo.due_ms <= now)
             .cloned()
             .collect();
-        if due.is_empty() || self.holding_notifications(cx) {
+        if due.is_empty() || self.holds_back(cx) {
             return;
         }
         // A repeating one comes back at its next time (#1741).
@@ -8251,7 +8267,7 @@ impl MainWindow {
                 memos::add(&mut s.memos, memo);
             }
         });
-        let show_text = settings::get(cx).notification_text;
+        let show_text = shows_text(cx);
         for (index, memo) in due.into_iter().enumerate() {
             let title = t!("memo-due-title");
             let notification = Notification {
@@ -8277,7 +8293,11 @@ impl MainWindow {
             self.show_notice(
                 format!("memo-due.{now}.{index}"),
                 Notice::new(title)
-                    .description(memo.text)
+                    .description(if user_notes::sharing(cx) {
+                        String::new()
+                    } else {
+                        memo.text
+                    })
                     .action(t!("memo-snooze"), snooze)
                     .cancel(if open.is_some() {
                         t!("memo-open-channel")
@@ -8352,8 +8372,7 @@ impl MainWindow {
             self.nudge_timer = None;
             return;
         };
-        let wait = (next - channel::now_ms()).clamp(0, 20_000) as u64;
-        self.nudge_timer = Some(cx.after(Duration::from_millis(wait), move |this, cx| {
+        self.nudge_timer = Some(cx.after(look_again(next), move |this, cx| {
             this.fire_nudges(cx);
             this.send_due_held(cx);
             this.time_nudges(cx);
@@ -8455,7 +8474,7 @@ impl MainWindow {
             .filter(|nudge| is_due(nudge))
             .cloned()
             .collect();
-        if due.is_empty() || self.live.is_none() || self.holding_notifications(cx) {
+        if due.is_empty() || self.live.is_none() || self.holds_back(cx) {
             return;
         }
         settings::change(cx, |s| s.nudges.retain(|nudge| !is_due(nudge)));
@@ -8482,7 +8501,7 @@ impl MainWindow {
             } else {
                 nudge.thread.clone()
             };
-            let body = if settings::get(cx).notification_text {
+            let body = if shows_text(cx) {
                 nudge.excerpt.clone()
             } else {
                 String::new()
@@ -8718,6 +8737,12 @@ impl MainWindow {
             })
     }
 
+    /// Whether what Matty reminds of by itself waits: notifications are
+    /// held, or the screen is shared (#1813).
+    pub(super) fn holds_back(&self, cx: &App) -> bool {
+        self.holding_notifications(cx) || self.sharing_holds(cx)
+    }
+
     /// "Ada reacted 🎉 to your message" (#1495), unless the user turned
     /// it off, the channel is muted, notifications are held, the person is
     /// hidden, or the post is in view.
@@ -8756,7 +8781,7 @@ impl MainWindow {
             .map(|glyph| glyph.to_string())
             .unwrap_or_else(|| format!(":{}:", reacted.emoji));
         let excerpt = excerpt(&reacted.message);
-        let excerpt = if excerpt.is_empty() || !settings::get(cx).notification_text {
+        let excerpt = if excerpt.is_empty() || !shows_text(cx) {
             t!("reacted-your-message").to_string()
         } else {
             excerpt
@@ -8784,7 +8809,11 @@ impl MainWindow {
             root_id: reacted.root_id.clone(),
             ..Notification::default()
         };
-        self.notifier.show(&notification);
+        // Said once and never again, so it is not held while sharing: it
+        // waits in Recent notifications.
+        if !self.sharing_holds(cx) {
+            self.notifier.show(&notification);
+        }
         self.remember_notification(&notification);
     }
 
@@ -8844,7 +8873,7 @@ impl MainWindow {
     /// when there is one. While notifications wait, so does this: the
     /// minute's status poll brings it back.
     fn say_online(&mut self, user_id: &str, cx: &mut Context<Self>) {
-        if !OnlineWatch::has(user_id, cx) || self.holding_notifications(cx) {
+        if !OnlineWatch::has(user_id, cx) || self.holds_back(cx) {
             return;
         }
         let Some(profile) = self
@@ -9097,8 +9126,12 @@ impl MainWindow {
         let names: Vec<&str> = teams.iter().map(|(_, name)| name.as_str()).collect();
         match links::route(url, server.as_deref(), &names) {
             LinkTarget::External(url) if external => {
-                if !self.open_on_other_server(&url, window, cx) {
-                    cx.open_url(&url)
+                if self.open_on_other_server(&url, window, cx) {
+                    return;
+                }
+                match links::opens_directly(&url) {
+                    true => cx.open_url(&url),
+                    false => self.ask_to_open(url, window, cx),
                 }
             }
             LinkTarget::External(url) => {
@@ -9136,6 +9169,25 @@ impl MainWindow {
                 self.resolve_link(LinkQuery::Post { post_id }, post, window, cx);
             }
         }
+    }
+
+    /// Asks before the system opens `url`, which is neither a web page nor
+    /// an address to write to or call: a file or another app's link can
+    /// run something.
+    fn ask_to_open(&self, url: String, window: &mut Window, cx: &mut Context<Self>) {
+        // The link may have been clicked in a pop-out.
+        window.activate_window();
+        let shown = url.clone();
+        let open = Self::pressed(cx, move |_, _, cx| cx.open_url(&url));
+        self.show_notice(
+            "open-in-app",
+            Notice::new(t!("link-app-title"))
+                .description(t!("link-app-detail", url = shown))
+                .action(t!("link-check-open"), open)
+                .cancel(t!("link-check-back"))
+                .timeout(Duration::from_secs(30)),
+            cx,
+        );
     }
 
     /// A user group's people, in the members dialog (#1057).

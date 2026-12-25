@@ -40,8 +40,8 @@ fn from_json<T: serde::de::DeserializeOwned + Default>(text: &str) -> T {
 /// the oldest optimistic row it matches: same channel, author, thread and
 /// text.
 /// Reactions and files are taken from `metadata` and replace what was stored
-/// for the post. Each channel's `since` cursor moves to the newest server
-/// time seen. Call inside a transaction for batches.
+/// for the post. The channel's `since` cursor stays where it is: see
+/// [`note_seen`]. Call inside a transaction for batches.
 pub fn insert_posts(conn: &Connection, posts: &[Post]) -> Result<()> {
     // State the partial index predicate explicitly. The caller only binds nonempty ids.
     let mut drop_pending = conn.prepare_cached(
@@ -140,11 +140,6 @@ pub fn insert_posts(conn: &Connection, posts: &[Post]) -> Result<()> {
         }
         clear_reactions.execute([&post.id])?;
         clear_files.execute([&post.id])?;
-        // An optimistic row's times are the local clock's; cursors only
-        // take the server's.
-        if post.id != pending {
-            note_seen(conn, post)?;
-        }
         if post.delete_at == 0 {
             for reaction in &post.metadata.reactions {
                 add_reaction(
@@ -220,13 +215,6 @@ pub fn mark_replies_deleted(conn: &Connection, root_id: &str, delete_at: i64) ->
 /// Marks a post deleted (`post_deleted`), clearing its text, reactions and
 /// files. It stays so a `since` catch-up does not bring it back.
 pub fn mark_deleted(conn: &Connection, post_id: &str, delete_at: i64) -> Result<()> {
-    if let Some(channel_id) = conn
-        .prepare_cached("SELECT channel_id FROM posts WHERE id = ?1")?
-        .query_row([post_id], |row| row.get::<_, String>(0))
-        .optional()?
-    {
-        advance_since(conn, &channel_since_key(&channel_id), delete_at)?;
-    }
     conn.execute(
         "UPDATE posts SET delete_at = ?2, message = '', props = '{}', metadata = '{}'
          WHERE id = ?1",
@@ -1221,7 +1209,11 @@ pub fn threads_since_key(team_id: &str) -> String {
     format!("threads_since:{team_id}")
 }
 
-/// Moves a channel's `since` cursor to the newest server time on `post`.
+/// Moves a channel's `since` cursor to the newest server time on `post`,
+/// for one that came as news: from a live event or a catch-up's answer,
+/// which nothing older is still missing behind. A page of posts says
+/// nothing of what else was edited or deleted, so storing one leaves the
+/// cursor alone.
 pub fn note_seen(conn: &Connection, post: &Post) -> Result<()> {
     let at = post
         .update_at
