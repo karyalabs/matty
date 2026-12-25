@@ -679,16 +679,51 @@ class const _FileTile(
 ImageProvider inMessage(Uint8List bytes) =>
     ResizeImage(MemoryImage(bytes), width: 1200, height: 1200, policy: .fit);
 
+/// A message's images: one in its own shape, more as pairs of equal tiles, so
+/// a handful of photos does not fill the screen. A tap shows the whole image.
+class const AttachedImages(final List<ImageTile> images, {super.key}) extends StatelessWidget {
+  @override
+  Widget build(BuildContext context) {
+    void open(int index) => Navigator.push(
+      context,
+      MaterialPageRoute<void>(fullscreenDialog: true, builder: (_) => ImageScreen(images, index)),
+    );
+    if (images case [final image]) return AttachedImage(image, onTap: () => open(0));
+    return Padding(
+      padding: const .only(top: 8, bottom: 4),
+      child: ConstrainedBox(
+        constraints: const BoxConstraints(maxWidth: 480),
+        child: Column(
+          spacing: 6,
+          children: [
+            for (var index = 0; index < images.length; index += 2)
+              Row(
+                spacing: 6,
+                children: [
+                  for (final at in [index, index + 1])
+                    Expanded(
+                      child: at == images.length
+                          ? const SizedBox.shrink()
+                          : AspectRatio(
+                              aspectRatio: 4 / 3,
+                              child: _ImageTile(images[at], onTap: () => open(at)),
+                            ),
+                    ),
+                ],
+              ),
+          ],
+        ),
+      ),
+    );
+  }
+}
+
 /// An image, in a box of its final shape from the start so nothing moves when
 /// it loads.
 class const AttachedImage(final ImageTile image, {super.key, required final VoidCallback onTap})
     extends StatelessWidget {
   @override
   Widget build(BuildContext context) {
-    final core = Core.of(context);
-    final bytes = core.image(image);
-    final text = TextTheme.of(context);
-    final colors = ColorScheme.of(context);
     final known = image.width > 0 && image.height > 0;
     return Padding(
       padding: const .only(top: 8, bottom: 4),
@@ -700,43 +735,55 @@ class const AttachedImage(final ImageTile image, {super.key, required final Void
         ),
         child: AspectRatio(
           aspectRatio: known ? (image.width / image.height).clamp(.5, 4) : 4 / 3,
-          child: Semantics(
-            container: true,
-            excludeSemantics: true,
-            onTap: onTap,
-            button: true,
-            image: true,
-            label: image.name,
-            child: GestureDetector(
-              onTap: onTap,
-              child: ClipRSuperellipse(
-                borderRadius: const .all(.circular(12)),
-                child: ColoredBox(
-                  color: colors.surfaceContainer,
-                  child: bytes == null
-                      ? !core.noImage.contains(image.fileId)
-                            ? null
-                            : Center(
-                                child: Padding(
-                                  padding: const .symmetric(horizontal: 8),
-                                  child: Text(
-                                    image.name,
-                                    maxLines: 1,
-                                    overflow: .ellipsis,
-                                    style: text.bodySmall!.copyWith(color: colors.onSurfaceVariant),
-                                  ),
-                                ),
-                              )
-                      : Image(
-                          image: inMessage(bytes),
-                          // A very wide one shows whole, such as a chart.
-                          fit: image.width > image.height * 4 ? .contain : .cover,
-                          excludeFromSemantics: true,
-                          errorBuilder: (_, _, _) => const SizedBox.shrink(),
-                        ),
-                ),
-              ),
-            ),
+          child: _ImageTile(image, onTap: onTap),
+        ),
+      ),
+    );
+  }
+}
+
+class const _ImageTile(final ImageTile image, {required final VoidCallback onTap})
+    extends StatelessWidget {
+  @override
+  Widget build(BuildContext context) {
+    final core = Core.of(context);
+    final bytes = core.image(image);
+    final text = TextTheme.of(context);
+    final colors = ColorScheme.of(context);
+    return Semantics(
+      container: true,
+      excludeSemantics: true,
+      onTap: onTap,
+      button: true,
+      image: true,
+      label: image.name,
+      child: GestureDetector(
+        onTap: onTap,
+        child: ClipRSuperellipse(
+          borderRadius: const .all(.circular(12)),
+          child: ColoredBox(
+            color: colors.surfaceContainer,
+            child: bytes == null
+                ? !core.noImage.contains(image.fileId)
+                      ? null
+                      : Center(
+                          child: Padding(
+                            padding: const .symmetric(horizontal: 8),
+                            child: Text(
+                              image.name,
+                              maxLines: 1,
+                              overflow: .ellipsis,
+                              style: text.bodySmall!.copyWith(color: colors.onSurfaceVariant),
+                            ),
+                          ),
+                        )
+                : Image(
+                    image: inMessage(bytes),
+                    // A very wide one shows whole, such as a chart.
+                    fit: image.width > image.height * 4 ? .contain : .cover,
+                    excludeFromSemantics: true,
+                    errorBuilder: (_, _, _) => const SizedBox.shrink(),
+                  ),
           ),
         ),
       ),

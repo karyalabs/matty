@@ -185,17 +185,7 @@ class const Message(
                             child: Text('Edited', style: quiet),
                           ),
                         ),
-                      for (final (index, image) in post.images.indexed)
-                        AttachedImage(
-                          image,
-                          onTap: () => Navigator.push(
-                            context,
-                            MaterialPageRoute<void>(
-                              fullscreenDialog: true,
-                              builder: (_) => ImageScreen(post.images, index),
-                            ),
-                          ),
-                        ),
+                      if (post.images.isNotEmpty) AttachedImages(post.images),
                       for (final file in post.files) AttachedFile(file),
                       for (final card in post.cards) IntegrationCard(card, post: post),
                       if (post.preview case final preview?)
