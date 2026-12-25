@@ -1,5 +1,19 @@
 import 'package:material_ui/material_ui.dart';
 
+/// A day as it is kept: 2026-12-25.
+String dayCode(DateTime day) =>
+    '${day.year}-${'${day.month}'.padLeft(2, '0')}-${'${day.day}'.padLeft(2, '0')}';
+
+/// Today, tomorrow, or the date of a [day] such as 2026-12-25.
+String dayName(BuildContext context, String day) {
+  final now = DateTime.now();
+  return switch (day) {
+    _ when day == dayCode(now) => 'today',
+    _ when day == dayCode(DateTime(now.year, now.month, now.day + 1)) => 'tomorrow',
+    _ => MaterialLocalizations.of(context).formatMediumDate(DateTime.parse(day)),
+  };
+}
+
 /// Words for a moment given in milliseconds since 1970, in the phone's own
 /// time zone and clock format.
 extension type const Moment(int ms) {

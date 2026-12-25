@@ -7,7 +7,50 @@ import '../frb_generated.dart';
 
 import 'package:flutter_rust_bridge/flutter_rust_bridge_for_generated.dart';
 
-// These function are ignored because they are on traits that is not defined in current crate (put an empty `#[frb]` on it to unignore): `assert_fields_are_eq`, `clone`, `eq`, `fmt`
+// These function are ignored because they are on traits that is not defined in current crate (put an empty `#[frb]` on it to unignore): `assert_fields_are_eq`, `assert_fields_are_eq`, `clone`, `clone`, `eq`, `eq`, `fmt`, `fmt`
+
+/// Asks for a team's settings, which arrive as `CoreEvent::TeamAbout`.
+Future<void> loadTeam({required String teamId}) =>
+    RustLib.instance.api.crateApiTeamsLoadTeam(teamId: teamId);
+
+/// Changes what a team is called, what it is for and whose email addresses
+/// can join. `CoreEvent::TeamAbout` follows. False when the open account is
+/// not the one with the key `account`.
+bool changeTeam({
+  required String account,
+  required String teamId,
+  required String name,
+  required String about,
+  required String domains,
+}) => RustLib.instance.api.crateApiTeamsChangeTeam(
+  account: account,
+  teamId: teamId,
+  name: name,
+  about: about,
+  domains: domains,
+);
+
+/// Lets anyone on the server join a team, or only those with an invite.
+/// `CoreEvent::TeamAbout` follows.
+Future<void> openTeam({required String teamId, required bool open}) =>
+    RustLib.instance.api.crateApiTeamsOpenTeam(teamId: teamId, open: open);
+
+/// Gives a team a new invite link, after which the old one no longer works.
+/// `CoreEvent::TeamAbout` follows.
+Future<void> replaceInviteLink({required String teamId}) =>
+    RustLib.instance.api.crateApiTeamsReplaceInviteLink(teamId: teamId);
+
+/// Makes a team and joins it. `CoreEvent::TeamJoined` follows. False when the
+/// open account is not the one with the key `account`.
+bool createTeam({required String account, required String name}) =>
+    RustLib.instance.api.crateApiTeamsCreateTeam(account: account, name: name);
+
+/// What is wrong with a team's name, or nothing.
+String? teamNameProblem({required String name}) =>
+    RustLib.instance.api.crateApiTeamsTeamNameProblem(name: name);
+
+/// The most characters in what a team is for.
+int longestTeamAbout() => RustLib.instance.api.crateApiTeamsLongestTeamAbout();
 
 /// Asks for the teams the user can join, which arrive as
 /// `CoreEvent::JoinableTeams`.
@@ -108,4 +151,61 @@ class JoinableTeam {
           id == other.id &&
           name == other.name &&
           about == other.about;
+}
+
+/// A team's settings, for those who manage it.
+class TeamAbout {
+  /// Team id.
+  final String id;
+
+  /// The name to show.
+  final String name;
+
+  /// What it is for, or empty.
+  final String about;
+
+  /// Anyone on the server can join it.
+  final bool open;
+
+  /// The email domains someone needs one of to join, or empty for any.
+  final String domains;
+
+  /// The link that lets anyone join it, unless it has none.
+  final String? link;
+
+  /// Its people come from a directory, so nobody can join by themselves.
+  final bool synced;
+
+  const TeamAbout({
+    required this.id,
+    required this.name,
+    required this.about,
+    required this.open,
+    required this.domains,
+    this.link,
+    required this.synced,
+  });
+
+  @override
+  int get hashCode =>
+      id.hashCode ^
+      name.hashCode ^
+      about.hashCode ^
+      open.hashCode ^
+      domains.hashCode ^
+      link.hashCode ^
+      synced.hashCode;
+
+  @override
+  bool operator ==(Object other) =>
+      identical(this, other) ||
+      other is TeamAbout &&
+          runtimeType == other.runtimeType &&
+          id == other.id &&
+          name == other.name &&
+          about == other.about &&
+          open == other.open &&
+          domains == other.domains &&
+          link == other.link &&
+          synced == other.synced;
 }

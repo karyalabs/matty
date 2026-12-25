@@ -132,9 +132,11 @@ class _ChannelsTabState extends State<ChannelsTab> {
 
   void _find(String terms) => _push(context, SearchScreen(terms));
 
+  bool _hidden = false;
+
   bool _shows(ChannelSection section, ChannelRow row) => _filter.isEmpty
       // A closed category still shows what is unread, as in Mattermost.
-      ? !_closed(section) || row.unread || row.mentions > 0
+      ? (_hidden || !row.away) && (!_closed(section) || row.unread || row.mentions > 0)
       : row.matches(_filter);
 
   @override
@@ -148,6 +150,7 @@ class _ChannelsTabState extends State<ChannelsTab> {
         ? const <ChannelRow>[]
         : core.messages.where((row) => row.matches(_filter)).toList();
     final others = othersNamed(core, _filter, people);
+    final away = core.sections.expand((one) => one.channels).where((row) => row.away).length;
     final screen = Screen(
       appBar: AppBar(title: const TeamTitle(), actions: const [NewMessageButton()]),
       body: CustomScrollView(
@@ -238,6 +241,14 @@ class _ChannelsTabState extends State<ChannelsTab> {
               others.isEmpty &&
               sections.every((section) => section.$2.isEmpty))
             const SliverToBoxAdapter(child: EmptyNote('No channel or person has that name.')),
+          if (_filter.isEmpty && away > 0)
+            SliverToBoxAdapter(
+              child: HomeRow(
+                icon: _hidden ? LucideIcons.eye : LucideIcons.eyeOff,
+                label: _hidden ? 'Hide $away again' : '$away hidden',
+                onTap: () => setState(() => _hidden = !_hidden),
+              ),
+            ),
           if (_filter.isEmpty && core.teams.isNotEmpty && core.rights.browse)
             SliverToBoxAdapter(
               child: HomeRow(
@@ -286,6 +297,7 @@ class const HomeRow({
   final String? note,
   final bool strong = false,
   final Widget? badge,
+  final ColorTag? tag,
 
   /// What only its icon or its color shows, for a screen reader.
   final List<String> about = const [],
@@ -311,10 +323,13 @@ class const HomeRow({
             children: [
               Icon(icon, size: 20, color: color),
               Expanded(
-                child: Text(
-                  label,
-                  overflow: .ellipsis,
-                  style: text.bodyLarge!.copyWith(color: color, fontWeight: weight),
+                child: Tagged(
+                  tag,
+                  Text(
+                    label,
+                    overflow: .ellipsis,
+                    style: text.bodyLarge!.copyWith(color: color, fontWeight: weight),
+                  ),
                 ),
               ),
               if (note case final note?)
@@ -460,6 +475,7 @@ class const ChannelTile(final ChannelRow row, {super.key}) extends StatelessWidg
       about: [if (row.kind == .private) 'Private', if (row.muted) 'Muted'],
       strong: row.unread || row.mentions > 0,
       badge: row.mentions > 0 ? MentionBadge(row.mentions) : null,
+      tag: row.tag,
       onTap: () => openConversation(context, row),
       onLongPress: () => showChannelMenu(context, row),
     ),
@@ -562,10 +578,13 @@ class const MessageTile(final ChannelRow row, {super.key}) extends StatelessWidg
                       spacing: 8,
                       children: [
                         Expanded(
-                          child: Text(
-                            row.isMe ? '${row.name} (you)' : row.name,
-                            overflow: .ellipsis,
-                            style: text.bodyLarge!.copyWith(fontWeight: strong ? .w600 : .w400),
+                          child: Tagged(
+                            row.tag,
+                            Text(
+                              row.isMe ? '${row.name} (you)' : row.name,
+                              overflow: .ellipsis,
+                              style: text.bodyLarge!.copyWith(fontWeight: strong ? .w600 : .w400),
+                            ),
                           ),
                         ),
                         if (row.lastPostAt > 0)

@@ -22,6 +22,8 @@ pub mod channel;
 pub mod channel_settings;
 pub mod chrome;
 pub mod clock;
+#[cfg(not(target_family = "wasm"))]
+mod code_colors;
 pub mod composer_draft;
 pub mod composer_history;
 mod confirm;
@@ -355,6 +357,8 @@ fn launch(links: async_channel::Receiver<String>, cx: &mut App) {
     // Every saved server runs its own engine, each with its own files.
     #[cfg(not(target_family = "wasm"))]
     fd_limit::raise();
+    #[cfg(not(target_family = "wasm"))]
+    code_colors::limit_search();
     // A cached pane keeps the cached views inside it when it redraws (the
     // messages while the composer changes, #818). Every cached view in Matty
     // observes the state it draws from.

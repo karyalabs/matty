@@ -10,8 +10,10 @@ import 'core.dart';
 import 'dates.dart';
 import 'files.dart';
 import 'later.dart';
+import 'notes.dart';
 import 'parts.dart';
 import 'src/rust/api/actions.dart' as rust;
+import 'src/rust/api/choices.dart' as choices;
 import 'src/rust/api/rows.dart';
 import 'src/rust/api/search.dart';
 import 'src/rust/api/suggestions.dart' show Suggestion;
@@ -27,7 +29,7 @@ class const ThreadsScreen({super.key}) extends StatelessWidget {
       appBar: AppBar(titleSpacing: 0, title: const Text('Threads'), bottom: const BarLine()),
       body: rows.isEmpty
           ? const EmptyNote('Threads you follow will be listed here.')
-          : ActivityList(rows, more: olderThreads(core)),
+          : ActivityList(rows, more: olderThreads(core), threads: true),
     );
   }
 }
@@ -43,21 +45,102 @@ Future<void> openSaved(BuildContext context) async {
   );
 }
 
-/// Messages the user saved. [openSaved] opens it.
-class const SavedScreen({super.key}) extends StatelessWidget {
+/// Messages the user saved, still to do or done. [openSaved] opens it.
+class const SavedScreen({super.key}) extends StatefulWidget {
   @override
-  Widget build(BuildContext context) => Screen(
-    appBar: AppBar(titleSpacing: 0, title: const Text('Saved'), bottom: const BarLine()),
-    body: switch (Core.of(context).saved) {
-      null => const Center(child: CircularProgressIndicator.adaptive()),
-      [] => const EmptyNote('Hold a message and choose Save to find it here later.'),
-      final rows => ListView.separated(
-        itemCount: rows.length,
-        separatorBuilder: (_, _) => const Divider(),
-        itemBuilder: (context, index) => ActivityTile(rows[index]),
+  State<SavedScreen> createState() => _SavedScreenState();
+}
+
+class _SavedScreenState extends State<SavedScreen> {
+  bool _done = false;
+
+  Future<void> _pickDue(ActivityRow row) async {
+    final core = Core.read(context);
+    final account = core.account;
+    final now = DateTime.now();
+    DateTime day(int from) => DateTime(now.year, now.month, now.day + from);
+    const none = '', another = 'another';
+    final picked = await pickOne(
+      context,
+      title: 'Do by',
+      choices: [
+        (dayCode(day(0)), 'Today'),
+        (dayCode(day(1)), 'Tomorrow'),
+        (dayCode(day(8 - now.weekday)), 'Next Monday'),
+        (dayCode(day(7)), 'In a week'),
+        (another, 'Another day'),
+        if (row.due != null) (none, 'No date'),
+      ],
+      chosen: row.due,
+    );
+    if (picked == null || !mounted) return;
+    var due = picked;
+    if (picked == another) {
+      final other = await pickDay(context, title: 'Do by', from: day(0), to: day(365));
+      if (other == null) return;
+      due = dayCode(other);
+    }
+    // Another account can open while this shows.
+    if (core.account == account) await choices.setDue(postId: row.postId, day: due);
+  }
+
+  Future<void> _showMenu(ActivityRow row) => showActions(context, 'Saved message', [
+    (
+      row.done ? LucideIcons.undo2 : LucideIcons.check,
+      row.done ? 'Mark as to do' : 'Mark as done',
+      () => choices.finishSaved(postId: row.postId, done: !row.done),
+    ),
+    (
+      LucideIcons.stickyNote,
+      row.note.isEmpty ? 'Add a private note' : 'Edit private note',
+      () => openNote(context, .saved, row.postId, hint: 'Why you kept it, what to do next'),
+    ),
+    if (!row.done)
+      (LucideIcons.calendar, row.due == null ? 'Do by' : 'Change the day', () => _pickDue(row)),
+    (
+      LucideIcons.bookmarkMinus,
+      'Remove from saved',
+      () => rust.setSaved(postId: row.postId, saved: false),
+    ),
+  ]);
+
+  @override
+  Widget build(BuildContext context) {
+    final saved = Core.of(context).saved;
+    final rows = [...?saved?.where((row) => row.done == _done)];
+    return Screen(
+      appBar: AppBar(titleSpacing: 0, title: const Text('Saved')),
+      body: Column(
+        children: [
+          Padding(
+            padding: const .fromLTRB(16, 0, 16, 6),
+            child: ChoiceBar(
+              _done,
+              choices: const {false: 'To do', true: 'Done'},
+              onChanged: (done) => setState(() => _done = done),
+            ),
+          ),
+          const Divider(),
+          Expanded(
+            child: switch (rows) {
+              _ when saved == null => const Center(child: CircularProgressIndicator.adaptive()),
+              [] when _done => const EmptyNote(
+                'Hold a saved message and mark it as done to move it here.',
+              ),
+              [] => const EmptyNote('Hold a message and choose Save to find it here later.'),
+              _ => ListView.separated(
+                key: ValueKey(_done),
+                itemCount: rows.length,
+                separatorBuilder: (_, _) => const Divider(),
+                itemBuilder: (context, index) =>
+                    ActivityTile(rows[index], onHold: () => _showMenu(rows[index])),
+              ),
+            },
+          ),
+        ],
       ),
-    },
-  );
+    );
+  }
 }
 
 /// Opens a channel's pinned messages, once they are there or it takes too long.
@@ -718,7 +801,9 @@ Future<void> showPerson(
   VoidCallback? onRemove,
   String place = 'channel',
 }) {
+  context = lasting(context);
   final hidden = rust.hidesPerson(userId: person.id);
+  final note = choices.noteOn(what: .person, id: person.id);
   return showModalBottomSheet<void>(
     context: context,
     useSafeArea: true,
@@ -731,6 +816,26 @@ Future<void> showPerson(
           children: [
             const SheetHandle(),
             PersonTile(person),
+            if (note.isNotEmpty)
+              Padding(
+                padding: const .fromLTRB(16, 0, 16, 12),
+                child: Row(
+                  crossAxisAlignment: .start,
+                  spacing: 8,
+                  children: [
+                    Padding(
+                      padding: const .only(top: 2),
+                      child: Icon(
+                        LucideIcons.stickyNote,
+                        size: 16,
+                        color: ColorScheme.of(sheet).onSurfaceVariant,
+                        semanticLabel: 'Private note',
+                      ),
+                    ),
+                    Expanded(child: Text(note)),
+                  ],
+                ),
+              ),
             const Divider(),
             SheetAction(
               LucideIcons.messageCircle,
@@ -740,7 +845,15 @@ Future<void> showPerson(
                 messagePerson(context, person.id);
               },
             ),
-            if (person.id != Core.read(context).me?.id)
+            if (person.id != Core.read(context).me?.id) ...[
+              SheetAction(
+                LucideIcons.stickyNote,
+                note.isEmpty ? 'Add a private note' : 'Edit private note',
+                onTap: () {
+                  Navigator.pop(sheet);
+                  openNote(context, .person, person.id, hint: 'Where you met, what they work on');
+                },
+              ),
               SheetAction(
                 hidden ? LucideIcons.eye : LucideIcons.eyeOff,
                 hidden ? 'Show their messages' : 'Hide their messages',
@@ -749,6 +862,7 @@ Future<void> showPerson(
                   rust.hidePerson(userId: person.id, hidden: !hidden);
                 },
               ),
+            ],
             if (onAdmin != null)
               SheetAction(
                 person.admin ? LucideIcons.shieldOff : LucideIcons.shield,

@@ -1,6 +1,6 @@
 #!/usr/bin/env python3
-"""Materialize Matty's pinned GPUI in one shallow fetch, and GPUI Kit's
-gpui-base crate with Matty's patches. Warm runs work offline."""
+"""Materialize Matty's pinned GPUI in one shallow fetch, and the crates.io
+crates Matty patches (gpui-base and syntect). Warm runs work offline."""
 import hashlib
 import io
 import json
@@ -16,9 +16,18 @@ import urllib.request
 ROOT = Path(__file__).resolve().parents[1]
 PATCHES = ROOT / "patches/gpui"
 TARGET = ROOT / "vendor/gpui"
-# GPUI Kit's text crate, patched where Kit has no option for what Matty needs.
-BASE_PATCHES = ROOT / "patches/gpui-base"
-BASE_TARGET = ROOT / "vendor/gpui-base"
+# The crates.io crates with patches in patches/<name>: GPUI Kit's text crate,
+# where Kit has no option for what Matty needs, and the code highlighter. The
+# [patch] in Cargo.toml drops each from Cargo.lock, so the checksum of the
+# version Matty patches is kept here.
+CRATES = {
+    "gpui-base": {
+        "1.1.0": "3de2f30a2c48143ede7656e7aab45684e39734f2f9eb087f4df2c71ac520c594",
+    },
+    "syntect": {
+        "5.3.0": "656b45c05d95a5704399aeef6bd0ddec7b2b3531b7c9e900abbf7c4d2190c925",
+    },
+}
 
 
 def git(folder, *args, env=None):
@@ -88,34 +97,34 @@ def prepare():
     print("GPUI", tree)
 
 
-def prepare_base():
-    """Unpack gpui-base at the version and checksum Cargo.lock pins, then
-    apply patches/gpui-base in order. A stamp of the crate and the patches
+def prepare_crate(name, checksums):
+    """Unpack crate `name` at the version Cargo.lock pins, check it, then
+    apply patches/`name` in order. A stamp of the crate and the patches
     lets a warm run skip the download."""
+    target = ROOT / "vendor" / name
     lock = (ROOT / "Cargo.lock").read_text()
-    version = lock.split('name = "gpui-base"\nversion = "', 1)[1].split('"', 1)[0]
-    patches = sorted(BASE_PATCHES.glob("*.patch"))
+    version = lock.split(f'name = "{name}"\nversion = "', 1)[1].split('"', 1)[0]
+    patches = sorted((ROOT / "patches" / name).glob("*.patch"))
     stamp = hashlib.sha256(version.encode())
     for patch in patches:
         stamp.update(patch.read_bytes())
     stamp = stamp.hexdigest()
-    stamp_file = BASE_TARGET / ".matty-stamp"
+    stamp_file = target / ".matty-stamp"
     if stamp_file.exists() and stamp_file.read_text() == stamp:
-        print("gpui-base", version, "patched")
+        print(name, version, "patched")
         return
-    url = f"https://static.crates.io/crates/gpui-base/gpui-base-{version}.crate"
+    url = f"https://static.crates.io/crates/{name}/{name}-{version}.crate"
     data = urllib.request.urlopen(url).read()
-    checksum = MATTY_BASE_CHECKSUMS.get(version)
-    if hashlib.sha256(data).hexdigest() != checksum:
-        raise SystemExit(f"gpui-base {version} does not match its pinned checksum")
-    BASE_TARGET.parent.mkdir(exist_ok=True)
-    with tempfile.TemporaryDirectory(dir=BASE_TARGET.parent) as tmp:
+    if hashlib.sha256(data).hexdigest() != checksums.get(version):
+        raise SystemExit(f"{name} {version} does not match its pinned checksum")
+    target.parent.mkdir(exist_ok=True)
+    with tempfile.TemporaryDirectory(dir=target.parent) as tmp:
         with tarfile.open(fileobj=io.BytesIO(data)) as crate:
             try:
                 crate.extractall(tmp, filter="data")
             except TypeError:  # Python before 3.12
                 crate.extractall(tmp)
-        source = Path(tmp) / f"gpui-base-{version}"
+        source = Path(tmp) / f"{name}-{version}"
         # Outside any repository: inside Matty's, `git apply` would read the
         # paths as the repository's and skip them without an error.
         env = dict(os.environ, GIT_CEILING_DIRECTORIES=str(Path(tmp)))
@@ -129,20 +138,14 @@ def prepare_base():
                 ["git", "apply", "--reverse", "--check", str(patch)], cwd=source, env=env
             )
         (source / ".matty-stamp").write_text(stamp)
-        if BASE_TARGET.exists():
-            shutil.rmtree(BASE_TARGET)
-        keep_times(source, "gpui-base", stamp)
-        source.rename(BASE_TARGET)
-    print("gpui-base", version, "patched")
-
-
-# The crates.io checksum of each gpui-base version Matty patches: the
-# [patch] in Cargo.toml drops it from Cargo.lock, so it is kept here.
-MATTY_BASE_CHECKSUMS = {
-    "1.1.0": "3de2f30a2c48143ede7656e7aab45684e39734f2f9eb087f4df2c71ac520c594",
-}
+        if target.exists():
+            shutil.rmtree(target)
+        keep_times(source, name, stamp)
+        source.rename(target)
+    print(name, version, "patched")
 
 
 if __name__ == "__main__":
     prepare()
-    prepare_base()
+    for name, checksums in CRATES.items():
+        prepare_crate(name, checksums)

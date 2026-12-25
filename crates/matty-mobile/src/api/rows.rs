@@ -8,7 +8,7 @@ use super::groups::GroupRow;
 use super::integrations::{CardAction, Choice, Form, FormProblem};
 use super::sections::SectionSort;
 use super::suggestions::Suggestion;
-use super::teams::JoinableTeam;
+use super::teams::{JoinableTeam, TeamAbout};
 
 /// Something changed on screen. Each event replaces what the last one of its
 /// kind said.
@@ -313,6 +313,11 @@ pub enum CoreEvent {
         /// The teams, by name.
         rows: Vec<JoinableTeam>,
     },
+    /// A team's settings, after `load_team` and each change to them.
+    TeamAbout {
+        /// The settings.
+        about: TeamAbout,
+    },
     /// The user is in the team they asked to join, and can open it.
     TeamJoined {
         /// The team.
@@ -535,6 +540,8 @@ pub struct TeamRights {
     pub manage: bool,
     /// Join other teams on this server.
     pub join_teams: bool,
+    /// Make teams on this server.
+    pub create_teams: bool,
     /// Leave it.
     pub leave: bool,
     /// Make user groups, on the whole server.
@@ -770,6 +777,17 @@ pub struct ChannelSection {
     pub kept: bool,
 }
 
+/// A color to mark a channel with.
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub struct ColorTag {
+    /// What it is kept by.
+    pub name: String,
+    /// What it is called.
+    pub label: String,
+    /// Red, green and blue, as `0xRRGGBB`.
+    pub color: u32,
+}
+
 /// A channel or a direct message.
 #[derive(Clone, Debug, Default, PartialEq)]
 pub struct ChannelRow {
@@ -777,8 +795,16 @@ pub struct ChannelRow {
     pub id: String,
     /// What it is.
     pub kind: ChannelKind,
-    /// The channel's name, or the other person's.
+    /// The user's own name for it, or else `real_name`.
     pub name: String,
+    /// The channel's name, or the other person's.
+    pub real_name: String,
+    /// The color the user marked it with.
+    pub tag: Option<ColorTag>,
+    /// The user hid it from Home until something happens there.
+    pub hidden: bool,
+    /// It has not happened yet.
+    pub away: bool,
     /// It has unread messages and is not muted.
     pub unread: bool,
     /// How many unread messages mention the user.
@@ -1118,6 +1144,17 @@ pub struct ActivityRow {
     pub unread: bool,
     /// It is in a thread the user follows.
     pub in_thread: bool,
+    /// When the user wants to see it again, in milliseconds since 1970, while
+    /// that is still to come.
+    pub snoozed_until: Option<i64>,
+    /// When the user pinned its thread to the top.
+    pub pinned_at: Option<i64>,
+    /// The user marked the mention, or what they saved, as done.
+    pub done: bool,
+    /// The user's private note on it, if it is saved.
+    pub note: String,
+    /// The day it is to be done by, if it is saved, as `2026-12-25`.
+    pub due: Option<String>,
     /// Files go with it.
     pub has_files: bool,
     /// Its text links to a web page.

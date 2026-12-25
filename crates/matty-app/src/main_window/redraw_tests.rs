@@ -789,3 +789,47 @@ fn a_fading_scrollbar_leaves_the_messages_alone(cx: &mut TestAppContext) {
     scene.cx.run_until_parked();
     assert!(crate::perf::take_drawn()[Drawn::Transcript as usize] > 0);
 }
+
+/// An account in thousands of channels builds the rows in view and a few
+/// around them, filtered or not, and a screen reader still gets them all.
+#[gpui_kit::test]
+fn a_long_sidebar_builds_the_rows_in_view(cx: &mut TestAppContext) {
+    const CHANNELS: usize = 2000;
+    let mut scene = Scene::new(cx);
+    let more = (scene.channels.len()..CHANNELS).map(|at| channel(&format!("c{at}"), "O", 1, 0));
+    scene.channels.extend(more);
+    let sidebar = scene.sidebar();
+    scene.send([sidebar]);
+    let rows = |scene: &mut Scene, name: &str| {
+        scene.settle();
+        for y in [400., 429.] {
+            let over = point(px(150.), px(y));
+            scene.cx.simulate_mouse_move(over, None, Modifiers::none());
+            scene.cx.run_until_parked();
+        }
+        let hover = crate::perf::take_drawn();
+        scene.cx.simulate_event(ScrollEvent {
+            position: point(px(150.), px(400.)),
+            delta: ScrollDelta::Pixels(point(px(0.), px(-5000.))),
+            ..Default::default()
+        });
+        scene.cx.run_until_parked();
+        let wheel = crate::perf::take_drawn();
+        for [_, sidebar, rows, ..] in [hover, wheel] {
+            assert!(sidebar > 0 && rows > 0, "{name}: the sidebar drew");
+            assert!(rows <= sidebar * 45, "{name}: {rows} rows in {sidebar}");
+        }
+    };
+    rows(&mut scene, "every channel");
+    scene.view.update(scene.cx, |this, cx| {
+        this.sidebar
+            .update(cx, |sidebar, cx| sidebar.set_unreads_only(true, cx));
+    });
+    rows(&mut scene, "unread ones");
+
+    scene.settle();
+    scene.cx.simulate_accessibility_activation();
+    scene.cx.run_until_parked();
+    let [_, sidebar, rows, ..] = crate::perf::take_drawn();
+    assert!(sidebar > 0 && rows >= sidebar * (CHANNELS - 100), "{rows}");
+}

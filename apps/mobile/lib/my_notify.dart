@@ -5,9 +5,12 @@ import 'package:lucide_icons_flutter/lucide_icons.dart';
 import 'package:material_ui/material_ui.dart';
 
 import 'channel_notify.dart';
+import 'channels.dart';
 import 'core.dart';
 import 'form.dart';
 import 'parts.dart';
+import 'lists.dart';
+import 'src/rust/api/choices.dart' as choices;
 import 'src/rust/api/rows.dart';
 import 'src/rust/api/you.dart' as rust;
 
@@ -152,8 +155,122 @@ class _MyNotifyScreenState extends State<MyNotifyScreen> {
               ),
             ),
           ),
+          const SizedBox(height: 16),
+          const Divider(),
+          const ListHeading('Hidden'),
+          SettingRow(
+            LucideIcons.messageSquareOff,
+            'Muted words',
+            value: _count(choices.mutedWords().length),
+            onTap: () => Navigator.push(
+              context,
+              MaterialPageRoute<void>(builder: (_) => const MutedWordsScreen()),
+            ),
+          ),
+          SettingRow(
+            LucideIcons.eyeOff,
+            'Hidden people',
+            value: _count(choices.hiddenPeople().length),
+            onTap: () => Navigator.push(
+              context,
+              MaterialPageRoute<void>(builder: (_) => const HiddenPeopleScreen()),
+            ),
+          ),
         ],
       ),
+    );
+  }
+}
+
+String _count(int count) => count == 0 ? 'None' : '$count';
+
+/// Words that fold the messages that hold them.
+class const MutedWordsScreen({super.key}) extends StatefulWidget {
+  @override
+  State<MutedWordsScreen> createState() => _MutedWordsScreenState();
+}
+
+class _MutedWordsScreenState extends State<MutedWordsScreen> with ForAccount {
+  final _word = TextEditingController();
+  String? _problem;
+
+  @override
+  void dispose() {
+    _word.dispose();
+    super.dispose();
+  }
+
+  void _add() {
+    if (_word.text.trim().isEmpty || !mayGo('Add it again.')) return;
+    final problem = choices.muteWord(account: account, word: _word.text);
+    if (problem == null) _word.clear();
+    setState(() => _problem = problem);
+  }
+
+  @override
+  Widget build(BuildContext context) {
+    Core.of(context);
+    return Screen(
+      appBar: AppBar(titleSpacing: 0, title: const Text('Muted words'), bottom: const BarLine()),
+      body: ListView(
+        keyboardDismissBehavior: .onDrag,
+        padding: const .symmetric(vertical: 16),
+        children: [
+          const Padding(
+            padding: .symmetric(horizontal: 16),
+            child: Note(
+              'Messages with one of these fold to a line with Show. Your own always show. '
+              'They can still notify this phone.',
+            ),
+          ),
+          for (final word in choices.mutedWords())
+            ListTile(
+              minTileHeight: 52,
+              contentPadding: const .only(left: 16, right: 4),
+              title: Text(word),
+              trailing: IconButton(
+                tooltip: 'Remove $word',
+                onPressed: () => choices.unmuteWord(word: word),
+                icon: const Icon(LucideIcons.x, size: 20),
+              ),
+            ),
+          Padding(
+            padding: const .fromLTRB(16, 12, 16, 0),
+            child: LabeledField(
+              label: 'Add a word or phrase',
+              controller: _word,
+              action: .done,
+              problem: _problem,
+              onSubmitted: _add,
+              end: IconButton(
+                tooltip: 'Add word',
+                onPressed: _add,
+                icon: const Icon(LucideIcons.plus, size: 20),
+              ),
+            ),
+          ),
+        ],
+      ),
+    );
+  }
+}
+
+/// People whose messages fold.
+class const HiddenPeopleScreen({super.key}) extends StatelessWidget {
+  @override
+  Widget build(BuildContext context) {
+    Core.of(context);
+    final people = choices.hiddenPeople();
+    return Screen(
+      appBar: AppBar(titleSpacing: 0, title: const Text('Hidden people'), bottom: const BarLine()),
+      body: people.isEmpty
+          ? const EmptyNote('Nobody is hidden. You can hide someone in their profile.')
+          : ListView(
+              children: [
+                for (final person in people)
+                  PersonTile(person, onTap: () => showPerson(context, person)),
+              ],
+            ),
     );
   }
 }

@@ -5,13 +5,16 @@ import 'package:material_ui/material_ui.dart';
 
 import 'core.dart';
 import 'form.dart';
+import 'notes.dart';
 import 'parts.dart';
 import 'src/rust/api/actions.dart' as rust;
+import 'src/rust/api/choices.dart' as choices;
 import 'src/rust/api/rows.dart';
 import 'src/rust/api/sections.dart' as rust;
 
 /// What can be done with a section of Home.
 Future<void> showSectionMenu(BuildContext context, ChannelSection section) {
+  context = lasting(context);
   final sections = Core.read(context).sections.where((other) => other.kept).toList();
   final at = sections.indexWhere((other) => other.id == section.id);
   final unread = section.channels.any((row) => row.unread || row.mentions > 0);
@@ -49,6 +52,7 @@ Future<void> showSectionMenu(BuildContext context, ChannelSection section) {
 
 /// What can be done with a channel or a direct message in a list.
 Future<void> showChannelMenu(BuildContext context, ChannelRow row) {
+  context = lasting(context);
   final place = rust.channelPlace(channelId: row.id);
   void move(bool up) => rust.moveChannel(sectionId: place.sectionId, channelId: row.id, up: up);
   return showActions(context, row.name, [
@@ -67,9 +71,44 @@ Future<void> showChannelMenu(BuildContext context, ChannelRow row) {
     (LucideIcons.folderInput, 'Move to section', () => _moveTo(context, row, place)),
     if (place.canMoveUp) (LucideIcons.arrowUp, 'Move up', () => move(true)),
     if (place.canMoveDown) (LucideIcons.arrowDown, 'Move down', () => move(false)),
+    (LucideIcons.pencil, 'Rename for me', () => openOwnName(context, row)),
+    (LucideIcons.tag, 'Color tag', () => _tag(context, row)),
+    if (row.hidden && row.kind != .direct && row.kind != .group)
+      (LucideIcons.eye, 'Show on Home', () => choices.hideChannel(channelId: row.id))
+    else if (row.kind case .public || .private)
+      (LucideIcons.eyeOff, 'Hide from Home', () => _hide(context, row)),
     if (row.kind case .direct || .group)
       (LucideIcons.x, 'Close conversation', () => rust.closeConversation(channelId: row.id)),
   ]);
+}
+
+/// Asks for the color of a channel's dot, which only the user sees.
+Future<void> _tag(BuildContext context, ChannelRow row) async {
+  final tags = choices.colorTags();
+  final name = await pickOne(
+    context,
+    title: 'Color tag',
+    choices: [('', 'No color'), for (final tag in tags) (tag.name, tag.label)],
+    chosen: row.tag?.name ?? '',
+    // Its name is beside it.
+    leading: (name) => ExcludeSemantics(
+      child: TagDot(tags.where((tag) => tag.name == name).firstOrNull, size: 14),
+    ),
+  );
+  if (name != null) choices.tagChannel(channelId: row.id, tag: name);
+}
+
+/// Asks for how long a channel stays off Home.
+Future<void> _hide(BuildContext context, ChannelRow row) async {
+  final until = await pickOne(
+    context,
+    title: 'Hide ${row.name}',
+    choices: const [
+      (choices.HideUntil.mention, 'Until I am mentioned'),
+      (choices.HideUntil.news, 'Until something new'),
+    ],
+  );
+  if (until != null) choices.hideChannel(channelId: row.id, until: until);
 }
 
 /// Asks for how long to mute a channel. Muted, only mentions show as unread.

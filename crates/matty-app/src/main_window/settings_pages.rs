@@ -38,7 +38,7 @@ use crate::settings::{
     CategoryRule, ClockFormat, LinkRule, MentionList, MessageDisplay, NameFormat, RemoteImages,
     SendKey, Settings, ThemeChoice, ThemeSource, UpdateChannel, WeekStart,
 };
-use crate::sidebar::{ChannelRow, ColorTag, Presence};
+use crate::sidebar::{ChannelRow, ColorTag, Presence, TagLook as _};
 use crate::style::{
     self, Preset, StyleSpec, TypeStyleExt as _, col, ghost_icon, ghost_sm, glyph, id, link_sm,
     metrics, muted_icon, outline_sm, scaled, share,

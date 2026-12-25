@@ -19,9 +19,16 @@ use gpui_kit::{
     SharedString, Styled as _, Window, div,
 };
 use matty_api::models::Preference;
+pub use matty_sync::choices::{
+    CHANNEL_NOTES as CHANNEL_CATEGORY, HIDDEN, HIDDEN_CHANNELS as HIDDEN_CATEGORY,
+    HIDDEN_UNTIL_NEW, NOTE_MAX, OWN_NAME_MAX as ALIAS_MAX, OWN_NAMES as ALIAS_CATEGORY,
+    PERSON_NOTES as CATEGORY, SAVED_DUE as DUE_CATEGORY, SAVED_NOTES as SAVED_CATEGORY,
+    TAGS as TAG_CATEGORY, one_line as clean,
+};
 
 use crate::fields::{focus_once, save_on_enter};
 use crate::people_lists::Save;
+use crate::sidebar::TagLook as _;
 use crate::style::{cancel, col, primary, row};
 use crate::t;
 use crate::ui::{
@@ -29,12 +36,6 @@ use crate::ui::{
     input::{Input, InputState},
     theme::UiTheme,
 };
-
-/// The preference category that holds the notes.
-pub const CATEGORY: &str = "matty_user_notes";
-
-/// The preference category that holds the notes on channels.
-pub const CHANNEL_CATEGORY: &str = "matty_channel_notes";
 
 /// How a channel's note is keyed among the notes, apart from people's.
 const CHANNEL_PREFIX: &str = "channel:";
@@ -44,19 +45,12 @@ pub fn channel_key(channel_id: &str) -> String {
     format!("{CHANNEL_PREFIX}{channel_id}")
 }
 
-/// The preference category that holds the notes on saved messages.
-pub const SAVED_CATEGORY: &str = "matty_saved_notes";
-
 /// How a saved message's note is keyed among the notes.
 const SAVED_PREFIX: &str = "saved:";
 
 pub fn saved_key(post_id: &str) -> String {
     format!("{SAVED_PREFIX}{post_id}")
 }
-
-/// The preference category that holds the user's own names for
-/// sidebar rows, by channel id.
-pub const ALIAS_CATEGORY: &str = "matty_channel_aliases";
 
 /// How a row's own name is keyed among the notes.
 const ALIAS_PREFIX: &str = "alias:";
@@ -65,9 +59,6 @@ const ALIAS_PREFIX: &str = "alias:";
 pub fn alias_key(channel_id: &str) -> String {
     format!("{ALIAS_PREFIX}{channel_id}")
 }
-
-/// At most this many characters in a row's own name.
-pub const ALIAS_MAX: usize = 64;
 
 /// The name the user gave `channel_id` for themselves, if any.
 pub fn alias(channel_id: &str, cx: &App) -> Option<SharedString> {
@@ -108,10 +99,6 @@ pub fn person_notes(cx: &App) -> HashMap<String, SharedString> {
                 .collect()
         })
 }
-
-/// The preference category that holds the color tags on sidebar rows,
-/// by channel id.
-pub const TAG_CATEGORY: &str = "matty_channel_tags";
 
 /// How a row's color tag is keyed among the notes.
 const TAG_PREFIX: &str = "tag:";
@@ -155,10 +142,6 @@ pub fn own_name(channel_id: &str, name: SharedString, cx: &App) -> SharedString 
     alias(channel_id, cx).unwrap_or(name)
 }
 
-/// The preference category that holds the channels hidden from the
-/// sidebar (#1676), by channel id.
-pub const HIDDEN_CATEGORY: &str = "matty_hidden_channels";
-
 /// How a hidden row is keyed among the notes.
 const HIDDEN_PREFIX: &str = "hidden:";
 
@@ -167,13 +150,6 @@ const HIDDEN_PREFIX: &str = "hidden:";
 pub fn hidden_key(channel_id: &str) -> String {
     format!("{HIDDEN_PREFIX}{channel_id}")
 }
-
-/// The value a hidden row's key holds.
-pub const HIDDEN: &str = "1";
-
-/// The value that hides a row only until something new is posted in it
-/// (#1863), not until the user is mentioned.
-pub const HIDDEN_UNTIL_NEW: &str = "new";
 
 /// The channels hidden from the sidebar until something new is posted
 /// in them (#1863), by id.
@@ -285,10 +261,6 @@ impl Kind {
     }
 }
 
-/// The preference category that holds saved messages' do-by dates
-/// (#1742), by post id, as `YYYY-MM-DD`.
-pub const DUE_CATEGORY: &str = "matty_saved_due";
-
 /// How a saved message's do-by date is keyed among the notes.
 const DUE_PREFIX: &str = "due:";
 
@@ -350,9 +322,6 @@ fn split(key: &str) -> (Kind, &'static str, &str) {
         .unwrap_or((Kind::Person, CATEGORY, key))
 }
 
-/// At most this many characters in a note.
-pub const NOTE_MAX: usize = 300;
-
 /// Opens the note editor for a person, given their id and name.
 pub type Edit = Rc<dyn Fn(SharedString, SharedString, &mut Window, &mut App)>;
 
@@ -397,12 +366,6 @@ pub fn from_preferences(preferences: &[Preference]) -> HashMap<String, String> {
 pub fn preference(key: &str, note: &str) -> Preference {
     let (_, category, name) = split(key);
     crate::people_lists::preference(category, name, note)
-}
-
-/// One line, trimmed, at most [`NOTE_MAX`] characters.
-pub fn clean(note: &str) -> String {
-    let line = note.split_whitespace().collect::<Vec<_>>().join(" ");
-    line.chars().take(NOTE_MAX).collect()
 }
 
 pub fn load(preferences: &[Preference], cx: &mut App) {

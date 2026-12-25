@@ -1078,6 +1078,18 @@ pub fn channel_since_key(channel_id: &str) -> String {
     format!("posts_since:{channel_id}")
 }
 
+/// Every channel with a `since` cursor, and where that is.
+pub fn channel_cursors(conn: &Connection) -> Result<Vec<(String, i64)>> {
+    let mut statement = conn.prepare_cached(
+        "SELECT substr(key, length('posts_since:') + 1), CAST(value AS INTEGER)
+         FROM sync_cursors WHERE key >= 'posts_since:' AND key < 'posts_since;'",
+    )?;
+    let cursors = statement
+        .query_map([], |row| Ok((row.get(0)?, row.get(1)?)))?
+        .collect::<rusqlite::Result<_>>()?;
+    Ok(cursors)
+}
+
 /// A sync cursor's value.
 pub fn cursor(conn: &Connection, key: &str) -> Result<Option<String>> {
     Ok(conn
@@ -1183,17 +1195,6 @@ pub fn clear_channel(conn: &Connection, channel_id: &str) -> Result<usize> {
     )?
     .execute([channel_id])?;
     Ok(removed)
-}
-
-/// Channels with cached posts, most recent post first.
-pub fn cached_channels(conn: &Connection) -> Result<Vec<String>> {
-    let mut statement = conn.prepare_cached(
-        "SELECT channel_id FROM posts GROUP BY channel_id ORDER BY MAX(create_at) DESC",
-    )?;
-    let channels = statement
-        .query_map([], |row| row.get(0))?
-        .collect::<rusqlite::Result<_>>()?;
-    Ok(channels)
 }
 
 /// The key for a team's thread-list `since` cursor.

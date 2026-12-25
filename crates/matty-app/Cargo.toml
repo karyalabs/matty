@@ -44,6 +44,12 @@ skrifa.workspace = true
 # (its grammars cost megabytes); gpuicn's own small highlighter covers the
 # common languages there (#2155).
 gpuicn = { workspace = true, features = ["syntect"] }
+# Only for its feature: syntect then runs the same grammars on Oniguruma
+# instead of fancy-regex, which took up to 0.7 s and 65 MB to compile a
+# language the first time a code block used it.
+syntect = { version = "5.3", default-features = false, features = ["regex-onig"] }
+# For the limit code_colors.rs sets. It builds Oniguruma from source.
+onig_sys = { version = "69.9", default-features = false }
 matty-spell.workspace = true
 tracing-appender.workspace = true
 sys-locale.workspace = true
@@ -132,6 +138,8 @@ gpui-kit = { workspace = true, features = ["test-support"] }
 gpuicn = { workspace = true, features = ["test-support"] }
 matty-store.workspace = true
 tempfile.workspace = true
+# The grammars GPUI Kit colors code with, for code_colors.rs's tests.
+two-face = { version = "0.4", default-features = false, features = ["syntect-fancy"] }
 
 [features]
 # Compiles Metal shaders at runtime so macOS builds need no Xcode Metal toolchain.

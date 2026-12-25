@@ -22,10 +22,7 @@ use crate::ui::{
     theme::UiTheme,
 };
 use matty_sync::Request;
-
-/// Mattermost's limits on a team's display name and description.
-const NAME_MAX: usize = 64;
-const DESCRIPTION_MAX: usize = 255;
+use matty_sync::teams::{DESCRIPTION_MAX, NAME_MAX, normalize_domains};
 
 /// A team as the dialog shows it.
 #[derive(Clone, Debug, PartialEq, Eq)]
@@ -409,22 +406,12 @@ impl Render for TeamSettingsView {
     }
 }
 
-/// `domains` as Mattermost keeps a team's allowed domains: each one
-/// lowercase and without a leading `@`, joined by ", ".
-fn normalize_domains(domains: &str) -> String {
-    domains
-        .split(|c: char| c == ',' || c.is_whitespace())
-        .map(|domain| domain.trim().trim_start_matches('@').to_lowercase())
-        .filter(|domain| !domain.is_empty())
-        .collect::<Vec<_>>()
-        .join(", ")
-}
-
 #[cfg(test)]
 mod tests {
-    use super::{TeamSettings, TeamSettingsView, normalize_domains};
+    use super::{TeamSettings, TeamSettingsView};
     use crate::fields::TextEntity as _;
     use gpui_kit::{AppContext as _, Entity, ParentElement as _, Styled as _, div, px};
+    use matty_sync::teams::normalize_domains;
 
     /// The dialog's content box, at its 480 px width less its padding.
     const CONTENT: f32 = 448.;

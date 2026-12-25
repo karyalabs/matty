@@ -86,7 +86,12 @@ pub(crate) enum Loaded {
     /// Every team has been tried.
     Done,
     /// An opened channel's posts around the first unread.
-    Posts { channel_id: String, posts: PostList },
+    Posts {
+        channel_id: String,
+        posts: PostList,
+        /// [`crate::catch_up::CatchUps::gap`] when it was asked.
+        gap: u64,
+    },
     /// A page of an opened thread from the server: its newest replies
     /// with the root, or with `older` the page before the oldest reply
     /// loaded; `None` when it failed.
@@ -208,9 +213,22 @@ pub(crate) enum Loaded {
     /// A muted channel's unread posts, for [`Fetch::UnreadPosts`].
     UnreadPosts { channel_id: String, posts: PostList },
     /// What changed in a channel since its cursor, deletes included.
-    Since { channel_id: String, posts: PostList },
+    Since {
+        channel_id: String,
+        posts: PostList,
+        /// The channel's newest post time when it was asked, if known.
+        newest: i64,
+        /// [`crate::catch_up::CatchUps::gap`] when it was asked.
+        gap: u64,
+    },
     /// A channel's latest page, replacing its cached posts after a long gap.
-    Reset { channel_id: String, posts: PostList },
+    Reset {
+        channel_id: String,
+        posts: PostList,
+        /// As in [`Loaded::Since`].
+        newest: i64,
+        gap: u64,
+    },
     /// Threads that changed in a team since its cursor.
     Threads {
         team_id: String,
@@ -711,6 +729,7 @@ pub(crate) async fn open_channel(
     user_id: String,
     channel_id: String,
     collapsed_threads: bool,
+    gap: u64,
     results: UnboundedSender<Loaded>,
 ) {
     let mut posts = client
@@ -732,7 +751,11 @@ pub(crate) async fn open_channel(
         posts = client.channel_posts(&channel_id, &query).await;
     }
     let _ = results.send(match posts {
-        Ok(posts) => Loaded::Posts { channel_id, posts },
+        Ok(posts) => Loaded::Posts {
+            channel_id,
+            posts,
+            gap,
+        },
         Err(error) => Loaded::PostsFailed {
             channel_id,
             error: error.to_string(),
@@ -786,6 +809,16 @@ pub(crate) const MAX_GAP_MS: i64 = 6 * 60 * 60 * 1000;
 /// Posts in the page that replaces a channel's cache after a long gap.
 pub(crate) const RESET_PAGE: u32 = 60;
 
+/// A `since` response bigger than this reloads the channel instead (#37).
+const MAX_SINCE_BYTES: usize = 2 * 1024 * 1024;
+/// The server answers `since` with at most this many changed posts, any of
+/// them, and does not say that it left some out.
+pub(crate) const SINCE_LIMIT: usize = 1000;
+/// How many channels off screen a resync asks for, those with the newest
+/// posts. The rest catch up when they open: one request for each would be
+/// thousands on a big account, at every launch and every reconnect.
+const CATCH_UP_CHANNELS: usize = 50;
+
 /// What a resync should catch up on.
 #[derive(Debug)]
 pub(crate) struct ResyncPlan {
@@ -794,19 +827,32 @@ pub(crate) struct ResyncPlan {
     /// Each channel's newest post time where `teams` is empty because a
     /// load has just stored it.
     pub(crate) newest: std::collections::HashMap<String, i64>,
-    /// Channels with cached posts, most important first, with their `since`.
-    pub(crate) channels: Vec<(String, Option<i64>)>,
+    /// The channels on screen, with their `since`.
+    pub(crate) open: Vec<(String, Option<i64>)>,
+    /// The other cached channels that missed events, with their `since`.
+    pub(crate) behind: Vec<(String, i64)>,
+    /// [`crate::catch_up::CatchUps::gap`] now.
+    pub(crate) gap: u64,
     /// Under Collapsed Reply Threads, each team's thread-list `since`.
     pub(crate) threads: Vec<(String, Option<i64>)>,
-    /// A `since` response bigger than this reloads the channel instead.
-    pub(crate) max_response_bytes: usize,
 }
 
-/// Catches the cache up after missed events (#37): memberships and counts
-/// per team, then `since` for each cached channel, then thread lists.
+/// Catches the cache up after missed events (#37): the channels on screen
+/// at once, next to memberships and counts per team, then the channels
+/// those say have something new, then thread lists.
+///
+/// A delete or a reaction does not move a channel's newest post time, so one
+/// in a channel off screen shows when the channel opens.
 pub(crate) async fn resync(client: Client, plan: ResyncPlan, results: UnboundedSender<Loaded>) {
     use futures_util::StreamExt as _;
 
+    let gap = plan.gap;
+    let open = futures_util::future::join_all(plan.open.into_iter().map(|(channel_id, since)| {
+        // However long the gap: the latest page would take away the unread
+        // posts the user is reading.
+        let caught_up = catch_up(client.clone(), channel_id, since, 0, gap);
+        async { results.send(caught_up.await) }
+    }));
     let mut last_post_at = plan.newest;
     let mut teams = futures_util::stream::iter(plan.teams.into_iter().map(|team_id| {
         let client = client.clone();
@@ -814,31 +860,35 @@ pub(crate) async fn resync(client: Client, plan: ResyncPlan, results: UnboundedS
         async move { (team_id.clone(), team(&client, &user_id, &team_id).await) }
     }))
     .buffer_unordered(4);
-    while let Some((team_id, outcome)) = teams.next().await {
-        if let Ok(Loaded::Team { channels, .. }) = &outcome {
-            for channel in channels {
-                last_post_at.insert(channel.id.clone(), channel.last_post_at);
+    let teams = async {
+        while let Some((team_id, outcome)) = teams.next().await {
+            if let Ok(Loaded::Team { channels, .. }) = &outcome {
+                for channel in channels {
+                    last_post_at.insert(channel.id.clone(), channel.last_post_at);
+                }
             }
+            let _ = results.send(outcome.unwrap_or_else(|error| team_failed(team_id, &error, 1)));
         }
-        let _ = results.send(outcome.unwrap_or_else(|error| team_failed(team_id, &error, 1)));
-    }
+    };
+    tokio::join!(open, teams);
 
-    let max_bytes = plan.max_response_bytes;
-    let mut channels =
-        futures_util::stream::iter(plan.channels.into_iter().map(|(channel_id, since)| {
-            let client = client.clone();
-            let newest = last_post_at.get(&channel_id).copied().unwrap_or(0);
-            async move {
-                // No cursor, or too far behind: start the channel over.
-                let since = since.filter(|since| newest - since <= MAX_GAP_MS);
-                let caught_up = catch_up(&client, &channel_id, since, max_bytes).await;
-                caught_up.unwrap_or_else(|error| Loaded::PostsFailed {
-                    channel_id,
-                    error: error.to_string(),
-                })
-            }
-        }))
-        .buffered(4);
+    let mut changed: Vec<(i64, String, i64)> = plan
+        .behind
+        .into_iter()
+        .filter_map(|(channel_id, since)| {
+            let newest = *last_post_at.get(&channel_id)?;
+            (newest > since).then_some((newest, channel_id, since))
+        })
+        .collect();
+    changed.sort_unstable_by_key(|(newest, ..)| std::cmp::Reverse(*newest));
+    changed.truncate(CATCH_UP_CHANNELS);
+    let mut channels = futures_util::stream::iter(changed.into_iter().map(|channel| {
+        let (newest, channel_id, since) = channel;
+        // Too far behind: start the channel over.
+        let since = Some(since).filter(|since| newest - since <= MAX_GAP_MS);
+        catch_up(client.clone(), channel_id, since, newest, gap)
+    }))
+    .buffered(4);
     while let Some(message) = channels.next().await {
         let _ = results.send(message);
     }
@@ -868,38 +918,48 @@ pub(crate) async fn resync(client: Client, plan: ResyncPlan, results: UnboundedS
     let _ = results.send(Loaded::Resynced);
 }
 
-/// Every post changed in a channel since `since`; without it, or when the
-/// response is over `max_bytes` (too much to merge), the latest page. Both
-/// ask for reply counts, which replace those of the stored posts.
-async fn catch_up(
-    client: &Client,
-    channel_id: &str,
+/// Every post changed in a channel since `since`; without it, or when that
+/// is too much to merge, the latest page. Both ask for reply counts, which
+/// replace those of the stored posts.
+pub(crate) async fn catch_up(
+    client: Client,
+    channel_id: String,
     since: Option<i64>,
-    max_bytes: usize,
-) -> Result<Loaded, ApiError> {
-    if let Some(since) = since {
-        let path = format!("channels/{channel_id}/posts?since={since}&skipFetchThreads=true");
-        let posts = match client.get_bytes(&path, None).await? {
-            Fetched::Fresh { bytes, .. } if bytes.len() > max_bytes => None,
-            Fetched::Fresh { bytes, .. } => Some(
-                serde_json::from_slice(&bytes)
-                    .map_err(|error| ApiError::Decode(error.to_string()))?,
-            ),
-            Fetched::NotModified => Some(PostList::default()),
+    newest: i64,
+    gap: u64,
+) -> Loaded {
+    let changes = async {
+        let Some(since) = since else {
+            return Ok(None);
         };
-        if let Some(posts) = posts {
-            return Ok(Loaded::Since {
-                channel_id: channel_id.to_owned(),
-                posts,
-            });
-        }
-    }
-    let posts = client
-        .channel_posts(channel_id, &PostsQuery::latest(RESET_PAGE).reply_counts())
-        .await?;
-    Ok(Loaded::Reset {
-        channel_id: channel_id.to_owned(),
-        posts,
+        let path = format!("channels/{channel_id}/posts?since={since}&skipFetchThreads=true");
+        let posts: PostList = match client.get_bytes(&path, None).await? {
+            Fetched::Fresh { bytes, .. } if bytes.len() > MAX_SINCE_BYTES => return Ok(None),
+            Fetched::Fresh { bytes, .. } => serde_json::from_slice(&bytes)
+                .map_err(|error| ApiError::Decode(error.to_string()))?,
+            Fetched::NotModified => PostList::default(),
+        };
+        Ok::<_, ApiError>((posts.posts.len() < SINCE_LIMIT).then_some(posts))
+    };
+    let latest = PostsQuery::latest(RESET_PAGE).reply_counts();
+    let caught_up = match changes.await {
+        Ok(Some(posts)) => Ok(Loaded::Since {
+            channel_id: channel_id.clone(),
+            posts,
+            newest,
+            gap,
+        }),
+        Ok(None) => (client.channel_posts(&channel_id, &latest).await).map(|posts| Loaded::Reset {
+            channel_id: channel_id.clone(),
+            posts,
+            newest,
+            gap,
+        }),
+        Err(error) => Err(error),
+    };
+    caught_up.unwrap_or_else(|error| Loaded::PostsFailed {
+        channel_id,
+        error: error.to_string(),
     })
 }
 

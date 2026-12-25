@@ -667,6 +667,10 @@ fn cursors_are_kept_and_since_only_moves_forward() {
     assert_eq!(posts::advance_since(conn, &key, 100).unwrap(), 100);
     assert_eq!(posts::advance_since(conn, &key, 50).unwrap(), 100);
     assert_eq!(posts::advance_since(conn, &key, 150).unwrap(), 150);
+    assert_eq!(
+        posts::channel_cursors(conn).unwrap(),
+        [("c".to_owned(), 150)]
+    );
 }
 
 /// A root's reply footer (#123): what a collapsed-threads fetch says about

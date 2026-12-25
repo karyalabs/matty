@@ -12,6 +12,9 @@ void main(List<String> args) async {
       // can, and at a fixed place, so CI can cache it (mobile.yml).
       extraCargoEnvironmentVariables: {
         'CARGO_TARGET_DIR': input.packageRoot.resolve('.dart_tool/rust').toFilePath(),
+        // The oldest iOS the app runs on, as in the Xcode project. Without it
+        // Rust links for iOS 10, which fails for a real iPhone.
+        'IPHONEOS_DEPLOYMENT_TARGET': '15.0',
       },
       buildMode: input.config.linkingEnabled
           ? FlutterRustBridgeBuildMode.release

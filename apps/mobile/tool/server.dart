@@ -182,6 +182,14 @@ class FakeServer._(final HttpServer _http, final bool _log) {
   final _profile = <String, Object?>{};
   Map<String, Object?>? patched;
 
+  final Map<String, Object?> _team = {
+    'id': 'team',
+    'name': 'example',
+    'display_name': 'Example',
+    'type': 'O',
+    'invite_id': 'teamcode',
+  };
+
   /// Ada's custom status as the app sent it, and whether the server refuses
   /// what she changes about herself.
   Map<String, Object?>? status;
@@ -1036,7 +1044,7 @@ class FakeServer._(final HttpServer _http, final bool _log) {
         ..add(
           jsonEncode({
             'event': 'hello',
-            'data': {'connection_id': 'one', 'server_version': '10.5.0'},
+            'data': {'connection_id': 'c$_started', 'server_version': '10.5.0'},
             'broadcast': <String, Object?>{},
             'seq': 0,
           }),
@@ -1401,6 +1409,8 @@ class FakeServer._(final HttpServer _http, final bool _log) {
               'name': 'name_format',
               'value': format,
             },
+          for (final id in _saved)
+            {'user_id': 'ada', 'category': 'flagged_post', 'name': id, 'value': 'true'},
           for (final MapEntry(key: (category, name), :value) in preferences.entries)
             {'user_id': 'ada', 'category': category, 'name': name, 'value': value},
         ],
@@ -1408,7 +1418,7 @@ class FakeServer._(final HttpServer _http, final bool _log) {
       ('GET', ['users', 'me', 'teams']) => (
         200,
         [
-          {'id': 'team', 'name': 'example', 'display_name': 'Example', 'type': 'O'},
+          _team,
           if (hasLab) {'id': 'lab', 'name': 'lab', 'display_name': 'Lab', 'type': 'O'},
         ],
       ),
@@ -1440,16 +1450,20 @@ class FakeServer._(final HttpServer _http, final bool _log) {
         hasLab = false;
         return (200, done);
       }(),
-      ('GET', ['teams', 'team']) => (
-        200,
-        {
-          'id': 'team',
-          'name': 'example',
-          'display_name': 'Example',
-          'type': 'O',
-          'invite_id': 'teamcode',
-        },
-      ),
+      ('GET', ['teams', 'team']) => (200, {..._team}),
+      ('PUT', ['teams', 'team', 'patch']) => () {
+        _team.addAll(body! as Map<String, Object?>);
+        return (200, _team);
+      }(),
+      ('POST', ['teams', 'team', 'regenerate_invite_id']) => () {
+        _team['invite_id'] = '${_team['invite_id']}2';
+        return (200, _team);
+      }(),
+      // The only team there is to make.
+      ('POST', ['teams']) => () {
+        hasLab = true;
+        return (201, {'id': 'lab', 'name': 'lab', 'display_name': 'Lab', 'type': 'O'});
+      }(),
       ('GET', ['teams', 'team', 'members']) => (
         200,
         [for (final user in teamPeople) _teamMember('team', user)],
@@ -1686,7 +1700,7 @@ class FakeServer._(final HttpServer _http, final bool _log) {
       }(),
       ('POST', ['users', 'me', 'preferences', 'delete']) => () {
         for (final preference in (body! as List).cast<Map<String, Object?>>()) {
-          _saved.remove(preference['name']);
+          if (preference['category'] == 'flagged_post') _saved.remove(preference['name']);
           preferences.remove((preference['category'], preference['name']));
         }
         return (200, done);
@@ -1849,6 +1863,7 @@ class FakeServer._(final HttpServer _http, final bool _log) {
             {
               'name': name,
               'permissions': [
+                if (name == 'system_user') 'create_team',
                 if (name == 'team_user') ...[
                   'create_private_channel',
                   'create_public_channel',

@@ -16,7 +16,7 @@ import 'suggestions.dart';
 import 'teams.dart';
 part 'rows.freezed.dart';
 
-// These function are ignored because they are on traits that is not defined in current crate (put an empty `#[frb]` on it to unignore): `assert_fields_are_eq`, `assert_fields_are_eq`, `assert_fields_are_eq`, `assert_fields_are_eq`, `assert_fields_are_eq`, `assert_fields_are_eq`, `assert_fields_are_eq`, `assert_fields_are_eq`, `assert_fields_are_eq`, `assert_fields_are_eq`, `assert_fields_are_eq`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `eq`, `eq`, `eq`, `eq`, `eq`, `eq`, `eq`, `eq`, `eq`, `eq`, `eq`, `eq`, `eq`, `eq`, `eq`, `eq`, `eq`, `eq`, `eq`, `eq`, `eq`, `eq`, `eq`, `eq`, `eq`, `eq`, `eq`, `eq`, `eq`, `eq`, `eq`, `eq`, `eq`, `eq`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`
+// These function are ignored because they are on traits that is not defined in current crate (put an empty `#[frb]` on it to unignore): `assert_fields_are_eq`, `assert_fields_are_eq`, `assert_fields_are_eq`, `assert_fields_are_eq`, `assert_fields_are_eq`, `assert_fields_are_eq`, `assert_fields_are_eq`, `assert_fields_are_eq`, `assert_fields_are_eq`, `assert_fields_are_eq`, `assert_fields_are_eq`, `assert_fields_are_eq`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `eq`, `eq`, `eq`, `eq`, `eq`, `eq`, `eq`, `eq`, `eq`, `eq`, `eq`, `eq`, `eq`, `eq`, `eq`, `eq`, `eq`, `eq`, `eq`, `eq`, `eq`, `eq`, `eq`, `eq`, `eq`, `eq`, `eq`, `eq`, `eq`, `eq`, `eq`, `eq`, `eq`, `eq`, `eq`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`
 
 /// Lets a script act as the user.
 class AccessToken {
@@ -158,6 +158,22 @@ class ActivityRow {
   /// It is in a thread the user follows.
   final bool inThread;
 
+  /// When the user wants to see it again, in milliseconds since 1970, while
+  /// that is still to come.
+  final PlatformInt64? snoozedUntil;
+
+  /// When the user pinned its thread to the top.
+  final PlatformInt64? pinnedAt;
+
+  /// The user marked the mention, or what they saved, as done.
+  final bool done;
+
+  /// The user's private note on it, if it is saved.
+  final String note;
+
+  /// The day it is to be done by, if it is saved, as `2026-12-25`.
+  final String? due;
+
   /// Files go with it.
   final bool hasFiles;
 
@@ -186,6 +202,11 @@ class ActivityRow {
     required this.at,
     required this.unread,
     required this.inThread,
+    this.snoozedUntil,
+    this.pinnedAt,
+    required this.done,
+    required this.note,
+    this.due,
     required this.hasFiles,
     required this.hasLinks,
     this.priority,
@@ -208,6 +229,11 @@ class ActivityRow {
       at.hashCode ^
       unread.hashCode ^
       inThread.hashCode ^
+      snoozedUntil.hashCode ^
+      pinnedAt.hashCode ^
+      done.hashCode ^
+      note.hashCode ^
+      due.hashCode ^
       hasFiles.hashCode ^
       hasLinks.hashCode ^
       priority.hashCode ^
@@ -232,6 +258,11 @@ class ActivityRow {
           at == other.at &&
           unread == other.unread &&
           inThread == other.inThread &&
+          snoozedUntil == other.snoozedUntil &&
+          pinnedAt == other.pinnedAt &&
+          done == other.done &&
+          note == other.note &&
+          due == other.due &&
           hasFiles == other.hasFiles &&
           hasLinks == other.hasLinks &&
           priority == other.priority &&
@@ -679,8 +710,20 @@ class ChannelRow {
   /// What it is.
   final ChannelKind kind;
 
-  /// The channel's name, or the other person's.
+  /// The user's own name for it, or else `real_name`.
   final String name;
+
+  /// The channel's name, or the other person's.
+  final String realName;
+
+  /// The color the user marked it with.
+  final ColorTag? tag;
+
+  /// The user hid it from Home until something happens there.
+  final bool hidden;
+
+  /// It has not happened yet.
+  final bool away;
 
   /// It has unread messages and is not muted.
   final bool unread;
@@ -733,6 +776,10 @@ class ChannelRow {
     required this.id,
     required this.kind,
     required this.name,
+    required this.realName,
+    this.tag,
+    required this.hidden,
+    required this.away,
     required this.unread,
     required this.mentions,
     required this.muted,
@@ -758,6 +805,10 @@ class ChannelRow {
       id.hashCode ^
       kind.hashCode ^
       name.hashCode ^
+      realName.hashCode ^
+      tag.hashCode ^
+      hidden.hashCode ^
+      away.hashCode ^
       unread.hashCode ^
       mentions.hashCode ^
       muted.hashCode ^
@@ -782,6 +833,10 @@ class ChannelRow {
           id == other.id &&
           kind == other.kind &&
           name == other.name &&
+          realName == other.realName &&
+          tag == other.tag &&
+          hidden == other.hidden &&
+          away == other.away &&
           unread == other.unread &&
           mentions == other.mentions &&
           muted == other.muted &&
@@ -901,6 +956,36 @@ enum Clock {
 
   /// 16:10.
   hours24,
+}
+
+/// A color to mark a channel with.
+class ColorTag {
+  /// What it is kept by.
+  final String name;
+
+  /// What it is called.
+  final String label;
+
+  /// Red, green and blue, as `0xRRGGBB`.
+  final int color;
+
+  const ColorTag({
+    required this.name,
+    required this.label,
+    required this.color,
+  });
+
+  @override
+  int get hashCode => name.hashCode ^ label.hashCode ^ color.hashCode;
+
+  @override
+  bool operator ==(Object other) =>
+      identical(this, other) ||
+      other is ColorTag &&
+          runtimeType == other.runtimeType &&
+          name == other.name &&
+          label == other.label &&
+          color == other.color;
 }
 
 @freezed
@@ -1293,6 +1378,12 @@ sealed class CoreEvent with _$CoreEvent {
     /// The teams, by name.
     required List<JoinableTeam> rows,
   }) = CoreEvent_JoinableTeams;
+
+  /// A team's settings, after `load_team` and each change to them.
+  const factory CoreEvent.teamAbout({
+    /// The settings.
+    required TeamAbout about,
+  }) = CoreEvent_TeamAbout;
 
   /// The user is in the team they asked to join, and can open it.
   const factory CoreEvent.teamJoined({
@@ -3193,6 +3284,9 @@ class TeamRights {
   /// Join other teams on this server.
   final bool joinTeams;
 
+  /// Make teams on this server.
+  final bool createTeams;
+
   /// Leave it.
   final bool leave;
 
@@ -3206,6 +3300,7 @@ class TeamRights {
     required this.invite,
     required this.manage,
     required this.joinTeams,
+    required this.createTeams,
     required this.leave,
     required this.createGroups,
   });
@@ -3218,6 +3313,7 @@ class TeamRights {
       invite.hashCode ^
       manage.hashCode ^
       joinTeams.hashCode ^
+      createTeams.hashCode ^
       leave.hashCode ^
       createGroups.hashCode;
 
@@ -3232,6 +3328,7 @@ class TeamRights {
           invite == other.invite &&
           manage == other.manage &&
           joinTeams == other.joinTeams &&
+          createTeams == other.createTeams &&
           leave == other.leave &&
           createGroups == other.createGroups;
 }
