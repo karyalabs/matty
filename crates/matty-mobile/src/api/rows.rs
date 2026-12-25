@@ -1,6 +1,8 @@
 //! What the app draws. Everything is ready to show: names are resolved,
 //! Markdown is parsed, and emoji are characters.
 
+use super::integrations::{CardAction, Choice, Form, FormProblem};
+
 /// Something changed on screen. Each event replaces what the last one of its
 /// kind said.
 #[derive(Clone, Debug)]
@@ -118,6 +120,39 @@ pub enum CoreEvent {
         url: String,
         /// Where it goes.
         place: LinkPlace,
+    },
+    /// A button press or a menu's choice no longer waits for the server.
+    ActionDone {
+        /// The message.
+        post_id: String,
+        /// The button or the menu.
+        action_id: String,
+    },
+    /// An integration has a form to fill in, or changed the one on screen. It
+    /// goes in place of the one before it.
+    Form {
+        /// The form.
+        form: Form,
+    },
+    /// What an integration said about a form that was sent.
+    FormAnswered {
+        /// The form.
+        number: u32,
+        /// It is done, so the form closes.
+        done: bool,
+        /// What is wrong with it.
+        problems: Vec<FormProblem>,
+    },
+    /// The choices `look_up` asked for.
+    FormChoices {
+        /// The form.
+        number: u32,
+        /// The field.
+        name: String,
+        /// What had been typed.
+        typed: String,
+        /// The choices.
+        choices: Vec<Choice>,
     },
     /// What `search` found.
     Found {
@@ -784,6 +819,8 @@ pub struct PostRow {
     pub can_pin: bool,
     /// Mattermost wrote it, such as "Ada joined the channel".
     pub system: bool,
+    /// Only the user can see it, until they dismiss it.
+    pub private: bool,
     /// The user saved it.
     pub saved: bool,
     /// It is pinned to the channel.
@@ -1009,6 +1046,8 @@ pub struct Card {
     pub text: Vec<RichBlock>,
     /// Its facts.
     pub fields: Vec<CardField>,
+    /// Its buttons and menus.
+    pub actions: Vec<CardAction>,
     /// The small line at its end, or empty.
     pub footer: String,
     /// Its picture.

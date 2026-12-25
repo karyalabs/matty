@@ -4,8 +4,9 @@
 //! the picked local time in UTC as `2026-12-02T14:30:00Z` for a datetime.
 
 use gpui_kit::{App, AppContext as _, Context, Entity};
-use jiff::{Span, Timestamp, Zoned, civil::Date, tz::TimeZone};
+use jiff::{Timestamp, Zoned, civil::Date, tz::TimeZone};
 use matty_api::models::DialogElement;
+use matty_sync::dialogs::resolve;
 
 use super::InteractiveDialogView;
 use crate::settings::ClockFormat;
@@ -14,34 +15,6 @@ use crate::ui::{
     date_time_picker::{CalendarTime, DateTimeState, HourCycle},
 };
 use crate::when::calendar_date;
-
-/// The day `text` names, counted from `today`: `today`, `tomorrow`,
-/// `yesterday`, `+3d`, `-1w`, `+2m`, or a date such as `2026-12-02` (a
-/// datetime's date part counts too).
-pub fn resolve(text: &str, today: Date) -> Option<Date> {
-    let text = text.trim().to_lowercase();
-    match text.as_str() {
-        "" => return None,
-        "today" => return Some(today),
-        "tomorrow" => return today.tomorrow().ok(),
-        "yesterday" => return today.yesterday().ok(),
-        _ => {}
-    }
-    if let Some(unit) = text.chars().last().filter(|unit| "dwm".contains(*unit))
-        && let Some(count) = text
-            .strip_suffix(unit)
-            .filter(|count| count.starts_with(['+', '-']) && count.len() <= 5)
-            .and_then(|count| count.parse::<i64>().ok())
-    {
-        let span = match unit {
-            'd' => Span::new().try_days(count),
-            'w' => Span::new().try_weeks(count),
-            _ => Span::new().try_months(count),
-        };
-        return span.ok().and_then(|span| today.checked_add(span).ok());
-    }
-    text.get(..10)?.parse().ok()
-}
 
 /// A `date` field's calendar: today, the limits, and the default picked.
 pub fn date_state(
@@ -158,28 +131,6 @@ fn time(hour: u8, minute: u8) -> CalendarTime {
 #[cfg(test)]
 mod tests {
     use super::*;
-
-    fn day(text: &str) -> Date {
-        text.parse().unwrap()
-    }
-
-    #[test]
-    fn days_read_like_the_web_app() {
-        let today = day("2026-12-02");
-        let read = |text: &str| resolve(text, today);
-        assert_eq!(read("today"), Some(today));
-        assert_eq!(read(" Tomorrow "), Some(day("2026-12-03")));
-        assert_eq!(read("yesterday"), Some(day("2026-12-01")));
-        assert_eq!(read("+3d"), Some(day("2026-12-05")));
-        assert_eq!(read("-1w"), Some(day("2026-11-25")));
-        assert_eq!(read("+2m"), Some(day("2027-02-02")));
-        assert_eq!(read("2027-01-15"), Some(day("2027-01-15")));
-        assert_eq!(read("2027-01-15T10:00:00Z"), Some(day("2027-01-15")));
-        assert_eq!(read(""), None);
-        assert_eq!(read("3d"), None);
-        assert_eq!(read("+99999d"), None);
-        assert_eq!(read("soon"), None);
-    }
 
     #[test]
     fn a_datetime_goes_in_utc() {
