@@ -153,8 +153,7 @@ def main():
     subprocess.run(["node", "-e", RENDER, json.dumps(jobs)], check=True)
 
     # The fallback for macOS 13 to 15, where the icon still carries its own
-    # tile. scripts/macos-icon replaces it with actool's own fallback when
-    # Xcode 26 is there.
+    # tile. scripts/macos-bundle always ships this one, not actool's.
     macos = Image.open(png / "macos-1024.png")
     macos.save(ROOT / "packaging/macos/AppIcon.icns",
                sizes=[(16, 16), (32, 32), (64, 64), (128, 128), (256, 256), (512, 512), (1024, 1024)])

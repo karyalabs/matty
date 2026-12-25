@@ -5,6 +5,7 @@ import 'package:material_ui/material_ui.dart';
 
 import 'core.dart';
 import 'home.dart';
+import 'integrations.dart';
 import 'notifications.dart';
 import 'sign_in.dart';
 import 'src/rust/api/account.dart' as rust;
@@ -36,7 +37,9 @@ class _MattyAppState extends State<MattyApp> {
   @override
   void initState() {
     super.initState();
-    _core = Core.read(context)..addListener(_followStage);
+    _core = Core.read(context)
+      ..addListener(_followStage)
+      ..addListener(_openForm);
     // The phone closes connections while the app is away.
     _lifecycle = AppLifecycleListener(
       onShow: () {
@@ -63,9 +66,26 @@ class _MattyAppState extends State<MattyApp> {
     _stage = _core.stage;
   }
 
+  bool _formOpen = false;
+
+  /// A form opens over whatever is on screen. The next one shows in its place.
+  Future<void> _openForm() async {
+    final form = _core.form;
+    if (form == null || _formOpen) return;
+    _formOpen = true;
+    await _navigator.currentState!.push(
+      MaterialPageRoute<void>(fullscreenDialog: true, builder: (_) => FormScreen(form)),
+    );
+    _formOpen = false;
+    // One that came while that one closed.
+    if (mounted) unawaited(_openForm());
+  }
+
   @override
   void dispose() {
-    _core.removeListener(_followStage);
+    _core
+      ..removeListener(_followStage)
+      ..removeListener(_openForm);
     _lifecycle.dispose();
     _notifications?.dispose();
     _failures.cancel();

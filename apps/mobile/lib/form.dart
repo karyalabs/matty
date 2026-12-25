@@ -24,10 +24,14 @@ class const LabeledField({
   /// Names and titles, where each word starts with a capital.
   final bool words = false,
 
+  /// Something said in sentences.
+  final bool sentences = false,
+
   /// More than one line can be written.
   final bool long = false,
   final Widget? end,
   final VoidCallback? onSubmitted,
+  final ValueChanged<String>? onChanged,
 }) extends StatelessWidget {
   @override
   Widget build(BuildContext context) => Column(
@@ -51,7 +55,7 @@ class const LabeledField({
           minLines: 1,
           maxLines: long ? 6 : 1,
           autocorrect: false,
-          textCapitalization: words ? .words : .none,
+          textCapitalization: words ? .words : (sentences ? .sentences : .none),
           enableSuggestions: false,
           keyboardType: keyboard,
           textInputAction: action,
@@ -62,6 +66,7 @@ class const LabeledField({
               LengthLimitingTextInputFormatter(digits),
             ],
           ],
+          onChanged: onChanged,
           onSubmitted: (_) => onSubmitted?.call(),
           decoration: InputDecoration(
             hintText: hint,

@@ -14,7 +14,7 @@ use std::time::{Duration, Instant};
 use matty_api::capabilities::{SyncedProfile, service_name};
 use matty_api::models::{
     Channel, ChannelMember, CustomStatus, Draft, EmbedKind, FileInfo, MessageAttachment,
-    NameFormat, Post, PostEmbed, Session as SignIn, User, display_name_as,
+    NameFormat, OpenDialogRequest, Post, PostEmbed, Session as SignIn, User, display_name_as,
 };
 use matty_api::ws::ConnectionState;
 use matty_api::{Client, ProfilePatch};
@@ -23,6 +23,7 @@ use matty_notify::mention::{add_keywords, keywords, remove_keyword};
 use matty_notify::{KeywordList, Level, MentionKeys};
 use matty_store::posts::ThreadSummary;
 use matty_store::sidebar::{SidebarChannel, SidebarSection};
+use matty_sync::ephemeral::{is_ephemeral, take_ephemeral, with_ephemeral, with_thread_ephemeral};
 use matty_sync::links::{self, LinkTarget, Opening};
 use matty_sync::{
     ChangeSet, Command, CommandError, Connection, DownloadState, LinkAnswer, LinkQuery, Listing,
@@ -30,6 +31,7 @@ use matty_sync::{
 };
 
 use crate::account::{self, Account};
+use crate::api::integrations::{Choice, ChoiceSource, Filled, FormProblem};
 use crate::api::rows::{
     AccessToken, ActivityKind, ActivityRow, Card, CardField, ChannelAbout, ChannelKind,
     ChannelNotify, ChannelRow, ChannelSection, ClearAfter, CoreEvent, Device, DraftFile, DraftRow,
@@ -38,6 +40,7 @@ use crate::api::rows::{
     PasswordRules, PersonRow, PostRow, Presence, Preview, Profile, ProfileLocks, ReactionChip,
     RichBlock, StatusLine, TeamRights, TeamTab, Transfer,
 };
+use crate::interactive::{self, Answer, Interactive};
 use crate::rights::{DEFAULT_CHANNEL, Roles};
 use crate::text;
 use crate::watch;
@@ -154,6 +157,13 @@ pub fn current() -> Option<Arc<Session>> {
     lock(&SESSION).clone()
 }
 
+/// Runs `act` on the open workspace, unless nothing is open.
+pub fn with_session(act: impl FnOnce(&Session)) {
+    if let Some(session) = current() {
+        act(&session);
+    }
+}
+
 /// Where an account is kept on the phone.
 pub struct Files {
     database: PathBuf,
@@ -246,6 +256,7 @@ fn open(
             notify_props: HashMap::new(),
             pinned: HashMap::new(),
             pinned_posts: None,
+            interactive: Interactive::default(),
             followed_link: None,
             link_previews: true,
             channel_files: None,
@@ -900,6 +911,106 @@ impl Session {
         LinkStep::Wait
     }
 
+    pub fn run_action(&self, post_id: String, action_id: String, value: Option<String>) {
+        let mut state = lock(&self.state);
+        let lists = state.posts.values().chain(state.threads.values());
+        let shown = lists.flat_map(|posts| posts.iter());
+        let mut posts = shown.chain(&state.interactive.private);
+        let Some(post) = posts.find(|post| post.id == post_id) else {
+            return;
+        };
+        let channel_id = post.channel_id.clone();
+        let cookie = post
+            .attachments()
+            .iter()
+            .flat_map(|card| &card.actions)
+            .find(|action| action.id == action_id)
+            .map_or_else(String::new, |action| action.cookie.clone());
+        // Direct messages have no team, so the open one stands for them.
+        let team = state
+            .open
+            .get(&channel_id)
+            .map(|(channel, _)| channel.team_id.clone())
+            .filter(|team| !team.is_empty())
+            .unwrap_or_else(|| state.team.clone());
+        state
+            .interactive
+            .press(&post_id, &action_id, &channel_id, &team);
+        self.send(Request::RunPostAction {
+            post_id,
+            action_id,
+            selected_option: value,
+            cookie,
+        });
+    }
+
+    pub fn choices_of(&self, source: ChoiceSource) -> Vec<Choice> {
+        let state = lock(&self.state);
+        let mut choices: Vec<Choice> = match source {
+            ChoiceSource::People => state
+                .users
+                .values()
+                .filter(|user| user.delete_at == 0)
+                .map(|user| Choice {
+                    value: user.id.clone(),
+                    label: state.names.of(user),
+                })
+                .collect(),
+            ChoiceSource::Channels => {
+                let mut seen = HashSet::new();
+                state
+                    .channels()
+                    .filter(|channel| matches!(channel.kind.as_str(), "O" | "P"))
+                    .filter(|channel| seen.insert(&channel.id))
+                    .map(|channel| Choice {
+                        value: channel.id.clone(),
+                        label: channel.display_name.clone(),
+                    })
+                    .collect()
+            }
+            ChoiceSource::Listed | ChoiceSource::Integration => Vec::new(),
+        };
+        choices.sort_by_key(|choice| choice.label.to_lowercase());
+        choices
+    }
+
+    pub fn dismiss(&self, post_id: &str) {
+        let mut state = lock(&self.state);
+        state.interactive.private.retain(|post| post.id != post_id);
+    }
+
+    pub fn send_form(&self, number: u32, filled: &[Filled]) -> Vec<FormProblem> {
+        match lock(&self.state).interactive.send(number, filled) {
+            Ok(command) => {
+                self.send(command);
+                Vec::new()
+            }
+            Err(problems) => problems,
+        }
+    }
+
+    pub fn form_changed(&self, number: u32, name: String, filled: &[Filled]) -> bool {
+        let command = lock(&self.state).interactive.changed(number, name, filled);
+        let waits = command.is_some();
+        self.send_some(command);
+        waits
+    }
+
+    pub fn look_up(&self, number: u32, name: String, typed: String, filled: &[Filled]) {
+        let mut state = lock(&self.state);
+        self.send_some(state.interactive.look_up(number, name, typed, filled));
+    }
+
+    pub fn close_form(&self, number: u32) {
+        self.send_some(lock(&self.state).interactive.close(number));
+    }
+
+    fn send_some(&self, command: Option<Command>) {
+        if let Some(command) = command {
+            self.send(command);
+        }
+    }
+
     pub fn emoji_choices(&self) -> Vec<EmojiChoice> {
         let state = lock(&self.state);
         let mut custom: Vec<&String> = state.custom_emoji.values().collect();
@@ -971,6 +1082,7 @@ struct State {
     pinned: HashMap<String, i64>,
     /// The channel whose pinned messages were asked for last, with them.
     pinned_posts: Option<(String, Arc<[Post]>)>,
+    interactive: Interactive,
     /// The link the user tapped, while the engine looks for what it names.
     followed_link: Option<FollowedLink>,
     /// The server and the user want to see what links lead to.
@@ -1528,6 +1640,80 @@ impl State {
                     // The next connection asks again.
                     self.files_asked.clear();
                 }
+                ChangeSet::Ephemeral(post) => {
+                    if take_ephemeral(&mut self.interactive.private, &post) {
+                        channels.insert(post.channel_id.clone());
+                        threads.insert(post.root_id.clone());
+                    }
+                }
+                ChangeSet::PostActionDone {
+                    post_id,
+                    action_id,
+                    trigger_id,
+                } => {
+                    let done = self.interactive.settle(Some(&post_id), Some(&action_id));
+                    events.extend(done.into_iter().map(action_done));
+                    if let Some(form) = self.interactive.passed_on(&trigger_id) {
+                        events.extend(self.open_form(&form));
+                    }
+                }
+                ChangeSet::OpenDialog(form) => {
+                    if self.interactive.is_for_here(&form) {
+                        events.extend(self.open_form(&form));
+                    }
+                }
+                ChangeSet::DialogSubmitted {
+                    number,
+                    cancelled: false,
+                    answer,
+                    ..
+                } => {
+                    let answer = self.interactive.answered(number, answer);
+                    events.extend(answer.and_then(|answer| self.form_answered(answer)));
+                }
+                ChangeSet::AppLookup {
+                    number,
+                    field,
+                    query,
+                    options,
+                    ..
+                } => {
+                    if let Some(number) = self.interactive.number_of(number) {
+                        events.push(CoreEvent::FormChoices {
+                            number,
+                            name: field,
+                            typed: query,
+                            choices: options
+                                .into_iter()
+                                .map(|option| Choice {
+                                    value: option.value,
+                                    label: option.label,
+                                })
+                                .collect(),
+                        });
+                    }
+                }
+                ChangeSet::Failed(error) if error.action() == Some("submit dialog") => {
+                    let asked = match &error {
+                        CommandError::Server { target, .. } => target.parse().ok(),
+                        _ => None,
+                    };
+                    let answer = self.interactive.not_sent(asked, failure(&error));
+                    events.extend(answer.and_then(|answer| self.form_answered(answer)));
+                }
+                ChangeSet::Failed(error) if error.action() == Some("run action") => {
+                    // Without a connection it does not say which.
+                    let post_id = match &error {
+                        CommandError::Server { target, .. } => Some(target.as_str()),
+                        _ => None,
+                    };
+                    let done = self.interactive.settle(post_id, None);
+                    if !done.is_empty() {
+                        let message = failure(&error);
+                        events.push(CoreEvent::Failed { message });
+                    }
+                    events.extend(done.into_iter().map(action_done));
+                }
                 ChangeSet::Failed(error) if !self.is_quiet(&error) => {
                     if error.action() == Some("save notification preferences")
                         && let Some(me) = self.users.get(&self.me.id)
@@ -1781,9 +1967,18 @@ impl State {
                 |posts: &Arc<[Post]>| self.demo || !posts.is_empty() || self.answered.contains(&id);
             if let Some(posts) = self.posts.get(&id).filter(|posts| known(posts)).cloned() {
                 let read_until = self.read_until.get(&id).copied().unwrap_or(ALL_READ);
-                let roots = posts.iter().filter(|post| post.root_id.is_empty());
-                let posts = self.rows(roots, read_until);
                 let at_end = !self.away.contains(&id);
+                // What is answered in a thread shows here too, or a press here
+                // would seem to do nothing.
+                let private: &[Post] = if at_end {
+                    &self.interactive.private
+                } else {
+                    &[]
+                };
+                let with_private = with_ephemeral(Some(&posts), private, &id);
+                let posts = with_private.as_deref().unwrap_or(&posts);
+                let shown = |post: &&Post| post.root_id.is_empty() || is_ephemeral(post);
+                let posts = self.rows(posts.iter().filter(shown), read_until);
                 events.push(CoreEvent::Channel { id, posts, at_end });
             }
         }
@@ -1795,6 +1990,7 @@ impl State {
                 } else if !self.shown_threads.contains(&root_id) {
                     continue;
                 }
+                let posts = with_thread_ephemeral(&posts, &self.interactive.private);
                 let posts = self.rows(posts.iter(), ALL_READ);
                 events.push(CoreEvent::Thread {
                     older: self.older_replies.contains_key(&root_id),
@@ -1805,6 +2001,32 @@ impl State {
             }
         }
         events
+    }
+
+    /// Shows a form in place of the one on screen.
+    fn open_form(&mut self, form: &OpenDialogRequest) -> Option<CoreEvent> {
+        if let Some(command) = self.interactive.open(form.clone()) {
+            self.sync.send(command);
+        }
+        self.form()
+    }
+
+    fn form(&self) -> Option<CoreEvent> {
+        let form = self.interactive.form(|text| self.blocks(text))?;
+        Some(CoreEvent::Form { form })
+    }
+
+    fn form_answered(&self, answer: Answer) -> Option<CoreEvent> {
+        let (number, done, problems) = match answer {
+            Answer::Done { number } => (number, true, Vec::new()),
+            Answer::Problems { number, problems } => (number, false, problems),
+            Answer::Next => return self.form(),
+        };
+        Some(CoreEvent::FormAnswered {
+            number,
+            done,
+            problems,
+        })
     }
 
     fn not_moved(&self, error: String) -> Transfer {
@@ -2546,9 +2768,10 @@ impl State {
         for post in posts {
             self.ask_avatar(&post.user_id);
             let mine = post.user_id == self.me.id;
-            let first_unread = !line_placed && !mine && post.create_at > read_until;
+            let private = is_ephemeral(post);
+            let first_unread = !line_placed && !mine && !private && post.create_at > read_until;
             line_placed |= first_unread;
-            let system = post.kind.starts_with("system_");
+            let system = !private && post.kind.starts_with("system_");
             let unsent = post.id == post.pending_post_id;
             let failed = self
                 .failed
@@ -2558,10 +2781,12 @@ impl State {
             // The marks of saved and pinned messages are next to the name.
             let continues = !first_unread
                 && !system
+                && !private
                 && !post.is_pinned
                 && !self.saved.contains(&post.id)
                 && rows.last().is_some_and(|above| {
                     !above.system
+                        && !above.private
                         && above.user_id == post.user_id
                         && post.create_at - above.created_at < SAME_GROUP_MS
                 });
@@ -2583,15 +2808,19 @@ impl State {
                     && may_edit
                     && !unsent
                     && !system
+                    && !private
                     && self
                         .edit_limit
                         .is_none_or(|limit| now - post.create_at < limit),
                 // One that was not sent is only on this phone.
-                can_delete: !system && (mine && (may_delete || unsent) || self.is_admin && can_pin),
-                can_react,
-                can_pin,
+                can_delete: !system
+                    && !private
+                    && (mine && (may_delete || unsent) || self.is_admin && can_pin),
+                can_react: can_react && !private,
+                can_pin: can_pin && !private,
                 failed,
                 system,
+                private,
                 saved: self.saved.contains(&post.id),
                 pinned: post.is_pinned,
                 following: post.is_following.unwrap_or_default(),
@@ -2750,6 +2979,7 @@ impl State {
                     text: blocks(&field_text(&field.value)),
                 })
                 .collect(),
+            actions: interactive::actions(&card.actions),
             footer: card.footer.clone(),
             image: web_image(&card.image_url, post, (0, 0)),
         }
@@ -2814,6 +3044,10 @@ fn device(session: &SignIn) -> Device {
 }
 
 /// What to tell the user when something they asked for did not happen.
+fn action_done((post_id, action_id): (String, String)) -> CoreEvent {
+    CoreEvent::ActionDone { post_id, action_id }
+}
+
 fn failure(error: &CommandError) -> String {
     match error {
         CommandError::NotSentYet { .. } => "That message is still being sent.".to_owned(),

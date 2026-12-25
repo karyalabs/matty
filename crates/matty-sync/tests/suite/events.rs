@@ -875,6 +875,7 @@ async fn ephemeral_edits_and_deletes_are_not_stored() {
 #[tokio::test]
 async fn an_open_dialog_reaches_the_view() {
     let open = matty_api::models::OpenDialogRequest {
+        trigger_id: String::new(),
         url: "https://hook.example.com".into(),
         dialog: matty_api::models::Dialog {
             callback_id: "deploy".into(),

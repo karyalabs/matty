@@ -28,7 +28,8 @@ is what these runs record.
   steps, a second account in the webapp sends an urgent post that
   requests acknowledgement.
 - **Evidence:** record each step's announcement word for word, plus a screen
-  recording, under `docs/journeys/evidence/m2-screen-readers/<platform>/`.
+  recording attached to the run's issue and linked here (CI rejects new images
+  and videos under `docs/`).
   A step with no announcement is a Fail ("silent gap").
 - **Failures:** file an issue and link it in Notes. If the cause is in GPUI
   or gpuicn, file it there too, and add it to the upstream blockers list
@@ -56,7 +57,7 @@ Columns: **Step**, **Do**, **Expect**, **Heard**, **Date**, **Tester**,
 | S.9 | Press F6 between the panes | Focus moves, and the newly focused pane is announced | | | | | |
 | S.10 | Pop the channel out into a new window (Cmd-Shift-O on macOS, Ctrl-Shift-O elsewhere) | The new window is announced with its channel name, and the composer reads "Message" | | | | | |
 | S.11 | Close the pop-out | Focus returns to the main window and is announced | | | | | |
-| S.12 | Open each of these, then press Escape: the quick switcher, Browse channels, Create channel, Direct messages, Preferences, Keyboard shortcuts | On opening, the dialog's title is read and focus is in its first field ("Search commands", "Search channels", "Name (required)", "Search people"). On Escape, focus returns where it was | | | | | |
+| S.12 | Open each of these, then press Escape: the quick switcher, Browse channels, Create channel, Direct messages, Settings, Keyboard shortcuts | On opening, the dialog's title is read and focus is in its first field ("Search commands", "Search channels", "Name (required)", "Search people"). On Escape, focus returns where it was | | | | | |
 | S.13 | Open Search, Channel info, Recent mentions and Saved messages | The right pane's title is read, followed by "Expand" and "Close". Each result's "Jump" reads in turn | | | | | |
 | S.14 | Set a custom status from the account menu | The dialog reads "Emoji", the status field, the Recent and Suggestions entries and the "Clear after" choice. Picking "Done" announces the change | | | | | |
 | S.15 | Open a direct message with someone who has a status | The header reads their status and local time ("In a design review, 14:05 local time") | | | | | |
