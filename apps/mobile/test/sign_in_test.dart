@@ -1,4 +1,5 @@
 import 'dart:async';
+import 'dart:collection';
 import 'dart:convert';
 import 'dart:io';
 
@@ -152,6 +153,27 @@ void main() {
     await waitFor(tester, () => shows('Town Square'));
     core.dispose();
   }, variant: const TargetPlatformVariant({.iOS, .android}));
+
+  testWidgets('accounts outlast a keychain that cannot be read', (tester) async {
+    await begin(tester);
+    await findServer(tester);
+    await signIn(tester, 'ada', 'right');
+    await waitFor(tester, () => shows('Town Square'));
+    core.dispose();
+    final kept = await const FlutterSecureStorage().read(key: 'accounts');
+    final keychain = _Keychain({'accounts': kept!})..locked = true;
+    FlutterSecureStorage.setMockInitialValues(keychain);
+    await start(tester);
+    expect(find.byType(ServerScreen), findsOneWidget);
+    await tester.tap(find.text('Try the demo'));
+    await waitFor(tester, () => find.byType(Shell).evaluate().isNotEmpty);
+    core.dispose();
+
+    keychain.locked = false;
+    await start(tester);
+    await waitFor(tester, () => shows('Town Square') && core.accounts.all.length == 1);
+    core.dispose();
+  });
 
   testWidgets('a message is tried again, edited and deleted', (tester) async {
     await begin(tester);
@@ -2063,6 +2085,26 @@ class _Folders(final String path) extends PathProviderPlatform with MockPlatform
 final _red = base64Decode(
   'iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAIAAACQd1PeAAAADElEQVR42mM4oaEBAALUARk7rVwIAAAAAElFTkSuQmCC',
 );
+
+/// What the phone keeps, which it does not say while it is [locked].
+class _Keychain(final Map<String, String> _kept) extends MapBase<String, String> {
+  bool locked = false;
+
+  @override
+  String? operator [](Object? key) => locked ? throw PlatformException(code: 'locked') : _kept[key];
+
+  @override
+  void operator []=(String key, String value) => _kept[key] = value;
+
+  @override
+  Iterable<String> get keys => _kept.keys;
+
+  @override
+  void clear() => _kept.clear();
+
+  @override
+  String? remove(Object? key) => _kept.remove(key);
+}
 
 /// The phone's photos, where someone picks [_red].
 class _Photos(final String folder) extends ImagePickerPlatform {

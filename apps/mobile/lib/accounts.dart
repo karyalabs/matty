@@ -60,9 +60,13 @@ class Accounts {
   Future<void> load() async {
     Object? kept;
     try {
-      kept = jsonDecode(await keychain.read(key: _name) ?? '{}');
+      kept = jsonDecode(await _read() ?? '{}');
     } on PlatformException {
-      // Android cannot read what it kept after some restores and updates.
+      // Android cannot read what it kept after some restores and updates. It
+      // may also be a passing fault, so nothing is written over it until
+      // someone signs in.
+      _unread = true;
+      return;
     } on FormatException {
       // Nor can anyone read this.
     }
@@ -95,6 +99,22 @@ class Accounts {
     await _finishLeaving();
   }
 
+  /// The keychain would not say what it has.
+  bool _unread = false;
+
+  /// What the keychain has. One that is busy or still locked may answer a
+  /// moment later.
+  static Future<String?> _read() async {
+    for (var tries = 1; ; tries++) {
+      try {
+        return await keychain.read(key: _name);
+      } on PlatformException {
+        if (tries == 3) rethrow;
+        await Future<void>.delayed(const Duration(milliseconds: 200));
+      }
+    }
+  }
+
   /// Ends the sessions that go on because their server could not be reached.
   /// Whether it ended any.
   Future<bool> endSessions() async {
@@ -110,6 +130,8 @@ class Accounts {
 
   /// Whether the phone kept it.
   Future<bool> save() async {
+    // Nobody is signed in only because the keychain could not be read.
+    if (_unread && all.isEmpty) return false;
     final accounts = [
       for (final SavedAccount(:account, :team, :searches, :expired) in all)
         {'account': account, 'team': team, 'searches': searches, 'expired': expired},
@@ -128,6 +150,12 @@ class Accounts {
 
   /// Adds an account someone just signed in to, or its new session.
   Future<SavedAccount> add(String account) async {
+    // What could not be read before goes on beside it. If it still cannot be,
+    // it is lost, but the user is not shut out.
+    if (_unread) {
+      await load();
+      _unread = false;
+    }
     final info = rust.accountInfo(account: account)!;
     final mark = await _mark(info.key);
     if (mark.existsSync()) await mark.delete();
