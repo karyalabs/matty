@@ -62,6 +62,7 @@ use crate::watch;
 
 mod attach;
 mod channel_words;
+mod choices;
 mod mentions;
 mod search;
 mod suggest;
@@ -432,6 +433,7 @@ fn open(
             members: HashMap::new(),
             channel_words: HashMap::new(),
             new_words: false,
+            choices: choices::Choices::default(),
             redraw: HashSet::new(),
         }),
         leaving: AtomicBool::new(false),
@@ -908,14 +910,6 @@ impl Session {
         });
     }
 
-    pub fn mute_channel(&self, channel_id: String, mute: bool) {
-        self.set_channel_prop(
-            channel_id,
-            "mark_unread",
-            if mute { "mention" } else { "all" },
-        );
-    }
-
     pub fn change_channel_notify(&self, channel_id: String, change: NotifyChange) {
         let switch = |on| if on { "on" } else { "off" };
         let (name, value) = match change {
@@ -1294,7 +1288,7 @@ impl Session {
             Some(Local::Mute) => {
                 let mute = !state.channel(&channel_id).is_some_and(|row| row.muted);
                 drop(state);
-                self.mute_channel(channel_id, mute);
+                self.mute_channel(&channel_id, mute, None);
                 let said = if mute {
                     "Channel muted."
                 } else {
@@ -1558,6 +1552,7 @@ struct State {
     /// just changed.
     channel_words: HashMap<String, Vec<String>>,
     new_words: bool,
+    choices: choices::Choices,
     /// Open channels to draw again though their messages did not change.
     redraw: HashSet<String>,
 }
@@ -1965,6 +1960,9 @@ impl State {
                             .next()
                             .and_then(|p| NameFormat::from_server(&p.value)),
                     );
+                    let (hidden, ends) = self.choices.know(&preferences);
+                    rows |= hidden;
+                    home |= hidden || ends;
                     self.display.account = Some(preferences);
                     display = true;
                     names |= self.names.settle();
@@ -2735,6 +2733,7 @@ impl State {
             }
         }
         self.read_seen();
+        self.end_mutes();
         events.extend(self.typing());
         if connection {
             events.push(CoreEvent::Connection {
@@ -3500,6 +3499,9 @@ impl State {
         let Some(post) = self.previews.get(&channel.id) else {
             return Default::default();
         };
+        if !self.wrote(post) && self.choices.hides(post).is_some() {
+            return ("Hidden message".to_owned(), false);
+        }
         let blocks = self.blocks(&post.id, &post.message);
         let mut line: String = text::one_line(blocks)
             .iter()
@@ -3848,6 +3850,10 @@ impl State {
             unread: channel.unreads.messages > 0 && !channel.muted,
             mentions: channel.unreads.mentions as i32,
             muted: channel.muted,
+            muted_until: channel
+                .muted
+                .then(|| self.choices.mute_end(&channel.id))
+                .flatten(),
             // The time of the message under it, not of a reply in a thread.
             last_post_at: channel.last_post_at.min(channel.active_at),
             user_id: channel.dm_user_id.clone(),
@@ -3990,6 +3996,9 @@ impl State {
                 failed,
                 system,
                 private,
+                hidden: (!mine && !system && !private)
+                    .then(|| self.choices.hides(post))
+                    .flatten(),
                 to_add: if private && may_add {
                     matty_sync::mentions::not_in_channel(post)
                 } else {

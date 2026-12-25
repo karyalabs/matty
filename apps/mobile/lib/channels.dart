@@ -7,10 +7,12 @@ import 'bookmarks.dart';
 import 'channel_notify.dart';
 import 'conversation.dart';
 import 'core.dart';
+import 'dates.dart';
 import 'form.dart';
 import 'lists.dart';
 import 'message.dart';
 import 'parts.dart';
+import 'sections.dart';
 import 'src/rust/api/actions.dart' as rust;
 import 'src/rust/api/rows.dart';
 import 'src/rust/api/search.dart';
@@ -409,12 +411,15 @@ class const ChannelDetails(final ChannelRow channel, {super.key}) extends Statel
               value: row.favorite,
               onChanged: (on) => rust.favoriteChannel(channelId: row.id, favorite: on),
             ),
-            Setting(
-              title: 'Mute',
-              about: 'Only mentions show as unread.',
+            _More(
               icon: LucideIcons.bellOff,
-              value: row.muted,
-              onChanged: (on) => rust.muteChannel(channelId: row.id, mute: on),
+              title: 'Mute',
+              about: switch (row.mutedUntil) {
+                _ when !row.muted => 'Off',
+                final until? => 'Until ${Moment(until).until(context)}',
+                null => 'Until you unmute it',
+              },
+              onTap: () => chooseMute(context, row),
             ),
             _More(
               icon: LucideIcons.bell,
@@ -474,6 +479,15 @@ class const ChannelDetails(final ChannelRow channel, {super.key}) extends Statel
                   ? 'Convert to public channel'
                   : 'Convert to private channel',
               onTap: () => _convert(context, row),
+            ),
+          if (row.kind case .direct || .group)
+            _More(
+              icon: LucideIcons.x,
+              title: 'Close conversation',
+              onTap: () {
+                rust.closeConversation(channelId: row.id);
+                Navigator.popUntil(context, (route) => route.isFirst);
+              },
             ),
           if (row.canLeave && !archived)
             _More(

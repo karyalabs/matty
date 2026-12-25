@@ -32,12 +32,37 @@ Future<void> typing({required String channelId, required String rootId}) =>
     );
 
 /// Mutes a channel, or ends that. Muted, it is only unread when someone
-/// mentions the user.
-Future<void> muteChannel({required String channelId, required bool mute}) =>
-    RustLib.instance.api.crateApiActionsMuteChannel(
-      channelId: channelId,
-      mute: mute,
+/// mentions the user. `until`, in milliseconds since 1970, is when it ends by
+/// itself.
+Future<void> muteChannel({
+  required String channelId,
+  required bool mute,
+  PlatformInt64? until,
+}) => RustLib.instance.api.crateApiActionsMuteChannel(
+  channelId: channelId,
+  mute: mute,
+  until: until,
+);
+
+/// Takes a direct or group message off the user's list, until someone writes in
+/// it or the user opens it again.
+Future<void> closeConversation({required String channelId}) =>
+    RustLib.instance.api.crateApiActionsCloseConversation(channelId: channelId);
+
+/// Whether the user hid someone's messages.
+bool hidesPerson({required String userId}) =>
+    RustLib.instance.api.crateApiActionsHidesPerson(userId: userId);
+
+/// Hides someone's messages wherever the user has Matty, or shows them again.
+Future<void> hidePerson({required String userId, required bool hidden}) =>
+    RustLib.instance.api.crateApiActionsHidePerson(
+      userId: userId,
+      hidden: hidden,
     );
+
+/// Shows one hidden message, until the app closes.
+Future<void> showHidden({required String postId}) =>
+    RustLib.instance.api.crateApiActionsShowHidden(postId: postId);
 
 /// Changes what a channel notifies the user's phones about.
 Future<void> changeChannelNotify({

@@ -785,6 +785,8 @@ pub struct ChannelRow {
     pub mentions: i32,
     /// The user muted it.
     pub muted: bool,
+    /// When that ends by itself, in milliseconds since 1970.
+    pub muted_until: Option<i64>,
     /// When its last message arrived, in milliseconds since 1970.
     pub last_post_at: i64,
     /// The other person in a direct message, for their picture.
@@ -1225,6 +1227,8 @@ pub struct PostRow {
     pub system: bool,
     /// Only the user can see it, until they dismiss it.
     pub private: bool,
+    /// Why it is folded to one line until the user asks to see it.
+    pub hidden: Option<Hidden>,
     /// The people it mentions who are not in the channel, when the user may add
     /// them.
     pub to_add: Vec<String>,
@@ -1252,6 +1256,15 @@ pub struct PostRow {
     pub replies: i32,
     /// When the newest of them was written, in milliseconds since 1970, or 0.
     pub last_reply_at: i64,
+}
+
+/// Why a message is hidden.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum Hidden {
+    /// The user hid who wrote it.
+    Person,
+    /// It has a word the user muted.
+    Word,
 }
 
 /// What a reply that shows in the channel answers.

@@ -135,6 +135,9 @@ abstract class RustLibApiImplPlatform extends BaseApiImpl<RustLibWire> {
   GroupRow dco_decode_box_autoadd_group_row(dynamic raw);
 
   @protected
+  Hidden dco_decode_box_autoadd_hidden(dynamic raw);
+
+  @protected
   PlatformInt64 dco_decode_box_autoadd_i_64(dynamic raw);
 
   @protected
@@ -334,6 +337,9 @@ abstract class RustLibApiImplPlatform extends BaseApiImpl<RustLibWire> {
 
   @protected
   Halves dco_decode_halves(dynamic raw);
+
+  @protected
+  Hidden dco_decode_hidden(dynamic raw);
 
   @protected
   int dco_decode_i_32(dynamic raw);
@@ -549,6 +555,9 @@ abstract class RustLibApiImplPlatform extends BaseApiImpl<RustLibWire> {
 
   @protected
   ForwardHome? dco_decode_opt_box_autoadd_forward_home(dynamic raw);
+
+  @protected
+  Hidden? dco_decode_opt_box_autoadd_hidden(dynamic raw);
 
   @protected
   PlatformInt64? dco_decode_opt_box_autoadd_i_64(dynamic raw);
@@ -831,6 +840,9 @@ abstract class RustLibApiImplPlatform extends BaseApiImpl<RustLibWire> {
   GroupRow sse_decode_box_autoadd_group_row(SseDeserializer deserializer);
 
   @protected
+  Hidden sse_decode_box_autoadd_hidden(SseDeserializer deserializer);
+
+  @protected
   PlatformInt64 sse_decode_box_autoadd_i_64(SseDeserializer deserializer);
 
   @protected
@@ -1038,6 +1050,9 @@ abstract class RustLibApiImplPlatform extends BaseApiImpl<RustLibWire> {
 
   @protected
   Halves sse_decode_halves(SseDeserializer deserializer);
+
+  @protected
+  Hidden sse_decode_hidden(SseDeserializer deserializer);
 
   @protected
   int sse_decode_i_32(SseDeserializer deserializer);
@@ -1279,6 +1294,9 @@ abstract class RustLibApiImplPlatform extends BaseApiImpl<RustLibWire> {
   ForwardHome? sse_decode_opt_box_autoadd_forward_home(
     SseDeserializer deserializer,
   );
+
+  @protected
+  Hidden? sse_decode_opt_box_autoadd_hidden(SseDeserializer deserializer);
 
   @protected
   PlatformInt64? sse_decode_opt_box_autoadd_i_64(SseDeserializer deserializer);
@@ -1610,6 +1628,9 @@ abstract class RustLibApiImplPlatform extends BaseApiImpl<RustLibWire> {
   );
 
   @protected
+  void sse_encode_box_autoadd_hidden(Hidden self, SseSerializer serializer);
+
+  @protected
   void sse_encode_box_autoadd_i_64(
     PlatformInt64 self,
     SseSerializer serializer,
@@ -1854,6 +1875,9 @@ abstract class RustLibApiImplPlatform extends BaseApiImpl<RustLibWire> {
 
   @protected
   void sse_encode_halves(Halves self, SseSerializer serializer);
+
+  @protected
+  void sse_encode_hidden(Hidden self, SseSerializer serializer);
 
   @protected
   void sse_encode_i_32(int self, SseSerializer serializer);
@@ -2176,6 +2200,12 @@ abstract class RustLibApiImplPlatform extends BaseApiImpl<RustLibWire> {
   @protected
   void sse_encode_opt_box_autoadd_forward_home(
     ForwardHome? self,
+    SseSerializer serializer,
+  );
+
+  @protected
+  void sse_encode_opt_box_autoadd_hidden(
+    Hidden? self,
     SseSerializer serializer,
   );
 

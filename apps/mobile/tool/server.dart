@@ -142,6 +142,9 @@ class FakeServer._(final HttpServer _http, final bool _log) {
   String threadsHere = 'default_on';
   bool previewsHere = true;
 
+  /// Makes ids no earlier run gave out: an app that remembers one skips it.
+  final _started = DateTime.now().millisecondsSinceEpoch;
+
   /// Ada's other preferences: each category and name with its value.
   final preferences = <(String, String), String>{};
 
@@ -563,7 +566,7 @@ class FakeServer._(final HttpServer _http, final bool _log) {
     Map<String, Object?> metadata = const {},
     String type = '',
   }) {
-    final id = 'said${_posts.length}';
+    final id = 'said$_started-${_posts.length}';
     final post = _post(id, user, channel, text, at ?? DateTime.now(), root: root);
     post['type'] = type;
     post['metadata'] = {'embeds': embeds, 'images': images, ...metadata};
@@ -982,6 +985,7 @@ class FakeServer._(final HttpServer _http, final bool _log) {
       'purpose': _purposes[id] ?? '',
       'header': _headers[id] ?? '',
       'last_post_at': posts.isEmpty ? 0 : posts.last['create_at'],
+      'last_root_post_at': posts.isEmpty ? 0 : posts.last['create_at'],
       'total_msg_count': posts.length,
       'total_msg_count_root': posts.length,
       'create_at': 1,
@@ -1674,7 +1678,7 @@ class FakeServer._(final HttpServer _http, final bool _log) {
             case 'favorite_channel':
               preference['value'] == 'true' ? _favorites.add(name) : _favorites.remove(name);
               _tell('sidebar_category_updated', {'updatedCategories': jsonEncode(_categories)}, '');
-            case final String category when category.endsWith('_settings'):
+            case final String category:
               preferences[(category, name)] = preference['value']! as String;
           }
         }

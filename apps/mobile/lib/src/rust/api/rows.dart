@@ -16,7 +16,7 @@ import 'suggestions.dart';
 import 'teams.dart';
 part 'rows.freezed.dart';
 
-// These function are ignored because they are on traits that is not defined in current crate (put an empty `#[frb]` on it to unignore): `assert_fields_are_eq`, `assert_fields_are_eq`, `assert_fields_are_eq`, `assert_fields_are_eq`, `assert_fields_are_eq`, `assert_fields_are_eq`, `assert_fields_are_eq`, `assert_fields_are_eq`, `assert_fields_are_eq`, `assert_fields_are_eq`, `assert_fields_are_eq`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `eq`, `eq`, `eq`, `eq`, `eq`, `eq`, `eq`, `eq`, `eq`, `eq`, `eq`, `eq`, `eq`, `eq`, `eq`, `eq`, `eq`, `eq`, `eq`, `eq`, `eq`, `eq`, `eq`, `eq`, `eq`, `eq`, `eq`, `eq`, `eq`, `eq`, `eq`, `eq`, `eq`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`
+// These function are ignored because they are on traits that is not defined in current crate (put an empty `#[frb]` on it to unignore): `assert_fields_are_eq`, `assert_fields_are_eq`, `assert_fields_are_eq`, `assert_fields_are_eq`, `assert_fields_are_eq`, `assert_fields_are_eq`, `assert_fields_are_eq`, `assert_fields_are_eq`, `assert_fields_are_eq`, `assert_fields_are_eq`, `assert_fields_are_eq`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `eq`, `eq`, `eq`, `eq`, `eq`, `eq`, `eq`, `eq`, `eq`, `eq`, `eq`, `eq`, `eq`, `eq`, `eq`, `eq`, `eq`, `eq`, `eq`, `eq`, `eq`, `eq`, `eq`, `eq`, `eq`, `eq`, `eq`, `eq`, `eq`, `eq`, `eq`, `eq`, `eq`, `eq`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`
 
 /// Lets a script act as the user.
 class AccessToken {
@@ -691,6 +691,9 @@ class ChannelRow {
   /// The user muted it.
   final bool muted;
 
+  /// When that ends by itself, in milliseconds since 1970.
+  final PlatformInt64? mutedUntil;
+
   /// When its last message arrived, in milliseconds since 1970.
   final PlatformInt64 lastPostAt;
 
@@ -733,6 +736,7 @@ class ChannelRow {
     required this.unread,
     required this.mentions,
     required this.muted,
+    this.mutedUntil,
     required this.lastPostAt,
     this.userId,
     this.presence,
@@ -757,6 +761,7 @@ class ChannelRow {
       unread.hashCode ^
       mentions.hashCode ^
       muted.hashCode ^
+      mutedUntil.hashCode ^
       lastPostAt.hashCode ^
       userId.hashCode ^
       presence.hashCode ^
@@ -780,6 +785,7 @@ class ChannelRow {
           unread == other.unread &&
           mentions == other.mentions &&
           muted == other.muted &&
+          mutedUntil == other.mutedUntil &&
           lastPostAt == other.lastPostAt &&
           userId == other.userId &&
           presence == other.presence &&
@@ -1824,6 +1830,15 @@ class FoundFile {
           at == other.at;
 }
 
+/// Why a message is hidden.
+enum Hidden {
+  /// The user hid who wrote it.
+  person,
+
+  /// It has a word the user muted.
+  word,
+}
+
 /// An attached image, or one on the web, before its picture is loaded.
 class ImageTile {
   /// What `load_image` takes: a file's id, or the address of one on the web.
@@ -2470,6 +2485,9 @@ class PostRow {
   /// Only the user can see it, until they dismiss it.
   final bool private;
 
+  /// Why it is folded to one line until the user asks to see it.
+  final Hidden? hidden;
+
   /// The people it mentions who are not in the channel, when the user may add
   /// them.
   final List<String> toAdd;
@@ -2539,6 +2557,7 @@ class PostRow {
     required this.canFlag,
     required this.system,
     required this.private,
+    this.hidden,
     required this.toAdd,
     required this.saved,
     required this.pinned,
@@ -2584,6 +2603,7 @@ class PostRow {
       canFlag.hashCode ^
       system.hashCode ^
       private.hashCode ^
+      hidden.hashCode ^
       toAdd.hashCode ^
       saved.hashCode ^
       pinned.hashCode ^
@@ -2631,6 +2651,7 @@ class PostRow {
           canFlag == other.canFlag &&
           system == other.system &&
           private == other.private &&
+          hidden == other.hidden &&
           toAdd == other.toAdd &&
           saved == other.saved &&
           pinned == other.pinned &&
