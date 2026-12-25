@@ -15,6 +15,16 @@ fn open_new_message(cx: &mut gpui_kit::TestAppContext) -> VisualTestContext {
     cx
 }
 
+/// Clicks a person's picture in the dialog: the transcript has the same.
+fn click_in_dialog(cx: &mut VisualTestContext, picture: &str) {
+    let seen = cx.seen();
+    let mut below = seen
+        .iter()
+        .skip_while(|e| e.label() != Some("Search people"));
+    let person = below.find(|e| e.label() == Some(picture)).unwrap();
+    cx.mouse(person.bounds().center(), MouseButton::Left);
+}
+
 /// The sidebar marks the open conversation.
 fn shows_conversation_with(cx: &mut VisualTestContext, name: &str) -> bool {
     cx.labels()
@@ -25,8 +35,7 @@ fn shows_conversation_with(cx: &mut VisualTestContext, name: &str) -> bool {
 #[gpui_kit::test]
 fn clicking_a_person_opens_their_direct_message(cx: &mut gpui_kit::TestAppContext) {
     let mut cx = open_new_message(cx);
-    // The dialog's avatar, which also says the person's presence.
-    cx.click_last("Lena Fischer, do not disturb");
+    click_in_dialog(&mut cx, "Lena Fischer, do not disturb");
     assert!(!cx.has("Search people"), "the dialog closed");
     assert!(shows_conversation_with(&mut cx, "Lena Fischer"));
 }
@@ -47,14 +56,7 @@ fn ticking_people_and_go_opens_their_group_message(cx: &mut gpui_kit::TestAppCon
     cx.click_last("Add Lena Fischer to the group");
     assert!(cx.has("Search people"), "ticking keeps the dialog open");
     // Once a group is being picked, a click on the row ticks too.
-    let seen = cx.seen();
-    let mut below = seen
-        .iter()
-        .skip_while(|e| e.label() != Some("Search people"));
-    let sam = below
-        .find(|e| e.label() == Some("Sam Okafor, away"))
-        .unwrap();
-    cx.mouse(sam.bounds().center(), MouseButton::Left);
+    click_in_dialog(&mut cx, "Sam Okafor, away");
     assert!(cx.has("Search people"), "the row ticked Sam");
     assert!(cx.has("Remove Lena Fischer"), "Lena shows as picked");
     assert!(cx.has("Remove Sam Okafor"), "Sam shows as picked");
