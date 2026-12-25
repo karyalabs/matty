@@ -1021,17 +1021,22 @@ class Attachment({
   };
 }
 
-/// Hands [MattyCore] to every screen below it: `Core.of(context)`.
-class const Core({super.key, required MattyCore core, required super.child})
-    extends InheritedNotifier<MattyCore> {
-  this : super(notifier: core);
+/// Hands [MattyCore] to every screen below it: `Core.of(context)`. Those that
+/// are not [shown] are drawn again once they are.
+class const Core({
+  super.key,
+  required final MattyCore core,
+  final bool shown = true,
+  required super.child,
+}) extends InheritedNotifier<MattyCore> {
+  this : super(notifier: shown ? core : null);
 
   static MattyCore of(BuildContext context) =>
-      context.dependOnInheritedWidgetOfExactType<Core>()!.notifier!;
+      context.dependOnInheritedWidgetOfExactType<Core>()!.core;
 
   /// The same, for code that runs once and need not hear of changes.
   static MattyCore read(BuildContext context) =>
-      context.getInheritedWidgetOfExactType<Core>()!.notifier!;
+      context.getInheritedWidgetOfExactType<Core>()!.core;
 }
 
 extension ImageTileParts on ImageTile {

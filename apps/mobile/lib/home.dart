@@ -21,6 +21,7 @@ class const Shell({super.key}) extends StatefulWidget {
 }
 
 class _ShellState extends State<Shell> {
+  static const _tabs = [ChannelsTab(), MessagesTab(), ActivityTab(), YouTab()];
   int _tab = 0;
 
   @override
@@ -31,7 +32,9 @@ class _ShellState extends State<Shell> {
     return Scaffold(
       body: IndexedStack(
         index: _tab,
-        children: const [ChannelsTab(), MessagesTab(), ActivityTab(), YouTab()],
+        children: [
+          for (final (at, tab) in _tabs.indexed) Core(core: core, shown: at == _tab, child: tab),
+        ],
       ),
       bottomNavigationBar: Column(
         mainAxisSize: .min,

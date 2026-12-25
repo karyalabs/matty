@@ -18,6 +18,7 @@ import 'package:matty/pictures.dart';
 import 'package:matty/src/rust/api/actions.dart' as rust;
 import 'package:matty/src/rust/api/rows.dart';
 import 'package:matty/src/rust/api/you.dart';
+import 'package:matty/you.dart';
 
 import 'rust.dart';
 import 'server.dart';
@@ -167,6 +168,21 @@ void main() {
 
   testWidgets('Activity lists mentions and replies, and opens them', (tester) async {
     await open(tester);
+    // What Rust sends does not draw the tabs that are not open.
+    Widget drawn(Type tab) => tester.firstWidget(
+      find.descendant(
+        of: find.byType(tab, skipOffstage: false),
+        matching: find.byType(Scaffold, skipOffstage: false),
+      ),
+    );
+    final before = [ChannelsTab, MessagesTab, ActivityTab, YouTab].map(drawn).toList();
+    core.look();
+    await tester.pump();
+    final again = [ChannelsTab, MessagesTab, ActivityTab, YouTab].map(drawn).toList();
+    expect(
+      [for (final at in Iterable<int>.generate(4)) identical(before[at], again[at])],
+      [false, true, true, true],
+    );
     await waitFor(tester, () => core.unreadMentions > 0 && core.activity.any((r) => r.inThread));
     await tester.tap(tabNamed('Activity'));
     await tester.pumpAndSettle();
