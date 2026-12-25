@@ -5,6 +5,7 @@
 //! app's (`matty-app/src/live.rs`). They move to a crate both apps share; see
 //! `docs/mobile.md`.
 
+use std::cell::RefCell;
 use std::collections::{HashMap, HashSet};
 use std::path::{Path, PathBuf};
 use std::sync::atomic::{AtomicBool, Ordering};
@@ -14,7 +15,8 @@ use std::time::{Duration, Instant};
 use matty_api::capabilities::{DEFAULT_MAX_FILE_SIZE, SyncedProfile, service_name};
 use matty_api::models::{
     Channel, ChannelMember, CustomStatus, Draft, EmbedKind, FileInfo, MessageAttachment,
-    NameFormat, OpenDialogRequest, Post, PostEmbed, Session as SignIn, User, display_name_as,
+    NameFormat, OpenDialogRequest, Post, PostEmbed, PostImage, Session as SignIn, User,
+    display_name_as,
 };
 use matty_api::ws::ConnectionState;
 use matty_api::{Client, ProfilePatch};
@@ -225,6 +227,8 @@ fn open(
         key: files.as_ref().map(|files| files.key.clone()),
         changes: changes.clone(),
         state: Mutex::new(State {
+            drawn: RefCell::default(),
+            drawn_room: 0,
             sync: sync.clone(),
             keys: MentionKeys {
                 channel_wide: true,
@@ -424,6 +428,12 @@ impl Session {
     #[cfg(test)]
     pub fn reports(&self) -> async_channel::Receiver<ChangeSet> {
         self.sync.subscribe()
+    }
+
+    /// Of how many messages and channels the texts are kept.
+    #[cfg(test)]
+    pub fn kept_texts(&self) -> usize {
+        lock(&self.state).drawn.get_mut().len()
     }
 
     /// Takes in `burst` as if the engine had just reported it, on this thread.
@@ -1134,7 +1144,23 @@ struct Joining {
     present: bool,
 }
 
+/// A text as the app draws it, with what else in its message decided that.
+struct Drawn {
+    text: String,
+    images: HashMap<String, PostImage>,
+    channels: Option<serde_json::Value>,
+    blocks: Vec<RichBlock>,
+}
+
+/// More texts than this under one id are from edits.
+const MOST_TEXTS: usize = 100;
+
 struct State {
+    /// Texts by the message they are in, or the channel. Emptied when what
+    /// their words mean changes; see [`text::Known`].
+    drawn: RefCell<HashMap<String, Vec<Drawn>>>,
+    /// How many there can be before those no longer held are dropped.
+    drawn_room: usize,
     /// The channel of the demo whose members were asked for.
     demo_members: Option<String>,
     /// Channels to open once the sidebar has them.
@@ -1335,6 +1361,8 @@ impl State {
         self.mentions = Arc::default();
         self.followed = Followed::default();
         self.team = team_id;
+        // The names of its channels.
+        self.drawn.take();
         self.sync.send(Command::OpenThreadList {
             team_id: self.team.clone(),
         });
@@ -1358,6 +1386,9 @@ impl State {
     /// finds others.
     fn know_keys(&mut self, keys: MentionKeys) {
         let before = std::mem::replace(&mut self.keys, keys);
+        if before != self.keys {
+            self.drawn.take();
+        }
         let first = !std::mem::replace(&mut self.keys_known, true);
         if first || before.search_terms() != self.keys.search_terms() {
             self.ask_mentions();
@@ -1385,7 +1416,17 @@ impl State {
         for change in burst {
             match change {
                 ChangeSet::Sidebar { team_id, sections } => {
-                    self.sidebars.insert(team_id, sections);
+                    let names = |sections: &[SidebarSection]| -> HashSet<(String, String)> {
+                        channels_by_name(sections)
+                            .map(|channel| (channel.name.clone(), channel.display_name.clone()))
+                            .collect()
+                    };
+                    let here = team_id == self.team;
+                    let now = here.then(|| names(&sections));
+                    let before = self.sidebars.insert(team_id, sections);
+                    if here && now != before.map(|before| names(&before)) {
+                        self.drawn.take();
+                    }
                     home = true;
                 }
                 ChangeSet::Unreads { teams } => {
@@ -1433,10 +1474,11 @@ impl State {
                     let named = groups
                         .iter()
                         .filter(|group| !group.name.is_empty() && group.delete_at == 0);
-                    self.groups = named
-                        .clone()
-                        .map(|group| group.name.to_lowercase())
-                        .collect();
+                    let called = named.clone().map(|group| group.name.to_lowercase());
+                    let called = called.collect();
+                    if std::mem::replace(&mut self.groups, called) != self.groups {
+                        self.drawn.take();
+                    }
                     self.know_keys(MentionKeys {
                         groups: named
                             .filter(|group| mine.contains(&group.id))
@@ -1492,8 +1534,12 @@ impl State {
                 }
                 ChangeSet::CustomEmoji(emoji) => {
                     for emoji in emoji.iter() {
-                        self.custom_emoji
+                        let before = self
+                            .custom_emoji
                             .insert(emoji.id.clone(), emoji.name.clone());
+                        if before.as_ref() != Some(&emoji.name) {
+                            self.drawn.take();
+                        }
                         let version = Some(emoji.update_at);
                         let asked = self.emoji_asked.insert(emoji.id.clone(), emoji.update_at);
                         if asked != version {
@@ -1515,6 +1561,7 @@ impl State {
                     };
                     let emoticons = display("render_emoticons_as_emoji") != Some("false");
                     if std::mem::replace(&mut self.emoticons, emoticons) != emoticons {
+                        self.drawn.take();
                         rows = true;
                         home = true;
                     }
@@ -2222,6 +2269,7 @@ impl State {
                 });
             }
         }
+        self.forget_drawn();
         events
     }
 
@@ -2249,6 +2297,31 @@ impl State {
             done,
             problems,
         })
+    }
+
+    /// Drops the texts of messages that are gone, once there are many.
+    fn forget_drawn(&mut self) {
+        let drawn = self.drawn.get_mut();
+        if drawn.len() <= self.drawn_room {
+            return;
+        }
+        let found = [&self.found.posts[..], &self.mentions];
+        let followed = [&self.followed.roots[..], &self.followed.newest];
+        let listed = self
+            .saved_posts
+            .iter()
+            .chain(self.pinned_posts.iter().map(|(_, posts)| posts));
+        let held: HashSet<&str> = (self.posts.values().chain(self.threads.values()))
+            .chain(listed)
+            .map(|posts| &posts[..])
+            .chain(found)
+            .chain(followed)
+            .flatten()
+            .chain(self.previews.values())
+            .map(|post| post.id.as_str())
+            .collect();
+        drawn.retain(|id, _| held.contains(id.as_str()));
+        self.drawn_room = 2 * drawn.len() + 256;
     }
 
     fn not_moved(&self, error: String) -> Transfer {
@@ -2618,46 +2691,64 @@ impl State {
         }
     }
 
-    /// `message` as the app draws it, with only the names of its pictures.
-    fn blocks(&self, message: &str) -> Vec<RichBlock> {
-        self.read(message, None, &|_, _| None)
+    /// `message` as the app draws it, with only the names of its pictures. `id`
+    /// is of what it is in.
+    fn blocks(&self, id: &str, message: &str) -> Vec<RichBlock> {
+        self.read(id, message, None)
     }
 
     /// The same for `message` in `post`, with its pictures.
     fn blocks_in(&self, post: &Post, message: &str) -> Vec<RichBlock> {
-        self.read(message, Some(post), &|url, asked| {
-            written_image(url, asked, post)
-        })
+        self.read(&post.id, message, Some(post))
     }
 
-    fn read(
-        &self,
-        message: &str,
-        post: Option<&Post>,
-        picture: &dyn Fn(&str, Option<&ImageDimensions>) -> Option<ImageTile>,
-    ) -> Vec<RichBlock> {
+    fn read(&self, id: &str, message: &str, post: Option<&Post>) -> Vec<RichBlock> {
+        // All that reading a message takes from it besides its text.
+        let images = post.map(|post| &post.metadata.images);
+        let channels = post.and_then(|post| post.props.get("channel_mentions"));
+        let same = |drawn: &&Drawn| {
+            drawn.text == message
+                && drawn.channels.as_ref() == channels
+                && images.map_or(drawn.images.is_empty(), |images| drawn.images == *images)
+        };
+        let drawn = self.drawn.borrow();
+        if let Some(drawn) = drawn.get(id).and_then(|texts| texts.iter().find(same)) {
+            return drawn.blocks.clone();
+        }
+        drop(drawn);
         let is_custom = |name: &str| self.is_custom_emoji(name);
         let known = text::Known {
             keys: &self.keys,
             groups: &self.groups,
             is_custom: &is_custom,
-            channel: &|name| self.channel_called(name, post),
+            channel: &|name| self.channel_called(name, channels),
             emoticons: self.emoticons,
         };
-        text::blocks(message, &known, picture)
+        let blocks = text::blocks(message, &known, &|url, asked| {
+            written_image(url, asked, images?)
+        });
+        let mut drawn = self.drawn.borrow_mut();
+        let texts = drawn.entry(id.to_owned()).or_default();
+        if texts.len() >= MOST_TEXTS {
+            texts.clear();
+        }
+        texts.push(Drawn {
+            text: message.to_owned(),
+            images: images.cloned().unwrap_or_default(),
+            channels: channels.cloned(),
+            blocks: blocks.clone(),
+        });
+        blocks
     }
 
-    /// What the channel that `post` links to with `name` is called: one the
-    /// user is in, or one the server found when the message was sent.
-    fn channel_called(&self, name: &str, post: Option<&Post>) -> Option<String> {
+    /// What the channel that a message links to with `name` is called: one the
+    /// user is in, or one of those the server `found` when it was sent.
+    fn channel_called(&self, name: &str, found: Option<&serde_json::Value>) -> Option<String> {
         let here = self.sidebars.get(&self.team)?;
-        let mine = (here.iter())
-            .flat_map(|section| &section.channels)
-            .find(|channel| channel.name == name && !matches!(channel.kind.as_str(), "D" | "G"));
-        if let Some(channel) = mine {
+        if let Some(channel) = channels_by_name(here).find(|channel| channel.name == name) {
             return Some(channel.display_name.clone());
         }
-        let found = post?.props.get("channel_mentions")?.get(name)?;
+        let found = found?.get(name)?;
         let called = found
             .as_str()
             .or_else(|| found.get("display_name")?.as_str());
@@ -2683,7 +2774,7 @@ impl State {
         let Some(post) = self.previews.get(&channel.id) else {
             return String::new();
         };
-        let blocks = self.blocks(&post.message);
+        let blocks = self.blocks(&post.id, &post.message);
         let mut line: String = text::one_line(blocks)
             .iter()
             .map(|span| span.text.as_str())
@@ -2793,7 +2884,7 @@ impl State {
         unread: bool,
     ) -> ActivityRow {
         self.ask_avatar(&post.user_id);
-        let blocks = self.blocks(&post.message);
+        let blocks = self.blocks(&post.id, &post.message);
         let author = self.users.get(&post.user_id).cloned();
         let author = author.as_ref();
         let name = author.map_or_else(String::new, |user| self.names.of(user));
@@ -2842,7 +2933,7 @@ impl State {
         let people = shared && may(&format!("manage_{kind}_channel_members"));
         Some(ChannelAbout {
             header: channel.header.clone(),
-            header_blocks: self.blocks(&channel.header),
+            header_blocks: self.blocks(channel_id, &channel.header),
             pinned: self.pinned.get(channel_id).copied().unwrap_or(0) as i32,
             can_post: !shared || may("create_post"),
             can_edit: shared && may(&format!("manage_{kind}_channel_properties")),
@@ -3099,6 +3190,7 @@ impl State {
             return None;
         }
         let embeds = &post.metadata.embeds;
+        let images = &post.metadata.images;
         if let Some(quote) = embeds.iter().find_map(|embed| self.quote(embed)) {
             return Some(quote);
         }
@@ -3109,7 +3201,7 @@ impl State {
         embeds.iter().find_map(|embed| match embed.kind {
             // Without its size there is no room to keep for it.
             EmbedKind::Image => {
-                web_image(&embed.url, post, (0, 0)).map(|image| Preview::Picture { image })
+                web_image(&embed.url, images, (0, 0)).map(|image| Preview::Picture { image })
             }
             EmbedKind::OpenGraph if is_web_page(&embed.url) => {
                 let page = embed.opengraph()?;
@@ -3118,8 +3210,8 @@ impl State {
                         "" => &image.url,
                         secure => secure,
                     };
-                    web_image(url, post, (image.width, image.height))
-                        .or_else(|| web_image(url, post, OPEN_GRAPH_SIZE))
+                    web_image(url, images, (image.width, image.height))
+                        .or_else(|| web_image(url, images, OPEN_GRAPH_SIZE))
                 });
                 Some(Preview::Page {
                     disguise: text::disguise(&page.title, &embed.url)
@@ -3146,7 +3238,7 @@ impl State {
         let data = embed.data.as_ref()?;
         let text = |key: &str| data.get(key).and_then(|value| value.as_str()).unwrap_or("");
         let post: Post = serde_json::from_value(data.get("post")?.clone()).ok()?;
-        let blocks = self.blocks(&post.message);
+        let blocks = self.blocks(&post.id, &post.message);
         Some(Preview::Quote {
             url: match embed.url.as_str() {
                 "" => self.link_to(text("post_id")),
@@ -3197,7 +3289,7 @@ impl State {
                 .collect(),
             actions: interactive::actions(&card.actions),
             footer: card.footer.clone(),
-            image: web_image(&card.image_url, post, (0, 0)),
+            image: web_image(&card.image_url, &post.metadata.images, (0, 0)),
         }
     }
 
@@ -3230,6 +3322,13 @@ impl State {
     fn is_custom_emoji(&self, name: &str) -> bool {
         self.custom_emoji.values().any(|custom| custom == name)
     }
+}
+
+/// The channels that `~name` can mean.
+fn channels_by_name(sections: &[SidebarSection]) -> impl Iterator<Item = &SidebarChannel> {
+    (sections.iter())
+        .flat_map(|section| &section.channels)
+        .filter(|channel| !matches!(channel.kind.as_str(), "D" | "G"))
 }
 
 /// Adds `key` to an authenticator app, under the server and the user's name.
@@ -3301,8 +3400,12 @@ pub fn is_web_page(url: &str) -> bool {
 
 /// The picture at `url`, in the size the server measured or else `said`.
 /// `None` without either, as the message must keep room for it.
-fn web_image(url: &str, post: &Post, said: (i64, i64)) -> Option<ImageTile> {
-    let measured = post.metadata.images.get(url);
+fn web_image(
+    url: &str,
+    images: &HashMap<String, PostImage>,
+    said: (i64, i64),
+) -> Option<ImageTile> {
+    let measured = images.get(url);
     let (width, height) = measured.map_or(said, |image| (image.width, image.height));
     (is_web_page(url) && width > 0 && height > 0).then(|| ImageTile {
         file_id: url.to_owned(),
@@ -3313,11 +3416,15 @@ fn web_image(url: &str, post: &Post, said: (i64, i64)) -> Option<ImageTile> {
     })
 }
 
-/// The picture at `url` in the text of `post`, in the size the text asks for.
+/// The picture at `url` in a text, in the size the text asks for.
 /// Only a width or a height keeps its shape. Only one the server has measured:
 /// the size alone must not make phones fetch an address the server could not.
-pub fn written_image(url: &str, asked: Option<&ImageDimensions>, post: &Post) -> Option<ImageTile> {
-    let mut image = web_image(url, post, (0, 0))?;
+pub fn written_image(
+    url: &str,
+    asked: Option<&ImageDimensions>,
+    images: &HashMap<String, PostImage>,
+) -> Option<ImageTile> {
+    let mut image = web_image(url, images, (0, 0))?;
     let asked = |side: fn(&ImageDimensions) -> Option<u32>| asked.and_then(side).map(i64::from);
     let (w, h) = (i64::from(image.width), i64::from(image.height));
     let (width, height) = match (asked(|size| size.width), asked(|size| size.height)) {
