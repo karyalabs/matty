@@ -2652,7 +2652,8 @@ impl State {
         match error.action() {
             Some("view" | "mark thread read" | "save draft" | "delete draft") => true,
             Some("follow thread" | "unfollow thread") => self.demo,
-            Some("load channel members") => false,
+            // A screen waits for these.
+            Some("load channel members" | "load channel files" | "load pinned messages") => false,
             Some(action) => action.starts_with("load "),
             None => false,
         }

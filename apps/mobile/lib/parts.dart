@@ -593,6 +593,23 @@ Future<bool> confirm(
     ) ??
     false;
 
+/// Opens the screen of a list that was just asked for once it is [ready], or
+/// takes too long, or could not be loaded. [Waits] tells the last two apart.
+Future<void> openList(BuildContext context, bool Function() ready, WidgetBuilder builder) async {
+  final failed = await Core.read(context).refused(ready, const Duration(milliseconds: 400));
+  if (!context.mounted) return;
+  await Navigator.push(
+    context,
+    MaterialPageRoute<void>(
+      settings: RouteSettings(arguments: _Opened(failed)),
+      builder: builder,
+    ),
+  );
+}
+
+/// How [openList] opened a screen.
+class const _Opened(final bool failed);
+
 /// What the server could not do shows at the bottom. A screen that waits for
 /// it stops waiting.
 mixin Waits<T extends StatefulWidget> on State<T> {
@@ -611,7 +628,13 @@ mixin Waits<T extends StatefulWidget> on State<T> {
     super.dispose();
   }
 
-  Widget waiting() => failed
+  /// Failed, or did before this screen was there.
+  bool get _gaveUp => switch (ModalRoute.settingsOf(context)?.arguments) {
+    _Opened(failed: true) => true,
+    _ => failed,
+  };
+
+  Widget waiting() => _gaveUp
       ? const EmptyNote('This could not be loaded. Go back and try again.')
       : const Center(child: CircularProgressIndicator.adaptive());
 }

@@ -16,6 +16,7 @@ import 'package:matty/core.dart';
 import 'package:matty/files.dart';
 import 'package:matty/home.dart';
 import 'package:matty/integrations.dart';
+import 'package:matty/lists.dart';
 import 'package:matty/parts.dart';
 import 'package:matty/main.dart';
 import 'package:matty/message.dart';
@@ -2157,8 +2158,35 @@ void main() {
     await tester.tap(find.text('Browse channels'));
     await waitFor(tester, () => shows('Lunch'));
     await tester.tap(find.text('Lunch'));
-    await waitFor(tester, () => shows('This could not be loaded. Go back and try again.'));
+    const notLoaded = 'This could not be loaded. Go back and try again.';
+    await waitFor(tester, () => shows(notLoaded));
     expect(shows('No messages yet.'), isFalse);
+
+    // Neither do its other lists wait for ever, whether that is known before
+    // their screen is there or after.
+    await tester.tap(find.byTooltip('Channel details'));
+    await tester.pumpAndSettle();
+    await tester.tap(find.text('Files'));
+    await waitFor(tester, () => find.byType(FilesScreen).evaluate().isNotEmpty && shows(notLoaded));
+    await tester.pageBack();
+    // What went wrong stays at the bottom for a while.
+    await tester.pump(const Duration(seconds: 5));
+    await tester.pumpAndSettle();
+    final late = Completer<void>();
+    server.messages = late.future;
+    await tester.tap(find.text('Pinned messages'));
+    for (var tries = 0; tries < 30; tries++) {
+      await tester.runAsync(() => Future<void>.delayed(const Duration(milliseconds: 20)));
+      await tester.pump(const Duration(milliseconds: 40));
+    }
+    expect(find.byType(PinnedScreen), findsOneWidget);
+    expect(find.byType(CircularProgressIndicator), findsOneWidget);
+    late.complete();
+    await waitFor(tester, () => shows(notLoaded));
+    for (var back = 0; back < 2; back++) {
+      await tester.pageBack();
+      await tester.pumpAndSettle();
+    }
     server.broken = '';
     await tester.pageBack();
     await tester.pumpAndSettle();

@@ -32,9 +32,7 @@ class const ThreadsScreen({super.key}) extends StatelessWidget {
 Future<void> openSaved(BuildContext context) async {
   final core = Core.read(context);
   unawaited(rust.loadSaved());
-  await core.until(() => core.saved != null, const Duration(milliseconds: 400));
-  if (!context.mounted) return;
-  await Navigator.push(context, MaterialPageRoute<void>(builder: (_) => const SavedScreen()));
+  await openList(context, () => core.saved != null, (_) => const SavedScreen());
 }
 
 /// Messages the user saved. [openSaved] opens it.
@@ -59,18 +57,21 @@ Future<void> openPinned(BuildContext context, ChannelRow channel) async {
   final core = Core.read(context);
   core.pinned.remove(channel.id);
   unawaited(rust.loadPinned(channelId: channel.id));
-  await core.until(() => core.pinned.containsKey(channel.id), const Duration(milliseconds: 400));
-  if (!context.mounted) return;
-  await Navigator.push(context, MaterialPageRoute<void>(builder: (_) => PinnedScreen(channel)));
+  await openList(context, () => core.pinned.containsKey(channel.id), (_) => PinnedScreen(channel));
 }
 
 /// Messages pinned in a channel. [openPinned] opens it.
-class const PinnedScreen(final ChannelRow channel, {super.key}) extends StatelessWidget {
+class const PinnedScreen(final ChannelRow channel, {super.key}) extends StatefulWidget {
+  @override
+  State<PinnedScreen> createState() => _PinnedScreenState();
+}
+
+class _PinnedScreenState extends State<PinnedScreen> with Waits {
   @override
   Widget build(BuildContext context) => Scaffold(
     appBar: AppBar(titleSpacing: 0, title: const Text('Pinned messages'), bottom: const BarLine()),
-    body: switch (Core.of(context).pinned[channel.id]) {
-      null => const Center(child: CircularProgressIndicator.adaptive()),
+    body: switch (Core.of(context).pinned[widget.channel.id]) {
+      null => waiting(),
       [] => const EmptyNote(
         'Hold a message and choose Pin to channel to keep it here for everyone.',
       ),
@@ -88,9 +89,7 @@ Future<void> openChannelFiles(BuildContext context, ChannelRow channel) async {
   final core = Core.read(context);
   core.files.remove(channel.id);
   unawaited(rust.loadFiles(channelId: channel.id));
-  await core.until(() => core.files.containsKey(channel.id), const Duration(milliseconds: 400));
-  if (!context.mounted) return;
-  await Navigator.push(context, MaterialPageRoute<void>(builder: (_) => FilesScreen(channel)));
+  await openList(context, () => core.files.containsKey(channel.id), (_) => FilesScreen(channel));
 }
 
 /// The newest files in a channel. [openChannelFiles] opens it.
@@ -99,7 +98,7 @@ class const FilesScreen(final ChannelRow channel, {super.key}) extends StatefulW
   State<FilesScreen> createState() => _FilesScreenState();
 }
 
-class _FilesScreenState extends State<FilesScreen> {
+class _FilesScreenState extends State<FilesScreen> with Waits {
   String _filter = '';
 
   @override
@@ -116,7 +115,7 @@ class _FilesScreenState extends State<FilesScreen> {
           ),
           Expanded(
             child: switch (shown) {
-              _ when files == null => const Center(child: CircularProgressIndicator.adaptive()),
+              _ when files == null => waiting(),
               [] when _filter.isEmpty => const EmptyNote(
                 'Files shared in this channel will be listed here.',
               ),

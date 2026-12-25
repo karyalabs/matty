@@ -234,10 +234,10 @@ class FakeServer._(final HttpServer _http, final bool _log) {
   final _others = {'lunch': ('O', 'Lunch'), 'support': ('O', 'Support')};
   final _purposes = {'lunch': 'Who is eating where', 'support': 'Questions from customers'};
 
-  /// A channel's messages wait for this when it opens.
+  /// A channel's messages wait for this when it opens, and its pinned ones.
   Future<void>? messages;
 
-  /// A channel whose messages the server cannot give.
+  /// A channel whose messages and files the server cannot give.
   String broken = '';
 
   /// Whether it refuses pages of a channel's messages.
@@ -646,7 +646,7 @@ class FakeServer._(final HttpServer _http, final bool _log) {
     }
     final sent = await utf8.decodeStream(request);
     final body = sent.startsWith('{') || sent.startsWith('[') ? jsonDecode(sent) : null;
-    if (path.endsWith('/posts/unread')) await messages;
+    if (path.endsWith('/posts/unread') || path.endsWith('/pinned')) await messages;
     final (status, answer) = _route(request, path, body);
     if (_log) stdout.writeln('$status ${request.method} ${request.uri}');
     request.response
@@ -1027,6 +1027,9 @@ class FakeServer._(final HttpServer _http, final bool _log) {
           ),
         ),
       ),
+      ('POST', ['teams', 'team', 'files', 'search'])
+          when (body! as Map<String, Object?>)['terms'] == 'channel:$broken' =>
+        refused(501, 'none', 'Not now.'),
       ('POST', ['teams', 'team' || 'lab', 'files', 'search']) => () {
         final terms = ((body! as Map<String, Object?>)['terms']! as String).toLowerCase();
         final found = [
@@ -1170,6 +1173,11 @@ class FakeServer._(final HttpServer _http, final bool _log) {
         _tell('channel_converted', {'channel_id': id}, '');
         return (200, _channel(id));
       }(),
+      ('GET', ['channels', final id, 'pinned']) when id == broken => refused(
+        501,
+        'none',
+        'Not now.',
+      ),
       ('GET', ['channels', final id, 'pinned']) => (200, _list(_pinned(id))),
       ('GET', ['posts', _, 'thread']) when refusesReplies => refused(501, 'none', 'Not now.'),
       ('GET', ['posts', final id, 'thread']) when _posts.any((post) => post['id'] == id) => (

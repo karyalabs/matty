@@ -774,6 +774,19 @@ class MattyCore extends ChangeNotifier {
     if (!_disposed) removeListener(check);
   }
 
+  /// The same for what the server may refuse. Whether anything failed before it
+  /// was [ready].
+  Future<bool> refused(bool Function() ready, Duration limit) async {
+    var failed = false;
+    final hearing = failures.stream.listen((_) {
+      failed = true;
+      look();
+    });
+    await until(() => failed || ready(), limit);
+    unawaited(hearing.cancel());
+    return failed && !ready();
+  }
+
   /// Has [until] check again.
   void look() => notifyListeners();
 

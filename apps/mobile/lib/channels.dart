@@ -13,17 +13,12 @@ import 'parts.dart';
 import 'src/rust/api/actions.dart' as rust;
 import 'src/rust/api/rows.dart';
 
-/// How long a list may take before its screen opens without it.
-const _patience = Duration(milliseconds: 400);
-
 /// Opens the list of the team's channels, once they are there or it takes too long.
 Future<void> openBrowse(BuildContext context) async {
   final core = Core.read(context);
   core.directory = null;
   unawaited(rust.browseChannels());
-  await core.until(() => core.directory != null, _patience);
-  if (!context.mounted) return;
-  await Navigator.push(context, MaterialPageRoute<void>(builder: (_) => const BrowseScreen()));
+  await openList(context, () => core.directory != null, (_) => const BrowseScreen());
 }
 
 /// The team's channels, to join or open. [openBrowse] opens it.
@@ -601,9 +596,11 @@ class _EditChannelScreenState extends State<EditChannelScreen> {
 Future<void> _openMembers(BuildContext context, ChannelRow channel) async {
   final core = Core.read(context);
   unawaited(rust.loadMembers(channelId: channel.id));
-  await core.until(() => core.members.containsKey(channel.id), _patience);
-  if (!context.mounted) return;
-  await Navigator.push(context, MaterialPageRoute<void>(builder: (_) => MembersScreen(channel)));
+  await openList(
+    context,
+    () => core.members.containsKey(channel.id),
+    (_) => MembersScreen(channel),
+  );
 }
 
 /// Everyone in a channel.
@@ -619,11 +616,10 @@ class _MembersScreenState extends State<MembersScreen> with Waits {
     final core = Core.read(context);
     core.addable.remove(widget.channel.id);
     unawaited(rust.findAddable(channelId: widget.channel.id));
-    await core.until(() => core.addable.containsKey(widget.channel.id), _patience);
-    if (!mounted) return;
-    await Navigator.push(
+    await openList(
       context,
-      MaterialPageRoute<void>(builder: (_) => AddPeopleScreen(widget.channel)),
+      () => core.addable.containsKey(widget.channel.id),
+      (_) => AddPeopleScreen(widget.channel),
     );
   }
 
