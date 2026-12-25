@@ -8237,7 +8237,8 @@ impl MainWindow {
     }
 
     /// Shows the reminders whose time came (#1700). While notifications
-    /// wait, so do these, rather than being lost.
+    /// wait or the screen is shared, so do these, rather than being lost:
+    /// screen sharing mode would hide their text, which is all they hold.
     fn fire_memos(&mut self, cx: &mut Context<Self>) {
         let now = channel::now_ms();
         let due: Vec<Memo> = settings::get(cx)
@@ -8246,7 +8247,7 @@ impl MainWindow {
             .filter(|memo| memo.due_ms <= now)
             .cloned()
             .collect();
-        if due.is_empty() || self.holds_back(cx) {
+        if due.is_empty() || self.holding_notifications(cx) || user_notes::sharing(cx) {
             return;
         }
         // A repeating one comes back at its next time (#1741).
@@ -8293,11 +8294,7 @@ impl MainWindow {
             self.show_notice(
                 format!("memo-due.{now}.{index}"),
                 Notice::new(title)
-                    .description(if user_notes::sharing(cx) {
-                        String::new()
-                    } else {
-                        memo.text
-                    })
+                    .description(memo.text)
                     .action(t!("memo-snooze"), snooze)
                     .cancel(if open.is_some() {
                         t!("memo-open-channel")
