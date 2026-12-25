@@ -3451,9 +3451,9 @@ impl RightPaneView {
     }
 
     /// A post's avatar, with the author's presence dot when the author is
-    /// a known person (#135) and the user didn't turn it off, and in the author's profile card when their
-    /// profile is: resting on it opens the card, a click pins it, as in
-    /// the channel.
+    /// a known person (#135) and the user didn't turn it off, and in the
+    /// author's profile card when their profile is: resting on it opens
+    /// the card, a click pins it, as in the channel.
     fn avatar(
         view: &gpui_kit::WeakEntity<Self>,
         id: &str,

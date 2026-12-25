@@ -5,7 +5,6 @@
 //! are [`crate::post_row`]'s.
 
 use std::ops::DerefMut;
-use std::rc::Rc;
 use std::sync::Arc;
 
 use gpui_icons::LucideIcon;
@@ -3640,8 +3639,8 @@ pub(crate) fn heard<V: gpui_kit::EventEmitter<E>, E: 'static, T: 'static>(
     view: &Entity<V>,
     cx: &mut App,
     keep: impl Fn(&E) -> Option<T> + 'static,
-) -> Rc<std::cell::RefCell<Vec<T>>> {
-    let events = Rc::new(std::cell::RefCell::new(Vec::new()));
+) -> std::rc::Rc<std::cell::RefCell<Vec<T>>> {
+    let events = std::rc::Rc::new(std::cell::RefCell::new(Vec::new()));
     let kept = events.clone();
     cx.subscribe(view, move |_, event: &E, _| {
         kept.borrow_mut().extend(keep(event))
