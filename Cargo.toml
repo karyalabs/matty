@@ -168,6 +168,7 @@ png = { opt-level = 1 }
 fdeflate = { opt-level = 1 }
 simd-adler32 = { opt-level = 1 }
 crc32fast = { opt-level = 1 }
+fast_image_resize = { opt-level = 1 }
 harfrust = { opt-level = 3 }
 cosmic-text = { opt-level = 3 }
 # Coloring code has a time limit, set for a release build.

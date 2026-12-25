@@ -50,6 +50,8 @@ gpuicn = { workspace = true, features = ["syntect"] }
 syntect = { version = "5.3", default-features = false, features = ["regex-onig"] }
 # For the limit code_colors.rs sets. It builds Oniguruma from source.
 onig_sys = { version = "69.9", default-features = false }
+# Scales pictures down about ten times as fast as `image`.
+fast_image_resize = { version = "5.5", default-features = false, features = ["only_u8x4"] }
 matty-spell.workspace = true
 tracing-appender.workspace = true
 sys-locale.workspace = true
