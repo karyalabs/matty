@@ -682,6 +682,21 @@ void main() {
     await tester.tap(find.text(secondHost));
     await waitFor(tester, () => core.me?.server == secondHost && shows('Bench'));
 
+    // A link to the other opens there.
+    core.showTeam('team');
+    await waitFor(tester, () => shows('Design'));
+    server.say('bea', 'design', 'It is [over there](${first.address}/example/channels/hiring).');
+    await tester.tap(find.text('Design'));
+    await waitFor(tester, () => find.textContaining('over there').evaluate().isNotEmpty);
+    await tester.tapOnText(find.textRange.ofSubstring('over there'));
+    await waitFor(tester, () => core.me?.server == firstHost && shows('Message Hiring'));
+    await tester.pageBack();
+    await tester.pumpAndSettle();
+    unawaited(core.show(secondOne));
+    await waitFor(tester, () => core.me?.server == secondHost && core.loaded);
+    core.showTeam('lab');
+    await waitFor(tester, () => shows('Bench'));
+
     // The one shown opens again.
     core.dispose();
     await start(tester);
@@ -695,6 +710,19 @@ void main() {
     expect(find.widgetWithText(TextField, server.address), findsOneWidget);
     await tester.tap(find.text('Go to $firstHost'));
     await waitFor(tester, () => core.me?.server == firstHost && shows('Town Square'));
+
+    // Nor does a link to that one: it opens after signing in again.
+    first.say('bea', 'design', 'Or [the other](${server.linkTo('note60')}).');
+    await tester.tap(find.text('Design'));
+    await waitFor(tester, () => find.textContaining('the other').evaluate().isNotEmpty);
+    await tester.tapOnText(find.textRange.ofSubstring('the other'));
+    await tester.pumpAndSettle();
+    expect(find.byType(ServerScreen), findsOneWidget);
+    await tester.pageBack();
+    await tester.pumpAndSettle();
+    expect(find.byType(Conversation), findsOneWidget);
+    await tester.pageBack();
+    await tester.pumpAndSettle();
     await tester.tap(find.text('You'));
     await tester.pumpAndSettle();
     await tester.tap(find.text('Server'));

@@ -3,6 +3,7 @@ import 'dart:async';
 import 'package:material_ui/material_ui.dart';
 import 'package:url_launcher/url_launcher.dart';
 
+import 'accounts.dart';
 import 'conversation.dart';
 import 'core.dart';
 import 'dates.dart';
@@ -10,12 +11,20 @@ import 'files.dart';
 import 'lists.dart';
 import 'message.dart';
 import 'parts.dart';
+import 'servers.dart';
+import 'src/rust/api/account.dart';
 import 'src/rust/api/actions.dart' as rust;
 import 'src/rust/api/rows.dart';
 
-/// Goes where a link leads: to a message, a channel or a person here, or else
-/// to the browser. Asks first when its text names another site.
-Future<void> followLink(BuildContext context, String url, {required Disguise? disguise}) async {
+/// Goes where a link leads: to a message, a channel or a person here or on
+/// another server the user has, or else to the browser. Asks first when its
+/// text names another site.
+Future<void> followLink(
+  BuildContext context,
+  String url, {
+  required Disguise? disguise,
+  bool elsewhere = true,
+}) async {
   if (disguise case Disguise(:final shown, :final real)) {
     final sure = await confirm(
       context,
@@ -30,6 +39,14 @@ Future<void> followLink(BuildContext context, String url, {required Disguise? di
     case LinkStep_Nothing():
       break;
     case LinkStep_Outside():
+      final accounts = Core.read(context).accounts;
+      for (final account in accounts.all) {
+        if (elsewhere &&
+            account != accounts.current &&
+            opensOn(url: url, account: account.account)) {
+          return _followOn(Navigator.of(context), account, url);
+        }
+      }
       if (Uri.tryParse(url) case final uri?) {
         await launchUrl(uri, mode: .externalApplication);
       }
@@ -47,6 +64,19 @@ Future<void> followLink(BuildContext context, String url, {required Disguise? di
       await linked.cancel();
       if (core.workspace == workspace && context.mounted) await _go(context, place);
   }
+}
+
+/// Shows another account and follows the link there, once its teams are known.
+Future<void> _followOn(NavigatorState navigator, SavedAccount account, String url) async {
+  final core = Core.read(navigator.context);
+  if (!account.expired) navigator.popUntil((route) => route.isFirst);
+  await openServer(navigator.context, account);
+  bool left() => core.accounts.open != account.key;
+  if (left()) return;
+  await core.until(() => core.teams.isNotEmpty || left(), const Duration(seconds: 15));
+  if (left() || !navigator.mounted) return;
+  if (core.teams.isEmpty) return _go(navigator.context, null);
+  await followLink(navigator.context, url, disguise: null, elsewhere: false);
 }
 
 Future<void> _go(BuildContext context, LinkPlace? place) async {

@@ -142,6 +142,13 @@ pub fn account_info(account: String) -> Option<AccountInfo> {
     account::info(&account)
 }
 
+/// Whether a link leads to a message, a channel or a person on an account's
+/// server.
+#[flutter_rust_bridge::frb(sync)]
+pub fn opens_on(url: String, account: String) -> bool {
+    account::opens_on(&url, &account)
+}
+
 /// Ends an account's session on its server, also when that was done before.
 /// False when the server did not answer, so it may go on.
 pub async fn end_session(account: String) -> bool {

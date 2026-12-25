@@ -62,6 +62,11 @@ Future<SignInAnswer> finishBrowser({
 AccountInfo? accountInfo({required String account}) =>
     RustLib.instance.api.crateApiAccountAccountInfo(account: account);
 
+/// Whether a link leads to a message, a channel or a person on an account's
+/// server.
+bool opensOn({required String url, required String account}) =>
+    RustLib.instance.api.crateApiAccountOpensOn(url: url, account: account);
+
 /// Ends an account's session on its server, also when that was done before.
 /// False when the server did not answer, so it may go on.
 Future<bool> endSession({required String account}) =>

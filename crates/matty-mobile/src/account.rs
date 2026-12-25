@@ -38,6 +38,13 @@ pub fn info(account: &str) -> Option<AccountInfo> {
     })
 }
 
+/// Whether a link leads to a message, a channel or a person on an account's
+/// server.
+pub fn opens_on(url: &str, account: &str) -> bool {
+    serde_json::from_str::<Account>(account)
+        .is_ok_and(|account| matty_sync::links::opens_on(url, &account.server))
+}
+
 /// Ends an account's session on its server. False when the server did not
 /// answer, so it may go on.
 pub async fn end_session(account: &str) -> bool {
