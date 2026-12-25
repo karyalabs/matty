@@ -8,13 +8,13 @@ use gpui_kit::InteractiveElement as _;
 use gpui_kit::base::h_flex;
 use gpui_kit::prelude::FluentBuilder as _;
 use gpui_kit::{
-    App, AppContext as _, Context, Entity, EventEmitter, IntoElement, ParentElement as _,
-    SharedString, Styled as _, Subscription, Window, div,
+    App, Context, Entity, EventEmitter, IntoElement, ParentElement as _, SharedString, Styled as _,
+    Subscription, Window, div,
 };
 
 use crate::palette::CommandList;
 use crate::sidebar::{ChannelKind, Presence, SidebarModel};
-use crate::style::{self, TypeStyleExt as _, id, muted_icon, row};
+use crate::style::{self, id, muted_icon, row};
 use crate::t;
 use crate::ui::{
     badge::Badge,
