@@ -158,6 +158,19 @@ class ActivityRow {
   /// It is in a thread the user follows.
   final bool inThread;
 
+  /// When the user wants to see it again, in milliseconds since 1970, while
+  /// that is still to come.
+  final PlatformInt64? snoozedUntil;
+
+  /// When the user pinned its thread to the top.
+  final PlatformInt64? pinnedAt;
+
+  /// The user saved it and marked it as done.
+  final bool done;
+
+  /// The user's private note on it, if it is saved.
+  final String note;
+
   /// Files go with it.
   final bool hasFiles;
 
@@ -186,6 +199,10 @@ class ActivityRow {
     required this.at,
     required this.unread,
     required this.inThread,
+    this.snoozedUntil,
+    this.pinnedAt,
+    required this.done,
+    required this.note,
     required this.hasFiles,
     required this.hasLinks,
     this.priority,
@@ -208,6 +225,10 @@ class ActivityRow {
       at.hashCode ^
       unread.hashCode ^
       inThread.hashCode ^
+      snoozedUntil.hashCode ^
+      pinnedAt.hashCode ^
+      done.hashCode ^
+      note.hashCode ^
       hasFiles.hashCode ^
       hasLinks.hashCode ^
       priority.hashCode ^
@@ -232,6 +253,10 @@ class ActivityRow {
           at == other.at &&
           unread == other.unread &&
           inThread == other.inThread &&
+          snoozedUntil == other.snoozedUntil &&
+          pinnedAt == other.pinnedAt &&
+          done == other.done &&
+          note == other.note &&
           hasFiles == other.hasFiles &&
           hasLinks == other.hasLinks &&
           priority == other.priority &&

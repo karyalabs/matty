@@ -761,12 +761,12 @@ class _SpanTextState extends State<SpanText> {
   }
 }
 
-/// Asks when the server should remind the user of a message.
-Future<void> remind(BuildContext context, String postId) async {
+/// Asks for a moment later today, tomorrow or another day.
+Future<DateTime?> pickLater(BuildContext context, {required String title}) {
   final now = DateTime.now();
-  final at = await pickMoment(
+  return pickMoment(
     context,
-    title: 'Remind me',
+    title: title,
     choices: [
       (now.add(const Duration(minutes: 30)), 'In 30 minutes'),
       (now.add(const Duration(hours: 1)), 'In 1 hour'),
@@ -777,6 +777,11 @@ Future<void> remind(BuildContext context, String postId) async {
       ),
     ],
   );
+}
+
+/// Asks when the server should remind the user of a message.
+Future<void> remind(BuildContext context, String postId) async {
+  final at = await pickLater(context, title: 'Remind me');
   if (at == null) return;
   rust.remindMe(postId: postId, at: at.millisecondsSinceEpoch ~/ 1000);
 }

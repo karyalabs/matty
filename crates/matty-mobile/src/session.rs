@@ -43,6 +43,7 @@ use matty_sync::{
 };
 
 use crate::account::{self, Account};
+use crate::api::choices::{Aside, Noted};
 use crate::api::commands::{CommandRow, SendStep};
 use crate::api::integrations::{Choice, ChoiceSource, Filled, FormProblem};
 use crate::api::rows::{
@@ -1960,9 +1961,9 @@ impl State {
                             .next()
                             .and_then(|p| NameFormat::from_server(&p.value)),
                     );
-                    let (hidden, ends) = self.choices.know(&preferences);
-                    rows |= hidden;
-                    home |= hidden || ends;
+                    if self.choices.know(&preferences) {
+                        (home, rows, saved_list) = (true, true, true);
+                    }
                     self.display.account = Some(preferences);
                     display = true;
                     names |= self.names.settle();
@@ -2733,7 +2734,7 @@ impl State {
             }
         }
         self.read_seen();
-        self.end_mutes();
+        activity |= self.keep_time();
         events.extend(self.typing());
         if connection {
             events.push(CoreEvent::Connection {
@@ -3108,7 +3109,7 @@ impl State {
             Arc::default()
         };
         for post in self.mentions.posts.clone().iter() {
-            if self.wrote(post) || post.delete_at != 0 {
+            if self.wrote(post) || post.delete_at != 0 || self.choices.mention_done(&post.id) {
                 continue;
             }
             let thread = followed.iter().find(|thread| thread.id == post.root_id);
@@ -3117,10 +3118,13 @@ impl State {
             };
             let read_until = thread.map_or(channel.last_viewed_at, |t| t.last_viewed_at);
             let unread = post.create_at > read_until;
-            mentions += i32::from(unread);
+            let away = self.choices.away_until(Aside::Mention, &post.id);
+            mentions += i32::from(unread && away.is_none());
             mentioned.insert(post.id.clone());
             let channel = self.channel_row(&channel);
-            rows.push(self.activity_row(ActivityKind::Mention, post, channel, unread));
+            let mut row = self.activity_row(ActivityKind::Mention, post, channel, unread);
+            row.snoozed_until = away;
+            rows.push(row);
         }
         let find = |posts: &Arc<[Post]>, is: &dyn Fn(&Post) -> bool| {
             posts.iter().find(|post| is(post)).cloned()
@@ -3149,6 +3153,8 @@ impl State {
             row.root_id = thread.id.clone();
             row.in_thread = true;
             row.at = thread.last_reply_at;
+            row.snoozed_until = self.choices.away_until(Aside::Thread, &thread.id);
+            row.pinned_at = self.choices.pinned_at(&thread.id);
             rows.push(row);
         }
         rows.sort_by_key(|row| std::cmp::Reverse(row.at));
@@ -3688,6 +3694,10 @@ impl State {
             mine: self.wrote(post),
             at: post.create_at,
             unread,
+            snoozed_until: None,
+            pinned_at: None,
+            done: self.choices.saved_done(&post.id),
+            note: self.choices.note(Noted::Saved, &post.id),
             has_files: !post.file_ids.is_empty(),
             has_links: !matty_markdown::web_links(&matty_markdown::parse(&post.message)).is_empty(),
             priority: self.shown_marks(post.metadata.priority.as_ref()),

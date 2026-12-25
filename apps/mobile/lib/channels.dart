@@ -11,9 +11,11 @@ import 'dates.dart';
 import 'form.dart';
 import 'lists.dart';
 import 'message.dart';
+import 'notes.dart';
 import 'parts.dart';
 import 'sections.dart';
 import 'src/rust/api/actions.dart' as rust;
+import 'src/rust/api/choices.dart' as choices;
 import 'src/rust/api/rows.dart';
 import 'src/rust/api/search.dart';
 
@@ -449,6 +451,17 @@ class const ChannelDetails(final ChannelRow channel, {super.key}) extends Statel
             count: about?.pinned ?? 0,
             onTap: () => openPinned(context, row),
           ),
+          if (row.kind != .direct)
+            _More(
+              icon: LucideIcons.stickyNote,
+              title: 'Private note',
+              about: switch (choices.noteOn(what: .channel, id: row.id)) {
+                '' => 'Only you see it',
+                final note => note,
+              },
+              onTap: () =>
+                  openNote(context, .channel, row.id, hint: 'Who to ask, where to find things'),
+            ),
           if (about?.bookmarks case final bookmarks?
               when bookmarks.canAdd || bookmarks.rows.isNotEmpty)
             _More(

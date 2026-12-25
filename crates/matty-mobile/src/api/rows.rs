@@ -1118,6 +1118,15 @@ pub struct ActivityRow {
     pub unread: bool,
     /// It is in a thread the user follows.
     pub in_thread: bool,
+    /// When the user wants to see it again, in milliseconds since 1970, while
+    /// that is still to come.
+    pub snoozed_until: Option<i64>,
+    /// When the user pinned its thread to the top.
+    pub pinned_at: Option<i64>,
+    /// The user saved it and marked it as done.
+    pub done: bool,
+    /// The user's private note on it, if it is saved.
+    pub note: String,
     /// Files go with it.
     pub has_files: bool,
     /// Its text links to a web page.

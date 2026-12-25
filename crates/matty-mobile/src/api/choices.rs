@@ -1,0 +1,97 @@
+//! What the user puts aside, marks done and writes for themselves only. It
+//! follows them to every Matty they use.
+
+use flutter_rust_bridge::frb;
+
+use crate::session::session;
+
+/// What can be put aside for a while.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum Aside {
+    /// A thread, by its first message.
+    Thread,
+    /// A mention, by its message.
+    Mention,
+}
+
+/// What a private note is about.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum Noted {
+    /// A person.
+    Person,
+    /// A channel.
+    Channel,
+    /// A saved message.
+    Saved,
+}
+
+/// Text the user keeps to send again.
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub struct Reply {
+    /// What names it.
+    pub slot: i64,
+    /// The name the user gave it, or empty.
+    pub name: String,
+    /// That name, or how its text begins.
+    pub title: String,
+    /// What it says, with `{name}`, `{channel}` and `{date}` where those go.
+    pub text: String,
+    /// What it says with those filled in.
+    pub filled: String,
+}
+
+/// Puts a thread or a mention aside until a moment in milliseconds since 1970,
+/// or brings it back.
+pub fn snooze(what: Aside, id: String, until: Option<i64>) {
+    session().snooze(what, &id, until);
+}
+
+/// Keeps a thread at the top of the list, or no longer.
+pub fn pin_thread(root_id: String, pin: bool) {
+    session().pin_thread(&root_id, pin);
+}
+
+/// Takes a mention off Activity, or puts it back.
+pub fn finish_mention(post_id: String, done: bool) {
+    session().finish_mention(&post_id, done);
+}
+
+/// Marks a saved message as done, or as still to do.
+pub fn finish_saved(post_id: String, done: bool) {
+    session().finish_saved(&post_id, done);
+}
+
+/// The user's private note, or nothing.
+#[frb(sync)]
+pub fn note_on(what: Noted, id: String) -> String {
+    session().note(what, &id)
+}
+
+/// Changes that note. Empty, there is none.
+pub fn set_note(what: Noted, id: String, note: String) {
+    session().set_note(what, &id, &note);
+}
+
+/// The longest a note can be, in characters.
+#[frb(sync)]
+pub fn longest_note() -> u32 {
+    matty_sync::choices::NOTE_MAX as u32
+}
+
+/// The user's saved replies, oldest first, for a message in a channel or a
+/// thread there. `date` is today, as the phone writes it.
+#[frb(sync)]
+pub fn saved_replies(channel_id: String, root_id: String, date: String) -> Vec<Reply> {
+    session().replies(&channel_id, &root_id, &date)
+}
+
+/// Keeps a reply, a new one without `slot`. Says why when it cannot.
+#[frb(sync)]
+pub fn save_reply(slot: Option<i64>, name: String, text: String) -> Option<String> {
+    session().save_reply(slot, &name, &text)
+}
+
+/// Deletes a reply.
+pub fn delete_reply(slot: i64) {
+    session().delete_reply(slot);
+}

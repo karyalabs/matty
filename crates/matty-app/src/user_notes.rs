@@ -19,6 +19,10 @@ use gpui_kit::{
     SharedString, Styled as _, Window, div,
 };
 use matty_api::models::Preference;
+pub use matty_sync::choices::{
+    CHANNEL_NOTES as CHANNEL_CATEGORY, NOTE_MAX, PERSON_NOTES as CATEGORY,
+    SAVED_NOTES as SAVED_CATEGORY, one_line as clean,
+};
 
 use crate::fields::{focus_once, save_on_enter};
 use crate::people_lists::Save;
@@ -30,12 +34,6 @@ use crate::ui::{
     theme::UiTheme,
 };
 
-/// The preference category that holds the notes.
-pub const CATEGORY: &str = "matty_user_notes";
-
-/// The preference category that holds the notes on channels.
-pub const CHANNEL_CATEGORY: &str = "matty_channel_notes";
-
 /// How a channel's note is keyed among the notes, apart from people's.
 const CHANNEL_PREFIX: &str = "channel:";
 
@@ -43,9 +41,6 @@ const CHANNEL_PREFIX: &str = "channel:";
 pub fn channel_key(channel_id: &str) -> String {
     format!("{CHANNEL_PREFIX}{channel_id}")
 }
-
-/// The preference category that holds the notes on saved messages.
-pub const SAVED_CATEGORY: &str = "matty_saved_notes";
 
 /// How a saved message's note is keyed among the notes.
 const SAVED_PREFIX: &str = "saved:";
@@ -350,9 +345,6 @@ fn split(key: &str) -> (Kind, &'static str, &str) {
         .unwrap_or((Kind::Person, CATEGORY, key))
 }
 
-/// At most this many characters in a note.
-pub const NOTE_MAX: usize = 300;
-
 /// Opens the note editor for a person, given their id and name.
 pub type Edit = Rc<dyn Fn(SharedString, SharedString, &mut Window, &mut App)>;
 
@@ -397,12 +389,6 @@ pub fn from_preferences(preferences: &[Preference]) -> HashMap<String, String> {
 pub fn preference(key: &str, note: &str) -> Preference {
     let (_, category, name) = split(key);
     crate::people_lists::preference(category, name, note)
-}
-
-/// One line, trimmed, at most [`NOTE_MAX`] characters.
-pub fn clean(note: &str) -> String {
-    let line = note.split_whitespace().collect::<Vec<_>>().join(" ");
-    line.chars().take(NOTE_MAX).collect()
 }
 
 pub fn load(preferences: &[Preference], cx: &mut App) {
