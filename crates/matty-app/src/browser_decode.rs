@@ -192,20 +192,11 @@ fn answered(event: web_sys::MessageEvent) {
     };
     let result = match get("error").as_string() {
         Some(error) => Err(error),
-        None => {
-            let width = get("width").as_f64().unwrap_or(0.) as u32;
-            let height = get("height").as_f64().unwrap_or(0.) as u32;
-            let bgra = js_sys::Uint8Array::new(&get("pixels")).to_vec();
-            if width == 0 || height == 0 || bgra.len() != (width * height * 4) as usize {
-                Err("the decoder sent back no pixels".into()) // i18n-ignore: a log message
-            } else {
-                Ok(Decoded {
-                    width,
-                    height,
-                    bgra,
-                })
-            }
-        }
+        None => Ok(Decoded {
+            width: get("width").as_f64().unwrap_or(0.) as u32,
+            height: get("height").as_f64().unwrap_or(0.) as u32,
+            bgra: js_sys::Uint8Array::new(&get("pixels")).to_vec(),
+        }),
     };
     let _ = reply.try_send(result);
 }
