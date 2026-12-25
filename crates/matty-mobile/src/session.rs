@@ -2128,13 +2128,13 @@ impl State {
         }
         let mut seen = HashSet::new();
         listed.retain(|s| !s.channels.is_empty() && seen.insert(s.id.clone()));
-        let mut messages: Vec<ChannelRow> = listed
+        let mut direct: Vec<&SidebarChannel> = listed
             .iter()
             .flat_map(|section| &section.channels)
             .filter(|channel| matches!(channel.kind.as_str(), "D" | "G"))
-            .map(|channel| self.channel_row(channel))
             .collect();
-        messages.sort_by_key(|row| std::cmp::Reverse(row.last_post_at));
+        direct.sort_by_key(|channel| std::cmp::Reverse(channel.active_at));
+        let messages = direct.iter().map(|c| self.channel_row(c)).collect();
         let sections = listed
             .iter()
             .filter(|section| section.kind != "direct_messages")
@@ -2734,7 +2734,8 @@ impl State {
             unread: channel.unreads.messages > 0 && !channel.muted,
             mentions: channel.unreads.mentions as i32,
             muted: channel.muted,
-            last_post_at: channel.last_post_at,
+            // The time of the message under it, not of a reply in a thread.
+            last_post_at: channel.last_post_at.min(channel.active_at),
             user_id: channel.dm_user_id.clone(),
             presence: channel
                 .dm_user

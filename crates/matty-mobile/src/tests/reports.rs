@@ -87,22 +87,38 @@ fn mentions_from_while_the_phone_was_away_are_looked_for() {
 }
 
 #[test]
-fn sections_are_in_the_desktops_order() {
+fn sections_and_direct_messages_are_in_the_desktops_order() {
     let _app = settled();
     let team_id = session().team();
     let shared = |id: &str, active_at| channel(id, "O", 0, active_at);
     let three = || vec![shared("Zoo", 2), shared("Ant", 1), shared("bee", 3)];
-    let (sections, _) = home(session().apply(ChangeSet::Sidebar {
+    let (sections, messages) = home(session().apply(ChangeSet::Sidebar {
         team_id,
         sections: Arc::new([
             section("channels", "", three()),
             section("custom", "alpha", three()),
             section("custom", "recent", three()),
             section("custom", "manual", three()),
+            section(
+                "direct_messages",
+                "",
+                vec![
+                    // Its newest message is a reply in a thread.
+                    channel("replied", "D", 9, 1),
+                    channel("written", "D", 5, 5),
+                    channel("started", "D", 0, 7),
+                ],
+            ),
         ]),
     }));
     assert_eq!(
         sections,
         ["Ant bee Zoo", "Ant bee Zoo", "bee Zoo Ant", "Zoo Ant bee"]
     );
+    let messages: Vec<_> = messages
+        .iter()
+        .map(|row| (row.name.as_str(), row.last_post_at))
+        .collect();
+    // With the time of the message that shows.
+    assert_eq!(messages, [("started", 0), ("written", 5), ("replied", 1)]);
 }
