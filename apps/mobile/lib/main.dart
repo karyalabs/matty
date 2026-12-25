@@ -42,7 +42,9 @@ class _MattyAppState extends State<MattyApp> {
       ..addListener(_openForm);
     // The phone closes connections while the app is away.
     _lifecycle = AppLifecycleListener(
+      onHide: () => _core.visible = false,
       onShow: () {
+        _core.visible = true;
         rust.resumed();
         _notifications?.resumed();
       },

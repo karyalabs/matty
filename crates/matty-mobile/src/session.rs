@@ -243,6 +243,8 @@ fn open(
             threads: HashMap::new(),
             older_replies: HashMap::new(),
             read_until: HashMap::new(),
+            read_to: HashMap::new(),
+            seen: None,
             mentions: Arc::default(),
             followed: Followed::default(),
             custom_emoji: HashMap::new(),
@@ -428,10 +430,12 @@ impl Session {
             let mut state = lock(&self.state);
             let channel = state.channel(&channel_id);
             let mine = channel.is_some();
+            let newest = channel.map_or(0, |channel| channel.last_post_at);
             let read_until = channel
                 .filter(|channel| channel.unreads.messages > 0)
                 .map_or(ALL_READ, |channel| channel.last_viewed_at);
             state.read_until.insert(channel_id.clone(), read_until);
+            state.read_to.insert(channel_id.clone(), newest);
             mine
         };
         self.send(Command::OpenChannel {
@@ -455,17 +459,16 @@ impl Session {
     }
 
     pub fn open_thread(&self, root_id: String) {
-        self.send(Command::OpenThread {
-            root_id: root_id.clone(),
-        });
-        let state = lock(&self.state);
-        let summary = state.followed.threads.iter().find(|t| t.id == root_id);
-        if summary.is_some_and(|thread| thread.unread_replies > 0) {
-            self.send(Command::ReadThread {
-                team_id: state.team.clone(),
-                root_id,
-            });
-        }
+        lock(&self.state).read_to.remove(&root_id);
+        self.send(Command::OpenThread { root_id });
+    }
+
+    /// The conversation the user looks at from now on, if any: a channel, or
+    /// the thread that a message starts there.
+    pub fn look_at(&self, place: Option<(String, String)>) {
+        let mut state = lock(&self.state);
+        state.seen = place;
+        state.read_seen();
     }
 
     pub fn close_thread(&self, root_id: String) {
@@ -538,8 +541,18 @@ impl Session {
 
     pub fn mark_unread(&self, post_id: String) {
         {
-            // The "New messages" line moves above it.
             let mut state = lock(&self.state);
+            // It stays unread while the user is still there.
+            let open = state.posts.values().chain(state.threads.values());
+            let place = open
+                .flat_map(|posts| posts.iter())
+                .find(|post| post.id == post_id)
+                .map(|post| match post.root_id.as_str() {
+                    "" => post.channel_id.clone(),
+                    root_id => root_id.to_owned(),
+                });
+            state.read_to.extend(place.map(|id| (id, ALL_READ)));
+            // The "New messages" line moves above it.
             let post = state.posts.values().flat_map(|posts| posts.iter());
             let found = post.clone().find(|post| post.id == post_id).cloned();
             if let Some(post) = found {
@@ -1160,6 +1173,11 @@ struct State {
     older_replies: HashMap<String, bool>,
     /// Where each open channel's "New messages" line goes.
     read_until: HashMap<String, i64>,
+    /// Up to when each open channel or thread was read on this visit, or
+    /// `ALL_READ` once the user marked it unread.
+    read_to: HashMap<String, i64>,
+    /// The channel on screen, or the thread that a message starts there.
+    seen: Option<(String, String)>,
     /// The open team's messages that mention the user, newest first.
     mentions: Arc<[Post]>,
     followed: Followed,
@@ -1203,6 +1221,40 @@ impl State {
 
     fn channel(&self, id: &str) -> Option<&SidebarChannel> {
         self.channels().find(|channel| channel.id == id)
+    }
+
+    /// Reads what is new in the conversation on screen. Only when something came
+    /// since the last time: one marked unread on another device stays so.
+    fn read_seen(&mut self) {
+        let Some((channel_id, root_id)) = self.seen.clone() else {
+            return;
+        };
+        let (id, newest, command) = if root_id.is_empty() {
+            let channel = self.channel(&channel_id);
+            let unread = channel.filter(|channel| channel.unreads.is_unread());
+            let Some(channel) = unread.filter(|_| !self.away.contains(&channel_id)) else {
+                return;
+            };
+            let view = Command::ViewChannel {
+                channel_id: channel_id.clone(),
+                prev_channel_id: String::new(),
+            };
+            (channel_id, channel.last_post_at, view)
+        } else {
+            let listed = self.followed.threads.iter().find(|t| t.id == root_id);
+            let Some(thread) = listed.filter(|thread| thread.unread_replies > 0) else {
+                return;
+            };
+            let read = Command::ReadThread {
+                team_id: self.team.clone(),
+                root_id: root_id.clone(),
+            };
+            (root_id, thread.last_reply_at, read)
+        };
+        if self.read_to.get(&id).is_none_or(|read| newest > *read) {
+            self.read_to.insert(id, newest);
+            self.sync.send(command);
+        }
     }
 
     /// Makes `team_id` the open team and asks for its Activity.
@@ -1947,6 +1999,7 @@ impl State {
                 _ => {}
             }
         }
+        self.read_seen();
         events.extend(self.typing());
         if connection {
             events.push(CoreEvent::Connection {

@@ -943,8 +943,8 @@ class FakeServer._(final HttpServer _http, final bool _log) {
             {
               'channel_id': id,
               'user_id': 'ada',
-              'msg_count': id == 'design' ? 0 : 1 << 20,
-              'msg_count_root': id == 'design' ? 0 : 1 << 20,
+              'msg_count': id == 'design' ? _designRead : 1 << 20,
+              'msg_count_root': id == 'design' ? _designRead : 1 << 20,
               'last_viewed_at': id == 'design' ? 1 : DateTime.now().millisecondsSinceEpoch,
               'notify_props': notify(id),
             },
@@ -1243,6 +1243,17 @@ class FakeServer._(final HttpServer _http, final bool _log) {
       ),
       ('POST', ['actions', 'dialogs', 'submit']) => (200, _submit(body! as Map<String, Object?>)),
       ('POST', ['actions', 'dialogs', 'lookup']) => (200, _clusters(body! as Map<String, Object?>)),
+      ('POST', ['channels', 'members', 'me', 'view']) => () {
+        read.add((body! as Map<String, Object?>)['channel_id']! as String);
+        if (read.last == 'design') {
+          _designRead = _posts.where((post) => post['channel_id'] == 'design').length;
+        }
+        return (200, done);
+      }(),
+      ('PUT', ['users', 'me', 'teams', _, 'threads', final id, 'read', _]) => () {
+        read.add(id);
+        return (200, done);
+      }(),
       ('POST' || 'PUT' || 'DELETE', _) => (200, done),
       _ => refused(404, 'none', 'Nothing here.'),
     };
@@ -1252,6 +1263,29 @@ class FakeServer._(final HttpServer _http, final bool _log) {
   static final generated = base64Decode(
     'iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAAAAAA6fptVAAAACklEQVR42mM4AQAAygDJNEIn8wAAAABJRU5ErkJggg==',
   );
+
+  /// The channels and threads Ada read, by id, in order.
+  final read = <String>[];
+
+  /// How many messages of Design she has read. Every other channel is.
+  int _designRead = 0;
+
+  /// Tells Ada of the replies she has not read in a thread she follows.
+  void follow(String root, {required int unread}) {
+    final post = _posts.firstWhere((post) => post['id'] == root);
+    final at = _byTime(_posts.where((post) => post['root_id'] == root)).last['create_at'];
+    _tell('thread_updated', {
+      'thread': jsonEncode({
+        'id': root,
+        'reply_count': 1,
+        'last_reply_at': at,
+        'last_viewed_at': 1,
+        'unread_replies': unread,
+        'participants': [_user('bea')],
+        'post': post,
+      }),
+    }, post['channel_id']! as String);
+  }
 
   /// How many threads Ada follows, each a day older than the one before. The
   /// server lists 25 at a time.

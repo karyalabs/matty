@@ -19,6 +19,8 @@ import 'package:matty/parts.dart';
 import 'package:matty/main.dart';
 import 'package:matty/message.dart';
 import 'package:matty/sign_in.dart';
+import 'package:matty/src/rust/api/actions.dart' as rust;
+import 'package:matty/src/rust/api/rows.dart';
 import 'package:path_provider_platform_interface/path_provider_platform_interface.dart';
 import 'package:plugin_platform_interface/plugin_platform_interface.dart';
 import 'package:url_launcher_platform_interface/link.dart';
@@ -1080,6 +1082,70 @@ void main() {
     expect(phone.calls.map((call) => call.method), isNot(contains('register')));
     core.dispose();
     debugDefaultTargetPlatformOverride = null;
+  });
+
+  testWidgets('what arrives in the conversation on screen is read', (tester) async {
+    await begin(tester);
+    server.say('cyd', 'design', 'What do we need?');
+    final root = server.last;
+    server.say('bea', 'design', 'A list', root: root);
+    await findServer(tester);
+    await signIn(tester, 'ada', 'right');
+    await waitFor(tester, () => shows('Design') && core.loaded);
+    await tester.tap(find.text('Design'));
+    await waitFor(tester, () => server.read.isNotEmpty && shows('Message Design'));
+    ChannelRow design() =>
+        core.sections.expand((section) => section.channels).firstWhere((row) => row.id == 'design');
+    int views() => server.read.where((id) => id == 'design').length;
+    Future<void> say(String text) async {
+      server.say('bea', 'design', text);
+      await waitFor(tester, () => find.text(text, findRichText: true).evaluate().isNotEmpty);
+    }
+
+    /// Time for a request that should not come.
+    Future<void> wait() async {
+      await tester.runAsync(() => Future<void>.delayed(const Duration(milliseconds: 300)));
+      await tester.pumpAndSettle();
+    }
+
+    final before = views();
+    await say('Still there?');
+    await waitFor(tester, () => views() > before && !design().unread);
+
+    // Not under a thread, whose replies are read instead.
+    await tester.tap(find.textContaining('1 reply'));
+    await waitFor(tester, () => shows('Thread'));
+    final covered = views();
+    server.follow(root, unread: 1);
+    await waitFor(tester, () => server.read.contains(root) && core.unreadThreads == 0);
+    server.say('bea', 'design', 'Below the thread');
+    await wait();
+    expect((views(), design().unread), (covered, true));
+    await tester.pageBack();
+    await waitFor(tester, () => views() > covered && !design().unread);
+
+    // What the user marks unread stays so while they are there.
+    final marked = views();
+    await tester.runAsync(() => rust.markUnread(postId: root));
+    await say('One more');
+    await wait();
+    expect((views(), design().unread), (marked, true));
+    await tester.pageBack();
+    await tester.pumpAndSettle();
+    await tester.tap(find.text('Design'));
+    await waitFor(tester, () => shows('Message Design') && !design().unread);
+
+    // Nor is anything while the app is hidden, but once it is back.
+    void to(List<AppLifecycleState> states) =>
+        states.forEach(tester.binding.handleAppLifecycleStateChanged);
+    to([.inactive, .hidden, .paused]);
+    final hidden = views();
+    server.say('bea', 'design', 'Hello?');
+    await wait();
+    expect((views(), design().unread), (hidden, true));
+    to([.hidden, .inactive, .resumed]);
+    await waitFor(tester, () => views() > hidden && !design().unread);
+    core.dispose();
   });
 
   testWidgets('a long thread loads as it is read', (tester) async {

@@ -35,6 +35,10 @@ typedef Place = ({String channel, String root});
 /// The latest of everything Rust sent. It decides nothing: rows arrive ready
 /// to draw, and any screen that reads this is drawn again when they change.
 class MattyCore extends ChangeNotifier {
+  MattyCore() {
+    places.addListener(_lookAt);
+  }
+
   Stage stage = .starting;
   final accounts = Accounts();
 
@@ -161,6 +165,20 @@ class MattyCore extends ChangeNotifier {
 
   /// The same in the order they were opened. The last one is on top.
   final places = ValueNotifier(const <Place>[]);
+
+  /// Whether the app is on screen.
+  bool _visible = true;
+
+  set visible(bool now) {
+    _visible = now;
+    _lookAt();
+  }
+
+  /// Tells Rust which conversation the user looks at.
+  void _lookAt() {
+    final place = _visible ? places.value.lastOrNull : null;
+    rust.lookAt(channelId: place?.channel ?? '', rootId: place?.root ?? '');
+  }
 
   /// Channels that could not show the message asked for.
   final notShown = StreamController<String>.broadcast();
