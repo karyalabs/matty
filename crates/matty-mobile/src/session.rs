@@ -460,7 +460,7 @@ impl Session {
             emoji,
             text: text.trim().to_owned(),
             duration: match clear {
-                ClearAfter::Never => "dont_clear",
+                ClearAfter::Never => "",
                 ClearAfter::HalfHour => "thirty_minutes",
                 ClearAfter::Hour => "one_hour",
                 ClearAfter::FourHours => "four_hours",

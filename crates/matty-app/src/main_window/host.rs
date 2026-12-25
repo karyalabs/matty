@@ -284,7 +284,8 @@ impl WindowHost for MainWindow {
         );
     }
 
-    /// The channel's tray or the thread reply's, by id.
+    /// The channel's tray or a thread reply's, by id: the right pane's or
+    /// the one in Threads.
     fn set_upload_status(
         &mut self,
         id: &str,
@@ -293,7 +294,7 @@ impl WindowHost for MainWindow {
         cx: &mut Context<Self>,
     ) {
         if id.starts_with(crate::right_pane::UPLOAD_PREFIX) {
-            self.right_pane.update(cx, |view, cx| {
+            self.replying(id, cx).update(cx, |view, cx| {
                 view.set_upload_status(id, status, window, cx)
             });
         } else {
@@ -305,7 +306,7 @@ impl WindowHost for MainWindow {
 
     fn set_upload_queued(&mut self, id: &str, window: &mut Window, cx: &mut Context<Self>) {
         if id.starts_with(crate::right_pane::UPLOAD_PREFIX) {
-            self.right_pane
+            self.replying(id, cx)
                 .update(cx, |view, cx| view.set_upload_queued(id, window, cx));
         } else {
             self.channel
@@ -823,6 +824,17 @@ impl WindowHost for MainWindow {
 }
 
 impl MainWindow {
+    /// The thread pane whose reply or edit the upload `id` is in; the right
+    /// pane's when neither has it, for a draft that is off screen.
+    fn replying(&self, id: &str, cx: &gpui_kit::App) -> gpui_kit::Entity<RightPaneView> {
+        let detail = self.threads.read(cx).detail();
+        if detail.read(cx).has_upload(id) {
+            detail.clone()
+        } else {
+            self.right_pane.clone()
+        }
+    }
+
     fn view_profile(&mut self, profile: &crate::profile::UserProfile, cx: &mut Context<Self>) {
         if let Some(live) = &self.live {
             live.want_profile_attributes(&profile.user_id);

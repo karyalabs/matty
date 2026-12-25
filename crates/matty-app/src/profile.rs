@@ -1368,7 +1368,7 @@ pub fn profile_card(
     .children(attributes(id, profile, cx))
     .child(buttons(id, profile.own, on_message, on_mention, cx))
     .when(
-        !profile.own && !profile.user_id.is_empty() && user_notes::editable(cx),
+        !profile.own && !profile.user_id.is_empty() && user_notes::offered(cx),
         |card| card.child(note_row(id, profile, close(), cx)),
     )
     .when(
@@ -1437,8 +1437,9 @@ fn attributes(id: &SharedString, profile: &UserProfile, cx: &App) -> Option<Div>
                 ProfileValueKind::Text => None,
                 ProfileValueKind::Phone => Some(format!("tel:{}", attribute.value)),
                 ProfileValueKind::Email => Some(format!("mailto:{}", attribute.value)),
+                // Shown as text unless it is a web page.
                 ProfileValueKind::Url if attribute.value.contains("://") => {
-                    Some(attribute.value.clone())
+                    crate::links::opens_directly(&attribute.value).then(|| attribute.value.clone())
                 }
                 ProfileValueKind::Url => Some(format!("https://{}", attribute.value)),
             };

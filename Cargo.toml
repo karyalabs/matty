@@ -194,6 +194,10 @@ read-fonts = { opt-level = 3 }
 gpui-base = { opt-level = 3 }
 gpui-component = { opt-level = 3 }
 gpuicn = { opt-level = 3 }
+# The largest crate by far, and the whole build waits for it: as one unit, a
+# single core optimizes it at the end of every release build. 16 units cut that
+# wait by a third on 4 cores, for a 3% larger binary.
+matty-app = { codegen-units = 16 }
 
 # The browser build (scripts/web). "s", not "z": measured on the demo, "z"
 # makes every frame about 30% slower for 15% less download (18.7 against

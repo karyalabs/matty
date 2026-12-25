@@ -206,7 +206,12 @@ impl MainWindow {
         true
     }
 
-    fn follow(&mut self, sync: SyncHandle, account: &SavedAccount, cx: &mut Context<Self>) {
+    pub(super) fn follow(
+        &mut self,
+        sync: SyncHandle,
+        account: &SavedAccount,
+        cx: &mut Context<Self>,
+    ) {
         let (watch, changes) = ServerWatch::new(sync, account);
         let key = account.data_key();
         let task = cx.spawn(async move |this, cx| {
@@ -225,7 +230,7 @@ impl MainWindow {
     /// Shows a notification for a post on a server that is not shown, as
     /// its preferences say, its title naming the server. No channel of it
     /// is on screen, so only its own Do not disturb holds it back.
-    fn notify_from(
+    pub(super) fn notify_from(
         &mut self,
         data_key: &str,
         arrival: &crate::live::Arrival,
@@ -239,7 +244,7 @@ impl MainWindow {
                 || settings::get(cx).quiet_hours.holds_now()
                 || settings::get(cx).server_paused(data_key, Timestamp::now().as_millisecond()),
             dnd_allowed: crate::people_lists::DndAllowed::people(cx),
-            show_preview: settings::get(cx).notification_text && !crate::user_notes::sharing(cx),
+            show_preview: super::shows_text(cx),
             quiet_bots: settings::get(cx).quiet_bots,
             keywords_ignored: settings::get(cx).keywords_ignored.clone(),
             ..AppState::default()
@@ -262,6 +267,16 @@ impl MainWindow {
             .find(|server| server.data_key() == data_key)
         {
             notification.title = server_title(&notification.title, server.label());
+        }
+        // As for the shown server (#1813): the summary counts it.
+        if self.sharing_holds(cx) {
+            self.paused.hold(crate::paused_summary::shown(
+                arrival,
+                &notification,
+                data_key,
+            ));
+            self.remember_notification(&notification);
+            return;
         }
         self.notifier.show(&notification);
         self.remember_notification(&notification);
