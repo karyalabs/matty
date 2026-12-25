@@ -713,11 +713,15 @@ impl Session {
             };
         }
         self.send(Command::Search {
+            // Its answers are told apart by their terms.
+            id: 0,
             team_id: state.team.clone(),
             terms,
             time_zone_offset,
             page,
             all_teams: false,
+            // The screen waits for the server's answer.
+            cached_first: false,
         });
     }
 
@@ -1763,7 +1767,7 @@ impl State {
                     events.push(CoreEvent::Directory { rows });
                 }
                 ChangeSet::ChannelReady { channel_id } => self.ready.push(channel_id),
-                ChangeSet::Failed(error) if error.action() == Some("search") => {
+                ChangeSet::SearchFailed { error, .. } => {
                     self.found.problem = Some(failure(&error));
                     found = true;
                 }

@@ -37,6 +37,7 @@ use crate::confirm::Confirm;
 use crate::directory::{AddMembersEvent, AddMembersView};
 use crate::later::Later as _;
 use crate::menu_commands;
+use crate::pane_part::PanePart;
 use crate::post_menu::{self, Act, Place};
 use crate::post_row::{self, RowParts, post_message};
 use crate::profile::UserProfile;
@@ -3451,6 +3452,9 @@ pub struct ChannelView {
     /// redraws the composer and this view, does not lay them out again.
     /// Made at the first render, when this view's entity exists.
     transcript: Option<Entity<Transcript>>,
+    /// What is over and under the messages, kept while they scroll.
+    above: Option<Entity<PanePart<Self>>>,
+    below: Option<Entity<PanePart<Self>>>,
     /// The channel name's menu: rename, header, purpose, leave.
     header_menu: Entity<MenuState>,
     /// The sidebar's categories, for the name menu's Move to: each one's
@@ -3680,6 +3684,10 @@ impl PostHost for ChannelView {
 
     fn composer_changed(&mut self, text: &str, cx: &mut Context<Self>) {
         crate::perf::composer_changed();
+        // The box may take another line.
+        if let Some(below) = &self.below {
+            below.update(cx, PanePart::changed);
+        }
         let chrome = self.composer_chrome();
         self.count_draft(text, cx);
         self.sent.edited(text);
@@ -4349,6 +4357,8 @@ impl ChannelView {
             known_people: std::collections::HashMap::new(),
             dialogs: None,
             transcript: None,
+            above: None,
+            below: None,
             unseen: 0,
             list_width: Rc::default(),
             pending_jump: None,
@@ -9436,8 +9446,8 @@ impl Render for ChannelView {
             crate::attachments::preview_drop(),
             cx,
         );
-        let compact = self.compact(UiTheme::read(cx));
         let width = self.list_width.clone();
+        let pane_width = width.get();
         let view = cx.entity().downgrade();
         self.takes_drops(root.relative(), channel.writable(), cx)
             .on_prepaint(move |bounds, _, cx| {
@@ -9447,68 +9457,24 @@ impl Render for ChannelView {
                     view.update(cx, |this, cx| this.notify_posts(cx)).ok();
                 }
             })
-            .child({
-                let header = self.header(&channel, compact, cx);
-                let frame =
-                    crate::chrome::conversation_frame(self.chrome, header, compact, window, cx);
-                dim(self.dimmed, frame)
-            })
-            .children(Self::banner(&channel, cx))
-            .when(
-                (!compact || self.bookmarks_open) && self.bookmarks.read(cx).shows(&channel.id),
-                |view| view.child(self.bookmarks.clone()),
-            )
-            .children(self.find_bar(cx))
-            .children(self.spotlight_bar(cx))
+            .child(PanePart::draw(
+                &mut self.above,
+                pane_width,
+                window,
+                cx,
+                Self::render_above,
+            ))
             .child(transcript_area(
                 body,
                 self.picker_open && self.picker_at.is_none(),
             ))
-            .children(self.failed_bar(cx))
-            .map(|view| {
-                let typing = |cx: &mut Context<Self>| {
-                    typing_line(&channel.typing, cx)
-                        .children(self.written_meanwhile_hint(cx))
-                        .relative()
-                        .child(crate::link_status::over_line(
-                            &self.link_status,
-                            UiTheme::read(cx).space(4.),
-                            cx,
-                        ))
-                };
-                if !channel.writable() {
-                    view.child(Self::archived_note(&channel, cx))
-                        .child(typing(cx))
-                } else {
-                    let schedule = (!self.burn
-                        && self.can_send()
-                        && self.draft_len > 0
-                        && crate::priority::Features::read(cx).scheduled)
-                        .then(|| cx.entity().downgrade());
-                    view.children(
-                        dm_notes(&channel, schedule, cx).map(|notes| {
-                            centered_row(centered_width(cx), notes.into_any_element())
-                        }),
-                    )
-                    .map(|view| match self.picking_bar(cx) {
-                        Some(bar) => view
-                            .child(centered_row(centered_width(cx), bar.into_any_element()))
-                            .child(typing(cx)),
-                        None => view
-                            .child(dim(
-                                self.dimmed,
-                                centered_row(
-                                    centered_width(cx),
-                                    self.composer(window, cx).into_any_element(),
-                                ),
-                            ))
-                            .child(centered_row(
-                                centered_width(cx),
-                                self.composer_footer(&channel, cx).into_any_element(),
-                            )),
-                    })
-                }
-            })
+            .child(PanePart::draw(
+                &mut self.below,
+                pane_width,
+                window,
+                cx,
+                Self::render_below,
+            ))
             .children(overlay)
             .children(self.post_picker(window, cx))
             // The shared post menu; it opens at the pointer.
@@ -9643,6 +9609,95 @@ impl Render for Transcript {
 }
 
 impl ChannelView {
+    /// The channel's header, and the bars under it.
+    fn render_above(
+        &mut self,
+        window: &mut Window,
+        cx: &mut Context<Self>,
+    ) -> gpui_kit::AnyElement {
+        crate::perf::drew(crate::perf::Drawn::Above);
+        let Some(channel) = self.model.clone() else {
+            return div().into_any_element();
+        };
+        let compact = self.compact(UiTheme::read(cx));
+        v_flex()
+            .w_full()
+            .child({
+                let header = self.header(&channel, compact, cx);
+                let frame =
+                    crate::chrome::conversation_frame(self.chrome, header, compact, window, cx);
+                dim(self.dimmed, frame)
+            })
+            .children(Self::banner(&channel, cx))
+            .when(
+                (!compact || self.bookmarks_open) && self.bookmarks.read(cx).shows(&channel.id),
+                |view| view.child(self.bookmarks.clone()),
+            )
+            .children(self.find_bar(cx))
+            .children(self.spotlight_bar(cx))
+            .into_any_element()
+    }
+
+    /// The composer, and the lines around it.
+    fn render_below(
+        &mut self,
+        window: &mut Window,
+        cx: &mut Context<Self>,
+    ) -> gpui_kit::AnyElement {
+        crate::perf::drew(crate::perf::Drawn::Below);
+        let Some(channel) = self.model.clone() else {
+            return div().into_any_element();
+        };
+        v_flex()
+            .w_full()
+            .children(self.failed_bar(cx))
+            .map(|view| {
+                let typing = |cx: &mut Context<Self>| {
+                    typing_line(&channel.typing, cx)
+                        .children(self.written_meanwhile_hint(cx))
+                        .relative()
+                        .child(crate::link_status::over_line(
+                            &self.link_status,
+                            UiTheme::read(cx).space(4.),
+                            cx,
+                        ))
+                };
+                if !channel.writable() {
+                    view.child(Self::archived_note(&channel, cx))
+                        .child(typing(cx))
+                } else {
+                    let schedule = (!self.burn
+                        && self.can_send()
+                        && self.draft_len > 0
+                        && crate::priority::Features::read(cx).scheduled)
+                        .then(|| cx.entity().downgrade());
+                    view.children(
+                        dm_notes(&channel, schedule, cx).map(|notes| {
+                            centered_row(centered_width(cx), notes.into_any_element())
+                        }),
+                    )
+                    .map(|view| match self.picking_bar(cx) {
+                        Some(bar) => view
+                            .child(centered_row(centered_width(cx), bar.into_any_element()))
+                            .child(typing(cx)),
+                        None => view
+                            .child(dim(
+                                self.dimmed,
+                                centered_row(
+                                    centered_width(cx),
+                                    self.composer(window, cx).into_any_element(),
+                                ),
+                            ))
+                            .child(centered_row(
+                                centered_width(cx),
+                                self.composer_footer(&channel, cx).into_any_element(),
+                            )),
+                    })
+                }
+            })
+            .into_any_element()
+    }
+
     /// The day of the messages at the top of the transcript, floating
     /// there while the reader scrolls back through older days (#1546),
     /// as the official clients show it. It fades a moment after the

@@ -989,6 +989,16 @@ pub fn channel_by_name(conn: &Connection, team_id: &str, name: &str) -> Result<O
     }
 }
 
+/// The ids of the cached channels with this handle, in one team or, for
+/// `None`, in any.
+pub fn channels_named(conn: &Connection, team_id: Option<&str>, name: &str) -> Result<Vec<String>> {
+    let mut statement = conn.prepare_cached(
+        "SELECT id FROM channels WHERE name = ?2 AND (?1 IS NULL OR team_id = ?1)",
+    )?;
+    let ids = statement.query_map((team_id, name), |row| row.get(0))?;
+    Ok(ids.collect::<rusqlite::Result<_>>()?)
+}
+
 /// A cached channel's team id (empty for direct and group messages).
 pub fn channel_team_id(conn: &Connection, channel_id: &str) -> Result<Option<String>> {
     Ok(conn

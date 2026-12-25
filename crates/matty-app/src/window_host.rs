@@ -105,19 +105,14 @@ pub(crate) fn show_files(
     });
 }
 
-/// Fills the search `pane` shows, while it still shows that one.
+/// Fills the search `pane` shows or goes Back to, while it is still that one.
 pub(crate) fn show_search(
     pane: &Entity<RightPaneView>,
     model: crate::right_pane::SearchModel,
     window: &mut Window,
     cx: &mut App,
 ) {
-    pane.update(cx, |pane, cx| {
-        if matches!(pane.content(), Some(RightPaneContent::Search(shown)) if shown.query == model.query)
-        {
-            pane.set_search(model, window, cx);
-        }
-    });
+    pane.update(cx, |pane, cx| pane.answer_search(model, window, cx));
 }
 
 /// A window with its own sync, toasts, and a channel or thread.

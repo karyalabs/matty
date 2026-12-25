@@ -195,7 +195,7 @@ impl<'a> Scene<'a> {
         crate::perf::take_drawn();
     }
 
-    fn send(&mut self, changes: impl IntoIterator<Item = ChangeSet>) -> [usize; 10] {
+    fn send(&mut self, changes: impl IntoIterator<Item = ChangeSet>) -> [usize; 12] {
         crate::perf::take_drawn();
         for change in changes {
             self.sender.try_send(change).unwrap();
@@ -206,7 +206,7 @@ impl<'a> Scene<'a> {
 
     /// Pictures for `people`, each on its own as they come from the server,
     /// and the wait for more of them.
-    fn send_pictures(&mut self, people: &[&str]) -> [usize; 10] {
+    fn send_pictures(&mut self, people: &[&str]) -> [usize; 12] {
         crate::perf::take_drawn();
         for person in people {
             self.sender.try_send(picture(person)).unwrap();
@@ -244,7 +244,7 @@ impl<'a> Scene<'a> {
     }
 
     /// Every case, by name, with what it drew.
-    fn run(&mut self) -> Vec<(&'static str, [usize; 10])> {
+    fn run(&mut self) -> Vec<(&'static str, [usize; 12])> {
         // Opening the scene cleared unread marks sync still has.
         let sidebar = self.sidebar();
         self.send([sidebar]);
@@ -333,7 +333,7 @@ impl<'a> Scene<'a> {
 
 /// The views among `drew`'s counts, each with how often it rendered when
 /// that is more than once.
-fn views(drew: &[usize; 10]) -> String {
+fn views(drew: &[usize; 12]) -> String {
     let [
         window,
         sidebar,
@@ -345,6 +345,7 @@ fn views(drew: &[usize; 10]) -> String {
         thread,
         _,
         threads,
+        ..,
     ] = *drew;
     [
         ("window", window),
@@ -367,9 +368,9 @@ fn views(drew: &[usize; 10]) -> String {
 
 /// Prints the counts, and checks which views `rows` drew. The window's own
 /// view renders on every frame.
-fn check(rows: &[(&'static str, [usize; 10])], expected: &[(&'static str, &str)]) {
+fn check(rows: &[(&'static str, [usize; 12])], expected: &[(&'static str, &str)]) {
     println!("\nwindow, sidebar (rows), channel, transcript (rows), pane, thread (rows), threads");
-    for (name, [w, s, sr, c, t, m, p, th, r, l]) in rows {
+    for (name, [w, s, sr, c, t, m, p, th, r, l, ..]) in rows {
         println!("{name:<26} {w} | {s} ({sr}) | {c} | {t} ({m}) | {p} | {th} ({r}) | {l}");
     }
     let drew: Vec<_> = rows
@@ -610,6 +611,31 @@ fn dragged_text_redraws_only_the_box_it_is_over(cx: &mut TestAppContext) {
         scene.cx.run_until_parked();
         assert_eq!(views(&crate::perf::take_drawn()), expected, "{name}");
     }
+}
+
+/// Scrolling the messages leaves the header and the composer as they were.
+#[gpui_kit::test]
+fn scrolling_leaves_the_header_and_composer_alone(cx: &mut TestAppContext) {
+    let scene = Scene::new(cx);
+    scene.cx.update(|window, _| window.activate_window());
+    // The transcript, what is over it and what is under it.
+    let drew = |cx: &mut VisualTestContext| {
+        cx.run_until_parked();
+        let [_, _, _, _, transcript, .., above, below] = crate::perf::take_drawn();
+        [transcript, above, below].map(|count| count > 0)
+    };
+    let wheel = |cx: &mut VisualTestContext| {
+        cx.simulate_event(ScrollEvent {
+            position: point(px(700.), px(300.)),
+            delta: ScrollDelta::Pixels(point(px(0.), px(60.))),
+            ..Default::default()
+        });
+    };
+    // The first frame after the channel was notified draws all of it.
+    wheel(scene.cx);
+    drew(scene.cx);
+    wheel(scene.cx);
+    assert_eq!(drew(scene.cx), [true, false, false], "scrolled");
 }
 
 /// The scrollbar shows for a scroll and fades, without the messages being

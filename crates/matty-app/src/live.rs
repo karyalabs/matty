@@ -9,6 +9,7 @@ use std::collections::{HashMap, HashSet};
 use std::path::{Path, PathBuf};
 use std::rc::Rc;
 use std::sync::Arc;
+use std::sync::atomic::{AtomicU64, Ordering};
 use std::time::Duration;
 
 use web_time::Instant;
@@ -21,8 +22,8 @@ use matty_api::models::{
 };
 use matty_api::{AccessToken, ApiError, Client, ProbeError, ServerCapabilities, SignedIn};
 use matty_sync::{
-    ChangeSet, Command, CommandError, Connection, ImageSize, Listing, Outgoing, Picture, Request,
-    SidebarChannel, SidebarSection, SyncHandle, TeamWithUnreads, UploadState,
+    Answered, ChangeSet, Command, CommandError, Connection, ImageSize, Listing, Outgoing, Picture,
+    Request, SidebarChannel, SidebarSection, SyncHandle, TeamWithUnreads, UploadState,
 };
 
 use crate::about::ServerAbout;
@@ -339,6 +340,9 @@ struct View {
     ready: Option<String>,
     /// The search on screen and its results once they come.
     search: Option<(String, Option<Arc<[ServerPost]>>)>,
+    /// Which search that is, and who found the results it has.
+    search_id: u64,
+    search_by: Option<Answered>,
     /// The search's last page asked for, whether another may follow, and
     /// whether it is on its way.
     search_page: (u32, bool, bool),
@@ -2874,15 +2878,23 @@ impl Live {
             return;
         };
         let offset = self.zone.to_offset(Timestamp::now()).seconds();
+        // The windows share sync, which answers them all: no two searches
+        // have the same number.
+        static SEARCHES: AtomicU64 = AtomicU64::new(1);
+        let id = SEARCHES.fetch_add(1, Ordering::Relaxed);
+        self.view.search_id = id;
+        self.view.search_by = None;
         self.view.search = Some((terms.to_owned(), None));
         self.view.search_page = (0, false, false);
         self.view.search_files = Arc::from(Vec::new());
         self.send(Command::Search {
+            id,
             team_id,
             terms: terms.to_owned(),
             time_zone_offset: offset,
             page: 0,
             all_teams: self.view.search_all_teams,
+            cached_first: true,
         });
     }
 
@@ -2910,11 +2922,13 @@ impl Live {
         let team_id = self.team.clone()?;
         let offset = self.zone.to_offset(Timestamp::now()).seconds();
         self.send(Command::Search {
+            id: self.view.search_id,
             team_id,
             terms: terms.clone(),
             time_zone_offset: offset,
             page: page + 1,
             all_teams: self.view.search_all_teams,
+            cached_first: true,
         });
         self.view.search_page = (page + 1, more, true);
         self.search_model()
@@ -3851,7 +3865,8 @@ impl Live {
         let mut model = SearchModel {
             files,
             query: terms.clone().into(),
-            searching: posts.is_none(),
+            searching: posts.is_none() || self.view.search_by == Some(Answered::CacheFirst),
+            this_computer: self.view.search_by == Some(Answered::Cache),
             more: self.view.search_page.1,
             loading_more: self.view.search_page.2,
             all_teams: self.search_scope(),
@@ -4911,7 +4926,9 @@ impl Live {
                 update.draft = Some((key, draft.clone()));
             }
             ChangeSet::Search {
-                terms,
+                id,
+                by,
+                terms: _,
                 page,
                 posts,
                 more,
@@ -4924,8 +4941,8 @@ impl Live {
                     self.archived
                         .insert(channel.id.clone(), archived_row(channel));
                 }
-                if let Some((asked, results)) = self.view.search.as_mut()
-                    && asked == terms
+                if let Some((_, results)) = self.view.search.as_mut()
+                    && *id == self.view.search_id
                     && *page == self.view.search_page.0
                 {
                     *results = Some(match (results.take(), page) {
@@ -4941,6 +4958,7 @@ impl Live {
                             .collect(),
                         _ => posts.clone(),
                     });
+                    self.view.search_by = Some(*by);
                     self.view.search_page = (*page, *more, false);
                     if *page == 0 {
                         self.view.search_files = files.clone();
@@ -5017,12 +5035,18 @@ impl Live {
                     update.listing = self.listing_content();
                 }
             }
-            ChangeSet::Failed(failure) if failure.action() == Some("search") => {
-                // Shown as no results rather than searching forever; a
-                // later page that failed keeps what came before.
-                if let Some((_, results)) = self.view.search.as_mut() {
+            ChangeSet::SearchFailed { id, .. } => {
+                // This computer's matches stay, or none, rather than
+                // searching forever; a later page that failed keeps what
+                // came before.
+                if let Some((_, results)) = self.view.search.as_mut()
+                    && *id == self.view.search_id
+                {
                     if results.is_none() {
                         *results = Some(Arc::from(Vec::new()));
+                    }
+                    if self.view.search_by != Some(Answered::Server) {
+                        self.view.search_by = Some(Answered::Cache);
                     }
                     self.view.search_page = (self.view.search_page.0, false, false);
                     update.search = self.search_model();
@@ -6777,15 +6801,18 @@ pub(crate) mod tests {
             }))
         }
 
-        /// A page of what a search found, with no files.
-        pub(super) fn search(
-            terms: &str,
+        /// A page of what the server found for the search on screen in
+        /// `live`, with no files.
+        pub(crate) fn search(
+            live: &Live,
             page: u32,
             posts: impl Into<Arc<[ServerPost]>>,
             more: bool,
         ) -> ChangeSet {
             ChangeSet::Search {
-                terms: terms.into(),
+                id: live.view.search_id,
+                by: Answered::Server,
+                terms: String::new(),
                 page,
                 posts: posts.into(),
                 more,
@@ -8218,7 +8245,13 @@ pub(crate) mod tests {
 
         live.apply(&change::unreads(&["t1"]));
         live.search("lunch");
-        let update = live.apply(&refused("search"));
+        let failed = |id| ChangeSet::SearchFailed {
+            id,
+            error: matty_sync::CommandError::Offline { action: "search" },
+        };
+        let id = live.view.search_id;
+        assert_eq!(live.apply(&failed(id - 1)).search, None, "an earlier one");
+        let update = live.apply(&failed(id));
         let search = update.search.expect("the search stops");
         assert!(!search.searching && search.results.is_empty());
         assert_eq!(update.offline_refused, None, "the pane says it");
@@ -10063,6 +10096,8 @@ pub(crate) mod tests {
         );
         let first = live
             .apply(&ChangeSet::Search {
+                id: live.view.search_id,
+                by: Answered::Server,
                 terms: "lunch".into(),
                 page: 0,
                 posts: Arc::from(vec![hit("p1"), hit("p2")]),
@@ -10094,7 +10129,7 @@ pub(crate) mod tests {
         assert!(asked.loading_more);
         assert!(live.search_more().is_none(), "one page at a time");
         let model = live
-            .apply(&change::search("lunch", 1, [hit("p2"), hit("p3")], false))
+            .apply(&change::search(&live, 1, [hit("p2"), hit("p3")], false))
             .search
             .unwrap();
         assert_eq!(
@@ -10108,6 +10143,53 @@ pub(crate) mod tests {
         assert!(!model.more && !model.loading_more);
     }
 
+    /// #2118: this computer's matches show while the server searches. Its
+    /// answer takes their place; without one they stay, and say what they
+    /// are.
+    #[test]
+    fn this_computers_matches_hold_until_the_server_answers() {
+        let mut live = live();
+        live.apply(&change::unreads(&["t1"]));
+        let ids = |model: &SearchModel| {
+            let ids = model.results.iter().map(|r| r.post.id.to_string());
+            ids.collect::<Vec<_>>()
+        };
+        let hit = |id: &str| written(id, "town", "ada", "lunch?");
+        let ahead = |live: &Live| ChangeSet::Search {
+            id: live.view.search_id,
+            by: Answered::CacheFirst,
+            terms: "lunch".into(),
+            page: 0,
+            posts: Arc::from(vec![hit("p1"), hit("p2")]),
+            more: false,
+            files: Arc::default(),
+            archived: Arc::default(),
+        };
+        live.search("lunch");
+        let model = live.apply(&ahead(&live)).search.unwrap();
+        assert_eq!(ids(&model), ["p1", "p2"]);
+        assert!(model.searching && !model.this_computer);
+        assert!(live.search_more().is_none(), "the server's page 0 is due");
+        let answer = change::search(&live, 0, [hit("p3"), hit("p1")], true);
+        let model = live.apply(&answer).search.unwrap();
+        assert_eq!(ids(&model), ["p3", "p1"]);
+        assert!(!model.searching && !model.this_computer && model.more);
+        // A further page that fails leaves the server's results as they are.
+        live.search_more().unwrap();
+        let failed = |live: &Live| ChangeSet::SearchFailed {
+            id: live.view.search_id,
+            error: matty_sync::CommandError::Offline { action: "search" },
+        };
+        let model = live.apply(&failed(&live)).search.unwrap();
+        assert!(!model.this_computer && !model.loading_more);
+
+        live.search("lunch");
+        live.apply(&ahead(&live));
+        let model = live.apply(&failed(&live)).search.unwrap();
+        assert_eq!(ids(&model), ["p1", "p2"]);
+        assert!(!model.searching && model.this_computer);
+    }
+
     #[test]
     fn search_results_name_their_channel_and_ignore_older_searches() {
         let mut live = live();
@@ -10116,13 +10198,16 @@ pub(crate) mod tests {
             [section("c", vec![channel("town", "O", 0, 0)])],
         ));
         live.apply(&change::unreads(&["t1"]));
-        live.search("lunch");
         let hit = |id: &str, channel: &str| written(id, channel, "ada", "lunch?");
-        let stale = live.apply(&change::search("lunc", 0, [hit("p0", "town")], false));
+        live.search("lunch");
+        let late = change::search(&live, 0, [hit("p0", "town")], false);
+        // The same words again, as with All teams: not the same search.
+        live.search("lunch");
+        let stale = live.apply(&late);
         assert_eq!(stale.search, None);
         let model = live
             .apply(&change::search(
-                "lunch",
+                &live,
                 0,
                 [hit("p1", "town"), hit("p2", "elsewhere")],
                 false,
@@ -10154,12 +10239,7 @@ pub(crate) mod tests {
             ..hit("p3", "town")
         };
         let model = live
-            .apply(&change::search(
-                "lunch",
-                0,
-                [hit("p1", "town"), reply],
-                false,
-            ))
+            .apply(&change::search(&live, 0, [hit("p1", "town"), reply], false))
             .search
             .unwrap();
         assert_eq!(
