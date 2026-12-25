@@ -4,27 +4,17 @@
 # development (#143) and it never fights a release install.
 #
 #   scripts/dev-bundle             build the debug binary and bundle it
-#   scripts/dev-bundle --release   the same with a release build
 #   MATTY_BIN=path scripts/dev-bundle   bundle a binary built elsewhere
 set -euo pipefail
 
 root="$(cd "$(dirname "$0")/.." && pwd)"
 cd "$root"
 
-profile=debug
-if [[ "${1:-}" == "--release" ]]; then
-	profile=release
-fi
-
 bin="${MATTY_BIN:-}"
 if [[ -z "$bin" ]]; then
 	python3 scripts/prepare-gpui.py
-	if [[ "$profile" == release ]]; then
-		cargo build --release -p matty
-	else
-		cargo build -p matty
-	fi
-	bin="target/$profile/matty"
+	cargo build -p matty
+	bin=target/debug/matty
 fi
 [[ -x "$bin" ]] || { echo "no binary at $bin" >&2; exit 1; }
 

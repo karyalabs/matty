@@ -445,12 +445,13 @@ impl MainWindow {
                 .map(|server| server.name.clone())
                 .unwrap_or_else(|| "Matty".into()) // i18n-ignore
         };
+        let site_url = self.live.as_ref().and_then(|live| live.site_url());
         if self.settings_host.view.is_some() {
             self.close_settings(window, cx);
         }
         window.activate_window();
         self.join_team_view
-            .update(cx, |view, cx| view.open(name, url, window, cx));
+            .update(cx, |view, cx| view.open(name, url, site_url, window, cx));
         if let Some(live) = &self.live {
             live.send(Request::BrowseTeams);
         } else if preview::enabled() {

@@ -8,7 +8,6 @@
 //! values of fields that name a channel, team, user or server. The report
 //! opens in the browser for the person to read before anything is sent.
 
-use std::borrow::Cow;
 use std::sync::LazyLock;
 
 use gpui_kit::App;
@@ -67,7 +66,7 @@ impl Report {
             crash: None,
             log: crate::logging::recent_lines()
                 .iter()
-                .map(|line| scrub(line, home.as_deref()).into_owned())
+                .map(|line| scrub(line, home.as_deref()))
                 .collect(),
         }
     }
@@ -152,20 +151,14 @@ static MENTION: LazyLock<Regex> =
     LazyLock::new(|| Regex::new(r"@[A-Za-z0-9_][A-Za-z0-9._-]*").expect("valid mention pattern"));
 
 /// Removes what could name the person's workspace from a redacted log line.
-pub fn scrub<'a>(line: &'a str, home: Option<&str>) -> Cow<'a, str> {
-    let mut text = Cow::Borrowed(line);
-    if let Some(home) = home.filter(|home| home.len() > 1 && text.contains(home)) {
-        text = Cow::Owned(text.replace(home, "~"));
-    }
-    let replace = |text: Cow<'a, str>, pattern: &Regex, with: &str| -> Cow<'a, str> {
-        match pattern.replace_all(&text, with) {
-            Cow::Borrowed(_) => text,
-            Cow::Owned(owned) => Cow::Owned(owned),
-        }
+pub fn scrub(line: &str, home: Option<&str>) -> String {
+    let text = match home.filter(|home| home.len() > 1) {
+        Some(home) => line.replace(home, "~"),
+        None => line.to_owned(),
     };
-    text = replace(text, &URL, "[url]");
-    text = replace(text, &EMAIL, "[email]");
-    text = match NAMING_FIELD.replace_all(&text, |caps: &regex::Captures<'_>| {
+    let text = URL.replace_all(&text, "[url]");
+    let text = EMAIL.replace_all(&text, "[email]");
+    let text = NAMING_FIELD.replace_all(&text, |caps: &regex::Captures<'_>| {
         let name = &caps[1];
         let lower = name.to_ascii_lowercase();
         if lower.ends_with("id") || lower.ends_with("ids") || caps[2].starts_with('[') {
@@ -173,12 +166,9 @@ pub fn scrub<'a>(line: &'a str, home: Option<&str>) -> Cow<'a, str> {
         } else {
             format!("{name}={}", crate::logging::REDACTED)
         }
-    }) {
-        Cow::Borrowed(_) => text,
-        Cow::Owned(owned) => Cow::Owned(owned),
-    };
-    text = replace(text, &HOST, "[host]");
-    replace(text, &MENTION, "@[user]")
+    });
+    let text = HOST.replace_all(&text, "[host]");
+    MENTION.replace_all(&text, "@[user]").into_owned()
 }
 
 pub(crate) fn home_dir() -> Option<String> {

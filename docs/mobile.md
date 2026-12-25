@@ -119,7 +119,8 @@ exception.
 
 **You never build Rust yourself.** Flutter runs `apps/mobile/hook/build.dart`
 before each build. It compiles `crates/matty-mobile` for the phone and puts the
-library in the app. There is no CocoaPods or Gradle setup for it.
+library in the app. There is no CocoaPods or Gradle setup for it. What it
+compiled is in `apps/mobile/.dart_tool/rust`, which `flutter clean` deletes.
 
 **Android checks certificates in Java,** which Rust calls through
 `rustls-platform-verifier`. Its Kotlin half comes from the maintainers' own
@@ -193,7 +194,7 @@ Rules:
 | Works | Not there yet |
 | --- | --- |
 | Signing in with a password (the server's own or AD/LDAP), a code, the server's own page or a token; staying signed in; more than one server, with what is unread on each; signing out | On Android, a certificate authority the user added to the phone |
-| The user's status, availability, picture, name and job title; light or dark; changing the password; the devices they are signed in on, and signing them out; multi-factor authentication and personal access tokens; what notifies them, and their keywords | Authorized apps |
+| The user's status, availability, picture, name and job title; light or dark; changing the password; the devices they are signed in on, and signing them out; multi-factor authentication and personal access tokens; what notifies them, and their keywords; how names, times, messages and unread channels show, on all their devices; the app's and the server's version, licenses and reporting a problem | Authorized apps |
 | Teams, sections, channels, direct messages, with unread and mention counts; opening on the team used last; favorites, muting and what a channel notifies the phone about | Words that notify in one channel |
 | Browsing, joining, creating, renaming, archiving and leaving channels, reading archived ones and bringing them back, making one private or public, their purpose, header, pinned messages and bookmarks; who is in one, adding and removing people, choosing its admins; only what the user's roles allow | |
 | Direct messages' last message and who is online, starting a new one | Last messages the phone has never loaded |
@@ -203,7 +204,7 @@ Rules:
 | Activity: mentions of the user, by name, group or their own keywords, and followed threads with their newest reply | Mentions older than the newest 60; words highlighted in one channel only |
 | Profile pictures, custom emoji; attaching photos and files, opening, sharing and saving them; cards from integrations with their buttons, menus and forms, and what they answer only the user | |
 | Previews of links and quoted messages; links to people, channels, hashtags and messages open in the app, also on another server the user has, and from other apps; pictures written into a message | Taking a preview off |
-| Notifications on an iPhone, once the server has [Matty's plugin](notifications.md) | Android; settings, translations |
+| Notifications on an iPhone, once the server has [Matty's plugin](notifications.md) | Android; translations |
 
 ## Checks
 
@@ -214,6 +215,14 @@ analyze`, and `flutter test` over the real Rust library. The tests run on a
 machine of their own, beside the rest. It also signs in to a
 real Mattermost server, reads a channel, writes in it and changes the user's
 status and name (`a_real_server` in `src/tests/signing_in.rs`).
+
+The same workflow builds both apps, each on a machine of its own:
+`scripts/mobile build android` on Linux and `scripts/mobile build iphone` on a
+Mac. Run the same commands to see on your computer what CI sees. They make
+debug builds, the iPhone's for the simulator: that compiles all the code and
+every plugin quickly and needs no signing. They do not open the app, and do
+not cover what only a release does, such as shrinking the Android app or
+signing.
 
 ## Later
 

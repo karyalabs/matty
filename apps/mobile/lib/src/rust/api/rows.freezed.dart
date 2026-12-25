@@ -3461,6 +3461,751 @@ $TransferCopyWith<$Res> get state {
 }
 
 /// @nodoc
+mixin _$DisplayChange {
+
+ Object get field0;
+
+
+
+@override
+bool operator ==(Object other) {
+  final _this = this as DisplayChange;
+  return identical(this, other) || (other.runtimeType == runtimeType&&other is DisplayChange&&const DeepCollectionEquality().equals(other.field0, _this.field0));
+}
+
+
+@override
+int get hashCode {
+  final _this = this as DisplayChange;
+  return Object.hash(runtimeType,const DeepCollectionEquality().hash(_this.field0));
+}
+
+@override
+String toString() {
+  final _this = this as DisplayChange;
+  return 'DisplayChange(field0: ${_this.field0})';
+}
+
+
+}
+
+/// @nodoc
+class $DisplayChangeCopyWith<$Res>  {
+$DisplayChangeCopyWith(DisplayChange _, $Res Function(DisplayChange) __);
+}
+
+
+/// Adds pattern-matching-related methods to [DisplayChange].
+extension DisplayChangePatterns on DisplayChange {
+/// A variant of `map` that fallback to returning `orElse`.
+///
+/// It is equivalent to doing:
+/// ```dart
+/// switch (sealedClass) {
+///   case final Subclass value:
+///     return ...;
+///   case _:
+///     return orElse();
+/// }
+/// ```
+
+@optionalTypeArgs TResult maybeMap<TResult extends Object?>({TResult Function( DisplayChange_Names value)?  names,TResult Function( DisplayChange_Clock value)?  clock,TResult Function( DisplayChange_Emoticons value)?  emoticons,TResult Function( DisplayChange_LinkPreviews value)?  linkPreviews,TResult Function( DisplayChange_CollapsePreviews value)?  collapsePreviews,TResult Function( DisplayChange_Joins value)?  joins,TResult Function( DisplayChange_Threads value)?  threads,TResult Function( DisplayChange_GroupUnreads value)?  groupUnreads,required TResult orElse(),}){
+final _that = this;
+switch (_that) {
+case DisplayChange_Names() when names != null:
+return names(_that);case DisplayChange_Clock() when clock != null:
+return clock(_that);case DisplayChange_Emoticons() when emoticons != null:
+return emoticons(_that);case DisplayChange_LinkPreviews() when linkPreviews != null:
+return linkPreviews(_that);case DisplayChange_CollapsePreviews() when collapsePreviews != null:
+return collapsePreviews(_that);case DisplayChange_Joins() when joins != null:
+return joins(_that);case DisplayChange_Threads() when threads != null:
+return threads(_that);case DisplayChange_GroupUnreads() when groupUnreads != null:
+return groupUnreads(_that);case _:
+  return orElse();
+
+}
+}
+/// A `switch`-like method, using callbacks.
+///
+/// Callbacks receives the raw object, upcasted.
+/// It is equivalent to doing:
+/// ```dart
+/// switch (sealedClass) {
+///   case final Subclass value:
+///     return ...;
+///   case final Subclass2 value:
+///     return ...;
+/// }
+/// ```
+
+@optionalTypeArgs TResult map<TResult extends Object?>({required TResult Function( DisplayChange_Names value)  names,required TResult Function( DisplayChange_Clock value)  clock,required TResult Function( DisplayChange_Emoticons value)  emoticons,required TResult Function( DisplayChange_LinkPreviews value)  linkPreviews,required TResult Function( DisplayChange_CollapsePreviews value)  collapsePreviews,required TResult Function( DisplayChange_Joins value)  joins,required TResult Function( DisplayChange_Threads value)  threads,required TResult Function( DisplayChange_GroupUnreads value)  groupUnreads,}){
+final _that = this;
+switch (_that) {
+case DisplayChange_Names():
+return names(_that);case DisplayChange_Clock():
+return clock(_that);case DisplayChange_Emoticons():
+return emoticons(_that);case DisplayChange_LinkPreviews():
+return linkPreviews(_that);case DisplayChange_CollapsePreviews():
+return collapsePreviews(_that);case DisplayChange_Joins():
+return joins(_that);case DisplayChange_Threads():
+return threads(_that);case DisplayChange_GroupUnreads():
+return groupUnreads(_that);}
+}
+/// A variant of `map` that fallback to returning `null`.
+///
+/// It is equivalent to doing:
+/// ```dart
+/// switch (sealedClass) {
+///   case final Subclass value:
+///     return ...;
+///   case _:
+///     return null;
+/// }
+/// ```
+
+@optionalTypeArgs TResult? mapOrNull<TResult extends Object?>({TResult? Function( DisplayChange_Names value)?  names,TResult? Function( DisplayChange_Clock value)?  clock,TResult? Function( DisplayChange_Emoticons value)?  emoticons,TResult? Function( DisplayChange_LinkPreviews value)?  linkPreviews,TResult? Function( DisplayChange_CollapsePreviews value)?  collapsePreviews,TResult? Function( DisplayChange_Joins value)?  joins,TResult? Function( DisplayChange_Threads value)?  threads,TResult? Function( DisplayChange_GroupUnreads value)?  groupUnreads,}){
+final _that = this;
+switch (_that) {
+case DisplayChange_Names() when names != null:
+return names(_that);case DisplayChange_Clock() when clock != null:
+return clock(_that);case DisplayChange_Emoticons() when emoticons != null:
+return emoticons(_that);case DisplayChange_LinkPreviews() when linkPreviews != null:
+return linkPreviews(_that);case DisplayChange_CollapsePreviews() when collapsePreviews != null:
+return collapsePreviews(_that);case DisplayChange_Joins() when joins != null:
+return joins(_that);case DisplayChange_Threads() when threads != null:
+return threads(_that);case DisplayChange_GroupUnreads() when groupUnreads != null:
+return groupUnreads(_that);case _:
+  return null;
+
+}
+}
+/// A variant of `when` that fallback to an `orElse` callback.
+///
+/// It is equivalent to doing:
+/// ```dart
+/// switch (sealedClass) {
+///   case Subclass(:final field):
+///     return ...;
+///   case _:
+///     return orElse();
+/// }
+/// ```
+
+@optionalTypeArgs TResult maybeWhen<TResult extends Object?>({TResult Function( NameStyle field0)?  names,TResult Function( Clock field0)?  clock,TResult Function( bool field0)?  emoticons,TResult Function( bool field0)?  linkPreviews,TResult Function( bool field0)?  collapsePreviews,TResult Function( bool field0)?  joins,TResult Function( bool field0)?  threads,TResult Function( bool field0)?  groupUnreads,required TResult orElse(),}) {final _that = this;
+switch (_that) {
+case DisplayChange_Names() when names != null:
+return names(_that.field0);case DisplayChange_Clock() when clock != null:
+return clock(_that.field0);case DisplayChange_Emoticons() when emoticons != null:
+return emoticons(_that.field0);case DisplayChange_LinkPreviews() when linkPreviews != null:
+return linkPreviews(_that.field0);case DisplayChange_CollapsePreviews() when collapsePreviews != null:
+return collapsePreviews(_that.field0);case DisplayChange_Joins() when joins != null:
+return joins(_that.field0);case DisplayChange_Threads() when threads != null:
+return threads(_that.field0);case DisplayChange_GroupUnreads() when groupUnreads != null:
+return groupUnreads(_that.field0);case _:
+  return orElse();
+
+}
+}
+/// A `switch`-like method, using callbacks.
+///
+/// As opposed to `map`, this offers destructuring.
+/// It is equivalent to doing:
+/// ```dart
+/// switch (sealedClass) {
+///   case Subclass(:final field):
+///     return ...;
+///   case Subclass2(:final field2):
+///     return ...;
+/// }
+/// ```
+
+@optionalTypeArgs TResult when<TResult extends Object?>({required TResult Function( NameStyle field0)  names,required TResult Function( Clock field0)  clock,required TResult Function( bool field0)  emoticons,required TResult Function( bool field0)  linkPreviews,required TResult Function( bool field0)  collapsePreviews,required TResult Function( bool field0)  joins,required TResult Function( bool field0)  threads,required TResult Function( bool field0)  groupUnreads,}) {final _that = this;
+switch (_that) {
+case DisplayChange_Names():
+return names(_that.field0);case DisplayChange_Clock():
+return clock(_that.field0);case DisplayChange_Emoticons():
+return emoticons(_that.field0);case DisplayChange_LinkPreviews():
+return linkPreviews(_that.field0);case DisplayChange_CollapsePreviews():
+return collapsePreviews(_that.field0);case DisplayChange_Joins():
+return joins(_that.field0);case DisplayChange_Threads():
+return threads(_that.field0);case DisplayChange_GroupUnreads():
+return groupUnreads(_that.field0);}
+}
+/// A variant of `when` that fallback to returning `null`
+///
+/// It is equivalent to doing:
+/// ```dart
+/// switch (sealedClass) {
+///   case Subclass(:final field):
+///     return ...;
+///   case _:
+///     return null;
+/// }
+/// ```
+
+@optionalTypeArgs TResult? whenOrNull<TResult extends Object?>({TResult? Function( NameStyle field0)?  names,TResult? Function( Clock field0)?  clock,TResult? Function( bool field0)?  emoticons,TResult? Function( bool field0)?  linkPreviews,TResult? Function( bool field0)?  collapsePreviews,TResult? Function( bool field0)?  joins,TResult? Function( bool field0)?  threads,TResult? Function( bool field0)?  groupUnreads,}) {final _that = this;
+switch (_that) {
+case DisplayChange_Names() when names != null:
+return names(_that.field0);case DisplayChange_Clock() when clock != null:
+return clock(_that.field0);case DisplayChange_Emoticons() when emoticons != null:
+return emoticons(_that.field0);case DisplayChange_LinkPreviews() when linkPreviews != null:
+return linkPreviews(_that.field0);case DisplayChange_CollapsePreviews() when collapsePreviews != null:
+return collapsePreviews(_that.field0);case DisplayChange_Joins() when joins != null:
+return joins(_that.field0);case DisplayChange_Threads() when threads != null:
+return threads(_that.field0);case DisplayChange_GroupUnreads() when groupUnreads != null:
+return groupUnreads(_that.field0);case _:
+  return null;
+
+}
+}
+
+}
+
+/// @nodoc
+
+
+class DisplayChange_Names extends DisplayChange {
+  const DisplayChange_Names(this.field0): super._();
+  
+
+@override final  NameStyle field0;
+
+/// Create a copy of DisplayChange
+/// with the given fields replaced by the non-null parameter values.
+@JsonKey(includeFromJson: false, includeToJson: false)
+@pragma('vm:prefer-inline')
+$DisplayChange_NamesCopyWith<DisplayChange_Names> get copyWith => _$DisplayChange_NamesCopyWithImpl<DisplayChange_Names>(this, _$identity);
+
+
+
+@override
+bool operator ==(Object other) {
+    return identical(this, other) || (other.runtimeType == runtimeType&&other is DisplayChange_Names&&(identical(other.field0, field0) || other.field0 == field0));
+}
+
+
+@override
+int get hashCode {
+    return Object.hash(runtimeType,field0);
+}
+
+@override
+String toString() {
+    return 'DisplayChange.names(field0: $field0)';
+}
+
+
+}
+
+/// @nodoc
+abstract mixin class $DisplayChange_NamesCopyWith<$Res> implements $DisplayChangeCopyWith<$Res> {
+  factory $DisplayChange_NamesCopyWith(DisplayChange_Names value, $Res Function(DisplayChange_Names) _then) = _$DisplayChange_NamesCopyWithImpl;
+@useResult
+$Res call({
+ NameStyle field0
+});
+
+
+
+
+}
+/// @nodoc
+class _$DisplayChange_NamesCopyWithImpl<$Res>
+    implements $DisplayChange_NamesCopyWith<$Res> {
+  _$DisplayChange_NamesCopyWithImpl(this._self, this._then);
+
+  final DisplayChange_Names _self;
+  final $Res Function(DisplayChange_Names) _then;
+
+/// Create a copy of DisplayChange
+/// with the given fields replaced by the non-null parameter values.
+@pragma('vm:prefer-inline') $Res call({Object? field0 = null,}) {
+  return _then(DisplayChange_Names(
+null == field0 ? _self.field0 : field0 // ignore: cast_nullable_to_non_nullable
+as NameStyle,
+  ));
+}
+
+
+}
+
+/// @nodoc
+
+
+class DisplayChange_Clock extends DisplayChange {
+  const DisplayChange_Clock(this.field0): super._();
+  
+
+@override final  Clock field0;
+
+/// Create a copy of DisplayChange
+/// with the given fields replaced by the non-null parameter values.
+@JsonKey(includeFromJson: false, includeToJson: false)
+@pragma('vm:prefer-inline')
+$DisplayChange_ClockCopyWith<DisplayChange_Clock> get copyWith => _$DisplayChange_ClockCopyWithImpl<DisplayChange_Clock>(this, _$identity);
+
+
+
+@override
+bool operator ==(Object other) {
+    return identical(this, other) || (other.runtimeType == runtimeType&&other is DisplayChange_Clock&&(identical(other.field0, field0) || other.field0 == field0));
+}
+
+
+@override
+int get hashCode {
+    return Object.hash(runtimeType,field0);
+}
+
+@override
+String toString() {
+    return 'DisplayChange.clock(field0: $field0)';
+}
+
+
+}
+
+/// @nodoc
+abstract mixin class $DisplayChange_ClockCopyWith<$Res> implements $DisplayChangeCopyWith<$Res> {
+  factory $DisplayChange_ClockCopyWith(DisplayChange_Clock value, $Res Function(DisplayChange_Clock) _then) = _$DisplayChange_ClockCopyWithImpl;
+@useResult
+$Res call({
+ Clock field0
+});
+
+
+
+
+}
+/// @nodoc
+class _$DisplayChange_ClockCopyWithImpl<$Res>
+    implements $DisplayChange_ClockCopyWith<$Res> {
+  _$DisplayChange_ClockCopyWithImpl(this._self, this._then);
+
+  final DisplayChange_Clock _self;
+  final $Res Function(DisplayChange_Clock) _then;
+
+/// Create a copy of DisplayChange
+/// with the given fields replaced by the non-null parameter values.
+@pragma('vm:prefer-inline') $Res call({Object? field0 = null,}) {
+  return _then(DisplayChange_Clock(
+null == field0 ? _self.field0 : field0 // ignore: cast_nullable_to_non_nullable
+as Clock,
+  ));
+}
+
+
+}
+
+/// @nodoc
+
+
+class DisplayChange_Emoticons extends DisplayChange {
+  const DisplayChange_Emoticons(this.field0): super._();
+  
+
+@override final  bool field0;
+
+/// Create a copy of DisplayChange
+/// with the given fields replaced by the non-null parameter values.
+@JsonKey(includeFromJson: false, includeToJson: false)
+@pragma('vm:prefer-inline')
+$DisplayChange_EmoticonsCopyWith<DisplayChange_Emoticons> get copyWith => _$DisplayChange_EmoticonsCopyWithImpl<DisplayChange_Emoticons>(this, _$identity);
+
+
+
+@override
+bool operator ==(Object other) {
+    return identical(this, other) || (other.runtimeType == runtimeType&&other is DisplayChange_Emoticons&&(identical(other.field0, field0) || other.field0 == field0));
+}
+
+
+@override
+int get hashCode {
+    return Object.hash(runtimeType,field0);
+}
+
+@override
+String toString() {
+    return 'DisplayChange.emoticons(field0: $field0)';
+}
+
+
+}
+
+/// @nodoc
+abstract mixin class $DisplayChange_EmoticonsCopyWith<$Res> implements $DisplayChangeCopyWith<$Res> {
+  factory $DisplayChange_EmoticonsCopyWith(DisplayChange_Emoticons value, $Res Function(DisplayChange_Emoticons) _then) = _$DisplayChange_EmoticonsCopyWithImpl;
+@useResult
+$Res call({
+ bool field0
+});
+
+
+
+
+}
+/// @nodoc
+class _$DisplayChange_EmoticonsCopyWithImpl<$Res>
+    implements $DisplayChange_EmoticonsCopyWith<$Res> {
+  _$DisplayChange_EmoticonsCopyWithImpl(this._self, this._then);
+
+  final DisplayChange_Emoticons _self;
+  final $Res Function(DisplayChange_Emoticons) _then;
+
+/// Create a copy of DisplayChange
+/// with the given fields replaced by the non-null parameter values.
+@pragma('vm:prefer-inline') $Res call({Object? field0 = null,}) {
+  return _then(DisplayChange_Emoticons(
+null == field0 ? _self.field0 : field0 // ignore: cast_nullable_to_non_nullable
+as bool,
+  ));
+}
+
+
+}
+
+/// @nodoc
+
+
+class DisplayChange_LinkPreviews extends DisplayChange {
+  const DisplayChange_LinkPreviews(this.field0): super._();
+  
+
+@override final  bool field0;
+
+/// Create a copy of DisplayChange
+/// with the given fields replaced by the non-null parameter values.
+@JsonKey(includeFromJson: false, includeToJson: false)
+@pragma('vm:prefer-inline')
+$DisplayChange_LinkPreviewsCopyWith<DisplayChange_LinkPreviews> get copyWith => _$DisplayChange_LinkPreviewsCopyWithImpl<DisplayChange_LinkPreviews>(this, _$identity);
+
+
+
+@override
+bool operator ==(Object other) {
+    return identical(this, other) || (other.runtimeType == runtimeType&&other is DisplayChange_LinkPreviews&&(identical(other.field0, field0) || other.field0 == field0));
+}
+
+
+@override
+int get hashCode {
+    return Object.hash(runtimeType,field0);
+}
+
+@override
+String toString() {
+    return 'DisplayChange.linkPreviews(field0: $field0)';
+}
+
+
+}
+
+/// @nodoc
+abstract mixin class $DisplayChange_LinkPreviewsCopyWith<$Res> implements $DisplayChangeCopyWith<$Res> {
+  factory $DisplayChange_LinkPreviewsCopyWith(DisplayChange_LinkPreviews value, $Res Function(DisplayChange_LinkPreviews) _then) = _$DisplayChange_LinkPreviewsCopyWithImpl;
+@useResult
+$Res call({
+ bool field0
+});
+
+
+
+
+}
+/// @nodoc
+class _$DisplayChange_LinkPreviewsCopyWithImpl<$Res>
+    implements $DisplayChange_LinkPreviewsCopyWith<$Res> {
+  _$DisplayChange_LinkPreviewsCopyWithImpl(this._self, this._then);
+
+  final DisplayChange_LinkPreviews _self;
+  final $Res Function(DisplayChange_LinkPreviews) _then;
+
+/// Create a copy of DisplayChange
+/// with the given fields replaced by the non-null parameter values.
+@pragma('vm:prefer-inline') $Res call({Object? field0 = null,}) {
+  return _then(DisplayChange_LinkPreviews(
+null == field0 ? _self.field0 : field0 // ignore: cast_nullable_to_non_nullable
+as bool,
+  ));
+}
+
+
+}
+
+/// @nodoc
+
+
+class DisplayChange_CollapsePreviews extends DisplayChange {
+  const DisplayChange_CollapsePreviews(this.field0): super._();
+  
+
+@override final  bool field0;
+
+/// Create a copy of DisplayChange
+/// with the given fields replaced by the non-null parameter values.
+@JsonKey(includeFromJson: false, includeToJson: false)
+@pragma('vm:prefer-inline')
+$DisplayChange_CollapsePreviewsCopyWith<DisplayChange_CollapsePreviews> get copyWith => _$DisplayChange_CollapsePreviewsCopyWithImpl<DisplayChange_CollapsePreviews>(this, _$identity);
+
+
+
+@override
+bool operator ==(Object other) {
+    return identical(this, other) || (other.runtimeType == runtimeType&&other is DisplayChange_CollapsePreviews&&(identical(other.field0, field0) || other.field0 == field0));
+}
+
+
+@override
+int get hashCode {
+    return Object.hash(runtimeType,field0);
+}
+
+@override
+String toString() {
+    return 'DisplayChange.collapsePreviews(field0: $field0)';
+}
+
+
+}
+
+/// @nodoc
+abstract mixin class $DisplayChange_CollapsePreviewsCopyWith<$Res> implements $DisplayChangeCopyWith<$Res> {
+  factory $DisplayChange_CollapsePreviewsCopyWith(DisplayChange_CollapsePreviews value, $Res Function(DisplayChange_CollapsePreviews) _then) = _$DisplayChange_CollapsePreviewsCopyWithImpl;
+@useResult
+$Res call({
+ bool field0
+});
+
+
+
+
+}
+/// @nodoc
+class _$DisplayChange_CollapsePreviewsCopyWithImpl<$Res>
+    implements $DisplayChange_CollapsePreviewsCopyWith<$Res> {
+  _$DisplayChange_CollapsePreviewsCopyWithImpl(this._self, this._then);
+
+  final DisplayChange_CollapsePreviews _self;
+  final $Res Function(DisplayChange_CollapsePreviews) _then;
+
+/// Create a copy of DisplayChange
+/// with the given fields replaced by the non-null parameter values.
+@pragma('vm:prefer-inline') $Res call({Object? field0 = null,}) {
+  return _then(DisplayChange_CollapsePreviews(
+null == field0 ? _self.field0 : field0 // ignore: cast_nullable_to_non_nullable
+as bool,
+  ));
+}
+
+
+}
+
+/// @nodoc
+
+
+class DisplayChange_Joins extends DisplayChange {
+  const DisplayChange_Joins(this.field0): super._();
+  
+
+@override final  bool field0;
+
+/// Create a copy of DisplayChange
+/// with the given fields replaced by the non-null parameter values.
+@JsonKey(includeFromJson: false, includeToJson: false)
+@pragma('vm:prefer-inline')
+$DisplayChange_JoinsCopyWith<DisplayChange_Joins> get copyWith => _$DisplayChange_JoinsCopyWithImpl<DisplayChange_Joins>(this, _$identity);
+
+
+
+@override
+bool operator ==(Object other) {
+    return identical(this, other) || (other.runtimeType == runtimeType&&other is DisplayChange_Joins&&(identical(other.field0, field0) || other.field0 == field0));
+}
+
+
+@override
+int get hashCode {
+    return Object.hash(runtimeType,field0);
+}
+
+@override
+String toString() {
+    return 'DisplayChange.joins(field0: $field0)';
+}
+
+
+}
+
+/// @nodoc
+abstract mixin class $DisplayChange_JoinsCopyWith<$Res> implements $DisplayChangeCopyWith<$Res> {
+  factory $DisplayChange_JoinsCopyWith(DisplayChange_Joins value, $Res Function(DisplayChange_Joins) _then) = _$DisplayChange_JoinsCopyWithImpl;
+@useResult
+$Res call({
+ bool field0
+});
+
+
+
+
+}
+/// @nodoc
+class _$DisplayChange_JoinsCopyWithImpl<$Res>
+    implements $DisplayChange_JoinsCopyWith<$Res> {
+  _$DisplayChange_JoinsCopyWithImpl(this._self, this._then);
+
+  final DisplayChange_Joins _self;
+  final $Res Function(DisplayChange_Joins) _then;
+
+/// Create a copy of DisplayChange
+/// with the given fields replaced by the non-null parameter values.
+@pragma('vm:prefer-inline') $Res call({Object? field0 = null,}) {
+  return _then(DisplayChange_Joins(
+null == field0 ? _self.field0 : field0 // ignore: cast_nullable_to_non_nullable
+as bool,
+  ));
+}
+
+
+}
+
+/// @nodoc
+
+
+class DisplayChange_Threads extends DisplayChange {
+  const DisplayChange_Threads(this.field0): super._();
+  
+
+@override final  bool field0;
+
+/// Create a copy of DisplayChange
+/// with the given fields replaced by the non-null parameter values.
+@JsonKey(includeFromJson: false, includeToJson: false)
+@pragma('vm:prefer-inline')
+$DisplayChange_ThreadsCopyWith<DisplayChange_Threads> get copyWith => _$DisplayChange_ThreadsCopyWithImpl<DisplayChange_Threads>(this, _$identity);
+
+
+
+@override
+bool operator ==(Object other) {
+    return identical(this, other) || (other.runtimeType == runtimeType&&other is DisplayChange_Threads&&(identical(other.field0, field0) || other.field0 == field0));
+}
+
+
+@override
+int get hashCode {
+    return Object.hash(runtimeType,field0);
+}
+
+@override
+String toString() {
+    return 'DisplayChange.threads(field0: $field0)';
+}
+
+
+}
+
+/// @nodoc
+abstract mixin class $DisplayChange_ThreadsCopyWith<$Res> implements $DisplayChangeCopyWith<$Res> {
+  factory $DisplayChange_ThreadsCopyWith(DisplayChange_Threads value, $Res Function(DisplayChange_Threads) _then) = _$DisplayChange_ThreadsCopyWithImpl;
+@useResult
+$Res call({
+ bool field0
+});
+
+
+
+
+}
+/// @nodoc
+class _$DisplayChange_ThreadsCopyWithImpl<$Res>
+    implements $DisplayChange_ThreadsCopyWith<$Res> {
+  _$DisplayChange_ThreadsCopyWithImpl(this._self, this._then);
+
+  final DisplayChange_Threads _self;
+  final $Res Function(DisplayChange_Threads) _then;
+
+/// Create a copy of DisplayChange
+/// with the given fields replaced by the non-null parameter values.
+@pragma('vm:prefer-inline') $Res call({Object? field0 = null,}) {
+  return _then(DisplayChange_Threads(
+null == field0 ? _self.field0 : field0 // ignore: cast_nullable_to_non_nullable
+as bool,
+  ));
+}
+
+
+}
+
+/// @nodoc
+
+
+class DisplayChange_GroupUnreads extends DisplayChange {
+  const DisplayChange_GroupUnreads(this.field0): super._();
+  
+
+@override final  bool field0;
+
+/// Create a copy of DisplayChange
+/// with the given fields replaced by the non-null parameter values.
+@JsonKey(includeFromJson: false, includeToJson: false)
+@pragma('vm:prefer-inline')
+$DisplayChange_GroupUnreadsCopyWith<DisplayChange_GroupUnreads> get copyWith => _$DisplayChange_GroupUnreadsCopyWithImpl<DisplayChange_GroupUnreads>(this, _$identity);
+
+
+
+@override
+bool operator ==(Object other) {
+    return identical(this, other) || (other.runtimeType == runtimeType&&other is DisplayChange_GroupUnreads&&(identical(other.field0, field0) || other.field0 == field0));
+}
+
+
+@override
+int get hashCode {
+    return Object.hash(runtimeType,field0);
+}
+
+@override
+String toString() {
+    return 'DisplayChange.groupUnreads(field0: $field0)';
+}
+
+
+}
+
+/// @nodoc
+abstract mixin class $DisplayChange_GroupUnreadsCopyWith<$Res> implements $DisplayChangeCopyWith<$Res> {
+  factory $DisplayChange_GroupUnreadsCopyWith(DisplayChange_GroupUnreads value, $Res Function(DisplayChange_GroupUnreads) _then) = _$DisplayChange_GroupUnreadsCopyWithImpl;
+@useResult
+$Res call({
+ bool field0
+});
+
+
+
+
+}
+/// @nodoc
+class _$DisplayChange_GroupUnreadsCopyWithImpl<$Res>
+    implements $DisplayChange_GroupUnreadsCopyWith<$Res> {
+  _$DisplayChange_GroupUnreadsCopyWithImpl(this._self, this._then);
+
+  final DisplayChange_GroupUnreads _self;
+  final $Res Function(DisplayChange_GroupUnreads) _then;
+
+/// Create a copy of DisplayChange
+/// with the given fields replaced by the non-null parameter values.
+@pragma('vm:prefer-inline') $Res call({Object? field0 = null,}) {
+  return _then(DisplayChange_GroupUnreads(
+null == field0 ? _self.field0 : field0 // ignore: cast_nullable_to_non_nullable
+as bool,
+  ));
+}
+
+
+}
+
+/// @nodoc
 mixin _$LinkPlace {
 
 
