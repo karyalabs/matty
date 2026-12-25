@@ -777,6 +777,7 @@ fn decode_in_background(key: Key, encoded: Encoded, side: u32, cx: &mut App) {
         && crate::browser_decode::handles(image.format)
         && let Some(answer) = crate::browser_decode::decode(&image.bytes, image.format, side)
     {
+        let image = image.clone();
         cx.spawn(async move |cx| {
             let decoded = match answer.recv().await {
                 // The worker never started: decode here.
