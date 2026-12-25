@@ -65,11 +65,14 @@ impl Store {
         // WAL lets readers proceed while the sync engine writes. In-memory
         // databases answer "memory", which is fine.
         retry_busy(|| conn.query_row("PRAGMA journal_mode = WAL", [], |_| Ok(())))?;
+        // Four megabytes of pages for each signed-in server. A page that is not
+        // among them comes from the system's own file cache, so a larger one
+        // mostly keeps a second copy.
         conn.execute_batch(
             "PRAGMA foreign_keys = ON;
              PRAGMA synchronous = NORMAL;
              PRAGMA temp_store = MEMORY;
-             PRAGMA cache_size = -16000;",
+             PRAGMA cache_size = -4000;",
         )?;
         migrate_to(&mut conn, version)?;
         Ok(Self { conn })
