@@ -114,6 +114,19 @@ pub enum CoreEvent {
         /// The conversation.
         channel: ChannelRow,
     },
+    /// Someone is typing. It holds for five seconds, unless it comes again.
+    Typing {
+        /// The channel they write in.
+        channel_id: String,
+        /// The thread they reply in, or empty.
+        root_id: String,
+        /// Who it is.
+        user_id: String,
+        /// Their name.
+        name: String,
+        /// False once what they wrote is there.
+        typing: bool,
+    },
     /// Something the user asked for did not happen.
     Failed {
         /// Why, in a sentence.

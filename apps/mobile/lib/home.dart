@@ -9,7 +9,6 @@ import 'core.dart';
 import 'dates.dart';
 import 'lists.dart';
 import 'parts.dart';
-import 'src/rust/api/actions.dart' as rust;
 import 'src/rust/api/rows.dart';
 import 'you.dart';
 
@@ -302,7 +301,7 @@ class const TeamTitle({super.key}) extends StatelessWidget {
       menuChildren: [
         for (final other in core.teams)
           MenuItemButton(
-            onPressed: () => rust.showTeam(teamId: other.id),
+            onPressed: () => core.showTeam(other.id),
             leadingIcon: Icon(other.id == team.id ? LucideIcons.check : null),
             trailingIcon: other.mentions > 0 ? MentionBadge(other.mentions) : null,
             child: Text(other.name, style: TextStyle(fontWeight: other.unread ? .w600 : .w400)),

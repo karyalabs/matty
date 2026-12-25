@@ -32,6 +32,9 @@ const _keychain = FlutterSecureStorage(
 const _accountKey = 'account';
 const _demo = 'demo';
 
+/// The team that was open last.
+const _teamKey = 'team';
+
 /// Light, dark, or as the phone is.
 const _appearanceKey = 'appearance';
 
@@ -80,6 +83,9 @@ class MattyCore extends ChangeNotifier {
   /// Who is in a channel, and who can be added to it, by channel id.
   final members = <String, List<PersonRow>>{};
   final addable = <String, List<PersonRow>>{};
+
+  /// Who is typing: their names by their ids, by the channel and the thread.
+  final _typing = <(String, String), Map<String, (String, Timer)>>{};
 
   /// Open channels whose messages stop short of the newest.
   final away = <String>{};
@@ -167,7 +173,21 @@ class MattyCore extends ChangeNotifier {
   Future<void> _open(String account) async {
     _isDemo = false;
     final (files, cache) = await _folders();
-    _listen(rust.openAccount(account: account, files: files.path, cache: cache.path));
+    String? team;
+    try {
+      team = await _keychain.read(key: _teamKey);
+    } on PlatformException {
+      // The first team is shown.
+    }
+    _listen(
+      rust.openAccount(account: account, teamId: team ?? '', files: files.path, cache: cache.path),
+    );
+  }
+
+  /// Shows another team, also the next time the app opens.
+  void showTeam(String id) {
+    rust.showTeam(teamId: id);
+    if (!_isDemo) _keychain.write(key: _teamKey, value: id).ignore();
   }
 
   /// A file that is there from signing out until the next sign-in. While it is,
@@ -187,6 +207,7 @@ class MattyCore extends ChangeNotifier {
   static Future<void> _forgetSession() async {
     try {
       await _keychain.delete(key: _accountKey);
+      await _keychain.delete(key: _teamKey);
     } on PlatformException {
       // The server ended it, or the mark keeps it from being used.
     }
@@ -229,6 +250,7 @@ class MattyCore extends ChangeNotifier {
     saved = null;
     directory = null;
     away.clear();
+    _forgetTyping();
     members.clear();
     addable.clear();
     for (final kept in [channels, threads, avatars, customEmoji, _images]) {
@@ -307,6 +329,8 @@ class MattyCore extends ChangeNotifier {
         members[event.channelId] = event.rows;
       case CoreEvent_Addable():
         addable[event.channelId] = event.rows;
+      case CoreEvent_Typing():
+        _takeTyping(event);
       case CoreEvent_Opened():
         opened.add(event.channel);
       case CoreEvent_Failed():
@@ -324,6 +348,36 @@ class MattyCore extends ChangeNotifier {
       case CoreEvent_Download():
         downloads[event.fileId] = event.state;
     }
+  }
+
+  void _takeTyping(CoreEvent_Typing event) {
+    final here = _typing[(event.channelId, event.rootId)] ??= {};
+    here.remove(event.userId)?.$2.cancel();
+    if (!event.typing) return;
+    final over = Timer(const Duration(seconds: 5), () {
+      here.remove(event.userId);
+      notifyListeners();
+    });
+    here[event.userId] = (event.name, over);
+  }
+
+  void _forgetTyping() {
+    for (final (_, over) in _typing.values.expand((here) => here.values)) {
+      over.cancel();
+    }
+    _typing.clear();
+  }
+
+  /// Who is typing in a channel, or in the thread [rootId] there, in a few
+  /// words. Null when nobody is.
+  String? typingIn(String channelId, String rootId) {
+    final names = [...?_typing[(channelId, rootId)]?.values.map((typing) => typing.$1)];
+    return switch (names) {
+      [] => null,
+      [final one] => '$one is typing…',
+      [final one, final two] => '$one and $two are typing…',
+      _ => '${names.length} people are typing…',
+    };
   }
 
   /// Waits until [ready], but no longer than [limit].
@@ -450,6 +504,7 @@ class MattyCore extends ChangeNotifier {
   void dispose() {
     _disposed = true;
     _events?.cancel();
+    _forgetTyping();
     opened.close();
     failures.close();
     notShown.close();

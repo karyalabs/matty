@@ -23,6 +23,22 @@ pub fn open_demo(events: StreamSink<CoreEvent>) -> Result<(), String> {
     session::open_demo(move |event| events.add(event).is_ok())
 }
 
+/// Tells the others in a channel, or in the thread `root_id`, that the user is
+/// typing. It can be called with every letter: Rust sends what the server
+/// allows.
+pub fn typing(channel_id: String, root_id: String) {
+    session::send(Command::Typing {
+        channel_id,
+        parent_id: root_id,
+    });
+}
+
+/// Mutes a channel, or ends that. Muted, it is only unread when someone
+/// mentions the user.
+pub fn mute_channel(channel_id: String, mute: bool) {
+    session().mute_channel(channel_id, mute);
+}
+
 /// Shows another team's channels.
 pub fn show_team(team_id: String) {
     session().show_team(team_id);

@@ -92,6 +92,7 @@ fn open(account: &str, folder: &Path) -> mpsc::Receiver<CoreEvent> {
     let cache = folder.join("cache");
     session::open_account(
         account,
+        String::new(),
         files.to_str().unwrap(),
         cache.to_str().unwrap(),
         move |event| sender.send(event).is_ok(),
@@ -271,6 +272,17 @@ async fn a_real_server_takes_a_message() {
     });
     assert!(made.can_leave && made.purpose == "From a phone");
     actions::open_channel(made.id.clone());
+    for mute in [true, false] {
+        actions::mute_channel(made.id.clone(), mute);
+        first(&events, |event| match event {
+            CoreEvent::Home { sections, .. } => sections
+                .iter()
+                .flat_map(|section| &section.channels)
+                .any(|row| row.id == made.id && row.muted == mute)
+                .then_some(()),
+            _ => None,
+        });
+    }
     actions::find_addable(made.id.clone());
     let person = first(&events, |event| match event {
         CoreEvent::Addable { rows, .. } => rows.into_iter().next(),

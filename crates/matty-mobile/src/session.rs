@@ -45,6 +45,9 @@ const ALL_READ: i64 = i64::MAX;
 /// seconds after the connection went.
 const OFFLINE_AFTER: u32 = 3;
 
+/// How long a notice that someone types holds.
+const TYPING_FOR: Duration = Duration::from_secs(5);
+
 static SESSION: Mutex<Option<Arc<Session>>> = Mutex::new(None);
 
 fn lock<T>(mutex: &Mutex<T>) -> MutexGuard<'_, T> {
@@ -69,12 +72,13 @@ pub fn open_demo(emit: impl FnMut(CoreEvent) -> bool + Send + 'static) -> Result
         name: account.display_name,
         ..Me::default()
     };
-    open(sync, me, account.server, None, emit)
+    open(sync, me, account.server, String::new(), None, emit)
 }
 
 /// Opens an account over what the phone has of it and connects to its server.
 pub fn open_account(
     account: &str,
+    team_id: String,
     files: &str,
     cache: &str,
     emit: impl FnMut(CoreEvent) -> bool + Send + 'static,
@@ -96,7 +100,7 @@ pub fn open_account(
         name: account.name,
         ..Me::default()
     };
-    open(sync, me, account.server, Some(files), emit)?;
+    open(sync, me, account.server, team_id, Some(files), emit)?;
     send(Command::Connect {
         client: client.with_token(account.token),
     });
@@ -126,6 +130,7 @@ fn open(
     sync: SyncHandle,
     me: Me,
     server: String,
+    last_team: String,
     files: Option<Files>,
     mut emit: impl FnMut(CoreEvent) -> bool + Send + 'static,
 ) -> Result<(), String> {
@@ -152,6 +157,7 @@ fn open(
             online: true,
             loaded: files.is_none(),
             team: String::new(),
+            last_team,
             teams: Vec::new(),
             team_names: HashMap::new(),
             sidebars: HashMap::new(),
@@ -166,6 +172,7 @@ fn open(
             demo_members: None,
             ready: Vec::new(),
             adding: None,
+            typing: Vec::new(),
             found: Found::default(),
             saved_posts: None,
             away: HashSet::new(),
@@ -519,6 +526,14 @@ impl Session {
         });
     }
 
+    pub fn mute_channel(&self, channel_id: String, mute: bool) {
+        let unread = if mute { "mention" } else { "all" };
+        self.send(Request::SetChannelNotifications {
+            channel_id,
+            props: HashMap::from([("mark_unread".to_owned(), unread.to_owned())]),
+        });
+    }
+
     pub fn load_members(&self, channel_id: String) {
         let mut state = lock(&self.state);
         if state.demo {
@@ -612,6 +627,9 @@ struct State {
     /// before they were added can still arrive, so its members are loaded
     /// again with each count until they are among them.
     adding: Option<(String, Vec<String>)>,
+    /// Notices that someone types, by channel, thread and person, while their
+    /// name is not known.
+    typing: Vec<(String, String, String, Instant)>,
     found: Found,
     /// The messages the user saved, once asked for.
     saved_posts: Option<Arc<[Post]>>,
@@ -632,6 +650,8 @@ struct State {
     /// Everything has come from the server once.
     loaded: bool,
     team: String,
+    /// The one that was open when the app was last used.
+    last_team: String,
     teams: Vec<TeamTab>,
     /// Each team's name in web addresses, by team id.
     team_names: HashMap<String, String>,
@@ -727,8 +747,11 @@ impl State {
                     home = true;
                 }
                 ChangeSet::Unreads { teams } => {
-                    if let Some(first) = teams.first().filter(|_| self.team.is_empty()) {
-                        self.show_team(first.id.clone());
+                    if teams.iter().all(|team| team.id != self.team) {
+                        let last = teams.iter().find(|team| team.id == self.last_team);
+                        if let Some(team) = last.or(teams.first()) {
+                            self.show_team(team.id.clone());
+                        }
                     }
                     self.team_names = teams
                         .iter()
@@ -1029,6 +1052,32 @@ impl State {
                         DownloadState::Failed(error) => self.not_moved(error),
                     },
                 }),
+                ChangeSet::Typing {
+                    user_id,
+                    channel_id,
+                    parent_id,
+                } if user_id != self.me.id => {
+                    self.typing
+                        .push((channel_id, parent_id, user_id, Instant::now()));
+                }
+                ChangeSet::Arrived(arrived) => {
+                    let Post {
+                        channel_id,
+                        root_id,
+                        user_id,
+                        ..
+                    } = arrived.post.clone();
+                    self.typing.retain(|(channel, root, user, _)| {
+                        (channel, root, user) != (&channel_id, &root_id, &user_id)
+                    });
+                    events.push(CoreEvent::Typing {
+                        channel_id,
+                        root_id,
+                        user_id,
+                        name: String::new(),
+                        typing: false,
+                    });
+                }
                 ChangeSet::Image { file_id, bytes, .. } => events.push(CoreEvent::Image {
                     file_id,
                     bytes: bytes.to_vec(),
@@ -1036,6 +1085,7 @@ impl State {
                 _ => {}
             }
         }
+        events.extend(self.typing());
         if connection {
             events.push(CoreEvent::Connection {
                 online: self.online,
@@ -1376,6 +1426,24 @@ impl State {
             Some(action) => action.starts_with("load "),
             None => false,
         }
+    }
+
+    /// Who began typing, once their name is known.
+    fn typing(&mut self) -> Vec<CoreEvent> {
+        self.typing
+            .retain(|(.., since)| since.elapsed() < TYPING_FOR);
+        let known =
+            |typing: &mut (String, String, String, Instant)| self.users.contains_key(&typing.2);
+        self.typing
+            .extract_if(.., known)
+            .map(|(channel_id, root_id, user_id, _)| CoreEvent::Typing {
+                name: display_name(&self.users[&user_id]),
+                channel_id,
+                root_id,
+                user_id,
+                typing: true,
+            })
+            .collect()
     }
 
     fn link_to(&self, post_id: &str) -> String {

@@ -324,7 +324,6 @@ class const ChannelDetails(final ChannelRow channel, {super.key}) extends Statel
           .direct || .group => 'Only the people in it',
         },
       ),
-      if (row.muted) ('Notifications', 'Muted'),
     ];
     return Scaffold(
       appBar: AppBar(titleSpacing: 0, title: const Text('Details'), bottom: const BarLine()),
@@ -342,8 +341,9 @@ class const ChannelDetails(final ChannelRow channel, {super.key}) extends Statel
                 ],
               ),
             ),
-          if (row.kind case .public || .private) ...[
-            const Divider(),
+          const Divider(),
+          _MuteTile(row),
+          if (row.kind case .public || .private)
             ListTile(
               minTileHeight: 52,
               leading: const Icon(LucideIcons.users, size: 20),
@@ -358,7 +358,6 @@ class const ChannelDetails(final ChannelRow channel, {super.key}) extends Statel
               ),
               onTap: () => _openMembers(context, row),
             ),
-          ],
           if (row.canLeave)
             ListTile(
               minTileHeight: 52,
@@ -371,6 +370,48 @@ class const ChannelDetails(final ChannelRow channel, {super.key}) extends Statel
       ),
     );
   }
+}
+
+/// Whether a channel is muted. It changes at the touch, and back when the
+/// server does not take it.
+class const _MuteTile(final ChannelRow channel) extends StatefulWidget {
+  @override
+  State<_MuteTile> createState() => _MuteTileState();
+}
+
+class _MuteTileState extends State<_MuteTile> {
+  bool? _asked;
+  late final StreamSubscription<String> _failures;
+
+  @override
+  void initState() {
+    super.initState();
+    _failures = Core.read(context).failures.stream.listen((_) => setState(() => _asked = null));
+  }
+
+  @override
+  void didUpdateWidget(_MuteTile old) {
+    super.didUpdateWidget(old);
+    if (widget.channel.muted == _asked) _asked = null;
+  }
+
+  @override
+  void dispose() {
+    _failures.cancel();
+    super.dispose();
+  }
+
+  @override
+  Widget build(BuildContext context) => SwitchListTile.adaptive(
+    value: _asked ?? widget.channel.muted,
+    onChanged: (mute) {
+      rust.muteChannel(channelId: widget.channel.id, mute: mute);
+      setState(() => _asked = mute);
+    },
+    secondary: const Icon(LucideIcons.bellOff, size: 20),
+    title: const Text('Mute'),
+    subtitle: const Text('Only mentions show as unread.'),
+  );
 }
 
 Future<void> _openMembers(BuildContext context, ChannelRow channel) async {

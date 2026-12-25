@@ -14,6 +14,23 @@ import 'rows.dart';
 /// workspace that was open, so a hot restart starts over.
 Stream<CoreEvent> openDemo() => RustLib.instance.api.crateApiActionsOpenDemo();
 
+/// Tells the others in a channel, or in the thread `root_id`, that the user is
+/// typing. It can be called with every letter: Rust sends what the server
+/// allows.
+Future<void> typing({required String channelId, required String rootId}) =>
+    RustLib.instance.api.crateApiActionsTyping(
+      channelId: channelId,
+      rootId: rootId,
+    );
+
+/// Mutes a channel, or ends that. Muted, it is only unread when someone
+/// mentions the user.
+Future<void> muteChannel({required String channelId, required bool mute}) =>
+    RustLib.instance.api.crateApiActionsMuteChannel(
+      channelId: channelId,
+      mute: mute,
+    );
+
 /// Shows another team's channels.
 Future<void> showTeam({required String teamId}) =>
     RustLib.instance.api.crateApiActionsShowTeam(teamId: teamId);

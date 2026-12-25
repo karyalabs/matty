@@ -277,6 +277,53 @@ void main() {
     core.dispose();
   });
 
+  testWidgets('typing shows, a channel is muted, and the last team opens again', (tester) async {
+    await begin(tester);
+    server.hasLab = true;
+    await findServer(tester);
+    await signIn(tester, 'ada', 'right');
+    await waitFor(tester, () => shows('Town Square') && core.loaded);
+
+    await tester.tap(find.text('Town Square'));
+    await waitFor(tester, () => find.byType(Conversation).evaluate().isNotEmpty);
+    final name = tester.getRect(find.text('Town Square').last);
+    server.type('bea', 'town');
+    await waitFor(tester, () => shows('Bea Ortiz is typing…'));
+    server.type('cyd', 'town');
+    await waitFor(tester, () => shows('Bea Ortiz and Cyd Moreau are typing…'));
+    // Nothing moves for it.
+    expect(tester.getRect(find.text('Town Square').last), name);
+    server.say('bea', 'town', 'All done.');
+    await waitFor(tester, () => shows('Cyd Moreau is typing…'));
+    await tester.pump(const Duration(seconds: 5));
+    expect(find.textContaining('typing'), findsNothing);
+
+    await tester.tap(find.byTooltip('Channel details'));
+    await tester.pumpAndSettle();
+    await tester.tap(find.byType(Switch));
+    await tester.pump();
+    expect(tester.widget<Switch>(find.byType(Switch)).value, isTrue);
+    await waitFor(
+      tester,
+      () => core.sections.first.channels.any((row) => row.id == 'town' && row.muted),
+    );
+    expect(tester.widget<Switch>(find.byType(Switch)).value, isTrue);
+    await tester.pageBack();
+    await tester.pumpAndSettle();
+    await tester.pageBack();
+    await tester.pumpAndSettle();
+
+    await tester.tap(find.text('Example'));
+    await tester.pumpAndSettle();
+    await tester.tap(find.text('Lab'));
+    await waitFor(tester, () => shows('Bench'));
+    core.dispose();
+    await start(tester);
+    await waitFor(tester, () => shows('Bench'));
+    expect(shows('Town Square'), isFalse);
+    core.dispose();
+  });
+
   testWidgets('channels are joined, created, filled and left', (tester) async {
     await begin(tester);
     await findServer(tester);
