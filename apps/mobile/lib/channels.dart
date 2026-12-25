@@ -462,6 +462,11 @@ class const ChannelDetails(final ChannelRow channel, {super.key}) extends Statel
               ),
             ),
           _More(
+            icon: LucideIcons.calendar,
+            title: 'Jump to date',
+            onTap: () => _jumpToDate(context, row),
+          ),
+          _More(
             icon: LucideIcons.pin,
             title: 'Pinned messages',
             count: about?.pinned ?? 0,
@@ -689,6 +694,54 @@ class _EditChannelScreenState extends State<EditChannelScreen> with ForAccount {
       ],
     ),
   );
+}
+
+/// Opens a channel at its first message on a day, or on one of the six after it.
+Future<void> _jumpToDate(BuildContext context, ChannelRow channel) async {
+  final core = Core.read(context);
+  final workspace = core.workspace;
+  final now = DateTime.now();
+  final today = DateTime(now.year, now.month, now.day);
+  final start = await pickOne(
+    context,
+    title: 'Jump to date',
+    choices: const [
+      (-7, 'A week ago'),
+      (-30, 'A month ago'),
+      (0, 'Another day'),
+      (1, 'The first message'),
+    ],
+    chosen: null,
+  );
+  if (start == null || !context.mounted) return;
+  final day = switch (start) {
+    1 => null,
+    0 => await pickDay(context, title: 'Jump to date', from: DateTime(2010), to: today),
+    _ => DateTime(today.year, today.month, today.day + start),
+  };
+  if (day == null && start != 1 || core.workspace != workspace) return;
+  final days = [
+    if (day != null)
+      for (var after = 0; after < 7; after++) DateTime(day.year, day.month, day.day + after),
+  ].where((day) => !day.isAfter(today));
+  final found = await core.answer(
+    core.datesFound.stream.where((found) => found.channelId == channel.id),
+    () => rust.jumpToDate(
+      channelId: channel.id,
+      days: [for (final day in days) (dayCode(day), day.millisecondsSinceEpoch)],
+      offset: now.timeZoneOffset.inSeconds,
+    ),
+  );
+  if (found == null || !context.mounted) return;
+  if (found.postId case final postId?) {
+    await openConversation(context, channel, showing: postId);
+  } else {
+    core.failures.add(
+      day == null
+          ? 'This channel has no messages yet.'
+          : 'No messages on that day or in the six days after it.',
+    );
+  }
 }
 
 /// Changes the line at a channel's top.

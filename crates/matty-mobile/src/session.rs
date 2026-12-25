@@ -446,6 +446,7 @@ fn open(
             lost_pictures: HashMap::new(),
             synced_profile: SyncedProfile::default(),
             needs_mfa: false,
+            site: String::new(),
             offers_mfa: (false, false),
             offers_tokens: false,
             notifies_phones: false,
@@ -1022,6 +1023,25 @@ impl Session {
         lock(&self.state).ask_older_mentions();
     }
 
+    /// Counts a thread's newest reply as unread again.
+    pub fn unread_thread(&self, root_id: String) {
+        self.send(Command::UnreadThread {
+            team_id: lock(&self.state).team.clone(),
+            root_id,
+        });
+    }
+
+    pub fn jump_to_date(&self, channel_id: String, days: Vec<(String, i64)>, offset: i32) {
+        let state = lock(&self.state);
+        self.send(Request::JumpToDate {
+            team_id: state.team_of(&channel_id),
+            channel_id,
+            days,
+            time_zone_offset: offset,
+            collapsed_threads: state.display.threads.unwrap_or_default(),
+        });
+    }
+
     pub fn load_older_threads(&self) {
         self.send(Command::LoadMoreThreads {
             team_id: lock(&self.state).team.clone(),
@@ -1540,6 +1560,8 @@ struct State {
     /// Everything has come from the server once.
     loaded: bool,
     needs_mfa: bool,
+    /// What the server calls itself.
+    site: String,
     team: String,
     /// The one that was open when the app was last used.
     last_team: String,
@@ -2071,6 +2093,15 @@ impl State {
                     self.me.server_version = format!("Mattermost {}, {edition}", server.version);
                     self.me.has_statuses = server.custom_statuses;
                     self.me.has_apps = server.oauth_apps;
+                    self.me.has_public_links = server.public_links;
+                    self.site = server
+                        .site_name
+                        .clone()
+                        .unwrap_or_else(|| "Mattermost".to_owned());
+                    // Asked on every start, as the terms can change.
+                    if let Some(re_acceptance_days) = server.custom_terms {
+                        self.sync.send(Request::CheckTerms { re_acceptance_days });
+                    }
                     self.me.can_schedule = server.scheduled_posts;
                     self.me.can_prioritize = server.gates.labels;
                     self.me.can_ask_ack = server.gates.acks;
@@ -2404,6 +2435,25 @@ impl State {
                         events.push(CoreEvent::Linked { url, place });
                     }
                 }
+                ChangeSet::DateJump {
+                    channel_id,
+                    post_id,
+                    ..
+                } => events.push(CoreEvent::DateFound {
+                    channel_id,
+                    post_id,
+                }),
+                ChangeSet::FileLink { file_id, link } => {
+                    events.push(CoreEvent::PublicLink { file_id, link });
+                }
+                ChangeSet::Terms(terms) => events.push(CoreEvent::Terms {
+                    id: terms
+                        .as_ref()
+                        .map(|terms| terms.id.clone())
+                        .unwrap_or_default(),
+                    blocks: terms.map_or_else(Vec::new, |terms| self.blocks("", &terms.text)),
+                    site: self.site.clone(),
+                }),
                 ChangeSet::CollapsedThreads(on) => {
                     self.display.threads = Some(on);
                     display = true;
@@ -3564,6 +3614,7 @@ impl State {
             presence: None,
             status: user.custom_status().as_ref().and_then(status_line),
             has_statuses: self.me.has_statuses,
+            has_public_links: self.me.has_public_links,
             has_apps: self.me.has_apps,
             can_schedule: self.me.can_schedule,
             can_prioritize: self.me.can_prioritize,

@@ -137,6 +137,7 @@ Future<void> _showMenu(BuildContext context, ActivityRow row) {
         (LucideIcons.alarmClockOff, 'Bring back now', () => choices.snooze(what: what, id: id)),
     ],
     if (!mention) ...[
+      if (!row.unread) (LucideIcons.mail, 'Mark as unread', () => rust.unreadThread(rootId: id)),
       (
         pinned ? LucideIcons.pinOff : LucideIcons.pin,
         pinned ? 'Unpin' : 'Pin to top',

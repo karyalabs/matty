@@ -993,14 +993,14 @@ dependencies = [
 
 [[package]]
 name = "blood-pdf"
-version = "0.0.4"
+version = "0.0.5"
 dependencies = [
  "harfrust 0.12.0",
 ]
 
 [[package]]
 name = "blood-pdf-gpui"
-version = "0.0.4"
+version = "0.0.5"
 dependencies = [
  "blood-pdf",
  "futures-channel",

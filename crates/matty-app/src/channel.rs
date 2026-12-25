@@ -13858,6 +13858,28 @@ mod tests {
         }
     }
 
+    /// Cmd/Ctrl+P asks how to print, over the pages, and Escape closes only
+    /// that. What is typed there never reaches the composer behind.
+    #[cfg(all(pdf, not(windows)))]
+    #[gpui_kit::test]
+    fn a_pdf_asks_how_to_print(cx: &mut TestAppContext) {
+        let (view, cx) = general_view(cx);
+        cx.update(|_, cx| crate::actions::bind(cx));
+        open_pdf(&view, crate::preview::PDF_FIXTURE, cx);
+        cx.simulate_keystrokes("secondary-p");
+        settle_pdf(cx);
+        // Whatever printers this computer has.
+        assert!(cx.debug_bounds("cancel-print").is_some());
+        cx.simulate_input("1");
+        cx.simulate_keystrokes("escape");
+        settle_pdf(cx);
+        assert!(cx.debug_bounds("cancel-print").is_none());
+        view.read_with(cx, |view, cx| {
+            assert!(view.lightbox_handle.is_open());
+            assert_eq!(view.composer.read(cx).value(cx).to_string(), "");
+        });
+    }
+
     /// #152: the keyboard journey. Enter on a post with images opens the
     /// lightbox on its first, Left and Right move between the post's
     /// images, and Escape closes it with focus back on the same post.
