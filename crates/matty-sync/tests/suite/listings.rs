@@ -39,9 +39,13 @@ async fn listings_come_newest_first() {
         .await;
     on(&server, "POST", "teams/t1/posts/search")
         .and(body_partial_json(
-            json!({"terms": "@me deploy", "is_or_search": true}),
+            json!({"terms": "@me deploy", "is_or_search": true, "page": 0}),
         ))
         .answer(ok(post_list(&[("m1", 3)])))
+        .await;
+    on(&server, "POST", "teams/t1/posts/search")
+        .and(body_partial_json(json!({"terms": "@me deploy", "page": 1})))
+        .answer(ok(post_list(&[("m0", 2)])))
         .await;
     let (sync, changes) = connected(&server).await;
 
@@ -55,9 +59,17 @@ async fn listings_come_newest_first() {
     let mentions = Listing::Mentions {
         team_id: "t1".into(),
         terms: "@me deploy".into(),
+        page: 0,
     };
     sync.send(Command::LoadListing(mentions.clone()));
     assert_eq!(posts_of(&changes, mentions).await, ["m1"]);
+    let older = Listing::Mentions {
+        team_id: "t1".into(),
+        terms: "@me deploy".into(),
+        page: 1,
+    };
+    sync.send(Command::LoadListing(older.clone()));
+    assert_eq!(posts_of(&changes, older).await, ["m0"]);
 }
 
 #[tokio::test(flavor = "multi_thread")]

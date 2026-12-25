@@ -1,5 +1,7 @@
 //! Signing in to a server, and opening the account again later.
 
+use std::collections::HashMap;
+
 use super::rows::CoreEvent;
 use crate::frb_generated::StreamSink;
 use crate::{account, session, watch};
@@ -192,23 +194,35 @@ pub fn forget_account(key: String, files: String, cache: String) -> bool {
     matty_sync::is_account_key(&key) && session::Files::new(&key, &files, &cache).forget()
 }
 
+/// A number for `open_account` or `open_demo`, to ask for right before. Of
+/// two that open at once, the one with the higher number stays.
+#[flutter_rust_bridge::frb(sync)]
+pub fn next_opening() -> u32 {
+    session::next_opening()
+}
+
 /// Opens an account someone signed in to. What the phone has of it shows at
 /// once, then what the server says. `files` and `cache` are the app's folders
 /// for its data and for what it can load again. The stream ends when the
 /// account is signed out or another workspace opens. When `account` or what
 /// the phone has of it cannot be read, the user has to sign in again.
+/// `channel_words` are what `set_channel_words` answered, by channel.
 pub fn open_account(
     events: StreamSink<CoreEvent>,
+    opening: u32,
     account: String,
     team_id: String,
     files: String,
     cache: String,
+    channel_words: HashMap<String, Vec<String>>,
 ) {
     let changes = events.clone();
-    let opened = session::open_account(&account, team_id, &files, &cache, move |event| {
+    let opened = session::open_account(opening, &account, team_id, &files, &cache, move |event| {
         changes.add(event).is_ok()
     });
-    if opened.is_err() {
+    if opened.is_ok() {
+        session::with_session(|session| session.know_channel_words(channel_words));
+    } else {
         let _ = events.add(CoreEvent::SignedOut { expired: true });
     }
 }

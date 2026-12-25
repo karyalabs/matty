@@ -13,6 +13,9 @@ use gpui_kit::{
     StatefulInteractiveElement as _, Styled as _, Window, div,
 };
 
+pub use matty_sync::attachments::{DEFAULT_MAX_FILE_SIZE, MAX_FILE_COUNT, format_size};
+use matty_sync::attachments::{Refusal, admit};
+
 use crate::style::{self, TypeStyleExt as _, col, glyph, id, muted_icon};
 use crate::t;
 pub use crate::ui::attachment::AttachmentStatus;
@@ -55,12 +58,23 @@ pub enum UploadSource {
 }
 
 impl UploadSource {
-    /// The bytes to upload: read from disk for a path, else already here.
+    /// The bytes, for a small picture such as an emoji or a profile's: read
+    /// from disk for a path, else already here.
     pub fn read(self) -> std::io::Result<Vec<u8>> {
         match self {
             Self::Path(path) => std::fs::read(path),
             Self::Image(image) => Ok(image.bytes.clone()),
             Self::Picked(file) => Ok(file.bytes.clone()),
+        }
+    }
+
+    /// What a message's upload sends: sync reads a file from disk as it goes.
+    pub fn contents(self) -> matty_api::Contents {
+        use matty_api::Contents;
+        match self {
+            Self::Path(path) => Contents::Path(path),
+            Self::Image(image) => Contents::Bytes(image.bytes.clone()),
+            Self::Picked(file) => Contents::Bytes(file.bytes.clone()),
         }
     }
 
@@ -428,12 +442,6 @@ pub(crate) fn pick_files<V: crate::surface::PostHost>(
     }
 }
 
-/// Mattermost's limit on files per post.
-pub const MAX_FILE_COUNT: usize = 10;
-
-/// Mattermost's default `MaxFileSize` (100 MB), until the server says.
-pub const DEFAULT_MAX_FILE_SIZE: u64 = 104_857_600;
-
 /// What pressing Send does with the tray as it is.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub enum SendGate {
@@ -563,21 +571,23 @@ impl UploadTray {
         // Empty files still go, as in the webapp, with a word about them.
         let mut empty: Vec<&Upload> = Vec::new();
         let mut accepted = Vec::new();
-        for file in &files {
-            if file.size > self.max_file_size {
-                too_big.push(file);
-            } else if self.uploads.len() >= MAX_FILE_COUNT {
-                too_many.push(file);
-            } else {
-                if file.size == 0 {
-                    empty.push(file);
+        let sizes = files.iter().map(|file| file.size);
+        let verdicts = admit(sizes, self.uploads.len(), self.max_file_size);
+        for (file, verdict) in files.iter().zip(verdicts) {
+            match verdict {
+                Err(Refusal::TooBig) => too_big.push(file),
+                Err(Refusal::TooMany) => too_many.push(file),
+                Ok(()) => {
+                    if file.size == 0 {
+                        empty.push(file);
+                    }
+                    let mut upload = file.clone();
+                    upload.id = self.next_id();
+                    upload.status = AttachmentStatus::Uploading(0.);
+                    upload.queued = false;
+                    self.uploads.push(upload.clone());
+                    accepted.push(upload);
                 }
-                let mut upload = file.clone();
-                upload.id = self.next_id();
-                upload.status = AttachmentStatus::Uploading(0.);
-                upload.queued = false;
-                self.uploads.push(upload.clone());
-                accepted.push(upload);
             }
         }
         let limit = format_size(self.max_file_size);
@@ -1460,28 +1470,6 @@ pub fn icon_for(name: &str) -> LucideIcon {
     }
 }
 
-/// Bytes as "312 B", "2.4 KB", "2.4 MB" or "1.2 GB"; one decimal under ten.
-pub fn format_size(bytes: u64) -> String {
-    const UNITS: [&str; 4] = ["KB", "MB", "GB", "TB"];
-    if bytes < 1024 {
-        return format!("{bytes} B");
-    }
-    let mut value = bytes as f64 / 1024.;
-    let mut unit = UNITS[0];
-    for next in &UNITS[1..] {
-        if value.round() < 1024. {
-            break;
-        }
-        value /= 1024.;
-        unit = next;
-    }
-    if (value * 10.).round() < 100. {
-        format!("{value:.1} {unit}")
-    } else {
-        format!("{} {unit}", value.round())
-    }
-}
-
 #[cfg(test)]
 mod tests {
     use super::*;
@@ -1797,17 +1785,6 @@ mod tests {
         assert!(horizontal_swipe(point(px(-12.), px(3.))));
         assert!(!horizontal_swipe(point(px(2.), px(-9.))));
         assert!(!horizontal_swipe(point(px(0.), px(0.))));
-    }
-
-    #[test]
-    fn sizes_read_like_a_finder_window() {
-        assert_eq!(format_size(312), "312 B");
-        assert_eq!(format_size(2_500), "2.4 KB");
-        assert_eq!(format_size(2_516_582), "2.4 MB");
-        assert_eq!(format_size(52_428_800), "50 MB");
-        assert_eq!(format_size(1_288_490_189), "1.2 GB");
-        assert_eq!(format_size(1_048_575), "1.0 MB");
-        assert_eq!(format_size(10_485_759), "10 MB");
     }
 
     #[test]

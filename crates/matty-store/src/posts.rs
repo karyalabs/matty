@@ -582,19 +582,33 @@ pub fn pinned(conn: &Connection, channel_id: &str) -> Result<Vec<Post>> {
     posts_where(conn, pinned, channel_id)
 }
 
+/// What [`find`] knows of a post before it is loaded whole.
+pub struct Scanned<'a> {
+    /// The channel it is in.
+    pub channel_id: &'a str,
+    /// Who wrote it.
+    pub user_id: &'a str,
+    /// Its text.
+    pub message: &'a str,
+    /// The server's post type: empty for what someone wrote.
+    pub kind: &'a str,
+    /// When it was posted.
+    pub create_at: i64,
+}
+
 /// Live cached posts in `team_id`'s channels and in direct and group
 /// messages (all teams for `None`), newest first. Skip the first `skip`
-/// results for which `matches(channel_id, user_id, message)` holds.
+/// results for which `matches` holds.
 pub fn find(
     conn: &Connection,
     team_id: Option<&str>,
     skip: usize,
     limit: usize,
-    mut matches: impl FnMut(&str, &str, &str) -> bool,
+    mut matches: impl FnMut(&Scanned<'_>) -> bool,
 ) -> Result<Vec<Post>> {
     // Keep JSON and other metadata out of the sort. Only decode the requested page.
     let mut statement = conn.prepare_cached(
-        "SELECT rowid, channel_id, user_id, message FROM posts
+        "SELECT rowid, channel_id, user_id, message, kind, create_at FROM posts
          WHERE delete_at = 0 AND +channel_id IN
              (SELECT id FROM channels WHERE ?1 IS NULL OR team_id = ?1 OR team_id = '')
          ORDER BY create_at DESC",
@@ -605,10 +619,14 @@ pub fn find(
     let mut found = Vec::new();
     let mut skipped = 0;
     let rows = statement.query_map([team_id], |row| {
-        let channel = row.get_ref(1)?.as_str()?;
-        let author = row.get_ref(2)?.as_str()?;
-        let message = row.get_ref(3)?.as_str()?;
-        Ok(matches(channel, author, message).then_some(row.get::<_, i64>(0)?))
+        let post = Scanned {
+            channel_id: row.get_ref(1)?.as_str()?,
+            user_id: row.get_ref(2)?.as_str()?,
+            message: row.get_ref(3)?.as_str()?,
+            kind: row.get_ref(4)?.as_str()?,
+            create_at: row.get(5)?,
+        };
+        Ok(matches(&post).then_some(row.get::<_, i64>(0)?))
     })?;
     for row in rows {
         let Some(id) = row? else { continue };

@@ -1,6 +1,7 @@
 // Packs the app's files in dist/ with Brotli at its best setting, each
-// beside its original, for worker.js to serve. Runs before every deploy, not
-// in every build: it takes a minute or two.
+// beside its original, for worker.js to serve, and for the web servers of
+// people who host their own copy. Runs before every deploy and in `scripts/web
+// package`, not in every build: it takes a minute or two.
 //
 //   node compress.mjs
 import { copyFile, readdir, readFile, writeFile } from "node:fs/promises";

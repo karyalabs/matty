@@ -208,14 +208,7 @@ fn a_private_message_found_by_search_forwards_into_its_channel(cx: &mut TestAppC
     view.update_in(cx, |this, window, cx| {
         this.search("roadmap".into(), window, cx);
         let found = vec![written("plans-1", "plans", "ada", "The roadmap")];
-        let results = ChangeSet::Search {
-            terms: "roadmap".into(),
-            page: 0,
-            posts: found.into(),
-            more: false,
-            files: Default::default(),
-            archived: Default::default(),
-        };
+        let results = change::search(this.live.as_ref().unwrap(), 0, found, false);
         this.apply(&results, window, cx);
         // Another server gets its words, which only the results hold.
         assert!(this.post_on_screen("plans-1", cx).is_some());

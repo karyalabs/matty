@@ -121,7 +121,7 @@ handle_path /matty/* {
     header Cross-Origin-Embedder-Policy require-corp
     header Cache-Control no-cache
     file_server {
-        precompressed gzip
+        precompressed br gzip
     }
 }
 handle {
@@ -131,9 +131,15 @@ handle {
 
 **3. Open `https://chat.example.com/matty/`** and sign in.
 
-`gzip_static` and `precompressed` send the compressed copies that come with
-the release, about 10 MB on a first visit instead of 27 MB. If nginx says it
-doesn't know `gzip_static`, leave that line out.
+Each large file in the release has two compressed copies beside it: Brotli
+(`.br`), about 7 MB for a first visit, and gzip (`.gz`), about 10 MB. Without
+them a first visit is 27 MB. `precompressed` sends whichever the browser
+takes, and `gzip_static` sends the gzip one. If nginx says it doesn't know
+`gzip_static`, leave that line out.
+
+For the Brotli copies, nginx needs a module. On Debian and Ubuntu, install
+`libnginx-mod-http-brotli-static`, and add `brotli_static on;` under
+`gzip_static on;`. The Docker image already sends them.
 
 Any folder name works in place of `matty`. The name can't be the same as a
 Mattermost team's, since a team's channels live at `/<team name>/`.

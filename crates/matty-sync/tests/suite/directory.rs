@@ -86,11 +86,13 @@ async fn a_search_answers_with_its_posts_and_then_authors_not_in_the_cache() {
 
     let (sync, changes) = connected(&server).await;
     sync.send(Command::Search {
+        id: 1,
         team_id: "t1".into(),
         terms: "lunch from:ada".into(),
         time_zone_offset: 3600,
         page: 0,
         all_teams: false,
+        cached_first: true,
     });
     let (terms, posts) = wait_for!(
         changes, ChangeSet::Search { terms, posts, .. } => (terms, posts)
@@ -127,11 +129,13 @@ async fn a_search_from_a_first_name_asks_for_the_username() {
     });
     wait_for!(changes, ChangeSet::People { users, .. } => users);
     sync.send(Command::Search {
+        id: 1,
         team_id: "t1".into(),
         terms: "lunch from:Ada".into(),
         time_zone_offset: 0,
         page: 0,
         all_teams: false,
+        cached_first: true,
     });
     let posts = wait_for!(changes, ChangeSet::Search { posts, .. } => posts);
     assert_eq!(posts[0].id, "p1");
@@ -152,14 +156,39 @@ async fn an_all_teams_search_asks_the_whole_server() {
 
     let (sync, changes) = connected(&server).await;
     sync.send(Command::Search {
+        id: 1,
         team_id: "t1".into(),
         terms: "lunch".into(),
         time_zone_offset: 0,
         page: 0,
         all_teams: true,
+        cached_first: true,
     });
     let posts = wait_for!(changes, ChangeSet::Search { posts, .. } => posts);
     assert_eq!(posts[0].id, "p1");
+}
+
+#[tokio::test(flavor = "multi_thread")]
+async fn a_search_that_fails_says_which_it_was() {
+    let server = server().await;
+    on(&server, "POST", "posts/search")
+        .answer(wiremock::ResponseTemplate::new(400))
+        .await;
+
+    let (sync, changes) = connected(&server).await;
+    sync.send(Command::Search {
+        id: 2,
+        team_id: "t1".into(),
+        terms: "lunch".into(),
+        time_zone_offset: 0,
+        page: 2,
+        all_teams: true,
+        cached_first: false,
+    });
+    let failed = wait_for!(
+        changes, ChangeSet::SearchFailed { id, .. } => id
+    );
+    assert_eq!(failed, 2);
 }
 
 #[tokio::test(flavor = "multi_thread")]
