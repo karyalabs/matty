@@ -9,7 +9,7 @@ import 'package:flutter_rust_bridge/flutter_rust_bridge_for_generated.dart';
 import 'package:freezed_annotation/freezed_annotation.dart' hide protected;
 part 'rows.freezed.dart';
 
-// These function are ignored because they are on traits that is not defined in current crate (put an empty `#[frb]` on it to unignore): `assert_fields_are_eq`, `assert_fields_are_eq`, `assert_fields_are_eq`, `assert_fields_are_eq`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `eq`, `eq`, `eq`, `eq`, `eq`, `eq`, `eq`, `eq`, `eq`, `eq`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`
+// These function are ignored because they are on traits that is not defined in current crate (put an empty `#[frb]` on it to unignore): `assert_fields_are_eq`, `assert_fields_are_eq`, `assert_fields_are_eq`, `assert_fields_are_eq`, `assert_fields_are_eq`, `assert_fields_are_eq`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `eq`, `eq`, `eq`, `eq`, `eq`, `eq`, `eq`, `eq`, `eq`, `eq`, `eq`, `eq`, `eq`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`
 
 /// Why something is in Activity.
 enum ActivityKind {
@@ -571,6 +571,15 @@ sealed class CoreEvent with _$CoreEvent {
     required List<FoundFile> rows,
   }) = CoreEvent_Files;
 
+  /// Where the user is signed in, last used first, after `load_devices`.
+  const factory CoreEvent.devices({
+    /// The devices.
+    required List<Device> rows,
+  }) = CoreEvent_Devices;
+
+  /// The user's password is the new one.
+  const factory CoreEvent.passwordChanged() = CoreEvent_PasswordChanged;
+
   /// The signed-in user, their teams, and the channels of the open team.
   const factory CoreEvent.home({
     /// The signed-in user.
@@ -807,6 +816,32 @@ sealed class CoreEvent with _$CoreEvent {
     /// How far it is.
     required Transfer state,
   }) = CoreEvent_Download;
+}
+
+/// A device the user is signed in on.
+class Device {
+  /// Its session's id.
+  final String id;
+
+  /// What it is, such as "iOS" or "Mac OS · Chrome".
+  final String name;
+
+  /// When it was last used, in milliseconds since 1970.
+  final PlatformInt64 activeAt;
+
+  const Device({required this.id, required this.name, required this.activeAt});
+
+  @override
+  int get hashCode => id.hashCode ^ name.hashCode ^ activeAt.hashCode;
+
+  @override
+  bool operator ==(Object other) =>
+      identical(this, other) ||
+      other is Device &&
+          runtimeType == other.runtimeType &&
+          id == other.id &&
+          name == other.name &&
+          activeAt == other.activeAt;
 }
 
 /// A link that reads as one site and goes to another.
@@ -1104,6 +1139,10 @@ class Me {
   /// What of it their sign-in service keeps to itself.
   final ProfileLocks locks;
 
+  /// The service they sign in through, such as "GitLab", which also keeps
+  /// their password. Empty when Mattermost does.
+  final String signIn;
+
   /// They chose a picture, so it can be removed.
   final bool hasPicture;
 
@@ -1125,6 +1164,7 @@ class Me {
     required this.name,
     required this.profile,
     required this.locks,
+    required this.signIn,
     required this.hasPicture,
     this.presence,
     this.status,
@@ -1141,6 +1181,7 @@ class Me {
       name.hashCode ^
       profile.hashCode ^
       locks.hashCode ^
+      signIn.hashCode ^
       hasPicture.hashCode ^
       presence.hashCode ^
       status.hashCode ^
@@ -1157,6 +1198,7 @@ class Me {
           name == other.name &&
           profile == other.profile &&
           locks == other.locks &&
+          signIn == other.signIn &&
           hasPicture == other.hasPicture &&
           presence == other.presence &&
           status == other.status &&
@@ -1218,6 +1260,66 @@ class OpenChannel {
           runtimeType == other.runtimeType &&
           channel == other.channel &&
           joined == other.joined;
+}
+
+/// Why a new password cannot be used.
+enum PasswordProblem {
+  /// It does not meet the rules.
+  weak,
+
+  /// The two times it was typed differ.
+  mismatch,
+
+  /// It is the one the user has.
+  same,
+}
+
+/// What a new password has to have.
+class PasswordRules {
+  /// The fewest characters.
+  final int minLength;
+
+  /// A lowercase letter.
+  final bool lowercase;
+
+  /// An uppercase letter.
+  final bool uppercase;
+
+  /// A number.
+  final bool number;
+
+  /// A symbol.
+  final bool symbol;
+
+  const PasswordRules({
+    required this.minLength,
+    required this.lowercase,
+    required this.uppercase,
+    required this.number,
+    required this.symbol,
+  });
+
+  static Future<PasswordRules> default_() =>
+      RustLib.instance.api.crateApiRowsPasswordRulesDefault();
+
+  @override
+  int get hashCode =>
+      minLength.hashCode ^
+      lowercase.hashCode ^
+      uppercase.hashCode ^
+      number.hashCode ^
+      symbol.hashCode;
+
+  @override
+  bool operator ==(Object other) =>
+      identical(this, other) ||
+      other is PasswordRules &&
+          runtimeType == other.runtimeType &&
+          minLength == other.minLength &&
+          lowercase == other.lowercase &&
+          uppercase == other.uppercase &&
+          number == other.number &&
+          symbol == other.symbol;
 }
 
 /// Someone to write to.

@@ -287,6 +287,59 @@ void main() {
     core.dispose();
   });
 
+  testWidgets('the password is changed and other devices are signed out', (tester) async {
+    await begin(tester);
+    await findServer(tester);
+    await signIn(tester, 'ada', 'right');
+    await waitFor(tester, () => shows('Town Square') && core.loaded);
+    await tester.tap(find.text('You'));
+    await tester.pumpAndSettle();
+    await tester.tap(find.text('Security'));
+    await waitFor(tester, () => shows('Mac OS · Chrome'));
+    expect(find.text('iOS'), findsOneWidget);
+    await expectLater(tester, meetsGuideline(iOSTapTargetGuideline));
+
+    await tester.tap(find.text('Sign out').last);
+    await tester.pumpAndSettle();
+    expect(find.textContaining('Mac OS · Chrome has to sign in again.'), findsOneWidget);
+    await tester.tap(find.text('Sign out').last);
+    await waitFor(tester, () => !shows('Mac OS · Chrome'));
+    expect(server.devices.keys, ['phone']);
+
+    await tester.tap(find.text('Change password'));
+    await tester.pumpAndSettle();
+    expect(find.text('At least 10 characters, with a number.'), findsOneWidget);
+    Future<void> type(String current, String chosen, String again) async {
+      for (final (at, text) in [current, chosen, again].indexed) {
+        await tester.enterText(find.byType(TextField).at(at), text);
+      }
+      await tester.pump();
+    }
+
+    bool canSave() =>
+        tester.widget<BarButton>(find.widgetWithText(BarButton, 'Save')).onPressed != null;
+    expect(canSave(), isFalse);
+    await type('wrong', 'short', 'short');
+    expect(find.text('The new password doesn’t meet these rules yet.'), findsOneWidget);
+    await type('wrong', 'long enough 1', 'long enough 2');
+    expect(find.text('The new passwords don’t match.'), findsOneWidget);
+    await type('long enough 1', 'long enough 1', 'long enough 1');
+    expect(find.text('The new password is the same as the current one.'), findsOneWidget);
+    expect(canSave(), isFalse);
+
+    // The server says no, and everything typed is still there.
+    await type('wrong', 'long enough 1', 'long enough 1');
+    await tester.tap(find.text('Save'));
+    await waitFor(tester, () => shows('That is not your current password.'));
+    expect(canSave(), isTrue);
+    await type('right', 'long enough 1', 'long enough 1');
+    await tester.tap(find.text('Save'));
+    await waitFor(tester, () => shows('Password changed.'));
+    expect(find.widgetWithText(AppBar, 'Security'), findsOneWidget);
+    expect(server.password, 'long enough 1');
+    core.dispose();
+  });
+
   testWidgets('what a sign-in service manages is shown but not changed', (tester) async {
     await begin(tester);
     server.directory = true;
@@ -306,6 +359,11 @@ void main() {
     await tester.tap(find.text('Save'));
     await waitFor(tester, () => core.me!.profile.nickname == 'Countess');
     expect(server.patched, {'nickname': 'Countess'});
+
+    await tester.tap(find.text('Security'));
+    await waitFor(tester, () => shows('Mac OS · Chrome'));
+    expect(find.textContaining('You sign in through AD/LDAP'), findsOneWidget);
+    expect(find.text('Change password'), findsNothing);
     core.dispose();
   });
 

@@ -11,10 +11,10 @@ use std::sync::atomic::{AtomicBool, Ordering};
 use std::sync::{Arc, Mutex, MutexGuard, PoisonError};
 use std::time::{Duration, Instant};
 
-use matty_api::capabilities::SyncedProfile;
+use matty_api::capabilities::{SyncedProfile, service_name};
 use matty_api::models::{
     Channel, ChannelMember, CustomStatus, Draft, EmbedKind, FileInfo, MessageAttachment, Post,
-    PostEmbed, User,
+    PostEmbed, Session as SignIn, User,
 };
 use matty_api::ws::ConnectionState;
 use matty_api::{Client, ProfilePatch};
@@ -31,10 +31,10 @@ use matty_sync::{
 use crate::account::{self, Account};
 use crate::api::rows::{
     ActivityKind, ActivityRow, Card, CardField, ChannelAbout, ChannelKind, ChannelNotify,
-    ChannelRow, ChannelSection, ClearAfter, CoreEvent, DraftRow, EmojiChoice, FileRow, FoundFile,
-    ImageTile, LinkPlace, LinkStep, Me, NotifyChange, NotifyLevel, OpenChannel, PersonRow, PostRow,
-    Presence, Preview, Profile, ProfileLocks, ReactionChip, RichBlock, StatusLine, TeamTab,
-    Transfer,
+    ChannelRow, ChannelSection, ClearAfter, CoreEvent, Device, DraftRow, EmojiChoice, FileRow,
+    FoundFile, ImageTile, LinkPlace, LinkStep, Me, NotifyChange, NotifyLevel, OpenChannel,
+    PasswordProblem, PasswordRules, PersonRow, PostRow, Presence, Preview, Profile, ProfileLocks,
+    ReactionChip, RichBlock, StatusLine, TeamTab, Transfer,
 };
 use crate::rights::{DEFAULT_CHANNEL, Roles};
 use crate::text;
@@ -259,6 +259,7 @@ fn open(
             is_admin: false,
             avatars_asked: HashMap::new(),
             synced_profile: SyncedProfile::default(),
+            password_rules: matty_api::PasswordRules::default(),
             presence: HashMap::new(),
             previews: HashMap::new(),
             drafts: HashMap::new(),
@@ -588,6 +589,51 @@ impl Session {
             state.me.has_picture = chosen.is_some();
             state.demo_picture = Some(chosen.unwrap_or_default());
         });
+    }
+
+    pub fn password_rules(&self) -> PasswordRules {
+        let rules = lock(&self.state).password_rules;
+        PasswordRules {
+            min_length: u32::try_from(rules.min_length).unwrap_or(u32::MAX),
+            lowercase: rules.lowercase,
+            uppercase: rules.uppercase,
+            number: rules.number,
+            symbol: rules.symbol,
+        }
+    }
+
+    pub fn password_problem(
+        &self,
+        current: &str,
+        chosen: &str,
+        again: &str,
+    ) -> Option<PasswordProblem> {
+        if current.is_empty() || chosen.is_empty() {
+            None
+        } else if !lock(&self.state).password_rules.accepts(chosen) {
+            Some(PasswordProblem::Weak)
+        } else if chosen != again {
+            Some(PasswordProblem::Mismatch)
+        } else if chosen == current {
+            Some(PasswordProblem::Same)
+        } else {
+            None
+        }
+    }
+
+    pub fn change_password(&self, current: String, chosen: String) {
+        self.send(Request::ChangePassword {
+            current,
+            new: chosen,
+        });
+    }
+
+    pub fn load_devices(&self) {
+        self.send(Request::Sessions);
+    }
+
+    pub fn sign_out_device(&self, id: String) {
+        self.send(Request::RevokeSession { session_id: id });
     }
 
     /// Asks the server to change something about the user, which it answers
@@ -923,6 +969,7 @@ struct State {
     /// The version of each picture that was asked for, when known.
     avatars_asked: HashMap<String, Option<i64>>,
     synced_profile: SyncedProfile,
+    password_rules: matty_api::PasswordRules,
     /// Statuses by user id.
     presence: HashMap<String, Presence>,
     /// The last message of each direct and group message, by channel id.
@@ -1123,6 +1170,7 @@ impl State {
                 ChangeSet::Config(server) => {
                     self.me.has_statuses = server.custom_statuses;
                     self.synced_profile = server.synced_profile;
+                    self.password_rules = server.password_rules;
                     self.me.locks = self.locks(self.users.get(&self.me.id));
                     self.edit_limit = server
                         .post_edit_time_limit
@@ -1307,6 +1355,10 @@ impl State {
                 ChangeSet::InThread {
                     post_id, root_id, ..
                 } => events.push(CoreEvent::InThread { post_id, root_id }),
+                ChangeSet::Sessions(sessions) => events.push(CoreEvent::Devices {
+                    rows: sessions.iter().map(device).collect(),
+                }),
+                ChangeSet::PasswordChanged => events.push(CoreEvent::PasswordChanged),
                 ChangeSet::History {
                     channel_id,
                     at_end,
@@ -1863,6 +1915,7 @@ impl State {
                 position: user.position.clone(),
             },
             locks: self.locks(Some(user)),
+            sign_in: service_name(&user.auth_service),
             has_picture: user.last_picture_update > 0,
             presence: None,
             status: user.custom_status().as_ref().and_then(status_line),
@@ -2410,6 +2463,21 @@ impl State {
 
     fn is_custom_emoji(&self, name: &str) -> bool {
         self.custom_emoji.values().any(|custom| custom == name)
+    }
+}
+
+fn device(session: &SignIn) -> Device {
+    Device {
+        id: session.id.clone(),
+        name: session.device().unwrap_or_else(|| {
+            let unnamed = if session.is_mobile() {
+                "Mobile app"
+            } else {
+                "Unknown device"
+            };
+            unnamed.to_owned()
+        }),
+        active_at: session.last_activity_at,
     }
 }
 

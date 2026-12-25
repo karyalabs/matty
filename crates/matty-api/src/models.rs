@@ -320,6 +320,33 @@ pub struct Session {
     pub props: std::collections::HashMap<String, String>,
 }
 
+impl Session {
+    /// How its device reads: "Mac OS · Chrome", or the platform alone. `None`
+    /// when the server could not tell.
+    pub fn device(&self) -> Option<String> {
+        let prop = |key: &str| {
+            self.props
+                .get(key)
+                .map(|value| value.trim())
+                // The server's word for a user agent it could not read.
+                .filter(|value| !value.is_empty() && !value.starts_with("Unknown"))
+        };
+        let browser = prop("browser").map(|browser| browser.split('/').next().unwrap_or(browser));
+        let parts: Vec<&str> = [prop("os").or_else(|| prop("platform")), browser]
+            .into_iter()
+            .flatten()
+            .collect();
+        (!parts.is_empty()).then(|| parts.join(" · "))
+    }
+
+    /// The server took it for a phone.
+    pub fn is_mobile(&self) -> bool {
+        self.props
+            .get("isMobile")
+            .is_some_and(|value| value == "true")
+    }
+}
+
 /// A team: one the user belongs to, or one open to join.
 #[derive(Clone, Debug, Default, PartialEq, Deserialize, Serialize)]
 #[serde(default)]

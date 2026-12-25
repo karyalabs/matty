@@ -996,7 +996,7 @@ impl SecurityView {
             .child(note(
                 t!(
                     "security-sign-in-sso",
-                    service = crate::profile_editor::service_name(&self.sign_in)
+                    service = matty_api::capabilities::service_name(&self.sign_in)
                 ),
                 theme.colors.muted_foreground,
                 &theme,
@@ -1158,31 +1158,10 @@ fn note(text: SharedString, color: Rgba, theme: &UiTheme) -> Div {
 
 /// How a session's device reads: "Mac OS · Chrome", or the platform alone.
 fn device(session: &Session) -> SharedString {
-    let prop = |key: &str| {
-        session
-            .props
-            .get(key)
-            .map(|value| value.trim())
-            // The server's word for a user agent it could not read.
-            .filter(|value| !value.is_empty() && !value.starts_with("Unknown")) // i18n-ignore
-    };
-    let browser = prop("browser").map(|browser| browser.split('/').next().unwrap_or(browser));
-    let parts: Vec<&str> = [prop("os").or_else(|| prop("platform")), browser]
-        .into_iter()
-        .flatten()
-        .collect();
-    if parts.is_empty() {
-        if session
-            .props
-            .get("isMobile")
-            .is_some_and(|value| value == "true")
-        {
-            t!("security-mobile")
-        } else {
-            t!("security-unknown-device")
-        }
-    } else {
-        parts.join(" · ").into()
+    match session.device() {
+        Some(device) => device.into(),
+        None if session.is_mobile() => t!("security-mobile"),
+        None => t!("security-unknown-device"),
     }
 }
 

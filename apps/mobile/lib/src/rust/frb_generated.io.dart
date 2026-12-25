@@ -82,6 +82,9 @@ abstract class RustLibApiImplPlatform extends BaseApiImpl<RustLibWire> {
   NotifyLevel dco_decode_box_autoadd_notify_level(dynamic raw);
 
   @protected
+  PasswordProblem dco_decode_box_autoadd_password_problem(dynamic raw);
+
+  @protected
   PersonRow dco_decode_box_autoadd_person_row(dynamic raw);
 
   @protected
@@ -142,6 +145,9 @@ abstract class RustLibApiImplPlatform extends BaseApiImpl<RustLibWire> {
   CoreEvent dco_decode_core_event(dynamic raw);
 
   @protected
+  Device dco_decode_device(dynamic raw);
+
+  @protected
   Disguise dco_decode_disguise(dynamic raw);
 
   @protected
@@ -197,6 +203,9 @@ abstract class RustLibApiImplPlatform extends BaseApiImpl<RustLibWire> {
 
   @protected
   List<ChannelSection> dco_decode_list_channel_section(dynamic raw);
+
+  @protected
+  List<Device> dco_decode_list_device(dynamic raw);
 
   @protected
   List<DraftRow> dco_decode_list_draft_row(dynamic raw);
@@ -283,6 +292,9 @@ abstract class RustLibApiImplPlatform extends BaseApiImpl<RustLibWire> {
   NotifyLevel? dco_decode_opt_box_autoadd_notify_level(dynamic raw);
 
   @protected
+  PasswordProblem? dco_decode_opt_box_autoadd_password_problem(dynamic raw);
+
+  @protected
   Presence? dco_decode_opt_box_autoadd_presence(dynamic raw);
 
   @protected
@@ -296,6 +308,12 @@ abstract class RustLibApiImplPlatform extends BaseApiImpl<RustLibWire> {
 
   @protected
   Uint8List? dco_decode_opt_list_prim_u_8_strict(dynamic raw);
+
+  @protected
+  PasswordProblem dco_decode_password_problem(dynamic raw);
+
+  @protected
+  PasswordRules dco_decode_password_rules(dynamic raw);
 
   @protected
   PersonRow dco_decode_person_row(dynamic raw);
@@ -422,6 +440,11 @@ abstract class RustLibApiImplPlatform extends BaseApiImpl<RustLibWire> {
   NotifyLevel sse_decode_box_autoadd_notify_level(SseDeserializer deserializer);
 
   @protected
+  PasswordProblem sse_decode_box_autoadd_password_problem(
+    SseDeserializer deserializer,
+  );
+
+  @protected
   PersonRow sse_decode_box_autoadd_person_row(SseDeserializer deserializer);
 
   @protected
@@ -480,6 +503,9 @@ abstract class RustLibApiImplPlatform extends BaseApiImpl<RustLibWire> {
 
   @protected
   CoreEvent sse_decode_core_event(SseDeserializer deserializer);
+
+  @protected
+  Device sse_decode_device(SseDeserializer deserializer);
 
   @protected
   Disguise sse_decode_disguise(SseDeserializer deserializer);
@@ -541,6 +567,9 @@ abstract class RustLibApiImplPlatform extends BaseApiImpl<RustLibWire> {
   List<ChannelSection> sse_decode_list_channel_section(
     SseDeserializer deserializer,
   );
+
+  @protected
+  List<Device> sse_decode_list_device(SseDeserializer deserializer);
 
   @protected
   List<DraftRow> sse_decode_list_draft_row(SseDeserializer deserializer);
@@ -639,6 +668,11 @@ abstract class RustLibApiImplPlatform extends BaseApiImpl<RustLibWire> {
   );
 
   @protected
+  PasswordProblem? sse_decode_opt_box_autoadd_password_problem(
+    SseDeserializer deserializer,
+  );
+
+  @protected
   Presence? sse_decode_opt_box_autoadd_presence(SseDeserializer deserializer);
 
   @protected
@@ -654,6 +688,12 @@ abstract class RustLibApiImplPlatform extends BaseApiImpl<RustLibWire> {
 
   @protected
   Uint8List? sse_decode_opt_list_prim_u_8_strict(SseDeserializer deserializer);
+
+  @protected
+  PasswordProblem sse_decode_password_problem(SseDeserializer deserializer);
+
+  @protected
+  PasswordRules sse_decode_password_rules(SseDeserializer deserializer);
 
   @protected
   PersonRow sse_decode_person_row(SseDeserializer deserializer);
@@ -806,6 +846,12 @@ abstract class RustLibApiImplPlatform extends BaseApiImpl<RustLibWire> {
   );
 
   @protected
+  void sse_encode_box_autoadd_password_problem(
+    PasswordProblem self,
+    SseSerializer serializer,
+  );
+
+  @protected
   void sse_encode_box_autoadd_person_row(
     PersonRow self,
     SseSerializer serializer,
@@ -878,6 +924,9 @@ abstract class RustLibApiImplPlatform extends BaseApiImpl<RustLibWire> {
   void sse_encode_core_event(CoreEvent self, SseSerializer serializer);
 
   @protected
+  void sse_encode_device(Device self, SseSerializer serializer);
+
+  @protected
   void sse_encode_disguise(Disguise self, SseSerializer serializer);
 
   @protected
@@ -948,6 +997,9 @@ abstract class RustLibApiImplPlatform extends BaseApiImpl<RustLibWire> {
     List<ChannelSection> self,
     SseSerializer serializer,
   );
+
+  @protected
+  void sse_encode_list_device(List<Device> self, SseSerializer serializer);
 
   @protected
   void sse_encode_list_draft_row(List<DraftRow> self, SseSerializer serializer);
@@ -1082,6 +1134,12 @@ abstract class RustLibApiImplPlatform extends BaseApiImpl<RustLibWire> {
   );
 
   @protected
+  void sse_encode_opt_box_autoadd_password_problem(
+    PasswordProblem? self,
+    SseSerializer serializer,
+  );
+
+  @protected
   void sse_encode_opt_box_autoadd_presence(
     Presence? self,
     SseSerializer serializer,
@@ -1107,6 +1165,15 @@ abstract class RustLibApiImplPlatform extends BaseApiImpl<RustLibWire> {
     Uint8List? self,
     SseSerializer serializer,
   );
+
+  @protected
+  void sse_encode_password_problem(
+    PasswordProblem self,
+    SseSerializer serializer,
+  );
+
+  @protected
+  void sse_encode_password_rules(PasswordRules self, SseSerializer serializer);
 
   @protected
   void sse_encode_person_row(PersonRow self, SseSerializer serializer);

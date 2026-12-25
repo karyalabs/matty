@@ -127,19 +127,6 @@ fn same_value(now: &Value, before: &Value) -> bool {
     now == before || (empty(now) && empty(before))
 }
 
-/// The sign-in service as Mattermost names it to people.
-pub fn service_name(service: &str) -> String {
-    match service {
-        "gitlab" => "GitLab".into(),         // i18n-ignore: product name
-        "google" => "Google".into(),         // i18n-ignore: product name
-        "office365" => "Entra ID".into(),    // i18n-ignore: product name
-        "ldap" => "AD/LDAP".into(),          // i18n-ignore: product name
-        "saml" => "SAML".into(),             // i18n-ignore: product name
-        "openid" => "OpenID Connect".into(), // i18n-ignore: product name
-        other => other.to_string(),
-    }
-}
-
 /// Why `email` is not an address, or `None` when it looks like one.
 pub fn email_problem(email: &str) -> Option<SharedString> {
     let email = email.trim();
@@ -757,7 +744,8 @@ impl Render for ProfileEditor {
                             )
                             .child(div().muted(&theme).child(t!(
                                 "profile-email-sso",
-                                service = service_name(&self.before.sign_in)
+                                service =
+                                    matty_api::capabilities::service_name(&self.before.sign_in)
                             ))),
                         )
                     })
@@ -869,14 +857,6 @@ mod tests {
         assert!(same_value(&serde_json::json!(""), &Value::Null));
         assert!(same_value(&serde_json::json!([]), &Value::Null));
         assert!(!same_value(&serde_json::json!("Berlin"), &Value::Null));
-    }
-
-    #[test]
-    fn sign_in_services_read_as_people_know_them() {
-        assert_eq!(service_name("gitlab"), "GitLab");
-        assert_eq!(service_name("ldap"), "AD/LDAP");
-        assert_eq!(service_name("office365"), "Entra ID");
-        assert_eq!(service_name("keycloak"), "keycloak");
     }
 
     #[test]

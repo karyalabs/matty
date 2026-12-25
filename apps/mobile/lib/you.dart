@@ -13,6 +13,7 @@ import 'form.dart';
 import 'parts.dart';
 import 'servers.dart';
 import 'sign_in.dart';
+import 'security.dart';
 import 'src/rust/api/rows.dart';
 import 'src/rust/api/you.dart' as rust;
 
@@ -66,6 +67,9 @@ class const YouTab({super.key}) extends StatelessWidget {
             ),
             const Divider(),
             _Row(LucideIcons.userRoundPen, 'Edit profile', onTap: () => open(ProfileScreen(me))),
+            // The demo has neither a password nor devices.
+            if (core.accounts.current != null)
+              _Row(LucideIcons.shieldCheck, 'Security', onTap: () => open(const SecurityScreen())),
             ValueListenableBuilder(
               valueListenable: core.appearance,
               builder: (context, appearance, _) => _Row(

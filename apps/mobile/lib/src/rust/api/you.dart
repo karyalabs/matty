@@ -46,3 +46,36 @@ Future<void> setPicture({required List<int> bytes, required String name}) =>
 
 /// Goes back to the picture the server makes.
 Future<void> removePicture() => RustLib.instance.api.crateApiYouRemovePicture();
+
+/// What the server asks of a new password.
+PasswordRules passwordRules() =>
+    RustLib.instance.api.crateApiYouPasswordRules();
+
+/// Why the password cannot be changed to `chosen`, typed again as `again`.
+/// `None` also while there is nothing to compare yet.
+PasswordProblem? passwordProblem({
+  required String current,
+  required String chosen,
+  required String again,
+}) => RustLib.instance.api.crateApiYouPasswordProblem(
+  current: current,
+  chosen: chosen,
+  again: again,
+);
+
+/// Changes the user's password, which `CoreEvent::PasswordChanged` answers.
+Future<void> changePassword({
+  required String current,
+  required String chosen,
+}) => RustLib.instance.api.crateApiYouChangePassword(
+  current: current,
+  chosen: chosen,
+);
+
+/// Asks where the user is signed in, which `CoreEvent::Devices` answers.
+Future<void> loadDevices() => RustLib.instance.api.crateApiYouLoadDevices();
+
+/// Signs the user out on a device, which `CoreEvent::Devices` answers. On this
+/// one it ends as when the server ends the session.
+Future<void> signOutDevice({required String id}) =>
+    RustLib.instance.api.crateApiYouSignOutDevice(id: id);

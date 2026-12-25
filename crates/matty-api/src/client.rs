@@ -98,6 +98,18 @@ macro_rules! platform {
         "Macintosh; Intel Mac OS X 10_15_7"
     };
 }
+#[cfg(target_os = "ios")]
+macro_rules! platform {
+    () => {
+        "iPhone; CPU iPhone OS 18_0 like Mac OS X"
+    };
+}
+#[cfg(target_os = "android")]
+macro_rules! platform {
+    () => {
+        "Linux; Android 15"
+    };
+}
 #[cfg(target_os = "windows")]
 macro_rules! platform {
     () => {
@@ -112,6 +124,8 @@ macro_rules! platform {
 }
 #[cfg(not(any(
     target_os = "macos",
+    target_os = "ios",
+    target_os = "android",
     target_os = "windows",
     all(target_os = "linux", target_arch = "aarch64")
 )))]
@@ -122,7 +136,8 @@ macro_rules! platform {
 }
 /// The user agent Matty sends: the server reads the platform from the
 /// browser-style token in parentheses, so Security lists a Matty session
-/// as "Linux" or "Mac OS" rather than an unknown device (#979).
+/// as "Linux" or "Mac OS" rather than an unknown device (#979). A phone's
+/// sessions also last as long as the server lets those of phones.
 pub const USER_AGENT: &str = concat!(
     "Mozilla/5.0 (",
     platform!(),

@@ -26,6 +26,13 @@ pub enum CoreEvent {
         /// The files.
         rows: Vec<FoundFile>,
     },
+    /// Where the user is signed in, last used first, after `load_devices`.
+    Devices {
+        /// The devices.
+        rows: Vec<Device>,
+    },
+    /// The user's password is the new one.
+    PasswordChanged,
     /// The signed-in user, their teams, and the channels of the open team.
     Home {
         /// The signed-in user.
@@ -247,6 +254,9 @@ pub struct Me {
     pub profile: Profile,
     /// What of it their sign-in service keeps to itself.
     pub locks: ProfileLocks,
+    /// The service they sign in through, such as "GitLab", which also keeps
+    /// their password. Empty when Mattermost does.
+    pub sign_in: String,
     /// They chose a picture, so it can be removed.
     pub has_picture: bool,
     /// Whether others see them as here, when known.
@@ -270,6 +280,43 @@ pub struct Profile {
     pub nickname: String,
     /// Job title.
     pub position: String,
+}
+
+/// A device the user is signed in on.
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub struct Device {
+    /// Its session's id.
+    pub id: String,
+    /// What it is, such as "iOS" or "Mac OS · Chrome".
+    pub name: String,
+    /// When it was last used, in milliseconds since 1970.
+    pub active_at: i64,
+}
+
+/// What a new password has to have.
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
+pub struct PasswordRules {
+    /// The fewest characters.
+    pub min_length: u32,
+    /// A lowercase letter.
+    pub lowercase: bool,
+    /// An uppercase letter.
+    pub uppercase: bool,
+    /// A number.
+    pub number: bool,
+    /// A symbol.
+    pub symbol: bool,
+}
+
+/// Why a new password cannot be used.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum PasswordProblem {
+    /// It does not meet the rules.
+    Weak,
+    /// The two times it was typed differ.
+    Mismatch,
+    /// It is the one the user has.
+    Same,
 }
 
 /// Which parts of a profile only the user's sign-in service changes, such as

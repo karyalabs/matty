@@ -26,36 +26,13 @@ Future<void> openBrowse(BuildContext context) async {
   await Navigator.push(context, MaterialPageRoute<void>(builder: (_) => const BrowseScreen()));
 }
 
-/// What the server could not do shows at the bottom. A screen that waits for
-/// it stops waiting.
-mixin _Waits<T extends StatefulWidget> on State<T> {
-  late final StreamSubscription<String> _failures;
-  bool failed = false;
-
-  @override
-  void initState() {
-    super.initState();
-    _failures = Core.read(context).failures.stream.listen((_) => setState(() => failed = true));
-  }
-
-  @override
-  void dispose() {
-    _failures.cancel();
-    super.dispose();
-  }
-
-  Widget waiting() => failed
-      ? const EmptyNote('This could not be loaded. Go back and try again.')
-      : const Center(child: CircularProgressIndicator.adaptive());
-}
-
 /// The team's channels, to join or open. [openBrowse] opens it.
 class const BrowseScreen({super.key}) extends StatefulWidget {
   @override
   State<BrowseScreen> createState() => _BrowseScreenState();
 }
 
-class _BrowseScreenState extends State<BrowseScreen> with _Waits {
+class _BrowseScreenState extends State<BrowseScreen> with Waits {
   late final StreamSubscription<ChannelRow> _opened;
   String _filter = '';
   bool _archived = false;
@@ -629,7 +606,7 @@ class const MembersScreen(final ChannelRow channel, {super.key}) extends Statefu
   State<MembersScreen> createState() => _MembersScreenState();
 }
 
-class _MembersScreenState extends State<MembersScreen> with _Waits {
+class _MembersScreenState extends State<MembersScreen> with Waits {
   String _filter = '';
 
   Future<void> _add() async {
@@ -698,7 +675,7 @@ class const AddPeopleScreen(final ChannelRow channel, {super.key}) extends State
   State<AddPeopleScreen> createState() => _AddPeopleScreenState();
 }
 
-class _AddPeopleScreenState extends State<AddPeopleScreen> with _Waits {
+class _AddPeopleScreenState extends State<AddPeopleScreen> with Waits {
   final _chosen = <String>{};
   String _filter = '';
 

@@ -132,6 +132,15 @@ class FakeServer._(final HttpServer _http, final bool _log) {
   final _profile = <String, Object?>{};
   Map<String, Object?>? patched;
 
+  /// Ada's password once she changed it.
+  String? password;
+
+  /// Where Ada is signed in, by each session's id.
+  final devices = <String, Map<String, String>>{
+    'phone': {'os': 'iOS', 'platform': 'iPhone', 'browser': 'Unknown/0.0', 'isMobile': 'true'},
+    'mac': {'os': 'Mac OS', 'platform': 'Macintosh', 'browser': 'Chrome/143.0'},
+  };
+
   /// When each person's picture changed, and the picture.
   final _pictures = <String, (int, List<int>)>{};
 
@@ -559,6 +568,8 @@ class FakeServer._(final HttpServer _http, final bool _log) {
           'CollapsedThreads': 'default_on',
           'EnableLinkPreviews': 'true',
           'SiteName': 'Example',
+          'PasswordMinimumLength': '10',
+          'PasswordRequireNumber': 'true',
           for (final field in ['FirstName', 'LastName', 'Position', 'Picture'])
             'Ldap${field}AttributeSet': '$directory',
         },
@@ -570,6 +581,35 @@ class FakeServer._(final HttpServer _http, final bool _log) {
       ('PUT', ['users', 'me' || 'ada', 'patch']) => () {
         _profile.addAll(patched = body! as Map<String, Object?>);
         return (200, _user('ada'));
+      }(),
+      ('PUT', ['users', 'me' || 'ada', 'password']) => () {
+        final change = body! as Map<String, Object?>;
+        if (change['current_password'] != (password ?? 'right')) {
+          return refused(
+            400,
+            'api.user.check_user_password.invalid.app_error',
+            'That is not your current password.',
+          );
+        }
+        password = change['new_password']! as String;
+        return (200, done);
+      }(),
+      ('GET', ['users', 'me' || 'ada', 'sessions']) => (
+        200,
+        [
+          for (final (at, MapEntry(:key, :value)) in devices.entries.indexed)
+            {
+              'id': key,
+              'last_activity_at': DateTime.now()
+                  .subtract(Duration(minutes: at))
+                  .millisecondsSinceEpoch,
+              'props': value,
+            },
+        ],
+      ),
+      ('POST', ['users', 'me' || 'ada', 'sessions', 'revoke']) => () {
+        devices.remove((body! as Map<String, Object?>)['session_id']);
+        return (200, done);
       }(),
       ('DELETE', ['users', 'me' || 'ada', 'image']) => () {
         picture('ada', generated, removed: true);

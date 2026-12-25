@@ -81,6 +81,9 @@ class MattyCore extends ChangeNotifier {
   /// asked for.
   List<OpenChannel>? directory;
 
+  /// Where the user is signed in, once asked for.
+  List<Device>? devices;
+
   /// Who is in a channel, and who can be added to it, by channel id.
   final members = <String, List<PersonRow>>{};
   final addable = <String, List<PersonRow>>{};
@@ -96,6 +99,9 @@ class MattyCore extends ChangeNotifier {
 
   /// The threads of replies that a channel was asked to show, by reply.
   final inThread = <String, String>{};
+
+  /// The user's password was changed.
+  final passwordChanged = StreamController<void>.broadcast();
 
   /// Where links into Matty lead.
   final linked = StreamController<CoreEvent_Linked>.broadcast();
@@ -323,6 +329,7 @@ class MattyCore extends ChangeNotifier {
     found = null;
     saved = null;
     directory = null;
+    devices = null;
     away.clear();
     _stopTimers();
     members.clear();
@@ -427,6 +434,10 @@ class MattyCore extends ChangeNotifier {
         about[event.channelId] = event.about;
       case CoreEvent_Pinned():
         pinned[event.channelId] = event.rows;
+      case CoreEvent_Devices():
+        devices = event.rows;
+      case CoreEvent_PasswordChanged():
+        passwordChanged.add(null);
       case CoreEvent_Linked():
         linked.add(event);
       case CoreEvent_InThread():
@@ -674,6 +685,7 @@ class MattyCore extends ChangeNotifier {
     _stopTimers();
     opened.close();
     failures.close();
+    passwordChanged.close();
     notShown.close();
     linked.close();
     // Not [places]: the conversations close after this and still leave it.

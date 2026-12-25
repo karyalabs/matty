@@ -551,6 +551,19 @@ impl SyncedProfile {
     }
 }
 
+/// The sign-in service as Mattermost names it to people.
+pub fn service_name(service: &str) -> String {
+    match service {
+        "gitlab" => "GitLab".into(),
+        "google" => "Google".into(),
+        "office365" => "Entra ID".into(),
+        "ldap" => "AD/LDAP".into(),
+        "saml" => "SAML".into(),
+        "openid" => "OpenID Connect".into(),
+        other => other.to_string(),
+    }
+}
+
 /// Profile fields a person can't change in Mattermost because their
 /// sign-in service owns them.
 #[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
@@ -899,6 +912,14 @@ mod tests {
             &load("license_client_enterprise.json"),
         )
         .unwrap()
+    }
+
+    #[test]
+    fn sign_in_services_read_as_people_know_them() {
+        assert_eq!(service_name("gitlab"), "GitLab");
+        assert_eq!(service_name("ldap"), "AD/LDAP");
+        assert_eq!(service_name("office365"), "Entra ID");
+        assert_eq!(service_name("keycloak"), "keycloak");
     }
 
     #[test]

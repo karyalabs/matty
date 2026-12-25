@@ -440,6 +440,29 @@ Future<bool> confirm(
     ) ??
     false;
 
+/// What the server could not do shows at the bottom. A screen that waits for
+/// it stops waiting.
+mixin Waits<T extends StatefulWidget> on State<T> {
+  late final StreamSubscription<String> _failures;
+  bool failed = false;
+
+  @override
+  void initState() {
+    super.initState();
+    _failures = Core.read(context).failures.stream.listen((_) => setState(() => failed = true));
+  }
+
+  @override
+  void dispose() {
+    _failures.cancel();
+    super.dispose();
+  }
+
+  Widget waiting() => failed
+      ? const EmptyNote('This could not be loaded. Go back and try again.')
+      : const Center(child: CircularProgressIndicator.adaptive());
+}
+
 /// A value the server keeps. It changes at the touch, and back when the server
 /// does not take it or does not answer.
 class const Kept<T>({
