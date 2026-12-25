@@ -217,6 +217,7 @@ impl Upload {
             .unwrap_or_else(|| t!("attachments-file").to_string())
             .into();
         let size = std::fs::metadata(&path).map(|meta| meta.len()).unwrap_or(0);
+        decoded_images::file_attached(&path);
         Self {
             id: id.into(),
             name,

@@ -201,6 +201,27 @@ pub fn file_source(path: &Path, fit: Fit) -> ImageSource {
     })
 }
 
+/// Reads the picture in the file at `path` again when it is next drawn: it
+/// may have changed since it was last attached, or been unfinished then.
+pub fn file_attached(path: &Path) {
+    STORE.with(|store| {
+        let store = &mut *store.borrow_mut();
+        let attached =
+            |entry: &&mut Entry| matches!(&entry.origin, Origin::File(file) if **file == *path);
+        for entry in store.entries.values_mut().filter(attached) {
+            // One that is being decoded is new enough.
+            if matches!(entry.state, State::Decoding) {
+                continue;
+            }
+            if let State::Ready(_, bytes) = std::mem::replace(&mut entry.state, State::Idle) {
+                entry.side = 0;
+                entry.whole = false;
+                store.kept -= bytes;
+            }
+        }
+    });
+}
+
 /// How a picture's decode went, for a caller that says when it failed
 /// instead of drawing a blank box.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
@@ -497,6 +518,15 @@ impl Origin {
         match self {
             Origin::Image(image) => image.upgrade().map(Encoded::Image),
             Origin::File(path) => Some(Encoded::File(path.clone())),
+        }
+    }
+
+    /// Whether pixels let go now can come back. Not those of a file that was
+    /// moved or deleted after it was attached, as temporary ones are.
+    fn can_decode_again(&self) -> bool {
+        match self {
+            Origin::Image(_) => true,
+            Origin::File(path) => path.exists(),
         }
     }
 }
@@ -918,13 +948,14 @@ fn evict(
     let mut evicted_views = HashSet::new();
     let floor = if store.pressed { 0 } else { LOW_WATER };
     for (touched, key) in stale {
-        let idle = now.saturating_duration_since(touched) >= IDLE;
-        if store.kept <= floor && !idle {
-            continue;
-        }
         let Some(entry) = store.entries.get_mut(&key) else {
             continue;
         };
+        let idle =
+            now.saturating_duration_since(touched) >= IDLE && entry.origin.can_decode_again();
+        if store.kept <= floor && !idle {
+            continue;
+        }
         if let State::Ready(image, bytes) = std::mem::replace(&mut entry.state, State::Idle) {
             entry.side = 0;
             entry.whole = false;
@@ -958,6 +989,7 @@ fn oldest_candidate(store: &Store) -> Option<Instant> {
                     .window
                     .and_then(|id| store.drawn.get(&id))
                     .is_none_or(|frame| entry.touched < *frame)
+                && entry.origin.can_decode_again()
         })
         .map(|entry| entry.touched)
         .min()
@@ -1473,7 +1505,9 @@ mod tests {
     fn pictures_long_gone_leave_nothing_behind() {
         let mut store = Store::default();
         for id in 0..2000 {
-            store.refetch.insert(id, std::rc::Rc::new(|| {}));
+            store
+                .refetch
+                .insert(id, (Weak::new(), std::rc::Rc::new(|| {})));
             store.fallback.insert(id, std::rc::Rc::new(|| {}));
             store.replaced.insert(id, id + 1);
             store.fell_back.insert(id);
@@ -1518,6 +1552,19 @@ mod tests {
         assert_eq!(let_go(), 1);
         assert_eq!(kept_bytes(), 0);
         assert_eq!(entries(), 1, "a view may still draw it");
+
+        let decode_again = |cx: &mut gpui_kit::TestAppContext| {
+            let picture = decode_file(&path, Fit::Chip.max_side());
+            cx.update(|cx| landed(key, picture, Fit::Chip.max_side(), cx));
+        };
+        decode_again(cx);
+        file_attached(&path);
+        assert_eq!(kept_bytes(), 0, "attached again, it is read again");
+
+        decode_again(cx);
+        std::fs::remove_file(&path).unwrap();
+        assert_eq!(let_go(), 0, "it could not come back");
+        file_attached(&path);
         drop(shown);
         let_go();
         assert_eq!(entries(), 0);
