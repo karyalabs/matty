@@ -186,6 +186,18 @@ Future<void> removeMember({
   userId: userId,
 );
 
+/// Makes someone an admin of a channel, or no longer one. Its members are sent
+/// again after that.
+Future<void> setChannelAdmin({
+  required String channelId,
+  required String userId,
+  required bool admin,
+}) => RustLib.instance.api.crateApiActionsSetChannelAdmin(
+  channelId: channelId,
+  userId: userId,
+  admin: admin,
+);
+
 /// Starts sending a thread's messages, and marks it read.
 Future<void> openThread({required String rootId}) =>
     RustLib.instance.api.crateApiActionsOpenThread(rootId: rootId);

@@ -666,6 +666,13 @@ class _MembersScreenState extends State<MembersScreen> with Waits {
             : () => showPerson(
                 context,
                 person,
+                onAdmin: (Core.read(context).about[widget.channel.id]?.canSetAdmins ?? false)
+                    ? () => rust.setChannelAdmin(
+                        channelId: widget.channel.id,
+                        userId: person.id,
+                        admin: !person.admin,
+                      )
+                    : null,
                 onRemove: (Core.read(context).about[widget.channel.id]?.canRemove ?? false)
                     ? () => _remove(person)
                     : null,
@@ -764,7 +771,7 @@ class const PersonTile(
 }) extends StatelessWidget {
   @override
   Widget build(BuildContext context) {
-    final PersonRow(:id, :name, :username, :presence) = person;
+    final PersonRow(:id, :name, :username, :presence, :admin) = person;
     final colors = ColorScheme.of(context);
     return Semantics(
       checked: chosen,
@@ -774,6 +781,10 @@ class const PersonTile(
         title: Text(name, style: TextTheme.of(context).bodyLarge),
         subtitle: Text('@$username'),
         trailing: switch (chosen) {
+          null when admin => Text(
+            'Admin',
+            style: TextTheme.of(context).bodySmall!.copyWith(color: colors.onSurfaceVariant),
+          ),
           null => null,
           true => Icon(LucideIcons.circleCheck, size: 24, color: colors.primary),
           false => Icon(LucideIcons.circle, size: 24, color: colors.outline),

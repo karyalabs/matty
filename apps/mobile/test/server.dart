@@ -246,7 +246,11 @@ class FakeServer._(final HttpServer _http, final bool _log) {
     'msg_count_root': 1 << 20,
     'last_viewed_at': DateTime.now().millisecondsSinceEpoch,
     'notify_props': notify(channel),
+    'scheme_admin': _admins[channel]?.contains(user) ?? false,
   };
+
+  /// Who the admins of each channel are.
+  final _admins = <String, Set<String>>{};
 
   final _favorites = <String>{};
 
@@ -868,6 +872,12 @@ class FakeServer._(final HttpServer _http, final bool _log) {
         }
         return (201, _member(id, user));
       }(),
+      ('PUT', ['channels', final id, 'members', final user, 'schemeRoles']) => () {
+        final admin = (body! as Map<String, Object?>)['scheme_admin']! as bool;
+        final admins = _admins[id] ??= {};
+        admin ? admins.add(user) : admins.remove(user);
+        return (200, done);
+      }(),
       ('DELETE', ['channels', final id, 'members', 'ada' || 'me']) => () {
         _others[id] = _channels.remove(id)!;
         return (200, done);
@@ -922,6 +932,7 @@ class FakeServer._(final HttpServer _http, final bool _log) {
                   'create_post',
                   'delete_post',
                   'edit_post',
+                  'manage_channel_roles',
                   for (final kind in ['public', 'private']) ...[
                     'manage_${kind}_channel_members',
                     'manage_${kind}_channel_properties',

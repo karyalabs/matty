@@ -1194,6 +1194,19 @@ void main() {
     await tester.pump();
     await tester.tap(find.text('Add 1'));
     await waitFor(tester, () => shows('Bea Ortiz') && find.text('Add 1').evaluate().isEmpty);
+
+    double top(String name) => tester.getTopLeft(find.text(name)).dy;
+    expect(top('Ada Lovelace'), lessThan(top('Bea Ortiz')));
+    await tester.tap(find.text('Bea Ortiz'));
+    await tester.pumpAndSettle();
+    await tester.tap(find.text('Make channel admin'));
+    await waitFor(tester, () => shows('Admin'));
+    expect(top('Bea Ortiz'), lessThan(top('Ada Lovelace')));
+    await tester.tap(find.text('Bea Ortiz'));
+    await tester.pumpAndSettle();
+    await tester.tap(find.text('Remove as channel admin'));
+    await waitFor(tester, () => !shows('Admin'));
+
     await tester.tap(find.text('Bea Ortiz'));
     await tester.pumpAndSettle();
     await tester.tap(find.text('Remove from channel'));

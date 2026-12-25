@@ -190,6 +190,16 @@ pub fn remove_member(channel_id: String, user_id: String) {
     session().remove_member(channel_id, user_id);
 }
 
+/// Makes someone an admin of a channel, or no longer one. Its members are sent
+/// again after that.
+pub fn set_channel_admin(channel_id: String, user_id: String, admin: bool) {
+    session::send(Request::SetChannelAdmin {
+        channel_id,
+        user_id,
+        admin,
+    });
+}
+
 /// Starts sending a thread's messages, and marks it read.
 pub fn open_thread(root_id: String) {
     session().open_thread(root_id);

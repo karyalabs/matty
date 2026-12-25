@@ -238,6 +238,9 @@ class ChannelAbout {
   /// The user may remove people.
   final bool canRemove;
 
+  /// The user may choose its admins.
+  final bool canSetAdmins;
+
   /// The user may archive it.
   final bool canArchive;
 
@@ -261,6 +264,7 @@ class ChannelAbout {
     required this.canEdit,
     required this.canAdd,
     required this.canRemove,
+    required this.canSetAdmins,
     required this.canArchive,
     required this.archived,
     required this.canUnarchive,
@@ -280,6 +284,7 @@ class ChannelAbout {
       canEdit.hashCode ^
       canAdd.hashCode ^
       canRemove.hashCode ^
+      canSetAdmins.hashCode ^
       canArchive.hashCode ^
       archived.hashCode ^
       canUnarchive.hashCode ^
@@ -298,6 +303,7 @@ class ChannelAbout {
           canEdit == other.canEdit &&
           canAdd == other.canAdd &&
           canRemove == other.canRemove &&
+          canSetAdmins == other.canSetAdmins &&
           canArchive == other.canArchive &&
           archived == other.archived &&
           canUnarchive == other.canUnarchive &&
@@ -1345,16 +1351,24 @@ class PersonRow {
   /// Whether they are here, when known.
   final Presence? presence;
 
+  /// They are an admin of the channel whose members are listed.
+  final bool admin;
+
   const PersonRow({
     required this.id,
     required this.username,
     required this.name,
     this.presence,
+    required this.admin,
   });
 
   @override
   int get hashCode =>
-      id.hashCode ^ username.hashCode ^ name.hashCode ^ presence.hashCode;
+      id.hashCode ^
+      username.hashCode ^
+      name.hashCode ^
+      presence.hashCode ^
+      admin.hashCode;
 
   @override
   bool operator ==(Object other) =>
@@ -1364,7 +1378,8 @@ class PersonRow {
           id == other.id &&
           username == other.username &&
           name == other.name &&
-          presence == other.presence;
+          presence == other.presence &&
+          admin == other.admin;
 }
 
 /// One message.

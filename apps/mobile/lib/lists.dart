@@ -276,44 +276,58 @@ class const DraftsScreen({super.key}) extends StatelessWidget {
   }
 }
 
-/// Who someone is and what can be done with them.
-Future<void> showPerson(BuildContext context, PersonRow person, {VoidCallback? onRemove}) =>
-    showModalBottomSheet<void>(
-      context: context,
-      useSafeArea: true,
-      isScrollControlled: true,
-      sheetAnimationStyle: MediaQuery.reduceMotionOf(context) ? .noAnimation : null,
-      builder: (sheet) => SafeArea(
-        child: SingleChildScrollView(
-          child: Column(
-            mainAxisSize: .min,
-            children: [
-              const SheetHandle(),
-              PersonTile(person),
-              const Divider(),
-              SheetAction(
-                LucideIcons.messageCircle,
-                'Message',
-                onTap: () {
-                  Navigator.pop(sheet);
-                  messagePerson(context, person.id);
-                },
-              ),
-              if (onRemove != null)
-                SheetAction(
-                  LucideIcons.userMinus,
-                  'Remove from channel',
-                  danger: true,
-                  onTap: () {
-                    Navigator.pop(sheet);
-                    onRemove();
-                  },
-                ),
-            ],
+/// Who someone is and what can be done with them. [onAdmin] makes them an admin
+/// of the channel they are listed in, or no longer one.
+Future<void> showPerson(
+  BuildContext context,
+  PersonRow person, {
+  VoidCallback? onAdmin,
+  VoidCallback? onRemove,
+}) => showModalBottomSheet<void>(
+  context: context,
+  useSafeArea: true,
+  isScrollControlled: true,
+  sheetAnimationStyle: MediaQuery.reduceMotionOf(context) ? .noAnimation : null,
+  builder: (sheet) => SafeArea(
+    child: SingleChildScrollView(
+      child: Column(
+        mainAxisSize: .min,
+        children: [
+          const SheetHandle(),
+          PersonTile(person),
+          const Divider(),
+          SheetAction(
+            LucideIcons.messageCircle,
+            'Message',
+            onTap: () {
+              Navigator.pop(sheet);
+              messagePerson(context, person.id);
+            },
           ),
-        ),
+          if (onAdmin != null)
+            SheetAction(
+              person.admin ? LucideIcons.shieldOff : LucideIcons.shield,
+              person.admin ? 'Remove as channel admin' : 'Make channel admin',
+              onTap: () {
+                Navigator.pop(sheet);
+                onAdmin();
+              },
+            ),
+          if (onRemove != null)
+            SheetAction(
+              LucideIcons.userMinus,
+              'Remove from channel',
+              danger: true,
+              onTap: () {
+                Navigator.pop(sheet);
+                onRemove();
+              },
+            ),
+        ],
       ),
-    );
+    ),
+  ),
+);
 
 /// Opens the direct message with someone, which the server may have to make.
 Future<void> messagePerson(BuildContext context, String userId, {bool replace = false}) async {

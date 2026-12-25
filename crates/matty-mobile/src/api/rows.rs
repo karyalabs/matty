@@ -400,6 +400,8 @@ pub struct PersonRow {
     pub name: String,
     /// Whether they are here, when known.
     pub presence: Option<Presence>,
+    /// They are an admin of the channel whose members are listed.
+    pub admin: bool,
 }
 
 /// Whether someone is here.
@@ -522,6 +524,8 @@ pub struct ChannelAbout {
     pub can_add: bool,
     /// The user may remove people.
     pub can_remove: bool,
+    /// The user may choose its admins.
+    pub can_set_admins: bool,
     /// The user may archive it.
     pub can_archive: bool,
     /// It is archived, which leaves nothing of the above.

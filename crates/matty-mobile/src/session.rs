@@ -1237,7 +1237,9 @@ impl State {
                     }
                 }
                 ChangeSet::ChannelMembers {
-                    channel_id, users, ..
+                    channel_id,
+                    users,
+                    admins,
                 } => {
                     self.joining.take_if(|joining| {
                         let here = |id: &String| users.iter().any(|user| user.id == *id);
@@ -1247,7 +1249,12 @@ impl State {
                                 .iter()
                                 .all(|id| here(id) == joining.present)
                     });
-                    let rows = self.people(&users, true);
+                    let mut rows = self.people(&users, true);
+                    for row in &mut rows {
+                        row.admin = admins.contains(&row.id);
+                    }
+                    // Admins come first, each part by name.
+                    rows.sort_by_key(|row| !row.admin);
                     events.push(CoreEvent::Members { channel_id, rows });
                 }
                 ChangeSet::NonMembers { channel_id, users } => {
@@ -1895,6 +1902,7 @@ impl State {
                 username: user.username.clone(),
                 name: display_name(user),
                 presence: self.presence(&user.id, &user.username),
+                admin: false,
             })
             .collect();
         rows.sort_by_key(|row| row.name.to_lowercase());
@@ -2169,6 +2177,7 @@ impl State {
             // Everyone in the team stays in its first channel, and groups on
             // the server decide who is in a channel that follows them.
             can_remove: people && !default && !channel.group_constrained,
+            can_set_admins: shared && may("manage_channel_roles"),
             can_archive: shared && !default && may(&format!("delete_{kind}_channel")),
             archived,
             can_unarchive: archived && allow("manage_team"),
