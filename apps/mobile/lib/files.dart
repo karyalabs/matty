@@ -162,6 +162,46 @@ String cannotPick(PlatformException error) => error.code == 'camera_access_denie
     ? 'Matty may not use the camera. You can change that in your phone’s settings.'
     : 'Your phone could not open that.';
 
+enum _Picture { photos, camera, none }
+
+/// Asks for a new picture of someone or something. Its bytes are empty to
+/// remove the one there is, which is offered when it is [removable].
+Future<({Uint8List bytes, String name})?> pickPicture(
+  BuildContext context, {
+  required String title,
+  required String remove,
+  required bool removable,
+  CameraDevice camera = .rear,
+}) async {
+  final core = Core.read(context);
+  final choice = await pickOne(
+    context,
+    title: title,
+    choices: [
+      (_Picture.photos, 'Choose a photo'),
+      (_Picture.camera, 'Take a photo'),
+      if (removable) (_Picture.none, remove),
+    ],
+  );
+  if (choice == null) return null;
+  if (choice == .none) return (bytes: Uint8List(0), name: '');
+  try {
+    final photo = await ImagePicker().pickImage(
+      source: choice == .camera ? .camera : .gallery,
+      preferredCameraDevice: camera,
+      // Makes an iPhone's photo one the server takes, and small.
+      maxWidth: 1024,
+      maxHeight: 1024,
+      imageQuality: 90,
+      requestFullMetadata: false,
+    );
+    return photo == null ? null : (bytes: await photo.readAsBytes(), name: photo.name);
+  } on PlatformException catch (error) {
+    core.failures.add(cannotPick(error));
+    return null;
+  }
+}
+
 /// What phones call a photo that has no name.
 final _nameless = RegExp(r'^(image_picker.*|\d+|[\da-f-]{36})\.\w+$');
 

@@ -62,6 +62,46 @@ class const Avatar({
   }
 }
 
+/// A team's icon, or its initials.
+class const TeamTile(
+  final String teamId,
+  final String name, {
+  super.key,
+  required final double size,
+}) extends StatelessWidget {
+  @override
+  Widget build(BuildContext context) {
+    final colors = ColorScheme.of(context);
+    final icon = Core.of(context).teamIcons[teamId];
+    final without = ColoredBox(
+      color: colors.primary,
+      child: Center(
+        child: Text(
+          initials(name),
+          textScaler: .noScaling,
+          style: TextStyle(fontSize: size * .44, fontWeight: .w600, color: colors.onPrimary),
+        ),
+      ),
+    );
+    return ExcludeSemantics(
+      child: ClipRSuperellipse(
+        borderRadius: .circular(size * .28),
+        child: SizedBox.square(
+          dimension: size,
+          child: icon == null
+              ? without
+              : Image.memory(
+                  icon,
+                  fit: .cover,
+                  gaplessPlayback: true,
+                  errorBuilder: (_, _, _) => without,
+                ),
+        ),
+      ),
+    );
+  }
+}
+
 /// Says that a bot or an integration wrote a message. They choose their names,
 /// so it goes where a long one cannot push it away.
 class const BotTag({super.key}) extends StatelessWidget {

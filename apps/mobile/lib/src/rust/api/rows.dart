@@ -1455,6 +1455,15 @@ sealed class CoreEvent with _$CoreEvent {
     required Uint8List bytes,
   }) = CoreEvent_Avatar;
 
+  /// A team's icon, as an encoded image.
+  const factory CoreEvent.teamIcon({
+    /// The team's id.
+    required String teamId,
+
+    /// The image file. Empty when it has none anymore.
+    required Uint8List bytes,
+  }) = CoreEvent_TeamIcon;
+
   /// A custom emoji's picture, as an encoded image.
   const factory CoreEvent.customEmoji({
     /// Its name, without colons.

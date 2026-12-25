@@ -275,6 +275,9 @@ class MattyCore extends ChangeNotifier {
 
   /// Pictures, as encoded images: by user id, by emoji name, by file id.
   final avatars = <String, Uint8List>{};
+
+  /// The teams' icons, by team id, for those that have one.
+  final teamIcons = <String, Uint8List>{};
   final customEmoji = <String, Uint8List>{};
   final Pictures _images;
   final _imagesAsked = <String>{};
@@ -621,7 +624,7 @@ class MattyCore extends ChangeNotifier {
     files.clear();
     inThread.clear();
     addable.clear();
-    for (final kept in [channels, threads, avatars, customEmoji]) {
+    for (final kept in [channels, threads, avatars, teamIcons, customEmoji]) {
       kept.clear();
     }
     _images.clear();
@@ -817,6 +820,12 @@ class MattyCore extends ChangeNotifier {
           avatars.remove(event.userId);
         } else {
           avatars[event.userId] = event.bytes;
+        }
+      case CoreEvent_TeamIcon(:final teamId, :final bytes):
+        if (bytes.isEmpty) {
+          teamIcons.remove(teamId);
+        } else {
+          teamIcons[teamId] = bytes;
         }
       case CoreEvent_CustomEmoji():
         customEmoji[event.name] = event.bytes;

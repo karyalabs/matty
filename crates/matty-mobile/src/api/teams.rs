@@ -69,6 +69,26 @@ pub fn open_team(team_id: String, open: bool) {
     });
 }
 
+/// Sets a team's icon from an image file's `bytes` and `name`.
+/// `CoreEvent::TeamIcon` follows. False when the open account is not the one
+/// with the key `account`.
+pub fn set_team_icon(account: String, team_id: String, bytes: Vec<u8>, name: String) -> bool {
+    let icon = Some((bytes, name));
+    session::act_on(&account, |session| {
+        session.send(Request::SetTeamIcon { team_id, icon });
+    })
+}
+
+/// Takes a team's icon off, so its initials show. As [`set_team_icon`].
+pub fn remove_team_icon(account: String, team_id: String) -> bool {
+    session::act_on(&account, |session| {
+        session.send(Request::SetTeamIcon {
+            team_id,
+            icon: None,
+        });
+    })
+}
+
 /// Gives a team a new invite link, after which the old one no longer works.
 /// `CoreEvent::TeamAbout` follows.
 pub fn replace_invite_link(team_id: String) {

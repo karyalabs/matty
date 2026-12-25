@@ -372,6 +372,13 @@ pub enum CoreEvent {
         /// The image file. Empty when they have none anymore.
         bytes: Vec<u8>,
     },
+    /// A team's icon, as an encoded image.
+    TeamIcon {
+        /// The team's id.
+        team_id: String,
+        /// The image file. Empty when it has none anymore.
+        bytes: Vec<u8>,
+    },
     /// A custom emoji's picture, as an encoded image.
     CustomEmoji {
         /// Its name, without colons.

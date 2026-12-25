@@ -8,7 +8,7 @@ use matty_api::capabilities::ServerCapabilities;
 use matty_api::models::{Team, User};
 use matty_sync::invites::{self, InviteLink, email_list};
 use matty_sync::teams::{normalize_domains, team_handle};
-use matty_sync::{Command, Request, TeamWithUnreads};
+use matty_sync::{Command, Picture, Request, TeamWithUnreads};
 
 use super::sections::is_unread;
 use super::{Session, State, lock};
@@ -179,6 +179,27 @@ impl State {
             rows: self.people(users, false),
             team_id,
         }
+    }
+
+    /// Asks for the icons that are new, and says which teams have none anymore.
+    pub(super) fn know_icons(&mut self, teams: &[TeamWithUnreads]) -> Vec<CoreEvent> {
+        let mut gone = Vec::new();
+        for team in teams {
+            let team_id = team.id.clone();
+            if team.icon == 0 {
+                if self.team_icons.remove(&team_id).is_some() {
+                    let bytes = Vec::new();
+                    gone.push(CoreEvent::TeamIcon { team_id, bytes });
+                }
+            } else if self.team_icons.insert(team_id.clone(), team.icon) != Some(team.icon) {
+                self.sync.send(Command::LoadPicture {
+                    picture: Picture::TeamIcon,
+                    id: team_id,
+                    version: Some(team.icon),
+                });
+            }
+        }
+        gone
     }
 
     pub(super) fn team_about(&self, team: &Team) -> TeamAbout {

@@ -416,6 +416,7 @@ fn open(
             max_file_size: matty_sync::attachments::DEFAULT_MAX_FILE_SIZE,
             is_admin: false,
             avatars_asked: HashMap::new(),
+            team_icons: HashMap::new(),
             sent_drafts: None,
             sent_activity: None,
             emoji_asked: HashMap::new(),
@@ -1513,6 +1514,8 @@ struct State {
     saved: HashSet<String>,
     /// The version of each picture that was asked for, when known.
     avatars_asked: HashMap<String, Option<i64>>,
+    /// The version of each team's icon, by team id, for those that have one.
+    team_icons: HashMap<String, i64>,
     /// The last `Drafts` and `Activity` the app was sent.
     sent_drafts: Option<CoreEvent>,
     sent_activity: Option<CoreEvent>,
@@ -1832,6 +1835,7 @@ impl State {
                         }
                     }
                     self.team_rules.know_teams(&teams);
+                    events.extend(self.know_icons(&teams));
                     self.team_names = teams
                         .iter()
                         .map(|team| (team.id.clone(), team.name.clone()))
@@ -2656,7 +2660,12 @@ impl State {
                                 events.push(CoreEvent::CustomEmoji { name, bytes });
                             }
                         }
-                        _ => {}
+                        Picture::TeamIcon => {
+                            // One for an older icon can arrive last.
+                            if self.team_icons.get(&id) == Some(&version) {
+                                events.push(CoreEvent::TeamIcon { team_id: id, bytes });
+                            }
+                        }
                     }
                 }
                 // It failed, or nobody could answer yet.

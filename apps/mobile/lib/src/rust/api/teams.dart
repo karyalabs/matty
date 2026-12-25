@@ -35,6 +35,30 @@ bool changeTeam({
 Future<void> openTeam({required String teamId, required bool open}) =>
     RustLib.instance.api.crateApiTeamsOpenTeam(teamId: teamId, open: open);
 
+/// Sets a team's icon from an image file's `bytes` and `name`.
+/// `CoreEvent::TeamIcon` follows. False when the open account is not the one
+/// with the key `account`.
+Future<bool> setTeamIcon({
+  required String account,
+  required String teamId,
+  required List<int> bytes,
+  required String name,
+}) => RustLib.instance.api.crateApiTeamsSetTeamIcon(
+  account: account,
+  teamId: teamId,
+  bytes: bytes,
+  name: name,
+);
+
+/// Takes a team's icon off, so its initials show. As [`set_team_icon`].
+Future<bool> removeTeamIcon({
+  required String account,
+  required String teamId,
+}) => RustLib.instance.api.crateApiTeamsRemoveTeamIcon(
+  account: account,
+  teamId: teamId,
+);
+
 /// Gives a team a new invite link, after which the old one no longer works.
 /// `CoreEvent::TeamAbout` follows.
 Future<void> replaceInviteLink({required String teamId}) =>

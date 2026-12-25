@@ -6,6 +6,7 @@ import 'package:material_ui/material_ui.dart';
 
 import 'channels.dart';
 import 'core.dart';
+import 'files.dart';
 import 'form.dart';
 import 'groups.dart';
 import 'lists.dart';
@@ -400,6 +401,7 @@ class _TeamSettingsScreenState extends State<TeamSettingsScreen> with Waits, For
   /// What the boxes were filled with.
   rust.TeamAbout? _shown;
   bool _saving = false;
+  bool _sendingIcon = false;
 
   @override
   void didChangeDependencies() {
@@ -446,6 +448,37 @@ class _TeamSettingsScreenState extends State<TeamSettingsScreen> with Waits, For
     setState(() => _saving = false);
   }
 
+  /// Changes the icon at once, apart from Save.
+  Future<void> _changeIcon() async {
+    final core = Core.read(context);
+    final teamId = widget.team.id;
+    final before = core.teamIcons[teamId];
+    final picked = await pickPicture(
+      context,
+      title: 'Team icon',
+      remove: 'Remove icon',
+      removable: before != null,
+    );
+    if (picked == null || !mayGo('Change the icon again.')) return;
+    if (picked.bytes.isEmpty) {
+      await rust.removeTeamIcon(account: account, teamId: teamId);
+    } else {
+      await rust.setTeamIcon(
+        account: account,
+        teamId: teamId,
+        bytes: picked.bytes,
+        name: picked.name,
+      );
+    }
+    if (!mounted) return;
+    setState(() => _sendingIcon = true);
+    await core.refused(
+      () => !mounted || !identical(core.teamIcons[teamId], before),
+      const Duration(seconds: 20),
+    );
+    if (mounted) setState(() => _sendingIcon = false);
+  }
+
   Future<void> _replaceLink() async {
     final sure = await confirm(
       context,
@@ -490,6 +523,16 @@ class _TeamSettingsScreenState extends State<TeamSettingsScreen> with Waits, For
                       crossAxisAlignment: .stretch,
                       spacing: 16,
                       children: [
+                        Row(
+                          spacing: 12,
+                          children: [
+                            TeamTile(about.id, about.name, size: 56),
+                            TextButton(
+                              onPressed: _sendingIcon ? null : _changeIcon,
+                              child: Text(_sendingIcon ? 'Changing icon' : 'Change icon'),
+                            ),
+                          ],
+                        ),
                         LabeledField(
                           label: 'Team name',
                           controller: _name,

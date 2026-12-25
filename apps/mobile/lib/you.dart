@@ -1,7 +1,5 @@
 import 'dart:async';
 
-import 'package:flutter/services.dart';
-import 'package:image_picker/image_picker.dart';
 import 'package:lucide_icons_flutter/lucide_icons.dart';
 import 'package:material_ui/material_ui.dart';
 
@@ -441,8 +439,6 @@ class _StatusScreenState extends State<StatusScreen> with ForAccount {
   }
 }
 
-enum _Picture { photos, camera, none }
-
 const _managed = 'Your sign-in service manages this. Change it there.';
 
 /// Changes the user's picture, name and title.
@@ -499,41 +495,20 @@ class _ProfileScreenState extends State<ProfileScreen> with ForAccount {
   /// Changes the picture at once, apart from Save.
   Future<void> _changePicture(Me me) async {
     final core = Core.read(context);
-    // The picture is for the server it was picked for.
-    bool moved() => !mayGo('Change your picture again.');
-    final choice = await pickOne(
+    final picked = await pickPicture(
       context,
       title: 'Your picture',
-      choices: [
-        (_Picture.photos, 'Choose a photo'),
-        (_Picture.camera, 'Take a photo'),
-        if (me.hasPicture) (_Picture.none, 'Remove picture'),
-      ],
+      remove: 'Remove picture',
+      removable: me.hasPicture,
+      camera: .front,
     );
-    if (choice == null || moved()) return;
+    // The picture is for the server it was picked for.
+    if (picked == null || !mayGo('Change your picture again.')) return;
     final before = core.avatars[me.id];
-    if (choice == .none) {
+    if (picked.bytes.isEmpty) {
       await rust.removePicture(account: account);
     } else {
-      final XFile? photo;
-      try {
-        photo = await ImagePicker().pickImage(
-          source: choice == .camera ? .camera : .gallery,
-          preferredCameraDevice: .front,
-          // Makes an iPhone's photo one the server takes, and small.
-          maxWidth: 1024,
-          maxHeight: 1024,
-          imageQuality: 90,
-          requestFullMetadata: false,
-        );
-      } on PlatformException catch (error) {
-        core.failures.add(cannotPick(error));
-        return;
-      }
-      if (photo == null) return;
-      final bytes = await photo.readAsBytes();
-      if (moved()) return;
-      await rust.setPicture(account: account, bytes: bytes, name: photo.name);
+      await rust.setPicture(account: account, bytes: picked.bytes, name: picked.name);
     }
     if (!mounted) return;
     setState(() => _sending = true);

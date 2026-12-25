@@ -367,22 +367,7 @@ class const TeamTitle({super.key}) extends StatelessWidget {
             waiting > 99 ? '99+' : '$waiting',
             semanticsLabel: '$waiting on other servers',
           ),
-          child: ExcludeSemantics(
-            child: Container(
-              width: 32,
-              height: 32,
-              alignment: .center,
-              decoration: ShapeDecoration(
-                color: colors.primary,
-                shape: const RoundedSuperellipseBorder(borderRadius: .all(.circular(9))),
-              ),
-              child: Text(
-                initials(team.name),
-                textScaler: .noScaling,
-                style: TextStyle(fontSize: 14, fontWeight: .w600, color: colors.onPrimary),
-              ),
-            ),
-          ),
+          child: TeamTile(team.id, team.name, size: 32),
         ),
         Flexible(
           child: Text(team.name, overflow: .ellipsis, style: TextTheme.of(context).titleLarge),

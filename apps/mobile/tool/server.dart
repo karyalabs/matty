@@ -280,6 +280,10 @@ class FakeServer._(final HttpServer _http, final bool _log) {
   void picture(String user, List<int> bytes, {bool removed = false}) {
     final now = DateTime.now().millisecondsSinceEpoch;
     _pictures[user] = (removed ? -now : now, bytes);
+    if (user == 'team') {
+      _team['last_team_icon_update'] = removed ? 0 : now;
+      return _tell('update_team', {'team': jsonEncode(_team)}, '');
+    }
     _tell('user_updated', {'user': jsonEncode(_user(user))}, '');
   }
 
@@ -1077,6 +1081,9 @@ class FakeServer._(final HttpServer _http, final bool _log) {
     if (path.split('/') case ['users', final user, 'image'] when request.method != 'DELETE') {
       return _image(request, user == 'me' ? 'ada' : user);
     }
+    if (path == 'teams/team/image' && request.method != 'DELETE') {
+      return _image(request, 'team');
+    }
     final sent = await utf8.decodeStream(request);
     final body = sent.startsWith('{') || sent.startsWith('[')
         ? jsonDecode(sent)
@@ -1451,6 +1458,10 @@ class FakeServer._(final HttpServer _http, final bool _log) {
         return (200, done);
       }(),
       ('GET', ['teams', 'team']) => (200, {..._team}),
+      ('DELETE', ['teams', 'team', 'image']) => () {
+        picture('team', const [], removed: true);
+        return (200, done);
+      }(),
       ('PUT', ['teams', 'team', 'patch']) => () {
         _team.addAll(body! as Map<String, Object?>);
         return (200, _team);
