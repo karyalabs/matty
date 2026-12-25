@@ -5089,7 +5089,7 @@ fn reply_unread_point(
     Ok(Some((team_id, post.root_id, post.create_at - 1, unread)))
 }
 
-fn cached_team_ids(conn: &Db) -> Result<Vec<String>, StoreError> {
+pub(crate) fn cached_team_ids(conn: &Db) -> Result<Vec<String>, StoreError> {
     let mut statement = conn.prepare_cached("SELECT id FROM teams WHERE delete_at = 0")?;
     let ids = statement
         .query_map([], |row| row.get(0))?
