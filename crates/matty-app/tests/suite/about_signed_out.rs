@@ -4,7 +4,6 @@
 //! details. No preview here, so the window lists real sessions only.
 
 use crate::common::{self, Drive};
-use gpui_kit::Modifiers;
 
 #[gpui_kit::test]
 fn a_signed_out_servers_details_stay_out_of_about(cx: &mut gpui_kit::TestAppContext) {
@@ -24,13 +23,7 @@ fn a_signed_out_servers_details_stay_out_of_about(cx: &mut gpui_kit::TestAppCont
     });
 
     cx.dispatch_action(matty_app::about::ShowAbout);
-    cx.redraw();
-    let copy = cx.update(|window, _| {
-        use gpui_kit::test::TestQueryExt as _;
-        window.find_by_label("Copy details").bounds().center()
-    });
-    cx.simulate_click(copy, Modifiers::none());
-    cx.run_until_parked();
+    cx.click("Copy details");
     let copied = cx
         .read_from_clipboard()
         .and_then(|item| item.text())

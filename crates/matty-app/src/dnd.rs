@@ -2,9 +2,9 @@
 //! ends, and how the end reads. The server keeps `dnd_end_time` in seconds
 //! since the epoch and restores the previous status itself when it passes.
 
+use jiff::Zoned;
 use jiff::civil::{Date, Time};
 use jiff::tz::TimeZone;
-use jiff::{Timestamp, Zoned};
 
 use gpui_kit::SharedString;
 
@@ -69,37 +69,18 @@ pub fn local_end(date: Date, minutes: u16, zone: &TimeZone) -> Option<i64> {
     Some(zoned.timestamp().as_second())
 }
 
-/// Which day an end falls on, as the labels name it, and its clock time.
-enum EndDay {
-    Today,
-    Tomorrow,
-    Later(String),
-}
-
-fn end_day(end: i64, now: &Zoned, clock: ClockFormat) -> Option<(EndDay, String)> {
-    let end = Timestamp::from_second(end)
-        .ok()?
-        .to_zoned(now.time_zone().clone());
-    let time = clock.format(end.hour() as u16 * 60 + end.minute() as u16);
-    let today = now.date();
-    let day = if end.date() == today {
-        EndDay::Today
-    } else if Some(end.date()) == today.tomorrow().ok() {
-        EndDay::Tomorrow
-    } else {
-        EndDay::Later(crate::clock::long_date(end.date(), true, false))
-    };
-    Some((day, time))
+fn end_day(end: i64, now: &Zoned, clock: ClockFormat) -> Option<(&'static str, String, String)> {
+    crate::scheduled::when(end.saturating_mul(1000), now, clock)
 }
 
 /// How the end reads in the menu and the avatar's tooltip: "Until 14:30"
 /// today, "Until tomorrow 09:00", or "Until Friday, November 6 at 14:30".
 pub fn until_label(end: i64, now: &Zoned, clock: ClockFormat) -> Option<SharedString> {
-    let (day, time) = end_day(end, now, clock)?;
+    let (day, date, time) = end_day(end, now, clock)?;
     Some(match day {
-        EndDay::Today => t!("until-today", time = time),
-        EndDay::Tomorrow => t!("until-tomorrow", time = time),
-        EndDay::Later(day) => t!("until-day", day = day, time = time),
+        "today" => t!("until-today", time = time),
+        "tomorrow" => t!("until-tomorrow", time = time),
+        _ => t!("until-day", day = date, time = time),
     })
 }
 
@@ -129,7 +110,7 @@ pub fn answers(
 /// today.
 pub fn auto_reply_text(end: Option<i64>, now: &Zoned, clock: ClockFormat) -> String {
     match end.and_then(|end| end_day(end, now, clock)) {
-        Some((EndDay::Today, time)) => t!("dnd-reply-until", time = time).to_string(),
+        Some(("today", _, time)) => t!("dnd-reply-until", time = time).to_string(),
         _ => t!("dnd-reply").to_string(),
     }
 }
@@ -153,9 +134,9 @@ pub fn preferences_detail(
         return t!("dnd-preferences-off");
     }
     match end.and_then(|end| end_day(end, now, clock)) {
-        Some((EndDay::Today, time)) => t!("dnd-preferences-today", time = time),
-        Some((EndDay::Tomorrow, time)) => t!("dnd-preferences-tomorrow", time = time),
-        Some((EndDay::Later(day), time)) => t!("dnd-preferences-day", day = day, time = time),
+        Some(("today", _, time)) => t!("dnd-preferences-today", time = time),
+        Some(("tomorrow", _, time)) => t!("dnd-preferences-tomorrow", time = time),
+        Some((_, date, time)) => t!("dnd-preferences-day", day = date, time = time),
         None => t!("dnd-preferences-indefinite"),
     }
 }
@@ -163,6 +144,7 @@ pub fn preferences_detail(
 #[cfg(test)]
 mod tests {
     use super::*;
+    use jiff::Timestamp;
 
     fn at(stamp: &str, zone: &str) -> Zoned {
         let zone = TimeZone::get(zone).unwrap();

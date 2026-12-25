@@ -52,6 +52,7 @@ pub mod held_deletes;
 pub mod hidden_users;
 pub mod i18n;
 pub mod idle;
+#[cfg(not(target_family = "wasm"))]
 pub mod instance;
 pub mod integrations;
 pub mod interactive;
@@ -362,7 +363,7 @@ fn launch(links: async_channel::Receiver<String>, cx: &mut App) {
     ui::theme::init(cx);
     calm_caret(cx);
     i18n::install_builtin(cx);
-    style::install(style::Preset::default(), ThemeMode::Light, cx);
+    style::install_style(&style::Preset::default().style(), ThemeMode::Light, cx);
     let settings = SettingsStore::init(settings::default_path(), cx);
     #[cfg(target_family = "wasm")]
     settings::flush_on_page_hide();
@@ -401,9 +402,6 @@ const CARET_BLINKS_FOR: std::time::Duration = std::time::Duration::from_secs(10)
 /// GTK stops after ten seconds by default too.
 fn calm_caret(cx: &mut App) {
     use gpui_kit::component::Theme;
-    if !cx.has_global::<Theme>() {
-        return;
-    }
     Theme::global_mut(cx).cursor_blink =
         gpui_kit::base::input::CursorBlink::default().with_idle_timeout(CARET_BLINKS_FOR);
     Theme::sync_base(cx);
@@ -418,11 +416,8 @@ struct MainHandle {
 
 impl gpui_kit::Global for MainHandle {}
 
-/// How closing the main window keeps Matty running: on macOS it hides the
-/// app, as the official desktop app does, so the window, every server's
-/// connection and its notifications carry on and the same window comes
-/// back. Closing the window outright stopped all of that until a dock click
-/// opened a new one (#929). Elsewhere closing quits, or goes to the tray.
+/// A test's stand-in for hiding the app when the main window closes, as
+/// macOS does.
 struct CloseHides {
     hide: std::rc::Rc<dyn Fn(&mut App)>,
 }
@@ -556,8 +551,8 @@ pub mod test_support {
     pub fn init(cx: &mut App) {
         cx.set_global(TestWindow);
         crate::ui::theme::init(cx);
-        crate::style::install(
-            crate::style::Preset::default(),
+        crate::style::install_style(
+            &crate::style::Preset::default().style(),
             crate::ui::theme::ThemeMode::Light,
             cx,
         );
@@ -615,9 +610,7 @@ pub mod test_support {
 
     /// Whether the main window's sidebar marks `id` unread.
     pub fn is_unread(view: &AnyView, id: &str, cx: &App) -> bool {
-        view.clone()
-            .downcast::<crate::main_window::MainWindow>()
-            .is_ok_and(|main| main.read(cx).is_unread_for_tests(id, cx))
+        main(view).read(cx).is_unread_for_tests(id, cx)
     }
 
     /// Whether the main window's channel view counts itself shown: on
@@ -628,11 +621,7 @@ pub mod test_support {
 
     /// Split view's second channel and the bodies of its posts (#222).
     pub fn split(view: &AnyView, cx: &App) -> Option<(String, Vec<String>)> {
-        let main = view
-            .clone()
-            .downcast::<crate::main_window::MainWindow>()
-            .ok()?;
-        main.read(cx).split_for_tests(cx)
+        main(view).read(cx).split_for_tests(cx)
     }
 
     fn main(view: &AnyView) -> gpui_kit::Entity<crate::main_window::MainWindow> {
@@ -692,7 +681,7 @@ pub mod test_support {
 
     /// Whether split view's second pane shows and has focus.
     pub fn second_pane_focused(view: &AnyView, cx: &App) -> bool {
-        main(view).read(cx).second_focused_for_tests()
+        main(view).read(cx).second_focused()
     }
 
     /// Whether the main window's toast area holds a toast.

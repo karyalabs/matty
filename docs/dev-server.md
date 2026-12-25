@@ -68,8 +68,8 @@ scripts/seed.py --posts 10000 --users 50
   for `tester`.
 
 It writes credentials and ids to `docker/seed-output.json` (ignored by git)
-for tests to read: users, teams, channels with their thread roots, image,
-pinned and Markdown post ids, emoji and saved posts.
+for tests to read: users, teams, channels with their thread roots, image and
+pinned post ids, and emoji.
 
 Running it again creates nothing new: everything is looked up before it is
 created, and posts resume from the last seeded post in each channel, so a run

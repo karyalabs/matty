@@ -66,15 +66,10 @@ mod tests {
                 pane.set_content(Some(RightPaneContent::Thread(std::rc::Rc::new(thread))), cx)
             })
         });
-        let events = Rc::new(RefCell::new(Vec::new()));
-        cx.update(|_, cx| {
-            let events = events.clone();
-            cx.subscribe(&view, move |_, event: &RightPaneEvent, _| {
-                if matches!(event, RightPaneEvent::Schedule { .. }) {
-                    events.borrow_mut().push(event.clone());
-                }
+        let events = cx.update(|_, cx| {
+            crate::surface::heard(&view, cx, |event| {
+                matches!(event, RightPaneEvent::Schedule { .. }).then(|| event.clone())
             })
-            .detach();
         });
         cx.run_until_parked();
         (view, cx, events)

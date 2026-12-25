@@ -10,7 +10,7 @@ use gpui_kit::{
 };
 
 use crate::fields::TextEntity as _;
-use crate::style::{closes, col, outline, primary};
+use crate::style::{actions_row, cancel, col, primary};
 use crate::t;
 use crate::ui::{
     dialog::DialogHandle,
@@ -224,14 +224,9 @@ impl Render for FlagView {
             .child(reason)
             .child(comment)
             .child(
-                div()
-                    .flex()
-                    .justify_end()
-                    .gap(theme.space(2.))
+                actions_row(&theme)
                     .pt(theme.space(1.))
-                    .child(
-                        outline("flag.cancel", t!("forward-cancel")).on_click(closes(&self.handle)),
-                    )
+                    .child(cancel("flag.cancel", t!("forward-cancel"), &self.handle))
                     .child(
                         primary("flag.send", t!("flag-send"))
                             .on_click(cx.listener(|this, _, window, cx| this.send(window, cx))),

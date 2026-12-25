@@ -8,7 +8,7 @@ use crate::{
     client::decode,
     models::{
         Channel, ChannelMember, ChannelStats, Emoji, Group, GroupMembers, Preference,
-        SidebarCategories, SidebarCategory, Status, Team, TeamMember, TeamUnread, User,
+        SidebarCategories, SidebarCategory, Status, Team, TeamMember, User,
     },
 };
 
@@ -21,9 +21,6 @@ endpoints! {
 
     /// `GET users/me/teams/members`.
     my_team_members() -> Vec<TeamMember> = get("users/me/teams/members");
-
-    /// `GET users/{user_id}/teams/unread`: badge counts for every team.
-    team_unreads(user_id: &str) -> Vec<TeamUnread> = get("users/{user_id}/teams/unread");
 
     /// `GET users/me/teams/{team_id}/channels`, including DMs and group messages.
     my_channels(team_id: &str) -> Vec<Channel> = get("users/me/teams/{team_id}/channels");
@@ -116,9 +113,6 @@ endpoints! {
     /// for admins, anyone's.
     delete_emoji(emoji_id: &str) -> () = delete_ok("emoji/{emoji_id}");
 
-    /// `GET users?page=&per_page=`: one page of users.
-    users_page(page: usize) -> Vec<User> = get_query("users", &paged(page, PAGE_SIZE));
-
     /// `POST users/ids`.
     users_by_ids(ids: &[String]) -> Vec<User> = post("users/ids", ids);
 
@@ -129,9 +123,6 @@ endpoints! {
     /// channel id.
     group_channel_members(channel_ids: &[String]) -> std::collections::HashMap<String, Vec<User>>
         = post("users/group_channels", channel_ids);
-
-    /// `GET users/{user_id}`.
-    user(user_id: &str) -> User = get("users/{user_id}");
 
     /// `POST users/status/ids`.
     statuses(user_ids: &[String]) -> Vec<Status> = post("users/status/ids", user_ids);
@@ -166,22 +157,20 @@ impl Client {
     /// Every group `@name` can mention, with member counts, paging until
     /// the server returns a short page. Licensed servers only.
     pub async fn mentionable_groups(&self) -> Result<Vec<Group>> {
-        collect_pages(|page| self.mentionable_groups_page(page)).await
-    }
-
-    async fn mentionable_groups_page(&self, page: usize) -> Result<Vec<Group>> {
-        self.get_query(
-            "groups",
-            &[
-                ("filter_allow_reference", "true".to_owned()),
-                ("include_member_count", "true".to_owned()),
-                // Archived custom groups come too, for User groups'
-                // Archived tab (#1279); mentions skip them.
-                ("include_archived", "true".to_owned()),
-                ("page", page.to_string()),
-                ("per_page", PAGE_SIZE.to_string()),
-            ],
-        )
+        collect_pages(|page| {
+            self.page_of(
+                "groups",
+                &[
+                    ("filter_allow_reference", "true"),
+                    ("include_member_count", "true"),
+                    // Archived custom groups come too, for User groups'
+                    // Archived tab (#1279); mentions skip them.
+                    ("include_archived", "true"),
+                ],
+                page as u32,
+                PAGE_SIZE as u32,
+            )
+        })
         .await
     }
 
@@ -217,11 +206,6 @@ impl Client {
     /// Every custom emoji, paging until the server returns a short page.
     pub async fn all_emoji(&self) -> Result<Vec<Emoji>> {
         collect_pages(|page| self.emoji_page(page)).await
-    }
-
-    /// Every user the session can see, paging until a short page.
-    pub async fn all_users(&self) -> Result<Vec<User>> {
-        collect_pages(|page| self.users_page(page)).await
     }
 
     /// `PUT users/{user_id}/status`. `dnd_end_time` is seconds since the

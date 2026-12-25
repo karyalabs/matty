@@ -8,9 +8,7 @@ const CARD: &str = "View profile";
 
 #[gpui_kit::test]
 fn the_author_name_opens_the_profile_card(cx: &mut gpui_kit::TestAppContext) {
-    let mut cx = common::main_window(cx, "1");
-    cx.update(|window, _| window.activate_window());
-    cx.run_until_parked();
+    let (_, mut cx) = common::active_view(cx, "1");
     // The newest post in #general is Lena Fischer's.
     let name = "Lena Fischer";
     assert!(!cx.has(CARD));

@@ -22,6 +22,7 @@ use jiff::tz::TimeZone;
 use jiff::{Timestamp, Zoned};
 use matty_api::models::ScheduledPost;
 
+use crate::channel::outgoing::{hint, hint_link};
 use crate::fields::TextEntity as _;
 use crate::priority::{Choice, Features};
 use crate::settings::ClockFormat;
@@ -99,20 +100,15 @@ pub fn presets(now: &Zoned, clock: ClockFormat) -> Vec<Preset> {
     let now_ms = now.timestamp().as_millisecond();
     const FIVE_MINUTES: i64 = 5 * 60 * 1000;
     let hour = (now_ms + 60 * 60 * 1000 + FIVE_MINUTES - 1) / FIVE_MINUTES * FIVE_MINUTES;
-    if let Some((day, _, time)) = when(hour, now, clock) {
-        presets.push(Preset {
-            id: "hour",
-            label: if day == "today" {
-                t!("schedule-preset-hour", time = time)
-            } else {
-                t!(
-                    "schedule-preset-hour",
-                    time = when_label(hour, now, clock).to_string()
-                )
-            },
-            at: hour,
-        });
-    }
+    let time = match when(hour, now, clock) {
+        Some(("today", _, time)) => time,
+        _ => when_label(hour, now, clock).to_string(),
+    };
+    presets.push(Preset {
+        id: "hour",
+        label: t!("schedule-preset-hour", time = time),
+        at: hour,
+    });
     for (id, minutes) in [("today-13", 13 * 60), ("today-17", 17 * 60)] {
         // An hour from now may already say it.
         if let Some(at) = at(today, minutes)
@@ -335,22 +331,9 @@ pub fn composer_hint(
     };
     let theme = UiTheme::read(cx);
     Some(
-        style::row(theme, 1.5)
-            .pb(theme.space(1.5))
-            .muted(theme)
-            .child(muted_icon(
-                LucideIcon::CalendarClock,
-                metrics::ICON_TINY,
-                theme,
-            ))
-            .child(text)
+        hint(LucideIcon::CalendarClock, text, theme)
             .child(
-                div()
-                    .id(id)
-                    .text_color(theme.colors.link())
-                    .cursor_pointer()
-                    .hover(|link| link.underline())
-                    .child(t!("scheduled-see-all"))
+                hint_link(id, t!("scheduled-see-all"), theme)
                     .on_click(move |_, window, cx| on_see_all(window, cx)),
             )
             .into_any_element(),
@@ -410,7 +393,7 @@ impl EventEmitter<ScheduleDialogEvent> for ScheduleDialog {}
 
 impl ScheduleDialog {
     pub fn new(_window: &mut Window, cx: &mut Context<Self>) -> Self {
-        let when = crate::when::state(cx);
+        let when = cx.new(crate::ui::date_time_picker::DateTimeState::new);
         Self {
             handle: DialogHandle::new(false),
             _subscriptions: vec![cx.subscribe(
@@ -826,16 +809,11 @@ impl ScheduledView {
             } // i18n-ignore: separator
             details.push_str(&t!("scheduled-files", count = row.post.file_ids.len()));
         }
-        let preview = self
-            .previews
-            .get(index)
-            .map(SharedString::as_ref)
-            .unwrap_or("");
         crate::drafts::MessageRow {
             destination: &row.place,
             direct: row.direct,
             thread: !row.post.root_id.is_empty(),
-            preview,
+            preview: &self.previews[index],
             when: if failed {
                 failure(&row.post.error_code)
             } else {

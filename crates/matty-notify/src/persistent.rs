@@ -93,14 +93,9 @@ mod tests {
 
     fn notification(post: &str, channel: &str) -> Notification {
         Notification {
-            title: "Town Square".into(),
-            body: "Ada: @me deploy is down".into(),
-            image: None,
             channel_id: channel.into(),
             post_id: post.into(),
-            root_id: String::new(),
-            mention: true,
-            sound: None,
+            ..Notification::default()
         }
     }
 

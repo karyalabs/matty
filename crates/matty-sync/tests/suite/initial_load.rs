@@ -1,21 +1,20 @@
 //! Initial load into the store (#35), against a mock server.
 
-use crate::common::{connect, fixture, ok, on, recorded, refused, request, spawned, spawned_over};
+use crate::common::{
+    all, connect, fixture, get, next, ok, on, recorded, refused, request, spawned, spawned_over,
+    times_asked,
+};
+use crate::events::cache;
 use std::path::Path;
 use std::time::Duration;
 
-use matty_api::models::{Channel, ChannelMember, SidebarCategories, SidebarCategory, Team};
 use matty_store::sidebar::{self, UnreadMode};
 use matty_store::{Store, posts};
 use matty_sync::{ChangeSet, Command, Connection};
 use serde_json::{Value, json};
-use wiremock::{Mock, MockServer, ResponseTemplate};
+use wiremock::{Mock, MockServer};
 
 const ME: &str = "rm9qb436airnmmjzxy7soiff9c";
-
-async fn get(server: &MockServer, route: &str, response: ResponseTemplate) {
-    on(server, "GET", route).answer(response).await;
-}
 
 fn channel(id: &str, team: &str, total: i64) -> Value {
     json!({
@@ -55,66 +54,46 @@ async fn server_with(delay: Duration, first: Option<Mock>) -> MockServer {
     if let Some(first) = first {
         first.mount(&server).await;
     }
-    get(
-        &server,
-        "users/me",
-        ok(recorded("users_me")).set_delay(delay),
-    )
-    .await;
-    get(&server, "config/client", ok(recorded("config_client"))).await;
-    get(&server, "license/client", ok(recorded("license_client"))).await;
-    get(
-        &server,
-        "users/me/preferences",
-        ok(json!([{"user_id": ME, "category": "teams_order", "name": "", "value": "t2,t1"}])),
-    )
-    .await;
-    get(
-        &server,
-        "users/me/teams",
-        ok(json!([
-            {"id": "t1", "name": "one", "display_name": "One", "type": "O"},
-            {"id": "t2", "name": "two", "display_name": "Two", "type": "O"}
-        ])),
-    )
-    .await;
-    get(
-        &server,
-        "users/me/teams/t1/channels",
-        ok(json!([channel("a", "t1", 10), channel("b", "t1", 4)])),
-    )
-    .await;
-    get(
-        &server,
-        &format!("users/{ME}/teams/t1/channels/members"),
-        ok(json!([member("a", 7, 2), member("b", 4, 0)])),
-    )
-    .await;
-    get(
-        &server,
-        "users/me/teams/t1/channels/categories",
-        ok(categories("t1", &["a", "b"])),
-    )
-    .await;
-    get(
-        &server,
-        "users/me/teams/t2/channels",
-        ok(json!([channel("c", "t2", 3)])),
-    )
-    .await;
-    get(
-        &server,
-        &format!("users/{ME}/teams/t2/channels/members"),
-        ok(json!([member("c", 0, 1)])),
-    )
-    .await;
-    get(
-        &server,
-        "users/me/teams/t2/channels/categories",
-        ok(categories("t2", &["c"])),
-    )
-    .await;
-    get(&server, "emoji", ok(json!([]))).await;
+    for mock in [
+        request("GET", "users/me").respond_with(ok(recorded("users_me")).set_delay(delay)),
+        get("config/client", recorded("config_client")),
+        get("license/client", recorded("license_client")),
+        get(
+            "users/me/preferences",
+            json!([{"user_id": ME, "category": "teams_order", "name": "", "value": "t2,t1"}]),
+        ),
+        get(
+            "users/me/teams",
+            json!([
+                {"id": "t1", "name": "one", "display_name": "One", "type": "O"},
+                {"id": "t2", "name": "two", "display_name": "Two", "type": "O"}
+            ]),
+        ),
+        get(
+            "users/me/teams/t1/channels",
+            json!([channel("a", "t1", 10), channel("b", "t1", 4)]),
+        ),
+        get(
+            &format!("users/{ME}/teams/t1/channels/members"),
+            json!([member("a", 7, 2), member("b", 4, 0)]),
+        ),
+        get(
+            "users/me/teams/t1/channels/categories",
+            categories("t1", &["a", "b"]),
+        ),
+        get("users/me/teams/t2/channels", json!([channel("c", "t2", 3)])),
+        get(
+            &format!("users/{ME}/teams/t2/channels/members"),
+            json!([member("c", 0, 1)]),
+        ),
+        get(
+            "users/me/teams/t2/channels/categories",
+            categories("t2", &["c"]),
+        ),
+        get("emoji", json!([])),
+    ] {
+        mock.mount(&server).await;
+    }
     server
 }
 
@@ -168,13 +147,8 @@ async fn loads_every_team_and_matches_the_server_unreads() {
         .unwrap();
     let a = sidebar_a[0].channels.iter().find(|c| c.id == "a").unwrap();
     assert_eq!((a.unreads.messages, a.unreads.mentions), (3, 2));
-    let rail = seen
-        .iter()
-        .rev()
-        .find_map(|c| match c {
-            ChangeSet::Unreads { teams } => Some(teams.clone()),
-            _ => None,
-        })
+    let rail = all!(seen, ChangeSet::Unreads { teams } => teams.clone())
+        .pop()
         .unwrap();
     let order: Vec<&str> = rail.iter().map(|t| t.id.as_str()).collect();
     assert_eq!(order, ["t2", "t1"], "teams_order preference");
@@ -197,59 +171,7 @@ async fn loads_every_team_and_matches_the_server_unreads() {
 #[tokio::test(flavor = "multi_thread")]
 async fn the_cache_is_published_before_the_server_answers() {
     let dir = tempfile::tempdir().unwrap();
-    {
-        let store = open(dir.path());
-        let conn = store.conn();
-        sidebar::upsert_teams(
-            conn,
-            &[Team {
-                id: "t1".into(),
-                name: "one".into(),
-                display_name: "One".into(),
-                ..Team::default()
-            }],
-        )
-        .unwrap();
-        sidebar::upsert_channels(
-            conn,
-            &[Channel {
-                id: "cached".into(),
-                team_id: "t1".into(),
-                kind: "O".into(),
-                name: "cached".into(),
-                display_name: "Cached".into(),
-                ..Channel::default()
-            }],
-        )
-        .unwrap();
-        sidebar::upsert_channel_members(
-            conn,
-            &[ChannelMember {
-                channel_id: "cached".into(),
-                user_id: ME.into(),
-                ..ChannelMember::default()
-            }],
-        )
-        .unwrap();
-        sidebar::replace_categories(
-            conn,
-            "t1",
-            &SidebarCategories {
-                categories: vec![SidebarCategory {
-                    id: "t1-channels".into(),
-                    team_id: "t1".into(),
-                    kind: "channels".into(),
-                    display_name: "Channels".into(),
-                    channel_ids: vec!["cached".into()],
-                    ..SidebarCategory::default()
-                }],
-                order: vec!["t1-channels".into()],
-            },
-        )
-        .unwrap();
-        posts::set_cursor(conn, "me", ME).unwrap();
-    }
-
+    cache(dir.path(), ME);
     let server = server(Duration::from_secs(3)).await;
     let sync = matty_sync::spawn(open(dir.path())).unwrap();
     let changes = sync.subscribe();
@@ -263,7 +185,7 @@ async fn the_cache_is_published_before_the_server_answers() {
     );
     let cached = seen.iter().any(|c| match c {
         ChangeSet::Sidebar { team_id, sections } => {
-            team_id == "t1" && sections[0].channels[0].id == "cached"
+            team_id == "t1" && sections[0].channels.iter().any(|c| c.id == "c1")
         }
         _ => false,
     });
@@ -295,18 +217,19 @@ async fn one_team_failing_does_not_stop_the_others() {
 #[tokio::test(flavor = "multi_thread")]
 async fn an_open_channel_gets_its_posts_after_the_account_loads() {
     let server = server(Duration::ZERO).await;
-    get(
+    on(
         &server,
-        &format!("users/{ME}/channels/a/posts/unread"),
-        ok(json!({
-            "order": ["p2", "p1"],
-            "posts": {
-                "p1": {"id": "p1", "channel_id": "a", "user_id": ME, "create_at": 1, "message": "one"},
-                "p2": {"id": "p2", "channel_id": "a", "user_id": ME, "create_at": 2, "message": "two"}
-            },
-            "next_post_id": "", "prev_post_id": ""
-        })),
+        "GET",
+        format!("users/{ME}/channels/a/posts/unread"),
     )
+    .answer(json!({
+        "order": ["p2", "p1"],
+        "posts": {
+            "p1": {"id": "p1", "channel_id": "a", "user_id": ME, "create_at": 1, "message": "one"},
+            "p2": {"id": "p2", "channel_id": "a", "user_id": ME, "create_at": 2, "message": "two"}
+        },
+        "next_post_id": "", "prev_post_id": ""
+    }))
     .await;
     let dir = tempfile::tempdir().unwrap();
     let sync = matty_sync::spawn(open(dir.path())).unwrap();
@@ -332,14 +255,11 @@ async fn a_deleted_draft_stays_deleted_after_restart_with_sync_off() {
         Some(request("GET", "config/client").respond_with(ok(config))),
     )
     .await;
-    get(
-        &server,
-        &format!("users/{ME}/teams/t1/drafts"),
-        ok(json!([{
+    on(&server, "GET", format!("users/{ME}/teams/t1/drafts"))
+        .answer(json!([{
             "user_id": ME, "channel_id": "a", "message": "already sent", "update_at": 123
-        }])),
-    )
-    .await;
+        }]))
+        .await;
     let dir = tempfile::tempdir().unwrap();
     let start = || async {
         let (_sync, changes) = spawned_over(open(dir.path()), &server);
@@ -379,55 +299,32 @@ fn down(route: &str, times: u64) -> Mock {
         .up_to_n_times(times)
 }
 
-/// The next change `stop` accepts, within a few retries' time.
-async fn wait_for(
-    changes: &async_channel::Receiver<ChangeSet>,
-    stop: impl Fn(&ChangeSet) -> bool,
-) -> ChangeSet {
-    tokio::time::timeout(Duration::from_secs(20), async {
-        loop {
-            let change = changes.recv().await.unwrap();
-            if stop(&change) {
-                return change;
-            }
-        }
-    })
-    .await
-    .unwrap()
-}
-
 #[tokio::test(flavor = "multi_thread")]
 async fn an_account_that_did_not_load_loads_without_a_restart() {
     let server = server_with(Duration::ZERO, Some(down("users/me/preferences", 2))).await;
     let (_sync, changes) = spawned(&server);
     for _ in 0..2 {
-        wait_for(&changes, |c| {
+        next(&changes, |c| {
             matches!(c, ChangeSet::Connection(Connection::Failed { .. }))
         })
         .await;
     }
-    wait_for(&changes, |c| {
-        matches!(c, ChangeSet::Connection(Connection::Loaded))
-    })
-    .await;
+    next(&changes, loaded).await;
     // Nothing loads it again after that.
-    tokio::time::sleep(Duration::from_secs(5)).await;
-    let asked = server.received_requests().await.unwrap();
-    let asked = asked
-        .iter()
-        .filter(|r| r.url.path() == "/api/v4/users/me/preferences");
-    assert_eq!(asked.count(), 3);
+    tokio::time::sleep(Duration::from_millis(500)).await;
+    let asked = times_asked(&server, "/api/v4/users/me/preferences").await;
+    assert_eq!(asked, 3);
 }
 
 #[tokio::test(flavor = "multi_thread")]
 async fn a_team_that_did_not_load_is_asked_for_again() {
     let server = server_with(Duration::ZERO, Some(down("users/me/teams/t1/channels", 1))).await;
     let (_sync, changes) = spawned(&server);
-    wait_for(&changes, |c| {
+    next(&changes, |c| {
         matches!(c, ChangeSet::Connection(Connection::TeamFailed { team_id, .. }) if team_id == "t1")
     })
     .await;
-    wait_for(&changes, |c| {
+    next(&changes, |c| {
         matches!(c, ChangeSet::Sidebar { team_id, sections }
             if team_id == "t1" && sections.iter().any(|s| !s.channels.is_empty()))
     })

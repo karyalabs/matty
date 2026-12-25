@@ -1,8 +1,7 @@
 //! Mattermost Markdown into a [`Document`], on top of `pulldown-cmark`.
 
 use pulldown_cmark::{
-    Alignment as CmAlignment, CodeBlockKind, Event, HeadingLevel, LinkType, Options, Parser, Tag,
-    TagEnd,
+    Alignment as CmAlignment, CodeBlockKind, Event, LinkType, Options, Parser, Tag,
 };
 
 use crate::autolink::autolink;
@@ -22,7 +21,9 @@ pub fn parse(text: &str) -> Document {
 /// ([`link_entities`](crate::link_entities)). `is_emoji` says whether a
 /// shortcode names a system or custom emoji.
 pub fn parse_with(text: &str, is_emoji: &dyn Fn(&str) -> bool) -> Document {
-    let mut builder = Builder::default();
+    let mut builder = Builder {
+        stack: vec![Frame::new(Kind::Root)],
+    };
     for (event, range) in Parser::new_ext(text, options()).into_offset_iter() {
         builder.event(event, &text[range]);
     }
@@ -41,8 +42,9 @@ pub(crate) fn options() -> Options {
     options
 }
 
-#[derive(Debug)]
+#[derive(Debug, Default)]
 enum Kind {
+    #[default]
     Root,
     Paragraph,
     Heading(u8),
@@ -73,7 +75,7 @@ enum Kind {
     Transparent,
 }
 
-#[derive(Debug)]
+#[derive(Debug, Default)]
 struct Frame {
     kind: Kind,
     blocks: Vec<Block>,
@@ -91,14 +93,7 @@ impl Frame {
     fn new(kind: Kind) -> Self {
         Self {
             kind,
-            blocks: Vec::new(),
-            inlines: Vec::new(),
-            text: String::new(),
-            items: Vec::new(),
-            checked: None,
-            cells: Vec::new(),
-            header: Vec::new(),
-            rows: Vec::new(),
+            ..Self::default()
         }
     }
 
@@ -117,11 +112,7 @@ impl Frame {
     }
 
     fn push_text(&mut self, text: &str) {
-        if let Some(Inline::Text(last)) = self.inlines.last_mut() {
-            last.push_str(text);
-        } else {
-            self.inlines.push(Inline::Text(text.to_owned()));
-        }
+        crate::autolink::push_text(&mut self.inlines, text);
     }
 }
 
@@ -139,14 +130,6 @@ fn finish_inlines(inlines: Vec<Inline>) -> Vec<Inline> {
 
 struct Builder {
     stack: Vec<Frame>,
-}
-
-impl Default for Builder {
-    fn default() -> Self {
-        Self {
-            stack: vec![Frame::new(Kind::Root)],
-        }
-    }
 }
 
 impl Builder {
@@ -172,8 +155,8 @@ impl Builder {
     fn event(&mut self, event: Event<'_>, source: &str) {
         match event {
             Event::Start(tag) => self.start(tag, source),
-            Event::End(tag) => self.end(tag),
-            Event::Text(text) => {
+            Event::End(_) => self.end(),
+            Event::Text(text) | Event::Html(text) | Event::InlineHtml(text) => {
                 if self.in_image() {
                     self.image_alt(&text);
                 } else if let Kind::CodeBlock(_) = self.top().kind {
@@ -200,30 +183,9 @@ impl Builder {
                     self.inline(Inline::Math(math));
                 }
             }
-            Event::Html(html) | Event::InlineHtml(html) => {
-                if self.in_image() {
-                    self.image_alt(&html);
-                } else if let Kind::CodeBlock(_) = self.top().kind {
-                    self.top().text.push_str(&html);
-                } else {
-                    self.top().push_text(&html);
-                }
-            }
             Event::FootnoteReference(label) => self.top().push_text(&format!("[^{label}]")),
-            Event::SoftBreak => {
-                if self.in_image() {
-                    self.image_alt(" ");
-                } else {
-                    self.inline(Inline::SoftBreak);
-                }
-            }
-            Event::HardBreak => {
-                if self.in_image() {
-                    self.image_alt(" ");
-                } else {
-                    self.inline(Inline::HardBreak);
-                }
-            }
+            Event::SoftBreak => self.inline(Inline::SoftBreak),
+            Event::HardBreak => self.inline(Inline::HardBreak),
             Event::Rule => self.top().push_block(Block::ThematicBreak),
             Event::TaskListMarker(checked) => {
                 if let Some(item) = self
@@ -251,9 +213,10 @@ impl Builder {
 
     fn inline(&mut self, inline: Inline) {
         if self.in_image() {
-            if let Inline::Code(text) | Inline::Math(text) = &inline {
-                let text = text.clone();
-                self.image_alt(&text);
+            match inline {
+                Inline::Code(text) | Inline::Math(text) => self.image_alt(&text),
+                Inline::SoftBreak | Inline::HardBreak => self.image_alt(" "),
+                _ => {}
             }
             return;
         }
@@ -263,7 +226,7 @@ impl Builder {
     fn start(&mut self, tag: Tag<'_>, source: &str) {
         let kind = match tag {
             Tag::Paragraph => Kind::Paragraph,
-            Tag::Heading { level, .. } => Kind::Heading(heading_level(level)),
+            Tag::Heading { level, .. } => Kind::Heading(level as u8),
             Tag::BlockQuote(_) => Kind::BlockQuote,
             Tag::CodeBlock(CodeBlockKind::Fenced(info)) => {
                 let language = info.split_whitespace().next().map(|word| {
@@ -316,10 +279,7 @@ impl Builder {
         self.stack.push(Frame::new(kind));
     }
 
-    fn end(&mut self, _tag: TagEnd) {
-        if self.stack.len() == 1 {
-            return;
-        }
+    fn end(&mut self) {
         let Some(mut frame) = self.stack.pop() else {
             return;
         };
@@ -405,7 +365,7 @@ impl Builder {
                 children: frame.inlines,
             }),
             Kind::Image { url, title } => {
-                if parent_is_image(parent) {
+                if matches!(parent.kind, Kind::Image { .. }) {
                     parent.text.push_str(&frame.text);
                 } else {
                     parent.inlines.push(Inline::Image {
@@ -432,11 +392,6 @@ impl Builder {
     }
 
     fn finish(mut self) -> Document {
-        // Unclosed frames cannot happen with pulldown-cmark, but close any
-        // left so nothing is lost.
-        while self.stack.len() > 1 {
-            self.end(TagEnd::Paragraph);
-        }
         let mut root = self.stack.pop().unwrap_or_else(|| Frame::new(Kind::Root));
         root.flush_inlines();
         Document {
@@ -467,21 +422,6 @@ fn link_url(link_type: LinkType, url: &str) -> String {
         format!("http://{url}")
     } else {
         url.to_owned()
-    }
-}
-
-fn parent_is_image(frame: &Frame) -> bool {
-    matches!(frame.kind, Kind::Image { .. })
-}
-
-fn heading_level(level: HeadingLevel) -> u8 {
-    match level {
-        HeadingLevel::H1 => 1,
-        HeadingLevel::H2 => 2,
-        HeadingLevel::H3 => 3,
-        HeadingLevel::H4 => 4,
-        HeadingLevel::H5 => 5,
-        HeadingLevel::H6 => 6,
     }
 }
 

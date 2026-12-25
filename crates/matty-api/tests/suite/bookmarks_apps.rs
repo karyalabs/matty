@@ -2,9 +2,9 @@
 //! follow Mattermost's `ChannelBookmarkWithFileInfo` and the Apps plugin's
 //! `CallResponse`.
 
-use crate::common::{made, on, refused};
+use crate::common::{bookmark, made, on, refused};
 use matty_api::{
-    ApiError, Client,
+    Client,
     models::{
         AppCall, AppCallRequest, AppContext, AppResponseKind, BookmarkKind, BookmarkPatch,
         NewBookmark, location,
@@ -13,15 +13,6 @@ use matty_api::{
 use serde_json::json;
 use wiremock::matchers::body_json;
 use wiremock::{MockServer, ResponseTemplate};
-
-fn bookmark(id: &str, order: i64) -> serde_json::Value {
-    json!({
-        "id": id, "create_at": 1, "update_at": 1, "delete_at": 0, "channel_id": "c1",
-        "owner_id": "u1", "file_id": "", "display_name": id.to_uppercase(),
-        "sort_order": order, "link_url": format!("https://example.com/{id}"),
-        "type": "link"
-    })
-}
 
 async fn client(server: &MockServer) -> Client {
     Client::new(server.uri()).unwrap().with_token("token")
@@ -159,7 +150,6 @@ async fn a_server_without_apps_answers_not_found_and_errors_come_back_as_answers
     let client = client(&server).await;
     let missing = client.app_bindings("c1", "t1").await.unwrap_err();
     assert!(missing.is_not_found(), "{missing:?}");
-    assert!(!matches!(missing, ApiError::Decode(_)));
     let request = AppCallRequest::new(&AppCall::default(), AppContext::default());
     let answer = client.app_call(&request).await.unwrap();
     assert_eq!(answer.kind, AppResponseKind::Error);

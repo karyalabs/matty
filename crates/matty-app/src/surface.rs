@@ -798,6 +798,31 @@ pub(crate) fn suggested_id<H: PostHost>(
 /// What a button on a profile card does in its view.
 type CardAction<V> = Box<dyn Fn(&mut V, &mut Window, &mut Context<V>)>;
 
+/// What to ask before a message goes to the channel `id`, if the user
+/// wants to be asked there: its name and why (#1669, #1812).
+pub(crate) fn guard_question(
+    id: &str,
+    name: &SharedString,
+    guests: usize,
+    shared: bool,
+    cx: &App,
+) -> Option<(SharedString, SharedString)> {
+    let settings = crate::settings::get(cx);
+    if !settings.guards_in(id, guests > 0 || shared) {
+        return None;
+    }
+    let channel = name.to_string();
+    // Asked by the rule for channels others read (#1812): say why.
+    let detail = if settings.guards(id) {
+        t!("chan-guard-description", channel = channel)
+    } else if shared {
+        t!("chan-guard-shared", channel = channel)
+    } else {
+        t!("chan-guard-guests", channel = channel, count = guests)
+    };
+    Some((name.clone(), detail))
+}
+
 /// A view that shows posts over a composer: the channel, or the thread
 /// pane. The required items are where the two differ; everything else is
 /// the same in both.
@@ -831,9 +856,7 @@ pub(crate) trait PostHost:
     /// The posts shown, oldest first.
     fn posts(&self) -> impl DoubleEndedIterator<Item = &Post>;
     fn post_mut(&mut self, id: &str) -> Option<&mut Post>;
-    /// Draws the posts again.
     fn notify_posts(&mut self, cx: &mut Context<Self>);
-    /// The post on row `row`.
     fn row_post(&self, row: usize) -> Option<&Post>;
     /// Selects the row of post `id`, if it has one, and focuses the posts.
     fn select_post(&mut self, id: &SharedString, window: &mut Window, cx: &mut Context<Self>);
@@ -925,9 +948,7 @@ pub(crate) trait PostHost:
     }
     /// Whether the user may react to posts here; a moderated channel can
     /// take that away.
-    fn may_react(&self) -> bool {
-        true
-    }
+    fn may_react(&self) -> bool;
     /// Whether `post`'s right-click menu is open, which holds the same
     /// actions as its hover bar: the bar hides meanwhile (#2148).
     fn context_menu_on(&self, _post: &str, _cx: &App) -> bool {
@@ -1071,19 +1092,32 @@ pub(crate) trait PostHost:
     /// Times the next send still settling, to draw it pending when its
     /// grace ends.
     fn watch_sends(&mut self, cx: &mut Context<Self>) {
-        let mut grace = std::mem::take(&mut self.send_grace);
+        let slow_through = self.send_grace.slow_through;
         // Unsent posts sit at the bottom.
         let recent = self.posts().rev().take(50);
-        grace.watch(
-            recent,
-            cx,
-            |this: &mut Self| &mut this.send_grace,
-            |this, cx| {
-                this.watch_sends(cx);
-                this.notify_posts(cx);
-            },
-        );
-        self.send_grace = grace;
+        let next = recent
+            .filter(|post| post_row::settling(post, false, slow_through))
+            .map(|post| post.created_ms)
+            .min();
+        let waiting = &mut self.send_grace.waiting;
+        let Some(at) = next else {
+            *waiting = None;
+            return;
+        };
+        if waiting.as_ref().is_some_and(|(waiting, _)| *waiting == at) {
+            return;
+        }
+        let left = at + post_row::SEND_GRACE_MS - channel::now_ms();
+        let wait = std::time::Duration::from_millis(u64::try_from(left).unwrap_or(0));
+        let task = cx.after(wait, move |this, cx| {
+            let grace = &mut this.send_grace;
+            grace.slow_through = grace.slow_through.max(at);
+            grace.waiting = None;
+            this.watch_sends(cx);
+            this.notify_posts(cx);
+            cx.notify();
+        });
+        *waiting = Some((at, task));
     }
 
     /// Follows the countdowns of the revealed burn-on-read posts.
@@ -1129,7 +1163,6 @@ pub(crate) trait PostHost:
         cx.notify();
     }
 
-    /// Sends a failed post again.
     fn retry_post(&mut self, id: SharedString, cx: &mut Context<Self>) {
         if self.mutate_post(&id, |post| post.status = PostStatus::Pending, cx) {
             cx.emit(PostEvent::Retry(id).into());
@@ -1141,11 +1174,9 @@ pub(crate) trait PostHost:
         if !self.may_react() {
             return;
         }
-        let mine = self.shown_post(&id).is_some_and(|post| {
-            post.reactions
-                .iter()
-                .any(|reaction| reaction.emoji == emoji && reaction.mine)
-        });
+        let mine = self
+            .shown_post(&id)
+            .is_some_and(|post| channel::has_my_reaction(post, &emoji));
         if self.refused_offline(
             if mine {
                 "remove reaction" // i18n-ignore: an offline key
@@ -1372,7 +1403,6 @@ pub(crate) trait PostHost:
         cx.notify();
     }
 
-    /// Opens a link in a post's text.
     fn open_post_link(&mut self, url: SharedString, cx: &mut Context<Self>) {
         cx.emit(PostEvent::OpenLink(url).into());
     }
@@ -1524,7 +1554,7 @@ pub(crate) trait PostHost:
                     this.mention(&username, window, cx);
                 }
             })),
-            on_view: Some(sends(PostEvent::ViewProfile(profile.clone()))),
+            on_view: sends(PostEvent::ViewProfile(profile.clone())),
             on_add_to_channel: (!own).then(|| sends(PostEvent::AddToChannel(profile.clone()))),
             on_set_status: own.then(|| {
                 closing(Box::new(|_, window, cx| {
@@ -1768,9 +1798,11 @@ pub(crate) trait PostHost:
         let stored = self.shown_post(&id);
         let unchanged =
             stored.is_none_or(|post| post.body == body) && removed.is_empty() && added.is_empty();
+        let sent = stored.is_some_and(|post| post.status == PostStatus::Sent);
         let files = stored.map_or(&[][..], |post| post.files.as_slice());
         let file_ids = post_row::kept_files(files, &removed, !added.is_empty());
-        if body.is_empty() && post_row::left_after(files, &removed) == 0 && added.is_empty() {
+        let none_left = files.iter().all(|file| removed.contains(&file.id));
+        if body.is_empty() && none_left && added.is_empty() {
             // Emptying a message, files and all, asks to delete it, as the
             // webapp does.
             self.cancel_edit(window, cx);
@@ -1787,9 +1819,6 @@ pub(crate) trait PostHost:
         }
         // A waiting send takes the new text offline (#195); a sent one
         // keeps its editor open for another try.
-        let sent = self
-            .shown_post(&id)
-            .is_some_and(|post| post.status == PostStatus::Sent);
         if sent && self.refused_offline("edit", cx) {
             return;
         }
@@ -1931,6 +1960,11 @@ pub(crate) trait PostHost:
         }
         cx.notify();
         taken
+    }
+
+    /// Whether the file `id` is one added to the composer or the open edit.
+    fn has_upload(&self, id: &str) -> bool {
+        self.tray.has(id) || self.editing.as_ref().is_some_and(|edit| edit.added.has(id))
     }
 
     /// Sync reports an upload's progress; a send waiting on the files goes
@@ -3120,7 +3154,6 @@ pub(crate) trait PostHost:
         }
     }
 
-    /// Picks or unpicks post `id` while picking.
     fn toggle_picked(&mut self, id: &SharedString, cx: &mut Context<Self>) {
         let Some(picked) = self.picking.as_mut() else {
             return;
@@ -3605,6 +3638,14 @@ pub(crate) fn heard<V: gpui_kit::EventEmitter<E>, E: 'static, T: 'static>(
     })
     .detach();
     events
+}
+
+/// Draws the window with all that waits before and after it done.
+#[cfg(test)]
+pub(crate) fn draw(cx: &mut gpui_kit::VisualTestContext) {
+    cx.run_until_parked();
+    cx.update(|window, cx| window.draw(cx).clear(cx));
+    cx.run_until_parked();
 }
 
 #[cfg(test)]

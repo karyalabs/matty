@@ -3,16 +3,14 @@
 
 use std::time::Duration;
 
-use futures_util::{SinkExt, StreamExt};
 use matty_api::{
     Client,
     ws::{DisconnectReason, WsConfig, WsConnection, WsMessage},
 };
-use serde_json::{Value, json};
-use tokio::{io::DuplexStream, sync::mpsc, time::Instant};
-use tokio_tungstenite::{WebSocketStream, tungstenite::Message};
+use serde_json::json;
+use tokio::{sync::mpsc, time::Instant};
 
-type Server = WebSocketStream<DuplexStream>;
+use super::ws_reconnect::{Server, next_json, send};
 
 /// Accepts the challenge and sends `hello`.
 async fn handshake(socket: &mut Server) {
@@ -24,20 +22,6 @@ async fn handshake(socket: &mut Server) {
         json!({"event": "hello", "data": {"connection_id": "c", "server_version": "10.5.0"}, "seq": 0}),
     )
     .await;
-}
-
-async fn next_json(socket: &mut Server) -> Option<Value> {
-    loop {
-        match socket.next().await? {
-            Ok(Message::Text(text)) => return Some(serde_json::from_str(text.as_str()).unwrap()),
-            Ok(Message::Close(_)) | Err(_) => return None,
-            Ok(_) => {}
-        }
-    }
-}
-
-async fn send(socket: &mut Server, value: Value) {
-    socket.send(Message::text(value.to_string())).await.unwrap();
 }
 
 /// Connects a client over a pipe to a server running `script`.

@@ -42,21 +42,9 @@ fn audit(cx: &mut VisualTestContext, surface: &str, expected: &str, failures: &m
     assert!(shown, "{surface} did not open: nothing drew {expected:?}");
 }
 
-/// Moves the mouse over the first element labelled `label`.
-fn hover(cx: &mut VisualTestContext, label: &str) {
-    let center = cx.center(label);
-    cx.simulate_mouse_move(center, None, gpui_kit::Modifiers::none());
-    cx.run_until_parked();
-}
-
-fn close(cx: &mut VisualTestContext) {
-    cx.press("escape");
-}
-
 #[gpui_kit::test]
 fn the_new_surfaces_have_no_unnamed_controls(cx: &mut gpui_kit::TestAppContext) {
-    let mut cx = common::main_window(cx, "priority");
-    cx.update(|window, _| window.activate_window());
+    let (_, mut cx) = common::active_view(cx, "priority");
     // Tall enough that the urgent post draws above the latest ones.
     cx.simulate_resize(gpui_kit::size(gpui_kit::px(1200.), gpui_kit::px(3000.)));
     let mut failures = Vec::new();
@@ -77,11 +65,12 @@ fn the_new_surfaces_have_no_unnamed_controls(cx: &mut gpui_kit::TestAppContext) 
     for (surface, opener, expected) in menus {
         if opener == "More actions" {
             // A post draws its actions while the mouse is over it.
-            hover(&mut cx, "Acknowledge");
+            let at = cx.center("Acknowledge");
+            cx.simulate_mouse_move(at, None, gpui_kit::Modifiers::none());
         }
         cx.click(opener);
         audit(&mut cx, surface, expected, &mut failures);
-        close(&mut cx);
+        cx.press("escape");
     }
 
     // The composer's formatting bar (#219), and its preview of a message
@@ -112,11 +101,7 @@ fn the_new_surfaces_have_no_unnamed_controls(cx: &mut gpui_kit::TestAppContext) 
     );
     cx.click("Show formatting");
     cx.dispatch_action(actions::FocusComposer);
-    cx.press(if cfg!(target_os = "macos") {
-        "cmd-a backspace"
-    } else {
-        "ctrl-a backspace"
-    });
+    cx.press("secondary-a backspace");
 
     let surfaces: [(&str, &str, Box<dyn Action>); 10] = [
         (
@@ -147,8 +132,6 @@ fn the_new_surfaces_have_no_unnamed_controls(cx: &mut gpui_kit::TestAppContext) 
         ),
         ("Recent mentions", "Jump", Box::new(actions::RecentMentions)),
         ("Saved messages", "Jump", Box::new(actions::SavedMessages)),
-        // Settings is a window of its own (#732); the audit reads every
-        // window, and the shortcuts open its Keyboard page.
         (
             "Settings",
             "Search settings",
@@ -163,7 +146,7 @@ fn the_new_surfaces_have_no_unnamed_controls(cx: &mut gpui_kit::TestAppContext) 
     for (surface, expected, action) in surfaces {
         cx.update(|window, cx| window.dispatch_action(action, cx));
         audit(&mut cx, surface, expected, &mut failures);
-        close(&mut cx);
+        cx.press("escape");
     }
 
     // Channel info's own surfaces (#208): Add members and its files.
@@ -172,7 +155,7 @@ fn the_new_surfaces_have_no_unnamed_controls(cx: &mut gpui_kit::TestAppContext) 
     let add = cx.last("Add members");
     cx.simulate_click(add, gpui_kit::Modifiers::none());
     audit(&mut cx, "Add members", "Search people", &mut failures);
-    close(&mut cx);
+    cx.press("escape");
     // Escape closed the pane with the dialog.
     cx.dispatch_action(actions::ChannelInfo);
     cx.click("Files");
@@ -191,7 +174,7 @@ fn the_new_surfaces_have_no_unnamed_controls(cx: &mut gpui_kit::TestAppContext) 
     );
     cx.click("Edit profile\u{2026}");
     audit(&mut cx, "Edit profile", "Username", &mut failures);
-    close(&mut cx);
+    cx.press("escape");
 
     cx.dispatch_action(actions::OpenInSplitView);
     audit(&mut cx, "Split view", "Resize split view", &mut failures);

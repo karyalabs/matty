@@ -20,12 +20,8 @@ impl SavedAccount {
     /// Fills the keys a server saved before #206 lacks, from the address
     /// and user, exactly as that Matty named its files.
     fn fill_keys(&mut self) {
-        if !matty_sync::is_account_key(&self.data_key) {
-            self.data_key = derived_data_key(&self.server, &self.user_id);
-        }
-        if self.keychain_key.is_empty() {
-            self.keychain_key = format!("{} {}", self.server, self.user_id);
-        }
+        self.data_key = self.data_key();
+        self.keychain_key = self.keychain_key();
     }
 
     /// The key naming this account's database and media folder. A saved
@@ -81,9 +77,14 @@ impl Settings {
                 self.servers[index].name = self.server_name(&self.servers[index].server);
             }
         }
-        let Some(mut account) = self.account.take() else {
-            return;
-        };
+        if let Some(account) = self.account.take() {
+            self.put_server(account, 0);
+        }
+    }
+
+    /// Saves `account` in its server's place, or at `new_at` when it has
+    /// none yet, and makes it current.
+    fn put_server(&mut self, mut account: SavedAccount, new_at: usize) {
         account.fill_keys();
         let saved = self
             .servers
@@ -99,7 +100,7 @@ impl Settings {
         }
         match saved {
             Some(index) => self.servers[index] = account.clone(),
-            None => self.servers.insert(0, account.clone()),
+            None => self.servers.insert(new_at, account.clone()),
         }
         self.account = Some(account);
     }
@@ -118,35 +119,21 @@ impl Settings {
     /// Saves `account` after it signed in and makes it current. A server
     /// signed in to before keeps its place on the rail; a new one goes last,
     /// named as its server check found it.
-    pub fn sign_in_server(&mut self, mut account: SavedAccount) {
-        account.fill_keys();
-        let saved = self
-            .servers
-            .iter()
-            .position(|server| server.data_key == account.data_key);
-        if account.name.is_empty() {
-            account.name = match saved {
-                Some(index) => self.servers[index].name.clone(),
-                None => self.server_name(&account.server),
-            };
-        }
-        match saved {
-            Some(index) => self.servers[index] = account.clone(),
-            None => self.servers.push(account.clone()),
-        }
-        self.account = Some(account);
+    pub fn sign_in_server(&mut self, account: SavedAccount) {
+        self.put_server(account, self.servers.len());
     }
 
-    /// Forgets the server saved under `data_key`, returning it so its data
-    /// can be deleted. If it was current, none is until another is chosen.
-    pub fn remove_server(&mut self, data_key: &str) -> Option<SavedAccount> {
-        let index = self
-            .servers
-            .iter()
-            .position(|server| server.data_key == data_key)?;
-        let removed = self.servers.remove(index);
+    /// Forgets the server saved under `data_key`. If it was current, none
+    /// is until another is chosen.
+    pub fn remove_server(&mut self, data_key: &str) {
+        self.servers.retain(|server| server.data_key != data_key);
         self.opens_on.remove(data_key);
         self.last_places.remove(data_key);
+        // What the user wrote there and has not sent goes with it.
+        self.drafts_aside.retain(|draft| draft.account != data_key);
+        self.held_for_online.retain(|held| held.account != data_key);
+        self.nudges.retain(|nudge| nudge.account != data_key);
+        self.recent_mentions.retain(|(owner, _)| owner != data_key);
         if self
             .account
             .as_ref()
@@ -154,7 +141,6 @@ impl Settings {
         {
             self.account = None;
         }
-        Some(removed)
     }
 
     /// Makes the `index`th saved server current, returning it.
@@ -373,16 +359,69 @@ mod tests {
         assert_eq!(settings.servers.len(), 2);
     }
 
+    /// Signing out and removing a server leave nothing the user wrote on
+    /// it in the settings file.
+    #[test]
+    fn removing_a_server_forgets_what_was_written_there() {
+        let mut settings = Settings::default();
+        settings.sign_in_server(account("https://a.example.com", "u1"));
+        settings.sign_in_server(account("https://b.example.com", "u2"));
+        let [stays, goes] = [0, 1].map(|index| settings.servers[index].data_key());
+        for key in [&stays, &goes] {
+            settings.drafts_aside.push(crate::drafts::AsideDraft {
+                account: key.clone(),
+                channel_id: "c1".into(),
+                message: "a draft".into(),
+                at: 1,
+            });
+            settings
+                .held_for_online
+                .push(crate::send_online::HeldMessage {
+                    account: key.clone(),
+                    channel_id: "c1".into(),
+                    user_id: "ada".into(),
+                    message: "a message".into(),
+                    held_ms: 1,
+                    due_ms: None,
+                });
+            settings.nudges.push(crate::nudges::Nudge {
+                post_id: "p1".into(),
+                channel_id: "c1".into(),
+                account: key.clone(),
+                thread: "p1".into(),
+                direct: false,
+                excerpt: "a message".into(),
+                armed_ms: 1,
+                due_ms: 2,
+                awaited: Vec::new(),
+            });
+        }
+        settings.remove_server(&goes);
+        let left = [
+            settings
+                .drafts_aside
+                .iter()
+                .map(|one| &one.account)
+                .collect::<Vec<_>>(),
+            settings
+                .held_for_online
+                .iter()
+                .map(|one| &one.account)
+                .collect(),
+            settings.nudges.iter().map(|one| &one.account).collect(),
+        ];
+        assert_eq!(left, [[&stays], [&stays], [&stays]]);
+    }
+
     #[test]
     fn removing_the_current_server_leaves_the_next_to_launch() {
         let mut settings = Settings::default();
         settings.sign_in_server(account("https://a.example.com", "u1"));
         settings.sign_in_server(account("https://b.example.com", "u2"));
         let key = settings.account.as_ref().unwrap().data_key();
-        let removed = settings.remove_server(&key).unwrap();
-        assert_eq!(removed.user_id, "u2");
+        settings.remove_server(&key);
+        assert_eq!(settings.servers.len(), 1);
         assert_eq!(settings.account, None);
-        assert_eq!(settings.remove_server(&key), None);
         assert_eq!(settings.select_server(0).unwrap().user_id, "u1");
         assert_eq!(settings.select_server(3), None);
     }

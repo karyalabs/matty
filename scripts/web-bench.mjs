@@ -77,28 +77,24 @@ for (const backend of backends) {
     const g = p => gaps.length ? +gaps[Math.min(gaps.length - 1, Math.floor(p * gaps.length))].toFixed(1) : 0;
     return { frames: f.length, elapsedMs: Math.round(el), fps: +(f.length / el * 1000).toFixed(1), cbP50: q(.5), cbP90: q(.9), cbMax: q(1), gapP50: g(.5), gapP90: g(.9), gapMax: g(1), mainBusyPct: Math.round(d.reduce((a, b) => a + b, 0) / el * 100) };
   });
-  const real = async (name, fn) => {
+  const real = async (name, fn, input = 'real') => {
     if (trace) await browser.startTracing(page, { path: `trace-${label}-${backend}-${name}.json`, categories: ['devtools.timeline', 'gpu', 'viz', 'toplevel', 'blink'] });
     await page.evaluate(() => { window.__frames = []; window.__m0 = performance.now(); });
     await fn();
     await page.waitForTimeout(300);
     const r = await stats();
     if (trace) await browser.stopTracing();
-    log({ backend, scenario: name, input: 'real', ...r });
+    log({ backend, scenario: name, input, ...r });
   };
-  const run = (name, dy, x, y, n) => page.evaluate(([dy, x, y, n]) => new Promise(res => {
-    window.__frames = []; const c = document.querySelector('canvas'); const t0 = performance.now(); let i = 0;
+  const run = (name, dy, x, y, n) => real(name, () => page.evaluate(([dy, x, y, n]) => new Promise(res => {
+    const c = document.querySelector('canvas'); let i = 0;
     const tick = () => {
       if (dy === 0) c.dispatchEvent(new PointerEvent('pointermove', { clientX: x + (i % 2) * 6, clientY: y + (i * 7) % 420, bubbles: true, pointerType: 'mouse', isPrimary: true }));
       else c.dispatchEvent(new WheelEvent('wheel', { deltaY: dy, deltaMode: 0, clientX: x, clientY: y, bubbles: true, cancelable: true }));
-      if (++i < n) setTimeout(tick, 16); else setTimeout(() => {
-        const f = window.__frames; const el = performance.now() - t0; const d = f.map(x => x[1]).sort((a, b) => a - b);
-        const q = p => d.length ? +d[Math.min(d.length - 1, Math.floor(p * d.length))].toFixed(1) : 0;
-        res({ frames: f.length, elapsedMs: Math.round(el), fps: +(f.length / el * 1000).toFixed(1), p50: q(.5), p90: q(.9), max: q(1), mainBusyPct: Math.round(d.reduce((a, b) => a + b, 0) / el * 100) });
-      }, 300);
+      if (++i < n) setTimeout(tick, 16); else res();
     };
     tick();
-  }), [dy, x, y, n]).then(r => log({ backend, scenario: name, ...r }));
+  }), [dy, x, y, n]), 'synthetic');
 
   await page.screenshot({ path: `shot-${label}-${backend}-start.png` });
   await page.mouse.click(137, 589); // Standup in the demo sidebar

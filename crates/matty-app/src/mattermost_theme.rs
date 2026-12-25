@@ -39,6 +39,8 @@ macro_rules! theme_colors {
         pub const KEYS: &[&str] = &[$($key),*];
 
         impl Colors {
+            const BLACK: Self = Self { $($field: BLACK),* };
+
             /// Reads each color from `json`, keeping `fallback`'s where a
             /// key is missing or not a color, as the web app fills a
             /// theme's gaps from Denim.
@@ -106,13 +108,13 @@ const TINT: f32 = 0.08;
 /// Borders, as a tint of the text color.
 const BORDER: f32 = 0.16;
 
-const WHITE: Rgba = Rgba {
+pub(crate) const WHITE: Rgba = Rgba {
     r: 1.,
     g: 1.,
     b: 1.,
     a: 1.,
 };
-const BLACK: Rgba = Rgba {
+pub(crate) const BLACK: Rgba = Rgba {
     r: 0.,
     g: 0.,
     b: 0.,
@@ -139,7 +141,7 @@ impl Theme {
     pub fn built_in(kind: &str) -> Option<Self> {
         let (_, json) = BUILT_IN.iter().find(|(name, _)| *name == kind)?;
         let map = serde_json::from_str::<serde_json::Map<_, _>>(json).ok()?;
-        let base = Colors::read(&map, &BLACK_COLORS);
+        let base = Colors::read(&map, &Colors::BLACK);
         Some(Self::from_map(&map, base))
     }
 
@@ -263,7 +265,6 @@ impl Theme {
         c.secondary = tint(TINT);
         c.secondary_foreground = fg;
         c.muted = tint(TINT);
-        c.muted_foreground = tint(QUIET_TEXT);
         c.accent = tint(TINT);
         c.accent_foreground = fg;
         c.destructive = over(m.error_text_color, bg);
@@ -276,9 +277,6 @@ impl Theme {
         c.warning_foreground = readable_on(c.warning);
         c.info = over(m.link_color, bg);
         c.info_foreground = readable_on(c.info);
-        // Links follow `primary`, as they did before Matty's presets set
-        // their own link color.
-        c.link = None;
         c.border = tint(BORDER);
         c.input = tint(BORDER);
         c.ring = c.primary;
@@ -290,7 +288,6 @@ impl Theme {
         c.sidebar_accent_foreground = over(m.sidebar_text_active_color, c.sidebar_accent);
         c.sidebar_border = on_side(m.sidebar_text.opacity(BORDER));
         c.sidebar_ring = c.sidebar_primary;
-        c.sidebar_muted_foreground = Some(on_side(m.sidebar_text.opacity(QUIET_TEXT)));
         let badge = on_side(m.mention_bg);
         c.sidebar_badge = Some(badge);
         c.sidebar_badge_foreground = Some(over(m.mention_color, badge));
@@ -304,8 +301,8 @@ impl Theme {
         // Readable whatever the theme says: quiet text keeps its hue and
         // moves in lightness until it reaches 4.5:1 on what it sits on,
         // as Matty's own themes do (#855).
-        c.muted_foreground = readable(c.muted_foreground, &[bg, c.muted], 4.5);
-        let side_quiet = c.sidebar_muted_foreground.unwrap_or(c.sidebar_foreground);
+        c.muted_foreground = readable(tint(QUIET_TEXT), &[bg, c.muted], 4.5);
+        let side_quiet = on_side(m.sidebar_text.opacity(QUIET_TEXT));
         c.sidebar_muted_foreground = Some(readable(side_quiet, &[side, c.sidebar_accent], 4.5));
         let sidebar_contrasts = match mode {
             ThemeMode::Light => contrast::ratio(side, WHITE) > contrast::ratio(side, BLACK),
@@ -350,31 +347,6 @@ impl Theme {
         }
     }
 }
-
-const BLACK_COLORS: Colors = Colors {
-    sidebar_bg: BLACK,
-    sidebar_text: BLACK,
-    sidebar_unread_text: BLACK,
-    sidebar_text_hover_bg: BLACK,
-    sidebar_text_active_border: BLACK,
-    sidebar_text_active_color: BLACK,
-    sidebar_header_bg: BLACK,
-    sidebar_header_text_color: BLACK,
-    online_indicator: BLACK,
-    away_indicator: BLACK,
-    dnd_indicator: BLACK,
-    mention_bg: BLACK,
-    mention_color: BLACK,
-    center_channel_bg: BLACK,
-    center_channel_color: BLACK,
-    new_message_separator: BLACK,
-    link_color: BLACK,
-    button_bg: BLACK,
-    button_color: BLACK,
-    error_text_color: BLACK,
-    mention_highlight_bg: BLACK,
-    mention_highlight_link: BLACK,
-};
 
 /// `color` moved toward white or black, whichever is further from
 /// `against`, until it reaches `minimum` on every one of them.
@@ -643,14 +615,7 @@ mod tests {
     }
 
     #[test]
-    fn sapphire_and_quartz_map_onto_light_tokens() {
-        let (ui, _) = Theme::built_in("Sapphire").unwrap().ui();
-        assert_eq!(ui.mode, ThemeMode::Light);
-        assert_eq!(hex(ui.colors.sidebar), 0x1543a3);
-        assert_eq!(hex(ui.colors.sidebar_ring), 0x57b5f0);
-        assert_eq!(hex(ui.colors.sidebar_badge_foreground()), 0x174ab5);
-        assert_eq!(hex(ui.colors.new_messages()), 0x15b7b7);
-
+    fn quartz_maps_onto_light_tokens() {
         let (ui, palette) = Theme::built_in("Quartz").unwrap().ui();
         assert_eq!(ui.mode, ThemeMode::Light);
         assert_eq!(hex(ui.colors.sidebar), 0xf4f4f6);

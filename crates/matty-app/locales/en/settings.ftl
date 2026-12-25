@@ -1,7 +1,6 @@
 ## Settings (main_window/settings_pages.rs, settings_view.rs)
 
 prefs-title = Settings
-prefs-done = Done
 prefs-sections = Settings sections
 prefs-synced = Synced with your Mattermost account
 
@@ -174,7 +173,6 @@ prefs-readability-failing = { $count ->
        *[other] { $count } color pairs are
     } below WCAG AA, starting with { $pair }.
 prefs-text-motion = Text and motion
-prefs-styles = Themes
 prefs-styles-name = Theme name
 prefs-styles-default-name = My theme
 prefs-styles-saved = Saved as “{ $name }”.
@@ -195,7 +193,6 @@ prefs-styles-renamed = Renamed to “{ $name }”.
 prefs-style = Theme
 prefs-style-from-mattermost = { $name } comes from your Mattermost account
 prefs-style-mattermost = Your Mattermost theme
-prefs-style-preset = Built in
 prefs-style-saved = Saved by you
 prefs-style-saved-mattermost = Mattermost theme
 prefs-style-unsaved = Not saved yet
@@ -244,7 +241,6 @@ prefs-zone = Time zone
 prefs-zone-detail = Others see your local time on your profile.
 prefs-zone-automatic = Automatic
 prefs-zone-automatic-named = Automatic ({ $zone })
-prefs-names = Names
 prefs-names-label = Show names as
 prefs-names-nickname = Nickname
 prefs-names-full = Full name
@@ -343,7 +339,6 @@ prefs-remote-images-always = Always
 prefs-remote-images-ask = Ask first
 prefs-remote-images-always-hint = Images from other sites show in messages and previews, through your server's image proxy when it has one.
 prefs-remote-images-ask-hint = Images from other sites wait until you click them.
-prefs-threads = Threads
 prefs-reading = Reading
 prefs-dates = Dates and times
 prefs-unread-threads = Unread messages and threads
@@ -544,10 +539,8 @@ prefs-direct-sound-detail = Tell a direct message apart by ear. A channel's own 
 prefs-vip-sound = Sound for people you get every message from
 prefs-vip-sound-detail = For the people whose profile says "Notify me about all their messages".
 prefs-notification-sound = Notification sound
-prefs-notification-sound-detail = Choosing one plays it.
 prefs-mattermost-sounds = Mattermost's own sounds
 prefs-mattermost-sounds-detail = Bing and the others sound just as in the Mattermost apps, where your notifications can play them; elsewhere, or off, they play your computer's own sounds.
-prefs-mentions = Mentions
 prefs-first-name = My first name
 prefs-first-name-detail = Your first name counts as a mention.
 prefs-first-name-named = My first name, “{ $name }”
@@ -729,7 +722,6 @@ prefs-sign-out-title = Sign out of { $server }?
 prefs-sign-out-detail = This removes Matty's copy of your messages, files and drafts from this computer. You'll sign in again next time.
 prefs-sign-out = Sign out
 prefs-teams = Teams on { $server }
-prefs-teams-detail = Your teams on this server, in the order the team menu lists them.
 prefs-team-current = Current team
 prefs-team-switch = Switch to
 prefs-join-team = Join another team…

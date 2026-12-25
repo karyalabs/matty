@@ -24,10 +24,8 @@ use crate::ui::menu::MenuItem;
 /// location, which finds it again), and its sub-bindings.
 #[derive(Clone, Debug, Default, PartialEq, Eq)]
 pub struct AppItem {
-    pub app_id: SharedString,
     pub label: SharedString,
     pub location: SharedString,
-    pub description: SharedString,
     pub children: Vec<AppItem>,
 }
 
@@ -53,22 +51,15 @@ pub struct AppAsk {
     pub root_id: Option<SharedString>,
 }
 
-fn items(bindings: &[AppBinding], parent: &str, app_id: &str) -> Vec<AppItem> {
+fn items(bindings: &[AppBinding], parent: &str) -> Vec<AppItem> {
     bindings
         .iter()
         .filter(|binding| !binding.label.trim().is_empty() || !binding.bindings.is_empty())
         .map(|binding| {
             let location = format!("{parent}/{}", binding.name());
-            let app_id = if binding.app_id.is_empty() {
-                app_id
-            } else {
-                &binding.app_id
-            };
             AppItem {
-                app_id: app_id.to_owned().into(),
                 label: binding.label.clone().into(),
-                description: binding.description.clone().into(),
-                children: items(&binding.bindings, &location, app_id),
+                children: items(&binding.bindings, &location),
                 location: location.into(),
             }
         })
@@ -81,7 +72,7 @@ pub fn channel_apps(channel_id: &str, bindings: &[AppBinding]) -> ChannelApps {
         bindings
             .iter()
             .filter(|binding| binding.location == place)
-            .flat_map(|binding| items(&binding.bindings, place, &binding.app_id))
+            .flat_map(|binding| items(&binding.bindings, place))
             .collect::<Vec<_>>()
     };
     ChannelApps {
@@ -263,7 +254,6 @@ mod tests {
         assert_eq!(labels, ["Send hello", "Jira"]);
         let create = &apps.post_menu[1].children[0];
         assert_eq!(create.location.as_ref(), "/post_menu/jira/create");
-        assert_eq!(create.app_id.as_ref(), "jira");
         assert_eq!(
             apps.channel_header[0].location.as_ref(),
             "/channel_header/Wave"

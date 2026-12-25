@@ -7,17 +7,12 @@ use matty_api::models::{
     UserThread,
 };
 use matty_store::Store;
-use matty_store::sidebar::{self, UnreadMode, Unreads};
+use matty_store::sidebar::{self, TeamWithUnreads, UnreadMode, Unreads};
 use rusqlite::Connection;
 
-const ME: &str = "me";
+use super::count;
 
-fn count(conn: &Connection, table: &str) -> i64 {
-    conn.query_row(&format!("SELECT COUNT(*) FROM {table}"), [], |row| {
-        row.get(0)
-    })
-    .unwrap()
-}
+const ME: &str = "me";
 
 fn team(id: &str, name: &str) -> Team {
     Team {
@@ -29,7 +24,7 @@ fn team(id: &str, name: &str) -> Team {
     }
 }
 
-fn channel(id: &str, team: &str, kind: &str) -> Channel {
+pub(super) fn channel(id: &str, team: &str, kind: &str) -> Channel {
     Channel {
         id: id.into(),
         team_id: team.into(),
@@ -40,7 +35,7 @@ fn channel(id: &str, team: &str, kind: &str) -> Channel {
     }
 }
 
-fn member(channel: &str) -> ChannelMember {
+pub(super) fn member(channel: &str) -> ChannelMember {
     ChannelMember {
         channel_id: channel.into(),
         user_id: ME.into(),
@@ -54,6 +49,28 @@ fn user(id: &str, username: &str) -> User {
         username: username.into(),
         ..User::default()
     }
+}
+
+fn thread(id: &str, channel_id: &str, replies: i64, mentions: i64) -> UserThread {
+    UserThread {
+        id: id.into(),
+        unread_replies: replies,
+        unread_mentions: mentions,
+        post: matty_api::models::Post {
+            id: id.into(),
+            channel_id: channel_id.into(),
+            ..Default::default()
+        },
+        ..UserThread::default()
+    }
+}
+
+fn team_row(conn: &Connection, id: &str, mode: UnreadMode) -> TeamWithUnreads {
+    sidebar::teams_with_unreads(conn, ME, mode)
+        .unwrap()
+        .into_iter()
+        .find(|t| t.id == id)
+        .unwrap()
 }
 
 fn category(id: &str, kind: &str, channels: &[&str]) -> SidebarCategory {
@@ -441,11 +458,7 @@ fn teams_with_unreads_orders_and_badges_teams() {
     town.msg_count = 10;
     town.msg_count_root = 6;
     sidebar::upsert_channel_members(conn, &[town]).unwrap();
-    let t1 = sidebar::teams_with_unreads(conn, ME, UnreadMode::CollapsedThreads)
-        .unwrap()
-        .into_iter()
-        .find(|t| t.id == "t1")
-        .unwrap();
+    let t1 = team_row(conn, "t1", UnreadMode::CollapsedThreads);
     assert!(!t1.has_unreads, "{t1:?}");
     assert_eq!(t1.icon, 0, "no icon yet");
 
@@ -453,11 +466,7 @@ fn teams_with_unreads_orders_and_badges_teams() {
     let mut icon = team("t1", "Beta");
     icon.last_team_icon_update = 1_700;
     sidebar::upsert_teams(conn, &[icon]).unwrap();
-    let t1 = sidebar::teams_with_unreads(conn, ME, UnreadMode::AllPosts)
-        .unwrap()
-        .into_iter()
-        .find(|t| t.id == "t1")
-        .unwrap();
+    let t1 = team_row(conn, "t1", UnreadMode::AllPosts);
     assert_eq!(t1.icon, 1_700);
 }
 
@@ -465,17 +474,6 @@ fn teams_with_unreads_orders_and_badges_teams() {
 fn followed_threads_add_to_the_team_badge_with_collapsed_threads() {
     let store = seeded();
     let conn = store.conn();
-    let thread = |id: &str, channel_id: &str, replies: i64, mentions: i64| UserThread {
-        id: id.into(),
-        unread_replies: replies,
-        unread_mentions: mentions,
-        post: matty_api::models::Post {
-            id: id.into(),
-            channel_id: channel_id.into(),
-            ..Default::default()
-        },
-        ..UserThread::default()
-    };
     // The server lists threads in direct messages under every team; they
     // count toward none.
     let dm = format!("{ME}__u1");
@@ -492,12 +490,8 @@ fn followed_threads_add_to_the_team_badge_with_collapsed_threads() {
     .unwrap();
     matty_store::posts::set_following(conn, "gone", false).unwrap();
     let badge = |mode| {
-        sidebar::teams_with_unreads(conn, ME, mode)
-            .unwrap()
-            .into_iter()
-            .find(|t| t.id == "t2")
-            .map(|t| (t.has_unreads, t.mentions))
-            .unwrap()
+        let t2 = team_row(conn, "t2", mode);
+        (t2.has_unreads, t2.mentions)
     };
     assert_eq!(badge(UnreadMode::CollapsedThreads), (true, 2));
     assert_eq!(
@@ -642,6 +636,37 @@ fn custom_emoji_lists_the_live_ones_by_name() {
 }
 
 #[test]
+fn an_older_version_of_a_channel_does_not_replace_it() {
+    let store = Store::open_in_memory().unwrap();
+    let conn = store.conn();
+    let old = Channel {
+        update_at: 1,
+        ..channel("c1", "t1", "O")
+    };
+    let renamed = Channel {
+        display_name: "Renamed".into(),
+        update_at: 2,
+        ..old.clone()
+    };
+    let posted = Channel {
+        total_msg_count: 5,
+        ..renamed.clone()
+    };
+    for (version, now) in [
+        (&old, &old),
+        (&renamed, &renamed),
+        (&old, &renamed),
+        // A message leaves the version as it is.
+        (&posted, &posted),
+    ] {
+        sidebar::upsert_channels(conn, std::slice::from_ref(version)).unwrap();
+        let kept = sidebar::channel(conn, "c1").unwrap().unwrap();
+        assert_eq!(kept.display_name, now.display_name);
+        assert_eq!(kept.total_msg_count, now.total_msg_count);
+    }
+}
+
+#[test]
 fn a_group_message_made_a_channel_leaves_the_messages_sections() {
     let store = Store::open_in_memory().unwrap();
     let conn = store.conn();
@@ -681,11 +706,6 @@ fn a_group_message_made_a_channel_leaves_the_messages_sections() {
 fn a_person_is_in_the_sidebar_through_a_direct_or_group_message() {
     let store = Store::open_in_memory().unwrap();
     let conn = store.conn();
-    let user = |id: &str, username: &str| User {
-        id: id.into(),
-        username: username.into(),
-        ..User::default()
-    };
     sidebar::upsert_users(conn, &[user("u3", "grace"), user("u4", "linus")]).unwrap();
     let direct = Channel {
         name: format!("{ME}__u2"),
@@ -826,26 +846,15 @@ fn a_fast_local_clock_cannot_hide_a_later_mark_unread() {
 fn threads_in_left_or_archived_channels_do_not_count() {
     let store = seeded();
     let conn = store.conn();
-    let thread = |id: &str, channel_id: &str| UserThread {
-        id: id.into(),
-        unread_replies: 1,
-        unread_mentions: 1,
-        post: matty_api::models::Post {
-            id: id.into(),
-            channel_id: channel_id.into(),
-            ..Default::default()
-        },
-        ..UserThread::default()
-    };
     matty_store::posts::upsert_threads(
         conn,
         "t1",
         &[
-            thread("here", "town"),
-            thread("archived", "old"),
-            thread("left", "dev"),
-            thread("never", "other"),
-            thread("orphan", "gone-before"),
+            thread("here", "town", 1, 1),
+            thread("archived", "old", 1, 1),
+            thread("left", "dev", 1, 1),
+            thread("never", "other", 1, 1),
+            thread("orphan", "gone-before", 1, 1),
         ],
     )
     .unwrap();
@@ -862,11 +871,7 @@ fn threads_in_left_or_archived_channels_do_not_count() {
             .is_none(),
         "leaving drops the channel's threads"
     );
-    let t1 = sidebar::teams_with_unreads(conn, ME, UnreadMode::CollapsedThreads)
-        .unwrap()
-        .into_iter()
-        .find(|team| team.id == "t1")
-        .unwrap();
+    let t1 = team_row(conn, "t1", UnreadMode::CollapsedThreads);
     // Town's own root mention, and the one thread mention left.
     assert_eq!(t1.mentions, 2);
 }

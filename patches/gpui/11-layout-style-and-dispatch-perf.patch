@@ -600,10 +600,10 @@ index 87fb0a9dcef23c5addb3f52f545565ad293efc18..0faf6c82349d49d54015d112512aac72
          let build_tooltip = build_tooltip.clone();
          let check_is_hovered_during_prepaint = check_is_hovered_during_prepaint.clone();
 diff --git a/crates/gpui/src/elements/list.rs b/crates/gpui/src/elements/list.rs
-index f1d44554106affe4efbfa3c8754394a69d5e4af8..e2747b1fafe6ea8ba1709cd760e1406341a554ea 100644
+index c8da5c18ba0618ccb74000d42b99cab8721455e1..8c0cd21e334ba0a71a85210cb1b390c3f38daedb 100644
 --- a/crates/gpui/src/elements/list.rs
 +++ b/crates/gpui/src/elements/list.rs
-@@ -1630,20 +1630,23 @@ impl Element for List {
+@@ -1608,20 +1608,23 @@ impl Element for List {
          let scroll_top = prepaint.layout.scroll_top;
          let hitbox_id = prepaint.hitbox.id;
          let mut accumulated_scroll_delta = ScrollDelta::default();
@@ -723,34 +723,29 @@ index 2edebbef42a047ece35c20f709b31883c3710477..0a6e8b8f7a1777386ef5c83346052875
  
                  if let Some(tooltip_builder) = self.tooltip_builder.clone() {
 diff --git a/crates/gpui/src/elements/uniform_list.rs b/crates/gpui/src/elements/uniform_list.rs
-index e1967b076048b186c280151d7d5b0221cf5fdcac..0f1f98b5e470f300adaa0ed70e1c60fc96b6b93a 100644
+index e1967b076048b186c280151d7d5b0221cf5fdcac..36a1bd8eeef1053917704341cf3afd08f8267d08 100644
 --- a/crates/gpui/src/elements/uniform_list.rs
 +++ b/crates/gpui/src/elements/uniform_list.rs
-@@ -338,9 +338,16 @@ impl Element for UniformList {
+@@ -338,9 +338,12 @@ impl Element for UniformList {
          window: &mut Window,
          cx: &mut App,
      ) -> Option<Hitbox> {
 -        let style = self
--            .interactivity
++        let cached_style = self
+             .interactivity
 -            .compute_style(global_id, None, window, cx);
-+        let cached_style = self.interactivity.cached_style.take();
-+        let fallback_style;
-+        let style = if let Some(cached) = cached_style.as_ref() {
-+            &cached.style
-+        } else {
-+            fallback_style = self
-+                .interactivity
-+                .compute_style(global_id, None, window, cx);
-+            &fallback_style
-+        };
++            .cached_style
++            .take()
++            .expect("the style is cached in request_layout");
++        let style = &cached_style.style;
          let border = style.border_widths.to_pixels(window.rem_size());
          let padding = style
              .padding
-@@ -379,6 +386,7 @@ impl Element for UniformList {
+@@ -379,6 +382,7 @@ impl Element for UniformList {
              handle.deferred_scroll_to_item.take()
          });
  
-+        self.interactivity.cached_style = cached_style;
++        self.interactivity.cached_style = Some(cached_style);
          self.interactivity.prepaint(
              global_id,
              inspector_id,
@@ -1023,7 +1018,7 @@ index 85c65f54428b2cdb816c9fa0edeb2b695d8973d4..eb13639409797c5c0235a8a5cf6a83a5
              .values()
              .filter(|index| self.nodes.get(**index).is_some_and(|node| node.tab_stop))
 diff --git a/crates/gpui/src/taffy.rs b/crates/gpui/src/taffy.rs
-index 35ee914457af8420506e9b4582ac3234c9f96dbb..1fd569c341df6d9f8d3e321daf37e43f72ed66ee 100644
+index 35ee914457af8420506e9b4582ac3234c9f96dbb..f38e330e89e50fbdf5818bae0d7b7375b6c3906b 100644
 --- a/crates/gpui/src/taffy.rs
 +++ b/crates/gpui/src/taffy.rs
 @@ -36,6 +36,16 @@ trait Measure: Any {
@@ -1052,31 +1047,28 @@ index 35ee914457af8420506e9b4582ac3234c9f96dbb..1fd569c341df6d9f8d3e321daf37e43f
      Ok(reused)
  }
  
-@@ -87,7 +97,12 @@ where
+@@ -87,7 +97,10 @@ where
          ) -> Size<Pixels>
          + 'static,
  {
 -    let measure: Box<dyn Measure> = Box::new(KeyedMeasure { key, measure });
-+    let reusable = std::any::TypeId::of::<K>() != std::any::TypeId::of::<()>();
 +    let measure: Box<dyn Measure> = Box::new(KeyedMeasure {
 +        key,
 +        measure: Some(measure),
-+        reusable,
 +    });
      #[cfg(feature = "stacker")]
      let measure = StackSafe::new(measure);
      measure
-@@ -96,7 +111,8 @@ where
+@@ -96,7 +109,7 @@ where
  /// A measure function and the key describing what its measured size depends on.
  struct KeyedMeasure<K, F> {
      key: K,
 -    measure: F,
 +    measure: Option<F>,
-+    reusable: bool,
  }
  
  impl<K, F> Measure for KeyedMeasure<K, F>
-@@ -120,7 +136,11 @@ where
+@@ -120,7 +133,11 @@ where
          window: &mut Window,
          cx: &mut App,
      ) -> Size<Pixels> {
@@ -1089,19 +1081,19 @@ index 35ee914457af8420506e9b4582ac3234c9f96dbb..1fd569c341df6d9f8d3e321daf37e43f
              &self.key,
              known_dimensions,
              available_space,
-@@ -129,6 +149,11 @@ where
+@@ -129,6 +146,11 @@ where
              cx,
          )
      }
 +
 +    fn clear_closure(&mut self) -> bool {
 +        self.measure = None;
-+        self.reusable
++        std::any::TypeId::of::<K>() != std::any::TypeId::of::<()>()
 +    }
  }
  
  pub struct TaffyLayoutEngine {
-@@ -146,6 +171,9 @@ pub struct TaffyLayoutEngine {
+@@ -146,6 +168,9 @@ pub struct TaffyLayoutEngine {
      layout_bounds_scratch_space: Vec<LayoutId>,
  }
  
@@ -1111,7 +1103,7 @@ index 35ee914457af8420506e9b4582ac3234c9f96dbb..1fd569c341df6d9f8d3e321daf37e43f
  /// Layout nodes requested by elements under one element ID path, in request order.
  ///
  /// Elements without IDs are distinguished only by their order within the nearest ancestor
-@@ -155,6 +183,8 @@ pub struct TaffyLayoutEngine {
+@@ -155,6 +180,8 @@ pub struct TaffyLayoutEngine {
  struct LayoutScope {
      /// How many of `nodes` were requested this frame.
      requested: usize,
@@ -1120,7 +1112,7 @@ index 35ee914457af8420506e9b4582ac3234c9f96dbb..1fd569c341df6d9f8d3e321daf37e43f
      nodes: SmallVec<[NodeId; 4]>,
  }
  
-@@ -316,6 +346,7 @@ impl TaffyLayoutEngine {
+@@ -316,6 +343,7 @@ impl TaffyLayoutEngine {
  
          let frame = cache.frame;
          let scope = cache.scopes.entry(scope).or_default();
@@ -1128,7 +1120,7 @@ index 35ee914457af8420506e9b4582ac3234c9f96dbb..1fd569c341df6d9f8d3e321daf37e43f
          let ordinal = scope.requested;
          scope.requested += 1;
          let id = if let Some(&id) = scope.nodes.get(ordinal) {
-@@ -684,20 +715,54 @@ impl LayoutCache {
+@@ -684,20 +712,54 @@ impl LayoutCache {
              taffy.remove(id).expect(EXPECT_MESSAGE);
          }
  
@@ -1191,7 +1183,7 @@ index 35ee914457af8420506e9b4582ac3234c9f96dbb..1fd569c341df6d9f8d3e321daf37e43f
              if taffy.child_count(id) > 0 {
                  taffy.set_children(id, &[]).expect(EXPECT_MESSAGE);
              }
-@@ -1597,7 +1662,7 @@ mod tests {
+@@ -1597,7 +1659,7 @@ mod tests {
          });
          let root = window.root(cx).expect("window should have a root");
          let mut node_counts = Vec::new();
@@ -1200,7 +1192,7 @@ index 35ee914457af8420506e9b4582ac3234c9f96dbb..1fd569c341df6d9f8d3e321daf37e43f
              root.update(cx, |tree, cx| tree.churn_element_ids(cx));
              let node_count = cx
                  .update_window(window.into(), |_, window, cx| {
-@@ -1607,12 +1672,66 @@ mod tests {
+@@ -1607,12 +1669,66 @@ mod tests {
                  .expect("window should remain open");
              node_counts.push(node_count);
          }
@@ -1301,7 +1293,7 @@ index c98e42205e71b2491e5b8911be99232de91268aa..12b316b36729162a5a138d17cd001cfd
                  window.refreshing |= !cx.nested_view_caching;
                  let prepaint_start = window.prepaint_index();
 diff --git a/crates/gpui/src/window.rs b/crates/gpui/src/window.rs
-index 3c743d8e07abae6c6d8732423fbb892d63f286c7..d9feb0b367fb7696af19f5b645cc1cbacc1a738f 100644
+index f01ac244b20701a7a6b1410b7eb06f203a93825d..e31a9cd5531435a09128a5c37fb2b1b74f9b5269 100644
 --- a/crates/gpui/src/window.rs
 +++ b/crates/gpui/src/window.rs
 @@ -1047,7 +1047,7 @@ pub(crate) struct DeferredDraw {
@@ -1313,7 +1305,7 @@ index 3c743d8e07abae6c6d8732423fbb892d63f286c7..d9feb0b367fb7696af19f5b645cc1cba
      content_mask: Option<ContentMask<Pixels>>,
      rem_size: Pixels,
      element: Option<AnyElement>,
-@@ -1059,6 +1059,65 @@ pub(crate) struct DeferredDraw {
+@@ -1059,6 +1059,49 @@ pub(crate) struct DeferredDraw {
      accessed_entities: FxHashSet<EntityId>,
  }
  
@@ -1324,8 +1316,6 @@ index 3c743d8e07abae6c6d8732423fbb892d63f286c7..d9feb0b367fb7696af19f5b645cc1cba
 +pub(crate) struct MouseListeners {
 +    pub(crate) mouse_move: Vec<Option<AnyMouseListener>>,
 +    pub(crate) mouse_move_phases: Vec<u8>,
-+    pub(crate) mouse_move_capture_count: usize,
-+    pub(crate) mouse_move_bubble_count: usize,
 +    pub(crate) other: Vec<(TypeId, u8, Option<AnyMouseListener>)>,
 +}
 +
@@ -1333,8 +1323,6 @@ index 3c743d8e07abae6c6d8732423fbb892d63f286c7..d9feb0b367fb7696af19f5b645cc1cba
 +    pub(crate) fn clear(&mut self) {
 +        self.mouse_move.clear();
 +        self.mouse_move_phases.clear();
-+        self.mouse_move_capture_count = 0;
-+        self.mouse_move_bubble_count = 0;
 +        self.other.clear();
 +    }
 +
@@ -1342,12 +1330,6 @@ index 3c743d8e07abae6c6d8732423fbb892d63f286c7..d9feb0b367fb7696af19f5b645cc1cba
 +        if type_id == TypeId::of::<MouseMoveEvent>() {
 +            self.mouse_move.push(Some(listener));
 +            self.mouse_move_phases.push(phases);
-+            if phases & MOUSE_PHASE_CAPTURE != 0 {
-+                self.mouse_move_capture_count += 1;
-+            }
-+            if phases & MOUSE_PHASE_BUBBLE != 0 {
-+                self.mouse_move_bubble_count += 1;
-+            }
 +        } else {
 +            self.other.push((type_id, phases, Some(listener)));
 +        }
@@ -1362,12 +1344,6 @@ index 3c743d8e07abae6c6d8732423fbb892d63f286c7..d9feb0b367fb7696af19f5b645cc1cba
 +        {
 +            self.mouse_move.push(listener.take());
 +            self.mouse_move_phases.push(phases);
-+            if phases & MOUSE_PHASE_CAPTURE != 0 {
-+                self.mouse_move_capture_count += 1;
-+            }
-+            if phases & MOUSE_PHASE_BUBBLE != 0 {
-+                self.mouse_move_bubble_count += 1;
-+            }
 +        }
 +        self.other.reserve(other_range.len());
 +        for (type_id, phases, listener) in &mut source.other[other_range] {
@@ -1376,10 +1352,10 @@ index 3c743d8e07abae6c6d8732423fbb892d63f286c7..d9feb0b367fb7696af19f5b645cc1cba
 +    }
 +}
 +
- pub(crate) struct ReusedPrepaint {
+ struct Reused<I> {
      cached_views: Range<usize>,
-     old_start: PrepaintStateIndex,
-@@ -1076,7 +1135,7 @@ pub(crate) struct Frame {
+     old_start: I,
+@@ -1081,7 +1124,7 @@ pub(crate) struct Frame {
      pub(crate) window_active: bool,
      pub(crate) element_states: FxHashMap<(GlobalElementId, TypeId), ElementStateBox>,
      accessed_element_states: Vec<(GlobalElementId, TypeId)>,
@@ -1388,7 +1364,7 @@ index 3c743d8e07abae6c6d8732423fbb892d63f286c7..d9feb0b367fb7696af19f5b645cc1cba
      pub(crate) dispatch_tree: DispatchTree,
      pub(crate) scene: Scene,
      pub(crate) hitboxes: Vec<Hitbox>,
-@@ -1157,7 +1216,8 @@ pub(crate) struct PaintIndex {
+@@ -1162,7 +1205,8 @@ pub(crate) struct PaintIndex {
      scene_index: usize,
      #[cfg(any(test, feature = "test-support"))]
      debug_bounds_index: usize,
@@ -1398,7 +1374,7 @@ index 3c743d8e07abae6c6d8732423fbb892d63f286c7..d9feb0b367fb7696af19f5b645cc1cba
      input_handlers_index: usize,
      cursor_styles_index: usize,
      accessed_element_states_index: usize,
-@@ -1174,7 +1234,8 @@ impl PaintIndex {
+@@ -1179,7 +1223,8 @@ impl PaintIndex {
              scene_index,
              #[cfg(any(test, feature = "test-support"))]
              debug_bounds_index,
@@ -1408,7 +1384,7 @@ index 3c743d8e07abae6c6d8732423fbb892d63f286c7..d9feb0b367fb7696af19f5b645cc1cba
              input_handlers_index,
              cursor_styles_index,
              accessed_element_states_index,
-@@ -1190,8 +1251,10 @@ impl PaintIndex {
+@@ -1195,8 +1240,10 @@ impl PaintIndex {
              *debug_bounds_index =
                  new_start.debug_bounds_index + (*debug_bounds_index - old_start.debug_bounds_index);
          }
@@ -1421,7 +1397,7 @@ index 3c743d8e07abae6c6d8732423fbb892d63f286c7..d9feb0b367fb7696af19f5b645cc1cba
          *input_handlers_index =
              new_start.input_handlers_index + (*input_handlers_index - old_start.input_handlers_index);
          *cursor_styles_index =
-@@ -1222,7 +1285,8 @@ impl PaintIndex {
+@@ -1227,7 +1274,8 @@ impl PaintIndex {
                      true
                  }
              }
@@ -1431,7 +1407,7 @@ index 3c743d8e07abae6c6d8732423fbb892d63f286c7..d9feb0b367fb7696af19f5b645cc1cba
              && self.input_handlers_index >= old_start.input_handlers_index
              && self.cursor_styles_index >= old_start.cursor_styles_index
              && self.accessed_element_states_index >= old_start.accessed_element_states_index
-@@ -1246,7 +1310,7 @@ impl Frame {
+@@ -1251,7 +1299,7 @@ impl Frame {
              window_active: false,
              element_states: FxHashMap::default(),
              accessed_element_states: Vec::new(),
@@ -1440,7 +1416,7 @@ index 3c743d8e07abae6c6d8732423fbb892d63f286c7..d9feb0b367fb7696af19f5b645cc1cba
              dispatch_tree,
              scene: Scene::default(),
              hitboxes: Vec::new(),
-@@ -1744,7 +1808,8 @@ pub struct Window {
+@@ -1722,7 +1770,8 @@ pub struct Window {
      layout_engine: Option<TaffyLayoutEngine>,
      pub(crate) root: Option<AnyView>,
      pub(crate) element_id_stack: ElementIdStack,
@@ -1450,7 +1426,7 @@ index 3c743d8e07abae6c6d8732423fbb892d63f286c7..d9feb0b367fb7696af19f5b645cc1cba
      pub(crate) rendered_entity_stack: Vec<EntityId>,
      pub(crate) element_offset_stack: Vec<Point<Pixels>>,
      pub(crate) element_opacity: f32,
-@@ -1801,6 +1866,9 @@ pub struct Window {
+@@ -1779,6 +1828,9 @@ pub struct Window {
      /// Counts the frames drawn, so that state kept across frames can tell
      /// which frame its indices refer to.
      pub(crate) frame_number: u64,
@@ -1460,7 +1436,7 @@ index 3c743d8e07abae6c6d8732423fbb892d63f286c7..d9feb0b367fb7696af19f5b645cc1cba
      /// Views that read the window's focus while they were drawn. They are
      /// redrawn when focus moves, so the rest of the window can keep its cache.
      focus_dependent_views: RefCell<FxHashSet<EntityId>>,
-@@ -2088,6 +2156,8 @@ struct PendingInput {
+@@ -2066,6 +2118,8 @@ struct PendingInput {
  
  pub(crate) struct ElementStateBox {
      pub(crate) inner: Box<dyn Any>,
@@ -1469,7 +1445,7 @@ index 3c743d8e07abae6c6d8732423fbb892d63f286c7..d9feb0b367fb7696af19f5b645cc1cba
      #[cfg(debug_assertions)]
      pub(crate) type_name: &'static str,
  }
-@@ -2966,6 +3036,7 @@ impl Window {
+@@ -2944,6 +2998,7 @@ impl Window {
              root: None,
              element_id_stack: ElementIdStack::default(),
              text_style_stack: Vec::new(),
@@ -1477,7 +1453,7 @@ index 3c743d8e07abae6c6d8732423fbb892d63f286c7..d9feb0b367fb7696af19f5b645cc1cba
              rendered_entity_stack: Vec::new(),
              element_offset_stack: Vec::new(),
              content_mask_stack: Vec::new(),
-@@ -3015,6 +3086,7 @@ impl Window {
+@@ -2993,6 +3048,7 @@ impl Window {
              long_press_capture: None,
              refreshing: false,
              frame_number: 0,
@@ -1485,7 +1461,7 @@ index 3c743d8e07abae6c6d8732423fbb892d63f286c7..d9feb0b367fb7696af19f5b645cc1cba
              focus_dependent_views: RefCell::default(),
              focus_id_dependent_views: RefCell::default(),
              keyboard_modality_dependent_views: RefCell::default(),
-@@ -3440,11 +3512,14 @@ impl Window {
+@@ -3428,11 +3484,14 @@ impl Window {
  
      /// The current text style. Which is composed of all the style refinements provided to `with_text_style`.
      pub fn text_style(&self) -> TextStyle {
@@ -1505,7 +1481,7 @@ index 3c743d8e07abae6c6d8732423fbb892d63f286c7..d9feb0b367fb7696af19f5b645cc1cba
      }
  
      /// Check if the platform window is maximized.
-@@ -5012,8 +5087,8 @@ impl Window {
+@@ -5001,8 +5060,8 @@ impl Window {
                      let deferred_draw = &mut self.next_frame.deferred_draws[deferred_draw_ix];
                      self.element_id_stack
                          .clone_from(&deferred_draw.element_id_stack);
@@ -1516,7 +1492,7 @@ index 3c743d8e07abae6c6d8732423fbb892d63f286c7..d9feb0b367fb7696af19f5b645cc1cba
                      (
                          deferred_draw.element.take(),
                          deferred_draw.parent_node,
-@@ -5165,7 +5240,7 @@ impl Window {
+@@ -5154,7 +5213,7 @@ impl Window {
                      current_view: deferred_draw.current_view,
                      parent_node: reused_subtree.refresh_node_id(deferred_draw.parent_node),
                      element_id_stack: deferred_draw.element_id_stack.clone(),
@@ -1525,7 +1501,7 @@ index 3c743d8e07abae6c6d8732423fbb892d63f286c7..d9feb0b367fb7696af19f5b645cc1cba
                      content_mask: deferred_draw.content_mask,
                      rem_size: deferred_draw.rem_size,
                      priority: deferred_draw.priority,
-@@ -5203,7 +5278,8 @@ impl Window {
+@@ -5192,7 +5251,8 @@ impl Window {
              scene_index: self.next_frame.scene.len(),
              #[cfg(any(test, feature = "test-support"))]
              debug_bounds_index: self.next_frame.debug_bounds_records.len(),
@@ -1535,7 +1511,7 @@ index 3c743d8e07abae6c6d8732423fbb892d63f286c7..d9feb0b367fb7696af19f5b645cc1cba
              input_handlers_index: self.next_frame.input_handlers.len(),
              cursor_styles_index: self.next_frame.cursor_styles.len(),
              accessed_element_states_index: self.next_frame.accessed_element_states.len(),
-@@ -5237,11 +5313,10 @@ impl Window {
+@@ -5226,11 +5286,10 @@ impl Window {
                  .iter_mut()
                  .map(|handler| handler.take()),
          );
@@ -1551,7 +1527,7 @@ index 3c743d8e07abae6c6d8732423fbb892d63f286c7..d9feb0b367fb7696af19f5b645cc1cba
          );
          self.next_frame.accessed_element_states.extend(
              self.rendered_frame.accessed_element_states[range.start.accessed_element_states_index
-@@ -5295,7 +5370,9 @@ impl Window {
+@@ -5284,7 +5343,9 @@ impl Window {
      {
          self.invalidator.debug_assert_paint_or_prepaint();
          if let Some(style) = style {
@@ -1562,7 +1538,7 @@ index 3c743d8e07abae6c6d8732423fbb892d63f286c7..d9feb0b367fb7696af19f5b645cc1cba
              let result = f(self);
              self.text_style_stack.pop();
              result
-@@ -5439,6 +5516,7 @@ impl Window {
+@@ -5428,6 +5489,7 @@ impl Window {
              self.next_frame
                  .reused_prepaints
                  .truncate(index.reused_prepaints_index);
@@ -1570,7 +1546,7 @@ index 3c743d8e07abae6c6d8732423fbb892d63f286c7..d9feb0b367fb7696af19f5b645cc1cba
          }
          result
      }
-@@ -5581,6 +5659,8 @@ impl Window {
+@@ -5570,6 +5632,8 @@ impl Window {
          if let Some(any) = state {
              let ElementStateBox {
                  inner,
@@ -1579,7 +1555,7 @@ index 3c743d8e07abae6c6d8732423fbb892d63f286c7..d9feb0b367fb7696af19f5b645cc1cba
                  #[cfg(debug_assertions)]
                  type_name,
              } = any;
-@@ -5616,6 +5696,8 @@ impl Window {
+@@ -5605,6 +5669,8 @@ impl Window {
                  key,
                  ElementStateBox {
                      inner: state_box,
@@ -1588,7 +1564,7 @@ index 3c743d8e07abae6c6d8732423fbb892d63f286c7..d9feb0b367fb7696af19f5b645cc1cba
                      #[cfg(debug_assertions)]
                      type_name,
                  },
-@@ -5627,6 +5709,8 @@ impl Window {
+@@ -5616,6 +5682,8 @@ impl Window {
                  key,
                  ElementStateBox {
                      inner: Box::new(Some(state)),
@@ -1597,7 +1573,7 @@ index 3c743d8e07abae6c6d8732423fbb892d63f286c7..d9feb0b367fb7696af19f5b645cc1cba
                      #[cfg(debug_assertions)]
                      type_name: std::any::type_name::<S>(),
                  },
-@@ -5702,7 +5786,7 @@ impl Window {
+@@ -5691,7 +5759,7 @@ impl Window {
              current_view: self.current_view(),
              parent_node,
              element_id_stack: self.element_id_stack.clone(),
@@ -1606,7 +1582,7 @@ index 3c743d8e07abae6c6d8732423fbb892d63f286c7..d9feb0b367fb7696af19f5b645cc1cba
              content_mask,
              rem_size: self.rem_size(),
              priority,
-@@ -6496,6 +6580,16 @@ impl Window {
+@@ -6494,6 +6562,16 @@ impl Window {
          style: Style,
          children: impl IntoIterator<Item = LayoutId>,
          cx: &mut App,
@@ -1623,7 +1599,7 @@ index 3c743d8e07abae6c6d8732423fbb892d63f286c7..d9feb0b367fb7696af19f5b645cc1cba
      ) -> LayoutId {
          self.invalidator.debug_assert_prepaint();
  
-@@ -6507,7 +6601,7 @@ impl Window {
+@@ -6505,7 +6583,7 @@ impl Window {
          let scope = self.element_id_stack.hash();
          self.layout_engine.as_mut().unwrap().request_layout(
              scope,
@@ -1632,7 +1608,7 @@ index 3c743d8e07abae6c6d8732423fbb892d63f286c7..d9feb0b367fb7696af19f5b645cc1cba
              rem_size,
              scale_factor,
              &cx.layout_id_buffer,
-@@ -6821,17 +6915,29 @@ impl Window {
+@@ -6819,17 +6897,29 @@ impl Window {
      /// This method should only be called as part of the paint phase of element drawing.
      pub fn on_mouse_event<Event: MouseEvent>(
          &mut self,
@@ -1669,11 +1645,12 @@ index 3c743d8e07abae6c6d8732423fbb892d63f286c7..d9feb0b367fb7696af19f5b645cc1cba
      }
  
      /// Register a key event listener on this node for the next frame. The type of event
-@@ -7344,26 +7450,65 @@ impl Window {
+@@ -7342,26 +7432,63 @@ impl Window {
          }
  
          let mut mouse_listeners = mem::take(&mut self.rendered_frame.mouse_listeners);
--
++        let event_type = event.type_id();
+ 
 -        // Capture phase, events bubble from back to front. Handlers for this phase are used for
 -        // special purposes, such as detecting events outside of a given Bounds.
 -        for listener in &mut mouse_listeners {
@@ -1681,23 +1658,19 @@ index 3c743d8e07abae6c6d8732423fbb892d63f286c7..d9feb0b367fb7696af19f5b645cc1cba
 -            listener(event, DispatchPhase::Capture, self, cx);
 -            if !cx.propagate_event {
 -                break;
-+        let event_type = event.type_id();
-+
 +        if event_type == TypeId::of::<MouseMoveEvent>() {
-+            if mouse_listeners.mouse_move_capture_count > 0 {
-+                for (listener, &phases) in mouse_listeners
-+                    .mouse_move
-+                    .iter_mut()
-+                    .zip(&mouse_listeners.mouse_move_phases)
-+                {
-+                    if phases & MOUSE_PHASE_CAPTURE == 0 {
-+                        continue;
-+                    }
-+                    let listener = listener.as_mut().unwrap();
-+                    listener(event, DispatchPhase::Capture, self, cx);
-+                    if !cx.propagate_event {
-+                        break;
-+                    }
++            for (listener, &phases) in mouse_listeners
++                .mouse_move
++                .iter_mut()
++                .zip(&mouse_listeners.mouse_move_phases)
++            {
++                if phases & MOUSE_PHASE_CAPTURE == 0 {
++                    continue;
++                }
++                let listener = listener.as_mut().unwrap();
++                listener(event, DispatchPhase::Capture, self, cx);
++                if !cx.propagate_event {
++                    break;
 +                }
              }
 -        }
@@ -1705,7 +1678,7 @@ index 3c743d8e07abae6c6d8732423fbb892d63f286c7..d9feb0b367fb7696af19f5b645cc1cba
 -        // Bubble phase, where most normal handlers do their work.
 -        if cx.propagate_event {
 -            for listener in mouse_listeners.iter_mut().rev() {
-+            if cx.propagate_event && mouse_listeners.mouse_move_bubble_count > 0 {
++            if cx.propagate_event {
 +                for (listener, &phases) in mouse_listeners
 +                    .mouse_move
 +                    .iter_mut()
@@ -1749,7 +1722,7 @@ index 3c743d8e07abae6c6d8732423fbb892d63f286c7..d9feb0b367fb7696af19f5b645cc1cba
          }
  
          self.rendered_frame.mouse_listeners = mouse_listeners;
-@@ -8733,12 +8878,18 @@ impl Window {
+@@ -8731,12 +8858,18 @@ impl Window {
          state_type: TypeId,
      ) -> ((GlobalElementId, TypeId), Option<ElementStateBox>) {
          let key = (global_id.clone(), state_type);
@@ -1769,7 +1742,7 @@ index 3c743d8e07abae6c6d8732423fbb892d63f286c7..d9feb0b367fb7696af19f5b645cc1cba
          (key, state)
      }
  
-@@ -8746,8 +8897,10 @@ impl Window {
+@@ -8744,8 +8877,10 @@ impl Window {
      fn insert_element_state(
          &mut self,
          key: (GlobalElementId, TypeId),
@@ -1781,65 +1754,3 @@ index 3c743d8e07abae6c6d8732423fbb892d63f286c7..d9feb0b367fb7696af19f5b645cc1cba
          self.next_frame.element_states.insert(key, state)
      }
  
-@@ -9302,14 +9455,16 @@ mod tests {
- 
-     use crate::executor::TaskExt as _;
-     use crate::{
--        AnyWindowHandle, AppContext as _, AtlasKey, BackGestureEvent, BackGesturePhase, Bounds,
--        ContentMask, Context, Corners, CursorStyle, DevicePixels, DispatchPhase, DragMoveEvent,
--        Empty, Entity, ExternalDragPayload, ExternalPaths, FileDragPaths, FileDropEvent,
--        FocusHandle, FontId, GlyphId, InputEvent as _, InteractiveElement as _, IntoElement,
--        KeyDownEvent, Keystroke, LongPressEvent, MouseButton, MouseDownEvent, MouseMoveEvent,
--        MouseUpEvent, ParentElement, Pixels, PlatformAtlas as _, PlatformInput, Point, Render,
--        RenderGlyphParams, RenderImage, RenderSvgParams, RequestFrameOptions, ScaledPixels,
--        SharedString, StatefulInteractiveElement as _, Styled, TestAppContext, ThermalState,
-+        AnyElement, AnyWindowHandle, App, AppContext as _, AtlasKey, BackGestureEvent,
-+        BackGesturePhase, Bounds, ContentMask, Context, Corners, CursorStyle, DevicePixels,
-+        DispatchPhase, DragMoveEvent, Element, ElementId, Empty, Entity, ExternalDragPayload,
-+        ExternalPaths, FileDragPaths, FileDropEvent, FocusHandle, FontId, GlobalElementId,
-+        GlyphId, InputEvent as _, InteractiveElement as _, IntoElement, KeyDownEvent, Keystroke,
-+        LayoutId, LongPressEvent, MouseButton, MouseDownEvent, MouseMoveEvent, MouseUpEvent,
-+        ParentElement, Pixels, PlatformAtlas as _, PlatformInput, Point, Render, RenderGlyphParams,
-+        RenderImage, RenderSvgParams, RequestFrameOptions, ScaledPixels, SharedString,
-+        StatefulInteractiveElement as _, Style, StyleRefinement, Styled, TestAppContext,
-+        ThermalState,
-         TouchDragEvent, TouchEvent, TouchId, TouchPhase, Underline, UnderlineStyle, Window,
-         WindowAppearance, WindowBounds, WindowOptions, canvas, div, hsla, point,
-         prelude::FluentBuilder as _, px, size,
-@@ -12949,19 +13104,19 @@ mod tests {
-         });
-         assert_eq!(draw(cx), (o0, p0, i0));
- 
--        // Redrawing Pane must reuse Inner after the shift.
-+        // Redrawing Pane marks its ancestor Outer dirty, while Inner must stay reused after the shift.
-         pane.update(cx, |_, cx| cx.notify());
--        assert_eq!(draw(cx), (o0, p0 + 1, i0));
-+        assert_eq!(draw(cx), (o0 + 1, p0 + 1, i0));
- 
-         // Shift again, then redraw Outer — Pane and Inner must both be reused.
-         sidebar.update(cx, |s, cx| {
-             s.extra = 7;
-             cx.notify();
-         });
--        assert_eq!(draw(cx), (o0, p0 + 1, i0));
-+        assert_eq!(draw(cx), (o0 + 1, p0 + 1, i0));
- 
-         outer.update(cx, |_, cx| cx.notify());
--        assert_eq!(draw(cx), (o0 + 1, p0 + 1, i0));
-+        assert_eq!(draw(cx), (o0 + 2, p0 + 1, i0));
-     }
- 
-     #[gpui::test]
-@@ -13083,12 +13238,6 @@ mod tests {
-             pane: crate::Entity<Pane>,
-             retry_once: Rc<Cell<bool>>,
-         }
--        impl IntoElement for RetryWrapper {
--            type Element = Self;
--            fn into_element(self) -> Self::Element {
--                self
--            }
--        }
-         impl Element for RetryWrapper {
-             type RequestLayoutState = ();
-             type PrepaintState = Option<AnyElement>;

@@ -186,13 +186,7 @@ pub(crate) trait WindowHost: Sized + 'static {
     fn set_download(&mut self, file_id: SharedString, state: FileDownload, cx: &mut Context<Self>);
 
     /// "Reply and send to the channel" (#2029), once the reply went.
-    fn also_reply_to(
-        &mut self,
-        _name: &SharedString,
-        _reply: &Outgoing<'_>,
-        _cx: &mut Context<Self>,
-    ) {
-    }
+    fn also_reply_to(&mut self, name: &SharedString, reply: &Outgoing<'_>, cx: &mut Context<Self>);
 
     /// What only this window does on an event every window answers, before
     /// that answer.
@@ -223,6 +217,13 @@ pub(crate) trait WindowHost: Sized + 'static {
     fn send(&self, command: impl Into<Command>) {
         if let Some(live) = self.live() {
             live.send(command);
+        }
+    }
+
+    /// Calls `ask` with sync; without a session there is nobody to ask.
+    fn with_live(&self, ask: impl FnOnce(&Live)) {
+        if let Some(live) = self.live() {
+            ask(live);
         }
     }
 
@@ -383,6 +384,9 @@ pub(crate) trait WindowHost: Sized + 'static {
         self.say("reminder", crate::popout::reminder_notice(at, cx), cx);
     }
 
+    /// An acknowledgement of `post` is on its way.
+    fn acknowledged(&mut self, _post: &str) {}
+
     /// The user acknowledged a post, or took it back; sync shows it.
     fn acknowledge(&mut self, post: &SharedString, acknowledged: bool, cx: &mut Context<Self>) {
         let action = if acknowledged {
@@ -391,6 +395,9 @@ pub(crate) trait WindowHost: Sized + 'static {
             "remove acknowledgement" // i18n-ignore: an action key
         };
         if !self.refused_offline(action, cx) {
+            if acknowledged {
+                self.acknowledged(post);
+            }
             self.send(Command::Acknowledge {
                 post_id: post.to_string(),
                 acknowledged,
@@ -771,15 +778,9 @@ pub(crate) trait WindowHost: Sized + 'static {
                 self.acknowledge(post, *acknowledged, cx)
             }
             PostEvent::SuggestPeople(term) => self.suggest_people(term, channel),
-            PostEvent::App(ask) => {
-                if let Some(live) = self.live() {
-                    live.run_app(ask);
-                }
-            }
+            PostEvent::App(ask) => self.with_live(|live| live.run_app(ask)),
             PostEvent::ProfileShown(user_id) => {
-                if let Some(live) = self.live() {
-                    live.want_profile_attributes(user_id);
-                }
+                self.with_live(|live| live.want_profile_attributes(user_id))
             }
             PostEvent::OpenFile(id) => self.download_file(id, cx),
             PostEvent::CopyPublicLink(id) => self.copy_public_link(id, cx),
@@ -827,8 +828,6 @@ pub(crate) trait WindowHost: Sized + 'static {
             } => self.save_edit(post, text, file_ids.clone(), uploads, cx),
             PostEvent::Delete(post) => self.delete(post, cx),
             PostEvent::Discard(post) => self.discard(post, cx),
-            // Before #620 this fell through: a reaction from the thread pane
-            // never reached the server.
             PostEvent::ToggleReaction { post, emoji } => self.react(post, emoji),
             PostEvent::RemoveLinkPreview(post) => self.remove_link_preview(post),
             PostEvent::PostAction(choice) => {
@@ -994,11 +993,7 @@ pub(crate) trait WindowHost: Sized + 'static {
             ChannelEvent::NearBottom => {
                 self.send_for(&here, |channel_id| Command::LoadNewer { channel_id })
             }
-            ChannelEvent::LoadAgain => {
-                if let Some(live) = self.live() {
-                    live.load_again();
-                }
-            }
+            ChannelEvent::LoadAgain => self.with_live(|live| live.load_again()),
             ChannelEvent::JumpMissing(post) => {
                 self.send_for(&here, |channel_id| Command::LoadAround {
                     channel_id,
@@ -1027,10 +1022,16 @@ pub(crate) trait WindowHost: Sized + 'static {
                 self.send_for(&here, |channel_id| Request::UnarchiveChannel { channel_id })
             }
             ChannelEvent::ConvertToPrivate => {
-                self.send_for(&here, |channel_id| Request::ConvertToPrivate { channel_id })
+                self.send_for(&here, |channel_id| Request::SetChannelPrivacy {
+                    channel_id,
+                    private: true,
+                })
             }
             ChannelEvent::ConvertToPublic => {
-                self.send_for(&here, |channel_id| Request::ConvertToPublic { channel_id })
+                self.send_for(&here, |channel_id| Request::SetChannelPrivacy {
+                    channel_id,
+                    private: false,
+                })
             }
             ChannelEvent::FindCommonTeams => {
                 self.send_for(&here, |channel_id| Request::CommonTeams { channel_id })
@@ -1043,11 +1044,7 @@ pub(crate) trait WindowHost: Sized + 'static {
                     display_name: name.to_string(),
                 })
             }
-            ChannelEvent::Bookmark(ask) => {
-                if let Some(live) = self.live() {
-                    live.bookmark(ask);
-                }
-            }
+            ChannelEvent::Bookmark(ask) => self.with_live(|live| live.bookmark(ask)),
             // Checked again after a moment: a channel can show its end for
             // a frame before it scrolls to its New messages line.
             ChannelEvent::ReachedNewest => self.view_later(window, cx),
@@ -1070,9 +1067,7 @@ pub(crate) trait WindowHost: Sized + 'static {
                 }
             }
             ChannelEvent::ToggleFollow { post, following } => {
-                if let Some(live) = self.live() {
-                    live.follow_thread(post, *following);
-                }
+                self.with_live(|live| live.follow_thread(post, *following))
             }
             ChannelEvent::OpenThread(_)
             | ChannelEvent::OpenThreadWindow(_)
@@ -1190,11 +1185,7 @@ pub(crate) trait WindowHost: Sized + 'static {
             }
             RightPaneEvent::CopyChecklist(items) => self.copy_checklist(items, cx),
             RightPaneEvent::CopyChannelLink(id) => self.copy_channel_link(id, cx),
-            RightPaneEvent::ReadThread(root) => {
-                if let Some(live) = self.live() {
-                    live.read_thread(root);
-                }
-            }
+            RightPaneEvent::ReadThread(root) => self.with_live(|live| live.read_thread(root)),
             RightPaneEvent::SuggestAuthors(term) => self.suggest_people(term, None),
             RightPaneEvent::Unarchive(id) => self.send(Request::UnarchiveChannel {
                 channel_id: id.to_string(),
@@ -1203,15 +1194,9 @@ pub(crate) trait WindowHost: Sized + 'static {
                 channel_id,
                 user_id,
                 admin,
-            } => {
-                if let Some(live) = self.live() {
-                    live.set_channel_admin(channel_id, user_id, *admin);
-                }
-            }
+            } => self.with_live(|live| live.set_channel_admin(channel_id, user_id, *admin)),
             RightPaneEvent::LoadMembers(channel_id) => {
-                if let Some(live) = self.live() {
-                    live.load_members(channel_id);
-                }
+                self.with_live(|live| live.load_members(channel_id))
             }
             RightPaneEvent::Reply {
                 root,
@@ -1239,20 +1224,20 @@ pub(crate) trait WindowHost: Sized + 'static {
                 }
             }
             RightPaneEvent::ToggleFollow { root, following } => {
-                if let Some(live) = self.live() {
-                    live.follow_thread(root, *following);
-                }
+                self.with_live(|live| live.follow_thread(root, *following))
             }
             RightPaneEvent::LoadOlderReplies(root) => {
-                if let Some(live) = self.live() {
-                    live.load_older_replies(root);
+                self.with_live(|live| live.load_older_replies(root))
+            }
+            RightPaneEvent::SearchMore => {
+                if let Some(model) = self.live_mut().and_then(Live::search_more) {
+                    pane.update(cx, |pane, cx| pane.set_search(model, window, cx));
                 }
             }
             RightPaneEvent::Close
             | RightPaneEvent::ToggleExpand
             | RightPaneEvent::Search(_)
             | RightPaneEvent::SearchMine
-            | RightPaneEvent::SearchMore
             | RightPaneEvent::SearchScope { .. }
             | RightPaneEvent::SearchDay { .. }
             | RightPaneEvent::SaveMentionList { .. }

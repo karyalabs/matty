@@ -173,39 +173,9 @@ impl Team {
         self.unread = (self.any_unread && !muted) || self.mentions > 0;
     }
 
-    /// Whether this is the server's primary team, where it has one.
-    pub fn primary(mut self, primary: Option<bool>) -> Self {
-        self.primary = primary;
-        self
-    }
-
     /// The user may leave the team: anything but a primary team.
     pub fn leavable(&self) -> bool {
         self.primary != Some(true)
-    }
-
-    /// What the user's roles let them do in the team.
-    pub fn rights(mut self, rights: TeamRights) -> Self {
-        self.rights = rights;
-        self
-    }
-
-    /// The System Console's address, for a system admin.
-    pub fn console(mut self, console: Option<SharedString>) -> Self {
-        self.console = console;
-        self
-    }
-
-    /// The user may manage the team's integrations.
-    pub fn integrations(mut self, integrations: bool) -> Self {
-        self.integrations = integrations;
-        self
-    }
-
-    /// The user may change the team's settings.
-    pub fn manage(mut self, manage: bool) -> Self {
-        self.manage = manage;
-        self
     }
 
     /// The team's icon version, from its `last_team_icon_update`.
@@ -399,8 +369,11 @@ impl TeamsModel {
     }
 
     pub(crate) fn current_team(&self) -> Option<&Team> {
-        let id = self.current.as_ref()?;
-        self.teams.iter().find(|team| &team.id == id)
+        self.team(self.current.as_ref()?)
+    }
+
+    pub(crate) fn team(&self, id: &SharedString) -> Option<&Team> {
+        self.teams.iter().find(|team| team.id == *id)
     }
 
     /// The saved servers but the one shown.
@@ -1253,10 +1226,12 @@ mod tests {
         use gpui_kit::test::TestQueryExt as _;
         cx.update(crate::init_for_tests);
         let teams = vec![
-            Team::new("a", "Matty")
-                .manage(true)
-                .integrations(true)
-                .console(Some("https://chat.example.com/admin_console".into())),
+            Team {
+                manage: true,
+                integrations: true,
+                console: Some("https://chat.example.com/admin_console".into()),
+                ..Team::new("a", "Matty")
+            },
             Team::new("b", "Design"),
             Team::new("c", "Open Source"),
         ];
@@ -1300,13 +1275,8 @@ mod tests {
     fn picking_a_team_asks_the_window_which_marks_it(cx: &mut gpui_kit::TestAppContext) {
         let teams = vec![Team::new("a", "Matty"), Team::new("b", "Design")];
         let model = cx.new(|cx| TeamsModel::new(teams, Some("a".into()), cx));
-        let picked = std::rc::Rc::new(std::cell::RefCell::new(Vec::new()));
-        cx.update(|cx| {
-            let picked = picked.clone();
-            cx.subscribe(&model, move |_, event: &TeamsEvent, _| {
-                picked.borrow_mut().push(event.clone())
-            })
-            .detach();
+        let picked = cx.update(|cx| {
+            crate::surface::heard(&model, cx, |event: &TeamsEvent| Some(event.clone()))
         });
         model.update(cx, |model, cx| model.select("a".into(), cx));
         model.update(cx, |model, cx| model.select("b".into(), cx));

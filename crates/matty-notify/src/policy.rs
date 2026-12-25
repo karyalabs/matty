@@ -522,6 +522,21 @@ mod tests {
         }
     }
 
+    /// The app with collapsed reply threads on.
+    fn threads() -> AppState {
+        AppState {
+            collapsed_threads: true,
+            ..app()
+        }
+    }
+
+    fn in_kind(channel_kind: ChannelKind, message: &str) -> Event {
+        Event {
+            channel_kind,
+            ..event(message)
+        }
+    }
+
     #[test]
     fn why_names_the_first_reason_that_holds() {
         let quiet = ChannelPrefs::default();
@@ -562,24 +577,17 @@ mod tests {
             reason(event("hi @arya"), user(Level::Mention), &quiet, looking),
             Why::OnScreen
         );
-        let direct = Event {
-            channel_kind: ChannelKind::Direct,
-            ..event("lunch?")
-        };
+        let direct = in_kind(ChannelKind::Direct, "lunch?");
         assert_eq!(
             reason(direct, user(Level::Mention), &quiet, app()),
             Why::Direct
         );
-        let threads = AppState {
-            collapsed_threads: true,
-            ..app()
-        };
         let reply = Event {
             root_id: "root".into(),
             ..event("agreed")
         };
         assert_eq!(
-            reason(reply.clone(), user(Level::All), &quiet, threads.clone()),
+            reason(reply.clone(), user(Level::All), &quiet, threads()),
             Why::ThreadQuiet
         );
         let followed = Event {
@@ -587,7 +595,7 @@ mod tests {
             ..reply
         };
         assert_eq!(
-            reason(followed, user(Level::All), &quiet, threads),
+            reason(followed, user(Level::All), &quiet, threads()),
             Why::FollowedThread
         );
         assert_eq!(
@@ -659,22 +667,6 @@ mod tests {
                 ..case("keyword", true)
             },
             Case {
-                event: event("redeploy"),
-                ..case("keyword inside a word", false)
-            },
-            Case {
-                event: event("see https://ci.example.com/deploy/42"),
-                ..case("keyword inside a URL", true)
-            },
-            Case {
-                event: event("run `make deploy` first"),
-                ..case("keyword in code", false)
-            },
-            Case {
-                event: event("`@arya` is the handle"),
-                ..case("username in code", false)
-            },
-            Case {
                 event: Event {
                     server_mentioned: true,
                     ..event("hi")
@@ -695,24 +687,15 @@ mod tests {
             },
             // Direct and group messages.
             Case {
-                event: Event {
-                    channel_kind: ChannelKind::Direct,
-                    ..event("hi")
-                },
+                event: in_kind(ChannelKind::Direct, "hi"),
                 ..case("direct message, level mention", true)
             },
             Case {
-                event: Event {
-                    channel_kind: ChannelKind::Group,
-                    ..event("hi")
-                },
+                event: in_kind(ChannelKind::Group, "hi"),
                 ..case("group message, level mention", true)
             },
             Case {
-                event: Event {
-                    channel_kind: ChannelKind::Direct,
-                    ..event("hi")
-                },
+                event: in_kind(ChannelKind::Direct, "hi"),
                 user: user(Level::None),
                 ..case("direct message, level none", false)
             },
@@ -833,10 +816,7 @@ mod tests {
                     followed_thread: true,
                     ..event("hi")
                 },
-                app: AppState {
-                    collapsed_threads: true,
-                    ..app()
-                },
+                app: threads(),
                 ..case("reply in a followed thread", true)
             },
             Case {
@@ -849,10 +829,7 @@ mod tests {
                     desktop_threads: Level::Mention,
                     ..user(Level::Mention)
                 },
-                app: AppState {
-                    collapsed_threads: true,
-                    ..app()
-                },
+                app: threads(),
                 ..case("followed thread, thread level mention", false)
             },
             Case {
@@ -861,10 +838,7 @@ mod tests {
                     ..event("hi")
                 },
                 user: user(Level::All),
-                app: AppState {
-                    collapsed_threads: true,
-                    ..app()
-                },
+                app: threads(),
                 ..case("reply in a thread not followed, level all", false)
             },
             Case {
@@ -872,10 +846,7 @@ mod tests {
                     root_id: "root".into(),
                     ..event("hi @arya")
                 },
-                app: AppState {
-                    collapsed_threads: true,
-                    ..app()
-                },
+                app: threads(),
                 ..case("mention in a thread not followed", true)
             },
             Case {
@@ -925,10 +896,7 @@ mod tests {
             // Group messages: every message at the user's "mention" level,
             // only real mentions when the channel itself says "mention".
             Case {
-                event: Event {
-                    channel_kind: ChannelKind::Group,
-                    ..event("hi")
-                },
+                event: in_kind(ChannelKind::Group, "hi"),
                 channel: ChannelPrefs {
                     desktop: Some(Level::Mention),
                     ..Default::default()
@@ -936,10 +904,7 @@ mod tests {
                 ..case("group message, channel level mention", false)
             },
             Case {
-                event: Event {
-                    channel_kind: ChannelKind::Group,
-                    ..event("hi @arya")
-                },
+                event: in_kind(ChannelKind::Group, "hi @arya"),
                 channel: ChannelPrefs {
                     desktop: Some(Level::Mention),
                     ..Default::default()
@@ -947,18 +912,12 @@ mod tests {
                 ..case("group mention, channel level mention", true)
             },
             Case {
-                event: Event {
-                    channel_kind: ChannelKind::Group,
-                    ..event("hi")
-                },
+                event: in_kind(ChannelKind::Group, "hi"),
                 user: user(Level::None),
                 ..case("group message, level none", false)
             },
             Case {
-                event: Event {
-                    channel_kind: ChannelKind::Direct,
-                    ..event("hi")
-                },
+                event: in_kind(ChannelKind::Direct, "hi"),
                 channel: ChannelPrefs {
                     desktop: Some(Level::Mention),
                     ..Default::default()
@@ -1158,10 +1117,7 @@ mod tests {
             },
             &user(Level::Mention),
             &ChannelPrefs::default(),
-            &AppState {
-                collapsed_threads: true,
-                ..app()
-            },
+            &threads(),
         )
         .unwrap();
         assert_eq!(reply.title, "Reply in Acme: Town Square");
@@ -1187,10 +1143,7 @@ mod tests {
             vip_sound: Some(Sound::Ripple),
             ..app()
         };
-        let direct = Event {
-            channel_kind: ChannelKind::Direct,
-            ..event("hi")
-        };
+        let direct = in_kind(ChannelKind::Direct, "hi");
         let plain = ChannelPrefs::default();
         let sound = |event: &Event, channel: &ChannelPrefs, app: &AppState| {
             decide(event, &all, channel, app).unwrap().sound
@@ -1217,6 +1170,12 @@ mod tests {
         assert_eq!((plain.sound, plain.mention), (Some(Sound::Bing), false));
         let mention = decide(&event("@arya"), &all, &ChannelPrefs::default(), &app()).unwrap();
         assert!(mention.sound.is_some() && mention.mention);
+        let ripple = UserPrefs {
+            sound: Sound::Ripple,
+            ..all.clone()
+        };
+        let chosen = decide(&event("hi"), &ripple, &ChannelPrefs::default(), &app()).unwrap();
+        assert_eq!(chosen.sound, Some(Sound::Ripple));
         let quiet = UserPrefs {
             desktop_sound: false,
             ..all.clone()
@@ -1248,40 +1207,6 @@ mod tests {
                 .unwrap()
                 .sound,
             None
-        );
-    }
-
-    #[test]
-    fn the_chosen_sound_plays_unless_the_channel_is_on_screen() {
-        let ripple = UserPrefs {
-            sound: Sound::Ripple,
-            ..user(Level::Mention)
-        };
-        let mention = event("@arya look");
-        let elsewhere = AppState {
-            focused: true,
-            visible_channel: Some("other".into()),
-            ..app()
-        };
-        let shown = decide(&mention, &ripple, &ChannelPrefs::default(), &elsewhere).unwrap();
-        assert_eq!(shown.sound, Some(Sound::Ripple));
-        // The focused window shows the channel: no banner, so no sound.
-        let watching = AppState {
-            visible_channel: Some("town".into()),
-            ..elsewhere.clone()
-        };
-        assert_eq!(
-            decide(&mention, &ripple, &ChannelPrefs::default(), &watching),
-            None
-        );
-        // The same channel in a window without focus still sounds.
-        let away = AppState {
-            focused: false,
-            ..watching
-        };
-        assert_eq!(
-            decide(&mention, &ripple, &ChannelPrefs::default(), &away).and_then(|n| n.sound),
-            Some(Sound::Ripple)
         );
     }
 

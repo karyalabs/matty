@@ -51,9 +51,6 @@ sidebar-new = New
 sidebar-new-label = New…
 # Close on the sidebar when it slides in as a narrow window's drawer.
 sidebar-close-drawer = Close sidebar
-sidebar-unreads-filter = Unreads filter
-sidebar-show-all = Show all channels
-sidebar-show-unreads = Show unreads only
 sidebar-row-options = Options for { $name }
 sidebar-threads = Threads
 sidebar-drafts = Drafts
@@ -70,8 +67,6 @@ sidebar-unreads = Unreads
 sidebar-important = Mentions and messages
 sidebar-muted-mentions = Mentions in muted channels
 taskbar-unread-messages = Unread messages
-sidebar-mentions = Mentions
-sidebar-saved = Saved
 # Section headers: the count a collapsed section shows, and its buttons.
 sidebar-section-unread = · { $count } unread
 sidebar-section-options = { $name } options
@@ -87,7 +82,6 @@ sidebar-unread-above = { $count } unread above
 sidebar-unread-below = { $count } unread below
 # The footer.
 sidebar-dnd = Do not disturb
-sidebar-help = Help
 sidebar-settings = Settings
 # The peek card on an unread row (spec sidebar-and-full-height-window §2.5).
 # The tooltip on a channel's red mention count: a mention is in an urgent message.

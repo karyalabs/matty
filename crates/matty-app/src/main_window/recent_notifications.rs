@@ -107,15 +107,10 @@ pub struct Unanswered {
 const UNANSWERED_KEPT: usize = 50;
 
 /// The mentions to bring up at `now`, oldest first: once one not yet
-/// reminded nor handled is `hours` old, it and every other such mention
-/// at least half that old, so mentions that came close together come up
-/// in one reminder rather than one after another.
-pub fn due_unanswered(
-    unanswered: &[Unanswered],
-    hours: u32,
-    now: i64,
-    handled: impl Fn(&str) -> bool,
-) -> Vec<usize> {
+/// reminded is `hours` old, it and every other such mention at least half
+/// that old, so mentions that came close together come up in one reminder
+/// rather than one after another.
+pub fn due_unanswered(unanswered: &[Unanswered], hours: u32, now: i64) -> Vec<usize> {
     if hours == 0 {
         return Vec::new();
     }
@@ -123,7 +118,7 @@ pub fn due_unanswered(
     let open: Vec<usize> = unanswered
         .iter()
         .enumerate()
-        .filter(|(_, mention)| !mention.reminded && !handled(&mention.post_id))
+        .filter(|(_, mention)| !mention.reminded)
         .map(|(index, _)| index)
         .collect();
     if !open.iter().any(|index| unanswered[*index].at + wait <= now) {
@@ -263,8 +258,7 @@ impl Render for RecentDialog {
             .type_style(style::UI, &theme);
         let element = dialog("recent-notifications", &self.handle, popup, window, cx);
         if std::mem::take(&mut self.focus_field) && self.handle.is_open() {
-            let field = gpui_kit::Focusable::focus_handle(self.command.read(cx), cx);
-            window.focus(&field, cx);
+            self.command.update(cx, |state, cx| state.focus(window, cx));
         }
         element
     }
@@ -359,19 +353,15 @@ impl MainWindow {
             self.mention_timer = None;
             return;
         };
-        let wait = (next - channel::now_ms()).clamp(0, 20_000) as u64;
-        self.mention_timer = Some(cx.after(
-            std::time::Duration::from_millis(wait),
-            move |this, cx| {
-                this.remind_mentions(cx);
-                this.time_mentions(cx);
-            },
-        ));
+        self.mention_timer = Some(cx.after(super::look_again(next), move |this, cx| {
+            this.remind_mentions(cx);
+            this.time_mentions(cx);
+        }));
     }
 
     /// One notification for every mention still unanswered, pointing at
     /// the oldest. Held, not dropped, while notifications are held.
-    fn remind_mentions(&mut self, cx: &mut Context<Self>) {
+    pub(super) fn remind_mentions(&mut self, cx: &mut Context<Self>) {
         let hours = settings::get(cx).mention_reminder_hours;
         let now = channel::now_ms();
         // Handled ones need no reminder, now or later.
@@ -383,17 +373,15 @@ impl MainWindow {
                 mention.reminded = true;
             }
         }
-        let due = due_unanswered(&self.unanswered, hours, now, |_| false);
-        if due.is_empty() || self.live.is_none() || self.holding_notifications(cx) {
+        let due = due_unanswered(&self.unanswered, hours, now);
+        if due.is_empty() || self.live.is_none() || self.holds_back(cx) {
             return;
         }
         for index in &due {
             self.unanswered[*index].reminded = true;
         }
-        let Some(oldest) = due.first().map(|index| self.unanswered[*index].clone()) else {
-            return;
-        };
-        let body = if settings::get(cx).notification_text {
+        let oldest = self.unanswered[due[0]].clone();
+        let body = if super::shows_text(cx) {
             oldest.body.clone()
         } else {
             String::new()
@@ -479,7 +467,7 @@ mod tests {
     }
 
     #[test]
-    fn only_old_unhandled_mentions_come_up_once() {
+    fn only_old_mentions_come_up_once() {
         let mention = |post: &str, at: i64, reminded: bool| Unanswered {
             channel_id: "c".into(),
             post_id: post.into(),
@@ -494,17 +482,12 @@ mod tests {
             mention("close", 3 * hour, false),
             mention("early", 0, false),
             mention("young", 4 * hour, false),
-            mention("done", 0, false),
             mention("told", 0, true),
         ];
-        let handled = |post: &str| post == "done";
-        assert!(due_unanswered(&unanswered, 4, 3 * hour, handled).is_empty());
+        assert!(due_unanswered(&unanswered, 4, 3 * hour).is_empty());
         // "early" is due, and "close" at half the wait comes along.
-        assert_eq!(
-            due_unanswered(&unanswered, 4, 5 * hour, handled),
-            vec![1, 0]
-        );
-        assert!(due_unanswered(&unanswered, 0, 9 * hour, handled).is_empty());
+        assert_eq!(due_unanswered(&unanswered, 4, 5 * hour), vec![1, 0]);
+        assert!(due_unanswered(&unanswered, 0, 9 * hour).is_empty());
     }
 
     #[test]

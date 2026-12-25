@@ -227,7 +227,6 @@ integrations-hook-created = The webhook's URL:
 integrations-hook-created-text = Anyone with this URL can post to the channel, so share it only with the app that posts.
 integrations-command-created = The command's token:
 integrations-command-created-text = The server sends this token with each command, so your app can check it came from Mattermost.
-integrations-failed = Couldn't load integrations: { $error }
 integrations-outgoing = Outgoing webhooks
 integrations-no-outgoing = No outgoing webhooks yet.
 integrations-outgoing-detail = In { $channel }, for { $words }

@@ -52,19 +52,22 @@ impl MainWindow {
             },
             other => Target::Listing(other),
         };
-        // The listing leaves the right pane once its window opened, and only
-        // if the pane still shows it (#2166).
+        let shows = move |content: &RightPaneContent| content.popped_listing() == Some(listing);
+        self.move_out(target, shows, cx);
+    }
+
+    /// Opens `target` in a window of its own. The right pane closes once it
+    /// opened, and only if the pane still `shows` it (#2166).
+    fn move_out(
+        &mut self,
+        target: Target,
+        shows: impl FnOnce(&RightPaneContent) -> bool + 'static,
+        cx: &mut Context<Self>,
+    ) {
         let main = cx.entity().downgrade();
         crate::popout::open_then(self.live.as_ref(), target, cx, move |cx| {
             main.update(cx, |this, cx| {
-                let shows = this.right_pane_open
-                    && this
-                        .right_pane
-                        .read(cx)
-                        .content()
-                        .and_then(RightPaneContent::popped_listing)
-                        == Some(listing);
-                if shows {
+                if this.right_pane_open && this.right_pane.read(cx).content().is_some_and(shows) {
                     this.leave_thread();
                     this.right_pane_open = false;
                     cx.notify();
@@ -95,32 +98,16 @@ impl MainWindow {
             return;
         };
         let from_pane = *pane == self.right_pane;
-        let main = cx.entity().downgrade();
         let moved = root.clone();
         let target = Target::Thread {
             root: root.clone(),
             channel,
         };
-        // The thread leaves the right pane once its window opened, and only
-        // if the pane still shows it (#2166).
-        crate::popout::open_then(self.live.as_ref(), target, cx, move |cx| {
-            if !from_pane {
-                return;
-            }
-            main.update(cx, |this, cx| {
-                let shows = this.right_pane_open
-                    && matches!(
-                        this.right_pane.read(cx).content(),
-                        Some(RightPaneContent::Thread(thread)) if thread.root.id == moved
-                    );
-                if shows {
-                    this.leave_thread();
-                    this.right_pane_open = false;
-                    cx.notify();
-                }
-            })
-            .ok();
-        });
+        let shows = move |content: &RightPaneContent| {
+            from_pane
+                && matches!(content, RightPaneContent::Thread(thread) if thread.root.id == moved)
+        };
+        self.move_out(target, shows, cx);
     }
 
     /// Cmd/Ctrl+Shift+O: what has focus. The thread, search results or
@@ -201,9 +188,7 @@ impl MainWindow {
         match ask {
             Ask::Show { channel, post } => {
                 self.open_channel(channel, window, cx);
-                if let Some(post) = post {
-                    self.jump_in_channel(post, window, cx);
-                }
+                self.jump_in_channel(post, window, cx);
             }
             Ask::OpenLink(url) => self.open_link(url, window, cx),
             Ask::OpenDirect(user_id) => self.open_direct(user_id, window, cx),

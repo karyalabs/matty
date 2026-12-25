@@ -25,14 +25,10 @@ pub struct ChannelBookmark {
     pub id: String,
     /// Milliseconds since the epoch.
     pub create_at: i64,
-    /// Milliseconds since the epoch.
-    pub update_at: i64,
     /// Milliseconds since the epoch; nonzero once deleted.
     pub delete_at: i64,
     /// The channel it belongs to.
     pub channel_id: String,
-    /// Who added it, or last edited it.
-    pub owner_id: String,
     /// The file, for a file bookmark; empty for a link.
     pub file_id: String,
     /// The name shown in the bar.
@@ -51,13 +47,6 @@ pub struct ChannelBookmark {
     /// Link or file.
     #[serde(rename = "type")]
     pub kind: BookmarkKind,
-    /// The bookmark this one replaced when someone edited another
-    /// person's bookmark.
-    #[serde(skip_serializing_if = "String::is_empty")]
-    pub original_id: String,
-    /// Unused by the server today.
-    #[serde(skip_serializing_if = "String::is_empty")]
-    pub parent_id: String,
     /// The file, for a file bookmark.
     #[serde(skip_serializing_if = "Option::is_none")]
     pub file: Option<FileInfo>,

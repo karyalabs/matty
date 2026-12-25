@@ -793,7 +793,7 @@ mod tests {
             ..card.actions[0].clone()
         });
         let chosen = Rc::new(std::cell::RefCell::new(Vec::new()));
-        let window = cx.add_window({
+        let (_, cx) = cx.add_window_view({
             let chosen = chosen.clone();
             move |_, _| Probe {
                 embeds,
@@ -801,7 +801,6 @@ mod tests {
                 chosen,
             }
         });
-        let mut cx = gpui_kit::VisualTestContext::from_window(window.into(), cx);
         cx.update(|window, cx| window.draw(cx).clear(cx));
         for id in ["off", "busy", "go"] {
             let bounds = cx

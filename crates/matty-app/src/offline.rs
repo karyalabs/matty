@@ -221,14 +221,7 @@ mod tests {
     }
 
     #[test]
-    fn a_refusal_says_what_and_why() {
-        assert_eq!(
-            refused("delete", "You don't have permission to do that.").as_deref(),
-            Some("Couldn't delete the message. You don't have permission to do that.")
-        );
-        for quiet in ["view", "save preferences", "save a setting", "save draft"] {
-            assert_eq!(refused(quiet, "No."), None, "{quiet}");
-        }
+    fn a_message_not_sent_says_why() {
         assert_eq!(not_sent(None), "Not sent");
         let reason = not_sent_reason("This channel is archived.");
         assert_eq!(

@@ -11,16 +11,16 @@ use gpui_kit::{
     Subscription, UniformListScrollHandle, Window, div,
 };
 
-use crate::fields::{FocusSoon as _, TextEntity as _};
+use crate::fields::{FocusSoon as _, TextEntity as _, save_on_enter};
 use crate::style::{
-    self, TypeStyleExt as _, closes, col, outline, outline_sm, primary, row, scaled,
+    self, TypeStyleExt as _, actions_row, cancel, col, outline_sm, primary, row, scaled,
 };
 use crate::t;
 use crate::ui::{
     button::{Button, ButtonSize, ButtonVariant},
     dialog::{DialogHandle, dialog, dialog_description, dialog_popup, dialog_title},
     field::Field,
-    input::{InputEvent, InputState},
+    input::InputState,
     theme::UiTheme,
 };
 use matty_sync::Request;
@@ -98,17 +98,7 @@ impl EventEmitter<Request> for EmojiManager {}
 impl EmojiManager {
     pub fn new(window: &mut Window, cx: &mut Context<Self>) -> Self {
         let name = cx.new(|cx| InputState::new(window, cx).placeholder("party-parrot"));
-        let subscriptions =
-            vec![
-                cx.subscribe_in(
-                    &name,
-                    window,
-                    |this, _, event: &InputEvent, window, cx| match event {
-                        InputEvent::PressEnter { .. } => this.add(window, cx),
-                        _ => cx.notify(),
-                    },
-                ),
-            ];
+        let subscriptions = vec![save_on_enter(&name, Self::add, window, cx)];
         Self {
             dialog: DialogHandle::new(false),
             name,
@@ -138,10 +128,6 @@ impl EmojiManager {
         self.chosen = None;
         self.image_error = None;
         self.confirming = None;
-    }
-
-    fn typed(&self, cx: &App) -> String {
-        self.name.typed(cx)
     }
 
     fn listed(&self, cx: &App) -> Vec<Listed> {
@@ -218,7 +204,7 @@ impl EmojiManager {
             file_name,
             preview,
         });
-        if self.typed(cx).is_empty() {
+        if self.name.typed(cx).is_empty() {
             let suggested: String = stem
                 .chars()
                 .map(|c| if c == ' ' || c == '.' { '-' } else { c })
@@ -230,7 +216,7 @@ impl EmojiManager {
     }
 
     fn ready(&self, cx: &App) -> bool {
-        self.chosen.is_some() && name_problem(&self.typed(cx), Self::taken(cx)).is_none()
+        self.chosen.is_some() && name_problem(&self.name.typed(cx), Self::taken(cx)).is_none()
     }
 
     fn add(&mut self, window: &mut Window, cx: &mut Context<Self>) {
@@ -241,7 +227,7 @@ impl EmojiManager {
             return;
         };
         cx.emit(Request::AddEmoji {
-            name: self.typed(cx),
+            name: self.name.typed(cx),
             image: (chosen.bytes, chosen.file_name),
         });
         self.reset(window, cx);
@@ -260,7 +246,7 @@ impl EmojiManager {
 
     fn add_form(&self, cx: &mut Context<Self>) -> impl IntoElement + use<> {
         let theme = UiTheme::read(cx).clone();
-        let typed = self.typed(cx);
+        let typed = self.name.typed(cx);
         let problem = name_problem(&typed, Self::taken(cx));
         let invalid = !typed.is_empty() && problem.is_some();
         let hint: SharedString =
@@ -401,12 +387,11 @@ impl Render for EmojiManager {
                     .child(t!("emoji-manager-description")),
             )
             .child(col(&theme, 4.).pt(theme.space(2.)).child(form).child(list))
-            .child(
-                div().flex().justify_end().pt(theme.space(2.)).child(
-                    outline("emoji.manage.done", t!("emoji-manager-done"))
-                        .on_click(closes(&self.dialog)),
-                ),
-            );
+            .child(actions_row(&theme).child(cancel(
+                "emoji.manage.done",
+                t!("emoji-manager-done"),
+                &self.dialog,
+            )));
         let element = dialog("emoji.manage", &self.dialog, popup, window, cx);
         if self.focus_name && self.dialog.is_open() {
             self.focus_name = false;

@@ -11,6 +11,8 @@
 //! parallel without seeing each other's posts or read state.
 #![allow(clippy::unwrap_used)] // Tests unwrap.
 
+#[path = "../../../matty-api/tests/common/mod.rs"]
+mod common;
 mod crt;
 mod load;
 mod reconnect;

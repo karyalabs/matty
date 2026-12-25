@@ -14,10 +14,10 @@ index 5d4ec74cd291efefece11847caf0846f73de0059..9591e827b8a01d8c5b1b869c138ea284
      fn request_attention(&self) {}
      fn is_active(&self) -> bool;
 diff --git a/crates/gpui/src/window.rs b/crates/gpui/src/window.rs
-index 53257d14abb6223c94c1593d727e619080735460..c2ddab2e99f166c604a7dc5a46706db21747ec14 100644
+index 4db277608c81c710b440f3b3386e4d4036037d01..8a59ee3f04badbae3450509035b1d6490f038a13 100644
 --- a/crates/gpui/src/window.rs
 +++ b/crates/gpui/src/window.rs
-@@ -8240,6 +8240,17 @@ impl Window {
+@@ -8204,6 +8204,17 @@ impl Window {
          self.platform_window.activate();
      }
  

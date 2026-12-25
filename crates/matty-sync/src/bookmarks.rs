@@ -415,10 +415,7 @@ pub(crate) fn event(
     use matty_api::ws::WsEvent;
     let loaded = match event {
         WsEvent::ChannelBookmarkCreated { bookmark, .. } => BookmarksLoaded::Saved(bookmark),
-        WsEvent::ChannelBookmarkUpdated { channel_id, update } => {
-            bookmarks::apply_update(conn, &update)?;
-            return publish(conn, &channel_id, dirty);
-        }
+        WsEvent::ChannelBookmarkUpdated { update, .. } => BookmarksLoaded::Updated(update),
         WsEvent::ChannelBookmarkDeleted { bookmark, .. } => BookmarksLoaded::Deleted(bookmark),
         WsEvent::ChannelBookmarkSorted {
             channel_id,

@@ -322,26 +322,23 @@ pub(crate) async fn run(
                 post_id,
                 acknowledged,
             } => {
+                let ack = matty_api::models::PostAcknowledgement {
+                    user_id: user_id.clone(),
+                    post_id,
+                    acknowledged_at: 0,
+                };
                 let result = if acknowledged {
-                    client.acknowledge_post(&user_id, &post_id).await
+                    client.acknowledge_post(&user_id, &ack.post_id).await
                 } else {
                     client
-                        .unacknowledge_post(&user_id, &post_id)
+                        .unacknowledge_post(&user_id, &ack.post_id)
                         .await
-                        .map(|()| matty_api::models::PostAcknowledgement {
-                            user_id: user_id.clone(),
-                            post_id: post_id.clone(),
-                            acknowledged_at: 0,
-                        })
+                        .map(|()| ack.clone())
                 };
                 Some(match result {
                     Ok(ack) => Loaded::Acknowledged { ack, acknowledged },
                     Err(error) => Loaded::AckFailed {
-                        ack: matty_api::models::PostAcknowledgement {
-                            user_id: user_id.clone(),
-                            post_id,
-                            acknowledged_at: 0,
-                        },
+                        ack,
                         acknowledged,
                         error: told(action, &error),
                     },
@@ -575,13 +572,12 @@ pub(crate) async fn run(
                 let (results, files) = tokio::join!(posts_fut, files_fut);
                 let results = results?;
                 let posts: Vec<_> = results.list.ordered().cloned().collect();
-                let mut missing = Vec::new();
-                let mut seen = std::collections::HashSet::new();
-                for post in &posts {
-                    if !cached.contains(&post.channel_id) && seen.insert(post.channel_id.clone()) {
-                        missing.push(post.channel_id.clone());
-                    }
-                }
+                let missing: std::collections::HashSet<_> = posts
+                    .iter()
+                    .map(|post| &post.channel_id)
+                    .filter(|id| !cached.contains(*id))
+                    .cloned()
+                    .collect();
                 let mut channels: Vec<matty_api::models::Channel> = Vec::new();
                 let mut fetched = futures_util::stream::iter(missing.into_iter().map(|id| {
                     let client = client.clone();
@@ -633,86 +629,74 @@ pub(crate) async fn run(
                 None
             }
             Write::Listing(listing) => {
-                let list = match &listing {
-                    crate::Listing::Saved => client.saved_posts(&user_id, 0, LISTING_PAGE).await,
-                    crate::Listing::Pinned { channel_id } => client.pinned_posts(channel_id).await,
-                    crate::Listing::EditHistory { post_id } => {
-                        let versions = match client.edit_history(post_id).await {
-                            Ok(versions) => versions,
-                            Err(error) if unreachable(&error) => {
-                                return Ok(Some(Loaded::ListingOffline(listing)));
-                            }
-                            Err(error) => return Err(error),
-                        };
-                        let current = client.get_post(post_id).await?;
-                        // The server lists the versions newest first.
-                        let posts = std::iter::once(current).chain(versions).collect();
-                        return Ok(Some(Loaded::Listing { listing, posts }));
-                    }
-                    crate::Listing::Mentions { team_id, terms } => {
-                        let mut query = SearchQuery::new(terms.clone());
-                        query.is_or_search = true;
-                        query.per_page = LISTING_PAGE;
-                        client
-                            .search_posts(team_id, &query)
-                            .await
-                            .map(|found| found.list)
-                    }
-                    crate::Listing::Unreads {
-                        channel_ids,
-                        collapsed_threads,
-                    } => {
-                        use futures_util::StreamExt as _;
-
-                        // In the digest's order: each channel's first few
-                        // unread posts, oldest first.
-                        let collapsed = *collapsed_threads;
-                        let ids: Vec<String> =
-                            channel_ids.iter().take(DIGEST_CHANNELS).cloned().collect();
-                        let mut fetched =
-                            futures_util::stream::iter(ids.into_iter().map(|channel_id| {
-                                let client = client.clone();
-                                let user_id = user_id.clone();
-                                async move {
-                                    client
-                                        .posts_around_unread(
-                                            &user_id,
-                                            &channel_id,
-                                            0,
-                                            DIGEST_POSTS,
-                                            collapsed,
-                                        )
-                                        .await
-                                }
-                            }))
-                            .buffered(6);
-                        let mut posts = Vec::new();
-                        while let Some(result) = fetched.next().await {
-                            let list = match result {
-                                Ok(list) => list,
-                                Err(error) if unreachable(&error) => {
-                                    return Ok(Some(Loaded::ListingOffline(listing)));
-                                }
-                                Err(error) => return Err(error),
-                            };
-                            let mut found: Vec<_> = list.ordered().cloned().collect();
-                            found.sort_by_key(|post| post.create_at);
-                            posts.extend(found.into_iter().take(DIGEST_POSTS as usize));
+                let found: Result<_, ApiError> = async {
+                    let list = match &listing {
+                        crate::Listing::Saved => {
+                            client.saved_posts(&user_id, 0, LISTING_PAGE).await?
                         }
-                        return Ok(Some(Loaded::Listing { listing, posts }));
-                    }
-                };
-                let list = match list {
-                    Ok(list) => list,
+                        crate::Listing::Pinned { channel_id } => {
+                            client.pinned_posts(channel_id).await?
+                        }
+                        crate::Listing::EditHistory { post_id } => {
+                            let versions = client.edit_history(post_id).await?;
+                            let current = client.get_post(post_id).await?;
+                            // The server lists the versions newest first.
+                            return Ok(std::iter::once(current).chain(versions).collect());
+                        }
+                        crate::Listing::Mentions { team_id, terms } => {
+                            let mut query = SearchQuery::new(terms.clone());
+                            query.is_or_search = true;
+                            query.per_page = LISTING_PAGE;
+                            client.search_posts(team_id, &query).await?.list
+                        }
+                        crate::Listing::Unreads {
+                            channel_ids,
+                            collapsed_threads,
+                        } => {
+                            use futures_util::StreamExt as _;
+
+                            // In the digest's order: each channel's first few
+                            // unread posts, oldest first.
+                            let collapsed = *collapsed_threads;
+                            let ids: Vec<String> =
+                                channel_ids.iter().take(DIGEST_CHANNELS).cloned().collect();
+                            let mut fetched =
+                                futures_util::stream::iter(ids.into_iter().map(|channel_id| {
+                                    let client = client.clone();
+                                    let user_id = user_id.clone();
+                                    async move {
+                                        client
+                                            .posts_around_unread(
+                                                &user_id,
+                                                &channel_id,
+                                                0,
+                                                DIGEST_POSTS,
+                                                collapsed,
+                                            )
+                                            .await
+                                    }
+                                }))
+                                .buffered(6);
+                            let mut posts = Vec::new();
+                            while let Some(result) = fetched.next().await {
+                                let mut found: Vec<_> = result?.ordered().cloned().collect();
+                                found.sort_by_key(|post| post.create_at);
+                                posts.extend(found.into_iter().take(DIGEST_POSTS as usize));
+                            }
+                            return Ok(posts);
+                        }
+                    };
+                    let mut posts: Vec<_> = list.ordered().cloned().collect();
+                    posts.sort_by_key(|post| std::cmp::Reverse(post.create_at));
+                    Ok(posts)
+                }
+                .await;
+                Some(match found {
+                    Ok(posts) => Loaded::Listing { listing, posts },
                     // Unreachable: the cache answers what it can.
-                    Err(error) if unreachable(&error) => {
-                        return Ok(Some(Loaded::ListingOffline(listing)));
-                    }
+                    Err(error) if unreachable(&error) => Loaded::ListingOffline(listing),
                     Err(error) => return Err(error),
-                };
-                let mut posts: Vec<_> = list.ordered().cloned().collect();
-                posts.sort_by_key(|post| std::cmp::Reverse(post.create_at));
-                Some(Loaded::Listing { listing, posts })
+                })
             }
             Write::Asked(request) => request.run(&client, &user_id, &results).await?,
         })

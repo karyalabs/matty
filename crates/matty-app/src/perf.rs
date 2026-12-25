@@ -203,10 +203,10 @@ impl<W: Write> State<W> {
             self.switch = None;
             return;
         };
+        if self.ready == Ready::Waiting && !loading && posts > 0 {
+            self.ready = Ready::Next;
+        }
         if self.channel.as_deref() == Some(channel) {
-            if self.ready == Ready::Waiting && !loading && posts > 0 {
-                self.ready = Ready::Next;
-            }
             if let Some(switch) = self.switch.as_mut()
                 && switch.channel == channel
                 && !loading
@@ -215,9 +215,6 @@ impl<W: Write> State<W> {
                 switch.ready = true;
             }
             return;
-        }
-        if self.ready == Ready::Waiting && !loading && posts > 0 {
-            self.ready = Ready::Next;
         }
         let first = self.channel.is_none();
         let seen = !self.seen.insert(channel.to_owned());

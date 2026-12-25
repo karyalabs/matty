@@ -3,28 +3,8 @@
 
     bench/analyze.py bench/out/runs/<timestamp>
 
-Comparative latencies come from the screen recording. The input driver drew a
-barcode under the app window at the instant it sent each input; this script
-finds the frame where each barcode first appears and then looks at what the
-app region did after it:
-
-- first change: the first frame after the input in which the app region
-  changed noticeably (more than 0.15% of its pixels). For a quick-switcher
-  jump this is usually the switcher closing.
-- ready: the end of the last noticeable change before the app region stayed
-  still for 600ms (1s for launches), capped at the next input. This is when
-  the screen stopped changing: the channel, thread or images are drawn.
-- scrolling: during the scroll input, the share of captured frames in which
-  the picture moved (frames per second actually shown), the longest freeze
-  and the number of hitches (freezes of 50ms or more).
-- typing: keypress to the first change in the composer band. A change in
-  the frame that shows the key's marker counts as one frame: the glyph was
-  drawn within the frame the key was sent in.
-
-CPU and memory come from the process samples (the app and every helper
-process it started; Electron runs several). CPU% is per core, so 100% is one
-core busy. Memory is the summed resident size and, on macOS, the physical
-footprint that Activity Monitor shows.
+How each number is measured: bench/README.md. "Ready" is also capped at the
+next input.
 
 Needs numpy (bench/setup installs it in bench/.venv) and ffmpeg/ffprobe.
 """
@@ -233,8 +213,6 @@ def analyze_app(d: Path) -> dict:
     out = {}
     starts = []
     for meta_path in sorted(d.glob("*.json")):
-        if meta_path.name in ("results.json",):
-            continue
         meta = json.loads(meta_path.read_text())
         if "scenario" not in meta:
             continue
@@ -349,13 +327,10 @@ def analyze_app(d: Path) -> dict:
                 res["key_ms_p95"] = p95(keys)
                 res["keys_missed"] = sum(1 for k in keys if k is None)
                 res["keys"] = key_list
-            if name in ("idle", "idle-events", "settle") and t_begin and t_end and t_begin in mono.values():
-                b = next(e for e in ordered if e["name"] == "begin")
-                en = next((e for e in ordered if e["name"] == "end"), None)
-                if en:
-                    seg = [r for r in rows if vt[b["seq"]] + 0.5 < r[0] <= vt[en["seq"]]]
-                    res["idle_repaints"] = sum(1 for r in seg if r[2] > SMALL_PX)
-                    res["idle_seconds"] = round(vt[en["seq"]] - vt[b["seq"]] - 0.5, 1)
+            if name in ("idle", "idle-events", "settle") and b and en:
+                seg = [r for r in rows if vt[b["seq"]] + 0.5 < r[0] <= vt[en["seq"]]]
+                res["idle_repaints"] = sum(1 for r in seg if r[2] > SMALL_PX)
+                res["idle_seconds"] = round(vt[en["seq"]] - vt[b["seq"]] - 0.5, 1)
         if name.startswith("startup-"):
             starts.append(res)
         else:

@@ -1,10 +1,10 @@
 //! What the dialogs and panels do with their text fields: read what was
 //! typed, replace it, and put the cursor there once drawn.
 
-use gpui_kit::{App, Entity, Focusable, SharedString, Window};
+use gpui_kit::{App, Context, Entity, Focusable, SharedString, Subscription, Window};
 
 use crate::ui::composer::ComposerState;
-use crate::ui::input::{InputState, TextareaState};
+use crate::ui::input::{InputEvent, InputState, TextareaState};
 
 /// A field, a text area or a composer.
 pub trait TextEntity {
@@ -44,6 +44,22 @@ impl TextEntity for Entity<ComposerState> {
         let text = text.into();
         self.update(cx, |field, cx| field.set_value(text, window, cx));
     }
+}
+
+/// Enter in `input` runs `save`. Every change redraws the view, whose
+/// button and hints follow the text.
+pub fn save_on_enter<V: 'static>(
+    input: &Entity<InputState>,
+    save: fn(&mut V, &mut Window, &mut Context<V>),
+    window: &mut Window,
+    cx: &mut Context<V>,
+) -> Subscription {
+    cx.subscribe_in(input, window, move |this, _, event, window, cx| {
+        if let InputEvent::PressEnter { .. } = event {
+            save(this, window, cx);
+        }
+        cx.notify();
+    })
 }
 
 /// Takes `item` out of what was picked, or picks it.

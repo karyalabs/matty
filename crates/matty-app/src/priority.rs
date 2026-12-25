@@ -229,7 +229,6 @@ impl Features {
             push: true,
             automatic_replies: true,
             mfa: true,
-            mfa_required: false,
             access_tokens: true,
             last_active: true,
             // Preview has no GIPHY to ask.
@@ -244,23 +243,12 @@ impl Features {
             // Preview has no server to make the link.
             public_links: false,
             deactivation: true,
-            edit_limit_secs: None,
-            no_attachments: false,
-            no_custom_status: false,
-            names: None,
-            names_locked: false,
-            no_emoji_picker: false,
-            no_archived_channels: false,
-            reaction_limit: None,
             email_invites: true,
-            dms_within_team: false,
-            password: matty_api::PasswordRules::default(),
             burn_on_read: Some(600),
             svgs: true,
             custom_groups: true,
             guest_invites: true,
-            join_leave_hidden_by_default: false,
-            unread_section_by_default: false,
+            ..Self::default()
         }
     }
 
@@ -336,8 +324,7 @@ impl Level {
 
     fn icon(self) -> LucideIcon {
         match self {
-            Self::Standard => LucideIcon::CircleExclamationPoint,
-            Self::Important => LucideIcon::CircleExclamationPoint,
+            Self::Standard | Self::Important => LucideIcon::CircleExclamationPoint,
             Self::Urgent => LucideIcon::TriangleExclamationPoint,
         }
     }
@@ -618,69 +605,41 @@ pub type OnChoice = Rc<dyn Fn(Choice, &mut Window, &mut App)>;
 pub fn menu_items(choice: Choice, features: Features, on_choice: OnChoice) -> Vec<MenuItem> {
     let heading = t!("priority-heading");
     let mut items = vec![MenuItem::label("priority.heading", heading.clone())];
-    for level in Level::ALL {
+    let pick = |id: SharedString, label: SharedString, next: Choice| {
         let on_choice = on_choice.clone();
-        items.push(
-            menu_commands::act_in(
-                &heading,
-                format!("priority.{}", level.key()),
-                level.label(),
-                move |_, window, cx| {
-                    let persistent = choice.persistent && level == Level::Urgent;
-                    on_choice(
-                        Choice {
-                            level,
-                            persistent,
-                            ..choice
-                        },
-                        window,
-                        cx,
-                    )
-                },
-            )
-            .radio(choice.level == level),
-        );
+        menu_commands::act_in(&heading, id, label, move |_, window, cx| {
+            on_choice(next, window, cx)
+        })
+    };
+    for level in Level::ALL {
+        let next = Choice {
+            level,
+            persistent: choice.persistent && level == Level::Urgent,
+            ..choice
+        };
+        let id = format!("priority.{}", level.key()).into();
+        items.push(pick(id, level.label(), next).radio(choice.level == level));
     }
     if features.acks {
         items.push(MenuItem::separator());
-        let ack_choice = on_choice.clone();
-        items.push(
-            menu_commands::act_in(
-                &heading,
-                "priority.ack",
-                t!("priority-request-ack"),
-                move |_, window, cx| {
-                    ack_choice(
-                        Choice {
-                            ack: !choice.ack,
-                            ..choice
-                        },
-                        window,
-                        cx,
-                    )
-                },
-            )
-            .checked(choice.ack),
-        );
+        let next = Choice {
+            ack: !choice.ack,
+            ..choice
+        };
+        let ack = pick("priority.ack".into(), t!("priority-request-ack"), next);
+        items.push(ack.checked(choice.ack));
         if features.persistent {
             let (id, label) = ("priority.persistent", t!("priority-send-persistent"));
-            items.push(
-                if choice.level == Level::Urgent {
-                    menu_commands::act_in(&heading, id, label, move |_, window, cx| {
-                        on_choice(
-                            Choice {
-                                persistent: !choice.persistent,
-                                ..choice
-                            },
-                            window,
-                            cx,
-                        )
-                    })
-                } else {
-                    MenuItem::new(id, label).disabled(true)
-                }
-                .checked(choice.persistent),
-            );
+            let next = Choice {
+                persistent: !choice.persistent,
+                ..choice
+            };
+            let persistent = if choice.level == Level::Urgent {
+                pick(id.into(), label, next)
+            } else {
+                MenuItem::new(id, label).disabled(true)
+            };
+            items.push(persistent.checked(choice.persistent));
         }
     }
     items
@@ -700,9 +659,8 @@ pub fn composer_button(
     let theme = UiTheme::read(cx);
     let color = match choice.level {
         Level::Urgent => theme.colors.destructive,
-        Level::Important => theme.colors.primary,
-        Level::Standard if choice.is_set() => theme.colors.primary,
-        Level::Standard => theme.colors.muted_foreground,
+        Level::Standard if !choice.is_set() => theme.colors.muted_foreground,
+        _ => theme.colors.primary,
     };
     Some(
         style::tipped(

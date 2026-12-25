@@ -4,27 +4,6 @@ The [controller](../.github/workflows/train.yml) coordinates approved snapshots
 of Matty and optionally gpuicn. The [manual release path](releasing.md)
 remains available. Use one path at a time.
 
-## What RC2 cost
-
-GitHub Actions timestamps on December 16, 2026, in UTC. Durations overlap.
-Job minutes below are elapsed execution time summed across runners, including
-self-hosted machines. They do not measure billing or model usage.
-
-| Stage | Wall time | What delayed feedback |
-| --- | ---: | --- |
-| [gpuicn release](https://github.com/karyalabs/gpuicn/actions/runs/49742041803) | 34.6 min | The canary ran cargo check. It could not detect a click on a clipped menu item. |
-| [Matty pin PR](https://github.com/karyalabs/matty/actions/runs/49745355453) | 15.4 min | Linux waited 14m06s to run 49s of work. |
-| [First queue run](https://github.com/karyalabs/matty/actions/runs/49748088395) | 24.2 min | macOS found the failure in 2m34s. The run used about 48.5 job minutes overall. |
-| [Fixed queue run](https://github.com/karyalabs/matty/actions/runs/49752157251) | 16.1 min | All three platforms passed the same group-chat test after it scrolled the menu. |
-| [Release](https://github.com/karyalabs/matty/actions/runs/49755220913) and [retry](https://github.com/karyalabs/matty/actions/runs/49759498535) | 55 min to publication | The self-hosted Mac failed signing within five minutes. The retry rebuilt Windows, Linux and web too. |
-
-### First change
-
-Exercise the existing first-minutes and new-message journeys on a gpuicn
-pin change in the PR's macOS job. The warm Mac found the RC2 failure
-while Linux was still queued. Keep the full queue matrix. Measure the
-incremental PR cost and time to first failure before extending this rule.
-
 ## Operation
 
 Deploy [gpuicn support](https://github.com/karyalabs/gpuicn/pull/286)
@@ -104,4 +83,4 @@ For a read-only smoke test run **preview**. For a local replay run
 `python3 -B scripts/ci/test_train.py`. Live App enrollment, hosting and
 signing require the deployed workflows. Check the first coordinated
 prerelease before using stable. CI summaries show runner wait, execution
-and first failure. Compare these with the RC2 baseline above.
+and first failure.

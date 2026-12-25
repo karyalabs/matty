@@ -7,16 +7,14 @@ use matty_sync::{ChangeSet, Command, ThreadSummary};
 
 use super::ChannelUpdate;
 use super::Live;
-use super::tests::{live, team};
+use super::tests::{change, live};
 use crate::sidebar::{ChannelKind, ChannelRow};
 
 /// A window on team t1 with collapsed reply threads.
 fn on_team() -> Live {
     let mut live = live();
     live.threads_on = Some(true);
-    live.apply(&ChangeSet::Unreads {
-        teams: Arc::from(vec![team("t1")]),
-    });
+    live.apply(&change::unreads(&["t1"]));
     live
 }
 
@@ -67,12 +65,7 @@ fn thread(replies: &[(&str, &str, i64)]) -> ChangeSet {
             .iter()
             .map(|(id, user, at)| post(id, user, *at, "root")),
     );
-    ChangeSet::Thread {
-        root_id: "root".into(),
-        posts: Arc::from(posts),
-        older: false,
-        failed: false,
-    }
+    change::thread("root", posts)
 }
 
 /// The reply under the "New messages" line.

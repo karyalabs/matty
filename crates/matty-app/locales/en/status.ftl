@@ -143,7 +143,6 @@ mfa-setup-hint = Your server requires it before Matty can load your teams.
 mfa-setup-text = This server requires multi-factor authentication. Set it up to see your teams and messages.
 mfa-setup-start = Set up
 mfa-setup-sign-out = Sign out
-security-mfa-qr = QR code for your authenticator app
 security-tokens = Personal access tokens
 security-tokens-hint = Tokens let scripts and integrations act as you. Keep them as safe as your password.
 security-tokens-none = No tokens yet.

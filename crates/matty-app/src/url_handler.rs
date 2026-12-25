@@ -8,33 +8,23 @@
 /// The scheme the server's SSO hand-off uses.
 pub const SCHEME: &str = "mattermost";
 
-/// Who holds the scheme.
-#[derive(Clone, Debug, PartialEq, Eq)]
-pub enum Owner {
-    /// Matty itself, or nothing to worry about.
-    Matty,
-    /// No app holds it, or the system would not say.
-    Nobody,
-    /// Another app, by the name to show.
-    Other(String),
-}
-
-/// Decides who `handler` is: an app bundle path on macOS, a desktop file
-/// id on Linux, or an open command on Windows. `ours` are the strings that
-/// name Matty there, compared without case.
-pub fn decide(handler: Option<&str>, ours: &[&str]) -> Owner {
-    let Some(handler) = handler.map(str::trim).filter(|handler| !handler.is_empty()) else {
-        return Owner::Nobody;
-    };
+/// The name of `handler` if it is an app other than Matty: an app bundle
+/// path on macOS, a desktop file id on Linux, or an open command on
+/// Windows. `ours` are the strings that name Matty there, compared without
+/// case.
+pub fn decide(handler: Option<&str>, ours: &[&str]) -> Option<String> {
+    let handler = handler
+        .map(str::trim)
+        .filter(|handler| !handler.is_empty())?;
     let lower = handler.to_lowercase();
     if ours
         .iter()
         .filter(|ours| !ours.is_empty())
         .any(|ours| lower.contains(&ours.to_lowercase()))
     {
-        return Owner::Matty;
+        return None;
     }
-    Owner::Other(app_name(handler))
+    Some(app_name(handler))
 }
 
 /// The name to show for `handler`: its file name without the folder,
@@ -72,34 +62,29 @@ fn app_name(handler: &str) -> String {
     }
 }
 
-/// Asks the system who holds the scheme. It can start a process, so call
-/// it off the main thread.
-pub fn owner() -> Owner {
-    platform::owner()
-}
+/// Asks the system which app other than Matty holds the scheme; `None` when
+/// none does or it would not say. It can start a process, so call it off
+/// the main thread.
+pub use platform::owner;
 
 /// Makes Matty the handler: macOS asks with its own confirmation, Windows
 /// opens Default apps for the person to choose, and Linux sets it for this
 /// user. Errors are logged; the card checks again afterwards.
-pub fn claim() {
-    platform::claim();
-}
+pub use platform::claim;
 
 #[cfg(target_os = "macos")]
 mod platform {
     use objc2_app_kit::NSWorkspace;
     use objc2_foundation::{NSBundle, NSError, NSString, NSURL};
 
-    use super::{Owner, SCHEME, decide};
+    use super::{SCHEME, decide};
 
     fn probe() -> Option<objc2::rc::Retained<NSURL>> {
         NSURL::URLWithString(&NSString::from_str(&format!("{SCHEME}://")))
     }
 
-    pub fn owner() -> Owner {
-        let Some(probe) = probe() else {
-            return Owner::Nobody;
-        };
+    pub fn owner() -> Option<String> {
+        let probe = probe()?;
         let handler = NSWorkspace::sharedWorkspace()
             .URLForApplicationToOpenURL(&probe)
             .and_then(|app| app.path())
@@ -134,7 +119,7 @@ mod platform {
 mod platform {
     use std::process::Command;
 
-    use super::{Owner, SCHEME, decide};
+    use super::{SCHEME, decide};
 
     /// The desktop file `packaging/linux` installs.
     const DESKTOP_ID: &str = "dev.arya.matty.desktop";
@@ -143,7 +128,7 @@ mod platform {
         format!("x-scheme-handler/{SCHEME}")
     }
 
-    pub fn owner() -> Owner {
+    pub fn owner() -> Option<String> {
         let handler = Command::new("xdg-mime")
             .args(["query", "default", &mime()])
             .output()
@@ -174,11 +159,11 @@ mod platform {
 
     use windows::Win32::System::Threading::CREATE_NO_WINDOW;
 
-    use super::{Owner, SCHEME, decide};
+    use super::{SCHEME, decide};
 
     /// The open command registered for the scheme; HKCR merges the user's
     /// registration over the machine's.
-    pub fn owner() -> Owner {
+    pub fn owner() -> Option<String> {
         let key = format!(r"HKCR\{SCHEME}\shell\open\command");
         let handler = Command::new("reg")
             .creation_flags(CREATE_NO_WINDOW.0)
@@ -214,10 +199,8 @@ mod platform {
 
 #[cfg(not(any(target_os = "macos", target_os = "linux", target_os = "windows")))]
 mod platform {
-    use super::Owner;
-
-    pub fn owner() -> Owner {
-        Owner::Nobody
+    pub fn owner() -> Option<String> {
+        None
     }
 
     pub fn claim() {}
@@ -229,11 +212,8 @@ mod tests {
 
     #[test]
     fn no_handler_is_nobody() {
-        assert_eq!(decide(None, &["dev.arya.matty.desktop"]), Owner::Nobody);
-        assert_eq!(
-            decide(Some("  \n"), &["dev.arya.matty.desktop"]),
-            Owner::Nobody
-        );
+        assert_eq!(decide(None, &["dev.arya.matty.desktop"]), None);
+        assert_eq!(decide(Some("  \n"), &["dev.arya.matty.desktop"]), None);
     }
 
     #[test]
@@ -243,21 +223,21 @@ mod tests {
                 Some("dev.arya.matty.desktop\n"),
                 &["dev.arya.matty.desktop"]
             ),
-            Owner::Matty
+            None
         );
         assert_eq!(
             decide(
                 Some("/Applications/Matty.app"),
                 &["/Applications/Matty.app"]
             ),
-            Owner::Matty
+            None
         );
         assert_eq!(
             decide(
                 Some(r#""C:\Users\ada\AppData\Local\Matty\matty.exe" "%1""#),
                 &[r"c:\users\ada\appdata\local\matty\matty.exe"],
             ),
-            Owner::Matty
+            None
         );
     }
 
@@ -268,25 +248,25 @@ mod tests {
                 Some("/Applications/Mattermost.app"),
                 &["/Applications/Matty.app"]
             ),
-            Owner::Other("Mattermost".into())
+            Some("Mattermost".into())
         );
         assert_eq!(
             decide(Some("Mattermost.desktop\n"), &["dev.arya.matty.desktop"]),
-            Owner::Other("Mattermost".into())
+            Some("Mattermost".into())
         );
         assert_eq!(
             decide(
                 Some("com.mattermost.Desktop.desktop"),
                 &["dev.arya.matty.desktop"]
             ),
-            Owner::Other("Desktop".into())
+            Some("Desktop".into())
         );
         assert_eq!(
             decide(
                 Some(r#""C:\Program Files\Mattermost\Mattermost.exe" -- "%1""#),
                 &[r"C:\Matty\matty.exe"],
             ),
-            Owner::Other("Mattermost".into())
+            Some("Mattermost".into())
         );
     }
 
@@ -296,7 +276,7 @@ mod tests {
         // look like Matty.
         assert_eq!(
             decide(Some("/Applications/Mattermost.app"), &[""]),
-            Owner::Other("Mattermost".into())
+            Some("Mattermost".into())
         );
     }
 }

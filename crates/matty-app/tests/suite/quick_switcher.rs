@@ -17,15 +17,7 @@ fn options(cx: &mut VisualTestContext) -> Vec<String> {
 }
 
 fn switcher(cx: &mut VisualTestContext, query: &str) {
-    let keys = if cfg!(target_os = "macos") {
-        "cmd-k"
-    } else {
-        "ctrl-k"
-    };
-    cx.press(keys);
-    // The field takes focus on the frame after the dialog mounts, which a
-    // test window never asks for; a click puts it there.
-    cx.click("Search commands");
+    cx.press("secondary-k");
     if !query.is_empty() {
         cx.write(query);
     }
@@ -33,10 +25,7 @@ fn switcher(cx: &mut VisualTestContext, query: &str) {
 
 #[gpui_kit::test]
 fn the_switcher_reaches_every_team_and_other_servers(cx: &mut gpui_kit::TestAppContext) {
-    let mut cx = common::main_window(cx, "servers");
-    // Typing reaches a field only in the active window.
-    cx.update(|window, _| window.activate_window());
-    cx.run_until_parked();
+    let (_, mut cx) = common::active_view(cx, "servers");
     assert_eq!(cx.open_row(), "general");
 
     // With no query, unread rows lead, other teams' among them.
@@ -104,14 +93,7 @@ fn the_switcher_reaches_every_team_and_other_servers(cx: &mut gpui_kit::TestAppC
 /// pick's rows listed.
 #[gpui_kit::test]
 fn typing_right_after_opening_reaches_the_field_every_time(cx: &mut gpui_kit::TestAppContext) {
-    let mut cx = common::main_window(cx, "servers");
-    cx.update(|window, _| window.activate_window());
-    cx.run_until_parked();
-    let open = if cfg!(target_os = "macos") {
-        "cmd-k"
-    } else {
-        "ctrl-k"
-    };
+    let (_, mut cx) = common::active_view(cx, "servers");
     for (query, channel) in [
         ("critiq", "critique"),
         ("motio", "motion"),
@@ -122,13 +104,13 @@ fn typing_right_after_opening_reaches_the_field_every_time(cx: &mut gpui_kit::Te
             .map(String::from)
             .collect::<Vec<_>>()
             .join(" ");
-        cx.press(&format!("{open} {typed} enter"));
+        cx.press(&format!("secondary-k {typed} enter"));
         assert_eq!(cx.open_row(), channel, "after typing {query:?}");
         assert!(options(&mut cx).is_empty(), "the switcher closed");
     }
 
     // Opening again lists the rows for no query, not the last pick's.
-    cx.press(open);
+    cx.press("secondary-k");
     let rows = options(&mut cx);
     assert!(rows.len() > 3, "{rows:?}");
     assert!(
@@ -141,21 +123,9 @@ fn typing_right_after_opening_reaches_the_field_every_time(cx: &mut gpui_kit::Te
 
 #[gpui_kit::test]
 fn ctrl_enter_opens_the_pick_in_a_new_window(cx: &mut gpui_kit::TestAppContext) {
-    let mut cx = common::main_window(cx, "servers");
-    cx.update(|window, _| window.activate_window());
-    cx.run_until_parked();
+    let (_, mut cx) = common::active_view(cx, "servers");
     let before = cx.update(|_, cx| cx.windows().len());
-    let open = if cfg!(target_os = "macos") {
-        "cmd-k"
-    } else {
-        "ctrl-k"
-    };
-    let pick = if cfg!(target_os = "macos") {
-        "cmd-enter"
-    } else {
-        "ctrl-enter"
-    };
-    cx.press(&format!("{open} r a n d o m {pick}"));
+    cx.press("secondary-k r a n d o m secondary-enter");
     assert_eq!(cx.update(|_, cx| cx.windows().len()), before + 1);
     // The main window stays where it was.
     assert_eq!(cx.open_row(), "general");
@@ -164,18 +134,10 @@ fn ctrl_enter_opens_the_pick_in_a_new_window(cx: &mut gpui_kit::TestAppContext) 
 
 #[gpui_kit::test]
 fn alt_enter_opens_the_pick_in_split_view(cx: &mut gpui_kit::TestAppContext) {
-    let mut cx = common::main_window(cx, "servers");
-    cx.update(|window, _| window.activate_window());
-    cx.run_until_parked();
-    let composers =
-        |cx: &mut VisualTestContext| cx.labels().iter().filter(|l| *l == "Message").count();
+    let (_, mut cx) = common::active_view(cx, "servers");
+    let composers = |cx: &mut VisualTestContext| cx.all("Message").len();
     assert_eq!(composers(&mut cx), 1);
-    let open = if cfg!(target_os = "macos") {
-        "cmd-k"
-    } else {
-        "ctrl-k"
-    };
-    cx.press(&format!("{open} r a n d o m alt-enter"));
+    cx.press("secondary-k r a n d o m alt-enter");
     // A second pane, with a composer of its own, beside general.
     assert_eq!(composers(&mut cx), 2, "{:?}", cx.labels());
     assert!(options(&mut cx).is_empty(), "the switcher closed");
@@ -185,11 +147,9 @@ fn alt_enter_opens_the_pick_in_split_view(cx: &mut gpui_kit::TestAppContext) {
 /// from there, and the search key in the switcher takes the words along.
 #[gpui_kit::test]
 fn the_sidebars_field_also_searches_messages(cx: &mut gpui_kit::TestAppContext) {
-    let mut cx = common::main_window(cx, "servers");
+    let (_, mut cx) = common::active_view(cx, "servers");
     let cx = &mut cx;
     cx.simulate_resize(gpui_kit::size(gpui_kit::px(1280.), gpui_kit::px(800.)));
-    cx.update(|window, _| window.activate_window());
-    cx.run_until_parked();
     let field = |cx: &mut VisualTestContext| {
         cx.seen()
             .into_iter()
@@ -209,11 +169,7 @@ fn the_sidebars_field_also_searches_messages(cx: &mut gpui_kit::TestAppContext) 
     assert!(options(cx).is_empty(), "the switcher closed");
     assert_eq!(field(cx).as_deref(), Some(""), "an empty search opened");
 
-    cx.simulate_keystrokes(if cfg!(target_os = "macos") {
-        "cmd-k"
-    } else {
-        "ctrl-k"
-    });
+    cx.simulate_keystrokes("secondary-k");
     cx.simulate_input("roadmap");
     cx.press(search);
     assert!(options(cx).is_empty());

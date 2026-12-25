@@ -7,7 +7,6 @@ use crate::attachments::PostFile;
 use std::rc::Rc;
 
 use gpui_icons::LucideIcon;
-use gpui_kit::base::v_flex;
 use gpui_kit::{
     AnyElement, App, Context, Entity, InteractiveElement as _, IntoElement, ParentElement as _,
     Pixels, Point, SharedString, Styled as _, WeakEntity, Window, div, prelude::FluentBuilder as _,
@@ -49,14 +48,6 @@ pub(crate) fn kept_files(
             .map(|file| file.id.to_string())
             .collect()
     })
-}
-
-/// How many of `files` an edit leaves on the post.
-pub(crate) fn left_after(files: &[PostFile], removed: &[SharedString]) -> usize {
-    files
-        .iter()
-        .filter(|file| !removed.contains(&file.id))
-        .count()
 }
 
 /// A row's inline editor: its composer, the composer's height cap, the
@@ -115,9 +106,9 @@ pub(crate) const SEND_GRACE_MS: i64 = 1_500;
 /// which changes on the way.
 pub(crate) struct SendGrace {
     /// Unsent posts made at or before this time (ms) look pending.
-    slow_through: i64,
+    pub(crate) slow_through: i64,
     /// The post time the timer waits on, and the timer.
-    waiting: Option<(i64, gpui_kit::Task<()>)>,
+    pub(crate) waiting: Option<(i64, gpui_kit::Task<()>)>,
 }
 
 impl Default for SendGrace {
@@ -135,50 +126,6 @@ impl SendGrace {
     /// The time through which unsent posts look pending, for [`settling`].
     pub(crate) fn slow_through(&self) -> i64 {
         self.slow_through
-    }
-
-    /// Times the next post still settling among `posts`; when its grace
-    /// ends, `grace` finds this on the host, which draws again and calls
-    /// `rewatch` to time the next one.
-    pub(crate) fn watch<'a, V: 'static>(
-        &mut self,
-        posts: impl IntoIterator<Item = &'a Post>,
-        cx: &mut Context<V>,
-        grace: fn(&mut V) -> &mut SendGrace,
-        rewatch: fn(&mut V, &mut Context<V>),
-    ) {
-        let next = posts
-            .into_iter()
-            .filter(|post| {
-                post.status == PostStatus::Pending && post.created_ms > self.slow_through
-            })
-            .map(|post| post.created_ms)
-            .min();
-        let Some(at) = next else {
-            self.waiting = None;
-            return;
-        };
-        if self
-            .waiting
-            .as_ref()
-            .is_some_and(|(waiting, _)| *waiting == at)
-        {
-            return;
-        }
-        let left = at + SEND_GRACE_MS - crate::channel::now_ms();
-        let wait = std::time::Duration::from_millis(u64::try_from(left).unwrap_or(0));
-        let task = cx.spawn(async move |this, cx| {
-            cx.background_executor().timer(wait).await;
-            this.update(cx, |this, cx| {
-                let grace = grace(this);
-                grace.slow_through = grace.slow_through.max(at);
-                grace.waiting = None;
-                rewatch(this, cx);
-                cx.notify();
-            })
-            .ok();
-        });
-        self.waiting = Some((at, task));
     }
 }
 
@@ -486,7 +433,7 @@ pub(crate) fn post_message<H: PostHost>(
                 this.open_file_menu(menu_post.clone(), file, at, window, cx)
             })
         });
-        row = row.child(crate::attachments::post_files_with_menu(
+        row = row.child(crate::attachments::post_files(
             &format!("{}.{id}", H::PREFIX),
             &post.files,
             move |index, window, cx| {
@@ -823,9 +770,8 @@ fn unsupported_card<H: PostHost>(
         .density(message_density(cx))
         .mt(theme.space(1.))
         .body(
-            v_flex()
+            style::col(&theme, 2.)
                 .items_start()
-                .gap(theme.space(2.))
                 .child(
                     div()
                         .text_color(theme.colors.muted_foreground)

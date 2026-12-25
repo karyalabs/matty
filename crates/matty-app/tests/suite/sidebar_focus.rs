@@ -63,12 +63,7 @@ fn shortcuts_keep_working_after_focus_is_lost(cx: &mut gpui_kit::TestAppContext)
     );
 
     // Cmd/Ctrl+K opens the quick switcher and its list of channels.
-    let quick_switcher = if cfg!(target_os = "macos") {
-        "cmd-k"
-    } else {
-        "ctrl-k"
-    };
-    cx.press(quick_switcher);
+    cx.press("secondary-k");
     let option = Some(gpui_kit::Role::ListBoxOption);
     let options = cx.seen().iter().filter(|e| e.role() == option).count();
     assert!(options > 0, "Cmd/Ctrl+K did not open the quick switcher");
@@ -80,19 +75,12 @@ fn shortcuts_keep_working_after_focus_is_lost(cx: &mut gpui_kit::TestAppContext)
 /// it and Matty, with focus handed back to the window, did nothing.
 #[gpui_kit::test]
 fn a_switcher_pick_focuses_the_composer_for_shift_up(cx: &mut gpui_kit::TestAppContext) {
-    let mut cx = common::main_window(cx, "1");
-    cx.update(|window, _| window.activate_window());
-    cx.run_until_parked();
+    let (_, mut cx) = common::active_view(cx, "1");
     // Nothing in the window holds focus, as after launch or a closed menu.
     cx.update(|window, cx| window.blur(cx));
     cx.update(|window, cx| window.draw(cx).clear(cx));
 
-    let quick_switcher = if cfg!(target_os = "macos") {
-        "cmd-k"
-    } else {
-        "ctrl-k"
-    };
-    cx.press(quick_switcher);
+    cx.press("secondary-k");
     cx.update(|window, cx| window.draw(cx).clear(cx));
     cx.write("random");
     cx.update(|window, cx| window.draw(cx).clear(cx));
@@ -108,10 +96,10 @@ fn a_switcher_pick_focuses_the_composer_for_shift_up(cx: &mut gpui_kit::TestAppC
         "focus is not in the composer: {contexts}"
     );
 
-    assert!(!cx.labels().iter().any(|label| label == "Reply"));
+    assert!(!cx.has("Reply"));
     cx.press("shift-up");
     assert!(
-        cx.labels().iter().any(|label| label == "Reply"),
+        cx.has("Reply"),
         "Shift+Up did not open the last message's thread"
     );
 }

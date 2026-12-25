@@ -1,8 +1,6 @@
 //! Older posts load page by page, until the channel's first post.
 
-use crate::common::{
-    self, ME, Response, next, ok, on, opened, opened_over, request, server, wait_for,
-};
+use crate::common::{self, ME, next, ok, on, opened, opened_over, request, server, wait_for};
 use matty_store::Store;
 use matty_sync::{ChangeSet, Command};
 use serde_json::{Value, json};
@@ -293,12 +291,6 @@ impl Pages {
     }
 }
 
-impl Response for Pages {
-    fn answers(self, asked: wiremock::MockBuilder) -> wiremock::Mock {
-        asked.respond_with(self)
-    }
-}
-
 impl wiremock::Respond for Pages {
     fn respond(&self, request: &wiremock::Request) -> ResponseTemplate {
         let param = |key: &str| {
@@ -339,8 +331,9 @@ async fn a_long_read_back_keeps_a_bounded_window() {
     )
     .instead(ok(Pages(all).list(all - 60..all)))
     .await;
-    on(&server, "GET", "channels/c1/posts")
-        .answer(Pages(all))
+    request("GET", "channels/c1/posts")
+        .respond_with(Pages(all))
+        .mount(&server)
         .await;
     let (sync, changes) = opened(&server);
     wait_for!(changes, ChangeSet::Posts { posts, .. } if posts.len() == 60);

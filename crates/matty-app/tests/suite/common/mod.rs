@@ -8,7 +8,6 @@ use gpui_kit::{
     AnyView, Bounds, IntoElement, Modifiers, MouseButton, Pixels, Point, Render, TestAppContext,
     VisualTestContext, point, px,
 };
-use matty_app::actions::Platform;
 
 /// The window's root: the view alone.
 pub struct Root(pub AnyView);
@@ -64,12 +63,30 @@ pub fn open_active(cx: &mut TestAppContext) -> (AnyView, VisualTestContext) {
     (view, cx)
 }
 
-/// Cmd on macOS, Ctrl elsewhere.
-pub fn primary(key: &str) -> String {
-    match Platform::current() {
-        Platform::MacOs => format!("cmd-{key}"),
-        Platform::Other => format!("ctrl-{key}"),
-    }
+/// Moves the pointer to `label`, clicks, and lets what opens finish.
+pub fn click(cx: &mut VisualTestContext, label: &str) {
+    let at = cx.center(label);
+    cx.click_at(at);
+}
+
+pub fn press(cx: &mut VisualTestContext, at: Point<Pixels>, count: usize) {
+    cx.simulate_event(gpui_kit::MouseDownEvent {
+        button: MouseButton::Left,
+        position: at,
+        modifiers: Modifiers::none(),
+        click_count: count,
+        first_mouse: false,
+    });
+}
+
+pub fn release(cx: &mut VisualTestContext, at: Point<Pixels>, count: usize) {
+    cx.simulate_event(gpui_kit::MouseUpEvent {
+        button: MouseButton::Left,
+        position: at,
+        modifiers: Modifiers::none(),
+        click_count: count,
+    });
+    cx.run_until_parked();
 }
 
 /// The window used as a person does: what it shows, by accessible name, and
@@ -197,11 +214,14 @@ pub trait Drive {
         self.open_rows().into_iter().next().unwrap_or_default()
     }
 
+    /// What the field labelled `label` holds.
+    fn value(&mut self, label: &str) -> Option<String> {
+        self.find(label)?.value().map(str::to_owned)
+    }
+
     /// What the composer holds.
     fn message(&mut self) -> String {
-        let composer = self.find("Message");
-        let text = composer.and_then(|composer| composer.value().map(str::to_owned));
-        text.unwrap_or_default()
+        self.value("Message").unwrap_or_default()
     }
 
     fn press(&mut self, keys: &str);

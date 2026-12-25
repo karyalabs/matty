@@ -370,22 +370,15 @@ impl FilePreviewView {
             .then(|| pretty_json(text))
             .flatten();
         self.json = pretty.is_some();
+        let lines: Vec<&str> = text.lines().take(MAX_LINES).collect();
+        self.text = lines.join("\n").into();
         self.rendered = match (table, pretty) {
             (Some(table), _) => Some(table.markdown.into()),
             (None, Some(pretty)) => Some(fenced(&pretty, "json").0.into()),
-            (None, None) => (language == "markdown").then(|| {
-                let lines: Vec<&str> = text.lines().take(MAX_LINES).collect();
-                lines.join("\n").into()
-            }),
+            (None, None) => (language == "markdown").then(|| self.text.clone()),
         };
         self.code = false;
         self.cut = cut;
-        self.text = text
-            .lines()
-            .take(MAX_LINES)
-            .collect::<Vec<_>>()
-            .join("\n")
-            .into();
         self.copied = false;
         self.pending = true;
         cx.notify();

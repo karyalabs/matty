@@ -220,15 +220,6 @@ fn keymap_item(keymap: &[Binding], action: &dyn Action, dialog: bool) -> MenuIte
     }
 }
 
-/// The name of the action `item` dispatches, if it dispatches one.
-#[cfg(test)]
-fn action_name(item: &MenuItem) -> Option<(&str, &'static str)> {
-    match item {
-        MenuItem::Action { name, action, .. } => Some((name.as_ref(), action.name())),
-        _ => None,
-    }
-}
-
 #[cfg(test)]
 mod tests {
     use std::collections::HashSet;
@@ -239,8 +230,10 @@ mod tests {
         menus()
             .iter()
             .flat_map(|menu| menu.items.iter())
-            .filter_map(action_name)
-            .map(|(name, action)| (name.to_owned(), action))
+            .filter_map(|item| match item {
+                MenuItem::Action { name, action, .. } => Some((name.to_string(), action.name())),
+                _ => None,
+            })
             .collect()
     }
 

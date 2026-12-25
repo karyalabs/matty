@@ -64,18 +64,14 @@ impl RemoteImages {
     /// or waiting for a click.
     pub fn want(&self, url: &str) {
         if !self.0.borrow().asks_for(url) {
-            self.fetch(url);
+            self.load(url);
         }
     }
 
     /// The person clicked `url`'s placeholder: fetch it whatever the
     /// setting.
     pub fn load(&self, url: &str) {
-        self.fetch(url);
-    }
-
-    fn fetch(&self, url: &str) {
-        if !is_web(url) {
+        if !crate::embeds::opens(url) {
             return;
         }
         let fetch = {
@@ -129,11 +125,6 @@ impl Store {
                     .any(|site| crate::settings::on_site(&host, site))
             })
     }
-}
-
-/// Only web images are fetched; anything else stays a placeholder.
-fn is_web(url: &str) -> bool {
-    url.starts_with("https://") || url.starts_with("http://")
 }
 
 fn store(cx: &App) -> Option<&RemoteImages> {
@@ -195,9 +186,6 @@ pub fn host(url: &str) -> SharedString {
 
 #[cfg(test)]
 mod tests {
-    use std::cell::RefCell;
-    use std::rc::Rc;
-
     use super::*;
 
     fn store(ask_first: bool) -> (RemoteImages, Rc<RefCell<Vec<String>>>) {

@@ -9,14 +9,14 @@ use gpui_kit::{
     Entity, Modifiers, MouseButton, MouseDownEvent, MouseUpEvent, Pixels, Point, ScrollDelta,
     ScrollEvent, TestAppContext, VisualTestContext, point, px, size,
 };
-use matty_api::models::{Post, Reaction, Status, User};
+use matty_api::models::{Post, Reaction, User};
 use matty_store::posts::ThreadSummary;
 use matty_store::sidebar::SidebarChannel;
 use matty_sync::{Arrived, ChangeSet, Connection};
 
 use super::MainWindow;
 use super::switch_tests::launch;
-use crate::live::tests::{channel, section, team};
+use crate::live::tests::{self, change, channel, section, team, written};
 
 const START: i64 = 1_700_000_000_000;
 
@@ -32,30 +32,23 @@ struct Scene<'a> {
 }
 
 fn user(id: &str) -> User {
-    User {
-        id: id.into(),
-        username: id.into(),
-        ..Default::default()
-    }
+    tests::user(id, id)
 }
 
 fn post(id: usize, author: &str) -> Post {
     Post {
-        id: format!("town-{id}"),
-        channel_id: "town".into(),
-        user_id: author.into(),
-        message: format!("message {id}"),
         create_at: START + id as i64 * 1000,
-        ..Default::default()
+        ..written(
+            format!("town-{id}"),
+            "town",
+            author,
+            format!("message {id}"),
+        )
     }
 }
 
 fn status(user: &str, status: &str) -> ChangeSet {
-    ChangeSet::Presence(Arc::from(vec![Status {
-        user_id: user.into(),
-        status: status.into(),
-        ..Default::default()
-    }]))
+    change::presence([tests::status(user, status)])
 }
 
 fn typing(user: &str, channel: &str) -> ChangeSet {
@@ -64,10 +57,6 @@ fn typing(user: &str, channel: &str) -> ChangeSet {
         channel_id: channel.into(),
         parent_id: String::new(),
     }
-}
-
-fn users(users: &[User]) -> ChangeSet {
-    ChangeSet::Users(Arc::from(users.to_vec()))
 }
 
 fn arrived(post: &Post) -> ChangeSet {
@@ -150,7 +139,7 @@ impl<'a> Scene<'a> {
         };
         let opening = [
             ChangeSet::Connection(Connection::Loaded),
-            users(&[user("me"), user("ada"), user("bob"), user("dm-user")]),
+            change::users([user("me"), user("ada"), user("bob"), user("dm-user")]),
             scene.sidebar(),
             scene.unreads(),
         ];
@@ -275,7 +264,6 @@ impl<'a> Scene<'a> {
         case(self, "typing here, still", vec![typing("ada", "town")]);
         case(self, "typing elsewhere", vec![typing("dm-user", "general")]);
         case(self, "status of a stranger", vec![status("eve", "online")]);
-        case(self, "status, same", vec![status("eve", "online")]);
         case(
             self,
             "status of a DM's person",
@@ -299,13 +287,17 @@ impl<'a> Scene<'a> {
         let changes = vec![thread_list(1), self.unreads()];
         case(self, "thread list", changes.clone());
         case(self, "thread list, same", changes);
-        case(self, "users, same", vec![users(&[user("ada")])]);
-        case(self, "users, a stranger", vec![users(&[user("eve")])]);
+        case(self, "users, same", vec![change::users([user("ada")])]);
+        case(
+            self,
+            "users, a stranger",
+            vec![change::users([user("eve")])],
+        );
         let renamed = User {
             nickname: "Ada L".into(),
             ..user("ada")
         };
-        case(self, "an author renamed", vec![users(&[renamed])]);
+        case(self, "an author renamed", vec![change::users([renamed])]);
         // The first is drawn, and again once it is decoded.
         out.push(("a picture", self.send_pictures(&["bob"])));
         self.settle();
@@ -388,14 +380,13 @@ fn check(rows: &[(&'static str, [usize; 10])], expected: &[(&'static str, &str)]
 }
 
 /// What each event may redraw with only a channel open.
-const ALONE: [(&str, &str); 21] = [
+const ALONE: [(&str, &str); 20] = [
     ("unreads, same", ""),
     ("sidebar and unreads, same", ""),
     ("typing here", "window, channel"),
     ("typing here, still", ""),
     ("typing elsewhere", "window, sidebar"),
     ("status of a stranger", ""),
-    ("status, same", ""),
     ("status of a DM's person", "window, sidebar"),
     ("status of an author", "window, channel, transcript"),
     ("post elsewhere", ""),
@@ -617,64 +608,5 @@ fn dragged_text_redraws_only_the_box_it_is_over(cx: &mut TestAppContext) {
             .simulate_mouse_move(position, Some(MouseButton::Left), Modifiers::none());
         scene.cx.run_until_parked();
         assert_eq!(views(&crate::perf::take_drawn()), expected, "{name}");
-    }
-}
-
-/// How long the window takes to apply a snapshot of a full window of
-/// messages in which one gained a reaction, without drawing it.
-#[gpui_kit::test]
-#[ignore = "a measurement, not a check"]
-fn time_to_apply_a_snapshot(cx: &mut TestAppContext) {
-    let mut scene = Scene::new(cx);
-    scene.posts = (0..matty_sync::POSTS_WINDOW)
-        .map(|at| {
-            let mut post = post(at, if at % 2 == 0 { "ada" } else { "bob" });
-            post.message = format!("message {at} with `code`, a [link](https://x.test) and text");
-            post
-        })
-        .collect();
-    let first = scene.snapshot();
-    scene.send([first]);
-    let mut snapshots = Vec::new();
-    for round in 0..50 {
-        scene.posts[198].metadata.reactions = vec![Reaction {
-            user_id: "bob".into(),
-            post_id: "town-198".into(),
-            emoji_name: if round % 2 == 0 { "tada" } else { "heart" }.into(),
-            create_at: START,
-        }];
-        snapshots.push(scene.snapshot());
-    }
-    let took = scene.view.update(scene.cx, |this, _| {
-        let live = this.live.as_mut().unwrap();
-        let started = std::time::Instant::now();
-        for snapshot in &snapshots {
-            std::hint::black_box(live.apply(snapshot));
-        }
-        started.elapsed() / 50
-    });
-    println!("one snapshot of 200 messages: {took:?}");
-}
-
-/// How long a sidebar of 300 channels takes to draw.
-#[gpui_kit::test]
-#[ignore = "a measurement, not a check"]
-fn time_to_draw_a_long_sidebar(cx: &mut TestAppContext) {
-    let mut scene = Scene::new(cx);
-    for count in [30, 300] {
-        scene.channels = (0..count)
-            .map(|at| channel(&format!("c{at}"), "O", 0, 0))
-            .collect();
-        let sidebar = scene.sidebar();
-        scene.send([sidebar]);
-        scene.settle();
-        let started = std::time::Instant::now();
-        for _ in 0..10 {
-            scene.view.update(scene.cx, |this, cx| {
-                this.sidebar.update(cx, |_, cx| cx.notify())
-            });
-        }
-        let took = started.elapsed() / 10;
-        println!("a frame with {count} channels: {took:?}");
     }
 }

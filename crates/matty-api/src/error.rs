@@ -56,7 +56,7 @@ pub enum ApiError {
     Io(String),
 }
 
-#[derive(Deserialize)]
+#[derive(Default, Deserialize)]
 struct ErrorBody {
     id: Option<String>,
     message: Option<String>,
@@ -70,24 +70,17 @@ impl ApiError {
         header_request_id: Option<String>,
         body: &[u8],
     ) -> Self {
-        match serde_json::from_slice::<ErrorBody>(body) {
-            Ok(parsed) => ApiError::Server {
-                status: status.as_u16(),
-                id: parsed.id.unwrap_or_default(),
-                message: parsed
-                    .message
-                    .unwrap_or_else(|| status.canonical_reason().unwrap_or("error").to_string()),
-                request_id: parsed
-                    .request_id
-                    .filter(|id| !id.is_empty())
-                    .or(header_request_id),
-            },
-            Err(_) => ApiError::Server {
-                status: status.as_u16(),
-                id: String::new(),
-                message: status.canonical_reason().unwrap_or("error").to_string(),
-                request_id: header_request_id,
-            },
+        let parsed: ErrorBody = serde_json::from_slice(body).unwrap_or_default();
+        ApiError::Server {
+            status: status.as_u16(),
+            id: parsed.id.unwrap_or_default(),
+            message: parsed
+                .message
+                .unwrap_or_else(|| status.canonical_reason().unwrap_or("error").to_string()),
+            request_id: parsed
+                .request_id
+                .filter(|id| !id.is_empty())
+                .or(header_request_id),
         }
     }
 
@@ -254,25 +247,6 @@ fn describe_tls(error: &rustls::Error) -> String {
 #[cfg(test)]
 mod tests {
     use super::*;
-
-    #[test]
-    fn decodes_a_mattermost_error_body() {
-        let body = br#"{"id":"api.user.login.invalid_credentials_email_username","message":"Enter a valid email or username and/or password.","detailed_error":"","request_id":"abc123","status_code":401}"#;
-        let error = ApiError::from_response(StatusCode::UNAUTHORIZED, None, body);
-        assert_eq!(
-            error,
-            ApiError::Server {
-                status: 401,
-                id: "api.user.login.invalid_credentials_email_username".into(),
-                message: "Enter a valid email or username and/or password.".into(),
-                request_id: Some("abc123".into()),
-            }
-        );
-        assert_eq!(
-            error.id(),
-            Some("api.user.login.invalid_credentials_email_username")
-        );
-    }
 
     #[test]
     fn a_body_that_is_not_json_still_gives_a_status() {

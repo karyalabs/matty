@@ -6,14 +6,6 @@
 
 use crate::common::{self, Drive};
 
-fn keys(n: &str) -> String {
-    if cfg!(target_os = "macos") {
-        format!("cmd-alt-{n}")
-    } else {
-        format!("ctrl-alt-{n}")
-    }
-}
-
 #[gpui_kit::test]
 fn picking_a_team_shows_its_sidebar_and_remembers_where_you_were(
     cx: &mut gpui_kit::TestAppContext,
@@ -36,16 +28,16 @@ fn picking_a_team_shows_its_sidebar_and_remembers_where_you_were(
     assert_eq!(cx.open_row(), "critique");
 
     // The first team's shortcut goes back to its channel.
-    cx.press(&keys("1"));
+    cx.press("secondary-alt-1");
     assert!(cx.has("help-desk") && !cx.has("critique"));
     assert_eq!(cx.open_row(), "general");
 
     // Next team returns to where the user was in Design Guild.
-    cx.press(&keys("down"));
+    cx.press("secondary-alt-down");
     assert_eq!(cx.open_row(), "critique");
     // Previous team wraps around past the first.
-    cx.press(&keys("up"));
-    cx.press(&keys("up"));
+    cx.press("secondary-alt-up");
+    cx.press("secondary-alt-up");
     assert!(cx.has("contributors"), "Open Source's channels show");
 
     // Back goes to the last channel, in its own team.

@@ -103,13 +103,6 @@ pub struct SsoProviders {
     pub saml_name: Option<String>,
 }
 
-impl SsoProviders {
-    /// Whether any SSO provider is on.
-    pub fn any(&self) -> bool {
-        self.gitlab || self.google || self.office365 || self.openid || self.saml
-    }
-}
-
 /// The server version is older than Matty supports.
 #[derive(Clone, Copy, Debug, PartialEq, Eq, thiserror::Error)]
 #[error("This server runs Mattermost {found}; Matty needs {minimum} or later.")]
@@ -137,8 +130,6 @@ pub struct ServerCapabilities {
     pub site_name: Option<String>,
     /// AD/LDAP sign-in is on.
     pub ldap: bool,
-    /// The label the server gives LDAP sign-in, such as "AD/LDAP".
-    pub ldap_login_label: Option<String>,
     /// Sign-in with an email address is allowed.
     pub email_login: bool,
     /// Sign-in with a username is allowed.
@@ -358,8 +349,6 @@ pub struct MoveThreads {
     pub permitted_roles: Vec<String>,
     /// Email domains a mover's address must end in; empty allows any.
     pub allowed_email_domains: Vec<String>,
-    /// Threads may move to a channel of another team.
-    pub to_another_team: bool,
     /// Threads may move out of private channels.
     pub from_private: bool,
     /// Threads may move out of direct messages.
@@ -657,13 +646,10 @@ impl ServerCapabilities {
             enterprise_ready: flag(config, "BuildEnterpriseReady"),
             site_name: text(config, "SiteName").map(str::to_string),
             ldap: flag(config, "EnableLdap"),
-            ldap_login_label: text(config, "LdapLoginFieldName").map(str::to_string),
             email_login: flag(config, "EnableSignInWithEmail"),
             username_login: flag(config, "EnableSignInWithUsername"),
             // On unless the admin turned it off, as in the webapp.
-            forgot_password: (!config.contains_key("PasswordEnableForgotLink")
-                || flag(config, "PasswordEnableForgotLink"))
-            .then(|| {
+            forgot_password: (!off(config, "PasswordEnableForgotLink")).then(|| {
                 text(config, "ForgotPasswordLink")
                     .unwrap_or_default()
                     .to_string()
@@ -671,8 +657,7 @@ impl ServerCapabilities {
             // As the webapp: an open server with account creation on and
             // some way to sign up.
             open_sign_up: flag(config, "EnableOpenServer")
-                && (!config.contains_key("EnableUserCreation")
-                    || flag(config, "EnableUserCreation"))
+                && !off(config, "EnableUserCreation")
                 && [
                     "EnableSignUpWithEmail",
                     "EnableSignUpWithGitLab",
@@ -831,7 +816,6 @@ impl ServerCapabilities {
                 MoveThreads {
                     permitted_roles: list(config, "WranglerPermittedWranglerRoles"),
                     allowed_email_domains: list(config, "WranglerAllowedEmailDomain"),
-                    to_another_team: flag(config, "WranglerMoveThreadToAnotherTeamEnable"),
                     from_private: flag(config, "WranglerMoveThreadFromPrivateChannelEnable"),
                     from_direct: flag(config, "WranglerMoveThreadFromDirectMessageChannelEnable"),
                     from_group: flag(config, "WranglerMoveThreadFromGroupMessageChannelEnable"),
@@ -889,6 +873,26 @@ mod tests {
         .unwrap()
     }
 
+    /// The Team Edition fixture with `pairs` laid over its config.
+    fn team_with(pairs: &[(&str, &str)]) -> ServerCapabilities {
+        let mut config = load("config_client_team.json");
+        config.extend(map(pairs));
+        ServerCapabilities::from_old_format(&config, &load("license_client_unlicensed.json"))
+            .unwrap()
+    }
+
+    /// A 10.5 server that sends only `config` and `license`.
+    fn caps(config: &[(&str, &str)], license: &[(&str, &str)]) -> ServerCapabilities {
+        let mut config = map(config);
+        config.insert("Version".into(), "10.5.0".into());
+        ServerCapabilities::from_old_format(&config, &map(license)).unwrap()
+    }
+
+    fn map(pairs: &[(&str, &str)]) -> OldFormat {
+        let pairs = pairs.iter();
+        pairs.map(|(k, v)| ((*k).into(), (*v).into())).collect()
+    }
+
     fn enterprise() -> ServerCapabilities {
         ServerCapabilities::from_old_format(
             &load("config_client_enterprise.json"),
@@ -900,14 +904,7 @@ mod tests {
     #[test]
     fn profile_attributes_need_an_enterprise_license() {
         let attributes = |sku: &str| {
-            let config = OldFormat::from([("Version".into(), serde_json::json!("10.11.0"))]);
-            let license = OldFormat::from([
-                ("IsLicensed".into(), serde_json::json!("true")),
-                ("SkuShortName".into(), serde_json::json!(sku)),
-            ]);
-            ServerCapabilities::from_old_format(&config, &license)
-                .unwrap()
-                .profile_attributes
+            caps(&[], &[("IsLicensed", "true"), ("SkuShortName", sku)]).profile_attributes
         };
         assert!(attributes("enterprise") && attributes("E20") && attributes("advanced"));
         assert!(!attributes("professional") && !team().profile_attributes);
@@ -916,17 +913,8 @@ mod tests {
     #[test]
     fn reporting_messages_needs_the_flag_and_enterprise_advanced() {
         let read = |sku: &str, flag: &str| {
-            let config = OldFormat::from([
-                ("Version".into(), serde_json::json!("11.0.0")),
-                ("FeatureFlagContentFlagging".into(), serde_json::json!(flag)),
-            ]);
-            let license = OldFormat::from([
-                ("IsLicensed".into(), serde_json::json!("true")),
-                ("SkuShortName".into(), serde_json::json!(sku)),
-            ]);
-            ServerCapabilities::from_old_format(&config, &license)
-                .unwrap()
-                .content_flagging
+            let license = [("IsLicensed", "true"), ("SkuShortName", sku)];
+            caps(&[("FeatureFlagContentFlagging", flag)], &license).content_flagging
         };
         assert!(read("advanced", "true") && read("entry", "true"));
         assert!(!read("advanced", "false") && !read("enterprise", "true"));
@@ -936,19 +924,12 @@ mod tests {
     #[test]
     fn burn_on_read_needs_the_flag_the_setting_and_enterprise_advanced() {
         let read = |sku: &str, enabled: &str| {
-            let config = OldFormat::from([
-                ("Version".into(), serde_json::json!("11.2.0")),
-                ("FeatureFlagBurnOnRead".into(), serde_json::json!("true")),
-                ("EnableBurnOnRead".into(), serde_json::json!(enabled)),
-                ("BurnOnReadDurationSeconds".into(), serde_json::json!("300")),
-            ]);
-            let license = OldFormat::from([
-                ("IsLicensed".into(), serde_json::json!("true")),
-                ("SkuShortName".into(), serde_json::json!(sku)),
-            ]);
-            ServerCapabilities::from_old_format(&config, &license)
-                .unwrap()
-                .burn_on_read
+            let config = [
+                ("FeatureFlagBurnOnRead", "true"),
+                ("EnableBurnOnRead", enabled),
+                ("BurnOnReadDurationSeconds", "300"),
+            ];
+            caps(&config, &[("IsLicensed", "true"), ("SkuShortName", sku)]).burn_on_read
         };
         assert_eq!(read("advanced", "true"), Some(300));
         assert_eq!(read("advanced", "false"), None);
@@ -958,16 +939,8 @@ mod tests {
 
     #[test]
     fn channel_banners_need_enterprise_advanced() {
-        let read = |sku: &str| {
-            let config = OldFormat::from([("Version".into(), serde_json::json!("10.11.0"))]);
-            let license = OldFormat::from([
-                ("IsLicensed".into(), serde_json::json!("true")),
-                ("SkuShortName".into(), serde_json::json!(sku)),
-            ]);
-            ServerCapabilities::from_old_format(&config, &license)
-                .unwrap()
-                .channel_banners
-        };
+        let read =
+            |sku: &str| caps(&[], &[("IsLicensed", "true"), ("SkuShortName", sku)]).channel_banners;
         assert!(read("advanced") && read("entry"));
         assert!(!read("enterprise") && !read("professional"));
         assert!(!team().channel_banners);
@@ -988,24 +961,12 @@ mod tests {
     #[test]
     fn custom_terms_need_the_license_feature_and_the_setting() {
         let read = |feature: &str, enabled: &str| {
-            let config = OldFormat::from([
-                ("Version".into(), serde_json::json!("10.5.0")),
-                (
-                    "EnableCustomTermsOfService".into(),
-                    serde_json::json!(enabled),
-                ),
-                (
-                    "CustomTermsOfServiceReAcceptancePeriod".into(),
-                    serde_json::json!("365"),
-                ),
-            ]);
-            let license = OldFormat::from([
-                ("IsLicensed".into(), serde_json::json!("true")),
-                ("CustomTermsOfService".into(), serde_json::json!(feature)),
-            ]);
-            ServerCapabilities::from_old_format(&config, &license)
-                .unwrap()
-                .custom_terms
+            let config = [
+                ("EnableCustomTermsOfService", enabled),
+                ("CustomTermsOfServiceReAcceptancePeriod", "365"),
+            ];
+            let license = [("IsLicensed", "true"), ("CustomTermsOfService", feature)];
+            caps(&config, &license).custom_terms
         };
         assert_eq!(read("true", "true"), Some(365));
         assert_eq!(read("false", "true"), None);
@@ -1016,17 +977,8 @@ mod tests {
     #[test]
     fn guest_invites_need_the_license_feature_and_the_setting() {
         let read = |licensed: &str, feature: &str, enabled: &str| {
-            let config = OldFormat::from([
-                ("Version".into(), serde_json::json!("10.5.0")),
-                ("EnableGuestAccounts".into(), serde_json::json!(enabled)),
-            ]);
-            let license = OldFormat::from([
-                ("IsLicensed".into(), serde_json::json!(licensed)),
-                ("GuestAccounts".into(), serde_json::json!(feature)),
-            ]);
-            ServerCapabilities::from_old_format(&config, &license)
-                .unwrap()
-                .guest_invites
+            let license = [("IsLicensed", licensed), ("GuestAccounts", feature)];
+            caps(&[("EnableGuestAccounts", enabled)], &license).guest_invites
         };
         assert!(read("true", "true", "true"));
         assert!(!read("true", "true", "false"));
@@ -1037,18 +989,8 @@ mod tests {
 
     #[test]
     fn move_thread_needs_the_flag_and_a_license_and_follows_the_settings() {
-        let read = |licensed: bool, pairs: &[(&str, &str)]| {
-            let mut config = OldFormat::from([("Version".into(), serde_json::json!("10.5.0"))]);
-            for (key, value) in pairs {
-                config.insert((*key).into(), serde_json::json!(value));
-            }
-            let license = OldFormat::from([(
-                "IsLicensed".into(),
-                serde_json::json!(if licensed { "true" } else { "false" }),
-            )]);
-            ServerCapabilities::from_old_format(&config, &license)
-                .unwrap()
-                .move_threads
+        let read = |licensed: &str, pairs: &[(&str, &str)]| {
+            caps(pairs, &[("IsLicensed", licensed)]).move_threads
         };
         let on = [
             ("FeatureFlagMoveThreadsEnabled", "true"),
@@ -1059,14 +1001,14 @@ mod tests {
             ("WranglerAllowedEmailDomain", "example.com"),
             ("WranglerMoveThreadFromPrivateChannelEnable", "true"),
         ];
-        assert_eq!(read(false, &on), None);
-        assert_eq!(read(true, &on[1..]), None);
-        let moves = read(true, &on).unwrap();
+        assert_eq!(read("false", &on), None);
+        assert_eq!(read("true", &on[1..]), None);
+        let moves = read("true", &on).unwrap();
         assert_eq!(
             moves.permitted_roles,
             ["system_user_manager", "system_user"]
         );
-        assert!(moves.from_private && !moves.from_direct && !moves.to_another_team);
+        assert!(moves.from_private && !moves.from_direct);
         assert!(moves.permits("system_user", "ada@example.com"));
         assert!(!moves.permits("system_user", "ada@elsewhere.test"));
         assert!(!moves.permits("system_guest", "ada@example.com"));
@@ -1089,16 +1031,7 @@ mod tests {
 
     #[test]
     fn the_forgot_password_link_follows_the_admin() {
-        let with = |pairs: &[(&str, &str)]| {
-            let mut config = OldFormat::new();
-            config.insert("Version".into(), serde_json::json!("10.5.0"));
-            for (key, value) in pairs {
-                config.insert((*key).into(), serde_json::json!(value));
-            }
-            ServerCapabilities::from_old_format(&config, &OldFormat::new())
-                .unwrap()
-                .forgot_password
-        };
+        let with = |pairs: &[(&str, &str)]| caps(pairs, &[]).forgot_password;
         assert_eq!(with(&[]), Some(String::new()));
         assert_eq!(with(&[("PasswordEnableForgotLink", "false")]), None);
         assert_eq!(
@@ -1112,16 +1045,7 @@ mod tests {
 
     #[test]
     fn sign_up_needs_an_open_server_and_a_way_in() {
-        let with = |pairs: &[(&str, &str)]| {
-            let mut config = OldFormat::new();
-            config.insert("Version".into(), serde_json::json!("10.5.0"));
-            for (key, value) in pairs {
-                config.insert((*key).into(), serde_json::json!(value));
-            }
-            ServerCapabilities::from_old_format(&config, &OldFormat::new())
-                .unwrap()
-                .open_sign_up
-        };
+        let with = |pairs: &[(&str, &str)]| caps(pairs, &[]).open_sign_up;
         let open = [
             ("EnableOpenServer", "true"),
             ("EnableSignUpWithEmail", "true"),
@@ -1168,7 +1092,6 @@ mod tests {
         assert!(caps.licensed);
         assert_eq!(caps.sku.as_deref(), Some("enterprise"));
         assert!(caps.ldap);
-        assert_eq!(caps.ldap_login_label.as_deref(), Some("AD/LDAP"));
         assert!(caps.sso.saml && caps.sso.openid && caps.sso.office365);
         assert_eq!(caps.collapsed_threads, CollapsedThreads::AlwaysOn);
         assert!(caps.post_priority);
@@ -1194,16 +1117,7 @@ mod tests {
 
     #[test]
     fn the_sign_in_page_takes_the_custom_brand() {
-        let base = load("config_client_team.json");
-        let license = load("license_client_unlicensed.json");
-        let read = |pairs: &[(&str, &str)]| {
-            let mut config = base.clone();
-            for (key, value) in pairs {
-                config.insert((*key).into(), (*value).into());
-            }
-            ServerCapabilities::from_old_format(&config, &license).unwrap()
-        };
-        let branded = read(&[
+        let branded = team_with(&[
             ("EnableCustomBrand", "true"),
             ("CustomBrandText", "Welcome to **Acme** chat"),
             ("CustomDescriptionText", "Sign in to Acme"),
@@ -1215,20 +1129,14 @@ mod tests {
             })
         );
         assert_eq!(branded.sign_in_title.as_deref(), Some("Sign in to Acme"));
-        let off = read(&[("CustomBrandText", "Welcome")]);
+        let off = team_with(&[("CustomBrandText", "Welcome")]);
         assert_eq!(off.custom_brand, None);
         assert_eq!(team().sign_in_title, None);
     }
 
     #[test]
     fn each_gate_turns_on_and_off() {
-        let base = load("config_client_team.json");
-        let license = load("license_client_unlicensed.json");
-        let gate = |key: &str, value: &str| {
-            let mut config = base.clone();
-            config.insert(key.into(), value.into());
-            ServerCapabilities::from_old_format(&config, &license).unwrap()
-        };
+        let gate = |key: &str, value: &str| team_with(&[(key, value)]);
         type Gate = fn(&ServerCapabilities) -> bool;
         let cases: [(&str, Gate); 22] = [
             ("EnableBotAccountCreation", |c| c.bot_accounts),
@@ -1305,10 +1213,10 @@ mod tests {
                 .accepts("elevenchars")
         );
         assert!(!gate("RestrictDirectMessage", "any").dms_within_team);
-        let mut bare = base.clone();
+        let mut bare = load("config_client_team.json");
         bare.remove("EnableFileAttachments");
         bare.remove("EnableCustomUserStatuses");
-        let bare = ServerCapabilities::from_old_format(&bare, &license).unwrap();
+        let bare = ServerCapabilities::from_old_format(&bare, &OldFormat::new()).unwrap();
         assert!(bare.file_attachments && bare.custom_statuses);
         assert_eq!(
             gate("TeammateNameDisplay", "full_name")
@@ -1320,19 +1228,11 @@ mod tests {
 
     #[test]
     fn the_gif_picker_needs_its_flag_and_a_key() {
-        let license = load("license_client_unlicensed.json");
-        let caps = |pairs: &[(&str, &str)]| {
-            let mut config = load("config_client_team.json");
-            for (key, value) in pairs {
-                config.insert((*key).into(), (*value).into());
-            }
-            ServerCapabilities::from_old_format(&config, &license).unwrap()
-        };
-        let on = caps(&[("EnableGifPicker", "true"), ("GiphySdkKey", "key")]);
+        let on = team_with(&[("EnableGifPicker", "true"), ("GiphySdkKey", "key")]);
         assert_eq!(on.giphy_key.as_deref(), Some("key"));
-        let off = caps(&[("EnableGifPicker", "false"), ("GiphySdkKey", "key")]);
+        let off = team_with(&[("EnableGifPicker", "false"), ("GiphySdkKey", "key")]);
         assert_eq!(off.giphy_key, None);
-        let keyless = caps(&[("EnableGifPicker", "true"), ("GiphySdkKey", "")]);
+        let keyless = team_with(&[("EnableGifPicker", "true"), ("GiphySdkKey", "")]);
         assert_eq!(keyless.giphy_key, None);
     }
 
@@ -1365,15 +1265,7 @@ mod tests {
 
     #[test]
     fn the_banner_needs_its_flag_and_text() {
-        let license = load("license_client_unlicensed.json");
-        let caps = |pairs: &[(&str, &str)]| {
-            let mut config = load("config_client_team.json");
-            for (key, value) in pairs {
-                config.insert((*key).into(), (*value).into());
-            }
-            ServerCapabilities::from_old_format(&config, &license).unwrap()
-        };
-        let on = caps(&[
+        let on = team_with(&[
             ("EnableBanner", "true"),
             ("BannerText", "Maintenance tonight"),
             ("BannerColor", "#1e325c"),
@@ -1389,9 +1281,9 @@ mod tests {
                 dismissible: true,
             })
         );
-        let off = caps(&[("EnableBanner", "false"), ("BannerText", "Hi")]);
+        let off = team_with(&[("EnableBanner", "false"), ("BannerText", "Hi")]);
         assert_eq!(off.announcement, None);
-        let blank = caps(&[("EnableBanner", "true"), ("BannerText", "  ")]);
+        let blank = team_with(&[("EnableBanner", "true"), ("BannerText", "  ")]);
         assert_eq!(blank.announcement, None);
     }
 

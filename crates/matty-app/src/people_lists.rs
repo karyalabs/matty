@@ -67,10 +67,6 @@ impl Kind for Vip {
 /// "Notify me when they're online" (#1487), as Teams' "Notify when
 /// available": the user asks once from someone's profile, and when that
 /// person next comes online Matty says so, then forgets the ask.
-/// Mattermost has nothing like it, so each ask is the user's own
-/// preference (category [`Kind::CATEGORY`], the person's id as name, "true"),
-/// which syncs to their other Matty windows and devices and is deleted
-/// once it has fired.
 pub struct Online;
 
 impl Kind for Online {

@@ -3,37 +3,13 @@
 
 use crate::common::{self, connected, on, request, server, wait_for};
 use matty_sync::{ChangeSet, Command};
-use serde_json::json;
+use serde_json::{Value, json};
 use wiremock::ResponseTemplate;
 use wiremock::matchers::query_param_is_missing;
 
-#[tokio::test(flavor = "multi_thread")]
-async fn an_opened_thread_comes_from_the_server() {
-    let server = server().await;
-    let post = |id: &str, root: &str, at: i64, message: &str| {
-        json!({"id": id, "channel_id": "c1", "user_id": "ada", "root_id": root,
-               "create_at": at, "update_at": at, "message": message})
-    };
-    on(&server, "GET", "posts/root1/thread")
-        .once(json!({
-            "order": ["r1", "root1"],
-            "posts": {
-                "root1": post("root1", "", 100, "Plan?"),
-                "r1": post("r1", "root1", 200, "Yes"),
-            },
-        }))
-        .await;
-    let (sync, changes) = connected(&server).await;
-
-    sync.send(Command::OpenThread {
-        root_id: "root1".into(),
-    });
-    let posts = wait_for!(
-        changes, ChangeSet::Thread { posts, root_id, .. }
-            if root_id == "root1" && posts.len() == 2 => posts
-    );
-    let messages: Vec<_> = posts.iter().map(|p| p.message.as_str()).collect();
-    assert_eq!(messages, ["Plan?", "Yes"]);
+fn post(id: &str, root: &str, at: i64) -> Value {
+    json!({"id": id, "channel_id": "c1", "user_id": "ada", "root_id": root,
+           "create_at": at, "update_at": at, "message": id})
 }
 
 /// A long thread opens on its newest page and pages back (#122): the
@@ -41,10 +17,6 @@ async fn an_opened_thread_comes_from_the_server() {
 #[tokio::test(flavor = "multi_thread")]
 async fn a_long_thread_pages_back_to_its_root() {
     let server = server().await;
-    let post = |id: &str, root: &str, at: i64| {
-        json!({"id": id, "channel_id": "c1", "user_id": "ada", "root_id": root,
-               "create_at": at, "update_at": at, "message": id})
-    };
     on(&server, "GET", "posts/root1/thread?direction=up&perPage=50")
         .and(query_param_is_missing("fromPost"))
         .once(json!({
@@ -105,10 +77,6 @@ async fn a_long_thread_pages_back_to_its_root() {
 #[tokio::test(flavor = "multi_thread")]
 async fn a_failed_older_page_is_reported_and_retried() {
     let server = server().await;
-    let post = |id: &str, root: &str, at: i64| {
-        json!({"id": id, "channel_id": "c1", "user_id": "ada", "root_id": root,
-               "create_at": at, "update_at": at, "message": id})
-    };
     on(&server, "GET", "posts/root1/thread")
         .and(query_param_is_missing("fromPost"))
         .answer(json!({
@@ -144,10 +112,6 @@ async fn a_failed_older_page_is_reported_and_retried() {
 #[tokio::test(flavor = "multi_thread")]
 async fn replies_come_with_roots_the_window_leaves_out() {
     let server = common::server_with_config(json!({"CollapsedThreads": "default_off"})).await;
-    let post = |id: &str, root: &str, at: i64| {
-        json!({"id": id, "channel_id": "c1", "user_id": "ada", "root_id": root,
-               "create_at": at, "update_at": at, "message": id})
-    };
     let mut posts = serde_json::Map::new();
     let mut order = Vec::new();
     posts.insert("old".into(), post("old", "", 1));

@@ -60,10 +60,8 @@ fn parse(source: &'static str) -> Catalog {
             ["E", category, glyph, names, label, tones] => {
                 let names: Vec<&'static str> = names.split(' ').collect();
                 let tones: Vec<&'static str> = tones.split(' ').filter(|t| !t.is_empty()).collect();
-                if let Some(first) = names.first() {
-                    for tone in &tones {
-                        catalog.untoned.insert(tone, first);
-                    }
+                for tone in &tones {
+                    catalog.untoned.insert(tone, names[0]);
                 }
                 catalog.entries.push(Entry {
                     category,
@@ -80,9 +78,7 @@ fn parse(source: &'static str) -> Catalog {
         for name in &names {
             catalog.glyphs.entry(name).or_insert(glyph);
         }
-        if let Some(first) = names.first() {
-            catalog.names.entry(plain(glyph)).or_insert(first);
-        }
+        catalog.names.entry(plain(glyph)).or_insert(names[0]);
     }
     catalog
 }
@@ -278,7 +274,10 @@ pub fn prepare_picker(picker: &mut EmojiPickerState, cx: &mut Context<EmojiPicke
     let tone = crate::settings::get(cx).skin_tone;
     picker.set_skin_tone(tone, cx);
     picker.set_recents(frequent(cx), cx);
-    custom_tab(picker, cx);
+    let custom = custom_names(cx)
+        .into_iter()
+        .map(|name| (SharedString::from(name.clone()), lazy_source(&name)));
+    picker.set_custom(custom, cx);
 }
 
 /// `name` in the default tone: `+1_medium_skin_tone` counts as `+1`.
@@ -371,17 +370,6 @@ pub fn lazy_source(name: &str) -> ImageSource {
             .use_render_image(window, cx)
             .map(Ok)
     }))
-}
-
-/// Puts the server's custom emoji in `picker`'s Custom tab (#209).
-pub fn custom_tab(picker: &mut EmojiPickerState, cx: &mut Context<EmojiPickerState>) {
-    let names = custom_names(cx);
-    picker.set_custom(
-        names
-            .into_iter()
-            .map(|name| (SharedString::from(name.clone()), lazy_source(&name))),
-        cx,
-    );
 }
 
 /// [`custom_image`] as a source for gpuicn's views.

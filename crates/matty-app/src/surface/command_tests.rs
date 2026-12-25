@@ -1,8 +1,5 @@
 //! The composer's slash commands (#210) in the channel; see [`crate::slash`].
 
-use std::cell::RefCell;
-use std::rc::Rc;
-
 use gpui_kit::VisualTestContext;
 
 use super::*;
@@ -20,19 +17,16 @@ fn commands_autocomplete_run_and_show_refusals(cx: &mut gpui_kit::TestAppContext
     let channel_id = general.id.clone();
     let (view, cx) =
         cx.add_window_view(|window, cx| ChannelView::new(Some(general.clone()), "me", window, cx));
-    let events = Rc::new(RefCell::new(Vec::new()));
-    cx.update(|window, cx| {
-        let events = events.clone();
-        cx.subscribe(&view, move |_, event: &ChannelEvent, _| match event {
-            ChannelEvent::Post(PostEvent::Slash(_)) | ChannelEvent::Send { .. } => {
-                events.borrow_mut().push(event.clone())
-            }
-            _ => {}
+    let events = cx.update(|_, cx| {
+        heard(&view, cx, |event| {
+            matches!(
+                event,
+                ChannelEvent::Post(PostEvent::Slash(_)) | ChannelEvent::Send { .. }
+            )
+            .then(|| event.clone())
         })
-        .detach();
-        let input = view.read(cx).composer.read(cx).input().clone();
-        input.read(cx).focus_handle(cx).focus(window, cx);
     });
+    cx.update(|window, cx| view.update(cx, |view, cx| view.focus_composer(window, cx)));
     let text = |cx: &mut VisualTestContext| {
         cx.update(|_, cx| view.read(cx).composer.read(cx).value(cx).to_string())
     };
@@ -88,7 +82,6 @@ fn commands_autocomplete_run_and_show_refusals(cx: &mut gpui_kit::TestAppContext
         user_input: "/sh".into(),
         suggestions: vec![matty_api::models::CommandSuggestion {
             complete: "ship".into(),
-            suggestion: "ship".into(),
             description: "Ship a build".into(),
             ..Default::default()
         }]
@@ -168,19 +161,15 @@ fn arguments_are_suggested_for_the_whole_line(cx: &mut gpui_kit::TestAppContext)
     let channel_id = general.id.clone();
     let (view, cx) =
         cx.add_window_view(|window, cx| ChannelView::new(Some(general.clone()), "me", window, cx));
-    let asked = Rc::new(RefCell::new(Vec::new()));
-    cx.update(|window, cx| {
-        let asked = asked.clone();
-        cx.subscribe(&view, move |_, event: &ChannelEvent, _| {
-            if let ChannelEvent::Post(PostEvent::Slash(Request::Suggest { user_input, .. })) = event
-            {
-                asked.borrow_mut().push(user_input.clone());
+    let asked = cx.update(|_, cx| {
+        heard(&view, cx, |event| match event {
+            ChannelEvent::Post(PostEvent::Slash(Request::Suggest { user_input, .. })) => {
+                Some(user_input.clone())
             }
+            _ => None,
         })
-        .detach();
-        let input = view.read(cx).composer.read(cx).input().clone();
-        input.read(cx).focus_handle(cx).focus(window, cx);
     });
+    cx.update(|window, cx| view.update(cx, |view, cx| view.focus_composer(window, cx)));
     cx.simulate_input("/jira cr");
     cx.run_until_parked();
     assert_eq!(asked.borrow().last().map(String::as_str), Some("/jira cr"));
@@ -200,15 +189,12 @@ fn arguments_are_suggested_for_the_whole_line(cx: &mut gpui_kit::TestAppContext)
         suggestions: vec![
             matty_api::models::CommandSuggestion {
                 complete: "jira create".into(),
-                suggestion: "create".into(),
                 hint: "[project]".into(),
                 description: "Create an issue".into(),
-                ..Default::default()
             },
             // The line as typed is not offered back.
             matty_api::models::CommandSuggestion {
                 complete: "jira cr".into(),
-                suggestion: "cr".into(),
                 ..Default::default()
             },
         ]
@@ -263,19 +249,21 @@ fn offline_commands_are_refused_but_code_posts(cx: &mut gpui_kit::TestAppContext
     let general = crate::preview::channel("general").unwrap();
     let (view, cx) =
         cx.add_window_view(|window, cx| ChannelView::new(Some(general.clone()), "me", window, cx));
-    let events = Rc::new(RefCell::new(Vec::new()));
-    cx.update(|window, cx| {
-        let events = events.clone();
-        cx.subscribe(&view, move |_, event: &ChannelEvent, _| match event {
-            ChannelEvent::Post(PostEvent::Slash(_))
-            | ChannelEvent::Send { .. }
-            | ChannelEvent::Post(PostEvent::Offline(_)) => events.borrow_mut().push(event.clone()),
-            _ => {}
+    let events = cx.update(|_, cx| {
+        heard(&view, cx, |event| {
+            matches!(
+                event,
+                ChannelEvent::Post(PostEvent::Slash(_) | PostEvent::Offline(_))
+                    | ChannelEvent::Send { .. }
+            )
+            .then(|| event.clone())
         })
-        .detach();
-        view.update(cx, |view, _| view.set_offline(true));
-        let input = view.read(cx).composer.read(cx).input().clone();
-        input.read(cx).focus_handle(cx).focus(window, cx);
+    });
+    cx.update(|window, cx| {
+        view.update(cx, |view, cx| {
+            view.set_offline(true);
+            view.focus_composer(window, cx);
+        })
     });
     cx.simulate_input("/shrug ok");
     cx.simulate_keystrokes("enter");

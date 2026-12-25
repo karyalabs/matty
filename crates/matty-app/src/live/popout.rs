@@ -236,11 +236,6 @@ impl Live {
             .flat_map(|category| category.rows)
             .collect()
     }
-
-    /// The channel this view shows, if any.
-    pub fn open_channel_id(&self) -> Option<&str> {
-        self.view.open.as_ref().map(|row| row.id.as_ref())
-    }
 }
 
 #[cfg(test)]
@@ -255,30 +250,24 @@ impl Live {
 #[cfg(test)]
 mod tests {
     use super::super::ChannelUpdate;
-    use super::super::tests::{channel, live, section, team};
+    use super::super::tests::{change, channel, live, section, written};
     use super::*;
 
     fn post(id: &str, channel_id: &str, message: &str) -> matty_api::models::Post {
         matty_api::models::Post {
-            id: id.into(),
-            channel_id: channel_id.into(),
-            user_id: "someone".into(),
-            message: message.into(),
             create_at: 1_700_000_000_000,
-            ..Default::default()
+            ..written(id, channel_id, "someone", message)
         }
     }
 
     /// A live with team `t` and channel `c` in its sidebar.
     pub(super) fn with_sidebar() -> Live {
         let mut live = live();
-        let _ = live.apply(&ChangeSet::Sidebar {
-            team_id: "t".into(),
-            sections: Arc::from([section("s", vec![channel("c", "O", 0, 0)])]),
-        });
-        let _ = live.apply(&ChangeSet::Unreads {
-            teams: Arc::from([team("t")]),
-        });
+        let _ = live.apply(&change::sidebar(
+            "t",
+            [section("s", vec![channel("c", "O", 0, 0)])],
+        ));
+        let _ = live.apply(&change::unreads(&["t"]));
         live
     }
 
@@ -301,19 +290,13 @@ mod tests {
         let row = popped.row("c").expect("the fork knows the sidebar");
         let _ = main.open(row.clone());
         let _ = popped.open(row);
-        assert_eq!(popped.open_channel_id(), Some("c"));
+        assert!(popped.view.open.as_ref().is_some_and(|row| row.id == "c"));
 
-        let first = ChangeSet::Posts {
-            channel_id: "c".into(),
-            posts: Arc::from([post("p1", "c", "hello")]),
-        };
+        let first = change::posts("c", [post("p1", "c", "hello")]);
         assert_eq!(appended(main.apply(&first).channel), ["hello"]);
         assert_eq!(appended(popped.apply(&first).channel), ["hello"]);
 
-        let second = ChangeSet::Posts {
-            channel_id: "c".into(),
-            posts: Arc::from([post("p1", "c", "hello"), post("p2", "c", "again")]),
-        };
+        let second = change::posts("c", [post("p1", "c", "hello"), post("p2", "c", "again")]);
         assert_eq!(appended(main.apply(&second).channel), ["again"]);
         assert_eq!(appended(popped.apply(&second).channel), ["again"]);
     }
@@ -393,7 +376,7 @@ mod tests {
         let _ = main.open(row.clone());
         let _ = popped.open(row);
         popped.close_view();
-        assert_eq!(popped.open_channel_id(), None);
+        assert!(popped.view.open.is_none());
         // The main window's close is the last one, so it reaches the engine.
         assert!(main.views.allows(&Command::CloseChannel {
             channel_id: "c".into()

@@ -132,24 +132,3 @@ pub fn load(account: &SavedAccount) -> Option<String> {
 pub fn delete(account: &SavedAccount) {
     let _ = crate::web_storage::remove(&key(account));
 }
-
-#[cfg(all(test, feature = "bench-session-file", not(target_family = "wasm")))]
-mod tests {
-    use super::bench_file;
-
-    #[test]
-    fn the_bench_file_keeps_and_forgets_a_token() {
-        let file = std::env::temp_dir().join(format!("matty-bench-session-{}", std::process::id()));
-        bench_file::set(&file, "http://localhost:8075 u1", Some("token"));
-        bench_file::set(&file, "http://localhost:8075 u2", Some("other"));
-        assert_eq!(
-            bench_file::read(&file)
-                .get("http://localhost:8075 u1")
-                .map(String::as_str),
-            Some("token")
-        );
-        bench_file::set(&file, "http://localhost:8075 u1", None);
-        assert_eq!(bench_file::read(&file).len(), 1);
-        std::fs::remove_file(&file).ok();
-    }
-}
