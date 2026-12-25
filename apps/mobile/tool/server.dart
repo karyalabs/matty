@@ -7,7 +7,7 @@ import 'dart:typed_data';
 /// A small stand-in for a Mattermost server: one team, a few channels, and
 /// `ada`, whose password is `right`. It keeps what it is sent until it stops.
 ///
-/// Run it with `dart test/server.dart` to sign in to it from a simulator
+/// Run it with `dart tool/server.dart` to sign in to it from a simulator
 /// at `http://localhost:8066`. It asks `mfa` for the code 123456 as well.
 Future<void> main() async {
   final server = await FakeServer.start(port: 8066, log: true);

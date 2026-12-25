@@ -2,7 +2,7 @@
 
 Matty's iPhone and Android apps are one **Flutter** app over the same Rust core
 as the desktop app (Arya's decision, 23 December 2026). Flutter only draws.
-Everything that knows Mattermost stays in Rust, and has its tests there.
+Everything that knows Mattermost stays in Rust.
 
 It signs in to a Mattermost server, or opens a demo workspace: Home, direct
 messages, channels, threads and the menu a held message opens.
@@ -19,7 +19,7 @@ look like the chat apps people already know, and need no learning.
 - Colors and text sizes are in `lib/theme.dart`. Screens take them from
   `ColorScheme.of(context)` and `TextTheme.of(context)`.
 - Everything that can be tapped is 44 points or more, and every screen has to
-  fit text at twice the size (`test/app_test.dart` checks both).
+  fit text at twice the size.
 - Text is 28 for a tab's title, 20 for the team, 17 for a channel's title, 16
   for messages and rows, 14 for headers and counts, and 13 for times. Boxes to
   type in are 44 high, bars 52, the tab bar 54, a row
@@ -49,8 +49,8 @@ The first run compiles the Rust side and takes a few minutes. After that:
 Hot reload never picks up Rust. Pressing `R` (hot restart) starts the Dart side
 over and opens the account that was open.
 
-To try signing in without a server, run `dart test/server.dart` in
-`apps/mobile`. It is a small stand-in with one team; the app's tests use it too.
+To try signing in without a server, run `dart tool/server.dart` in
+`apps/mobile`. It is a small stand-in with one team.
 
 ## How the pieces fit
 
@@ -110,7 +110,7 @@ and asks Rust to stop when it closes. `Conversation` in
 **Nothing may move after a screen opens.** `openConversation` waits for the
 messages and pictures before it slides the screen in, at most half a second.
 While a screen slides, `Core` holds back what Rust sends (`Transitions`) and
-shows it when the slide ends. A test compares every frame.
+shows it when the slide ends.
 
 **A Rust `struct` becomes a Dart class, and an `enum` with data becomes a
 sealed class,** so Dart's `switch` tells you when you missed a case. `Vec<u8>`
@@ -171,8 +171,7 @@ To show who is online, for example:
 2. In `session.rs`, handle the engine's change for it in `State::apply`, and
    fill the field in where the row is made. `matty_sync::ChangeSet` lists
    everything the engine reports.
-3. Run `cargo test -p matty-mobile`.
-4. Run `scripts/mobile bridge`. `channel.online` now exists in Dart.
+3. Run `scripts/mobile bridge`. `channel.online` now exists in Dart.
 
 For something the user does, add a function to `api/actions.rs` that sends one
 of `matty_sync::Command`'s variants, then run `scripts/mobile bridge`.
@@ -208,14 +207,14 @@ Rules:
 
 ## Checks
 
-`Check` runs the Rust side's lints and tests with every other crate's. On a
-pull request that touches the app or its bridge, the `Mobile` workflow runs
-`scripts/mobile check lint`: the generated code is up to date, formatting and
-`flutter analyze`. The app needs no new tests for now (Arya's decision, 25
-December 2026): try a change on the simulator instead. The ones it has, over
-the real Rust library, run when someone starts the workflow by hand. That also
-signs in to a real Mattermost server, reads a channel, writes in it and changes
-the user's status and name (`a_real_server` in `src/tests/signing_in.rs`).
+`Check` runs the Rust side's lints with every other crate's. On a pull request
+that touches the app or its bridge, the `Mobile` workflow runs `scripts/mobile
+check`: the generated code is up to date, formatting and `flutter analyze`.
+
+The phone app has no tests of its own for now (Arya's decision, 25 December
+2026). They come back together once the app is in good shape, so do not add any
+before that: try a change on the simulator instead. Rules it shares with the
+desktop are tested in the crates they live in, such as `matty-sync`.
 
 After a merge the same workflow builds both apps, each on a machine of its own:
 `scripts/mobile build android` on Linux and `scripts/mobile build iphone` on a
