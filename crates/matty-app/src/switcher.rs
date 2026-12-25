@@ -13,7 +13,7 @@ use gpui_kit::{
 };
 
 use crate::palette::CommandList;
-use crate::sidebar::{ChannelKind, Presence, SidebarModel};
+use crate::sidebar::{ChannelKind, Presence, SidebarModel, TagLook as _};
 use crate::style::{self, id, muted_icon, row};
 use crate::t;
 use crate::ui::{

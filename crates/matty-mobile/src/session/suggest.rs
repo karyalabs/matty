@@ -317,11 +317,17 @@ impl State {
         let fits = |name: &str, handle: &str| mentions::channel_matches(query, name, Some(handle));
         let mut rows: Vec<Suggestion> = mine
             .iter()
-            .filter(|channel| fits(&channel.display_name, &channel.name))
+            .filter(|channel| {
+                let own = self.choices.own_name(&channel.id);
+                own.is_some_and(|name| fits(name, &channel.name))
+                    || fits(&channel.display_name, &channel.name)
+            })
             .take(LIMIT)
             .map(|channel| {
                 let private = channel.kind == "P";
-                row(&channel.display_name, &channel.name, private, true)
+                let own = self.choices.own_name(&channel.id);
+                let name = own.unwrap_or(&channel.display_name);
+                row(name, &channel.name, private, true)
             })
             .collect();
         let room = LIMIT.saturating_sub(rows.len()).max(3);

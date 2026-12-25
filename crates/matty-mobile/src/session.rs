@@ -64,6 +64,7 @@ use crate::watch;
 mod attach;
 mod channel_words;
 mod choices;
+pub use choices::color_tags;
 mod mentions;
 mod search;
 mod suggest;
@@ -2809,6 +2810,8 @@ impl State {
             let mut rows = self.listed(&posts);
             // One no longer saved goes before the server says so.
             rows.retain(|row| self.saved.contains(&row.post_id));
+            // Those with a day first, the soonest on top.
+            rows.sort_by(|a, b| (a.due.is_none(), &a.due).cmp(&(b.due.is_none(), &b.due)));
             events.push(CoreEvent::Saved { rows });
         }
         if (pinned_list || names)
@@ -3705,6 +3708,7 @@ impl State {
             pinned_at: None,
             done: self.choices.saved_done(&post.id),
             note: self.choices.note(Noted::Saved, &post.id),
+            due: self.choices.due(&post.id),
             has_files: !post.file_ids.is_empty(),
             has_links: !matty_markdown::web_links(&matty_markdown::parse(&post.message)).is_empty(),
             priority: self.shown_marks(post.metadata.priority.as_ref()),
@@ -3851,6 +3855,13 @@ impl State {
             self.ask_avatar(user_id);
         }
         let (preview, preview_bot) = self.preview(channel);
+        let real_name = match &channel.dm_user {
+            Some(user) => self.names.of(user),
+            None if channel.kind == "G" => self.group_name(&channel.display_name),
+            None => channel.display_name.clone(),
+        };
+        let unread = channel.unreads.messages > 0 && !channel.muted;
+        let mentions = channel.unreads.mentions as i32;
         ChannelRow {
             id: channel.id.clone(),
             kind: match channel.kind.as_str() {
@@ -3859,13 +3870,17 @@ impl State {
                 "P" => ChannelKind::Private,
                 _ => ChannelKind::Public,
             },
-            name: match &channel.dm_user {
-                Some(user) => self.names.of(user),
-                None if channel.kind == "G" => self.group_name(&channel.display_name),
-                None => channel.display_name.clone(),
-            },
-            unread: channel.unreads.messages > 0 && !channel.muted,
-            mentions: channel.unreads.mentions as i32,
+            name: self
+                .choices
+                .own_name(&channel.id)
+                .unwrap_or(&real_name)
+                .to_owned(),
+            real_name,
+            tag: self.choices.tag(&channel.id),
+            hidden: self.choices.hidden(&channel.id),
+            away: self.choices.away(&channel.id, unread, mentions),
+            unread,
+            mentions,
             muted: channel.muted,
             muted_until: channel
                 .muted
@@ -4475,6 +4490,7 @@ fn unjoined(channel: &Channel) -> ChannelRow {
             _ => ChannelKind::Public,
         },
         name: channel.display_name.clone(),
+        real_name: channel.display_name.clone(),
         purpose: channel.purpose.clone(),
         archived: channel.delete_at != 0,
         ..ChannelRow::default()

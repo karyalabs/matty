@@ -18,15 +18,11 @@ use gpui_kit::{App, Global};
 use matty_api::models::Preference;
 use matty_sync::choices::holds_word;
 pub use matty_sync::choices::{
-    HIDDEN_PEOPLE as CATEGORY, MUTED_WORDS as WORDS_CATEGORY,
-    muted_words as words_from_preferences, parse_words,
+    HIDDEN_PEOPLE as CATEGORY, MUTED_WORDS as WORDS_CATEGORY, WORDS_MAX,
+    muted_words as words_from_preferences, parse_words, words_preference,
 };
 
 use crate::people_lists::{Save, names_in, preference};
-
-/// At most this many characters of muted words, under the server's limit
-/// on a preference's value.
-pub const WORDS_MAX: usize = 2000;
 
 /// The people hidden, the posts shown anyway this session, and how the
 /// signed-in window saves a change. Views observe this global to redraw.
@@ -49,10 +45,6 @@ impl HiddenUsers {
             ..Self::default()
         }
     }
-}
-
-pub fn words_preference(words: &[String]) -> Preference {
-    preference(WORDS_CATEGORY, "list", words.join("\n"))
 }
 
 /// Whether `preferences`, another server's, hide a post by `author_id`

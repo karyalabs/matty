@@ -3,6 +3,7 @@
 
 use flutter_rust_bridge::frb;
 
+use super::rows::{ColorTag, PersonRow};
 use crate::session::{self, session};
 
 /// What can be put aside for a while.
@@ -23,6 +24,15 @@ pub enum Noted {
     Channel,
     /// A saved message.
     Saved,
+}
+
+/// What brings a hidden channel back to Home.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum HideUntil {
+    /// Someone mentions the user there.
+    Mention,
+    /// Anything new there.
+    News,
 }
 
 /// Text the user keeps to send again.
@@ -78,6 +88,73 @@ pub fn set_note(account: String, what: Noted, id: String, note: String) -> bool 
 #[frb(sync)]
 pub fn longest_note() -> u32 {
     matty_sync::choices::NOTE_MAX as u32
+}
+
+/// Gives a channel or a conversation a name only the user sees. Empty, it has
+/// its real one again. False when the open account is not the one with the key
+/// `account`.
+#[frb(sync)]
+pub fn name_channel(account: String, channel_id: String, name: String) -> bool {
+    session::act_on(&account, |session| session.name_channel(&channel_id, &name))
+}
+
+/// The longest such name, in characters.
+#[frb(sync)]
+pub fn longest_own_name() -> u32 {
+    matty_sync::choices::OWN_NAME_MAX as u32
+}
+
+/// The colors a channel can be marked with.
+#[frb(sync)]
+pub fn color_tags() -> Vec<ColorTag> {
+    session::color_tags()
+}
+
+/// Marks a channel with the color called `tag`, or with none when that is
+/// empty.
+#[frb(sync)]
+pub fn tag_channel(channel_id: String, tag: String) {
+    session().tag_channel(&channel_id, &tag);
+}
+
+/// Hides a channel from Home until something happens there, or shows it again.
+#[frb(sync)]
+pub fn hide_channel(channel_id: String, until: Option<HideUntil>) {
+    session().hide_channel(&channel_id, until);
+}
+
+/// Sets the day a saved message is to be done by, such as `2026-12-25`, or
+/// none when that is empty.
+pub fn set_due(post_id: String, day: String) {
+    session().set_due(&post_id, &day);
+}
+
+/// The muted words and phrases.
+#[frb(sync)]
+pub fn muted_words() -> Vec<String> {
+    session().muted_words()
+}
+
+/// Mutes one more word or phrase for the account with the key `account`. Says
+/// why when it cannot.
+#[frb(sync)]
+pub fn mute_word(account: String, word: String) -> Option<String> {
+    match session::session_of(&account) {
+        Some(session) => session.mute_word(&word),
+        None => Some("Another account is open now.".to_owned()),
+    }
+}
+
+/// No longer mutes a word or phrase.
+#[frb(sync)]
+pub fn unmute_word(word: String) {
+    session().unmute_word(&word);
+}
+
+/// The people whose messages the user hid.
+#[frb(sync)]
+pub fn hidden_people() -> Vec<PersonRow> {
+    session().hidden_people()
 }
 
 /// The user's saved replies, oldest first, for a message in a channel or a

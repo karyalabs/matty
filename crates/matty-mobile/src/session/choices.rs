@@ -8,17 +8,18 @@ use std::time::Duration;
 
 use matty_api::models::{Post, Preference};
 use matty_sync::choices::{
-    self, CHANNEL_NOTES, HIDDEN_PEOPLE, MENTION_DONE, MENTION_SNOOZE, MUTE_UNTIL, PERSON_NOTES,
-    SAVED_DONE, SAVED_NOTES, THREAD_PIN, THREAD_SNOOZE, holds_word,
+    self, CHANNEL_NOTES, HIDDEN_CHANNELS, HIDDEN_PEOPLE, MENTION_DONE, MENTION_SNOOZE, MUTE_UNTIL,
+    OWN_NAMES, PERSON_NOTES, SAVED_DONE, SAVED_DUE, SAVED_NOTES, TAGS, THREAD_PIN, THREAD_SNOOZE,
+    holds_word,
 };
 use matty_sync::{Command, Request, replies};
 
 use super::{Session, State, lock, with_session};
-use crate::api::choices::{Aside, Noted, Reply};
-use crate::api::rows::Hidden;
+use crate::api::choices::{Aside, HideUntil, Noted, Reply};
+use crate::api::rows::{ColorTag, Hidden, PersonRow};
 
 /// The categories that hold one choice for each person, channel or message.
-const KEPT: [&str; 10] = [
+const KEPT: [&str; 14] = [
     HIDDEN_PEOPLE,
     MUTE_UNTIL,
     THREAD_SNOOZE,
@@ -29,6 +30,10 @@ const KEPT: [&str; 10] = [
     PERSON_NOTES,
     CHANNEL_NOTES,
     SAVED_NOTES,
+    OWN_NAMES,
+    TAGS,
+    HIDDEN_CHANNELS,
+    SAVED_DUE,
 ];
 
 type Kept = HashMap<&'static str, HashMap<String, String>>;
@@ -108,6 +113,29 @@ impl Choices {
         self.is(SAVED_DONE, post_id)
     }
 
+    pub fn own_name(&self, channel_id: &str) -> Option<&str> {
+        self.get(OWN_NAMES, channel_id)
+    }
+
+    pub fn tag(&self, channel_id: &str) -> Option<ColorTag> {
+        choices::ColorTag::from_name(self.get(TAGS, channel_id)?).map(color_tag)
+    }
+
+    pub fn hidden(&self, channel_id: &str) -> bool {
+        self.get(HIDDEN_CHANNELS, channel_id).is_some()
+    }
+
+    /// Whether what a hidden channel waits for has not happened yet.
+    pub fn away(&self, channel_id: &str, unread: bool, mentions: i32) -> bool {
+        let until_new = self.get(HIDDEN_CHANNELS, channel_id) == Some(choices::HIDDEN_UNTIL_NEW);
+        self.hidden(channel_id) && mentions == 0 && !(unread && until_new)
+    }
+
+    pub fn due(&self, post_id: &str) -> Option<String> {
+        let day: jiff::civil::Date = self.get(SAVED_DUE, post_id)?.parse().ok()?;
+        Some(day.to_string())
+    }
+
     pub fn note(&self, on: Noted, id: &str) -> String {
         self.get(on.category(), id).unwrap_or_default().to_owned()
     }
@@ -130,6 +158,19 @@ impl Noted {
             Self::Saved => SAVED_NOTES,
         }
     }
+}
+
+fn color_tag(tag: choices::ColorTag) -> ColorTag {
+    ColorTag {
+        name: tag.name().to_owned(),
+        label: format!("{tag:?}"),
+        color: tag.rgb(),
+    }
+}
+
+/// The colors a channel can be marked with.
+pub fn color_tags() -> Vec<ColorTag> {
+    choices::ColorTag::ALL.into_iter().map(color_tag).collect()
 }
 
 fn now() -> i64 {
@@ -196,6 +237,77 @@ impl Session {
     pub fn set_note(&self, on: Noted, id: &str, note: &str) {
         let note = choices::one_line(note);
         self.choose(on.category(), id, (!note.is_empty()).then_some(note));
+    }
+
+    pub fn name_channel(&self, channel_id: &str, name: &str) {
+        let name = name.split_whitespace().collect::<Vec<_>>().join(" ");
+        let name: String = name.chars().take(choices::OWN_NAME_MAX).collect();
+        self.choose(OWN_NAMES, channel_id, (!name.is_empty()).then_some(name));
+    }
+
+    pub fn tag_channel(&self, channel_id: &str, tag: &str) {
+        let tag = choices::ColorTag::from_name(tag);
+        self.choose(TAGS, channel_id, tag.map(|tag| tag.name().to_owned()));
+    }
+
+    pub fn hide_channel(&self, channel_id: &str, until: Option<HideUntil>) {
+        let until = until.map(|until| match until {
+            HideUntil::Mention => choices::HIDDEN.to_owned(),
+            HideUntil::News => choices::HIDDEN_UNTIL_NEW.to_owned(),
+        });
+        self.choose(HIDDEN_CHANNELS, channel_id, until);
+    }
+
+    pub fn set_due(&self, post_id: &str, day: &str) {
+        let day: Option<jiff::civil::Date> = day.parse().ok();
+        self.choose(SAVED_DUE, post_id, day.map(|day| day.to_string()));
+    }
+
+    pub fn muted_words(&self) -> Vec<String> {
+        lock(&self.state).choices.words.clone()
+    }
+
+    /// Mutes one more word or phrase. Says why when it cannot.
+    pub fn mute_word(&self, word: &str) -> Option<String> {
+        let mut words = self.muted_words();
+        for word in choices::parse_words(word) {
+            if !words.contains(&word) {
+                words.push(word);
+            }
+        }
+        self.keep_words(&words)
+    }
+
+    pub fn unmute_word(&self, word: &str) {
+        let mut words = self.muted_words();
+        words.retain(|kept| kept != word);
+        self.keep_words(&words);
+    }
+
+    fn keep_words(&self, words: &[String]) -> Option<String> {
+        let kept = choices::words_preference(words);
+        if kept.value.chars().count() > choices::WORDS_MAX {
+            return Some("That is too many muted words to keep. Remove some first.".to_owned());
+        }
+        self.choose(
+            &kept.category,
+            &kept.name,
+            (!words.is_empty()).then_some(kept.value),
+        );
+        None
+    }
+
+    /// The people whose messages are hidden, of those the phone knows.
+    pub fn hidden_people(&self) -> Vec<PersonRow> {
+        let hidden = |state: &State| -> Vec<String> {
+            let people = state.choices.kept.get(HIDDEN_PEOPLE).into_iter().flatten();
+            let people = people.filter(|(_, value)| *value == "true");
+            people.map(|(id, _)| id.clone()).collect()
+        };
+        let ids = hidden(&lock(&self.state));
+        let mut people = self.people(&ids);
+        people.sort_by_key(|person| person.name.to_lowercase());
+        people
     }
 
     /// The saved replies, filled in for where they would go.

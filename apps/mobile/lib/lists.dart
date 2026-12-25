@@ -54,6 +54,36 @@ class const SavedScreen({super.key}) extends StatefulWidget {
 class _SavedScreenState extends State<SavedScreen> {
   bool _done = false;
 
+  Future<void> _pickDue(ActivityRow row) async {
+    final core = Core.read(context);
+    final account = core.account;
+    final now = DateTime.now();
+    DateTime day(int from) => DateTime(now.year, now.month, now.day + from);
+    const none = '', another = 'another';
+    final picked = await pickOne(
+      context,
+      title: 'Do by',
+      choices: [
+        (dayCode(day(0)), 'Today'),
+        (dayCode(day(1)), 'Tomorrow'),
+        (dayCode(day(8 - now.weekday)), 'Next Monday'),
+        (dayCode(day(7)), 'In a week'),
+        (another, 'Another day'),
+        if (row.due != null) (none, 'No date'),
+      ],
+      chosen: row.due,
+    );
+    if (picked == null || !mounted) return;
+    var due = picked;
+    if (picked == another) {
+      final other = await pickDay(context, title: 'Do by', from: day(0), to: day(365));
+      if (other == null) return;
+      due = dayCode(other);
+    }
+    // Another account can open while this shows.
+    if (core.account == account) await choices.setDue(postId: row.postId, day: due);
+  }
+
   Future<void> _showMenu(ActivityRow row) => showActions(context, 'Saved message', [
     (
       row.done ? LucideIcons.undo2 : LucideIcons.check,
@@ -65,6 +95,8 @@ class _SavedScreenState extends State<SavedScreen> {
       row.note.isEmpty ? 'Add a private note' : 'Edit private note',
       () => openNote(context, .saved, row.postId, hint: 'Why you kept it, what to do next'),
     ),
+    if (!row.done)
+      (LucideIcons.calendar, row.due == null ? 'Do by' : 'Change the day', () => _pickDue(row)),
     (
       LucideIcons.bookmarkMinus,
       'Remove from saved',

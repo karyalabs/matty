@@ -666,12 +666,49 @@ class const SheetTitle(final String title, {super.key}) extends StatelessWidget 
   );
 }
 
+/// The dot the user marked a channel with, or an empty ring for none.
+class const TagDot(final ColorTag? tag, {super.key, final double size = 8})
+    extends StatelessWidget {
+  @override
+  Widget build(BuildContext context) => Semantics(
+    label: tag == null ? null : 'Tagged ${tag!.label}',
+    child: SizedBox.square(
+      dimension: size,
+      child: DecoratedBox(
+        decoration: BoxDecoration(
+          shape: .circle,
+          color: tag == null ? null : Color(0xFF000000 | tag!.color),
+          border: tag == null
+              ? .all(color: ColorScheme.of(context).outlineVariant, width: 1.5)
+              : null,
+        ),
+      ),
+    ),
+  );
+}
+
+/// A name with its dot after it, if it has one.
+class const Tagged(final ColorTag? tag, final Widget name, {super.key}) extends StatelessWidget {
+  @override
+  Widget build(BuildContext context) => switch (tag) {
+    null => name,
+    final tag => Row(
+      spacing: 8,
+      children: [
+        Flexible(child: name),
+        TagDot(tag),
+      ],
+    ),
+  };
+}
+
 /// Asks for one of a few things, on a sheet from the bottom.
 Future<T?> pickOne<T>(
   BuildContext context, {
   required String title,
   required List<(T, String)> choices,
   T? chosen,
+  Widget Function(T choice)? leading,
 }) => showModalBottomSheet<T>(
   context: context,
   isScrollControlled: true,
@@ -691,6 +728,7 @@ Future<T?> pickOne<T>(
                 minTileHeight: 52,
                 contentPadding: const .symmetric(horizontal: 20),
                 selected: choice == chosen,
+                leading: leading?.call(choice),
                 title: Text(label, style: text.bodyLarge),
                 trailing: choice == chosen ? const Icon(LucideIcons.check, size: 20) : null,
                 onTap: () => Navigator.pop(context, choice),
@@ -745,8 +783,13 @@ Future<DateTime?> pickTime(BuildContext context, {required String title, DateTim
   );
 }
 
-/// Asks for a day up to today, on a sheet from the bottom.
-Future<DateTime?> pickDay(BuildContext context, {required String title, DateTime? from}) {
+/// Asks for a day up to today or [to], on a sheet from the bottom.
+Future<DateTime?> pickDay(
+  BuildContext context, {
+  required String title,
+  DateTime? from,
+  DateTime? to,
+}) {
   final now = DateTime.now();
   var day = DateTime(now.year, now.month, now.day);
   return showModalBottomSheet<DateTime>(
@@ -760,7 +803,7 @@ Future<DateTime?> pickDay(BuildContext context, {required String title, DateTime
         mode: .date,
         initialDateTime: day,
         minimumDate: from,
-        maximumDate: now,
+        maximumDate: to ?? now,
         onDateTimeChanged: (value) => day = value,
       ),
       onDone: () => Navigator.pop(context, day),

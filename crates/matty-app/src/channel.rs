@@ -46,7 +46,7 @@ use crate::profile::UserProfile;
 use crate::settings::{
     ClockFormat, MessageDisplay, SendKey, Settings, SettingsChanged, SettingsStore, listed,
 };
-use crate::sidebar::{ChannelKind, ChannelRow};
+use crate::sidebar::{ChannelKind, ChannelRow, TagLook as _};
 use crate::slash::Local;
 use crate::style::{
     self, Palette, TypeStyleExt as _, col, ghost_icon, ghost_sm, glyph, id, link_sm, link_xs,

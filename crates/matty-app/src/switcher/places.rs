@@ -13,7 +13,7 @@ use std::sync::Arc;
 use gpui_icons::LucideIcon;
 use gpui_kit::SharedString;
 
-use crate::sidebar::{ChannelKind, ChannelRow, SidebarModel};
+use crate::sidebar::{ChannelKind, ChannelRow, SidebarModel, TagLook as _};
 use crate::t;
 use crate::ui::command::CommandItem;
 

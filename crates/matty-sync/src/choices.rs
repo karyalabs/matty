@@ -41,6 +41,86 @@ pub const CHANNEL_NOTES: &str = "matty_channel_notes";
 /// Private notes on saved messages, by their id.
 pub const SAVED_NOTES: &str = "matty_saved_notes";
 
+/// The user's own names for channels and conversations, by channel id.
+pub const OWN_NAMES: &str = "matty_channel_aliases";
+
+/// The longest such name, in characters.
+pub const OWN_NAME_MAX: usize = 64;
+
+/// The color tags on channels: the channel's id as name, a
+/// [`ColorTag::name`] as value.
+pub const TAGS: &str = "matty_channel_tags";
+
+/// The channels off the list, by id: [`HIDDEN`] or [`HIDDEN_UNTIL_NEW`].
+pub const HIDDEN_CHANNELS: &str = "matty_hidden_channels";
+
+/// Hides a channel until the user is mentioned there.
+pub const HIDDEN: &str = "1";
+
+/// Hides a channel until something new is posted in it.
+pub const HIDDEN_UNTIL_NEW: &str = "new";
+
+/// The days saved messages are to be done by, by the message's id, as
+/// `YYYY-MM-DD`.
+pub const SAVED_DUE: &str = "matty_saved_due";
+
+/// At most this many characters of muted words, the server's limit on a
+/// preference's value.
+pub const WORDS_MAX: usize = 2000;
+
+/// A color the user marks a channel with, as Finder's tags are.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+#[allow(missing_docs)]
+pub enum ColorTag {
+    Red,
+    Orange,
+    Yellow,
+    Green,
+    Blue,
+    Purple,
+}
+
+impl ColorTag {
+    /// Every one, in the order offered.
+    pub const ALL: [Self; 6] = [
+        Self::Red,
+        Self::Orange,
+        Self::Yellow,
+        Self::Green,
+        Self::Blue,
+        Self::Purple,
+    ];
+
+    /// The name it is kept by.
+    pub fn name(self) -> &'static str {
+        match self {
+            Self::Red => "red",
+            Self::Orange => "orange",
+            Self::Yellow => "yellow",
+            Self::Green => "green",
+            Self::Blue => "blue",
+            Self::Purple => "purple",
+        }
+    }
+
+    /// The one kept by that name.
+    pub fn from_name(name: &str) -> Option<Self> {
+        Self::ALL.into_iter().find(|tag| tag.name() == name)
+    }
+
+    /// Mid tones that hold up on light and dark lists alike, as `0xRRGGBB`.
+    pub fn rgb(self) -> u32 {
+        match self {
+            Self::Red => 0xe5484d,
+            Self::Orange => 0xf76b15,
+            Self::Yellow => 0xe2a336,
+            Self::Green => 0x30a46c,
+            Self::Blue => 0x0090ff,
+            Self::Purple => 0x8e4ec6,
+        }
+    }
+}
+
 /// The longest private note, in characters.
 pub const NOTE_MAX: usize = 300;
 
@@ -68,6 +148,11 @@ pub fn names_in(preferences: &[Preference], category: &str) -> HashSet<String> {
         .filter(|p| p.category == category && p.value == "true")
         .map(|p| p.name.clone())
         .collect()
+}
+
+/// The preference that keeps `words`.
+pub fn words_preference(words: &[String]) -> Preference {
+    preference(MUTED_WORDS, "list", words.join("\n"))
 }
 
 /// The muted words, from the user's preferences.

@@ -318,6 +318,7 @@ class const ActivityTile(final ActivityRow row, {super.key, final VoidCallback? 
                     if (row.done && row.kind == .mention) const _Mark(LucideIcons.check, 'Done'),
                     if (row.snoozedUntil case final until?)
                       _Mark(LucideIcons.alarmClock, 'Until ${Moment(until).until(context)}'),
+                    if (row.due case final due? when !row.done) _Due(due),
                     if (row.pinnedAt != null) const _Mark(LucideIcons.pin, 'Pinned to top'),
                     if (row.autoReply) const AutoReplyTag(),
                     if (row.priority case SendPriority(:final level, :final ack))
@@ -341,12 +342,24 @@ class const ActivityTile(final ActivityRow row, {super.key, final VoidCallback? 
   }
 }
 
+/// The day something is to be done by, which stands out once it has passed.
+class const _Due(final String day) extends StatelessWidget {
+  @override
+  Widget build(BuildContext context) => _Mark(
+    LucideIcons.calendar,
+    'Do by ${dayName(context, day)}',
+    late: day.compareTo(dayCode(DateTime.now())) < 0,
+  );
+}
+
 /// Something of the user's own about a row, in small print.
-class const _Mark(final IconData icon, final String label) extends StatelessWidget {
+class const _Mark(final IconData icon, final String label, {final bool late = false})
+    extends StatelessWidget {
   @override
   Widget build(BuildContext context) {
-    final quiet = TextTheme.of(context).bodySmall!
-        .copyWith(color: ColorScheme.of(context).onSurfaceVariant);
+    final quiet = TextTheme.of(context).bodySmall!.copyWith(
+      color: late ? ColorScheme.of(context).error : ColorScheme.of(context).onSurfaceVariant,
+    );
     return Padding(
       padding: const .only(top: 2),
       child: Row(

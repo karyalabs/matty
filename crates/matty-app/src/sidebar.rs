@@ -13,6 +13,7 @@ use gpui_kit::{
     div, px,
 };
 use matty_sync::Command;
+pub use matty_sync::choices::ColorTag;
 pub use matty_sync::sections::{CategoryKind, Sorting};
 
 use crate::menu_commands;
@@ -193,44 +194,16 @@ pub(crate) fn short_ago(millis: i64, now: &jiff::Zoned) -> Option<SharedString> 
     })
 }
 
-/// A color the user tags a sidebar row with, a dot after its name, as
-/// Finder's tags are (#1598). Kept by name in the account's preferences.
-#[derive(Clone, Copy, Debug, PartialEq, Eq)]
-pub enum ColorTag {
-    Red,
-    Orange,
-    Yellow,
-    Green,
-    Blue,
-    Purple,
+/// How a color tag shows on a sidebar row: a dot after its name (#1598).
+pub trait TagLook {
+    fn label(self) -> SharedString;
+    fn color(self) -> gpui_kit::Hsla;
+    /// The dot itself, for the row and the menu.
+    fn dot(self, theme: &UiTheme) -> gpui_kit::Div;
 }
 
-impl ColorTag {
-    pub const ALL: [Self; 6] = [
-        Self::Red,
-        Self::Orange,
-        Self::Yellow,
-        Self::Green,
-        Self::Blue,
-        Self::Purple,
-    ];
-
-    pub fn name(self) -> &'static str {
-        match self {
-            Self::Red => "red",
-            Self::Orange => "orange",
-            Self::Yellow => "yellow",
-            Self::Green => "green",
-            Self::Blue => "blue",
-            Self::Purple => "purple",
-        }
-    }
-
-    pub fn from_name(name: &str) -> Option<Self> {
-        Self::ALL.into_iter().find(|tag| tag.name() == name)
-    }
-
-    pub fn label(self) -> SharedString {
+impl TagLook for ColorTag {
+    fn label(self) -> SharedString {
         match self {
             Self::Red => t!("sidebar-tag-red"),
             Self::Orange => t!("sidebar-tag-orange"),
@@ -241,21 +214,11 @@ impl ColorTag {
         }
     }
 
-    /// Mid tones that hold up on light and dark sidebars alike.
-    pub fn color(self) -> gpui_kit::Hsla {
-        gpui_kit::rgb(match self {
-            Self::Red => 0xe5484d,
-            Self::Orange => 0xf76b15,
-            Self::Yellow => 0xe2a336,
-            Self::Green => 0x30a46c,
-            Self::Blue => 0x0090ff,
-            Self::Purple => 0x8e4ec6,
-        })
-        .into()
+    fn color(self) -> gpui_kit::Hsla {
+        gpui_kit::rgb(self.rgb()).into()
     }
 
-    /// The dot itself, for the row and the menu.
-    pub fn dot(self, theme: &UiTheme) -> gpui_kit::Div {
+    fn dot(self, theme: &UiTheme) -> gpui_kit::Div {
         div()
             .flex_none()
             .size(scaled(theme, 8.))

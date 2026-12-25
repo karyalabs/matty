@@ -310,7 +310,7 @@ class _CreateChannelScreenState extends State<CreateChannelScreen> with ForAccou
 Future<void> leaveChannel(BuildContext context, ChannelRow channel) async {
   final sure = await confirm(
     context,
-    title: 'Leave ${channel.name}?',
+    title: 'Leave ${channel.realName}?',
     text: channel.kind == .private
         ? 'Someone in it has to add you before you can come back.'
         : 'You can join again whenever you like.',
@@ -326,7 +326,7 @@ class const ChannelDetails(final ChannelRow channel, {super.key}) extends Statel
   Future<void> _archive(BuildContext context) async {
     final sure = await confirm(
       context,
-      title: 'Archive ${channel.name}?',
+      title: 'Archive ${channel.realName}?',
       text:
           "Nobody can post in it any more and it leaves everyone's list. "
           'Its messages and files stay on the server.',
@@ -341,7 +341,7 @@ class const ChannelDetails(final ChannelRow channel, {super.key}) extends Statel
     final toPublic = channel.kind == .private;
     final sure = await confirm(
       context,
-      title: 'Make ${channel.name} ${toPublic ? 'public' : 'private'}?',
+      title: 'Make ${channel.realName} ${toPublic ? 'public' : 'private'}?',
       text: toPublic
           ? 'Anyone on the team can find it in Browse channels and join without an invitation. '
                 'Its history and members stay.'
@@ -361,7 +361,8 @@ class const ChannelDetails(final ChannelRow channel, {super.key}) extends Statel
     final text = TextTheme.of(context);
     final quiet = text.bodySmall!.copyWith(color: ColorScheme.of(context).onSurfaceVariant);
     final facts = [
-      ('Name', Text(row.name)),
+      ('Name', Text(row.realName)),
+      if (row.name != row.realName) ('Your name for it', Text(row.name)),
       if (row.purpose.isNotEmpty) ('Purpose', Text(row.purpose)),
       if (about != null && about.header.isNotEmpty) ('Header', Blocks(about.headerBlocks)),
       (
@@ -573,7 +574,7 @@ class const EditChannelScreen(final ChannelRow channel, {super.key}) extends Sta
 }
 
 class _EditChannelScreenState extends State<EditChannelScreen> with ForAccount {
-  late final _name = TextEditingController(text: widget.channel.name);
+  late final _name = TextEditingController(text: widget.channel.realName);
   late final _purpose = TextEditingController(text: widget.channel.purpose);
   late final _header = TextEditingController(
     text: Core.read(context).about[widget.channel.id]?.header,
@@ -583,7 +584,7 @@ class _EditChannelScreenState extends State<EditChannelScreen> with ForAccount {
 
   bool _isSaved(MattyCore core) {
     final row = core.latest(widget.channel);
-    return row.name == _name.text.trim() &&
+    return row.realName == _name.text.trim() &&
         row.purpose == _purpose.text.trim() &&
         (core.about[row.id]?.header ?? '') == _header.text.trim();
   }
@@ -847,8 +848,10 @@ extension PersonSearch on PersonRow {
 
 extension ChannelSearch on ChannelRow {
   /// The same for a channel, or for the person a direct message is with.
-  bool matches(String filter) =>
-      name.toLowerCase().contains(userId == null ? filter : _withoutAt(filter));
+  bool matches(String filter) {
+    final wanted = userId == null ? filter : _withoutAt(filter);
+    return name.toLowerCase().contains(wanted) || realName.toLowerCase().contains(wanted);
+  }
 }
 
 String _withoutAt(String filter) => filter.replaceFirst(RegExp('^@+'), '');

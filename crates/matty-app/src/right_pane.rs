@@ -32,7 +32,7 @@ use crate::later::Later as _;
 use crate::post_menu::{self, Act, At, Place, ThreadAct};
 use crate::post_row::{self, RowParts, post_message};
 use crate::profile::{UserProfile, profile_card, profile_pane};
-use crate::sidebar::{ChannelKind, Presence};
+use crate::sidebar::{ChannelKind, Presence, TagLook as _};
 use crate::style::{
     self, TypeStyleExt as _, col, ghost_icon, ghost_sm, glyph, id, link_sm, link_xs, metrics,
     muted_icon, one_line, outline_sm, row, scaled,

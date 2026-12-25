@@ -20,12 +20,15 @@ use gpui_kit::{
 };
 use matty_api::models::Preference;
 pub use matty_sync::choices::{
-    CHANNEL_NOTES as CHANNEL_CATEGORY, NOTE_MAX, PERSON_NOTES as CATEGORY,
-    SAVED_NOTES as SAVED_CATEGORY, one_line as clean,
+    CHANNEL_NOTES as CHANNEL_CATEGORY, HIDDEN, HIDDEN_CHANNELS as HIDDEN_CATEGORY,
+    HIDDEN_UNTIL_NEW, NOTE_MAX, OWN_NAME_MAX as ALIAS_MAX, OWN_NAMES as ALIAS_CATEGORY,
+    PERSON_NOTES as CATEGORY, SAVED_DUE as DUE_CATEGORY, SAVED_NOTES as SAVED_CATEGORY,
+    TAGS as TAG_CATEGORY, one_line as clean,
 };
 
 use crate::fields::{focus_once, save_on_enter};
 use crate::people_lists::Save;
+use crate::sidebar::TagLook as _;
 use crate::style::{cancel, col, primary, row};
 use crate::t;
 use crate::ui::{
@@ -49,10 +52,6 @@ pub fn saved_key(post_id: &str) -> String {
     format!("{SAVED_PREFIX}{post_id}")
 }
 
-/// The preference category that holds the user's own names for
-/// sidebar rows, by channel id.
-pub const ALIAS_CATEGORY: &str = "matty_channel_aliases";
-
 /// How a row's own name is keyed among the notes.
 const ALIAS_PREFIX: &str = "alias:";
 
@@ -60,9 +59,6 @@ const ALIAS_PREFIX: &str = "alias:";
 pub fn alias_key(channel_id: &str) -> String {
     format!("{ALIAS_PREFIX}{channel_id}")
 }
-
-/// At most this many characters in a row's own name.
-pub const ALIAS_MAX: usize = 64;
 
 /// The name the user gave `channel_id` for themselves, if any.
 pub fn alias(channel_id: &str, cx: &App) -> Option<SharedString> {
@@ -103,10 +99,6 @@ pub fn person_notes(cx: &App) -> HashMap<String, SharedString> {
                 .collect()
         })
 }
-
-/// The preference category that holds the color tags on sidebar rows,
-/// by channel id.
-pub const TAG_CATEGORY: &str = "matty_channel_tags";
 
 /// How a row's color tag is keyed among the notes.
 const TAG_PREFIX: &str = "tag:";
@@ -150,10 +142,6 @@ pub fn own_name(channel_id: &str, name: SharedString, cx: &App) -> SharedString 
     alias(channel_id, cx).unwrap_or(name)
 }
 
-/// The preference category that holds the channels hidden from the
-/// sidebar (#1676), by channel id.
-pub const HIDDEN_CATEGORY: &str = "matty_hidden_channels";
-
 /// How a hidden row is keyed among the notes.
 const HIDDEN_PREFIX: &str = "hidden:";
 
@@ -162,13 +150,6 @@ const HIDDEN_PREFIX: &str = "hidden:";
 pub fn hidden_key(channel_id: &str) -> String {
     format!("{HIDDEN_PREFIX}{channel_id}")
 }
-
-/// The value a hidden row's key holds.
-pub const HIDDEN: &str = "1";
-
-/// The value that hides a row only until something new is posted in it
-/// (#1863), not until the user is mentioned.
-pub const HIDDEN_UNTIL_NEW: &str = "new";
 
 /// The channels hidden from the sidebar until something new is posted
 /// in them (#1863), by id.
@@ -279,10 +260,6 @@ impl Kind {
         }
     }
 }
-
-/// The preference category that holds saved messages' do-by dates
-/// (#1742), by post id, as `YYYY-MM-DD`.
-pub const DUE_CATEGORY: &str = "matty_saved_due";
 
 /// How a saved message's do-by date is keyed among the notes.
 const DUE_PREFIX: &str = "due:";

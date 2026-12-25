@@ -7,7 +7,9 @@ import '../frb_generated.dart';
 
 import 'package:flutter_rust_bridge/flutter_rust_bridge_for_generated.dart';
 
-// These function are ignored because they are on traits that is not defined in current crate (put an empty `#[frb]` on it to unignore): `assert_fields_are_eq`, `clone`, `clone`, `clone`, `eq`, `eq`, `eq`, `fmt`, `fmt`, `fmt`
+import 'rows.dart';
+
+// These function are ignored because they are on traits that is not defined in current crate (put an empty `#[frb]` on it to unignore): `assert_fields_are_eq`, `clone`, `clone`, `clone`, `clone`, `eq`, `eq`, `eq`, `eq`, `fmt`, `fmt`, `fmt`, `fmt`
 
 /// Puts a thread or a mention aside until a moment in milliseconds since 1970,
 /// or brings it back.
@@ -57,6 +59,59 @@ bool setNote({
 /// The longest a note can be, in characters.
 int longestNote() => RustLib.instance.api.crateApiChoicesLongestNote();
 
+/// Gives a channel or a conversation a name only the user sees. Empty, it has
+/// its real one again. False when the open account is not the one with the key
+/// `account`.
+bool nameChannel({
+  required String account,
+  required String channelId,
+  required String name,
+}) => RustLib.instance.api.crateApiChoicesNameChannel(
+  account: account,
+  channelId: channelId,
+  name: name,
+);
+
+/// The longest such name, in characters.
+int longestOwnName() => RustLib.instance.api.crateApiChoicesLongestOwnName();
+
+/// The colors a channel can be marked with.
+List<ColorTag> colorTags() => RustLib.instance.api.crateApiChoicesColorTags();
+
+/// Marks a channel with the color called `tag`, or with none when that is
+/// empty.
+void tagChannel({required String channelId, required String tag}) => RustLib
+    .instance
+    .api
+    .crateApiChoicesTagChannel(channelId: channelId, tag: tag);
+
+/// Hides a channel from Home until something happens there, or shows it again.
+void hideChannel({required String channelId, HideUntil? until}) => RustLib
+    .instance
+    .api
+    .crateApiChoicesHideChannel(channelId: channelId, until: until);
+
+/// Sets the day a saved message is to be done by, such as `2026-12-25`, or
+/// none when that is empty.
+Future<void> setDue({required String postId, required String day}) =>
+    RustLib.instance.api.crateApiChoicesSetDue(postId: postId, day: day);
+
+/// The muted words and phrases.
+List<String> mutedWords() => RustLib.instance.api.crateApiChoicesMutedWords();
+
+/// Mutes one more word or phrase for the account with the key `account`. Says
+/// why when it cannot.
+String? muteWord({required String account, required String word}) =>
+    RustLib.instance.api.crateApiChoicesMuteWord(account: account, word: word);
+
+/// No longer mutes a word or phrase.
+void unmuteWord({required String word}) =>
+    RustLib.instance.api.crateApiChoicesUnmuteWord(word: word);
+
+/// The people whose messages the user hid.
+List<PersonRow> hiddenPeople() =>
+    RustLib.instance.api.crateApiChoicesHiddenPeople();
+
 /// The user's saved replies, oldest first, for a message in a channel or a
 /// thread there. `date` is today, as the phone writes it.
 List<Reply> savedReplies({
@@ -98,6 +153,15 @@ enum Aside {
 
   /// A mention, by its message.
   mention,
+}
+
+/// What brings a hidden channel back to Home.
+enum HideUntil {
+  /// Someone mentions the user there.
+  mention,
+
+  /// Anything new there.
+  news,
 }
 
 /// What a private note is about.

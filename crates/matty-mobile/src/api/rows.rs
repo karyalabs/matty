@@ -770,6 +770,17 @@ pub struct ChannelSection {
     pub kept: bool,
 }
 
+/// A color to mark a channel with.
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub struct ColorTag {
+    /// What it is kept by.
+    pub name: String,
+    /// What it is called.
+    pub label: String,
+    /// Red, green and blue, as `0xRRGGBB`.
+    pub color: u32,
+}
+
 /// A channel or a direct message.
 #[derive(Clone, Debug, Default, PartialEq)]
 pub struct ChannelRow {
@@ -777,8 +788,16 @@ pub struct ChannelRow {
     pub id: String,
     /// What it is.
     pub kind: ChannelKind,
-    /// The channel's name, or the other person's.
+    /// The user's own name for it, or else `real_name`.
     pub name: String,
+    /// The channel's name, or the other person's.
+    pub real_name: String,
+    /// The color the user marked it with.
+    pub tag: Option<ColorTag>,
+    /// The user hid it from Home until something happens there.
+    pub hidden: bool,
+    /// It has not happened yet.
+    pub away: bool,
     /// It has unread messages and is not muted.
     pub unread: bool,
     /// How many unread messages mention the user.
@@ -1127,6 +1146,8 @@ pub struct ActivityRow {
     pub done: bool,
     /// The user's private note on it, if it is saved.
     pub note: String,
+    /// The day it is to be done by, if it is saved, as `2026-12-25`.
+    pub due: Option<String>,
     /// Files go with it.
     pub has_files: bool,
     /// Its text links to a web page.
