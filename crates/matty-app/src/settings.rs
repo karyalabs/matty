@@ -1124,7 +1124,7 @@ pub struct EmojiUse {
 pub const EMOJI_USAGE: usize = 100;
 
 /// Whether `list` has `id`.
-fn listed(list: &[String], id: &str) -> bool {
+pub(crate) fn listed(list: &[String], id: &str) -> bool {
     list.iter().any(|kept| kept == id)
 }
 

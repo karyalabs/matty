@@ -1820,7 +1820,7 @@ impl MainWindow {
             SidebarEvent::SetFavorite { id, favorite } => {
                 self.set_favorite(id.clone(), *favorite, cx)
             }
-            SidebarEvent::SetMuted { id, muted } => self.set_muted(id.clone(), *muted, cx),
+            SidebarEvent::Unmute(id) => self.set_muted(id.clone(), false, cx),
             SidebarEvent::MuteFor { id, choice } => self.mute_for(id.clone(), *choice, cx),
             SidebarEvent::Leave(id) => self.leave_channel(id.clone(), window, cx),
             SidebarEvent::PopOut(id) => self.pop_out_channel(id.clone(), cx),
@@ -1861,7 +1861,7 @@ impl MainWindow {
                 self.categories
                     .update(cx, |dialogs, cx| dialogs.delete(id, name, window, cx));
             }
-            SidebarEvent::MuteCategory { id, muted } => self.mute_category(id, *muted, None, cx),
+            SidebarEvent::UnmuteCategory(id) => self.mute_category(id, false, None, cx),
             SidebarEvent::MuteCategoryFor { id, choice } => {
                 let until = choice.until(&clock::now());
                 self.mute_category(id, true, until, cx);
@@ -2007,7 +2007,7 @@ impl MainWindow {
         } else if held.in_thread {
             sidebar.model().unread_threads > 0
         } else {
-            !sidebar.has_row(&held.channel_id) || sidebar.is_unread(&held.channel_id)
+            sidebar.model().row(&held.channel_id).is_none() || sidebar.is_unread(&held.channel_id)
         }
     }
 
@@ -4756,7 +4756,7 @@ impl MainWindow {
         let Some(live) = self.live.as_mut() else {
             return;
         };
-        let hidden = !self.sidebar.read(cx).has_row(&row.id);
+        let hidden = self.sidebar.read(cx).model().row(&row.id).is_none();
         let model = live.open(row);
         let sidebar = hidden.then(|| live.sidebar());
         let shown = self.channel.read(cx).model();
@@ -5541,14 +5541,8 @@ impl MainWindow {
     }
 
     /// Alt+Up/Down and Alt+Shift+Up/Down from PLAN §4.4.
-    fn step_channel(
-        &mut self,
-        step: Step,
-        unread_only: bool,
-        window: &mut Window,
-        cx: &mut Context<Self>,
-    ) {
-        let next = self.sidebar.read(cx).shown().neighbor(step, unread_only);
+    fn step_channel(&mut self, step: Step, window: &mut Window, cx: &mut Context<Self>) {
+        let next = self.sidebar.read(cx).shown().neighbor(step);
         if let Some(id) = next {
             self.open_channel(id, window, cx);
         }
@@ -7552,7 +7546,7 @@ impl MainWindow {
 
     /// Reads every channel, direct message and followed thread of the team.
     fn mark_all_read(&mut self, cx: &mut Context<Self>) {
-        let unread = self.sidebar.read(cx).unread_ids();
+        let unread = self.sidebar.read(cx).model().unread_ids();
         self.view_channels(&unread);
         self.sidebar
             .update(cx, |sidebar, cx| sidebar.mark_all_read(cx));
@@ -7920,11 +7914,11 @@ impl MainWindow {
         // like a waited-on message, though it's a system note.
         let header = arrival.header_change
             && arrival.event.author_id != arrival.me
-            && channel::watches_header(&arrival.event.channel_id, cx);
+            && crate::settings::get(cx).watches_header(&arrival.event.channel_id);
         // Someone joining a channel the user watches for that (#2036).
         let joined = arrival.joined
             && arrival.event.author_id != arrival.me
-            && channel::watches_joins(&arrival.event.channel_id, cx);
+            && crate::settings::get(cx).watches_joins(&arrival.event.channel_id);
         let next = next || header || joined;
         // Every message from a VIP notifies, unless the channel is muted
         // (#1496).
@@ -9929,10 +9923,10 @@ impl Render for MainWindow {
                 cx.listener(|this, _, window, cx| this.go_history(1, window, cx)),
             )
             .on_action(cx.listener(|this, _: &PreviousChannel, window, cx| {
-                this.step_channel(Step::Previous, false, window, cx)
+                this.step_channel(Step::Previous, window, cx)
             }))
             .on_action(cx.listener(|this, _: &NextChannel, window, cx| {
-                this.step_channel(Step::Next, false, window, cx)
+                this.step_channel(Step::Next, window, cx)
             }))
             .on_action(cx.listener(|this, _: &PreviousUnreadChannel, window, cx| {
                 this.step_unread(Step::Previous, window, cx)

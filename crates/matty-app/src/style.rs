@@ -791,15 +791,10 @@ pub fn more_row(theme: &UiTheme) -> gpui_kit::Div {
 }
 
 /// Wraps `child` so hovering it shows `tip` (DESIGN.md §5: every icon-only
-/// button has a tooltip, with its shortcut when there is one). `id` must be
-/// unique within the window; the wrapper sizes to its child.
-pub fn tipped(
-    id: impl Into<ElementId>,
-    tip: impl Into<SharedString>,
-    child: impl IntoElement,
-) -> gpui_kit::Stateful<gpui_kit::Div> {
-    let tip: SharedString = tip.into();
-    tipped_when(true, id, tip, child)
+/// button has a tooltip, with its shortcut when there is one). The wrapper
+/// sizes to its child.
+pub fn tipped(tip: impl Into<SharedString>, child: impl IntoElement) -> gpui_kit::Div {
+    tipped_when(true, tip, child)
 }
 
 /// [`tipped`] whose tooltip is attached only while `show` is true. Pass
@@ -807,13 +802,11 @@ pub fn tipped(
 /// the tooltip does not linger over it.
 pub fn tipped_when(
     show: bool,
-    id: impl Into<ElementId>,
     tip: impl Into<SharedString>,
     child: impl IntoElement,
-) -> gpui_kit::Stateful<gpui_kit::Div> {
+) -> gpui_kit::Div {
     let tip: SharedString = tip.into();
     div()
-        .id(id)
         .flex()
         .flex_shrink_0()
         .when(show, |this| {

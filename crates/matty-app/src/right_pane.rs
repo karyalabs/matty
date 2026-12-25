@@ -1374,11 +1374,8 @@ impl PostHost for RightPaneView {
     type Event = RightPaneEvent;
     const PREFIX: &'static str = "thread";
     const VIEW: &'static str = "right-pane";
-    const NAME: &'static str = "pane";
     const COMPOSER: &'static str = "right-pane";
-    const FILE_RENAME: &'static str = "pane.file-rename";
     const UPLOADS: &'static str = UPLOAD_PREFIX;
-    const CHIPS: &'static str = "right-pane.upload";
     const EDIT_UPLOADS: &'static str = EDIT_UPLOAD_PREFIX;
     const COMMANDS: crate::slash::Place = crate::slash::Place::Thread;
 
@@ -3382,7 +3379,6 @@ impl RightPaneView {
                     .min_w_0()
                     .when(has_back, |row| {
                         row.child(style::tipped(
-                            "right-pane.back.tip",
                             back_label.clone(),
                             action("right-pane.back", back_label.clone(), LucideIcon::ArrowLeft)
                                 .ml(-theme.space(2.))
@@ -3424,7 +3420,6 @@ impl RightPaneView {
                             LucideIcon::SquareArrowUpRightExit,
                         );
                         row.child(style::tipped(
-                            id!("{id}.tip"),
                             tip,
                             action(id, label, icon).on_click(sends(open, cx)),
                         ))
@@ -3442,7 +3437,6 @@ impl RightPaneView {
                                 (t!("pane-expand"), LucideIcon::Maximize2)
                             };
                             row.child(style::tipped(
-                                "right-pane.expand.tip",
                                 actions::tooltip_text(
                                     &label,
                                     "Expand right pane", // i18n-ignore: a keymap row
@@ -3453,7 +3447,6 @@ impl RightPaneView {
                         },
                     )
                     .child(style::tipped(
-                        "right-pane.close.tip",
                         actions::tooltip_text(&t!("pane-close"), "Close right pane"),
                         action("right-pane.close", t!("pane-close"), LucideIcon::X)
                             .on_click(sends(RightPaneEvent::Close, cx)),
@@ -3616,7 +3609,7 @@ impl RightPaneView {
             profile.clone(),
         );
         let tag = post.tag.or(profile.tag);
-        let status = post_row::author_status(Self::PREFIX, post, cx);
+        let status = post_row::author_status(post, cx);
         if tag.is_none() && status.is_none() && post.ai_generated.is_none() {
             return Some(popover);
         }
@@ -5802,7 +5795,7 @@ impl RightPaneView {
             .on_click(move |_, _, cx| {
                 crate::saved_done::set_mentions(std::slice::from_ref(&post_id), !done, cx)
             });
-        style::tipped(id!("{id}.{}.done.tip", post.id), tip, button)
+        style::tipped(tip, button)
     }
 
     /// Recent, Handled and Later in Recent mentions (#1638), once something
@@ -5879,7 +5872,6 @@ impl RightPaneView {
                 };
                 let more = t!("pane-mentions-more");
                 row.child(style::tipped(
-                    "right-pane.mentions.more.tip",
                     more.clone(),
                     Button::new("right-pane.mentions.more")
                         .variant(ButtonVariant::Ghost)

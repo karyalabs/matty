@@ -8,7 +8,6 @@ chan-reaction-others = { $count ->
         [one] { $count } other
        *[other] { $count } others
     }
-chan-reaction-nobody = Nobody
 chan-list-and = { $rest } and { $last }
 chan-list-separator = {", "}
 chan-reacted-with = { $who } reacted with { $emoji }
@@ -278,7 +277,6 @@ chan-retry = Retry
 # Above the message box when several messages didn't send (#1882).
 chan-not-sent-count = { $count } messages not sent
 chan-retry-all = Retry all
-chan-start-of = This is the start of { $name }.
 chan-start-of-public = This is the start of { $name }. Any team member can join and read this channel.
 chan-start-of-private = This is the start of { $name }. Only invited members can see this private channel.
 chan-start-of-off-topic = This is the start of { $name }, a channel for non-work-related conversations.

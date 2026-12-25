@@ -7,7 +7,7 @@ use std::collections::HashMap;
 use serde::{Deserialize, de::DeserializeOwned};
 use serde_json::Value;
 
-use super::{Hello, RawEvent};
+use super::RawEvent;
 use crate::{
     capabilities::OldFormat,
     models::{
@@ -61,8 +61,6 @@ pub struct ThreadReadChanged {
 /// `typing` event, for example) are copied in.
 #[derive(Clone, Debug, PartialEq)]
 pub enum WsEvent {
-    /// `hello`.
-    Hello(Hello),
     /// `posted`.
     Posted(Box<Posted>),
     /// `post_edited`.
@@ -375,7 +373,6 @@ fn decode_known(raw: &RawEvent) -> Result<Option<WsEvent>, String> {
     let data = &raw.data;
     let b = &raw.broadcast;
     let event = match raw.event.as_str() {
-        "hello" => WsEvent::Hello(whole(data)?),
         "posted" => WsEvent::Posted(Box::new(Posted {
             post: required(data, "post")?,
             channel_type: text(data, "channel_type"),

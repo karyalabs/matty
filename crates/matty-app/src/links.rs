@@ -1708,7 +1708,7 @@ mod tests {
         cx.simulate_mouse_move(end, Some(gpui_kit::MouseButton::Left), Default::default());
         cx.simulate_mouse_up(end, gpui_kit::MouseButton::Left, Default::default());
         cx.update(|window, cx| window.draw(cx).clear(cx));
-        let copied = cx.update(crate::channel::selected_text);
+        let copied = cx.update(crate::ui::message::selection_copy_text);
         assert_eq!(copied.trim(), "Ship it after the review");
     }
 
@@ -1768,7 +1768,9 @@ mod tests {
                 });
             }
             cx.update(|window, cx| window.draw(cx).clear(cx));
-            cx.update(crate::channel::selected_text).trim().to_string()
+            cx.update(crate::ui::message::selection_copy_text)
+                .trim()
+                .to_string()
         };
         let x = body.left() + px(20.);
         assert_eq!(triple_click(point(x, body.top() + px(6.))), "First line");

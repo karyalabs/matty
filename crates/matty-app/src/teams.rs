@@ -774,12 +774,7 @@ impl TeamsModel {
     /// The team tabs under the header (spec §7), or `None` with one team.
     /// `width` is the row's width: tabs that do not fit go under More, and
     /// the current team always keeps a tab.
-    pub fn team_tabs(
-        &mut self,
-        this: &Entity<Self>,
-        width: f32,
-        cx: &mut Context<Self>,
-    ) -> Option<AnyElement> {
+    pub fn team_tabs(&mut self, width: f32, cx: &mut Context<Self>) -> Option<AnyElement> {
         use crate::ui::tabs::{Tab, Tabs, TabsSize, TabsVariant};
         if self.teams.len() < 2 {
             if !self.hidden.is_empty() {
@@ -810,7 +805,7 @@ impl TeamsModel {
             .px(theme.space(2.))
             .border_color(theme.colors.sidebar_border)
             .on_change({
-                let this = this.downgrade();
+                let this = cx.weak_entity();
                 move |id, _, cx| {
                     let id = id.clone();
                     this.update(cx, |this, cx| this.select(id, cx)).ok();
@@ -827,7 +822,7 @@ impl TeamsModel {
             )
             .aria_label(team.label())
             .on_secondary_click({
-                let this = this.downgrade();
+                let this = cx.weak_entity();
                 let team = team.clone();
                 move |event, window, cx| {
                     // The tab takes focus on any press after this handler
@@ -860,9 +855,8 @@ impl TeamsModel {
         let end = if hidden.is_empty() && !may_join(&self.teams) {
             div().into_any_element()
         } else if hidden.is_empty() {
-            let this = this.downgrade();
+            let this = cx.weak_entity();
             style::tipped(
-                "sidebar.team-join.tip",
                 t!("teams-join-short"),
                 crate::ui::button::Button::new("sidebar.team-join")
                     .variant(ButtonVariant::Sidebar)

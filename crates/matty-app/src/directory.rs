@@ -14,7 +14,7 @@ use crate::profile::UserProfile;
 use crate::right_pane::list_for;
 use crate::style::{
     self, TypeStyleExt as _, actions_row, cancel, col, ghost, glyph, id, link_sm, metrics,
-    muted_icon, one_line, outline, outline_sm, primary, scaled,
+    muted_icon, one_line, outline, outline_sm, primary, primary_sm, scaled,
 };
 use crate::t;
 use crate::ui::{
@@ -2706,10 +2706,7 @@ impl JoinTeamView {
                     })),
             )
             .child(
-                Button::new(id!("join-team.{id}.join"))
-                    .variant(ButtonVariant::Default)
-                    .size(ButtonSize::Sm)
-                    .label(t!("teams-join-button"))
+                primary_sm(id!("join-team.{id}.join"), t!("teams-join-button"))
                     .aria_label(t!("teams-join-team", team = team.name.to_string()))
                     .w(theme.space(16.))
                     .on_click(cx.listener(move |this, _, window, cx| {

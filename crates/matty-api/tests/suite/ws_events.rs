@@ -30,6 +30,7 @@ fn every_fixture_decodes_to_its_variant() {
     for name in names {
         let variant: String = match name.as_str() {
             "preference_changed" => "PreferencesChanged".into(),
+            "hello" => "Unknown".into(),
             _ => name
                 .split('_')
                 .map(|word| word[..1].to_uppercase() + &word[1..])

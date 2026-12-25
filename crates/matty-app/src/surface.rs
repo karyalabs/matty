@@ -841,17 +841,11 @@ pub(crate) trait PostHost:
     const PREFIX: &'static str;
     /// The start of the ids of what the view draws around its posts.
     const VIEW: &'static str;
-    /// The start of the ids of its find bar and of its questions before a
-    /// send.
-    const NAME: &'static str;
-    /// The id of the dialog that renames a tray file.
-    const FILE_RENAME: &'static str;
     /// What the ids of the composer's parts start with.
     const COMPOSER: &'static str;
     /// What the ids of the tray's uploads and their chips start with, and
     /// those of the edit box's uploads.
     const UPLOADS: &'static str;
-    const CHIPS: &'static str;
     const EDIT_UPLOADS: &'static str;
     /// Where its slash commands run.
     const COMMANDS: Place;
@@ -1468,7 +1462,7 @@ pub(crate) trait PostHost:
         cx: &mut Context<Self>,
     ) -> Option<String> {
         let body = self.shown_post(id)?.body.clone();
-        let mut selected = channel::selected_text(window, cx);
+        let mut selected = crate::ui::message::selection_copy_text(window, cx);
         if selected.trim().is_empty() {
             selected = std::mem::take(&mut self.menu_selection);
         }
@@ -1478,7 +1472,17 @@ pub(crate) trait PostHost:
     /// Undo send (#1489): the taken-back message goes back into the
     /// composer, ahead of anything typed since.
     fn put_back(&mut self, text: &str, window: &mut Window, cx: &mut Context<Self>) {
-        channel::put_back_into(&self.composer, text, window, cx);
+        self.composer.update(cx, |composer, cx| {
+            let typed = composer.value(cx).to_string();
+            let text = if typed.trim().is_empty() {
+                text.to_string()
+            } else {
+                format!("{text}\n\n{typed}")
+            };
+            composer.set_selection(0..typed.len(), cx);
+            composer.insert(text, window, cx);
+            composer.focus(window, cx);
+        });
     }
 
     /// Puts text at the caret and focuses the composer.
@@ -2098,7 +2102,7 @@ pub(crate) trait PostHost:
         let renamable = self.tray.renamable(&upload.id);
         upload
             .chip(
-                Self::CHIPS,
+                Self::UPLOADS,
                 // The chip has a click of its own, so these stop here.
                 cx.listener(move |this, _, window, cx| {
                     cx.stop_propagation();
@@ -2920,7 +2924,6 @@ pub(crate) trait PostHost:
             cx,
         );
         let send = style::tipped(
-            id!("{}.send.tip", Self::COMPOSER),
             actions::send_tooltip(&label, send_on),
             Button::new(id!("{}.send", Self::COMPOSER))
                 .variant(ButtonVariant::Default)
@@ -3097,7 +3100,7 @@ pub(crate) trait PostHost:
             || self.private_link_check.is_open()
             || self.ticks.is_open()
             || self.delete.is_open()
-            || self.file_rename.read(cx).handle().is_open()
+            || self.file_rename.read(cx).handle.is_open()
             || self.reply_editor.read(cx).handle.is_open()
             || self.schedule_dialog.read(cx).is_open()
             || self.remind_dialog.read(cx).is_open()
@@ -3113,9 +3116,9 @@ pub(crate) trait PostHost:
             }
         };
         let (name, detail) = self.guard_question(cx).unwrap_or_default();
-        let file_rename = self.file_rename.read(cx).handle().clone();
+        let file_rename = self.file_rename.read(cx).handle.clone();
         let rename_popup = dialog_popup(
-            id!("{}.popup", Self::FILE_RENAME),
+            id!("{}.file-rename.popup", Self::VIEW),
             t!("file-rename-title"),
             cx,
         )
@@ -3127,7 +3130,7 @@ pub(crate) trait PostHost:
             cx,
         )
         .child(self.reply_editor.clone());
-        let asks = |ask: &str| SharedString::from(format!("{}.{ask}", Self::NAME));
+        let asks = |ask: &str| SharedString::from(format!("{}.{ask}", Self::VIEW));
         [
             self.link_check
                 .dialog(
@@ -3222,7 +3225,7 @@ pub(crate) trait PostHost:
                 held(Self::send_past_private_link),
             )
             .into_any_element(),
-            dialog(Self::FILE_RENAME, &file_rename, rename_popup, window, cx).into_any_element(),
+            dialog(asks("file-rename"), &file_rename, rename_popup, window, cx).into_any_element(),
             dialog(
                 "saved-replies.editor",
                 &reply_editor,
@@ -3298,11 +3301,7 @@ pub(crate) trait PostHost:
         }
         let quotes = format!("{}\n\n", quotes.join("\n\n"));
         let existing = self.composer.read(cx).value(cx).to_string();
-        let lead = match existing.as_str() {
-            text if text.trim().is_empty() || text.ends_with("\n\n") => "",
-            text if text.ends_with('\n') => "\n",
-            _ => "\n\n",
-        };
+        let lead = channel::blank_line_after(&existing);
         // Cut short, a quote would misquote: say so and keep the draft.
         // The server counts characters, not bytes.
         let length = existing.chars().count() + lead.chars().count() + quotes.chars().count();

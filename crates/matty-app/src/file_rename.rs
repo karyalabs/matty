@@ -64,7 +64,7 @@ pub fn renamed(old: &str, typed: &str) -> Option<String> {
 /// The rename dialog's body; its host wraps it in `dialog`.
 pub struct FileRename {
     input: Entity<InputState>,
-    handle: DialogHandle,
+    pub(crate) handle: DialogHandle,
     file: Option<(SharedString, SharedString)>,
     /// Where the file is among the tray's files, and how many there are.
     place: (usize, usize),
@@ -87,11 +87,6 @@ impl FileRename {
             focus_input: false,
             _subscription: subscription,
         }
-    }
-
-    /// The dialog's open state, for the host's `dialog` wrapper.
-    pub fn handle(&self) -> &DialogHandle {
-        &self.handle
     }
 
     /// Opens the dialog on the tray file `id`, now called `name`.

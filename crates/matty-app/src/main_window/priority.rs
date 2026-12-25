@@ -62,7 +62,7 @@ impl MainWindow {
         let due = self.persistent.due(jiff::Timestamp::now().as_millisecond());
         for notification in due {
             let sidebar = self.sidebar.read(cx);
-            let read = sidebar.has_row(&notification.channel_id)
+            let read = sidebar.model().row(&notification.channel_id).is_some()
                 && !sidebar.is_unread(&notification.channel_id);
             if read {
                 self.persistent.stop_channel(&notification.channel_id);

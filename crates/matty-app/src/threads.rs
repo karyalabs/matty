@@ -1153,7 +1153,6 @@ impl ThreadsView {
                                     .aria_label(label.clone())
                                     .px(theme.space(2.5))
                                     .child(style::tipped(
-                                        "threads.filter.unread.tip",
                                         label,
                                         t!("threads-filter-unread-count", count = unread),
                                     ))
@@ -1179,7 +1178,6 @@ impl ThreadsView {
                     None => t!("threads-mark-all-read"),
                 };
                 let button = style::tipped(
-                    "threads.mark-all-read.tip",
                     label.clone(),
                     Button::new("threads.mark-all-read")
                         .variant(ButtonVariant::Ghost)
@@ -1444,7 +1442,6 @@ impl ThreadsView {
                 .map(|(day, date, time)| {
                     t!("threads-snoozed-until", day = day, date = date, time = time)
                 });
-        let id_for_waiting = id.clone();
         let waiting = crate::nudges::due(id.as_ref(), cx).map(|due_ms| {
             if due_ms <= now.timestamp().as_millisecond() {
                 t!("nudge-marker-due")
@@ -1645,7 +1642,6 @@ impl ThreadsView {
                             // message shows it.
                             .children(waiting.map(|tip| {
                                 style::tipped(
-                                    id!("threads.{id_for_waiting}.waiting"),
                                     tip,
                                     style::row(&theme, 1.)
                                         .muted(&theme)

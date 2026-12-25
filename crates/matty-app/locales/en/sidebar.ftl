@@ -46,7 +46,6 @@ sidebar-sort = Sort
 sidebar-sort-alpha = Alphabetically
 sidebar-sort-recent = Recent activity
 sidebar-sort-manual = Manually
-sidebar-team-menu = Team menu
 sidebar-new = New
 sidebar-new-label = New…
 # Close on the sidebar when it slides in as a narrow window's drawer.

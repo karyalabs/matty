@@ -501,11 +501,9 @@ pub(crate) fn apply(
             tracing::warn!(event = %raw.event, %error, "could not decode an event");
             dirty.resync = true;
         }
-        // Not cached, or nothing to do yet: the hello is the WebSocket
-        // client's, roles and new accounts load lazily, and scheme changes
-        // come with their feature.
-        WsEvent::Hello(_)
-        | WsEvent::NewUser { .. }
+        // Not cached, or nothing to do yet: roles and new accounts load
+        // lazily, and scheme changes come with their feature.
+        WsEvent::NewUser { .. }
         | WsEvent::UserRoleUpdated { .. }
         | WsEvent::ChannelSchemeUpdated { .. }
         | WsEvent::Unknown(_) => {}

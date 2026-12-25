@@ -134,21 +134,21 @@ impl AuthorTag {
 /// The small BOT or GUEST tag after a name.
 pub fn author_tag(tag: AuthorTag, cx: &App) -> AnyElement {
     if tag == AuthorTag::Remote {
-        return mark("author.remote", LucideIcon::Blend, tag.label(), cx);
+        return mark(LucideIcon::Blend, tag.label(), cx);
     }
     tag_chip(tag.label(), cx).into_any_element()
 }
 
 /// A small icon after a name that says `tip` when hovered.
-fn mark(id: &'static str, icon: LucideIcon, tip: SharedString, cx: &App) -> AnyElement {
+fn mark(icon: LucideIcon, tip: SharedString, cx: &App) -> AnyElement {
     let icon = muted_icon(icon, metrics::ICON_SMALL, UiTheme::read(cx));
-    style::tipped(id, tip, icon).into_any_element()
+    style::tipped(tip, icon).into_any_element()
 }
 
 /// The mark after the name on a post an AI agent wrote, with `tooltip`
 /// saying so, as Mattermost's sparkle does.
 pub fn ai_mark(tooltip: SharedString, cx: &App) -> AnyElement {
-    mark("author.ai-generated", LucideIcon::Sparkles, tooltip, cx)
+    mark(LucideIcon::Sparkles, tooltip, cx)
 }
 
 /// The mark beside a person's name when the user keeps a private note
@@ -158,7 +158,7 @@ pub fn ai_mark(tooltip: SharedString, cx: &App) -> AnyElement {
 pub fn note_mark(user_id: &str, cx: &App) -> Option<AnyElement> {
     let note = user_notes::note(user_id, cx).filter(|note| !note.trim().is_empty())?;
     let tip = t!("profile-note-mark", note = note);
-    Some(mark("author.note", LucideIcon::StickyNote, tip, cx))
+    Some(mark(LucideIcon::StickyNote, tip, cx))
 }
 
 fn tag_chip(label: SharedString, cx: &App) -> Div {
@@ -606,7 +606,6 @@ fn copy_button(
     };
     let key = id.clone();
     style::tipped(
-        SharedString::from(format!("{id}.tip")),
         tip,
         ghost_icon(ElementId::Name(id), label)
             .on_click(move |_, window, cx| {

@@ -458,7 +458,6 @@ impl Render for SettingsView {
             .p(theme.space(3.))
             .children(compact.then(|| {
                 style::tipped(
-                    "settings.sections.tip",
                     t!("prefs-sections"),
                     Button::new("settings.sections")
                         .aria_label(t!("prefs-sections"))

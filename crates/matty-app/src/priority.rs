@@ -466,7 +466,7 @@ pub fn ack_bar(
     Some(
         row(&theme, 2.)
             .pt(theme.space(1.5))
-            .child(style::tipped(id!("post.{post_id}.ack.tip"), tip, button))
+            .child(style::tipped(tip, button))
             .children(people)
             .when(!shown.waiting.is_empty(), |bar| {
                 bar.child(one_line(waiting_text(&shown.waiting)).muted(&theme))
@@ -542,7 +542,6 @@ pub fn composer_button(
     };
     Some(
         style::tipped(
-            id!("{id}.tip"),
             t!("priority-heading"),
             ghost_icon(id, t!("priority-heading"))
                 .child(glyph(

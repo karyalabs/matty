@@ -212,7 +212,7 @@ fn the_keyboard_walk_skips_hidden_rows(cx: &mut TestAppContext) {
     let next = |view: &Entity<MainWindow>, cx: &mut VisualTestContext| {
         view.update_in(cx, |this, window, cx| {
             let walked = this.unread_destination(Step::Next, cx);
-            this.step_channel(Step::Next, false, window, cx);
+            this.step_channel(Step::Next, window, cx);
             (
                 format!("{walked:?}"),
                 this.shown_channel(cx).unwrap().to_string(),

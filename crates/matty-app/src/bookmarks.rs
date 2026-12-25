@@ -859,7 +859,6 @@ impl BookmarksBar {
             Target::File { .. } => t!("bookmark-file-label", name = bookmark.name.to_string()),
         };
         style::tipped(
-            id!("bookmark.{}.tip", bookmark.id),
             tip,
             div()
                 .debug_selector({
@@ -986,7 +985,6 @@ impl Render for BookmarksBar {
                         }
                     });
                 bar.child(style::tipped(
-                    "bookmarks.add.tip",
                     t!("bookmark-add-title"),
                     div().debug_selector(|| "bookmarks-add".into()).child(add),
                 ))
@@ -994,7 +992,6 @@ impl Render for BookmarksBar {
             .child(div().flex_1())
             .when(!empty, |bar| {
                 bar.child(style::tipped(
-                    "bookmarks.more.tip",
                     t!("bookmark-actions"),
                     style::options_menu(
                         &self.more,
