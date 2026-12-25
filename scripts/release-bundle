@@ -21,22 +21,21 @@ cd "$root"
 export MACOSX_DEPLOYMENT_TARGET="${MACOSX_DEPLOYMENT_TARGET:-13.0}"
 features="${MATTY_FEATURES-runtime_shaders}"
 
-# Prints the binary for one target, building it unless one was passed in.
-slice() {
-	local target="$1" prebuilt="$2"
-	if [[ -z "$prebuilt" ]]; then
-		local args=(build --release --locked -p matty --target "$target")
-		[[ -z "$features" ]] || args+=(--features "$features")
-		# `set -e` does not reach into the `$(slice ...)` below, so without
-		# the exit a failed build would bundle the binary of an older one.
-		cargo "${args[@]}" >&2 || exit 1
-		prebuilt="target/$target/release/matty"
-	fi
-	[[ -x "$prebuilt" ]] || { echo "no binary at $prebuilt" >&2; exit 1; }
-	echo "$prebuilt"
-}
-arm64="$(slice aarch64-apple-darwin "${MATTY_BIN_AARCH64:-}")"
-x86_64="$(slice x86_64-apple-darwin "${MATTY_BIN_X86_64:-}")"
+# One cargo run for every slice it has to build. The last crates of a slice
+# build one at a time, so two slices together take about as long as one.
+arm64="${MATTY_BIN_AARCH64:-target/aarch64-apple-darwin/release/matty}"
+x86_64="${MATTY_BIN_X86_64:-target/x86_64-apple-darwin/release/matty}"
+targets=()
+[[ -n "${MATTY_BIN_AARCH64:-}" ]] || targets+=(--target aarch64-apple-darwin)
+[[ -n "${MATTY_BIN_X86_64:-}" ]] || targets+=(--target x86_64-apple-darwin)
+if ((${#targets[@]})); then
+	args=(build --release --locked -p matty "${targets[@]}")
+	[[ -z "$features" ]] || args+=(--features "$features")
+	cargo "${args[@]}" >&2
+fi
+for binary in "$arm64" "$x86_64"; do
+	[[ -x "$binary" ]] || { echo "no binary at $binary" >&2; exit 1; }
+done
 
 dist="target/dist"
 mkdir -p "$dist"
