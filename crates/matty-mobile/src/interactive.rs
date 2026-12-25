@@ -100,6 +100,8 @@ pub struct Interactive {
 /// The form on screen.
 struct Open {
     number: u32,
+    /// The channel it was opened from, and its team.
+    place: (String, String),
     request: OpenDialogRequest,
     /// What the user filled in on the steps before this one, which goes along
     /// with each step.
@@ -135,6 +137,11 @@ impl Interactive {
     pub fn press(&mut self, post_id: &str, action_id: &str, channel: &str, team: &str) {
         self.waiting
             .push((post_id.to_owned(), action_id.to_owned()));
+        self.at(channel, team);
+    }
+
+    /// Notes where the user is, for the form that opens next.
+    pub fn at(&mut self, channel: &str, team: &str) {
         self.place = (channel.to_owned(), team.to_owned());
     }
 
@@ -187,14 +194,20 @@ impl Interactive {
     /// one hears that it was closed, if it wants to.
     pub fn open(&mut self, request: OpenDialogRequest) -> Option<Command> {
         let closed = self.close(self.last_number);
-        self.show(request, HashMap::new());
+        self.show(request, HashMap::new(), self.place.clone());
         closed
     }
 
-    fn show(&mut self, request: OpenDialogRequest, carried: HashMap<String, Value>) {
+    fn show(
+        &mut self,
+        request: OpenDialogRequest,
+        carried: HashMap<String, Value>,
+        place: (String, String),
+    ) {
         self.last_number += 1;
         self.open = Some(Open {
             number: self.last_number,
+            place,
             request,
             carried,
             sent: HashMap::new(),
@@ -232,7 +245,6 @@ impl Interactive {
 
     /// Sends the form, or says what is wrong with it.
     pub fn send(&mut self, number: u32, filled: &[Filled]) -> Result<Command, Vec<FormProblem>> {
-        let place = self.place.clone();
         let Some(open) = self.open_as(number).filter(|open| open.waits.is_none()) else {
             return Err(Vec::new());
         };
@@ -250,12 +262,11 @@ impl Interactive {
         open.waits = Some(Waits::Sent);
         let mut all = open.carried.clone();
         all.extend(open.sent.clone());
-        Ok(open.submit(place, all, false, false))
+        Ok(open.submit(all, false, false))
     }
 
     /// Tells the integration that a field changed, if it wants to know.
     pub fn changed(&mut self, number: u32, name: String, filled: &[Filled]) -> Option<Command> {
-        let place = self.place.clone();
         let open = self.open_as(number).filter(|open| open.waits.is_none())?;
         let dialog = &open.request.dialog;
         let refreshes = fields(dialog).any(|element| element.name == name && element.refresh);
@@ -266,7 +277,7 @@ impl Interactive {
         all.extend(submission(dialog, filled));
         all.insert("selected_field".to_owned(), Value::String(name));
         open.waits = Some(Waits::Changed);
-        Some(open.submit(place, all, false, true))
+        Some(open.submit(all, false, true))
     }
 
     /// Asks the integration for a menu's choices.
@@ -277,8 +288,9 @@ impl Interactive {
         query: String,
         filled: &[Filled],
     ) -> Option<Command> {
-        let (channel_id, team_id) = self.place.clone();
-        let dialog = &self.open_as(number)?.request.dialog;
+        let open = self.open_as(number)?;
+        let (channel_id, team_id) = open.place.clone();
+        let dialog = &open.request.dialog;
         let element = fields(dialog).find(|element| element.name == field)?;
         let (callback_id, state) = (dialog.callback_id.clone(), dialog.state.clone());
         let mut values = submission(dialog, filled);
@@ -309,11 +321,10 @@ impl Interactive {
 
     /// Closes the form, and tells its integration if it wants to know.
     pub fn close(&mut self, number: u32) -> Option<Command> {
-        let place = self.place.clone();
         self.open_as(number)?;
         let open = self.open.take()?;
         let wants = open.request.dialog.notify_on_cancel;
-        wants.then(|| open.submit(place, HashMap::new(), true, false))
+        wants.then(|| open.submit(HashMap::new(), true, false))
     }
 
     /// The number of the open form, when it is the one that `asked`.
@@ -336,7 +347,8 @@ impl Interactive {
                 dialog: form.clone(),
                 ..open.request.clone()
             };
-            self.show(request, carried);
+            let place = open.place.clone();
+            self.show(request, carried, place);
             return Some(Answer::Next);
         }
         if waited == Waits::Sent && answer.accepted() {
@@ -380,11 +392,11 @@ impl Interactive {
 impl Open {
     fn submit(
         &self,
-        (channel_id, team_id): (String, String),
         submission: HashMap<String, Value>,
         cancelled: bool,
         refresh: bool,
     ) -> Command {
+        let (channel_id, team_id) = self.place.clone();
         let dialog = &self.request.dialog;
         let url = if refresh {
             &dialog.source_url

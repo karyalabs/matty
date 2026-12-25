@@ -81,6 +81,15 @@ class MattyCore extends ChangeNotifier {
   /// Tells the secret of a token just made.
   final tokenCreated = StreamController<String>.broadcast();
 
+  /// Which of the app's tabs shows.
+  int tab = 0;
+  static const youTab = 3;
+
+  void showTab(int index) {
+    tab = index;
+    notifyListeners();
+  }
+
   Me? me;
   List<TeamTab> teams = const [];
   String teamId = '';
@@ -152,6 +161,9 @@ class MattyCore extends ChangeNotifier {
 
   /// The user's password was changed.
   final passwordChanged = StreamController<void>.broadcast();
+
+  /// What the server says about slash commands.
+  final commands = StreamController<CoreEvent>.broadcast();
 
   /// Where links into Matty lead.
   final linked = StreamController<CoreEvent_Linked>.broadcast();
@@ -404,6 +416,7 @@ class MattyCore extends ChangeNotifier {
     acting.clear();
     picked.clear();
     form = null;
+    tab = 0;
     me = null;
     teams = const [];
     teamId = '';
@@ -553,6 +566,8 @@ class MattyCore extends ChangeNotifier {
         event.done ? form = null : formProblems.add(event.problems);
       case CoreEvent_FormChoices():
         _choices.add(event);
+      case CoreEvent_Commands() || CoreEvent_CommandRan():
+        commands.add(event);
       case CoreEvent_Linked():
         linked.add(event);
       case CoreEvent_InThread():
@@ -918,6 +933,7 @@ class MattyCore extends ChangeNotifier {
     tokenCreated.close();
     notShown.close();
     linked.close();
+    commands.close();
     // Not [places]: the conversations close after this and still leave it.
     super.dispose();
   }
