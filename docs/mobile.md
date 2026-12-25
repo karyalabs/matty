@@ -119,7 +119,8 @@ exception.
 
 **You never build Rust yourself.** Flutter runs `apps/mobile/hook/build.dart`
 before each build. It compiles `crates/matty-mobile` for the phone and puts the
-library in the app. There is no CocoaPods or Gradle setup for it.
+library in the app. There is no CocoaPods or Gradle setup for it. What it
+compiled is in `apps/mobile/.dart_tool/rust`, which `flutter clean` deletes.
 
 ## Signing in
 
@@ -198,6 +199,14 @@ analyze`, and `flutter test` over the real Rust library. The tests run on a
 machine of their own, beside the rest. It also signs in to a
 real Mattermost server, reads a channel, writes in it and changes the user's
 status and name (`a_real_server` in `src/tests/signing_in.rs`).
+
+The same workflow builds both apps, each on a machine of its own:
+`scripts/mobile build android` on Linux and `scripts/mobile build iphone` on a
+Mac. Run the same commands to see on your computer what CI sees. They make
+debug builds, the iPhone's for the simulator: that compiles all the code and
+every plugin quickly and needs no signing. They do not open the app, and do
+not cover what only a release does, such as shrinking the Android app or
+signing.
 
 ## Later
 

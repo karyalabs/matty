@@ -11,9 +11,7 @@ void main(List<String> args) async {
       // One folder for every phone and for the tests, so they share what they
       // can, and at a fixed place, so CI can cache it (mobile.yml).
       extraCargoEnvironmentVariables: {
-        'CARGO_TARGET_DIR': input.packageRoot
-            .resolve('.dart_tool/rust')
-            .toFilePath(),
+        'CARGO_TARGET_DIR': input.packageRoot.resolve('.dart_tool/rust').toFilePath(),
       },
       buildMode: input.config.linkingEnabled
           ? FlutterRustBridgeBuildMode.release

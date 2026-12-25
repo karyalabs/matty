@@ -71,6 +71,7 @@ jobs:
   # given up when none is free in about 15 minutes. It is not a required check,
   # and it stays off our own Mac, which the required one needs.
   build:
+    name: build (${{ matrix.app }})
     runs-on: ${{ matrix.machine }}
     timeout-minutes: 40
     strategy:
