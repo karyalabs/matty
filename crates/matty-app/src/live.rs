@@ -1811,7 +1811,10 @@ impl Live {
             self.view.shown_unread = unread;
             self.view.shown = None;
         }
-        self.ask_images(&model.posts);
+        // The channel opens at its "New messages" line, or else at the end.
+        let line = model.first_unread.unwrap_or(model.posts.len());
+        let (read, new) = model.posts.split_at(line.min(model.posts.len()));
+        self.ask_images(new.iter().chain(read.iter().rev()));
         let update = self
             .view
             .shown
@@ -2163,20 +2166,21 @@ impl Live {
     /// the server's thumbnail is about 120 pixels and blurs when drawn that
     /// big.
     ///
-    /// The newest posts ask first: they are the ones on screen, and a long
-    /// page's older images would otherwise hold theirs up (#622).
-    fn ask_images<'a>(
-        &mut self,
-        posts: impl IntoIterator<Item = &'a Post, IntoIter: DoubleEndedIterator + Clone>,
-    ) {
-        let posts = posts.into_iter();
-        for file in posts.clone().rev().flat_map(files_of) {
+    /// `posts` come with the ones on screen first: their images come in
+    /// that order, and a long page's others would otherwise hold them up
+    /// (#622).
+    fn ask_images<'a>(&mut self, posts: impl Iterator<Item = &'a Post> + Clone) {
+        let mut files = Vec::new();
+        for file in posts.clone().flat_map(files_of) {
             if attachments::is_image(&file.name) && self.asked_previews.insert(file.id.to_string())
             {
                 // A list of files makes do with the preview.
                 self.asked_thumbnails.insert(file.id.to_string());
-                self.load_image(&file.id, tile_size(&file.name));
+                files.push((file.id.to_string(), tile_size(&file.name)));
             }
+        }
+        if !files.is_empty() {
+            self.send(Command::LoadImages { files });
         }
         for image in posts.flat_map(|post| &post.embeds).flat_map(Embed::images) {
             self.remote_images.want(&image.url);
@@ -3752,7 +3756,7 @@ impl Live {
         }
         self.fill_posts(std::slice::from_mut(&mut model.root));
         self.fill_posts(&mut model.replies);
-        self.ask_images(std::iter::once(&model.root).chain(&model.replies));
+        self.ask_images(model.replies.iter().rev().chain([&model.root]));
         Some(model)
     }
 
@@ -10410,6 +10414,7 @@ pub(crate) mod tests {
             .iter()
             .filter_map(|command| match command {
                 Command::LoadImage { size, .. } => Some(*size),
+                Command::LoadImages { files } => files.first().map(|(_, size)| *size),
                 _ => None,
             })
             .collect();
@@ -10583,6 +10588,40 @@ pub(crate) mod tests {
             ..Default::default()
         });
         post
+    }
+
+    /// The channel opens at its "New messages" line, or else at the end,
+    /// and the images there come before the rest of the page.
+    #[test]
+    fn a_channel_asks_for_the_images_where_it_opens_first() {
+        let post = |n: i64| {
+            let mut post = with_file("menu.png");
+            post.id = format!("p{n}");
+            post.user_id = "bob".into();
+            post.create_at = n * 10;
+            post.metadata.files[0].id = format!("f{n}");
+            post
+        };
+        let asked = |unread: bool| {
+            let mut live = live();
+            live.open(ChannelRow::new("c1", "town", ChannelKind::Public));
+            if unread {
+                live.view.unread_since = Some(25);
+            }
+            live.apply(&change::posts("c1", (1..=5).map(post).collect::<Vec<_>>()));
+            // Nothing is asked for twice.
+            live.apply(&change::posts("c1", (0..=5).map(post).collect::<Vec<_>>()));
+            let sent = live.sent.borrow();
+            let files = sent.iter().filter_map(|command| match command {
+                Command::LoadImages { files } => Some(files.iter().map(|(id, _)| id.clone())),
+                _ => None,
+            });
+            files
+                .map(|files| files.collect::<Vec<_>>().join(" "))
+                .collect::<Vec<_>>()
+        };
+        assert_eq!(asked(false), ["f5 f4 f3 f2 f1", "f0"]);
+        assert_eq!(asked(true), ["f3 f4 f5 f2 f1", "f0"]);
     }
 
     #[test]

@@ -28,6 +28,7 @@ pub mod ephemeral;
 mod events;
 pub mod forward;
 pub mod groups;
+mod images;
 pub mod invites;
 pub mod io;
 pub mod joins;

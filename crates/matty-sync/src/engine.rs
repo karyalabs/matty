@@ -30,6 +30,7 @@ use crate::change::{
 };
 use crate::commands::{self, Write};
 use crate::events::{self, Fetch};
+use crate::images::ImageQueue;
 use crate::load::{self, Loaded};
 use crate::outbox;
 use crate::presence::StatusBatcher;
@@ -528,6 +529,13 @@ pub enum Command {
         /// Which rendition.
         size: ImageSize,
     },
+    /// The same for the pictures of a page of posts, each file with its
+    /// rendition, the one to show first at the front. They come a few at a
+    /// time, before those of a page asked for earlier.
+    LoadImages {
+        /// The files.
+        files: Vec<(String, ImageSize)>,
+    },
     /// Asks the server for a link's Open Graph data, for the preview while
     /// composing (#188); [`ChangeSet::LinkPreview`] answers, at once when
     /// the link was asked about before.
@@ -945,6 +953,8 @@ pub(crate) struct Engine {
     floors: HashMap<String, i64>,
     /// Thumbnails on their way from the server.
     fetching: BTreeSet<String>,
+    /// The pictures of pages of posts, which take turns.
+    images: ImageQueue,
     /// Muted channels whose unread posts were fetched to explain their
     /// mentions, by read time and count (see [`muted::to_fetch`]).
     muted_tried: HashSet<(String, i64, i64)>,
@@ -1006,6 +1016,7 @@ impl Engine {
             media: None,
             touched_media: Vec::new(),
             fetching: BTreeSet::new(),
+            images: ImageQueue::default(),
             muted_tried: HashSet::new(),
             muted_posts: HashMap::new(),
             link_previews: HashMap::new(),
@@ -1161,6 +1172,7 @@ impl Engine {
         let mut link_previews = Vec::new();
         let mut gif_search = None;
         let mut pages = Vec::new();
+        let mut image_pages = Vec::new();
         let mut downloads = Vec::new();
         let mut fetches = Vec::new();
         let mut sends = Vec::new();
@@ -1221,6 +1233,7 @@ impl Engine {
                         }
                     });
                     self.early_stats.clear();
+                    self.images.free_places();
                     self.session = Some(Session {
                         client,
                         user_id: String::new(),
@@ -1976,6 +1989,7 @@ impl Engine {
                 Command::LoadImage { file_id, size } => {
                     images.push((file_id, size));
                 }
+                Command::LoadImages { files } => image_pages.push(files),
                 Command::LoadRemoteImage { url } => {
                     remote_images.push((url, false));
                 }
@@ -2402,6 +2416,9 @@ impl Engine {
         for (channel_id, page) in pages {
             self.load_page(channel_id, page, dirty);
         }
+        for files in image_pages {
+            self.queue_images(files, dirty);
+        }
         for (file_id, size) in images {
             self.image(file_id, size, dirty);
         }
@@ -2786,14 +2803,7 @@ impl Engine {
     /// Answers from the media cache, or fetches the image; it comes back
     /// as [`Loaded::Image`].
     fn image(&mut self, file_id: String, size: ImageSize, dirty: &mut Dirty) {
-        let key = image_key(&file_id, size);
-        if let Some(cached) = self.cached_media(&key) {
-            dirty.direct.push(ChangeSet::Image {
-                file_id,
-                size,
-                bytes: cached.bytes.into(),
-                content_type: cached.content_type,
-            });
+        if self.cached_image(&file_id, size, dirty) {
             return;
         }
         let Some(session) = self.session.as_mut() else {
@@ -2805,10 +2815,58 @@ impl Engine {
                 .push(WaitingImage::File(file_id, size));
             return;
         }
-        if !self.fetching.insert(key) {
-            return;
-        }
         let client = session.client.clone();
+        // One that waits its turn goes now.
+        if self.fetching.insert(image_key(&file_id, size)) || self.images.take(&file_id, size) {
+            self.fetch_image(client, file_id, size);
+        }
+    }
+
+    /// Answers a page's pictures from the media cache and queues the rest,
+    /// which come as [`Self::image`]'s do. Before the account has loaded
+    /// they wait for it.
+    fn queue_images(&mut self, files: Vec<(String, ImageSize)>, dirty: &mut Dirty) {
+        let mut missing = Vec::new();
+        for (file_id, size) in files {
+            if !self.cached_image(&file_id, size, dirty)
+                && self.session.is_some()
+                && self.fetching.insert(image_key(&file_id, size))
+            {
+                missing.push((file_id, size));
+            }
+        }
+        self.images.push(missing);
+        self.start_images();
+    }
+
+    /// Fetches the pictures whose turn it is.
+    fn start_images(&mut self) {
+        let Some((client, _)) = self.signed_in() else {
+            return;
+        };
+        while let Some((file_id, size)) = self.images.next() {
+            self.fetch_image(client.clone(), file_id, size);
+        }
+        if let Some(wait) = self.images.watch() {
+            send_after(&self.loaded, wait, Loaded::ImagesStalled);
+        }
+    }
+
+    /// Sends the app a file's image from the media cache, if it is there.
+    fn cached_image(&mut self, file_id: &str, size: ImageSize, dirty: &mut Dirty) -> bool {
+        let Some(cached) = self.cached_media(&image_key(file_id, size)) else {
+            return false;
+        };
+        dirty.direct.push(ChangeSet::Image {
+            file_id: file_id.to_owned(),
+            size,
+            bytes: cached.bytes.into(),
+            content_type: cached.content_type,
+        });
+        true
+    }
+
+    fn fetch_image(&self, client: Client, file_id: String, size: ImageSize) {
         let results = self.loaded.clone();
         matty_api::rt::spawn(async move {
             let fetched = match size {
@@ -2818,9 +2876,15 @@ impl Engine {
                     // read as it came in, and says so in the file's
                     // `has_preview_image`; Mattermost's own clients show the
                     // file itself then, and so does Matty.
-                    Err(error) => {
+                    Err(error @ matty_api::ApiError::Server { .. }) => {
                         tracing::debug!(%error, file_id, "no preview, loading the file");
                         client.file(&file_id, None).await
+                    }
+                    // Lost on the way, such as to a time-out: the file, which
+                    // is larger, would fare no better.
+                    Err(error) => {
+                        tracing::debug!(%error, file_id, "asking for the preview again");
+                        client.file_preview(&file_id, None).await
                     }
                     fetched => fetched,
                 },
@@ -3681,6 +3745,7 @@ impl Engine {
                         }
                     }
                 }
+                self.start_images();
             }
             Loaded::Team {
                 team_id,
@@ -4017,6 +4082,8 @@ impl Engine {
             } => {
                 let key = image_key(&file_id, size);
                 self.fetching.remove(&key);
+                self.images.landed(&file_id, size);
+                self.start_images();
                 if let Some((bytes, content_type)) = image {
                     self.keep_media(&key, &bytes, &content_type);
                     dirty.direct.push(ChangeSet::Image {
@@ -4028,6 +4095,10 @@ impl Engine {
                 } else {
                     dirty.direct.push(ChangeSet::ImageMissing { file_id, size });
                 }
+            }
+            Loaded::ImagesStalled => {
+                self.images.unstall();
+                self.start_images();
             }
             Loaded::LinkPreview { url, graph } => {
                 self.fetching.remove(&format!("opengraph/{url}"));

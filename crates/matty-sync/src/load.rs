@@ -70,6 +70,8 @@ pub(crate) enum Loaded {
     Failed(String),
     /// Time to load the account again after that many failures in a row.
     LoadDue { failures: u32 },
+    /// Time to look whether the pictures on their way have stalled.
+    ImagesStalled,
     /// The server refused the session token.
     Expired,
     /// The server requires multi-factor authentication and the user has

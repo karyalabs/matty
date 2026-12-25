@@ -6,6 +6,7 @@ use crate::common::{
 };
 use matty_sync::{ChangeSet, Command, ImageSize, Picture, SyncHandle, UploadState};
 use serde_json::json;
+use std::time::Duration;
 use wiremock::ResponseTemplate;
 
 /// An engine that keeps its database and media in `dir`.
@@ -519,4 +520,238 @@ async fn a_download_cut_off_by_a_crash_starts_over() {
     assert_eq!(state, DownloadState::Done(saved.clone()));
     assert_eq!(std::fs::read(saved).unwrap(), b"notes");
     assert_eq!(std::fs::read_dir(folder.path()).unwrap().count(), 1);
+}
+
+/// How many of a page's pictures load at once.
+const AT_ONCE: usize = 4;
+
+/// Answers for the preview of each of `files` after `delay`.
+async fn pictures(server: &wiremock::MockServer, files: &[String], delay: Duration) {
+    for file in files {
+        on(server, "GET", format!("files/{file}/preview"))
+            .answer(picture().set_delay(delay))
+            .await;
+    }
+}
+
+fn picture() -> ResponseTemplate {
+    ResponseTemplate::new(200)
+        .insert_header("content-type", "image/png")
+        .set_body_bytes(b"png".to_vec())
+}
+
+fn files(prefix: &str, count: usize) -> Vec<String> {
+    (0..count).map(|n| format!("{prefix}{n:02}")).collect()
+}
+
+/// Asks for the pictures of a page of posts with `files`.
+fn load_page(sync: &SyncHandle, files: &[String]) {
+    let files = files.iter().map(|id| (id.clone(), ImageSize::Preview));
+    sync.send(Command::LoadImages {
+        files: files.collect(),
+    });
+}
+
+/// The files whose previews `server` was asked for, in order.
+async fn previews(server: &wiremock::MockServer) -> Vec<String> {
+    let paths = common::requested(server).await;
+    let files = paths.iter().filter_map(|path| {
+        let file = path.strip_suffix("/preview")?;
+        Some(file.rsplit('/').next()?.to_owned())
+    });
+    files.collect()
+}
+
+/// Waits until all of `files` came, or are said to be missing.
+async fn landed(changes: &async_channel::Receiver<ChangeSet>, files: &[String]) {
+    let mut left: Vec<&str> = files.iter().map(String::as_str).collect();
+    while !left.is_empty() {
+        let id = wait_for!(
+            changes,
+            ChangeSet::Image { file_id, .. } | ChangeSet::ImageMissing { file_id, .. } => file_id
+        );
+        left.retain(|file| *file != id);
+    }
+}
+
+/// A page's pictures all at once would share the line, and the ones on
+/// screen would come with the last.
+#[tokio::test(flavor = "multi_thread")]
+async fn a_pages_pictures_come_a_few_at_a_time_the_newest_page_first() {
+    let server = server().await;
+    let (left, open) = (files("a", 10), files("b", 6));
+    pictures(&server, &left, Duration::from_millis(300)).await;
+    pictures(&server, &open, Duration::from_millis(300)).await;
+    let (sync, changes) = connected(&server).await;
+
+    load_page(&sync, &left);
+    assert!(common::until(async || previews(&server).await.len() == AT_ONCE).await);
+    // Another channel opens: its pictures go before the rest of this one's.
+    load_page(&sync, &open);
+    tokio::time::sleep(Duration::from_millis(100)).await;
+    assert_eq!(previews(&server).await.len(), AT_ONCE);
+
+    landed(&changes, &[left.clone(), open.clone()].concat()).await;
+    // Those that start together arrive in any order.
+    let mut asked = previews(&server).await;
+    let mut expected = [&left[..4], &open, &left[4..]].concat();
+    for asked in [&mut asked, &mut expected] {
+        asked[..4].sort();
+        asked[4..10].sort();
+        asked[10..].sort();
+    }
+    assert_eq!(asked, expected);
+}
+
+#[tokio::test(flavor = "multi_thread")]
+async fn pictures_that_fail_do_not_hold_up_the_rest() {
+    let server = server().await;
+    let page = files("f", 14);
+    // The server has no preview of these, nor the file.
+    pictures(&server, &page[10..], Duration::ZERO).await;
+    let (sync, changes) = connected(&server).await;
+    load_page(&sync, &page);
+    for _ in &page {
+        let (file, came) = match wait_for!(
+            changes,
+            change @ (ChangeSet::Image { .. } | ChangeSet::ImageMissing { .. }) => change
+        ) {
+            ChangeSet::Image { file_id, .. } => (file_id, true),
+            ChangeSet::ImageMissing { file_id, .. } => (file_id, false),
+            _ => unreachable!(),
+        };
+        assert_eq!(came, page[10..].contains(&file), "{file}");
+    }
+}
+
+/// Pictures on their way that never come hold up neither what the person
+/// opens nor what is no page's picture.
+#[tokio::test(flavor = "multi_thread")]
+async fn only_a_pages_pictures_wait_for_each_other() {
+    let server = server().await;
+    let page = files("f", 8);
+    pictures(&server, &page[..4], Duration::from_secs(60)).await;
+    pictures(&server, &page[4..], Duration::ZERO).await;
+    for path in ["files/zoomed", "users/ada/image", "emoji/e1/image"] {
+        on(&server, "GET", path).answer(picture()).await;
+    }
+    on(&server, "GET", "files/listed/thumbnail")
+        .answer(picture())
+        .await;
+    on(&server, "GET", "/og.png").answer(picture()).await;
+    on(&server, "POST", "opengraph")
+        .answer(common::ok(json!({"title": "A page"})))
+        .await;
+    let (sync, changes) = connected(&server).await;
+    load_page(&sync, &page);
+    assert!(common::until(async || previews(&server).await.len() == AT_ONCE).await);
+
+    let load = |file_id: &str, size| Command::LoadImage {
+        file_id: file_id.into(),
+        size,
+    };
+    // One of the page's that waited is asked for once.
+    let opened = [
+        ("f06", ImageSize::Preview),
+        ("zoomed", ImageSize::Original),
+        ("listed", ImageSize::Thumbnail),
+    ];
+    for (file, size) in opened {
+        sync.send(load(file, size));
+        sync.send(load(file, size));
+        let (id, of) =
+            wait_for!(changes, ChangeSet::Image { file_id, size, .. } => (file_id, size));
+        assert_eq!((id.as_str(), of), (file, size));
+    }
+    for (picture, id) in [(Picture::Avatar, "ada"), (Picture::Emoji, "e1")] {
+        sync.send(Command::LoadPicture {
+            picture,
+            id: id.into(),
+            version: Some(1),
+        });
+        assert!(wait_for!(changes, ChangeSet::Picture { image, .. } => image.is_some()));
+    }
+    let url = format!("{}/og.png", server.uri());
+    sync.send(Command::LoadLinkPreview { url: url.clone() });
+    assert!(wait_for!(changes, ChangeSet::LinkPreview { graph, .. } => graph.is_some()));
+    sync.send(Command::LoadRemoteImage { url: url.clone() });
+    assert_eq!(
+        wait_for!(changes, ChangeSet::RemoteImage { url, .. } => url),
+        url
+    );
+
+    let mut asked = previews(&server).await;
+    asked.sort();
+    assert_eq!(asked, [&page[..4], &page[6..7]].concat());
+}
+
+/// Pictures that hang for the old session do not hold up the next one's,
+/// and those that had waited still come.
+#[tokio::test(flavor = "multi_thread")]
+async fn a_new_session_starts_with_every_place_free() {
+    let slow = server().await;
+    let page = files("f", 10);
+    pictures(&slow, &page, Duration::from_secs(60)).await;
+    let (sync, changes) = connected(&slow).await;
+    load_page(&sync, &page);
+    assert!(common::until(async || previews(&slow).await.len() == AT_ONCE).await);
+
+    sync.send(Command::SignOut);
+    wait_for!(
+        changes,
+        ChangeSet::Connection(matty_sync::Connection::SignedOut)
+    );
+    let server = server().await;
+    let next = files("g", 6);
+    pictures(&server, &page, Duration::ZERO).await;
+    pictures(&server, &next, Duration::ZERO).await;
+    sync.send(connect(&server));
+    // Asked for before the account has loaded.
+    load_page(&sync, &next);
+    landed(&changes, &[&page[4..], &next[..]].concat()).await;
+    assert_eq!(previews(&slow).await.len(), AT_ONCE);
+}
+
+/// The requests move to new connections, and the queue goes on.
+#[tokio::test(flavor = "multi_thread")]
+async fn a_reconnect_leaves_the_queue_moving() {
+    let server = server().await;
+    let page = files("f", 10);
+    // The connections the first ones are on have died.
+    for file in &page[..4] {
+        request("GET", format!("files/{file}/preview"))
+            .respond_with(picture().set_delay(Duration::from_secs(60)))
+            .up_to_n_times(1)
+            .mount(&server)
+            .await;
+    }
+    pictures(&server, &page, Duration::from_millis(20)).await;
+    let (sync, changes) = connected(&server).await;
+    load_page(&sync, &page);
+    assert!(common::until(async || previews(&server).await.len() == AT_ONCE).await);
+    sync.send(Command::Reconnect);
+    landed(&changes, &page).await;
+    let mut asked = previews(&server).await;
+    asked.sort();
+    asked.dedup();
+    assert_eq!(asked, page);
+}
+
+/// A preview that was cut off is asked for again: the file itself is larger
+/// and would fare no better.
+#[tokio::test(flavor = "multi_thread")]
+async fn a_preview_lost_on_the_way_is_not_swapped_for_the_file() {
+    let server = server().await;
+    request("GET", "files/f1/preview")
+        .respond_with(picture().insert_header("content-length", "9000"))
+        .up_to_n_times(1)
+        .mount(&server)
+        .await;
+    pictures(&server, &["f1".into()], Duration::ZERO).await;
+    let (sync, changes) = connected(&server).await;
+    load_page(&sync, &["f1".into()]);
+    let bytes = wait_for!(changes, ChangeSet::Image { bytes, .. } => bytes);
+    assert_eq!(&*bytes, b"png");
+    assert_eq!(previews(&server).await, ["f1", "f1"]);
+    assert_eq!(times_asked(&server, "files/f1").await, 0);
 }
