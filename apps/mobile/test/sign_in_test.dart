@@ -1958,6 +1958,11 @@ void main() {
         'desktop': 'all',
       }),
     );
+
+    // The session ends while this is open.
+    server.ended = true;
+    await tester.tap(find.byTooltip('Remove on-call'));
+    await waitFor(tester, () => find.byType(ServerScreen).evaluate().isNotEmpty);
     core.dispose();
   });
 

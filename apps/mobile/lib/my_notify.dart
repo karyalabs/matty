@@ -20,6 +20,9 @@ class const MyNotifyScreen({super.key}) extends StatefulWidget {
 class _MyNotifyScreenState extends State<MyNotifyScreen> {
   final _word = TextEditingController();
 
+  /// As last known: when the session ends, this is still there to slide away.
+  late Me _me;
+
   @override
   void dispose() {
     _word.dispose();
@@ -43,7 +46,7 @@ class _MyNotifyScreenState extends State<MyNotifyScreen> {
 
   @override
   Widget build(BuildContext context) {
-    final me = Core.of(context).me!;
+    final me = _me = Core.of(context).me ?? _me;
     final notify = me.notify;
     return Scaffold(
       appBar: AppBar(titleSpacing: 0, title: const Text('Notifications'), bottom: const BarLine()),
