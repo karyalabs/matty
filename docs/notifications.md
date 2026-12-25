@@ -1,53 +1,208 @@
-# Notifications on the phone
+# Notifications on the iPhone
 
-An app that is not on screen hears of new messages only through Apple. The
-server's own setting for that names one push service for everybody, usually
-Mattermost's, which delivers to Mattermost's app and no other. Matty leaves
-that setting alone and uses a small plugin on the server instead:
+An app that is not on screen hears of new messages only through Apple. For its
+own apps Mattermost runs a push service, which delivers to those apps and no
+other. Matty needs two things instead: a small plugin on your Mattermost
+server, and a key from Apple that lets the plugin send to the app.
 
-1. The server decides that a message is worth a notification, by the user's
-   settings, as for the official app.
-2. It tells its plugins (the `NotificationWillBePushed` hook, Mattermost 9.0
-   and newer) before it looks for the user's official apps.
-3. Matty's plugin sends the notification to Apple for each iPhone the user has
-   Matty on. The official app's own goes out as before.
+This page is for whoever runs the server. [How it works](#how-it-works) is for
+those who work on Matty.
 
-A server that has push notifications turned off sends none here either. Without
-the plugin the app never asks for permission, and works as before.
+**Where it stands.** The plugin is tried on Mattermost 9.0 and 12.0 with a
+stand-in for Apple. It has not sent through Apple itself yet, nor to a real
+iPhone. Matty's iPhone app is not in the App Store or on TestFlight yet, and
+there are no notifications on Android.
 
-The plugin is in `server-plugin`, in Go, as Mattermost's plugins are.
+## Whose key you need
+
+Apple ties a key to one developer team, and it can only send to that team's
+apps. So the key has to come from **whoever signed the app on your phones**:
+
+| The app on your phones | The key |
+| --- | --- |
+| One you built and signed with your own Apple account | Yours. This guide works from start to finish. |
+| One signed by Karya Labs, such as a coming App Store app | Only Karya Labs has it. **You cannot set up notifications for that app yourself.** |
+
+Karya Labs cannot hand that key out: whoever has it could send notifications to
+everybody's Matty, and it could not be taken back from one server alone. It
+would take a push service run by Karya Labs, as Mattermost has for its apps.
+There is none today. Until then, build the app yourself, or use it without
+notifications. Everything else in it works without the plugin.
 
 ## Setting it up
 
-Someone needs a paid Apple developer account, and someone else to be an admin
-of the server. The server has to be able to reach `api.push.apple.com` on port
-443.
+You need:
 
-1. **Get a key from Apple.** On Apple's developer site, under Certificates,
-   Identifiers & Profiles, Keys: add a key with Apple Push Notifications
-   service turned on, for Sandbox & Production, and restrict it to Matty's app
-   ID if Apple offers that. Apple lets you download the `.p8` file once. Note the key
-   ID there, and the team ID under Membership details. Whoever has the file can
-   send notifications to those apps, so send it like a password.
-2. **Get the plugin.** `scripts/server-plugin build` makes
-   `target/server-plugin/matty-server-plugin-<version>.tar.gz`. Each run of the
-   Server plugin workflow on GitHub has the file as well.
-3. **Install it.** In the System Console under Plugins, Plugin Management,
-   upload the file and enable the plugin. Uploading is off unless
-   `PluginSettings.EnableUploads` is true in the server's configuration, which
-   only someone with access to the machine can change. They can also unpack the
-   file into the server's `plugins` folder and restart it.
-4. **Fill in its settings** in the System Console under Plugins, Matty
-   notifications: the key, its ID and the team ID.
-5. **Check that notifications are on** under Environment, Push Notification
-   Server. Any of the choices but the one that turns them off will do.
+- a Mattermost server you host yourself, 9.0 or newer, on Linux (x86-64 or
+  ARM). Mattermost Cloud does not take plugins of your own;
+- a system admin on it, and someone who can change its configuration file or
+  environment;
+- a paid [Apple Developer Program](https://developer.apple.com/programs/)
+  membership, in which you are the Account Holder or an Admin;
+- a Mac with Xcode, to build the app;
+- a way out from the server to `api.push.apple.com`, port 443, and for an app
+  run from Xcode also to `api.sandbox.push.apple.com`. If it goes through a
+  proxy, set `HTTPS_PROXY` in the server's environment.
 
-The plugin then asks Apple about a phone that does not exist, which shows
-whether the key is right. The server's log says "Matty can send notifications
-to iPhones", or what is wrong. An admin can also open
-`/plugins/dev.karyalabs.matty/api/v1/status` on the server.
+### 1. Build the app
 
-## What the app tells the plugin
+If the app on your phones is already signed by your Apple team, go on to
+step 2.
+
+1. Get the code and this Mac ready, as [mobile.md](mobile.md#run-it) says:
+
+   ```sh
+   git clone https://github.com/karyalabs/matty
+   cd matty
+   scripts/mobile setup
+   ```
+
+2. Open `apps/mobile/ios/Runner.xcworkspace` in Xcode. Select the Runner
+   project, then the Runner target, then Signing & Capabilities.
+3. Choose your team, and change the bundle identifier to one of your own, such
+   as `com.example.matty`. This is your **app ID**. Push Notifications has to
+   stay in the list of capabilities. Xcode registers the app ID with Apple.
+4. Plug in an iPhone and run `scripts/mobile run --release`. For other people's
+   phones, run `flutter build ipa` in `apps/mobile`, and distribute the archive
+   from Xcode's Organizer, through TestFlight or as you do your other apps.
+
+### 2. Get a key from Apple
+
+1. In your Apple developer account, open
+   [Keys](https://developer.apple.com/account/resources/authkeys/list) and
+   press the add button (+).
+2. Name it, select Apple Push Notifications service, press Continue, and then
+   Configure next to that service.
+3. Choose the environment. Apps from the App Store and TestFlight use
+   Production, and apps run from Xcode use Sandbox. Choose Sandbox & Production
+   to have both.
+4. Choose what the key is restricted to. Topic Specific with only your app ID
+   is safest. Team Scoped also works, for all of your team's apps. If Apple
+   gives a Topic Specific key only one environment, take the one your build
+   needs.
+5. Confirm, and download the `.p8` file. **Apple lets you download it only
+   once.**
+6. Write down the **key ID**, which Keys shows under the key's name, and the
+   **team ID**, which is under Membership details in the account. Both have ten
+   characters.
+
+Treat the file as a password. Whoever has it can send notifications to your
+app. Don't put it in a chat, an issue or a repository.
+
+### 3. Get the plugin
+
+Matty's releases do not have the plugin yet, so build it. On a Mac or on Linux
+with Git, Python 3 and [Go](https://go.dev/dl/) 1.27 or newer:
+
+```sh
+git clone https://github.com/karyalabs/matty
+cd matty
+scripts/server-plugin build
+```
+
+This makes `target/server-plugin/matty-server-plugin-<version>.tar.gz`, one
+file for both kinds of Linux server.
+
+With a GitHub account you can also download it. Open the newest successful run
+on master of the [Server plugin
+workflow](https://github.com/karyalabs/matty/actions/workflows/server-plugin.yml),
+download `matty-server-plugin` under Artifacts, and unzip it once. GitHub
+deletes these after a while.
+
+### 4. Install it
+
+1. Let the server take plugins. This is off by default and cannot be changed in
+   the System Console. In `config.json`, under `PluginSettings`, set
+   `EnableUploads` to `true`, or set `MM_PLUGINSETTINGS_ENABLEUPLOADS=true` in
+   the server's environment. `RequirePluginSignature` has to be `false`, as it
+   is by default. Restart the server.
+2. In the System Console, open Plugins > Plugin Management. Upload the
+   `.tar.gz` file, and enable Matty notifications in the list below. On a
+   command line this is:
+
+   ```sh
+   mmctl plugin add matty-server-plugin-<version>.tar.gz
+   mmctl plugin enable dev.karyalabs.matty
+   ```
+
+3. You can turn `EnableUploads` off again. The plugin stays.
+
+### 5. Enter the key
+
+In the System Console, open Plugins > Matty notifications, and save:
+
+| Setting | What goes in |
+| --- | --- |
+| Apple key | Everything in the `.p8` file, with its first and last line |
+| Apple key ID | The key ID from step 2 |
+| Apple team ID | The team ID from step 2 |
+| App ID | The app ID (bundle identifier) of the app on your phones |
+
+### 6. Check the server's push setting
+
+In the System Console, open Environment > Push Notification Server. The plugin
+hears of a notification only when the server would send one itself:
+
+| Choice | Does Matty get notifications? |
+| --- | --- |
+| Do not send push notifications | No |
+| HPNS, Mattermost's service with an uptime SLA | Only with a Mattermost license that includes it. Without one the server sends nothing at all. |
+| TPNS, Mattermost's test service | Yes |
+| A server you enter yourself | Yes |
+
+If it already works for the official app, leave it. That app keeps getting its
+own notifications as before.
+
+### 7. Try it
+
+1. As a system admin, open
+   `https://chat.example.com/plugins/dev.karyalabs.matty/api/v1/status` in the
+   browser you use Mattermost in, with your server's address.
+   `{"ready":true}` means that Apple accepts the key. Otherwise `problem` says
+   what is wrong. The server's log says the same.
+2. Close Matty on the iPhone, open it again, and allow notifications when it
+   asks. It asks once the server is ready, so nobody is asked before.
+3. Leave the app, and have someone else mention you in a channel.
+
+## When it does not work
+
+| What you see | What to do |
+| --- | --- |
+| Uploading is greyed out or refused | `EnableUploads` is off, or `RequirePluginSignature` is on. Restart after a change. |
+| "the Apple key, its ID, the team ID or the app ID is missing in the plugin's settings" | Fill in all four and save. |
+| "the Apple key is not what is in a .p8 file from Apple" | Paste the whole file. |
+| "Apple does not accept the key with this key ID and team ID" | One of the IDs belongs to another key or team, or the key was revoked. |
+| "Apple does not accept the app ID … with this key" | The key is restricted to other apps, or belongs to another team than the app. |
+| "cannot reach Apple's service" | Open the way out to `api.push.apple.com`, port 443. The plugin keeps trying, at most ten minutes apart. |
+| The status is ready, but the app never asks | Quit the app and open it again. Someone who refused once has to allow it in the iPhone's Settings. |
+| The app asked, but nothing arrives | See the table in step 6. In the log, "Matty could not send a notification" says what Apple answered. With an app run from Xcode the key needs Sandbox. |
+| Some messages arrive and others don't | The server decides by each user's own settings. By default these are mentions and direct messages, and none while they look at that channel elsewhere. |
+
+## Afterwards
+
+- **What Apple sees.** Notifications pass through Apple with their text, as
+  those of the official apps do. Site Configuration > Notifications > Push
+  Notification Contents can leave the messages out.
+- **Updating.** Build the new version and upload it as in step 4. The settings
+  and everybody's phones stay.
+- **Changing the key.** Create a new one, save it in step 5, check the status,
+  and only then revoke the old one in the Apple account.
+- **Removing it.** Disable or remove the plugin in Plugin Management. Matty
+  goes on without notifications. Revoke the key if nothing else uses it.
+
+## How it works
+
+1. The server decides that a message is worth a notification, by the user's
+   settings, as for the official app.
+2. It tells its plugins (the `NotificationWillBePushed` hook, which says whom
+   it is for from Mattermost 9.0 on) before it looks for the user's official
+   apps.
+3. Matty's plugin sends the notification to Apple for each iPhone the user has
+   Matty on. The official app's own goes out as before.
+
+The plugin is in `server-plugin`, in Go, as Mattermost's plugins are.
+
+### What the app tells the plugin
 
 Both are under `/plugins/dev.karyalabs.matty/api/v1/` with the session's token,
 like any request to the server.
@@ -68,7 +223,7 @@ like any request to the server.
 
 The app sends its device each time it starts and after signing in.
 
-## What a notification holds
+### What a notification holds
 
 ```json
 {
@@ -83,7 +238,8 @@ The app sends its device each time it starts and after signing in.
 ```
 
 - The title and the text are the server's, so its setting for how much a
-  notification says (System Console, Push Notification Contents) counts here.
+  notification says (Site Configuration > Notifications in the System
+  Console) counts here.
 - `root` is empty unless the message is a reply and the user has threads
   collapsed. It and `channel` name the conversation the message shows in.
 - When the user reads a conversation on another device, the notification has
@@ -92,10 +248,9 @@ The app sends its device each time it starts and after signing in.
   these when it sees fit.
 - `badge` is what the server counts. The app counts again when it opens, with
   every server on the phone.
-
 - Texts are cut at 500 characters, and `:tada:` becomes 🎉.
 
-## Trying it
+### Testing it
 
 `scripts/server-plugin check` runs the plugin's tests, and
 `scripts/server-plugin live` tries the built file in a new Mattermost server in
@@ -103,7 +258,7 @@ Docker, with a stand-in for Apple. CI does both, with the oldest server version
 the plugin is for and the newest. `MATTY_APNS_URL` in the server's environment
 is where the plugin finds that stand-in.
 
-## On the phone
+### On the phone
 
 `apps/mobile/lib/notifications.dart` follows the accounts, and
 `ios/Runner/AppDelegate.swift` talks to iOS for it.
