@@ -738,6 +738,14 @@ Future<void> showPerson(
               messagePerson(context, person.id);
             },
           ),
+          if (person.id != Core.read(context).me?.id)
+            Setting(
+              title: 'Hide their messages',
+              about: 'Each shows as one line until you open it.',
+              icon: LucideIcons.eyeOff,
+              value: rust.hidesPerson(userId: person.id),
+              onChanged: (hide) => rust.hidePerson(userId: person.id, hide: hide),
+            ),
           if (onAdmin != null)
             SheetAction(
               person.admin ? LucideIcons.shieldOff : LucideIcons.shield,

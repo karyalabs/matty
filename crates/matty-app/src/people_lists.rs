@@ -11,29 +11,11 @@ use std::rc::Rc;
 
 use gpui_kit::{App, Global};
 use matty_api::models::Preference;
+pub use matty_sync::choices::{names_in, preference};
 
 /// Saves the user's own preferences on the server (true) or deletes them
 /// (false).
 pub type Save = Rc<dyn Fn(Vec<Preference>, bool, &mut App)>;
-
-/// One of the user's own preferences, as saved and as compared.
-pub fn preference(category: &str, name: &str, value: impl ToString) -> Preference {
-    Preference {
-        user_id: String::new(),
-        category: category.to_string(),
-        name: name.to_string(),
-        value: value.to_string(),
-    }
-}
-
-/// The names set to "true" in `category`.
-pub fn names_in(preferences: &[Preference], category: &str) -> HashSet<String> {
-    preferences
-        .iter()
-        .filter(|p| p.category == category && p.value == "true")
-        .map(|p| p.name.clone())
-        .collect()
-}
 
 /// Which list, and how a person leaves it.
 pub trait Kind: 'static {

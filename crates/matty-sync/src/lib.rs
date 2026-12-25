@@ -17,6 +17,7 @@ pub mod authors;
 mod bookmarks;
 mod bridge;
 mod change;
+pub mod choices;
 mod commands;
 pub mod deeplink;
 pub mod dialogs;

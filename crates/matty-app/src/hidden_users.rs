@@ -16,14 +16,13 @@ use std::rc::Rc;
 
 use gpui_kit::{App, Global};
 use matty_api::models::Preference;
+use matty_sync::choices::holds_word;
+pub use matty_sync::choices::{
+    HIDDEN_PEOPLE as CATEGORY, MUTED_WORDS as WORDS_CATEGORY,
+    muted_words as words_from_preferences, parse_words,
+};
 
 use crate::people_lists::{Save, names_in, preference};
-
-/// The preference category that holds the list.
-pub const CATEGORY: &str = "matty_hidden_users";
-
-/// The preference category that holds the muted words.
-pub const WORDS_CATEGORY: &str = "matty_muted_words";
 
 /// At most this many characters of muted words, under the server's limit
 /// on a preference's value.
@@ -52,43 +51,8 @@ impl HiddenUsers {
     }
 }
 
-/// The muted words, from the user's preferences.
-pub fn words_from_preferences(preferences: &[Preference]) -> Vec<String> {
-    preferences
-        .iter()
-        .find(|p| p.category == WORDS_CATEGORY)
-        .map(|p| parse_words(&p.value))
-        .unwrap_or_default()
-}
-
-/// One word or phrase a line, trimmed, lowercase, without repeats.
-pub fn parse_words(value: &str) -> Vec<String> {
-    let mut words: Vec<String> = Vec::new();
-    for word in value.lines().map(|line| line.trim().to_lowercase()) {
-        if !word.is_empty() && !words.contains(&word) {
-            words.push(word);
-        }
-    }
-    words
-}
-
 pub fn words_preference(words: &[String]) -> Preference {
     preference(WORDS_CATEGORY, "list", words.join("\n"))
-}
-
-/// Whether `text` holds one of `words` as a whole word or phrase.
-pub fn holds_word(text: &str, words: &[String]) -> bool {
-    if words.is_empty() {
-        return false;
-    }
-    let text = text.to_lowercase();
-    words.iter().any(|word| {
-        text.match_indices(word.as_str()).any(|(at, found)| {
-            let before = text[..at].chars().next_back();
-            let after = text[at + found.len()..].chars().next();
-            !before.is_some_and(char::is_alphanumeric) && !after.is_some_and(char::is_alphanumeric)
-        })
-    })
 }
 
 /// Whether `preferences`, another server's, hide a post by `author_id`
@@ -261,21 +225,5 @@ pub fn set(user_id: &str, hide: bool, cx: &mut App) {
     cx.set_global(hidden);
     if let Some(save) = save {
         save(vec![preference(CATEGORY, user_id, true)], hide, cx);
-    }
-}
-
-#[cfg(test)]
-mod tests {
-    use super::*;
-
-    #[test]
-    fn muted_words_match_whole_words_and_phrases() {
-        let words = parse_words("Spoiler\n  release date \n\nspoiler");
-        assert_eq!(words, ["spoiler", "release date"]);
-        assert!(holds_word("No SPOILERS? Spoiler!", &words));
-        assert!(holds_word("the release date moved", &words));
-        assert!(!holds_word("spoilers only", &words));
-        assert!(!holds_word("release dates", &words));
-        assert!(!holds_word("anything", &[]));
     }
 }
