@@ -551,21 +551,51 @@ pub(crate) trait WindowHost: Sized + 'static {
         if live.is_offline() {
             // Offline: the file waits here and goes with its post through
             // the outbox, or uploads when the connection is back (#194).
-            match crate::attachments::keep_for_outbox(
-                outbox.as_deref(),
-                &id,
-                &job.name,
-                &job.source,
-            ) {
-                Ok(path) => {
-                    live.queue_upload(&id, path);
-                    self.set_upload_queued(&id, window, cx);
-                }
-                Err(error) => {
-                    tracing::warn!(%error, "could not keep a file to upload later");
-                    self.set_upload_status(&id, AttachmentStatus::Failed, window, cx);
-                }
-            }
+            // Keeping it can copy the whole file, so not on this thread.
+            cx.spawn_in(window, async move |this, cx| {
+                let (dir, file, copied) = (outbox.clone(), id.clone(), job.clone());
+                let kept = cx
+                    .background_executor()
+                    .spawn(async move {
+                        crate::attachments::keep_for_outbox(
+                            dir.as_deref(),
+                            &file,
+                            &copied.name,
+                            &copied.source,
+                        )
+                    })
+                    .await;
+                this.update_in(cx, |this, window, cx| {
+                    let live = this.live_mut();
+                    let Some((live, now)) =
+                        live.and_then(|live| live.upload_job(&id).map(|now| (live, now)))
+                    else {
+                        // Removed from the tray while it was being copied.
+                        crate::attachments::drop_kept(outbox.as_deref(), &id);
+                        return;
+                    };
+                    // Renamed meanwhile: that name is being kept too.
+                    if now.name != job.name {
+                        return;
+                    }
+                    if !live.is_offline() {
+                        this.start_upload(id, job, window, cx);
+                        return;
+                    }
+                    match kept {
+                        Ok(path) => {
+                            live.queue_upload(&id, path);
+                            this.set_upload_queued(&id, window, cx);
+                        }
+                        Err(error) => {
+                            tracing::warn!(%error, "could not keep a file to upload later");
+                            this.set_upload_status(&id, AttachmentStatus::Failed, window, cx);
+                        }
+                    }
+                })
+                .ok();
+            })
+            .detach();
             return;
         }
         crate::attachments::drop_kept(outbox.as_deref(), &id);

@@ -2055,6 +2055,11 @@ pub(crate) trait PostHost:
             self.notify_posts(cx);
             return;
         }
+        if !self.tray.has(id) {
+            // A file in another place's draft.
+            self.set_upload_status(id, AttachmentStatus::Ready, window, cx);
+            return;
+        }
         if self.tray.set_queued(id) {
             self.send_queued(window, cx);
         }
