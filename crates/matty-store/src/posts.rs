@@ -67,7 +67,15 @@ pub fn insert_posts(conn: &Connection, posts: &[Post]) -> Result<()> {
              last_reply_at = MAX(last_reply_at, excluded.last_reply_at),
              participants = CASE WHEN excluded.participants = '[]' THEN participants
                  ELSE excluded.participants END,
-             is_following = COALESCE(excluded.is_following, is_following)",
+             is_following = COALESCE(excluded.is_following, is_following)
+         -- An older answer that arrives late does not undo an edit or a
+         -- delete. One not sent yet has this computer's time, not the server's.
+         -- The server does not always say when it deleted a post, so one at
+         -- the same version does not bring it back.
+         WHERE excluded.update_at > MAX(posts.update_at, posts.delete_at)
+             OR (excluded.update_at = MAX(posts.update_at, posts.delete_at)
+                 AND (posts.delete_at = 0 OR excluded.delete_at != 0))
+             OR posts.id = posts.pending_post_id",
     )?;
     let now = now_ms();
     let mut clear_reactions = conn.prepare_cached("DELETE FROM reactions WHERE post_id = ?1")?;
@@ -105,7 +113,7 @@ pub fn insert_posts(conn: &Connection, posts: &[Post]) -> Result<()> {
             files: Vec::new(),
             ..post.metadata.clone()
         };
-        upsert.execute(params![
+        let stored = upsert.execute(params![
             post.id,
             post.channel_id,
             post.user_id,
@@ -127,6 +135,9 @@ pub fn insert_posts(conn: &Connection, posts: &[Post]) -> Result<()> {
             post.is_following,
             post.remote_id
         ])?;
+        if stored == 0 {
+            continue;
+        }
         clear_reactions.execute([&post.id])?;
         clear_files.execute([&post.id])?;
         // An optimistic row's times are the local clock's; cursors only
@@ -170,8 +181,9 @@ pub fn replace_pending(conn: &Connection, pending_post_id: &str, post: &Post) ->
             "DELETE FROM reactions WHERE post_id = ?1",
             [pending_post_id],
         )?;
+        // Its time was this computer's, which can be ahead of the server's.
         conn.execute(
-            "UPDATE posts SET id = ?2 WHERE id = ?1",
+            "UPDATE posts SET id = ?2, update_at = 0 WHERE id = ?1",
             params![pending_post_id, post.id],
         )?;
     }
