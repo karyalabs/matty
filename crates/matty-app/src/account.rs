@@ -1140,111 +1140,6 @@ fn update_status_presets(cx: &mut App, change: impl FnOnce(&mut Vec<StatusPreset
     settings::change(cx, |settings| change(&mut settings.status_presets));
 }
 
-#[cfg(test)]
-mod tests {
-    use super::*;
-    use crate::surface::draw;
-
-    /// A menu item's click runs inside the menu's own update; choosing a
-    /// presence from it must not panic (#613).
-    #[gpui_kit::test]
-    fn choosing_a_presence_from_the_menu_does_not_crash(cx: &mut gpui_kit::TestAppContext) {
-        cx.update(crate::init_for_tests);
-        let window =
-            cx.add_window(|window, cx| AccountView::new(shown(Presence::Online, None), window, cx));
-        let view = window.root(cx).unwrap();
-        cx.run_until_parked();
-        for presence in [Presence::Away, Presence::Offline, Presence::Online] {
-            cx.update(|cx| {
-                let menu = view.read(cx).menu.clone();
-                menu.update(cx, |_, cx| {
-                    view.update(cx, |this, cx| this.set_presence(presence, None, cx));
-                });
-            });
-            cx.run_until_parked();
-            cx.update(|cx| assert_eq!(view.read(cx).account.presence, presence));
-        }
-    }
-
-    /// The emoji leads the line, also when the status has no text.
-    #[gpui_kit::test]
-    fn the_footer_shows_the_status_emoji(cx: &mut gpui_kit::TestAppContext) {
-        cx.update(crate::init_for_tests);
-        let status = |emoji: &str, text: &str| StatusLine {
-            emoji: emoji.into(),
-            text: text.into(),
-            until: None,
-            duration: Duration::DontClear,
-        };
-        let (view, cx) = cx.add_window_view(|window, cx| {
-            let mut account = shown(Presence::Online, None);
-            account.status = Some(status("anonymous", ""));
-            AccountView::new(account, window, cx)
-        });
-        // What the footer's line reads as, by its element's path.
-        let line = |cx: &mut gpui_kit::VisualTestContext| {
-            use gpui_kit::test::TestQueryExt as _;
-            cx.update(|window, _| {
-                window
-                    .elements()
-                    .into_iter()
-                    .find(|element| {
-                        element.path().last()
-                            == Some(&gpui_kit::ElementId::Name("account.status.line".into()))
-                    })
-                    .and_then(|element| element.label().map(str::to_owned))
-            })
-        };
-        draw(cx);
-        // A custom emoji reads as its name until its image lands.
-        assert_eq!(line(cx).as_deref(), Some(":anonymous:"));
-        let set = |cx: &mut gpui_kit::VisualTestContext, status: Option<StatusLine>| {
-            cx.update(|_, cx| {
-                view.update(cx, |this, cx| {
-                    this.account.status = status;
-                    cx.notify();
-                })
-            });
-            draw(cx);
-        };
-        set(cx, Some(status("calendar", "Till Friday")));
-        assert_eq!(line(cx), Some(status("calendar", "Till Friday").label()));
-        set(cx, None);
-        assert_eq!(line(cx), Some(presence_label(Presence::Online).to_string()));
-    }
-
-    fn shown(presence: Presence, dnd_end: Option<i64>) -> Account {
-        Account {
-            user_id: "u-arya".into(),
-            display_name: "Arya".into(),
-            username: "arya".into(),
-            presence,
-            status: None,
-            dnd_end,
-        }
-    }
-
-    #[test]
-    fn a_reported_end_wins() {
-        let account = shown(Presence::Online, None);
-        assert_eq!(server_dnd_end(&account, Presence::Dnd, Some(10)), Some(10));
-    }
-
-    #[test]
-    fn a_status_change_keeps_the_end() {
-        let account = shown(Presence::Dnd, Some(10));
-        assert_eq!(server_dnd_end(&account, Presence::Dnd, None), Some(10));
-    }
-
-    #[test]
-    fn leaving_dnd_drops_the_end() {
-        let account = shown(Presence::Dnd, Some(10));
-        assert_eq!(server_dnd_end(&account, Presence::Online, None), None);
-        let account = shown(Presence::Away, None);
-        assert_eq!(server_dnd_end(&account, Presence::Dnd, None), None);
-    }
-}
-
 /// The help pages the signed-in server links to (#1105).
 #[derive(Clone, Default)]
 pub struct ServerHelp(pub matty_api::HelpLinks);
@@ -1354,4 +1249,109 @@ fn help_item(updates_itself: bool, cx: &App) -> MenuItem {
     ));
     MenuItem::submenu("account.help", t!("account-help-menu"), items)
         .icon(LucideIcon::CircleQuestionMark)
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use crate::surface::draw;
+
+    /// A menu item's click runs inside the menu's own update; choosing a
+    /// presence from it must not panic (#613).
+    #[gpui_kit::test]
+    fn choosing_a_presence_from_the_menu_does_not_crash(cx: &mut gpui_kit::TestAppContext) {
+        cx.update(crate::init_for_tests);
+        let window =
+            cx.add_window(|window, cx| AccountView::new(shown(Presence::Online, None), window, cx));
+        let view = window.root(cx).unwrap();
+        cx.run_until_parked();
+        for presence in [Presence::Away, Presence::Offline, Presence::Online] {
+            cx.update(|cx| {
+                let menu = view.read(cx).menu.clone();
+                menu.update(cx, |_, cx| {
+                    view.update(cx, |this, cx| this.set_presence(presence, None, cx));
+                });
+            });
+            cx.run_until_parked();
+            cx.update(|cx| assert_eq!(view.read(cx).account.presence, presence));
+        }
+    }
+
+    /// The emoji leads the line, also when the status has no text.
+    #[gpui_kit::test]
+    fn the_footer_shows_the_status_emoji(cx: &mut gpui_kit::TestAppContext) {
+        cx.update(crate::init_for_tests);
+        let status = |emoji: &str, text: &str| StatusLine {
+            emoji: emoji.into(),
+            text: text.into(),
+            until: None,
+            duration: Duration::DontClear,
+        };
+        let (view, cx) = cx.add_window_view(|window, cx| {
+            let mut account = shown(Presence::Online, None);
+            account.status = Some(status("anonymous", ""));
+            AccountView::new(account, window, cx)
+        });
+        // What the footer's line reads as, by its element's path.
+        let line = |cx: &mut gpui_kit::VisualTestContext| {
+            use gpui_kit::test::TestQueryExt as _;
+            cx.update(|window, _| {
+                window
+                    .elements()
+                    .into_iter()
+                    .find(|element| {
+                        element.path().last()
+                            == Some(&gpui_kit::ElementId::Name("account.status.line".into()))
+                    })
+                    .and_then(|element| element.label().map(str::to_owned))
+            })
+        };
+        draw(cx);
+        // A custom emoji reads as its name until its image lands.
+        assert_eq!(line(cx).as_deref(), Some(":anonymous:"));
+        let set = |cx: &mut gpui_kit::VisualTestContext, status: Option<StatusLine>| {
+            cx.update(|_, cx| {
+                view.update(cx, |this, cx| {
+                    this.account.status = status;
+                    cx.notify();
+                })
+            });
+            draw(cx);
+        };
+        set(cx, Some(status("calendar", "Till Friday")));
+        assert_eq!(line(cx), Some(status("calendar", "Till Friday").label()));
+        set(cx, None);
+        assert_eq!(line(cx), Some(presence_label(Presence::Online).to_string()));
+    }
+
+    fn shown(presence: Presence, dnd_end: Option<i64>) -> Account {
+        Account {
+            user_id: "u-arya".into(),
+            display_name: "Arya".into(),
+            username: "arya".into(),
+            presence,
+            status: None,
+            dnd_end,
+        }
+    }
+
+    #[test]
+    fn a_reported_end_wins() {
+        let account = shown(Presence::Online, None);
+        assert_eq!(server_dnd_end(&account, Presence::Dnd, Some(10)), Some(10));
+    }
+
+    #[test]
+    fn a_status_change_keeps_the_end() {
+        let account = shown(Presence::Dnd, Some(10));
+        assert_eq!(server_dnd_end(&account, Presence::Dnd, None), Some(10));
+    }
+
+    #[test]
+    fn leaving_dnd_drops_the_end() {
+        let account = shown(Presence::Dnd, Some(10));
+        assert_eq!(server_dnd_end(&account, Presence::Online, None), None);
+        let account = shown(Presence::Away, None);
+        assert_eq!(server_dnd_end(&account, Presence::Dnd, None), None);
+    }
 }
