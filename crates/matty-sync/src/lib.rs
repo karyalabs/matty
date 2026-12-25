@@ -43,6 +43,7 @@ mod muted;
 mod netwatch;
 mod outbox;
 pub mod outgoing;
+pub mod own_emoji;
 mod presence;
 mod priority;
 pub mod replies;

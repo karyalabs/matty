@@ -1,4 +1,5 @@
 import 'dart:async';
+import 'dart:convert';
 import 'dart:ui' show ImageDescriptor, ImmutableBuffer;
 
 import 'package:flutter/foundation.dart';
@@ -28,6 +29,9 @@ enum Stage {
 
 /// Light, dark, or as the phone is, in the keychain.
 const _appearanceKey = 'appearance';
+
+/// How often each emoji was picked, as JSON, next to it.
+const _emojiUseKey = 'emoji-use';
 
 /// Until the server says otherwise.
 const _everything = TeamRights(
@@ -303,6 +307,9 @@ class MattyCore extends ChangeNotifier {
     try {
       final chosen = await keychain.read(key: _appearanceKey);
       appearance.value = .values.asNameMap()[chosen] ?? .system;
+      if (await keychain.read(key: _emojiUseKey) case final used?) {
+        _emojiUse = (jsonDecode(used) as Map<String, dynamic>).cast();
+      }
     } on PlatformException {
       // As the phone is, then.
     }
@@ -316,6 +323,19 @@ class MattyCore extends ChangeNotifier {
   void setAppearance(ThemeMode mode) {
     appearance.value = mode;
     unawaited(keychain.write(key: _appearanceKey, value: mode.name));
+  }
+
+  /// The emoji picked most first. Of those picked as often, the latest is first.
+  Map<String, int> _emojiUse = {};
+  Iterable<String> get usedEmoji => _emojiUse.keys;
+
+  void countEmoji(String name) {
+    final count = (_emojiUse.remove(name) ?? 0) + 1;
+    final used = _emojiUse.entries.toList();
+    final at = used.indexWhere((other) => other.value <= count);
+    used.insert(at < 0 ? used.length : at, MapEntry(name, count));
+    _emojiUse = .fromEntries(used.take(100));
+    unawaited(keychain.write(key: _emojiUseKey, value: jsonEncode(_emojiUse)));
   }
 
   /// Opens the made-up demo workspace.
@@ -838,6 +858,9 @@ class MattyCore extends ChangeNotifier {
         } else {
           teamIcons[teamId] = bytes;
         }
+      case CoreEvent_OwnEmoji(:final names):
+        final there = names.toSet();
+        customEmoji.removeWhere((name, _) => !there.contains(name));
       case CoreEvent_CustomEmoji():
         customEmoji[event.name] = event.bytes;
       case CoreEvent_Image(:final fileId, bytes: null):

@@ -11,6 +11,7 @@ import 'emoji.dart';
 import 'files.dart';
 import 'form.dart';
 import 'my_notify.dart';
+import 'own_emoji.dart';
 import 'parts.dart';
 import 'servers.dart';
 import 'sign_in.dart';
@@ -84,6 +85,12 @@ class const YouTab({super.key}) extends StatelessWidget {
                 'Display',
                 onTap: () => open(const DisplayScreen()),
               ),
+              if (me.hasOwnEmoji)
+                SettingRow(
+                  LucideIcons.smile,
+                  'Custom emoji',
+                  onTap: () => open(const OwnEmojiScreen()),
+                ),
               SettingRow(
                 LucideIcons.shieldCheck,
                 'Security',

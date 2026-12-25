@@ -1,7 +1,7 @@
 //! What Dart sees: signing in to an [`account`], [`actions`] it can call, what
 //! the user can change about themselves ([`you`]), slash [`commands`], [`code`] in
 //! colors,
-//! [`suggestions`] while they type, [`attachments`], their own [`choices`], what [`integrations`] ask,
+//! [`suggestions`] while they type, [`attachments`], their own [`choices`], [`own_emoji`], what [`integrations`] ask,
 //! help with a [`search`] and the [`rows`] it draws.
 
 pub mod account;
@@ -12,6 +12,7 @@ pub mod code;
 pub mod commands;
 pub mod groups;
 pub mod integrations;
+pub mod own_emoji;
 pub mod rows;
 pub mod search;
 pub mod sections;

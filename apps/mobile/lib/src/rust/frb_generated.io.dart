@@ -11,6 +11,7 @@ import 'api/code.dart';
 import 'api/commands.dart';
 import 'api/groups.dart';
 import 'api/integrations.dart';
+import 'api/own_emoji.dart';
 import 'api/rows.dart';
 import 'api/search.dart';
 import 'api/sections.dart';
@@ -500,6 +501,9 @@ abstract class RustLibApiImplPlatform extends BaseApiImpl<RustLibWire> {
   List<OpenChannel> dco_decode_list_open_channel(dynamic raw);
 
   @protected
+  List<OwnEmoji> dco_decode_list_own_emoji(dynamic raw);
+
+  @protected
   List<OwnLink> dco_decode_list_own_link(dynamic raw);
 
   @protected
@@ -692,6 +696,9 @@ abstract class RustLibApiImplPlatform extends BaseApiImpl<RustLibWire> {
 
   @protected
   Uint8List? dco_decode_opt_list_prim_u_8_strict(dynamic raw);
+
+  @protected
+  OwnEmoji dco_decode_own_emoji(dynamic raw);
 
   @protected
   OwnLink dco_decode_own_link(dynamic raw);
@@ -1320,6 +1327,9 @@ abstract class RustLibApiImplPlatform extends BaseApiImpl<RustLibWire> {
   List<OpenChannel> sse_decode_list_open_channel(SseDeserializer deserializer);
 
   @protected
+  List<OwnEmoji> sse_decode_list_own_emoji(SseDeserializer deserializer);
+
+  @protected
   List<OwnLink> sse_decode_list_own_link(SseDeserializer deserializer);
 
   @protected
@@ -1548,6 +1558,9 @@ abstract class RustLibApiImplPlatform extends BaseApiImpl<RustLibWire> {
 
   @protected
   Uint8List? sse_decode_opt_list_prim_u_8_strict(SseDeserializer deserializer);
+
+  @protected
+  OwnEmoji sse_decode_own_emoji(SseDeserializer deserializer);
 
   @protected
   OwnLink sse_decode_own_link(SseDeserializer deserializer);
@@ -2320,6 +2333,9 @@ abstract class RustLibApiImplPlatform extends BaseApiImpl<RustLibWire> {
   );
 
   @protected
+  void sse_encode_list_own_emoji(List<OwnEmoji> self, SseSerializer serializer);
+
+  @protected
   void sse_encode_list_own_link(List<OwnLink> self, SseSerializer serializer);
 
   @protected
@@ -2633,6 +2649,9 @@ abstract class RustLibApiImplPlatform extends BaseApiImpl<RustLibWire> {
     Uint8List? self,
     SseSerializer serializer,
   );
+
+  @protected
+  void sse_encode_own_emoji(OwnEmoji self, SseSerializer serializer);
 
   @protected
   void sse_encode_own_link(OwnLink self, SseSerializer serializer);

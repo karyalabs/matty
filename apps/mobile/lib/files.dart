@@ -176,9 +176,10 @@ enum _Picture { photos, camera, none }
 Future<({Uint8List bytes, String name})?> pickPicture(
   BuildContext context, {
   required String title,
-  required String remove,
-  required bool removable,
+  String remove = '',
+  bool removable = false,
   CameraDevice camera = .rear,
+  double most = 1024,
 }) async {
   final core = Core.read(context);
   final choice = await pickOne(
@@ -197,8 +198,8 @@ Future<({Uint8List bytes, String name})?> pickPicture(
       source: choice == .camera ? .camera : .gallery,
       preferredCameraDevice: camera,
       // Makes an iPhone's photo one the server takes, and small.
-      maxWidth: 1024,
-      maxHeight: 1024,
+      maxWidth: most,
+      maxHeight: most,
       imageQuality: 90,
       requestFullMetadata: false,
     );

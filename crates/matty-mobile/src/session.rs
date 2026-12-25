@@ -22,7 +22,7 @@ use matty_api::capabilities::{Announcement, Gates, SyncedProfile, service_name};
 use matty_api::giphy::Gif;
 use matty_api::models::{
     BookmarkKind, Channel, ChannelBanner, ChannelBookmark, ChannelMember, CommandResponse,
-    CustomStatus, Draft, EmbedKind, FileInfo, FlagConfig, MessageAttachment, NameFormat,
+    CustomStatus, Draft, EmbedKind, Emoji, FileInfo, FlagConfig, MessageAttachment, NameFormat,
     OpenDialogRequest, Post, PostEmbed, PostImage, PostPriority, ScheduledPost, Session as SignIn,
     User, display_name_as,
 };
@@ -57,10 +57,10 @@ use crate::api::rows::{
     Bookmarks, Card, CardField, ChannelAbout, ChannelKind, ChannelNotify, ChannelRow, ClearAfter,
     CoreEvent, Device, Display, DisplayChange, DraftFile, DraftRow, EmojiChoice, FileKind, FileRow,
     FlagForm, ForwardHome, FoundFile, GifChoice, ImageTile, LinkPlace, LinkStep, Me, Meeting, Mfa,
-    MyNotify, MyNotifyChange, NotifyChange, NotifyLevel, NotifyWhen, OpenChannel, PasswordProblem,
-    PasswordRules, PersonRow, PostRow, Presence, Preview, Priority, Profile, ProfileLocks,
-    ReactionChip, ReplyTo, RichBlock, ScheduledRow, SendPriority, StatusLine, TeamTab, Transfer,
-    Version, Webhook,
+    MyNotify, MyNotifyChange, NotifyChange, NotifyLevel, NotifyWhen, OpenChannel, OwnEmoji,
+    PasswordProblem, PasswordRules, PersonRow, PostRow, Presence, Preview, Priority, Profile,
+    ProfileLocks, ReactionChip, ReplyTo, RichBlock, ScheduledRow, SendPriority, StatusLine,
+    TeamTab, Transfer, Version, Webhook,
 };
 use crate::display::{self, Settings};
 use crate::interactive::{self, Answer, Interactive};
@@ -368,6 +368,7 @@ fn open(
                 has_statuses: true,
                 takes_files: true,
                 has_gifs: false,
+                has_own_emoji: false,
                 announcement: None,
                 can_prioritize: files.is_none(),
                 can_ask_ack: files.is_none(),
@@ -398,6 +399,7 @@ fn open(
             mentions: Mentioned::default(),
             followed: Followed::default(),
             custom_emoji: HashMap::new(),
+            own_emoji: Arc::default(),
             saved: HashSet::new(),
             demo_members: None,
             ready: Vec::new(),
@@ -1378,6 +1380,24 @@ impl Session {
         }
     }
 
+    /// The server's own emoji, A to Z.
+    pub fn own_emoji(&self) -> Vec<OwnEmoji> {
+        let state = lock(&self.state);
+        let row = |one: &Emoji| OwnEmoji {
+            id: one.id.clone(),
+            name: one.name.clone(),
+            can_delete: state.is_admin || one.creator_id == state.me.id,
+        };
+        let mut rows: Vec<OwnEmoji> = state.own_emoji.iter().map(row).collect();
+        rows.sort_by(|a, b| a.name.cmp(&b.name));
+        rows
+    }
+
+    /// Whether the server has its own emoji called `name`.
+    pub fn has_own_emoji(&self, name: &str) -> bool {
+        lock(&self.state).is_custom_emoji(name)
+    }
+
     pub fn emoji_choices(&self) -> Vec<EmojiChoice> {
         let state = lock(&self.state);
         let mut custom: Vec<&String> = state.custom_emoji.values().collect();
@@ -1553,6 +1573,8 @@ struct State {
     followed: Followed,
     /// Custom emoji names by id.
     custom_emoji: HashMap<String, String>,
+    /// The same with who added each.
+    own_emoji: Arc<[Emoji]>,
     /// Ids of the messages the user saved.
     saved: HashSet<String>,
     /// The version of each picture that was asked for, when known.
@@ -1985,6 +2007,19 @@ impl State {
                     connection = true;
                 }
                 ChangeSet::CustomEmoji(emoji) => {
+                    // It is all of them, so one that is not in it was deleted.
+                    let there: HashSet<&str> = emoji.iter().map(|one| one.id.as_str()).collect();
+                    self.emoji_asked.retain(|id, _| there.contains(id.as_str()));
+                    let before = self.custom_emoji.len();
+                    self.custom_emoji
+                        .retain(|id, _| there.contains(id.as_str()));
+                    if self.custom_emoji.len() != before {
+                        self.drawn.take();
+                    }
+                    events.push(CoreEvent::OwnEmoji {
+                        names: emoji.iter().map(|one| one.name.clone()).collect(),
+                    });
+                    self.own_emoji = emoji.clone();
                     for emoji in emoji.iter() {
                         let before = self
                             .custom_emoji
@@ -2043,6 +2078,7 @@ impl State {
                         i32::try_from(server.max_post_size).unwrap_or(i32::MAX);
                     self.me.takes_files = server.file_attachments;
                     self.me.has_gifs = server.giphy_key.is_some();
+                    self.me.has_own_emoji = server.custom_emoji;
                     self.me.announcement = server.announcement.as_ref().map(announcement);
                     if self.channel_banners != server.channel_banners {
                         self.channel_banners = server.channel_banners;
@@ -3534,6 +3570,7 @@ impl State {
             longest_message: self.me.longest_message,
             takes_files: self.me.takes_files,
             has_gifs: self.me.has_gifs,
+            has_own_emoji: self.me.has_own_emoji,
             announcement: self.me.announcement.clone(),
             server: self.me.server.clone(),
         };
