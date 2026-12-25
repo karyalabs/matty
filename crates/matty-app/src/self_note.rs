@@ -8,7 +8,7 @@ use gpui_kit::{
     SharedString, Styled as _, Window, div,
 };
 
-use crate::fields::{FocusSoon as _, TextEntity as _};
+use crate::fields::{TextEntity as _, focus_once};
 use crate::style::{actions_row, cancel, col, primary};
 use crate::t;
 use crate::ui::{
@@ -120,9 +120,7 @@ impl SelfNote {
 impl Render for SelfNote {
     fn render(&mut self, window: &mut Window, cx: &mut Context<Self>) -> impl IntoElement {
         let theme = UiTheme::read(cx).clone();
-        if std::mem::take(&mut self.focus_input) {
-            self.input.focus_soon(window, cx);
-        }
+        focus_once(&mut self.focus_input, &self.input, window, cx);
         let empty = self.input.read(cx).value().trim().is_empty();
         let held: Option<SharedString> = self.held.map(|held| match held {
             Held::Secret => t!("self-note-secret"),

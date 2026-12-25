@@ -160,6 +160,72 @@ async fn changes_the_server_made_are_not_called_failed() {
     }
 }
 
+/// Each change is made; what it reloads is refused, or fails for a moment.
+#[tokio::test(flavor = "multi_thread")]
+async fn a_reload_that_failed_is_not_the_changes_failure() {
+    let server = server().await;
+    let done = || json!({"status": "OK"});
+    for (verb, route) in [
+        ("PUT", "channels/c1/members/ada/schemeRoles".to_owned()),
+        ("PUT", "teams/t1/members/ada/roles".into()),
+        ("DELETE", "teams/t1/members/ada".into()),
+        ("DELETE", "teams/t1/image".into()),
+        ("DELETE", format!("users/{ME}/image")),
+        ("POST", format!("users/{ME}/sessions/revoke")),
+        ("POST", "users/tokens/revoke".into()),
+    ] {
+        on(&server, verb, route).once(done()).await;
+    }
+    let (sync, changes) = connected(&server).await;
+    for route in ["users", "teams/t1"] {
+        on(&server, "GET", route)
+            .instead(refused(403, "api.no", "No."))
+            .await;
+    }
+    for route in ["users/me".to_owned(), format!("users/{ME}/sessions")] {
+        on(&server, "GET", route)
+            .instead(refused(403, "api.no", "No."))
+            .await;
+    }
+    busy_once(&server, &format!("users/{ME}/tokens")).await;
+    on(&server, "GET", format!("users/{ME}/tokens"))
+        .answer(json!([]))
+        .await;
+    sync.send(Request::SetChannelAdmin {
+        channel_id: "c1".into(),
+        user_id: "ada".into(),
+        admin: true,
+    });
+    sync.send(Request::TeamAdmin {
+        team_id: "t1".into(),
+        user_id: "ada".into(),
+        admin: true,
+    });
+    sync.send(Request::RemoveFromTeam {
+        team_id: "t1".into(),
+        user_id: "ada".into(),
+    });
+    sync.send(Request::SetTeamIcon {
+        team_id: "t1".into(),
+        icon: None,
+    });
+    sync.send(Request::SetPicture { picture: None });
+    sync.send(Request::RevokeSession {
+        session_id: "s1".into(),
+    });
+    sync.send(Request::RevokeAccessToken {
+        token_id: "k1".into(),
+    });
+    // The token's list is asked again a second later, after the rest.
+    loop {
+        match next(&changes, |_| true).await {
+            ChangeSet::Failed(error) => panic!("{error:?}"),
+            ChangeSet::AccessTokens { .. } => break,
+            _ => {}
+        }
+    }
+}
+
 #[tokio::test(flavor = "multi_thread")]
 async fn one_refused_person_does_not_keep_the_others_out() {
     let server = server().await;
@@ -180,10 +246,11 @@ async fn one_refused_person_does_not_keep_the_others_out() {
         channel_id: "c1".into(),
         user_ids: vec!["ada".into(), "grace".into()],
     });
-    let action = wait_for!(
-        changes, ChangeSet::Failed(CommandError::Server { action, .. }) => action
+    let (action, left_out) = wait_for!(
+        changes, ChangeSet::Failed(CommandError::Server { action, target, .. })
+            => (action, target)
     );
-    assert_eq!(action, "add members");
+    assert_eq!((action, left_out.as_str()), ("add members", "ada"));
     let asked = sent(&server, "POST", "/channels/c1/members").await;
     assert_eq!(
         asked,

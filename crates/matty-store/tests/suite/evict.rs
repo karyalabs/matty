@@ -37,9 +37,7 @@ fn media_goes_least_recently_used_first() {
         cache.put(conn, key, &blob, "image/png").unwrap();
     }
     // Use the five oldest again, so they are now the newest.
-    for key in &keys[..5] {
-        cache.get(conn, key).unwrap().unwrap();
-    }
+    cache.touch_batch(conn, &keys[..5]).unwrap();
     assert!(evict::usage(conn, &cache).unwrap() > 20 * MB);
 
     let evicted = evict::evict_to(conn, &cache, 10 * MB, &Keep::default()).unwrap();
@@ -47,13 +45,16 @@ fn media_goes_least_recently_used_first() {
     assert_eq!(evicted.bytes_after, evict::usage(conn, &cache).unwrap());
     assert_eq!(evicted.posts, 0);
     for key in &keys[..5] {
-        assert!(cache.contains(conn, key).unwrap(), "{key} was used last");
+        assert!(
+            cache.get_untouched(conn, key).unwrap().is_some(),
+            "{key} was used last"
+        );
     }
     // The survivors are the most recently used ones: the five reused and
     // the newest of the rest.
     let kept: Vec<bool> = keys
         .iter()
-        .map(|key| cache.contains(conn, key).unwrap())
+        .map(|key| cache.get_untouched(conn, key).unwrap().is_some())
         .collect();
     let first_kept = kept[5..].iter().position(|&k| k).unwrap() + 5;
     assert!(kept[first_kept..].iter().all(|&k| k));

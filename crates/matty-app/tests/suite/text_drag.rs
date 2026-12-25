@@ -31,7 +31,6 @@ fn composer(cx: &mut VisualTestContext) -> Bounds<Pixels> {
     boxes(cx).pop().expect("the message box is there").bounds()
 }
 
-/// Where the message with `text` in it is painted.
 fn message(cx: &mut VisualTestContext, text: &str) -> Bounds<Pixels> {
     cx.update(|window, cx| {
         // One whole frame: what is painted stays recorded, wherever it was.

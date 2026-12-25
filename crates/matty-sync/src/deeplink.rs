@@ -348,7 +348,6 @@ mod tests {
         assert_eq!(
             open("mattermost://chat.example.com/team/pl/abc123"),
             Some(LinkTarget::Permalink {
-                team: "team".into(),
                 post_id: "abc123".into(),
             })
         );

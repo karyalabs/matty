@@ -31,7 +31,8 @@ import 'transitions.dart';
 /// whole and nothing on it moves afterwards. What the phone does not have
 /// shows up when it arrives.
 ///
-/// With [showing] it opens at that message, which can take the server a
+/// A channel opens at its first unread message, unless all of those fit on the
+/// screen. With [showing] it opens at that message, which can take the server a
 /// moment. [ready] runs right before it shows, and can still keep it closed.
 Future<void> openConversation(
   BuildContext context,
@@ -63,7 +64,11 @@ Future<void> openConversation(
       core.look();
       await WidgetsBinding.instance.endOfFrame;
     }
-    bool answered() => posts() != null || core.notLoaded.contains(id);
+    // The phone can still lack the unread ones.
+    final waits = !isThread && showing.isEmpty && open == 1 && core.latest(channel).unread;
+    bool answered() =>
+        (waits ? posts()?.any((post) => post.firstUnread) ?? false : posts() != null) ||
+        core.notLoaded.contains(id);
     await core.until(answered, const Duration(milliseconds: 250));
     if (showing.isNotEmpty && !isThread) {
       bool there() => posts()?.any((post) => post.id == showing) ?? false;
@@ -93,8 +98,14 @@ Future<void> openConversation(
     }
     // The pictures on its first screen, so none of them blinks.
     final all = posts() ?? const <PostRow>[];
+    final unread = isThread || showing.isNotEmpty ? -1 : all.indexWhere((post) => post.firstUnread);
     final at = all.indexWhere((post) => post.id == showing);
-    final first = (at < 0 ? all : all.take(at + 8)).toList().reversed.take(16).toList();
+    final first =
+        (unread >= 0
+                ? all.skip(max(0, min(unread - 2, all.length - 16)))
+                : (at < 0 ? all : all.take(at + 8)).toList().reversed)
+            .take(16)
+            .toList();
     final files = [
       for (final post in first) ...[
         ...post.images,
@@ -186,6 +197,13 @@ class _ConversationState extends State<Conversation> with ForAccount {
   /// The message the list keeps in its place while more come on both sides of
   /// it. Without one the list keeps to the newest.
   late String? _center = _isThread || widget.showing.isEmpty ? null : widget.showing;
+
+  /// It has not yet gone to the first unread message.
+  late bool _seeksUnread = !_isThread && widget.showing.isEmpty && _level == 1;
+
+  /// Whether the newest messages are out of sight, and how many came meanwhile.
+  late bool _up = _center != null;
+  int _missed = 0;
 
   /// How far up the screen that message is, from 0 to 1.
   double _anchor = .5;
@@ -288,6 +306,8 @@ class _ConversationState extends State<Conversation> with ForAccount {
     _workspace = _core.workspace;
     _level = _core.screens[_isThread ? widget.rootId : widget.channel.id] ?? 1;
     _core.places.value = [..._core.places.value, _place];
+    _look();
+    _seekUnread(_posts ?? const []);
     if (_center != null) WidgetsBinding.instance.addPostFrameCallback((_) => _settle());
     _commands = Commands(_core, widget.channel, widget.rootId, onTaken: _taken)
       ..addListener(() => setState(() {}));
@@ -306,7 +326,16 @@ class _ConversationState extends State<Conversation> with ForAccount {
     Core.of(context);
     final before = _posts;
     _look();
-    if (before != null && !identical(before, _posts)) _keepPlace();
+    if (before != null && !identical(before, _posts)) {
+      _countMissed(before);
+      final late = _posts!.length - _posts!.indexWhere((post) => post.firstUnread);
+      // Fewer fit on the screen most likely, and the list goes to the newest.
+      if (_seeksUnread && !_up && late <= _posts!.length && late > 8) {
+        _seekUnread(_posts!);
+        WidgetsBinding.instance.addPostFrameCallback((_) => _settle());
+      }
+      _keepPlace();
+    }
     if (_hasBookmarks == null || _center == null) {
       _hasBookmarks =
           !_isThread && (_core.about[widget.channel.id]?.bookmarks.rows.isNotEmpty ?? false);
@@ -319,6 +348,26 @@ class _ConversationState extends State<Conversation> with ForAccount {
       final now = posts.where((post) => post.id == old.id).firstOrNull;
       if (now == null || _saving && now.source != old.source) _stopEditing();
     }
+  }
+
+  /// Puts the line above the first unread message near the top.
+  void _seekUnread(List<PostRow> posts) {
+    if (!_seeksUnread) return;
+    final at = posts.indexWhere((post) => post.firstUnread);
+    if (at < 0) return;
+    _seeksUnread = false;
+    _center = posts[max(0, at - 1)].id;
+    _anchor = .85;
+    _up = true;
+    _older = GlobalKey();
+    _newer = GlobalKey();
+  }
+
+  void _countMissed(List<PostRow> before) {
+    final newest = before.lastOrNull;
+    if (!_up || _away || newest == null) return;
+    final at = _posts!.indexWhere((post) => post.id == newest.id);
+    if (at >= 0) _missed += _posts!.skip(at + 1).where((post) => !post.mine).length;
   }
 
   /// When the last message a screen reader need not say was written. Those that
@@ -561,8 +610,9 @@ class _ConversationState extends State<Conversation> with ForAccount {
     setState(() {
       if (below < _anchor && !_away) {
         _center = null;
-      } else if (above < 1 - _anchor) {
-        _anchor = 1 - above;
+        _up = false;
+      } else if (above < 1 - _anchor || _center == _posts?.firstOrNull?.id) {
+        _anchor = max(0, 1 - above);
       }
     });
   }
@@ -576,6 +626,8 @@ class _ConversationState extends State<Conversation> with ForAccount {
     setState(() {
       _center = null;
       _older = GlobalKey();
+      _up = false;
+      _missed = 0;
     });
   }
 
@@ -589,6 +641,21 @@ class _ConversationState extends State<Conversation> with ForAccount {
     if (_isThread || _askedBefore == oldest.id) return;
     _askedBefore = oldest.id;
     rust.loadOlder(channelId: widget.channel.id);
+  }
+
+  /// Whether there is a way back to the newest messages.
+  bool _onMove(ScrollUpdateNotification move) {
+    if (move.depth > 0) return false;
+    final metrics = move.metrics;
+    final atEnd = !_away && metrics.extentBefore < 1;
+    final up = !atEnd && (_up || metrics.extentBefore > metrics.viewportDimension / 2);
+    if (up != _up) {
+      setState(() {
+        _up = up;
+        if (atEnd) _missed = 0;
+      });
+    }
+    return false;
   }
 
   /// Not when the list only comes to rest, so that it never asks on its own.
@@ -615,7 +682,7 @@ class _ConversationState extends State<Conversation> with ForAccount {
             ? channel.name
             : archived
             ? 'Archived channel'
-            : switch (channel.members) {
+            : switch (channel.kind == .direct ? 0 : channel.members) {
                 // Always a line, so the name above stays put when the count comes.
                 0 =>
                   presenceWord(channel.presence) ??
@@ -679,46 +746,58 @@ class _ConversationState extends State<Conversation> with ForAccount {
                   children: [
                     if (_hasBookmarks!) BookmarksBar(channel.id),
                     Expanded(
-                      child: NotificationListener(
-                        key: _list,
-                        onNotification: _onScroll,
-                        child: deleted
-                            ? const EmptyNote('This thread was deleted.')
-                            : _posts == null
-                            ? core.notLoaded.contains(_isThread ? widget.rootId : channel.id)
-                                  ? const EmptyNote(
-                                      'This could not be loaded. Go back and try again.',
-                                    )
-                                  : const Center(child: CircularProgressIndicator.adaptive())
-                            : posts.isEmpty
-                            ? const EmptyNote('No messages yet.')
-                            : center >= 0
-                            ? _around(posts, center)
-                            : Align(
-                                alignment: _isThread ? .topCenter : .bottomCenter,
-                                // Reversed, so it opens at the newest message and stays there.
-                                child: ListView.builder(
-                                  key: ObjectKey(_older),
-                                  reverse: true,
-                                  shrinkWrap: true,
-                                  physics: _KeepsPlace(
-                                    _keptPlace,
-                                    parent: const AlwaysScrollableScrollPhysics(),
-                                  ),
-                                  keyboardDismissBehavior: .onDrag,
-                                  padding: const .symmetric(vertical: 8),
-                                  itemCount: posts.length,
-                                  // A row keeps its state when a newer one moves it up.
-                                  findChildIndexCallback: (key) {
-                                    final at = posts.indexWhere((post) => ValueKey(post.id) == key);
-                                    return at < 0 ? null : posts.length - 1 - at;
-                                  },
-                                  itemBuilder: (context, index) {
-                                    final at = posts.length - 1 - index;
-                                    return _row(posts, at);
-                                  },
-                                ),
-                              ),
+                      child: Stack(
+                        fit: .expand,
+                        children: [
+                          NotificationListener(
+                            key: _list,
+                            onNotification: _onScroll,
+                            child: NotificationListener(
+                              onNotification: _onMove,
+                              child: deleted
+                                  ? const EmptyNote('This thread was deleted.')
+                                  : _posts == null
+                                  ? core.notLoaded.contains(_isThread ? widget.rootId : channel.id)
+                                        ? const EmptyNote(
+                                            'This could not be loaded. Go back and try again.',
+                                          )
+                                        : const Center(child: CircularProgressIndicator.adaptive())
+                                  : posts.isEmpty
+                                  ? const EmptyNote('No messages yet.')
+                                  : center >= 0
+                                  ? _around(posts, center)
+                                  : Align(
+                                      alignment: _isThread ? .topCenter : .bottomCenter,
+                                      // Reversed, so it opens at the newest message and stays there.
+                                      child: ListView.builder(
+                                        key: ObjectKey(_older),
+                                        reverse: true,
+                                        shrinkWrap: true,
+                                        physics: _KeepsPlace(
+                                          _keptPlace,
+                                          parent: const AlwaysScrollableScrollPhysics(),
+                                        ),
+                                        keyboardDismissBehavior: .onDrag,
+                                        padding: const .symmetric(vertical: 8),
+                                        itemCount: posts.length,
+                                        // A row keeps its state when a newer one moves it up.
+                                        findChildIndexCallback: (key) {
+                                          final at = posts.indexWhere(
+                                            (post) => ValueKey(post.id) == key,
+                                          );
+                                          return at < 0 ? null : posts.length - 1 - at;
+                                        },
+                                        itemBuilder: (context, index) {
+                                          final at = posts.length - 1 - index;
+                                          return _row(posts, at);
+                                        },
+                                      ),
+                                    ),
+                            ),
+                          ),
+                          if (_up && posts.isNotEmpty)
+                            Align(alignment: .bottomRight, child: _wayDown()),
+                        ],
                       ),
                     ),
                     const OfflineNote(),
@@ -798,65 +877,66 @@ class _ConversationState extends State<Conversation> with ForAccount {
   }
 
   /// The messages on both sides of the one it opened at.
-  Widget _around(List<PostRow> posts, int center) => Stack(
-    alignment: .bottomRight,
-    children: [
-      NotificationListener<ScrollEndNotification>(
-        onNotification: (end) {
-          // At the newest, so it keeps to them again. It looks the same.
-          if (end.depth == 0 && end.metrics.extentBefore < 1 && !_away) {
-            setState(() => _center = null);
-          }
-          return false;
-        },
-        child: CustomScrollView(
-          key: ObjectKey(_older),
-          reverse: true,
-          center: _older,
-          anchor: _anchor,
-          keyboardDismissBehavior: .onDrag,
-          slivers: [
-            SliverPadding(
-              key: _newer,
-              padding: const .only(bottom: 8),
-              sliver: SliverList.builder(
-                itemCount: posts.length - 1 - center,
-                itemBuilder: (context, index) {
-                  final at = center + 1 + index;
-                  return _row(posts, at);
-                },
-              ),
-            ),
-            SliverPadding(
-              key: _older,
-              padding: const .only(top: 8),
-              sliver: SliverList.builder(
-                itemCount: center + 1,
-                itemBuilder: (context, index) {
-                  return _row(posts, center - index);
-                },
-              ),
-            ),
-          ],
-        ),
-      ),
-      if (_away || widget.showing.isNotEmpty)
-        Padding(
-          padding: const .all(8),
-          child: IconButton.outlined(
-            tooltip: 'Newest messages',
-            onPressed: _toNewest,
-            style: IconButton.styleFrom(
-              backgroundColor: ColorScheme.of(context).surface,
-              foregroundColor: ColorScheme.of(context).primary,
-              side: BorderSide(color: ColorScheme.of(context).outlineVariant),
-              fixedSize: const Size.square(44),
-            ),
-            icon: const Icon(LucideIcons.arrowDown, size: 20),
+  Widget _around(List<PostRow> posts, int center) => NotificationListener<ScrollEndNotification>(
+    onNotification: (end) {
+      // At the newest, so it keeps to them again. It looks the same.
+      if (end.depth == 0 && end.metrics.extentBefore < 1 && !_away) {
+        setState(() => _center = null);
+      }
+      return false;
+    },
+    child: CustomScrollView(
+      key: ObjectKey(_older),
+      reverse: true,
+      center: _older,
+      anchor: _anchor,
+      keyboardDismissBehavior: .onDrag,
+      slivers: [
+        SliverPadding(
+          key: _newer,
+          padding: const .only(bottom: 8),
+          sliver: SliverList.builder(
+            itemCount: posts.length - 1 - center,
+            itemBuilder: (context, index) => _row(posts, center + 1 + index),
           ),
         ),
-    ],
+        SliverPadding(
+          key: _older,
+          padding: const .only(top: 8),
+          sliver: SliverList.builder(
+            itemCount: center + 1,
+            itemBuilder: (context, index) => _row(posts, center - index),
+          ),
+        ),
+      ],
+    ),
   );
+
+  Widget _wayDown() {
+    final colors = ColorScheme.of(context);
+    const arrow = Icon(LucideIcons.arrowDown, size: 20);
+    return Padding(
+      padding: const .all(8),
+      child: _missed > 0
+          ? FilledButton.icon(
+              onPressed: _toNewest,
+              style: FilledButton.styleFrom(shape: const StadiumBorder()),
+              icon: arrow,
+              label: Text('$_missed new'),
+            )
+          : IconButton.outlined(
+              tooltip: 'Newest messages',
+              onPressed: _toNewest,
+              style: IconButton.styleFrom(
+                backgroundColor: colors.surface,
+                foregroundColor: colors.primary,
+                side: BorderSide(color: colors.outlineVariant),
+                fixedSize: const .square(44),
+              ),
+              icon: arrow,
+            ),
+    );
+  }
 
   /// A message under whatever line belongs above it.
   Widget _row(List<PostRow> posts, int at) {

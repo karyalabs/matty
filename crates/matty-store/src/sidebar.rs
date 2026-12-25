@@ -1018,21 +1018,27 @@ pub(crate) fn muted_mentions(
     Ok(muted)
 }
 
-// Live updates from WebSocket events (#36).
-
 /// A cached channel: what the server last sent, with the counts and dates
 /// events have moved since.
 pub fn channel(conn: &Connection, channel_id: &str) -> Result<Option<Channel>> {
-    let channel = conn
-        .prepare_cached(
+    Ok(channels_where(conn, "id = ?1", [channel_id])?.pop())
+}
+
+fn channels_where(
+    conn: &Connection,
+    condition: &str,
+    params: impl rusqlite::Params,
+) -> Result<Vec<Channel>> {
+    let channels = conn
+        .prepare_cached(&format!(
             "SELECT data, team_id, last_post_at, last_root_post_at, total_msg_count,
-                    total_msg_count_root, delete_at
-             FROM channels WHERE id = ?1",
-        )?
-        .query_row([channel_id], |row| {
+                    total_msg_count_root, delete_at, id
+             FROM channels WHERE {condition}"
+        ))?
+        .query_map(params, |row| {
             let data: String = row.get(0)?;
             let mut channel: Channel = serde_json::from_str(&data).unwrap_or_default();
-            channel.id = channel_id.to_owned();
+            channel.id = row.get(7)?;
             channel.team_id = row.get(1)?;
             channel.last_post_at = row.get(2)?;
             channel.last_root_post_at = row.get(3)?;
@@ -1040,9 +1046,9 @@ pub fn channel(conn: &Connection, channel_id: &str) -> Result<Option<Channel>> {
             channel.total_msg_count_root = row.get(5)?;
             channel.delete_at = row.get(6)?;
             Ok(channel)
-        })
-        .optional()?;
-    Ok(channel)
+        })?
+        .collect::<rusqlite::Result<_>>()?;
+    Ok(channels)
 }
 
 /// Every cached channel's id.
@@ -1057,17 +1063,7 @@ pub fn channel_ids(conn: &Connection) -> Result<std::collections::HashSet<String
 /// A team's cached public channels, archived ones included, for browsing
 /// without the server.
 pub fn public_channels(conn: &Connection, team_id: &str) -> Result<Vec<Channel>> {
-    let ids: Vec<String> = conn
-        .prepare_cached("SELECT id FROM channels WHERE team_id = ?1 AND kind = 'O'")?
-        .query_map([team_id], |row| row.get(0))?
-        .collect::<rusqlite::Result<_>>()?;
-    let mut channels = Vec::new();
-    for id in ids {
-        if let Some(channel) = channel(conn, &id)? {
-            channels.push(channel);
-        }
-    }
-    Ok(channels)
+    channels_where(conn, "team_id = ?1 AND kind = 'O'", [team_id])
 }
 
 /// Every cached user, for finding people without the server.
@@ -1092,14 +1088,8 @@ pub fn team_display_name(conn: &Connection, team_id: &str) -> Result<Option<Stri
 
 /// A cached channel by its team and URL name, as channel links name it.
 pub fn channel_by_name(conn: &Connection, team_id: &str, name: &str) -> Result<Option<Channel>> {
-    let id: Option<String> = conn
-        .prepare_cached("SELECT id FROM channels WHERE team_id = ?1 AND name = ?2")?
-        .query_row([team_id, name], |row| row.get(0))
-        .optional()?;
-    match id {
-        Some(id) => channel(conn, &id),
-        None => Ok(None),
-    }
+    let found = channels_where(conn, "team_id = ?1 AND name = ?2", [team_id, name])?;
+    Ok(found.into_iter().next())
 }
 
 /// The ids of the cached channels with this handle, in one team or, for

@@ -218,8 +218,9 @@ pub enum Command {
     /// Catch up with the server now, as after a reconnect: memberships,
     /// each cached channel since its cursor, and thread lists.
     Resync,
-    /// Reconnects the socket at once, skipping the backoff wait: the
-    /// offline banner's Retry now (#162).
+    /// Reconnects the socket at once, skipping the backoff wait, and sends
+    /// requests on new connections: the offline banner's Retry now (#162),
+    /// a network change and a wake.
     Reconnect,
     /// Sends a post: an optimistic row shows at once, the outbox keeps the
     /// send until the server has it, and a failure keeps the text for
@@ -812,6 +813,9 @@ struct Session {
     /// for it to come back. Before the first connect sends go over REST
     /// as soon as they are written.
     online: bool,
+    /// The next drop of the socket is one a [`Command::Reconnect`] asked for,
+    /// and the requests have moved to new connections already.
+    moved: bool,
     /// A resync is running; another request waits for it.
     resyncing: bool,
     resync_again: bool,
@@ -1218,6 +1222,7 @@ impl Engine {
                         socket,
                         was_connected: false,
                         online: true,
+                        moved: false,
                         resyncing: false,
                         resync_again: false,
                         catch_up_cache: tx.query_row(
@@ -1226,6 +1231,9 @@ impl Engine {
                             |row| row.get(0),
                         )?,
                     });
+                    for pages in self.thread_list_pages.values_mut() {
+                        pages.answered = false;
+                    }
                     // Tell the app what is still waiting from an earlier run.
                     dirty.outbox.extend(queue::channels(&tx)?);
                     held_deletes_changed = true;
@@ -1511,6 +1519,11 @@ impl Engine {
                 Command::Resync => dirty.resync = true,
                 Command::Reconnect => {
                     if let Some(session) = &mut self.session {
+                        // Now, not once the open socket reports its drop: a
+                        // message sent in between would wait on a dead
+                        // connection.
+                        session.client.fresh_connections();
+                        session.moved |= session.socket.connection().is_some();
                         session.socket.reconnect_now();
                         session.load_again(&self.loaded);
                     }
@@ -1532,7 +1545,7 @@ impl Engine {
                     };
                     let now = posts::now_ms();
                     let pending_post_id = if pending_post_id.is_empty() {
-                        format!("{me}:{now}")
+                        outbox::pending_id(&tx, &me, now)?
                     } else {
                         pending_post_id
                     };
@@ -2310,7 +2323,7 @@ impl Engine {
                     };
                     let now = posts::now_ms();
                     let outgoing = Outgoing {
-                        pending_post_id: format!("{me}:{now}"),
+                        pending_post_id: outbox::pending_id(&tx, &me, now)?,
                         channel_id: post.channel_id,
                         root_id: post.root_id,
                         message: post.message,
@@ -2442,6 +2455,26 @@ impl Engine {
             }
             self.holds.remove(&outgoing.pending_post_id);
         }
+        // Tried before, and its answer never came: the server may have it.
+        let earlier = if outgoing.attempts > 0 && outgoing.local_files.is_empty() {
+            if let Some(post) = posts::sent_as(conn, &outgoing.pending_post_id)? {
+                let _ = self.loaded.send(Loaded::Sent {
+                    pending_post_id: outgoing.pending_post_id.clone(),
+                    post: Box::new(post),
+                });
+                self.sending
+                    .insert(channel_id.to_owned(), outgoing.pending_post_id);
+                return Ok(());
+            }
+            let since = outgoing.created_at - posts::CLOCK_AHEAD_MS;
+            Some(outbox::Earlier {
+                user_id: session.user_id.clone(),
+                since,
+                not: posts::other_sends(conn, channel_id, since)?,
+            })
+        } else {
+            None
+        };
         queue::attempt(conn, &outgoing.pending_post_id)?;
         dirty.outbox.insert(outgoing.channel_id.clone());
         self.sending
@@ -2449,6 +2482,7 @@ impl Engine {
         matty_api::rt::spawn(outbox::send(
             session.client.clone(),
             outgoing,
+            earlier,
             self.loaded.clone(),
         ));
         Ok(())
@@ -2938,6 +2972,20 @@ impl Engine {
         });
     }
 
+    /// Reads the open Threads lists the server has not answered for, as one
+    /// opened before the account loaded.
+    fn fetch_open_thread_lists(&mut self) -> Result<(), StoreError> {
+        for team_id in self.open_thread_lists.clone() {
+            let pages = self.thread_list_pages.get(&team_id);
+            if !pages.is_some_and(|pages| pages.answered) {
+                let key = posts::threads_since_key(&team_id);
+                let since = posts::cursor(self.store.conn(), &key)?;
+                self.fetch_thread_list(team_id, since.and_then(|value| value.parse().ok()));
+            }
+        }
+        Ok(())
+    }
+
     /// Answers from the media cache, or fetches an outside image; it comes
     /// back as [`Loaded::RemoteImage`].
     fn remote_image(&mut self, url: String, public_only: bool, dirty: &mut Dirty) {
@@ -3421,6 +3469,8 @@ impl Engine {
             dirty.direct.push(history.change(&channel_id, true));
             return Ok(());
         };
+        // Not the roots of the page's replies, which come along however old.
+        let oldest = list.ordered().map(|post| post.create_at).min();
         let fetched: Vec<_> = list.posts.into_values().collect();
         let mut latest = false;
         match (&page, history.anchor.as_mut()) {
@@ -3428,16 +3478,15 @@ impl Engine {
                 history.at_start = list.prev_post_id.is_empty();
                 match anchor {
                     Some((from, _)) => {
-                        *from = fetched.iter().map(|p| p.create_at).fold(*from, i64::min);
+                        *from = oldest.map_or(*from, |oldest| oldest.min(*from));
                     }
                     None => {
                         history.extra += list.order.len();
                         // The page joins the latest posts, reaching below
                         // a given-up jump's leftovers it overlaps.
-                        if let (Some(floor), Some(oldest)) = (
-                            self.floors.get_mut(&channel_id),
-                            fetched.iter().map(|p| p.create_at).min(),
-                        ) {
+                        if let (Some(floor), Some(oldest)) =
+                            (self.floors.get_mut(&channel_id), oldest)
+                        {
                             *floor = (*floor).min(oldest - 1);
                         }
                     }
@@ -3733,6 +3782,8 @@ impl Engine {
                     .is_some_and(|session| std::mem::take(&mut session.catch_up_cache))
                 {
                     self.resync_channels();
+                } else {
+                    self.fetch_open_thread_lists()?;
                 }
             }
             Loaded::Older { channel_id, posts } => {
@@ -3763,10 +3814,11 @@ impl Engine {
                         root_id,
                     });
                 }
+                let page = before.ordered().chain(after.ordered());
+                let from = page.map(|p| p.create_at).fold(post.create_at, i64::min);
                 let mut fetched = vec![post];
                 fetched.extend(before.posts.into_values());
                 fetched.extend(after.posts.into_values());
-                let from = fetched.iter().map(|p| p.create_at).min().unwrap_or(0);
                 let to = fetched.iter().map(|p| p.create_at).max().unwrap_or(0);
                 history.at_start = before.prev_post_id.is_empty();
                 history.anchor = Some((from, to));
@@ -3800,18 +3852,16 @@ impl Engine {
                 }
                 let Some(list) = list else {
                     // A failed first page leaves the cached thread as it
-                    // is, and says so when there is none; a failed older
-                    // page offers Retry.
-                    let first = !older && open && !self.thread_pages.contains_key(&root_id);
-                    if first {
-                        self.thread_pages
-                            .insert(root_id.clone(), ThreadPages::default());
+                    // is; with none cached, or for an older page, Retry shows.
+                    let nothing = open
+                        && !older
+                        && !gone
+                        && posts::post(self.store.conn(), &root_id)?.is_none();
+                    if nothing {
+                        self.thread_pages.entry(root_id.clone()).or_default();
                     }
-                    if let Some(pages) = self
-                        .thread_pages
-                        .get_mut(&root_id)
-                        .filter(|_| older || first)
-                    {
+                    let pages = self.thread_pages.get_mut(&root_id);
+                    if let Some(pages) = pages.filter(|_| older || nothing) {
                         pages.loading = false;
                         pages.failed = true;
                         dirty.threads.insert(root_id);
@@ -4179,11 +4229,23 @@ impl Engine {
                         && (online || session.was_connected)
                         && !matches!(state, ConnectionState::Connecting)
                     {
-                        session.online = online;
+                        // What cost the socket its connection likely cost
+                        // the requests theirs. A dial that fails says
+                        // nothing about them.
+                        let dropped = std::mem::replace(&mut session.online, online) && !online;
+                        if dropped && !std::mem::take(&mut session.moved) {
+                            session.client.fresh_connections();
+                        }
                     }
                     if !online {
                         // Faults on either side of a restart don't add up.
                         self.server_faults.clear();
+                        // The catch-up after a lost connection answers again.
+                        if self.session.as_ref().is_some_and(|s| s.was_connected) {
+                            for pages in self.thread_list_pages.values_mut() {
+                                pages.answered = false;
+                            }
+                        }
                     }
                     // A failed outbox write must not leave the UI reconnecting
                     // after the socket has already come back.
@@ -4304,6 +4366,8 @@ impl Engine {
                     pages.failed = true;
                     return Ok(());
                 };
+                // Retry on a list that never loaded asks from the top.
+                pages.answered |= posts::threads(self.store.conn(), &team_id, false, 1)?.is_empty();
                 pages.extra += page.threads.len();
                 pages.total = Some(page.total);
                 pages.complete = page.threads.len() < THREADS_PAGE as usize;
@@ -4323,6 +4387,7 @@ impl Engine {
                 pages.failed = total.is_none()
                     && posts::threads(self.store.conn(), &team_id, false, 1)?.is_empty();
                 pages.total = total.or(pages.total);
+                pages.answered |= total.is_some();
                 let tx = self.store.write()?;
                 posts::upsert_threads(&tx, &team_id, &threads)?;
                 let newest = threads
@@ -4556,6 +4621,7 @@ impl Engine {
                         dirty.resync = true;
                     }
                 }
+                self.fetch_open_thread_lists()?;
             }
             Loaded::Stats(stats) => {
                 self.member_counts
@@ -4792,6 +4858,7 @@ impl Engine {
                         newest: Arc::from(newest),
                         more,
                         failed: pages.is_some_and(|pages| pages.failed),
+                        answered: pages.is_some_and(|pages| pages.answered),
                     });
                 }
                 Err(error) => tracing::error!(%error, "could not read a thread list"),
@@ -5818,7 +5885,7 @@ struct ThreadPages {
     at_start: bool,
     /// An older page is on its way.
     loading: bool,
-    /// The last older page failed.
+    /// The last older page failed, or the first with nothing cached.
     failed: bool,
     /// The server has no root (404), as after a data retention policy
     /// removed it: the thread shows a stand-in root and takes no replies.
@@ -5852,6 +5919,8 @@ struct ListPages {
     loading: bool,
     /// The last page failed.
     failed: bool,
+    /// The server has answered since the connection came up.
+    answered: bool,
 }
 
 /// How far back an open channel's snapshot reaches.
@@ -6768,6 +6837,103 @@ mod tests {
         );
     }
 
+    /// A server that opens the WebSocket and never answers for the post
+    /// `p1`, but says so each time it is asked for it.
+    async fn silent_server() -> (Client, mpsc::UnboundedReceiver<()>) {
+        use futures_util::{SinkExt as _, StreamExt as _};
+
+        let listener = tokio::net::TcpListener::bind("127.0.0.1:0").await.unwrap();
+        let url = format!("http://{}", listener.local_addr().unwrap());
+        let client = Client::new(url).unwrap().with_token("t");
+        let (asked, asks) = mpsc::unbounded_channel();
+        tokio::spawn(async move {
+            while let Ok((stream, _)) = listener.accept().await {
+                let asked = asked.clone();
+                tokio::spawn(async move {
+                    let mut head = [0; 64];
+                    let read = stream.peek(&mut head).await.unwrap_or(0);
+                    if head[..read].starts_with(b"GET /api/v4/websocket") {
+                        let mut socket = tokio_tungstenite::accept_async(stream).await.unwrap();
+                        for text in [
+                            r#"{"status": "OK", "seq_reply": 1}"#,
+                            r#"{"event": "hello", "data": {"connection_id": "c1"}, "seq": 0}"#,
+                        ] {
+                            socket.send(text.into()).await.unwrap();
+                        }
+                        while socket.next().await.is_some() {}
+                    } else if head[..read].starts_with(b"GET /api/v4/posts/p1 ") {
+                        asked.send(()).unwrap();
+                        std::future::pending::<()>().await;
+                    } else {
+                        stream.try_read(&mut [0; 4096]).unwrap();
+                        let refusal = b"HTTP/1.1 404 Not Found\r\nconnection: close\r\n\r\n";
+                        stream.try_write(refusal).unwrap();
+                    }
+                });
+            }
+        });
+        (client, asks)
+    }
+
+    /// Requests leave the connections from before a network change: at once
+    /// on a reconnect, and when the socket drops by itself.
+    #[tokio::test]
+    async fn a_reconnect_and_a_lost_socket_move_requests_to_new_connections() {
+        async fn soon<T>(what: impl Future<Output = Option<T>>) -> T {
+            let answer = tokio::time::timeout(Duration::from_secs(5), what).await;
+            answer.expect("within 5 seconds").unwrap()
+        }
+        let (client, mut asks) = silent_server().await;
+        let mut engine = Engine::new(Store::open_in_memory().unwrap());
+        let mut inbox = engine.loaded_inbox.take().unwrap();
+        let connect = Command::Connect {
+            client: client.clone(),
+        };
+        send(&mut engine, [connect]);
+        // Hands the engine what its socket reports, up to it being open.
+        let mut open = async |engine: &mut Engine| {
+            loop {
+                let loaded = soon(inbox.recv()).await;
+                let connected = matches!(
+                    loaded,
+                    Loaded::Ws(WsSignal::State(ConnectionState::Connected { .. }))
+                );
+                write(engine, loaded);
+                if connected {
+                    break;
+                }
+            }
+        };
+        let lost = |attempt| {
+            socket(ConnectionState::Reconnecting {
+                attempt,
+                reason: "lost".into(),
+            })
+        };
+        tokio::spawn(async move { client.get_post("p1").await.is_ok() });
+        soon(asks.recv()).await;
+        // A socket that cannot connect says nothing about the requests.
+        write(&mut engine, lost(1));
+        tokio::time::sleep(Duration::from_millis(50)).await;
+        assert!(asks.try_recv().is_err(), "asked again, but nothing changed");
+        open(&mut engine).await;
+
+        // The engine has not heard yet that the socket dropped.
+        send(&mut engine, [Command::Reconnect]);
+        soon(asks.recv()).await;
+        // When it does, the requests have moved already.
+        open(&mut engine).await;
+        tokio::time::sleep(Duration::from_millis(50)).await;
+        assert!(asks.try_recv().is_err(), "asked again for the same change");
+
+        write(&mut engine, lost(1));
+        soon(asks.recv()).await;
+        // A server that stays away is not a new change each time.
+        write(&mut engine, lost(2));
+        tokio::time::sleep(Duration::from_millis(50)).await;
+        assert!(asks.try_recv().is_err(), "asked again while still offline");
+    }
+
     #[tokio::test]
     async fn writes_name_the_socket_they_go_with() {
         let mut engine = connecting();
@@ -6889,6 +7055,34 @@ mod tests {
         db.pragma_update(None, "query_only", false).unwrap();
         try_again(&mut engine);
         assert_eq!(engine.sending["town"], "me:1");
+    }
+
+    /// A Threads list from before a lost connection may have missed replies:
+    /// it is the server's again only once the server answers.
+    #[tokio::test]
+    async fn a_lost_connection_leaves_the_thread_lists_unanswered() {
+        let mut engine = connecting();
+        let answer = || Loaded::Threads {
+            team_id: "t1".into(),
+            threads: Vec::new(),
+            total: Some(0),
+        };
+        let answered = |engine: &Engine| engine.thread_list_pages["t1"].answered;
+        write(&mut engine, answer());
+        write(&mut engine, socket(ConnectionState::Connecting));
+        write(&mut engine, connected("one"));
+        assert!(answered(&engine));
+        write(
+            &mut engine,
+            socket(ConnectionState::Reconnecting {
+                attempt: 1,
+                reason: "restart".into(),
+            }),
+        );
+        write(&mut engine, connected("two"));
+        assert!(!answered(&engine));
+        write(&mut engine, answer());
+        assert!(answered(&engine));
     }
 
     /// The account loads again when its wait ends, when the socket

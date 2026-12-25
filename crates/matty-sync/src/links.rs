@@ -22,8 +22,6 @@ pub enum LinkTarget {
     Hashtag(String),
     /// A post on this server: its channel, at the post.
     Permalink {
-        /// The team's name.
-        team: String,
         /// The post.
         post_id: String,
     },
@@ -118,7 +116,6 @@ fn server_target(url: &str, server: &str, teams: Option<&[&str]>) -> Option<Link
         // A post id names one post on the server, whichever team the link
         // went through.
         "pl" if id_like(value) => Some(LinkTarget::Permalink {
-            team: (*team).to_owned(),
             post_id: (*value).to_owned(),
         }),
         "channels" if known && id_like(value) => Some(LinkTarget::Channel {
@@ -335,8 +332,7 @@ mod tests {
     #[test]
     fn entities_and_this_servers_links_open_inside() {
         let post = "8xk4f1qjtbyzjm7ffwz3ipk3ya";
-        let permalink = |team: &str| LinkTarget::Permalink {
-            team: team.into(),
+        let permalink = LinkTarget::Permalink {
             post_id: post.into(),
         };
         let channel = |team: Option<&str>, name: &str| LinkTarget::Channel {
@@ -364,12 +360,12 @@ mod tests {
             ("matty://add-to-channel/c1/", LinkTarget::Nothing),
             (
                 format!("{SERVER}/matty/pl/{post}").as_str(),
-                permalink("matty"),
+                permalink.clone(),
             ),
             // Any team: the post id alone finds the post.
             (
                 format!("{SERVER}/elsewhere/pl/{post}?x=1#y").as_str(),
-                permalink("elsewhere"),
+                permalink,
             ),
             (
                 format!("{SERVER}/design-guild/channels/reviews").as_str(),
@@ -392,7 +388,6 @@ mod tests {
                 TEAMS
             ),
             LinkTarget::Permalink {
-                team: "matty".into(),
                 post_id: "abc123".into()
             }
         );

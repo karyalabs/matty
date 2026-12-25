@@ -7,13 +7,13 @@ use std::collections::HashMap;
 use serde::{Deserialize, de::DeserializeOwned};
 use serde_json::Value;
 
-use super::{Hello, RawEvent};
+use super::RawEvent;
 use crate::{
     capabilities::OldFormat,
     models::{
-        BookmarkUpdate, Channel, ChannelBookmark, ChannelMember, Draft, Emoji, Post,
-        PostAcknowledgement, Preference, Reaction, ScheduledPost, SidebarCategory, Team, User,
-        UserThread,
+        BookmarkUpdate, Channel, ChannelBookmark, ChannelMember, ChannelUnreadAt, Draft, Emoji,
+        Post, PostAcknowledgement, Preference, Reaction, ScheduledPost, SidebarCategory, Team,
+        User, UserThread,
     },
 };
 
@@ -56,33 +56,11 @@ pub struct ThreadReadChanged {
     pub unread_mentions: i64,
 }
 
-/// `post_unread`: the user marked a post unread.
-#[derive(Clone, Debug, Default, PartialEq, Eq, Deserialize)]
-#[serde(default)]
-pub struct PostUnread {
-    /// The post marked unread.
-    pub post_id: String,
-    /// The new `last_viewed_at`: just before the post.
-    pub last_viewed_at: i64,
-    /// Messages now read.
-    pub msg_count: i64,
-    /// Root posts now read.
-    pub msg_count_root: i64,
-    /// Mentions now unread.
-    pub mention_count: i64,
-    /// Root-post mentions now unread.
-    pub mention_count_root: i64,
-    /// Urgent mentions now unread.
-    pub urgent_mention_count: i64,
-}
-
 /// Every event Matty understands. Each variant names its event; fields that
 /// the server puts in `broadcast` rather than `data` (the channel of a
 /// `typing` event, for example) are copied in.
 #[derive(Clone, Debug, PartialEq)]
 pub enum WsEvent {
-    /// `hello`.
-    Hello(Hello),
     /// `posted`.
     Posted(Box<Posted>),
     /// `post_edited`.
@@ -99,7 +77,7 @@ pub enum WsEvent {
         /// Channel.
         channel_id: String,
         /// The new read state.
-        unread: PostUnread,
+        unread: ChannelUnreadAt,
     },
     /// `reaction_added`.
     ReactionAdded(Reaction),
@@ -383,7 +361,6 @@ fn or_broadcast(data: &Value, key: &str, broadcast: &str) -> String {
     or_text(&text(data, key), broadcast)
 }
 
-/// `own` unless it is empty, then `fallback`.
 fn or_text(own: &str, fallback: &str) -> String {
     if own.is_empty() { fallback } else { own }.to_owned()
 }
@@ -396,7 +373,6 @@ fn decode_known(raw: &RawEvent) -> Result<Option<WsEvent>, String> {
     let data = &raw.data;
     let b = &raw.broadcast;
     let event = match raw.event.as_str() {
-        "hello" => WsEvent::Hello(whole(data)?),
         "posted" => WsEvent::Posted(Box::new(Posted {
             post: required(data, "post")?,
             channel_type: text(data, "channel_type"),

@@ -216,11 +216,6 @@ lto = "thin"
 gpui = { opt-level = "s" }
 gpui_sum_tree = { opt-level = "s" }
 gpui_renderer_wgpu = { opt-level = "s" }
-gpui_renderer_d3d11 = { opt-level = "s" }
-gpui_platform_macos = { opt-level = "s" }
-gpui_platform_apple = { opt-level = "s" }
-gpui_platform_linux = { opt-level = "s" }
-gpui_platform_windows = { opt-level = "s" }
 taffy = { opt-level = "s" }
 harfrust = { opt-level = "s" }
 cosmic-text = { opt-level = "s" }
@@ -234,14 +229,13 @@ gpuicn = { opt-level = "s" }
 # of the time on 4 cores.
 matty-app = { codegen-units = 16 }
 # Matty's own crates that no frame runs through (sync, the API client,
-# the store, Markdown parsing, spelling, notification rules, updates)
+# the store, Markdown parsing, notification rules, updates)
 # are built for size, keeping the download under Cloudflare's 25 MiB
 # file limit as features land (#1846).
 matty-sync = { opt-level = "z" }
 matty-api = { opt-level = "z" }
 matty-store = { opt-level = "z" }
 matty-markdown = { opt-level = "z" }
-matty-spell = { opt-level = "z" }
 matty-notify = { opt-level = "z" }
 matty-update = { opt-level = "z" }
 # Libraries those crates and the dialogs use, never in a frame: parsing

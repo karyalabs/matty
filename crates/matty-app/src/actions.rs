@@ -1381,7 +1381,6 @@ mod tests {
         }
     }
 
-    /// Shift with a symbol key is bound the way each platform reports it.
     #[test]
     fn a_shifted_symbol_is_bound_as_every_platform_reports_it() {
         assert_eq!(

@@ -268,7 +268,8 @@ fn account_keys_name_the_same_files_and_refuse_odd_ones() {
     assert!(is_account_key(&key));
     // A saved key finds the files the account always had.
     assert_eq!(path_for_key(&key), default_path(&server, "abc"));
-    assert_eq!(media::dir_for_key(&key), media::default_dir(&server, "abc"));
+    let media_dir = media::dir_for_key(&key).unwrap();
+    assert!(media_dir.ends_with("Matty/media/chat.example.com_8065-abc"));
     // A hand-edited key never names a file outside Matty's folders.
     for odd in ["", "..", "../x", "a/b", "a\\b", "x..y", "é"] {
         assert!(!is_account_key(odd), "{odd:?}");

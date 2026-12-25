@@ -245,7 +245,6 @@ pub struct Chosen {
     pub missing: Vec<SharedString>,
 }
 
-/// What [`Chosen`] `settings` asks for.
 pub fn chosen(settings: &Settings, cx: &App) -> Chosen {
     let mut missing = Vec::new();
     let mut pick = |wanted: &Option<String>, default: &'static str| match wanted {

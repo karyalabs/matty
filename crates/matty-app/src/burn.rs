@@ -245,7 +245,8 @@ pub fn chip(
         .child(glyph(LucideIcon::Flame, metrics::ICON_TINY, muted, &theme))
         .children(label);
     Some(
-        style::tipped(id, SharedString::from(tip), marker)
+        style::tipped(SharedString::from(tip), marker)
+            .id(id)
             .cursor_pointer()
             .hover(move |this| this.text_color(hover))
             .on_click(move |_, window, cx| {

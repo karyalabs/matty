@@ -532,7 +532,7 @@ impl ChannelView {
             let ask = this.persistent_ask.take();
             let text = this.held_send.take();
             if let (Some(PersistentAsk::Confirm { .. }), Some(text)) = (ask, text) {
-                this.send_confirmed(text, window, cx);
+                this.send_uploaded(text, window, cx);
             }
         })
     }
@@ -615,7 +615,7 @@ impl ChannelView {
         }
         .ask(&self.channel_wide, window, cx, |this, window, cx| {
             if let Some(text) = this.held_send.take() {
-                this.send_confirmed(text, window, cx);
+                this.send_uploaded(text, window, cx);
             }
         })
     }
@@ -696,7 +696,6 @@ impl ChannelView {
         }
     }
 
-    /// The composer's priority button.
     pub(super) fn priority_button(&self, cx: &mut Context<Self>) -> Option<AnyElement> {
         crate::priority::composer_button(
             "composer.priority",
@@ -1233,7 +1232,7 @@ impl ChannelView {
     /// edits it. Screen sharing hides it with the other notes.
     pub(super) fn note_hint(&self, cx: &mut Context<Self>) -> Option<AnyElement> {
         let model = self.model.as_ref()?;
-        if !super::lists(&crate::settings::get(cx).notes_on_composer, &model.id) {
+        if !crate::settings::listed(&crate::settings::get(cx).notes_on_composer, &model.id) {
             return None;
         }
         let key = crate::user_notes::channel_key(&model.id);

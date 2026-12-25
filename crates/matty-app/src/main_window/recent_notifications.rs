@@ -307,8 +307,7 @@ impl MainWindow {
             reminded: false,
             direct,
         });
-        let over = self.unanswered.len().saturating_sub(UNANSWERED_KEPT);
-        self.unanswered.drain(..over);
+        crate::settings::keep_newest(&mut self.unanswered, UNANSWERED_KEPT);
         self.time_mentions(cx);
     }
 
@@ -369,12 +368,10 @@ impl MainWindow {
         let notification = Notification {
             title: title.to_string(),
             body,
-            image: None,
             channel_id: oldest.channel_id,
             post_id: oldest.post_id,
             root_id: oldest.root_id,
-            mention: false,
-            sound: None,
+            ..Notification::default()
         };
         self.notifier.show(&notification);
         self.remember_notification(&notification);

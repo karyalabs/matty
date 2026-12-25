@@ -39,9 +39,32 @@ pub fn typing(channel_id: String, root_id: String) {
 }
 
 /// Mutes a channel, or ends that. Muted, it is only unread when someone
-/// mentions the user.
-pub fn mute_channel(channel_id: String, mute: bool) {
-    session().mute_channel(channel_id, mute);
+/// mentions the user. `until`, in milliseconds since 1970, is when it ends by
+/// itself.
+pub fn mute_channel(channel_id: String, mute: bool, until: Option<i64>) {
+    session().mute_channel(&channel_id, mute, until);
+}
+
+/// Takes a direct or group message off the user's list, until someone writes in
+/// it or the user opens it again.
+pub fn close_conversation(channel_id: String) {
+    session::send(Command::CloseDirect { channel_id });
+}
+
+/// Whether the user hid someone's messages.
+#[frb(sync)]
+pub fn hides_person(user_id: String) -> bool {
+    session().hides_person(&user_id)
+}
+
+/// Hides someone's messages wherever the user has Matty, or shows them again.
+pub fn hide_person(user_id: String, hidden: bool) {
+    session().hide_person(&user_id, hidden);
+}
+
+/// Shows one hidden message, until the app closes.
+pub fn show_hidden(post_id: String) {
+    session().show_hidden(post_id);
 }
 
 /// Changes what a channel notifies the user's phones about.

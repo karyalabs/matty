@@ -1912,7 +1912,7 @@ pub(crate) fn format_tools(
                 let button = tool(id, label(), glyph, UiTheme::read(cx));
                 let tip = crate::actions::tooltip_text(&label(), binding);
                 let button = button.on_click(edits(&composer, run.clone()));
-                Some(style::tipped(format!("{id}.tip"), tip, button).into_any_element())
+                Some(style::tipped(tip, button).into_any_element())
             },
             move |_| {
                 let row = menu_commands::act_bound(id, binding, edits(&folded, edit.clone()));
@@ -1951,7 +1951,7 @@ pub(crate) fn format_tools(
                         )
                     });
                 let tip = t!("format-text-style");
-                Some(style::tipped("composer.format.style.tip", tip, menu).into_any_element())
+                Some(style::tipped(tip, menu).into_any_element())
             },
             move |_| {
                 let (id, items) = ("composer.format.style", heading_items(&composer));

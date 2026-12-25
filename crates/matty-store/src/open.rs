@@ -29,7 +29,10 @@ impl Store {
         if let Some(dir) = path.parent() {
             std::fs::create_dir_all(dir)?;
         }
-        Self::setup(Connection::open(path)?, LATEST_VERSION)
+        let store = Self::setup(Connection::open(path)?, LATEST_VERSION)?;
+        // Tidying up only: the store opens whatever comes of it.
+        crate::outbox::drop_stray_copies(&store.conn, path, crate::outbox::STRAY_AFTER).ok();
+        Ok(store)
     }
 
     /// A private database in memory, for tests.

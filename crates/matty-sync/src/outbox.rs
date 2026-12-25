@@ -1,7 +1,7 @@
 //! Sending posts through the outbox (#38, PLAN §6.5).
 
 use matty_api::models::Post;
-use matty_api::{ApiError, Client, NewPost};
+use matty_api::{ApiError, Client, NewPost, PostsQuery};
 use matty_store::outbox::{self, Outgoing};
 use matty_store::sidebar::{self, NewPost as Counted};
 use matty_store::{StoreError, posts};
@@ -10,6 +10,19 @@ use tokio::sync::mpsc::UnboundedSender;
 
 use crate::engine::Dirty;
 use crate::load::Loaded;
+
+/// An id for a send made at `now`, moved on past the ids of sends made in the
+/// same millisecond.
+pub(crate) fn pending_id(conn: &Connection, me: &str, now: i64) -> Result<String, StoreError> {
+    let mut at = now;
+    loop {
+        let id = format!("{me}:{at}");
+        if outbox::get(conn, &id)?.is_none() {
+            return Ok(id);
+        }
+        at += 1;
+    }
+}
 
 /// Queues a send and writes its optimistic row, just after the channel's
 /// newest post so it shows at the bottom.
@@ -129,10 +142,64 @@ pub(crate) fn touch(outgoing: &Outgoing, dirty: &mut Dirty) {
     }
 }
 
+/// What tells whether an earlier try of a send reached the server.
+pub(crate) struct Earlier {
+    pub(crate) user_id: String,
+    /// The oldest the post can be, on the server's clock.
+    pub(crate) since: i64,
+    /// Posts that are other sends, though the text may be the same.
+    pub(crate) not: Vec<String>,
+}
+
+impl Earlier {
+    /// The post an earlier try made. The server forgets a send's own id soon
+    /// after it answers, and channel fetches don't carry it, so the post is
+    /// known by its author, thread, text and files.
+    async fn post(&self, client: &Client, sent: &Outgoing) -> Result<Option<Post>, ApiError> {
+        let query = PostsQuery::since(self.since);
+        let page = client.channel_posts(&sent.channel_id, &query).await?;
+        Ok(page
+            .posts
+            .into_values()
+            .filter(|post| {
+                post.user_id == self.user_id
+                    && post.create_at >= self.since
+                    && post.delete_at == 0
+                    && post.root_id == sent.root_id
+                    && post.message == sent.message
+                    && post.file_ids == sent.file_ids
+                    && !self.not.contains(&post.id)
+            })
+            .min_by_key(|post| post.create_at))
+    }
+}
+
 /// Sends one queued post: first its offline files, one by one, each
 /// reported as it lands so a retry skips it (#194), then the post with
 /// every file id.
-pub(crate) async fn send(client: Client, mut outgoing: Outgoing, results: UnboundedSender<Loaded>) {
+pub(crate) async fn send(
+    client: Client,
+    mut outgoing: Outgoing,
+    earlier: Option<Earlier>,
+    results: UnboundedSender<Loaded>,
+) {
+    if let Some(earlier) = earlier {
+        match earlier.post(&client, &outgoing).await {
+            Ok(Some(post)) => {
+                let _ = results.send(Loaded::Sent {
+                    pending_post_id: outgoing.pending_post_id,
+                    post: Box::new(post),
+                });
+                return;
+            }
+            Err(error) if transient(&error) => {
+                let _ = results.send(NotSent::by_server(&error).of(outgoing.pending_post_id));
+                return;
+            }
+            // Not there, or the server doesn't let the user look.
+            Ok(None) | Err(_) => {}
+        }
+    }
     for path in std::mem::take(&mut outgoing.local_files) {
         match upload_local(&client, &outgoing, &path).await {
             Ok(file_id) => {

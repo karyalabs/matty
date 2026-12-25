@@ -717,51 +717,63 @@ Future<void> showPerson(
   VoidCallback? onAdmin,
   VoidCallback? onRemove,
   String place = 'channel',
-}) => showModalBottomSheet<void>(
-  context: context,
-  useSafeArea: true,
-  isScrollControlled: true,
-  sheetAnimationStyle: MediaQuery.reduceMotionOf(context) ? .noAnimation : null,
-  builder: (sheet) => SafeArea(
-    child: SingleChildScrollView(
-      child: Column(
-        mainAxisSize: .min,
-        children: [
-          const SheetHandle(),
-          PersonTile(person),
-          const Divider(),
-          SheetAction(
-            LucideIcons.messageCircle,
-            'Message',
-            onTap: () {
-              Navigator.pop(sheet);
-              messagePerson(context, person.id);
-            },
-          ),
-          if (onAdmin != null)
+}) {
+  final hidden = rust.hidesPerson(userId: person.id);
+  return showModalBottomSheet<void>(
+    context: context,
+    useSafeArea: true,
+    isScrollControlled: true,
+    sheetAnimationStyle: MediaQuery.reduceMotionOf(context) ? .noAnimation : null,
+    builder: (sheet) => SafeArea(
+      child: SingleChildScrollView(
+        child: Column(
+          mainAxisSize: .min,
+          children: [
+            const SheetHandle(),
+            PersonTile(person),
+            const Divider(),
             SheetAction(
-              person.admin ? LucideIcons.shieldOff : LucideIcons.shield,
-              person.admin ? 'Remove as $place admin' : 'Make $place admin',
+              LucideIcons.messageCircle,
+              'Message',
               onTap: () {
                 Navigator.pop(sheet);
-                onAdmin();
+                messagePerson(context, person.id);
               },
             ),
-          if (onRemove != null)
-            SheetAction(
-              LucideIcons.userMinus,
-              'Remove from $place',
-              danger: true,
-              onTap: () {
-                Navigator.pop(sheet);
-                onRemove();
-              },
-            ),
-        ],
+            if (person.id != Core.read(context).me?.id)
+              SheetAction(
+                hidden ? LucideIcons.eye : LucideIcons.eyeOff,
+                hidden ? 'Show their messages' : 'Hide their messages',
+                onTap: () {
+                  Navigator.pop(sheet);
+                  rust.hidePerson(userId: person.id, hidden: !hidden);
+                },
+              ),
+            if (onAdmin != null)
+              SheetAction(
+                person.admin ? LucideIcons.shieldOff : LucideIcons.shield,
+                person.admin ? 'Remove as $place admin' : 'Make $place admin',
+                onTap: () {
+                  Navigator.pop(sheet);
+                  onAdmin();
+                },
+              ),
+            if (onRemove != null)
+              SheetAction(
+                LucideIcons.userMinus,
+                'Remove from $place',
+                danger: true,
+                onTap: () {
+                  Navigator.pop(sheet);
+                  onRemove();
+                },
+              ),
+          ],
+        ),
       ),
     ),
-  ),
-);
+  );
+}
 
 /// The direct message with someone, which the server may have to make. Null
 /// when it does not.
@@ -785,6 +797,21 @@ Future<void> messagePerson(BuildContext context, String userId, {bool replace = 
   if (channel != null && context.mounted) {
     await openConversation(context, channel, replace: replace);
   }
+}
+
+/// Has [MattyCore.people] filled, for a search that also finds people the user
+/// has no messages with.
+void needPeople(MattyCore core) {
+  if (core.people == null) rust.loadPeople();
+}
+
+/// Everyone [filter] names whose direct message is not in [shown].
+List<PersonRow> othersNamed(MattyCore core, String filter, List<ChannelRow> shown) {
+  if (filter.isEmpty) return const [];
+  final listed = {for (final row in shown) row.userId};
+  return [
+    ...?core.people?.where((person) => person.matches(filter) && !listed.contains(person.id)),
+  ];
 }
 
 /// Picks who to write to.

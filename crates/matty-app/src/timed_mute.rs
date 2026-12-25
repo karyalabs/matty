@@ -1,7 +1,7 @@
 //! Muting a channel for a while: for an hour, for eight hours or until
 //! tomorrow morning, as Slack and Teams offer. Mattermost mutes until
 //! unmuted, so the end is kept as the user's own preference (category
-//! [`CATEGORY`], the channel id as name, Unix milliseconds as value) that
+//! [`MUTE_UNTIL`](matty_sync::choices::MUTE_UNTIL), the channel id as name, Unix milliseconds as value) that
 //! syncs to their other Matty windows and devices; whichever Matty runs
 //! when it passes unmutes the channel.
 
@@ -10,13 +10,11 @@ use std::collections::HashMap;
 use gpui_kit::{App, Global, SharedString};
 use jiff::Zoned;
 use matty_api::models::Preference;
+pub use matty_sync::choices::mute_until as preference;
 
 use crate::nudges::After;
 use crate::settings::ClockFormat;
 use crate::t;
-
-/// The preference category that holds each timed mute's end.
-pub const CATEGORY: &str = "matty_mute_until";
 
 /// The choices under "Mute channel".
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
@@ -64,23 +62,11 @@ impl MuteFor {
     }
 }
 
-/// Each channel's mute end, from the user's preferences. A value of 0 is a
-/// mute that ended or was changed by hand.
+/// Each channel's mute end, from the user's preferences.
 pub fn expiries(preferences: &[Preference]) -> HashMap<SharedString, i64> {
-    preferences
-        .iter()
-        .filter(|p| p.category == CATEGORY)
-        .filter_map(|p| {
-            let until = p.value.parse::<i64>().ok().filter(|until| *until > 0)?;
-            Some((SharedString::from(p.name.clone()), until))
-        })
+    let ends = matty_sync::choices::mute_ends(preferences).into_iter();
+    ends.map(|(channel, until)| (channel.into(), until))
         .collect()
-}
-
-/// The preference that records `channel`'s mute ending at `until`, or
-/// clears it with 0.
-pub fn preference(channel: &str, until: Option<i64>) -> Preference {
-    crate::people_lists::preference(CATEGORY, channel, until.unwrap_or(0))
 }
 
 /// "until 14:00", "until tomorrow, 09:00" or "until Friday, November 6,
@@ -161,22 +147,5 @@ mod tests {
             until_label(friday, &now, ClockFormat::TwentyFourHour).as_deref(),
             Some("until Friday, December 11, 09:00")
         );
-    }
-
-    #[test]
-    fn ended_mutes_are_not_read_back() {
-        let preferences = [
-            preference("town", Some(5)),
-            preference("gone", None),
-            Preference {
-                category: "favorite_channel".into(),
-                name: "town".into(),
-                value: "true".into(),
-                user_id: String::new(),
-            },
-        ];
-        let expiries = expiries(&preferences);
-        assert_eq!(expiries.len(), 1);
-        assert_eq!(expiries.get("town"), Some(&5));
     }
 }

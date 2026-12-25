@@ -458,7 +458,6 @@ impl Render for SettingsView {
             .p(theme.space(3.))
             .children(compact.then(|| {
                 style::tipped(
-                    "settings.sections.tip",
                     t!("prefs-sections"),
                     Button::new("settings.sections")
                         .aria_label(t!("prefs-sections"))
@@ -578,7 +577,6 @@ impl MainWindow {
         }
     }
 
-    /// Closes Settings.
     pub(crate) fn close_settings(&mut self, window: &mut Window, cx: &mut Context<Self>) {
         self.settings_host.dialog.close(window, cx);
         if self.settings_host.view.take().is_some() {

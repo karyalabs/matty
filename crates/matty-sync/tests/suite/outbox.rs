@@ -360,6 +360,84 @@ async fn a_server_fault_is_tried_again_without_retry() {
     next(&changes, |c| window(c) == ["server1"]).await;
 }
 
+/// The channel's posts since a time, for a send that is tried again.
+async fn since_answers(server: &wiremock::MockServer, posts: &[Value]) {
+    let by_id: serde_json::Map<String, Value> = posts
+        .iter()
+        .map(|post| (post["id"].as_str().unwrap().to_owned(), post.clone()))
+        .collect();
+    let order: Vec<&String> = by_id.keys().collect();
+    request("GET", "channels/c1/posts")
+        .and(wiremock::matchers::query_param_contains("since", ""))
+        .respond_with(ResponseTemplate::new(200).set_body_json(json!({
+            "order": order, "posts": by_id
+        })))
+        .mount(server)
+        .await;
+}
+
+/// The first answer to a post is lost on the way back.
+async fn answer_lost(server: &wiremock::MockServer) {
+    request("POST", "posts")
+        .respond_with(refused(504, "gateway", "Timed out."))
+        .up_to_n_times(1)
+        .mount(server)
+        .await;
+}
+
+/// The server kept the message, but its answer never came: trying again
+/// finds it there and does not post it a second time.
+#[tokio::test(flavor = "multi_thread")]
+async fn a_send_whose_answer_was_lost_is_not_posted_twice() {
+    let server = server().await;
+    answer_lost(&server).await;
+    on(&server, "POST", "posts").answer(created()).await;
+    since_answers(
+        &server,
+        &[json!({
+            "id": "kept", "channel_id": "c1", "user_id": ME, "message": "hello",
+            "create_at": matty_store::posts::now_ms(), "update_at": 100
+        })],
+    )
+    .await;
+    let (sync, changes) = connected(&server).await;
+    sync.send(send());
+    next(&changes, |c| window(c) == ["kept"]).await;
+    assert_eq!(post_requests(&server).await, 1);
+}
+
+/// The same text sent just before is another message, so it does not stand
+/// in for one whose answer was lost.
+#[tokio::test(flavor = "multi_thread")]
+async fn a_lost_send_is_not_mistaken_for_the_same_text_before_it() {
+    let server = server().await;
+    let first = json!({
+        "id": "first", "channel_id": "c1", "user_id": ME, "message": "hello",
+        "create_at": matty_store::posts::now_ms(), "update_at": 100, "pending_post_id": "me:1"
+    });
+    request("POST", "posts")
+        .respond_with(made(first.clone()))
+        .up_to_n_times(1)
+        .mount(&server)
+        .await;
+    answer_lost(&server).await;
+    on(&server, "POST", "posts")
+        .answer(made(json!({
+            "id": "second", "channel_id": "c1", "user_id": ME, "message": "hello",
+            "create_at": matty_store::posts::now_ms() + 1, "update_at": 100,
+            "pending_post_id": "me:2"
+        })))
+        .await;
+    let mut listed = first;
+    listed["pending_post_id"] = "".into();
+    since_answers(&server, &[listed]).await;
+    let (sync, changes) = connected(&server).await;
+    sync.send(send());
+    sync.send(post_in("c1", "me:2", "hello"));
+    next(&changes, |c| window(c) == ["first", "second"]).await;
+    assert_eq!(post_requests(&server).await, 3);
+}
+
 /// Two sends in one channel reach the server in the order they were
 /// written, even when the first is slow.
 #[tokio::test(flavor = "multi_thread")]
@@ -559,4 +637,19 @@ async fn a_send_the_database_could_not_store_is_tried_again() {
     wait_for!(changes, ChangeSet::Outbox { sends, .. } if !sends.is_empty());
     let posted = async || common::times_asked(&server, "/api/v4/posts").await == 1;
     assert!(common::until(posted).await);
+}
+
+/// Sends without an id of their own that are asked for at the same moment
+/// all go.
+#[tokio::test(flavor = "multi_thread")]
+async fn sends_in_the_same_millisecond_are_all_sent() {
+    let server = server().await;
+    on(&server, "POST", "posts")
+        .answer(Echo(Duration::ZERO))
+        .await;
+    let (sync, _changes) = connected(&server).await;
+    for i in 0..20 {
+        sync.send(post_in("c1", "", &format!("message {i}")));
+    }
+    assert!(common::until(async || sent(&server).await.len() == 20).await);
 }

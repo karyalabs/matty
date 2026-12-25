@@ -70,7 +70,6 @@ struct Listed {
     mine: bool,
 }
 
-/// The chosen image: its bytes and file name, and the preview.
 struct Chosen {
     bytes: Vec<u8>,
     file_name: String,

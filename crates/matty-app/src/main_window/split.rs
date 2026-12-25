@@ -31,7 +31,6 @@ use crate::ui::{
     theme::UiTheme,
 };
 
-/// One of split view's two panes.
 #[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
 pub(super) enum Pane {
     /// The main window's own channel view, on the left.
@@ -99,12 +98,10 @@ impl MainWindow {
         self.sidebar.read(cx).model()
     }
 
-    /// Whether the messaging help is open.
     pub(crate) fn messaging_help_open_for_tests(&self, cx: &gpui_kit::App) -> bool {
-        self.messaging_help.read(cx).handle().is_open()
+        self.messaging_help.read(cx).handle.is_open()
     }
 
-    /// The palette's menu commands ([`crate::palette::Palette`]).
     pub(crate) fn palette_commands_for_tests(
         &self,
         cx: &gpui_kit::App,
@@ -125,7 +122,6 @@ impl MainWindow {
             .unwrap_or_default()
     }
 
-    /// Split view's keys, on the window's root.
     pub(super) fn on_split_actions(root: gpui_kit::Div, cx: &mut Context<Self>) -> gpui_kit::Div {
         root.on_action(
             cx.listener(|this, _: &OpenInSplitView, window, cx| this.split_from_keys(window, cx)),
@@ -481,9 +477,7 @@ impl MainWindow {
             kept_unread: pane.kept_unread(),
         };
         if seen.views() {
-            self.view_channels(std::slice::from_ref(&id));
-            self.sidebar
-                .update(cx, |sidebar, cx| sidebar.mark_read(&id, cx));
+            self.mark_pane_read(&id, cx);
         }
     }
 
@@ -646,7 +640,7 @@ impl MainWindow {
         }
     }
 
-    /// Marks the second pane's `channel` read.
+    /// Marks a pane's `channel` read, here and on the server.
     pub(super) fn mark_pane_read(&mut self, channel: &SharedString, cx: &mut Context<Self>) {
         self.view_channels(std::slice::from_ref(channel));
         self.sidebar
@@ -735,13 +729,13 @@ impl MainWindow {
     /// pane's share, so it holds as the window changes size.
     pub(super) fn channel_area(&self, layout: Layout, cx: &mut Context<Self>) -> AnyElement {
         let Some(second) = self.shown_split().cloned() else {
-            return super::channel_pane(&self.channel);
+            return super::cached_pane(&self.channel);
         };
         if !layout.split {
             return if self.second_focused() {
                 super::cached_pane(&second)
             } else {
-                super::channel_pane(&self.channel)
+                super::cached_pane(&self.channel)
             };
         }
         let settings = crate::settings::get(cx);
@@ -761,12 +755,7 @@ impl MainWindow {
             .read(cx)
             .channel_view()
             .and_then(|view| view.read(cx).model().map(|model| model.name.clone()));
-        let main = self.pane_frame(
-            Pane::Main,
-            main_name,
-            super::channel_pane(&self.channel),
-            cx,
-        );
+        let main = self.pane_frame(Pane::Main, main_name, super::cached_pane(&self.channel), cx);
         let second = self.pane_frame(Pane::Second, second_name, super::cached_pane(&second), cx);
         let store = self.settings.clone();
         Resizable::new(
@@ -845,7 +834,6 @@ impl MainWindow {
 
 /// What the crate's integration tests read of split view.
 impl MainWindow {
-    /// Whether the sidebar marks `id` unread.
     pub(crate) fn is_unread_for_tests(&self, id: &str, cx: &gpui_kit::App) -> bool {
         self.sidebar.read(cx).is_unread(id)
     }
@@ -908,7 +896,6 @@ impl MainWindow {
         !self.toasts.read(cx).is_empty()
     }
 
-    /// A click on the notification about `post` in `channel`.
     pub(crate) fn click_notification_for_tests(
         &mut self,
         channel: &str,

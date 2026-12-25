@@ -675,7 +675,6 @@ pub mod test_support {
         (drafted, model.drafts)
     }
 
-    /// Whether the messaging help is open.
     pub fn messaging_help_open(view: &AnyView, cx: &App) -> bool {
         main(view).read(cx).messaging_help_open_for_tests(cx)
     }
@@ -690,7 +689,6 @@ pub mod test_support {
         main(view).read(cx).toasts_shown_for_tests(cx)
     }
 
-    /// A click on the notification about `post` in `channel`.
     pub fn click_notification(
         view: &AnyView,
         channel: &str,

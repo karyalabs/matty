@@ -94,6 +94,9 @@ pub enum ChangeSet {
         more: bool,
         /// The last page failed.
         failed: bool,
+        /// The server has answered for this list since the connection came
+        /// up; until then it is what this computer had.
+        answered: bool,
     },
     /// A draft changed on this or another device; `None` when deleted.
     Draft {
@@ -990,7 +993,8 @@ pub enum CommandError {
     Server {
         /// What was asked, such as `edit`.
         action: &'static str,
-        /// The post, channel or user it was about.
+        /// The post, channel or user it was about; for `add members`, the
+        /// people who were not added, comma-separated.
         target: String,
         /// Why, in words for the user (`ApiError::user_reason`).
         error: String,

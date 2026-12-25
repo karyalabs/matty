@@ -298,7 +298,6 @@ pub fn composer_button(
     let theme = UiTheme::read(cx);
     Some(
         style::tipped(
-            id!("{id}.tip"),
             t!("schedule-message"),
             ghost_icon(id, t!("schedule-message"))
                 .disabled(!enabled)
@@ -349,7 +348,6 @@ pub fn composer_hint(
     )
 }
 
-/// What the schedule dialog decided.
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub enum ScheduleDialogEvent {
     /// Schedule for `at` (ms since the epoch), with the message changed to
@@ -811,7 +809,6 @@ impl ScheduledView {
         let options = row.clone();
         let label = t!("scheduled-options");
         let menu = style::tipped(
-            id!("scheduled.{index}.options.tip"),
             label.clone(),
             ghost_icon(id!("scheduled.{index}.options"), label)
                 .child(muted_icon(LucideIcon::Ellipsis, metrics::ICON, &theme))

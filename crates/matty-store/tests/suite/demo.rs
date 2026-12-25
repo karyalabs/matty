@@ -57,7 +57,7 @@ fn a_snapshot_opens_with_its_story_moved_to_now() {
 
     // The media inside comes with it, under the same key.
     let avatar = MediaCache::in_database()
-        .get(store.conn(), &media::avatar_key("u1", 5))
+        .get_untouched(store.conn(), &media::avatar_key("u1", 5))
         .unwrap()
         .unwrap();
     assert_eq!(avatar.bytes, b"png");

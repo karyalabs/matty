@@ -33,7 +33,6 @@ pub struct AppItem {
 #[derive(Clone, Debug, Default, PartialEq, Eq)]
 pub struct ChannelApps {
     pub channel_id: SharedString,
-    /// Items for each post's menu.
     pub post_menu: Vec<AppItem>,
     /// Buttons for the channel header.
     pub channel_header: Vec<AppItem>,

@@ -10,6 +10,7 @@ use matty_sync::{ChangeSet, Command, SyncHandle};
 
 use super::MainWindow;
 use crate::live::Live;
+use crate::people_lists::{DndAllow, Kind as _, Vip, names_in};
 use crate::settings::SavedAccount;
 use crate::switcher::ServerChannels;
 use crate::watch::{Heard, ServerWatch};
@@ -140,7 +141,7 @@ impl MainWindow {
         let started = watch.started();
         let replay = if started { watch.replay() } else { Vec::new() };
         let sync = watch.sync();
-        self.run_live(account, Ok(Live::start_with(sync, account)), window, cx);
+        self.run_live(account, Live::start_with(sync, account), window, cx);
         if started {
             for change in &replay {
                 self.apply(change, window, cx);
@@ -241,25 +242,32 @@ impl MainWindow {
             return;
         };
         let event = &arrival.event;
-        if hidden_users::hides(
-            watch.account_preferences(),
-            &event.author_id,
-            &event.message,
-        ) {
+        let preferences = watch.account_preferences();
+        if hidden_users::hides(preferences, &event.author_id, &event.message) {
             return;
         }
+        // The people the user picked on that server, not on the shown one.
+        let vips = names_in(preferences, Vip::CATEGORY);
+        let vip = vips.contains(&event.author_id);
+        let raised = vip.then(|| arrival.raised(false, false));
+        let arrival = raised.as_ref().unwrap_or(arrival);
         let app = AppState {
             dnd: watch.dnd(Timestamp::now().as_second())
                 || settings::get(cx).quiet_hours.holds_now()
                 || settings::get(cx).server_paused(data_key, Timestamp::now().as_millisecond()),
-            dnd_allowed: crate::people_lists::DndAllowed::people(cx),
+            dnd_allowed: names_in(preferences, DndAllow::CATEGORY)
+                .into_iter()
+                .collect(),
             urgent_words: settings::get(cx).urgent_words.clone(),
             show_preview: super::shows_text(cx),
             quiet_bots: settings::get(cx).quiet_bots,
             keywords_ignored: settings::get(cx).keywords_ignored.clone(),
             ..AppState::default()
         };
-        let app = super::sounds::with_local_sounds(app, cx);
+        let app = AppState {
+            vips: vips.into_iter().collect(),
+            ..super::sounds::with_local_sounds(app, cx)
+        };
         // Only quiet hours, which the summary watches for its end; this
         // server's own Do not disturb isn't.
         if settings::get(cx).quiet_hours.holds_now()
@@ -270,7 +278,7 @@ impl MainWindow {
         let Some(mut notification) = arrival.decide(app) else {
             return;
         };
-        let held = self.quieted_here(arrival, &notification, false, false, cx);
+        let held = self.quieted_here(arrival, &notification, vip, false, cx);
         let settings = settings::get(cx);
         if let Some(server) = settings
             .servers
@@ -394,10 +402,7 @@ impl MainWindow {
 
     /// Whether `data_key` names the server the window shows.
     pub(super) fn is_shown(&self, data_key: &str, cx: &Context<Self>) -> bool {
-        settings::get(cx)
-            .account
-            .as_ref()
-            .is_some_and(|account| account.data_key() == data_key)
+        self.account_key(cx).as_deref() == Some(data_key)
     }
 
     pub(super) fn heard(&mut self, data_key: &str, change: &ChangeSet, cx: &mut Context<Self>) {

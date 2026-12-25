@@ -48,7 +48,6 @@ impl Live {
         self.send(Command::Bookmark(ask.clone()));
     }
 
-    /// Runs the App binding the user chose.
     pub fn run_app(&self, ask: &AppAsk) {
         let known = self.view.extras.known_bindings.borrow();
         let Some((binding, app_id)) = known

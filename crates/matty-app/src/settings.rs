@@ -28,7 +28,6 @@ pub const SIDEBAR_DEFAULT: f32 = 240.;
 pub const RIGHT_PANE_MIN: f32 = 320.;
 pub const RIGHT_PANE_MAX: f32 = 640.;
 pub const RIGHT_PANE_DEFAULT: f32 = 400.;
-/// Zoom limits and step.
 pub const ZOOM_MIN: f32 = 0.5;
 pub const ZOOM_MAX: f32 = 2.;
 pub const ZOOM_STEP: f32 = 0.1;
@@ -429,7 +428,6 @@ pub struct MentionList {
 /// How many mention lists a computer keeps.
 pub const MENTION_LISTS_MAX: usize = 20;
 
-/// How many people one mention list holds.
 pub const MENTION_LIST_PEOPLE_MAX: usize = 50;
 
 impl MentionList {
@@ -723,9 +721,11 @@ settings! {
     /// Runs of bot and integration posts fold into one line with Show
     /// (#1724). Off, each of them shows on its own.
     fold_bot_posts: bool;
-    /// Once a day, read threads quiet for a month are unfollowed (#1899).
+    /// Once a day in each team, read threads quiet for a month are
+    /// unfollowed (#1899).
     auto_unfollow_quiet: bool;
-    /// The day that last happened, as `YYYY-MM-DD`.
+    /// The day that last happened, as `YYYY-MM-DD`, then the ids of the teams
+    /// it happened in that day.
     quiet_unfollowed_on: String;
     /// Threads brought back with Undo, never unfollowed by themselves
     /// again, newest last.
@@ -1124,7 +1124,7 @@ pub struct EmojiUse {
 pub const EMOJI_USAGE: usize = 100;
 
 /// Whether `list` has `id`.
-fn listed(list: &[String], id: &str) -> bool {
+pub(crate) fn listed(list: &[String], id: &str) -> bool {
     list.iter().any(|kept| kept == id)
 }
 
@@ -1137,18 +1137,17 @@ pub(crate) fn list(list: &mut Vec<String>, id: &str, on: bool) {
 }
 
 /// Drops the oldest of `list`, its first, past `most`.
-fn keep_newest<T>(list: &mut Vec<T>, most: usize) {
+pub(crate) fn keep_newest<T>(list: &mut Vec<T>, most: usize) {
     list.drain(..list.len().saturating_sub(most));
 }
 
-/// What `choices` holds for `id`.
 fn chosen<'a, T>(choices: &'a [(String, T)], id: &str) -> Option<&'a T> {
     let mut choices = choices.iter();
     choices.find_map(|(kept, choice)| (kept == id).then_some(choice))
 }
 
 /// Sets what `choices` holds for `id`, or forgets it.
-fn choose<T>(choices: &mut Vec<(String, T)>, id: &str, choice: Option<T>) {
+pub(crate) fn choose<T>(choices: &mut Vec<(String, T)>, id: &str, choice: Option<T>) {
     choices.retain(|(kept, _)| kept != id);
     choices.extend(choice.map(|choice| (id.to_owned(), choice)));
 }
@@ -1252,6 +1251,20 @@ impl Settings {
         listed(&self.keep_unread, channel_id)
     }
 
+    /// Whether quiet threads were unfollowed in `team` on `day`.
+    pub fn quiet_unfollowed(&self, day: &str, team: &str) -> bool {
+        let mut done = self.quiet_unfollowed_on.split(' ');
+        done.next() == Some(day) && done.any(|id| id == team)
+    }
+
+    /// Notes that quiet threads were unfollowed in `team` on `day`.
+    pub fn set_quiet_unfollowed(&mut self, day: &str, team: &str) {
+        if self.quiet_unfollowed_on.split(' ').next() != Some(day) {
+            self.quiet_unfollowed_on = day.to_owned();
+        }
+        self.quiet_unfollowed_on = format!("{} {team}", self.quiet_unfollowed_on);
+    }
+
     /// Keeps `channel_id` unread when opened, or stops (#1852).
     pub fn set_keep_unread(&mut self, channel_id: &str, keep: bool) {
         list(&mut self.keep_unread, channel_id, keep);
@@ -1285,7 +1298,6 @@ impl Settings {
             .unwrap_or_default()
     }
 
-    /// Pins the reply in `slot` to `channel_id`, or unpins it.
     pub fn pin_reply(&mut self, channel_id: &str, slot: i64, pin: bool) {
         let pins = self.reply_pins.entry(channel_id.to_owned()).or_default();
         pins.retain(|pinned| *pinned != slot);
@@ -1611,7 +1623,6 @@ pub fn default_path() -> Option<PathBuf> {
 /// is not taken for one (a `Settings` reads any object, filling defaults).
 const EXPORT_KEY: &str = "matty_settings";
 
-/// A settings export file's text.
 pub fn export_text(settings: &Settings) -> String {
     let file = serde_json::json!({ EXPORT_KEY: 1, "settings": settings.portable() });
     serde_json::to_string_pretty(&file).unwrap_or_default()
@@ -2054,8 +2065,7 @@ impl Settings {
                 .retain(|(owner, other)| !(owner == account && *other == name));
             self.recent_mentions.push((account.to_string(), name));
         }
-        let over = self.recent_mentions.len().saturating_sub(RECENT_MENTIONS);
-        self.recent_mentions.drain(..over);
+        keep_newest(&mut self.recent_mentions, RECENT_MENTIONS);
     }
 
     /// Who the user mentioned lately on `account`, newest first.

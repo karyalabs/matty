@@ -3,7 +3,7 @@
 //! and shows where it really goes, as Outlook and Slack do. A link whose
 //! text is words, or names the same site, opens as before.
 
-use gpui_kit::{App, Context, SharedString, WeakEntity, Window};
+use gpui_kit::{App, Context, SharedString, Window};
 
 pub use matty_sync::links::Mismatch;
 
@@ -57,33 +57,28 @@ impl LinkCheck {
     pub fn dialog<V: 'static>(
         &self,
         prefix: &str,
-        view: WeakEntity<V>,
         check: fn(&mut V) -> &mut LinkCheck,
         open: fn(&mut V, SharedString, &mut Context<V>),
         window: &mut Window,
-        cx: &mut App,
+        cx: &mut Context<V>,
     ) -> crate::ui::alert_dialog::AlertDialog {
         let (shown, real) = self
             .held
             .as_ref()
             .map(|(_, mismatch)| (mismatch.shown.clone(), mismatch.real.clone()))
             .unwrap_or_default();
-        let texts = Confirm {
+        Confirm {
             id: prefix.to_string().into(),
             title: t!("link-check-title"),
             detail: t!("link-check-description", shown = shown, real = real),
             cancel: t!("link-check-back"),
             action: t!("link-check-open"),
             ..Default::default()
-        };
-        texts.show(&self.handle, window, cx).on_ok(move |_, _, cx| {
-            view.update(cx, |this, cx| {
-                if let Some((url, _)) = check(this).held.take() {
-                    open(this, url, cx);
-                }
-            })
-            .ok();
-            true
+        }
+        .ask(&self.handle, window, cx, move |this, _, cx| {
+            if let Some((url, _)) = check(this).held.take() {
+                open(this, url, cx);
+            }
         })
     }
 }

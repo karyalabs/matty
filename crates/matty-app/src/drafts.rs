@@ -11,7 +11,7 @@ use gpui_kit::{
 };
 
 use crate::style::{
-    self, TypeStyleExt as _, ghost_icon, glyph, id, metrics, muted_icon, one_line, scaled,
+    self, TypeStyleExt as _, ghost_icon, glyph, metrics, muted_icon, one_line, scaled,
 };
 use crate::surface::sends;
 use crate::t;
@@ -62,8 +62,7 @@ pub const ASIDE_DRAFTS: usize = 50;
 /// Sets `draft` aside, newest last, keeping at most [`ASIDE_DRAFTS`].
 pub fn set_aside(aside: &mut Vec<AsideDraft>, draft: AsideDraft) {
     aside.push(draft);
-    let over = aside.len().saturating_sub(ASIDE_DRAFTS);
-    aside.drain(..over);
+    crate::settings::keep_newest(aside, ASIDE_DRAFTS);
 }
 
 /// Sets `message` aside in the settings, for `channel_id` on `account`.
@@ -519,7 +518,6 @@ impl DraftsView {
         };
         let theme = UiTheme::read(cx);
         style::tipped(
-            id!("{id}.tip"),
             label.clone(),
             ghost_icon(gpui_kit::ElementId::Name(id.into()), label)
                 .child(muted_icon(LucideIcon::Ellipsis, metrics::ICON, theme))
@@ -606,7 +604,6 @@ impl DraftsView {
                         .items_center()
                         .when(count > 1 || open, |row| {
                             row.child(style::tipped(
-                                "drafts.filter.toggle.tip",
                                 label.clone(),
                                 Button::new("drafts.filter.toggle")
                                     .size(ButtonSize::IconSm)

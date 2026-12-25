@@ -148,7 +148,6 @@ pub enum Radius {
     /// The default.
     #[default]
     Soft,
-    /// Round.
     Round,
 }
 
@@ -321,7 +320,6 @@ impl Palette {
         Self::of(&Preset::default().style(), mode)
     }
 
-    /// `style`'s semantic colors for `mode`.
     pub fn of(style: &StyleSpec, mode: ThemeMode) -> Self {
         palette::tokens(&style.colors, mode).palette
     }
@@ -383,7 +381,6 @@ pub struct TypeStyle {
     pub size: f32,
     /// Line height at text scale 1.
     pub line: f32,
-    /// Font weight.
     pub weight: FontWeight,
 }
 
@@ -452,7 +449,6 @@ pub trait TypeStyleExt: Styled + Sized {
             .font_weight(style.weight)
     }
 
-    /// Text in `style` and `color`.
     fn text(self, style: TypeStyle, color: impl Into<Hsla>, theme: &UiTheme) -> Self {
         self.type_style(style, theme).text_color(color)
     }
@@ -558,6 +554,16 @@ pub fn heading(
         .child(dialog_description(id!("{dialog}.description"), cx).child(description))
 }
 
+/// The line a list shows in place of rows when it has none.
+pub fn empty_list(text: impl IntoElement, theme: &UiTheme) -> Div {
+    div()
+        .w_full()
+        .py(theme.space(6.))
+        .text_center()
+        .text(UI, theme.colors.muted_foreground, theme)
+        .child(text)
+}
+
 /// `icon` in `color`, `size` px wide at zoom 1.
 pub fn glyph(icon: LucideIcon, size: f32, color: impl Into<Hsla>, theme: &UiTheme) -> Svg {
     lucide(icon).size(scaled(theme, size)).text_color(color)
@@ -604,6 +610,8 @@ macro_rules! labeled_buttons {
 labeled_buttons! {
     /// A view's or dialog's main action.
     primary: Default, Default;
+    /// A small main button, in a row or a header.
+    primary_sm: Default, Sm;
     /// A plain outlined button, such as a dialog's Cancel.
     outline: Outline, Default;
     /// A small outlined button.
@@ -783,15 +791,10 @@ pub fn more_row(theme: &UiTheme) -> gpui_kit::Div {
 }
 
 /// Wraps `child` so hovering it shows `tip` (DESIGN.md §5: every icon-only
-/// button has a tooltip, with its shortcut when there is one). `id` must be
-/// unique within the window; the wrapper sizes to its child.
-pub fn tipped(
-    id: impl Into<ElementId>,
-    tip: impl Into<SharedString>,
-    child: impl IntoElement,
-) -> gpui_kit::Stateful<gpui_kit::Div> {
-    let tip: SharedString = tip.into();
-    tipped_when(true, id, tip, child)
+/// button has a tooltip, with its shortcut when there is one). The wrapper
+/// sizes to its child.
+pub fn tipped(tip: impl Into<SharedString>, child: impl IntoElement) -> gpui_kit::Div {
+    tipped_when(true, tip, child)
 }
 
 /// [`tipped`] whose tooltip is attached only while `show` is true. Pass
@@ -799,13 +802,11 @@ pub fn tipped(
 /// the tooltip does not linger over it.
 pub fn tipped_when(
     show: bool,
-    id: impl Into<ElementId>,
     tip: impl Into<SharedString>,
     child: impl IntoElement,
-) -> gpui_kit::Stateful<gpui_kit::Div> {
+) -> gpui_kit::Div {
     let tip: SharedString = tip.into();
     div()
-        .id(id)
         .flex()
         .flex_shrink_0()
         .when(show, |this| {

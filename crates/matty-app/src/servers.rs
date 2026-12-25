@@ -273,15 +273,10 @@ mod tests {
         // The cache and the session are found where they always were.
         assert_eq!(current.data_key, "chat.example.com_8065-u1");
         assert_eq!(current.keychain_key, "https://chat.example.com:8065 u1");
-        let server = url::Url::parse("https://chat.example.com:8065").unwrap();
-        assert_eq!(
-            Some(crate::live::database_path(&current)),
-            matty_sync::database_path(&server, "u1")
-        );
-        assert_eq!(
-            crate::live::media_dir(&current),
-            matty_sync::media_dir(&server, "u1")
-        );
+        let database = crate::live::database_path(&current);
+        assert!(database.ends_with("Matty/accounts/chat.example.com_8065-u1.sqlite"));
+        let media = crate::live::media_dir(&current).unwrap();
+        assert!(media.ends_with("Matty/media/chat.example.com_8065-u1"));
         assert_eq!(current.label(), "Example");
 
         // Saved again, it reads back the same, and an older Matty still

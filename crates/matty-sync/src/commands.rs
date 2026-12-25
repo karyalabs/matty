@@ -139,7 +139,6 @@ pub(crate) enum Write {
     DeleteScheduled {
         id: String,
     },
-    /// What the app asked for, as it asked.
     Asked(Request),
 }
 
@@ -397,11 +396,8 @@ pub(crate) async fn run(
                 };
                 let mut first = None;
                 if after_ms > 0 {
-                    let query = matty_api::PostsQuery {
-                        since: Some(after_ms),
-                        collapsed_threads,
-                        ..matty_api::PostsQuery::default()
-                    };
+                    let query =
+                        matty_api::PostsQuery::since(after_ms).collapsed_threads(collapsed_threads);
                     let page = client.channel_posts(&channel_id, &query).await?;
                     first = page
                         .posts
@@ -754,7 +750,7 @@ where
 /// Why the server refused `action`, in words for the user (the whole error
 /// goes to the log), or `None` when it could not be reached: the app says
 /// the user is offline (#163).
-fn told(action: &str, error: &ApiError) -> Option<String> {
+pub(crate) fn told(action: &str, error: &ApiError) -> Option<String> {
     tracing::warn!(%error, action, "the server did not do what was asked");
     (!unreachable(error)).then(|| error.user_reason())
 }

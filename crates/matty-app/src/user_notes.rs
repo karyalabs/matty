@@ -20,7 +20,7 @@ use gpui_kit::{
 };
 use matty_api::models::Preference;
 
-use crate::fields::{FocusSoon as _, save_on_enter};
+use crate::fields::{focus_once, save_on_enter};
 use crate::people_lists::Save;
 use crate::style::{cancel, col, primary, row};
 use crate::t;
@@ -50,7 +50,6 @@ pub const SAVED_CATEGORY: &str = "matty_saved_notes";
 /// How a saved message's note is keyed among the notes.
 const SAVED_PREFIX: &str = "saved:";
 
-/// The key of the note on the saved message `post_id`.
 pub fn saved_key(post_id: &str) -> String {
     format!("{SAVED_PREFIX}{post_id}")
 }
@@ -117,7 +116,6 @@ pub const TAG_CATEGORY: &str = "matty_channel_tags";
 /// How a row's color tag is keyed among the notes.
 const TAG_PREFIX: &str = "tag:";
 
-/// The key of the color tag on the channel `channel_id`.
 pub fn tag_key(channel_id: &str) -> String {
     format!("{TAG_PREFIX}{channel_id}")
 }
@@ -226,8 +224,7 @@ pub fn add_link(channel_id: &str, label: &str, url: &str, cx: &mut App) {
     links.retain(|(_, kept)| kept != url);
     let label: String = clean(label).chars().take(LINK_LABEL_MAX).collect();
     links.push((label, url.to_string()));
-    let over = links.len().saturating_sub(LINKS_MAX);
-    links.drain(..over);
+    crate::settings::keep_newest(&mut links, LINKS_MAX);
     write_links(channel_id, &links, cx);
 }
 
@@ -408,7 +405,6 @@ pub fn clean(note: &str) -> String {
     line.chars().take(NOTE_MAX).collect()
 }
 
-/// Takes the notes from the user's preferences.
 pub fn load(preferences: &[Preference], cx: &mut App) {
     let notes = from_preferences(preferences);
     let mut current = cx.try_global::<UserNotes>().cloned().unwrap_or_default();
@@ -619,9 +615,7 @@ impl NoteEditor {
 impl Render for NoteEditor {
     fn render(&mut self, window: &mut Window, cx: &mut Context<Self>) -> impl IntoElement {
         let theme = UiTheme::read(cx).clone();
-        if std::mem::take(&mut self.focus_input) {
-            self.input.focus_soon(window, cx);
-        }
+        focus_once(&mut self.focus_input, &self.input, window, cx);
         let name = self
             .person
             .as_ref()

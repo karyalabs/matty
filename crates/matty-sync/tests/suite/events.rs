@@ -8,10 +8,10 @@ use std::path::{Path, PathBuf};
 use std::time::Duration;
 
 use matty_api::models::{
-    Channel, ChannelMember, Draft, Post, Preference, Reaction, SidebarCategories, SidebarCategory,
-    Team, User, UserThread,
+    Channel, ChannelMember, ChannelUnreadAt, Draft, Post, Preference, Reaction, SidebarCategories,
+    SidebarCategory, Team, User, UserThread,
 };
-use matty_api::ws::{PostUnread, Posted, ThreadReadChanged, WsEvent};
+use matty_api::ws::{Posted, ThreadReadChanged, WsEvent};
 use matty_store::sidebar::{self, UnreadMode};
 use matty_store::{Store, posts};
 use matty_sync::{ChangeSet, Command};
@@ -414,14 +414,13 @@ async fn viewed_and_unread_events_move_the_read_position() {
 
     let (_, store, _dir) = run(vec![event(WsEvent::PostUnread {
         channel_id: "c1".into(),
-        unread: PostUnread {
-            post_id: "r1".into(),
+        unread: ChannelUnreadAt {
             last_viewed_at: 9,
             msg_count: 1,
             msg_count_root: 1,
             mention_count: 1,
             mention_count_root: 1,
-            ..PostUnread::default()
+            ..ChannelUnreadAt::default()
         },
     })])
     .await;

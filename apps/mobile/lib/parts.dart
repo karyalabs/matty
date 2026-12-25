@@ -237,6 +237,7 @@ class const SearchBox(
 
 class _SearchBoxState extends State<SearchBox> {
   late final _text = widget.controller ?? TextEditingController();
+  late final _focus = widget.focusNode ?? FocusNode();
 
   @override
   void initState() {
@@ -247,7 +248,14 @@ class _SearchBoxState extends State<SearchBox> {
   @override
   void dispose() {
     if (widget.controller == null) _text.dispose();
+    if (widget.focusNode == null) _focus.dispose();
     super.dispose();
+  }
+
+  /// Leaves the box ready for other words, as iOS does.
+  void _clear() {
+    _text.clear();
+    _focus.requestFocus();
   }
 
   @override
@@ -257,7 +265,7 @@ class _SearchBoxState extends State<SearchBox> {
       padding: const .fromLTRB(16, 4, 16, 8),
       child: TextField(
         controller: _text,
-        focusNode: widget.focusNode,
+        focusNode: _focus,
         autofocus: widget.autofocus,
         textInputAction: .search,
         onSubmitted: (text) => widget.onSearch?.call(text.trim()),
@@ -275,7 +283,7 @@ class _SearchBoxState extends State<SearchBox> {
                 ? const SizedBox.shrink()
                 : IconButton(
                     tooltip: 'Clear',
-                    onPressed: _text.clear,
+                    onPressed: _clear,
                     icon: Icon(LucideIcons.x, size: 18, color: quiet),
                   ),
           ),

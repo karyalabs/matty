@@ -62,12 +62,35 @@ Future<void> showChannelMenu(BuildContext context, ChannelRow row) {
     (
       row.muted ? LucideIcons.bell : LucideIcons.bellOff,
       row.muted ? 'Unmute' : 'Mute',
-      () => rust.muteChannel(channelId: row.id, mute: !row.muted),
+      () => row.muted ? rust.muteChannel(channelId: row.id, mute: false) : chooseMute(context, row),
     ),
     (LucideIcons.folderInput, 'Move to section', () => _moveTo(context, row, place)),
     if (place.canMoveUp) (LucideIcons.arrowUp, 'Move up', () => move(true)),
     if (place.canMoveDown) (LucideIcons.arrowDown, 'Move down', () => move(false)),
+    if (row.kind case .direct || .group)
+      (LucideIcons.x, 'Close conversation', () => rust.closeConversation(channelId: row.id)),
   ]);
+}
+
+/// Asks for how long to mute a channel. Muted, only mentions show as unread.
+Future<void> chooseMute(BuildContext context, ChannelRow row) async {
+  final now = DateTime.now();
+  final choice = await pickOne<(bool, DateTime?)>(
+    context,
+    title: 'Mute ${row.name}',
+    choices: [
+      if (row.muted) ((false, null), 'Unmute'),
+      ((true, now.add(const Duration(hours: 1))), 'For 1 hour'),
+      ((true, now.add(const Duration(hours: 8))), 'For 8 hours'),
+      ((true, DateTime(now.year, now.month, now.day + 1, 9)), 'Until tomorrow'),
+      ((true, null), 'Until I unmute it'),
+    ],
+  );
+  if (choice case (final mute, final until)?) {
+    unawaited(
+      rust.muteChannel(channelId: row.id, mute: mute, until: until?.millisecondsSinceEpoch),
+    );
+  }
 }
 
 Future<void> _sort(BuildContext context, ChannelSection section) async {

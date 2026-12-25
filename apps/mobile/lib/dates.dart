@@ -24,6 +24,9 @@ extension type const Moment(int ms) {
     return '$day at ${time(context)}';
   }
 
+  /// For something that lasts until then: 16:10 today, otherwise as [coming].
+  String until(BuildContext context) => _daysAgo == 0 ? time(context) : coming(context);
+
   /// Today, Yesterday, or Mon, Dec 21.
   String day(BuildContext context) => switch (_daysAgo) {
     0 => 'Today',
