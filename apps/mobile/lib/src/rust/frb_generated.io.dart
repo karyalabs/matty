@@ -6,6 +6,7 @@
 import 'api/account.dart';
 import 'api/actions.dart';
 import 'api/attachments.dart';
+import 'api/burn.dart';
 import 'api/choices.dart';
 import 'api/code.dart';
 import 'api/commands.dart';
@@ -121,6 +122,9 @@ abstract class RustLibApiImplPlatform extends BaseApiImpl<RustLibWire> {
   BrowserStart dco_decode_box_autoadd_browser_start(dynamic raw);
 
   @protected
+  Burn dco_decode_box_autoadd_burn(dynamic raw);
+
+  @protected
   ChannelAbout dco_decode_box_autoadd_channel_about(dynamic raw);
 
   @protected
@@ -164,6 +168,9 @@ abstract class RustLibApiImplPlatform extends BaseApiImpl<RustLibWire> {
 
   @protected
   HideUntil dco_decode_box_autoadd_hide_until(dynamic raw);
+
+  @protected
+  int dco_decode_box_autoadd_i_32(dynamic raw);
 
   @protected
   PlatformInt64 dco_decode_box_autoadd_i_64(dynamic raw);
@@ -251,6 +258,9 @@ abstract class RustLibApiImplPlatform extends BaseApiImpl<RustLibWire> {
 
   @protected
   BrowserStart dco_decode_browser_start(dynamic raw);
+
+  @protected
+  Burn dco_decode_burn(dynamic raw);
 
   @protected
   Card dco_decode_card(dynamic raw);
@@ -651,6 +661,9 @@ abstract class RustLibApiImplPlatform extends BaseApiImpl<RustLibWire> {
   bool? dco_decode_opt_box_autoadd_bool(dynamic raw);
 
   @protected
+  Burn? dco_decode_opt_box_autoadd_burn(dynamic raw);
+
+  @protected
   ChannelRow? dco_decode_opt_box_autoadd_channel_row(dynamic raw);
 
   @protected
@@ -682,6 +695,9 @@ abstract class RustLibApiImplPlatform extends BaseApiImpl<RustLibWire> {
 
   @protected
   HideUntil? dco_decode_opt_box_autoadd_hide_until(dynamic raw);
+
+  @protected
+  int? dco_decode_opt_box_autoadd_i_32(dynamic raw);
 
   @protected
   PlatformInt64? dco_decode_opt_box_autoadd_i_64(dynamic raw);
@@ -983,6 +999,9 @@ abstract class RustLibApiImplPlatform extends BaseApiImpl<RustLibWire> {
   );
 
   @protected
+  Burn sse_decode_box_autoadd_burn(SseDeserializer deserializer);
+
+  @protected
   ChannelAbout sse_decode_box_autoadd_channel_about(
     SseDeserializer deserializer,
   );
@@ -1030,6 +1049,9 @@ abstract class RustLibApiImplPlatform extends BaseApiImpl<RustLibWire> {
 
   @protected
   HideUntil sse_decode_box_autoadd_hide_until(SseDeserializer deserializer);
+
+  @protected
+  int sse_decode_box_autoadd_i_32(SseDeserializer deserializer);
 
   @protected
   PlatformInt64 sse_decode_box_autoadd_i_64(SseDeserializer deserializer);
@@ -1125,6 +1147,9 @@ abstract class RustLibApiImplPlatform extends BaseApiImpl<RustLibWire> {
 
   @protected
   BrowserStart sse_decode_browser_start(SseDeserializer deserializer);
+
+  @protected
+  Burn sse_decode_burn(SseDeserializer deserializer);
 
   @protected
   Card sse_decode_card(SseDeserializer deserializer);
@@ -1555,6 +1580,9 @@ abstract class RustLibApiImplPlatform extends BaseApiImpl<RustLibWire> {
   bool? sse_decode_opt_box_autoadd_bool(SseDeserializer deserializer);
 
   @protected
+  Burn? sse_decode_opt_box_autoadd_burn(SseDeserializer deserializer);
+
+  @protected
   ChannelRow? sse_decode_opt_box_autoadd_channel_row(
     SseDeserializer deserializer,
   );
@@ -1596,6 +1624,9 @@ abstract class RustLibApiImplPlatform extends BaseApiImpl<RustLibWire> {
   HideUntil? sse_decode_opt_box_autoadd_hide_until(
     SseDeserializer deserializer,
   );
+
+  @protected
+  int? sse_decode_opt_box_autoadd_i_32(SseDeserializer deserializer);
 
   @protected
   PlatformInt64? sse_decode_opt_box_autoadd_i_64(SseDeserializer deserializer);
@@ -1940,6 +1971,9 @@ abstract class RustLibApiImplPlatform extends BaseApiImpl<RustLibWire> {
   );
 
   @protected
+  void sse_encode_box_autoadd_burn(Burn self, SseSerializer serializer);
+
+  @protected
   void sse_encode_box_autoadd_channel_about(
     ChannelAbout self,
     SseSerializer serializer,
@@ -2013,6 +2047,9 @@ abstract class RustLibApiImplPlatform extends BaseApiImpl<RustLibWire> {
     HideUntil self,
     SseSerializer serializer,
   );
+
+  @protected
+  void sse_encode_box_autoadd_i_32(int self, SseSerializer serializer);
 
   @protected
   void sse_encode_box_autoadd_i_64(
@@ -2148,6 +2185,9 @@ abstract class RustLibApiImplPlatform extends BaseApiImpl<RustLibWire> {
 
   @protected
   void sse_encode_browser_start(BrowserStart self, SseSerializer serializer);
+
+  @protected
+  void sse_encode_burn(Burn self, SseSerializer serializer);
 
   @protected
   void sse_encode_card(Card self, SseSerializer serializer);
@@ -2666,6 +2706,9 @@ abstract class RustLibApiImplPlatform extends BaseApiImpl<RustLibWire> {
   void sse_encode_opt_box_autoadd_bool(bool? self, SseSerializer serializer);
 
   @protected
+  void sse_encode_opt_box_autoadd_burn(Burn? self, SseSerializer serializer);
+
+  @protected
   void sse_encode_opt_box_autoadd_channel_row(
     ChannelRow? self,
     SseSerializer serializer,
@@ -2727,6 +2770,9 @@ abstract class RustLibApiImplPlatform extends BaseApiImpl<RustLibWire> {
     HideUntil? self,
     SseSerializer serializer,
   );
+
+  @protected
+  void sse_encode_opt_box_autoadd_i_32(int? self, SseSerializer serializer);
 
   @protected
   void sse_encode_opt_box_autoadd_i_64(

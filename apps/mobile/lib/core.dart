@@ -157,6 +157,14 @@ class MattyCore extends ChangeNotifier {
   /// How the message being written in a channel is marked, by channel id.
   final priorities = <String, SendPriority>{};
 
+  /// The channels where the message being written is deleted once it is read.
+  final burning = <String>{};
+
+  void burn(String channelId, bool on) {
+    on ? burning.add(channelId) : burning.remove(channelId);
+    notifyListeners();
+  }
+
   void prioritize(String channelId, SendPriority? priority) {
     priority == null ? priorities.remove(channelId) : priorities[channelId] = priority;
     notifyListeners();
@@ -685,6 +693,7 @@ class MattyCore extends ChangeNotifier {
     drafts = const [];
     scheduled = const [];
     priorities.clear();
+    burning.clear();
     people = null;
     found = null;
     saved = null;
