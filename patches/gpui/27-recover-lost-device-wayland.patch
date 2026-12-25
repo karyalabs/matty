@@ -1,0 +1,14 @@
+diff --git a/crates/gpui_renderer_wgpu/src/wgpu_renderer.rs b/crates/gpui_renderer_wgpu/src/wgpu_renderer.rs
+index f6bf7f9a757c202d59d84cb2021ab67ef0ad7845..d43f826192a87f46a9a5231bf6a57028720b7d39 100644
+--- a/crates/gpui_renderer_wgpu/src/wgpu_renderer.rs
++++ b/crates/gpui_renderer_wgpu/src/wgpu_renderer.rs
+@@ -1238,7 +1238,8 @@ impl WgpuRenderer {
+         if core.atlas.take_dropped_textures() {
+             core.atlas.schedule_reclaim_poll();
+         }
+-        true
++        // A frame submitted to a lost device never reaches the window.
++        !self.device_lost()
+     }
+ }
+ 

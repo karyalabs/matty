@@ -19,6 +19,7 @@ Fixed, Removed.
 
 ### Fixed
 
+- On Linux with Wayland, Matty's window no longer freezes when the graphics driver resets.
 - A message's action bar no longer stays shown after you scroll with the pointer resting on it.
 - Copy in a text field takes that field's selection.
 - Clicking a slider or radio button with the mouse no longer draws the keyboard focus ring.
