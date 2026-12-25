@@ -428,7 +428,8 @@ Future<void> closeThread({required String rootId}) =>
     RustLib.instance.api.crateApiActionsCloseThread(rootId: rootId);
 
 /// Sends a message, written in Markdown. `root_id` is the thread it replies
-/// to, or empty. `file_ids` are what `upload` answered with. False when the
+/// to, or empty. With `burn` it is deleted some time after it is read, where
+/// the server has that. `file_ids` are what `upload` answered with. False when the
 /// open account is not the one with the key `account`.
 bool sendMessage({
   required String account,
@@ -437,6 +438,7 @@ bool sendMessage({
   required String message,
   required List<String> fileIds,
   SendPriority? priority,
+  required bool burn,
 }) => RustLib.instance.api.crateApiActionsSendMessage(
   account: account,
   channelId: channelId,
@@ -444,6 +446,7 @@ bool sendMessage({
   message: message,
   fileIds: fileIds,
   priority: priority,
+  burn: burn,
 );
 
 /// Has the server send a message at a time in milliseconds since 1970.

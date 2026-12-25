@@ -9,6 +9,7 @@ import 'package:material_ui/material_ui.dart';
 
 import 'banner.dart';
 import 'bookmarks.dart';
+import 'burn.dart';
 import 'channels.dart';
 import 'commands.dart';
 import 'core.dart';
@@ -534,10 +535,14 @@ class _ConversationState extends State<Conversation> with ForAccount {
       message: message,
       fileIds: _core.takeAttached(widget.channel.id, widget.rootId),
       priority: _isThread ? null : _core.priorities[widget.channel.id],
+      burn: !_isThread && _core.burning.contains(widget.channel.id),
     );
     // The session ended just now.
     if (!sent) return false;
-    if (!_isThread) _core.prioritize(widget.channel.id, null);
+    if (!_isThread) {
+      _core.prioritize(widget.channel.id, null);
+      _core.burn(widget.channel.id, false);
+    }
     _core.saveDraft(widget.channel.id, widget.rootId, '');
     unawaited(_toNewest());
     return true;
@@ -949,10 +954,15 @@ class _ConversationState extends State<Conversation> with ForAccount {
                 onLeave: _keep,
                 onTyping: () => rust.typing(channelId: channel.id, rootId: widget.rootId),
                 hint: _isThread ? 'Reply' : 'Message ${widget.channel.name}',
-                tag: switch (core.priorities[channel.id]) {
-                  final priority? when !_isThread => ChosenPriority(channel.id, priority),
-                  _ => null,
-                },
+                tag: _isThread
+                    ? null
+                    : Column(
+                        children: [
+                          if (core.priorities[channel.id] case final priority?)
+                            ChosenPriority(channel.id, priority),
+                          if (core.burning.contains(channel.id)) ChosenBurn(channel.id),
+                        ],
+                      ),
                 files: core.attached(channel.id, widget.rootId),
                 onAttach: () {
                   if (mayGo('Attach it again.')) {
@@ -976,7 +986,12 @@ class _ConversationState extends State<Conversation> with ForAccount {
                 },
                 busy: _commands.running || _scheduling,
                 problem: _commands.problem,
-                onSendLater: core.me?.canSchedule ?? false ? _sendLater : null,
+                // What is sent later cannot be deleted once it is read.
+                onSendLater:
+                    (core.me?.canSchedule ?? false) &&
+                        (_isThread || !core.burning.contains(channel.id))
+                    ? _sendLater
+                    : null,
                 onSend: (text) => mayGo('Send it again.') && _commands.send(context, text, _post),
               ),
         ],

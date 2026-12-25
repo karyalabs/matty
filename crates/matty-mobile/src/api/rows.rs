@@ -1296,6 +1296,20 @@ pub struct Acknowledgements {
     pub waiting: Vec<String>,
 }
 
+/// A message that is deleted some time after it is read.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum Burn {
+    /// The user has yet to open it, and only sees that it is there.
+    Concealed,
+    /// They opened it.
+    Revealed {
+        /// When it goes, in milliseconds since 1970.
+        expire_at: i64,
+    },
+    /// They wrote it.
+    Mine,
+}
+
 /// What goes to another channel with a message.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub enum Moves {
@@ -1331,6 +1345,8 @@ pub struct PostRow {
     pub ai_generated: Option<String>,
     /// The label its author gave it.
     pub priority: Option<Priority>,
+    /// It is deleted some time after it is read.
+    pub burn: Option<Burn>,
     /// Its author asked for acknowledgements.
     pub acks: Option<Acknowledgements>,
     /// The signed-in user wrote it.

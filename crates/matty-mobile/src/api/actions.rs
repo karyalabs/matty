@@ -12,7 +12,7 @@ use super::rows::{
     ForwardHome, LinkStep, Moves, NotifyChange, PersonRow, SendPriority,
 };
 use crate::frb_generated::StreamSink;
-use crate::session::{self, session};
+use crate::session::{self, BURN_ON_READ, session};
 
 /// Runs once, when Dart calls `RustLib.init()`.
 #[frb(init)]
@@ -470,7 +470,8 @@ pub fn close_thread(root_id: String) {
 }
 
 /// Sends a message, written in Markdown. `root_id` is the thread it replies
-/// to, or empty. `file_ids` are what `upload` answered with. False when the
+/// to, or empty. With `burn` it is deleted some time after it is read, where
+/// the server has that. `file_ids` are what `upload` answered with. False when the
 /// open account is not the one with the key `account`.
 #[frb(sync)]
 pub fn send_message(
@@ -480,9 +481,11 @@ pub fn send_message(
     message: String,
     file_ids: Vec<String>,
     priority: Option<SendPriority>,
+    burn: bool,
 ) -> bool {
     let priority = session::priority(priority, &root_id).map(Box::new);
     session::act_on(&account, |session| {
+        let burn = burn && root_id.is_empty() && session.burns_after(&channel_id).is_some();
         session.send(Command::SendPost {
             pending_post_id: String::new(),
             channel_id,
@@ -492,7 +495,11 @@ pub fn send_message(
             local_files: Vec::new(),
             props: HashMap::new(),
             priority,
-            kind: String::new(),
+            kind: if burn {
+                BURN_ON_READ.to_owned()
+            } else {
+                String::new()
+            },
         });
     })
 }
@@ -598,6 +605,7 @@ pub fn forward_message(
         message,
         Vec::new(),
         None,
+        false,
     )
 }
 

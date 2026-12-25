@@ -13,6 +13,305 @@ part of 'rows.dart';
 // dart format off
 T _$identity<T>(T value) => value;
 /// @nodoc
+mixin _$Burn {
+
+
+
+
+
+@override
+bool operator ==(Object other) {
+    return identical(this, other) || (other.runtimeType == runtimeType&&other is Burn);
+}
+
+
+@override
+int get hashCode => runtimeType.hashCode;
+
+@override
+String toString() {
+    return 'Burn()';
+}
+
+
+}
+
+/// @nodoc
+class $BurnCopyWith<$Res>  {
+$BurnCopyWith(Burn _, $Res Function(Burn) __);
+}
+
+
+/// Adds pattern-matching-related methods to [Burn].
+extension BurnPatterns on Burn {
+/// A variant of `map` that fallback to returning `orElse`.
+///
+/// It is equivalent to doing:
+/// ```dart
+/// switch (sealedClass) {
+///   case final Subclass value:
+///     return ...;
+///   case _:
+///     return orElse();
+/// }
+/// ```
+
+@optionalTypeArgs TResult maybeMap<TResult extends Object?>({TResult Function( Burn_Concealed value)?  concealed,TResult Function( Burn_Revealed value)?  revealed,TResult Function( Burn_Mine value)?  mine,required TResult orElse(),}){
+final _that = this;
+switch (_that) {
+case Burn_Concealed() when concealed != null:
+return concealed(_that);case Burn_Revealed() when revealed != null:
+return revealed(_that);case Burn_Mine() when mine != null:
+return mine(_that);case _:
+  return orElse();
+
+}
+}
+/// A `switch`-like method, using callbacks.
+///
+/// Callbacks receives the raw object, upcasted.
+/// It is equivalent to doing:
+/// ```dart
+/// switch (sealedClass) {
+///   case final Subclass value:
+///     return ...;
+///   case final Subclass2 value:
+///     return ...;
+/// }
+/// ```
+
+@optionalTypeArgs TResult map<TResult extends Object?>({required TResult Function( Burn_Concealed value)  concealed,required TResult Function( Burn_Revealed value)  revealed,required TResult Function( Burn_Mine value)  mine,}){
+final _that = this;
+switch (_that) {
+case Burn_Concealed():
+return concealed(_that);case Burn_Revealed():
+return revealed(_that);case Burn_Mine():
+return mine(_that);}
+}
+/// A variant of `map` that fallback to returning `null`.
+///
+/// It is equivalent to doing:
+/// ```dart
+/// switch (sealedClass) {
+///   case final Subclass value:
+///     return ...;
+///   case _:
+///     return null;
+/// }
+/// ```
+
+@optionalTypeArgs TResult? mapOrNull<TResult extends Object?>({TResult? Function( Burn_Concealed value)?  concealed,TResult? Function( Burn_Revealed value)?  revealed,TResult? Function( Burn_Mine value)?  mine,}){
+final _that = this;
+switch (_that) {
+case Burn_Concealed() when concealed != null:
+return concealed(_that);case Burn_Revealed() when revealed != null:
+return revealed(_that);case Burn_Mine() when mine != null:
+return mine(_that);case _:
+  return null;
+
+}
+}
+/// A variant of `when` that fallback to an `orElse` callback.
+///
+/// It is equivalent to doing:
+/// ```dart
+/// switch (sealedClass) {
+///   case Subclass(:final field):
+///     return ...;
+///   case _:
+///     return orElse();
+/// }
+/// ```
+
+@optionalTypeArgs TResult maybeWhen<TResult extends Object?>({TResult Function()?  concealed,TResult Function( PlatformInt64 expireAt)?  revealed,TResult Function()?  mine,required TResult orElse(),}) {final _that = this;
+switch (_that) {
+case Burn_Concealed() when concealed != null:
+return concealed();case Burn_Revealed() when revealed != null:
+return revealed(_that.expireAt);case Burn_Mine() when mine != null:
+return mine();case _:
+  return orElse();
+
+}
+}
+/// A `switch`-like method, using callbacks.
+///
+/// As opposed to `map`, this offers destructuring.
+/// It is equivalent to doing:
+/// ```dart
+/// switch (sealedClass) {
+///   case Subclass(:final field):
+///     return ...;
+///   case Subclass2(:final field2):
+///     return ...;
+/// }
+/// ```
+
+@optionalTypeArgs TResult when<TResult extends Object?>({required TResult Function()  concealed,required TResult Function( PlatformInt64 expireAt)  revealed,required TResult Function()  mine,}) {final _that = this;
+switch (_that) {
+case Burn_Concealed():
+return concealed();case Burn_Revealed():
+return revealed(_that.expireAt);case Burn_Mine():
+return mine();}
+}
+/// A variant of `when` that fallback to returning `null`
+///
+/// It is equivalent to doing:
+/// ```dart
+/// switch (sealedClass) {
+///   case Subclass(:final field):
+///     return ...;
+///   case _:
+///     return null;
+/// }
+/// ```
+
+@optionalTypeArgs TResult? whenOrNull<TResult extends Object?>({TResult? Function()?  concealed,TResult? Function( PlatformInt64 expireAt)?  revealed,TResult? Function()?  mine,}) {final _that = this;
+switch (_that) {
+case Burn_Concealed() when concealed != null:
+return concealed();case Burn_Revealed() when revealed != null:
+return revealed(_that.expireAt);case Burn_Mine() when mine != null:
+return mine();case _:
+  return null;
+
+}
+}
+
+}
+
+/// @nodoc
+
+
+class Burn_Concealed extends Burn {
+  const Burn_Concealed(): super._();
+  
+
+
+
+
+
+
+@override
+bool operator ==(Object other) {
+    return identical(this, other) || (other.runtimeType == runtimeType&&other is Burn_Concealed);
+}
+
+
+@override
+int get hashCode => runtimeType.hashCode;
+
+@override
+String toString() {
+    return 'Burn.concealed()';
+}
+
+
+}
+
+
+
+
+/// @nodoc
+
+
+class Burn_Revealed extends Burn {
+  const Burn_Revealed({required this.expireAt}): super._();
+  
+
+/// When it goes, in milliseconds since 1970.
+ final  PlatformInt64 expireAt;
+
+/// Create a copy of Burn
+/// with the given fields replaced by the non-null parameter values.
+@JsonKey(includeFromJson: false, includeToJson: false)
+@pragma('vm:prefer-inline')
+$Burn_RevealedCopyWith<Burn_Revealed> get copyWith => _$Burn_RevealedCopyWithImpl<Burn_Revealed>(this, _$identity);
+
+
+
+@override
+bool operator ==(Object other) {
+    return identical(this, other) || (other.runtimeType == runtimeType&&other is Burn_Revealed&&(identical(other.expireAt, expireAt) || other.expireAt == expireAt));
+}
+
+
+@override
+int get hashCode {
+    return Object.hash(runtimeType,expireAt);
+}
+
+@override
+String toString() {
+    return 'Burn.revealed(expireAt: $expireAt)';
+}
+
+
+}
+
+/// @nodoc
+abstract mixin class $Burn_RevealedCopyWith<$Res> implements $BurnCopyWith<$Res> {
+  factory $Burn_RevealedCopyWith(Burn_Revealed value, $Res Function(Burn_Revealed) _then) = _$Burn_RevealedCopyWithImpl;
+@useResult
+$Res call({
+ PlatformInt64 expireAt
+});
+
+
+
+
+}
+/// @nodoc
+class _$Burn_RevealedCopyWithImpl<$Res>
+    implements $Burn_RevealedCopyWith<$Res> {
+  _$Burn_RevealedCopyWithImpl(this._self, this._then);
+
+  final Burn_Revealed _self;
+  final $Res Function(Burn_Revealed) _then;
+
+/// Create a copy of Burn
+/// with the given fields replaced by the non-null parameter values.
+@pragma('vm:prefer-inline') $Res call({Object? expireAt = null,}) {
+  return _then(Burn_Revealed(
+expireAt: null == expireAt ? _self.expireAt : expireAt // ignore: cast_nullable_to_non_nullable
+as PlatformInt64,
+  ));
+}
+
+
+}
+
+/// @nodoc
+
+
+class Burn_Mine extends Burn {
+  const Burn_Mine(): super._();
+  
+
+
+
+
+
+
+@override
+bool operator ==(Object other) {
+    return identical(this, other) || (other.runtimeType == runtimeType&&other is Burn_Mine);
+}
+
+
+@override
+int get hashCode => runtimeType.hashCode;
+
+@override
+String toString() {
+    return 'Burn.mine()';
+}
+
+
+}
+
+
+
+
+/// @nodoc
 mixin _$CoreEvent {
 
 

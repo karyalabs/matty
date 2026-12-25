@@ -55,13 +55,13 @@ use crate::api::details;
 use crate::api::integrations::{Choice, ChoiceSource, Filled, FormProblem};
 use crate::api::rows::{
     AccessToken, Acknowledgements, ActivityKind, ActivityRow, AdminNote, AuthorizedApp,
-    BannerSettings, Bookmark, Bookmarks, Card, CardField, ChannelAbout, ChannelKind, ChannelNotify,
-    ChannelRow, ClearAfter, CoreEvent, Device, Display, DisplayChange, DraftFile, DraftRow,
-    EmojiChoice, FileKind, FileRow, FlagForm, ForwardHome, FoundFile, GifChoice, ImageTile,
-    LinkPlace, LinkStep, Me, Meeting, Mfa, Moves, MyNotify, MyNotifyChange, NotifyChange,
-    NotifyLevel, NotifyWhen, OpenChannel, OwnEmoji, PasswordProblem, PasswordRules, PersonRow,
-    PostRow, Presence, Preview, Priority, Profile, ProfileLocks, ReactionChip, ReplyTo, RichBlock,
-    ScheduledRow, SendPriority, StatusLine, TeamTab, Transfer, Version, Webhook,
+    BannerSettings, Bookmark, Bookmarks, Burn, Card, CardField, ChannelAbout, ChannelKind,
+    ChannelNotify, ChannelRow, ClearAfter, CoreEvent, Device, Display, DisplayChange, DraftFile,
+    DraftRow, EmojiChoice, FileKind, FileRow, FlagForm, ForwardHome, FoundFile, GifChoice,
+    ImageTile, LinkPlace, LinkStep, Me, Meeting, Mfa, Moves, MyNotify, MyNotifyChange,
+    NotifyChange, NotifyLevel, NotifyWhen, OpenChannel, OwnEmoji, PasswordProblem, PasswordRules,
+    PersonRow, PostRow, Presence, Preview, Priority, Profile, ProfileLocks, ReactionChip, ReplyTo,
+    RichBlock, ScheduledRow, SendPriority, StatusLine, TeamTab, Transfer, Version, Webhook,
 };
 use crate::display::{self, Settings};
 use crate::interactive::{self, Answer, Interactive};
@@ -91,6 +91,9 @@ const DEMO_ONLINE: [&str; 6] = ["aiko", "lena", "marcus", "maya", "nora", "sam"]
 
 /// Messages by one person this close together share one header.
 const SAME_GROUP_MS: i64 = 5 * 60_000;
+
+/// The type of a message that is deleted some time after it is read.
+pub const BURN_ON_READ: &str = "burn_on_read";
 
 /// "Everything is read": no message is newer.
 const ALL_READ: i64 = i64::MAX;
@@ -985,6 +988,20 @@ impl Session {
             priority: None,
             kind: String::new(),
         });
+    }
+
+    /// How long a burn-on-read message to a channel lasts once it is read.
+    /// The server takes none for oneself or for a bot.
+    pub fn burns_after(&self, channel_id: &str) -> Option<i32> {
+        let state = lock(&self.state);
+        let seconds = state.gates.burn_on_read?;
+        let reader = state
+            .channel(channel_id)
+            .and_then(|channel| channel.dm_user_id.as_deref());
+        let refused = reader.is_some_and(|id| {
+            id == state.me.id || state.users.get(id).is_some_and(|user| user.is_bot)
+        });
+        (!refused).then(|| i32::try_from(seconds).unwrap_or(i32::MAX))
     }
 
     pub fn change_channel_notify(&self, channel_id: String, change: NotifyChange) {
@@ -3236,7 +3253,7 @@ impl State {
                 row.reply_to = Some(ReplyTo {
                     author: self.author(root),
                     bot: self.is_bot(root),
-                    text: text::one_line(self.blocks(&root.id, &root.message))
+                    text: text::one_line(self.blocks(&root.id, self.words(root)))
                         .iter()
                         .map(|span| span.text.as_str())
                         .collect(),
@@ -3807,7 +3824,7 @@ impl State {
         if !self.wrote(post) && self.choices.hides(post).is_some() {
             return ("Hidden message".to_owned(), false);
         }
-        let blocks = self.blocks(&post.id, &post.message);
+        let blocks = self.blocks(&post.id, self.words(post));
         let mut line: String = text::one_line(blocks)
             .iter()
             .map(|span| span.text.as_str())
@@ -3901,6 +3918,28 @@ impl State {
             .collect()
     }
 
+    /// What a message says on one line, without what only opening it shows.
+    fn words<'a>(&self, post: &'a Post) -> &'a str {
+        match self.burn(post) {
+            Some(Burn::Concealed) => "Burn-on-read message",
+            _ => &post.message,
+        }
+    }
+
+    fn burn(&self, post: &Post) -> Option<Burn> {
+        (post.kind == BURN_ON_READ).then(|| {
+            if post.user_id == self.me.id {
+                Burn::Mine
+            } else if post.metadata.expire_at > 0 {
+                Burn::Revealed {
+                    expire_at: post.metadata.expire_at,
+                }
+            } else {
+                Burn::Concealed
+            }
+        })
+    }
+
     /// A message of an open channel or thread.
     fn shown_post(&self, post_id: &str) -> Option<&Post> {
         let lists = self.posts.values().chain(self.threads.values());
@@ -3978,7 +4017,7 @@ impl State {
         unread: bool,
     ) -> ActivityRow {
         self.ask_avatar(&post.user_id);
-        let blocks = self.blocks(&post.id, &post.message);
+        let blocks = self.blocks(&post.id, self.words(post));
         ActivityRow {
             kind,
             post_id: post.id.clone(),
@@ -4274,6 +4313,8 @@ impl State {
                 .and_then(|failed| failed.get(&post.id))
                 .cloned();
             let priority = self.marks(post.metadata.priority.as_ref()).level;
+            let burn = self.burn(post);
+            let concealed = burn == Some(Burn::Concealed);
             // The marks of saved and pinned messages are next to the name.
             let continues = !first_unread
                 && !system
@@ -4281,6 +4322,7 @@ impl State {
                 && !auto_reply
                 && !post.is_pinned
                 && priority.is_none()
+                && burn.is_none()
                 && !self.saved.contains(&post.id)
                 && !from_webhook(post)
                 && ai_generated(post).is_none()
@@ -4290,6 +4332,7 @@ impl State {
                         && !above.auto_reply
                         && above.webhook.is_none()
                         && above.ai_generated.is_none()
+                        && above.burn.is_none()
                         && above.user_id == post.user_id
                         && post.create_at - above.created_at < SAME_GROUP_MS
                 });
@@ -4318,6 +4361,7 @@ impl State {
                 bot: !system && self.is_bot(post),
                 auto_reply,
                 priority,
+                burn,
                 acks: self.acks(post, can_pin && !unsent && !private),
                 mine,
                 created_at: post.create_at,
@@ -4370,8 +4414,16 @@ impl State {
                 saved: self.saved.contains(&post.id),
                 pinned: post.is_pinned,
                 following: post.is_following.unwrap_or_default(),
-                source: post.message.clone(),
-                blocks: self.blocks_in(post, &post.message),
+                source: if concealed {
+                    String::new()
+                } else {
+                    post.message.clone()
+                },
+                blocks: if concealed {
+                    Vec::new()
+                } else {
+                    self.blocks_in(post, &post.message)
+                },
                 reactions,
                 images: files
                     .iter()
@@ -4562,7 +4614,7 @@ impl State {
         let data = embed.data.as_ref()?;
         let text = |key: &str| data.get(key).and_then(|value| value.as_str()).unwrap_or("");
         let post: Post = serde_json::from_value(data.get("post")?.clone()).ok()?;
-        let blocks = self.blocks(&post.id, &post.message);
+        let blocks = self.blocks(&post.id, self.words(&post));
         Some(Preview::Quote {
             url: match embed.url.as_str() {
                 "" => self.link_to(text("post_id")),
