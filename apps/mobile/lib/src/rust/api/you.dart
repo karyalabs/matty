@@ -51,6 +51,10 @@ Future<void> removePicture() => RustLib.instance.api.crateApiYouRemovePicture();
 Future<void> changeMyNotify({required MyNotifyChange change}) =>
     RustLib.instance.api.crateApiYouChangeMyNotify(change: change);
 
+/// Changes how the user wants things shown, on their other devices too.
+Future<void> changeDisplay({required DisplayChange change}) =>
+    RustLib.instance.api.crateApiYouChangeDisplay(change: change);
+
 /// What the server asks of a new password.
 PasswordRules passwordRules() =>
     RustLib.instance.api.crateApiYouPasswordRules();

@@ -775,6 +775,32 @@ fn a_link_to_another_app_asks_first(cx: &mut TestAppContext) {
     }
 }
 
+/// A `mattermost://` link to a page is one Matty opens itself, on whichever
+/// server it names, so there is no other app to ask about. Any other link
+/// of that scheme still asks.
+#[gpui_kit::test]
+fn a_link_to_a_page_in_matty_does_not_ask(cx: &mut TestAppContext) {
+    let (main, cx) = in_town(cx);
+    let (_window, popped) = pop_out(HERE, "general", cx);
+    let click = |url: &str| ChannelEvent::Post(PostEvent::OpenLink(url.to_owned().into()));
+    let asks = |this: &MainWindow, cx: &gpui_kit::App| this.toasts.read(cx).contains("open-in-app");
+
+    emit(&popped, click("mattermost://localhost/matty/pl/p9"), cx);
+    main.read_with(cx, |this, cx| {
+        assert!(!asks(this, cx));
+        let asked = this.link_asked.as_ref().map(|(query, _)| query.clone());
+        let post_id = "p9".into();
+        assert_eq!(asked, Some(matty_sync::LinkQuery::Post { post_id }));
+    });
+    emit(&popped, click("mattermost://new.example/matty/pl/p9"), cx);
+    main.read_with(cx, |this, cx| {
+        assert!(!asks(this, cx));
+        assert!(this.login.is_some(), "the server is offered");
+    });
+    emit(&popped, click("mattermost://localhost"), cx);
+    main.read_with(cx, |this, cx| assert!(asks(this, cx)));
+}
+
 fn draft(channel: &str, text: &'static str, cx: &mut VisualTestContext) -> crate::drafts::Draft {
     use crate::composer_draft::{DraftBook, DraftKey, Kept};
     let kept = Kept {

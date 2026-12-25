@@ -30,24 +30,26 @@ Future<void> attachFiles(BuildContext context, String channelId, String rootId) 
   final picked = await _pick(context, title: 'Attach', many: true);
   // Another account may have opened meanwhile.
   if (!context.mounted) return;
-  for (final file in picked) {
-    // An iPhone does not say what a photo is called.
-    final name = file.name.startsWith('image_picker')
-        ? _nameFor(file.name, core.attached(channelId, rootId))
-        : file.name;
+  for (final (file, :named) in picked) {
+    final name = named ? file.name : _nameFor(file.name, core.attached(channelId, rootId));
     core.attach(channelId, rootId, path: file.path, name: name);
   }
 }
 
 /// Asks for one file, and where from.
 Future<PickedFile?> pickFile(BuildContext context) async {
-  final file = (await _pick(context, title: 'Add a file', many: false)).firstOrNull;
-  if (file == null) return null;
-  final name = file.name.startsWith('image_picker') ? _nameFor(file.name, const []) : file.name;
-  return (path: file.path, name: name);
+  final picked = await _pick(context, title: 'Add a file', many: false);
+  if (picked.isEmpty) return null;
+  final (file, :named) = picked.first;
+  return (path: file.path, name: named ? file.name : _nameFor(file.name, const []));
 }
 
-Future<List<XFile>> _pick(BuildContext context, {required String title, required bool many}) async {
+/// What the user picks, and whether the phone knows its name.
+Future<List<(XFile, {bool named})>> _pick(
+  BuildContext context, {
+  required String title,
+  required bool many,
+}) async {
   final core = Core.read(context);
   final source = await pickOne(
     context,
@@ -58,19 +60,22 @@ Future<List<XFile>> _pick(BuildContext context, {required String title, required
       (_Source.files, 'Files'),
     ],
   );
-  // An iPhone has to be told that any file will do.
+  // Phones have to be told that any file will do.
   const any = [
-    XTypeGroup(uniformTypeIdentifiers: ['public.item']),
+    XTypeGroup(uniformTypeIdentifiers: ['public.item'], mimeTypes: ['*/*']),
   ];
   try {
-    return switch (source) {
-      null => const [],
+    final files = switch (source) {
+      null => const <XFile>[],
       .photos when many => await ImagePicker().pickMultipleMedia(requestFullMetadata: false),
       .photos => [?await ImagePicker().pickMedia(requestFullMetadata: false)],
       .camera => [?await ImagePicker().pickImage(source: .camera, requestFullMetadata: false)],
       .files when many => await openFiles(acceptedTypeGroups: any),
       .files => [?await selector.openFile(acceptedTypeGroups: any)],
     };
+    return [
+      for (final file in files) (file, named: source == .files || !_nameless.hasMatch(file.name)),
+    ];
   } on PlatformException catch (error) {
     core.failures.add(cannotPick(error));
     return const [];
@@ -81,6 +86,9 @@ Future<List<XFile>> _pick(BuildContext context, {required String title, required
 String cannotPick(PlatformException error) => error.code == 'camera_access_denied'
     ? 'Matty may not use the camera. You can change that in your phone’s settings.'
     : 'Your phone could not open that.';
+
+/// What phones call a photo that has no name.
+final _nameless = RegExp(r'^(image_picker.*|\d+|[\da-f-]{36})\.\w+$');
 
 /// `Photo.jpg`, or `Photo 2.jpg` beside another.
 String _nameFor(String name, List<Attachment> others) {
