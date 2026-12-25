@@ -171,6 +171,7 @@ fn open(
                 channel_wide: true,
                 ..MentionKeys::username(&me.username)
             },
+            keys_known: files.is_none(),
             groups: HashSet::new(),
             me: Me {
                 has_statuses: true,
@@ -733,8 +734,9 @@ struct State {
     uploaded: HashMap<String, FileInfo>,
     sync: SyncHandle,
     me: Me,
-    /// What mentions the user.
+    /// What mentions the user, and whether their settings said so.
     keys: MentionKeys,
+    keys_known: bool,
     /// The names of all groups that can be mentioned.
     groups: HashSet<String>,
     /// The server's address, for links to its messages.
@@ -814,7 +816,12 @@ impl State {
         self.ask_mentions();
     }
 
+    /// Looks for the user's mentions, once it is known what those are: a
+    /// search for less would show too few first.
     fn ask_mentions(&self) {
+        if !self.keys_known || self.team.is_empty() {
+            return;
+        }
         self.sync.send(Command::LoadListing(Listing::Mentions {
             team_id: self.team.clone(),
             terms: self.keys.search_terms(),
@@ -825,7 +832,8 @@ impl State {
     /// finds others.
     fn know_keys(&mut self, keys: MentionKeys) {
         let before = std::mem::replace(&mut self.keys, keys);
-        if before.search_terms() != self.keys.search_terms() && !self.team.is_empty() {
+        let first = !std::mem::replace(&mut self.keys_known, true);
+        if first || before.search_terms() != self.keys.search_terms() {
             self.ask_mentions();
         }
     }
@@ -904,6 +912,9 @@ impl State {
                 }
                 ChangeSet::Me(user) => {
                     self.know_me(&user);
+                    if !self.keys_known {
+                        self.know_keys(self.keys.clone());
+                    }
                     self.users.insert(user.id.clone(), (*user).clone());
                     names = true;
                 }
