@@ -13,8 +13,9 @@ use std::time::{Duration, Instant};
 
 use matty_api::capabilities::{SyncedProfile, service_name};
 use matty_api::models::{
-    Channel, ChannelMember, CustomStatus, Draft, EmbedKind, FileInfo, MessageAttachment,
-    NameFormat, OpenDialogRequest, Post, PostEmbed, Session as SignIn, User, display_name_as,
+    Channel, ChannelMember, CommandResponse, CustomStatus, Draft, EmbedKind, FileInfo,
+    MessageAttachment, NameFormat, OpenDialogRequest, Post, PostEmbed, Session as SignIn, User,
+    display_name_as,
 };
 use matty_api::ws::ConnectionState;
 use matty_api::{Client, ProfilePatch};
@@ -25,12 +26,14 @@ use matty_store::posts::ThreadSummary;
 use matty_store::sidebar::{SidebarChannel, SidebarSection};
 use matty_sync::ephemeral::{is_ephemeral, take_ephemeral, with_ephemeral, with_thread_ephemeral};
 use matty_sync::links::{self, LinkTarget, Opening};
+use matty_sync::slash::{self, Builtin, Line, Local, Slash};
 use matty_sync::{
     ChangeSet, Command, CommandError, Connection, DownloadState, LinkAnswer, LinkQuery, Listing,
     Picture, Request, SyncHandle, UploadState,
 };
 
 use crate::account::{self, Account};
+use crate::api::commands::{CommandRow, SendStep};
 use crate::api::integrations::{Choice, ChoiceSource, Filled, FormProblem};
 use crate::api::rows::{
     AccessToken, ActivityKind, ActivityRow, Card, CardField, ChannelAbout, ChannelKind,
@@ -257,6 +260,7 @@ fn open(
             pinned: HashMap::new(),
             pinned_posts: None,
             interactive: Interactive::default(),
+            commands: HashMap::new(),
             followed_link: None,
             link_previews: true,
             channel_files: None,
@@ -438,6 +442,7 @@ impl Session {
         let mut state = lock(&self.state);
         state.posts.remove(&channel_id);
         state.away.remove(&channel_id);
+        state.commands.remove(&(channel_id.clone(), String::new()));
         drop(state);
         self.send(Command::CloseChannel { channel_id });
     }
@@ -460,6 +465,7 @@ impl Session {
         let mut state = lock(&self.state);
         state.threads.remove(&root_id);
         state.shown_threads.remove(&root_id);
+        state.commands.retain(|(_, root), _| *root != root_id);
         drop(state);
         self.send(Command::CloseThread { root_id });
     }
@@ -879,7 +885,11 @@ impl Session {
         let teams: Vec<&str> = state.team_names.values().map(String::as_str).collect();
         let mut at = String::new();
         let query = match links::route(&url, Some(&state.server), &teams) {
-            LinkTarget::External(_) => return LinkStep::Outside,
+            LinkTarget::External(_) => {
+                return LinkStep::Outside {
+                    ask: !links::opens_directly(&url),
+                };
+            }
             LinkTarget::Nothing | LinkTarget::AddToChannel { .. } => return LinkStep::Nothing,
             LinkTarget::Hashtag(tag) => {
                 return LinkStep::Search {
@@ -926,13 +936,7 @@ impl Session {
             .flat_map(|card| &card.actions)
             .find(|action| action.id == action_id)
             .map_or_else(String::new, |action| action.cookie.clone());
-        // Direct messages have no team, so the open one stands for them.
-        let team = state
-            .open
-            .get(&channel_id)
-            .map(|(channel, _)| channel.team_id.clone())
-            .filter(|team| !team.is_empty())
-            .unwrap_or_else(|| state.team.clone());
+        let team = state.team_of(&channel_id);
         state
             .interactive
             .press(&post_id, &action_id, &channel_id, &team);
@@ -1011,6 +1015,76 @@ impl Session {
         }
     }
 
+    pub fn commands_for(&self, channel_id: String, root_id: String, text: &str) -> Vec<CommandRow> {
+        let mut state = lock(&self.state);
+        let online = state.online && !state.demo;
+        let place = (channel_id, root_id);
+        let commands = state.commands.entry(place.clone()).or_default();
+        for line in commands.typed(text, online) {
+            state.ask_commands(&place, line);
+        }
+        state.command_rows(&place)
+    }
+
+    pub fn send_line(&self, channel_id: String, root_id: String, text: String) -> SendStep {
+        let mut state = lock(&self.state);
+        let place = if root_id.is_empty() {
+            slash::Place::Channel
+        } else {
+            slash::Place::Thread
+        };
+        let may = state.may_run(&channel_id);
+        let local = match slash::parse(&text, place) {
+            Line::Message => return SendStep::Message { text },
+            Line::Server(_) => None,
+            Line::Local(local) => Some(local),
+        };
+        match local {
+            Some(Local::Code(text)) => SendStep::Message { text },
+            Some(Local::Search(terms)) => SendStep::Search { terms },
+            Some(Local::Settings) => SendStep::Settings,
+            Some(Local::SignOut) => SendStep::SignOut,
+            Some(Local::Leave) if may("leave") => SendStep::Leave,
+            Some(Local::Header | Local::Purpose) if may("header") => SendStep::EditChannel,
+            Some(Local::Mute) => {
+                let mute = !state.channel(&channel_id).is_some_and(|row| row.muted);
+                drop(state);
+                self.mute_channel(channel_id, mute);
+                let said = if mute {
+                    "Channel muted."
+                } else {
+                    "Channel unmuted."
+                };
+                SendStep::Done { said: said.into() }
+            }
+            Some(Local::Status(status)) => {
+                let (presence, said) = match status {
+                    "online" => (Presence::Online, "You are now online."),
+                    "away" => (Presence::Away, "You are now away."),
+                    "dnd" => (Presence::Busy, "Do not disturb is on."),
+                    _ => (Presence::Offline, "You now appear offline."),
+                };
+                drop(state);
+                self.set_presence(presence, None);
+                SendStep::Done { said: said.into() }
+            }
+            // The server says what it makes of the rest.
+            _ => {
+                let command = text.trim().to_owned();
+                let request = Request::ExecuteCommand {
+                    team_id: state.team_of(&channel_id),
+                    channel_id: channel_id.clone(),
+                    root_id: root_id.clone(),
+                    command: command.clone(),
+                };
+                let commands = state.commands.entry((channel_id, root_id)).or_default();
+                commands.started(&command);
+                self.send(request);
+                SendStep::Wait
+            }
+        }
+    }
+
     pub fn emoji_choices(&self) -> Vec<EmojiChoice> {
         let state = lock(&self.state);
         let mut custom: Vec<&String> = state.custom_emoji.values().collect();
@@ -1083,6 +1157,8 @@ struct State {
     /// The channel whose pinned messages were asked for last, with them.
     pinned_posts: Option<(String, Arc<[Post]>)>,
     interactive: Interactive,
+    /// The slash commands being typed, by channel and thread.
+    commands: HashMap<(String, String), Slash>,
     /// The link the user tapped, while the engine looks for what it names.
     followed_link: Option<FollowedLink>,
     /// The server and the user want to see what links lead to.
@@ -1189,6 +1265,108 @@ impl State {
 
     fn channel(&self, id: &str) -> Option<&SidebarChannel> {
         self.channels().find(|channel| channel.id == id)
+    }
+
+    /// A channel's team. Direct messages have none, so the open one stands for
+    /// them.
+    fn team_of(&self, channel_id: &str) -> String {
+        self.open
+            .get(channel_id)
+            .map(|(channel, _)| channel.team_id.clone())
+            .filter(|team| !team.is_empty())
+            .unwrap_or_else(|| self.team.clone())
+    }
+
+    /// Asks the server what may come next in a command.
+    fn ask_commands(&self, (channel_id, root_id): &(String, String), line: String) {
+        self.sync.send(Request::SuggestCommands {
+            team_id: self.team_of(channel_id),
+            channel_id: channel_id.clone(),
+            root_id: root_id.clone(),
+            user_input: line,
+        });
+    }
+
+    /// Which of Mattermost's own commands are for this phone, and allowed in a
+    /// channel.
+    fn may_run(&self, channel_id: &str) -> impl Fn(&str) -> bool + use<> {
+        let about = self.about(channel_id);
+        let leave = self.open.get(channel_id).is_none_or(|(channel, _)| {
+            matches!(channel.kind.as_str(), "O" | "P") && channel.name != DEFAULT_CHANNEL
+        });
+        move |trigger| match trigger {
+            "shortcuts" | "collapse" | "expand" => false,
+            "leave" => leave,
+            "header" | "purpose" | "rename" => about.as_ref().is_none_or(|about| about.can_edit),
+            "kick" | "remove" => about.as_ref().is_none_or(|about| about.can_remove),
+            _ => true,
+        }
+    }
+
+    fn command_rows(&self, place: &(String, String)) -> Vec<CommandRow> {
+        let Some(commands) = self.commands.get(place) else {
+            return Vec::new();
+        };
+        let may = self.may_run(&place.0);
+        let describe =
+            |command: &Builtin| may(command.trigger).then(|| command.description.to_owned());
+        commands
+            .rows(describe)
+            .into_iter()
+            .map(|row| CommandRow {
+                line: row.line,
+                hint: row.hint,
+                description: row.description,
+            })
+            .collect()
+    }
+
+    /// The server ran a command of this phone, or refused it.
+    fn command_ran(
+        &mut self,
+        place: (String, String),
+        command: &str,
+        outcome: Result<CommandResponse, String>,
+    ) -> Vec<CoreEvent> {
+        let mut events = Vec::new();
+        if let Ok(answer) = &outcome {
+            let team = self.team_of(&place.0);
+            self.interactive.at(&place.0, &team);
+            if let Some(form) = self.interactive.passed_on(&answer.trigger_id) {
+                events.extend(self.open_form(&form));
+            }
+            // The user may have left since, and what they wrote was kept.
+            if let Some(draft) = self.drafts.get(&place)
+                && draft.message.trim() == command
+            {
+                self.sync.send(Command::SaveDraft {
+                    channel_id: place.0.clone(),
+                    root_id: place.1.clone(),
+                    message: String::new(),
+                    file_ids: draft.file_ids.clone(),
+                });
+            }
+        }
+        let open = self.commands.get_mut(&place);
+        let is_open = open.is_some();
+        if let Some(commands) = open {
+            commands.ran(command, &outcome);
+        }
+        let (problem, goto) = match outcome {
+            Ok(answer) => (None, answer.goto_location),
+            Err(problem) => (Some(problem), String::new()),
+        };
+        if is_open {
+            events.push(CoreEvent::CommandRan {
+                channel_id: place.0,
+                root_id: place.1,
+                problem,
+                goto,
+            });
+        } else if let Some(message) = problem {
+            events.push(CoreEvent::Failed { message });
+        }
+        events
     }
 
     /// Makes `team_id` the open team and asks for its Activity.
@@ -1644,6 +1822,64 @@ impl State {
                     if take_ephemeral(&mut self.interactive.private, &post) {
                         channels.insert(post.channel_id.clone());
                         threads.insert(post.root_id.clone());
+                    }
+                }
+                ChangeSet::CommandSuggestions {
+                    channel_id,
+                    root_id,
+                    user_input,
+                    suggestions,
+                } => {
+                    let place = (channel_id, root_id);
+                    let Some(commands) = self.commands.get_mut(&place) else {
+                        continue;
+                    };
+                    let (shown, next) = commands.suggested(&user_input, &suggestions);
+                    let text = commands.text();
+                    if let Some(line) = next {
+                        self.ask_commands(&place, line);
+                    }
+                    if shown {
+                        events.push(CoreEvent::Commands {
+                            rows: self.command_rows(&place),
+                            channel_id: place.0,
+                            root_id: place.1,
+                            text,
+                        });
+                    }
+                }
+                ref ran @ ChangeSet::CommandRan {
+                    ref channel_id,
+                    ref root_id,
+                    ref command,
+                    ref outcome,
+                } => {
+                    if let Some(post) = slash::ephemeral(ran)
+                        && take_ephemeral(&mut self.interactive.private, &post)
+                    {
+                        channels.insert(channel_id.clone());
+                        threads.insert(root_id.clone());
+                    }
+                    let place = (channel_id.clone(), root_id.clone());
+                    events.extend(self.command_ran(place, command, outcome.clone()));
+                }
+                // It did not get to the server. Without a connection nobody
+                // says from which channel.
+                ChangeSet::Failed(error) if error.action() == Some("run command") => {
+                    let message = failure(&error);
+                    let lost = self.commands.iter_mut().filter_map(|(place, commands)| {
+                        commands.lost().then(|| CoreEvent::CommandRan {
+                            channel_id: place.0.clone(),
+                            root_id: place.1.clone(),
+                            problem: Some(message.clone()),
+                            goto: String::new(),
+                        })
+                    });
+                    events.extend(lost);
+                }
+                ChangeSet::Failed(error) if error.action() == Some("suggest commands") => {
+                    for commands in self.commands.values_mut() {
+                        commands.ask_again();
                     }
                 }
                 ChangeSet::PostActionDone {

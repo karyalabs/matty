@@ -38,7 +38,7 @@ Future<void> followLink(
   switch (rust.followLink(url: url)) {
     case LinkStep_Nothing():
       break;
-    case LinkStep_Outside():
+    case LinkStep_Outside(:final ask):
       final accounts = Core.read(context).accounts;
       for (final account in accounts.all) {
         if (elsewhere &&
@@ -46,6 +46,17 @@ Future<void> followLink(
             opensOn(url: url, account: account.account)) {
           return _followOn(Navigator.of(context), account, url);
         }
+      }
+      if (ask) {
+        final sure = await confirm(
+          context,
+          title: 'Open this in another app?',
+          text:
+              '$url opens in an app on this phone. Open it only if you trust where it comes from.',
+          action: 'Open anyway',
+          danger: false,
+        );
+        if (!sure) return;
       }
       if (Uri.tryParse(url) case final uri?) {
         await launchUrl(uri, mode: .externalApplication);

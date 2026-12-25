@@ -5,6 +5,7 @@
 
 import 'api/account.dart';
 import 'api/actions.dart';
+import 'api/commands.dart';
 import 'api/integrations.dart';
 import 'api/rows.dart';
 import 'api/you.dart';
@@ -176,6 +177,9 @@ abstract class RustLibApiImplPlatform extends BaseApiImpl<RustLibWire> {
   ClearAfter dco_decode_clear_after(dynamic raw);
 
   @protected
+  CommandRow dco_decode_command_row(dynamic raw);
+
+  @protected
   CoreEvent dco_decode_core_event(dynamic raw);
 
   @protected
@@ -273,6 +277,9 @@ abstract class RustLibApiImplPlatform extends BaseApiImpl<RustLibWire> {
 
   @protected
   List<Choice> dco_decode_list_choice(dynamic raw);
+
+  @protected
+  List<CommandRow> dco_decode_list_command_row(dynamic raw);
 
   @protected
   List<Device> dco_decode_list_device(dynamic raw);
@@ -438,6 +445,9 @@ abstract class RustLibApiImplPlatform extends BaseApiImpl<RustLibWire> {
 
   @protected
   RichBlock dco_decode_rich_block(dynamic raw);
+
+  @protected
+  SendStep dco_decode_send_step(dynamic raw);
 
   @protected
   ServerAnswer dco_decode_server_answer(dynamic raw);
@@ -643,6 +653,9 @@ abstract class RustLibApiImplPlatform extends BaseApiImpl<RustLibWire> {
   ClearAfter sse_decode_clear_after(SseDeserializer deserializer);
 
   @protected
+  CommandRow sse_decode_command_row(SseDeserializer deserializer);
+
+  @protected
   CoreEvent sse_decode_core_event(SseDeserializer deserializer);
 
   @protected
@@ -744,6 +757,9 @@ abstract class RustLibApiImplPlatform extends BaseApiImpl<RustLibWire> {
 
   @protected
   List<Choice> sse_decode_list_choice(SseDeserializer deserializer);
+
+  @protected
+  List<CommandRow> sse_decode_list_command_row(SseDeserializer deserializer);
 
   @protected
   List<Device> sse_decode_list_device(SseDeserializer deserializer);
@@ -927,6 +943,9 @@ abstract class RustLibApiImplPlatform extends BaseApiImpl<RustLibWire> {
 
   @protected
   RichBlock sse_decode_rich_block(SseDeserializer deserializer);
+
+  @protected
+  SendStep sse_decode_send_step(SseDeserializer deserializer);
 
   @protected
   ServerAnswer sse_decode_server_answer(SseDeserializer deserializer);
@@ -1178,6 +1197,9 @@ abstract class RustLibApiImplPlatform extends BaseApiImpl<RustLibWire> {
   void sse_encode_clear_after(ClearAfter self, SseSerializer serializer);
 
   @protected
+  void sse_encode_command_row(CommandRow self, SseSerializer serializer);
+
+  @protected
   void sse_encode_core_event(CoreEvent self, SseSerializer serializer);
 
   @protected
@@ -1296,6 +1318,12 @@ abstract class RustLibApiImplPlatform extends BaseApiImpl<RustLibWire> {
 
   @protected
   void sse_encode_list_choice(List<Choice> self, SseSerializer serializer);
+
+  @protected
+  void sse_encode_list_command_row(
+    List<CommandRow> self,
+    SseSerializer serializer,
+  );
 
   @protected
   void sse_encode_list_device(List<Device> self, SseSerializer serializer);
@@ -1542,6 +1570,9 @@ abstract class RustLibApiImplPlatform extends BaseApiImpl<RustLibWire> {
 
   @protected
   void sse_encode_rich_block(RichBlock self, SseSerializer serializer);
+
+  @protected
+  void sse_encode_send_step(SendStep self, SseSerializer serializer);
 
   @protected
   void sse_encode_server_answer(ServerAnswer self, SseSerializer serializer);
