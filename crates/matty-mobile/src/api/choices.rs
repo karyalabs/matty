@@ -3,7 +3,7 @@
 
 use flutter_rust_bridge::frb;
 
-use crate::session::session;
+use crate::session::{self, session};
 
 /// What can be put aside for a while.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
@@ -67,9 +67,11 @@ pub fn note_on(what: Noted, id: String) -> String {
     session().note(what, &id)
 }
 
-/// Changes that note. Empty, there is none.
-pub fn set_note(what: Noted, id: String, note: String) {
-    session().set_note(what, &id, &note);
+/// Changes that note. Empty, there is none. False when the open account is not
+/// the one with the key `account`.
+#[frb(sync)]
+pub fn set_note(account: String, what: Noted, id: String, note: String) -> bool {
+    session::act_on(&account, |session| session.set_note(what, &id, &note))
 }
 
 /// The longest a note can be, in characters.
@@ -85,13 +87,24 @@ pub fn saved_replies(channel_id: String, root_id: String, date: String) -> Vec<R
     session().replies(&channel_id, &root_id, &date)
 }
 
-/// Keeps a reply, a new one without `slot`. Says why when it cannot.
+/// Keeps a reply of the account with the key `account`, a new one without
+/// `slot`. Says why when it cannot.
 #[frb(sync)]
-pub fn save_reply(slot: Option<i64>, name: String, text: String) -> Option<String> {
-    session().save_reply(slot, &name, &text)
+pub fn save_reply(
+    account: String,
+    slot: Option<i64>,
+    name: String,
+    text: String,
+) -> Option<String> {
+    match session::session_of(&account) {
+        Some(session) => session.save_reply(slot, &name, &text),
+        None => Some("Another account is open now.".to_owned()),
+    }
 }
 
-/// Deletes a reply.
-pub fn delete_reply(slot: i64) {
-    session().delete_reply(slot);
+/// Deletes a reply. False when the open account is not the one with the key
+/// `account`.
+#[frb(sync)]
+pub fn delete_reply(account: String, slot: i64) -> bool {
+    session::act_on(&account, |session| session.delete_reply(slot))
 }

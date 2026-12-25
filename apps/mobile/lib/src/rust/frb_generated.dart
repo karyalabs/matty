@@ -263,7 +263,10 @@ abstract class RustLibApi extends BaseApi {
 
   Future<void> crateApiActionsDeleteMessage({required String postId});
 
-  Future<void> crateApiChoicesDeleteReply({required PlatformInt64 slot});
+  bool crateApiChoicesDeleteReply({
+    required String account,
+    required PlatformInt64 slot,
+  });
 
   bool crateApiActionsDeleteScheduled({
     required String account,
@@ -620,6 +623,7 @@ abstract class RustLibApi extends BaseApi {
   });
 
   String? crateApiChoicesSaveReply({
+    required String account,
     PlatformInt64? slot,
     required String name,
     required String text,
@@ -719,7 +723,8 @@ abstract class RustLibApi extends BaseApi {
 
   Future<void> crateApiYouSetMfa({required bool on_, required String code});
 
-  Future<void> crateApiChoicesSetNote({
+  bool crateApiChoicesSetNote({
+    required String account,
     required Noted what,
     required String id,
     required String note,
@@ -2288,32 +2293,33 @@ class RustLibApiImpl extends RustLibApiImplPlatform implements RustLibApi {
       const TaskConstMeta(debugName: "delete_message", argNames: ["postId"]);
 
   @override
-  Future<void> crateApiChoicesDeleteReply({required PlatformInt64 slot}) {
-    return handler.executeNormal(
-      NormalTask(
-        callFfi: (port_) {
+  bool crateApiChoicesDeleteReply({
+    required String account,
+    required PlatformInt64 slot,
+  }) {
+    return handler.executeSync(
+      SyncTask(
+        callFfi: () {
           final serializer = SseSerializer(generalizedFrbRustBinding);
+          sse_encode_String(account, serializer);
           sse_encode_i_64(slot, serializer);
-          pdeCallFfi(
-            generalizedFrbRustBinding,
-            serializer,
-            funcId: 49,
-            port: port_,
-          );
+          return pdeCallFfi(generalizedFrbRustBinding, serializer, funcId: 49)!;
         },
         codec: SseCodec(
-          decodeSuccessData: sse_decode_unit,
+          decodeSuccessData: sse_decode_bool,
           decodeErrorData: null,
         ),
         constMeta: kCrateApiChoicesDeleteReplyConstMeta,
-        argValues: [slot],
+        argValues: [account, slot],
         apiImpl: this,
       ),
     );
   }
 
-  TaskConstMeta get kCrateApiChoicesDeleteReplyConstMeta =>
-      const TaskConstMeta(debugName: "delete_reply", argNames: ["slot"]);
+  TaskConstMeta get kCrateApiChoicesDeleteReplyConstMeta => const TaskConstMeta(
+    debugName: "delete_reply",
+    argNames: ["account", "slot"],
+  );
 
   @override
   bool crateApiActionsDeleteScheduled({
@@ -5466,6 +5472,7 @@ class RustLibApiImpl extends RustLibApiImplPlatform implements RustLibApi {
 
   @override
   String? crateApiChoicesSaveReply({
+    required String account,
     PlatformInt64? slot,
     required String name,
     required String text,
@@ -5474,6 +5481,7 @@ class RustLibApiImpl extends RustLibApiImplPlatform implements RustLibApi {
       SyncTask(
         callFfi: () {
           final serializer = SseSerializer(generalizedFrbRustBinding);
+          sse_encode_String(account, serializer);
           sse_encode_opt_box_autoadd_i_64(slot, serializer);
           sse_encode_String(name, serializer);
           sse_encode_String(text, serializer);
@@ -5488,7 +5496,7 @@ class RustLibApiImpl extends RustLibApiImplPlatform implements RustLibApi {
           decodeErrorData: null,
         ),
         constMeta: kCrateApiChoicesSaveReplyConstMeta,
-        argValues: [slot, name, text],
+        argValues: [account, slot, name, text],
         apiImpl: this,
       ),
     );
@@ -5496,7 +5504,7 @@ class RustLibApiImpl extends RustLibApiImplPlatform implements RustLibApi {
 
   TaskConstMeta get kCrateApiChoicesSaveReplyConstMeta => const TaskConstMeta(
     debugName: "save_reply",
-    argNames: ["slot", "name", "text"],
+    argNames: ["account", "slot", "name", "text"],
   );
 
   @override
@@ -6132,31 +6140,32 @@ class RustLibApiImpl extends RustLibApiImplPlatform implements RustLibApi {
       const TaskConstMeta(debugName: "set_mfa", argNames: ["on_", "code"]);
 
   @override
-  Future<void> crateApiChoicesSetNote({
+  bool crateApiChoicesSetNote({
+    required String account,
     required Noted what,
     required String id,
     required String note,
   }) {
-    return handler.executeNormal(
-      NormalTask(
-        callFfi: (port_) {
+    return handler.executeSync(
+      SyncTask(
+        callFfi: () {
           final serializer = SseSerializer(generalizedFrbRustBinding);
+          sse_encode_String(account, serializer);
           sse_encode_noted(what, serializer);
           sse_encode_String(id, serializer);
           sse_encode_String(note, serializer);
-          pdeCallFfi(
+          return pdeCallFfi(
             generalizedFrbRustBinding,
             serializer,
             funcId: 173,
-            port: port_,
-          );
+          )!;
         },
         codec: SseCodec(
-          decodeSuccessData: sse_decode_unit,
+          decodeSuccessData: sse_decode_bool,
           decodeErrorData: null,
         ),
         constMeta: kCrateApiChoicesSetNoteConstMeta,
-        argValues: [what, id, note],
+        argValues: [account, what, id, note],
         apiImpl: this,
       ),
     );
@@ -6164,7 +6173,7 @@ class RustLibApiImpl extends RustLibApiImplPlatform implements RustLibApi {
 
   TaskConstMeta get kCrateApiChoicesSetNoteConstMeta => const TaskConstMeta(
     debugName: "set_note",
-    argNames: ["what", "id", "note"],
+    argNames: ["account", "what", "id", "note"],
   );
 
   @override

@@ -883,7 +883,7 @@ class _ConversationState extends State<Conversation> with ForAccount {
       widget.rootId,
       written: _composer.currentState?._text.text ?? '',
     );
-    if (reply != null) _composer.currentState?.insert(reply);
+    if (reply != null && mayGo('Add it again.')) _composer.currentState?.insert(reply);
   }
 
   /// The messages on both sides of the one it opened at.

@@ -74,11 +74,14 @@ class _ActivityListState extends State<ActivityList> {
 /// What can be done with a mention or a thread, besides opening it.
 Future<void> _showMenu(BuildContext context, ActivityRow row) {
   final mention = row.kind == .mention;
+  final core = Core.read(context);
+  final account = core.account;
   final (what, id) = mention ? (Aside.mention, row.postId) : (Aside.thread, row.rootId);
 
   Future<void> snooze() async {
     final until = await pickLater(context, title: 'Snooze until');
-    if (until != null) {
+    // Another account can open while this shows.
+    if (until != null && core.account == account) {
       await choices.snooze(what: what, id: id, until: until.millisecondsSinceEpoch);
     }
   }
@@ -93,7 +96,9 @@ Future<void> _showMenu(BuildContext context, ActivityRow row) {
           persist: false,
           action: SnackBarAction(
             label: 'Undo',
-            onPressed: () => choices.finishMention(postId: id, done: false),
+            onPressed: () {
+              if (core.account == account) choices.finishMention(postId: id, done: false);
+            },
           ),
         ),
       );

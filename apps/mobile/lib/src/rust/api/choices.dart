@@ -40,13 +40,19 @@ Future<void> finishSaved({required String postId, required bool done}) =>
 String noteOn({required Noted what, required String id}) =>
     RustLib.instance.api.crateApiChoicesNoteOn(what: what, id: id);
 
-/// Changes that note. Empty, there is none.
-Future<void> setNote({
+/// Changes that note. Empty, there is none. False when the open account is not
+/// the one with the key `account`.
+bool setNote({
+  required String account,
   required Noted what,
   required String id,
   required String note,
-}) =>
-    RustLib.instance.api.crateApiChoicesSetNote(what: what, id: id, note: note);
+}) => RustLib.instance.api.crateApiChoicesSetNote(
+  account: account,
+  what: what,
+  id: id,
+  note: note,
+);
 
 /// The longest a note can be, in characters.
 int longestNote() => RustLib.instance.api.crateApiChoicesLongestNote();
@@ -63,20 +69,27 @@ List<Reply> savedReplies({
   date: date,
 );
 
-/// Keeps a reply, a new one without `slot`. Says why when it cannot.
+/// Keeps a reply of the account with the key `account`, a new one without
+/// `slot`. Says why when it cannot.
 String? saveReply({
+  required String account,
   PlatformInt64? slot,
   required String name,
   required String text,
 }) => RustLib.instance.api.crateApiChoicesSaveReply(
+  account: account,
   slot: slot,
   name: name,
   text: text,
 );
 
-/// Deletes a reply.
-Future<void> deleteReply({required PlatformInt64 slot}) =>
-    RustLib.instance.api.crateApiChoicesDeleteReply(slot: slot);
+/// Deletes a reply. False when the open account is not the one with the key
+/// `account`.
+bool deleteReply({required String account, required PlatformInt64 slot}) =>
+    RustLib.instance.api.crateApiChoicesDeleteReply(
+      account: account,
+      slot: slot,
+    );
 
 /// What can be put aside for a while.
 enum Aside {

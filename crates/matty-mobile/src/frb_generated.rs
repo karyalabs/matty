@@ -1706,16 +1706,15 @@ fn wire__crate__api__actions__delete_message_impl(
     )
 }
 fn wire__crate__api__choices__delete_reply_impl(
-    port_: flutter_rust_bridge::for_generated::MessagePort,
     ptr_: flutter_rust_bridge::for_generated::PlatformGeneralizedUint8ListPtr,
     rust_vec_len_: i32,
     data_len_: i32,
-) {
-    FLUTTER_RUST_BRIDGE_HANDLER.wrap_normal::<flutter_rust_bridge::for_generated::SseCodec, _, _>(
+) -> flutter_rust_bridge::for_generated::WireSyncRust2DartSse {
+    FLUTTER_RUST_BRIDGE_HANDLER.wrap_sync::<flutter_rust_bridge::for_generated::SseCodec, _>(
         flutter_rust_bridge::for_generated::TaskInfo {
             debug_name: "delete_reply",
-            port: Some(port_),
-            mode: flutter_rust_bridge::for_generated::FfiCallMode::Normal,
+            port: None,
+            mode: flutter_rust_bridge::for_generated::FfiCallMode::Sync,
         },
         move || {
             let message = unsafe {
@@ -1727,16 +1726,14 @@ fn wire__crate__api__choices__delete_reply_impl(
             };
             let mut deserializer =
                 flutter_rust_bridge::for_generated::SseDeserializer::new(message);
+            let api_account = <String>::sse_decode(&mut deserializer);
             let api_slot = <i64>::sse_decode(&mut deserializer);
             deserializer.end();
-            move |context| {
-                transform_result_sse::<_, ()>((move || {
-                    let output_ok = Ok::<_, ()>({
-                        crate::api::choices::delete_reply(api_slot);
-                    })?;
-                    std::result::Result::Ok(output_ok)
-                })())
-            }
+            transform_result_sse::<_, ()>((move || {
+                let output_ok =
+                    Ok::<_, ()>(crate::api::choices::delete_reply(api_account, api_slot))?;
+                std::result::Result::Ok(output_ok)
+            })())
         },
     )
 }
@@ -5369,13 +5366,17 @@ fn wire__crate__api__choices__save_reply_impl(
             };
             let mut deserializer =
                 flutter_rust_bridge::for_generated::SseDeserializer::new(message);
+            let api_account = <String>::sse_decode(&mut deserializer);
             let api_slot = <Option<i64>>::sse_decode(&mut deserializer);
             let api_name = <String>::sse_decode(&mut deserializer);
             let api_text = <String>::sse_decode(&mut deserializer);
             deserializer.end();
             transform_result_sse::<_, ()>((move || {
                 let output_ok = Ok::<_, ()>(crate::api::choices::save_reply(
-                    api_slot, api_name, api_text,
+                    api_account,
+                    api_slot,
+                    api_name,
+                    api_text,
                 ))?;
                 std::result::Result::Ok(output_ok)
             })())
@@ -6029,16 +6030,15 @@ fn wire__crate__api__you__set_mfa_impl(
     )
 }
 fn wire__crate__api__choices__set_note_impl(
-    port_: flutter_rust_bridge::for_generated::MessagePort,
     ptr_: flutter_rust_bridge::for_generated::PlatformGeneralizedUint8ListPtr,
     rust_vec_len_: i32,
     data_len_: i32,
-) {
-    FLUTTER_RUST_BRIDGE_HANDLER.wrap_normal::<flutter_rust_bridge::for_generated::SseCodec, _, _>(
+) -> flutter_rust_bridge::for_generated::WireSyncRust2DartSse {
+    FLUTTER_RUST_BRIDGE_HANDLER.wrap_sync::<flutter_rust_bridge::for_generated::SseCodec, _>(
         flutter_rust_bridge::for_generated::TaskInfo {
             debug_name: "set_note",
-            port: Some(port_),
-            mode: flutter_rust_bridge::for_generated::FfiCallMode::Normal,
+            port: None,
+            mode: flutter_rust_bridge::for_generated::FfiCallMode::Sync,
         },
         move || {
             let message = unsafe {
@@ -6050,18 +6050,20 @@ fn wire__crate__api__choices__set_note_impl(
             };
             let mut deserializer =
                 flutter_rust_bridge::for_generated::SseDeserializer::new(message);
+            let api_account = <String>::sse_decode(&mut deserializer);
             let api_what = <crate::api::choices::Noted>::sse_decode(&mut deserializer);
             let api_id = <String>::sse_decode(&mut deserializer);
             let api_note = <String>::sse_decode(&mut deserializer);
             deserializer.end();
-            move |context| {
-                transform_result_sse::<_, ()>((move || {
-                    let output_ok = Ok::<_, ()>({
-                        crate::api::choices::set_note(api_what, api_id, api_note);
-                    })?;
-                    std::result::Result::Ok(output_ok)
-                })())
-            }
+            transform_result_sse::<_, ()>((move || {
+                let output_ok = Ok::<_, ()>(crate::api::choices::set_note(
+                    api_account,
+                    api_what,
+                    api_id,
+                    api_note,
+                ))?;
+                std::result::Result::Ok(output_ok)
+            })())
         },
     )
 }
@@ -10745,7 +10747,6 @@ fn pde_ffi_dispatcher_primary_impl(
         46 => wire__crate__api__you__deauthorize_app_impl(port, ptr, rust_vec_len, data_len),
         47 => wire__crate__api__actions__delete_bookmark_impl(port, ptr, rust_vec_len, data_len),
         48 => wire__crate__api__actions__delete_message_impl(port, ptr, rust_vec_len, data_len),
-        49 => wire__crate__api__choices__delete_reply_impl(port, ptr, rust_vec_len, data_len),
         51 => wire__crate__api__sections__delete_section_impl(port, ptr, rust_vec_len, data_len),
         52 => wire__crate__api__you__delete_token_impl(port, ptr, rust_vec_len, data_len),
         53 => wire__crate__api__integrations__dismiss_impl(port, ptr, rust_vec_len, data_len),
@@ -10840,7 +10841,6 @@ fn pde_ffi_dispatcher_primary_impl(
         }
         170 => wire__crate__api__actions__set_channel_admin_impl(port, ptr, rust_vec_len, data_len),
         172 => wire__crate__api__you__set_mfa_impl(port, ptr, rust_vec_len, data_len),
-        173 => wire__crate__api__choices__set_note_impl(port, ptr, rust_vec_len, data_len),
         174 => wire__crate__api__you__set_picture_impl(port, ptr, rust_vec_len, data_len),
         175 => wire__crate__api__actions__set_pinned_impl(port, ptr, rust_vec_len, data_len),
         176 => wire__crate__api__you__set_presence_impl(port, ptr, rust_vec_len, data_len),
@@ -10896,6 +10896,7 @@ fn pde_ffi_dispatcher_sync_impl(
         41 => wire__crate__api__teams__count_addresses_impl(ptr, rust_vec_len, data_len),
         42 => wire__crate__api__actions__create_channel_impl(ptr, rust_vec_len, data_len),
         45 => wire__crate__api__integrations__day_from_impl(ptr, rust_vec_len, data_len),
+        49 => wire__crate__api__choices__delete_reply_impl(ptr, rust_vec_len, data_len),
         50 => wire__crate__api__actions__delete_scheduled_impl(ptr, rust_vec_len, data_len),
         56 => wire__crate__api__actions__edit_message_impl(ptr, rust_vec_len, data_len),
         57 => wire__crate__api__actions__emoji_choices_impl(ptr, rust_vec_len, data_len),
@@ -10937,6 +10938,7 @@ fn pde_ffi_dispatcher_sync_impl(
         167 => wire__crate__api__actions__send_message_impl(ptr, rust_vec_len, data_len),
         169 => wire__crate__api__actions__send_scheduled_now_impl(ptr, rust_vec_len, data_len),
         171 => wire__crate__api__actions__set_channel_words_impl(ptr, rust_vec_len, data_len),
+        173 => wire__crate__api__choices__set_note_impl(ptr, rust_vec_len, data_len),
         177 => wire__crate__api__you__set_profile_impl(ptr, rust_vec_len, data_len),
         179 => wire__crate__api__you__set_status_impl(ptr, rust_vec_len, data_len),
         193 => wire__crate__api__account__start_browser_impl(ptr, rust_vec_len, data_len),

@@ -1,5 +1,6 @@
 import 'package:material_ui/material_ui.dart';
 
+import 'core.dart';
 import 'form.dart';
 import 'parts.dart';
 import 'src/rust/api/choices.dart' as rust;
@@ -19,7 +20,7 @@ class const NoteScreen(final Noted what, final String id, {super.key, required f
   State<NoteScreen> createState() => _NoteScreenState();
 }
 
-class _NoteScreenState extends State<NoteScreen> {
+class _NoteScreenState extends State<NoteScreen> with ForAccount {
   static final _longest = rust.longestNote();
   late final _note = TextEditingController(
     text: rust.noteOn(what: widget.what, id: widget.id),
@@ -34,8 +35,8 @@ class _NoteScreenState extends State<NoteScreen> {
   bool get _tooLong => _note.text.trim().characters.length > _longest;
 
   void _save() {
-    if (_tooLong) return;
-    rust.setNote(what: widget.what, id: widget.id, note: _note.text);
+    if (_tooLong || !mayGo('Write it again.')) return;
+    rust.setNote(account: account, what: widget.what, id: widget.id, note: _note.text);
     Navigator.pop(context);
   }
 

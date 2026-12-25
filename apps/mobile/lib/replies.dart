@@ -81,13 +81,14 @@ class const RepliesScreen(
   }
 
   Future<void> _delete(BuildContext context, Reply reply) async {
+    final account = Core.read(context).account;
     final sure = await confirm(
       context,
       title: 'Delete this reply?',
       text: 'It goes from all your devices. Messages you sent with it stay.',
       action: 'Delete',
     );
-    if (sure) await rust.deleteReply(slot: reply.slot);
+    if (sure) rust.deleteReply(account: account, slot: reply.slot);
   }
 }
 
@@ -99,7 +100,7 @@ class const ReplyScreen(final Reply? reply, {super.key, required final String wr
   State<ReplyScreen> createState() => _ReplyScreenState();
 }
 
-class _ReplyScreenState extends State<ReplyScreen> {
+class _ReplyScreenState extends State<ReplyScreen> with ForAccount {
   late final _name = TextEditingController(text: widget.reply?.name);
   late final _text = TextEditingController(text: widget.reply?.text ?? widget.written);
   String? _problem;
@@ -112,7 +113,13 @@ class _ReplyScreenState extends State<ReplyScreen> {
   }
 
   void _save() {
-    final problem = rust.saveReply(slot: widget.reply?.slot, name: _name.text, text: _text.text);
+    if (!mayGo('Save it again.')) return;
+    final problem = rust.saveReply(
+      account: account,
+      slot: widget.reply?.slot,
+      name: _name.text,
+      text: _text.text,
+    );
     if (problem == null) return Navigator.pop(context);
     setState(() => _problem = problem);
   }
