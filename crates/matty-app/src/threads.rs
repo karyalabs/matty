@@ -922,7 +922,10 @@ impl ThreadsView {
         if self.snooze_wake.as_ref().is_some_and(|(at, _)| *at == next) {
             return;
         }
-        let wait = std::time::Duration::from_millis((next - now_ms).max(0) as u64 + 500);
+        // At most a minute at a time: the timer stops while the computer
+        // sleeps, and drawing the list waits again if it isn't time yet.
+        let wait = (next - now_ms + 500).clamp(0, 60_000) as u64;
+        let wait = std::time::Duration::from_millis(wait);
         let task = cx.after(wait, |this, cx| {
             this.snooze_wake = None;
             cx.notify();
@@ -2053,9 +2056,6 @@ mod tests {
         assert_eq!(ago("2026-09-01T09:00:00+00:00[UTC]"), "3 months ago");
     }
 
-    /// #122: a list that ends short of the server's threads asks for the
-    /// next page once, shows its progress, and after a failure waits for
-    /// Retry.
     /// #1899: with the setting on, quiet read threads go once a day,
     /// except one the user brought back before.
     #[gpui_kit::test]
@@ -2201,6 +2201,9 @@ mod tests {
         assert_eq!(shown(cx).as_deref(), Some("t2"), "the root alone, in time");
     }
 
+    /// #122: a list that ends short of the server's threads asks for the
+    /// next page once, shows its progress, and after a failure waits for
+    /// Retry.
     #[gpui_kit::test]
     fn the_end_of_the_list_asks_for_more_threads(cx: &mut gpui_kit::TestAppContext) {
         cx.update(crate::init_for_tests);
