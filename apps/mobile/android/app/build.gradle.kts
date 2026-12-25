@@ -47,3 +47,15 @@ kotlin {
 flutter {
     source = "../.."
 }
+
+// Both halves of the certificate check have to be of one version.
+val verifier =
+    providers.fileContents(layout.projectDirectory.file("../../../../Cargo.lock")).asText.map {
+        val name = "rustls-platform-verifier-android"
+        Regex("name = \"$name\"\nversion = \"(.+)\"").find(it)?.groupValues?.get(1)
+            ?: error("$name is not in Cargo.lock")
+    }
+
+dependencies {
+    implementation("org.rustls:rustls-platform-verifier:${verifier.get()}")
+}

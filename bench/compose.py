@@ -7,8 +7,8 @@
 Each scenario becomes one 1920x1080 segment: Matty on the left, the official
 app on the right, both cut from the same input marker so they start on the
 same frame, with a running clock and that scenario's numbers underneath. A
-summary card closes the video. Real time unless --speed is given, which only
-speeds up the long idle and live-traffic segments.
+summary card closes the video. Everything plays in real time but the live
+traffic, which plays at 2x unless --speed says otherwise.
 """
 
 from __future__ import annotations
@@ -194,7 +194,7 @@ def summary(tmp: Path, run: Path, keys, labels, fontfile: str) -> Path:
             "Scroll up: longest freeze", "Open gallery: ready", "Open thread: ready", "CPU while ~30",
             "Keypress to glyph (median)", "Memory (footprint)"]
     chosen = [(sec, c) for sec, c in picked if any(k in c[0] for k in keep)
-              and not (sec.startswith("Idle") and c[0].startswith("Memory"))][:18]
+              and not (sec.startswith("Idle") and c[0].startswith("Memory"))][:19]
     cols = [60, 860, 1230, 1560]
     texts = [(60, 30, "Summary", 52, (255, 255, 255, 255))]
     head = ["", labels[keys[0]], labels[keys[1]] if len(keys) > 1 else "", "Better" if len(keys) > 1 else ""]

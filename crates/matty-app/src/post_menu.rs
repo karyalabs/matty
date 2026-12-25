@@ -129,9 +129,9 @@ pub(crate) struct Place {
     pub thread_above: Option<(SharedString, SharedString)>,
     /// The user follows the open thread.
     pub following: bool,
-    /// The message is an earlier version in its edit history, which can
-    /// only be copied.
-    pub version: bool,
+    /// The message is a version in the edit history of this one, which can
+    /// only be copied; its link and ID are this one's.
+    pub version_of: Option<SharedString>,
     /// The thread is in a window of its own already.
     pub own_window: bool,
     /// The thread's "Waiting on" line was put away (#1624).
@@ -253,13 +253,17 @@ fn items<H: PostHost>(view: &WeakEntity<H>, post: &Post, place: &Place, cx: &App
 }
 
 fn rows<H: PostHost>(view: &WeakEntity<H>, post: &Post, place: &Place, cx: &App) -> Vec<Vec<Row>> {
+    let mut post = post.clone();
+    if let Some(current) = &place.version_of {
+        post.id = current.clone();
+    }
     let menu = Builder {
         view,
         post: &Rc::new(post.clone()),
         place,
         cx,
     };
-    if place.version {
+    if place.version_of.is_some() {
         vec![menu.copying()]
     } else if post.status == PostStatus::Sent {
         menu.sent()
@@ -1293,7 +1297,7 @@ mod tests {
                 );
                 let version = Place {
                     at: At::Listing,
-                    version: true,
+                    version_of: Some("p1".into()),
                     ..Place::default()
                 };
                 let earlier = top(&unsent(PostStatus::Sent), &version, cx);

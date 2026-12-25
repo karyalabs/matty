@@ -298,6 +298,11 @@ impl ProfileEditor {
         }
     }
 
+    /// Whether the dialog is open.
+    pub fn is_open(&self) -> bool {
+        self.dialog.is_open()
+    }
+
     pub fn open(&mut self, fields: ProfileFields, window: &mut Window, cx: &mut Context<Self>) {
         for (input, value) in [
             (&self.inputs.first_name, &fields.first_name),
@@ -536,6 +541,14 @@ impl ProfileEditor {
         self.before.email_editable && self.inputs.email.read(cx).value().trim() != self.before.email
     }
 
+    /// Why `typed` cannot be saved as the username. The one they have may
+    /// stay, though older accounts have names Matty would refuse.
+    fn new_username_problem(&self, typed: &str) -> Option<SharedString> {
+        (typed.trim() != self.before.username)
+            .then(|| username_problem(typed))
+            .flatten()
+    }
+
     /// The patch to send when the typed fields change something; `Err`
     /// while one is invalid.
     fn patch(&self, cx: &gpui_kit::App) -> Result<Option<ProfilePatch>, ()> {
@@ -545,7 +558,7 @@ impl ProfileEditor {
             || typed.nickname.trim().chars().count() > MAX_NICKNAME
             || typed.position.trim().chars().count() > MAX_POSITION;
         let bad_username =
-            !self.before.locks.username && username_problem(&typed.username).is_some();
+            !self.before.locks.username && self.new_username_problem(&typed.username).is_some();
         if too_long || bad_username {
             return Err(());
         }
@@ -636,8 +649,9 @@ impl Render for ProfileEditor {
     fn render(&mut self, window: &mut Window, cx: &mut Context<Self>) -> impl IntoElement {
         let theme = UiTheme::read(cx).clone();
         let username = self.inputs.username.read(cx).value().to_string();
-        let username_hint: SharedString =
-            username_problem(&username).unwrap_or_else(|| t!("profile-username-hint"));
+        let username_hint: SharedString = self
+            .new_username_problem(&username)
+            .unwrap_or_else(|| t!("profile-username-hint"));
         let usable = match self.patch(cx) {
             Ok(patch) => patch.is_some() || !self.attribute_changes(cx).is_empty(),
             Err(()) => false,
@@ -970,5 +984,25 @@ mod tests {
         assert_eq!(patch.first_name, None);
         assert_eq!(patch.username, None);
         assert_eq!(patch.nickname.as_deref(), Some("Countess"));
+    }
+
+    #[gpui_kit::test]
+    fn a_username_matty_would_refuse_can_stay_as_it_is(cx: &mut gpui_kit::TestAppContext) {
+        cx.update(crate::init_for_tests);
+        let window = cx.add_window(ProfileEditor::new);
+        let fields = ProfileFields {
+            username: "1ada.lovelace.of.the.analytical.engine".into(),
+            ..Default::default()
+        };
+        window
+            .update(cx, |editor, window, cx| {
+                editor.open(fields, window, cx);
+                editor.inputs.nickname.set_text("Countess", window, cx);
+                let patch = editor.patch(cx).expect("nothing is wrong");
+                assert_eq!(patch.unwrap().nickname.as_deref(), Some("Countess"));
+                editor.inputs.username.set_text("2ada", window, cx);
+                assert!(editor.patch(cx).is_err(), "a new one follows the rules");
+            })
+            .unwrap();
     }
 }
