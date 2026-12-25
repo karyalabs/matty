@@ -912,7 +912,7 @@ pub fn dialog_answer(
             ];
             let query = lookup.query.to_lowercase();
             return Some(DialogChange::Options {
-                callback_id: lookup.callback_id.clone(),
+                number: lookup.number,
                 field: lookup.field.clone(),
                 query: lookup.query.clone(),
                 options: clusters
@@ -937,7 +937,7 @@ pub fn dialog_answer(
         matty_api::models::SubmitDialogResponse::default()
     };
     Some(DialogChange::Answered {
-        callback_id: submit.callback_id.clone(),
+        number: submit.number,
         cancelled: false,
         answer,
     })
@@ -1621,28 +1621,29 @@ fn activity(row: &ChannelRow) -> Vec<Post> {
     let users: HashMap<String, User> = people
         .iter()
         .map(|(id, first, last)| {
+            // The ids of [`profiles`], for the names' cards.
             let user = User {
-                id: (*id).into(),
+                id: format!("u-{id}"),
                 username: (*id).into(),
                 first_name: (*first).into(),
                 last_name: (*last).into(),
                 ..User::default()
             };
-            ((*id).to_string(), user)
+            (user.id.clone(), user)
         })
         .collect();
     // 2026-11-04, minutes after 08:00 UTC; "now" is noon that day.
     let at = |minute: i64| 1_793_779_200_000 + minute * 60_000;
     let post = |id: &str, user: &str, minute: i64, kind: &str, message: &str| ApiPost {
         id: id.into(),
-        user_id: user.into(),
+        user_id: format!("u-{user}"),
         create_at: at(minute),
         kind: kind.into(),
         message: message.into(),
         ..ApiPost::default()
     };
     let user = |id: &str| User {
-        id: id.into(),
+        id: format!("u-{id}"),
         ..User::default()
     };
     let reply = |post: ApiPost, root: &str| ApiPost {

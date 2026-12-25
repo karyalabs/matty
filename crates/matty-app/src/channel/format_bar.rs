@@ -78,6 +78,17 @@ fn line_break_before(value: &str, at: usize) -> &'static str {
     }
 }
 
+/// The breaks that leave a blank line between a block put in at `at` and
+/// what follows it.
+fn blank_line_after(value: &str, at: usize) -> &'static str {
+    let after = value.get(at..).unwrap_or_default();
+    if after.starts_with('\n') {
+        "\n"
+    } else {
+        "\n\n"
+    }
+}
+
 /// The lines of `value`, each with where it starts.
 fn placed_lines(value: &str) -> Vec<(usize, &str)> {
     let mut start = 0;
@@ -394,6 +405,9 @@ pub(crate) fn paste_link_over_selection(
         pasted = clean;
     }
     let (value, selection) = draft(composer, cx);
+    if in_code(&value, selection.start) {
+        return false;
+    }
     // Nothing selected is no text to link.
     let link = value
         .get(selection)
@@ -452,9 +466,11 @@ pub(crate) fn paste_table(
     if in_code(&value, selection.start) {
         return false;
     }
-    // A table needs a line of its own above and below.
+    // A table needs a line of its own above, and a blank one below: any
+    // text right under it is one more row.
     let above = line_break_before(&value, selection.start);
-    insert(composer, format!("{above}{table}\n"), window, cx);
+    let below = blank_line_after(&value, selection.end);
+    insert(composer, format!("{above}{table}{below}"), window, cx);
     true
 }
 
@@ -766,15 +782,10 @@ pub(crate) fn quoted_paste(value: &str, selection: Range<usize>, text: &str) -> 
         })
         .collect::<Vec<_>>()
         .join("\n");
-    let after = value.get(selection.end..).unwrap_or_default();
     let above = line_break_before(value, selection.start);
     // A quote runs on into the next line, so what follows, typed or
     // already there, starts after a blank line.
-    let below = if after.starts_with('\n') {
-        "\n"
-    } else {
-        "\n\n"
-    };
+    let below = blank_line_after(value, selection.end);
     format!("{above}{quoted}{below}")
 }
 
@@ -815,6 +826,8 @@ impl LineFormat {
     /// The marker `line` already starts with, if it has this format's.
     fn existing(self, line: &str) -> Option<usize> {
         match self {
+            // An empty line of a quote has the sign alone.
+            Self::Quote if line == ">" => Some(1),
             Self::Quote => line.starts_with("> ").then_some(2),
             Self::Bullets => {
                 (line.starts_with("- ") && Self::Tasks.existing(line).is_none()).then_some(2)
@@ -1684,6 +1697,10 @@ pub(crate) fn tidy_table(value: &str, caret: usize) -> Option<(Range<usize>, Str
     let mut new_caret = None;
     for (index, row) in cells.iter().enumerate() {
         if index == 1 && has_delimiter {
+            if let Some((1, column, _)) = at {
+                let cells_before: usize = widths.iter().take(column).map(|width| width + 3).sum();
+                new_caret = Some(span.start + text.len() + "\n| ".len() + cells_before);
+            }
             text.push_str(&format!("\n|{delimiter}"));
             continue;
         }
@@ -2174,6 +2191,13 @@ mod tests {
         // Tidy is idempotent.
         let (_, again, _) = tidy_table(&tidied, after).unwrap();
         assert_eq!(again, text);
+        // In the dashes too the caret stays in its column.
+        let dashes = value.find(":-:").unwrap() + 1;
+        let (range, text, after) = tidy_table(value, dashes).unwrap();
+        assert!(
+            text[after - range.start..].starts_with(":------: |"),
+            "{after}"
+        );
     }
 
     #[test]
@@ -2490,6 +2514,57 @@ mod tests {
         );
     }
 
+    /// The composer of a channel view, holding `text` with `selection`.
+    fn composer_with<'a>(
+        text: &'static str,
+        selection: Range<usize>,
+        cx: &'a mut gpui_kit::TestAppContext,
+    ) -> (Entity<ComposerState>, &'a mut gpui_kit::VisualTestContext) {
+        cx.update(crate::init_for_tests);
+        let general = crate::preview::channel("general").unwrap();
+        let (view, cx) = cx.add_window_view(|window, cx| {
+            crate::channel::ChannelView::new(Some(general), "me", window, cx)
+        });
+        let composer = view.read_with(cx, |view, _| view.composer_for_tests().clone());
+        composer.update_in(cx, |composer, window, cx| {
+            composer.set_value(text, window, cx);
+            composer.set_selection(selection, cx);
+        });
+        (composer, cx)
+    }
+
+    fn pasted(
+        composer: &Entity<ComposerState>,
+        text: &str,
+        cx: &mut gpui_kit::VisualTestContext,
+    ) -> (bool, String) {
+        let item = gpui_kit::ClipboardItem::new_string(text.to_string());
+        cx.update(|window, cx| {
+            let taken = paste_text(composer, &item, window, cx);
+            (taken, composer.read(cx).value(cx).to_string())
+        })
+    }
+
+    /// Any line right under a table is a row of it, so what is typed next
+    /// starts after a blank line.
+    #[gpui_kit::test]
+    fn text_after_a_pasted_table_is_not_a_row(cx: &mut gpui_kit::TestAppContext) {
+        let (composer, cx) = composer_with("", 0..0, cx);
+        let (taken, value) = pasted(&composer, "Name\tOwner\nBuild\tAda\n", cx);
+        assert!(taken);
+        assert_eq!(
+            value,
+            "| Name | Owner |\n| --- | --- |\n| Build | Ada |\n\n"
+        );
+    }
+
+    #[gpui_kit::test]
+    fn an_address_pasted_over_code_stays_an_address(cx: &mut gpui_kit::TestAppContext) {
+        let (composer, cx) = composer_with("run `curl here`", 10..14, cx);
+        let (taken, _) = pasted(&composer, "https://example.com", cx);
+        assert!(!taken, "the composer pastes it as it is");
+    }
+
     #[test]
     fn code_keeps_pasted_cells_as_they_are() {
         assert!(in_code("```\nfn x", 8));
@@ -2649,6 +2724,8 @@ mod tests {
         assert_eq!(apply("12. a", 0..0, LineFormat::Numbers), "a");
         // Only some marked: the rest get the mark, none get it twice.
         assert_eq!(apply("- a\nb", 0..5, LineFormat::Bullets), "- a\n- b");
+        // A quote's empty line is marked with the sign alone.
+        assert_eq!(apply("> a\n>\n> b", 0..9, LineFormat::Quote), "a\n\nb");
         // An empty composer gets a marker to type after.
         assert_eq!(apply("", 0..0, LineFormat::Quote), "> ");
     }

@@ -334,6 +334,64 @@ async fn an_outside_image_goes_without_the_session_token() {
     assert!(matches!(script, Err(ApiError::InvalidUrl(_))), "{script:?}");
 }
 
+/// An image a message links on the user's own server may need the session,
+/// as a file does; one anywhere else never gets it.
+#[tokio::test]
+async fn an_image_on_the_server_itself_is_asked_for_with_the_session() {
+    let server = MockServer::start().await;
+    let png = || {
+        ResponseTemplate::new(200)
+            .insert_header("content-type", "image/png")
+            .set_body_bytes(b"png".to_vec())
+    };
+    on(&server, "GET", "files/f1?download=0")
+        .and(header("authorization", "Bearer secret"))
+        .answer(png())
+        .await;
+    on(&server, "GET", "users/me")
+        .answer(json!({"id": "me"}))
+        .await;
+    on(&server, "GET", "/static/logo.png").answer(png()).await;
+    let client = Client::new(server.uri()).unwrap().with_token("secret");
+    for proxy in [true, false] {
+        let url = format!("{}/api/v4/files/f1?download=0", server.uri());
+        let image = client.remote_image(&url, proxy).await;
+        assert!(
+            matches!(&image, Ok(Fetched::Fresh { bytes, .. }) if bytes == b"png"),
+            "{image:?}"
+        );
+    }
+    // Only an image's own address gets the session, up to the usual size.
+    let get = |path: &str| {
+        let url = format!("{}/api/v4/{path}", server.uri());
+        let client = client.clone();
+        async move { client.remote_image(&url, false).await }
+    };
+    let page = get("users/me").await;
+    assert!(matches!(page, Err(ApiError::Decode(_))), "{page:?}");
+    on(&server, "GET", "files/big")
+        .answer(
+            ResponseTemplate::new(200)
+                .insert_header("content-type", "image/png")
+                .set_body_bytes(vec![0; 21 * 1024 * 1024]),
+        )
+        .await;
+    let big = get("files/big").await;
+    assert!(matches!(big, Err(ApiError::Decode(_))), "{big:?}");
+
+    // A path that names another host stays a path on this one.
+    let outside = MockServer::start().await;
+    on(&outside, "GET", "/a.png").answer(png()).await;
+    let odd = format!("{}/api/v4/{}/a.png", server.uri(), outside.uri());
+    assert!(client.remote_image(&odd, false).await.is_err());
+    let logo = format!("{}/static/logo.png", server.uri());
+    client.remote_image(&logo, false).await.unwrap();
+    assert!(outside.received_requests().await.unwrap().is_empty());
+    let requests = server.received_requests().await.unwrap();
+    let logo = requests.last().unwrap();
+    assert!(!logo.headers.contains_key("authorization"));
+}
+
 #[tokio::test]
 async fn a_gzipped_outside_image_is_held_to_the_cap_as_it_inflates() {
     use std::io::Write as _;

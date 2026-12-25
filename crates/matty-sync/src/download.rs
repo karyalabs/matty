@@ -55,6 +55,35 @@ fn on_disk(error: std::io::Error) -> String {
     refused(matty_api::ApiError::Io(error.to_string()))
 }
 
+/// The partial files being written now. Any other was left by a run that
+/// ended in the middle of its download, and is replaced.
+#[cfg(not(target_family = "wasm"))]
+static WRITING: std::sync::Mutex<std::collections::BTreeSet<PathBuf>> =
+    std::sync::Mutex::new(std::collections::BTreeSet::new());
+
+/// A partial file's place in [`WRITING`] until its download ends, however
+/// it ends.
+#[cfg(not(target_family = "wasm"))]
+struct Writing(PathBuf);
+
+#[cfg(not(target_family = "wasm"))]
+impl Writing {
+    fn start(partial: &Path) -> Option<Self> {
+        let mut writing = WRITING.lock().unwrap_or_else(|error| error.into_inner());
+        writing
+            .insert(partial.to_owned())
+            .then(|| Self(partial.to_owned()))
+    }
+}
+
+#[cfg(not(target_family = "wasm"))]
+impl Drop for Writing {
+    fn drop(&mut self) {
+        let mut writing = WRITING.lock().unwrap_or_else(|error| error.into_inner());
+        writing.remove(&self.0);
+    }
+}
+
 /// Writes the body beside its final name and renames once it is whole, so
 /// a half-written file never sits under it; the partial file goes on
 /// failure.
@@ -68,14 +97,13 @@ async fn save(
 ) -> Result<PathBuf, String> {
     std::fs::create_dir_all(folder).map_err(on_disk)?;
     let partial = folder.join(format!(".{file_id}.partial"));
+    let _writing = Writing::start(&partial).ok_or("It is already downloading.")?;
+    let _ = std::fs::remove_file(&partial);
     let mut file = std::fs::OpenOptions::new()
         .write(true)
         .create_new(true)
         .open(&partial)
-        .map_err(|error| match error.kind() {
-            std::io::ErrorKind::AlreadyExists => "It is already downloading.".to_owned(),
-            _ => on_disk(error),
-        })?;
+        .map_err(on_disk)?;
     let mut reported = None;
     let fetched = client
         .download_file(file_id, |bytes, received, total| {

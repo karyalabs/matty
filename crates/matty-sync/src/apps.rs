@@ -280,7 +280,7 @@ pub(crate) fn command(
 async fn app_options(client: &Client, request: &AppCallRequest) -> Vec<AppSelectOption> {
     match client.app_call(request).await {
         Ok(response) if response.kind == AppResponseKind::Ok => return response.lookup_items(),
-        Ok(response) => tracing::warn!(text = %response.text, "an App lookup was refused"),
+        Ok(response) => tracing::warn!(text = ?response.text, "an App lookup was refused"),
         Err(error) => tracing::warn!(%error, "an App lookup failed"),
     }
     Vec::new()
@@ -713,10 +713,12 @@ pub(crate) async fn submitted(
         return vec![closed(error, errors)];
     }
     let mut changes = vec![closed(String::new(), HashMap::new())];
-    changes.extend(if response.kind == AppResponseKind::Call {
-        call_app(client, request, &call_id).await
-    } else {
-        answer(&request, response, &call_id)
+    changes.extend(match (response.kind, &response.call) {
+        (AppResponseKind::Call, Some(next)) => {
+            let next = AppCallRequest::new(next, request.context);
+            call_app(client, next, &call_id).await
+        }
+        _ => answer(&request, response, &call_id),
     });
     changes
 }
