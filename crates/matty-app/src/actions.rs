@@ -4,7 +4,7 @@
 //! Mattermost's published shortcut, (Slack) a Slack convention, (Matty) our
 //! own addition. Settings > Keyboard (`Cmd+/`) lists them all.
 
-use gpui_kit::{Action, App, KeyBinding, OperatingSystem, SharedString};
+use gpui_kit::{Action, App, KeyBinding, Keystroke, OperatingSystem, SharedString};
 use std::sync::Mutex;
 
 use crate::i18n;
@@ -162,6 +162,25 @@ gpui_kit::actions!(
         /// Close split view's focused pane; the other fills the window.
         /// (Matty, #222)
         ClosePane,
+    ]
+);
+
+gpui_kit::actions!(
+    matty,
+    [
+        /// Show Threads. (Gmail and GitHub, as the four below; #2136)
+        GoToThreads,
+        /// Show Drafts.
+        GoToDrafts,
+        /// Show recent mentions.
+        GoToMentions,
+        /// Show saved messages.
+        GoToSaved,
+        /// Show all unreads.
+        GoToUnreads,
+        /// G alone, before the letter that says where. Nothing handles it:
+        /// see [`bind`].
+        GoTo,
     ]
 );
 
@@ -367,6 +386,8 @@ pub struct Binding {
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub enum KeyGroup {
     Navigation,
+    /// G, then a letter, while `Settings::go_to_keys` is on (#2136).
+    GoTo,
     Messages,
     TeamsAndServers,
     Window,
@@ -396,6 +417,11 @@ impl Binding {
             | "All unreads"
             | "Saved messages"
             | "Reopen closed thread" => KeyGroup::Navigation,
+            "Go to Threads"
+            | "Go to Drafts"
+            | "Go to mentions"
+            | "Go to saved messages"
+            | "Go to unreads" => KeyGroup::GoTo,
             "Previous team" | "Next team" | "Previous server" | "Next server" => {
                 KeyGroup::TeamsAndServers
             }
@@ -662,6 +688,16 @@ pub const MAIN_WINDOW: &str = "MainWindow";
 pub const MAIN_WINDOW_ANYWHERE: &str = "MainWindow > !Nowhere";
 /// The main window with focus outside any text field.
 pub const NOT_TYPING: &str = "MainWindow && !Input";
+/// On the main window while the go-to keys are off (`Settings::go_to_keys`),
+/// so that turning them on or off needs no new keymap.
+pub const GO_TO_OFF: &str = "GoToOff";
+/// Where G and a letter go somewhere (#2136): the main window with focus on
+/// nothing that takes letters itself. A text field types them, a menu, a
+/// list of choices and an emoji grid find the row they start, and behind a
+/// dialog nothing should move.
+pub const GO_TO: &str = "MainWindow && !GoToOff && !Input && !GpuicnDismiss && !Dialog \
+    && !PopoverContent && !Select && !Combobox && !TimeField && !GpuicnOtp && !EmojiPicker \
+    && !GifPicker && !Settings";
 /// A reorderable list: the sidebar's, or the rail's servers (#206). With
 /// focus in it, Alt+Shift+Up and Down move the focused row or category
 /// instead of walking unreads.
@@ -1097,6 +1133,12 @@ pub fn bindings() -> Vec<Binding> {
         row!("Focus other pane", FocusOtherPane, main, "f6", "f6"),
         row!("Swap panes", SwapPanes, main, "cmd-alt-\\", "ctrl-alt-\\"),
         row!("Close pane", ClosePane, main, "cmd-alt-w", "ctrl-alt-w"),
+        // Off until turned on in Settings > Keyboard.
+        row!("Go to Threads", GoToThreads, Some(GO_TO), "g t", "g t"),
+        row!("Go to Drafts", GoToDrafts, Some(GO_TO), "g d", "g d"),
+        row!("Go to mentions", GoToMentions, Some(GO_TO), "g m", "g m"),
+        row!("Go to saved messages", GoToSaved, Some(GO_TO), "g s", "g s"),
+        row!("Go to unreads", GoToUnreads, Some(GO_TO), "g u", "g u"),
     ];
     // Quits even while "Keep running when closed" keeps Matty running
     // after its window closes; Ctrl+Q as in the Mattermost desktop app.
@@ -1196,6 +1238,15 @@ fn interned(keys: String) -> &'static str {
     keys
 }
 
+/// Whether `keys` pressed after G go somewhere ([`GO_TO`]).
+pub fn ends_go_to(keys: &Keystroke) -> bool {
+    !keys.modifiers.modified()
+        && bindings()
+            .iter()
+            .filter_map(|row| row.keys(Platform::current()).strip_prefix("g "))
+            .any(|letter| letter == keys.key)
+}
+
 /// Installs the bindings for the platform Matty runs on.
 pub fn bind(cx: &mut App) {
     let platform = Platform::current();
@@ -1205,6 +1256,10 @@ pub fn bind(cx: &mut App) {
         ("ctrl-shift-=", "ctrl-b")
     };
     let mut keymap = Vec::new();
+    // GPUI holds a G that may start a go-to key back, and lets it go after a
+    // second only where G is bound by itself too. Nothing handles this
+    // action, so the G then goes on to be typed.
+    keymap.push(KeyBinding::new("g", GoTo, Some(GO_TO)));
     for row in bindings() {
         for keys in spellings(row.keys(platform)) {
             keymap.push((row.bind)(keys, row.context));
@@ -1447,6 +1502,28 @@ mod tests {
             if row.context.and_then(anywhere).is_none() {
                 continue;
             }
+            // The go-to keys are letters, and stay out of every place that
+            // takes letters.
+            if row.group() == KeyGroup::GoTo {
+                let context = row.context.unwrap();
+                for context in [context, anywhere(context).unwrap()] {
+                    assert_eq!(
+                        depth(context, &sidebar),
+                        Some(if context == GO_TO { 1 } else { 3 })
+                    );
+                    for taken in [
+                        composer.as_slice(),
+                        &["MainWindow GoToOff", "SelectionRoot"],
+                        &["MainWindow", "GpuicnDismiss"],
+                        &["MainWindow", "Dialog"],
+                        &["MainWindow", "Select"],
+                        &["PopOut"],
+                    ] {
+                        assert_eq!(depth(context, taken), None, "{}: {taken:?}", row.label);
+                    }
+                }
+                continue;
+            }
             for keys in [row.macos, row.other] {
                 let keystroke = gpui_kit::Keystroke::parse(keys).unwrap();
                 let modifiers = keystroke.modifiers;
@@ -1469,7 +1546,7 @@ mod tests {
         names.sort_unstable();
         names.dedup();
         assert_eq!(names.len(), count, "an action appears in two rows");
-        assert_eq!(count, 72 + usize::from(!cfg!(target_family = "wasm")));
+        assert_eq!(count, 77 + usize::from(!cfg!(target_family = "wasm")));
     }
 
     #[test]

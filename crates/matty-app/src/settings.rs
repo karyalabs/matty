@@ -792,6 +792,9 @@ settings! {
     week_start: WeekStart;
     /// Enter sends by default; Ctrl+Enter for people who write in paragraphs.
     send_on: SendKey;
+    /// G and then a letter go to Threads, Drafts and other places while
+    /// focus is in no text field (#2136).
+    go_to_keys: bool;
     /// Seconds a sent message waits, with Undo, before it goes; 0 sends at
     /// once (#1489).
     undo_send: u8;
