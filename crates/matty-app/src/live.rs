@@ -834,7 +834,7 @@ impl Arrival {
                 post.kind.as_str(),
                 "system_join_channel" | "system_add_to_channel"
             ) && !added(post, me),
-            auto_reply: post.kind == "system_auto_responder"
+            auto_reply: post.kind == matty_sync::authors::AUTO_REPLY
                 || post.props.contains_key(crate::dnd::AUTO_REPLY_PROP)
                 || post.props.get("from_auto_responder").is_some_and(truthy),
         }

@@ -265,7 +265,7 @@ class _ChoiceScreenState extends State<ChoiceScreen> {
     final List<Choice>? choices = widget.lookUp != null
         ? _found
         : widget.choices.where((choice) => choice.label.toLowerCase().contains(typed)).toList();
-    return Scaffold(
+    return Screen(
       appBar: AppBar(
         titleSpacing: 0,
         title: Text(widget.title),
@@ -467,7 +467,7 @@ class _FormScreenState extends State<FormScreen> {
       onPopInvokedWithResult: (popped, _) {
         if (popped) _core.closeForm(_form.number);
       },
-      child: Scaffold(
+      child: Screen(
         appBar: AppBar(titleSpacing: 0, title: Text(_form.title), bottom: const BarLine()),
         body: SingleChildScrollView(
           controller: _scroll,

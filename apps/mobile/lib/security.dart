@@ -54,7 +54,7 @@ class _SecurityScreenState extends State<SecurityScreen> with Waits {
     final core = Core.of(context);
     final service = core.me?.signIn ?? '';
     final devices = core.devices;
-    return Scaffold(
+    return Screen(
       appBar: AppBar(titleSpacing: 0, title: const Text('Security'), bottom: const BarLine()),
       body: ListView(
         padding: const .only(bottom: 16),
@@ -201,7 +201,7 @@ class _PasswordScreenState extends State<PasswordScreen> {
     listenable: Listenable.merge([_current, _chosen, _again]),
     builder: (context, _) {
       final problem = _problem;
-      return Scaffold(
+      return Screen(
         appBar: AppBar(
           titleSpacing: 0,
           title: const Text('Change password'),

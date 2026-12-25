@@ -294,7 +294,7 @@ class _EditScheduledScreenState extends State<EditScheduledScreen> {
       builder: (context, value, _) {
         final length = messageLength(value.text);
         final fits = length <= longest && (length > 0 || widget.row.files.isNotEmpty);
-        return Scaffold(
+        return Screen(
           appBar: AppBar(
             titleSpacing: 0,
             title: const Text('Edit message'),

@@ -34,7 +34,7 @@ class const ChannelNotifyScreen(final ChannelRow channel, {super.key}) extends S
         ? null
         : (value) => rust.changeChannelNotify(channelId: row.id, change: to(value));
 
-    return Scaffold(
+    return Screen(
       appBar: AppBar(titleSpacing: 0, title: const Text('Notifications'), bottom: const BarLine()),
       body: ListView(
         padding: const .symmetric(vertical: 16),
@@ -143,7 +143,7 @@ class _ChannelWordsScreenState extends State<ChannelWordsScreen> {
       _word.clear();
     }
 
-    return Scaffold(
+    return Screen(
       appBar: AppBar(
         titleSpacing: 0,
         title: const Text('Words to highlight'),

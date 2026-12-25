@@ -28,7 +28,7 @@ class const YouTab({super.key}) extends StatelessWidget {
     final text = TextTheme.of(context);
     void open(Widget screen) =>
         Navigator.push(context, MaterialPageRoute<void>(builder: (_) => screen));
-    return Scaffold(
+    return Screen(
       appBar: AppBar(title: Text('You', style: text.headlineMedium)),
       body: switch (core.me) {
         null => null,
@@ -165,9 +165,10 @@ StatusLine? _notEnded(StatusLine? status) => switch (status) {
   final status => status,
 };
 
-/// Waits until [done], or until the server refuses what was sent to it. False
-/// when it did not happen.
+/// Waits until [done], or until the server refuses what was sent to it, and
+/// says so when it does not answer. False when it did not happen.
 Future<bool> _answered(MattyCore core, bool Function() done, Duration patience) async {
+  final workspace = core.workspace;
   var failed = false;
   final failures = core.failures.stream.listen((_) {
     failed = true;
@@ -175,7 +176,11 @@ Future<bool> _answered(MattyCore core, bool Function() done, Duration patience) 
   });
   await core.until(() => failed || done(), patience);
   unawaited(failures.cancel());
-  return done();
+  if (done()) return true;
+  if (!failed && core.workspace == workspace) {
+    core.failures.add('The server did not answer. Try again.');
+  }
+  return false;
 }
 
 /// The custom status, or what sets one.
@@ -336,7 +341,7 @@ class _StatusScreenState extends State<StatusScreen> {
   @override
   Widget build(BuildContext context) {
     final text = TextTheme.of(context);
-    return Scaffold(
+    return Screen(
       appBar: AppBar(
         titleSpacing: 0,
         title: const Text('Set a status'),
@@ -574,7 +579,7 @@ class _ProfileScreenState extends State<ProfileScreen> {
   Widget build(BuildContext context) {
     final me = Core.of(context).me ?? widget.me;
     final locks = me.locks;
-    return Scaffold(
+    return Screen(
       appBar: AppBar(
         titleSpacing: 0,
         title: const Text('Edit profile'),

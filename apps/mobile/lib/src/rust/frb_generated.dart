@@ -6532,8 +6532,8 @@ class RustLibApiImpl extends RustLibApiImplPlatform implements RustLibApi {
   ActivityRow dco_decode_activity_row(dynamic raw) {
     // Codec=Dco (DartCObject based), see doc to use other codecs
     final arr = raw as List<dynamic>;
-    if (arr.length != 17)
-      throw Exception('unexpected arr length: expect 17 but see ${arr.length}');
+    if (arr.length != 18)
+      throw Exception('unexpected arr length: expect 18 but see ${arr.length}');
     return ActivityRow(
       kind: dco_decode_activity_kind(arr[0]),
       postId: dco_decode_String(arr[1]),
@@ -6544,14 +6544,15 @@ class RustLibApiImpl extends RustLibApiImplPlatform implements RustLibApi {
       author: dco_decode_String(arr[6]),
       firstName: dco_decode_String(arr[7]),
       bot: dco_decode_bool(arr[8]),
-      mine: dco_decode_bool(arr[9]),
-      at: dco_decode_i_64(arr[10]),
-      unread: dco_decode_bool(arr[11]),
-      inThread: dco_decode_bool(arr[12]),
-      hasFiles: dco_decode_bool(arr[13]),
-      hasLinks: dco_decode_bool(arr[14]),
-      priority: dco_decode_opt_box_autoadd_send_priority(arr[15]),
-      spans: dco_decode_list_span(arr[16]),
+      autoReply: dco_decode_bool(arr[9]),
+      mine: dco_decode_bool(arr[10]),
+      at: dco_decode_i_64(arr[11]),
+      unread: dco_decode_bool(arr[12]),
+      inThread: dco_decode_bool(arr[13]),
+      hasFiles: dco_decode_bool(arr[14]),
+      hasLinks: dco_decode_bool(arr[15]),
+      priority: dco_decode_opt_box_autoadd_send_priority(arr[16]),
+      spans: dco_decode_list_span(arr[17]),
     );
   }
 
@@ -8349,8 +8350,8 @@ class RustLibApiImpl extends RustLibApiImplPlatform implements RustLibApi {
   PostRow dco_decode_post_row(dynamic raw) {
     // Codec=Dco (DartCObject based), see doc to use other codecs
     final arr = raw as List<dynamic>;
-    if (arr.length != 40)
-      throw Exception('unexpected arr length: expect 40 but see ${arr.length}');
+    if (arr.length != 41)
+      throw Exception('unexpected arr length: expect 41 but see ${arr.length}');
     return PostRow(
       id: dco_decode_String(arr[0]),
       rootId: dco_decode_String(arr[1]),
@@ -8359,39 +8360,40 @@ class RustLibApiImpl extends RustLibApiImplPlatform implements RustLibApi {
       webhook: dco_decode_opt_box_autoadd_webhook(arr[4]),
       author: dco_decode_String(arr[5]),
       bot: dco_decode_bool(arr[6]),
-      aiGenerated: dco_decode_opt_String(arr[7]),
-      priority: dco_decode_opt_box_autoadd_priority(arr[8]),
-      acks: dco_decode_opt_box_autoadd_acknowledgements(arr[9]),
-      mine: dco_decode_bool(arr[10]),
-      createdAt: dco_decode_i_64(arr[11]),
-      continues: dco_decode_bool(arr[12]),
-      firstUnread: dco_decode_bool(arr[13]),
-      edited: dco_decode_bool(arr[14]),
-      hasVersions: dco_decode_bool(arr[15]),
-      sending: dco_decode_bool(arr[16]),
-      failed: dco_decode_opt_String(arr[17]),
-      canEdit: dco_decode_bool(arr[18]),
-      canDelete: dco_decode_bool(arr[19]),
-      canReact: dco_decode_bool(arr[20]),
-      canReactAnew: dco_decode_bool(arr[21]),
-      canPin: dco_decode_bool(arr[22]),
-      canRemovePreview: dco_decode_bool(arr[23]),
-      canFlag: dco_decode_bool(arr[24]),
-      system: dco_decode_bool(arr[25]),
-      private: dco_decode_bool(arr[26]),
-      toAdd: dco_decode_list_String(arr[27]),
-      saved: dco_decode_bool(arr[28]),
-      pinned: dco_decode_bool(arr[29]),
-      following: dco_decode_bool(arr[30]),
-      blocks: dco_decode_list_rich_block(arr[31]),
-      source: dco_decode_String(arr[32]),
-      reactions: dco_decode_list_reaction_chip(arr[33]),
-      images: dco_decode_list_image_tile(arr[34]),
-      files: dco_decode_list_file_row(arr[35]),
-      cards: dco_decode_list_card(arr[36]),
-      preview: dco_decode_opt_box_autoadd_preview(arr[37]),
-      replies: dco_decode_i_32(arr[38]),
-      lastReplyAt: dco_decode_i_64(arr[39]),
+      autoReply: dco_decode_bool(arr[7]),
+      aiGenerated: dco_decode_opt_String(arr[8]),
+      priority: dco_decode_opt_box_autoadd_priority(arr[9]),
+      acks: dco_decode_opt_box_autoadd_acknowledgements(arr[10]),
+      mine: dco_decode_bool(arr[11]),
+      createdAt: dco_decode_i_64(arr[12]),
+      continues: dco_decode_bool(arr[13]),
+      firstUnread: dco_decode_bool(arr[14]),
+      edited: dco_decode_bool(arr[15]),
+      hasVersions: dco_decode_bool(arr[16]),
+      sending: dco_decode_bool(arr[17]),
+      failed: dco_decode_opt_String(arr[18]),
+      canEdit: dco_decode_bool(arr[19]),
+      canDelete: dco_decode_bool(arr[20]),
+      canReact: dco_decode_bool(arr[21]),
+      canReactAnew: dco_decode_bool(arr[22]),
+      canPin: dco_decode_bool(arr[23]),
+      canRemovePreview: dco_decode_bool(arr[24]),
+      canFlag: dco_decode_bool(arr[25]),
+      system: dco_decode_bool(arr[26]),
+      private: dco_decode_bool(arr[27]),
+      toAdd: dco_decode_list_String(arr[28]),
+      saved: dco_decode_bool(arr[29]),
+      pinned: dco_decode_bool(arr[30]),
+      following: dco_decode_bool(arr[31]),
+      blocks: dco_decode_list_rich_block(arr[32]),
+      source: dco_decode_String(arr[33]),
+      reactions: dco_decode_list_reaction_chip(arr[34]),
+      images: dco_decode_list_image_tile(arr[35]),
+      files: dco_decode_list_file_row(arr[36]),
+      cards: dco_decode_list_card(arr[37]),
+      preview: dco_decode_opt_box_autoadd_preview(arr[38]),
+      replies: dco_decode_i_32(arr[39]),
+      lastReplyAt: dco_decode_i_64(arr[40]),
     );
   }
 
@@ -9003,6 +9005,7 @@ class RustLibApiImpl extends RustLibApiImplPlatform implements RustLibApi {
     var var_author = sse_decode_String(deserializer);
     var var_firstName = sse_decode_String(deserializer);
     var var_bot = sse_decode_bool(deserializer);
+    var var_autoReply = sse_decode_bool(deserializer);
     var var_mine = sse_decode_bool(deserializer);
     var var_at = sse_decode_i_64(deserializer);
     var var_unread = sse_decode_bool(deserializer);
@@ -9021,6 +9024,7 @@ class RustLibApiImpl extends RustLibApiImplPlatform implements RustLibApi {
       author: var_author,
       firstName: var_firstName,
       bot: var_bot,
+      autoReply: var_autoReply,
       mine: var_mine,
       at: var_at,
       unread: var_unread,
@@ -11404,6 +11408,7 @@ class RustLibApiImpl extends RustLibApiImplPlatform implements RustLibApi {
     var var_webhook = sse_decode_opt_box_autoadd_webhook(deserializer);
     var var_author = sse_decode_String(deserializer);
     var var_bot = sse_decode_bool(deserializer);
+    var var_autoReply = sse_decode_bool(deserializer);
     var var_aiGenerated = sse_decode_opt_String(deserializer);
     var var_priority = sse_decode_opt_box_autoadd_priority(deserializer);
     var var_acks = sse_decode_opt_box_autoadd_acknowledgements(deserializer);
@@ -11445,6 +11450,7 @@ class RustLibApiImpl extends RustLibApiImplPlatform implements RustLibApi {
       webhook: var_webhook,
       author: var_author,
       bot: var_bot,
+      autoReply: var_autoReply,
       aiGenerated: var_aiGenerated,
       priority: var_priority,
       acks: var_acks,
@@ -12132,6 +12138,7 @@ class RustLibApiImpl extends RustLibApiImplPlatform implements RustLibApi {
     sse_encode_String(self.author, serializer);
     sse_encode_String(self.firstName, serializer);
     sse_encode_bool(self.bot, serializer);
+    sse_encode_bool(self.autoReply, serializer);
     sse_encode_bool(self.mine, serializer);
     sse_encode_i_64(self.at, serializer);
     sse_encode_bool(self.unread, serializer);
@@ -14281,6 +14288,7 @@ class RustLibApiImpl extends RustLibApiImplPlatform implements RustLibApi {
     sse_encode_opt_box_autoadd_webhook(self.webhook, serializer);
     sse_encode_String(self.author, serializer);
     sse_encode_bool(self.bot, serializer);
+    sse_encode_bool(self.autoReply, serializer);
     sse_encode_opt_String(self.aiGenerated, serializer);
     sse_encode_opt_box_autoadd_priority(self.priority, serializer);
     sse_encode_opt_box_autoadd_acknowledgements(self.acks, serializer);

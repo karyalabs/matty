@@ -60,7 +60,7 @@ class _GroupsScreenState extends State<GroupsScreen> {
             '${group.name.toLowerCase()} ${group.handle}'.contains(_filter))
           group,
     ];
-    return Scaffold(
+    return Screen(
       appBar: AppBar(
         titleSpacing: 0,
         title: const Text('User groups'),
@@ -194,7 +194,7 @@ class _GroupScreenState extends State<GroupScreen> with Waits {
     final group =
         core.groups?.where((group) => group.id == widget.group.id).firstOrNull ?? widget.group;
     final text = TextTheme.of(context);
-    return Scaffold(
+    return Screen(
       appBar: AppBar(
         titleSpacing: 0,
         title: Column(
@@ -302,7 +302,7 @@ class _GroupEditScreenState extends State<GroupEditScreen> {
       for (final person in others)
         if (!known.contains(person.id)) person,
     ].where((person) => person.matches(_filter)).toList();
-    return Scaffold(
+    return Screen(
       appBar: AppBar(
         titleSpacing: 0,
         title: Text(widget.group == null ? 'Create group' : 'Edit group'),

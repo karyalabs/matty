@@ -225,6 +225,15 @@ every plugin quickly and needs no signing. They do not open the app, and do
 not cover what only a release does, such as shrinking the Android app or
 signing.
 
+## Licenses
+
+The license page under About Matty lists every Rust crate in the app beside
+Flutter's packages. It reads `apps/mobile/assets/rust_licenses.json`, which
+`python3 scripts/mobile-licenses.py` writes from `Cargo.lock` and the crates'
+sources. Run it after adding or removing a crate. `Check` fails when a crate is
+missing from the list or is no longer in the app; a new version alone does not
+fail it.
+
 ## Later
 
 - **Shared rules.** `session.rs` has small versions of the desktop app's

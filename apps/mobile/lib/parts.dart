@@ -76,6 +76,17 @@ class const BotTag({super.key}) extends StatelessWidget {
   );
 
   @override
+  Widget build(BuildContext context) => const _Tag('BOT', spoken: 'Bot');
+}
+
+/// Says that the server sent a message for someone who is out of office.
+class const AutoReplyTag({super.key}) extends StatelessWidget {
+  @override
+  Widget build(BuildContext context) => const _Tag('AUTOMATIC REPLY', spoken: 'Automatic reply');
+}
+
+class const _Tag(final String label, {required final String spoken}) extends StatelessWidget {
+  @override
   Widget build(BuildContext context) {
     final colors = ColorScheme.of(context);
     return DecoratedBox(
@@ -88,8 +99,8 @@ class const BotTag({super.key}) extends StatelessWidget {
         child: MediaQuery.withClampedTextScaling(
           maxScaleFactor: 1.34,
           child: Text(
-            'BOT',
-            semanticsLabel: 'Bot',
+            label,
+            semanticsLabel: spoken,
             style: TextTheme.of(context).bodySmall!
                 .copyWith(fontWeight: .w600, color: colors.onSurfaceVariant),
           ),
@@ -580,6 +591,17 @@ class const SettingRow(
       ),
     );
   }
+}
+
+/// A screen with its bar. On its side, a phone has its camera in the way of
+/// what is at the edge, so the screen stays clear of it, as its bar does.
+class const Screen({super.key, final PreferredSizeWidget? appBar, final Widget? body})
+    extends StatelessWidget {
+  @override
+  Widget build(BuildContext context) => Scaffold(
+    appBar: appBar,
+    body: SafeArea(top: false, bottom: false, child: body ?? const SizedBox()),
+  );
 }
 
 /// The line under a screen's title.

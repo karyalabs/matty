@@ -143,6 +143,9 @@ class ActivityRow {
   /// A bot or an integration wrote it.
   final bool bot;
 
+  /// The server sent it for its author, who is out of office.
+  final bool autoReply;
+
   /// The signed-in user wrote it.
   final bool mine;
 
@@ -178,6 +181,7 @@ class ActivityRow {
     required this.author,
     required this.firstName,
     required this.bot,
+    required this.autoReply,
     required this.mine,
     required this.at,
     required this.unread,
@@ -199,6 +203,7 @@ class ActivityRow {
       author.hashCode ^
       firstName.hashCode ^
       bot.hashCode ^
+      autoReply.hashCode ^
       mine.hashCode ^
       at.hashCode ^
       unread.hashCode ^
@@ -222,6 +227,7 @@ class ActivityRow {
           author == other.author &&
           firstName == other.firstName &&
           bot == other.bot &&
+          autoReply == other.autoReply &&
           mine == other.mine &&
           at == other.at &&
           unread == other.unread &&
@@ -2391,6 +2397,9 @@ class PostRow {
   /// A bot or an integration wrote it.
   final bool bot;
 
+  /// The server sent it for its author, who is out of office.
+  final bool autoReply;
+
   /// An AI agent wrote it: the username of who posted it for the agent, or
   /// empty when the agent did.
   final String? aiGenerated;
@@ -2503,6 +2512,7 @@ class PostRow {
     this.webhook,
     required this.author,
     required this.bot,
+    required this.autoReply,
     this.aiGenerated,
     this.priority,
     this.acks,
@@ -2547,6 +2557,7 @@ class PostRow {
       webhook.hashCode ^
       author.hashCode ^
       bot.hashCode ^
+      autoReply.hashCode ^
       aiGenerated.hashCode ^
       priority.hashCode ^
       acks.hashCode ^
@@ -2593,6 +2604,7 @@ class PostRow {
           webhook == other.webhook &&
           author == other.author &&
           bot == other.bot &&
+          autoReply == other.autoReply &&
           aiGenerated == other.aiGenerated &&
           priority == other.priority &&
           acks == other.acks &&

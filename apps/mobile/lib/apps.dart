@@ -74,7 +74,7 @@ class _AppsScreenState extends State<AppsScreen> with Waits {
   @override
   Widget build(BuildContext context) {
     final apps = Core.of(context).apps;
-    return Scaffold(
+    return Screen(
       appBar: AppBar(
         titleSpacing: 0,
         title: const Text('Authorized apps'),

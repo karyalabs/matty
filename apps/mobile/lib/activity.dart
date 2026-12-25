@@ -94,7 +94,7 @@ class _ActivityTabState extends State<ActivityTab> {
       .mentions => _olderMentions(core),
       .threads => olderThreads(core),
     };
-    return Scaffold(
+    return Screen(
       appBar: AppBar(title: Text('Activity', style: text.headlineMedium)),
       body: Column(
         children: [
@@ -198,6 +198,7 @@ class const ActivityTile(final ActivityRow row, {super.key}) extends StatelessWi
                         ),
                       ],
                     ),
+                    if (row.autoReply) const AutoReplyTag(),
                     if (row.priority case SendPriority(:final level, :final ack))
                       PriorityTag(level, ack: ack),
                     if (row.spans.isEmpty)

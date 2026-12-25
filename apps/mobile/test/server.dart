@@ -561,9 +561,11 @@ class FakeServer._(final HttpServer _http, final bool _log) {
     List<Map<String, Object?>> cards = const [],
     Map<String, Object?> props = const {},
     Map<String, Object?> metadata = const {},
+    String type = '',
   }) {
     final id = 'said${_posts.length}';
     final post = _post(id, user, channel, text, at ?? DateTime.now(), root: root);
+    post['type'] = type;
     post['metadata'] = {'embeds': embeds, 'images': images, ...metadata};
     post['props'] = {
       ...props,
@@ -784,6 +786,9 @@ class FakeServer._(final HttpServer _http, final bool _log) {
   /// The slash commands Ada ran, with where, and what the next one waits for.
   final commands = <Map<String, Object?>>[];
   Future<void>? running;
+
+  /// What Ada changes about herself is not answered before this.
+  Future<void>? changing;
 
   /// What the server knows of slash commands beside Mattermost's own, with what
   /// goes after them.
@@ -1064,6 +1069,7 @@ class FakeServer._(final HttpServer _http, final bool _log) {
     if (path.endsWith('/posts/unread')) await messages;
     if (path.startsWith('posts/scheduled/')) await planned;
     if (path.endsWith('commands/execute')) await running;
+    if (path.endsWith('status/custom') || path.endsWith('/patch')) await changing;
     if (path.endsWith('users/autocomplete')) await looking;
     final (status, answer) = _route(request, path, body);
     if (_log) stdout.writeln('$status ${request.method} ${request.uri}');

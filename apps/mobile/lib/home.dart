@@ -133,7 +133,7 @@ class _ChannelsTabState extends State<ChannelsTab> {
     final people = _filter.isEmpty
         ? const <ChannelRow>[]
         : core.messages.where((row) => row.matches(_filter)).toList();
-    final screen = Scaffold(
+    final screen = Screen(
       appBar: AppBar(title: const TeamTitle(), actions: const [NewMessageButton()]),
       body: CustomScrollView(
         keyboardDismissBehavior: .onDrag,
@@ -449,7 +449,7 @@ class _MessagesTabState extends State<MessagesTab> {
   @override
   Widget build(BuildContext context) {
     final rows = Core.of(context).messages.where((row) => row.matches(_filter)).toList();
-    return Scaffold(
+    return Screen(
       appBar: AppBar(
         title: Text('Messages', style: TextTheme.of(context).headlineMedium),
         actions: const [NewMessageButton()],

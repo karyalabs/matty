@@ -997,6 +997,55 @@ void main() {
     core.dispose();
   });
 
+  testWidgets('a status and a profile say that the server does not answer', (tester) async {
+    await begin(tester);
+    await findServer(tester);
+    await signIn(tester, 'ada', 'right');
+    await waitFor(tester, () => shows('Town Square') && core.loaded);
+    await tester.tap(find.text('You'));
+    await tester.pumpAndSettle();
+    final silence = Completer<void>();
+    server.changing = silence.future;
+
+    Future<void> save() async {
+      bool canSave() => tester.widget<BarButton>(find.byType(BarButton)).onPressed != null;
+      await tester.tap(find.text('Save'));
+      await tester.pump(const Duration(seconds: 29));
+      expect(shows('The server did not answer. Try again.'), isFalse);
+      expect(canSave(), isFalse);
+      await tester.pump(const Duration(seconds: 2));
+      await tester.pumpAndSettle();
+      expect(shows('The server did not answer. Try again.'), isTrue);
+      expect(canSave(), isTrue);
+    }
+
+    await tester.tap(find.text('Set a status'));
+    await tester.pumpAndSettle();
+    await tester.enterText(find.byType(TextField), 'Reading');
+    await tester.pump();
+    await save();
+    expect(find.widgetWithText(TextField, 'Reading'), findsOneWidget);
+    await tester.pageBack();
+    await tester.pumpAndSettle();
+    ScaffoldMessenger.of(tester.element(find.text('Edit profile'))).removeCurrentSnackBar();
+    await tester.pumpAndSettle();
+
+    await tester.tap(find.text('Edit profile'));
+    await tester.pumpAndSettle();
+    await tester.enterText(find.byType(TextField).at(2), 'Countess');
+    await save();
+    expect(find.widgetWithText(TextField, 'Countess'), findsOneWidget);
+    silence.complete();
+    core.dispose();
+  });
+
+  testWidgets('the licenses of the Rust parts are listed', (tester) async {
+    final entries = await tester.runAsync(() => rustLicenses().toList());
+    final crates = {for (final entry in entries!) ...entry.packages};
+    expect(crates, containsAll(['Matty', 'tokio', 'rustls', 'flutter_rust_bridge']));
+    expect(entries.every((entry) => entry.paragraphs.isNotEmpty), isTrue);
+  });
+
   testWidgets('the password is changed and other devices are signed out', (tester) async {
     await begin(tester);
     await findServer(tester);
@@ -2117,6 +2166,42 @@ void main() {
     await waitFor(tester, () => find.byType(BotTag).evaluate().isNotEmpty);
     await expectLater(tester, meetsGuideline(iOSTapTargetGuideline));
     await expectLater(tester, meetsGuideline(labeledTapTargetGuideline));
+    core.dispose();
+  });
+
+  testWidgets('an automatic reply is a message that nobody edits', (tester) async {
+    await begin(tester);
+    await findServer(tester);
+    await signIn(tester, 'ada', 'right');
+    await waitFor(tester, () => shows('Design') && core.loaded);
+    const away = 'system_auto_responder';
+    server
+      ..say('bea', 'design', 'I am away until Monday.', type: away)
+      ..say('bea', 'design', 'Now I am here.')
+      ..say('ada', 'design', 'Back at two.', type: away)
+      ..say('ada', 'design', 'Hello again.');
+    await tester.tap(find.text('Design'));
+    await waitFor(tester, () => shows('Hello again.'));
+    final posts = core.channels['design']!;
+    expect(
+      [
+        for (final post in posts.sublist(posts.length - 4))
+          (post.author, post.autoReply, post.system, post.continues, post.canEdit),
+      ],
+      [
+        ('Bea Ortiz', true, false, false, false),
+        ('Bea Ortiz', false, false, false, false),
+        ('Ada Lovelace', true, false, false, false),
+        ('Ada Lovelace', false, false, false, true),
+      ],
+    );
+    expect(find.text('AUTOMATIC REPLY'), findsNWidgets(2));
+    expect(find.bySemanticsLabel(RegExp('Automatic reply')), findsWidgets);
+
+    await tester.longPress(find.text('Back at two.', findRichText: true));
+    await tester.pumpAndSettle();
+    expect(shows('Copy text'), isTrue);
+    expect(shows('Edit message'), isFalse);
     core.dispose();
   });
 

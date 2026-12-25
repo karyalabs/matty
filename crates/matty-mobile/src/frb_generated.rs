@@ -6671,6 +6671,7 @@ impl SseDecode for crate::api::rows::ActivityRow {
         let mut var_author = <String>::sse_decode(deserializer);
         let mut var_firstName = <String>::sse_decode(deserializer);
         let mut var_bot = <bool>::sse_decode(deserializer);
+        let mut var_autoReply = <bool>::sse_decode(deserializer);
         let mut var_mine = <bool>::sse_decode(deserializer);
         let mut var_at = <i64>::sse_decode(deserializer);
         let mut var_unread = <bool>::sse_decode(deserializer);
@@ -6689,6 +6690,7 @@ impl SseDecode for crate::api::rows::ActivityRow {
             author: var_author,
             first_name: var_firstName,
             bot: var_bot,
+            auto_reply: var_autoReply,
             mine: var_mine,
             at: var_at,
             unread: var_unread,
@@ -9179,6 +9181,7 @@ impl SseDecode for crate::api::rows::PostRow {
         let mut var_webhook = <Option<crate::api::rows::Webhook>>::sse_decode(deserializer);
         let mut var_author = <String>::sse_decode(deserializer);
         let mut var_bot = <bool>::sse_decode(deserializer);
+        let mut var_autoReply = <bool>::sse_decode(deserializer);
         let mut var_aiGenerated = <Option<String>>::sse_decode(deserializer);
         let mut var_priority = <Option<crate::api::rows::Priority>>::sse_decode(deserializer);
         let mut var_acks = <Option<crate::api::rows::Acknowledgements>>::sse_decode(deserializer);
@@ -9220,6 +9223,7 @@ impl SseDecode for crate::api::rows::PostRow {
             webhook: var_webhook,
             author: var_author,
             bot: var_bot,
+            auto_reply: var_autoReply,
             ai_generated: var_aiGenerated,
             priority: var_priority,
             acks: var_acks,
@@ -10292,6 +10296,7 @@ impl flutter_rust_bridge::IntoDart for crate::api::rows::ActivityRow {
             self.author.into_into_dart().into_dart(),
             self.first_name.into_into_dart().into_dart(),
             self.bot.into_into_dart().into_dart(),
+            self.auto_reply.into_into_dart().into_dart(),
             self.mine.into_into_dart().into_dart(),
             self.at.into_into_dart().into_dart(),
             self.unread.into_into_dart().into_dart(),
@@ -12130,6 +12135,7 @@ impl flutter_rust_bridge::IntoDart for crate::api::rows::PostRow {
             self.webhook.into_into_dart().into_dart(),
             self.author.into_into_dart().into_dart(),
             self.bot.into_into_dart().into_dart(),
+            self.auto_reply.into_into_dart().into_dart(),
             self.ai_generated.into_into_dart().into_dart(),
             self.priority.into_into_dart().into_dart(),
             self.acks.into_into_dart().into_dart(),
@@ -13057,6 +13063,7 @@ impl SseEncode for crate::api::rows::ActivityRow {
         <String>::sse_encode(self.author, serializer);
         <String>::sse_encode(self.first_name, serializer);
         <bool>::sse_encode(self.bot, serializer);
+        <bool>::sse_encode(self.auto_reply, serializer);
         <bool>::sse_encode(self.mine, serializer);
         <i64>::sse_encode(self.at, serializer);
         <bool>::sse_encode(self.unread, serializer);
@@ -15052,6 +15059,7 @@ impl SseEncode for crate::api::rows::PostRow {
         <Option<crate::api::rows::Webhook>>::sse_encode(self.webhook, serializer);
         <String>::sse_encode(self.author, serializer);
         <bool>::sse_encode(self.bot, serializer);
+        <bool>::sse_encode(self.auto_reply, serializer);
         <Option<String>>::sse_encode(self.ai_generated, serializer);
         <Option<crate::api::rows::Priority>>::sse_encode(self.priority, serializer);
         <Option<crate::api::rows::Acknowledgements>>::sse_encode(self.acks, serializer);

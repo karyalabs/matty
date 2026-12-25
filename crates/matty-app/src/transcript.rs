@@ -11,7 +11,7 @@ pub use matty_api::models::display_name_as;
 use matty_api::models::{Post as ApiPost, User};
 use matty_notify::MentionKeys;
 use matty_sync::acknowledgements::not_acknowledged;
-use matty_sync::authors::{self, AiGenerated, webhook_name};
+use matty_sync::authors::{self, AUTO_REPLY, AiGenerated, webhook_name};
 
 use crate::attachments::PostFile;
 use crate::channel::{
@@ -461,9 +461,6 @@ fn display_post(
         ..Default::default()
     }
 }
-
-/// The type of an out-of-office reply the server sends for someone.
-const AUTO_REPLY: &str = "system_auto_responder";
 
 /// Post types drawn as ordinary messages: a normal post, a webhook's
 /// attachments, `/me`, and an automatic reply.

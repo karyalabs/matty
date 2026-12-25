@@ -152,7 +152,7 @@ class _SectionNameScreenState extends State<SectionNameScreen> {
   @override
   Widget build(BuildContext context) => ListenableBuilder(
     listenable: _name,
-    builder: (context, _) => Scaffold(
+    builder: (context, _) => Screen(
       appBar: AppBar(
         titleSpacing: 0,
         title: Text(widget.section == null ? 'New section' : 'Rename section'),

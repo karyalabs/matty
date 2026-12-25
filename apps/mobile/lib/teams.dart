@@ -192,7 +192,7 @@ class _JoinTeamScreenState extends State<JoinTeamScreen> with Waits, _JoinsTeams
       for (final team in all ?? const <rust.JoinableTeam>[])
         if ('${team.name} ${team.about}'.toLowerCase().contains(_filter)) team,
     ];
-    return Scaffold(
+    return Screen(
       appBar: AppBar(titleSpacing: 0, title: const Text('Join a team')),
       body: Column(
         children: [
@@ -286,7 +286,7 @@ class _JoinByLinkScreenState extends State<JoinByLinkScreen> with Waits, _JoinsT
   }
 
   @override
-  Widget build(BuildContext context) => Scaffold(
+  Widget build(BuildContext context) => Screen(
     appBar: AppBar(titleSpacing: 0, title: const Text('Join with a link'), bottom: const BarLine()),
     body: ListView(
       padding: const .all(16),
@@ -333,7 +333,7 @@ class _TeamPeopleScreenState extends State<TeamPeopleScreen> with Waits {
   Widget build(BuildContext context) {
     final core = Core.of(context);
     final rights = core.rights;
-    return Scaffold(
+    return Screen(
       appBar: AppBar(
         titleSpacing: 0,
         title: Text(widget.team.name),
@@ -420,7 +420,7 @@ class _InviteScreenState extends State<InviteScreen> with Waits {
   Widget build(BuildContext context) {
     final found = Core.of(context).invitable[widget.team.id];
     final busy = _adding && !failed;
-    return Scaffold(
+    return Screen(
       appBar: AppBar(
         titleSpacing: 0,
         title: const Text('Invite people'),
@@ -523,7 +523,7 @@ class _InviteByEmailScreenState extends State<InviteByEmailScreen> with Waits {
   }
 
   @override
-  Widget build(BuildContext context) => Scaffold(
+  Widget build(BuildContext context) => Screen(
     appBar: AppBar(titleSpacing: 0, title: const Text('Invite by email'), bottom: const BarLine()),
     body: ListView(
       keyboardDismissBehavior: .onDrag,
