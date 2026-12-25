@@ -178,7 +178,12 @@
           const signal = AbortSignal.timeout(15000);
           const early = new Map(paths.map((path) => {
             const { href } = new URL(path, api);
-            return [href, ask(href, { headers, credentials: "omit", signal }).catch(() => null)];
+            // Read whole here, so that the time limit can't cut off an answer
+            // the app has already taken.
+            const answer = ask(href, { headers, credentials: "omit", signal })
+              .then(async (r) => (r.ok ? new Response(await r.arrayBuffer(), r) : null))
+              .catch(() => null);
+            return [href, answer];
           }));
           signal.onabort = () => { window.fetch = ask; };
           window.fetch = async (request, options) => {
@@ -190,7 +195,7 @@
             if (!answer) return ask(request, options);
             early.delete(request.url);
             const response = await answer;
-            return response?.ok && !signal.aborted ? response : ask(request);
+            return response && !signal.aborted ? response : ask(request);
           };
         };
         if (!params.has("preview")) {
