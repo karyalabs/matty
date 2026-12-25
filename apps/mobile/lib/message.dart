@@ -198,6 +198,15 @@ class const Message(
                         ),
                       for (final file in post.files) AttachedFile(file),
                       for (final card in post.cards) IntegrationCard(card, post: post),
+                      if (post.meeting case Meeting(:final service, :final url))
+                        Padding(
+                          padding: const .only(top: 4),
+                          child: OutlinedButton.icon(
+                            onPressed: () => followLink(context, url, disguise: null),
+                            icon: const Icon(LucideIcons.video, size: 18),
+                            label: Text('Join $service meeting'),
+                          ),
+                        ),
                       if (post.preview case final preview?)
                         // A quoted message is no link to another page.
                         if (preview is! Preview_Quote && (display?.collapsePreviews ?? false))

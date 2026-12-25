@@ -197,6 +197,19 @@ pub enum CoreEvent {
         /// The suggestions.
         rows: Vec<Suggestion>,
     },
+    /// GIFs to pick from, what `search_gifs` asked for.
+    Gifs {
+        /// What was searched for, or empty for what is popular.
+        query: String,
+        /// Where these start.
+        offset: u32,
+        /// The GIFs.
+        rows: Vec<GifChoice>,
+        /// Where the next ones start, if there are more.
+        next: Option<u32>,
+        /// They could not be loaded.
+        failed: bool,
+    },
     /// The server ran a command, or did not.
     CommandRan {
         /// The channel.
@@ -224,6 +237,8 @@ pub enum CoreEvent {
         more_failed: bool,
         /// Why there is nothing, when the search did not work.
         problem: Option<String>,
+        /// Where these are from.
+        reach: SearchReach,
     },
     /// The messages the user saved, after `load_saved`.
     Saved {
@@ -479,6 +494,8 @@ pub struct Me {
     pub longest_message: i32,
     /// The server lets messages carry files.
     pub takes_files: bool,
+    /// The server offers GIFs for messages.
+    pub has_gifs: bool,
     /// The server's address without `https://`.
     pub server: String,
 }
@@ -1299,12 +1316,23 @@ pub struct PostRow {
     pub files: Vec<FileRow>,
     /// What an integration attached.
     pub cards: Vec<Card>,
+    /// The meeting its first such link joins.
+    pub meeting: Option<Meeting>,
     /// What its first link leads to.
     pub preview: Option<Preview>,
     /// How many replies its thread has.
     pub replies: i32,
     /// When the newest of them was written, in milliseconds since 1970, or 0.
     pub last_reply_at: i64,
+}
+
+/// A meeting someone can join from a message.
+#[derive(Clone, Debug, PartialEq)]
+pub struct Meeting {
+    /// Whose it is, such as "Google Meet".
+    pub service: String,
+    /// Its link.
+    pub url: String,
 }
 
 /// Why a message is hidden.
@@ -1472,6 +1500,27 @@ pub struct ImageTile {
     pub height: i32,
     /// It moves, which only the file itself shows.
     pub animated: bool,
+}
+
+/// How far a search looked.
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
+pub enum SearchReach {
+    /// All that the server has.
+    #[default]
+    Server,
+    /// What is on the phone, while the server still looks.
+    PhoneFirst,
+    /// What is on the phone, as the server did not answer.
+    Phone,
+}
+
+/// A GIF to put in a message.
+#[derive(Clone, Debug, PartialEq)]
+pub struct GifChoice {
+    /// A small one to pick it by, named as GIPHY does.
+    pub image: ImageTile,
+    /// What a message says to show it.
+    pub text: String,
 }
 
 /// An attached file that is not a picture.

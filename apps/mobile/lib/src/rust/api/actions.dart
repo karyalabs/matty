@@ -571,6 +571,13 @@ List<EmojiChoice> emojiChoices() =>
 LinkStep followLink({required String url}) =>
     RustLib.instance.api.crateApiActionsFollowLink(url: url);
 
+/// Looks for GIFs, or for the popular ones without a `query`, from `offset` on.
+/// They arrive as `CoreEvent::Gifs`.
+Future<void> searchGifs({required String query, required int offset}) => RustLib
+    .instance
+    .api
+    .crateApiActionsSearchGifs(query: query, offset: offset);
+
 /// Loads an attached image or one on the web, which arrives as
 /// `CoreEvent::Image`.
 Future<void> loadImage({required String fileId, required bool animated}) =>

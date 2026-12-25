@@ -18,10 +18,11 @@ import 'links.dart';
 import 'message.dart';
 import 'parts.dart';
 import 'priority.dart';
+import 'gifs.dart';
 import 'src/rust/api/attachments.dart';
 import 'src/rust/api/rows.dart';
 
-enum _Source { photos, camera, files, priority, replies }
+enum _Source { photos, camera, files, gif, priority, replies }
 
 /// A file on the phone.
 typedef PickedFile = ({String path, String name});
@@ -31,13 +32,14 @@ typedef PickedFile = ({String path, String name});
 typedef NewAttachment = ({String path, String name, int size, bool named});
 
 /// Asks what to add to the message being written: files from somewhere, or in a
-/// channel its priority, where the server has that. [onReplies] asks for one of
-/// the user's saved replies.
+/// channel its priority, where the server has that. [onWords] adds to its text:
+/// what a GIF or one of the user's saved replies says.
 Future<void> attachFiles(
   BuildContext context,
   String channelId,
   String rootId, {
-  required Future<void> Function() onReplies,
+  required Future<void> Function(Future<String?> Function() pick) onWords,
+  required Future<String?> Function() replies,
 }) async {
   final core = Core.read(context);
   final workspace = core.workspace;
@@ -45,12 +47,13 @@ Future<void> attachFiles(
     context,
     title: 'Add to message',
     files: core.me?.takesFiles ?? true,
+    gifs: core.me?.hasGifs ?? false,
     priority: rootId.isEmpty && (core.me?.canPrioritize ?? false),
     replies: true,
   );
   if (source == null) return;
-  if (source == .replies) {
-    if (context.mounted) await onReplies();
+  if (source == .replies || source == .gif) {
+    if (context.mounted) await onWords(source == .gif ? () => pickGif(context) : replies);
     return;
   }
   final picked = source == .priority ? null : await _pick(core, source, many: true);
@@ -115,6 +118,7 @@ Future<_Source?> _ask(
   BuildContext context, {
   required String title,
   bool files = true,
+  bool gifs = false,
   bool priority = false,
   bool replies = false,
 }) => pickOne(
@@ -126,6 +130,7 @@ Future<_Source?> _ask(
       (.camera, 'Take a photo'),
       (.files, 'Files'),
     ],
+    if (gifs) (.gif, 'GIF'),
     if (priority) (.priority, 'Priority'),
     if (replies) (.replies, 'Saved replies'),
   ],
@@ -148,7 +153,7 @@ Future<List<(XFile, {bool named})>> _pick(
       .camera => [?await ImagePicker().pickImage(source: .camera, requestFullMetadata: false)],
       .files when many => await openFiles(acceptedTypeGroups: any),
       .files => [?await selector.openFile(acceptedTypeGroups: any)],
-      .priority || .replies => const <XFile>[],
+      .gif || .priority || .replies => const <XFile>[],
     };
     return [for (final file in files) (file, named: source == .files || isNamed(file.name))];
   } on PlatformException catch (error) {

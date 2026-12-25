@@ -19,6 +19,7 @@ use std::sync::{Arc, Mutex, MutexGuard, PoisonError};
 use std::time::{Duration, Instant};
 
 use matty_api::capabilities::{Gates, SyncedProfile, service_name};
+use matty_api::giphy::Gif;
 use matty_api::models::{
     BookmarkKind, Channel, ChannelBookmark, ChannelMember, CommandResponse, CustomStatus, Draft,
     EmbedKind, FileInfo, FlagConfig, MessageAttachment, NameFormat, OpenDialogRequest, Post,
@@ -37,6 +38,7 @@ use matty_sync::authors::{
 };
 use matty_sync::ephemeral::{is_ephemeral, take_ephemeral, with_ephemeral, with_thread_ephemeral};
 use matty_sync::links::{self, LinkTarget, Opening};
+use matty_sync::meetings;
 use matty_sync::sections::NameOrder;
 use matty_sync::slash::{self, Builtin, Line, Local, Slash};
 use matty_sync::{
@@ -52,10 +54,11 @@ use crate::api::rows::{
     AccessToken, Acknowledgements, ActivityKind, ActivityRow, AuthorizedApp, Bookmark, Bookmarks,
     Card, CardField, ChannelAbout, ChannelKind, ChannelNotify, ChannelRow, ClearAfter, CoreEvent,
     Device, Display, DisplayChange, DraftFile, DraftRow, EmojiChoice, FileKind, FileRow, FlagForm,
-    ForwardHome, FoundFile, ImageTile, LinkPlace, LinkStep, Me, Mfa, MyNotify, MyNotifyChange,
-    NotifyChange, NotifyLevel, NotifyWhen, OpenChannel, PasswordProblem, PasswordRules, PersonRow,
-    PostRow, Presence, Preview, Priority, Profile, ProfileLocks, ReactionChip, ReplyTo, RichBlock,
-    ScheduledRow, SendPriority, StatusLine, TeamTab, Transfer, Version, Webhook,
+    ForwardHome, FoundFile, GifChoice, ImageTile, LinkPlace, LinkStep, Me, Meeting, Mfa, MyNotify,
+    MyNotifyChange, NotifyChange, NotifyLevel, NotifyWhen, OpenChannel, PasswordProblem,
+    PasswordRules, PersonRow, PostRow, Presence, Preview, Priority, Profile, ProfileLocks,
+    ReactionChip, ReplyTo, RichBlock, ScheduledRow, SendPriority, StatusLine, TeamTab, Transfer,
+    Version, Webhook,
 };
 use crate::display::{self, Settings};
 use crate::interactive::{self, Answer, Interactive};
@@ -362,6 +365,7 @@ fn open(
             me: Me {
                 has_statuses: true,
                 takes_files: true,
+                has_gifs: false,
                 can_prioritize: files.is_none(),
                 can_ask_ack: files.is_none(),
                 server: account::host(&server).to_owned(),
@@ -2022,6 +2026,7 @@ impl State {
                     self.me.longest_message =
                         i32::try_from(server.max_post_size).unwrap_or(i32::MAX);
                     self.me.takes_files = server.file_attachments;
+                    self.me.has_gifs = server.giphy_key.is_some();
                     self.max_file_size = server.max_file_size;
                     self.synced_profile = server.synced_profile;
                     self.team_rules.know_server(&server);
@@ -2233,10 +2238,11 @@ impl State {
                     more,
                     files,
                     archived,
+                    by,
                     ..
                 } if self.found.awaits(id) => {
                     self.know_archived(&archived);
-                    self.found.take(&posts, files, more);
+                    self.found.take(by, &posts, files, more);
                     found = true;
                 }
                 ChangeSet::Channel { channel, member } => {
@@ -2339,6 +2345,17 @@ impl State {
                 ChangeSet::ReplyRoots { channel_id, roots } => {
                     self.reply_roots.insert(channel_id, roots);
                 }
+                ChangeSet::Gifs {
+                    query,
+                    offset,
+                    page,
+                } => events.push(CoreEvent::Gifs {
+                    query,
+                    offset,
+                    failed: page.is_none(),
+                    next: page.as_ref().and_then(|page| page.next),
+                    rows: page.map_or_else(Vec::new, |page| page.gifs.iter().map(gif).collect()),
+                }),
                 ChangeSet::RemoteImage { url, bytes, .. } => events.push(CoreEvent::Image {
                     file_id: url,
                     bytes: Some(bytes.to_vec()),
@@ -2842,6 +2859,7 @@ impl State {
                 more: self.found.more,
                 more_failed: self.found.more_failed,
                 problem: self.found.problem.clone(),
+                reach: self.found.reach,
             });
         }
         if (saved_list || saved || names)
@@ -3486,6 +3504,7 @@ impl State {
             can_ask_ack: self.me.can_ask_ack,
             longest_message: self.me.longest_message,
             takes_files: self.me.takes_files,
+            has_gifs: self.me.has_gifs,
             server: self.me.server.clone(),
         };
         if !user.notify_props.is_empty() {
@@ -4138,6 +4157,13 @@ impl State {
                     .iter()
                     .map(|card| self.card(card, post))
                     .collect(),
+                meeting: (!system && !unsent)
+                    .then(|| meetings::in_message(&post.message))
+                    .flatten()
+                    .map(|(provider, url)| Meeting {
+                        service: provider.name().to_owned(),
+                        url,
+                    }),
                 preview,
                 // The server counts its thread's for a reply too.
                 replies: if post.root_id.is_empty() {
@@ -4501,6 +4527,19 @@ fn web_image(
         height: i32::try_from(height).unwrap_or(i32::MAX),
         animated: false,
     })
+}
+
+fn gif(gif: &Gif) -> GifChoice {
+    GifChoice {
+        image: ImageTile {
+            file_id: gif.preview.clone(),
+            name: gif.title.clone(),
+            width: i32::try_from(gif.width).unwrap_or(i32::MAX),
+            height: i32::try_from(gif.height).unwrap_or(i32::MAX),
+            animated: true,
+        },
+        text: gif.markdown(),
+    }
 }
 
 /// The picture at `url` in a text, in the size the text asks for.

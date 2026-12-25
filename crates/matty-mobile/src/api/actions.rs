@@ -673,6 +673,16 @@ pub fn follow_link(url: String) -> LinkStep {
     session().follow_link(url)
 }
 
+/// Looks for GIFs, or for the popular ones without a `query`, from `offset` on.
+/// They arrive as `CoreEvent::Gifs`.
+pub fn search_gifs(query: String, offset: u32) {
+    session::send(Command::SearchGifs {
+        query,
+        offset,
+        lang: "en".to_owned(),
+    });
+}
+
 /// Loads an attached image or one on the web, which arrives as
 /// `CoreEvent::Image`.
 pub fn load_image(file_id: String, animated: bool) {

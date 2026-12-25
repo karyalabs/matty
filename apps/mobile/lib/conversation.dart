@@ -930,7 +930,13 @@ class _ConversationState extends State<Conversation> with ForAccount {
                 onAttach: () {
                   if (mayGo('Attach it again.')) {
                     unawaited(
-                      attachFiles(context, channel.id, widget.rootId, onReplies: _addReply),
+                      attachFiles(
+                        context,
+                        channel.id,
+                        widget.rootId,
+                        onWords: _addWords,
+                        replies: _pickReply,
+                      ),
                     );
                   }
                 },
@@ -950,14 +956,16 @@ class _ConversationState extends State<Conversation> with ForAccount {
     );
   }
 
-  Future<void> _addReply() async {
-    final reply = await pickReply(
-      context,
-      widget.channel.id,
-      widget.rootId,
-      written: _composer.currentState?._text.text ?? '',
-    );
-    if (reply != null && mayGo('Add it again.')) _composer.currentState?.insert(reply);
+  Future<String?> _pickReply() => pickReply(
+    context,
+    widget.channel.id,
+    widget.rootId,
+    written: _composer.currentState?._text.text ?? '',
+  );
+
+  Future<void> _addWords(Future<String?> Function() pick) async {
+    final words = await pick();
+    if (words != null && mayGo('Add it again.')) _composer.currentState?.insert(words);
   }
 
   /// The messages on both sides of the one it opened at.

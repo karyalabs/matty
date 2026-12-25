@@ -5,10 +5,11 @@ use std::sync::Arc;
 
 use jiff::{Span, civil::Date};
 use matty_api::models::{FileInfo, Post, User};
-use matty_sync::Command;
 use matty_sync::search_terms::{Naming, Typed, typed};
+use matty_sync::{Answered, Command};
 
 use super::{Session, State, lock};
+use crate::api::rows::SearchReach;
 use crate::api::suggestions::{Suggestion, SuggestionMark};
 
 /// What the user searches for and what came of it.
@@ -28,6 +29,7 @@ pub struct Found {
     pub more: bool,
     pub more_failed: bool,
     pub problem: Option<String>,
+    pub reach: SearchReach,
 }
 
 impl Found {
@@ -36,8 +38,21 @@ impl Found {
         self.asked.is_some() && self.id == id
     }
 
-    /// Takes in the page on its way.
-    pub fn take(&mut self, posts: &[Post], files: Arc<[FileInfo]>, more: bool) {
+    /// Takes in the page on its way, or what the phone has of the first one
+    /// while the server looks for it.
+    pub fn take(&mut self, by: Answered, posts: &[Post], files: Arc<[FileInfo]>, more: bool) {
+        if by == Answered::CacheFirst {
+            self.posts = posts.to_vec();
+            self.reach = SearchReach::PhoneFirst;
+            return;
+        }
+        if self.reach == SearchReach::PhoneFirst {
+            self.posts.clear();
+        }
+        self.reach = match by {
+            Answered::Cache => SearchReach::Phone,
+            _ => SearchReach::Server,
+        };
         // Only the first page has them.
         if self.asked.take() == Some(0) {
             self.files = files;
@@ -59,7 +74,11 @@ impl Found {
     pub fn fail(&mut self, id: u64, why: String) -> bool {
         let awaited = self.awaits(id);
         if awaited {
-            if self.asked.take() == Some(0) {
+            let first = self.asked.take() == Some(0);
+            if self.reach == SearchReach::PhoneFirst {
+                // What the phone has is all there is.
+                self.reach = SearchReach::Phone;
+            } else if first {
                 self.problem = Some(why);
             } else {
                 self.more_failed = true;
@@ -104,8 +123,7 @@ impl Session {
             time_zone_offset: found.time_zone_offset,
             page: found.pages,
             all_teams: found.all_teams,
-            // The screen waits for the server's answer.
-            cached_first: false,
+            cached_first: true,
         });
     }
 
