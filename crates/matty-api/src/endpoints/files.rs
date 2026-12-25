@@ -49,27 +49,39 @@ pub enum Contents {
 impl Contents {
     /// The length, and the pieces that add up to it.
     async fn open(self) -> Result<(u64, stream::BoxStream<'static, std::io::Result<Bytes>>)> {
+        use tokio::io::AsyncReadExt as _;
         match self {
-            Self::Bytes(bytes) => {
-                let bytes = Bytes::from(bytes);
-                let length = bytes.len();
-                let pieces = (0..length)
-                    .step_by(CHUNK)
-                    .map(move |start| Ok(bytes.slice(start..(start + CHUNK).min(length))));
-                Ok((length as u64, stream::iter(pieces).boxed()))
-            }
+            Self::Bytes(bytes) => Ok(in_memory(bytes)),
             Self::Path(path) => {
                 let unreadable = |error: std::io::Error| ApiError::Unreadable(error.to_string());
-                let file = tokio::fs::File::open(path).await.map_err(unreadable)?;
+                let mut file = tokio::fs::File::open(path).await.map_err(unreadable)?;
                 let about = file.metadata().await.map_err(unreadable)?;
                 if !about.is_file() {
                     return Err(ApiError::Unreadable("not a file".into()));
                 }
                 let length = about.len();
+                if length == 0 {
+                    // Some network folders say 0 for a file whose length they
+                    // don't know, so only reading it tells.
+                    let mut bytes = Vec::new();
+                    file.read_to_end(&mut bytes).await.map_err(unreadable)?;
+                    return Ok(in_memory(bytes));
+                }
                 Ok((length, pieces(file, length).boxed()))
             }
         }
     }
+}
+
+/// What [`Contents::open`] gives for `bytes`.
+#[cfg(not(target_family = "wasm"))]
+fn in_memory(bytes: Vec<u8>) -> (u64, stream::BoxStream<'static, std::io::Result<Bytes>>) {
+    let bytes = Bytes::from(bytes);
+    let length = bytes.len();
+    let pieces = (0..length)
+        .step_by(CHUNK)
+        .map(move |start| Ok(bytes.slice(start..(start + CHUNK).min(length))));
+    (length as u64, stream::iter(pieces).boxed())
 }
 
 /// The first `length` bytes of `file`: the server is told the length before

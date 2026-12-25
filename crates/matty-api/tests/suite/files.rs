@@ -94,6 +94,26 @@ async fn a_file_that_cannot_be_read_is_not_sent() {
     assert!(server.received_requests().await.unwrap().is_empty());
 }
 
+/// As in some network folders, and in `/proc`.
+#[cfg(target_os = "linux")]
+#[tokio::test]
+async fn a_file_that_says_it_is_empty_arrives_whole() {
+    let path = std::path::Path::new("/proc/version");
+    assert_eq!(std::fs::metadata(path).unwrap().len(), 0);
+    let body = std::fs::read(path).unwrap();
+    let server = MockServer::start().await;
+    on(&server, "POST", "files")
+        .answer(made(json!({ "file_infos": [{ "id": "f1" }] })))
+        .await;
+    let client = Client::new(server.uri()).unwrap().with_token("t");
+    client
+        .upload_file(upload(Contents::Path(path.into())), Arc::new(|_, _| {}))
+        .await
+        .unwrap();
+    let sent = &server.received_requests().await.unwrap()[0].body;
+    assert!(sent.windows(body.len()).any(|w| w == body));
+}
+
 /// The file is read as it is sent: one cut short meanwhile fails, rather
 /// than arriving in part or leaving the server waiting for the rest.
 #[tokio::test]

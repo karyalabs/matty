@@ -22,6 +22,9 @@ Fixed, Removed.
 - A message's action bar no longer stays shown after you scroll with the pointer resting on it.
 - Copy in a text field takes that field's selection.
 - Clicking a slider or radio button with the mouse no longer draws the keyboard focus ring.
+- Attaching a long or wide picture, such as a screenshot of a whole page, shows a sharp thumbnail again.
+- Custom emoji are sharp again with a larger text size and when you point at them.
+- Attaching a file from a network folder that doesn't say how long its files are no longer sends an empty file.
 
 ## [1.3.1] - 2026-12-25
 

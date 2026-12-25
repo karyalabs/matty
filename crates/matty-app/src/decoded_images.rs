@@ -61,8 +61,8 @@ pub const LOW_WATER: usize = 80 << 20;
 /// A picture not drawn for this long goes at the next idle pass.
 pub const IDLE: Duration = Duration::from_secs(60);
 /// Decoded faces and emoji kept however long ago they were drawn: about 300
-/// faces on a 2x screen, or 800 on a 1x one.
-const ICON_BUDGET: usize = 8 << 20;
+/// on a 2x screen, or 1,300 on a 1x one.
+const ICON_BUDGET: usize = 12 << 20;
 /// Encoded bytes [`hold`] keeps, so a picture scrolled back to decodes
 /// without asking sync for its bytes again.
 pub const ENCODED_BUDGET: usize = 48 << 20;
@@ -84,9 +84,11 @@ const SETTLE: Duration = Duration::from_millis(250);
 #[derive(Clone, Copy, Debug, PartialEq, Eq, Hash)]
 pub enum Fit {
     /// A composer tray's thumbnail: a square of 64 points at zoom 1 that
-    /// the picture fills, so up to 128 points long for one twice as wide.
+    /// the picture fills, so 128 points long for one twice as wide. A longer
+    /// one decodes longer, as [`filling`] says.
     Chip,
-    /// A face or a custom emoji: at most 40 points at zoom 1.
+    /// A face or a custom emoji: at most 48 points at zoom 1, for an emoji
+    /// shown large on hover.
     Icon,
     /// A file tile or a small icon: at most 360 by 240 points at zoom 1.
     Tile,
@@ -124,7 +126,7 @@ impl Fit {
     pub fn max_side(self) -> u32 {
         match self {
             Fit::Chip => 256,
-            Fit::Icon => 80,
+            Fit::Icon => 96,
             Fit::Tile => 768,
             Fit::Card => 1024,
             Fit::Inline => 2048,
@@ -139,9 +141,15 @@ impl Fit {
     /// screen's scale past the size that is sharp at 2x.
     fn side_in(self, window: &Window, cx: &App) -> u32 {
         // The spacing unit is 4 points at zoom 1.
-        let zoom = f32::from(crate::ui::theme::UiTheme::read(cx).spacing.unit) / 4.;
+        let theme = crate::ui::theme::UiTheme::read(cx);
+        let zoom = f32::from(theme.spacing.unit) / 4.;
         let points = match self {
-            Fit::Icon => return icon_side(40. * zoom * window.scale_factor()),
+            Fit::Icon => {
+                // An emoji grows with the text, up to 38 points in a message
+                // of nothing but emoji.
+                let points = (48. * zoom).max(38. * theme.text_scale);
+                return icon_side(points * window.scale_factor());
+            }
             Fit::Full => {
                 let size = window.viewport_size();
                 let points = f32::from(size.width).max(f32::from(size.height));
@@ -168,6 +176,25 @@ impl Fit {
 /// the server's own pictures are only 128 pixels.
 fn icon_side(pixels: f32) -> u32 {
     (pixels.ceil() as u32).min(256).next_multiple_of(16).max(48)
+}
+
+/// `side`, or for a [`Fit::Chip`] more than twice as long as it is wide,
+/// such as a screenshot of a whole page, what still fills the square with as
+/// many pixels: only a part of its length shows.
+fn filling(fit: Fit, side: u32, bytes: &[u8]) -> u32 {
+    if fit != Fit::Chip {
+        return side;
+    }
+    let size = image::ImageReader::new(Cursor::new(bytes))
+        .with_guessed_format()
+        .ok()
+        .and_then(|picture| picture.into_dimensions().ok());
+    let Some((width, height)) = size else {
+        return side;
+    };
+    let short = u64::from(width.min(height)).max(1);
+    let long = u64::from(side / 2) * u64::from(width.max(height)) / short;
+    long.clamp(side.into(), Fit::Inline.max_side().into()) as u32
 }
 
 /// [`Fit::Full`]'s side for a window `pixels` long on its longest side.
@@ -220,20 +247,17 @@ pub fn file_source(path: &Path, fit: Fit) -> ImageSource {
 
 /// Reads the picture in the file at `path` again when it is next drawn: it
 /// may have changed since it was last attached, or been unfinished then.
+/// What was read before stays up until the new one is decoded.
 pub fn file_attached(path: &Path) {
     STORE.with(|store| {
-        let store = &mut *store.borrow_mut();
+        let mut store = store.borrow_mut();
         let attached =
             |entry: &&mut Entry| matches!(&entry.origin, Origin::File(file) if **file == *path);
         for entry in store.entries.values_mut().filter(attached) {
-            // One that is being decoded is new enough.
-            if matches!(entry.state, State::Decoding) {
-                continue;
-            }
-            if let State::Ready(_, bytes) = std::mem::replace(&mut entry.state, State::Idle) {
-                entry.side = 0;
-                entry.whole = false;
-                store.kept -= bytes;
+            entry.side = 0;
+            entry.whole = false;
+            if matches!(entry.state, State::Failed) {
+                entry.state = State::Idle;
             }
         }
     });
@@ -775,13 +799,17 @@ fn decode_in_background(key: Key, encoded: Encoded, side: u32, cx: &mut App) {
     #[cfg(target_family = "wasm")]
     if let Encoded::Image(image) = &encoded
         && crate::browser_decode::handles(image.format)
-        && let Some(answer) = crate::browser_decode::decode(&image.bytes, image.format, side)
+        && let Some(answer) = crate::browser_decode::decode(
+            &image.bytes,
+            image.format,
+            filling(key.1, side, &image.bytes),
+        )
     {
         let image = image.clone();
         cx.spawn(async move |cx| {
             let decoded = match answer.recv().await {
                 // The worker never started: decode here.
-                Err(_) => decode(&image, side),
+                Err(_) => decode(&image, filling(key.1, side, &image.bytes)),
                 Ok(Ok(picture)) => RgbaImage::from_raw(picture.width, picture.height, picture.bgra)
                     .map(|buffer| RenderImage::new(vec![Frame::new(buffer)]))
                     .ok_or_else(|| "the decoder sent back too few pixels".to_string()), // i18n-ignore: a log message
@@ -794,8 +822,8 @@ fn decode_in_background(key: Key, encoded: Encoded, side: u32, cx: &mut App) {
     }
     let decoding = cx.background_executor().spawn(async move {
         match encoded {
-            Encoded::Image(image) => decode(&image, side),
-            Encoded::File(path) => decode_file(&path, side),
+            Encoded::Image(image) => decode(&image, filling(key.1, side, &image.bytes)),
+            Encoded::File(path) => decode_file(&path, key.1, side),
         }
     });
     cx.spawn(async move |cx| {
@@ -820,7 +848,10 @@ fn landed(key: Key, decoded: Result<RenderImage, String>, side: u32, cx: &mut Ap
         // The picture this one takes over from, when it was on screen.
         let mut shown = None;
         if let State::Ready(image, bytes) = &entry.state {
-            if let Err(error) = &decoded {
+            // A file attached again is no longer the picture shown.
+            if let Err(error) = &decoded
+                && entry.side > 0
+            {
                 // The picture shown stays, and no other is tried.
                 tracing::warn!(%error, "could not decode an image larger");
                 entry.whole = true;
@@ -1096,7 +1127,7 @@ fn decode(image: &Image, max_side: u32) -> Result<RenderImage, String> {
 }
 
 /// [`decode`] for a file, whose format its content says, not its name.
-fn decode_file(path: &Path, max_side: u32) -> Result<RenderImage, String> {
+fn decode_file(path: &Path, fit: Fit, side: u32) -> Result<RenderImage, String> {
     // Opening a named pipe can block for ever, so look first.
     let file = std::fs::metadata(path).map_err(err)?;
     if !file.is_file() || file.len() > MAX_FILE_BYTES {
@@ -1104,7 +1135,7 @@ fn decode_file(path: &Path, max_side: u32) -> Result<RenderImage, String> {
     }
     let bytes = std::fs::read(path).map_err(err)?;
     let format = image::guess_format(&bytes).map_err(err)?;
-    decode_bytes(&bytes, format, max_side)
+    decode_bytes(&bytes, format, filling(fit, side, &bytes))
 }
 
 fn decode_bytes(
@@ -1637,7 +1668,7 @@ mod tests {
         let entries = || STORE.with(|store| store.borrow().entries.len());
         let key = STORE.with(|store| *store.borrow().entries.keys().next().unwrap());
 
-        let picture = decode_file(&path, Fit::Chip.max_side());
+        let picture = decode_file(&path, Fit::Chip, Fit::Chip.max_side());
         cx.update(|cx| landed(key, picture, Fit::Chip.max_side(), cx));
         assert_eq!(kept_bytes(), 256 * 192 * 4);
 
@@ -1650,22 +1681,60 @@ mod tests {
         assert_eq!(entries(), 1, "a view may still draw it");
 
         let decode_again = |cx: &mut gpui_kit::TestAppContext| {
-            let picture = decode_file(&path, Fit::Chip.max_side());
+            let picture = decode_file(&path, Fit::Chip, Fit::Chip.max_side());
             cx.update(|cx| landed(key, picture, Fit::Chip.max_side(), cx));
         };
         decode_again(cx);
         file_attached(&path);
-        assert_eq!(kept_bytes(), 0, "attached again, it is read again");
-
+        let state = || {
+            STORE.with(|store| {
+                let entry = &store.borrow().entries[&key];
+                (matches!(entry.state, State::Ready(..)), entry.side)
+            })
+        };
+        assert_eq!(
+            state(),
+            (true, 0),
+            "attached again, it is read again and shown meanwhile"
+        );
+        std::fs::write(&path, b"no longer a picture").unwrap();
         decode_again(cx);
+        assert_eq!(state(), (false, 0), "what the file was is not shown");
+        assert_eq!(kept_bytes(), 0);
+
+        std::fs::write(&path, &png(1200, 900).bytes).unwrap();
+        file_attached(&path);
+        decode_again(cx);
+        assert!(state().0);
         std::fs::remove_file(&path).unwrap();
         assert_eq!(let_go(), 0, "it could not come back");
-        file_attached(&path);
+        std::fs::write(&path, b"back").unwrap();
         drop(shown);
         let_go();
         assert_eq!(entries(), 0);
 
-        assert!(decode_file(folder.path(), 256).is_err(), "not a file");
+        assert!(
+            decode_file(folder.path(), Fit::Chip, 256).is_err(),
+            "not a file"
+        );
+    }
+
+    #[test]
+    fn a_long_picture_fills_its_thumbnail_sharply() {
+        let decoded = |width, height| {
+            let side = Fit::Chip.max_side();
+            let image = png(width, height);
+            let size = decode(&image, filling(Fit::Chip, side, &image.bytes))
+                .unwrap()
+                .size(0);
+            (size.width.0, size.height.0)
+        };
+        assert_eq!(decoded(1200, 900), (256, 192));
+        // Drawn 64 points wide, which is 128 pixels on a 2x screen.
+        assert_eq!(decoded(1000, 8000), (128, 1024));
+        assert_eq!(decoded(8000, 1000), (1024, 128));
+        // Too long to be worth it.
+        assert_eq!(decoded(10, 8000).1, Fit::Inline.max_side() as i32);
     }
 
     #[test]
