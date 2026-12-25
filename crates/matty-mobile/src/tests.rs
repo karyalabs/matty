@@ -1,10 +1,10 @@
 //! The bridge over the demo workspace, as Dart uses it but without Flutter.
 
 use std::collections::HashSet;
-use std::sync::{Mutex, MutexGuard, PoisonError, mpsc};
+use std::sync::{Arc, Mutex, MutexGuard, PoisonError, mpsc};
 use std::time::Duration;
 
-use matty_api::models::{Emoji, Group, Post, PostImage, Preference, User};
+use matty_api::models::{Draft, Emoji, Group, Post, PostImage, Preference, User};
 use matty_markdown::ImageDimensions;
 use matty_notify::MentionKeys;
 use matty_sync::{ChangeSet, Command, Picture};
@@ -927,6 +927,56 @@ fn a_message_is_read_once() {
         reads(&posts);
     }
     assert!(session.kept_texts() < 700, "{}", session.kept_texts());
+}
+
+/// Every list the app gets makes it draw all of its screens again.
+#[test]
+fn lists_are_sent_when_they_change() {
+    let app = App::open();
+    let (team, channel) = app.until(|event| match event {
+        CoreEvent::Home {
+            team_id, sections, ..
+        } => Some((team_id, sections.first()?.channels[0].id.clone())),
+        _ => None,
+    });
+    app.settle();
+    let session = session::session();
+    let sent = |burst: Vec<ChangeSet>| -> Vec<&str> {
+        let name = |event: &CoreEvent| match event {
+            CoreEvent::Home { .. } => "home",
+            CoreEvent::Drafts { .. } => "drafts",
+            CoreEvent::Activity { .. } => "activity",
+            _ => "other",
+        };
+        session.take(burst).iter().map(name).collect()
+    };
+    let presence = || ChangeSet::Presence(Vec::new().into());
+    assert_eq!(sent(vec![presence()]), ["home"]);
+
+    let draft = |message: &str| ChangeSet::Draft {
+        channel_id: channel.clone(),
+        root_id: String::new(),
+        draft: Some(Arc::new(Draft {
+            message: message.into(),
+            ..Draft::default()
+        })),
+        saved_here: false,
+    };
+    assert_eq!(sent(vec![draft("Hello")]), ["drafts"]);
+    assert!(sent(vec![draft("Hello")]).is_empty());
+    assert_eq!(sent(vec![presence(), draft("Hi")]), ["home", "drafts"]);
+
+    let threads = |failed: bool| ChangeSet::ThreadList {
+        team_id: team.clone(),
+        threads: Vec::new().into(),
+        roots: Vec::new().into(),
+        newest: Vec::new().into(),
+        more: true,
+        failed,
+    };
+    assert_eq!(sent(vec![threads(false)]), ["activity"]);
+    assert_eq!(sent(vec![threads(true)]), ["activity"]);
+    assert!(sent(vec![threads(true)]).is_empty());
 }
 
 #[test]

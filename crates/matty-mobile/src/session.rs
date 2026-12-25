@@ -295,6 +295,8 @@ fn open(
             edit_limit: None,
             is_admin: false,
             avatars_asked: HashMap::new(),
+            sent_drafts: None,
+            sent_activity: None,
             emoji_asked: HashMap::new(),
             synced_profile: SyncedProfile::default(),
             needs_mfa: false,
@@ -1266,6 +1268,9 @@ struct State {
     saved: HashSet<String>,
     /// The version of each picture that was asked for, when known.
     avatars_asked: HashMap<String, Option<i64>>,
+    /// The last `Drafts` and `Activity` the app was sent.
+    sent_drafts: Option<CoreEvent>,
+    sent_activity: Option<CoreEvent>,
     emoji_asked: HashMap<String, i64>,
     synced_profile: SyncedProfile,
     /// The server offers multi-factor authentication, and it asks for it.
@@ -2165,11 +2170,13 @@ impl State {
             events.push(self.home());
         }
         if home || drafts {
-            events.push(self.drafts());
+            let event = self.drafts();
+            push_changed(&mut self.sent_drafts, event, &mut events);
         }
         // Reading a channel or learning a name changes these rows too.
         if home || activity {
-            events.push(self.activity());
+            let event = self.activity();
+            push_changed(&mut self.sent_activity, event, &mut events);
         }
         if let Some(bytes) = self.demo_picture.take() {
             let user_id = self.me.id.clone();
@@ -3321,6 +3328,34 @@ impl State {
 
     fn is_custom_emoji(&self, name: &str) -> bool {
         self.custom_emoji.values().any(|custom| custom == name)
+    }
+}
+
+/// Adds `event` to `events`, unless the app has the same list already.
+fn push_changed(sent: &mut Option<CoreEvent>, event: CoreEvent, events: &mut Vec<CoreEvent>) {
+    let same = match (&*sent, &event) {
+        (Some(CoreEvent::Drafts { rows: before }), CoreEvent::Drafts { rows }) => before == rows,
+        (
+            Some(CoreEvent::Activity {
+                rows: before,
+                mentions: a,
+                threads: b,
+                older: c,
+                older_failed: d,
+            }),
+            CoreEvent::Activity {
+                rows,
+                mentions,
+                threads,
+                older,
+                older_failed,
+            },
+        ) => (a, b, c, d) == (mentions, threads, older, older_failed) && before == rows,
+        _ => false,
+    };
+    if !same {
+        *sent = Some(event.clone());
+        events.push(event);
     }
 }
 
