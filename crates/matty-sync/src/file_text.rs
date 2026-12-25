@@ -193,6 +193,10 @@ pub fn table(text: &str, delimiter: char) -> Option<Table> {
     })
 }
 
+/// JSON nested deeper than this stays as sent: each level indents every line
+/// in it, so a small file of brackets alone would lay out to gigabytes.
+const MAX_DEPTH: usize = 64;
+
 /// `text` laid out with two-space indents when it is valid JSON (#1797);
 /// `None` otherwise, or when it is laid out that way already. Keys keep
 /// their order and numbers their spelling: only the space between tokens
@@ -234,6 +238,9 @@ pub fn pretty_json(text: &str) -> Option<String> {
                 } else {
                     out.push(c);
                     depth += 1;
+                    if depth > MAX_DEPTH {
+                        return None;
+                    }
                     newline(&mut out, depth);
                 }
             }
@@ -310,6 +317,8 @@ mod tests {
         assert_eq!(pretty_json("{\"a\": 1"), None, "not JSON");
         assert_eq!(pretty_json("{\n  \"a\": 1\n}"), None, "already laid out");
         assert_eq!(pretty_json("3"), None);
+        let deep = format!("{}{}", "[".repeat(200_000), "]".repeat(200_000));
+        assert_eq!(pretty_json(&deep), None, "too deep");
     }
 
     #[test]
