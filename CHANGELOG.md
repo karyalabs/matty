@@ -9,6 +9,13 @@ Fixed, Removed.
 
 ## [Unreleased]
 
+### Fixed
+
+- Without a mouse, focus no longer gets lost. Closing the right pane goes back to the message box, or to the message you opened the thread from. Closing a dialog goes back to where you were, and closing the emoji picker goes back to the message you picked.
+- Shift+Tab in the message box scrolls to the newest message, which it picks. If you had scrolled up, it picked a message you couldn't see.
+- With a reply picked in a thread, Escape goes back to the reply box. It closed the whole thread.
+- Pressing Enter on Jump in search results, mentions or saved messages takes you to the message, ready for the arrow keys and its shortcuts. Focus stayed in the list.
+
 ## [1.3.0] - 2026-12-24
 
 You can drag text into the message box, and move or copy it out of messages. The picture viewer zooms smoothly, and 100% is now a picture's actual size.

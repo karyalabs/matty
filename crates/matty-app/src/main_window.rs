@@ -911,7 +911,7 @@ impl MainWindow {
         // rest) reaches the window until a click on a field. The window
         // takes focus back instead, as Zed's workspace does.
         cx.on_focus_lost(window, |this: &mut Self, window, cx| {
-            window.focus(&this.focus, cx);
+            crate::dialog_layer::focus_lost(&this.focus, window, cx);
         })
         .detach();
         #[cfg(target_family = "wasm")]
@@ -6267,6 +6267,20 @@ impl MainWindow {
         cx.notify();
     }
 
+    fn right_pane_focused(&self, window: &Window, cx: &App) -> bool {
+        gpui_kit::Focusable::focus_handle(self.right_pane.read(cx), cx).contains_focused(window, cx)
+    }
+
+    /// The right pane closes with focus in it: the keys go back to the
+    /// channel beside it, not nowhere.
+    fn focus_beside_right_pane(&mut self, window: &mut Window, cx: &mut Context<Self>) {
+        if self.second_focused() {
+            return self.focus_composer_in_pane(window, cx);
+        }
+        self.channel
+            .update(cx, |channel, cx| channel.take_focus_back(window, cx));
+    }
+
     /// Expand in the right pane's header, or Cmd/Ctrl+Shift+.: the open
     /// right pane takes the channel's place, or goes back beside it.
     fn toggle_right_pane_expanded(&mut self, cx: &mut Context<Self>) {
@@ -9886,11 +9900,14 @@ impl Render for MainWindow {
                 this.palette
                     .update(cx, |palette, cx| palette.open(first, groups, window, cx))
             }))
-            .on_action(cx.listener(|this, _: &ToggleRightPane, _, cx| {
+            .on_action(cx.listener(|this, _: &ToggleRightPane, window, cx| {
                 this.focus_saved = None;
                 if this.threads_open {
                     this.close_thread_detail(cx);
                 } else {
+                    if this.right_pane_open && this.right_pane_focused(window, cx) {
+                        this.focus_beside_right_pane(window, cx);
+                    }
                     this.right_pane_open = !this.right_pane_open;
                     cx.notify();
                 }

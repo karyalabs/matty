@@ -1441,8 +1441,11 @@ impl PostHost for RightPaneView {
         if rows == 0 {
             return;
         }
-        self.selection = Some(if rows > THREAD_HEAD { rows - 1 } else { 0 });
+        let newest = if rows > THREAD_HEAD { rows - 1 } else { 0 };
+        self.selection = Some(newest);
         window.focus(&self.list_focus, cx);
+        self.list
+            .update(cx, |list, cx| list.scroll_to_item(newest, cx));
         self.notify_posts(cx);
     }
 
@@ -7380,12 +7383,15 @@ impl Render for RightPaneView {
             ))
             .key_context(actions::RIGHT_PANE)
             .track_focus(&self.focus)
-            // Escape closes find in the thread before the pane.
+            // Escape closes find in the thread, or leaves a picked reply for
+            // the reply box, before it closes the pane.
             .on_action(cx.listener(|this, _: &CloseRightPane, window, cx| {
                 if this.picking.is_some() {
                     this.stop_picking(window, cx);
                 } else if this.find.is_some() {
                     this.close_find(window, cx);
+                } else if this.selection.is_some() && this.list_focus.is_focused(window) {
+                    this.select_row(None, window, cx);
                 } else {
                     cx.emit(RightPaneEvent::Close)
                 }

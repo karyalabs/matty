@@ -916,7 +916,7 @@ impl PopOutView {
         // in split view the main window takes it back instead.
         if host != Host::Split {
             cx.on_focus_lost(window, |this: &mut Self, window, cx| {
-                window.focus(&this.focus, cx);
+                crate::dialog_layer::focus_lost(&this.focus, window, cx);
             })
             .detach();
         }

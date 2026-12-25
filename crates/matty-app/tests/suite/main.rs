@@ -16,6 +16,7 @@ mod composer;
 mod expired_add_server;
 mod first_minutes;
 mod hover_follows_pointer;
+mod keyboard_only;
 mod keymap_reach;
 mod menu_reach;
 mod new_message;

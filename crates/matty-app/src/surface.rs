@@ -1669,7 +1669,12 @@ pub(crate) trait PostHost:
                 Some(editing) if edits => &editing.composer,
                 _ => &self.composer,
             };
-            composer.update(cx, |composer, cx| composer.focus(window, cx));
+            // Opened from the picked message, it goes back to the message.
+            if self.selection.is_some() && !edits {
+                window.focus(&self.list_focus, cx);
+            } else {
+                composer.update(cx, |composer, cx| composer.focus(window, cx));
+            }
             cx.notify();
         }
     }
