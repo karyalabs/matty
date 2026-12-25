@@ -3517,7 +3517,10 @@ impl RightPaneView {
     pub fn set_profiles(&mut self, profiles: Vec<UserProfile>, cx: &mut Context<Self>) {
         if self.profiles != profiles {
             self.profiles = profiles.clone();
-            self.notify_posts(cx);
+            // An empty pane shows nobody, so the window isn't drawn for it.
+            if self.content.is_some() {
+                self.notify_posts(cx);
+            }
         }
         self.mutate_info(|channel| channel.profiles = profiles, cx);
     }

@@ -442,12 +442,6 @@ fn a_channel_opened_again_is_drawn_once(cx: &mut TestAppContext) {
             bindings: Arc::from([]),
         },
         change::stats("town", 12, 0),
-        ChangeSet::History {
-            channel_id: "town".into(),
-            at_start: true,
-            at_end: true,
-            failed: false,
-        },
     ];
     scene.send(answers.clone());
     scene.settle();
@@ -462,6 +456,18 @@ fn a_channel_opened_again_is_drawn_once(cx: &mut TestAppContext) {
         let what = format!("{answer:?}");
         assert_eq!(views(&scene.send([answer])), "", "{what:.60}");
     }
+    // The view doesn't keep that the channel's first message is loaded:
+    // its beginning shows above the messages once sync says so.
+    let start = ChangeSet::History {
+        channel_id: "town".into(),
+        at_start: true,
+        at_end: true,
+        failed: false,
+    };
+    let drew = scene.send([start.clone()]);
+    assert_eq!(views(&drew), "window, channel, transcript");
+    scene.settle();
+    assert_eq!(views(&scene.send([start])), "", "the same history");
     // Someone joined meanwhile, which only the header counts.
     let joined = scene.send([change::stats("town", 13, 0)]);
     assert_eq!(views(&joined), "window, channel");
