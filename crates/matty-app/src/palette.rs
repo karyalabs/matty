@@ -159,6 +159,10 @@ fn items(
             if binding.keys(platform) == "escape" {
                 return false;
             }
+            // The same places as other rows, by keys that may be off.
+            if binding.group() == KeyGroup::GoTo {
+                return false;
+            }
             let action = (binding.action)();
             action.name() != actions::CommandPalette.name() && available(action.as_ref())
         })
@@ -278,6 +282,7 @@ fn drop_repeats(lead: &mut Vec<CommandItem>, rows: &mut Vec<CommandItem>) {
 fn group_name(group: KeyGroup) -> SharedString {
     match group {
         KeyGroup::Navigation => t!("prefs-keys-navigation"),
+        KeyGroup::GoTo => t!("prefs-keys-go-to"),
         KeyGroup::Messages => t!("prefs-keys-messages"),
         KeyGroup::TeamsAndServers => t!("prefs-keys-teams"),
         KeyGroup::Window => t!("prefs-keys-window"),

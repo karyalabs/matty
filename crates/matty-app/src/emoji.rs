@@ -13,6 +13,7 @@ use gpui_icons::LucideIcon;
 use gpui_kit::{App, Context, Global, Image, ImageSource, SharedString};
 
 use crate::avatars::EmojiImages;
+use crate::decoded_images::{self, Fit};
 use crate::t;
 use crate::ui::emoji_picker::{Emoji, EmojiCategory, EmojiPickerState};
 use crate::ui::message::Reaction;
@@ -356,7 +357,7 @@ pub fn custom_names(cx: &App) -> Vec<String> {
 /// The image for the custom emoji called `name`, asking sync for it the
 /// first time. `None` until it lands, and for names that are not custom
 /// emoji, so the view shows `:name:` meanwhile.
-pub fn custom_image(name: &str, cx: &App) -> Option<Arc<Image>> {
+fn custom_image(name: &str, cx: &App) -> Option<Arc<Image>> {
     let id = cx.try_global::<CustomEmoji>()?.id(name)?;
     cx.try_global::<EmojiImages>()?.image(&id)
 }
@@ -366,15 +367,17 @@ pub fn custom_image(name: &str, cx: &App) -> Option<Arc<Image>> {
 pub fn lazy_source(name: &str) -> ImageSource {
     let name = name.to_owned();
     ImageSource::Custom(Arc::new(move |window, cx| {
-        custom_image(&name, cx)?
-            .use_render_image(window, cx)
-            .map(Ok)
+        let image = custom_image(&name, cx)?;
+        match decoded_images::source(&image, Fit::Icon) {
+            ImageSource::Custom(load) => load(window, cx),
+            _ => image.use_render_image(window, cx).map(Ok),
+        }
     }))
 }
 
 /// [`custom_image`] as a source for gpuicn's views.
 pub fn custom_source(name: &str, cx: &App) -> Option<ImageSource> {
-    custom_image(name, cx).map(ImageSource::Image)
+    custom_image(name, cx).map(|image| decoded_images::source(&image, Fit::Icon))
 }
 
 /// A reaction chip for `emoji` (a glyph, or `:name:` for a custom emoji),
@@ -384,7 +387,7 @@ pub fn reaction(emoji: &SharedString, count: usize, mine: bool, cx: &App) -> Rea
     let custom = emoji
         .strip_prefix(':')
         .and_then(|name| name.strip_suffix(':'))
-        .and_then(|name| custom_image(name, cx));
+        .and_then(|name| custom_source(name, cx));
     match custom {
         Some(image) => chip.image(image),
         None => chip,
