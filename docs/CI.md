@@ -6,7 +6,7 @@ Three workflows, one required check, no merge queue and no CI labels.
 | --- | --- | --- | --- |
 | `check.yml` | every pull request | Linux fmt, clippy and the plain-Rust checks; macOS clippy, the app icon and the workspace tests; cargo-deny; a release-train PR's plan | yes: `check` is the required check |
 | `after-merge.yml` | every push to master that touches more than `site/`, `docs/` and Markdown | `check` again on the merged commit, now with the Linux workspace tests; the web build; the live tests against Mattermost 12.0 | no: a failure opens or comments on "Master is failing" |
-| `nightly.yml` | 02:23 UTC and by hand | Linux and macOS workspace tests, the macOS release build and dev bundle, the universal bundle, the Linux packages, Windows (clippy, tests, release build, tray test, installer and its smoke test), live tests on every supported Mattermost, cargo-deny | no: a failure opens or comments on "Nightly is failing" |
+| `nightly.yml` | 02:23 UTC and by hand | Linux and macOS workspace tests, the macOS release build and dev bundle, the universal bundle, the Linux packages, Windows (clippy, tests, release build, tray test, installer and its smoke test), live tests on every supported Mattermost, cargo-deny, and `check` as a fork's pull request runs it | no: a failure opens or comments on "Nightly is failing" |
 
 `mobile.yml` runs beside them on GitHub's machines when a pull request
 touches the phone app or its bridge ([mobile.md](mobile.md)). It is not
@@ -48,7 +48,10 @@ and Linux on the OVH box (`KARYA_LINUX_RUNNER`). They keep `target/` warm
 between jobs, and `check.yml` and the nightly tests build incrementally
 there (`CARGO_INCREMENTAL`). Pull requests from forks run every job on GitHub's machines,
 so outside code never runs on ours; GitHub still asks a maintainer to
-approve their runs ([review-events.md](review-events.md)).
+approve their runs ([review-events.md](review-events.md)). Those runs start
+from a build cache (`.github/actions/build-cache`). GitHub lets a pull
+request read only caches saved on master, and master runs on our machines, so
+the nightly `fork-check` job runs `check.yml` on GitHub's machines to save it.
 
 cargo-deny, the live Mattermost tests, the Windows tray test and the
 installer smoke test always run on GitHub's machines. Windows nightly builds
