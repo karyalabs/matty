@@ -6,6 +6,8 @@ use std::collections::{HashMap, HashSet};
 
 use matty_api::models::Preference;
 
+use crate::links::web_host;
+
 /// The people hidden: the person's id as name, "true" as value.
 pub const HIDDEN_PEOPLE: &str = "matty_hidden_users";
 
@@ -181,11 +183,17 @@ pub fn links_value(mut links: &[(String, String)]) -> String {
     String::new()
 }
 
-/// What to call a link without a name: its address without `https://`.
-pub fn link_label(url: &str) -> &str {
-    url.trim_start_matches("https://")
-        .trim_start_matches("http://")
-        .trim_end_matches('/')
+/// What to call a link without a name: its address without `https://`, or only
+/// its site when the address is written so that another one seems to be there.
+pub fn link_label(url: &str) -> String {
+    let address = url
+        .trim_start_matches("https://")
+        .trim_start_matches("http://");
+    let site = address.split(['/', '?', '#']).next().unwrap_or_default();
+    match web_host(url) {
+        Some(host) if site.contains(['@', '\\']) => host,
+        _ => address.trim_end_matches('/').to_owned(),
+    }
 }
 
 /// The names set to "true" in `category`.
@@ -297,6 +305,14 @@ mod tests {
         assert_eq!(parse_links(&links_value(&links)).last(), links.last());
         assert!(links_value(&links).chars().count() <= VALUE_MAX);
         assert_eq!(links_value(&[]), "");
+    }
+
+    #[test]
+    fn a_link_is_not_named_after_a_site_it_does_not_go_to() {
+        assert_eq!(link_label("https://e.test/a?b=c@d"), "e.test/a?b=c@d");
+        assert_eq!(link_label("http://e.test/"), "e.test");
+        assert_eq!(link_label("https://bank.test@evil.test/a"), "evil.test");
+        assert_eq!(link_label("https://evil.test\\@bank.test/a"), "evil.test");
     }
 
     #[test]

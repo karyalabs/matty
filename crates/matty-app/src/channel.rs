@@ -2157,7 +2157,7 @@ fn my_link_label(url: &str, post: &Post) -> String {
             .map(|(_, label)| label)
     };
     let titled = titled.or_else(labelled);
-    titled.unwrap_or_else(|| matty_sync::choices::link_label(url).to_string())
+    titled.unwrap_or_else(|| matty_sync::choices::link_label(url))
 }
 
 /// The transcript's list of `rows`: a channel too short to fill the view

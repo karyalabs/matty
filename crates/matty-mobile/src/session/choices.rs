@@ -185,16 +185,11 @@ fn now() -> i64 {
 
 impl From<(String, String)> for OwnLink {
     fn from((name, url): (String, String)) -> Self {
-        let address = choices::link_label(&url);
         Self {
             disguise: text::disguise(&name, &url),
-            host: address
-                .split(['/', '?', '#'])
-                .next()
-                .unwrap_or_default()
-                .into(),
+            host: matty_sync::links::web_host(&url).unwrap_or_else(|| url.clone()),
             name: if name.is_empty() {
-                address.into()
+                choices::link_label(&url)
             } else {
                 name
             },
@@ -317,9 +312,9 @@ impl Session {
         let mut links = lock(&self.state).choices.links(channel_id);
         let name = match name.trim() {
             "" => choices::link_label(url),
-            name => name,
+            name => name.to_owned(),
         };
-        choices::add_link(&mut links, name, url);
+        choices::add_link(&mut links, &name, url);
         self.keep_links(channel_id, &links);
     }
 
