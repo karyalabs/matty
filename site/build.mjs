@@ -1,7 +1,7 @@
 #!/usr/bin/env node
 // Builds the Matty website into site/dist (site/README.md).
 //
-//   node site/build.mjs [--assets <karyalabs/assets checkout>] [--releases <file>]
+//   node site/build.mjs [--assets <karyalabs/assets checkout>] [--release <file>]
 //
 // Copies public/ into dist/matty, fills in the newest release (version, date, sizes, and the
 // file addresses /matty/download/<kind> redirects to), and fetches the screenshots
@@ -36,18 +36,13 @@ const KINDS = {
 
 const args = process.argv.slice(2);
 const flag = (name) => (args.includes(name) ? args[args.indexOf(name) + 1] : null);
-// A local copy of the releases API answer, for building without network:
-// gh api --paginate 'repos/karyalabs/matty/releases?per_page=100' | jq -s 'add' > releases.json
-const localReleases = flag("--releases");
+// A local copy of the API's answer, for building without network:
+// gh api repos/karyalabs/matty/releases/latest > release.json
+const localRelease = flag("--release");
 const localAssets = flag("--assets");
 
 async function latestRelease() {
-  const list = localReleases ? JSON.parse(await readFile(localReleases, "utf8")) : await fetchReleases();
-  // The newest stable release once there is one; betas after it stay on
-  // GitHub for the people who follow the beta channel in the app.
-  const published = list.filter((r) => !r.draft);
-  const release = published.find((r) => !r.prerelease) ?? published[0];
-  if (!release) throw new Error("no published release");
+  const release = localRelease ? JSON.parse(await readFile(localRelease, "utf8")) : await fetchRelease();
   const files = {};
   for (const [kind, test] of Object.entries(KINDS)) {
     const asset = release.assets.find((a) => test(a.name));
@@ -58,25 +53,18 @@ async function latestRelease() {
     tag: release.tag_name,
     version: release.tag_name.replace(/^v/, ""),
     published: release.published_at,
-    prerelease: release.prerelease,
     files,
   };
 }
 
-async function fetchReleases() {
+async function fetchRelease() {
   const headers = { Accept: "application/vnd.github+json", "User-Agent": "matty-site-build" };
   if (process.env.GITHUB_TOKEN) headers.Authorization = `Bearer ${process.env.GITHUB_TOKEN}`;
-  // A long run of prereleases can push stable off the first page.
-  const releases = [];
-  const perPage = 30;
-  for (let page = 1; ; page++) {
-    const url = `https://api.github.com/repos/${REPO}/releases?per_page=${perPage}&page=${page}`;
-    const res = await fetch(url, { headers });
-    if (!res.ok) throw new Error(`GitHub releases: ${res.status} ${await res.text()}`);
-    const batch = await res.json();
-    releases.push(...batch);
-    if (batch.length < perPage || batch.some((r) => !r.draft && !r.prerelease)) return releases;
-  }
+  // GitHub's latest release is never a draft or a prerelease; betas stay on
+  // GitHub for the people who follow the beta channel in the app.
+  const res = await fetch(`https://api.github.com/repos/${REPO}/releases/latest`, { headers });
+  if (!res.ok) throw new Error(`GitHub latest release: ${res.status} ${await res.text()}`);
+  return res.json();
 }
 
 async function image(name) {
@@ -100,14 +88,6 @@ await writeFile(join(dist, "release.json"), JSON.stringify(release, null, 2) + "
 
 const lockup = (await readFile(join(here, "public/karya-lockup.svg"), "utf8"))
   .replace(/^<svg /, '<svg role="img" aria-hidden="true" ');
-function releaseStatus({ version, prerelease }) {
-  if (!prerelease) return "Ready for daily use, on every platform.";
-  const stage = version.split("-")[1]?.split(".")[0];
-  if (stage === "rc") return "This is a release candidate for final testing.";
-  if (stage === "alpha") return "This is an early alpha build for testing.";
-  if (stage === "beta") return "This is a beta build for testing.";
-  return "This is a prerelease build for testing.";
-}
 
 const values = {
   VERSION: release.version,
@@ -117,11 +97,6 @@ const values = {
   KARYA_LOCKUP: lockup.trim(),
   // The way back to karyalabs.dev, first in every page's header.
   MAKER: '<a class="maker" href="https://karyalabs.dev/" aria-label="Karya Labs home"><svg viewBox="0 0 48 48" aria-hidden="true"><path fill="currentColor" d="M8.5 41V2.66h5.72v23.81l12.91-14.2h7.24L23.13 24.37 34.8 41h-6.59l-8.91-13.07-5.08 5.4V41Z"/><rect x="37.7" y="34.54" width="6.46" height="6.46" fill="currentColor"/></svg></a>',
-  STATUS: releaseStatus(release),
-  CADENCE: "Choose stable or beta updates in Settings.",
-  BREW: release.prerelease
-    ? "Homebrew cask <code>karyalabs/tap/matty</code> arrives with the first stable release."
-    : "Or with Homebrew: <code>brew install --cask karyalabs/tap/matty</code>",
 };
 for (const [kind, file] of Object.entries(release.files)) values[`SIZE_${kind}`] = mb(file.size);
 
