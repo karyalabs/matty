@@ -8879,6 +8879,44 @@ mod tests {
         assert_eq!(list.read_with(cx, |list, _| list.item_count()), 503);
     }
 
+    /// Scrolled up, a reader keeps their place, to the pixel, as the pane
+    /// changes width and every reply wraps anew, and as a reply comes in.
+    #[gpui_kit::test]
+    fn a_new_width_or_reply_does_not_move_the_reader(cx: &mut TestAppContext) {
+        let (view, _, cx) = pane(cx);
+        let long = |replies: usize| {
+            let mut model = thread(0..replies, false, false);
+            for reply in &mut model.replies {
+                reply.body = "word ".repeat(60).into();
+            }
+            model
+        };
+        let row = |cx: &mut VisualTestContext| cx.debug_bounds("thread.r20").expect("r20 is drawn");
+        cx.simulate_resize(gpui_kit::size(px(800.), px(800.)));
+        show(&view, long(60), cx);
+        let list = view.read_with(cx, |pane, _| pane.list.clone());
+        let top =
+            |cx: &mut VisualTestContext| list.read_with(cx, |list, _| list.logical_scroll_top());
+        let place = gpui_kit::ListOffset {
+            item_ix: THREAD_HEAD + 20,
+            offset_in_item: px(12.),
+        };
+        list.update(cx, |list, cx| list.scroll_to_offset(place, cx));
+        draw(cx);
+        let wide = row(cx);
+
+        cx.simulate_resize(gpui_kit::size(px(400.), px(800.)));
+        draw(cx);
+        let narrow = row(cx);
+        assert!(narrow.size.height > wide.size.height, "the reply wraps");
+        assert_eq!(top(cx), place);
+
+        show(&view, long(61), cx);
+        let rows = list.read_with(cx, |list, _| list.item_count());
+        assert_eq!(rows, THREAD_HEAD + 61);
+        assert_eq!((top(cx), row(cx)), (place, narrow));
+    }
+
     /// #141: a notification's click opens the thread before sync has
     /// sent it; once it arrives the pane scrolls to the reply and tints it.
     #[gpui_kit::test]
