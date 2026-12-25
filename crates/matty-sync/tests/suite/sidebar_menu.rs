@@ -4,8 +4,9 @@
 use crate::common::{
     self, ME, connected, made, next, on, saved_preferences, sent, server, until, wait_for,
 };
-use matty_api::models::Preference;
-use matty_api::ws::WsEvent;
+use matty_api::models::{Post, Preference};
+use matty_api::ws::{Posted, WsEvent};
+use matty_store::sidebar::SidebarSection;
 use matty_sync::{ChangeSet, Command, Request};
 use serde_json::{Value, json};
 use wiremock::MockServer;
@@ -78,6 +79,53 @@ async fn closing_a_conversation_hides_it_and_tells_the_server() {
             ("favorite_channel".into(), "c1".into(), "true".into()),
         ]
     );
+
+    // A new message brings it back, unread.
+    let listed = |sections: &[SidebarSection]| -> Vec<i64> {
+        let channels = sections.iter().flat_map(|section| &section.channels);
+        channels
+            .filter(|channel| channel.id == "d1")
+            .map(|channel| channel.unreads.messages)
+            .collect()
+    };
+    let message = |id: &str| {
+        Command::Event(Box::new(WsEvent::Posted(Box::new(Posted {
+            post: Post {
+                id: id.into(),
+                channel_id: "d1".into(),
+                user_id: "ada".into(),
+                ..Post::default()
+            },
+            channel_type: "D".into(),
+            ..Posted::default()
+        }))))
+    };
+    sync.send(message("p1"));
+    wait_for!(changes, ChangeSet::Sidebar { sections, .. } if listed(&sections) == [1]);
+
+    // Opening it shows it for good, as in the web app, not only until read.
+    sync.send(Command::OpenChannel {
+        channel_id: "d1".into(),
+    });
+    sync.send(Command::ViewChannel {
+        channel_id: "d1".into(),
+        prev_channel_id: String::new(),
+    });
+    wait_for!(changes, ChangeSet::Sidebar { sections, .. } if listed(&sections) == [0]);
+    until(async || saved_preferences(&server).await.len() == 3).await;
+    let shown = &saved_preferences(&server).await[2];
+    assert_eq!(
+        (&shown["category"], &shown["name"], &shown["value"]),
+        (&json!("direct_channel_show"), &json!("ada"), &json!("true"))
+    );
+
+    // It closes while on screen and with a message unread too.
+    sync.send(message("p2"));
+    wait_for!(changes, ChangeSet::Sidebar { sections, .. } if listed(&sections) == [1]);
+    sync.send(Command::CloseDirect {
+        channel_id: "d1".into(),
+    });
+    wait_for!(changes, ChangeSet::Sidebar { sections, .. } if listed(&sections).is_empty());
 }
 
 /// The server moves a favorite to its category and says so only with the
