@@ -86,18 +86,21 @@ class _SendTimesSheetState extends State<_SendTimesSheet> {
             ListTile(
               minTileHeight: 52,
               contentPadding: const .symmetric(horizontal: 20),
-              title: Text('Repeat', style: text.bodyLarge),
-              trailing: Row(
-                mainAxisSize: .min,
-                spacing: 6,
+              horizontalTitleGap: 6,
+              // The value goes below its label when both do not fit.
+              title: Wrap(
+                alignment: .spaceBetween,
+                crossAxisAlignment: .center,
+                spacing: 12,
                 children: [
+                  Text('Repeat', style: text.bodyLarge),
                   Text(
                     _name(_weeks),
                     style: text.bodyMedium!.copyWith(color: colors.onSurfaceVariant),
                   ),
-                  Icon(LucideIcons.chevronRight, size: 18, color: colors.onSurfaceVariant),
                 ],
               ),
+              trailing: Icon(LucideIcons.chevronRight, size: 18, color: colors.onSurfaceVariant),
               onTap: _repeat,
             ),
           ],
