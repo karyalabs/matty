@@ -353,6 +353,12 @@ pub enum ChangeSet {
         /// Its MIME type, such as `image/png`.
         content_type: String,
     },
+    /// An outside image that could not be had: the other answer to
+    /// [`Command::LoadRemoteImage`](crate::Command::LoadRemoteImage).
+    RemoteImageMissing {
+        /// The URL asked for.
+        url: String,
+    },
     /// A profile picture, custom emoji image or team icon: the answer to
     /// [`Command::LoadPicture`](crate::Command::LoadPicture), with no
     /// image when it could not be had.

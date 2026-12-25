@@ -3035,7 +3035,7 @@ impl SseDecode for crate::api::rows::CoreEvent {
             }
             24 => {
                 let mut var_fileId = <String>::sse_decode(deserializer);
-                let mut var_bytes = <Vec<u8>>::sse_decode(deserializer);
+                let mut var_bytes = <Option<Vec<u8>>>::sse_decode(deserializer);
                 return crate::api::rows::CoreEvent::Image {
                     file_id: var_fileId,
                     bytes: var_bytes,
@@ -3500,6 +3500,18 @@ impl SseDecode for Vec<crate::api::rows::TeamTab> {
     }
 }
 
+impl SseDecode for Vec<crate::api::rows::WrittenPicture> {
+    // Codec=Sse (Serialization based), see doc to use other codecs
+    fn sse_decode(deserializer: &mut flutter_rust_bridge::for_generated::SseDeserializer) -> Self {
+        let mut len_ = <i32>::sse_decode(deserializer);
+        let mut ans_ = Vec::with_capacity(len_ as usize);
+        for idx_ in 0..len_ {
+            ans_.push(<crate::api::rows::WrittenPicture>::sse_decode(deserializer));
+        }
+        return ans_;
+    }
+}
+
 impl SseDecode for crate::api::rows::Me {
     // Codec=Sse (Serialization based), see doc to use other codecs
     fn sse_decode(deserializer: &mut flutter_rust_bridge::for_generated::SseDeserializer) -> Self {
@@ -3629,6 +3641,17 @@ impl SseDecode for Option<u32> {
     fn sse_decode(deserializer: &mut flutter_rust_bridge::for_generated::SseDeserializer) -> Self {
         if (<bool>::sse_decode(deserializer)) {
             return Some(<u32>::sse_decode(deserializer));
+        } else {
+            return None;
+        }
+    }
+}
+
+impl SseDecode for Option<Vec<u8>> {
+    // Codec=Sse (Serialization based), see doc to use other codecs
+    fn sse_decode(deserializer: &mut flutter_rust_bridge::for_generated::SseDeserializer) -> Self {
+        if (<bool>::sse_decode(deserializer)) {
+            return Some(<Vec<u8>>::sse_decode(deserializer));
         } else {
             return None;
         }
@@ -3847,6 +3870,13 @@ impl SseDecode for crate::api::rows::RichBlock {
                 return crate::api::rows::RichBlock::Table { rows: var_rows };
             }
             6 => {
+                let mut var_pictures =
+                    <Vec<crate::api::rows::WrittenPicture>>::sse_decode(deserializer);
+                return crate::api::rows::RichBlock::Pictures {
+                    pictures: var_pictures,
+                };
+            }
+            7 => {
                 return crate::api::rows::RichBlock::Rule;
             }
             _ => {
@@ -4034,6 +4064,18 @@ impl SseDecode for u8 {
 impl SseDecode for () {
     // Codec=Sse (Serialization based), see doc to use other codecs
     fn sse_decode(deserializer: &mut flutter_rust_bridge::for_generated::SseDeserializer) -> Self {}
+}
+
+impl SseDecode for crate::api::rows::WrittenPicture {
+    // Codec=Sse (Serialization based), see doc to use other codecs
+    fn sse_decode(deserializer: &mut flutter_rust_bridge::for_generated::SseDeserializer) -> Self {
+        let mut var_image = <crate::api::rows::ImageTile>::sse_decode(deserializer);
+        let mut var_url = <Option<String>>::sse_decode(deserializer);
+        return crate::api::rows::WrittenPicture {
+            image: var_image,
+            url: var_url,
+        };
+    }
 }
 
 fn pde_ffi_dispatcher_primary_impl(
@@ -5028,7 +5070,10 @@ impl flutter_rust_bridge::IntoDart for crate::api::rows::RichBlock {
             crate::api::rows::RichBlock::Table { rows } => {
                 [5.into_dart(), rows.into_into_dart().into_dart()].into_dart()
             }
-            crate::api::rows::RichBlock::Rule => [6.into_dart()].into_dart(),
+            crate::api::rows::RichBlock::Pictures { pictures } => {
+                [6.into_dart(), pictures.into_into_dart().into_dart()].into_dart()
+            }
+            crate::api::rows::RichBlock::Rule => [7.into_dart()].into_dart(),
             _ => {
                 unimplemented!("");
             }
@@ -5210,6 +5255,27 @@ impl flutter_rust_bridge::IntoDart for crate::api::rows::Transfer {
 impl flutter_rust_bridge::for_generated::IntoDartExceptPrimitive for crate::api::rows::Transfer {}
 impl flutter_rust_bridge::IntoIntoDart<crate::api::rows::Transfer> for crate::api::rows::Transfer {
     fn into_into_dart(self) -> crate::api::rows::Transfer {
+        self
+    }
+}
+// Codec=Dco (DartCObject based), see doc to use other codecs
+impl flutter_rust_bridge::IntoDart for crate::api::rows::WrittenPicture {
+    fn into_dart(self) -> flutter_rust_bridge::for_generated::DartAbi {
+        [
+            self.image.into_into_dart().into_dart(),
+            self.url.into_into_dart().into_dart(),
+        ]
+        .into_dart()
+    }
+}
+impl flutter_rust_bridge::for_generated::IntoDartExceptPrimitive
+    for crate::api::rows::WrittenPicture
+{
+}
+impl flutter_rust_bridge::IntoIntoDart<crate::api::rows::WrittenPicture>
+    for crate::api::rows::WrittenPicture
+{
+    fn into_into_dart(self) -> crate::api::rows::WrittenPicture {
         self
     }
 }
@@ -5581,7 +5647,7 @@ impl SseEncode for crate::api::rows::CoreEvent {
             crate::api::rows::CoreEvent::Image { file_id, bytes } => {
                 <i32>::sse_encode(24, serializer);
                 <String>::sse_encode(file_id, serializer);
-                <Vec<u8>>::sse_encode(bytes, serializer);
+                <Option<Vec<u8>>>::sse_encode(bytes, serializer);
             }
             crate::api::rows::CoreEvent::Upload { id, state } => {
                 <i32>::sse_encode(25, serializer);
@@ -5946,6 +6012,16 @@ impl SseEncode for Vec<crate::api::rows::TeamTab> {
     }
 }
 
+impl SseEncode for Vec<crate::api::rows::WrittenPicture> {
+    // Codec=Sse (Serialization based), see doc to use other codecs
+    fn sse_encode(self, serializer: &mut flutter_rust_bridge::for_generated::SseSerializer) {
+        <i32>::sse_encode(self.len() as _, serializer);
+        for item in self {
+            <crate::api::rows::WrittenPicture>::sse_encode(item, serializer);
+        }
+    }
+}
+
 impl SseEncode for crate::api::rows::Me {
     // Codec=Sse (Serialization based), see doc to use other codecs
     fn sse_encode(self, serializer: &mut flutter_rust_bridge::for_generated::SseSerializer) {
@@ -6054,6 +6130,16 @@ impl SseEncode for Option<u32> {
         <bool>::sse_encode(self.is_some(), serializer);
         if let Some(value) = self {
             <u32>::sse_encode(value, serializer);
+        }
+    }
+}
+
+impl SseEncode for Option<Vec<u8>> {
+    // Codec=Sse (Serialization based), see doc to use other codecs
+    fn sse_encode(self, serializer: &mut flutter_rust_bridge::for_generated::SseSerializer) {
+        <bool>::sse_encode(self.is_some(), serializer);
+        if let Some(value) = self {
+            <Vec<u8>>::sse_encode(value, serializer);
         }
     }
 }
@@ -6219,8 +6305,12 @@ impl SseEncode for crate::api::rows::RichBlock {
                 <i32>::sse_encode(5, serializer);
                 <Vec<Vec<String>>>::sse_encode(rows, serializer);
             }
-            crate::api::rows::RichBlock::Rule => {
+            crate::api::rows::RichBlock::Pictures { pictures } => {
                 <i32>::sse_encode(6, serializer);
+                <Vec<crate::api::rows::WrittenPicture>>::sse_encode(pictures, serializer);
+            }
+            crate::api::rows::RichBlock::Rule => {
+                <i32>::sse_encode(7, serializer);
             }
             _ => {
                 unimplemented!("");
@@ -6362,6 +6452,14 @@ impl SseEncode for u8 {
 impl SseEncode for () {
     // Codec=Sse (Serialization based), see doc to use other codecs
     fn sse_encode(self, serializer: &mut flutter_rust_bridge::for_generated::SseSerializer) {}
+}
+
+impl SseEncode for crate::api::rows::WrittenPicture {
+    // Codec=Sse (Serialization based), see doc to use other codecs
+    fn sse_encode(self, serializer: &mut flutter_rust_bridge::for_generated::SseSerializer) {
+        <crate::api::rows::ImageTile>::sse_encode(self.image, serializer);
+        <Option<String>>::sse_encode(self.url, serializer);
+    }
 }
 
 #[cfg(not(target_family = "wasm"))]

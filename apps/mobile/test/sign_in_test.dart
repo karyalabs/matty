@@ -484,6 +484,48 @@ void main() {
     core.dispose();
   });
 
+  testWidgets('pictures written into a message', (tester) async {
+    final opened = <String>[];
+    UrlLauncherPlatform.instance = _Launcher(opened.add);
+    await begin(tester);
+    const page = 'https://example.com/builds';
+    final [plan, badge] = [
+      for (final name in ['plan', 'badge']) '${server.address}/$name.png',
+    ];
+    server.say(
+      'bea',
+      'design',
+      'The room: ![Floor plan]($plan) It is bright. [![Build]($badge =60x40)]($page)',
+      images: {
+        plan: {'width': 400, 'height': 200},
+        badge: {'width': 120, 'height': 80},
+      },
+    );
+    await findServer(tester);
+    await signIn(tester, 'ada', 'right');
+    await waitFor(tester, () => shows('Design') && core.loaded);
+    await tester.tap(find.text('Design'));
+    await waitFor(tester, () => find.byType(AttachedImage).evaluate().length == 2);
+    expect(find.textContaining('It is bright.', findRichText: true), findsOneWidget);
+    expect(find.textContaining('![', findRichText: true), findsNothing);
+
+    // One is a link, and the other opens large.
+    await tester.tap(find.byType(AttachedImage).last);
+    await waitFor(tester, () => opened.isNotEmpty);
+    expect(opened, [page]);
+    expect(find.byType(ImageScreen), findsNothing);
+    // It is not on the server, so its name takes its place.
+    await waitFor(tester, () => shows('Floor plan'));
+    await tester.tap(find.byType(AttachedImage).first);
+    await tester.pumpAndSettle();
+    expect(find.byType(ImageScreen), findsOneWidget);
+    await tester.tap(find.text('Could not load it. Try again'));
+    await tester.pump();
+    expect(shows('Could not load it. Try again'), isFalse);
+    await waitFor(tester, () => shows('Could not load it. Try again'));
+    core.dispose();
+  });
+
   testWidgets('links lead to pages, people, channels and messages', (tester) async {
     final opened = <String>[];
     UrlLauncherPlatform.instance = _Launcher(opened.add);

@@ -3,13 +3,16 @@
 use std::sync::{Mutex, MutexGuard, PoisonError, mpsc};
 use std::time::Duration;
 
+use matty_api::models::Post;
+use matty_markdown::ImageDimensions;
 use matty_notify::MentionKeys;
 
 use crate::api::rows::{
     ActivityKind, ActivityRow, ChannelKind, ChannelRow, ClearAfter, CoreEvent, LinkPlace, LinkStep,
-    Me, PostRow, Presence, Profile, RichBlock, Transfer,
+    Me, PostRow, Presence, Profile, RichBlock, Transfer, WrittenPicture,
 };
 use crate::api::{actions, you};
+use crate::session::written_image;
 use crate::{session, text};
 
 /// There is one open workspace per process, so these tests take turns.
@@ -520,7 +523,7 @@ fn what_mentions_the_user_is_marked() {
     let groups = ["developers", "sales"].map(str::to_owned).into();
     // Each stretch marked for the user in [brackets], each link in <angles>.
     let drawn = |message: &str| -> String {
-        let blocks = text::blocks(message, &keys, &groups, &|_| false);
+        let blocks = text::blocks(message, &keys, &groups, &|_| false, &|_, _| None);
         let [RichBlock::Paragraph { spans }] = &blocks[..] else {
             panic!("one paragraph");
         };
@@ -553,6 +556,69 @@ fn what_mentions_the_user_is_marked() {
         drawn("@ada.deploy https://example.com/deploy `deploy`"),
         "<@ada.deploy> <https://example.com/deploy> deploy"
     );
+}
+
+#[test]
+fn pictures_stand_between_the_lines() {
+    // Each block in one line: text as it is, pictures as (name size link).
+    fn drawn(blocks: &[RichBlock]) -> Vec<String> {
+        blocks
+            .iter()
+            .map(|block| match block {
+                RichBlock::Paragraph { spans } | RichBlock::ListItem { spans, .. } => {
+                    spans.iter().map(|span| span.text.as_str()).collect()
+                }
+                RichBlock::Quote { blocks } => format!("> {}", drawn(blocks).join(" / ")),
+                RichBlock::Pictures { pictures } => pictures
+                    .iter()
+                    .map(|WrittenPicture { image, url }| {
+                        let link = url.as_deref().unwrap_or("-");
+                        format!("({} {}x{} {link})", image.name, image.width, image.height)
+                    })
+                    .collect(),
+                _ => "?".to_owned(),
+            })
+            .collect()
+    }
+    let post: Post = serde_json::from_value(serde_json::json!({
+        "metadata": {"images": {
+            "https://x.test/a.png": {"width": 400, "height": 200},
+            "https://x.test/b.png": {"width": 30, "height": 20},
+        }},
+    }))
+    .unwrap();
+    let blocks = |message: &str| {
+        let picture = |url: &str, asked: Option<&ImageDimensions>| written_image(url, asked, &post);
+        let keys = MentionKeys::username("ada");
+        text::blocks(message, &keys, &[].into(), &|_| false, &picture)
+    };
+    let lines = |message: &str| drawn(&blocks(message));
+    assert_eq!(
+        lines("Before ![Plan](https://x.test/a.png) after"),
+        ["Before", "(Plan 400x200 -)", "after"]
+    );
+    assert_eq!(
+        lines("![](https://x.test/a.png)\n[![CI](https://x.test/b.png)](https://x.test/ci)"),
+        ["(a.png 400x200 -)(CI 30x20 https://x.test/ci)"]
+    );
+    assert_eq!(
+        lines("- One ![Plan](https://x.test/a.png)\n\n> ![Plan](https://x.test/a.png)"),
+        ["One", "(Plan 400x200 -)", "> (Plan 400x200 -)"]
+    );
+    // In the size the message asks for.
+    assert_eq!(
+        lines("![Plan](https://x.test/a.png =100) ![Plan](https://x.test/b.png =60x50)"),
+        ["(Plan 100x50 -)(Plan 60x50 -)"]
+    );
+    // Only those the server measured, whatever the message says of their size.
+    assert_eq!(
+        lines("![Plan](https://x.test/c.png =9x9) now"),
+        ["Plan now"]
+    );
+    assert_eq!(lines("![Plan](file:///a.png =9x9)"), ["Plan"]);
+    let line = text::one_line(blocks("See ![Plan](https://x.test/a.png)"));
+    let line: String = line.iter().map(|span| span.text.as_str()).collect();
+    assert_eq!(line.trim(), "See Plan");
 }
 
 #[test]

@@ -223,6 +223,9 @@ abstract class RustLibApiImplPlatform extends BaseApiImpl<RustLibWire> {
   List<TeamTab> dco_decode_list_team_tab(dynamic raw);
 
   @protected
+  List<WrittenPicture> dco_decode_list_written_picture(dynamic raw);
+
+  @protected
   Me dco_decode_me(dynamic raw);
 
   @protected
@@ -254,6 +257,9 @@ abstract class RustLibApiImplPlatform extends BaseApiImpl<RustLibWire> {
 
   @protected
   int? dco_decode_opt_box_autoadd_u_32(dynamic raw);
+
+  @protected
+  Uint8List? dco_decode_opt_list_prim_u_8_strict(dynamic raw);
 
   @protected
   PersonRow dco_decode_person_row(dynamic raw);
@@ -305,6 +311,9 @@ abstract class RustLibApiImplPlatform extends BaseApiImpl<RustLibWire> {
 
   @protected
   void dco_decode_unit(dynamic raw);
+
+  @protected
+  WrittenPicture dco_decode_written_picture(dynamic raw);
 
   @protected
   AnyhowException sse_decode_AnyhowException(SseDeserializer deserializer);
@@ -519,6 +528,11 @@ abstract class RustLibApiImplPlatform extends BaseApiImpl<RustLibWire> {
   List<TeamTab> sse_decode_list_team_tab(SseDeserializer deserializer);
 
   @protected
+  List<WrittenPicture> sse_decode_list_written_picture(
+    SseDeserializer deserializer,
+  );
+
+  @protected
   Me sse_decode_me(SseDeserializer deserializer);
 
   @protected
@@ -558,6 +572,9 @@ abstract class RustLibApiImplPlatform extends BaseApiImpl<RustLibWire> {
 
   @protected
   int? sse_decode_opt_box_autoadd_u_32(SseDeserializer deserializer);
+
+  @protected
+  Uint8List? sse_decode_opt_list_prim_u_8_strict(SseDeserializer deserializer);
 
   @protected
   PersonRow sse_decode_person_row(SseDeserializer deserializer);
@@ -609,6 +626,9 @@ abstract class RustLibApiImplPlatform extends BaseApiImpl<RustLibWire> {
 
   @protected
   void sse_decode_unit(SseDeserializer deserializer);
+
+  @protected
+  WrittenPicture sse_decode_written_picture(SseDeserializer deserializer);
 
   @protected
   void sse_encode_AnyhowException(
@@ -893,6 +913,12 @@ abstract class RustLibApiImplPlatform extends BaseApiImpl<RustLibWire> {
   void sse_encode_list_team_tab(List<TeamTab> self, SseSerializer serializer);
 
   @protected
+  void sse_encode_list_written_picture(
+    List<WrittenPicture> self,
+    SseSerializer serializer,
+  );
+
+  @protected
   void sse_encode_me(Me self, SseSerializer serializer);
 
   @protected
@@ -947,6 +973,12 @@ abstract class RustLibApiImplPlatform extends BaseApiImpl<RustLibWire> {
   void sse_encode_opt_box_autoadd_u_32(int? self, SseSerializer serializer);
 
   @protected
+  void sse_encode_opt_list_prim_u_8_strict(
+    Uint8List? self,
+    SseSerializer serializer,
+  );
+
+  @protected
   void sse_encode_person_row(PersonRow self, SseSerializer serializer);
 
   @protected
@@ -996,6 +1028,12 @@ abstract class RustLibApiImplPlatform extends BaseApiImpl<RustLibWire> {
 
   @protected
   void sse_encode_unit(void self, SseSerializer serializer);
+
+  @protected
+  void sse_encode_written_picture(
+    WrittenPicture self,
+    SseSerializer serializer,
+  );
 }
 
 // Section: wire_class

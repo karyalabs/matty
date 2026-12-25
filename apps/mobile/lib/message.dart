@@ -228,6 +228,15 @@ class const Reaction(final ReactionChip chip, {super.key, required final String 
   }
 }
 
+/// The pictures written into a message's text.
+Iterable<ImageTile> writtenImages(List<RichBlock> blocks) => blocks.expand(
+  (block) => switch (block) {
+    RichBlock_Pictures(:final pictures) => pictures.map((picture) => picture.image),
+    RichBlock_Quote(:final blocks) => writtenImages(blocks),
+    _ => const [],
+  },
+);
+
 /// A message's text.
 class const Blocks(final List<RichBlock> blocks, {super.key}) extends StatelessWidget {
   @override
@@ -307,6 +316,25 @@ class const Blocks(final List<RichBlock> blocks, {super.key}) extends StatelessW
               ),
           ],
         ),
+      ),
+      RichBlock_Pictures(:final pictures) => Wrap(
+        spacing: 8,
+        children: [
+          for (final (index, WrittenPicture(:image, :url)) in pictures.indexed)
+            AttachedImage(
+              image,
+              onTap: () => url != null
+                  ? followLink(context, url)
+                  : Navigator.push(
+                      context,
+                      MaterialPageRoute<void>(
+                        fullscreenDialog: true,
+                        builder: (_) =>
+                            ImageScreen([for (final picture in pictures) picture.image], index),
+                      ),
+                    ),
+            ),
+        ],
       ),
       RichBlock_Rule() => const Divider(height: 12),
     };

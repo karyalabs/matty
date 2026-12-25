@@ -119,6 +119,9 @@ class MattyCore extends ChangeNotifier {
   final _images = <String, Uint8List>{};
   final _imagesAsked = <String>{};
 
+  /// The files and addresses that gave no picture.
+  final noImage = <String>{};
+
   StreamSubscription<CoreEvent>? _events;
 
   /// What is unread on the accounts that are not open, by their keys, once it
@@ -306,6 +309,7 @@ class MattyCore extends ChangeNotifier {
       kept.clear();
     }
     _imagesAsked.clear();
+    noImage.clear();
     _attached.clear();
     downloads.clear();
     _held.clear();
@@ -425,10 +429,12 @@ class MattyCore extends ChangeNotifier {
         avatars[event.userId] = event.bytes;
       case CoreEvent_CustomEmoji():
         customEmoji[event.name] = event.bytes;
-      case CoreEvent_Image(:final fileId, :final bytes) when fileId.contains('://'):
+      case CoreEvent_Image(:final fileId, bytes: null):
+        noImage.add(fileId);
+      case CoreEvent_Image(:final fileId, :final bytes?) when fileId.contains('://'):
         unawaited(_takeFromWeb(fileId, bytes));
-      case CoreEvent_Image():
-        _images[event.fileId] = event.bytes;
+      case CoreEvent_Image(:final fileId, :final bytes?):
+        _images[fileId] = bytes;
       case CoreEvent_Upload():
         for (final file in _attached.values.expand((files) => files)) {
           if (file.id == event.id) file.state = event.state;
@@ -441,8 +447,13 @@ class MattyCore extends ChangeNotifier {
   /// Keeps a picture from the web, unless opening it would take too much of the
   /// phone's memory. The server checks the pictures people upload.
   Future<void> _takeFromWeb(String url, Uint8List bytes) async {
-    if (!await fitsInMemory(bytes) || _disposed) return;
-    _images[url] = bytes;
+    final fits = await fitsInMemory(bytes);
+    if (_disposed) return;
+    if (fits) {
+      _images[url] = bytes;
+    } else {
+      noImage.add(url);
+    }
     notifyListeners();
   }
 
@@ -528,6 +539,13 @@ class MattyCore extends ChangeNotifier {
       rust.loadImage(fileId: image.fileId, animated: image.animated);
     }
     return _images[image.fileId];
+  }
+
+  /// Asks again for a picture that could not be loaded.
+  void loadAgain(ImageTile image) {
+    noImage.remove(image.fileId);
+    _imagesAsked.remove(image.fileId);
+    notifyListeners();
   }
 
   /// What is attached to the message being written in a channel, or to the

@@ -3,10 +3,10 @@
 use std::collections::{HashMap, HashSet};
 use std::sync::OnceLock;
 
-use matty_markdown::{Block, Inline};
+use matty_markdown::{Block, ImageDimensions, Inline};
 use matty_notify::MentionKeys;
 
-use crate::api::rows::{EmojiChoice, RichBlock, Span};
+use crate::api::rows::{EmojiChoice, ImageTile, RichBlock, Span, WrittenPicture};
 
 /// The desktop app's own list. `E` lines are emoji: group, character, names,
 /// words. `T` lines are their skin tones.
@@ -50,13 +50,17 @@ pub fn emoji(name: &str) -> Option<&'static str> {
 
 /// Parses `message`, marking what mentions the user by `keys`. `groups` are the
 /// names of all groups in lowercase, and `is_custom` knows the server's own
-/// emoji.
+/// emoji. `picture` finds the one at an address, for the size the message asks
+/// for; without one its description shows.
 pub fn blocks(
     message: &str,
     keys: &MentionKeys,
     groups: &HashSet<String>,
     is_custom: &dyn Fn(&str) -> bool,
+    picture: &dyn Fn(&str, Option<&ImageDimensions>) -> Option<ImageTile>,
 ) -> Vec<RichBlock> {
+    let (message, sizes) = matty_markdown::image_dimensions(message);
+    let message = message.as_str();
     let is_emoji = |name: &str| emoji(name).is_some() || is_custom(name);
     let marks: Vec<String> = keys.marks().cloned().collect();
     let document = if marks.is_empty() {
@@ -68,7 +72,12 @@ pub fn blocks(
         matty_markdown::parse_with(&source, &is_emoji)
     };
     let mut blocks = Vec::new();
-    Reader { keys, groups }.push_blocks(&document.blocks, 0, &mut blocks);
+    let reader = Reader {
+        keys,
+        groups,
+        picture: &|url| picture(url, sizes.iter().find(|size| size.url == url)),
+    };
+    reader.push_blocks(&document.blocks, 0, &mut blocks);
     blocks
 }
 
@@ -90,6 +99,13 @@ pub fn one_line(blocks: Vec<RichBlock>) -> Vec<Span> {
                 text: rows.concat().join(" "),
                 ..Span::default()
             }],
+            RichBlock::Pictures { pictures } => pictures
+                .into_iter()
+                .map(|picture| Span {
+                    text: format!("{} ", picture.image.name),
+                    ..Span::default()
+                })
+                .collect(),
             RichBlock::Rule => continue,
         };
         if !line.is_empty() && !spans.is_empty() {
@@ -110,15 +126,14 @@ pub fn one_line(blocks: Vec<RichBlock>) -> Vec<Span> {
 struct Reader<'a> {
     keys: &'a MentionKeys,
     groups: &'a HashSet<String>,
+    picture: &'a dyn Fn(&str) -> Option<ImageTile>,
 }
 
 impl Reader<'_> {
     fn push_blocks(&self, from: &[Block], depth: i32, out: &mut Vec<RichBlock>) {
         for block in from {
             match block {
-                Block::Paragraph(inlines) => out.push(RichBlock::Paragraph {
-                    spans: self.spans(inlines),
-                }),
+                Block::Paragraph(inlines) => self.push_paragraph(inlines, out),
                 Block::Heading { level, content } => out.push(RichBlock::Heading {
                     level: i32::from(*level),
                     spans: self.spans(content),
@@ -141,16 +156,24 @@ impl Reader<'_> {
                             (None, None) => "•".to_owned(),
                         };
                         let mut rest = item.blocks.as_slice();
-                        let mut spans = Vec::new();
+                        let mut blocks = Vec::new();
                         if let Some((Block::Paragraph(inlines), tail)) = rest.split_first() {
-                            spans = self.spans(inlines);
+                            self.push_paragraph(inlines, &mut blocks);
                             rest = tail;
                         }
+                        // Its first line goes next to the marker, and its
+                        // pictures under that.
+                        let first = blocks.first_mut().and_then(|block| match block {
+                            RichBlock::Paragraph { spans } => Some(std::mem::take(spans)),
+                            _ => None,
+                        });
+                        let written = usize::from(first.is_some());
                         out.push(RichBlock::ListItem {
                             depth,
                             marker,
-                            spans,
+                            spans: first.unwrap_or_default(),
                         });
+                        out.extend(blocks.into_iter().skip(written));
                         self.push_blocks(rest, depth + 1, out);
                     }
                 }
@@ -172,6 +195,71 @@ impl Reader<'_> {
                 }
                 Block::ThematicBreak => out.push(RichBlock::Rule),
             }
+        }
+    }
+
+    /// A paragraph, and the pictures in it between its lines.
+    fn push_paragraph(&self, inlines: &[Inline], out: &mut Vec<RichBlock>) {
+        let mut text = Vec::new();
+        let mut pictures = Vec::new();
+        for inline in inlines {
+            if let Some(picture) = self.written_picture(inline) {
+                self.push_text(&mut text, out);
+                pictures.push(picture);
+                continue;
+            }
+            // What only keeps two pictures apart is not a line of its own.
+            if text.is_empty() && is_blank(inline) {
+                continue;
+            }
+            if !pictures.is_empty() {
+                let pictures = std::mem::take(&mut pictures);
+                out.push(RichBlock::Pictures { pictures });
+            }
+            text.push(inline.clone());
+        }
+        self.push_text(&mut text, out);
+        if !pictures.is_empty() {
+            out.push(RichBlock::Pictures { pictures });
+        }
+    }
+
+    fn push_text(&self, text: &mut Vec<Inline>, out: &mut Vec<RichBlock>) {
+        while text.last().is_some_and(is_blank) {
+            text.pop();
+        }
+        if let Some(Inline::Text(first)) = text.first_mut() {
+            *first = first.trim_start().to_owned();
+        }
+        if let Some(Inline::Text(last)) = text.last_mut() {
+            *last = last.trim_end().to_owned();
+        }
+        if !text.is_empty() {
+            out.push(RichBlock::Paragraph {
+                spans: self.spans(text),
+            });
+            text.clear();
+        }
+    }
+
+    /// The picture `inline` is, by itself or as a link.
+    fn written_picture(&self, inline: &Inline) -> Option<WrittenPicture> {
+        match inline {
+            Inline::Image { url, alt, .. } if !url.starts_with("emoji:") => {
+                let mut image = (self.picture)(url)?;
+                if !alt.is_empty() {
+                    image.name.clone_from(alt);
+                }
+                Some(WrittenPicture { image, url: None })
+            }
+            Inline::Link { url, children, .. } => match children.as_slice() {
+                [only @ Inline::Image { .. }] => Some(WrittenPicture {
+                    url: openable(url),
+                    ..self.written_picture(only)?
+                }),
+                _ => None,
+            },
+            _ => None,
         }
     }
 
@@ -251,6 +339,15 @@ impl Reader<'_> {
             }
             out.push(s);
         }
+    }
+}
+
+/// Whether `inline` is only space.
+fn is_blank(inline: &Inline) -> bool {
+    match inline {
+        Inline::Text(text) => text.trim().is_empty(),
+        Inline::SoftBreak | Inline::HardBreak => true,
+        _ => false,
     }
 }
 

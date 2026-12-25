@@ -432,7 +432,10 @@ class const AttachedImage(final ImageTile image, {super.key, required final Void
     extends StatelessWidget {
   @override
   Widget build(BuildContext context) {
-    final bytes = Core.of(context).image(image);
+    final core = Core.of(context);
+    final bytes = core.image(image);
+    final text = TextTheme.of(context);
+    final colors = ColorScheme.of(context);
     final known = image.width > 0 && image.height > 0;
     return Padding(
       padding: const .only(top: 8, bottom: 4),
@@ -444,26 +447,42 @@ class const AttachedImage(final ImageTile image, {super.key, required final Void
         ),
         child: AspectRatio(
           aspectRatio: known ? (image.width / image.height).clamp(.5, 4) : 4 / 3,
-          child: ClipRSuperellipse(
-            borderRadius: const .all(.circular(12)),
-            child: ColoredBox(
-              color: ColorScheme.of(context).surfaceContainer,
-              child: bytes == null
-                  ? null
-                  : Semantics(
-                      button: true,
-                      image: true,
-                      label: image.name,
-                      child: GestureDetector(
-                        onTap: onTap,
-                        child: Image(
+          child: Semantics(
+            container: true,
+            excludeSemantics: true,
+            onTap: onTap,
+            button: true,
+            image: true,
+            label: image.name,
+            child: GestureDetector(
+              onTap: onTap,
+              child: ClipRSuperellipse(
+                borderRadius: const .all(.circular(12)),
+                child: ColoredBox(
+                  color: colors.surfaceContainer,
+                  child: bytes == null
+                      ? !core.noImage.contains(image.fileId)
+                            ? null
+                            : Center(
+                                child: Padding(
+                                  padding: const .symmetric(horizontal: 8),
+                                  child: Text(
+                                    image.name,
+                                    maxLines: 1,
+                                    overflow: .ellipsis,
+                                    style: text.bodySmall!.copyWith(color: colors.onSurfaceVariant),
+                                  ),
+                                ),
+                              )
+                      : Image(
                           image: inMessage(bytes),
-                          fit: .cover,
+                          // A very wide one shows whole, such as a chart.
+                          fit: image.width > image.height * 4 ? .contain : .cover,
                           excludeFromSemantics: true,
                           errorBuilder: (_, _, _) => const SizedBox.shrink(),
                         ),
-                      ),
-                    ),
+                ),
+              ),
             ),
           ),
         ),
@@ -557,6 +576,11 @@ class _ImageScreenState extends State<ImageScreen> {
                 setState(() => _zoomed = _zooms[page].value.getMaxScaleOnAxis() > 1.01),
             child: Center(
               child: switch (core.image(widget.images[page])) {
+                null when core.noImage.contains(widget.images[page].fileId) => TextButton(
+                  onPressed: () => core.loadAgain(widget.images[page]),
+                  style: TextButton.styleFrom(foregroundColor: Colors.white),
+                  child: const Text('Could not load it. Try again'),
+                ),
                 null => const _Progress(0, label: 'Loading'),
                 final bytes => Image.memory(
                   bytes,

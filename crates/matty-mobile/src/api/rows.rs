@@ -188,8 +188,8 @@ pub enum CoreEvent {
     Image {
         /// The file's id.
         file_id: String,
-        /// The image file.
-        bytes: Vec<u8>,
+        /// The image file. Null when it could not be loaded.
+        bytes: Option<Vec<u8>>,
     },
     /// Where a file `upload` was given is.
     Upload {
@@ -582,8 +582,22 @@ pub enum RichBlock {
         /// Rows of cells; the first row is the header.
         rows: Vec<Vec<String>>,
     },
+    /// Pictures on the web, next to each other in the text.
+    Pictures {
+        /// Each of them.
+        pictures: Vec<WrittenPicture>,
+    },
     /// A horizontal line.
     Rule,
+}
+
+/// A picture written into a message.
+#[derive(Clone, Debug)]
+pub struct WrittenPicture {
+    /// The picture, named by its description.
+    pub image: ImageTile,
+    /// What `follow_link` takes, when the picture is a link.
+    pub url: Option<String>,
 }
 
 /// A run of text in one style.

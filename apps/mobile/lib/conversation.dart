@@ -79,6 +79,7 @@ Future<void> openConversation(
     final files = [
       for (final post in first) ...[
         ...post.images,
+        ...writtenImages(post.blocks),
         ?switch (post.preview) {
           Preview_Page(:final image) => image,
           Preview_Picture(:final image) => image,

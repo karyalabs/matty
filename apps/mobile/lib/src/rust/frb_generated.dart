@@ -2903,7 +2903,7 @@ class RustLibApiImpl extends RustLibApiImplPlatform implements RustLibApi {
       case 24:
         return CoreEvent_Image(
           fileId: dco_decode_String(raw[1]),
-          bytes: dco_decode_list_prim_u_8_strict(raw[2]),
+          bytes: dco_decode_opt_list_prim_u_8_strict(raw[2]),
         );
       case 25:
         return CoreEvent_Upload(
@@ -3193,6 +3193,12 @@ class RustLibApiImpl extends RustLibApiImplPlatform implements RustLibApi {
   }
 
   @protected
+  List<WrittenPicture> dco_decode_list_written_picture(dynamic raw) {
+    // Codec=Dco (DartCObject based), see doc to use other codecs
+    return (raw as List<dynamic>).map(dco_decode_written_picture).toList();
+  }
+
+  @protected
   Me dco_decode_me(dynamic raw) {
     // Codec=Dco (DartCObject based), see doc to use other codecs
     final arr = raw as List<dynamic>;
@@ -3274,6 +3280,12 @@ class RustLibApiImpl extends RustLibApiImplPlatform implements RustLibApi {
   int? dco_decode_opt_box_autoadd_u_32(dynamic raw) {
     // Codec=Dco (DartCObject based), see doc to use other codecs
     return raw == null ? null : dco_decode_box_autoadd_u_32(raw);
+  }
+
+  @protected
+  Uint8List? dco_decode_opt_list_prim_u_8_strict(dynamic raw) {
+    // Codec=Dco (DartCObject based), see doc to use other codecs
+    return raw == null ? null : dco_decode_list_prim_u_8_strict(raw);
   }
 
   @protected
@@ -3417,6 +3429,10 @@ class RustLibApiImpl extends RustLibApiImplPlatform implements RustLibApi {
       case 5:
         return RichBlock_Table(rows: dco_decode_list_list_String(raw[1]));
       case 6:
+        return RichBlock_Pictures(
+          pictures: dco_decode_list_written_picture(raw[1]),
+        );
+      case 7:
         return RichBlock_Rule();
       default:
         throw Exception("unreachable");
@@ -3550,6 +3566,18 @@ class RustLibApiImpl extends RustLibApiImplPlatform implements RustLibApi {
   void dco_decode_unit(dynamic raw) {
     // Codec=Dco (DartCObject based), see doc to use other codecs
     return;
+  }
+
+  @protected
+  WrittenPicture dco_decode_written_picture(dynamic raw) {
+    // Codec=Dco (DartCObject based), see doc to use other codecs
+    final arr = raw as List<dynamic>;
+    if (arr.length != 2)
+      throw Exception('unexpected arr length: expect 2 but see ${arr.length}');
+    return WrittenPicture(
+      image: dco_decode_image_tile(arr[0]),
+      url: dco_decode_opt_String(arr[1]),
+    );
   }
 
   @protected
@@ -4009,7 +4037,7 @@ class RustLibApiImpl extends RustLibApiImplPlatform implements RustLibApi {
         return CoreEvent_CustomEmoji(name: var_name, bytes: var_bytes);
       case 24:
         var var_fileId = sse_decode_String(deserializer);
-        var var_bytes = sse_decode_list_prim_u_8_strict(deserializer);
+        var var_bytes = sse_decode_opt_list_prim_u_8_strict(deserializer);
         return CoreEvent_Image(fileId: var_fileId, bytes: var_bytes);
       case 25:
         var var_id = sse_decode_String(deserializer);
@@ -4427,6 +4455,20 @@ class RustLibApiImpl extends RustLibApiImplPlatform implements RustLibApi {
   }
 
   @protected
+  List<WrittenPicture> sse_decode_list_written_picture(
+    SseDeserializer deserializer,
+  ) {
+    // Codec=Sse (Serialization based), see doc to use other codecs
+
+    var len_ = sse_decode_i_32(deserializer);
+    var ans_ = <WrittenPicture>[];
+    for (var idx_ = 0; idx_ < len_; ++idx_) {
+      ans_.add(sse_decode_written_picture(deserializer));
+    }
+    return ans_;
+  }
+
+  @protected
   Me sse_decode_me(SseDeserializer deserializer) {
     // Codec=Sse (Serialization based), see doc to use other codecs
     var var_id = sse_decode_String(deserializer);
@@ -4559,6 +4601,17 @@ class RustLibApiImpl extends RustLibApiImplPlatform implements RustLibApi {
 
     if (sse_decode_bool(deserializer)) {
       return (sse_decode_box_autoadd_u_32(deserializer));
+    } else {
+      return null;
+    }
+  }
+
+  @protected
+  Uint8List? sse_decode_opt_list_prim_u_8_strict(SseDeserializer deserializer) {
+    // Codec=Sse (Serialization based), see doc to use other codecs
+
+    if (sse_decode_bool(deserializer)) {
+      return (sse_decode_list_prim_u_8_strict(deserializer));
     } else {
       return null;
     }
@@ -4750,6 +4803,9 @@ class RustLibApiImpl extends RustLibApiImplPlatform implements RustLibApi {
         var var_rows = sse_decode_list_list_String(deserializer);
         return RichBlock_Table(rows: var_rows);
       case 6:
+        var var_pictures = sse_decode_list_written_picture(deserializer);
+        return RichBlock_Pictures(pictures: var_pictures);
+      case 7:
         return RichBlock_Rule();
       default:
         throw UnimplementedError('');
@@ -4906,6 +4962,14 @@ class RustLibApiImpl extends RustLibApiImplPlatform implements RustLibApi {
   @protected
   void sse_decode_unit(SseDeserializer deserializer) {
     // Codec=Sse (Serialization based), see doc to use other codecs
+  }
+
+  @protected
+  WrittenPicture sse_decode_written_picture(SseDeserializer deserializer) {
+    // Codec=Sse (Serialization based), see doc to use other codecs
+    var var_image = sse_decode_image_tile(deserializer);
+    var var_url = sse_decode_opt_String(deserializer);
+    return WrittenPicture(image: var_image, url: var_url);
   }
 
   @protected
@@ -5351,7 +5415,7 @@ class RustLibApiImpl extends RustLibApiImplPlatform implements RustLibApi {
       case CoreEvent_Image(fileId: final fileId, bytes: final bytes):
         sse_encode_i_32(24, serializer);
         sse_encode_String(fileId, serializer);
-        sse_encode_list_prim_u_8_strict(bytes, serializer);
+        sse_encode_opt_list_prim_u_8_strict(bytes, serializer);
       case CoreEvent_Upload(id: final id, state: final state):
         sse_encode_i_32(25, serializer);
         sse_encode_String(id, serializer);
@@ -5707,6 +5771,18 @@ class RustLibApiImpl extends RustLibApiImplPlatform implements RustLibApi {
   }
 
   @protected
+  void sse_encode_list_written_picture(
+    List<WrittenPicture> self,
+    SseSerializer serializer,
+  ) {
+    // Codec=Sse (Serialization based), see doc to use other codecs
+    sse_encode_i_32(self.length, serializer);
+    for (final item in self) {
+      sse_encode_written_picture(item, serializer);
+    }
+  }
+
+  @protected
   void sse_encode_me(Me self, SseSerializer serializer) {
     // Codec=Sse (Serialization based), see doc to use other codecs
     sse_encode_String(self.id, serializer);
@@ -5834,6 +5910,19 @@ class RustLibApiImpl extends RustLibApiImplPlatform implements RustLibApi {
     sse_encode_bool(self != null, serializer);
     if (self != null) {
       sse_encode_box_autoadd_u_32(self, serializer);
+    }
+  }
+
+  @protected
+  void sse_encode_opt_list_prim_u_8_strict(
+    Uint8List? self,
+    SseSerializer serializer,
+  ) {
+    // Codec=Sse (Serialization based), see doc to use other codecs
+
+    sse_encode_bool(self != null, serializer);
+    if (self != null) {
+      sse_encode_list_prim_u_8_strict(self, serializer);
     }
   }
 
@@ -5969,8 +6058,11 @@ class RustLibApiImpl extends RustLibApiImplPlatform implements RustLibApi {
       case RichBlock_Table(rows: final rows):
         sse_encode_i_32(5, serializer);
         sse_encode_list_list_String(rows, serializer);
-      case RichBlock_Rule():
+      case RichBlock_Pictures(pictures: final pictures):
         sse_encode_i_32(6, serializer);
+        sse_encode_list_written_picture(pictures, serializer);
+      case RichBlock_Rule():
+        sse_encode_i_32(7, serializer);
     }
   }
 
@@ -6080,5 +6172,15 @@ class RustLibApiImpl extends RustLibApiImplPlatform implements RustLibApi {
   @protected
   void sse_encode_unit(void self, SseSerializer serializer) {
     // Codec=Sse (Serialization based), see doc to use other codecs
+  }
+
+  @protected
+  void sse_encode_written_picture(
+    WrittenPicture self,
+    SseSerializer serializer,
+  ) {
+    // Codec=Sse (Serialization based), see doc to use other codecs
+    sse_encode_image_tile(self.image, serializer);
+    sse_encode_opt_String(self.url, serializer);
   }
 }

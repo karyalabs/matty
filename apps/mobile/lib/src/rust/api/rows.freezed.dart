@@ -195,7 +195,7 @@ return download(_that);case _:
 /// }
 /// ```
 
-@optionalTypeArgs TResult maybeWhen<TResult extends Object?>({TResult Function( String channelId,  ChannelAbout about)?  about,TResult Function( String channelId,  List<ActivityRow> rows)?  pinned,TResult Function( String channelId,  List<FoundFile> rows)?  files,TResult Function( Me me,  List<TeamTab> teams,  String teamId,  List<ChannelSection> sections,  List<ChannelRow> messages)?  home,TResult Function( bool online,  bool loaded)?  connection,TResult Function( bool expired)?  signedOut,TResult Function( String id,  List<PostRow> posts,  bool atEnd)?  channel,TResult Function( String channelId)?  notShown,TResult Function( String postId,  String rootId)?  inThread,TResult Function( String url,  LinkPlace place)?  linked,TResult Function( String terms,  List<ActivityRow> rows,  List<FoundFile> files,  bool more,  String? problem)?  found,TResult Function( List<ActivityRow> rows)?  saved,TResult Function( String rootId,  List<PostRow> posts)?  thread,TResult Function( List<ActivityRow> rows,  int mentions,  int threads)?  activity,TResult Function( List<DraftRow> rows)?  drafts,TResult Function( List<PersonRow> rows)?  people,TResult Function( List<OpenChannel> rows)?  directory,TResult Function( String channelId,  List<PersonRow> rows)?  members,TResult Function( String channelId,  List<PersonRow> rows)?  addable,TResult Function( ChannelRow channel)?  opened,TResult Function( String channelId,  String rootId,  String userId,  String name,  bool typing)?  typing,TResult Function( String message)?  failed,TResult Function( String userId,  Uint8List bytes)?  avatar,TResult Function( String name,  Uint8List bytes)?  customEmoji,TResult Function( String fileId,  Uint8List bytes)?  image,TResult Function( String id,  Transfer state)?  upload,TResult Function( String fileId,  Transfer state)?  download,required TResult orElse(),}) {final _that = this;
+@optionalTypeArgs TResult maybeWhen<TResult extends Object?>({TResult Function( String channelId,  ChannelAbout about)?  about,TResult Function( String channelId,  List<ActivityRow> rows)?  pinned,TResult Function( String channelId,  List<FoundFile> rows)?  files,TResult Function( Me me,  List<TeamTab> teams,  String teamId,  List<ChannelSection> sections,  List<ChannelRow> messages)?  home,TResult Function( bool online,  bool loaded)?  connection,TResult Function( bool expired)?  signedOut,TResult Function( String id,  List<PostRow> posts,  bool atEnd)?  channel,TResult Function( String channelId)?  notShown,TResult Function( String postId,  String rootId)?  inThread,TResult Function( String url,  LinkPlace place)?  linked,TResult Function( String terms,  List<ActivityRow> rows,  List<FoundFile> files,  bool more,  String? problem)?  found,TResult Function( List<ActivityRow> rows)?  saved,TResult Function( String rootId,  List<PostRow> posts)?  thread,TResult Function( List<ActivityRow> rows,  int mentions,  int threads)?  activity,TResult Function( List<DraftRow> rows)?  drafts,TResult Function( List<PersonRow> rows)?  people,TResult Function( List<OpenChannel> rows)?  directory,TResult Function( String channelId,  List<PersonRow> rows)?  members,TResult Function( String channelId,  List<PersonRow> rows)?  addable,TResult Function( ChannelRow channel)?  opened,TResult Function( String channelId,  String rootId,  String userId,  String name,  bool typing)?  typing,TResult Function( String message)?  failed,TResult Function( String userId,  Uint8List bytes)?  avatar,TResult Function( String name,  Uint8List bytes)?  customEmoji,TResult Function( String fileId,  Uint8List? bytes)?  image,TResult Function( String id,  Transfer state)?  upload,TResult Function( String fileId,  Transfer state)?  download,required TResult orElse(),}) {final _that = this;
 switch (_that) {
 case CoreEvent_About() when about != null:
 return about(_that.channelId,_that.about);case CoreEvent_Pinned() when pinned != null:
@@ -242,7 +242,7 @@ return download(_that.fileId,_that.state);case _:
 /// }
 /// ```
 
-@optionalTypeArgs TResult when<TResult extends Object?>({required TResult Function( String channelId,  ChannelAbout about)  about,required TResult Function( String channelId,  List<ActivityRow> rows)  pinned,required TResult Function( String channelId,  List<FoundFile> rows)  files,required TResult Function( Me me,  List<TeamTab> teams,  String teamId,  List<ChannelSection> sections,  List<ChannelRow> messages)  home,required TResult Function( bool online,  bool loaded)  connection,required TResult Function( bool expired)  signedOut,required TResult Function( String id,  List<PostRow> posts,  bool atEnd)  channel,required TResult Function( String channelId)  notShown,required TResult Function( String postId,  String rootId)  inThread,required TResult Function( String url,  LinkPlace place)  linked,required TResult Function( String terms,  List<ActivityRow> rows,  List<FoundFile> files,  bool more,  String? problem)  found,required TResult Function( List<ActivityRow> rows)  saved,required TResult Function( String rootId,  List<PostRow> posts)  thread,required TResult Function( List<ActivityRow> rows,  int mentions,  int threads)  activity,required TResult Function( List<DraftRow> rows)  drafts,required TResult Function( List<PersonRow> rows)  people,required TResult Function( List<OpenChannel> rows)  directory,required TResult Function( String channelId,  List<PersonRow> rows)  members,required TResult Function( String channelId,  List<PersonRow> rows)  addable,required TResult Function( ChannelRow channel)  opened,required TResult Function( String channelId,  String rootId,  String userId,  String name,  bool typing)  typing,required TResult Function( String message)  failed,required TResult Function( String userId,  Uint8List bytes)  avatar,required TResult Function( String name,  Uint8List bytes)  customEmoji,required TResult Function( String fileId,  Uint8List bytes)  image,required TResult Function( String id,  Transfer state)  upload,required TResult Function( String fileId,  Transfer state)  download,}) {final _that = this;
+@optionalTypeArgs TResult when<TResult extends Object?>({required TResult Function( String channelId,  ChannelAbout about)  about,required TResult Function( String channelId,  List<ActivityRow> rows)  pinned,required TResult Function( String channelId,  List<FoundFile> rows)  files,required TResult Function( Me me,  List<TeamTab> teams,  String teamId,  List<ChannelSection> sections,  List<ChannelRow> messages)  home,required TResult Function( bool online,  bool loaded)  connection,required TResult Function( bool expired)  signedOut,required TResult Function( String id,  List<PostRow> posts,  bool atEnd)  channel,required TResult Function( String channelId)  notShown,required TResult Function( String postId,  String rootId)  inThread,required TResult Function( String url,  LinkPlace place)  linked,required TResult Function( String terms,  List<ActivityRow> rows,  List<FoundFile> files,  bool more,  String? problem)  found,required TResult Function( List<ActivityRow> rows)  saved,required TResult Function( String rootId,  List<PostRow> posts)  thread,required TResult Function( List<ActivityRow> rows,  int mentions,  int threads)  activity,required TResult Function( List<DraftRow> rows)  drafts,required TResult Function( List<PersonRow> rows)  people,required TResult Function( List<OpenChannel> rows)  directory,required TResult Function( String channelId,  List<PersonRow> rows)  members,required TResult Function( String channelId,  List<PersonRow> rows)  addable,required TResult Function( ChannelRow channel)  opened,required TResult Function( String channelId,  String rootId,  String userId,  String name,  bool typing)  typing,required TResult Function( String message)  failed,required TResult Function( String userId,  Uint8List bytes)  avatar,required TResult Function( String name,  Uint8List bytes)  customEmoji,required TResult Function( String fileId,  Uint8List? bytes)  image,required TResult Function( String id,  Transfer state)  upload,required TResult Function( String fileId,  Transfer state)  download,}) {final _that = this;
 switch (_that) {
 case CoreEvent_About():
 return about(_that.channelId,_that.about);case CoreEvent_Pinned():
@@ -285,7 +285,7 @@ return download(_that.fileId,_that.state);}
 /// }
 /// ```
 
-@optionalTypeArgs TResult? whenOrNull<TResult extends Object?>({TResult? Function( String channelId,  ChannelAbout about)?  about,TResult? Function( String channelId,  List<ActivityRow> rows)?  pinned,TResult? Function( String channelId,  List<FoundFile> rows)?  files,TResult? Function( Me me,  List<TeamTab> teams,  String teamId,  List<ChannelSection> sections,  List<ChannelRow> messages)?  home,TResult? Function( bool online,  bool loaded)?  connection,TResult? Function( bool expired)?  signedOut,TResult? Function( String id,  List<PostRow> posts,  bool atEnd)?  channel,TResult? Function( String channelId)?  notShown,TResult? Function( String postId,  String rootId)?  inThread,TResult? Function( String url,  LinkPlace place)?  linked,TResult? Function( String terms,  List<ActivityRow> rows,  List<FoundFile> files,  bool more,  String? problem)?  found,TResult? Function( List<ActivityRow> rows)?  saved,TResult? Function( String rootId,  List<PostRow> posts)?  thread,TResult? Function( List<ActivityRow> rows,  int mentions,  int threads)?  activity,TResult? Function( List<DraftRow> rows)?  drafts,TResult? Function( List<PersonRow> rows)?  people,TResult? Function( List<OpenChannel> rows)?  directory,TResult? Function( String channelId,  List<PersonRow> rows)?  members,TResult? Function( String channelId,  List<PersonRow> rows)?  addable,TResult? Function( ChannelRow channel)?  opened,TResult? Function( String channelId,  String rootId,  String userId,  String name,  bool typing)?  typing,TResult? Function( String message)?  failed,TResult? Function( String userId,  Uint8List bytes)?  avatar,TResult? Function( String name,  Uint8List bytes)?  customEmoji,TResult? Function( String fileId,  Uint8List bytes)?  image,TResult? Function( String id,  Transfer state)?  upload,TResult? Function( String fileId,  Transfer state)?  download,}) {final _that = this;
+@optionalTypeArgs TResult? whenOrNull<TResult extends Object?>({TResult? Function( String channelId,  ChannelAbout about)?  about,TResult? Function( String channelId,  List<ActivityRow> rows)?  pinned,TResult? Function( String channelId,  List<FoundFile> rows)?  files,TResult? Function( Me me,  List<TeamTab> teams,  String teamId,  List<ChannelSection> sections,  List<ChannelRow> messages)?  home,TResult? Function( bool online,  bool loaded)?  connection,TResult? Function( bool expired)?  signedOut,TResult? Function( String id,  List<PostRow> posts,  bool atEnd)?  channel,TResult? Function( String channelId)?  notShown,TResult? Function( String postId,  String rootId)?  inThread,TResult? Function( String url,  LinkPlace place)?  linked,TResult? Function( String terms,  List<ActivityRow> rows,  List<FoundFile> files,  bool more,  String? problem)?  found,TResult? Function( List<ActivityRow> rows)?  saved,TResult? Function( String rootId,  List<PostRow> posts)?  thread,TResult? Function( List<ActivityRow> rows,  int mentions,  int threads)?  activity,TResult? Function( List<DraftRow> rows)?  drafts,TResult? Function( List<PersonRow> rows)?  people,TResult? Function( List<OpenChannel> rows)?  directory,TResult? Function( String channelId,  List<PersonRow> rows)?  members,TResult? Function( String channelId,  List<PersonRow> rows)?  addable,TResult? Function( ChannelRow channel)?  opened,TResult? Function( String channelId,  String rootId,  String userId,  String name,  bool typing)?  typing,TResult? Function( String message)?  failed,TResult? Function( String userId,  Uint8List bytes)?  avatar,TResult? Function( String name,  Uint8List bytes)?  customEmoji,TResult? Function( String fileId,  Uint8List? bytes)?  image,TResult? Function( String id,  Transfer state)?  upload,TResult? Function( String fileId,  Transfer state)?  download,}) {final _that = this;
 switch (_that) {
 case CoreEvent_About() when about != null:
 return about(_that.channelId,_that.about);case CoreEvent_Pinned() when pinned != null:
@@ -2187,13 +2187,13 @@ as Uint8List,
 
 
 class CoreEvent_Image extends CoreEvent {
-  const CoreEvent_Image({required this.fileId, required this.bytes}): super._();
+  const CoreEvent_Image({required this.fileId, this.bytes}): super._();
   
 
 /// The file's id.
  final  String fileId;
-/// The image file.
- final  Uint8List bytes;
+/// The image file. Null when it could not be loaded.
+ final  Uint8List? bytes;
 
 /// Create a copy of CoreEvent
 /// with the given fields replaced by the non-null parameter values.
@@ -2227,7 +2227,7 @@ abstract mixin class $CoreEvent_ImageCopyWith<$Res> implements $CoreEventCopyWit
   factory $CoreEvent_ImageCopyWith(CoreEvent_Image value, $Res Function(CoreEvent_Image) _then) = _$CoreEvent_ImageCopyWithImpl;
 @useResult
 $Res call({
- String fileId, Uint8List bytes
+ String fileId, Uint8List? bytes
 });
 
 
@@ -2244,11 +2244,11 @@ class _$CoreEvent_ImageCopyWithImpl<$Res>
 
 /// Create a copy of CoreEvent
 /// with the given fields replaced by the non-null parameter values.
-@pragma('vm:prefer-inline') $Res call({Object? fileId = null,Object? bytes = null,}) {
+@pragma('vm:prefer-inline') $Res call({Object? fileId = null,Object? bytes = freezed,}) {
   return _then(CoreEvent_Image(
 fileId: null == fileId ? _self.fileId : fileId // ignore: cast_nullable_to_non_nullable
-as String,bytes: null == bytes ? _self.bytes : bytes // ignore: cast_nullable_to_non_nullable
-as Uint8List,
+as String,bytes: freezed == bytes ? _self.bytes : bytes // ignore: cast_nullable_to_non_nullable
+as Uint8List?,
   ));
 }
 
@@ -3659,7 +3659,7 @@ extension RichBlockPatterns on RichBlock {
 /// }
 /// ```
 
-@optionalTypeArgs TResult maybeMap<TResult extends Object?>({TResult Function( RichBlock_Paragraph value)?  paragraph,TResult Function( RichBlock_Heading value)?  heading,TResult Function( RichBlock_Code value)?  code,TResult Function( RichBlock_Quote value)?  quote,TResult Function( RichBlock_ListItem value)?  listItem,TResult Function( RichBlock_Table value)?  table,TResult Function( RichBlock_Rule value)?  rule,required TResult orElse(),}){
+@optionalTypeArgs TResult maybeMap<TResult extends Object?>({TResult Function( RichBlock_Paragraph value)?  paragraph,TResult Function( RichBlock_Heading value)?  heading,TResult Function( RichBlock_Code value)?  code,TResult Function( RichBlock_Quote value)?  quote,TResult Function( RichBlock_ListItem value)?  listItem,TResult Function( RichBlock_Table value)?  table,TResult Function( RichBlock_Pictures value)?  pictures,TResult Function( RichBlock_Rule value)?  rule,required TResult orElse(),}){
 final _that = this;
 switch (_that) {
 case RichBlock_Paragraph() when paragraph != null:
@@ -3668,7 +3668,8 @@ return heading(_that);case RichBlock_Code() when code != null:
 return code(_that);case RichBlock_Quote() when quote != null:
 return quote(_that);case RichBlock_ListItem() when listItem != null:
 return listItem(_that);case RichBlock_Table() when table != null:
-return table(_that);case RichBlock_Rule() when rule != null:
+return table(_that);case RichBlock_Pictures() when pictures != null:
+return pictures(_that);case RichBlock_Rule() when rule != null:
 return rule(_that);case _:
   return orElse();
 
@@ -3687,7 +3688,7 @@ return rule(_that);case _:
 /// }
 /// ```
 
-@optionalTypeArgs TResult map<TResult extends Object?>({required TResult Function( RichBlock_Paragraph value)  paragraph,required TResult Function( RichBlock_Heading value)  heading,required TResult Function( RichBlock_Code value)  code,required TResult Function( RichBlock_Quote value)  quote,required TResult Function( RichBlock_ListItem value)  listItem,required TResult Function( RichBlock_Table value)  table,required TResult Function( RichBlock_Rule value)  rule,}){
+@optionalTypeArgs TResult map<TResult extends Object?>({required TResult Function( RichBlock_Paragraph value)  paragraph,required TResult Function( RichBlock_Heading value)  heading,required TResult Function( RichBlock_Code value)  code,required TResult Function( RichBlock_Quote value)  quote,required TResult Function( RichBlock_ListItem value)  listItem,required TResult Function( RichBlock_Table value)  table,required TResult Function( RichBlock_Pictures value)  pictures,required TResult Function( RichBlock_Rule value)  rule,}){
 final _that = this;
 switch (_that) {
 case RichBlock_Paragraph():
@@ -3696,7 +3697,8 @@ return heading(_that);case RichBlock_Code():
 return code(_that);case RichBlock_Quote():
 return quote(_that);case RichBlock_ListItem():
 return listItem(_that);case RichBlock_Table():
-return table(_that);case RichBlock_Rule():
+return table(_that);case RichBlock_Pictures():
+return pictures(_that);case RichBlock_Rule():
 return rule(_that);}
 }
 /// A variant of `map` that fallback to returning `null`.
@@ -3711,7 +3713,7 @@ return rule(_that);}
 /// }
 /// ```
 
-@optionalTypeArgs TResult? mapOrNull<TResult extends Object?>({TResult? Function( RichBlock_Paragraph value)?  paragraph,TResult? Function( RichBlock_Heading value)?  heading,TResult? Function( RichBlock_Code value)?  code,TResult? Function( RichBlock_Quote value)?  quote,TResult? Function( RichBlock_ListItem value)?  listItem,TResult? Function( RichBlock_Table value)?  table,TResult? Function( RichBlock_Rule value)?  rule,}){
+@optionalTypeArgs TResult? mapOrNull<TResult extends Object?>({TResult? Function( RichBlock_Paragraph value)?  paragraph,TResult? Function( RichBlock_Heading value)?  heading,TResult? Function( RichBlock_Code value)?  code,TResult? Function( RichBlock_Quote value)?  quote,TResult? Function( RichBlock_ListItem value)?  listItem,TResult? Function( RichBlock_Table value)?  table,TResult? Function( RichBlock_Pictures value)?  pictures,TResult? Function( RichBlock_Rule value)?  rule,}){
 final _that = this;
 switch (_that) {
 case RichBlock_Paragraph() when paragraph != null:
@@ -3720,7 +3722,8 @@ return heading(_that);case RichBlock_Code() when code != null:
 return code(_that);case RichBlock_Quote() when quote != null:
 return quote(_that);case RichBlock_ListItem() when listItem != null:
 return listItem(_that);case RichBlock_Table() when table != null:
-return table(_that);case RichBlock_Rule() when rule != null:
+return table(_that);case RichBlock_Pictures() when pictures != null:
+return pictures(_that);case RichBlock_Rule() when rule != null:
 return rule(_that);case _:
   return null;
 
@@ -3738,7 +3741,7 @@ return rule(_that);case _:
 /// }
 /// ```
 
-@optionalTypeArgs TResult maybeWhen<TResult extends Object?>({TResult Function( List<Span> spans)?  paragraph,TResult Function( int level,  List<Span> spans)?  heading,TResult Function( String language,  String code)?  code,TResult Function( List<RichBlock> blocks)?  quote,TResult Function( int depth,  String marker,  List<Span> spans)?  listItem,TResult Function( List<List<String>> rows)?  table,TResult Function()?  rule,required TResult orElse(),}) {final _that = this;
+@optionalTypeArgs TResult maybeWhen<TResult extends Object?>({TResult Function( List<Span> spans)?  paragraph,TResult Function( int level,  List<Span> spans)?  heading,TResult Function( String language,  String code)?  code,TResult Function( List<RichBlock> blocks)?  quote,TResult Function( int depth,  String marker,  List<Span> spans)?  listItem,TResult Function( List<List<String>> rows)?  table,TResult Function( List<WrittenPicture> pictures)?  pictures,TResult Function()?  rule,required TResult orElse(),}) {final _that = this;
 switch (_that) {
 case RichBlock_Paragraph() when paragraph != null:
 return paragraph(_that.spans);case RichBlock_Heading() when heading != null:
@@ -3746,7 +3749,8 @@ return heading(_that.level,_that.spans);case RichBlock_Code() when code != null:
 return code(_that.language,_that.code);case RichBlock_Quote() when quote != null:
 return quote(_that.blocks);case RichBlock_ListItem() when listItem != null:
 return listItem(_that.depth,_that.marker,_that.spans);case RichBlock_Table() when table != null:
-return table(_that.rows);case RichBlock_Rule() when rule != null:
+return table(_that.rows);case RichBlock_Pictures() when pictures != null:
+return pictures(_that.pictures);case RichBlock_Rule() when rule != null:
 return rule();case _:
   return orElse();
 
@@ -3765,7 +3769,7 @@ return rule();case _:
 /// }
 /// ```
 
-@optionalTypeArgs TResult when<TResult extends Object?>({required TResult Function( List<Span> spans)  paragraph,required TResult Function( int level,  List<Span> spans)  heading,required TResult Function( String language,  String code)  code,required TResult Function( List<RichBlock> blocks)  quote,required TResult Function( int depth,  String marker,  List<Span> spans)  listItem,required TResult Function( List<List<String>> rows)  table,required TResult Function()  rule,}) {final _that = this;
+@optionalTypeArgs TResult when<TResult extends Object?>({required TResult Function( List<Span> spans)  paragraph,required TResult Function( int level,  List<Span> spans)  heading,required TResult Function( String language,  String code)  code,required TResult Function( List<RichBlock> blocks)  quote,required TResult Function( int depth,  String marker,  List<Span> spans)  listItem,required TResult Function( List<List<String>> rows)  table,required TResult Function( List<WrittenPicture> pictures)  pictures,required TResult Function()  rule,}) {final _that = this;
 switch (_that) {
 case RichBlock_Paragraph():
 return paragraph(_that.spans);case RichBlock_Heading():
@@ -3773,7 +3777,8 @@ return heading(_that.level,_that.spans);case RichBlock_Code():
 return code(_that.language,_that.code);case RichBlock_Quote():
 return quote(_that.blocks);case RichBlock_ListItem():
 return listItem(_that.depth,_that.marker,_that.spans);case RichBlock_Table():
-return table(_that.rows);case RichBlock_Rule():
+return table(_that.rows);case RichBlock_Pictures():
+return pictures(_that.pictures);case RichBlock_Rule():
 return rule();}
 }
 /// A variant of `when` that fallback to returning `null`
@@ -3788,7 +3793,7 @@ return rule();}
 /// }
 /// ```
 
-@optionalTypeArgs TResult? whenOrNull<TResult extends Object?>({TResult? Function( List<Span> spans)?  paragraph,TResult? Function( int level,  List<Span> spans)?  heading,TResult? Function( String language,  String code)?  code,TResult? Function( List<RichBlock> blocks)?  quote,TResult? Function( int depth,  String marker,  List<Span> spans)?  listItem,TResult? Function( List<List<String>> rows)?  table,TResult? Function()?  rule,}) {final _that = this;
+@optionalTypeArgs TResult? whenOrNull<TResult extends Object?>({TResult? Function( List<Span> spans)?  paragraph,TResult? Function( int level,  List<Span> spans)?  heading,TResult? Function( String language,  String code)?  code,TResult? Function( List<RichBlock> blocks)?  quote,TResult? Function( int depth,  String marker,  List<Span> spans)?  listItem,TResult? Function( List<List<String>> rows)?  table,TResult? Function( List<WrittenPicture> pictures)?  pictures,TResult? Function()?  rule,}) {final _that = this;
 switch (_that) {
 case RichBlock_Paragraph() when paragraph != null:
 return paragraph(_that.spans);case RichBlock_Heading() when heading != null:
@@ -3796,7 +3801,8 @@ return heading(_that.level,_that.spans);case RichBlock_Code() when code != null:
 return code(_that.language,_that.code);case RichBlock_Quote() when quote != null:
 return quote(_that.blocks);case RichBlock_ListItem() when listItem != null:
 return listItem(_that.depth,_that.marker,_that.spans);case RichBlock_Table() when table != null:
-return table(_that.rows);case RichBlock_Rule() when rule != null:
+return table(_that.rows);case RichBlock_Pictures() when pictures != null:
+return pictures(_that.pictures);case RichBlock_Rule() when rule != null:
 return rule();case _:
   return null;
 
@@ -4260,6 +4266,82 @@ class _$RichBlock_TableCopyWithImpl<$Res>
   return _then(RichBlock_Table(
 rows: null == rows ? _self._rows : rows // ignore: cast_nullable_to_non_nullable
 as List<List<String>>,
+  ));
+}
+
+
+}
+
+/// @nodoc
+
+
+class RichBlock_Pictures extends RichBlock {
+  const RichBlock_Pictures({required  List<WrittenPicture> pictures}): _pictures = pictures,super._();
+  
+
+/// Each of them.
+ final  List<WrittenPicture> _pictures;
+/// Each of them.
+ List<WrittenPicture> get pictures {
+  if (_pictures is EqualUnmodifiableListView) return _pictures;
+  // ignore: implicit_dynamic_type
+  return EqualUnmodifiableListView(_pictures);
+}
+
+
+/// Create a copy of RichBlock
+/// with the given fields replaced by the non-null parameter values.
+@JsonKey(includeFromJson: false, includeToJson: false)
+@pragma('vm:prefer-inline')
+$RichBlock_PicturesCopyWith<RichBlock_Pictures> get copyWith => _$RichBlock_PicturesCopyWithImpl<RichBlock_Pictures>(this, _$identity);
+
+
+
+@override
+bool operator ==(Object other) {
+    return identical(this, other) || (other.runtimeType == runtimeType&&other is RichBlock_Pictures&&const DeepCollectionEquality().equals(other.pictures, _pictures));
+}
+
+
+@override
+int get hashCode {
+    return Object.hash(runtimeType,const DeepCollectionEquality().hash(_pictures));
+}
+
+@override
+String toString() {
+    return 'RichBlock.pictures(pictures: $pictures)';
+}
+
+
+}
+
+/// @nodoc
+abstract mixin class $RichBlock_PicturesCopyWith<$Res> implements $RichBlockCopyWith<$Res> {
+  factory $RichBlock_PicturesCopyWith(RichBlock_Pictures value, $Res Function(RichBlock_Pictures) _then) = _$RichBlock_PicturesCopyWithImpl;
+@useResult
+$Res call({
+ List<WrittenPicture> pictures
+});
+
+
+
+
+}
+/// @nodoc
+class _$RichBlock_PicturesCopyWithImpl<$Res>
+    implements $RichBlock_PicturesCopyWith<$Res> {
+  _$RichBlock_PicturesCopyWithImpl(this._self, this._then);
+
+  final RichBlock_Pictures _self;
+  final $Res Function(RichBlock_Pictures) _then;
+
+/// Create a copy of RichBlock
+/// with the given fields replaced by the non-null parameter values.
+@pragma('vm:prefer-inline') $Res call({Object? pictures = null,}) {
+  return _then(RichBlock_Pictures(
+pictures: null == pictures ? _self._pictures : pictures // ignore: cast_nullable_to_non_nullable
+as List<WrittenPicture>,
   ));
 }
 

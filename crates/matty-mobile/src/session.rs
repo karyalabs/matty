@@ -17,6 +17,7 @@ use matty_api::models::{
 };
 use matty_api::ws::ConnectionState;
 use matty_api::{Client, ProfilePatch};
+use matty_markdown::ImageDimensions;
 use matty_notify::MentionKeys;
 use matty_store::posts::ThreadSummary;
 use matty_store::sidebar::{SidebarChannel, SidebarSection};
@@ -1185,7 +1186,12 @@ impl State {
                 }
                 ChangeSet::RemoteImage { url, bytes, .. } => events.push(CoreEvent::Image {
                     file_id: url,
-                    bytes: bytes.to_vec(),
+                    bytes: Some(bytes.to_vec()),
+                }),
+                ChangeSet::RemoteImageMissing { url: file_id }
+                | ChangeSet::ImageMissing { file_id, .. } => events.push(CoreEvent::Image {
+                    file_id,
+                    bytes: None,
                 }),
                 ChangeSet::InThread {
                     post_id, root_id, ..
@@ -1353,7 +1359,7 @@ impl State {
                 }
                 ChangeSet::Image { file_id, bytes, .. } => events.push(CoreEvent::Image {
                     file_id,
-                    bytes: bytes.to_vec(),
+                    bytes: Some(bytes.to_vec()),
                 }),
                 _ => {}
             }
@@ -1716,11 +1722,17 @@ impl State {
         }
     }
 
-    /// `message` as the app draws it.
+    /// `message` as the app draws it, with only the names of its pictures.
     fn blocks(&self, message: &str) -> Vec<RichBlock> {
-        text::blocks(message, &self.keys, &self.groups, &|name| {
-            self.is_custom_emoji(name)
-        })
+        let is_custom = |name: &str| self.is_custom_emoji(name);
+        text::blocks(message, &self.keys, &self.groups, &is_custom, &|_, _| None)
+    }
+
+    /// The same for `message` in `post`, with its pictures.
+    fn blocks_in(&self, post: &Post, message: &str) -> Vec<RichBlock> {
+        let is_custom = |name: &str| self.is_custom_emoji(name);
+        let picture = |url: &str, asked: Option<&ImageDimensions>| written_image(url, asked, post);
+        text::blocks(message, &self.keys, &self.groups, &is_custom, &picture)
     }
 
     /// The first names of the others in a group message, which Mattermost
@@ -2017,7 +2029,7 @@ impl State {
                 pinned: post.is_pinned,
                 following: post.is_following.unwrap_or_default(),
                 source: post.message.clone(),
-                blocks: self.blocks(&post.message),
+                blocks: self.blocks_in(post, &post.message),
                 reactions: self.reactions(post),
                 images: files
                     .iter()
@@ -2138,7 +2150,7 @@ impl State {
     }
 
     fn card(&self, card: &MessageAttachment, post: &Post) -> Card {
-        let blocks = |text: &str| self.blocks(text);
+        let blocks = |text: &str| self.blocks_in(post, text);
         let empty = card.title.is_empty() && card.text.is_empty() && card.fields.is_empty();
         Card {
             color: match card.color.as_str() {
@@ -2246,6 +2258,24 @@ fn web_image(url: &str, post: &Post, said: (i64, i64)) -> Option<ImageTile> {
         height: i32::try_from(height).unwrap_or(i32::MAX),
         animated: false,
     })
+}
+
+/// The picture at `url` in the text of `post`, in the size the text asks for.
+/// Only a width or a height keeps its shape. Only one the server has measured:
+/// the size alone must not make phones fetch an address the server could not.
+pub fn written_image(url: &str, asked: Option<&ImageDimensions>, post: &Post) -> Option<ImageTile> {
+    let mut image = web_image(url, post, (0, 0))?;
+    let asked = |side: fn(&ImageDimensions) -> Option<u32>| asked.and_then(side).map(i64::from);
+    let (w, h) = (i64::from(image.width), i64::from(image.height));
+    let (width, height) = match (asked(|size| size.width), asked(|size| size.height)) {
+        (Some(width), Some(height)) => (width, height),
+        (Some(width), None) => (width, width * h / w),
+        (None, Some(height)) => (height * w / h, height),
+        (None, None) => (w, h),
+    };
+    let pixels = |size: i64| i32::try_from(size.max(1)).unwrap_or(i32::MAX);
+    (image.width, image.height) = (pixels(width), pixels(height));
+    Some(image)
 }
 
 /// The last part of an address, which for a picture is what it is called.

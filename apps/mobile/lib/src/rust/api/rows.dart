@@ -9,7 +9,7 @@ import 'package:flutter_rust_bridge/flutter_rust_bridge_for_generated.dart';
 import 'package:freezed_annotation/freezed_annotation.dart' hide protected;
 part 'rows.freezed.dart';
 
-// These function are ignored because they are on traits that is not defined in current crate (put an empty `#[frb]` on it to unignore): `assert_fields_are_eq`, `assert_fields_are_eq`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `eq`, `eq`, `eq`, `eq`, `eq`, `eq`, `eq`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`
+// These function are ignored because they are on traits that is not defined in current crate (put an empty `#[frb]` on it to unignore): `assert_fields_are_eq`, `assert_fields_are_eq`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `eq`, `eq`, `eq`, `eq`, `eq`, `eq`, `eq`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`
 
 /// Why something is in Activity.
 enum ActivityKind {
@@ -694,8 +694,8 @@ sealed class CoreEvent with _$CoreEvent {
     /// The file's id.
     required String fileId,
 
-    /// The image file.
-    required Uint8List bytes,
+    /// The image file. Null when it could not be loaded.
+    Uint8List? bytes,
   }) = CoreEvent_Image;
 
   /// Where a file `upload` was given is.
@@ -1467,6 +1467,12 @@ sealed class RichBlock with _$RichBlock {
     required List<List<String>> rows,
   }) = RichBlock_Table;
 
+  /// Pictures on the web, next to each other in the text.
+  const factory RichBlock.pictures({
+    /// Each of them.
+    required List<WrittenPicture> pictures,
+  }) = RichBlock_Pictures;
+
   /// A horizontal line.
   const factory RichBlock.rule() = RichBlock_Rule;
 }
@@ -1640,4 +1646,26 @@ sealed class Transfer with _$Transfer {
     /// Why, in a sentence.
     required String reason,
   }) = Transfer_Failed;
+}
+
+/// A picture written into a message.
+class WrittenPicture {
+  /// The picture, named by its description.
+  final ImageTile image;
+
+  /// What `follow_link` takes, when the picture is a link.
+  final String? url;
+
+  const WrittenPicture({required this.image, this.url});
+
+  @override
+  int get hashCode => image.hashCode ^ url.hashCode;
+
+  @override
+  bool operator ==(Object other) =>
+      identical(this, other) ||
+      other is WrittenPicture &&
+          runtimeType == other.runtimeType &&
+          image == other.image &&
+          url == other.url;
 }

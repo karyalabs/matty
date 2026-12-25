@@ -511,10 +511,11 @@ pub enum Command {
     },
     /// Fetches an image from outside the server, such as a link preview's:
     /// through the server's image proxy when it has one, else directly and
-    /// without the session (#159). [`ChangeSet::RemoteImage`] answers; a URL
-    /// that gives no image gets no answer.
+    /// without the session (#159). [`ChangeSet::RemoteImage`] answers, or
+    /// [`ChangeSet::RemoteImageMissing`] for a URL that gives no image.
     ///
     /// [`ChangeSet::RemoteImage`]: crate::ChangeSet::RemoteImage
+    /// [`ChangeSet::RemoteImageMissing`]: crate::ChangeSet::RemoteImageMissing
     LoadRemoteImage {
         /// The image's URL.
         url: String,
@@ -3635,6 +3636,8 @@ impl Engine {
                         bytes: Arc::from(bytes),
                         content_type,
                     });
+                } else {
+                    dirty.direct.push(ChangeSet::RemoteImageMissing { url });
                 }
             }
             Loaded::Picture {
