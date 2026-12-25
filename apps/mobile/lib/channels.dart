@@ -795,6 +795,7 @@ class const PersonTile(
     final colors = ColorScheme.of(context);
     return Semantics(
       checked: chosen,
+      value: presenceWord(presence),
       child: ListTile(
         minTileHeight: 60,
         leading: PresenceAvatar(userId: id, name: name, presence: presence, size: 40),

@@ -440,6 +440,16 @@ void main() {
       heard(find.byType(MessageTile).first),
       allOf(startsWith('Lena'), endsWith('Online, Unread')),
     );
+
+    await tester.tap(tabNamed('Home'));
+    await tester.pumpAndSettle();
+    await openChannel(tester, 'Launch v2');
+    await tester.tap(find.byTooltip('Channel details'));
+    await tester.pumpAndSettle();
+    await tester.tap(find.text('Members'));
+    await waitFor(tester, () => find.byType(MembersScreen).evaluate().isNotEmpty);
+    await tester.pumpAndSettle();
+    expect(heard(find.widgetWithText(PersonTile, 'Lena')), 'Lena, @lena, Online');
   });
 
   testWidgets('the user says how they are, and how the app looks', (tester) async {
