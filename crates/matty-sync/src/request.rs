@@ -1083,21 +1083,26 @@ impl Request {
             } => {
                 // Suggestions are a nicety: a failure leaves the local ones
                 // rather than an error the user did not cause.
-                let users = match client
+                let (users, members) = match client
                     .autocomplete_users(&term, team_id.as_deref(), channel_id.as_deref())
                     .await
                 {
-                    Ok(found) => found
-                        .users
-                        .into_iter()
-                        .chain(found.out_of_channel)
-                        .collect(),
+                    Ok(found) => {
+                        let members = found.users.len();
+                        let all = found.users.into_iter().chain(found.out_of_channel);
+                        (all.collect(), members)
+                    }
                     Err(error) => {
                         tracing::warn!(%error, "could not suggest people");
-                        Vec::new()
+                        (Vec::new(), 0)
                     }
                 };
-                Some(Loaded::Suggested { term, users })
+                Some(Loaded::Suggested {
+                    channel_id,
+                    term,
+                    users,
+                    members,
+                })
             }
             Self::RemoveLinkPreview { post_id } => {
                 // The patch replaces every prop, so it starts from the

@@ -13,6 +13,17 @@ extension type const Moment(int ms) {
     alwaysUse24HourFormat: MediaQuery.alwaysUse24HourFormatOf(context),
   );
 
+  /// For something still to come: today at 16:10, tomorrow at 9:00, or
+  /// Mon, Dec 21 at 9:00.
+  String coming(BuildContext context) {
+    final day = switch (_daysAgo) {
+      0 => 'today',
+      -1 => 'tomorrow',
+      _ => MaterialLocalizations.of(context).formatMediumDate(_local),
+    };
+    return '$day at ${time(context)}';
+  }
+
   /// Today, Yesterday, or Mon, Dec 21.
   String day(BuildContext context) => switch (_daysAgo) {
     0 => 'Today',

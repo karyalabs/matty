@@ -676,3 +676,32 @@ async fn a_category_sorts_as_its_sort_menu_picks() {
     assert_eq!(sorted["sorting"], "alpha");
     assert_eq!(sorted["channel_ids"], json!(["d1", "d2"]));
 }
+
+#[tokio::test(flavor = "multi_thread")]
+async fn a_category_is_closed_and_opened_on_the_server_too() {
+    let server = server().await;
+    on(&server, "GET", "users/me/teams/t1/channels/categories")
+        .instead(json!({
+            "categories": [
+                {"id": "dms", "team_id": "t1", "type": "direct_messages", "display_name": "DMs",
+                 "sorting": "recent", "channel_ids": ["d1", "d2"]}
+            ],
+            "order": ["dms"]
+        }))
+        .await;
+    on(&server, "PUT", "users/me/teams/t1/channels/categories")
+        .answer(json!([]))
+        .await;
+    let (sync, _changes) = connected(&server).await;
+
+    for collapsed in [true, false] {
+        sync.send(Command::CollapseCategory {
+            category_id: "dms".into(),
+            collapsed,
+        });
+    }
+    let sent = category_requests(&server, 2).await;
+    let closed: Vec<_> = sent.iter().map(|put| &put.2[0]["collapsed"]).collect();
+    assert_eq!(closed, [&json!(true), &json!(false)]);
+    assert_eq!(sent[0].2[0]["channel_ids"], json!(["d1", "d2"]));
+}

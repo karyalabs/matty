@@ -92,6 +92,10 @@ pane-search-count = { $count ->
     }
 pane-search-nothing = Nothing matched
 pane-search-nothing-detail = Try fewer words or remove a filter.
+# The server did not answer, or there is none to ask.
+pane-search-this-computer = Only messages on this computer. The server may have more.
+pane-search-nothing-here = Nothing on this computer matched
+pane-search-nothing-here-detail = The server couldn't be searched. It may have more messages.
 pane-search-all-channels = All { $count }
 pane-search-in-channel = { $channel } { $count }
 pane-search-leave-out = Leave { $channel } out

@@ -39,7 +39,7 @@ class const ServersScreen({super.key}) extends StatelessWidget {
     final core = Core.of(context);
     final accounts = core.accounts;
     final colors = ColorScheme.of(context);
-    return Scaffold(
+    return Screen(
       appBar: AppBar(titleSpacing: 0, title: const Text('Servers')),
       body: ListView(
         children: [

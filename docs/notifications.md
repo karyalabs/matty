@@ -62,6 +62,10 @@ step 2.
 3. Choose your team, and change the bundle identifier to one of your own, such
    as `com.example.matty`. This is your **app ID**. Push Notifications has to
    stay in the list of capabilities. Xcode registers the app ID with Apple.
+   Then select the Share target, choose the same team, and give it the same
+   identifier with `.share` at the end, such as `com.example.matty.share`. It
+   puts Matty in the iPhone's share sheet. Both share an app group, which is
+   named after your app ID.
 4. Plug in an iPhone and run `scripts/mobile run --release`. For other people's
    phones, run `flutter build ipa` in `apps/mobile`, and distribute the archive
    from Xcode's Organizer, through TestFlight or as you do your other apps.

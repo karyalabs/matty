@@ -14,7 +14,7 @@ touches the phone app or its bridge ([mobile.md](mobile.md)), and
 ([notifications.md](notifications.md)). They are not required, so they do not
 block a merge.
 
-`mobile.yml` also builds the Android app on Linux and the iPhone app for the
+After a merge `mobile.yml` builds the Android app on Linux and the iPhone app for the
 simulator on one of GitHub's Macs. Those are often short: when none is free in
 about 15 minutes, GitHub cancels `build (iphone)`. That says nothing about the
 change; run the job again. It does not move to our own Mac, which the required

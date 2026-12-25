@@ -626,7 +626,10 @@ fn quoted_element(
             cx,
         ));
     if let Some(picture) = crate::avatars::image(&quoted.author_id, cx) {
-        card = card.avatar(picture);
+        card = card.avatar(crate::decoded_images::source(
+            &picture,
+            crate::decoded_images::Fit::Icon,
+        ));
     }
     if let Some(time) = quoted_time(quoted, cx) {
         card = card.timestamp(time);

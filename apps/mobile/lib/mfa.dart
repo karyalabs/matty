@@ -76,7 +76,7 @@ class _MfaScreenState extends State<MfaScreen> with Waits {
   @override
   Widget build(BuildContext context) {
     final text = TextTheme.of(context);
-    return Scaffold(
+    return Screen(
       appBar: AppBar(
         titleSpacing: 0,
         title: const Text('Multi-factor authentication'),

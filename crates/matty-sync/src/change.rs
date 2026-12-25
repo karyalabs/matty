@@ -2,6 +2,7 @@
 
 use std::sync::Arc;
 
+use bytes::Bytes;
 use matty_api::ServerCapabilities;
 use matty_api::models::{
     Channel, ChannelMember, ChannelStats, Draft, FileInfo, Post, Preference, Status, User,
@@ -334,7 +335,7 @@ pub enum ChangeSet {
         /// Which rendition.
         size: ImageSize,
         /// The encoded image.
-        bytes: Arc<[u8]>,
+        bytes: Bytes,
         /// Its MIME type, such as `image/jpeg`.
         content_type: String,
     },
@@ -363,7 +364,7 @@ pub enum ChangeSet {
         /// The URL asked for.
         url: String,
         /// The encoded image.
-        bytes: Arc<[u8]>,
+        bytes: Bytes,
         /// Its MIME type, such as `image/png`.
         content_type: String,
     },
@@ -384,7 +385,7 @@ pub enum ChangeSet {
         /// The version the picture is for.
         version: i64,
         /// The encoded image and its MIME type.
-        image: Option<(Arc<[u8]>, String)>,
+        image: Option<(Bytes, String)>,
     },
     /// The server's custom emoji, by name, from the cache and again after
     /// each load. Their images come through
@@ -424,10 +425,16 @@ pub enum ChangeSet {
         /// How many it has in all.
         total: i64,
     },
-    /// Search results, best first: the answer to
+    /// Search results, newest first: the answer to
     /// [`Command::Search`](crate::Command::Search). Authors in the cache come
-    /// ahead in [`ChangeSet::Users`], and the others follow in another.
+    /// ahead in [`ChangeSet::Users`], and the others follow in another. A
+    /// first page this computer has matches for comes twice: see
+    /// [`Answered`].
     Search {
+        /// The search they answer, as the command gave it.
+        id: u64,
+        /// Who answered.
+        by: Answered,
         /// What was searched for.
         terms: String,
         /// Which page of results, from 0.
@@ -441,6 +448,14 @@ pub enum ChangeSet {
         /// The archived channels among the results' channels: the sidebar
         /// no longer lists them, so this names them.
         archived: Arc<[matty_api::models::Channel]>,
+    },
+    /// The server did not answer a search. The matches sent ahead as
+    /// [`Answered::CacheFirst`], if any, are all there is.
+    SearchFailed {
+        /// The search, as the command gave it.
+        id: u64,
+        /// Why.
+        error: CommandError,
     },
     /// A channel's newest posts, oldest first: the answer to
     /// [`Command::Peek`](crate::Command::Peek). Authors in the cache come
@@ -682,10 +697,14 @@ pub enum ChangeSet {
     /// [`Request::SuggestPeople`](crate::Request::SuggestPeople), channel
     /// members first. Empty when no one does or the server could not say.
     Suggested {
+        /// The channel it was asked for.
+        channel_id: Option<String>,
         /// What was asked.
         term: String,
         /// The matches.
         users: Arc<[User]>,
+        /// How many of them, from the first, are in that channel.
+        members: usize,
     },
     /// What a link in a message points at: the answer to
     /// [`Command::ResolveLink`](crate::Command::ResolveLink). `None` when
@@ -988,6 +1007,20 @@ impl CommandError {
     }
 }
 
+/// Who answered a search.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum Answered {
+    /// The server, or the demo's sample workspace: this is everything.
+    Server,
+    /// This computer, with no server to ask. More may match there.
+    Cache,
+    /// This computer, ahead of the server: its answer follows as another
+    /// [`ChangeSet::Search`] to put in this one's place, or as a
+    /// [`ChangeSet::SearchFailed`]. Only sent when
+    /// asked for, and when something here matches.
+    CacheFirst,
+}
+
 /// A list of posts the right pane shows outside their channel.
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub enum Listing {
@@ -1006,6 +1039,10 @@ pub enum Listing {
         /// The mention keys, space separated, such as `@ada ada deploy`; one
         /// of several words is in double quotes.
         terms: String,
+        /// Which [`LISTING_PAGE`](crate::LISTING_PAGE) of them, from 0 for
+        /// the newest. A later page that cannot be had fails rather than
+        /// come short from the cache.
+        page: u32,
     },
     /// The earlier versions of one of the user's posts (#963), newest
     /// first, after the post as it is now.
@@ -1021,4 +1058,11 @@ pub enum Listing {
         /// Whether collapsed reply threads are on, so replies stay out.
         collapsed_threads: bool,
     },
+}
+
+impl Listing {
+    /// Whether it goes on from what an earlier page has.
+    pub(crate) fn is_later_page(&self) -> bool {
+        matches!(self, Self::Mentions { page: 1.., .. })
+    }
 }

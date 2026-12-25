@@ -101,6 +101,7 @@ impl OpenViews {
                 | Command::LoadImage { .. }
                 | Command::LoadPicture { .. }
                 | Command::LoadRemoteImage { .. }
+                | Command::LoadPublicImage { .. }
                 | Command::LoadLinkPreview { .. }
                 | Command::LoadListing { .. }
                 | Command::App(_)
