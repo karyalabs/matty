@@ -19,11 +19,12 @@ import subprocess
 import tempfile
 import threading
 import time
-import urllib.error
 import urllib.parse
 import urllib.request
 from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
 from pathlib import Path
+
+from mattermost_api import Api
 
 ROOT = Path(__file__).resolve().parent.parent
 SEED = ROOT / "docker" / "seed-output.json"
@@ -167,27 +168,13 @@ def sanitize(value, key: str = ""):
     return value
 
 
-class Session:
+class Session(Api):
     def __init__(self, server: str, login: str, password: str):
-        self.api = server.rstrip("/") + "/api/v4"
-        _, headers = self.call("POST", "users/login", {"login_id": login, "password": password},
-                               auth=False, with_headers=True)
-        self.token = headers["Token"]
+        super().__init__(server)
+        self.login(login, password)
 
-    def call(self, method: str, path: str, body=None, *, auth=True, with_headers=False, ok_error=False):
-        headers = {"Content-Type": "application/json"}
-        if auth:
-            headers["Authorization"] = f"Bearer {self.token}"
-        data = json.dumps(body).encode() if body is not None else None
-        req = urllib.request.Request(f"{self.api}/{path}", data=data, method=method, headers=headers)
-        try:
-            with urllib.request.urlopen(req, timeout=60) as resp:
-                value = json.loads(resp.read() or b"null")
-                return (value, resp.headers) if with_headers else value
-        except urllib.error.HTTPError as err:
-            if ok_error:
-                return json.loads(err.read())
-            raise SystemExit(f"{method} {path}: {err.code} {err.read().decode(errors='replace')}") from None
+    def call(self, method: str, path: str, body=None, **kw):
+        return self.request(method, f"/{path}", body, **kw)
 
 
 def main() -> None:
@@ -208,7 +195,7 @@ def main() -> None:
     design = channels[("dev", "design")]["id"]
     random_ch = channels[("dev", "random")]["id"]
 
-    config = tester.call("GET", "config/client?format=old", auth=False)
+    config = Api(server).get("/config/client?format=old")
     version = args.version or ".".join(config["Version"].split(".")[:2])
     out = ROOT / "crates" / "matty-api" / "tests" / "fixtures" / f"v{version}"
     out.mkdir(parents=True, exist_ok=True)

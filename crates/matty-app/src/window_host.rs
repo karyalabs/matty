@@ -506,10 +506,21 @@ pub(crate) trait WindowHost: Sized + 'static {
         }
     }
 
-    fn cancel_upload(&mut self, id: &SharedString) {
+    fn cancel_upload(&mut self, id: &SharedString, cx: &mut Context<Self>) {
+        let outbox = self.outbox_dir(cx);
         if let Some(live) = self.live_mut() {
+            // A file that went with its post is sync's.
+            if live.upload_job(id).is_some() {
+                crate::attachments::drop_kept(outbox.as_deref(), id);
+            }
             live.cancel_upload(id);
         }
+    }
+
+    /// Where this account's copies of files added while offline are.
+    fn outbox_dir(&self, cx: &App) -> Option<std::path::PathBuf> {
+        let database = matty_sync::database_path_for_key(&self.account_key(cx)?)?;
+        Some(matty_sync::outbox_dir(&database))
     }
 
     fn retry_upload(&mut self, id: &SharedString, window: &mut Window, cx: &mut Context<Self>) {
@@ -527,6 +538,7 @@ pub(crate) trait WindowHost: Sized + 'static {
         window: &mut Window,
         cx: &mut Context<Self>,
     ) {
+        let outbox = self.outbox_dir(cx);
         let Some(live) = self.live_mut() else {
             return;
         };
@@ -534,7 +546,12 @@ pub(crate) trait WindowHost: Sized + 'static {
         if live.is_offline() {
             // Offline: the file waits here and goes with its post through
             // the outbox, or uploads when the connection is back (#194).
-            match crate::attachments::keep_for_outbox(&id, &job.name, &job.source) {
+            match crate::attachments::keep_for_outbox(
+                outbox.as_deref(),
+                &id,
+                &job.name,
+                &job.source,
+            ) {
                 Ok(path) => {
                     live.queue_upload(&id, path);
                     self.set_upload_queued(&id, window, cx);
@@ -546,6 +563,7 @@ pub(crate) trait WindowHost: Sized + 'static {
             }
             return;
         }
+        crate::attachments::drop_kept(outbox.as_deref(), &id);
         cx.spawn_in(window, async move |this, cx| {
             let bytes = cx
                 .background_executor()
@@ -629,6 +647,13 @@ pub(crate) trait WindowHost: Sized + 'static {
         } else {
             1
         };
+        if send_online::full(usize::from(weeks), cx) {
+            view.update(cx, |view, cx| {
+                view.put_back_held(text, priority.as_ref(), window, cx)
+            });
+            let notice = t!("notice-too-many-held", max = send_online::MAX);
+            return self.say("kept-text", notice, cx);
+        }
         for time in crate::scheduled::weekly(at, weeks) {
             let how = Keep::Until(time, priority.clone());
             self.keep_text(view, text, how, window, cx);
@@ -863,7 +888,7 @@ pub(crate) trait WindowHost: Sized + 'static {
                     self.start_upload(id.clone(), job, window, cx);
                 }
             }
-            PostEvent::CancelUpload(id) => self.cancel_upload(id),
+            PostEvent::CancelUpload(id) => self.cancel_upload(id, cx),
             PostEvent::RetryUpload(id) => self.retry_upload(id, window, cx),
             PostEvent::Retry(post) => self.retry(post),
             PostEvent::SaveEdit {

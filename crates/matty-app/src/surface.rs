@@ -5,7 +5,6 @@
 //! are [`crate::post_row`]'s.
 
 use std::ops::DerefMut;
-use std::rc::Rc;
 use std::sync::Arc;
 
 use gpui_icons::LucideIcon;
@@ -33,7 +32,7 @@ use crate::file_rename::{FileMoved, FileRename, FileRenamed};
 use crate::gifs::{ComposerGifs, ComposerGifsEvent};
 use crate::later::Later as _;
 use crate::post_menu::{self, Act};
-use crate::post_row::{self, LightboxMenu, MenuAction};
+use crate::post_row;
 use crate::profile::{ProfileAction, ProfileActions, UserProfile, profile_card};
 use crate::saved_replies;
 use crate::scheduled::{ScheduleDialog, ScheduleDialogEvent};
@@ -1021,8 +1020,12 @@ pub(crate) trait PostHost:
     fn card_channel(&self) -> Option<SharedString> {
         self.place_ids().map(|(channel, _)| channel)
     }
-    /// The user reacted with `emoji`, or its shortcode.
-    fn note_reaction(&self, _emoji: &str, _cx: &mut Context<Self>) {}
+    /// What you react with leads the hover bar's quick reactions (#679).
+    fn note_reaction(&self, emoji: &str, cx: &mut Context<Self>) {
+        if let Some(name) = crate::emoji::name_for(emoji) {
+            crate::emoji::record_pick(&name, cx);
+        }
+    }
     /// Notes that the menu of `post` opens, from its hover bar or not.
     fn note_menu(&mut self, _post: &Post, _from_bar: bool) {}
     /// A key only this view takes on the selected post; whether it did.
@@ -1756,6 +1759,8 @@ pub(crate) trait PostHost:
             return;
         };
         let body = post.body.clone();
+        // An edit still open goes, and its uploads with it.
+        self.cancel_edit(window, cx);
         let view = cx.weak_entity();
         let people = view.clone();
         let composer = edit_composer(
@@ -1816,9 +1821,10 @@ pub(crate) trait PostHost:
         let id = editing.post.clone();
         let removed = editing.removed.clone();
         let added = editing.added.uploads().to_vec();
-        if added.iter().any(|upload| !upload.is_ready()) {
-            // Files are still uploading: the editor stays open until they
-            // are up, or are removed.
+        if added.iter().any(|upload| !upload.is_ready()) || editing.added.has_queued() {
+            // Files are still uploading, or wait for the connection: the
+            // editor stays open until they are up, or are removed.
+            cx.emit(PostEvent::Notice(t!("chan-edit-uploading")).into());
             return;
         }
         let body: SharedString = text.trim().to_string().into();
@@ -1842,6 +1848,8 @@ pub(crate) trait PostHost:
         }
         if body.chars().count() > self.max_post_size() {
             // Too long to save: the editor keeps the text.
+            let max = self.max_post_size();
+            cx.emit(PostEvent::Notice(t!("chan-edit-too-long", max = max)).into());
             return;
         }
         // A waiting send takes the new text offline (#195); a sent one
@@ -2026,6 +2034,11 @@ pub(crate) trait PostHost:
     /// Sync could not reach the server for a file: it waits and uploads
     /// with the message once online (#195).
     fn set_upload_queued(&mut self, id: &str, window: &mut Window, cx: &mut Context<Self>) {
+        if let Some(editing) = self.editing.as_mut().filter(|edit| edit.added.has(id)) {
+            editing.added.set_queued(id);
+            self.notify_posts(cx);
+            return;
+        }
         if self.tray.set_queued(id) {
             self.send_queued(window, cx);
         }
@@ -2367,7 +2380,7 @@ pub(crate) trait PostHost:
     }
 
     fn show_commands(&self, query: &str, cx: &mut Context<Self>) {
-        let rows = self.slash.suggestions(query);
+        let rows = crate::slash::suggestions(&self.slash, query);
         self.composer
             .update(cx, |composer, cx| composer.set_suggestions(rows, cx));
     }
@@ -2417,7 +2430,7 @@ pub(crate) trait PostHost:
                 return window.dispatch_action(Box::new(crate::actions::OpenSettings), cx);
             }
             Local::Search(terms) => Request::Search(terms),
-            Local::Status(presence) => Request::Status(presence),
+            Local::Status(status) => Request::Status(status),
             Local::CollapsePreviews(collapsed) => Request::CollapsePreviews(collapsed),
             Local::SignOut => Request::SignOut,
         };
@@ -2467,7 +2480,7 @@ pub(crate) trait PostHost:
                     self.clear_command(window, cx);
                 }
                 if let Some(goto) = ran.goto {
-                    cx.emit(PostEvent::OpenLink(goto).into());
+                    cx.emit(PostEvent::OpenLink(goto.into()).into());
                 }
                 cx.notify();
             }
@@ -2492,7 +2505,27 @@ pub(crate) trait PostHost:
             && let Some(post) = channel::latest_reactable(self.posts())
         {
             let id = post.id.clone();
-            if add != channel::has_my_reaction(post, &emoji) {
+            let changes = add != channel::has_my_reaction(post, &emoji);
+            let refused = if !self.may_react() {
+                Some(t!("chan-react-not-allowed"))
+            } else if !self.shows_newest() {
+                Some(t!("chan-react-not-newest"))
+            } else {
+                None
+            };
+            if let Some(refused) = refused {
+                cx.emit(PostEvent::Notice(refused).into());
+                return;
+            }
+            if changes {
+                let action = if add {
+                    "add reaction" // i18n-ignore: an offline key
+                } else {
+                    "remove reaction" // i18n-ignore: an offline key
+                };
+                if self.refused_offline(action, cx) {
+                    return;
+                }
                 self.toggle_reaction(id, emoji, cx);
             }
             self.clear_draft(window, cx);
@@ -2636,9 +2669,9 @@ pub(crate) trait PostHost:
         let sent = post.status == PostStatus::Sent;
         let act = match keystroke.key.as_str() {
             // Some keyboards report the capital with Shift.
-            "r" | "R" if modifiers.shift => Act::ThreadWindow,
+            "r" | "R" if modifiers.shift && sent => Act::ThreadWindow,
             "u" | "U" if modifiers.shift => Act::ReadToHere,
-            "r" => Act::Reply,
+            "r" if sent => Act::Reply,
             "e" if channel::editable_now(&post, cx) || waiting_to_send(&post, self.away) => {
                 self.selection = None;
                 Act::Edit
@@ -2650,10 +2683,17 @@ pub(crate) trait PostHost:
             "s" if sent => Act::Save,
             "u" if sent => Act::Unread,
             "f" if sent => Act::Forward,
-            "t" if post.replies.is_some() || place.at == post_menu::At::Thread => Act::Follow,
+            "t" if post.replies.is_some()
+                || post.follow_message.is_some()
+                || place.at == post_menu::At::Thread =>
+            {
+                Act::Follow
+            }
             "l" if sent => Act::CopyLink,
             "q" if place.write && channel::quotable(&post) => {
                 self.selection = None;
+                // Words picked for an earlier menu are not this quote.
+                self.menu_selection.clear();
                 Act::Quote
             }
             "w" => match crate::nudges::toggle_default(&post, &place.channel, cx) {
@@ -3505,45 +3545,58 @@ pub(crate) trait PostHost:
     /// A right-click on the lightbox's image `index`: Copy image (a file's
     /// original, fetched if need be), then what the file or link offers.
     fn lightbox_menu(&self, view: &WeakEntity<Self>, index: usize, cx: &App) -> Vec<MenuItem> {
-        let menu = match self.lightbox_items.get(index) {
-            Some(LightboxItem::File(file)) => {
-                let action = |run: fn(&mut Self, SharedString, &mut Context<Self>)| {
-                    let (view, file) = (view.clone(), file.clone());
-                    Rc::new(move |cx: &mut App| {
-                        view.update(cx, |this, cx| run(this, file.clone(), cx)).ok();
-                    }) as MenuAction
-                };
-                LightboxMenu {
-                    copy: Some(action(Self::copy_post_image)),
-                    download: Some(action(Self::open_post_file)),
-                    public_link: crate::priority::Features::read(cx)
-                        .public_links
-                        .then(|| action(Self::copy_post_file_link)),
-                    address: None,
-                }
-            }
-            Some(LightboxItem::Link(url)) => LightboxMenu {
-                copy: self
-                    .posts()
-                    .flat_map(|post| &post.embeds)
-                    .find_map(|embed| match embed {
-                        Embed::Image(image) if image.url == *url => image.loaded.clone(),
-                        _ => None,
-                    })
-                    .map(|image| {
-                        let view = view.clone();
-                        Rc::new(move |cx: &mut App| {
-                            let event = PostEvent::CopyLoadedImage(image.clone());
-                            view.update(cx, |_, cx| cx.emit(event.into())).ok();
-                        }) as MenuAction
-                    }),
-                download: None,
-                public_link: None,
-                address: Some(url.clone()),
-            },
-            Some(LightboxItem::Upload(_)) | None => return Vec::new(),
+        let item = |part: &str, label: SharedString, icon: LucideIcon| {
+            MenuItem::new(id!("{}.lightbox.{part}", Self::PREFIX), label).icon(icon)
         };
-        menu.items(Self::PREFIX)
+        let copy_image = || item("copy-image", t!("chan-copy-image"), LucideIcon::Image);
+        match self.lightbox_items.get(index) {
+            Some(LightboxItem::File(file)) => {
+                let runs =
+                    |item: MenuItem, run: fn(&mut Self, SharedString, &mut Context<Self>)| {
+                        let (view, file) = (view.clone(), file.clone());
+                        item.on_click(move |_, _, cx| {
+                            view.update(cx, |this, cx| run(this, file.clone(), cx)).ok();
+                        })
+                    };
+                let mut items = vec![runs(copy_image(), Self::copy_post_image)];
+                if crate::priority::Features::read(cx).public_links {
+                    let link = item("public-link", t!("chan-copy-public-link"), LucideIcon::Link);
+                    items.push(runs(link, Self::copy_post_file_link));
+                }
+                let download = item("download", t!("chan-download"), LucideIcon::Download);
+                items.push(runs(download, Self::open_post_file));
+                items
+            }
+            Some(LightboxItem::Link(url)) => {
+                let loaded =
+                    self.posts()
+                        .flat_map(|post| &post.embeds)
+                        .find_map(|embed| match embed {
+                            Embed::Image(image) if image.url == *url => image.loaded.clone(),
+                            _ => None,
+                        });
+                let copy = loaded.map(|image| {
+                    let view = view.clone();
+                    copy_image().on_click(move |_, _, cx| {
+                        let event = PostEvent::CopyLoadedImage(image.clone());
+                        view.update(cx, |_, cx| cx.emit(event.into())).ok();
+                    })
+                });
+                let (address, page) = (url.to_string(), url.clone());
+                let copy_address = item(
+                    "copy-address",
+                    t!("chan-copy-image-address"),
+                    LucideIcon::Link,
+                )
+                .on_click(move |_, _, cx| {
+                    cx.write_to_clipboard(gpui_kit::ClipboardItem::new_string(address.clone()))
+                });
+                let open = item("open", t!("chan-open-in-browser"), LucideIcon::ExternalLink)
+                    .on_click(move |_, _, cx| cx.open_url(&page));
+                copy.into_iter().chain([copy_address, open]).collect()
+            }
+            Some(LightboxItem::Upload(_)) | None => Vec::new(),
+        }
     }
 
     /// The lightbox, with Download for a file and Copy link and Open in
@@ -3580,13 +3633,11 @@ pub(crate) trait PostHost:
             Some(LightboxItem::File(id)) => {
                 let link = id.clone();
                 let public_link = crate::priority::Features::read(cx).public_links.then(|| {
-                    hook(
-                        "lightbox-public-link",
-                        button("public-link", t!("chan-copy-public-link"), LucideIcon::Link)
-                            .on_click(cx.listener(move |this, _, _, cx| {
-                                this.copy_post_file_link(link.clone(), cx)
-                            })),
-                    )
+                    button("public-link", t!("chan-copy-public-link"), LucideIcon::Link)
+                        .on_click(cx.listener(move |this, _, _, cx| {
+                            this.copy_post_file_link(link.clone(), cx)
+                        }))
+                        .into_any_element()
                 });
                 let download = hook(
                     "lightbox-download",
@@ -3620,15 +3671,14 @@ pub(crate) trait PostHost:
                     ),
                 ]
             }
-            Some(LightboxItem::Upload(id)) if self.tray.renamable(&id) => vec![hook(
-                "lightbox-rename",
-                button("rename", t!("file-rename-title"), LucideIcon::Pencil).on_click(
-                    cx.listener(move |this, _, window, cx| {
+            Some(LightboxItem::Upload(id)) if self.tray.renamable(&id) => vec![
+                button("rename", t!("file-rename-title"), LucideIcon::Pencil)
+                    .on_click(cx.listener(move |this, _, window, cx| {
                         this.lightbox_handle.close(window, cx);
                         this.ask_new_name(&id, window, cx);
-                    }),
-                ),
-            )],
+                    }))
+                    .into_any_element(),
+            ],
             Some(LightboxItem::Upload(_)) | None => Vec::new(),
         };
         lightbox(
@@ -3679,8 +3729,8 @@ pub(crate) fn heard<V: gpui_kit::EventEmitter<E>, E: 'static, T: 'static>(
     view: &Entity<V>,
     cx: &mut App,
     keep: impl Fn(&E) -> Option<T> + 'static,
-) -> Rc<std::cell::RefCell<Vec<T>>> {
-    let events = Rc::new(std::cell::RefCell::new(Vec::new()));
+) -> std::rc::Rc<std::cell::RefCell<Vec<T>>> {
+    let events = std::rc::Rc::new(std::cell::RefCell::new(Vec::new()));
     let kept = events.clone();
     cx.subscribe(view, move |_, event: &E, _| {
         kept.borrow_mut().extend(keep(event))

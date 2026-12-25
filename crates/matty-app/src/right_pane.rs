@@ -1321,8 +1321,6 @@ pub struct RightPaneView {
     mention_date: Entity<crate::ui::select::SelectState>,
     /// Why the mentions Recent mentions shows mention the user.
     mention_type: Entity<crate::ui::select::SelectState>,
-    /// Recent mentions leave out bots and integrations (#1778).
-
     /// The Unreads list keeps to messages that mention the user (#1859).
     unreads_mentions: bool,
     suggestions: Vec<Suggestion>,
@@ -2108,7 +2106,6 @@ impl RightPaneView {
             file_author: None,
             mention_date,
             mention_type,
-
             unreads_mentions: false,
             suggestions: Vec::new(),
             suggestion_at: None,
@@ -3597,9 +3594,9 @@ impl RightPaneView {
     }
 
     /// A post's avatar, with the author's presence dot when the author is
-    /// a known person (#135), and in the author's profile card when their
-    /// profile is: resting on it opens the card, a click pins it, as in
-    /// the channel.
+    /// a known person (#135) and the user didn't turn it off, and in the
+    /// author's profile card when their profile is: resting on it opens
+    /// the card, a click pins it, as in the channel.
     fn avatar(
         view: &gpui_kit::WeakEntity<Self>,
         id: &str,
@@ -3621,17 +3618,14 @@ impl RightPaneView {
             cx,
         );
         let presence = style::transcript_presence(presence, cx);
-        let avatar = match presence {
-            Some(presence) => style::with_presence(
-                avatar.aria_label(post.author.clone()),
-                32.,
-                Some(presence),
-                UiTheme::read(cx).colors.background,
-                cx,
-            )
-            .into_any_element(),
-            None => avatar.aria_label(post.author.clone()).into_any_element(),
-        };
+        let avatar = style::with_presence(
+            avatar.aria_label(post.author.clone()),
+            32.,
+            presence,
+            UiTheme::read(cx).colors.background,
+            cx,
+        )
+        .into_any_element();
         let Some((profile, card)) = profile else {
             return avatar;
         };
@@ -6597,12 +6591,9 @@ impl RightPaneView {
             Button::new(id)
                 .variant(variant)
                 .size(ButtonSize::Sm)
-                .aria_label(text.clone())
-                .child(
-                    row(&theme, 1.5)
-                        .child(glyph(icon, metrics::ICON_SMALL, color, &theme))
-                        .child(text),
-                )
+                .gap(theme.space(1.5))
+                .child(glyph(icon, metrics::ICON_SMALL, color, &theme))
+                .label(text)
         };
         let (favorite, muted) = (channel.favorite, channel.muted);
         let favorite_label = if favorite {
@@ -6686,12 +6677,10 @@ impl RightPaneView {
                 .variant(ButtonVariant::Ghost)
                 .size(ButtonSize::Sm)
                 .aria_label(t!("pane-leave-channel"))
-                .child(
-                    row(&theme, 1.5)
-                        .text_color(color)
-                        .child(glyph(icon, metrics::ICON_SMALL, color, &theme))
-                        .child(t!("pane-leave")),
-                )
+                .gap(theme.space(1.5))
+                .child(glyph(icon, metrics::ICON_SMALL, color, &theme))
+                // On the words, as hovering resets the button's own color.
+                .child(div().text_color(color).child(t!("pane-leave")))
                 .on_click(move |_, window, cx| leave.open(window, cx))
         });
         // Leaving sits on its own line, away from the toggles.
@@ -6725,14 +6714,12 @@ impl RightPaneView {
                     .variant(ButtonVariant::Ghost)
                     .size(ButtonSize::Sm)
                     .aria_label(label.clone())
-                    .child(
-                        row(theme, 1.5)
-                            .text_color(color)
-                            .children(task.icon().map(|glyph| {
-                                style::glyph(glyph, metrics::ICON_SMALL, color, theme)
-                            }))
-                            .child(label),
+                    .gap(theme.space(1.5))
+                    .children(
+                        task.icon()
+                            .map(|icon| glyph(icon, metrics::ICON_SMALL, color, theme)),
                     )
+                    .child(div().text_color(color).child(label))
                     .on_click(sends(RightPaneEvent::ChannelTask(id.clone(), task), cx))
             })
             .collect()
@@ -7309,6 +7296,7 @@ impl RightPaneView {
                             .variant(ButtonVariant::Ghost)
                             .size(ButtonSize::Xs)
                             .flex_shrink_0()
+                            .aria_label(role.clone())
                             .child(style::row(&theme, 1.).child(role).child(chevron))
                             .opens_menu()
                             .on_click(move |event: &gpui_kit::ClickEvent, window, cx| {
@@ -7990,20 +7978,11 @@ fn without_muted(
 /// A mention list name from a channel's name (#1751): lowercase
 /// letters, digits and dashes, as Settings takes them.
 fn list_name(channel: &str) -> String {
-    let mut name = String::new();
-    for c in channel.chars().flat_map(char::to_lowercase) {
-        if c.is_ascii_alphanumeric() {
-            name.push(c);
-        } else if !name.is_empty() && !name.ends_with('-') {
-            name.push('-');
-        }
-    }
-    let name: String = name.trim_end_matches('-').chars().take(22).collect();
-    let name = name.trim_end_matches('-');
-    if name.is_empty() {
-        "people".to_string() // i18n-ignore
-    } else {
-        name.to_string()
+    let mut name = crate::user_groups::handle_for(&channel.replace(['.', '_'], "-"));
+    name.truncate(22);
+    match name.trim_end_matches('-') {
+        "" => "people".to_string(), // i18n-ignore
+        name => name.to_string(),
     }
 }
 
@@ -8247,7 +8226,7 @@ fn due_menu(post: &str, due: Option<jiff::civil::Date>, today: jiff::civil::Date
             let post = post.to_string();
             Some(
                 MenuItem::new(id!("saved.due.{name}"), label)
-                    .description(SharedString::from(date.strftime("%a %b %-d").to_string()))
+                    .description(SharedString::from(crate::clock::day_and_date(date)))
                     .on_click(move |_, _, cx| crate::user_notes::set_due(&post, Some(date), cx)),
             )
         })
@@ -8278,6 +8257,17 @@ mod tests {
         assert_eq!(place_label("ada", true).as_ref(), "ada");
         assert_eq!(place_label("Ada Lovelace", true).as_ref(), "Ada Lovelace");
         assert_eq!(place_label("", false).as_ref(), "");
+    }
+
+    #[test]
+    fn a_mention_lists_name_comes_from_the_channels() {
+        use super::list_name;
+        assert_eq!(list_name("_Release.notes__2026 "), "release-notes-2026");
+        assert_eq!(
+            list_name("customer-success-team-emea"),
+            "customer-success-team"
+        );
+        assert_eq!(list_name("設計"), "people");
     }
 
     #[test]
@@ -9120,6 +9110,19 @@ mod tests {
         );
     }
 
+    /// A reaction in a thread counts toward the user's most used emoji, as
+    /// one in the channel does.
+    #[gpui_kit::test]
+    fn a_reaction_in_a_thread_counts_as_a_pick(cx: &mut TestAppContext) {
+        cx.update(|cx| crate::settings::SettingsStore::init(None, cx));
+        let (view, _, cx) = pane(cx);
+        view.update(cx, |pane, cx| {
+            pane.set_thread(thread(0..2, false, false), cx);
+            pane.toggle_reaction("r1".into(), "🎉".into(), cx);
+            assert_eq!(crate::emoji::frequent(cx), ["tada"]);
+        });
+    }
+
     /// #163: offline, a reaction or an edit to a sent reply is refused
     /// before the thread changes, and older replies wait for the
     /// connection instead of a spinner that never ends.
@@ -9186,6 +9189,46 @@ mod tests {
         });
         assert_eq!(shown.as_ref(), "r470", "the same reply is at the top");
         assert_eq!(list.read_with(cx, |list, _| list.item_count()), 503);
+    }
+
+    /// Scrolled up, a reader keeps their place, to the pixel, as the pane
+    /// changes width and every reply wraps anew, and as a reply comes in.
+    #[gpui_kit::test]
+    fn a_new_width_or_reply_does_not_move_the_reader(cx: &mut TestAppContext) {
+        let (view, _, cx) = pane(cx);
+        let long = |replies: usize| {
+            let mut model = thread(0..replies, false, false);
+            for reply in &mut model.replies {
+                reply.body = "word ".repeat(60).into();
+            }
+            model
+        };
+        let row = |cx: &mut VisualTestContext| cx.debug_bounds("thread.r20").expect("r20 is drawn");
+        cx.simulate_resize(gpui_kit::size(px(800.), px(800.)));
+        show(&view, long(60), cx);
+        let list = view.read_with(cx, |pane, _| pane.list.clone());
+        let top =
+            |cx: &mut VisualTestContext| list.read_with(cx, |list, _| list.logical_scroll_top());
+        let place = gpui_kit::ListOffset {
+            item_ix: THREAD_HEAD + 20,
+            offset_in_item: px(12.),
+        };
+        list.update(cx, |list, cx| list.scroll_to_offset(place, cx));
+        // The transcript is a cached view; a real scroll asks for its frame.
+        cx.update(|window, _| window.refresh());
+        draw(cx);
+        let wide = row(cx);
+
+        cx.simulate_resize(gpui_kit::size(px(400.), px(800.)));
+        draw(cx);
+        let narrow = row(cx);
+        assert!(narrow.size.height > wide.size.height, "the reply wraps");
+        assert_eq!(top(cx), place);
+
+        show(&view, long(61), cx);
+        let rows = list.read_with(cx, |list, _| list.item_count());
+        assert_eq!(rows, THREAD_HEAD + 61);
+        assert_eq!((top(cx), row(cx)), (place, narrow));
     }
 
     /// #141: a notification's click opens the thread before sync has
