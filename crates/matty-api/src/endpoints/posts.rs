@@ -176,7 +176,7 @@ pub struct ThreadsQuery {
     pub since: Option<i64>,
     /// Threads older than this thread id.
     pub before: Option<String>,
-    /// Threads per page; 0 for the server's default (25).
+    /// Threads per page; 0 for the server's default (60).
     pub per_page: u32,
     /// Include threads whose root post was deleted.
     pub deleted: bool,
@@ -188,7 +188,7 @@ impl ThreadsQuery {
             ("since", self.since.map(|since| since.to_string())),
             ("before", self.before.clone()),
             (
-                "pageSize",
+                "per_page",
                 (self.per_page > 0).then(|| self.per_page.to_string()),
             ),
             ("deleted", self.deleted.then(|| "true".to_owned())),

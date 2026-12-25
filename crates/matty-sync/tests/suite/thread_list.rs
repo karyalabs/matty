@@ -206,7 +206,7 @@ async fn the_thread_list_pages_until_a_short_page() {
     on(
         &server,
         "GET",
-        format!("users/{ME}/teams/t1/threads?before=new&pageSize=25"),
+        format!("users/{ME}/teams/t1/threads?before=new&per_page=25"),
     )
     .once(json!({
         "threads": [thread("old", 100)], "total": 2,
