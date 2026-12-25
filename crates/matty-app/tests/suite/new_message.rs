@@ -15,14 +15,17 @@ fn open_new_message(cx: &mut gpui_kit::TestAppContext) -> VisualTestContext {
     cx
 }
 
-/// Clicks a person's picture in the dialog: the transcript has the same.
+/// Clicks a person's picture in the dialog. The transcript and the sidebar,
+/// left of the dialog, show the same picture.
 fn click_in_dialog(cx: &mut VisualTestContext, picture: &str) {
     let seen = cx.seen();
-    let mut below = seen
-        .iter()
-        .skip_while(|e| e.label() != Some("Search people"));
-    let person = below.find(|e| e.label() == Some(picture)).unwrap();
-    cx.mouse(person.bounds().center(), MouseButton::Left);
+    let bounds = |label| {
+        let found = seen.iter().filter(move |e| e.label() == Some(label));
+        found.map(|e| e.bounds())
+    };
+    let search = bounds("Search people").next().unwrap();
+    let person = bounds(picture).find(|at| at.left() > search.left());
+    cx.mouse(person.unwrap().center(), MouseButton::Left);
 }
 
 /// The sidebar marks the open conversation.
