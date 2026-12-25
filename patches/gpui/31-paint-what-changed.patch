@@ -1,0 +1,779 @@
+diff --git a/crates/gpui_renderer_wgpu/src/damage.rs b/crates/gpui_renderer_wgpu/src/damage.rs
+new file mode 100644
+index 0000000000000000000000000000000000000000..fd4c54c02e5b23bec78463bcf6dab5184e1f646f
+--- /dev/null
++++ b/crates/gpui_renderer_wgpu/src/damage.rs
+@@ -0,0 +1,258 @@
++//! What changed on screen between two scenes, by comparing a hash of what is painted in each tile.
++
++use crate::WgpuAtlas;
++use gpui::{
++    Bounds, PaintedPath, Primitive, PrimitiveBatch, ScaledPixels, Scene, TransformationMatrix,
++};
++
++const TILE: usize = 64;
++
++#[derive(Clone, Copy, Debug, PartialEq, Eq)]
++pub(crate) enum Damage {
++    None,
++    /// x, y, width and height in device pixels.
++    Rect([u32; 4]),
++    Full,
++}
++
++#[derive(Default)]
++pub(crate) struct DamageTracker {
++    size: (u32, u32),
++    atlas_epoch: u64,
++    presented: Vec<u64>,
++    next: Vec<u64>,
++    valid: bool,
++}
++
++fn hash_bytes(mut hash: u64, bytes: &[u8]) -> u64 {
++    const K: u64 = 0x9E37_79B9_7F4A_7C15;
++    let mut chunks = bytes.chunks_exact(8);
++    for chunk in &mut chunks {
++        let word = u64::from_le_bytes(chunk.try_into().unwrap());
++        hash = (hash.rotate_left(23) ^ word).wrapping_mul(K);
++    }
++    let rest = chunks.remainder();
++    if !rest.is_empty() {
++        let mut word = [0; 8];
++        word[..rest.len()].copy_from_slice(rest);
++        hash = (hash.rotate_left(23) ^ u64::from_le_bytes(word)).wrapping_mul(K);
++    }
++    hash ^ (hash >> 29)
++}
++
++fn bytes_of<T>(value: &[T]) -> &[u8] {
++    // SAFETY: only used on the instance records, which are plain words that go to the GPU as bytes.
++    unsafe { std::slice::from_raw_parts(value.as_ptr().cast(), std::mem::size_of_val(value)) }
++}
++
++struct Grid<'a> {
++    columns: usize,
++    rows: usize,
++    tiles: &'a mut [u64],
++}
++
++impl Grid<'_> {
++    fn add(&mut self, hash: u64, bounds: Bounds<ScaledPixels>) {
++        let left = bounds.origin.x.as_f32() - 1.0;
++        let top = bounds.origin.y.as_f32() - 1.0;
++        let right = left + bounds.size.width.as_f32() + 2.0;
++        let bottom = top + bounds.size.height.as_f32() + 2.0;
++        if right <= left + 2.0 || bottom <= top + 2.0 || right <= 0.0 || bottom <= 0.0 {
++            return;
++        }
++        let tile = |value: f32, end: usize| ((value.max(0.0) as usize) / TILE).min(end);
++        let (first, last) = (tile(left, self.columns), tile(right, self.columns - 1));
++        let (from, to) = (tile(top, self.rows), tile(bottom, self.rows - 1));
++        if first > last {
++            return;
++        }
++        for row in from..=to {
++            for cell in &mut self.tiles[row * self.columns..][first..=last] {
++                *cell = (cell.rotate_left(17) ^ hash).wrapping_mul(0xD6E8_FEB8_6659_FD93);
++            }
++        }
++    }
++
++    fn records<T>(
++        &mut self,
++        kind: u64,
++        records: &[T],
++        bounds: impl Fn(&T) -> Bounds<ScaledPixels>,
++    ) {
++        for record in records {
++            // The first word is the drawing order, which says nothing about what is drawn where:
++            // the tiles are fed in that order already.
++            let hash = hash_bytes(kind, &bytes_of(std::slice::from_ref(record))[4..]);
++            self.add(hash, bounds(record));
++        }
++    }
++}
++
++fn transformed(
++    bounds: Bounds<ScaledPixels>,
++    transformation: &TransformationMatrix,
++) -> Bounds<ScaledPixels> {
++    if *transformation == TransformationMatrix::unit() {
++        return bounds;
++    }
++    let [[a, b], [c, d]] = transformation.rotation_scale;
++    let [tx, ty] = transformation.translation;
++    let (x0, y0) = (bounds.origin.x.as_f32(), bounds.origin.y.as_f32());
++    let (x1, y1) = (
++        x0 + bounds.size.width.as_f32(),
++        y0 + bounds.size.height.as_f32(),
++    );
++    let mut result = [f32::MAX, f32::MAX, f32::MIN, f32::MIN];
++    for (x, y) in [(x0, y0), (x1, y0), (x0, y1), (x1, y1)] {
++        let (x, y) = (a * x + b * y + tx, c * x + d * y + ty);
++        result = [
++            result[0].min(x),
++            result[1].min(y),
++            result[2].max(x),
++            result[3].max(y),
++        ];
++    }
++    Bounds {
++        origin: gpui::point(ScaledPixels(result[0]), ScaledPixels(result[1])),
++        size: gpui::size(
++            ScaledPixels(result[2] - result[0]),
++            ScaledPixels(result[3] - result[1]),
++        ),
++    }
++}
++
++impl DamageTracker {
++    /// Compares `scene` with the one presented last.
++    pub(crate) fn update(&mut self, scene: &Scene, size: (u32, u32), atlas: &WgpuAtlas) -> Damage {
++        let columns = (size.0 as usize).div_ceil(TILE).max(1);
++        let rows = (size.1 as usize).div_ceil(TILE).max(1);
++        let epoch = atlas.reuse_epoch();
++        let comparable = self.valid && self.size == size && self.atlas_epoch == epoch;
++        self.size = size;
++        self.atlas_epoch = epoch;
++        self.valid = false;
++        self.next.clear();
++        self.next.resize(columns * rows, 0);
++        let mut grid = Grid {
++            columns,
++            rows,
++            tiles: &mut self.next,
++        };
++        for batch in scene.batches() {
++            match batch {
++                PrimitiveBatch::Shadows(range) => grid.records(1, &scene.shadows[range], |it| {
++                    it.bounds.intersect(&it.content_mask.bounds)
++                }),
++                PrimitiveBatch::Quads(range) => grid.records(2, &scene.quads[range], |it| {
++                    it.bounds.intersect(&it.content_mask.bounds)
++                }),
++                PrimitiveBatch::Underlines(range) => {
++                    grid.records(3, &scene.underlines[range], |it| {
++                        it.bounds.intersect(&it.content_mask.bounds)
++                    })
++                }
++                PrimitiveBatch::MonochromeSprites { range, .. } => {
++                    grid.records(4, &scene.monochrome_sprites[range], |it| {
++                        transformed(it.bounds, &it.transformation)
++                            .intersect(&it.content_mask.bounds)
++                    })
++                }
++                PrimitiveBatch::SubpixelSprites { range, .. } => {
++                    grid.records(5, &scene.subpixel_sprites[range], |it| {
++                        transformed(it.bounds, &it.transformation)
++                            .intersect(&it.content_mask.bounds)
++                    })
++                }
++                PrimitiveBatch::PolychromeSprites { range, .. } => {
++                    grid.records(6, &scene.polychrome_sprites[range], |it| {
++                        it.bounds.intersect(&it.content_mask.bounds)
++                    })
++                }
++                PrimitiveBatch::Paths(range) => {
++                    for path in &scene.paths[range] {
++                        let hash = path_hash(path);
++                        let primitive = Primitive::from(path.clone());
++                        grid.add(
++                            hash,
++                            primitive
++                                .bounds()
++                                .intersect(&primitive.content_mask().bounds),
++                        );
++                    }
++                }
++                PrimitiveBatch::Surfaces(_) | PrimitiveBatch::NativeViews(_) => {}
++            }
++        }
++        if !comparable {
++            return Damage::Full;
++        }
++        let mut changed = [usize::MAX, usize::MAX, 0, 0];
++        for (index, _) in (self.next.iter().zip(&self.presented).enumerate())
++            .filter(|(_, (next, presented))| next != presented)
++        {
++            let (x, y) = (index % columns, index / columns);
++            changed = [
++                changed[0].min(x),
++                changed[1].min(y),
++                changed[2].max(x + 1),
++                changed[3].max(y + 1),
++            ];
++        }
++        if changed[0] == usize::MAX {
++            return Damage::None;
++        }
++        let [left, top, right, bottom] = changed;
++        let right = ((right * TILE) as u32).min(size.0);
++        let bottom = ((bottom * TILE) as u32).min(size.1);
++        let rect = [(left * TILE) as u32, (top * TILE) as u32];
++        Damage::Rect([rect[0], rect[1], right - rect[0], bottom - rect[1]])
++    }
++
++    /// The scene of the last [`Self::update`] is now on screen.
++    pub(crate) fn presented(&mut self) {
++        std::mem::swap(&mut self.presented, &mut self.next);
++        self.valid = true;
++    }
++}
++
++fn path_hash(path: &PaintedPath) -> u64 {
++    let (mut paints, mut curves, mut tiles) = (Vec::new(), Vec::new(), Vec::new());
++    path.append_to(&mut paints, &mut curves, &mut tiles);
++    hash_bytes(
++        hash_bytes(7 + tiles.len() as u64, bytes_of(&paints)),
++        bytes_of(&curves),
++    )
++}
++
++/// Whether one opaque rectangle covers all of `rect`, so nothing of an earlier frame shows through.
++pub(crate) fn is_covered(scene: &Scene, [x, y, width, height]: [u32; 4]) -> bool {
++    scene.quads.iter().any(|quad| {
++        let (corners, borders) = (&quad.corner_radii, &quad.border_widths);
++        // The part of the rectangle that its corners and borders leave alone.
++        let inset = [
++            corners.top_left,
++            corners.top_right,
++            corners.bottom_right,
++            corners.bottom_left,
++            borders.top,
++            borders.right,
++            borders.bottom,
++            borders.left,
++        ]
++        .iter()
++        .fold(0.0_f32, |inset, edge| inset.max(edge.as_f32()));
++        let contains = |bounds: &Bounds<ScaledPixels>, inset: f32| {
++            let (left, top) = (bounds.origin.x.as_f32(), bounds.origin.y.as_f32());
++            left + inset <= x as f32
++                && top + inset <= y as f32
++                && left + bounds.size.width.as_f32() - inset >= (x + width) as f32
++                && top + bounds.size.height.as_f32() - inset >= (y + height) as f32
++        };
++        contains(&quad.bounds, inset)
++            && contains(&quad.content_mask.bounds, 0.0)
++            && quad
++                .background
++                .as_solid()
++                .is_some_and(|color| color.a >= 1.0)
++    })
++}
+diff --git a/crates/gpui_renderer_wgpu/src/gpui_renderer_wgpu.rs b/crates/gpui_renderer_wgpu/src/gpui_renderer_wgpu.rs
+index 29a79afc6e36fe0958b5089ba92ceab6d00033b5..043933b28c4e7b8350e9ead08b6eab195299555c 100644
+--- a/crates/gpui_renderer_wgpu/src/gpui_renderer_wgpu.rs
++++ b/crates/gpui_renderer_wgpu/src/gpui_renderer_wgpu.rs
+@@ -1,4 +1,5 @@
+ mod cosmic_text_system;
++mod damage;
+ mod wgpu_atlas;
+ mod wgpu_context;
+ mod wgpu_renderer;
+diff --git a/crates/gpui_renderer_wgpu/src/wgpu_atlas.rs b/crates/gpui_renderer_wgpu/src/wgpu_atlas.rs
+index ff1a15667e3b55a7ae5a60f82ff196c984b99a9d..a2def121b374e5509b720a991a80cdd2da2e999f 100644
+--- a/crates/gpui_renderer_wgpu/src/wgpu_atlas.rs
++++ b/crates/gpui_renderer_wgpu/src/wgpu_atlas.rs
+@@ -73,6 +73,10 @@ struct WgpuAtlasTextures {
+     next_texture_generation: u64,
+     dropped_textures: bool,
+     dropped_texture_count: u64,
++    /// Whether a tile was freed since the last insert, and how often an insert came after that:
++    /// only then can a tile's place hold something else than it did.
++    freed: bool,
++    reuse_epoch: u64,
+     #[cfg(not(target_family = "wasm"))]
+     reclaim_poll: Arc<Mutex<ReclaimPollState>>,
+ }
+@@ -100,6 +104,8 @@ impl WgpuAtlas {
+             next_texture_generation: 0,
+             dropped_textures: false,
+             dropped_texture_count: 0,
++            freed: false,
++            reuse_epoch: 0,
+             #[cfg(not(target_family = "wasm"))]
+             reclaim_poll: Arc::new(Mutex::new(ReclaimPollState::default())),
+         });
+@@ -118,6 +124,10 @@ impl WgpuAtlas {
+         )
+     }
+ 
++    pub(crate) fn reuse_epoch(&self) -> u64 {
++        self.state.lock().backend.reuse_epoch
++    }
++
+     pub fn before_frame(&self) {
+         self.state.lock().backend.flush_uploads();
+     }
+@@ -249,6 +259,7 @@ impl WgpuAtlas {
+             textures.dropped_textures |= textures.storage.has_live_textures();
+             textures.storage = WgpuAtlasStorage::default();
+             textures.pending_uploads.clear();
++            textures.freed = true;
+         });
+     }
+ 
+@@ -261,6 +272,7 @@ impl WgpuAtlas {
+             textures.color_texture_format = context.color_texture_format();
+             textures.storage = WgpuAtlasStorage::default();
+             textures.pending_uploads.clear();
++            textures.freed = true;
+             textures.dropped_textures = false;
+             #[cfg(not(target_family = "wasm"))]
+             {
+@@ -349,6 +361,9 @@ impl AtlasBackend for WgpuAtlasTextures {
+         size: Size<DevicePixels>,
+         bytes: &[u8],
+     ) -> Result<AtlasTile> {
++        if std::mem::take(&mut self.freed) {
++            self.reuse_epoch += 1;
++        }
+         let tile = self
+             .allocate(size, kind, is_image)
+             .context("failed to allocate")?;
+@@ -357,6 +372,7 @@ impl AtlasBackend for WgpuAtlasTextures {
+     }
+ 
+     fn remove(&mut self, tile: AtlasTile) {
++        self.freed = true;
+         let id = tile.texture_id;
+         let Some(texture_slot) = self.storage[id.kind].textures.get_mut(id.index as usize) else {
+             return;
+diff --git a/crates/gpui_renderer_wgpu/src/wgpu_renderer.rs b/crates/gpui_renderer_wgpu/src/wgpu_renderer.rs
+index bc3e7984b342bfec3e530a4d77b09e0e52f60702..c6ddd63f1bd9f6108577c26beee4c2f292d169aa 100644
+--- a/crates/gpui_renderer_wgpu/src/wgpu_renderer.rs
++++ b/crates/gpui_renderer_wgpu/src/wgpu_renderer.rs
+@@ -1,3 +1,4 @@
++use crate::damage::{Damage, DamageTracker, is_covered};
+ use crate::{CompositorGpuHint, DeviceErrorState, WgpuAtlas, WgpuContext};
+ use anyhow::{Context as _, Result};
+ use bytemuck::{Pod, Zeroable};
+@@ -260,6 +261,10 @@ struct WgpuRendererCore {
+     transient_attachments: bool,
+     adapter_info: wgpu::AdapterInfo,
+     depth_texture: Option<DepthTexture>,
++    damage: DamageTracker,
++    /// The last frame, which the next one only paints the changes of.
++    retained: Option<(wgpu::Texture, wgpu::TextureView)>,
++    scissor: Option<[u32; 4]>,
+     path_paint_scratch: Vec<gpui::PathPaint>,
+     path_curve_scratch: Vec<gpui::PathCurve>,
+     path_tile_scratch: Vec<gpui::PathTile>,
+@@ -483,7 +488,14 @@ impl WgpuRenderer {
+         }
+ 
+         let surface_config = wgpu::SurfaceConfiguration {
+-            usage: wgpu::TextureUsages::RENDER_ATTACHMENT,
++            usage: if cfg!(not(target_family = "wasm"))
++                && adapter.get_info().device_type == wgpu::DeviceType::Cpu
++            {
++                wgpu::TextureUsages::RENDER_ATTACHMENT
++                    | (surface_caps.usages & wgpu::TextureUsages::COPY_DST)
++            } else {
++                wgpu::TextureUsages::RENDER_ATTACHMENT
++            },
+             format: surface_format,
+             color_space: wgpu::SurfaceColorSpace::Auto,
+             width: clamped_width.max(1),
+@@ -1046,6 +1058,7 @@ impl WgpuRenderer {
+             if core.is_bgr != is_bgr {
+                 core.is_bgr = is_bgr;
+                 core.gamma_dirty = true;
++                core.damage = DamageTracker::default();
+             }
+         }
+     }
+@@ -1066,6 +1079,7 @@ impl WgpuRenderer {
+             return;
+         };
+         core.rebuild_pipelines(format, new_alpha_mode);
++        core.damage = DamageTracker::default();
+ 
+         if let RendererState::Ready { surface, core } = &self.state {
+             surface.configure(&core.resources.device, &self.surface_config);
+@@ -1190,6 +1204,16 @@ impl WgpuRenderer {
+             self.failed_frame_count = 0;
+         }
+ 
++        // A graphics card repaints the window for less than keeping the last frame would cost it.
++        // A processor doing its work does not: there most of a frame is painting its pixels.
++        let window_size = (self.surface_config.width, self.surface_config.height);
++        let keeps_frame = (self.surface_config.usage).contains(wgpu::TextureUsages::COPY_DST);
++        let damage = if keeps_frame {
++            core.damage.update(scene, window_size, &core.atlas)
++        } else {
++            Damage::Full
++        };
++
+         let frame = match surface.get_current_texture() {
+             wgpu::CurrentSurfaceTexture::Success(frame) => frame,
+             wgpu::CurrentSurfaceTexture::Suboptimal(frame) => {
+@@ -1220,14 +1244,21 @@ impl WgpuRenderer {
+         let frame_view = frame
+             .texture
+             .create_view(&wgpu::TextureViewDescriptor::default());
+-        if let Err(error) =
++        let keeps_frame = keeps_frame && window_size == (size.width.0 as u32, size.height.0 as u32);
++        let result = if keeps_frame {
++            core.render_changes(scene, &frame.texture, size, damage)
++        } else {
+             core.render_frame(scene, &frame_view, size, wgpu::Color::TRANSPARENT, None)
+-        {
++        };
++        if let Err(error) = result {
+             log::error!("{error:#}");
+             return false;
+         }
+ 
+         core.resources.queue.present(frame);
++        if keeps_frame {
++            core.damage.presented();
++        }
+         #[cfg(not(target_family = "wasm"))]
+         if core.atlas.take_dropped_textures() {
+             core.atlas.schedule_reclaim_poll();
+@@ -1367,6 +1398,9 @@ impl WgpuRendererCore {
+             transient_attachments: context.supports_transient_attachments(),
+             adapter_info: context.adapter.get_info(),
+             depth_texture: None,
++            damage: DamageTracker::default(),
++            retained: None,
++            scissor: None,
+             path_paint_scratch: Vec::new(),
+             path_curve_scratch: Vec::new(),
+             path_tile_scratch: Vec::new(),
+@@ -1429,6 +1463,53 @@ impl WgpuRendererCore {
+         &mut self.resources
+     }
+ 
++    /// Paints what changed over the last frame, then copies all of it to `surface`.
++    fn render_changes(
++        &mut self,
++        scene: &Scene,
++        surface: &wgpu::Texture,
++        size: Size<DevicePixels>,
++        damage: Damage,
++    ) -> Result<()> {
++        let is_current = self.retained.as_ref().is_some_and(|(texture, _)| {
++            texture.size() == surface.size() && texture.format() == surface.format()
++        });
++        if !is_current {
++            let texture = (self.resources().device).create_texture(&wgpu::TextureDescriptor {
++                label: Some("retained_frame"),
++                size: surface.size(),
++                mip_level_count: 1,
++                sample_count: 1,
++                dimension: wgpu::TextureDimension::D2,
++                format: surface.format(),
++                usage: wgpu::TextureUsages::RENDER_ATTACHMENT | wgpu::TextureUsages::COPY_SRC,
++                view_formats: &[],
++                texture_binding_view_dimension: None,
++            });
++            let view = texture.create_view(&wgpu::TextureViewDescriptor::default());
++            self.retained = Some((texture, view));
++        }
++        let (texture, view) = self.retained.clone().context("retained frame missing")?;
++        self.scissor = match damage {
++            Damage::Rect(rect) if is_current && is_covered(scene, rect) => Some(rect),
++            _ => None,
++        };
++        if damage != Damage::None || !is_current {
++            let result = self.render_frame(scene, &view, size, wgpu::Color::TRANSPARENT, None);
++            self.scissor = None;
++            result?;
++        }
++        let mut encoder = (self.resources().device)
++            .create_command_encoder(&wgpu::CommandEncoderDescriptor::default());
++        encoder.copy_texture_to_texture(
++            texture.as_image_copy(),
++            surface.as_image_copy(),
++            surface.size(),
++        );
++        (self.resources().queue).submit(std::iter::once(encoder.finish()));
++        Ok(())
++    }
++
+     fn render_frame(
+         &mut self,
+         scene: &Scene,
+@@ -1544,7 +1625,10 @@ impl WgpuRendererCore {
+                     view: frame_view,
+                     resolve_target: None,
+                     ops: wgpu::Operations {
+-                        load: wgpu::LoadOp::Clear(clear_color),
++                        load: match self.scissor {
++                            Some(_) => wgpu::LoadOp::Load,
++                            None => wgpu::LoadOp::Clear(clear_color),
++                        },
+                         store: wgpu::StoreOp::Store,
+                     },
+                     depth_slice: None,
+@@ -1563,6 +1647,9 @@ impl WgpuRendererCore {
+                 queries.pass_began(&mut pass);
+             }
+             pass.set_bind_group(0, &self.resources().globals_bind_group, &[]);
++            if let Some([x, y, width, height]) = self.scissor {
++                pass.set_scissor_rect(x, y, width, height);
++            }
+ 
+             let mut last_depth: Option<(f32, f32)> = None;
+             let mut state = PassState::default();
+@@ -3078,6 +3165,256 @@ mod tests {
+         Ok(())
+     }
+ 
++    /// Whatever changes from one frame to the next, painting only that leaves the same pixels as
++    /// painting all of it.
++    #[cfg(target_os = "linux")]
++    #[test]
++    fn painting_the_changes_leaves_what_painting_everything_does() -> anyhow::Result<()> {
++        use gpui::{ScaledPixels, TransformationMatrix, point, size};
++
++        #[derive(Clone)]
++        struct Shape {
++            kind: u32,
++            place: [f32; 4],
++            color: Hsla,
++            radius: f32,
++            /// Which picture a sprite shows.
++            tile: usize,
++        }
++
++        // Xorshift, so that a failure comes back on every run.
++        let mut state = 0x2545_F491_4F6C_DD1D_u64;
++        let mut below = move |end: u32| {
++            state ^= state << 13;
++            state ^= state >> 7;
++            state ^= state << 17;
++            ((state >> 32) as u32) % end
++        };
++        let shape = |below: &mut dyn FnMut(u32) -> u32| Shape {
++            kind: below(7),
++            place: [
++                below(420) as f32 - 30.,
++                below(330) as f32 - 30. + below(4) as f32 / 4.,
++                (below(90) + 2) as f32,
++                (below(70) + 2) as f32,
++            ],
++            color: gpui::hsla(
++                below(100) as f32 / 100.,
++                0.8,
++                0.5,
++                (below(9) + 2) as f32 / 10.,
++            ),
++            radius: below(3) as f32 * 5.,
++            tile: below(3) as usize,
++        };
++
++        let mut renderer = WgpuHeadlessRenderer::new()?;
++        let atlas = renderer.core.atlas.clone();
++        let tile = |version: usize| {
++            let params = gpui::RenderImageParams {
++                image_id: gpui::ImageId(version),
++                frame_index: 0,
++                size: device_size(16, 16),
++            };
++            let paint = |version: usize| {
++                (0..16 * 16)
++                    .flat_map(|at| {
++                        [
++                            (at * 3 + version * 40) as u8,
++                            (version * 90) as u8,
++                            200,
++                            255,
++                        ]
++                    })
++                    .collect::<Vec<u8>>()
++            };
++            let tile = gpui::PlatformAtlas::get_or_insert_with(&*atlas, params.into(), &mut || {
++                Ok(Some((device_size(16, 16), paint(version).into())))
++            });
++            (tile.unwrap().unwrap(), params)
++        };
++
++        let mut shapes: Vec<Shape> = (0..12).map(|_| shape(&mut below)).collect();
++        let mut versions = [1, 2, 3];
++        let (mut width, mut background, mut round) = (384, gpui::white(), 0.);
++        let (mut partly, mut nothing, mut whole) = (0, 0, 0);
++        for step in 0..300 {
++            let any = below(shapes.len() as u32) as usize;
++            match below(24) {
++                0 => {}
++                1..=4 => shapes[any].color.h = below(100) as f32 / 100.,
++                5..=9 => shapes[any].place[0] += below(9) as f32 - 4.,
++                10 => shapes[any].place[1] += 0.25,
++                11..=13 => shapes.push(shape(&mut below)),
++                14..=16 if shapes.len() > 4 => drop(shapes.remove(any)),
++                17 => shapes[any].radius += 1.,
++                18 => {
++                    // Another picture may take the place of the one that goes.
++                    let gone = below(3) as usize;
++                    gpui::PlatformAtlas::remove(&*atlas, &tile(versions[gone]).1.into());
++                    versions[gone] = step + 10;
++                }
++                19 if below(3) == 0 => width = [384, 400][below(2) as usize],
++                20 if below(2) == 0 => {
++                    background.a = [1., 1., 0.5][below(3) as usize];
++                }
++                21 => round = [0., 0., 12.][below(3) as usize],
++                _ => shapes[any].place[2] += 1.,
++            }
++
++            // A stretched sprite blends in its neighbors in the atlas along its edge, so all
++            // pictures are there from the start.
++            for version in versions {
++                tile(version);
++            }
++
++            let mut scene = Scene::default();
++            let mut quad = solid_quad(0., 0., width as f32, 300., background);
++            quad.corner_radii = Corners::all(round.into());
++            scene.insert_primitive(quad);
++            for shape in &shapes {
++                let [x, y, w, h] = shape.place;
++                let bounds: Bounds<ScaledPixels> =
++                    Bounds::new(point(x.into(), y.into()), size(w.into(), h.into()));
++                let content_mask = ContentMask {
++                    bounds: solid_quad(8., 8., 350., 280., gpui::red()).bounds,
++                };
++                let quad = Quad {
++                    corner_radii: Corners::all(shape.radius.into()),
++                    border_widths: Edges::all((shape.radius / 4.).into()),
++                    border_color: gpui::black(),
++                    content_mask,
++                    ..solid_quad(x, y, w, h, shape.color)
++                };
++                match shape.kind {
++                    0 | 1 => scene.insert_primitive(quad),
++                    2 => scene.insert_primitive(Shadow {
++                        order: 0,
++                        blur_radius: (shape.radius / 2. + 1.).into(),
++                        bounds: bounds.dilate((shape.radius * 1.5 + 3.).into()),
++                        corner_radii: Corners::all(shape.radius.into()),
++                        content_mask,
++                        color: shape.color,
++                        shape_bounds: bounds,
++                        shape_corner_radii: Corners::all(shape.radius.into()),
++                        inset: false.into(),
++                        pad: 0,
++                    }),
++                    3 => scene.insert_primitive(Underline {
++                        order: 0,
++                        pad: 0,
++                        bounds: Bounds::new(bounds.origin, size(w.into(), 6_f32.into())),
++                        content_mask,
++                        color: shape.color,
++                        thickness: 1_f32.into(),
++                        wavy: (shape.tile == 0).into(),
++                    }),
++                    4 => scene.insert_primitive(PolychromeSprite {
++                        order: 0,
++                        pad: 0,
++                        grayscale: (shape.tile == 1).into(),
++                        opacity: shape.color.a,
++                        bounds,
++                        content_mask,
++                        corner_radii: Corners::all(shape.radius.into()),
++                        tile: tile(versions[shape.tile]).0,
++                    }),
++                    5 => {
++                        let mut path = gpui::PathBuilder::fill();
++                        path.move_to(point(gpui::px(x), gpui::px(y)));
++                        path.curve_to(
++                            point(gpui::px(x + w), gpui::px(y + h / 2.)),
++                            point(gpui::px(x + w), gpui::px(y)),
++                        );
++                        path.line_to(point(gpui::px(x), gpui::px(y + h)));
++                        path.close();
++                        let mask = ContentMask {
++                            bounds: Bounds::new(
++                                point(gpui::px(8.), gpui::px(8.)),
++                                size(gpui::px(350.), gpui::px(280.)),
++                            ),
++                        };
++                        let path = path.build()?;
++                        scene.insert_primitive(PaintedPath::new(
++                            path,
++                            1.,
++                            mask,
++                            shape.color.into(),
++                        ));
++                    }
++                    _ => {
++                        // Turned around its own middle, as a spinner is.
++                        let center = bounds.center();
++                        let transformation = TransformationMatrix::unit()
++                            .translate(center)
++                            .rotate(gpui::radians(shape.radius / 3.))
++                            .translate(center.map(|at| -at));
++                        scene.insert_primitive(MonochromeSprite {
++                            order: 0,
++                            animation: Default::default(),
++                            tile: tile(versions[shape.tile]).0,
++                            bounds,
++                            content_mask,
++                            color: shape.color,
++                            transformation,
++                        });
++                    }
++                }
++            }
++            scene.finish();
++
++            let size = device_size(width, 300);
++            let core = &mut renderer.core;
++            let damage = core.damage.update(&scene, (width as u32, 300), &core.atlas);
++            let target = core
++                .resources
++                .device
++                .create_texture(&wgpu::TextureDescriptor {
++                    label: None,
++                    size: wgpu::Extent3d {
++                        width: width as u32,
++                        height: 300,
++                        depth_or_array_layers: 1,
++                    },
++                    mip_level_count: 1,
++                    sample_count: 1,
++                    dimension: wgpu::TextureDimension::D2,
++                    format: core.target_format,
++                    usage: wgpu::TextureUsages::COPY_DST | wgpu::TextureUsages::COPY_SRC,
++                    view_formats: &[],
++                    texture_binding_view_dimension: None,
++                });
++            match damage {
++                Damage::None => nothing += 1,
++                Damage::Rect(rect) if is_covered(&scene, rect) => partly += 1,
++                _ => whole += 1,
++            }
++            core.render_changes(&scene, &target, size, damage)?;
++            core.damage.presented();
++            let changed = core.read_texture(&target)?;
++
++            renderer.ensure_render_target(size)?;
++            let all = renderer.render_target.as_ref().unwrap();
++            let (view, texture) = (all.view.clone(), all.texture.clone());
++            (renderer.core).render_frame(&scene, &view, size, wgpu::Color::TRANSPARENT, None)?;
++            let everything = renderer.core.read_texture(&texture)?;
++            renderer.check_gpu_errors()?;
++            let differs = changed.iter().zip(&everything).position(|(a, b)| a != b);
++            let at = differs.map(|at| (at / 4 % width as usize, at / 4 / width as usize));
++            assert_eq!(
++                at,
++                None,
++                "step {step}, {damage:?}: {:?}",
++                shapes[any.min(shapes.len() - 1)].kind
++            );
++        }
++        assert!(
++            partly > 80 && nothing > 0 && whole > 10,
++            "{partly} {nothing} {whole}"
++        );
++        Ok(())
++    }
++
+     #[cfg(target_os = "linux")]
+     #[test]
+     fn headless_renderer_captures_each_requested_size() -> anyhow::Result<()> {
