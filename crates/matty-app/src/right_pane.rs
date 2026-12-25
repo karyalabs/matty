@@ -2545,6 +2545,7 @@ impl RightPaneView {
         if starts {
             // From the top, even where it finds what the last one did.
             self.listing_state.borrow_mut().0 = ("", None);
+            self.listing_ids.borrow_mut().clear();
             self.search_files_tab = false;
             self.search_channel = None;
             self.search_with = SearchWith::remembered(cx);
