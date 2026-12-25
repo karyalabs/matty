@@ -559,7 +559,16 @@ impl SidebarModel {
 
     /// Takes `id` out of whatever category holds it.
     pub fn remove(&mut self, id: &str) -> Option<ChannelRow> {
+        self.take_from(id, None)
+    }
+
+    /// Takes `id` out of the first category that holds it, or of `kind`
+    /// alone when given.
+    fn take_from(&mut self, id: &str, kind: Option<CategoryKind>) -> Option<ChannelRow> {
         for category in &mut self.categories {
+            if kind.is_some_and(|kind| category.kind != kind) {
+                continue;
+            }
             if let Some(index) = category.rows.iter().position(|row| row.id.as_ref() == id) {
                 return Some(category.rows.remove(index));
             }
@@ -569,9 +578,26 @@ impl SidebarModel {
 
     /// Moves `id` into Favorites, or back to the category its kind lives
     /// in (`channels` or `direct`), appending at the end as Mattermost does.
-    /// Missing categories are created so the row never disappears.
+    /// Missing categories are created so the row never disappears. A
+    /// channel another category holds too leaves Favorites for that
+    /// category, as the engine writes the server (#2463).
     pub fn set_favorite(&mut self, id: &str, favorite: bool) {
-        let Some(row) = self.remove(id) else { return };
+        let row = if favorite {
+            let Some(row) = self.remove(id) else { return };
+            row
+        } else {
+            // Out of Favorites alone.
+            let Some(row) = self
+                .take_from(id, Some(CategoryKind::Favorites))
+                .or_else(|| self.remove(id))
+            else {
+                return;
+            };
+            if self.row(id).is_some() {
+                return;
+            }
+            row
+        };
         let (target_kind, target_id, target_name) = if favorite {
             (
                 CategoryKind::Favorites,
@@ -4297,6 +4323,54 @@ mod tests {
             .iter()
             .map(|category| category.rows.iter().map(|row| row.id.as_ref()).collect())
             .collect()
+    }
+
+    #[test]
+    fn unfavoriting_a_channel_a_folder_holds_too_leaves_it_in_the_folder() {
+        fn kind(mut category: Category, kind: CategoryKind) -> Category {
+            category.kind = kind;
+            category
+        }
+        let mut model = SidebarModel {
+            loading: false,
+            selected: None,
+            unread_threads: 0,
+            thread_mentions: 0,
+            drafts: 0,
+            drafted: Default::default(),
+            categories: vec![
+                // The folder comes first, as the server may order it.
+                kind(
+                    Category::new(
+                        "mine_u_t",
+                        "Mine",
+                        vec![ChannelRow::new("a", "a", ChannelKind::Public)],
+                    ),
+                    CategoryKind::Custom,
+                ),
+                kind(
+                    Category::new(
+                        "favorites_u_t",
+                        "Favorites",
+                        vec![ChannelRow::new("a", "a", ChannelKind::Public)],
+                    ),
+                    CategoryKind::Favorites,
+                ),
+                Category::new("channels_u_t", "Channels", vec![]),
+            ],
+        };
+        assert!(model.is_favorite("a"));
+        model.set_favorite("a", false);
+        // Out of Favorites and in the folder alone: not in Channels too.
+        assert!(!model.is_favorite("a"));
+        assert_eq!(model.categories[0].rows.len(), 1);
+        assert!(model.categories[1].rows.is_empty());
+        assert!(model.categories[2].rows.is_empty());
+        // Favoriting it again takes it out of the folder.
+        model.set_favorite("a", true);
+        assert!(model.is_favorite("a"));
+        assert!(model.categories[0].rows.is_empty());
+        assert_eq!(model.categories[1].rows.len(), 1);
     }
 
     #[test]
