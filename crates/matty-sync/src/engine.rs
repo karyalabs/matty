@@ -2350,6 +2350,14 @@ impl Engine {
                     dirty.scheduled.push(ScheduledChange::Remove(id.clone()));
                     writes.push(Write::DeleteScheduled { id });
                 }
+                Command::Request(Request::ChannelFiles { channel_id, .. })
+                    if self.demo && !connected(self.session.as_ref()) =>
+                {
+                    let files = posts::channel_files(&tx, &channel_id)?.into();
+                    dirty
+                        .direct
+                        .push(ChangeSet::ChannelFiles { channel_id, files });
+                }
                 Command::Request(Request::SetPinned { post_id, pinned })
                     if self.demo && !connected(self.session.as_ref()) =>
                 {

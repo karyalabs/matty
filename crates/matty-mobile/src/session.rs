@@ -2119,7 +2119,7 @@ impl State {
                     scheduled = true;
                 }
                 ChangeSet::Failed(error) if error.action() == Some("schedule message") => {
-                    let message = failure(&error);
+                    let message = failure(&error, self.demo);
                     events.push(CoreEvent::NotScheduled { message });
                 }
                 ChangeSet::Stats(stats) => {
@@ -2225,7 +2225,7 @@ impl State {
                 }
                 ChangeSet::ChannelReady { channel_id } => self.ready.push(channel_id),
                 ChangeSet::SearchFailed { id, error } => {
-                    found |= self.found.fail(id, failure(&error))
+                    found |= self.found.fail(id, failure(&error, self.demo))
                 }
                 ChangeSet::Search {
                     id,
@@ -2327,7 +2327,7 @@ impl State {
                 }
                 ChangeSet::Failed(error) if error.action() == Some("open link") => {
                     if let Some(FollowedLink { url, .. }) = self.followed_link.take() {
-                        let reason = failure(&error);
+                        let reason = failure(&error, self.demo);
                         let place = LinkPlace::Nowhere { reason };
                         events.push(CoreEvent::Linked { url, place });
                     }
@@ -2412,7 +2412,7 @@ impl State {
                     self.saved_posts.get_or_insert_default();
                     saved_list = true;
                     events.push(CoreEvent::Failed {
-                        message: failure(&error),
+                        message: failure(&error, self.demo),
                     });
                 }
                 ChangeSet::Failed(error) if error.action() == Some("load draft files") => {
@@ -2473,7 +2473,7 @@ impl State {
                 // It did not get to the server. Without a connection nobody
                 // says from which channel.
                 ChangeSet::Failed(error) if error.action() == Some("run command") => {
-                    let message = failure(&error);
+                    let message = failure(&error, self.demo);
                     let lost = self.commands.iter_mut().filter_map(|(place, commands)| {
                         commands.lost().then(|| CoreEvent::CommandRan {
                             channel_id: place.0.clone(),
@@ -2541,7 +2541,7 @@ impl State {
                         CommandError::Server { target, .. } => target.parse().ok(),
                         _ => None,
                     };
-                    let answer = self.interactive.not_sent(asked, failure(&error));
+                    let answer = self.interactive.not_sent(asked, failure(&error, self.demo));
                     events.extend(answer.and_then(|answer| self.form_answered(answer)));
                 }
                 ChangeSet::Failed(error) if error.action() == Some("run action") => {
@@ -2552,7 +2552,7 @@ impl State {
                     };
                     let done = self.interactive.settle(post_id, None);
                     if !done.is_empty() {
-                        let message = failure(&error);
+                        let message = failure(&error, self.demo);
                         events.push(CoreEvent::Failed { message });
                     }
                     events.extend(done.into_iter().map(action_done));
@@ -2581,7 +2581,7 @@ impl State {
                         self.sync.send(Request::ChannelMembers { channel_id });
                     }
                     events.push(CoreEvent::Failed {
-                        message: failure(&error),
+                        message: failure(&error, self.demo),
                     });
                 }
                 ChangeSet::Saved(ids) => {
@@ -4449,8 +4449,9 @@ pub fn not_posted(code: &str) -> Option<&'static str> {
     })
 }
 
-fn failure(error: &CommandError) -> String {
+fn failure(error: &CommandError, demo: bool) -> String {
     match error {
+        CommandError::Offline { .. } if demo => "The demo has no server to do that.".to_owned(),
         CommandError::NotSentYet { .. } => "That message is still being sent.".to_owned(),
         CommandError::Offline { .. } => "You need to be connected to do that.".to_owned(),
         CommandError::Server { action, .. } if *action == "turn on multi-factor authentication" => {
