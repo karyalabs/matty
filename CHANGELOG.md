@@ -9,6 +9,10 @@ Fixed, Removed.
 
 ## [Unreleased]
 
+## [1.3.2] - 2026-12-25
+
+Matty no longer freezes on code made to be slow to color, small pictures are sharp again, and the web app comes back when the browser's graphics crash. It is also much faster when you are in many channels or a message holds a big table.
+
 ### Changed
 
 - The sidebar is much faster when you are in many channels: it draws the channels in view instead of all of them. With 300 channels, moving over it, scrolling it and Alt+Up and Alt+Down no longer lag.
@@ -1532,7 +1536,8 @@ karyalabs organization.
 The beta 3 review fixes (#612). Earlier betas: see the
 [GitHub releases](https://github.com/karyalabs/matty/releases).
 
-[Unreleased]: https://github.com/karyalabs/matty/compare/v1.3.1...HEAD
+[Unreleased]: https://github.com/karyalabs/matty/compare/v1.3.2...HEAD
+[1.3.2]: https://github.com/karyalabs/matty/releases/tag/v1.3.2
 [1.3.1]: https://github.com/karyalabs/matty/releases/tag/v1.3.1
 [1.3.0]: https://github.com/karyalabs/matty/releases/tag/v1.3.0
 [1.2.0]: https://github.com/karyalabs/matty/releases/tag/v1.2.0
