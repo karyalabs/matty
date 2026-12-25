@@ -25,10 +25,10 @@ of the server. The server has to be able to reach `api.push.apple.com` on port
 
 1. **Get a key from Apple.** On Apple's developer site, under Certificates,
    Identifiers & Profiles, Keys: add a key with Apple Push Notifications
-   service turned on. Apple lets you download the `.p8` file once. Note the key
+   service turned on, for Sandbox & Production, and restrict it to Matty's app
+   ID if Apple offers that. Apple lets you download the `.p8` file once. Note the key
    ID there, and the team ID under Membership details. Whoever has the file can
-   send notifications to every Matty app of that account, so send it like a
-   password.
+   send notifications to those apps, so send it like a password.
 2. **Get the plugin.** `scripts/server-plugin build` makes
    `target/server-plugin/matty-server-plugin-<version>.tar.gz`. Each run of the
    Server plugin workflow on GitHub has the file as well.

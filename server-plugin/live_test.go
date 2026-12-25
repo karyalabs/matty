@@ -85,10 +85,11 @@ func TestLive(t *testing.T) {
 	}
 	ada, tablet, cyd := signIn(t, "ada"), signIn(t, "ada"), signIn(t, "cyd")
 	type object = map[string]any
-	var team, channel struct{ ID string }
+	var team, channel, other struct{ ID string }
 	ada.json(t, "POST", "/api/v4/teams", object{"name": "team", "display_name": "Team", "type": "O"}, &team)
 	ada.json(t, "POST", "/api/v4/teams/"+team.ID+"/members", object{"team_id": team.ID, "user_id": cyd.id}, nil)
 	ada.json(t, "GET", "/api/v4/teams/"+team.ID+"/channels/name/town-square", nil, &channel)
+	ada.json(t, "GET", "/api/v4/teams/"+team.ID+"/channels/name/off-topic", nil, &other)
 
 	var file bytes.Buffer
 	form := multipart.NewWriter(&file)
@@ -133,7 +134,7 @@ func TestLive(t *testing.T) {
 	var config object
 	ada.json(t, "GET", "/api/v4/config", nil, &config)
 	if settings, _ := json.Marshal(config["PluginSettings"]); bytes.Contains(settings, []byte("PRIVATE")) {
-		t.Log("this version shows the key to admins")
+		t.Log("this version of the server shows the key to its admins")
 	}
 
 	ada.json(t, "PUT", "/api/v4/users/"+ada.id+"/patch", object{"notify_props": object{
@@ -143,9 +144,9 @@ func TestLive(t *testing.T) {
 	ada.json(t, "PUT", plugin+"device", object{"token": one, "sandbox": true, "account": "phone"}, nil)
 	tablet.json(t, "PUT", plugin+"device", object{"token": two, "sandbox": false, "account": "tablet"}, nil)
 
-	say := func(text string) (post struct{ ID string }) {
+	say := func(channel, text string) (post struct{ ID string }) {
 		t.Helper()
-		cyd.json(t, "POST", "/api/v4/posts", object{"channel_id": channel.ID, "message": text}, &post)
+		cyd.json(t, "POST", "/api/v4/posts", object{"channel_id": channel, "message": text}, &post)
 		return post
 	}
 	// Both phones, in any order.
@@ -158,8 +159,8 @@ func TestLive(t *testing.T) {
 		}
 		return got
 	}
-	say("Not for anyone")
-	post := say("@ada Shall we call them? :tada:")
+	say(channel.ID, "Not for anyone")
+	post := say(channel.ID, "@ada Shall we call them? :tada:")
 	arrived := both()
 	for token, account := range map[string]string{one: "phone", two: "tablet"} {
 		same(t, arrived[token].body, `{
@@ -178,9 +179,10 @@ func TestLive(t *testing.T) {
 		}
 	}
 
-	// Signing out ends it for that phone only.
+	// Signing out ends it for that phone only. The server is quiet about the
+	// channel that was just read, so this is in another.
 	ada.json(t, "POST", "/api/v4/users/logout", nil, nil)
-	say("@ada Are you there?")
+	say(other.ID, "@ada Are you there?")
 	if got := next(t, fake); got.token != two {
 		t.Fatal(got)
 	}
