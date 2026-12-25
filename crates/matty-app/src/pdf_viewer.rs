@@ -7,6 +7,8 @@
 //! The document is only read: its form fields take nothing, since there is
 //! nowhere yet to put a filled-in copy.
 //!
+//! It prints through the system's `lp`, so not on Windows yet.
+//!
 //! Blood PDF comes ready-built for the desktops (`build.rs` sets `pdf`
 //! there). The web and iOS builds open PDFs as they always have.
 

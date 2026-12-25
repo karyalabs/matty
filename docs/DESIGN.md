@@ -579,7 +579,8 @@ machine falls back to Plex, and Settings says so.
   on the card: the lightbox's bar and dark around Blood PDF's pages, which
   open at the window's width or 125%, whichever is less, with Find, zoom
   and a list of the pages and the outline. It is only read: form fields
-  take nothing. One that can't show says why and offers Download. The
+  take nothing. Print, or Cmd/Ctrl+P, asks for the
+  printer in a box of Blood PDF's (not on Windows yet). One that can't show says why and offers Download. The
   thread pane and the Saved,
   Pinned, Mentions and Search listings show the same chips and lightbox.
 - **Editing in place** (PLAN §4.3 edit): Edit in a post's menu, or Up in
