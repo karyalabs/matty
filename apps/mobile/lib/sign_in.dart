@@ -409,7 +409,7 @@ class const _Form({
   @override
   Widget build(BuildContext context) {
     final text = TextTheme.of(context);
-    return Scaffold(
+    return Screen(
       appBar: AppBar(),
       body: Align(
         alignment: .topCenter,

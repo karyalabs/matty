@@ -7,6 +7,7 @@ use std::sync::Arc;
 use std::time::Duration;
 use web_time::Instant;
 
+use bytes::Bytes;
 use matty_api::capabilities::CollapsedThreads;
 use matty_api::models::{
     ChannelStats, Draft, Post, PostChange, Preference, Reaction, SidebarCategory, User,
@@ -20,8 +21,9 @@ use rusqlite::Connection as Db;
 use tokio::sync::mpsc;
 use tokio::task::JoinHandle;
 
+use crate::acknowledgements::acknowledged;
 use crate::change::{
-    ChangeSet, CommandError, Connection, DownloadState, ImageSize, POSTS_WINDOW, Picture,
+    Answered, ChangeSet, CommandError, Connection, DownloadState, ImageSize, POSTS_WINDOW, Picture,
     UploadState,
 };
 use crate::commands::{self, Write};
@@ -401,6 +403,14 @@ pub enum Command {
         /// Muted or not.
         muted: bool,
     },
+    /// Closes or opens a category, as clicking its header does in the web app;
+    /// [`ChangeSet::Sidebar`](crate::ChangeSet::Sidebar) follows.
+    CollapseCategory {
+        /// The category.
+        category_id: String,
+        /// Closed or open.
+        collapsed: bool,
+    },
     /// Puts a category at `index` in its team's sidebar, as dragging its
     /// header does; [`ChangeSet::Sidebar`](crate::ChangeSet::Sidebar)
     /// follows.
@@ -498,7 +508,7 @@ pub enum Command {
         /// The file name the server stores.
         file_name: String,
         /// The contents.
-        bytes: Vec<u8>,
+        contents: matty_api::Contents,
     },
     /// Fetches one of a file's images, from the media cache or the server;
     /// [`ChangeSet::Image`](crate::ChangeSet::Image) answers. A file
@@ -526,6 +536,13 @@ pub enum Command {
     /// [`ChangeSet::RemoteImage`]: crate::ChangeSet::RemoteImage
     /// [`ChangeSet::RemoteImageMissing`]: crate::ChangeSet::RemoteImageMissing
     LoadRemoteImage {
+        /// The image's URL.
+        url: String,
+    },
+    /// The same for an image that shows without being asked for, from an
+    /// address whoever posts chooses, such as a webhook's icon: without the
+    /// proxy, never from this device or its own network.
+    LoadPublicImage {
         /// The image's URL.
         url: String,
     },
@@ -606,8 +623,13 @@ pub enum Command {
         category_id: String,
     },
     /// Searches the team's messages;
-    /// [`ChangeSet::Search`](crate::ChangeSet::Search) answers.
+    /// [`ChangeSet::Search`](crate::ChangeSet::Search) answers, or
+    /// [`ChangeSet::SearchFailed`](crate::ChangeSet::SearchFailed).
     Search {
+        /// Which search it is, for the answers to name. Views share an
+        /// engine, so each search takes a number no other has; its further
+        /// pages keep it.
+        id: u64,
         /// The team.
         team_id: String,
         /// What the user typed, modifiers included.
@@ -618,6 +640,9 @@ pub enum Command {
         page: u32,
         /// Every team the user is on, not just `team_id`.
         all_teams: bool,
+        /// Also send this computer's matches for the first page, ahead of
+        /// the server's answer.
+        cached_first: bool,
     },
     /// Loads a listing; [`ChangeSet::Listing`](crate::ChangeSet::Listing)
     /// answers.
@@ -728,14 +753,7 @@ impl Dirty {
     /// `action` was not done: the server refused it with `error`, or was
     /// not reached.
     pub(crate) fn refused(&mut self, action: &'static str, target: String, error: Option<String>) {
-        self.failed(match error {
-            None => CommandError::Offline { action },
-            Some(error) => CommandError::Server {
-                action,
-                target,
-                error,
-            },
-        });
+        self.failed(not_done(action, target, error));
     }
 
     /// A send on its way was to change. The server may already have it, so
@@ -744,6 +762,19 @@ impl Dirty {
         self.channels.insert(channel_id);
         self.failed(CommandError::NotSentYet { post_id });
     }
+}
+
+/// An image asked for before the account loaded.
+enum WaitingImage {
+    /// An attached one.
+    File(String, ImageSize),
+    /// One from elsewhere on the web.
+    Outside {
+        /// Its address.
+        url: String,
+        /// Only from a public address.
+        public_only: bool,
+    },
 }
 
 /// The signed-in session the engine loads with.
@@ -762,7 +793,7 @@ struct Session {
     prefetch: Option<String>,
     /// Images asked for before the account loaded; they are fetched once
     /// it has. Dropping them left those tiles blank for the whole run (#881).
-    waiting_images: Vec<(String, ImageSize)>,
+    waiting_images: Vec<WaitingImage>,
     load: JoinHandle<()>,
     /// How many times in a row the account has failed to load.
     load_failures: u32,
@@ -1116,6 +1147,7 @@ impl Engine {
         let mut fetches = Vec::new();
         let mut sends = Vec::new();
         let mut writes = Vec::new();
+        let mut searches = Vec::new();
         let mut held_deletes_changed = false;
         let mut clear_media = false;
         let mut evict_now = false;
@@ -1894,18 +1926,21 @@ impl Engine {
                     upload_id,
                     channel_id,
                     file_name,
-                    bytes,
+                    contents,
                 } => uploads.push(matty_api::Upload {
                     channel_id,
                     client_id: upload_id,
                     file_name,
-                    bytes,
+                    contents,
                 }),
                 Command::LoadImage { file_id, size } => {
                     images.push((file_id, size));
                 }
                 Command::LoadRemoteImage { url } => {
-                    remote_images.push(url);
+                    remote_images.push((url, false));
+                }
+                Command::LoadPublicImage { url } => {
+                    remote_images.push((url, true));
                 }
                 Command::LoadPicture {
                     picture,
@@ -2028,6 +2063,23 @@ impl Engine {
                         writes.push(category_write(self.me.as_deref(), category));
                     }
                 }
+                Command::CollapseCategory {
+                    category_id,
+                    collapsed,
+                } => {
+                    if let Some(mut category) = sidebar::category(&tx, &category_id)?
+                        && let Some(order) = sidebar::category_sort_order(&tx, &category_id)?
+                    {
+                        // Kept here at once, so that closing one and opening it
+                        // again does not wait for the server.
+                        category.collapsed = collapsed;
+                        sidebar::upsert_category(&tx, &category.team_id, &category, order)?;
+                        dirty.teams.insert(category.team_id.clone());
+                        if connected(self.session.as_ref()) {
+                            writes.push(category_write(self.me.as_deref(), category));
+                        }
+                    }
+                }
                 Command::PlaceCategory { category_id, index } => {
                     if let Some(category) = sidebar::category(&tx, &category_id)? {
                         let mut order = sidebar::category_order(&tx, &category.team_id)?;
@@ -2060,11 +2112,13 @@ impl Engine {
                     }
                 }
                 Command::Search {
+                    id,
                     team_id,
                     terms,
                     time_zone_offset,
                     page,
                     all_teams,
+                    cached_first,
                 } => {
                     // `in:#channel`, `from:@person` and `from:Ada` read
                     // the way they were meant (#2186).
@@ -2077,15 +2131,28 @@ impl Engine {
                     let tidied = search_terms::tidy(&terms, |name| {
                         search_terms::username_for(name, &people)
                     });
-                    if !connected(self.session.as_ref()) {
-                        // `matty --offline` and the web demo: the cache
-                        // answers, the way the server would.
-                        let team = (!all_teams).then_some(team_id.as_str());
-                        let mut found = cached_search(&tx, team, tidied, page)?;
-                        if let ChangeSet::Search { terms: asked, .. } = &mut found {
-                            *asked = terms;
-                        }
-                        dirty.direct.push(found);
+                    let asks_server = connected(self.session.as_ref());
+                    if !asks_server || (cached_first && page == 0) {
+                        searches.push(CachedSearch {
+                            id,
+                            by: if asks_server {
+                                Answered::CacheFirst
+                            } else if self.demo {
+                                Answered::Server
+                            } else {
+                                Answered::Cache
+                            },
+                            // While the account still loads, a next page
+                            // would come from the server, and not follow on.
+                            pages: self.session.is_none(),
+                            team_id: (!all_teams).then(|| team_id.clone()),
+                            asked: terms.clone(),
+                            terms: tidied.clone(),
+                            time_zone_offset,
+                            page,
+                        });
+                    }
+                    if !asks_server {
                         continue;
                     }
                     let mut query = matty_api::SearchQuery::new(tidied);
@@ -2096,6 +2163,7 @@ impl Engine {
                     // too, and their results say so.
                     query.include_deleted_channels = true;
                     writes.push(Write::Search {
+                        id,
                         team_id,
                         asked: terms,
                         query: Box::new(query),
@@ -2125,6 +2193,10 @@ impl Engine {
                 Command::LoadListing(listing) => {
                     if connected(self.session.as_ref()) {
                         writes.push(Write::Listing(listing));
+                    } else if listing.is_later_page() && !self.demo {
+                        dirty.failed(CommandError::Offline {
+                            action: "load recent mentions",
+                        });
                     } else {
                         dirty.direct.push(cached_listing(&tx, listing)?);
                     }
@@ -2290,8 +2362,8 @@ impl Engine {
         for (file_id, size) in images {
             self.image(file_id, size, dirty);
         }
-        for url in remote_images {
-            self.remote_image(url, dirty);
+        for (url, public_only) in remote_images {
+            self.remote_image(url, public_only, dirty);
         }
         for (picture, id, version) in pictures {
             self.picture(picture, id, version, dirty);
@@ -2319,6 +2391,10 @@ impl Engine {
         }
         for write in writes {
             self.write(write, dirty);
+        }
+        // Last, so reading the cache does not hold up asking the server.
+        for search in searches {
+            dirty.direct.extend(search.run(self.store.conn())?);
         }
         Ok(())
     }
@@ -2654,7 +2730,7 @@ impl Engine {
             dirty.direct.push(ChangeSet::Image {
                 file_id,
                 size,
-                bytes: Arc::from(cached.bytes),
+                bytes: cached.bytes.into(),
                 content_type: cached.content_type,
             });
             return;
@@ -2663,7 +2739,9 @@ impl Engine {
             return;
         };
         if session.user_id.is_empty() {
-            session.waiting_images.push((file_id, size));
+            session
+                .waiting_images
+                .push(WaitingImage::File(file_id, size));
             return;
         }
         if !self.fetching.insert(key) {
@@ -2846,14 +2924,22 @@ impl Engine {
 
     /// Answers from the media cache, or fetches an outside image; it comes
     /// back as [`Loaded::RemoteImage`].
-    fn remote_image(&mut self, url: String, dirty: &mut Dirty) {
+    fn remote_image(&mut self, url: String, public_only: bool, dirty: &mut Dirty) {
         let key = matty_store::media::remote_key(&url);
         if let Some(cached) = self.cached_media(&key) {
             dirty.direct.push(ChangeSet::RemoteImage {
                 url,
-                bytes: Arc::from(cached.bytes),
+                bytes: cached.bytes.into(),
                 content_type: cached.content_type,
             });
+            return;
+        }
+        if let Some(session) = self.session.as_mut()
+            && session.user_id.is_empty()
+        {
+            session
+                .waiting_images
+                .push(WaitingImage::Outside { url, public_only });
             return;
         }
         let Some((client, _)) = self.ask_once(key) else {
@@ -2869,7 +2955,12 @@ impl Engine {
             // hosts (S3 buckets behind Figma's previews, #756) serve images
             // untyped; the app reads the format from the bytes and drops
             // what isn't one.
-            let image = (client.remote_image(&url, proxy).await)
+            let fetched = if public_only {
+                client.remote_public_image(&url, proxy).await
+            } else {
+                client.remote_image(&url, proxy).await
+            };
+            let image = fetched
                 .inspect_err(|error| tracing::debug!(%error, proxy, "no outside image"))
                 .ok()
                 .and_then(|fetched| fresh(fetched, "application/octet-stream"))
@@ -2900,7 +2991,7 @@ impl Engine {
                 picture,
                 id,
                 version,
-                image: Some((Arc::from(cached.bytes), cached.content_type)),
+                image: Some((cached.bytes.into(), cached.content_type)),
             });
             return;
         }
@@ -3486,8 +3577,13 @@ impl Engine {
                     .as_mut()
                     .map(|s| std::mem::take(&mut s.waiting_images))
                     .unwrap_or_default();
-                for (file_id, size) in waiting {
-                    self.image(file_id, size, dirty);
+                for image in waiting {
+                    match image {
+                        WaitingImage::File(file_id, size) => self.image(file_id, size, dirty),
+                        WaitingImage::Outside { url, public_only } => {
+                            self.remote_image(url, public_only, dirty);
+                        }
+                    }
                 }
             }
             Loaded::Team {
@@ -3804,7 +3900,7 @@ impl Engine {
                     dirty.direct.push(ChangeSet::Image {
                         file_id,
                         size,
-                        bytes: Arc::from(bytes),
+                        bytes,
                         content_type,
                     });
                 } else {
@@ -3824,7 +3920,7 @@ impl Engine {
                     self.keep_media(&key, &bytes, &content_type);
                     dirty.direct.push(ChangeSet::RemoteImage {
                         url,
-                        bytes: Arc::from(bytes),
+                        bytes,
                         content_type,
                     });
                 } else {
@@ -3846,17 +3942,27 @@ impl Engine {
                     picture,
                     id,
                     version,
-                    image: image.map(|(bytes, content_type)| (Arc::from(bytes), content_type)),
+                    image,
                 });
             }
-            Loaded::Suggested { term, users } => {
+            Loaded::Suggested {
+                channel_id,
+                term,
+                users,
+                members,
+            } => {
                 self.store_users(&users)?;
                 self.sent_users.extend(users.iter().map(|u| u.id.clone()));
                 let users: Arc<[User]> = Arc::from(users);
                 if !users.is_empty() {
                     dirty.direct.push(ChangeSet::Users(users.clone()));
                 }
-                dirty.direct.push(ChangeSet::Suggested { term, users });
+                dirty.direct.push(ChangeSet::Suggested {
+                    channel_id,
+                    term,
+                    users,
+                    members,
+                });
             }
             Loaded::Bookmarks(loaded) => {
                 let tx = self.store.write()?;
@@ -3864,7 +3970,12 @@ impl Engine {
                 tx.commit()?;
             }
             Loaded::Changes(changes) => dirty.direct.extend(changes),
+            Loaded::SearchFailed { id, error } => {
+                let error = not_done("search", String::new(), error);
+                dirty.direct.push(ChangeSet::SearchFailed { id, error });
+            }
             Loaded::Search {
+                id,
                 terms,
                 page,
                 mut posts,
@@ -3875,23 +3986,10 @@ impl Engine {
                 // Search leaves out whether the user follows a root's
                 // thread; the cache knows (Follow under the result).
                 posts::with_followed_threads(self.store.conn(), &mut posts)?;
-                let mut archived: Vec<matty_api::models::Channel> = Vec::new();
-                for post in &posts {
-                    if archived.iter().any(|channel| channel.id == post.channel_id) {
-                        continue;
-                    }
-                    let channel = match sidebar::channel(self.store.conn(), &post.channel_id)? {
-                        Some(channel) => Some(channel),
-                        None => channels
-                            .iter()
-                            .find(|channel| channel.id == post.channel_id)
-                            .cloned(),
-                    };
-                    if let Some(channel) = channel.filter(|channel| channel.delete_at != 0) {
-                        archived.push(channel);
-                    }
-                }
+                let archived = archived_among(self.store.conn(), &posts, &channels)?;
                 dirty.direct.push(ChangeSet::Search {
+                    id,
+                    by: Answered::Server,
                     terms,
                     page,
                     posts: Arc::from(posts),
@@ -4781,6 +4879,9 @@ impl Engine {
                     ids.extend(posts.iter().flat_map(quoted_authors));
                     // A reaction's tooltip names everyone who reacted.
                     ids.extend(posts.iter().flat_map(reactors));
+                    // So does who acknowledged one.
+                    let acks = posts.iter().flat_map(acknowledged);
+                    ids.extend(acks.map(|ack| ack.user_id.clone()));
                 }
                 // A channel's intro names who made it.
                 ChangeSet::Channel { channel, .. } if !channel.creator_id.is_empty() => {
@@ -5065,6 +5166,19 @@ fn demo_post_id(pending_post_id: &str) -> String {
     format!("demo{:022x}", u128::from(hasher.finish()))
 }
 
+/// `action` came to nothing: the server refused it with `error`, or was not
+/// reached.
+fn not_done(action: &'static str, target: String, error: Option<String>) -> CommandError {
+    match error {
+        None => CommandError::Offline { action },
+        Some(error) => CommandError::Server {
+            action,
+            target,
+            error,
+        },
+    }
+}
+
 /// Whether there is a signed-in session to call the server with.
 /// `matty --offline` has none; a dropped network still has one, and its
 /// calls fail as [`CommandError::Offline`].
@@ -5096,7 +5210,11 @@ fn cached_listing(conn: &Db, listing: Listing) -> Result<ChangeSet, StoreError> 
                 .collect()
         }
         Listing::Pinned { channel_id } => posts::pinned(conn, channel_id)?,
-        Listing::Mentions { team_id, terms } => {
+        Listing::Mentions {
+            team_id,
+            terms,
+            page,
+        } => {
             let mut words = Vec::new();
             for (at, part) in terms.split('"').enumerate() {
                 match at % 2 {
@@ -5104,7 +5222,13 @@ fn cached_listing(conn: &Db, listing: Listing) -> Result<ChangeSet, StoreError> 
                     _ => words.push(part),
                 }
             }
-            crate::search_terms::mentioning(conn, team_id, &words, CACHED_MENTIONS)?
+            crate::search_terms::mentioning(
+                conn,
+                team_id,
+                &words,
+                *page as usize * CACHED_MENTIONS,
+                CACHED_MENTIONS,
+            )?
         }
         Listing::Unreads {
             channel_ids,
@@ -5130,122 +5254,206 @@ fn cached_listing(conn: &Db, listing: Listing) -> Result<ChangeSet, StoreError> 
     })
 }
 
-/// A message search answered from the cache: every word (as the start of
-/// a word) and "quoted phrase" must be in the post, `-word`
-/// must not be, `from:` and `in:` narrow it to a person or a channel, and
-/// `-from:` and `-in:` leave one out. Dates are left to the server.
-fn cached_search(
+/// The archived channels among those `posts` are in, from the cache or, for
+/// one it lacks, `fetched`.
+fn archived_among(
     conn: &Db,
-    team_id: Option<&str>,
-    terms: String,
-    page: u32,
-) -> Result<ChangeSet, StoreError> {
-    let mut words = Vec::new();
-    let mut without = Vec::new();
-    let mut from = None;
-    let mut channel = None;
-    let mut not_from = Vec::new();
-    let mut not_in = Vec::new();
-    let mut rest = terms.as_str();
-    while let Some(start) = rest.find(|c: char| !c.is_whitespace()) {
-        rest = &rest[start..];
-        let (token, quoted) = if let Some(open) = rest.strip_prefix('"') {
-            let end = open.find('"').unwrap_or(open.len());
-            let token = &open[..end];
-            rest = open.get(end + 1..).unwrap_or("");
-            (token, true)
-        } else {
-            let end = rest.find(char::is_whitespace).unwrap_or(rest.len());
-            let token = &rest[..end];
-            rest = &rest[end..];
-            (token, false)
-        };
-        let token = token.to_lowercase();
-        if quoted {
-            words.push(token);
-        } else if let Some(name) = token.strip_prefix("-from:") {
-            if let Some(user) = sidebar::user_by_username(conn, name.trim_start_matches('@'))? {
-                not_from.push(user.id);
-            }
-        } else if let Some(name) = token.strip_prefix("-in:") {
-            if let Some(team_id) = team_id
-                && let Some(found) =
-                    sidebar::channel_by_name(conn, team_id, name.trim_start_matches('~'))?
-            {
-                not_in.push(found.id);
-            }
-        } else if let Some(name) = token.strip_prefix("from:") {
-            from = Some(
-                sidebar::user_by_username(conn, name.trim_start_matches('@'))?
-                    .map(|user| user.id)
-                    .unwrap_or_default(),
-            );
-        } else if let Some(name) = token.strip_prefix("in:") {
-            let name = name.trim_start_matches('~');
-            let found = match team_id {
-                Some(team_id) => sidebar::channel_by_name(conn, team_id, name)?,
-                None => None,
-            };
-            channel = Some(found.map(|channel| channel.id).unwrap_or_default());
-        } else if ["on:", "before:", "after:"]
-            .iter()
-            .any(|key| token.starts_with(key))
-        {
+    posts: &[Post],
+    fetched: &[matty_api::models::Channel],
+) -> Result<Vec<matty_api::models::Channel>, StoreError> {
+    let mut archived: Vec<matty_api::models::Channel> = Vec::new();
+    for post in posts {
+        if archived.iter().any(|channel| channel.id == post.channel_id) {
             continue;
-        } else if let Some(word) = token.strip_prefix('-').filter(|word| !word.is_empty()) {
-            without.push(word.to_owned());
-        } else if !token.is_empty() {
-            words.push(token);
+        }
+        let channel = match sidebar::channel(conn, &post.channel_id)? {
+            Some(channel) => Some(channel),
+            None => fetched
+                .iter()
+                .find(|channel| channel.id == post.channel_id)
+                .cloned(),
+        };
+        if let Some(channel) = channel.filter(|channel| channel.delete_at != 0) {
+            archived.push(channel);
         }
     }
-    // A word matches the start of a word, so "screenshot" finds
-    // "screenshots" as the server's stemming does; a phrase matches as is.
-    let holds = |text: &str, word: &str| {
-        if word.contains(' ') {
-            return text.contains(word);
+    Ok(archived)
+}
+
+/// A message search answered from the cache: every word (as the start of
+/// a word) and "quoted phrase" must be in the post, `-word` must not be,
+/// `from:`, `in:`, `on:`, `before:` and `after:` narrow it to people,
+/// channels and dates, and a `-` in front of one leaves those out.
+struct CachedSearch {
+    id: u64,
+    by: Answered,
+    /// Whether the next page would come from here too.
+    pages: bool,
+    /// The team to search; `None` for every one.
+    team_id: Option<String>,
+    /// The search as typed.
+    asked: String,
+    /// It tidied, as the server gets it.
+    terms: String,
+    time_zone_offset: i32,
+    page: u32,
+}
+
+impl CachedSearch {
+    /// The page it finds, or `None` when nothing matches and the server is
+    /// still to answer.
+    fn run(self, conn: &Db) -> Result<Option<ChangeSet>, StoreError> {
+        let posts = self.posts(conn)?;
+        if posts.is_empty() && self.by == Answered::CacheFirst {
+            return Ok(None);
         }
-        let prefix = word.trim_end_matches('*');
-        !prefix.is_empty()
-            && text.match_indices(prefix).any(|(at, _)| {
-                !text[..at]
-                    .chars()
-                    .next_back()
-                    .is_some_and(|c| c.is_alphanumeric() || c == '_')
-            })
-    };
-    let searched = !words.is_empty() || from.is_some() || channel.is_some();
-    let per_page = SEARCH_PAGE as usize;
-    let mut found = if searched {
-        let matches = |channel_id: &str, user_id: &str, message: &str| {
-            if from.as_deref().is_some_and(|id| user_id != id)
-                || channel.as_deref().is_some_and(|id| channel_id != id)
-                || not_from.iter().any(|id| id == user_id)
-                || not_in.iter().any(|id| id == channel_id)
+        let archived = archived_among(conn, &posts, &[])?;
+        Ok(Some(ChangeSet::Search {
+            id: self.id,
+            by: self.by,
+            terms: self.asked,
+            page: self.page,
+            more: self.pages && posts.len() == SEARCH_PAGE as usize,
+            posts: Arc::from(posts),
+            files: Arc::default(),
+            archived: Arc::from(archived),
+        }))
+    }
+
+    fn posts(&self, conn: &Db) -> Result<Vec<Post>, StoreError> {
+        let mut words = Vec::new();
+        let mut without = Vec::new();
+        // The people, channels and days to keep to, and those to leave out.
+        // One the cache does not know is empty, and matches nothing.
+        let mut from = Vec::new();
+        let mut within = Vec::new();
+        let mut on = Vec::new();
+        let mut not_from = Vec::new();
+        let mut not_in = Vec::new();
+        let mut not_on = Vec::new();
+        let mut rest = self.terms.as_str();
+        while let Some(start) = rest.find(|c: char| !c.is_whitespace()) {
+            rest = &rest[start..];
+            let (token, quoted) = if let Some(open) = rest.strip_prefix('"') {
+                let end = open.find('"').unwrap_or(open.len());
+                let token = &open[..end];
+                rest = open.get(end + 1..).unwrap_or("");
+                (token, true)
+            } else {
+                let end = rest.find(char::is_whitespace).unwrap_or(rest.len());
+                let token = &rest[..end];
+                rest = &rest[end..];
+                (token, false)
+            };
+            let token = token.to_lowercase();
+            if quoted {
+                words.push(token);
+                continue;
+            }
+            let (left_out, bare) = match token.strip_prefix('-') {
+                Some(bare) => (true, bare),
+                None => (false, token.as_str()),
+            };
+            if let Some(name) = bare.strip_prefix("from:") {
+                let user = sidebar::user_by_username(conn, name.trim_start_matches('@'))?;
+                let list = if left_out { &mut not_from } else { &mut from };
+                list.push(user.map(|user| user.id).unwrap_or_default());
+            } else if let Some(name) = bare.strip_prefix("in:") {
+                let list = if left_out { &mut not_in } else { &mut within };
+                let name = name.trim_start_matches('~');
+                let team = self.team_id.as_deref();
+                list.extend(sidebar::channels_named(conn, team, name)?);
+                // An unknown one still narrows the search, to nothing.
+                list.push(String::new());
+            } else if let Some(days) = days(bare, self.time_zone_offset) {
+                if left_out { &mut not_on } else { &mut on }.push(days);
+            } else if left_out {
+                if !bare.is_empty() {
+                    without.push(bare.to_owned());
+                }
+            } else if !token.is_empty() {
+                words.push(token);
+            }
+        }
+        if words.is_empty() && from.is_empty() && within.is_empty() && on.is_empty() {
+            return Ok(Vec::new());
+        }
+        // A word matches the start of a word, so "screenshot" finds
+        // "screenshots" as the server's stemming does; a phrase matches as is.
+        let holds = |text: &str, word: &str| {
+            if word.contains(' ') {
+                return text.contains(word);
+            }
+            let prefix = word.trim_end_matches('*');
+            !prefix.is_empty()
+                && text.match_indices(prefix).any(|(at, _)| {
+                    !text[..at]
+                        .chars()
+                        .next_back()
+                        .is_some_and(|c| c.is_alphanumeric() || c == '_')
+                })
+        };
+        let keeps = |list: &[String], id: &str| list.is_empty() || list.iter().any(|one| one == id);
+        let leaves_out = |list: &[String], id: &str| list.iter().any(|one| one == id);
+        let matches = |post: &posts::Scanned<'_>| {
+            // The server does not search "Ada joined the channel" either.
+            if post.kind.starts_with("system_")
+                || !keeps(&from, post.user_id)
+                || !keeps(&within, post.channel_id)
+                || leaves_out(&not_from, post.user_id)
+                || leaves_out(&not_in, post.channel_id)
+                || !on.iter().all(|days| days.contains(&post.create_at))
+                || not_on.iter().any(|days| days.contains(&post.create_at))
             {
                 return false;
             }
-            let text = message.to_lowercase();
+            if words.is_empty() && without.is_empty() {
+                return true;
+            }
+            let text = post.message.to_lowercase();
             words.iter().all(|word| holds(&text, word))
                 && !without.iter().any(|word| holds(&text, word))
         };
-        posts::find(conn, team_id, page as usize * per_page, per_page, matches)?
-    } else {
-        Vec::new()
+        let per_page = SEARCH_PAGE as usize;
+        let skip = self.page as usize * per_page;
+        let mut found = posts::find(conn, self.team_id.as_deref(), skip, per_page, matches)?;
+        posts::with_followed_threads(conn, &mut found)?;
+        Ok(found)
+    }
+}
+
+/// The times, in milliseconds, that `on:`, `before:` or `after:` a day
+/// means `offset` seconds from UTC; none for something that is no day.
+/// `None` for any other word.
+fn days(word: &str, offset: i32) -> Option<std::ops::Range<i64>> {
+    let (which, day) = word.split_once(':')?;
+    if !matches!(which, "on" | "before" | "after") {
+        return None;
+    }
+    let start = |day: jiff::civil::Date| -> Option<i64> {
+        let midnight = day.to_datetime(jiff::civil::Time::midnight());
+        let offset = jiff::tz::Offset::from_seconds(offset).ok()?;
+        Some(offset.to_timestamp(midnight).ok()?.as_millisecond())
     };
-    posts::with_followed_threads(conn, &mut found)?;
-    Ok(ChangeSet::Search {
-        terms,
-        page,
-        more: found.len() == per_page,
-        posts: Arc::from(found),
-        files: Arc::default(),
-        archived: Arc::default(),
+    let bounds = || {
+        let mut parts = day.splitn(3, '-');
+        let year = parts.next()?.parse().ok()?;
+        let month = parts.next()?.parse().ok()?;
+        let day = parts.next()?.parse().ok()?;
+        let day = jiff::civil::Date::new(year, month, day).ok()?;
+        Some((start(day)?, start(day.tomorrow().ok()?)?))
+    };
+    Some(match (which, bounds()) {
+        (_, None) => 0..0,
+        ("on", Some((start, end))) => start..end,
+        ("before", Some((start, _))) => i64::MIN..start,
+        (_, Some((_, end))) => end..i64::MAX,
     })
 }
 
 /// How many recent mentions the cache lists, as a page of the server's
 /// search would.
-const CACHED_MENTIONS: usize = 60;
+const CACHED_MENTIONS: usize = crate::LISTING_PAGE as usize;
 
 /// The unread digest from the cache: channel by channel, in the digest's
 /// order, the first few posts after the user last viewed each one, oldest
@@ -5495,7 +5703,7 @@ pub(crate) fn link_previews(enabled: bool, preferences: &[Preference]) -> bool {
 
 /// What came back, with its type or `untyped`; nothing when the cached copy
 /// is still current.
-fn fresh(fetched: Fetched, untyped: &str) -> Option<(Vec<u8>, String)> {
+fn fresh(fetched: Fetched, untyped: &str) -> Option<(Bytes, String)> {
     match fetched {
         Fetched::Fresh {
             bytes,
@@ -6377,6 +6585,7 @@ mod tests {
         let mentions = Listing::Mentions {
             team_id: "t1".into(),
             terms: keys.search_terms(),
+            page: 0,
         };
         let ChangeSet::Listing { posts, .. } = cached_listing(store.conn(), mentions).unwrap()
         else {

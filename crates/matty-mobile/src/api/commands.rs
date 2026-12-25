@@ -3,8 +3,9 @@
 //! `CoreEvent::Commands` and `CoreEvent::CommandRan`.
 
 use flutter_rust_bridge::frb;
+use matty_sync::slash;
 
-use crate::session::session;
+use crate::session::{session, session_of};
 
 /// A row of the list for a command being typed.
 #[derive(Clone, Debug, PartialEq, Eq)]
@@ -55,9 +56,21 @@ pub fn commands_for(channel_id: String, root_id: String, text: String) -> Vec<Co
     session().commands_for(channel_id, root_id, &text)
 }
 
-/// Finds out what a line is and does what Rust can do about it. Only a message
-/// is left to send.
+/// Whether a line asks for something to be done, now, and is not a message.
 #[frb(sync)]
-pub fn send_line(channel_id: String, root_id: String, text: String) -> SendStep {
-    session().send_line(channel_id, root_id, text)
+pub fn is_command(text: String) -> bool {
+    slash::parse(&text, slash::Place::Channel) != slash::Line::Message
+}
+
+/// Finds out what a line is and does what Rust can do about it. Only a message
+/// is left to send. Nothing happens, and it is null, when the open account is
+/// not the one with the key `account`.
+#[frb(sync)]
+pub fn send_line(
+    account: String,
+    channel_id: String,
+    root_id: String,
+    text: String,
+) -> Option<SendStep> {
+    Some(session_of(&account)?.send_line(channel_id, root_id, text))
 }

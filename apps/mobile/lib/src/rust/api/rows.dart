@@ -5,13 +5,18 @@
 
 import '../frb_generated.dart';
 import 'commands.dart';
+import 'groups.dart';
 import 'integrations.dart';
 
 import 'package:flutter_rust_bridge/flutter_rust_bridge_for_generated.dart';
 import 'package:freezed_annotation/freezed_annotation.dart' hide protected;
+
+import 'sections.dart';
+import 'suggestions.dart';
+import 'teams.dart';
 part 'rows.freezed.dart';
 
-// These function are ignored because they are on traits that is not defined in current crate (put an empty `#[frb]` on it to unignore): `assert_fields_are_eq`, `assert_fields_are_eq`, `assert_fields_are_eq`, `assert_fields_are_eq`, `assert_fields_are_eq`, `assert_fields_are_eq`, `assert_fields_are_eq`, `assert_fields_are_eq`, `assert_fields_are_eq`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `eq`, `eq`, `eq`, `eq`, `eq`, `eq`, `eq`, `eq`, `eq`, `eq`, `eq`, `eq`, `eq`, `eq`, `eq`, `eq`, `eq`, `eq`, `eq`, `eq`, `eq`, `eq`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`
+// These function are ignored because they are on traits that is not defined in current crate (put an empty `#[frb]` on it to unignore): `assert_fields_are_eq`, `assert_fields_are_eq`, `assert_fields_are_eq`, `assert_fields_are_eq`, `assert_fields_are_eq`, `assert_fields_are_eq`, `assert_fields_are_eq`, `assert_fields_are_eq`, `assert_fields_are_eq`, `assert_fields_are_eq`, `assert_fields_are_eq`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `eq`, `eq`, `eq`, `eq`, `eq`, `eq`, `eq`, `eq`, `eq`, `eq`, `eq`, `eq`, `eq`, `eq`, `eq`, `eq`, `eq`, `eq`, `eq`, `eq`, `eq`, `eq`, `eq`, `eq`, `eq`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`
 
 /// Lets a script act as the user.
 class AccessToken {
@@ -41,6 +46,53 @@ class AccessToken {
           id == other.id &&
           description == other.description &&
           active == other.active;
+}
+
+/// Who acknowledged a message.
+class Acknowledgements {
+  /// The user ids of who did, the signed-in user's too. `people` has more
+  /// about them.
+  final List<String> by;
+
+  /// The user did.
+  final bool mine;
+
+  /// The user may do so now.
+  final bool canAcknowledge;
+
+  /// Until when the user can take theirs back, in milliseconds since 1970,
+  /// or 0.
+  final PlatformInt64 undoUntil;
+
+  /// The names of those the user's own message asks who have yet to.
+  final List<String> waiting;
+
+  const Acknowledgements({
+    required this.by,
+    required this.mine,
+    required this.canAcknowledge,
+    required this.undoUntil,
+    required this.waiting,
+  });
+
+  @override
+  int get hashCode =>
+      by.hashCode ^
+      mine.hashCode ^
+      canAcknowledge.hashCode ^
+      undoUntil.hashCode ^
+      waiting.hashCode;
+
+  @override
+  bool operator ==(Object other) =>
+      identical(this, other) ||
+      other is Acknowledgements &&
+          runtimeType == other.runtimeType &&
+          by == other.by &&
+          mine == other.mine &&
+          canAcknowledge == other.canAcknowledge &&
+          undoUntil == other.undoUntil &&
+          waiting == other.waiting;
 }
 
 /// Why something is in Activity.
@@ -79,11 +131,20 @@ class ActivityRow {
   /// Who wrote it, for their picture.
   final String userId;
 
+  /// The integration that posted it for them, which `author` then names.
+  final Webhook? webhook;
+
   /// Their name.
   final String author;
 
   /// Their first name, or what `author` says without one.
   final String firstName;
+
+  /// A bot or an integration wrote it.
+  final bool bot;
+
+  /// The server sent it for its author, who is out of office.
+  final bool autoReply;
 
   /// The signed-in user wrote it.
   final bool mine;
@@ -97,6 +158,15 @@ class ActivityRow {
   /// It is in a thread the user follows.
   final bool inThread;
 
+  /// Files go with it.
+  final bool hasFiles;
+
+  /// Its text links to a web page.
+  final bool hasLinks;
+
+  /// How it is marked, when it is.
+  final SendPriority? priority;
+
   /// Its text on one line, without links. Empty when it is only files or
   /// an integration's cards.
   final List<Span> spans;
@@ -107,12 +177,18 @@ class ActivityRow {
     required this.rootId,
     required this.channel,
     required this.userId,
+    this.webhook,
     required this.author,
     required this.firstName,
+    required this.bot,
+    required this.autoReply,
     required this.mine,
     required this.at,
     required this.unread,
     required this.inThread,
+    required this.hasFiles,
+    required this.hasLinks,
+    this.priority,
     required this.spans,
   });
 
@@ -123,12 +199,18 @@ class ActivityRow {
       rootId.hashCode ^
       channel.hashCode ^
       userId.hashCode ^
+      webhook.hashCode ^
       author.hashCode ^
       firstName.hashCode ^
+      bot.hashCode ^
+      autoReply.hashCode ^
       mine.hashCode ^
       at.hashCode ^
       unread.hashCode ^
       inThread.hashCode ^
+      hasFiles.hashCode ^
+      hasLinks.hashCode ^
+      priority.hashCode ^
       spans.hashCode;
 
   @override
@@ -141,13 +223,55 @@ class ActivityRow {
           rootId == other.rootId &&
           channel == other.channel &&
           userId == other.userId &&
+          webhook == other.webhook &&
           author == other.author &&
           firstName == other.firstName &&
+          bot == other.bot &&
+          autoReply == other.autoReply &&
           mine == other.mine &&
           at == other.at &&
           unread == other.unread &&
           inThread == other.inThread &&
+          hasFiles == other.hasFiles &&
+          hasLinks == other.hasLinks &&
+          priority == other.priority &&
           spans == other.spans;
+}
+
+/// An app the user let act for them.
+class AuthorizedApp {
+  /// Which one.
+  final String id;
+
+  /// What it is called.
+  final String name;
+
+  /// What it does. It may be empty.
+  final String description;
+
+  /// Its page on the web, if it has one.
+  final String? homepage;
+
+  const AuthorizedApp({
+    required this.id,
+    required this.name,
+    required this.description,
+    this.homepage,
+  });
+
+  @override
+  int get hashCode =>
+      id.hashCode ^ name.hashCode ^ description.hashCode ^ homepage.hashCode;
+
+  @override
+  bool operator ==(Object other) =>
+      identical(this, other) ||
+      other is AuthorizedApp &&
+          runtimeType == other.runtimeType &&
+          id == other.id &&
+          name == other.name &&
+          description == other.description &&
+          homepage == other.homepage;
 }
 
 /// A link or a file kept at the top of a channel.
@@ -413,6 +537,9 @@ class ChannelAbout {
   /// What it notifies the user's phones about.
   final ChannelNotify notify;
 
+  /// Words that are marked in its messages, on this phone.
+  final List<String> words;
+
   /// The links and files kept at its top.
   final Bookmarks bookmarks;
 
@@ -430,6 +557,7 @@ class ChannelAbout {
     required this.canUnarchive,
     required this.canConvert,
     required this.notify,
+    required this.words,
     required this.bookmarks,
   });
 
@@ -451,6 +579,7 @@ class ChannelAbout {
       canUnarchive.hashCode ^
       canConvert.hashCode ^
       notify.hashCode ^
+      words.hashCode ^
       bookmarks.hashCode;
 
   @override
@@ -471,6 +600,7 @@ class ChannelAbout {
           canUnarchive == other.canUnarchive &&
           canConvert == other.canConvert &&
           notify == other.notify &&
+          words == other.words &&
           bookmarks == other.bookmarks;
 }
 
@@ -578,6 +708,9 @@ class ChannelRow {
   /// not have it.
   final String preview;
 
+  /// A bot or an integration wrote it, and not the other person.
+  final bool previewBot;
+
   /// How many people are in the channel, or 0 when not known.
   final int members;
 
@@ -605,6 +738,7 @@ class ChannelRow {
     this.presence,
     required this.isMe,
     required this.preview,
+    required this.previewBot,
     required this.members,
     required this.purpose,
     required this.canLeave,
@@ -628,6 +762,7 @@ class ChannelRow {
       presence.hashCode ^
       isMe.hashCode ^
       preview.hashCode ^
+      previewBot.hashCode ^
       members.hashCode ^
       purpose.hashCode ^
       canLeave.hashCode ^
@@ -650,6 +785,7 @@ class ChannelRow {
           presence == other.presence &&
           isMe == other.isMe &&
           preview == other.preview &&
+          previewBot == other.previewBot &&
           members == other.members &&
           purpose == other.purpose &&
           canLeave == other.canLeave &&
@@ -668,14 +804,46 @@ class ChannelSection {
   /// Its channels, in order.
   final List<ChannelRow> channels;
 
+  /// The user made it, so they can rename and delete it.
+  final bool custom;
+
+  /// How its channels are ordered.
+  final SectionSort sort;
+
+  /// The user muted it, with every channel in it.
+  final bool muted;
+
+  /// It is closed, and only shows what is unread.
+  final bool collapsed;
+
+  /// The server keeps it, so it can be closed, sorted and moved. One that
+  /// only this phone puts together can not.
+  final bool kept;
+
   const ChannelSection({
     required this.id,
     required this.title,
     required this.channels,
+    required this.custom,
+    required this.sort,
+    required this.muted,
+    required this.collapsed,
+    required this.kept,
   });
 
+  static Future<ChannelSection> default_() =>
+      RustLib.instance.api.crateApiRowsChannelSectionDefault();
+
   @override
-  int get hashCode => id.hashCode ^ title.hashCode ^ channels.hashCode;
+  int get hashCode =>
+      id.hashCode ^
+      title.hashCode ^
+      channels.hashCode ^
+      custom.hashCode ^
+      sort.hashCode ^
+      muted.hashCode ^
+      collapsed.hashCode ^
+      kept.hashCode;
 
   @override
   bool operator ==(Object other) =>
@@ -684,7 +852,12 @@ class ChannelSection {
           runtimeType == other.runtimeType &&
           id == other.id &&
           title == other.title &&
-          channels == other.channels;
+          channels == other.channels &&
+          custom == other.custom &&
+          sort == other.sort &&
+          muted == other.muted &&
+          collapsed == other.collapsed &&
+          kept == other.kept;
 }
 
 /// When a custom status clears. The app works out the moment in the phone's
@@ -797,6 +970,12 @@ sealed class CoreEvent with _$CoreEvent {
     /// The secret of the one just made, which is never sent again.
     String? created,
   }) = CoreEvent_Tokens;
+
+  /// The apps that act for the user, after `load_apps`.
+  const factory CoreEvent.apps({
+    /// The apps.
+    required List<AuthorizedApp> rows,
+  }) = CoreEvent_Apps;
 
   /// The signed-in user, their teams, and the channels of the open team.
   const factory CoreEvent.home({
@@ -942,6 +1121,22 @@ sealed class CoreEvent with _$CoreEvent {
     required List<CommandRow> rows,
   }) = CoreEvent_Commands;
 
+  /// The suggestions for the word being typed, now that the server has added
+  /// its own.
+  const factory CoreEvent.suggestions({
+    /// The channel.
+    required String channelId,
+
+    /// The thread, or empty.
+    required String rootId,
+
+    /// What was in the box up to the cursor.
+    required String before,
+
+    /// The suggestions.
+    required List<Suggestion> rows,
+  }) = CoreEvent_Suggestions;
+
   /// The server ran a command, or did not.
   const factory CoreEvent.commandRan({
     /// The channel.
@@ -968,8 +1163,14 @@ sealed class CoreEvent with _$CoreEvent {
     /// The files with it in their name or text, newest first.
     required List<FoundFile> files,
 
+    /// How many pages those are.
+    required int pages,
+
     /// There are more pages.
     required bool more,
+
+    /// The next page could not be loaded.
+    required bool moreFailed,
 
     /// Why there is nothing, when the search did not work.
     String? problem,
@@ -1004,6 +1205,17 @@ sealed class CoreEvent with _$CoreEvent {
     /// How many unread messages in them mention the user.
     required int mentions,
 
+    /// There are mentions older than this moment, in milliseconds since
+    /// 1970. `load_older_mentions` adds some.
+    PlatformInt64? mentionsFrom,
+
+    /// They could not be loaded.
+    required bool mentionsFailed,
+
+    /// Between mentions and threads together, nothing is missing until
+    /// this moment.
+    PlatformInt64? allFrom,
+
     /// How many followed threads have unread replies.
     required int threads,
 
@@ -1020,6 +1232,18 @@ sealed class CoreEvent with _$CoreEvent {
     required List<DraftRow> rows,
   }) = CoreEvent_Drafts;
 
+  /// What the server sends for the user later, soonest first.
+  const factory CoreEvent.scheduled({
+    /// The messages.
+    required List<ScheduledRow> rows,
+  }) = CoreEvent_Scheduled;
+
+  /// The server did not take what `schedule_message` gave it.
+  const factory CoreEvent.notScheduled({
+    /// Why, in a sentence.
+    required String message,
+  }) = CoreEvent_NotScheduled;
+
   /// The people `load_people` asked for, by name.
   const factory CoreEvent.people({
     /// Everyone but the signed-in user.
@@ -1033,9 +1257,10 @@ sealed class CoreEvent with _$CoreEvent {
     required List<OpenChannel> rows,
   }) = CoreEvent_Directory;
 
-  /// Who is in a channel, after `load_members`.
+  /// Who is in a channel, after `load_members`, in a team, after
+  /// `load_team_people`, or in a user group, after `load_group_people`.
   const factory CoreEvent.members({
-    /// The channel.
+    /// The channel, the team or the group.
     required String channelId,
 
     /// Everyone in it, by name.
@@ -1050,6 +1275,48 @@ sealed class CoreEvent with _$CoreEvent {
     /// The people, by name.
     required List<PersonRow> rows,
   }) = CoreEvent_Addable;
+
+  /// The server's user groups, when it has any or can have them.
+  const factory CoreEvent.groups({
+    /// The groups, by name.
+    required List<GroupRow> rows,
+  }) = CoreEvent_Groups;
+
+  /// The teams the user can join, after `browse_teams`.
+  const factory CoreEvent.joinableTeams({
+    /// The teams, by name.
+    required List<JoinableTeam> rows,
+  }) = CoreEvent_JoinableTeams;
+
+  /// The user is in the team they asked to join, and can open it.
+  const factory CoreEvent.teamJoined({
+    /// The team.
+    required String teamId,
+  }) = CoreEvent_TeamJoined;
+
+  /// Who can be invited to a team, after `find_invitable`.
+  const factory CoreEvent.invitable({
+    /// The team.
+    required String teamId,
+
+    /// The link that lets anyone join it, unless the user may not have it.
+    String? link,
+
+    /// People can be invited by email.
+    required bool byEmail,
+
+    /// The people on the server who are not in it, by name.
+    required List<PersonRow> rows,
+  }) = CoreEvent_Invitable;
+
+  /// What became of the people the user added or invited.
+  const factory CoreEvent.invited({
+    /// How many are in the team or have an email.
+    required int sent,
+
+    /// Who is not, each with the server's reason.
+    required List<String> refused,
+  }) = CoreEvent_Invited;
 
   /// The conversation `message_person` asked for is ready to open, or the
   /// channel the user joined or created.
@@ -1282,7 +1549,7 @@ sealed class DisplayChange with _$DisplayChange {
       DisplayChange_GroupUnreads;
 }
 
-/// A file that goes with a draft.
+/// A file that goes with a draft or a scheduled message.
 class DraftFile {
   /// Its id on the server, for `send_message` and `save_draft`.
   final String id;
@@ -1508,6 +1775,9 @@ class FoundFile {
   /// Who sent it.
   final String author;
 
+  /// A bot sent it, or an integration in a channel that was opened.
+  final bool bot;
+
   /// When, in milliseconds since 1970.
   final PlatformInt64 at;
 
@@ -1520,6 +1790,7 @@ class FoundFile {
     required this.postId,
     required this.channel,
     required this.author,
+    required this.bot,
     required this.at,
   });
 
@@ -1533,6 +1804,7 @@ class FoundFile {
       postId.hashCode ^
       channel.hashCode ^
       author.hashCode ^
+      bot.hashCode ^
       at.hashCode;
 
   @override
@@ -1548,6 +1820,7 @@ class FoundFile {
           postId == other.postId &&
           channel == other.channel &&
           author == other.author &&
+          bot == other.bot &&
           at == other.at;
 }
 
@@ -1647,6 +1920,12 @@ sealed class LinkStep with _$LinkStep {
     required String terms,
   }) = LinkStep_Search;
 
+  /// Show who is in a user group.
+  const factory LinkStep.group({
+    /// The group.
+    required GroupRow group,
+  }) = LinkStep_Group;
+
   /// Wait for `CoreEvent::Linked`.
   const factory LinkStep.wait() = LinkStep_Wait;
 
@@ -1681,6 +1960,9 @@ class Me {
   /// They may make personal access tokens.
   final bool hasTokens;
 
+  /// The server lets apps act for the people who allow it.
+  final bool hasApps;
+
   /// What notifies them.
   final MyNotify notify;
 
@@ -1703,8 +1985,20 @@ class Me {
   /// The server lets people set custom statuses.
   final bool hasStatuses;
 
+  /// The server sends messages later for them.
+  final bool canSchedule;
+
+  /// They may mark a message as important or urgent.
+  final bool canPrioritize;
+
+  /// They may ask those who read a message to say so.
+  final bool canAskAck;
+
   /// The most characters the server takes in a message.
   final int longestMessage;
+
+  /// The server lets messages carry files.
+  final bool takesFiles;
 
   /// The server's address without `https://`.
   final String server;
@@ -1718,6 +2012,7 @@ class Me {
     required this.signIn,
     required this.mfa,
     required this.hasTokens,
+    required this.hasApps,
     required this.notify,
     required this.display,
     required this.serverVersion,
@@ -1725,7 +2020,11 @@ class Me {
     this.presence,
     this.status,
     required this.hasStatuses,
+    required this.canSchedule,
+    required this.canPrioritize,
+    required this.canAskAck,
     required this.longestMessage,
+    required this.takesFiles,
     required this.server,
   });
 
@@ -1741,6 +2040,7 @@ class Me {
       signIn.hashCode ^
       mfa.hashCode ^
       hasTokens.hashCode ^
+      hasApps.hashCode ^
       notify.hashCode ^
       display.hashCode ^
       serverVersion.hashCode ^
@@ -1748,7 +2048,11 @@ class Me {
       presence.hashCode ^
       status.hashCode ^
       hasStatuses.hashCode ^
+      canSchedule.hashCode ^
+      canPrioritize.hashCode ^
+      canAskAck.hashCode ^
       longestMessage.hashCode ^
+      takesFiles.hashCode ^
       server.hashCode;
 
   @override
@@ -1764,6 +2068,7 @@ class Me {
           signIn == other.signIn &&
           mfa == other.mfa &&
           hasTokens == other.hasTokens &&
+          hasApps == other.hasApps &&
           notify == other.notify &&
           display == other.display &&
           serverVersion == other.serverVersion &&
@@ -1771,7 +2076,11 @@ class Me {
           presence == other.presence &&
           status == other.status &&
           hasStatuses == other.hasStatuses &&
+          canSchedule == other.canSchedule &&
+          canPrioritize == other.canPrioritize &&
+          canAskAck == other.canAskAck &&
           longestMessage == other.longestMessage &&
+          takesFiles == other.takesFiles &&
           server == other.server;
 }
 
@@ -2085,8 +2394,27 @@ class PostRow {
   /// Who wrote it, for their picture.
   final String userId;
 
+  /// The integration that posted it for them, which `author` then names.
+  final Webhook? webhook;
+
   /// Their name.
   final String author;
+
+  /// A bot or an integration wrote it.
+  final bool bot;
+
+  /// The server sent it for its author, who is out of office.
+  final bool autoReply;
+
+  /// An AI agent wrote it: the username of who posted it for the agent, or
+  /// empty when the agent did.
+  final String? aiGenerated;
+
+  /// The label its author gave it.
+  final Priority? priority;
+
+  /// Its author asked for acknowledgements.
+  final Acknowledgements? acks;
 
   /// The signed-in user wrote it.
   final bool mine;
@@ -2120,11 +2448,18 @@ class PostRow {
   /// The user may delete it.
   final bool canDelete;
 
-  /// The user may add and remove reactions.
+  /// The user may add to the reactions it has, and take theirs back.
   final bool canReact;
+
+  /// The user may also add an emoji it does not have yet: the server offers
+  /// emoji, and takes more different ones on a message.
+  final bool canReactAnew;
 
   /// It can be pinned: its channel is not archived.
   final bool canPin;
+
+  /// The user may take the preview of its link off.
+  final bool canRemovePreview;
 
   /// The user may report it to the team's content reviewers.
   final bool canFlag;
@@ -2134,6 +2469,10 @@ class PostRow {
 
   /// Only the user can see it, until they dismiss it.
   final bool private;
+
+  /// The people it mentions who are not in the channel, when the user may add
+  /// them.
+  final List<String> toAdd;
 
   /// The user saved it.
   final bool saved;
@@ -2176,7 +2515,13 @@ class PostRow {
     required this.rootId,
     this.replyTo,
     required this.userId,
+    this.webhook,
     required this.author,
+    required this.bot,
+    required this.autoReply,
+    this.aiGenerated,
+    this.priority,
+    this.acks,
     required this.mine,
     required this.createdAt,
     required this.continues,
@@ -2188,10 +2533,13 @@ class PostRow {
     required this.canEdit,
     required this.canDelete,
     required this.canReact,
+    required this.canReactAnew,
     required this.canPin,
+    required this.canRemovePreview,
     required this.canFlag,
     required this.system,
     required this.private,
+    required this.toAdd,
     required this.saved,
     required this.pinned,
     required this.following,
@@ -2212,7 +2560,13 @@ class PostRow {
       rootId.hashCode ^
       replyTo.hashCode ^
       userId.hashCode ^
+      webhook.hashCode ^
       author.hashCode ^
+      bot.hashCode ^
+      autoReply.hashCode ^
+      aiGenerated.hashCode ^
+      priority.hashCode ^
+      acks.hashCode ^
       mine.hashCode ^
       createdAt.hashCode ^
       continues.hashCode ^
@@ -2224,10 +2578,13 @@ class PostRow {
       canEdit.hashCode ^
       canDelete.hashCode ^
       canReact.hashCode ^
+      canReactAnew.hashCode ^
       canPin.hashCode ^
+      canRemovePreview.hashCode ^
       canFlag.hashCode ^
       system.hashCode ^
       private.hashCode ^
+      toAdd.hashCode ^
       saved.hashCode ^
       pinned.hashCode ^
       following.hashCode ^
@@ -2250,7 +2607,13 @@ class PostRow {
           rootId == other.rootId &&
           replyTo == other.replyTo &&
           userId == other.userId &&
+          webhook == other.webhook &&
           author == other.author &&
+          bot == other.bot &&
+          autoReply == other.autoReply &&
+          aiGenerated == other.aiGenerated &&
+          priority == other.priority &&
+          acks == other.acks &&
           mine == other.mine &&
           createdAt == other.createdAt &&
           continues == other.continues &&
@@ -2262,10 +2625,13 @@ class PostRow {
           canEdit == other.canEdit &&
           canDelete == other.canDelete &&
           canReact == other.canReact &&
+          canReactAnew == other.canReactAnew &&
           canPin == other.canPin &&
+          canRemovePreview == other.canRemovePreview &&
           canFlag == other.canFlag &&
           system == other.system &&
           private == other.private &&
+          toAdd == other.toAdd &&
           saved == other.saved &&
           pinned == other.pinned &&
           following == other.following &&
@@ -2334,6 +2700,9 @@ sealed class Preview with _$Preview {
     /// Who wrote it. Empty until the phone knows their name.
     required String author,
 
+    /// A bot or an integration wrote it.
+    required bool bot,
+
     /// Its channel, or empty for a direct or group message.
     required String channel,
 
@@ -2346,6 +2715,15 @@ sealed class Preview with _$Preview {
     /// How many files are with it.
     required int files,
   }) = Preview_Quote;
+}
+
+/// How much a message matters to its author.
+enum Priority {
+  /// Read it soon.
+  important,
+
+  /// Read it now.
+  urgent,
 }
 
 /// What users can change about themselves.
@@ -2480,13 +2858,16 @@ class ReplyTo {
   /// Who wrote it.
   final String author;
 
+  /// A bot or an integration wrote it.
+  final bool bot;
+
   /// Its text on one line. Empty when it is only files or cards.
   final String text;
 
-  const ReplyTo({required this.author, required this.text});
+  const ReplyTo({required this.author, required this.bot, required this.text});
 
   @override
-  int get hashCode => author.hashCode ^ text.hashCode;
+  int get hashCode => author.hashCode ^ bot.hashCode ^ text.hashCode;
 
   @override
   bool operator ==(Object other) =>
@@ -2494,6 +2875,7 @@ class ReplyTo {
       other is ReplyTo &&
           runtimeType == other.runtimeType &&
           author == other.author &&
+          bot == other.bot &&
           text == other.text;
 }
 
@@ -2557,6 +2939,100 @@ sealed class RichBlock with _$RichBlock {
 
   /// A horizontal line.
   const factory RichBlock.rule() = RichBlock_Rule;
+}
+
+/// A message the server sends for the user later.
+class ScheduledRow {
+  /// Which one, for `change_scheduled` and the like.
+  final String id;
+
+  /// The channel it goes to.
+  final String channelId;
+
+  /// The same, unless the user can no longer open it.
+  final ChannelRow? channel;
+
+  /// The thread it replies to, or empty.
+  final String rootId;
+
+  /// What it says, as written.
+  final String text;
+
+  /// What goes with it.
+  final List<DraftFile> files;
+
+  /// How it is marked, when it is.
+  final SendPriority? priority;
+
+  /// When it is sent, in milliseconds since 1970.
+  final PlatformInt64 at;
+
+  /// Why it could not be sent then.
+  final String? problem;
+
+  const ScheduledRow({
+    required this.id,
+    required this.channelId,
+    this.channel,
+    required this.rootId,
+    required this.text,
+    required this.files,
+    this.priority,
+    required this.at,
+    this.problem,
+  });
+
+  @override
+  int get hashCode =>
+      id.hashCode ^
+      channelId.hashCode ^
+      channel.hashCode ^
+      rootId.hashCode ^
+      text.hashCode ^
+      files.hashCode ^
+      priority.hashCode ^
+      at.hashCode ^
+      problem.hashCode;
+
+  @override
+  bool operator ==(Object other) =>
+      identical(this, other) ||
+      other is ScheduledRow &&
+          runtimeType == other.runtimeType &&
+          id == other.id &&
+          channelId == other.channelId &&
+          channel == other.channel &&
+          rootId == other.rootId &&
+          text == other.text &&
+          files == other.files &&
+          priority == other.priority &&
+          at == other.at &&
+          problem == other.problem;
+}
+
+/// How a message is marked by who writes it. Replies have none.
+class SendPriority {
+  /// The label it gets.
+  final Priority? level;
+
+  /// It asks those who read it to say so.
+  final bool ack;
+
+  const SendPriority({this.level, required this.ack});
+
+  static Future<SendPriority> default_() =>
+      RustLib.instance.api.crateApiRowsSendPriorityDefault();
+
+  @override
+  int get hashCode => level.hashCode ^ ack.hashCode;
+
+  @override
+  bool operator ==(Object other) =>
+      identical(this, other) ||
+      other is SendPriority &&
+          runtimeType == other.runtimeType &&
+          level == other.level &&
+          ack == other.ack;
 }
 
 /// A run of text in one style.
@@ -2687,15 +3163,42 @@ class TeamRights {
   /// Make private channels.
   final bool createPrivate;
 
+  /// Invite people to it.
+  final bool invite;
+
+  /// Choose its admins and remove people.
+  final bool manage;
+
+  /// Join other teams on this server.
+  final bool joinTeams;
+
+  /// Leave it.
+  final bool leave;
+
+  /// Make user groups, on the whole server.
+  final bool createGroups;
+
   const TeamRights({
     required this.browse,
     required this.createPublic,
     required this.createPrivate,
+    required this.invite,
+    required this.manage,
+    required this.joinTeams,
+    required this.leave,
+    required this.createGroups,
   });
 
   @override
   int get hashCode =>
-      browse.hashCode ^ createPublic.hashCode ^ createPrivate.hashCode;
+      browse.hashCode ^
+      createPublic.hashCode ^
+      createPrivate.hashCode ^
+      invite.hashCode ^
+      manage.hashCode ^
+      joinTeams.hashCode ^
+      leave.hashCode ^
+      createGroups.hashCode;
 
   @override
   bool operator ==(Object other) =>
@@ -2704,7 +3207,12 @@ class TeamRights {
           runtimeType == other.runtimeType &&
           browse == other.browse &&
           createPublic == other.createPublic &&
-          createPrivate == other.createPrivate;
+          createPrivate == other.createPrivate &&
+          invite == other.invite &&
+          manage == other.manage &&
+          joinTeams == other.joinTeams &&
+          leave == other.leave &&
+          createGroups == other.createGroups;
 }
 
 /// A team the user can switch to.
@@ -2791,6 +3299,28 @@ class Version {
           at == other.at &&
           blocks == other.blocks &&
           source == other.source;
+}
+
+/// An integration that posts under a name and a picture of its own.
+class Webhook {
+  /// The address of its picture, which `load_icon` takes, if it has one.
+  final String? icon;
+
+  /// The username of the person who made it, or empty until known.
+  final String madeBy;
+
+  const Webhook({this.icon, required this.madeBy});
+
+  @override
+  int get hashCode => icon.hashCode ^ madeBy.hashCode;
+
+  @override
+  bool operator ==(Object other) =>
+      identical(this, other) ||
+      other is Webhook &&
+          runtimeType == other.runtimeType &&
+          icon == other.icon &&
+          madeBy == other.madeBy;
 }
 
 /// A picture written into a message.

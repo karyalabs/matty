@@ -154,6 +154,8 @@ Cloudflare compresses files by itself, but only as well as it can while
 answering (9.2 MB), so `worker.js` answers for the app's own files
 (`matty-web*`) and sends the copy `compress.mjs` made. A browser that doesn't
 take Brotli, or a deploy without the copies, gets the plain file.
+`scripts/web package` makes the same copies for people who host their own
+([self-hosting.md](self-hosting.md)), and the Docker image's nginx sends them.
 
 ## Performance
 
@@ -169,6 +171,10 @@ where slow frames show first. What keeps it smooth:
   `main_window.rs`): scrolling or hovering the channel doesn't lay them out
   again. A view that reads a global must be refreshed when it changes
   (`apply_theme` refreshes the windows).
+- The channel's header and composer are views of their own too
+  (`pane_part.rs`), so scrolling or hovering the messages keeps their last
+  frame. They follow the channel view's `notify`: something they show that
+  changes without one stays as it was.
 - Transcript rows read posts from the shared channel model instead of a
   copy per frame, and only the hovered or selected row builds the hover
   toolbar.

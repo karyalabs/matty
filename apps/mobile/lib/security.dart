@@ -3,6 +3,7 @@ import 'dart:async';
 import 'package:lucide_icons_flutter/lucide_icons.dart';
 import 'package:material_ui/material_ui.dart';
 
+import 'apps.dart';
 import 'core.dart';
 import 'dates.dart';
 import 'form.dart';
@@ -53,7 +54,7 @@ class _SecurityScreenState extends State<SecurityScreen> with Waits {
     final core = Core.of(context);
     final service = core.me?.signIn ?? '';
     final devices = core.devices;
-    return Scaffold(
+    return Screen(
       appBar: AppBar(titleSpacing: 0, title: const Text('Security'), bottom: const BarLine()),
       body: ListView(
         padding: const .only(bottom: 16),
@@ -96,6 +97,12 @@ class _SecurityScreenState extends State<SecurityScreen> with Waits {
               LucideIcons.squareTerminal,
               'Personal access tokens',
               onTap: () => open(const TokensScreen()),
+            ),
+          if (core.me?.hasApps ?? false)
+            SettingRow(
+              LucideIcons.blocks,
+              'Authorized apps',
+              onTap: () => open(const AppsScreen()),
             ),
           const Divider(),
           Padding(
@@ -144,7 +151,7 @@ class const PasswordScreen({super.key}) extends StatefulWidget {
   State<PasswordScreen> createState() => _PasswordScreenState();
 }
 
-class _PasswordScreenState extends State<PasswordScreen> {
+class _PasswordScreenState extends State<PasswordScreen> with ForAccount {
   final _current = TextEditingController();
   final _chosen = TextEditingController();
   final _again = TextEditingController();
@@ -185,7 +192,8 @@ class _PasswordScreenState extends State<PasswordScreen> {
   void _change() {
     if (!_ready) return;
     ScaffoldMessenger.of(context).removeCurrentSnackBar();
-    rust.changePassword(current: _current.text, chosen: _chosen.text);
+    if (!mayGo('Change it again.')) return;
+    rust.changePassword(account: account, current: _current.text, chosen: _chosen.text);
     setState(() => _changing = true);
   }
 
@@ -194,7 +202,7 @@ class _PasswordScreenState extends State<PasswordScreen> {
     listenable: Listenable.merge([_current, _chosen, _again]),
     builder: (context, _) {
       final problem = _problem;
-      return Scaffold(
+      return Screen(
         appBar: AppBar(
           titleSpacing: 0,
           title: const Text('Change password'),

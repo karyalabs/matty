@@ -265,7 +265,7 @@ class _ChoiceScreenState extends State<ChoiceScreen> {
     final List<Choice>? choices = widget.lookUp != null
         ? _found
         : widget.choices.where((choice) => choice.label.toLowerCase().contains(typed)).toList();
-    return Scaffold(
+    return Screen(
       appBar: AppBar(
         titleSpacing: 0,
         title: Text(widget.title),
@@ -367,7 +367,7 @@ DateTime? _moment(String text, {required bool withTime}) {
   return day == null ? null : DateTime(day.year, day.month, day.day, withTime ? 9 : 0);
 }
 
-class _FormScreenState extends State<FormScreen> {
+class _FormScreenState extends State<FormScreen> with ForAccount {
   late final _core = Core.read(context);
   final _scroll = ScrollController();
   late Form _form = widget.form;
@@ -445,7 +445,8 @@ class _FormScreenState extends State<FormScreen> {
 
   void _send() {
     FocusScope.of(context).unfocus();
-    final problems = sendForm(number: _form.number, filled: _filled);
+    if (!mayGo('Open the form again.')) return;
+    final problems = sendForm(account: account, number: _form.number, filled: _filled);
     _show(problems);
     if (problems.isEmpty) setState(() => _sent = true);
   }
@@ -456,7 +457,12 @@ class _FormScreenState extends State<FormScreen> {
       _problems = {..._problems}..remove(answer.field.name);
     });
     if (!answer.field.refreshes) return;
-    final waits = formChanged(number: _form.number, name: answer.field.name, filled: _filled);
+    final waits = formChanged(
+      account: account,
+      number: _form.number,
+      name: answer.field.name,
+      filled: _filled,
+    );
     if (waits) setState(() => _changing = true);
   }
 
@@ -467,7 +473,7 @@ class _FormScreenState extends State<FormScreen> {
       onPopInvokedWithResult: (popped, _) {
         if (popped) _core.closeForm(_form.number);
       },
-      child: Scaffold(
+      child: Screen(
         appBar: AppBar(titleSpacing: 0, title: Text(_form.title), bottom: const BarLine()),
         body: SingleChildScrollView(
           controller: _scroll,

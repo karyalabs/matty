@@ -17,7 +17,7 @@ pub(crate) const PAGE: u32 = 200;
 pub(crate) const BROWSE_PAGES: u32 = 5;
 pub(crate) const PEOPLE_PAGES: u32 = 5;
 /// Saved posts and recent mentions show this many, newest first.
-const LISTING_PAGE: u32 = 60;
+pub const LISTING_PAGE: u32 = 60;
 
 /// The unread digest's channels at most, and each one's first unread
 /// posts at most (#223).
@@ -73,6 +73,8 @@ pub(crate) enum Write {
         everyone: bool,
     },
     Search {
+        /// Which search, to name in the answer.
+        id: u64,
         team_id: String,
         /// The search as typed, which the results answer; `query` holds
         /// it tidied for the server (#2186).
@@ -530,6 +532,7 @@ pub(crate) async fn run(
                 }))
             }
             Write::Search {
+                id,
                 team_id,
                 asked,
                 query,
@@ -570,7 +573,13 @@ pub(crate) async fn run(
                     }
                 };
                 let (results, files) = tokio::join!(posts_fut, files_fut);
-                let results = results?;
+                let results = match results {
+                    Ok(results) => results,
+                    Err(error) => {
+                        let error = told(action, &error);
+                        return Ok(Some(Loaded::SearchFailed { id, error }));
+                    }
+                };
                 let posts: Vec<_> = results.list.ordered().cloned().collect();
                 let missing: std::collections::HashSet<_> = posts
                     .iter()
@@ -591,6 +600,7 @@ pub(crate) async fn run(
                     }
                 }
                 Some(Loaded::Search {
+                    id,
                     channels,
                     more: posts.len() >= query.per_page as usize,
                     posts,
@@ -643,9 +653,14 @@ pub(crate) async fn run(
                             // The server lists the versions newest first.
                             return Ok(std::iter::once(current).chain(versions).collect());
                         }
-                        crate::Listing::Mentions { team_id, terms } => {
+                        crate::Listing::Mentions {
+                            team_id,
+                            terms,
+                            page,
+                        } => {
                             let mut query = SearchQuery::new(terms.clone());
                             query.is_or_search = true;
+                            query.page = *page;
                             query.per_page = LISTING_PAGE;
                             client.search_posts(team_id, &query).await?.list
                         }
@@ -694,7 +709,9 @@ pub(crate) async fn run(
                 Some(match found {
                     Ok(posts) => Loaded::Listing { listing, posts },
                     // Unreachable: the cache answers what it can.
-                    Err(error) if unreachable(&error) => Loaded::ListingOffline(listing),
+                    Err(error) if unreachable(&error) && !listing.is_later_page() => {
+                        Loaded::ListingOffline(listing)
+                    }
                     Err(error) => return Err(error),
                 })
             }
@@ -705,11 +722,14 @@ pub(crate) async fn run(
     let message = match outcome {
         Ok(Some(message)) => message,
         Ok(None) => return,
-        Err(error) => Loaded::WriteFailed {
-            action,
-            target,
-            error: told(action, &error),
-        },
+        Err(error) => {
+            let error = told(action, &error);
+            Loaded::WriteFailed {
+                action,
+                target,
+                error,
+            }
+        }
     };
     let _ = results.send(message);
 }

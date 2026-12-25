@@ -393,25 +393,30 @@ impl Store {
     }
 
     /// Marks the picture on screen as sharpening and finds its bytes.
-    /// `None` when they are gone for good or already asked for.
-    fn sharper(&mut self, key: Key) -> Option<Sharper> {
+    fn sharper(&mut self, key: Key) -> Option<Bytes> {
+        let bytes = self.bytes_for(key)?;
+        self.entries.get_mut(&key)?.sharpening = true;
+        Some(bytes)
+    }
+
+    /// The picture's bytes, or how to ask for them. `None` when they are
+    /// gone for good or already asked for.
+    fn bytes_for(&mut self, key: Key) -> Option<Bytes> {
         let entry = self.entries.get(&key)?;
         let own = entry
             .image
             .upgrade()
             .filter(|image| !image.bytes.is_empty());
-        let sharper = match own.or_else(|| self.held_bytes(key.0)) {
-            Some(image) => Sharper::Decode(image),
-            None if self.awaited.contains_key(&key.0) => return None,
-            None => {
-                let refetch = self.refetch.get(&key.0).cloned()?;
-                let (woken, wake) = async_channel::bounded(1);
-                self.awaited.insert(key.0, woken);
-                Sharper::Fetch(refetch, wake)
-            }
-        };
-        self.entries.get_mut(&key)?.sharpening = true;
-        Some(sharper)
+        if let Some(image) = own.or_else(|| self.held_bytes(key.0)) {
+            return Some(Bytes::Decode(image));
+        }
+        if self.awaited.contains_key(&key.0) {
+            return None;
+        }
+        let refetch = self.refetch.get(&key.0).cloned()?;
+        let (woken, wake) = async_channel::bounded(1);
+        self.awaited.insert(key.0, woken);
+        Some(Bytes::Fetch(refetch, wake))
     }
 
     /// Bytes of decoded faces and emoji kept.
@@ -498,7 +503,7 @@ fn load(
                 let Some(sharper) = store.sharper(key) else {
                     return Some(Ok(Ok(shown)));
                 };
-                return Some(Err(Start::Sharpen(shown, sharper, side)));
+                return Some(Err((sharper, side, Some(shown))));
             }
             State::Failed => {
                 return Some(Ok(Err(ImageCacheError::Asset(
@@ -511,47 +516,32 @@ fn load(
             }
             State::Idle => {}
         }
-        let Some(image) = entry.image.upgrade() else {
+        if entry.image.strong_count() == 0 {
             entry.state = State::Failed;
             return None;
-        };
+        }
         entry.waiting.insert(view);
-        if !image.bytes.is_empty() {
-            entry.state = State::Decoding;
-            return Some(Err(Start::Decode(image, side)));
-        }
-        if let Some(held) = store.held_bytes(key.0) {
-            store.entries.get_mut(&key)?.state = State::Decoding;
-            return Some(Err(Start::Decode(held, side)));
-        }
-        let Some(refetch) = store.refetch.get(&key.0).cloned() else {
-            store.entries.get_mut(&key)?.state = State::Failed;
-            return None;
+        let bytes = store.bytes_for(key);
+        store.entries.get_mut(&key)?.state = match &bytes {
+            Some(Bytes::Decode(_)) => State::Decoding,
+            Some(Bytes::Fetch(..)) => State::Fetching,
+            // Already asked for, to draw the picture at another size.
+            None if store.awaited.contains_key(&key.0) => State::Fetching,
+            None => State::Failed,
         };
-        store.entries.get_mut(&key)?.state = State::Fetching;
-        if store.awaited.contains_key(&key.0) {
-            return None;
-        }
-        let (woken, wake) = async_channel::bounded(1);
-        store.awaited.insert(key.0, woken);
-        Some(Err(Start::Fetch(refetch, wake)))
+        Some(Err((bytes?, side, None)))
     });
     match start? {
         Ok(result) => Some(result),
-        Err(Start::Decode(image, side)) => {
-            decode_in_background(key, image, side, cx);
-            STORE.with(|store| store.borrow_mut().stand_in(key)).map(Ok)
-        }
-        Err(Start::Fetch(refetch, wake)) => {
-            fetch(key.0, refetch, wake, cx);
-            STORE.with(|store| store.borrow_mut().stand_in(key)).map(Ok)
-        }
-        Err(Start::Sharpen(shown, sharper, side)) => {
-            match sharper {
-                Sharper::Decode(image) => decode_in_background(key, image, side, cx),
-                Sharper::Fetch(refetch, wake) => fetch(key.0, refetch, wake, cx),
+        // `shown` stays up while it decodes again at a larger side.
+        Err((bytes, side, shown)) => {
+            match bytes {
+                Bytes::Decode(image) => decode_in_background(key, image, side, cx),
+                Bytes::Fetch(refetch, wake) => fetch(key.0, refetch, wake, cx),
             }
-            Some(Ok(shown))
+            shown
+                .or_else(|| STORE.with(|store| store.borrow_mut().stand_in(key)))
+                .map(Ok)
         }
     }
 }
@@ -576,16 +566,8 @@ fn fetch(id: u64, refetch: Refetch, wake: async_channel::Receiver<()>, cx: &mut 
     .detach();
 }
 
-/// What [`load`] starts once the store is let go.
-enum Start {
-    Decode(Arc<Image>, u32),
-    Fetch(Refetch, async_channel::Receiver<()>),
-    /// The picture shown stays up while it decodes again at a larger side.
-    Sharpen(Arc<RenderImage>, Sharper, u32),
-}
-
-/// Where a sharper decode of a picture on screen gets its bytes.
-enum Sharper {
+/// Where a decode gets a picture's bytes.
+enum Bytes {
     Decode(Arc<Image>),
     Fetch(Refetch, async_channel::Receiver<()>),
 }
@@ -1132,7 +1114,7 @@ mod tests {
         draw_at(&shown, 90_000.);
         assert_eq!(wanted(), ZOOMED_MAX_SIDE);
         let sharper = STORE.with(|store| store.borrow_mut().sharper(key));
-        assert!(matches!(sharper, Some(Sharper::Decode(_))));
+        assert!(matches!(sharper, Some(Bytes::Decode(_))));
         assert_eq!(size().0, 1536, "shown while the sharper one decodes");
 
         cx.update(|cx| landed(key, decode(&image, ZOOMED_MAX_SIDE), ZOOMED_MAX_SIDE, cx));
