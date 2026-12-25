@@ -23,7 +23,11 @@ class AccessToken {
   /// It works.
   final bool active;
 
-  const AccessToken({required this.id, required this.description, required this.active});
+  const AccessToken({
+    required this.id,
+    required this.description,
+    required this.active,
+  });
 
   @override
   int get hashCode => id.hashCode ^ description.hashCode ^ active.hashCode;
@@ -305,7 +309,8 @@ class ChannelAbout {
     required this.notify,
   });
 
-  static Future<ChannelAbout> default_() => RustLib.instance.api.crateApiRowsChannelAboutDefault();
+  static Future<ChannelAbout> default_() =>
+      RustLib.instance.api.crateApiRowsChannelAboutDefault();
 
   @override
   int get hashCode =>
@@ -357,7 +362,8 @@ enum ChannelKind {
   /// A conversation with a few people.
   group;
 
-  static Future<ChannelKind> default_() => RustLib.instance.api.crateApiRowsChannelKindDefault();
+  static Future<ChannelKind> default_() =>
+      RustLib.instance.api.crateApiRowsChannelKindDefault();
 }
 
 /// What a channel notifies the user's phones about.
@@ -480,7 +486,8 @@ class ChannelRow {
     required this.archived,
   });
 
-  static Future<ChannelRow> default_() => RustLib.instance.api.crateApiRowsChannelRowDefault();
+  static Future<ChannelRow> default_() =>
+      RustLib.instance.api.crateApiRowsChannelRowDefault();
 
   @override
   int get hashCode =>
@@ -535,7 +542,11 @@ class ChannelSection {
   /// Its channels, in order.
   final List<ChannelRow> channels;
 
-  const ChannelSection({required this.id, required this.title, required this.channels});
+  const ChannelSection({
+    required this.id,
+    required this.title,
+    required this.channels,
+  });
 
   @override
   int get hashCode => id.hashCode ^ title.hashCode ^ channels.hashCode;
@@ -1037,7 +1048,11 @@ class DraftRow {
 
   @override
   int get hashCode =>
-      channel.hashCode ^ rootId.hashCode ^ text.hashCode ^ files.hashCode ^ at.hashCode;
+      channel.hashCode ^
+      rootId.hashCode ^
+      text.hashCode ^
+      files.hashCode ^
+      at.hashCode;
 
   @override
   bool operator ==(Object other) =>
@@ -1063,7 +1078,11 @@ class EmojiChoice {
   /// Words to find it by.
   final String words;
 
-  const EmojiChoice({required this.name, required this.emoji, required this.words});
+  const EmojiChoice({
+    required this.name,
+    required this.emoji,
+    required this.words,
+  });
 
   @override
   int get hashCode => name.hashCode ^ emoji.hashCode ^ words.hashCode;
@@ -1227,7 +1246,11 @@ class ImageTile {
 
   @override
   int get hashCode =>
-      fileId.hashCode ^ name.hashCode ^ width.hashCode ^ height.hashCode ^ animated.hashCode;
+      fileId.hashCode ^
+      name.hashCode ^
+      width.hashCode ^
+      height.hashCode ^
+      animated.hashCode;
 
   @override
   bool operator ==(Object other) =>
@@ -1418,7 +1441,8 @@ enum Mfa {
   /// It is on, and the server wants it to stay on.
   required_;
 
-  static Future<Mfa> default_() => RustLib.instance.api.crateApiRowsMfaDefault();
+  static Future<Mfa> default_() =>
+      RustLib.instance.api.crateApiRowsMfaDefault();
 }
 
 /// What notifies the user, everywhere but where a channel says otherwise.
@@ -1454,7 +1478,8 @@ class MyNotify {
     required this.keywords,
   });
 
-  static Future<MyNotify> default_() => RustLib.instance.api.crateApiRowsMyNotifyDefault();
+  static Future<MyNotify> default_() =>
+      RustLib.instance.api.crateApiRowsMyNotifyDefault();
 
   @override
   int get hashCode =>
@@ -1494,16 +1519,19 @@ sealed class MyNotifyChange with _$MyNotifyChange {
   const factory MyNotifyChange.replies(bool field0) = MyNotifyChange_Replies;
 
   /// Its `first_name`.
-  const factory MyNotifyChange.firstName(bool field0) = MyNotifyChange_FirstName;
+  const factory MyNotifyChange.firstName(bool field0) =
+      MyNotifyChange_FirstName;
 
   /// Its `everyone`.
   const factory MyNotifyChange.everyone(bool field0) = MyNotifyChange_Everyone;
 
   /// Adds `keywords`, as typed: commas separate several.
-  const factory MyNotifyChange.addKeywords(String field0) = MyNotifyChange_AddKeywords;
+  const factory MyNotifyChange.addKeywords(String field0) =
+      MyNotifyChange_AddKeywords;
 
   /// Takes one of `keywords` out.
-  const factory MyNotifyChange.removeKeyword(String field0) = MyNotifyChange_RemoveKeyword;
+  const factory MyNotifyChange.removeKeyword(String field0) =
+      MyNotifyChange_RemoveKeyword;
 }
 
 @freezed
@@ -1517,10 +1545,12 @@ sealed class NotifyChange with _$NotifyChange {
   const factory NotifyChange.replies(bool field0) = NotifyChange_Replies;
 
   /// Its `ignore_everyone`.
-  const factory NotifyChange.ignoreEveryone(bool field0) = NotifyChange_IgnoreEveryone;
+  const factory NotifyChange.ignoreEveryone(bool field0) =
+      NotifyChange_IgnoreEveryone;
 
   /// Its `follow_threads`.
-  const factory NotifyChange.followThreads(bool field0) = NotifyChange_FollowThreads;
+  const factory NotifyChange.followThreads(bool field0) =
+      NotifyChange_FollowThreads;
 }
 
 /// Which messages notify.
@@ -1534,7 +1564,8 @@ enum NotifyLevel {
   /// None.
   nothing;
 
-  static Future<NotifyLevel> default_() => RustLib.instance.api.crateApiRowsNotifyLevelDefault();
+  static Future<NotifyLevel> default_() =>
+      RustLib.instance.api.crateApiRowsNotifyLevelDefault();
 }
 
 /// How present the user may be for their phones to be notified.
@@ -1548,7 +1579,8 @@ enum NotifyWhen {
   /// Only when offline.
   offline;
 
-  static Future<NotifyWhen> default_() => RustLib.instance.api.crateApiRowsNotifyWhenDefault();
+  static Future<NotifyWhen> default_() =>
+      RustLib.instance.api.crateApiRowsNotifyWhenDefault();
 }
 
 /// A channel of the team, which the user may not be in.
@@ -1660,7 +1692,11 @@ class PersonRow {
 
   @override
   int get hashCode =>
-      id.hashCode ^ username.hashCode ^ name.hashCode ^ presence.hashCode ^ admin.hashCode;
+      id.hashCode ^
+      username.hashCode ^
+      name.hashCode ^
+      presence.hashCode ^
+      admin.hashCode;
 
   @override
   bool operator ==(Object other) =>
@@ -1948,11 +1984,15 @@ class Profile {
     required this.position,
   });
 
-  static Future<Profile> default_() => RustLib.instance.api.crateApiRowsProfileDefault();
+  static Future<Profile> default_() =>
+      RustLib.instance.api.crateApiRowsProfileDefault();
 
   @override
   int get hashCode =>
-      firstName.hashCode ^ lastName.hashCode ^ nickname.hashCode ^ position.hashCode;
+      firstName.hashCode ^
+      lastName.hashCode ^
+      nickname.hashCode ^
+      position.hashCode;
 
   @override
   bool operator ==(Object other) =>
@@ -1987,10 +2027,12 @@ class ProfileLocks {
     required this.picture,
   });
 
-  static Future<ProfileLocks> default_() => RustLib.instance.api.crateApiRowsProfileLocksDefault();
+  static Future<ProfileLocks> default_() =>
+      RustLib.instance.api.crateApiRowsProfileLocksDefault();
 
   @override
-  int get hashCode => name.hashCode ^ nickname.hashCode ^ position.hashCode ^ picture.hashCode;
+  int get hashCode =>
+      name.hashCode ^ nickname.hashCode ^ position.hashCode ^ picture.hashCode;
 
   @override
   bool operator ==(Object other) =>
@@ -2030,7 +2072,11 @@ class ReactionChip {
 
   @override
   int get hashCode =>
-      name.hashCode ^ emoji.hashCode ^ custom.hashCode ^ count.hashCode ^ mine.hashCode;
+      name.hashCode ^
+      emoji.hashCode ^
+      custom.hashCode ^
+      count.hashCode ^
+      mine.hashCode;
 
   @override
   bool operator ==(Object other) =>
@@ -2153,7 +2199,8 @@ class Span {
     this.customEmoji,
   });
 
-  static Future<Span> default_() => RustLib.instance.api.crateApiRowsSpanDefault();
+  static Future<Span> default_() =>
+      RustLib.instance.api.crateApiRowsSpanDefault();
 
   @override
   int get hashCode =>
@@ -2208,7 +2255,8 @@ class StatusLine {
   });
 
   @override
-  int get hashCode => name.hashCode ^ emoji.hashCode ^ text.hashCode ^ until.hashCode;
+  int get hashCode =>
+      name.hashCode ^ emoji.hashCode ^ text.hashCode ^ until.hashCode;
 
   @override
   bool operator ==(Object other) =>
@@ -2232,10 +2280,15 @@ class TeamRights {
   /// Make private channels.
   final bool createPrivate;
 
-  const TeamRights({required this.browse, required this.createPublic, required this.createPrivate});
+  const TeamRights({
+    required this.browse,
+    required this.createPublic,
+    required this.createPrivate,
+  });
 
   @override
-  int get hashCode => browse.hashCode ^ createPublic.hashCode ^ createPrivate.hashCode;
+  int get hashCode =>
+      browse.hashCode ^ createPublic.hashCode ^ createPrivate.hashCode;
 
   @override
   bool operator ==(Object other) =>
@@ -2269,7 +2322,8 @@ class TeamTab {
   });
 
   @override
-  int get hashCode => id.hashCode ^ name.hashCode ^ unread.hashCode ^ mentions.hashCode;
+  int get hashCode =>
+      id.hashCode ^ name.hashCode ^ unread.hashCode ^ mentions.hashCode;
 
   @override
   bool operator ==(Object other) =>

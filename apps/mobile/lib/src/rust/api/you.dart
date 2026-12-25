@@ -11,8 +11,13 @@ import 'rows.dart';
 
 /// Shows others whether the user is here. `Busy` can end by itself at
 /// `busy_until`, in milliseconds since 1970.
-Future<void> setPresence({required Presence presence, PlatformInt64? busyUntil}) =>
-    RustLib.instance.api.crateApiYouSetPresence(presence: presence, busyUntil: busyUntil);
+Future<void> setPresence({
+  required Presence presence,
+  PlatformInt64? busyUntil,
+}) => RustLib.instance.api.crateApiYouSetPresence(
+  presence: presence,
+  busyUntil: busyUntil,
+);
 
 /// Sets the user's custom status. `emoji` is a Mattermost name, and `until`
 /// the moment `clear` means, in milliseconds since 1970.
@@ -21,8 +26,12 @@ Future<void> setStatus({
   required String text,
   required ClearAfter clear,
   PlatformInt64? until,
-}) =>
-    RustLib.instance.api.crateApiYouSetStatus(emoji: emoji, text: text, clear: clear, until: until);
+}) => RustLib.instance.api.crateApiYouSetStatus(
+  emoji: emoji,
+  text: text,
+  clear: clear,
+  until: until,
+);
 
 /// Takes the custom status off.
 Future<void> clearStatus() => RustLib.instance.api.crateApiYouClearStatus();
@@ -43,7 +52,8 @@ Future<void> changeMyNotify({required MyNotifyChange change}) =>
     RustLib.instance.api.crateApiYouChangeMyNotify(change: change);
 
 /// What the server asks of a new password.
-PasswordRules passwordRules() => RustLib.instance.api.crateApiYouPasswordRules();
+PasswordRules passwordRules() =>
+    RustLib.instance.api.crateApiYouPasswordRules();
 
 /// Why the password cannot be changed to `chosen`, typed again as `again`.
 /// `None` also while there is nothing to compare yet.
@@ -51,12 +61,20 @@ PasswordProblem? passwordProblem({
   required String current,
   required String chosen,
   required String again,
-}) =>
-    RustLib.instance.api.crateApiYouPasswordProblem(current: current, chosen: chosen, again: again);
+}) => RustLib.instance.api.crateApiYouPasswordProblem(
+  current: current,
+  chosen: chosen,
+  again: again,
+);
 
 /// Changes the user's password, which `CoreEvent::PasswordChanged` answers.
-Future<void> changePassword({required String current, required String chosen}) =>
-    RustLib.instance.api.crateApiYouChangePassword(current: current, chosen: chosen);
+Future<void> changePassword({
+  required String current,
+  required String chosen,
+}) => RustLib.instance.api.crateApiYouChangePassword(
+  current: current,
+  chosen: chosen,
+);
 
 /// Asks where the user is signed in, which `CoreEvent::Devices` answers.
 Future<void> loadDevices() => RustLib.instance.api.crateApiYouLoadDevices();

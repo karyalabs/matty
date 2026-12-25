@@ -2289,7 +2289,7 @@ impl State {
     }
 
     fn form(&self) -> Option<CoreEvent> {
-        let form = self.interactive.form(|text| self.blocks(text))?;
+        let form = self.interactive.form(|text| self.blocks("form", text))?;
         Some(CoreEvent::Form { form })
     }
 

@@ -36,8 +36,13 @@ Future<SignInAnswer> signIn({
 );
 
 /// Signs in with a personal access token.
-Future<SignInAnswer> signInWithToken({required ServerInfo server, required String token}) =>
-    RustLib.instance.api.crateApiAccountSignInWithToken(server: server, token: token);
+Future<SignInAnswer> signInWithToken({
+  required ServerInfo server,
+  required String token,
+}) => RustLib.instance.api.crateApiAccountSignInWithToken(
+  server: server,
+  token: token,
+);
 
 /// Where a sign-in on a web page starts.
 BrowserStart startBrowser({required ServerInfo server, required String id}) =>
@@ -70,13 +75,27 @@ Future<bool> endSession({required String account}) =>
 
 /// Closes an account that is not open, and deletes what the phone has of it.
 /// Its session is left as it is.
-Future<bool> leaveAccount({required String key, required String files, required String cache}) =>
-    RustLib.instance.api.crateApiAccountLeaveAccount(key: key, files: files, cache: cache);
+Future<bool> leaveAccount({
+  required String key,
+  required String files,
+  required String cache,
+}) => RustLib.instance.api.crateApiAccountLeaveAccount(
+  key: key,
+  files: files,
+  cache: cache,
+);
 
 /// Deletes what the phone has of the account with this `key`. False when some
 /// of it is still there.
-Future<bool> forgetAccount({required String key, required String files, required String cache}) =>
-    RustLib.instance.api.crateApiAccountForgetAccount(key: key, files: files, cache: cache);
+Future<bool> forgetAccount({
+  required String key,
+  required String files,
+  required String cache,
+}) => RustLib.instance.api.crateApiAccountForgetAccount(
+  key: key,
+  files: files,
+  cache: cache,
+);
 
 /// Opens an account someone signed in to. What the phone has of it shows at
 /// once, then what the server says. `files` and `cache` are the app's folders
@@ -107,12 +126,15 @@ Future<bool?> canNotify({required String account}) =>
 /// Has the server send an account's notifications to this phone, until its
 /// session ends. `token` is what Apple calls the phone, and `sandbox` whether
 /// its test service does. False when that did not work.
-Future<bool> notifyHere({required String account, required String token, required bool sandbox}) =>
-    RustLib.instance.api.crateApiAccountNotifyHere(
-      account: account,
-      token: token,
-      sandbox: sandbox,
-    );
+Future<bool> notifyHere({
+  required String account,
+  required String token,
+  required bool sandbox,
+}) => RustLib.instance.api.crateApiAccountNotifyHere(
+  account: account,
+  token: token,
+  sandbox: sandbox,
+);
 
 /// Keeps an account that is not open connected, and says what is unread on it.
 /// The stream ends when it is opened, signed out or not watched any more.
@@ -120,8 +142,11 @@ Stream<Elsewhere> watchAccount({
   required String account,
   required String files,
   required String cache,
-}) =>
-    RustLib.instance.api.crateApiAccountWatchAccount(account: account, files: files, cache: cache);
+}) => RustLib.instance.api.crateApiAccountWatchAccount(
+  account: account,
+  files: files,
+  cache: cache,
+);
 
 /// Closes the connection of an account that is not open.
 void unwatchAccount({required String key}) =>
@@ -152,7 +177,8 @@ class AccountInfo {
   });
 
   @override
-  int get hashCode => key.hashCode ^ address.hashCode ^ host.hashCode ^ name.hashCode;
+  int get hashCode =>
+      key.hashCode ^ address.hashCode ^ host.hashCode ^ name.hashCode;
 
   @override
   bool operator ==(Object other) =>
@@ -198,7 +224,11 @@ class BrowserStart {
   /// What `finish_browser` checks that address against.
   final String token;
 
-  const BrowserStart({required this.url, required this.scheme, required this.token});
+  const BrowserStart({
+    required this.url,
+    required this.scheme,
+    required this.token,
+  });
 
   @override
   int get hashCode => url.hashCode ^ scheme.hashCode ^ token.hashCode;
@@ -224,7 +254,11 @@ class Elsewhere {
   /// The server ended the session, so the user has to sign in again.
   final bool ended;
 
-  const Elsewhere({required this.mentions, required this.unread, required this.ended});
+  const Elsewhere({
+    required this.mentions,
+    required this.unread,
+    required this.ended,
+  });
 
   @override
   int get hashCode => mentions.hashCode ^ unread.hashCode ^ ended.hashCode;
