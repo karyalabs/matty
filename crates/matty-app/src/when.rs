@@ -5,7 +5,7 @@
 use gpui_kit::{App, Entity};
 use jiff::{Zoned, civil::Date};
 
-use crate::settings::ClockFormat;
+use crate::settings::{ClockFormat, WeekStart};
 use crate::ui::{
     calendar::CalendarDate,
     date_time_picker::{CalendarTime, DateTimeState, HourCycle},
@@ -29,10 +29,10 @@ pub fn reset(
     let time = calendar_time(time);
     let earliest = calendar_time(now.hour() as u16 * 60 + now.minute() as u16);
     state.update(cx, |state, cx| {
-        state
-            .calendar()
-            .clone()
-            .update(cx, |calendar, cx| calendar.set_today(today, cx));
+        state.calendar().clone().update(cx, |calendar, cx| {
+            calendar.set_today(today, cx);
+            calendar.set_first_weekday(WeekStart::current(cx).calendar_weekday(), cx);
+        });
         state.set_hour_cycle(
             match clock {
                 ClockFormat::TwelveHour => HourCycle::H12,
@@ -135,5 +135,24 @@ mod tests {
             cx.update(|cx| picked(&state, &now, cx)),
             Some(later.timestamp().as_second())
         );
+    }
+
+    #[gpui_kit::test]
+    fn the_week_starts_where_the_user_starts_it(cx: &mut gpui_kit::TestAppContext) {
+        use crate::settings::SettingsStore;
+        let state = cx.update(|cx| {
+            SettingsStore::init(None, cx);
+            crate::settings::change(cx, |settings| settings.week_start = WeekStart::Monday);
+            let state = cx.new(DateTimeState::new);
+            let now = at("2026-11-05T09:10:00");
+            reset(&state, None, &now, ClockFormat::TwentyFourHour, cx);
+            state
+        });
+        cx.update(|cx| {
+            assert_eq!(
+                state.read(cx).calendar().read(cx).first_weekday(),
+                WeekStart::Monday.calendar_weekday()
+            );
+        });
     }
 }

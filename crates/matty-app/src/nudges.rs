@@ -41,7 +41,7 @@ pub struct Nudge {
     pub awaited: Vec<String>,
 }
 
-/// At most this many messages wait at once; the soonest due stay.
+/// At most this many messages wait at once.
 pub const MAX: usize = 50;
 
 /// When a nudge comes due.
@@ -283,12 +283,16 @@ pub fn answers(nudge: &Nudge, channel_id: &str, root_id: &str, author_id: &str) 
         && (nudge.awaited.is_empty() || nudge.awaited.iter().any(|id| id == author_id))
 }
 
-/// Adds `nudge`, replacing one for the same post, keeping at most [`MAX`].
-pub fn add(nudges: &mut Vec<Nudge>, nudge: Nudge) {
+/// Adds `nudge`, replacing one for the same post. Returns whether there was
+/// room for it.
+pub fn add(nudges: &mut Vec<Nudge>, nudge: Nudge) -> bool {
     nudges.retain(|kept| kept.post_id != nudge.post_id);
+    if nudges.len() >= MAX {
+        return false;
+    }
     nudges.push(nudge);
     nudges.sort_by_key(|nudge| nudge.due_ms);
-    nudges.truncate(MAX);
+    true
 }
 
 /// The user's default reminder time (#1625), tomorrow at 9:00 unless they
@@ -457,16 +461,19 @@ mod tests {
     }
 
     #[test]
-    fn adding_replaces_and_keeps_the_soonest() {
+    fn adding_replaces_and_stops_when_full() {
         let mut nudges = Vec::new();
         add(&mut nudges, nudge("a", "a", false, 5));
         add(&mut nudges, nudge("a", "a", false, 9));
         assert_eq!(nudges.len(), 1);
         assert_eq!(nudges[0].due_ms, 9);
         for at in 0..MAX as i64 + 5 {
-            add(&mut nudges, nudge(&format!("p{at}"), "x", false, 100 - at));
+            let kept = add(&mut nudges, nudge(&format!("p{at}"), "x", false, 100 - at));
+            assert_eq!(kept, at + 1 < MAX as i64);
         }
         assert_eq!(nudges.len(), MAX);
+        assert!(nudges.iter().any(|nudge| nudge.post_id == "a"));
+        assert!(add(&mut nudges, nudge("a", "a", false, 7)));
         assert!(
             nudges
                 .windows(2)

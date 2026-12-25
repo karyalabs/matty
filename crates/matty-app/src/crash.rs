@@ -97,7 +97,11 @@ fn summary(thread: &str, place: &str, message: &str, backtrace: &str) -> String 
         text.push_str("\n\nBacktrace (Matty's frames):\n"); // i18n-ignore: the report is in English for maintainers
         text.push_str(&frames.join("\n"));
     }
-    text
+    // Paths of code built on this computer start at its home folder.
+    match crate::report::home_dir().filter(|home| home.len() > 1) {
+        Some(home) => text.replace(&home, "~"),
+        None => text,
+    }
 }
 
 /// Backtick-quoted text that is not code, such as the string a slice
@@ -418,6 +422,18 @@ mod tests {
         );
         let next = take_pending_in(dir.path()).unwrap();
         assert_eq!(next.summary, "Matty panicked 1700000005");
+    }
+
+    #[test]
+    fn a_summary_does_not_name_the_home_folder() {
+        let home = crate::report::home_dir().unwrap();
+        let place = format!("{home}/.cargo/registry/src/index/lib-1.0.0/src/lib.rs:10:5");
+        let summary = summary("main", &place, "index out of bounds", "");
+        assert!(!summary.contains(&home), "{summary}");
+        assert!(
+            summary.contains("~/.cargo/registry/src/index/lib-1.0.0/src/lib.rs:10:5"),
+            "{summary}"
+        );
     }
 
     #[test]

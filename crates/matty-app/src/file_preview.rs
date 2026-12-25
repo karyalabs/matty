@@ -294,6 +294,8 @@ pub struct FilePreviewView {
     table_width: Option<Pixels>,
     code: bool,
     cut: bool,
+    /// The laid out JSON has more lines than the preview shows.
+    json_cut: bool,
     /// The file's text as far as the preview reads it, for Copy (#1779).
     text: SharedString,
     /// Copy was pressed since the preview opened.
@@ -323,6 +325,7 @@ impl FilePreviewView {
             table_width: None,
             code: false,
             cut: false,
+            json_cut: false,
             text: SharedString::default(),
             copied: false,
             handle: DialogHandle::new(false),
@@ -368,13 +371,15 @@ impl FilePreviewView {
         // A preview cut short isn't whole JSON, so it stays as sent.
         let pretty = (language == "json" && !cut)
             .then(|| pretty_json(text))
-            .flatten();
+            .flatten()
+            .map(|pretty| fenced(&pretty, "json"));
         self.json = pretty.is_some();
+        self.json_cut = pretty.as_ref().is_some_and(|(_, cut)| *cut);
         let lines: Vec<&str> = text.lines().take(MAX_LINES).collect();
         self.text = lines.join("\n").into();
         self.rendered = match (table, pretty) {
             (Some(table), _) => Some(table.markdown.into()),
-            (None, Some(pretty)) => Some(fenced(&pretty, "json").0.into()),
+            (None, Some((pretty, _))) => Some(pretty.into()),
             (None, None) => (language == "markdown").then(|| self.text.clone()),
         };
         self.code = false;
@@ -382,6 +387,26 @@ impl FilePreviewView {
         self.copied = false;
         self.pending = true;
         cx.notify();
+    }
+
+    /// The line under the file's name: whether the view shown is all of it.
+    fn detail(&self) -> SharedString {
+        if self.table && !self.code {
+            match (self.rows_cut, self.columns_cut) {
+                (Some(rows), true) => {
+                    t!("file-preview-table-cut", rows = rows, columns = MAX_COLUMNS)
+                }
+                (Some(rows), false) => t!("file-preview-rows-cut", rows = rows),
+                (None, true) => {
+                    t!("file-preview-columns-cut", columns = MAX_COLUMNS)
+                }
+                (None, false) => t!("file-preview-detail"),
+            }
+        } else if self.cut || (self.json_cut && !self.code) {
+            t!("file-preview-cut", lines = MAX_LINES)
+        } else {
+            t!("file-preview-detail")
+        }
     }
 
     /// Opens the dialog when [`Self::show`] asked for it.
@@ -450,22 +475,7 @@ impl Render for FilePreviewView {
                 &theme,
                 "file-preview",
                 self.name.clone(),
-                if self.table && !self.code {
-                    match (self.rows_cut, self.columns_cut) {
-                        (Some(rows), true) => {
-                            t!("file-preview-table-cut", rows = rows, columns = MAX_COLUMNS)
-                        }
-                        (Some(rows), false) => t!("file-preview-rows-cut", rows = rows),
-                        (None, true) => {
-                            t!("file-preview-columns-cut", columns = MAX_COLUMNS)
-                        }
-                        (None, false) => t!("file-preview-detail"),
-                    }
-                } else if self.cut {
-                    t!("file-preview-cut", lines = MAX_LINES)
-                } else {
-                    t!("file-preview-detail")
-                },
+                self.detail(),
                 cx,
             ))
             .child(
@@ -544,6 +554,20 @@ mod tests {
         assert_eq!(pretty_json("{\"a\": 1"), None, "not JSON");
         assert_eq!(pretty_json("{\n  \"a\": 1\n}"), None, "already laid out");
         assert_eq!(pretty_json("3"), None);
+    }
+
+    #[gpui_kit::test]
+    fn long_laid_out_json_says_it_was_cut(cx: &mut gpui_kit::TestAppContext) {
+        use gpui_kit::AppContext as _;
+        let view = cx.new(|_| FilePreviewView::new());
+        let long = format!("[{}]", vec!["1"; MAX_LINES + 5].join(","));
+        view.update(cx, |view, cx| {
+            view.show("numbers.json".into(), &long, "json", cx);
+            assert_eq!(view.detail(), t!("file-preview-cut", lines = MAX_LINES));
+            // As sent, it is one line.
+            view.code = true;
+            assert_eq!(view.detail(), t!("file-preview-detail"));
+        });
     }
 
     #[test]

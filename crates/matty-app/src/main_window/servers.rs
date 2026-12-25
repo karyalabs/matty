@@ -792,6 +792,8 @@ pub(super) fn forget_files(database: PathBuf, media: Option<PathBuf>, cx: &mut A
     let executor = cx.background_executor().clone();
     cx.background_executor()
         .spawn(async move {
+            // Copies of files whose messages never went.
+            std::fs::remove_dir_all(matty_sync::outbox_dir(&database)).ok();
             for _ in 0..20 {
                 match matty_sync::forget_account(&database, media.as_deref()) {
                     Ok(()) => return,

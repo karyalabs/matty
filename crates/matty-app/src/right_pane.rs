@@ -7205,6 +7205,7 @@ impl RightPaneView {
                             .variant(ButtonVariant::Ghost)
                             .size(ButtonSize::Xs)
                             .flex_shrink_0()
+                            .aria_label(role.clone())
                             .child(style::row(&theme, 1.).child(role).child(chevron))
                             .opens_menu()
                             .on_click(move |event: &gpui_kit::ClickEvent, window, cx| {
@@ -8143,7 +8144,7 @@ fn due_menu(post: &str, due: Option<jiff::civil::Date>, today: jiff::civil::Date
             let post = post.to_string();
             Some(
                 MenuItem::new(id!("saved.due.{name}"), label)
-                    .description(SharedString::from(date.strftime("%a %b %-d").to_string()))
+                    .description(SharedString::from(crate::clock::day_and_date(date)))
                     .on_click(move |_, _, cx| crate::user_notes::set_due(&post, Some(date), cx)),
             )
         })
@@ -8902,6 +8903,19 @@ mod tests {
                 emoji: "👍".into()
             })]
         );
+    }
+
+    /// A reaction in a thread counts toward the user's most used emoji, as
+    /// one in the channel does.
+    #[gpui_kit::test]
+    fn a_reaction_in_a_thread_counts_as_a_pick(cx: &mut TestAppContext) {
+        cx.update(|cx| crate::settings::SettingsStore::init(None, cx));
+        let (view, _, cx) = pane(cx);
+        view.update(cx, |pane, cx| {
+            pane.set_thread(thread(0..2, false, false), cx);
+            pane.toggle_reaction("r1".into(), "🎉".into(), cx);
+            assert_eq!(crate::emoji::frequent(cx), ["tada"]);
+        });
     }
 
     /// #163: offline, a reaction or an edit to a sent reply is refused
