@@ -2876,8 +2876,7 @@ impl SidebarView {
                 )
                 .label_suffix_tooltip(tooltip)
                 .label_suffix_tooltip_view(move |_, cx| {
-                    let glyph =
-                        crate::emoji::glyph(&name).unwrap_or_else(|| format!(":{name}:").into());
+                    let glyph = crate::emoji::glyph_or_code(&name);
                     let image = crate::emoji::custom_source(&name, cx);
                     crate::ui::message::emoji_tooltip(glyph, image, text.clone(), hint.clone(), cx)
                 });

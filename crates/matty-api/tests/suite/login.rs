@@ -44,7 +44,6 @@ async fn login_takes_the_token_from_the_header() {
         .await
         .unwrap();
     assert_eq!(signed_in.user.username, "arya");
-    assert!(signed_in.client.is_signed_in());
     assert_eq!(signed_in.client.me().await.unwrap().id, "u1");
 }
 

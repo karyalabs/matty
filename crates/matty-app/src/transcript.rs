@@ -769,7 +769,6 @@ pub fn thread_row(
     let participants = people.iter().map(|user| viewer.name(user).into()).collect();
     let participant_ids = people.iter().map(|user| user.id.clone().into()).collect();
     crate::threads::ThreadRow {
-        channel_id: root.channel_id.clone().into(),
         thread: crate::right_pane::ThreadModel {
             channel_id: root.channel_id.clone().into(),
             channel_name,
@@ -850,7 +849,7 @@ fn reactions(
             None => chips.push((
                 reaction.emoji_name.clone(),
                 PostReaction {
-                    emoji: emoji(&reaction.emoji_name).into(),
+                    emoji: crate::emoji::glyph_or_code(&reaction.emoji_name),
                     count: 1,
                     mine: reaction.user_id == me,
                     users: name.into_iter().collect(),
@@ -868,13 +867,6 @@ pub fn emoji_name(emoji: &str) -> String {
     crate::emoji::name_of(emoji)
         .map(str::to_owned)
         .unwrap_or_else(|| emoji.trim_matches(':').to_string())
-}
-
-/// The glyph for a Mattermost emoji name, or `:name:` for custom emoji.
-fn emoji(name: &str) -> String {
-    crate::emoji::lookup(name)
-        .map(str::to_owned)
-        .unwrap_or_else(|| format!(":{name}:"))
 }
 
 /// The sizes the server measured for a post's images (`metadata.images`),
@@ -1232,13 +1224,13 @@ mod tests {
         let row = ChannelRow::new("c1", "town", ChannelKind::Public);
         let hidden = Viewer {
             join_leave: false,
-            guest_tags: true,
             ..viewer(&zone)
         };
         let model = channel_model(&row, Some(&posts), &users, &hidden, None, &[]);
         let ids: Vec<_> = model.posts.iter().map(|post| post.id.to_string()).collect();
         assert_eq!(ids, ["s2"]);
-        assert_eq!(model.posts.len(), 1, "{:?}", model.posts[0].body);
+        let body = &model.posts[0].body;
+        assert!(body.contains("You were added to the channel by"), "{body}");
     }
 
     #[test]

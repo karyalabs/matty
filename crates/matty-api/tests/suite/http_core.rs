@@ -60,18 +60,11 @@ async fn sends_the_token_and_user_agent() {
     on(&server, "GET", "users/me")
         .and(header("authorization", "Bearer tok"))
         .and(header("user-agent", matty_api::USER_AGENT))
-        .answer(
-            ResponseTemplate::new(200)
-                .insert_header("X-RateLimit-Limit", "10")
-                .insert_header("X-RateLimit-Remaining", "9")
-                .insert_header("X-RateLimit-Reset", "1")
-                .set_body_json(json!({"id": "u1"})),
-        )
+        .answer(json!({"id": "u1"}))
         .await;
     let client = Client::new(server.uri()).unwrap().with_token("tok");
     let me: Value = client.get("users/me").await.unwrap();
     assert_eq!(me["id"], "u1");
-    assert_eq!(client.rate_limit().remaining, Some(9));
 }
 
 #[cfg(not(target_family = "wasm"))]
@@ -112,10 +105,9 @@ async fn retries_once_after_a_429() {
         .answer(json!({"status": "OK"}))
         .await;
     let clock = FakeClock::default();
-    let client = Client::builder(server.uri())
-        .sleeper(clock.clone())
-        .build()
-        .unwrap();
+    let client = Client::new(server.uri())
+        .unwrap()
+        .with_sleeper(clock.clone());
     let ping: Value = client.get("system/ping").await.unwrap();
     assert_eq!(ping["status"], "OK");
     assert_eq!(*clock.0.lock().unwrap(), vec![Duration::from_secs(2)]);
@@ -130,10 +122,9 @@ async fn gives_up_after_three_429s() {
         .mount(&server)
         .await;
     let clock = FakeClock::default();
-    let client = Client::builder(server.uri())
-        .sleeper(clock.clone())
-        .build()
-        .unwrap();
+    let client = Client::new(server.uri())
+        .unwrap()
+        .with_sleeper(clock.clone());
     let error = client.get::<Value>("system/ping").await.unwrap_err();
     assert_eq!(error, ApiError::RateLimited);
     assert_eq!(

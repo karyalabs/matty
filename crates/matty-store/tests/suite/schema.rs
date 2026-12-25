@@ -3,7 +3,7 @@
 use std::sync::{Arc, Barrier};
 use std::thread;
 
-use matty_store::{LATEST_VERSION, Store, StoreError, database_file_name, schema_version};
+use matty_store::{LATEST_VERSION, Store, StoreError, account_key, schema_version};
 
 fn names(store: &Store, kind: &str) -> Vec<String> {
     let mut statement = store
@@ -247,27 +247,28 @@ fn two_threads_opening_and_writing_the_same_file_do_not_deadlock() {
 fn database_names_are_per_server_and_user() {
     let url = |s: &str| url::Url::parse(s).unwrap();
     assert_eq!(
-        database_file_name(&url("https://Chat.Example.com:8065/team/"), "abc"),
-        "chat.example.com_8065_team-abc.sqlite"
+        account_key(&url("https://Chat.Example.com:8065/team/"), "abc"),
+        "chat.example.com_8065_team-abc"
     );
     assert_eq!(
-        database_file_name(&url("https://chat.example.com"), "abc"),
-        "chat.example.com-abc.sqlite"
+        account_key(&url("https://chat.example.com"), "abc"),
+        "chat.example.com-abc"
     );
     // Nothing that could escape the folder.
-    let odd = database_file_name(&url("https://x.example.com/../../etc"), "../u");
+    let odd = account_key(&url("https://x.example.com/../../etc"), "../u");
     assert!(!odd.contains('/') && !odd.contains(".."), "{odd}");
 }
 
 #[test]
 fn account_keys_name_the_same_files_and_refuse_odd_ones() {
-    use matty_store::{account_key, default_path, is_account_key, media, path_for_key};
+    use matty_store::{is_account_key, media, path_for_key};
     let server = url::Url::parse("https://chat.example.com:8065").unwrap();
     let key = account_key(&server, "abc");
     assert_eq!(key, "chat.example.com_8065-abc");
     assert!(is_account_key(&key));
     // A saved key finds the files the account always had.
-    assert_eq!(path_for_key(&key), default_path(&server, "abc"));
+    let database = path_for_key(&key).unwrap();
+    assert!(database.ends_with("Matty/accounts/chat.example.com_8065-abc.sqlite"));
     let media_dir = media::dir_for_key(&key).unwrap();
     assert!(media_dir.ends_with("Matty/media/chat.example.com_8065-abc"));
     // A hand-edited key never names a file outside Matty's folders.

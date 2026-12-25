@@ -38,7 +38,6 @@ use crate::ui::{
 /// One followed thread, as the list shows it.
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub struct ThreadRow {
-    pub channel_id: SharedString,
     pub thread: ThreadModel,
     pub summary: ReplySummary,
 }
@@ -1290,7 +1289,7 @@ impl ThreadsView {
                 .icon(icon)
                 .on_click(cx.listener(move |this, _, _, cx| this.on_row_menu(event.clone(), cx)))
         };
-        let (channel, root) = (row.channel_id.clone(), row.id().clone());
+        let (channel, root) = (row.thread.channel_id.clone(), row.id().clone());
         let place = || (channel.clone(), root.clone());
         let mut items = Vec::new();
         let (label, (channel, root)) = (t!("threads-open-in-channel"), place());
@@ -1416,13 +1415,13 @@ impl ThreadsView {
         let id_for_badge = id.clone();
         let (menu_id, context_id) = (id.clone(), id.clone());
         let (press_id, release_id) = (id.clone(), id.clone());
-        let thread_channel = row.channel_id.clone();
+        let thread_channel = row.thread.channel_id.clone();
         let initial = root.author.to_string();
         // The row's own name and color tag, as the sidebar shows them
         // (#1845).
         let channel =
-            crate::user_notes::own_name(&row.channel_id, row.thread.place(), cx).to_string();
-        let tag_dot = crate::user_notes::tag_dot(&row.channel_id, cx);
+            crate::user_notes::own_name(&row.thread.channel_id, row.thread.place(), cx).to_string();
+        let tag_dot = crate::user_notes::tag_dot(&row.thread.channel_id, cx);
         let replies = replies_label(&row.summary);
         let unread = row.summary.unread();
         let (replies_type, replies_color) = if unread {

@@ -11,7 +11,7 @@ index 288b01a491dfb49c22716526772a65eeb6ed0e63..37ea2279a980255a6a8903c5583c9f06
                  grabbed_at: pressed.position,
              };
 diff --git a/src/text_drag.rs b/src/text_drag.rs
-index 5b52216d3324a08d0233a3e4d894e9a3496103a6..72594e52729ba69f93561d206343f4eaecc1c733 100644
+index f9d4e60c74d2b8cff94c2eff904419de0e244960..3e3be9980fc6d76b12543cba37f7e27c80831439 100644
 --- a/src/text_drag.rs
 +++ b/src/text_drag.rs
 @@ -32,6 +32,8 @@ pub(crate) struct Dragged<'a> {

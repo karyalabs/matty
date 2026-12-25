@@ -162,6 +162,11 @@ pub fn glyph(name: &str) -> Option<SharedString> {
     lookup(name).map(SharedString::from)
 }
 
+/// [`glyph`], or `:name:` for a custom emoji.
+pub fn glyph_or_code(name: &str) -> SharedString {
+    glyph(name).unwrap_or_else(|| format!(":{name}:").into())
+}
+
 /// `text` with each `:shortcode:` it knows replaced by its glyph, as a
 /// notification shows a message; unknown names, such as custom emoji, stay.
 pub fn with_glyphs(text: &str) -> String {

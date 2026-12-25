@@ -2380,7 +2380,6 @@ pub fn threads() -> ThreadsModel {
         let thread = thread(channel_id, post_id)?;
         let last = thread.replies.last()?;
         Some(ThreadRow {
-            channel_id: channel_id.into(),
             summary: ReplySummary {
                 count: thread.reply_count,
                 last_time: last.time,

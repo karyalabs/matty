@@ -3241,7 +3241,7 @@ pub(crate) fn quick_reactions(cx: &App) -> Vec<SharedString> {
     let mut quick: Vec<SharedString> = Vec::new();
     let picked = crate::emoji::frequent(cx)
         .into_iter()
-        .map(|name| crate::emoji::glyph(&name).unwrap_or_else(|| format!(":{name}:").into()));
+        .map(|name| crate::emoji::glyph_or_code(&name));
     for emoji in picked.chain(DEFAULT_REACTIONS.map(SharedString::from)) {
         if quick.len() == QUICK_REACTION_COUNT {
             break;

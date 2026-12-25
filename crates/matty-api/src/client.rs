@@ -1,13 +1,7 @@
 //! The HTTP core: base URL, session token, JSON helpers, error mapping and
 //! rate-limit handling.
 
-use std::{
-    fmt,
-    future::Future,
-    pin::Pin,
-    sync::{Arc, Mutex},
-    time::Duration,
-};
+use std::{fmt, future::Future, pin::Pin, sync::Arc, time::Duration};
 
 use bytes::Bytes;
 use reqwest::{Method, StatusCode, header};
@@ -54,31 +48,6 @@ impl Sleeper for TokioSleeper {
     }
 }
 
-/// The last `X-RateLimit-*` values the server sent.
-#[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
-pub struct RateLimit {
-    /// Requests per second the server allows.
-    pub limit: Option<u32>,
-    /// Requests left in the current window.
-    pub remaining: Option<u32>,
-    /// Seconds until the window resets.
-    pub reset: Option<u64>,
-}
-
-impl RateLimit {
-    fn from_headers(headers: &header::HeaderMap) -> Option<Self> {
-        let number = |name| text(headers, name)?.trim().parse::<u64>().ok();
-        let limit = number("x-ratelimit-limit");
-        let remaining = number("x-ratelimit-remaining");
-        let reset = number("x-ratelimit-reset");
-        (limit.is_some() || remaining.is_some() || reset.is_some()).then(|| RateLimit {
-            limit: limit.and_then(|n| u32::try_from(n).ok()),
-            remaining: remaining.and_then(|n| u32::try_from(n).ok()),
-            reset,
-        })
-    }
-}
-
 /// A session token. Its `Debug` never shows the value.
 #[derive(Clone)]
 struct Token(String);
@@ -87,14 +56,6 @@ impl fmt::Debug for Token {
     fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
         f.write_str("Token([redacted])")
     }
-}
-
-/// Configures a [`Client`].
-pub struct ClientBuilder {
-    base: String,
-    token: Option<String>,
-    sleeper: Arc<dyn Sleeper>,
-    timeout: Duration,
 }
 
 // The platform token of the user agent, as a browser on it writes it.
@@ -151,57 +112,12 @@ pub const USER_AGENT: &str = concat!(
     env!("CARGO_PKG_VERSION")
 );
 
-impl ClientBuilder {
-    /// Uses `token` as the session token.
-    pub fn token(mut self, token: impl Into<String>) -> Self {
-        self.token = Some(token.into());
-        self
-    }
-
-    /// Replaces how the client waits between retries.
-    pub fn sleeper(mut self, sleeper: impl Sleeper) -> Self {
-        self.sleeper = Arc::new(sleeper);
-        self
-    }
-
-    /// Overrides the per-request timeout (30 seconds by default).
-    pub fn timeout(mut self, timeout: Duration) -> Self {
-        self.timeout = timeout;
-        self
-    }
-
-    /// Builds the client. The URL may omit the scheme, in which case
-    /// `https://` is assumed (PLAN §4.5).
-    pub fn build(self) -> Result<Client> {
-        let base = normalize_base(&self.base)?;
-        #[cfg(not(target_family = "wasm"))]
-        let http = http_client(self.timeout)?;
-        // The browser owns TLS and redirects on the web (a fetch drops the
-        // `Authorization` header on a redirect to another origin), and the
-        // timeout goes on each request.
-        #[cfg(target_family = "wasm")]
-        let http = reqwest::Client::builder()
-            .build()
-            .map_err(ApiError::from_transport)?;
-        Ok(Client {
-            pool: watch::Sender::new(Pool::new(http)),
-            base,
-            token: self.token.map(Token),
-            sleeper: self.sleeper,
-            rate_limit: Arc::new(Mutex::new(RateLimit::default())),
-            expired: None,
-            connection_id: None,
-            timeout: self.timeout,
-        })
-    }
-}
-
 /// An HTTP client with no connections open yet.
 #[cfg(not(target_family = "wasm"))]
-fn http_client(timeout: Duration) -> Result<reqwest::Client> {
+fn http_client() -> Result<reqwest::Client> {
     reqwest::Client::builder()
         .user_agent(USER_AGENT)
-        .timeout(timeout)
+        .timeout(TIMEOUT)
         .connect_timeout(CONNECT_TIMEOUT)
         .redirect(same_host_redirects())
         .tls_backend_preconfigured(crate::tls::client_config(crate::tls::HTTP_ALPN)?)
@@ -301,13 +217,11 @@ pub struct Client {
     base: Url,
     token: Option<Token>,
     sleeper: Arc<dyn Sleeper>,
-    rate_limit: Arc<Mutex<RateLimit>>,
     /// Called when the server says the session is over, see
     /// [`Client::on_session_expired`].
     expired: Option<Arc<dyn Fn() + Send + Sync>>,
     /// The WebSocket's id for this session, see [`Client::with_connection_id`].
     connection_id: Option<Arc<str>>,
-    timeout: Duration,
 }
 
 /// The error id Mattermost gives a request whose session was revoked or
@@ -374,19 +288,25 @@ pub(crate) async fn image_body(response: reqwest::Response) -> Result<Fetched> {
 }
 
 impl Client {
-    /// Starts configuring a client for the server at `base_url`.
-    pub fn builder(base_url: impl Into<String>) -> ClientBuilder {
-        ClientBuilder {
-            base: base_url.into(),
+    /// A client for the server at `base_url` with no session. The URL may omit
+    /// the scheme, in which case `https://` is assumed (PLAN §4.5).
+    pub fn new(base_url: impl AsRef<str>) -> Result<Self> {
+        let base = normalize_base(base_url.as_ref())?;
+        #[cfg(not(target_family = "wasm"))]
+        let http = http_client()?;
+        // The browser owns TLS and redirects on the web (a fetch drops the
+        // `Authorization` header on a redirect to another origin), and the
+        // timeout goes on each request.
+        #[cfg(target_family = "wasm")]
+        let http = reqwest::Client::new();
+        Ok(Self {
+            pool: watch::Sender::new(Pool::new(http)),
+            base,
             token: None,
             sleeper: Arc::new(TokioSleeper),
-            timeout: TIMEOUT,
-        }
-    }
-
-    /// A client for `base_url` with default settings and no session.
-    pub fn new(base_url: impl Into<String>) -> Result<Self> {
-        Self::builder(base_url).build()
+            expired: None,
+            connection_id: None,
+        })
     }
 
     /// Leaves the open connections behind, for this client and its clones:
@@ -398,7 +318,7 @@ impl Client {
     /// browser looks after its connections, and this does nothing.
     pub fn fresh_connections(&self) {
         #[cfg(not(target_family = "wasm"))]
-        if let Ok(http) = http_client(self.timeout) {
+        if let Ok(http) = http_client() {
             self.pool.send_replace(Pool::new(http));
         }
     }
@@ -406,6 +326,14 @@ impl Client {
     /// The HTTP client to send a request with now.
     pub(crate) fn http(&self) -> reqwest::Client {
         self.pool.borrow().http.clone()
+    }
+
+    /// The same client, waiting between retries with `sleeper`.
+    pub fn with_sleeper(&self, sleeper: impl Sleeper) -> Self {
+        Self {
+            sleeper: Arc::new(sleeper),
+            ..self.clone()
+        }
     }
 
     /// The same client, signed in with `token`.
@@ -485,19 +413,6 @@ impl Client {
     /// for keeping the session in the system's credential store.
     pub fn token_value(&self) -> Option<&str> {
         self.token.as_ref().map(|t| t.0.as_str())
-    }
-
-    /// Whether the client carries a session token.
-    pub fn is_signed_in(&self) -> bool {
-        self.token.is_some()
-    }
-
-    /// The last rate-limit headers the server sent.
-    pub fn rate_limit(&self) -> RateLimit {
-        *self
-            .rate_limit
-            .lock()
-            .unwrap_or_else(|poisoned| poisoned.into_inner())
     }
 
     /// The URL for an API v4 path such as `users/me`.
@@ -598,7 +513,6 @@ impl Client {
         self.post::<_, IgnoredAny>(path, body).await.map(drop)
     }
 
-    /// [`Self::post_ok`] as a `PUT`.
     pub(crate) async fn put_ok<B: Serialize + ?Sized>(&self, path: &str, body: &B) -> Result<()> {
         self.put::<_, IgnoredAny>(path, body).await.map(drop)
     }
@@ -847,7 +761,7 @@ impl Client {
             }
             #[cfg(target_family = "wasm")]
             {
-                request = request.timeout(self.timeout);
+                request = request.timeout(TIMEOUT);
             }
             if let Some(token) = &self.token {
                 request = request.bearer_auth(&token.0);
@@ -881,27 +795,18 @@ impl Client {
                 }
             };
             attempt += 1;
-            let limit = self.note_rate_limit(&response);
             let status = response.status();
             if status == StatusCode::TOO_MANY_REQUESTS {
                 if attempt >= MAX_TRIES {
                     return Err(ApiError::RateLimited);
                 }
                 self.sleeper
-                    .sleep(backoff(attempt, limit, response.headers()))
+                    .sleep(backoff(attempt, response.headers()))
                     .await;
                 continue;
             }
             return self.checked_signed_in(response).await;
         }
-    }
-
-    fn note_rate_limit(&self, response: &reqwest::Response) -> Option<RateLimit> {
-        let limit = RateLimit::from_headers(response.headers());
-        if let Some(limit) = limit {
-            *self.rate_limit.lock().unwrap_or_else(|p| p.into_inner()) = limit;
-        }
-        limit
     }
 
     /// The response if it succeeded (or is a 304), otherwise its error.
@@ -962,7 +867,6 @@ impl Client {
             request = request.bearer_auth(&token.0);
         }
         let response = request.send().await.map_err(ApiError::from_transport)?;
-        self.note_rate_limit(&response);
         if response.status() == StatusCode::TOO_MANY_REQUESTS {
             return Err(ApiError::RateLimited);
         }
@@ -975,7 +879,6 @@ fn text(headers: &header::HeaderMap, name: &str) -> Option<String> {
     headers.get(name)?.to_str().ok().map(str::to_owned)
 }
 
-/// A request body as JSON.
 pub(crate) fn encode(body: &(impl Serialize + ?Sized)) -> Result<Vec<u8>> {
     serde_json::to_vec(body).map_err(|e| ApiError::Decode(e.to_string()))
 }
@@ -997,10 +900,10 @@ fn without_cookies(request: reqwest::RequestBuilder) -> reqwest::RequestBuilder 
     request
 }
 
-fn backoff(attempt: u32, limit: Option<RateLimit>, headers: &header::HeaderMap) -> Duration {
-    let named = limit
-        .and_then(|limit| limit.reset)
-        .or_else(|| text(headers, "retry-after")?.trim().parse::<u64>().ok());
+fn backoff(attempt: u32, headers: &header::HeaderMap) -> Duration {
+    let named = ["x-ratelimit-reset", "retry-after"]
+        .iter()
+        .find_map(|name| text(headers, name)?.trim().parse::<u64>().ok());
     let wait = match named {
         Some(seconds) => Duration::from_secs(seconds.max(1)),
         None => Duration::from_secs(1 << (attempt - 1)),
@@ -1044,22 +947,20 @@ mod tests {
 
     #[test]
     fn backoff_prefers_the_server_reset() {
-        let mut headers = header::HeaderMap::new();
-        let limit = RateLimit {
-            limit: Some(10),
-            remaining: Some(0),
-            reset: Some(3),
+        let headers = |named: &[(&'static str, &str)]| {
+            let named = named.iter().map(|(name, value)| {
+                let name = header::HeaderName::from_static(name);
+                (name, value.parse().unwrap())
+            });
+            named.collect::<header::HeaderMap>()
         };
-        assert_eq!(backoff(1, Some(limit), &headers), Duration::from_secs(3));
-        headers.insert(header::RETRY_AFTER, "5".parse().unwrap());
-        assert_eq!(backoff(1, None, &headers), Duration::from_secs(5));
-        let none = header::HeaderMap::new();
-        assert_eq!(backoff(1, None, &none), Duration::from_secs(1));
-        assert_eq!(backoff(2, None, &none), Duration::from_secs(2));
-        let huge = RateLimit {
-            reset: Some(600),
-            ..limit
-        };
-        assert_eq!(backoff(1, Some(huge), &none), MAX_BACKOFF);
+        let both = headers(&[("x-ratelimit-reset", "3"), ("retry-after", "5")]);
+        assert_eq!(backoff(1, &both), Duration::from_secs(3));
+        let later = headers(&[("retry-after", "5")]);
+        assert_eq!(backoff(1, &later), Duration::from_secs(5));
+        assert_eq!(backoff(1, &headers(&[])), Duration::from_secs(1));
+        assert_eq!(backoff(2, &headers(&[])), Duration::from_secs(2));
+        let huge = headers(&[("x-ratelimit-reset", "600")]);
+        assert_eq!(backoff(1, &huge), MAX_BACKOFF);
     }
 }

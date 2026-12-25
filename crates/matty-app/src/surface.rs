@@ -1729,7 +1729,7 @@ pub(crate) trait PostHost:
     }
 
     fn pick_emoji(&mut self, name: SharedString, window: &mut Window, cx: &mut Context<Self>) {
-        let glyph = crate::emoji::glyph(&name).unwrap_or_else(|| format!(":{name}:").into());
+        let glyph = crate::emoji::glyph_or_code(&name);
         if self.picker_edits {
             crate::emoji::record_pick(&name, cx);
             if let Some(editing) = self.editing.as_ref() {
