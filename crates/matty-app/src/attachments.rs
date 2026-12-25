@@ -27,8 +27,10 @@ use crate::ui::{
 /// Pasted at 2026-12-2 09-05.png". The time keeps two pastes in one message
 /// apart.
 pub fn pasted_image_name(format: ImageFormat, now: &jiff::Zoned) -> SharedString {
-    let mime = format.mime_type();
-    let extension = mime.rsplit('/').next().unwrap_or(mime);
+    let extension = match format {
+        ImageFormat::Jpeg => "jpeg",
+        format => format.extension(),
+    };
     let when = format!(
         "{}-{}-{} {:02}-{:02}",
         now.year(),
@@ -134,11 +136,34 @@ pub fn choose_files(
             multiple,
             prompt,
         });
+        let picked = dialog_answer(receiver, crate::main_window::say_error, cx);
         async move {
-            match receiver.await {
-                Ok(Ok(Some(paths))) => paths.into_iter().map(UploadSource::Path).collect(),
-                _ => Vec::new(),
+            let paths = picked.await.unwrap_or_default();
+            paths.into_iter().map(UploadSource::Path).collect()
+        }
+    }
+}
+
+/// What the system's file dialog answered: `None` when the user cancelled
+/// it, and when it could not open, which `say` then tells them.
+pub(crate) fn dialog_answer<T: 'static, E: std::fmt::Display, C, F>(
+    answer: F,
+    say: fn(SharedString, &mut App),
+    cx: &App,
+) -> impl Future<Output = Option<T>> + use<T, E, C, F>
+where
+    F: Future<Output = Result<Result<Option<T>, E>, C>> + 'static,
+{
+    let cx = cx.to_async();
+    async move {
+        match answer.await {
+            Ok(Ok(picked)) => picked,
+            Ok(Err(error)) => {
+                tracing::warn!(%error, "could not open the file dialog");
+                cx.update(|cx| say(t!("attachments-no-dialog"), cx));
+                None
             }
+            Err(_) => None,
         }
     }
 }
@@ -368,8 +393,8 @@ impl Upload {
 }
 
 /// Opens the file picker (the browser's on the web) and hands what was
-/// picked to `then` on `V`.
-pub fn pick_files<V: 'static>(
+/// picked to `then` on `V`. Says so when the system has none to show.
+pub(crate) fn pick_files<V: crate::surface::PostHost>(
     window: &mut Window,
     cx: &mut gpui_kit::Context<V>,
     then: fn(&mut V, Vec<UploadSource>, &mut gpui_kit::Context<V>),
@@ -392,8 +417,9 @@ pub fn pick_files<V: 'static>(
             multiple: true,
             prompt: None,
         });
+        let picked = dialog_answer(receiver, crate::main_window::say_error, cx);
         cx.spawn_in(window, async move |this, cx| {
-            if let Ok(Ok(Some(paths))) = receiver.await {
+            if let Some(paths) = picked.await {
                 let files = paths.into_iter().map(UploadSource::Path).collect();
                 this.update(cx, |this, cx| then(this, files, cx)).ok();
             }
@@ -732,30 +758,52 @@ impl UploadTray {
 
 /// Where a file added while offline is read from when it uploads later
 /// (#194): a picked or dropped file stays where it is, and a pasted image
-/// is written to a folder of its own under the system's temporary folder,
-/// keeping its name, as is a file picked in the browser.
-pub fn keep_for_outbox(id: &str, name: &str, source: &UploadSource) -> std::io::Result<PathBuf> {
-    let bytes = match source {
-        UploadSource::Path(path) => return Ok(path.clone()),
-        UploadSource::Image(image) => &image.bytes,
-        UploadSource::Picked(file) => &file.bytes,
-    };
-    // A browser has no folder to keep it in; std's clock and temporary
-    // folder panic there.
-    if cfg!(target_family = "wasm") {
-        return Err(std::io::ErrorKind::Unsupported.into());
+/// is written to a folder of its own in `dir`, the account's
+/// [`matty_sync::outbox_dir`], under its name, as is a file picked in the
+/// browser. The file uploads under the name it has on disk, so one the user
+/// renamed is copied there too.
+pub fn keep_for_outbox(
+    dir: Option<&Path>,
+    id: &str,
+    name: &str,
+    source: &UploadSource,
+) -> std::io::Result<PathBuf> {
+    if let UploadSource::Path(path) = source
+        && path.file_name().is_some_and(|own| own == name)
+    {
+        return Ok(path.clone());
     }
-    let stamp = web_time::SystemTime::now()
-        .duration_since(web_time::UNIX_EPOCH)
-        .map(|since| since.as_nanos())
-        .unwrap_or_default();
-    let dir = std::env::temp_dir()
-        .join("matty-outbox")
-        .join(format!("{id}-{stamp}"));
+    // A browser has no folder to keep it in.
+    let dir = kept_in(dir.ok_or(std::io::ErrorKind::Unsupported)?, id);
     std::fs::create_dir_all(&dir)?;
-    let path = dir.join(name);
-    std::fs::write(&path, bytes)?;
-    Ok(path)
+    let kept = dir.join(name);
+    match source {
+        UploadSource::Path(path) => std::fs::copy(path, &kept).map(drop)?,
+        UploadSource::Image(image) => std::fs::write(&kept, &image.bytes)?,
+        UploadSource::Picked(file) => std::fs::write(&kept, &file.bytes)?,
+    }
+    Ok(kept)
+}
+
+/// Deletes the copy [`keep_for_outbox`] made of the tray file `id`, if any:
+/// the file left the tray, or uploads from where it came from.
+pub fn drop_kept(dir: Option<&Path>, id: &str) {
+    if let Some(dir) = dir {
+        // Most files have no copy.
+        std::fs::remove_dir_all(kept_in(dir, id)).ok();
+    }
+}
+
+/// The folder in `dir` for the tray file `id`. Tray ids start again with
+/// each run, so the run is part of its name.
+fn kept_in(dir: &Path, id: &str) -> PathBuf {
+    static RUN: std::sync::LazyLock<u128> = std::sync::LazyLock::new(|| {
+        web_time::SystemTime::now()
+            .duration_since(web_time::UNIX_EPOCH)
+            .map(|since| since.as_nanos())
+            .unwrap_or_default()
+    });
+    dir.join(format!("{id}-{}", *RUN))
 }
 
 /// A file on a posted message (PLAN §4.6 Files).
@@ -1313,7 +1361,7 @@ fn outgrows_preview(natural: Option<f32>, drawn: f32) -> bool {
 
 /// Whether `MATTY_PREVIEW=drop` asks for the drop overlay, for screenshots.
 pub fn preview_drop() -> bool {
-    std::env::var("MATTY_PREVIEW").is_ok_and(|value| value == "drop")
+    crate::preview::preview_is("drop")
 }
 
 fn thumbnail(name: &str, source: &UploadSource) -> Option<ImageSource> {
@@ -1421,13 +1469,13 @@ pub fn format_size(bytes: u64) -> String {
     let mut value = bytes as f64 / 1024.;
     let mut unit = UNITS[0];
     for next in &UNITS[1..] {
-        if value < 1024. {
+        if value.round() < 1024. {
             break;
         }
         value /= 1024.;
         unit = next;
     }
-    if value < 10. {
+    if (value * 10.).round() < 100. {
         format!("{value:.1} {unit}")
     } else {
         format!("{} {unit}", value.round())
@@ -1474,6 +1522,51 @@ mod tests {
         assert!(tray.rename("gone", "x".into()).is_none());
         assert!(tray.renamable(&renamed.id));
         assert!(!tray.renamable("kq3x9file"));
+    }
+
+    #[gpui_kit::test]
+    fn only_a_file_dialog_that_did_not_open_says_so(cx: &mut gpui_kit::TestAppContext) {
+        #[derive(Default)]
+        struct Said(Option<SharedString>);
+        impl gpui_kit::Global for Said {}
+        let answer = |answer: Result<Option<u8>, &'static str>| {
+            cx.update(|cx| {
+                cx.set_global(Said::default());
+                let say = |text, cx: &mut App| cx.set_global(Said(Some(text)));
+                let answer = dialog_answer(async move { Ok::<_, ()>(answer) }, say, cx);
+                cx.spawn(async move |_| answer.await).detach();
+            });
+            cx.run_until_parked();
+            cx.update(|cx| cx.global::<Said>().0.clone())
+        };
+        assert_eq!(answer(Ok(Some(1))), None);
+        assert_eq!(answer(Ok(None)), None);
+        assert_eq!(answer(Err("no portal")), Some(t!("attachments-no-dialog")));
+    }
+
+    #[test]
+    fn a_file_kept_offline_has_the_name_it_shows() {
+        let home = tempfile::tempdir().unwrap();
+        let outbox = home.path().join("outbox");
+        let file = home.path().join("notes.txt");
+        std::fs::write(&file, b"notes").unwrap();
+        let picked = UploadSource::Path(file.clone());
+        let keep = |id: &str, name: &str, source: &UploadSource| {
+            keep_for_outbox(Some(&outbox), id, name, source).unwrap()
+        };
+        assert_eq!(keep("tray-1", "notes.txt", &picked), file);
+        let renamed = keep("tray-2", "plan.txt", &picked);
+        assert_eq!(renamed.file_name().unwrap(), "plan.txt");
+        assert_eq!(std::fs::read(&renamed).unwrap(), b"notes");
+        let pasted = keep("tray-3", "shot.png", &UploadSource::Image(png(b"png")));
+        assert!(pasted.starts_with(&outbox));
+        assert_eq!(std::fs::read(&pasted).unwrap(), b"png");
+
+        for id in ["tray-1", "tray-2", "tray-3"] {
+            drop_kept(Some(&outbox), id);
+        }
+        assert!(!renamed.exists() && !pasted.exists());
+        assert!(file.exists(), "the user's own file stays");
     }
 
     #[test]
@@ -1713,6 +1806,8 @@ mod tests {
         assert_eq!(format_size(2_516_582), "2.4 MB");
         assert_eq!(format_size(52_428_800), "50 MB");
         assert_eq!(format_size(1_288_490_189), "1.2 GB");
+        assert_eq!(format_size(1_048_575), "1.0 MB");
+        assert_eq!(format_size(10_485_759), "10 MB");
     }
 
     #[test]
@@ -2098,6 +2193,10 @@ mod tests {
         assert_eq!(
             pasted_image_name(ImageFormat::Jpeg, &now).as_ref(),
             "Image Pasted at 2026-12-2 09-05.jpeg"
+        );
+        assert_eq!(
+            pasted_image_name(ImageFormat::Svg, &now).as_ref(),
+            "Image Pasted at 2026-12-2 09-05.svg"
         );
     }
 

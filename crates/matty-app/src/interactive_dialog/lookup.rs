@@ -24,6 +24,8 @@ pub(super) const PAUSE: Duration = Duration::from_millis(250);
 /// What the dialog asks sync to look up.
 #[derive(Clone, Debug, PartialEq)]
 pub struct DialogLookup {
+    /// Which form asks, echoed in the answer.
+    pub number: u64,
     pub callback_id: String,
     pub state: String,
     pub field: String,
@@ -39,7 +41,7 @@ impl DialogLookup {
     pub fn command(&self, channel_id: String, team_id: String) -> matty_sync::Command {
         matty_sync::Command::App(match &self.url {
             Some(url) => matty_sync::AppCommand::DialogLookup {
-                number: 0,
+                number: self.number,
                 url: url.clone(),
                 callback_id: self.callback_id.clone(),
                 state: self.state.clone(),
@@ -50,7 +52,7 @@ impl DialogLookup {
                 team_id,
             },
             None => matty_sync::AppCommand::Lookup {
-                number: 0,
+                number: self.number,
                 callback_id: self.callback_id.clone(),
                 state: self.state.clone(),
                 field: self.field.clone(),
@@ -173,6 +175,7 @@ impl InteractiveDialogView {
             return;
         };
         let dialog = &shown.request.dialog;
+        let number = shown.number;
         let (callback_id, state) = (dialog.callback_id.clone(), dialog.state.clone());
         let Some(lookup) = self.lookup_mut(field) else {
             return;
@@ -184,6 +187,7 @@ impl InteractiveDialogView {
             .state
             .update(cx, |state, cx| state.set_loading(true, cx));
         cx.emit(InteractiveDialogEvent::Lookup(DialogLookup {
+            number,
             callback_id,
             state,
             field: field.to_owned(),
@@ -210,7 +214,7 @@ impl InteractiveDialogView {
     /// stay as they are.
     pub(super) fn lookup_options(
         &mut self,
-        callback_id: &str,
+        number: u64,
         field: &str,
         query: &str,
         options: Vec<(SharedString, SharedString)>,
@@ -219,7 +223,7 @@ impl InteractiveDialogView {
         if self
             .shown
             .as_ref()
-            .is_none_or(|shown| shown.request.dialog.callback_id != callback_id)
+            .is_none_or(|shown| shown.number != number)
         {
             return;
         }
@@ -295,6 +299,7 @@ mod tests {
             ..element.clone()
         }));
         let lookup = DialogLookup {
+            number: 1,
             callback_id: "plan".into(),
             state: "s".into(),
             field: "region".into(),
@@ -397,7 +402,7 @@ mod tests {
         ];
         let change = |query: &str, options: Vec<(SharedString, SharedString)>| {
             DialogChange::from_change(&matty_sync::ChangeSet::AppLookup {
-                number: 0,
+                number: asked[1].number,
                 callback_id: "9".into(),
                 field: "issue".into(),
                 query: query.into(),

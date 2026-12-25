@@ -113,9 +113,17 @@ pub fn snippet(body: &str, query: &str, options: FindOptions) -> Option<(String,
     } else {
         regex::escape(query)
     };
+    // Whole words of plain text go by the rule that found the message.
+    let plain_word = options.whole_word && !options.regex;
+    let options = FindOptions {
+        whole_word: options.whole_word && options.regex,
+        ..options
+    };
     let pattern = pattern(&source, options).ok()?;
     let line = body.split_whitespace().collect::<Vec<_>>().join(" ");
-    let found = pattern.find_iter(&line).find(|found| !found.is_empty())?;
+    let found = pattern.find_iter(&line).find(|found| {
+        !found.is_empty() && (!plain_word || stands_alone(&line, found.start(), found.as_str()))
+    })?;
     let before = &line[..found.start()];
     let count = before.chars().count();
     let before = if count > LEAD {
@@ -176,16 +184,20 @@ fn has(text: &str, query: &str, whole_word: bool) -> bool {
     if !whole_word {
         return text.contains(query);
     }
-    text.match_indices(query).any(|(at, found)| {
-        let before = text[..at].chars().next_back();
-        let after = text[at + found.len()..].chars().next();
-        // A query that starts or ends with punctuation ("v2.", "@ada")
-        // already marks its own edge there.
-        let starts_word = found.chars().next().is_some_and(char::is_alphanumeric);
-        let ends_word = found.chars().next_back().is_some_and(char::is_alphanumeric);
-        !(starts_word && before.is_some_and(char::is_alphanumeric))
-            && !(ends_word && after.is_some_and(char::is_alphanumeric))
-    })
+    text.match_indices(query)
+        .any(|(at, found)| stands_alone(text, at, found))
+}
+
+/// Whether `found`, at `at` in `text`, is not part of a longer word.
+fn stands_alone(text: &str, at: usize, found: &str) -> bool {
+    let before = text[..at].chars().next_back();
+    let after = text[at + found.len()..].chars().next();
+    // A query that starts or ends with punctuation ("v2.", "@ada")
+    // already marks its own edge there.
+    let starts_word = found.chars().next().is_some_and(char::is_alphanumeric);
+    let ends_word = found.chars().next_back().is_some_and(char::is_alphanumeric);
+    !(starts_word && before.is_some_and(char::is_alphanumeric))
+        && !(ends_word && after.is_some_and(char::is_alphanumeric))
 }
 
 /// Opens the find bar, or selects its text when it is open.
@@ -609,5 +621,29 @@ mod tests {
         );
         assert_eq!(matching(posts(), "v2.", word), vec!["d"]);
         assert_eq!(matching(posts(), "2.1", word), Vec::<SharedString>::new());
+    }
+
+    /// Every message found shows where, by the same idea of a whole word.
+    #[test]
+    fn whole_words_found_are_also_shown() {
+        let word = FindOptions {
+            whole_word: true,
+            ..FindOptions::default()
+        };
+        for (body, query) in [
+            ("hi @ada", "@ada"),
+            ("on v2. Now", "v2."),
+            ("run pre_deploy", "deploy"),
+        ] {
+            let id = SharedString::from("a");
+            assert_eq!(matching([(&id, body)].into_iter(), query, word), ["a"]);
+            let hit = snippet(body, query, word).map(|(_, hit, _)| hit);
+            assert_eq!(hit.as_deref(), Some(query), "{body}");
+        }
+        assert_eq!(
+            snippet("redeploy, then deploy", "deploy", word).map(|(before, ..)| before),
+            Some("redeploy, then ".into())
+        );
+        assert_eq!(snippet("redeploy", "deploy", word), None);
     }
 }

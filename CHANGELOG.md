@@ -9,13 +9,9 @@ Fixed, Removed.
 
 ## [Unreleased]
 
-### Fixed
+### Added
 
-- Without a mouse, focus no longer gets lost. Closing the right pane goes back to the message box, or to the message you opened the thread from. Closing a dialog goes back to where you were, and closing the emoji picker goes back to the message you picked.
-- Shift+Tab in the message box scrolls to the newest message, which it picks. If you had scrolled up, it picked a message you couldn't see.
-- With a reply picked in a thread, Escape goes back to the reply box. It closed the whole thread.
-- Pressing Enter on Jump in search results, mentions or saved messages takes you to the message, ready for the arrow keys and its shortcuts. Focus stayed in the list.
-- In Threads, Tab goes to each thread, Enter opens it and Escape goes back to it. Tab skipped the whole list, so opening a thread needed the mouse.
+- Let urgent messages through Do not disturb and quiet hours. In **Settings › Notifications**, under Quiet time's **More options**, add words to **Let urgent messages through**: a direct message, or a message that names you, notifies anyway when it has one of them. Bots never get through and muted channels stay muted. **Why did this notify me?** says when a word was the reason.
 
 ## [1.3.0] - 2026-12-24
 

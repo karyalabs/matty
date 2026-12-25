@@ -230,7 +230,7 @@ pub struct FlagConfig {
 /// A profile attribute ready to show: its label and value.
 #[derive(Clone, Debug, Default, PartialEq, Eq)]
 pub struct ProfileAttribute {
-    /// The field's name.
+    /// The field's display name, or its name when it has none.
     pub label: String,
     /// The value, with a select's option names joined by commas.
     pub value: String,

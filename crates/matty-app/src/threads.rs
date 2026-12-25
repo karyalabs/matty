@@ -976,7 +976,10 @@ impl ThreadsView {
         if self.snooze_wake.as_ref().is_some_and(|(at, _)| *at == next) {
             return;
         }
-        let wait = std::time::Duration::from_millis((next - now_ms).max(0) as u64 + 500);
+        // At most a minute at a time: the timer stops while the computer
+        // sleeps, and drawing the list waits again if it isn't time yet.
+        let wait = (next - now_ms + 500).clamp(0, 60_000) as u64;
+        let wait = std::time::Duration::from_millis(wait);
         let task = cx.after(wait, |this, cx| {
             this.snooze_wake = None;
             cx.notify();
@@ -2013,7 +2016,10 @@ impl Render for ThreadsView {
             })
             .child(self.filter_row(filtering, cx))
             .child(
-                if row_indices.is_empty() && snoozed == 0 && !(filtered && self.model.more) {
+                if row_indices.is_empty()
+                    && snoozed == 0
+                    && !(self.model.more && (filtered || self.model.failed || self.loading_more))
+                {
                     self.empty(filtered, cx).into_any_element()
                 } else {
                     div()
@@ -2108,9 +2114,6 @@ mod tests {
         assert_eq!(ago("2026-09-01T09:00:00+00:00[UTC]"), "3 months ago");
     }
 
-    /// #122: a list that ends short of the server's threads asks for the
-    /// next page once, shows its progress, and after a failure waits for
-    /// Retry.
     /// #1899: with the setting on, quiet read threads go once a day,
     /// except one the user brought back before.
     #[gpui_kit::test]
@@ -2256,6 +2259,9 @@ mod tests {
         assert_eq!(shown(cx).as_deref(), Some("t2"), "the root alone, in time");
     }
 
+    /// #122: a list that ends short of the server's threads asks for the
+    /// next page once, shows its progress, and after a failure waits for
+    /// Retry.
     #[gpui_kit::test]
     fn the_end_of_the_list_asks_for_more_threads(cx: &mut gpui_kit::TestAppContext) {
         cx.update(crate::init_for_tests);
@@ -2293,6 +2299,33 @@ mod tests {
         assert_eq!(events.borrow().len(), 2, "every thread is listed");
         assert!(cx.debug_bounds("threads.more").is_none());
         assert!(cx.debug_bounds("threads.end").is_some(), "the end says so");
+    }
+
+    /// Nothing is cached and the list did not load: Retry shows, not "you
+    /// follow no threads".
+    #[gpui_kit::test]
+    fn an_empty_list_that_did_not_load_offers_retry(cx: &mut gpui_kit::TestAppContext) {
+        cx.update(crate::init_for_tests);
+        let model = ThreadsModel {
+            threads: Vec::new(),
+            loading: false,
+            more: true,
+            failed: true,
+        };
+        let window = cx.add_window(|window, cx| ThreadsView::new(model, "me", window, cx));
+        let view = window.root(cx).unwrap();
+        let events = cx.update(|cx| {
+            crate::surface::heard(&view, cx, |event: &ThreadsEvent| {
+                matches!(event, ThreadsEvent::LoadMore).then_some(())
+            })
+        });
+        let mut cx = gpui_kit::VisualTestContext::from_window(window.into(), cx);
+        draw(&mut cx);
+        let retry = cx.debug_bounds("threads.more.retry").expect("Retry shows");
+        cx.simulate_click(retry.center(), Default::default());
+        draw(&mut cx);
+        assert_eq!(events.borrow().len(), 1);
+        assert!(cx.debug_bounds("threads.more").is_some(), "it is loading");
     }
 
     /// #1510: a filter narrows the loaded threads and waits for the user

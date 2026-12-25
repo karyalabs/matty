@@ -49,32 +49,48 @@ pub(super) fn custom_or_seed(settings: &Settings) -> StyleSpec {
 }
 
 /// The accent picker, one for the app, kept so a drag survives re-renders.
-struct AccentPicker(Entity<ColorPickerState>);
+struct AccentPicker {
+    state: Entity<ColorPickerState>,
+    /// The accent on screen when it was made or last used. Any other means
+    /// the style was changed elsewhere, and the picker is made again.
+    accent: (f32, f32, f32),
+}
 
 impl Global for AccentPicker {}
 
 fn accent_picker(cx: &mut App) -> Entity<ColorPickerState> {
-    if let Some(picker) = cx.try_global::<AccentPicker>() {
-        return picker.0.clone();
+    let accent = shown_accent(cx);
+    if let Some(picker) = cx.try_global::<AccentPicker>()
+        && picker.accent == accent
+    {
+        return picker.state.clone();
     }
-    let (lightness, chroma, hue) = super::style_library::shown(settings::get(cx), cx)
-        .0
-        .accent();
+    let (lightness, chroma, hue) = accent;
     let picker = cx.new(|cx| ColorPickerState::new(Oklch::new(lightness, chroma, hue), cx));
     cx.subscribe(&picker, move |_, event, cx| {
         let ColorPickerEvent::Change(color) = *event;
-        let (now, _) = super::style_library::shown(settings::get(cx), cx);
-        if now.accent() == (color.lightness, color.chroma, color.hue) {
+        if shown_accent(cx) == (color.lightness, color.chroma, color.hue) {
             return;
         }
         super::style_library::edit_style(
             |spec| spec.with_accent(color.lightness, color.chroma, color.hue),
             cx,
         );
+        cx.global_mut::<AccentPicker>().accent = shown_accent(cx);
     })
     .detach();
-    cx.set_global(AccentPicker(picker.clone()));
+    cx.set_global(AccentPicker {
+        state: picker.clone(),
+        accent,
+    });
     picker
+}
+
+/// The accent of the style on screen.
+fn shown_accent(cx: &App) -> (f32, f32, f32) {
+    super::style_library::shown(settings::get(cx), cx)
+        .0
+        .accent()
 }
 
 /// The accent of the style on screen as a hex color, such as `#1f5fd0`.
@@ -103,16 +119,6 @@ pub(super) fn set_accent_hex(typed: &str, cx: &mut App) {
         |spec| spec.with_accent(picked.lightness, picked.chroma, picked.hue),
         cx,
     );
-    reset_accent_picker(cx);
-}
-
-/// Forgets the accent picker, so the next render makes it again from the
-/// custom style: for when the whole style was replaced, by an import or a
-/// saved style (#707).
-pub(super) fn reset_accent_picker(cx: &mut App) {
-    if cx.has_global::<AccentPicker>() {
-        cx.remove_global::<AccentPicker>();
-    }
 }
 
 /// What the contrast rules found for a theme, over light and dark.
@@ -307,5 +313,41 @@ pub(super) fn editor(cx: &mut App) -> Editor {
         contrast,
         corners,
         readability,
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    /// The sliders start from the accent on screen, however it got there.
+    #[gpui_kit::test]
+    fn the_sliders_follow_the_accent_on_screen(cx: &mut gpui_kit::TestAppContext) {
+        cx.update(crate::test_support::init);
+        let on_screen = |cx: &mut App| shown_accent(cx);
+        let sliders = |cx: &mut App| {
+            let color = accent_picker(cx).read(cx).value(cx);
+            (color.lightness, color.chroma, color.hue)
+        };
+        cx.update(|cx| {
+            let before = on_screen(cx);
+            set_accent_hex("#b91c1c", cx);
+            assert_eq!(sliders(cx), on_screen(cx));
+            assert_ne!(on_screen(cx), before);
+            settings::change(cx, super::super::settings_pages::reset_appearance);
+            assert_eq!(on_screen(cx), before);
+            assert_eq!(sliders(cx), before);
+        });
+        // Moving a slider keeps the picker, so the drag goes on.
+        let picker = cx.update(accent_picker);
+        cx.update(|cx| {
+            picker.update(cx, |_, cx| {
+                cx.emit(ColorPickerEvent::Change(Oklch::new(0.5, 0.1, 30.)))
+            })
+        });
+        cx.update(|cx| {
+            assert_eq!(on_screen(cx), (0.5, 0.1, 30.));
+            assert_eq!(accent_picker(cx), picker);
+        });
     }
 }

@@ -73,7 +73,7 @@ impl MainWindow {
             None if current.is_none() => return,
             None => Kept::default(),
             Some(draft) => {
-                let Some(live) = self.live.as_mut() else {
+                let Some(live) = self.live.as_ref() else {
                     return;
                 };
                 let current = current.unwrap_or_default();
@@ -96,7 +96,7 @@ impl MainWindow {
                                     .is_some_and(|id| id == file_id)
                             })
                             .cloned()
-                            .unwrap_or_else(|| live.draft_upload(&draft.channel_id, file_id))
+                            .unwrap_or_else(|| live.draft_upload(file_id))
                     })
                     .collect();
                 Kept {
@@ -119,8 +119,11 @@ impl MainWindow {
                 pane.update(cx, |pane, cx| pane.refresh_draft(window, cx));
             }
         } else {
-            self.channel
-                .update(cx, |view, cx| view.refresh_draft(window, cx));
+            let second = self.split.pane.as_ref();
+            let second = second.and_then(|pane| pane.read(cx).channel_view().cloned());
+            for view in std::iter::once(self.channel.clone()).chain(second) {
+                view.update(cx, |view, cx| view.refresh_draft(window, cx));
+            }
         }
     }
 
@@ -161,8 +164,8 @@ impl MainWindow {
         }
     }
 
-    /// A draft the Drafts view deleted or sent: gone from the book, sync
-    /// and any composer showing it.
+    /// A draft the Drafts view deleted: gone from the book, sync and any
+    /// composer showing it, with Undo.
     pub(super) fn drop_draft(
         &mut self,
         draft: &Draft,
@@ -275,24 +278,14 @@ impl MainWindow {
         );
         self.save_draft(
             &DraftSave {
-                key: target,
+                key: target.clone(),
                 text,
                 files,
             },
             cx,
         );
+        self.refresh_composers(&target, window, cx);
         self.clear_draft(source, window, cx);
-        self.channel
-            .update(cx, |view, cx| view.refresh_draft(window, cx));
-        // The split's channel too, should it show either place.
-        if let Some(second) = self
-            .split
-            .pane
-            .as_ref()
-            .and_then(|pane| pane.read(cx).channel_view().cloned())
-        {
-            second.update(cx, |view, cx| view.refresh_draft(window, cx));
-        }
         let name = self
             .sidebar
             .read(cx)
@@ -368,7 +361,7 @@ impl MainWindow {
                 priority: None,
             });
         }
-        self.drop_draft(draft, window, cx);
+        self.clear_draft(key, window, cx);
     }
 
     /// The Drafts view's Schedule: the draft becomes a scheduled message
@@ -393,7 +386,7 @@ impl MainWindow {
             None,
             cx,
         );
-        self.drop_draft(draft, window, cx);
+        self.clear_draft(key, window, cx);
     }
 
     /// Open on a draft set aside (#1886): its channel opens with the text

@@ -15,11 +15,8 @@
   --line: #e4e5e8;
   --line-strong: #d3d5da;
   --accent: #3d5afe;
-  --accent-fg: #ffffff;
   --accent-soft: #eef0ff;
   --link: #2b45d9;
-  --pink: #ff4f7b;
-  --violet: #3d1c7a;
   --primary: #111114;
   --primary-fg: #fafaf9;
   --shadow: 0 1px 2px rgb(17 17 20 / .06), 0 12px 40px -12px rgb(17 17 20 / .18);
@@ -37,7 +34,6 @@
     --line: #2a2b2f;
     --line-strong: #393a3f;
     --accent: #7086ff;
-    --accent-fg: #0b0c10;
     --accent-soft: #1d2140;
     --link: #93a3ff;
     --primary: #fafaf9;
@@ -144,8 +140,6 @@ section { padding: 96px 0; }
 .grid p { color: var(--muted); margin-top: 8px; font-size: 16px; }
 
 /* Download */
-.download { border-top: 1px solid var(--line); border-bottom: 1px solid var(--line); }
-.download h2, .download .section-lede { text-align: center; margin-left: auto; margin-right: auto; }
 .platforms { display: grid; grid-template-columns: repeat(auto-fit, minmax(240px, 1fr)); gap: 16px; margin-top: 44px; }
 .platform { display: grid; grid-template-rows: auto auto 1fr auto; align-content: start; gap: 12px; background: var(--surface); border: 1px solid var(--line); border-radius: var(--radius); padding: 24px; }
 .platform h3 { display: flex; align-items: center; gap: 10px; font-size: 21px; }
@@ -153,7 +147,6 @@ section { padding: 96px 0; }
 .platform > p { color: var(--muted); font-size: 15px; }
 .platform .btn { width: 100%; }
 @supports (grid-template-rows: subgrid) {
-  .platforms { grid-auto-rows: auto; }
   .platform { grid-row: span 4; grid-template-rows: subgrid; row-gap: 12px; }
 }
 .platform > .btn, .platform > .pkgs { align-self: start; }
@@ -168,10 +161,7 @@ section { padding: 96px 0; }
 
 .oss { padding: 80px 0; }
 .oss-row { display: flex; flex-wrap: wrap; align-items: center; justify-content: space-between; gap: 24px 48px; }
-.oss h2 { font-size: clamp(24px, 3vw, 32px); }
 .oss p { color: var(--muted); margin-top: 10px; max-width: 40em; }
-
-.oss h2 { max-width: 14em; }
 
 /* Questions */
 .faq { padding-bottom: 0; }
@@ -317,7 +307,6 @@ section { padding: 96px 0; }
 .ch { --melt: clamp(140px, 24vw, 400px); padding-block: calc(var(--melt) + 24px) clamp(56px, 7vw, 110px); background: var(--to); background: linear-gradient(in oklab to bottom, var(--from), var(--to) var(--melt)); }
 .home h2 { font-size: clamp(44px, 7.6vw, 128px); max-width: 7em; }
 .home .section-lede { font-size: clamp(18px, 1.5vw, 21px); line-height: 1.5; margin-top: 28px; max-width: 34em; }
-.race { max-width: 100%; }
 .home .race h3 { font-size: 22px; }
 .home .lane .track { height: 28px; }
 .home .speed .stats b { font-size: clamp(48px, 7vw, 104px); }
@@ -358,8 +347,7 @@ section { padding: 96px 0; }
 .more .art { color: #3d5afe; }
 .more-solid { width: min(70vw, 340px); aspect-ratio: 72 / 60; margin: 40px auto 0; }
 @media (min-width: 960px) { .more-solid { position: absolute; z-index: -1; right: 4%; top: 0; width: 38%; height: clamp(300px, 34vw, 560px); aspect-ratio: auto; margin: 0; } }
-.home .download { --melt: 120px; --from: var(--bg); --to: var(--sunken); border: 0; }
-.home .download h2, .home .download .section-lede { text-align: left; margin-left: 0; }
+.home .download { --melt: 120px; --from: var(--bg); --to: var(--sunken); }
 .home .oss h2, .home .family h2 { font-size: clamp(32px, 4vw, 56px); }
 .home .faq h2 { font-size: clamp(40px, 6vw, 96px); }
 .home .oss { padding-top: 120px; }
@@ -376,7 +364,6 @@ section { padding: 96px 0; }
 .page th, .page td { text-align: left; padding: 10px 8px; border-bottom: 1px solid var(--line); }
 .page th { color: var(--muted); font-weight: 500; }
 .page td.n, .page th.n { text-align: right; }
-.page .total b { font-size: 48px; letter-spacing: -0.03em; }
 .page pre { margin-top: 12px; overflow-x: auto; }
 
 /* Stats: every section is head, tiles, chart, breakdown cards, tables. */
@@ -429,7 +416,6 @@ section { padding: 96px 0; }
 .page .how table { margin-top: 8px; font-size: 14px; }
 .stat-body .how + .how, .stat-body + .how { margin-top: 10px; }
 .page pre code { display: block; padding: 10px 12px; white-space: pre; }
-.pkgs .btn { margin-top: 0; }
 [data-primary].web .i { display: none; }
 
 /* The user guide (site/guide.mjs) */

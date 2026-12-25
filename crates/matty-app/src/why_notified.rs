@@ -75,6 +75,7 @@ impl Reason {
                 Why::ThreadQuiet => t!("why-thread-quiet"),
                 Why::NotMentioned => t!("why-not-mentioned"),
                 Why::Forced => t!("why-forced"),
+                Why::Urgent => t!("why-urgent"),
                 Why::Direct => t!("why-direct"),
                 Why::Mentioned => t!("why-mentioned"),
                 Why::FollowedThread => t!("why-followed-thread"),
@@ -131,6 +132,7 @@ mod tests {
         assert!(Reason::NextMessage.notified());
         assert!(Reason::HeaderChange.notified());
         assert!(Reason::Rules(Why::Mentioned).notified());
+        assert!(Reason::Rules(Why::Urgent).notified());
         assert!(!Reason::Rules(Why::Muted).notified());
         assert!(!Reason::Spaced.notified());
         assert!(!Reason::Hidden.notified());

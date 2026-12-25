@@ -61,7 +61,11 @@ pub fn datetime_state(
     let state = cx.new(DateTimeState::new);
     state.update(cx, |state, cx| {
         state.calendar().clone().update(cx, |calendar, cx| {
-            calendar.set_today(calendar_date(today), cx)
+            calendar.set_today(calendar_date(today), cx);
+            calendar.set_first_weekday(
+                crate::settings::WeekStart::current(cx).calendar_weekday(),
+                cx,
+            );
         });
         state.set_hour_cycle(
             match clock {

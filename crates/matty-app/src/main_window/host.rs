@@ -141,23 +141,6 @@ impl WindowHost for MainWindow {
         }
     }
 
-    fn copy_link(&mut self, post_id: &str, cx: &mut Context<Self>) {
-        let link = self.permalink(post_id);
-        let shown = self.shown_channel(cx);
-        // A private message's link, to ask before it goes elsewhere (#2035).
-        let private = self.live.as_ref().and_then(|live| {
-            let channel = live
-                .post_channel(post_id)
-                .or_else(|| shown.as_ref().map(|id| id.to_string()))?;
-            let name = live.private_channel_name(&channel)?;
-            Some((channel, name))
-        });
-        if let Some((channel, name)) = private {
-            crate::channel::remember_private_link(post_id, channel, name, cx);
-        }
-        self.copy_found_link(link, cx);
-    }
-
     /// Marks the channel unread from `post` on, here and on the server.
     fn mark_unread(&mut self, post: &str, cx: &mut Context<Self>) {
         let action = "mark unread"; // i18n-ignore: an action key
@@ -270,8 +253,8 @@ impl WindowHost for MainWindow {
         );
     }
 
-    /// The channel's tray or a thread reply's, by id: the right pane's or
-    /// the one in Threads.
+    /// The channel's tray or a thread reply's, by id: the right pane's, the
+    /// one in Threads, or both.
     fn set_upload_status(
         &mut self,
         id: &str,
@@ -280,7 +263,7 @@ impl WindowHost for MainWindow {
         cx: &mut Context<Self>,
     ) {
         if id.starts_with(crate::right_pane::UPLOAD_PREFIX) {
-            self.replying(id, cx).update(cx, |view, cx| {
+            self.in_replies_with(id, window, cx, |view, window, cx| {
                 view.set_upload_status(id, status, window, cx)
             });
         } else {
@@ -292,8 +275,9 @@ impl WindowHost for MainWindow {
 
     fn set_upload_queued(&mut self, id: &str, window: &mut Window, cx: &mut Context<Self>) {
         if id.starts_with(crate::right_pane::UPLOAD_PREFIX) {
-            self.replying(id, cx)
-                .update(cx, |view, cx| view.set_upload_queued(id, window, cx));
+            self.in_replies_with(id, window, cx, |view, window, cx| {
+                view.set_upload_queued(id, window, cx)
+            });
         } else {
             self.channel
                 .update(cx, |view, cx| view.set_upload_queued(id, window, cx));
@@ -343,8 +327,7 @@ impl WindowHost for MainWindow {
                 .update(cx, |view, cx| view.set_typing(names, cx));
         }
         if let Some(names) = thread {
-            self.right_pane
-                .update(cx, |pane, cx| pane.set_typing(names, cx));
+            self.set_thread_typing(&names, cx);
         }
     }
 
@@ -520,7 +503,9 @@ impl WindowHost for MainWindow {
             ChannelEvent::Leave => self.leave_channel(here, window, cx),
             ChannelEvent::Archive => self.archive_channel(here, window, cx),
             ChannelEvent::Close => self.close_direct(here, window, cx),
-            ChannelEvent::ForwardMany(posts) => self.start_forward_many(posts, window, cx),
+            ChannelEvent::ForwardMany(posts) => {
+                self.start_forward_from(Some(here), posts, window, cx)
+            }
             ChannelEvent::MoveIntoThread { post, root } => {
                 self.move_into_thread(post.clone(), root.clone(), cx)
             }
@@ -776,14 +761,46 @@ impl MainWindow {
         }
     }
 
-    /// The thread pane whose reply or edit the upload `id` is in; the right
-    /// pane's when neither has it, for a draft that is off screen.
-    fn replying(&self, id: &str, cx: &gpui_kit::App) -> gpui_kit::Entity<RightPaneView> {
-        let detail = self.threads.read(cx).detail();
-        if detail.read(cx).has_upload(id) {
-            detail.clone()
-        } else {
-            self.right_pane.clone()
+    /// Runs `act` on each thread pane whose reply or edit holds the upload
+    /// `id`: Threads and the right pane can show the same reply. The right
+    /// pane takes it when neither does, for a draft that is off screen.
+    fn in_replies_with(
+        &self,
+        id: &str,
+        window: &mut Window,
+        cx: &mut Context<Self>,
+        act: impl Fn(&mut RightPaneView, &mut Window, &mut Context<RightPaneView>),
+    ) {
+        let detail = self.threads.read(cx).detail().clone();
+        let mut panes = vec![self.right_pane.clone(), detail];
+        if self.threads_open {
+            panes.reverse();
+        }
+        panes.retain(|pane| pane.read(cx).has_upload(id));
+        if panes.is_empty() {
+            panes.push(self.right_pane.clone());
+        }
+        // A reply waiting for the file goes first; one waiting in both goes
+        // from the pane in front.
+        panes.sort_by_key(|pane| !pane.read(cx).tray.is_queued());
+        let reply = |pane: &RightPaneView, cx: &gpui_kit::App| {
+            let files = pane.tray.uploads().iter().map(|upload| upload.id.clone());
+            (pane.composer.read(cx).value(cx), files.collect::<Vec<_>>())
+        };
+        for (at, pane) in panes.iter().enumerate() {
+            let held = reply(pane.read(cx), cx);
+            pane.update(cx, |pane, cx| act(pane, window, cx));
+            if !held.1.is_empty() && pane.read(cx).tray.is_empty() {
+                // It went: the same reply elsewhere must not go again.
+                for other in &panes[at + 1..] {
+                    other.update(cx, |other, cx| {
+                        if reply(other, cx) == held {
+                            other.tray.take();
+                            other.clear_draft(window, cx);
+                        }
+                    });
+                }
+            }
         }
     }
 

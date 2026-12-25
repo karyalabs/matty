@@ -12,9 +12,13 @@ publish.workspace = true
 workspace = true
 
 [dependencies]
+# Older Hunspell dictionaries come in the encoding their SET line names.
+encoding_rs = "0.8"
+matty-markdown.workspace = true
 # Hunspell dictionaries, read in pure Rust: the system's on Linux, and any
 # the app ships or the tests bring.
 spellbook = "0.4.2"
+tracing.workspace = true
 
 [target.'cfg(target_os = "macos")'.dependencies]
 objc2-app-kit = { workspace = true, features = ["NSSpellChecker"] }

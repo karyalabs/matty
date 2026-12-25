@@ -4,7 +4,7 @@
 
 use crate::common::{self, Drive};
 use gpui_kit::{TestAppContext, VisualTestContext, px, size};
-use matty_app::settings::{Settings, SettingsStore};
+use matty_app::settings::{Settings, SettingsStore, ThemeChoice};
 use matty_app::{actions, test_support};
 use std::time::Duration;
 
@@ -115,6 +115,30 @@ fn a_heading_goes_to_its_row_and_stays(cx: &mut TestAppContext) {
         );
         cx.press("escape");
     }
+}
+
+/// A click on the size or the mode already chosen leaves it chosen.
+#[gpui_kit::test]
+fn choosing_what_is_chosen_changes_nothing(cx: &mut TestAppContext) {
+    let cx = &mut open(cx, 1280., 1400.);
+    cx.update(|_, cx| {
+        SettingsStore::global(cx).update(cx, |store, cx| {
+            store.update(cx, |s| {
+                s.theme = ThemeChoice::Light;
+                s.text_scale = 1.15;
+            })
+        })
+    });
+    open_settings(cx);
+    cx.click("Appearance");
+    cx.click("Light");
+    cx.click("115%");
+    let (theme, scale) = cx.update(|_, cx| {
+        let settings = SettingsStore::global(cx).read(cx).get();
+        (settings.theme, settings.text_scale)
+    });
+    assert_eq!(theme, ThemeChoice::Light);
+    assert_eq!(scale, 1.15);
 }
 
 /// "More options" counts what differs from its default, not the channels
