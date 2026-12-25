@@ -1635,8 +1635,22 @@ void main() {
     await tester.pump(const Duration(seconds: 5));
     expect(find.textContaining('typing'), findsNothing);
 
+    // A screen reader says it once, and only the last of many.
+    List<String> said() => [for (final one in tester.takeAnnouncements()) one.message];
+    expect(said(), ['Bea Ortiz: All done.']);
+    for (final text in ['One', 'Two', 'Three']) {
+      server.say('bea', 'town', text);
+    }
+    server.say('ada', 'town', 'From my computer');
+    await waitFor(tester, () => shows('From my computer'));
+    await tester.pump(const Duration(seconds: 5));
+    expect(said(), ['Bea Ortiz: Three']);
+
     await tester.tap(find.byTooltip('Channel details'));
     await tester.pumpAndSettle();
+    server.say('bea', 'town', 'Not on screen');
+    await waitFor(tester, () => core.channels['town']!.last.source == 'Not on screen');
+    await tester.pump(const Duration(seconds: 5));
     final favorite = find.byType(Switch).first;
     final mute = find.byType(Switch).last;
     await tester.tap(mute);
@@ -1691,6 +1705,7 @@ void main() {
     await tester.pageBack();
     await tester.pumpAndSettle();
 
+    expect(said(), isEmpty);
     expect(tester.getSemantics(find.widgetWithText(ChannelTile, 'Plaza')).value, 'Muted');
     await tester.tap(find.text('Example'));
     await tester.pumpAndSettle();

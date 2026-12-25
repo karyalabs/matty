@@ -3,6 +3,7 @@ import 'dart:math';
 
 import 'package:flutter/rendering.dart'
     show RenderSliver, RenderViewportBase, SliverMultiBoxAdaptorParentData;
+import 'package:flutter/semantics.dart' show SemanticsService;
 import 'package:lucide_icons_flutter/lucide_icons.dart';
 import 'package:material_ui/material_ui.dart';
 
@@ -235,12 +236,38 @@ class _ConversationState extends State<Conversation> {
     final before = _posts;
     _look();
     if (before != null && !identical(before, _posts)) _keepPlace();
-    final posts = _posts ?? const [];
+    final posts = _posts ?? const <PostRow>[];
     _shown |= posts.isNotEmpty;
+    _tell(posts);
     if (_editing case final old?) {
       final now = posts.where((post) => post.id == old.id).firstOrNull;
       if (now == null || _saving && now.source != old.source) _stopEditing();
     }
+  }
+
+  /// When the last message a screen reader need not say was written. Those from
+  /// before this opened are read from the list.
+  int _heard = DateTime.now().millisecondsSinceEpoch;
+  String? _toSay;
+  Timer? _saying;
+
+  /// Has a screen reader say a new message by someone else. Of many at once it
+  /// says the last.
+  void _tell(List<PostRow> posts) {
+    final onScreen = ModalRoute.isCurrentOf(context) ?? true;
+    if (!_isThread && _core.away.contains(widget.channel.id)) return;
+    final post = posts.where((post) => !post.mine).lastOrNull;
+    if (post == null || post.createdAt <= _heard) return;
+    _heard = post.createdAt;
+    if (!onScreen || !MediaQuery.supportsAnnounceOf(context)) return;
+    _toSay = '${post.author}: ${post.source.isEmpty ? 'New message' : post.source}';
+    if (_saying?.isActive ?? false) return;
+    final view = View.of(context);
+    final direction = Directionality.of(context);
+    _saying = Timer(
+      const Duration(seconds: 1),
+      () => SemanticsService.sendAnnouncement(view, _toSay!, direction),
+    );
   }
 
   void _stopEditing() {
@@ -277,6 +304,7 @@ class _ConversationState extends State<Conversation> {
   void dispose() {
     _failures.cancel();
     _pageFailures.cancel();
+    _saying?.cancel();
     _core.places.value = [..._core.places.value]..remove(_place);
     _close(_core, widget.channel, widget.rootId);
     super.dispose();
