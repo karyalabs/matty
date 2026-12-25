@@ -91,6 +91,15 @@ async fn handshake(socket: &mut Server) {
     .await;
 }
 
+#[tokio::test]
+async fn connects_by_name_as_well_as_by_address() {
+    let (client, _server) = mock(|mut socket| async move { handshake(&mut socket).await }).await;
+    let named = client.base_url().as_str().replace("127.0.0.1", "localhost");
+    let client = Client::new(named).unwrap().with_token(TOKEN);
+    // `localhost` may be `::1` first, where nothing listens.
+    WsConnection::connect(&client).await.unwrap();
+}
+
 async fn next_message(rx: &mut tokio::sync::mpsc::UnboundedReceiver<WsMessage>) -> WsMessage {
     tokio::time::timeout(std::time::Duration::from_secs(5), rx.recv())
         .await
