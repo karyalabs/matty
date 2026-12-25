@@ -242,7 +242,8 @@ class Matty(App):
         # apart from your everyday Matty.
         self.home = self.profile / "home"
         self.home.mkdir(parents=True, exist_ok=True)
-        self.env = {"HOME": str(self.home)}
+        # A measuring run is not an install (docs/usage-count.md).
+        self.env = {"HOME": str(self.home), "MATTY_NO_USAGE_COUNT": "1"}
         if MAC:
             # A build of your own is signed ad hoc, so the keychain item one
             # build wrote asks the next for a password, with a dialog over the
