@@ -301,6 +301,7 @@ fn replay_order(change: &ChangeSet) -> Option<u8> {
         ChangeSet::Preferences => 4,
         ChangeSet::AccountPreferences(_) => 5,
         ChangeSet::CustomEmoji(_) => 6,
+        ChangeSet::Groups { .. } => 7,
         _ => return None,
     })
 }
@@ -549,5 +550,16 @@ mod tests {
         }])));
         assert!(watch.dnd(99));
         assert!(!watch.dnd(100));
+    }
+
+    #[test]
+    fn the_servers_groups_replay_for_the_window() {
+        let mut watch = watch();
+        let groups = ChangeSet::Groups {
+            groups: Arc::from(Vec::new()),
+            mine: Arc::from(vec!["g1".to_owned()]),
+        };
+        watch.apply(&groups);
+        assert_eq!(watch.replay(), vec![groups]);
     }
 }
