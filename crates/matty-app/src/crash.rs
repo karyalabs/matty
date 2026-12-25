@@ -269,6 +269,11 @@ pub struct CrashPrompt {
 }
 
 impl CrashPrompt {
+    /// Whether the dialog is open.
+    pub fn is_open(&self) -> bool {
+        self.handle.is_open()
+    }
+
     /// Whether a crash from the last run is waiting to be asked about.
     pub fn is_pending(&self) -> bool {
         self.pending.is_some()

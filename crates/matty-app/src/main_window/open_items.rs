@@ -103,16 +103,15 @@ impl MainWindow {
             .collect();
         sections.push((crate::t!("open-items-scheduled"), scheduled));
 
-        let mut drafts: Vec<String> = self
-            .sidebar
-            .read(cx)
-            .model()
-            .drafted
+        // From the book, as the sidebar leaves out the channel on screen
+        // and drafts in threads.
+        let mut drafts: Vec<String> = crate::composer_draft::DraftBook::all(cx)
             .iter()
-            .filter_map(|channel| self.open_item_place(channel))
+            .filter_map(|(key, _)| self.open_item_place(&key.channel_id))
             .map(|place| format!("- {place}"))
             .collect();
         drafts.sort();
+        drafts.dedup();
         sections.push((crate::t!("open-items-drafts"), drafts));
 
         let memos: Vec<String> = settings
@@ -146,5 +145,41 @@ impl MainWindow {
             5,
             cx,
         );
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use crate::composer_draft::{DraftBook, DraftKey, Kept};
+
+    /// A message half written in the channel on screen and a reply in a
+    /// thread are as unsent as any other draft.
+    #[gpui_kit::test]
+    fn the_note_lists_every_channel_with_a_draft(cx: &mut gpui_kit::TestAppContext) {
+        let (main, sender, cx) = super::super::switch_tests::launch(cx);
+        std::mem::forget(sender);
+        main.update_in(cx, |this, window, cx| {
+            this.open_channel("town".into(), window, cx);
+            for key in [
+                DraftKey::channel("town"),
+                DraftKey::thread("general", "root"),
+                DraftKey::thread("general", "other"),
+            ] {
+                let text = "Half a".into();
+                let kept = Kept {
+                    text,
+                    ..Kept::default()
+                };
+                DraftBook::put(key, kept, cx);
+            }
+        });
+        cx.run_until_parked();
+        main.update(cx, |this, cx| {
+            this.refresh_drafts(cx);
+            this.copy_open_items(cx);
+        });
+        let note = cx.update(|_, cx| cx.read_from_clipboard().and_then(|item| item.text()));
+        let note = note.unwrap();
+        assert!(note.ends_with("- ~general\n- ~town"), "{note}");
     }
 }

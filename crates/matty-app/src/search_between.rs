@@ -46,6 +46,10 @@ impl SearchBetween {
         }
     }
 
+    pub fn is_open(&self) -> bool {
+        self.handle.is_open()
+    }
+
     /// Opens on the current month for the first day, days after today off.
     pub fn open(&mut self, window: &mut Window, cx: &mut Context<Self>) {
         self.from = None;

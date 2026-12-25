@@ -8,6 +8,7 @@
 //! stores and Matty keeps in memory only, marked "Only visible to you" until
 //! dismissed.
 
+use std::cell::RefCell;
 use std::collections::{HashMap, HashSet};
 use std::rc::Rc;
 
@@ -322,7 +323,15 @@ impl Session {
 /// The menus' retained states, by post and action, for one view.
 #[derive(Default)]
 pub struct Menus {
-    states: HashMap<(SharedString, SharedString), (Vec<SharedString>, Entity<SelectState>)>,
+    states: HashMap<(SharedString, SharedString), KnownMenu>,
+}
+
+struct KnownMenu {
+    options: Vec<(SharedString, SharedString)>,
+    /// The server gives a new one with each update of the post; a pick
+    /// goes with the latest.
+    cookie: Rc<RefCell<SharedString>>,
+    state: Entity<SelectState>,
 }
 
 impl Menus {
@@ -334,7 +343,7 @@ impl Menus {
     ) -> Option<&Entity<SelectState>> {
         self.states
             .get(&(post_id.clone(), action_id.clone()))
-            .map(|(_, state)| state)
+            .map(|known| &known.state)
     }
 
     /// Makes a state for each menu in `posts` that has none, or whose
@@ -355,17 +364,11 @@ impl Menus {
             for action in actions_of(&post.embeds) {
                 let Some(menu) = &action.menu else { continue };
                 let key = (post.id.clone(), action.id.clone());
-                let values: Vec<SharedString> = menu
-                    .options
-                    .iter()
-                    .map(|(value, _)| value.clone())
-                    .collect();
                 seen.insert(key.clone());
-                if self
-                    .states
-                    .get(&key)
-                    .is_some_and(|(known, _)| *known == values)
+                if let Some(known) = self.states.get(&key)
+                    && known.options == menu.options
                 {
+                    known.cookie.replace(action.cookie.clone());
                     continue;
                 }
                 let items: Vec<SelectItem> = menu
@@ -379,25 +382,30 @@ impl Menus {
                     state.set_value(default, window, cx);
                     state
                 });
-                let choice = ActionChoice {
-                    post_id: post.id.clone(),
-                    action_id: action.id.clone(),
-                    selected: None,
-                    cookie: action.cookie.clone(),
-                };
+                let (post_id, action_id) = key.clone();
+                let cookie = Rc::new(RefCell::new(action.cookie.clone()));
+                let latest = cookie.clone();
                 let on_choice = on_choice.clone();
                 cx.subscribe(&state, move |this, _, event: &SelectEvent, cx| {
                     let SelectEvent::Change(Some(value)) = event else {
                         return;
                     };
                     let choice = ActionChoice {
+                        post_id: post_id.clone(),
+                        action_id: action_id.clone(),
                         selected: Some(value.clone()),
-                        ..choice.clone()
+                        cookie: latest.borrow().clone(),
                     };
                     on_choice(this, choice, cx);
                 })
                 .detach();
-                self.states.insert(key, (values, state));
+                let options = menu.options.clone();
+                let known = KnownMenu {
+                    options,
+                    cookie,
+                    state,
+                };
+                self.states.insert(key, known);
             }
         }
         self.states.retain(|key, _| seen.contains(key));
@@ -624,6 +632,7 @@ mod tests {
                     "p1",
                     &self.embeds,
                     false,
+                    crate::channel::message_density(cx),
                     Rc::new(|_, _, _| {}),
                     Rc::new(|_, _, _| {}),
                     Rc::new(|_, _, _, _| {}),
@@ -789,5 +798,42 @@ mod tests {
             model.posts[2].author_id.is_empty(),
             "no picture for the system"
         );
+    }
+
+    /// The server gives a message's menu a new cookie with each update: a
+    /// pick goes with the latest, and renamed options show their new names.
+    #[gpui_kit::test]
+    fn a_menu_follows_its_updated_message(cx: &mut gpui_kit::TestAppContext) {
+        cx.update(crate::init_for_tests);
+        let chosen = Rc::new(std::cell::RefCell::new(Vec::new()));
+        let (probe, cx) = cx.add_window_view({
+            let chosen = chosen.clone();
+            move |_, _| Probe {
+                embeds: Vec::new(),
+                menus: Menus::default(),
+                chosen,
+            }
+        });
+        let sync = |cookie: &str, label: &str, cx: &mut gpui_kit::VisualTestContext| {
+            let mut api = interactive_post();
+            let mut attachments = api.props["attachments"].clone();
+            attachments[0]["actions"][3]["cookie"] = cookie.into();
+            attachments[0]["actions"][3]["options"][0]["text"] = label.into();
+            api.props.insert("attachments".into(), attachments);
+            let post = listed(&api);
+            probe.update_in(cx, |probe, window, cx| {
+                probe.menus.sync(&[post], window, cx, |probe, choice, _| {
+                    probe.chosen.borrow_mut().push(choice)
+                });
+                let state = probe.menus.get(&"p1".into(), &"where".into());
+                state.expect("a state for the menu").clone()
+            })
+        };
+        let first = sync("k1", "EU", cx);
+        let same = sync("k2", "EU", cx);
+        assert!(first == same, "the pick stays");
+        same.update(cx, |_, cx| cx.emit(SelectEvent::Change(Some("eu".into()))));
+        assert_eq!(chosen.borrow()[0].cookie.as_ref(), "k2");
+        assert!(sync("k2", "Europe", cx) != same, "the new name shows");
     }
 }

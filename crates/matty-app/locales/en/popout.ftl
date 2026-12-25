@@ -88,6 +88,15 @@ notice-reminder-at = { $day ->
     [tomorrow] Reminder set for tomorrow at { $time }
    *[other] Reminder set for { $date } at { $time }
 }
+# The system has no file picker to show, as on a Linux desktop without a
+# file chooser portal.
+notice-no-file-picker = Your system couldn't open its file picker.
+# The notice after scheduling a message.
+notice-scheduled-at = { $day ->
+    [today] Message scheduled for today at { $time }
+    [tomorrow] Message scheduled for tomorrow at { $time }
+   *[other] Message scheduled for { $date } at { $time }
+}
 # The notification when Do not disturb or quiet hours end (#1509).
 paused-summary-title = While notifications were paused
 away-summary-title = While you were away
