@@ -13,8 +13,9 @@ pub enum InviteLink {
 
 /// Reads a pasted invite link, such as
 /// `https://chat.example.com/signup_user_complete/?id=…`, against the
-/// shown server's address. A bare invite id is taken as it is.
-pub fn invite_link(text: &str, server: &str) -> InviteLink {
+/// shown server's address and its `SiteURL`, which it makes such links with.
+/// A bare invite id is taken as it is.
+pub fn invite_link(text: &str, server: &str, site_url: Option<&str>) -> InviteLink {
     let text = text.trim();
     let bare = |id: &str| !id.is_empty() && id.chars().all(|c| c.is_ascii_alphanumeric());
     if bare(text) {
@@ -35,11 +36,14 @@ pub fn invite_link(text: &str, server: &str) -> InviteLink {
                 .map_or(host.clone(), |port| format!("{host}:{port}")),
         )
     };
-    let server = url::Url::parse(server).ok().as_ref().and_then(place);
     let host = place(&link).unwrap_or_default();
-    match server {
-        Some(server) if !host.eq_ignore_ascii_case(&server) => InviteLink::OtherServer(host),
-        _ => InviteLink::Invite(id.into_owned()),
+    let of = |address: &str| url::Url::parse(address).ok().as_ref().and_then(place);
+    let is_link = |address: String| address.eq_ignore_ascii_case(&host);
+    let is_here = of(server).is_none_or(is_link) || site_url.and_then(of).is_some_and(is_link);
+    if is_here {
+        InviteLink::Invite(id.into_owned())
+    } else {
+        InviteLink::OtherServer(host)
     }
 }
 
@@ -81,27 +85,29 @@ mod tests {
         assert_eq!(
             invite_link(
                 "https://chat.example.com/signup_user_complete/?id=abc123XYZ",
-                server
+                server,
+                None
             ),
             InviteLink::Invite("abc123XYZ".into())
         );
         assert_eq!(
-            invite_link("  abc123  ", server),
+            invite_link("  abc123  ", server, None),
             InviteLink::Invite("abc123".into()),
             "a bare invite id works too"
         );
         assert_eq!(
             invite_link(
                 "https://other.example.org/signup_user_complete/?id=abc",
-                server
+                server,
+                None
             ),
             InviteLink::OtherServer("other.example.org".into())
         );
         assert_eq!(
-            invite_link("https://chat.example.com/town-square", server),
+            invite_link("https://chat.example.com/town-square", server, None),
             InviteLink::Invalid
         );
-        assert_eq!(invite_link("not a link", server), InviteLink::Invalid);
+        assert_eq!(invite_link("not a link", server, None), InviteLink::Invalid);
     }
 
     #[test]
@@ -109,23 +115,38 @@ mod tests {
         let id = |host: &str| format!("{host}/signup_user_complete/?id=abc123");
         let here = "https://chat.example.com:8443";
         assert_eq!(
-            invite_link(&id("https://chat.example.com:9443"), here),
+            invite_link(&id("https://chat.example.com:9443"), here, None),
             InviteLink::OtherServer("chat.example.com:9443".into())
         );
         assert_eq!(
-            invite_link(&id("https://chat.example.com"), here),
+            invite_link(&id("https://chat.example.com"), here, None),
             InviteLink::OtherServer("chat.example.com".into())
         );
         assert_eq!(
-            invite_link(&id(here), here),
+            invite_link(&id(here), here, None),
             InviteLink::Invite("abc123".into())
         );
         // The usual port, written out or not, and with or without https.
         for link in ["https://chat.example.com:443", "http://chat.example.com"] {
             assert_eq!(
-                invite_link(&id(link), "https://chat.example.com"),
+                invite_link(&id(link), "https://chat.example.com", None),
                 InviteLink::Invite("abc123".into())
             );
         }
+    }
+
+    #[test]
+    fn a_link_made_with_the_site_url_is_for_this_server() {
+        let link = "https://chat.lan/signup_user_complete/?id=abc123";
+        let (here, site) = ("http://chat.lan:8065", Some("https://chat.lan"));
+        assert_eq!(
+            invite_link(link, here, site),
+            InviteLink::Invite("abc123".into())
+        );
+        let other = "https://chat.lan:9000/signup_user_complete/?id=abc123";
+        assert_eq!(
+            invite_link(other, here, site),
+            InviteLink::OtherServer("chat.lan:9000".into())
+        );
     }
 }

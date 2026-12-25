@@ -846,6 +846,8 @@ void main() {
     await tester.pumpAndSettle();
     await tester.longPress(find.byTooltip('Send'));
     await tester.pumpAndSettle();
+    await tester.ensureVisible(find.textContaining('Tomorrow'));
+    await tester.pumpAndSettle();
     await tester.tap(find.textContaining('Tomorrow'));
     await waitFor(tester, () => core.scheduled.length == 1);
     expect(core.scheduled.single.priority, const SendPriority(level: .important, ack: false));

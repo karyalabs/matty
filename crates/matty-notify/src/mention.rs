@@ -185,15 +185,22 @@ pub fn keywords(username: &str, props: &HashMap<String, String>, list: KeywordLi
 }
 
 /// The words in what was typed, separated by commas, once each: blanks and
-/// repeats, ignoring case, are left out.
+/// repeats in any case are left out.
 pub fn typed_words(typed: &str) -> Vec<String> {
-    let mut words: Vec<String> = Vec::new();
+    let mut words = Vec::new();
+    add_words(&mut words, typed);
+    words
+}
+
+/// Adds the words `typed` holds, separated by commas, to `words`; blanks
+/// and repeats in any case are left out.
+pub fn add_words(words: &mut Vec<String>, typed: &str) {
     for word in typed.split(',').map(str::trim) {
-        if !word.is_empty() && !words.iter().any(|kept| kept.eq_ignore_ascii_case(word)) {
+        let same = |kept: &String| kept.to_lowercase() == word.to_lowercase();
+        if !word.is_empty() && !words.iter().any(same) {
             words.push(word.to_owned());
         }
     }
-    words
 }
 
 /// `props` with the keywords typed in Preferences added to `list`. Typing

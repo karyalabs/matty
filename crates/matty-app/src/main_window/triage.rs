@@ -258,15 +258,34 @@ impl MainWindow {
     }
 
     /// The nearest other team on the rail, in `step`'s direction and
-    /// wrapping round, with an unread channel.
+    /// wrapping round, with an unread the walk can open.
     fn unread_team(&self, step: Step, cx: &gpui_kit::App) -> Option<SharedString> {
         let current = self.current_team(cx);
         let rail = self.teams_model.read(cx);
         next_unread_team(
-            rail.teams().iter().map(|team| (&team.id, team.unread)),
+            rail.teams().iter().map(|team| {
+                let unread = team.unread && !self.only_hidden_unread(&team.id, cx);
+                (&team.id, unread)
+            }),
             current.as_ref(),
             step,
         )
+    }
+
+    /// Whether every unread channel of `team` is one the sidebar hides
+    /// (#1676), so the walk would open nothing there. `false` when none is
+    /// unread: the team's unread threads mark it too.
+    fn only_hidden_unread(&self, team: &str, cx: &gpui_kit::App) -> bool {
+        let Some(live) = &self.live else {
+            return false;
+        };
+        let sidebar = self.sidebar.read(cx);
+        let rows = live.team_rows(team);
+        let mut unread = rows
+            .iter()
+            .filter(|row| row.unread && !row.muted)
+            .peekable();
+        unread.peek().is_some() && unread.all(|row| sidebar.out_of_sight(row))
     }
 }
 
@@ -338,6 +357,41 @@ mod tests {
                 }
             })
             .unwrap();
+    }
+
+    /// A team whose only unread channel the user hid has nothing to open:
+    /// the walk and the button at the end of a channel go past it.
+    #[gpui_kit::test]
+    fn the_walk_passes_a_team_with_only_hidden_unreads(cx: &mut gpui_kit::TestAppContext) {
+        use crate::live::tests::{change, channel, section, team};
+        let unread = |id: &str| matty_sync::TeamWithUnreads {
+            has_unreads: true,
+            ..team(id)
+        };
+        let sidebar = |id: &str, row| change::sidebar(id, [section("c", vec![row])]);
+        let first = [
+            matty_sync::ChangeSet::Unreads {
+                teams: [team("t1"), unread("t2"), unread("t3")].into(),
+            },
+            sidebar("t1", channel("town", "O", 0, 0)),
+            sidebar("t2", channel("noise", "O", 1, 0)),
+            sidebar("t3", channel("design", "O", 1, 0)),
+        ];
+        let (view, _sender, _, cx) =
+            crate::main_window::switch_tests::launch_over(None, &first, cx);
+        view.update_in(cx, |main, window, cx| {
+            main.open_channel("town".into(), window, cx);
+            let key = crate::user_notes::hidden_key("noise");
+            crate::user_notes::set(&key, crate::user_notes::HIDDEN, cx);
+        });
+        cx.run_until_parked();
+        view.update_in(cx, |main, window, cx| {
+            let offer = main.next_unread_offer(cx).map(|next| next.name);
+            assert_eq!(offer.as_deref(), Some("Team t3"));
+            main.step_unread(Step::Next, window, cx);
+            assert_eq!(main.current_team(cx).as_deref(), Some("t3"));
+            assert_eq!(main.selected_channel.as_deref(), Some("design"));
+        });
     }
 
     #[test]

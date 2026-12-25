@@ -8,6 +8,7 @@
 //! mirrored here too, so they apply before sync connects (#156, #157).
 
 #[cfg(not(target_family = "wasm"))]
+pub use matty_notify::add_words;
 use std::sync::{Arc, Mutex};
 use std::{
     io,
@@ -867,6 +868,9 @@ settings! {
     /// While on Do not disturb, the first direct message from each
     /// person gets one automatic answer (#2041).
     dnd_reply: bool;
+    /// Words that let a direct message or a mention of the user notify
+    /// during Do not disturb and quiet hours (#2047).
+    urgent_words: Vec<String>;
     /// Asks before a message that looks like it holds a key or token
     /// goes (#1504).
     secret_check: bool = true;
@@ -2082,6 +2086,13 @@ pub fn note_mentions(text: &str, cx: &mut gpui_kit::App) {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn typed_words_split_at_commas_without_repeats() {
+        let mut words = vec!["Urgent".to_owned()];
+        add_words(&mut words, " urgent, prod is down,, ÉTÉ, été ");
+        assert_eq!(words, ["Urgent", "prod is down", "ÉTÉ"]);
+    }
 
     /// A path for a settings file, gone with the folder returned.
     fn settings_file() -> (tempfile::TempDir, PathBuf) {

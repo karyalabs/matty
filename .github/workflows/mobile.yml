@@ -1,9 +1,10 @@
 name: Mobile
 
-# The phone app's Dart side (docs/mobile.md): the generated bridge code is up
-# to date, formatting, lints, and its tests over the real Rust library, and
-# signing in to a real server. The Rust side is a workspace crate, so check.yml
-# covers the rest of it.
+# The phone app's Dart side (docs/mobile.md). A pull request only checks that
+# the generated bridge code is up to date, formatting and lints. Both apps are
+# built after a merge. The app's tests, and signing in to a real server, run
+# only when someone starts this workflow by hand. The Rust side is a workspace
+# crate, so check.yml covers the rest of it.
 
 on:
   pull_request:
@@ -29,17 +30,18 @@ env:
   FLUTTER_VERSION: 3.50.4
 
 jobs:
-  # Two machines, since each half builds the Rust library its own way.
+  # Each half has its own machine, since it builds the Rust library its own way.
   mobile:
     runs-on: ubuntu-latest
     timeout-minutes: 30
     strategy:
       fail-fast: false
       matrix:
-        check: [lint, test]
+        check: ${{ fromJSON(github.event_name == 'workflow_dispatch' && '["lint", "test"]' || '["lint"]') }}
     steps:
       - uses: actions/checkout@v4
-      - name: Flutter
+      - &flutter
+        name: Flutter
         run: |
           git clone --quiet --depth 1 --branch "$FLUTTER_VERSION" \
             https://github.com/flutter/flutter.git "$RUNNER_TEMP/flutter"
@@ -47,6 +49,8 @@ jobs:
       - uses: Swatinem/rust-cache@v2
         with:
           shared-key: mobile-${{ matrix.check }}
+          # Where apps/mobile/hook/build.dart has Cargo build.
+          workspaces: . -> apps/mobile/.dart_tool/rust
           save-if: ${{ github.ref == 'refs/heads/master' }}
       # The bridge generator and cargo-expand take over two minutes to build.
       # rust-cache clears everything in target/ that is not the workspace's.
@@ -64,8 +68,47 @@ jobs:
           key: ${{ steps.tools.outputs.cache-primary-key }}
       - run: scripts/mobile check ${{ matrix.check }}
 
+  # Builds the two apps, unsigned, after a merge. GitHub's Macs are often short,
+  # and the job is given up when none is free in about 15 minutes. It is not a
+  # required check, and it stays off our own Mac, which the required one needs.
+  build:
+    name: build (${{ matrix.app }})
+    if: github.event_name != 'pull_request'
+    runs-on: ${{ matrix.machine }}
+    timeout-minutes: 40
+    strategy:
+      fail-fast: false
+      matrix:
+        include:
+          - app: android
+            machine: ubuntu-latest
+          - app: iphone
+            machine: macos-26
+    steps:
+      - uses: actions/checkout@v4
+      - *flutter
+      # The machine has other NDKs and points ANDROID_NDK_HOME at an older one,
+      # which would compile the Rust side. Use the one Flutter asks for, as on
+      # a developer's computer.
+      - name: Android NDK
+        if: matrix.app == 'android'
+        run: |
+          version=$(sed -n 's/.*val ndkVersion.*"\(.*\)"/\1/p' \
+            "$RUNNER_TEMP/flutter/packages/flutter_tools/gradle/src/main/kotlin/FlutterExtension.kt")
+          "$ANDROID_HOME/cmdline-tools/latest/bin/sdkmanager" "ndk;$version" >/dev/null
+          echo "ANDROID_NDK_HOME=$ANDROID_HOME/ndk/$version" >> "$GITHUB_ENV"
+      - uses: Swatinem/rust-cache@v2
+        with:
+          shared-key: mobile-build-${{ matrix.app }}
+          workspaces: . -> apps/mobile/.dart_tool/rust
+          save-if: ${{ github.ref == 'refs/heads/master' }}
+      # Gradle's downloads are not cached: they are 4 GB unpacked, and would push the
+      # other workflows' caches out of the 10 GB GitHub keeps.
+      - run: scripts/mobile build ${{ matrix.app }}
+
   # Signs in to a real server, reads a channel and writes in it.
   server:
+    if: github.event_name == 'workflow_dispatch'
     runs-on: ubuntu-latest
     timeout-minutes: 20
     env:

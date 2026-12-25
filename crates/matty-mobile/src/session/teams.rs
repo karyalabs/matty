@@ -24,6 +24,8 @@ pub(super) struct TeamRules {
     known: bool,
     /// People can be invited by email.
     emails: bool,
+    /// The address the admin set, which the server's own links start with.
+    site_url: Option<String>,
     /// The teams, by id, whose people come from a directory.
     synced: HashSet<String>,
 }
@@ -33,6 +35,7 @@ impl TeamRules {
         self.known = true;
         self.primary.clone_from(&server.primary_team);
         self.emails = server.email_invitations;
+        self.site_url.clone_from(&server.site_url);
     }
 
     pub(super) fn know_teams(&mut self, teams: &[TeamWithUnreads]) {
@@ -43,8 +46,11 @@ impl TeamRules {
 
 impl Session {
     pub fn join_by_link(&self, link: &str) -> Option<String> {
-        let server = lock(&self.state).server.clone();
-        match invites::invite_link(link, &server) {
+        let link = {
+            let state = lock(&self.state);
+            invites::invite_link(link, &state.server, state.team_rules.site_url.as_deref())
+        };
+        match link {
             InviteLink::Invite(invite_id) => {
                 self.send(Request::JoinTeamByInvite { invite_id });
                 None

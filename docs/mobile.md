@@ -119,7 +119,8 @@ exception.
 
 **You never build Rust yourself.** Flutter runs `apps/mobile/hook/build.dart`
 before each build. It compiles `crates/matty-mobile` for the phone and puts the
-library in the app. There is no CocoaPods or Gradle setup for it.
+library in the app. There is no CocoaPods or Gradle setup for it. What it
+compiled is in `apps/mobile/.dart_tool/rust`, which `flutter clean` deletes.
 
 **Android checks certificates in Java,** which Rust calls through
 `rustls-platform-verifier`. Its Kotlin half comes from the maintainers' own
@@ -170,7 +171,7 @@ To show who is online, for example:
 2. In `session.rs`, handle the engine's change for it in `State::apply`, and
    fill the field in where the row is made. `matty_sync::ChangeSet` lists
    everything the engine reports.
-3. Add a test in `src/tests.rs`, and run `cargo test -p matty-mobile`.
+3. Run `cargo test -p matty-mobile`.
 4. Run `scripts/mobile bridge`. `channel.online` now exists in Dart.
 
 For something the user does, add a function to `api/actions.rs` that sends one
@@ -207,13 +208,22 @@ Rules:
 
 ## Checks
 
-`Check` runs the Rust side's lints and tests with every other crate's. The
-`Mobile` workflow runs `scripts/mobile check` when a pull request touches the
-app or its bridge: the generated code is up to date, formatting, `flutter
-analyze`, and `flutter test` over the real Rust library. The tests run on a
-machine of their own, beside the rest. It also signs in to a
-real Mattermost server, reads a channel, writes in it and changes the user's
-status and name (`a_real_server` in `src/tests/signing_in.rs`).
+`Check` runs the Rust side's lints and tests with every other crate's. On a
+pull request that touches the app or its bridge, the `Mobile` workflow runs
+`scripts/mobile check lint`: the generated code is up to date, formatting and
+`flutter analyze`. The app needs no new tests for now (Arya's decision, 25
+December 2026): try a change on the simulator instead. The ones it has, over
+the real Rust library, run when someone starts the workflow by hand. That also
+signs in to a real Mattermost server, reads a channel, writes in it and changes
+the user's status and name (`a_real_server` in `src/tests/signing_in.rs`).
+
+After a merge the same workflow builds both apps, each on a machine of its own:
+`scripts/mobile build android` on Linux and `scripts/mobile build iphone` on a
+Mac. Run the same commands to see on your computer what CI sees. They make
+debug builds, the iPhone's for the simulator: that compiles all the code and
+every plugin quickly and needs no signing. They do not open the app, and do
+not cover what only a release does, such as shrinking the Android app or
+signing.
 
 ## Later
 

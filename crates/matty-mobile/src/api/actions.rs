@@ -248,7 +248,7 @@ pub fn add_bookmark_file(
         display_name: name.trim().to_owned(),
         emoji,
         file_name,
-        bytes,
+        bytes: bytes.into(),
     }));
     true
 }
