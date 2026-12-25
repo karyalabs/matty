@@ -4,6 +4,7 @@
 use serde::{Deserialize, Serialize};
 
 use super::commands::CommandRow;
+use super::details::{Detail, OwnDetail};
 use super::groups::GroupRow;
 use super::integrations::{CardAction, Choice, Form, FormProblem};
 use super::sections::SectionSort;
@@ -427,6 +428,18 @@ pub enum CoreEvent {
         /// Its link, which works without signing in.
         link: String,
     },
+    /// What an admin added to someone's profile.
+    Details {
+        /// Whose it is.
+        user_id: String,
+        /// What it says, in the admin's order.
+        rows: Vec<Detail>,
+    },
+    /// What an admin added to the user's own profile.
+    OwnDetails {
+        /// All of it, in the admin's order.
+        rows: Vec<OwnDetail>,
+    },
     /// The server's terms of service, which the user has to accept before
     /// going on, or nothing once they did.
     Terms {
@@ -510,6 +523,8 @@ pub struct Me {
     pub has_tokens: bool,
     /// The server makes links to files that work without signing in.
     pub has_public_links: bool,
+    /// Profiles have details an admin added.
+    pub has_details: bool,
     /// The server lets apps act for the people who allow it.
     pub has_apps: bool,
     /// What notifies them.

@@ -1,5 +1,5 @@
 //! What Dart sees: signing in to an [`account`], [`actions`] it can call, what
-//! the user can change about themselves ([`you`]), slash [`commands`], [`code`] in
+//! the user can change about themselves ([`you`]), the [`details`] an admin added to profiles, slash [`commands`], [`code`] in
 //! colors,
 //! [`suggestions`] while they type, [`attachments`], their own [`choices`], [`own_emoji`], what [`integrations`] ask,
 //! help with a [`search`] and the [`rows`] it draws.
@@ -10,6 +10,7 @@ pub mod attachments;
 pub mod choices;
 pub mod code;
 pub mod commands;
+pub mod details;
 pub mod groups;
 pub mod integrations;
 pub mod own_emoji;

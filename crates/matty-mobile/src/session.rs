@@ -51,6 +51,7 @@ use matty_sync::{
 use crate::account::{self, Account};
 use crate::api::choices::{Aside, Noted};
 use crate::api::commands::{CommandRow, SendStep};
+use crate::api::details;
 use crate::api::integrations::{Choice, ChoiceSource, Filled, FormProblem};
 use crate::api::rows::{
     AccessToken, Acknowledgements, ActivityKind, ActivityRow, AdminNote, AuthorizedApp,
@@ -2137,6 +2138,7 @@ impl State {
                     self.me.has_statuses = server.custom_statuses;
                     self.me.has_apps = server.oauth_apps;
                     self.me.has_public_links = server.public_links;
+                    self.me.has_details = server.profile_attributes;
                     self.moves = server.move_threads.clone();
                     self.site = server
                         .site_name
@@ -2507,6 +2509,17 @@ impl State {
                         .map(|team| (team.id.clone(), team.name.clone()))
                         .collect(),
                 }),
+                ChangeSet::ProfileAttributes {
+                    user_id,
+                    attributes,
+                } => events.push(CoreEvent::Details {
+                    user_id,
+                    rows: attributes.iter().map(details::detail).collect(),
+                }),
+                ChangeSet::OwnProfileAttributes { fields, values } => {
+                    let rows = details::own_details(&fields, &values);
+                    events.push(CoreEvent::OwnDetails { rows });
+                }
                 ChangeSet::FileLink { file_id, link } => {
                     events.push(CoreEvent::PublicLink { file_id, link });
                 }
@@ -3680,6 +3693,7 @@ impl State {
             status: user.custom_status().as_ref().and_then(status_line),
             has_statuses: self.me.has_statuses,
             has_public_links: self.me.has_public_links,
+            has_details: self.me.has_details,
             has_apps: self.me.has_apps,
             can_schedule: self.me.can_schedule,
             can_prioritize: self.me.can_prioritize,

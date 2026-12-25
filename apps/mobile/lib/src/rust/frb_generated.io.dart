@@ -9,6 +9,7 @@ import 'api/attachments.dart';
 import 'api/choices.dart';
 import 'api/code.dart';
 import 'api/commands.dart';
+import 'api/details.dart';
 import 'api/groups.dart';
 import 'api/integrations.dart';
 import 'api/own_emoji.dart';
@@ -315,6 +316,15 @@ abstract class RustLibApiImplPlatform extends BaseApiImpl<RustLibWire> {
   Day dco_decode_day(dynamic raw);
 
   @protected
+  Detail dco_decode_detail(dynamic raw);
+
+  @protected
+  DetailChange dco_decode_detail_change(dynamic raw);
+
+  @protected
+  DetailInput dco_decode_detail_input(dynamic raw);
+
+  @protected
   Device dco_decode_device(dynamic raw);
 
   @protected
@@ -462,6 +472,12 @@ abstract class RustLibApiImplPlatform extends BaseApiImpl<RustLibWire> {
   List<CommandRow> dco_decode_list_command_row(dynamic raw);
 
   @protected
+  List<Detail> dco_decode_list_detail(dynamic raw);
+
+  @protected
+  List<DetailChange> dco_decode_list_detail_change(dynamic raw);
+
+  @protected
   List<Device> dco_decode_list_device(dynamic raw);
 
   @protected
@@ -508,6 +524,9 @@ abstract class RustLibApiImplPlatform extends BaseApiImpl<RustLibWire> {
 
   @protected
   List<OpenChannel> dco_decode_list_open_channel(dynamic raw);
+
+  @protected
+  List<OwnDetail> dco_decode_list_own_detail(dynamic raw);
 
   @protected
   List<OwnEmoji> dco_decode_list_own_emoji(dynamic raw);
@@ -716,10 +735,16 @@ abstract class RustLibApiImplPlatform extends BaseApiImpl<RustLibWire> {
   Webhook? dco_decode_opt_box_autoadd_webhook(dynamic raw);
 
   @protected
+  List<String>? dco_decode_opt_list_String(dynamic raw);
+
+  @protected
   List<CodePiece>? dco_decode_opt_list_code_piece(dynamic raw);
 
   @protected
   Uint8List? dco_decode_opt_list_prim_u_8_strict(dynamic raw);
+
+  @protected
+  OwnDetail dco_decode_own_detail(dynamic raw);
 
   @protected
   OwnEmoji dco_decode_own_emoji(dynamic raw);
@@ -1165,6 +1190,15 @@ abstract class RustLibApiImplPlatform extends BaseApiImpl<RustLibWire> {
   Day sse_decode_day(SseDeserializer deserializer);
 
   @protected
+  Detail sse_decode_detail(SseDeserializer deserializer);
+
+  @protected
+  DetailChange sse_decode_detail_change(SseDeserializer deserializer);
+
+  @protected
+  DetailInput sse_decode_detail_input(SseDeserializer deserializer);
+
+  @protected
   Device sse_decode_device(SseDeserializer deserializer);
 
   @protected
@@ -1318,6 +1352,14 @@ abstract class RustLibApiImplPlatform extends BaseApiImpl<RustLibWire> {
   List<CommandRow> sse_decode_list_command_row(SseDeserializer deserializer);
 
   @protected
+  List<Detail> sse_decode_list_detail(SseDeserializer deserializer);
+
+  @protected
+  List<DetailChange> sse_decode_list_detail_change(
+    SseDeserializer deserializer,
+  );
+
+  @protected
   List<Device> sse_decode_list_device(SseDeserializer deserializer);
 
   @protected
@@ -1366,6 +1408,9 @@ abstract class RustLibApiImplPlatform extends BaseApiImpl<RustLibWire> {
 
   @protected
   List<OpenChannel> sse_decode_list_open_channel(SseDeserializer deserializer);
+
+  @protected
+  List<OwnDetail> sse_decode_list_own_detail(SseDeserializer deserializer);
 
   @protected
   List<OwnEmoji> sse_decode_list_own_emoji(SseDeserializer deserializer);
@@ -1616,10 +1661,16 @@ abstract class RustLibApiImplPlatform extends BaseApiImpl<RustLibWire> {
   Webhook? sse_decode_opt_box_autoadd_webhook(SseDeserializer deserializer);
 
   @protected
+  List<String>? sse_decode_opt_list_String(SseDeserializer deserializer);
+
+  @protected
   List<CodePiece>? sse_decode_opt_list_code_piece(SseDeserializer deserializer);
 
   @protected
   Uint8List? sse_decode_opt_list_prim_u_8_strict(SseDeserializer deserializer);
+
+  @protected
+  OwnDetail sse_decode_own_detail(SseDeserializer deserializer);
 
   @protected
   OwnEmoji sse_decode_own_emoji(SseDeserializer deserializer);
@@ -2165,6 +2216,15 @@ abstract class RustLibApiImplPlatform extends BaseApiImpl<RustLibWire> {
   void sse_encode_day(Day self, SseSerializer serializer);
 
   @protected
+  void sse_encode_detail(Detail self, SseSerializer serializer);
+
+  @protected
+  void sse_encode_detail_change(DetailChange self, SseSerializer serializer);
+
+  @protected
+  void sse_encode_detail_input(DetailInput self, SseSerializer serializer);
+
+  @protected
   void sse_encode_device(Device self, SseSerializer serializer);
 
   @protected
@@ -2342,6 +2402,15 @@ abstract class RustLibApiImplPlatform extends BaseApiImpl<RustLibWire> {
   );
 
   @protected
+  void sse_encode_list_detail(List<Detail> self, SseSerializer serializer);
+
+  @protected
+  void sse_encode_list_detail_change(
+    List<DetailChange> self,
+    SseSerializer serializer,
+  );
+
+  @protected
   void sse_encode_list_device(List<Device> self, SseSerializer serializer);
 
   @protected
@@ -2416,6 +2485,12 @@ abstract class RustLibApiImplPlatform extends BaseApiImpl<RustLibWire> {
   @protected
   void sse_encode_list_open_channel(
     List<OpenChannel> self,
+    SseSerializer serializer,
+  );
+
+  @protected
+  void sse_encode_list_own_detail(
+    List<OwnDetail> self,
     SseSerializer serializer,
   );
 
@@ -2750,6 +2825,9 @@ abstract class RustLibApiImplPlatform extends BaseApiImpl<RustLibWire> {
   );
 
   @protected
+  void sse_encode_opt_list_String(List<String>? self, SseSerializer serializer);
+
+  @protected
   void sse_encode_opt_list_code_piece(
     List<CodePiece>? self,
     SseSerializer serializer,
@@ -2760,6 +2838,9 @@ abstract class RustLibApiImplPlatform extends BaseApiImpl<RustLibWire> {
     Uint8List? self,
     SseSerializer serializer,
   );
+
+  @protected
+  void sse_encode_own_detail(OwnDetail self, SseSerializer serializer);
 
   @protected
   void sse_encode_own_emoji(OwnEmoji self, SseSerializer serializer);
