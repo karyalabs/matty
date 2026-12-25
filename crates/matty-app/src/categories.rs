@@ -73,6 +73,11 @@ impl CategoryDialogs {
         }
     }
 
+    /// Whether either dialog is open.
+    pub fn is_open(&self) -> bool {
+        self.name.is_open() || self.delete.is_open()
+    }
+
     /// "Create new category", from the sidebar's plus menu or a row's
     /// "Move to" menu (then the row's channel moves into it).
     pub fn create(

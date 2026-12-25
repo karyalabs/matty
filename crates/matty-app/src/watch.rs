@@ -10,7 +10,7 @@ use std::collections::{BTreeMap, HashMap};
 use std::sync::Arc;
 
 use matty_api::ServerCapabilities;
-use matty_api::models::{Status, User};
+use matty_api::models::{Preference, Status, User};
 use matty_api::ws::ConnectionState as Socket;
 use matty_sync::{ChangeSet, Connection, SidebarSection, SyncHandle, TeamWithUnreads};
 
@@ -91,6 +91,17 @@ impl ServerWatch {
             ChangeSet::Config(config) => Some(&**config),
             _ => None,
         })
+    }
+
+    /// The user's preferences on this server, once it said them.
+    pub fn account_preferences(&self) -> &[Preference] {
+        self.said
+            .values()
+            .find_map(|change| match change {
+                ChangeSet::AccountPreferences(preferences) => Some(&**preferences),
+                _ => None,
+            })
+            .unwrap_or_default()
     }
 
     /// The engine, for a window to show the server over.
