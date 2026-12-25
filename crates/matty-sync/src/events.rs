@@ -161,8 +161,11 @@ pub(crate) fn apply(
         WsEvent::EphemeralMessage(post) => {
             dirty.direct.push(ChangeSet::Ephemeral(Arc::from(post)));
         }
-        WsEvent::OpenDialog(dialog) => {
-            dirty.direct.push(ChangeSet::OpenDialog(Arc::from(dialog)));
+        WsEvent::OpenDialog(mut request) => {
+            if !crate::apps::is_app_dialog(&request.url) {
+                crate::apps::keep_out(&mut request.dialog);
+                dirty.direct.push(ChangeSet::OpenDialog(Arc::from(request)));
+            }
         }
         WsEvent::ReactionAdded(reaction) => {
             dirty.direct.push(ChangeSet::ReactionChanged {

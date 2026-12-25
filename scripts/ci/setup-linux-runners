@@ -127,6 +127,6 @@ EOF
 
 echo
 echo "Done: $count runners labelled self-hosted, Linux, X64, $labels."
-echo "Now set the repository variable MATTY_LINUX_RUNNER to"
+echo "Now set the organization variable KARYA_LINUX_RUNNER to"
 echo '  ["self-hosted","Linux","X64","matty"]'
-echo "at $repo_url/settings/variables/actions"
+echo "at https://github.com/organizations/karyalabs/settings/variables/actions"

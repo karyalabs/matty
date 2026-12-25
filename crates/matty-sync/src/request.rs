@@ -787,6 +787,9 @@ pub enum Request {
     /// `cancelled` set and no values, that the user closed it (#211);
     /// [`ChangeSet::DialogSubmitted`] or a failure answers.
     SubmitDialog {
+        /// The app's own number for the form, echoed in the answer: two forms
+        /// can share a callback id.
+        number: u64,
         /// The dialog's integration URL.
         url: String,
         /// The dialog's callback id.
@@ -1052,10 +1055,8 @@ impl Request {
             | Self::FileLink { file_id: id }
             | Self::RevokeSession { session_id: id }
             | Self::DeauthorizeApp { client_id: id }
-            | Self::DeleteEmoji { emoji_id: id }
-            | Self::SubmitDialog {
-                callback_id: id, ..
-            } => id.clone(),
+            | Self::DeleteEmoji { emoji_id: id } => id.clone(),
+            Self::SubmitDialog { number, .. } => number.to_string(),
             Self::AddEmoji { name, .. }
             | Self::CreateTeam { name, .. }
             | Self::CreateChannel { name, .. } => name.clone(),
@@ -1474,12 +1475,13 @@ impl Request {
                 selected_option,
                 cookie,
             } => {
-                client
+                let trigger_id = client
                     .do_post_action(&post_id, &action_id, selected_option.as_deref(), &cookie)
                     .await?;
                 Some(Loaded::change(ChangeSet::PostActionDone {
                     post_id,
                     action_id,
+                    trigger_id,
                 }))
             }
             Self::SuggestCommands {
@@ -1528,6 +1530,7 @@ impl Request {
                 }))
             }
             Self::SubmitDialog {
+                number,
                 url,
                 callback_id,
                 state,
@@ -1555,11 +1558,15 @@ impl Request {
                 };
                 // A dialog showing an App's form goes back to the App (#226).
                 if crate::apps::is_app_dialog(&submit.url) {
-                    let changes = crate::apps::submitted(client, &submit).await;
+                    let changes = crate::apps::submitted(client, number, &submit).await;
                     return Ok(Some(Loaded::Changes(changes)));
                 }
-                let answer = client.submit_dialog(&submit).await?;
+                let mut answer = client.submit_dialog(&submit).await?;
+                if let Some(form) = &mut answer.form {
+                    crate::apps::keep_out(form);
+                }
                 Some(Loaded::change(ChangeSet::DialogSubmitted {
+                    number,
                     callback_id: submit.callback_id,
                     cancelled: submit.cancelled,
                     answer,

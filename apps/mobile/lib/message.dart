@@ -105,7 +105,7 @@ class const Message(
                         ),
                       ),
                     for (final file in post.files) AttachedFile(file),
-                    for (final card in post.cards) IntegrationCard(card),
+                    for (final card in post.cards) IntegrationCard(card, post: post),
                     if (post.preview case final preview?) LinkPreview(preview),
                     if (post.failed case final reason?)
                       Row(
@@ -120,6 +120,17 @@ class const Message(
                           TextButton(
                             onPressed: () => rust.retryMessage(postId: post.id),
                             child: const Text('Try again'),
+                          ),
+                        ],
+                      ),
+                    if (post.private)
+                      Row(
+                        spacing: 8,
+                        children: [
+                          Expanded(child: Text('Only visible to you', style: quiet)),
+                          TextButton(
+                            onPressed: () => Core.read(context).dismiss(post.id),
+                            child: const Text('Dismiss'),
                           ),
                         ],
                       ),
@@ -494,7 +505,7 @@ Future<void> showMessageMenu(
   sheetAnimationStyle: MediaQuery.reduceMotionOf(screen) ? .noAnimation : null,
   builder: (context) {
     final colors = ColorScheme.of(context);
-    final sent = !post.sending && post.failed == null;
+    final sent = !post.sending && post.failed == null && !post.private;
     void close(VoidCallback then) {
       Navigator.pop(context);
       then();
@@ -582,6 +593,8 @@ Future<void> showMessageMenu(
                   post.pinned ? 'Unpin from channel' : 'Pin to channel',
                   () => rust.setPinned(postId: post.id, pinned: !post.pinned),
                 ),
+              if (post.private)
+                (LucideIcons.x, 'Dismiss', () => Core.read(screen).dismiss(post.id)),
               if (post.canDelete) (LucideIcons.trash2, 'Delete message', onDelete),
             ])
               SheetAction(icon, label, danger: act == onDelete, onTap: () => close(act)),
