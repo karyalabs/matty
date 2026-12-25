@@ -4455,6 +4455,10 @@ impl ChannelView {
             self.mention_hops.clear();
             self.mention_hops_for = None;
             crate::apps::forget(cx.entity_id(), cx);
+            self.apps = crate::apps::ChannelApps {
+                channel_id: model.as_ref().map(|m| m.id.clone()).unwrap_or_default(),
+                ..Default::default()
+            };
             if let Some((bookmarks, apps)) = model
                 .as_ref()
                 .and_then(|model| crate::preview::bookmarks(&model.id))
@@ -5045,7 +5049,7 @@ impl ChannelView {
         cx: &mut Context<Self>,
     ) {
         let newer = self.history.loading_newer && !self.history.loading;
-        self.history = History {
+        let history = History {
             at_start,
             at_end,
             loading: false,
@@ -5053,10 +5057,14 @@ impl ChannelView {
             failed: failed && !newer,
             failed_newer: failed && newer,
         };
+        let changed = std::mem::replace(&mut self.history, history) != history;
         let last = self.rows.len();
         // After the jump pill, sync's latest posts arrive as a patch that
         // swaps every row, so the scroll goes to the end here.
         let to_end = at_end && std::mem::take(&mut self.open_at_end);
+        if !changed && !to_end {
+            return;
+        }
         self.list.update(cx, |list, cx| {
             list.remeasure_items(0..1, cx);
             list.remeasure_items(last.saturating_sub(1)..last, cx);
@@ -5663,6 +5671,28 @@ impl ChannelView {
     }
 
     pub fn set_details(&mut self, details: crate::live::Details, cx: &mut Context<Self>) {
+        // Each answer from the server as a channel opens brings the details
+        // again, mostly as they are, or with new counts: those show in the
+        // header alone, so the messages are not drawn again for them.
+        let Some(model) = self.model.as_deref() else {
+            return;
+        };
+        let rows_changed = model.header != details.header
+            || model.purpose != details.purpose
+            || model.created != details.created
+            || model.rights != details.rights
+            || model.delete_others != details.delete_others
+            || self.apps != details.apps;
+        let changed = rows_changed
+            || model.members != details.members
+            || model.pinned != details.pinned
+            || model.files != details.files
+            || model.guests != details.guests
+            || model.timezones != details.timezones
+            || self.bookmarks.read(cx).model() != details.bookmarks.as_ref();
+        if !changed {
+            return;
+        }
         if let Some(model) = self.model_mut() {
             model.header = details.header;
             model.purpose = details.purpose;
@@ -5684,7 +5714,11 @@ impl ChannelView {
             if menu_changed {
                 self.rebuild_header_menu(cx);
             }
-            self.notify_posts(cx);
+            if rows_changed {
+                self.notify_posts(cx);
+            } else {
+                cx.notify();
+            }
         }
     }
 

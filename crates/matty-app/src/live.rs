@@ -6782,7 +6782,7 @@ pub(crate) mod tests {
             ChangeSet::Roles(roles.into())
         }
 
-        pub(super) fn stats(channel_id: &str, members: i64, pinned: i64) -> ChangeSet {
+        pub(crate) fn stats(channel_id: &str, members: i64, pinned: i64) -> ChangeSet {
             ChangeSet::Stats(Arc::new(ChannelStats {
                 channel_id: channel_id.into(),
                 member_count: members,
