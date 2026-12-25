@@ -418,15 +418,21 @@ fn wire__crate__api__suggestions__ask_before_sending_impl(
             let mut deserializer =
                 flutter_rust_bridge::for_generated::SseDeserializer::new(message);
             let api_channel_id = <String>::sse_decode(&mut deserializer);
+            let api_root_id = <String>::sse_decode(&mut deserializer);
             let api_text = <String>::sse_decode(&mut deserializer);
             let api_priority =
                 <Option<crate::api::rows::SendPriority>>::sse_decode(&mut deserializer);
+            let api_files = <i32>::sse_decode(&mut deserializer);
+            let api_later = <bool>::sse_decode(&mut deserializer);
             deserializer.end();
             transform_result_sse::<_, ()>((move || {
                 let output_ok = Ok::<_, ()>(crate::api::suggestions::ask_before_sending(
                     api_channel_id,
+                    api_root_id,
                     api_text,
                     api_priority,
+                    api_files,
+                    api_later,
                 ))?;
                 std::result::Result::Ok(output_ok)
             })())
@@ -9275,6 +9281,18 @@ impl SseDecode for crate::api::rows::CoreEvent {
     }
 }
 
+impl SseDecode for crate::api::suggestions::Correction {
+    // Codec=Sse (Serialization based), see doc to use other codecs
+    fn sse_decode(deserializer: &mut flutter_rust_bridge::for_generated::SseDeserializer) -> Self {
+        let mut var_action = <String>::sse_decode(deserializer);
+        let mut var_text = <String>::sse_decode(deserializer);
+        return crate::api::suggestions::Correction {
+            action: var_action,
+            text: var_text,
+        };
+    }
+}
+
 impl SseDecode for crate::api::integrations::Day {
     // Codec=Sse (Serialization based), see doc to use other codecs
     fn sse_decode(deserializer: &mut flutter_rust_bridge::for_generated::SseDeserializer) -> Self {
@@ -10321,6 +10339,20 @@ impl SseDecode for Vec<u8> {
     }
 }
 
+impl SseDecode for Vec<crate::api::suggestions::Question> {
+    // Codec=Sse (Serialization based), see doc to use other codecs
+    fn sse_decode(deserializer: &mut flutter_rust_bridge::for_generated::SseDeserializer) -> Self {
+        let mut len_ = <i32>::sse_decode(deserializer);
+        let mut ans_ = Vec::with_capacity(len_ as usize);
+        for idx_ in 0..len_ {
+            ans_.push(<crate::api::suggestions::Question>::sse_decode(
+                deserializer,
+            ));
+        }
+        return ans_;
+    }
+}
+
 impl SseDecode for Vec<crate::api::rows::ReactionChip> {
     // Codec=Sse (Serialization based), see doc to use other codecs
     fn sse_decode(deserializer: &mut flutter_rust_bridge::for_generated::SseDeserializer) -> Self {
@@ -10798,6 +10830,19 @@ impl SseDecode for Option<crate::api::rows::ColorTag> {
     }
 }
 
+impl SseDecode for Option<crate::api::suggestions::Correction> {
+    // Codec=Sse (Serialization based), see doc to use other codecs
+    fn sse_decode(deserializer: &mut flutter_rust_bridge::for_generated::SseDeserializer) -> Self {
+        if (<bool>::sse_decode(deserializer)) {
+            return Some(<crate::api::suggestions::Correction>::sse_decode(
+                deserializer,
+            ));
+        } else {
+            return None;
+        }
+    }
+}
+
 impl SseDecode for Option<crate::api::integrations::Day> {
     // Codec=Sse (Serialization based), see doc to use other codecs
     fn sse_decode(deserializer: &mut flutter_rust_bridge::for_generated::SseDeserializer) -> Self {
@@ -10970,19 +11015,6 @@ impl SseDecode for Option<crate::api::rows::Priority> {
     fn sse_decode(deserializer: &mut flutter_rust_bridge::for_generated::SseDeserializer) -> Self {
         if (<bool>::sse_decode(deserializer)) {
             return Some(<crate::api::rows::Priority>::sse_decode(deserializer));
-        } else {
-            return None;
-        }
-    }
-}
-
-impl SseDecode for Option<crate::api::suggestions::Question> {
-    // Codec=Sse (Serialization based), see doc to use other codecs
-    fn sse_decode(deserializer: &mut flutter_rust_bridge::for_generated::SseDeserializer) -> Self {
-        if (<bool>::sse_decode(deserializer)) {
-            return Some(<crate::api::suggestions::Question>::sse_decode(
-                deserializer,
-            ));
         } else {
             return None;
         }
@@ -11354,11 +11386,14 @@ impl SseDecode for crate::api::suggestions::Question {
     fn sse_decode(deserializer: &mut flutter_rust_bridge::for_generated::SseDeserializer) -> Self {
         let mut var_title = <String>::sse_decode(deserializer);
         let mut var_text = <String>::sse_decode(deserializer);
-        let mut var_canSend = <bool>::sse_decode(deserializer);
+        let mut var_send = <Option<String>>::sse_decode(deserializer);
+        let mut var_instead =
+            <Option<crate::api::suggestions::Correction>>::sse_decode(deserializer);
         return crate::api::suggestions::Question {
             title: var_title,
             text: var_text,
-            can_send: var_canSend,
+            send: var_send,
+            instead: var_instead,
         };
     }
 }
@@ -13387,6 +13422,27 @@ impl flutter_rust_bridge::IntoIntoDart<crate::api::rows::CoreEvent>
     }
 }
 // Codec=Dco (DartCObject based), see doc to use other codecs
+impl flutter_rust_bridge::IntoDart for crate::api::suggestions::Correction {
+    fn into_dart(self) -> flutter_rust_bridge::for_generated::DartAbi {
+        [
+            self.action.into_into_dart().into_dart(),
+            self.text.into_into_dart().into_dart(),
+        ]
+        .into_dart()
+    }
+}
+impl flutter_rust_bridge::for_generated::IntoDartExceptPrimitive
+    for crate::api::suggestions::Correction
+{
+}
+impl flutter_rust_bridge::IntoIntoDart<crate::api::suggestions::Correction>
+    for crate::api::suggestions::Correction
+{
+    fn into_into_dart(self) -> crate::api::suggestions::Correction {
+        self
+    }
+}
+// Codec=Dco (DartCObject based), see doc to use other codecs
 impl flutter_rust_bridge::IntoDart for crate::api::integrations::Day {
     fn into_dart(self) -> flutter_rust_bridge::for_generated::DartAbi {
         [
@@ -14673,7 +14729,8 @@ impl flutter_rust_bridge::IntoDart for crate::api::suggestions::Question {
         [
             self.title.into_into_dart().into_dart(),
             self.text.into_into_dart().into_dart(),
-            self.can_send.into_into_dart().into_dart(),
+            self.send.into_into_dart().into_dart(),
+            self.instead.into_into_dart().into_dart(),
         ]
         .into_dart()
     }
@@ -16248,6 +16305,14 @@ impl SseEncode for crate::api::rows::CoreEvent {
     }
 }
 
+impl SseEncode for crate::api::suggestions::Correction {
+    // Codec=Sse (Serialization based), see doc to use other codecs
+    fn sse_encode(self, serializer: &mut flutter_rust_bridge::for_generated::SseSerializer) {
+        <String>::sse_encode(self.action, serializer);
+        <String>::sse_encode(self.text, serializer);
+    }
+}
+
 impl SseEncode for crate::api::integrations::Day {
     // Codec=Sse (Serialization based), see doc to use other codecs
     fn sse_encode(self, serializer: &mut flutter_rust_bridge::for_generated::SseSerializer) {
@@ -17072,6 +17137,16 @@ impl SseEncode for Vec<u8> {
     }
 }
 
+impl SseEncode for Vec<crate::api::suggestions::Question> {
+    // Codec=Sse (Serialization based), see doc to use other codecs
+    fn sse_encode(self, serializer: &mut flutter_rust_bridge::for_generated::SseSerializer) {
+        <i32>::sse_encode(self.len() as _, serializer);
+        for item in self {
+            <crate::api::suggestions::Question>::sse_encode(item, serializer);
+        }
+    }
+}
+
 impl SseEncode for Vec<crate::api::rows::ReactionChip> {
     // Codec=Sse (Serialization based), see doc to use other codecs
     fn sse_encode(self, serializer: &mut flutter_rust_bridge::for_generated::SseSerializer) {
@@ -17480,6 +17555,16 @@ impl SseEncode for Option<crate::api::rows::ColorTag> {
     }
 }
 
+impl SseEncode for Option<crate::api::suggestions::Correction> {
+    // Codec=Sse (Serialization based), see doc to use other codecs
+    fn sse_encode(self, serializer: &mut flutter_rust_bridge::for_generated::SseSerializer) {
+        <bool>::sse_encode(self.is_some(), serializer);
+        if let Some(value) = self {
+            <crate::api::suggestions::Correction>::sse_encode(value, serializer);
+        }
+    }
+}
+
 impl SseEncode for Option<crate::api::integrations::Day> {
     // Codec=Sse (Serialization based), see doc to use other codecs
     fn sse_encode(self, serializer: &mut flutter_rust_bridge::for_generated::SseSerializer) {
@@ -17636,16 +17721,6 @@ impl SseEncode for Option<crate::api::rows::Priority> {
         <bool>::sse_encode(self.is_some(), serializer);
         if let Some(value) = self {
             <crate::api::rows::Priority>::sse_encode(value, serializer);
-        }
-    }
-}
-
-impl SseEncode for Option<crate::api::suggestions::Question> {
-    // Codec=Sse (Serialization based), see doc to use other codecs
-    fn sse_encode(self, serializer: &mut flutter_rust_bridge::for_generated::SseSerializer) {
-        <bool>::sse_encode(self.is_some(), serializer);
-        if let Some(value) = self {
-            <crate::api::suggestions::Question>::sse_encode(value, serializer);
         }
     }
 }
@@ -17937,7 +18012,8 @@ impl SseEncode for crate::api::suggestions::Question {
     fn sse_encode(self, serializer: &mut flutter_rust_bridge::for_generated::SseSerializer) {
         <String>::sse_encode(self.title, serializer);
         <String>::sse_encode(self.text, serializer);
-        <bool>::sse_encode(self.can_send, serializer);
+        <Option<String>>::sse_encode(self.send, serializer);
+        <Option<crate::api::suggestions::Correction>>::sse_encode(self.instead, serializer);
     }
 }
 

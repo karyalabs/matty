@@ -118,6 +118,9 @@ abstract class RustLibApiImplPlatform extends BaseApiImpl<RustLibWire> {
   ColorTag dco_decode_box_autoadd_color_tag(dynamic raw);
 
   @protected
+  Correction dco_decode_box_autoadd_correction(dynamic raw);
+
+  @protected
   Day dco_decode_box_autoadd_day(dynamic raw);
 
   @protected
@@ -188,9 +191,6 @@ abstract class RustLibApiImplPlatform extends BaseApiImpl<RustLibWire> {
 
   @protected
   Profile dco_decode_box_autoadd_profile(dynamic raw);
-
-  @protected
-  Question dco_decode_box_autoadd_question(dynamic raw);
 
   @protected
   ReplyTo dco_decode_box_autoadd_reply_to(dynamic raw);
@@ -284,6 +284,9 @@ abstract class RustLibApiImplPlatform extends BaseApiImpl<RustLibWire> {
 
   @protected
   CoreEvent dco_decode_core_event(dynamic raw);
+
+  @protected
+  Correction dco_decode_correction(dynamic raw);
 
   @protected
   Day dco_decode_day(dynamic raw);
@@ -496,6 +499,9 @@ abstract class RustLibApiImplPlatform extends BaseApiImpl<RustLibWire> {
   Uint8List dco_decode_list_prim_u_8_strict(dynamic raw);
 
   @protected
+  List<Question> dco_decode_list_question(dynamic raw);
+
+  @protected
   List<ReactionChip> dco_decode_list_reaction_chip(dynamic raw);
 
   @protected
@@ -591,6 +597,9 @@ abstract class RustLibApiImplPlatform extends BaseApiImpl<RustLibWire> {
   ColorTag? dco_decode_opt_box_autoadd_color_tag(dynamic raw);
 
   @protected
+  Correction? dco_decode_opt_box_autoadd_correction(dynamic raw);
+
+  @protected
   Day? dco_decode_opt_box_autoadd_day(dynamic raw);
 
   @protected
@@ -637,9 +646,6 @@ abstract class RustLibApiImplPlatform extends BaseApiImpl<RustLibWire> {
 
   @protected
   Priority? dco_decode_opt_box_autoadd_priority(dynamic raw);
-
-  @protected
-  Question? dco_decode_opt_box_autoadd_question(dynamic raw);
 
   @protected
   ReplyTo? dco_decode_opt_box_autoadd_reply_to(dynamic raw);
@@ -893,6 +899,9 @@ abstract class RustLibApiImplPlatform extends BaseApiImpl<RustLibWire> {
   ColorTag sse_decode_box_autoadd_color_tag(SseDeserializer deserializer);
 
   @protected
+  Correction sse_decode_box_autoadd_correction(SseDeserializer deserializer);
+
+  @protected
   Day sse_decode_box_autoadd_day(SseDeserializer deserializer);
 
   @protected
@@ -971,9 +980,6 @@ abstract class RustLibApiImplPlatform extends BaseApiImpl<RustLibWire> {
 
   @protected
   Profile sse_decode_box_autoadd_profile(SseDeserializer deserializer);
-
-  @protected
-  Question sse_decode_box_autoadd_question(SseDeserializer deserializer);
 
   @protected
   ReplyTo sse_decode_box_autoadd_reply_to(SseDeserializer deserializer);
@@ -1069,6 +1075,9 @@ abstract class RustLibApiImplPlatform extends BaseApiImpl<RustLibWire> {
 
   @protected
   CoreEvent sse_decode_core_event(SseDeserializer deserializer);
+
+  @protected
+  Correction sse_decode_correction(SseDeserializer deserializer);
 
   @protected
   Day sse_decode_day(SseDeserializer deserializer);
@@ -1289,6 +1298,9 @@ abstract class RustLibApiImplPlatform extends BaseApiImpl<RustLibWire> {
   Uint8List sse_decode_list_prim_u_8_strict(SseDeserializer deserializer);
 
   @protected
+  List<Question> sse_decode_list_question(SseDeserializer deserializer);
+
+  @protected
   List<ReactionChip> sse_decode_list_reaction_chip(
     SseDeserializer deserializer,
   );
@@ -1400,6 +1412,11 @@ abstract class RustLibApiImplPlatform extends BaseApiImpl<RustLibWire> {
   ColorTag? sse_decode_opt_box_autoadd_color_tag(SseDeserializer deserializer);
 
   @protected
+  Correction? sse_decode_opt_box_autoadd_correction(
+    SseDeserializer deserializer,
+  );
+
+  @protected
   Day? sse_decode_opt_box_autoadd_day(SseDeserializer deserializer);
 
   @protected
@@ -1458,9 +1475,6 @@ abstract class RustLibApiImplPlatform extends BaseApiImpl<RustLibWire> {
 
   @protected
   Priority? sse_decode_opt_box_autoadd_priority(SseDeserializer deserializer);
-
-  @protected
-  Question? sse_decode_opt_box_autoadd_question(SseDeserializer deserializer);
 
   @protected
   ReplyTo? sse_decode_opt_box_autoadd_reply_to(SseDeserializer deserializer);
@@ -1748,6 +1762,12 @@ abstract class RustLibApiImplPlatform extends BaseApiImpl<RustLibWire> {
   );
 
   @protected
+  void sse_encode_box_autoadd_correction(
+    Correction self,
+    SseSerializer serializer,
+  );
+
+  @protected
   void sse_encode_box_autoadd_day(Day self, SseSerializer serializer);
 
   @protected
@@ -1860,9 +1880,6 @@ abstract class RustLibApiImplPlatform extends BaseApiImpl<RustLibWire> {
 
   @protected
   void sse_encode_box_autoadd_profile(Profile self, SseSerializer serializer);
-
-  @protected
-  void sse_encode_box_autoadd_question(Question self, SseSerializer serializer);
 
   @protected
   void sse_encode_box_autoadd_reply_to(ReplyTo self, SseSerializer serializer);
@@ -1980,6 +1997,9 @@ abstract class RustLibApiImplPlatform extends BaseApiImpl<RustLibWire> {
 
   @protected
   void sse_encode_core_event(CoreEvent self, SseSerializer serializer);
+
+  @protected
+  void sse_encode_correction(Correction self, SseSerializer serializer);
 
   @protected
   void sse_encode_day(Day self, SseSerializer serializer);
@@ -2255,6 +2275,9 @@ abstract class RustLibApiImplPlatform extends BaseApiImpl<RustLibWire> {
   );
 
   @protected
+  void sse_encode_list_question(List<Question> self, SseSerializer serializer);
+
+  @protected
   void sse_encode_list_reaction_chip(
     List<ReactionChip> self,
     SseSerializer serializer,
@@ -2390,6 +2413,12 @@ abstract class RustLibApiImplPlatform extends BaseApiImpl<RustLibWire> {
   );
 
   @protected
+  void sse_encode_opt_box_autoadd_correction(
+    Correction? self,
+    SseSerializer serializer,
+  );
+
+  @protected
   void sse_encode_opt_box_autoadd_day(Day? self, SseSerializer serializer);
 
   @protected
@@ -2479,12 +2508,6 @@ abstract class RustLibApiImplPlatform extends BaseApiImpl<RustLibWire> {
   @protected
   void sse_encode_opt_box_autoadd_priority(
     Priority? self,
-    SseSerializer serializer,
-  );
-
-  @protected
-  void sse_encode_opt_box_autoadd_question(
-    Question? self,
     SseSerializer serializer,
   );
 

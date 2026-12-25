@@ -11,7 +11,7 @@ import 'package:freezed_annotation/freezed_annotation.dart' hide protected;
 import 'rows.dart';
 part 'suggestions.freezed.dart';
 
-// These function are ignored because they are on traits that is not defined in current crate (put an empty `#[frb]` on it to unignore): `assert_fields_are_eq`, `assert_fields_are_eq`, `assert_fields_are_eq`, `assert_fields_are_eq`, `assert_fields_are_eq`, `clone`, `clone`, `clone`, `clone`, `clone`, `eq`, `eq`, `eq`, `eq`, `eq`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`
+// These function are ignored because they are on traits that is not defined in current crate (put an empty `#[frb]` on it to unignore): `assert_fields_are_eq`, `assert_fields_are_eq`, `assert_fields_are_eq`, `assert_fields_are_eq`, `assert_fields_are_eq`, `assert_fields_are_eq`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `eq`, `eq`, `eq`, `eq`, `eq`, `eq`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`
 
 /// What goes with the word at the end of `before`, the text up to the cursor
 /// in a box of a channel or of the thread `root_id` there.
@@ -36,21 +36,51 @@ Halves complete({
   value: value,
 );
 
-/// The question to ask before `text` is sent to a channel marked as `priority`
-/// says, when it notifies many people or more than once.
-Question? askBeforeSending({
+/// The questions to ask before `text` is sent to a channel, or to the thread
+/// `root_id` there, marked as `priority` says and with that many `files`: when
+/// something in it looks like a slip, or it notifies many people. A message to
+/// send `later` goes without the ones about now.
+List<Question> askBeforeSending({
   required String channelId,
+  required String rootId,
   required String text,
   SendPriority? priority,
+  required int files,
+  required bool later,
 }) => RustLib.instance.api.crateApiSuggestionsAskBeforeSending(
   channelId: channelId,
+  rootId: rootId,
   text: text,
   priority: priority,
+  files: files,
+  later: later,
 );
 
 /// How often, in minutes, an urgent message can notify until it is
 /// acknowledged, when the user may send one that does.
 int? notifiesEvery() => RustLib.instance.api.crateApiSuggestionsNotifiesEvery();
+
+/// A message put right.
+class Correction {
+  /// What the button says.
+  final String action;
+
+  /// The message.
+  final String text;
+
+  const Correction({required this.action, required this.text});
+
+  @override
+  int get hashCode => action.hashCode ^ text.hashCode;
+
+  @override
+  bool operator ==(Object other) =>
+      identical(this, other) ||
+      other is Correction &&
+          runtimeType == other.runtimeType &&
+          action == other.action &&
+          text == other.text;
+}
 
 /// The text of a box on both sides of the cursor.
 class Halves {
@@ -82,18 +112,23 @@ class Question {
   /// What it means.
   final String text;
 
-  /// The message can go when the user says yes. Otherwise this says what to
-  /// change in it first.
-  final bool canSend;
+  /// What says yes, and sends it. Without one this says what to change in
+  /// the message first.
+  final String? send;
+
+  /// What to put right first, and what says so.
+  final Correction? instead;
 
   const Question({
     required this.title,
     required this.text,
-    required this.canSend,
+    this.send,
+    this.instead,
   });
 
   @override
-  int get hashCode => title.hashCode ^ text.hashCode ^ canSend.hashCode;
+  int get hashCode =>
+      title.hashCode ^ text.hashCode ^ send.hashCode ^ instead.hashCode;
 
   @override
   bool operator ==(Object other) =>
@@ -102,7 +137,8 @@ class Question {
           runtimeType == other.runtimeType &&
           title == other.title &&
           text == other.text &&
-          canSend == other.canSend;
+          send == other.send &&
+          instead == other.instead;
 }
 
 /// The suggestions for a word.

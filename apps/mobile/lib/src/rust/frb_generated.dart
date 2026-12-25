@@ -138,10 +138,13 @@ abstract class RustLibApi extends BaseApi {
     required List<String> accounts,
   });
 
-  Question? crateApiSuggestionsAskBeforeSending({
+  List<Question> crateApiSuggestionsAskBeforeSending({
     required String channelId,
+    required String rootId,
     required String text,
     SendPriority? priority,
+    required int files,
+    required bool later,
   });
 
   BookmarkProblem? crateApiActionsBookmarkProblem({
@@ -1304,26 +1307,32 @@ class RustLibApiImpl extends RustLibApiImplPlatform implements RustLibApi {
       const TaskConstMeta(debugName: "arrive", argNames: ["link", "accounts"]);
 
   @override
-  Question? crateApiSuggestionsAskBeforeSending({
+  List<Question> crateApiSuggestionsAskBeforeSending({
     required String channelId,
+    required String rootId,
     required String text,
     SendPriority? priority,
+    required int files,
+    required bool later,
   }) {
     return handler.executeSync(
       SyncTask(
         callFfi: () {
           final serializer = SseSerializer(generalizedFrbRustBinding);
           sse_encode_String(channelId, serializer);
+          sse_encode_String(rootId, serializer);
           sse_encode_String(text, serializer);
           sse_encode_opt_box_autoadd_send_priority(priority, serializer);
+          sse_encode_i_32(files, serializer);
+          sse_encode_bool(later, serializer);
           return pdeCallFfi(generalizedFrbRustBinding, serializer, funcId: 11)!;
         },
         codec: SseCodec(
-          decodeSuccessData: sse_decode_opt_box_autoadd_question,
+          decodeSuccessData: sse_decode_list_question,
           decodeErrorData: null,
         ),
         constMeta: kCrateApiSuggestionsAskBeforeSendingConstMeta,
-        argValues: [channelId, text, priority],
+        argValues: [channelId, rootId, text, priority, files, later],
         apiImpl: this,
       ),
     );
@@ -1332,7 +1341,7 @@ class RustLibApiImpl extends RustLibApiImplPlatform implements RustLibApi {
   TaskConstMeta get kCrateApiSuggestionsAskBeforeSendingConstMeta =>
       const TaskConstMeta(
         debugName: "ask_before_sending",
-        argNames: ["channelId", "text", "priority"],
+        argNames: ["channelId", "rootId", "text", "priority", "files", "later"],
       );
 
   @override
@@ -8469,6 +8478,12 @@ class RustLibApiImpl extends RustLibApiImplPlatform implements RustLibApi {
   }
 
   @protected
+  Correction dco_decode_box_autoadd_correction(dynamic raw) {
+    // Codec=Dco (DartCObject based), see doc to use other codecs
+    return dco_decode_correction(raw);
+  }
+
+  @protected
   Day dco_decode_box_autoadd_day(dynamic raw) {
     // Codec=Dco (DartCObject based), see doc to use other codecs
     return dco_decode_day(raw);
@@ -8610,12 +8625,6 @@ class RustLibApiImpl extends RustLibApiImplPlatform implements RustLibApi {
   Profile dco_decode_box_autoadd_profile(dynamic raw) {
     // Codec=Dco (DartCObject based), see doc to use other codecs
     return dco_decode_profile(raw);
-  }
-
-  @protected
-  Question dco_decode_box_autoadd_question(dynamic raw) {
-    // Codec=Dco (DartCObject based), see doc to use other codecs
-    return dco_decode_question(raw);
   }
 
   @protected
@@ -9193,6 +9202,18 @@ class RustLibApiImpl extends RustLibApiImplPlatform implements RustLibApi {
       default:
         throw Exception("unreachable");
     }
+  }
+
+  @protected
+  Correction dco_decode_correction(dynamic raw) {
+    // Codec=Dco (DartCObject based), see doc to use other codecs
+    final arr = raw as List<dynamic>;
+    if (arr.length != 2)
+      throw Exception('unexpected arr length: expect 2 but see ${arr.length}');
+    return Correction(
+      action: dco_decode_String(arr[0]),
+      text: dco_decode_String(arr[1]),
+    );
   }
 
   @protected
@@ -9886,6 +9907,12 @@ class RustLibApiImpl extends RustLibApiImplPlatform implements RustLibApi {
   }
 
   @protected
+  List<Question> dco_decode_list_question(dynamic raw) {
+    // Codec=Dco (DartCObject based), see doc to use other codecs
+    return (raw as List<dynamic>).map(dco_decode_question).toList();
+  }
+
+  @protected
   List<ReactionChip> dco_decode_list_reaction_chip(dynamic raw) {
     // Codec=Dco (DartCObject based), see doc to use other codecs
     return (raw as List<dynamic>).map(dco_decode_reaction_chip).toList();
@@ -10162,6 +10189,12 @@ class RustLibApiImpl extends RustLibApiImplPlatform implements RustLibApi {
   }
 
   @protected
+  Correction? dco_decode_opt_box_autoadd_correction(dynamic raw) {
+    // Codec=Dco (DartCObject based), see doc to use other codecs
+    return raw == null ? null : dco_decode_box_autoadd_correction(raw);
+  }
+
+  @protected
   Day? dco_decode_opt_box_autoadd_day(dynamic raw) {
     // Codec=Dco (DartCObject based), see doc to use other codecs
     return raw == null ? null : dco_decode_box_autoadd_day(raw);
@@ -10255,12 +10288,6 @@ class RustLibApiImpl extends RustLibApiImplPlatform implements RustLibApi {
   Priority? dco_decode_opt_box_autoadd_priority(dynamic raw) {
     // Codec=Dco (DartCObject based), see doc to use other codecs
     return raw == null ? null : dco_decode_box_autoadd_priority(raw);
-  }
-
-  @protected
-  Question? dco_decode_opt_box_autoadd_question(dynamic raw) {
-    // Codec=Dco (DartCObject based), see doc to use other codecs
-    return raw == null ? null : dco_decode_box_autoadd_question(raw);
   }
 
   @protected
@@ -10491,12 +10518,13 @@ class RustLibApiImpl extends RustLibApiImplPlatform implements RustLibApi {
   Question dco_decode_question(dynamic raw) {
     // Codec=Dco (DartCObject based), see doc to use other codecs
     final arr = raw as List<dynamic>;
-    if (arr.length != 3)
-      throw Exception('unexpected arr length: expect 3 but see ${arr.length}');
+    if (arr.length != 4)
+      throw Exception('unexpected arr length: expect 4 but see ${arr.length}');
     return Question(
       title: dco_decode_String(arr[0]),
       text: dco_decode_String(arr[1]),
-      canSend: dco_decode_bool(arr[2]),
+      send: dco_decode_opt_String(arr[2]),
+      instead: dco_decode_opt_box_autoadd_correction(arr[3]),
     );
   }
 
@@ -11286,6 +11314,12 @@ class RustLibApiImpl extends RustLibApiImplPlatform implements RustLibApi {
   }
 
   @protected
+  Correction sse_decode_box_autoadd_correction(SseDeserializer deserializer) {
+    // Codec=Sse (Serialization based), see doc to use other codecs
+    return (sse_decode_correction(deserializer));
+  }
+
+  @protected
   Day sse_decode_box_autoadd_day(SseDeserializer deserializer) {
     // Codec=Sse (Serialization based), see doc to use other codecs
     return (sse_decode_day(deserializer));
@@ -11439,12 +11473,6 @@ class RustLibApiImpl extends RustLibApiImplPlatform implements RustLibApi {
   Profile sse_decode_box_autoadd_profile(SseDeserializer deserializer) {
     // Codec=Sse (Serialization based), see doc to use other codecs
     return (sse_decode_profile(deserializer));
-  }
-
-  @protected
-  Question sse_decode_box_autoadd_question(SseDeserializer deserializer) {
-    // Codec=Sse (Serialization based), see doc to use other codecs
-    return (sse_decode_question(deserializer));
   }
 
   @protected
@@ -12116,6 +12144,14 @@ class RustLibApiImpl extends RustLibApiImplPlatform implements RustLibApi {
       default:
         throw UnimplementedError('');
     }
+  }
+
+  @protected
+  Correction sse_decode_correction(SseDeserializer deserializer) {
+    // Codec=Sse (Serialization based), see doc to use other codecs
+    var var_action = sse_decode_String(deserializer);
+    var var_text = sse_decode_String(deserializer);
+    return Correction(action: var_action, text: var_text);
   }
 
   @protected
@@ -13023,6 +13059,18 @@ class RustLibApiImpl extends RustLibApiImplPlatform implements RustLibApi {
   }
 
   @protected
+  List<Question> sse_decode_list_question(SseDeserializer deserializer) {
+    // Codec=Sse (Serialization based), see doc to use other codecs
+
+    var len_ = sse_decode_i_32(deserializer);
+    var ans_ = <Question>[];
+    for (var idx_ = 0; idx_ < len_; ++idx_) {
+      ans_.add(sse_decode_question(deserializer));
+    }
+    return ans_;
+  }
+
+  @protected
   List<ReactionChip> sse_decode_list_reaction_chip(
     SseDeserializer deserializer,
   ) {
@@ -13449,6 +13497,19 @@ class RustLibApiImpl extends RustLibApiImplPlatform implements RustLibApi {
   }
 
   @protected
+  Correction? sse_decode_opt_box_autoadd_correction(
+    SseDeserializer deserializer,
+  ) {
+    // Codec=Sse (Serialization based), see doc to use other codecs
+
+    if (sse_decode_bool(deserializer)) {
+      return (sse_decode_box_autoadd_correction(deserializer));
+    } else {
+      return null;
+    }
+  }
+
+  @protected
   Day? sse_decode_opt_box_autoadd_day(SseDeserializer deserializer) {
     // Codec=Sse (Serialization based), see doc to use other codecs
 
@@ -13631,17 +13692,6 @@ class RustLibApiImpl extends RustLibApiImplPlatform implements RustLibApi {
 
     if (sse_decode_bool(deserializer)) {
       return (sse_decode_box_autoadd_priority(deserializer));
-    } else {
-      return null;
-    }
-  }
-
-  @protected
-  Question? sse_decode_opt_box_autoadd_question(SseDeserializer deserializer) {
-    // Codec=Sse (Serialization based), see doc to use other codecs
-
-    if (sse_decode_bool(deserializer)) {
-      return (sse_decode_box_autoadd_question(deserializer));
     } else {
       return null;
     }
@@ -13985,8 +14035,14 @@ class RustLibApiImpl extends RustLibApiImplPlatform implements RustLibApi {
     // Codec=Sse (Serialization based), see doc to use other codecs
     var var_title = sse_decode_String(deserializer);
     var var_text = sse_decode_String(deserializer);
-    var var_canSend = sse_decode_bool(deserializer);
-    return Question(title: var_title, text: var_text, canSend: var_canSend);
+    var var_send = sse_decode_opt_String(deserializer);
+    var var_instead = sse_decode_opt_box_autoadd_correction(deserializer);
+    return Question(
+      title: var_title,
+      text: var_text,
+      send: var_send,
+      instead: var_instead,
+    );
   }
 
   @protected
@@ -14785,6 +14841,15 @@ class RustLibApiImpl extends RustLibApiImplPlatform implements RustLibApi {
   }
 
   @protected
+  void sse_encode_box_autoadd_correction(
+    Correction self,
+    SseSerializer serializer,
+  ) {
+    // Codec=Sse (Serialization based), see doc to use other codecs
+    sse_encode_correction(self, serializer);
+  }
+
+  @protected
   void sse_encode_box_autoadd_day(Day self, SseSerializer serializer) {
     // Codec=Sse (Serialization based), see doc to use other codecs
     sse_encode_day(self, serializer);
@@ -14977,15 +15042,6 @@ class RustLibApiImpl extends RustLibApiImplPlatform implements RustLibApi {
   void sse_encode_box_autoadd_profile(Profile self, SseSerializer serializer) {
     // Codec=Sse (Serialization based), see doc to use other codecs
     sse_encode_profile(self, serializer);
-  }
-
-  @protected
-  void sse_encode_box_autoadd_question(
-    Question self,
-    SseSerializer serializer,
-  ) {
-    // Codec=Sse (Serialization based), see doc to use other codecs
-    sse_encode_question(self, serializer);
   }
 
   @protected
@@ -15579,6 +15635,13 @@ class RustLibApiImpl extends RustLibApiImplPlatform implements RustLibApi {
         sse_encode_String(fileId, serializer);
         sse_encode_box_autoadd_transfer(state, serializer);
     }
+  }
+
+  @protected
+  void sse_encode_correction(Correction self, SseSerializer serializer) {
+    // Codec=Sse (Serialization based), see doc to use other codecs
+    sse_encode_String(self.action, serializer);
+    sse_encode_String(self.text, serializer);
   }
 
   @protected
@@ -16348,6 +16411,15 @@ class RustLibApiImpl extends RustLibApiImplPlatform implements RustLibApi {
   }
 
   @protected
+  void sse_encode_list_question(List<Question> self, SseSerializer serializer) {
+    // Codec=Sse (Serialization based), see doc to use other codecs
+    sse_encode_i_32(self.length, serializer);
+    for (final item in self) {
+      sse_encode_question(item, serializer);
+    }
+  }
+
+  @protected
   void sse_encode_list_reaction_chip(
     List<ReactionChip> self,
     SseSerializer serializer,
@@ -16707,6 +16779,19 @@ class RustLibApiImpl extends RustLibApiImplPlatform implements RustLibApi {
   }
 
   @protected
+  void sse_encode_opt_box_autoadd_correction(
+    Correction? self,
+    SseSerializer serializer,
+  ) {
+    // Codec=Sse (Serialization based), see doc to use other codecs
+
+    sse_encode_bool(self != null, serializer);
+    if (self != null) {
+      sse_encode_box_autoadd_correction(self, serializer);
+    }
+  }
+
+  @protected
   void sse_encode_opt_box_autoadd_day(Day? self, SseSerializer serializer) {
     // Codec=Sse (Serialization based), see doc to use other codecs
 
@@ -16908,19 +16993,6 @@ class RustLibApiImpl extends RustLibApiImplPlatform implements RustLibApi {
     sse_encode_bool(self != null, serializer);
     if (self != null) {
       sse_encode_box_autoadd_priority(self, serializer);
-    }
-  }
-
-  @protected
-  void sse_encode_opt_box_autoadd_question(
-    Question? self,
-    SseSerializer serializer,
-  ) {
-    // Codec=Sse (Serialization based), see doc to use other codecs
-
-    sse_encode_bool(self != null, serializer);
-    if (self != null) {
-      sse_encode_box_autoadd_question(self, serializer);
     }
   }
 
@@ -17189,7 +17261,8 @@ class RustLibApiImpl extends RustLibApiImplPlatform implements RustLibApi {
     // Codec=Sse (Serialization based), see doc to use other codecs
     sse_encode_String(self.title, serializer);
     sse_encode_String(self.text, serializer);
-    sse_encode_bool(self.canSend, serializer);
+    sse_encode_opt_String(self.send, serializer);
+    sse_encode_opt_box_autoadd_correction(self.instead, serializer);
   }
 
   @protected

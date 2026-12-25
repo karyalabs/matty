@@ -72,9 +72,20 @@ pub struct Question {
     pub title: String,
     /// What it means.
     pub text: String,
-    /// The message can go when the user says yes. Otherwise this says what to
-    /// change in it first.
-    pub can_send: bool,
+    /// What says yes, and sends it. Without one this says what to change in
+    /// the message first.
+    pub send: Option<String>,
+    /// What to put right first, and what says so.
+    pub instead: Option<Correction>,
+}
+
+/// A message put right.
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub struct Correction {
+    /// What the button says.
+    pub action: String,
+    /// The message.
+    pub text: String,
 }
 
 /// What goes with the word at the end of `before`, the text up to the cursor
@@ -91,15 +102,20 @@ pub fn complete(before: String, after: String, value: String) -> Halves {
     Halves { before, after }
 }
 
-/// The question to ask before `text` is sent to a channel marked as `priority`
-/// says, when it notifies many people or more than once.
+/// The questions to ask before `text` is sent to a channel, or to the thread
+/// `root_id` there, marked as `priority` says and with that many `files`: when
+/// something in it looks like a slip, or it notifies many people. A message to
+/// send `later` goes without the ones about now.
 #[frb(sync)]
 pub fn ask_before_sending(
     channel_id: String,
+    root_id: String,
     text: String,
     priority: Option<SendPriority>,
-) -> Option<Question> {
-    session().ask_before_sending(&channel_id, &text, priority)
+    files: i32,
+    later: bool,
+) -> Vec<Question> {
+    session().ask_before_sending(&channel_id, &root_id, &text, priority, files, later)
 }
 
 /// How often, in minutes, an urgent message can notify until it is
