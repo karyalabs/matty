@@ -1,9 +1,9 @@
 name: Mobile
 
 # The phone app's Dart side (docs/mobile.md): the generated bridge code is up
-# to date, formatting, lints, and its tests over the real Rust library, and
-# signing in to a real server, and that both apps build. The Rust side is a
-# workspace crate, so check.yml covers the rest of it.
+# to date, formatting, lints, its tests over the real Rust library, signing in
+# to a real server, and that both apps build. The Rust side is a workspace
+# crate, so check.yml covers the rest of it.
 
 on:
   pull_request:
@@ -100,31 +100,9 @@ jobs:
           shared-key: mobile-build-${{ matrix.app }}
           workspaces: . -> apps/mobile/.dart_tool/rust
           save-if: ${{ github.ref == 'refs/heads/master' }}
-      - uses: actions/cache/restore@v4
-        if: matrix.app == 'android'
-        id: gradle
-        with:
-          path: |
-            ~/.gradle/caches
-            ~/.gradle/wrapper
-          key: mobile-gradle-${{ hashFiles('apps/mobile/pubspec.lock', 'apps/mobile/android/**/*.kts', 'apps/mobile/android/**/*.properties') }}
-          restore-keys: mobile-gradle-
+      # Gradle's downloads are not cached: they are 4 GB unpacked, and would push the
+      # other workflows' caches out of the 10 GB GitHub keeps.
       - run: scripts/mobile build ${{ matrix.app }}
-      - name: TEMPORARY what was built
-        run: |
-          cd apps/mobile
-          du -sh .dart_tool/rust .dart_tool/rust/*/* ~/.gradle/caches ~/.gradle/wrapper || true
-          ls .dart_tool/hooks_runner/matty || true
-          unzip -l build/app/outputs/flutter-apk/app-debug.apk | grep '\.so' || true
-          find build/ios/iphonesimulator/Runner.app/Frameworks -maxdepth 2 -type f -perm +111 -exec lipo -info {} \; || true
-          df -h . || true
-      - uses: actions/cache/save@v4
-        if: matrix.app == 'android' && github.ref == 'refs/heads/master' && steps.gradle.outputs.cache-hit != 'true'
-        with:
-          path: |
-            ~/.gradle/caches
-            ~/.gradle/wrapper
-          key: ${{ steps.gradle.outputs.cache-primary-key }}
 
   # Signs in to a real server, reads a channel and writes in it.
   server:
