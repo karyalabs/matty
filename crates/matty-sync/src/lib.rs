@@ -20,6 +20,7 @@ mod download;
 mod engine;
 pub mod ephemeral;
 mod events;
+pub mod forward;
 pub mod io;
 pub mod links;
 mod load;
@@ -39,7 +40,7 @@ mod wake;
 mod web;
 
 pub use apps::{AppAnswer, AppCommand, DIALOG_URL as APP_DIALOG_URL, DYNAMIC as APP_LOOKUP_SOURCE};
-pub use bookmarks::{BookmarkCommand, MAX_BOOKMARKS};
+pub use bookmarks::{BookmarkCommand, MAX_BOOKMARK_NAME, MAX_BOOKMARKS, bookmark_link};
 pub use bridge::{SyncHandle, spawn, spawn_at, spawn_demo};
 pub use change::{
     Arrived, ChangeSet, CommandError, Connection, DownloadState, ImageSize, Integrations,
