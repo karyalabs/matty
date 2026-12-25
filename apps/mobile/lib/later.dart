@@ -116,7 +116,7 @@ class const ScheduledList({super.key}) extends StatelessWidget {
           text: row.text,
           files: row.files,
           marks: switch (row.priority) {
-            SendPriority(:final level, :final ack) => PriorityTag(level, ack: ack),
+            final priority? => PriorityTag.of(priority),
             null => null,
           },
           onTap: () => _showActions(context, row),

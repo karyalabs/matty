@@ -877,11 +877,12 @@ class const PickerSheet({
 }
 
 /// Whether the user is sure about something that cannot be undone.
+/// Without an [action] there is only something to read.
 Future<bool> confirm(
   BuildContext context, {
   required String title,
   required String text,
-  required String action,
+  required String? action,
   bool danger = true,
 }) async =>
     await showAdaptiveDialog<bool>(
@@ -892,14 +893,18 @@ Future<bool> confirm(
         title: Text(title),
         content: Text(text),
         actions: [
-          TextButton(onPressed: () => Navigator.pop(context, false), child: const Text('Cancel')),
           TextButton(
-            style: danger
-                ? TextButton.styleFrom(foregroundColor: ColorScheme.of(context).error)
-                : null,
-            onPressed: () => Navigator.pop(context, true),
-            child: Text(action),
+            onPressed: () => Navigator.pop(context, false),
+            child: Text(action == null ? 'OK' : 'Cancel'),
           ),
+          if (action != null)
+            TextButton(
+              style: danger
+                  ? TextButton.styleFrom(foregroundColor: ColorScheme.of(context).error)
+                  : null,
+              onPressed: () => Navigator.pop(context, true),
+              child: Text(action),
+            ),
         ],
       ),
     ) ??

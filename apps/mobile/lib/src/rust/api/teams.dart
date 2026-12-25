@@ -7,6 +7,8 @@ import '../frb_generated.dart';
 
 import 'package:flutter_rust_bridge/flutter_rust_bridge_for_generated.dart';
 
+import 'rows.dart';
+
 // These function are ignored because they are on traits that is not defined in current crate (put an empty `#[frb]` on it to unignore): `assert_fields_are_eq`, `assert_fields_are_eq`, `clone`, `clone`, `eq`, `eq`, `fmt`, `fmt`
 
 /// Asks for a team's settings, which arrive as `CoreEvent::TeamAbout`.
@@ -134,14 +136,27 @@ Future<void> addToTeam({
 int countAddresses({required String text}) =>
     RustLib.instance.api.crateApiTeamsCountAddresses(text: text);
 
-/// Sends an invite to each address in a list. `CoreEvent::Invited` follows.
-Future<void> inviteByEmail({
+/// Sends an invite to each address in a list, for the account with the key
+/// `account`. With `guest_channels` they join as guests, who see only those,
+/// and `message` is in their email. `CoreEvent::Invited` follows. False when
+/// another account is open.
+bool inviteByEmail({
+  required String account,
   required String teamId,
   required String addresses,
+  required List<String> guestChannels,
+  required String message,
 }) => RustLib.instance.api.crateApiTeamsInviteByEmail(
+  account: account,
   teamId: teamId,
   addresses: addresses,
+  guestChannels: guestChannels,
+  message: message,
 );
+
+/// The channels of a team that a guest can be let into.
+List<ChannelRow> guestChannels({required String teamId}) =>
+    RustLib.instance.api.crateApiTeamsGuestChannels(teamId: teamId);
 
 /// Marks everything in the open team read: its channels, the direct messages,
 /// and the threads the user follows.

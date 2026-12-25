@@ -17,7 +17,7 @@ use std::sync::atomic::{AtomicBool, AtomicU32, Ordering};
 use std::sync::{Arc, Mutex, MutexGuard, PoisonError};
 use std::time::{Duration, Instant};
 
-use matty_api::capabilities::{SyncedProfile, service_name};
+use matty_api::capabilities::{Gates, SyncedProfile, service_name};
 use matty_api::models::{
     BookmarkKind, Channel, ChannelBookmark, ChannelMember, CommandResponse, CustomStatus, Draft,
     EmbedKind, FileInfo, FlagConfig, MessageAttachment, NameFormat, OpenDialogRequest, Post,
@@ -230,11 +230,21 @@ pub fn priority(chosen: Option<SendPriority>, root_id: &str) -> Option<PostPrior
     let chosen = chosen.filter(|_| root_id.is_empty())?;
     let session = current()?;
     let state = lock(&session.state);
-    allowed_priority(chosen, state.me.can_prioritize, state.me.can_ask_ack)
+    let Me {
+        can_prioritize,
+        can_ask_ack,
+        ..
+    } = state.me;
+    allowed_priority(chosen, can_prioritize, can_ask_ack, state.persists())
 }
 
 /// `None` for a message that is not marked at all.
-pub fn allowed_priority(chosen: SendPriority, labels: bool, acks: bool) -> Option<PostPriority> {
+pub fn allowed_priority(
+    chosen: SendPriority,
+    labels: bool,
+    acks: bool,
+    persistent: bool,
+) -> Option<PostPriority> {
     let priority = PostPriority {
         priority: match chosen.level {
             None => "",
@@ -243,7 +253,9 @@ pub fn allowed_priority(chosen: SendPriority, labels: bool, acks: bool) -> Optio
         }
         .to_owned(),
         requested_ack: chosen.ack && acks,
-        persistent_notifications: false,
+        persistent_notifications: chosen.persistent
+            && persistent
+            && chosen.level == Some(Priority::Urgent),
     };
     (labels && priority.is_set()).then_some(priority)
 }
@@ -392,7 +404,7 @@ fn open(
             commands: HashMap::new(),
             typed: HashMap::new(),
             other_channels: HashMap::new(),
-            asks_before_wide: false,
+            gates: Gates::default(),
             followed_link: None,
             reply_roots: HashMap::new(),
             begun: HashSet::new(),
@@ -1426,8 +1438,8 @@ struct State {
     /// Each team's public channels, by name and by name in web addresses, once
     /// the server has said.
     other_channels: HashMap<String, Option<Vec<(String, String)>>>,
-    /// The server wants a question before a message notifies many people.
-    asks_before_wide: bool,
+    /// What else the server offers.
+    gates: Gates,
     /// The link the user tapped, while the engine looks for what it names.
     followed_link: Option<FollowedLink>,
     /// The messages that replies in open channels answer and that are not
@@ -1991,7 +2003,7 @@ impl State {
                     self.me.can_schedule = server.scheduled_posts;
                     self.me.can_prioritize = server.gates.labels;
                     self.me.can_ask_ack = server.gates.acks;
-                    self.asks_before_wide = server.gates.confirm_channel_wide;
+                    self.gates = server.gates;
                     self.me.longest_message =
                         i32::try_from(server.max_post_size).unwrap_or(i32::MAX);
                     self.me.takes_files = server.file_attachments;
@@ -4086,6 +4098,16 @@ impl State {
         rows
     }
 
+    /// Whether the user may have a message notify again and again. Guests need
+    /// the server's leave of their own.
+    fn persists(&self) -> bool {
+        if self.roles.own.iter().any(|role| role == "system_guest") {
+            self.gates.persistent_guests
+        } else {
+            self.gates.persistent
+        }
+    }
+
     /// How a message is marked, as far as the server has that.
     fn marks(&self, priority: Option<&PostPriority>) -> SendPriority {
         let Some(priority) = priority.filter(|_| self.me.can_prioritize) else {
@@ -4098,6 +4120,9 @@ impl State {
                 _ => None,
             },
             ack: priority.requested_ack && self.me.can_ask_ack,
+            persistent: priority.persistent_notifications
+                && priority.is_urgent()
+                && self.persists(),
         }
     }
 

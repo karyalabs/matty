@@ -321,8 +321,7 @@ class const ActivityTile(final ActivityRow row, {super.key, final VoidCallback? 
                     if (row.due case final due? when !row.done) _Due(due),
                     if (row.pinnedAt != null) const _Mark(LucideIcons.pin, 'Pinned to top'),
                     if (row.autoReply) const AutoReplyTag(),
-                    if (row.priority case SendPriority(:final level, :final ack))
-                      PriorityTag(level, ack: ack),
+                    if (row.priority case final priority?) PriorityTag.of(priority),
                     if (row.spans.isEmpty)
                       Text('Attachment', style: text.bodyLarge)
                     else

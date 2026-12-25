@@ -12,7 +12,7 @@ use matty_sync::{Command, Picture, Request, TeamWithUnreads};
 
 use super::sections::is_unread;
 use super::{Session, State, lock};
-use crate::api::rows::{CoreEvent, TeamRights};
+use crate::api::rows::{ChannelRow, CoreEvent, TeamRights};
 use crate::api::teams::{JoinableTeam, TeamAbout};
 
 /// What the server says about its teams.
@@ -23,8 +23,9 @@ pub(super) struct TeamRules {
     primary: Option<String>,
     /// The server said what it allows.
     known: bool,
-    /// People can be invited by email.
+    /// People can be invited by email, and as guests.
     emails: bool,
+    guests: bool,
     /// The address the admin set, which the server's own links start with.
     site_url: Option<String>,
     /// The teams, by id, whose people come from a directory.
@@ -36,6 +37,7 @@ impl TeamRules {
         self.known = true;
         self.primary.clone_from(&server.primary_team);
         self.emails = server.gates.email_invites;
+        self.guests = server.gates.guest_invites;
         self.site_url.clone_from(&server.site_url);
     }
 
@@ -107,13 +109,36 @@ impl Session {
         });
     }
 
-    pub fn invite_by_email(&self, team_id: String, addresses: &str) {
+    /// Invites people as members, or as guests of `guest_channels` when there
+    /// are any.
+    pub fn invite_by_email(
+        &self,
+        team_id: String,
+        addresses: &str,
+        guest_channels: Vec<String>,
+        message: &str,
+    ) {
         self.send(Request::InviteByEmail {
             team_id,
             emails: email_list(addresses),
-            guest_channels: Vec::new(),
-            message: String::new(),
+            guest_channels,
+            message: message.trim().to_owned(),
         });
+    }
+
+    /// The channels of a team that a guest can be let into: the user's own, by
+    /// name.
+    pub fn guest_channels(&self, team_id: &str) -> Vec<ChannelRow> {
+        let mut state = lock(&self.state);
+        let sections = state.sidebars.get(team_id).cloned().unwrap_or_default();
+        let channels = sections.iter().flat_map(|section| &section.channels);
+        let mut rows: Vec<ChannelRow> = channels
+            .filter(|channel| matches!(channel.kind.as_str(), "O" | "P"))
+            .map(|channel| state.channel_row(channel))
+            .collect();
+        rows.sort_by_key(|row| (row.name.to_lowercase(), row.id.clone()));
+        rows.dedup_by(|a, b| a.id == b.id);
+        rows
     }
 
     /// Marks everything in the open team read: its channels, the direct
@@ -176,6 +201,7 @@ impl State {
             link: (open && !invite_id.is_empty())
                 .then(|| invites::link_for(&self.server, invite_id)),
             by_email: open && self.team_rules.emails,
+            guests: open && self.team_rules.emails && self.team_rules.guests,
             rows: self.people(users, false),
             team_id,
         }

@@ -3,8 +3,9 @@ import 'package:material_ui/material_ui.dart';
 
 import 'core.dart';
 import 'src/rust/api/rows.dart';
+import 'src/rust/api/suggestions.dart';
 
-const _standard = SendPriority(ack: false);
+const _standard = SendPriority(ack: false, persistent: false);
 
 String _name(Priority? level) => switch (level) {
   null => 'Standard',
@@ -13,8 +14,15 @@ String _name(Priority? level) => switch (level) {
 };
 
 /// How a message is marked, the same wherever it shows: ⚠ Urgent.
-class const PriorityTag(final Priority? level, {super.key, final bool ack = false})
-    extends StatelessWidget {
+class const PriorityTag(
+  final Priority? level, {
+  super.key,
+  final bool ack = false,
+  final bool persistent = false,
+}) extends StatelessWidget {
+  PriorityTag.of(SendPriority chosen, {Key? key})
+    : this(chosen.level, key: key, ack: chosen.ack, persistent: chosen.persistent);
+
   @override
   Widget build(BuildContext context) {
     final colors = ColorScheme.of(context);
@@ -34,7 +42,11 @@ class const PriorityTag(final Priority? level, {super.key, final bool ack = fals
         ),
         Flexible(
           child: Text(
-            [if (level != null) _name(level), if (ack) 'Acknowledgement requested'].join(' · '),
+            [
+              if (level != null) _name(level),
+              if (ack) 'Acknowledgement requested',
+              if (persistent) 'Keeps notifying',
+            ].join(' · '),
             maxLines: 2,
             overflow: .ellipsis,
             style: TextTheme.of(context).bodySmall!.copyWith(fontWeight: .w600, color: color),
@@ -72,6 +84,8 @@ class const _PrioritySheet(final SendPriority chosen, {required final bool asksA
 class _PrioritySheetState extends State<_PrioritySheet> {
   late Priority? _chosen = widget.chosen.level;
   late bool _ack = widget.chosen.ack;
+  late bool _persistent = widget.chosen.persistent;
+  final _every = notifiesEvery();
 
   @override
   Widget build(BuildContext context) {
@@ -99,8 +113,8 @@ class _PrioritySheetState extends State<_PrioritySheet> {
                 trailing: level == _chosen ? const Icon(LucideIcons.check, size: 20) : null,
                 onTap: () => setState(() => _chosen = level),
               ),
-            if (widget.asksAck) ...[
-              const Divider(),
+            if (widget.asksAck || _every != null) const Divider(),
+            if (widget.asksAck)
               SwitchListTile.adaptive(
                 contentPadding: const .symmetric(horizontal: 20),
                 value: _ack,
@@ -108,11 +122,30 @@ class _PrioritySheetState extends State<_PrioritySheet> {
                 title: const Text('Request acknowledgement'),
                 subtitle: const Text('Those who read it can say that they have.'),
               ),
-            ],
+            if (_every case final every?)
+              SwitchListTile.adaptive(
+                contentPadding: const .symmetric(horizontal: 20),
+                value: _persistent && _chosen == .urgent,
+                onChanged: _chosen == .urgent
+                    ? (persistent) => setState(() => _persistent = persistent)
+                    : null,
+                title: const Text('Keep notifying'),
+                subtitle: Text(
+                  'Only for urgent messages. Those you mention are notified every '
+                  '${every == 1 ? 'minute' : '$every minutes'} until they acknowledge it or reply.',
+                ),
+              ),
             Padding(
               padding: const .fromLTRB(20, 12, 20, 0),
               child: FilledButton(
-                onPressed: () => Navigator.pop(context, SendPriority(level: _chosen, ack: _ack)),
+                onPressed: () => Navigator.pop(
+                  context,
+                  SendPriority(
+                    level: _chosen,
+                    ack: _ack,
+                    persistent: _persistent && _chosen == .urgent,
+                  ),
+                ),
                 child: const Text('Done'),
               ),
             ),
@@ -143,7 +176,7 @@ class const ChosenPriority(final String channelId, final SendPriority priority, 
                   child: Align(
                     alignment: .centerLeft,
                     heightFactor: 1,
-                    child: PriorityTag(priority.level, ack: priority.ack),
+                    child: PriorityTag.of(priority),
                   ),
                 ),
               ),

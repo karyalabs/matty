@@ -1248,6 +1248,10 @@ class FakeServer._(final HttpServer _http, final bool _log) {
           'EnforceMultifactorAuthentication': '$mfaRequired',
           'EnableUserAccessTokens': '$hasTokens',
           'EnableEmailInvitations': 'true',
+          'EnableGuestAccounts': 'true',
+          'AllowPersistentNotifications': 'true',
+          'PersistentNotificationIntervalMinutes': '5',
+          'PersistentNotificationMaxRecipients': '2',
           'EnableCustomGroups': '${groups.isNotEmpty}',
           'EnableOAuthServiceProvider': '${apps != null}',
           'EnableSignUpWithGitLab': 'true',
@@ -1275,7 +1279,7 @@ class FakeServer._(final HttpServer _http, final bool _log) {
         200,
         {
           'IsLicensed': '${groups.isNotEmpty || license.isNotEmpty || schedules}',
-          if (license.isNotEmpty) 'SkuShortName': license,
+          if (license.isNotEmpty) ...{'SkuShortName': license, 'GuestAccounts': 'true'},
         },
       ),
       ('GET', ['groups']) => (200, _groupsWith()),
@@ -1501,8 +1505,11 @@ class FakeServer._(final HttpServer _http, final bool _log) {
         teamPeople.remove(id);
         return (200, done);
       }(),
-      ('POST', ['teams', 'team', 'invite', 'email']) => () {
-        final addresses = (body! as List).cast<String>();
+      ('POST', ['teams', 'team', 'invite' || 'invite-guests', 'email']) => () {
+        final addresses = switch (body!) {
+          {'emails': final List<Object?> emails} => emails.cast<String>(),
+          final list => (list as List).cast<String>(),
+        };
         final sent = addresses.where((address) => address != 'bea@example.com');
         emailed.addAll(sent);
         return (

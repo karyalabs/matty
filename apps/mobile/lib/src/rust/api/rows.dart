@@ -1402,6 +1402,9 @@ sealed class CoreEvent with _$CoreEvent {
     /// People can be invited by email.
     required bool byEmail,
 
+    /// They can be invited as guests too.
+    required bool guests,
+
     /// The people on the server who are not in it, by name.
     required List<PersonRow> rows,
   }) = CoreEvent_Invitable;
@@ -3139,13 +3142,17 @@ class SendPriority {
   /// It asks those who read it to say so.
   final bool ack;
 
-  const SendPriority({this.level, required this.ack});
+  /// It notifies those it mentions again and again until they do. Only for
+  /// an urgent one.
+  final bool persistent;
+
+  const SendPriority({this.level, required this.ack, required this.persistent});
 
   static Future<SendPriority> default_() =>
       RustLib.instance.api.crateApiRowsSendPriorityDefault();
 
   @override
-  int get hashCode => level.hashCode ^ ack.hashCode;
+  int get hashCode => level.hashCode ^ ack.hashCode ^ persistent.hashCode;
 
   @override
   bool operator ==(Object other) =>
@@ -3153,7 +3160,8 @@ class SendPriority {
       other is SendPriority &&
           runtimeType == other.runtimeType &&
           level == other.level &&
-          ack == other.ack;
+          ack == other.ack &&
+          persistent == other.persistent;
 }
 
 /// A run of text in one style.

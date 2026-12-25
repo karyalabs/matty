@@ -3396,7 +3396,7 @@ pub struct ChannelView {
     /// Checks persistent notifications before an urgent post goes, as the
     /// web app does; `held_send` holds the message meanwhile.
     persistent: DialogHandle,
-    persistent_ask: Option<outgoing::PersistentAsk>,
+    persistent_ask: Option<matty_sync::mentions::PersistentAsk>,
     /// Confirmations for archiving the channel and making it private.
     archive: DialogHandle,
     convert: DialogHandle,

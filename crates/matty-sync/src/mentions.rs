@@ -292,6 +292,50 @@ pub fn groups_to_ask_about(text: &str, groups: &[Group]) -> Option<(Vec<String>,
     (members > ASK_ABOVE as i64).then(|| (names.collect(), members))
 }
 
+/// What an urgent message that keeps notifying needs before it is sent, as
+/// Mattermost checks it.
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub enum PersistentAsk {
+    /// Nothing but the user's yes.
+    Confirm,
+    /// `@all`, `@channel` or `@here` can't be used: the mention.
+    ChannelWide(String),
+    /// Nobody is mentioned.
+    TooFew,
+    /// It mentions more people than the server allows.
+    TooMany {
+        /// The server's limit.
+        max: u64,
+        /// How many it mentions.
+        count: u64,
+    },
+}
+
+/// Checks a message that keeps notifying. In a conversation with one person,
+/// `direct`, they are the one, elsewhere those `text` mentions: each person
+/// once, a group as its members.
+pub fn persistent_ask(text: &str, direct: bool, max: u64, groups: &[Group]) -> PersistentAsk {
+    if direct {
+        return PersistentAsk::Confirm;
+    }
+    let handles = mentioned_handles(text);
+    if let Some(wide) = handles
+        .iter()
+        .find(|handle| CHANNEL_WIDE.contains(&handle.as_str()))
+    {
+        return PersistentAsk::ChannelWide(format!("@{wide}"));
+    }
+    let people = handles.iter().map(|handle| {
+        group_named(handle, groups)
+            .map_or(1, |group| u64::try_from(group.member_count).unwrap_or(0))
+    });
+    match people.sum() {
+        0 => PersistentAsk::TooFew,
+        count if count > max => PersistentAsk::TooMany { max, count },
+        _ => PersistentAsk::Confirm,
+    }
+}
+
 /// The people in the server's "did not get notified by this mention" message
 /// who are not in the channel, for the offer to add them (#1018).
 pub fn not_in_channel(post: &Post) -> Vec<String> {
@@ -467,6 +511,33 @@ mod tests {
         assert_eq!(
             groups_to_ask_about("ada@design-team.example", &groups),
             None
+        );
+    }
+
+    #[test]
+    fn persistent_notifications_need_named_recipients_within_the_limit() {
+        let team = Group {
+            name: "team".into(),
+            member_count: 8,
+            ..Default::default()
+        };
+        let groups = [team];
+        let ask = |text: &str| persistent_ask(text, false, 5, &groups);
+        assert_eq!(ask("ping"), PersistentAsk::TooFew);
+        assert_eq!(ask("`@ada` in code"), PersistentAsk::TooFew);
+        assert_eq!(
+            ask("@ada and @Channel"),
+            PersistentAsk::ChannelWide("@channel".into())
+        );
+        assert_eq!(ask("@ada @ken"), PersistentAsk::Confirm);
+        assert_eq!(
+            ask("@ada and @team"),
+            PersistentAsk::TooMany { max: 5, count: 9 }
+        );
+        // A DM is with one person, who needs no mention.
+        assert_eq!(
+            persistent_ask("hi", true, 5, &groups),
+            PersistentAsk::Confirm
         );
     }
 

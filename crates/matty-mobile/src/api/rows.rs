@@ -331,6 +331,8 @@ pub enum CoreEvent {
         link: Option<String>,
         /// People can be invited by email.
         by_email: bool,
+        /// They can be invited as guests too.
+        guests: bool,
         /// The people on the server who are not in it, by name.
         rows: Vec<PersonRow>,
     },
@@ -699,6 +701,9 @@ pub struct SendPriority {
     pub level: Option<Priority>,
     /// It asks those who read it to say so.
     pub ack: bool,
+    /// It notifies those it mentions again and again until they do. Only for
+    /// an urgent one.
+    pub persistent: bool,
 }
 
 /// A message the server sends for the user later.

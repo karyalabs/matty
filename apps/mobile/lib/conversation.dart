@@ -433,7 +433,7 @@ class _ConversationState extends State<Conversation> with ForAccount {
 
   /// Sends a message, unless there is something to ask first.
   bool _post(String message) {
-    final question = askBeforeSending(channelId: widget.channel.id, text: message);
+    final question = _question(message);
     if (question != null) {
       unawaited(_ask(question, message));
       return false;
@@ -441,8 +441,19 @@ class _ConversationState extends State<Conversation> with ForAccount {
     return _send(message);
   }
 
-  Future<bool> _confirm(Question question) =>
-      confirm(context, title: question.title, text: question.text, action: 'Send', danger: false);
+  Question? _question(String text) => askBeforeSending(
+    channelId: widget.channel.id,
+    text: text,
+    priority: _isThread ? null : _core.priorities[widget.channel.id],
+  );
+
+  Future<bool> _confirm(Question question) => confirm(
+    context,
+    title: question.title,
+    text: question.text,
+    action: question.canSend ? 'Send' : null,
+    danger: false,
+  );
 
   Future<void> _ask(Question question, String message) async {
     final sure = await _confirm(question);
@@ -470,7 +481,7 @@ class _ConversationState extends State<Conversation> with ForAccount {
   Future<void> _sendLater(String text) async {
     final at = await pickSendTime(context);
     if (at == null || !mayGo('Send it again.') || !mounted) return;
-    final question = askBeforeSending(channelId: widget.channel.id, text: text);
+    final question = _question(text);
     final sure = question == null || await _confirm(question);
     if (!sure || !mayGo('Send it again.') || !mounted) return;
     // What was wrong the last time.

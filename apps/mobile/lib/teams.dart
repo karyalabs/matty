@@ -736,6 +736,12 @@ class _InviteScreenState extends State<InviteScreen> with Waits {
               'Invite by email',
               onTap: () => _push(context, InviteByEmailScreen(widget.team)),
             ),
+          if (found?.guests ?? false)
+            SettingRow(
+              LucideIcons.userRoundPlus,
+              'Invite guests by email',
+              onTap: () => _push(context, InviteByEmailScreen(widget.team, guests: true)),
+            ),
           Expanded(
             child: PeopleList(
               found?.rows,
@@ -758,14 +764,19 @@ class _InviteScreenState extends State<InviteScreen> with Waits {
   }
 }
 
-/// Sends people who are not on the server an email with a link to join.
-class const InviteByEmailScreen(final TeamTab team, {super.key}) extends StatefulWidget {
+/// Sends people who are not on the server an email with a link to join, all of
+/// a team or as [guests] a few of its channels.
+class const InviteByEmailScreen(final TeamTab team, {super.key, final bool guests = false})
+    extends StatefulWidget {
   @override
   State<InviteByEmailScreen> createState() => _InviteByEmailScreenState();
 }
 
-class _InviteByEmailScreenState extends State<InviteByEmailScreen> with Waits {
+class _InviteByEmailScreenState extends State<InviteByEmailScreen> with Waits, ForAccount {
   final _addresses = TextEditingController();
+  final _message = TextEditingController();
+  var _channels = const <ChannelRow>[];
+  String? _noChannel;
   late final StreamSubscription<CoreEvent_Invited> _invited;
   String? _problem;
   bool _sending = false;
@@ -793,15 +804,30 @@ class _InviteByEmailScreenState extends State<InviteByEmailScreen> with Waits {
   void dispose() {
     _invited.cancel();
     _addresses.dispose();
+    _message.dispose();
     super.dispose();
   }
 
   void _send() {
-    if (rust.countAddresses(text: _addresses.text) == 0) {
-      setState(() => _problem = 'Enter an email address, such as ada@example.com.');
+    final nobody = rust.countAddresses(text: _addresses.text) == 0;
+    final nowhere = widget.guests && _channels.isEmpty;
+    if (nobody || nowhere) {
+      setState(() {
+        _problem = nobody ? 'Enter an email address, such as ada@example.com.' : null;
+        _noChannel = nowhere ? 'Choose at least one channel.' : null;
+      });
       return;
     }
-    rust.inviteByEmail(teamId: widget.team.id, addresses: _addresses.text);
+    if (!mayGo('Invite them again.')) return;
+    final sent = rust.inviteByEmail(
+      account: account,
+      teamId: widget.team.id,
+      addresses: _addresses.text,
+      guestChannels: [for (final channel in _channels) channel.id],
+      message: _message.text,
+    );
+    // The session ended just now.
+    if (!sent) return;
     setState(() {
       _sending = true;
       _problem = null;
@@ -809,9 +835,25 @@ class _InviteByEmailScreenState extends State<InviteByEmailScreen> with Waits {
     });
   }
 
+  Future<void> _choose() async {
+    final channels = await Navigator.push<List<ChannelRow>>(
+      context,
+      MaterialPageRoute(builder: (_) => _GuestChannelsScreen(widget.team, _channels)),
+    );
+    if (channels == null || !mounted) return;
+    setState(() {
+      _channels = channels;
+      _noChannel = null;
+    });
+  }
+
   @override
   Widget build(BuildContext context) => Screen(
-    appBar: AppBar(titleSpacing: 0, title: const Text('Invite by email'), bottom: const BarLine()),
+    appBar: AppBar(
+      titleSpacing: 0,
+      title: Text(widget.guests ? 'Invite guests' : 'Invite by email'),
+      bottom: const BarLine(),
+    ),
     body: ListView(
       keyboardDismissBehavior: .onDrag,
       padding: const .all(16),
@@ -826,9 +868,106 @@ class _InviteByEmailScreenState extends State<InviteByEmailScreen> with Waits {
           note: 'Separate them with commas. Each gets an email with a link to join.',
           onChanged: (_) => setState(() => _problem = null),
         ),
+        if (widget.guests) ...[
+          const SizedBox(height: 20),
+          Labeled(
+            label: 'Channels',
+            problem: _noChannel,
+            note: 'Guests see only these, and cannot browse the rest of the team.',
+            child: ChoiceBox(
+              [for (final channel in _channels) channel.name].join(', '),
+              hint: 'Choose channels',
+              icon: LucideIcons.chevronRight,
+              onTap: _choose,
+            ),
+          ),
+          const SizedBox(height: 20),
+          LabeledField(
+            label: 'Message (optional)',
+            controller: _message,
+            long: true,
+            sentences: true,
+            note: 'It is in their email.',
+          ),
+        ],
         const SizedBox(height: 16),
         MainButton('Send invites', busy: _sending && !failed, onPressed: _send),
       ],
     ),
   );
+}
+
+/// Asks which channels guests are let into. Gives them all, or nothing.
+class const _GuestChannelsScreen(final TeamTab team, final List<ChannelRow> chosen)
+    extends StatefulWidget {
+  @override
+  State<_GuestChannelsScreen> createState() => _GuestChannelsScreenState();
+}
+
+class _GuestChannelsScreenState extends State<_GuestChannelsScreen> {
+  late final _channels = rust.guestChannels(teamId: widget.team.id);
+  late final _chosen = {for (final channel in widget.chosen) channel.id};
+  String _filter = '';
+
+  @override
+  Widget build(BuildContext context) {
+    final colors = ColorScheme.of(context);
+    final rows = [..._channels.where((row) => row.matches(_filter))];
+    return Screen(
+      appBar: AppBar(
+        titleSpacing: 0,
+        title: const Text('Channels for guests'),
+        actions: [
+          BarButton(
+            'Done',
+            onPressed: () =>
+                Navigator.pop(context, [..._channels.where((row) => _chosen.contains(row.id))]),
+          ),
+        ],
+      ),
+      body: Column(
+        children: [
+          SearchBox(
+            'Search channels',
+            onChanged: (text) => setState(() => _filter = text.toLowerCase()),
+          ),
+          Expanded(
+            child: rows.isEmpty
+                ? EmptyNote(
+                    _filter.isEmpty
+                        ? 'You are in no channels to let guests into.'
+                        : 'No channel has that name.',
+                  )
+                : ListView.builder(
+                    keyboardDismissBehavior: .onDrag,
+                    itemCount: rows.length,
+                    itemBuilder: (context, index) {
+                      final ChannelRow(:id, :name, :kind) = rows[index];
+                      final chosen = _chosen.contains(id);
+                      return Semantics(
+                        checked: chosen,
+                        child: ListTile(
+                          minTileHeight: 52,
+                          leading: Icon(
+                            kind == .private ? LucideIcons.lock : LucideIcons.hash,
+                            size: 20,
+                          ),
+                          title: Text(name, style: TextTheme.of(context).bodyLarge),
+                          trailing: Icon(
+                            chosen ? LucideIcons.circleCheck : LucideIcons.circle,
+                            size: 24,
+                            color: chosen ? colors.primary : colors.outline,
+                          ),
+                          onTap: () => setState(() {
+                            if (!_chosen.remove(id)) _chosen.add(id);
+                          }),
+                        ),
+                      );
+                    },
+                  ),
+          ),
+        ],
+      ),
+    );
+  }
 }

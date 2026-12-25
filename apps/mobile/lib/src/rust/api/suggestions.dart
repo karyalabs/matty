@@ -36,13 +36,21 @@ Halves complete({
   value: value,
 );
 
-/// The question to ask before `text` is sent to a channel, when it notifies
-/// many people.
-Question? askBeforeSending({required String channelId, required String text}) =>
-    RustLib.instance.api.crateApiSuggestionsAskBeforeSending(
-      channelId: channelId,
-      text: text,
-    );
+/// The question to ask before `text` is sent to a channel marked as `priority`
+/// says, when it notifies many people or more than once.
+Question? askBeforeSending({
+  required String channelId,
+  required String text,
+  SendPriority? priority,
+}) => RustLib.instance.api.crateApiSuggestionsAskBeforeSending(
+  channelId: channelId,
+  text: text,
+  priority: priority,
+);
+
+/// How often, in minutes, an urgent message can notify until it is
+/// acknowledged, when the user may send one that does.
+int? notifiesEvery() => RustLib.instance.api.crateApiSuggestionsNotifiesEvery();
 
 /// The text of a box on both sides of the cursor.
 class Halves {
@@ -74,10 +82,18 @@ class Question {
   /// What it means.
   final String text;
 
-  const Question({required this.title, required this.text});
+  /// The message can go when the user says yes. Otherwise this says what to
+  /// change in it first.
+  final bool canSend;
+
+  const Question({
+    required this.title,
+    required this.text,
+    required this.canSend,
+  });
 
   @override
-  int get hashCode => title.hashCode ^ text.hashCode;
+  int get hashCode => title.hashCode ^ text.hashCode ^ canSend.hashCode;
 
   @override
   bool operator ==(Object other) =>
@@ -85,7 +101,8 @@ class Question {
       other is Question &&
           runtimeType == other.runtimeType &&
           title == other.title &&
-          text == other.text;
+          text == other.text &&
+          canSend == other.canSend;
 }
 
 /// The suggestions for a word.

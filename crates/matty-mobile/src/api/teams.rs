@@ -4,6 +4,7 @@
 use flutter_rust_bridge::frb;
 use matty_sync::{Request, teams};
 
+use crate::api::rows::ChannelRow;
 use crate::session::{self, session, with_session};
 
 /// A team anyone can join.
@@ -178,9 +179,27 @@ pub fn count_addresses(text: String) -> u32 {
     matty_sync::invites::email_list(&text).len() as u32
 }
 
-/// Sends an invite to each address in a list. `CoreEvent::Invited` follows.
-pub fn invite_by_email(team_id: String, addresses: String) {
-    with_session(|session| session.invite_by_email(team_id, &addresses));
+/// Sends an invite to each address in a list, for the account with the key
+/// `account`. With `guest_channels` they join as guests, who see only those,
+/// and `message` is in their email. `CoreEvent::Invited` follows. False when
+/// another account is open.
+#[frb(sync)]
+pub fn invite_by_email(
+    account: String,
+    team_id: String,
+    addresses: String,
+    guest_channels: Vec<String>,
+    message: String,
+) -> bool {
+    session::act_on(&account, |session| {
+        session.invite_by_email(team_id, &addresses, guest_channels, &message);
+    })
+}
+
+/// The channels of a team that a guest can be let into.
+#[frb(sync)]
+pub fn guest_channels(team_id: String) -> Vec<ChannelRow> {
+    session().guest_channels(&team_id)
 }
 
 /// Marks everything in the open team read: its channels, the direct messages,

@@ -4,11 +4,11 @@
 use std::collections::HashSet;
 
 use matty_api::models::User;
-use matty_sync::mentions::{self, ASK_ABOVE, CHANNEL_WIDE, PeopleAsk, Word};
+use matty_sync::mentions::{self, ASK_ABOVE, CHANNEL_WIDE, PeopleAsk, PersistentAsk, Word};
 use matty_sync::{Command, Request};
 
 use super::{Session, State, lock};
-use crate::api::rows::CoreEvent;
+use crate::api::rows::{CoreEvent, SendPriority};
 use crate::api::suggestions::{Question, Suggested, Suggestion, SuggestionMark};
 use crate::text;
 
@@ -69,9 +69,23 @@ impl Session {
         }
     }
 
-    pub fn ask_before_sending(&self, channel_id: &str, text: &str) -> Option<Question> {
+    pub fn notifies_every(&self) -> Option<u32> {
         let state = lock(&self.state);
-        if !state.asks_before_wide {
+        let every = u32::try_from(state.gates.persistent_interval_minutes);
+        state.persists().then_some(every.unwrap_or(u32::MAX))
+    }
+
+    pub fn ask_before_sending(
+        &self,
+        channel_id: &str,
+        text: &str,
+        priority: Option<SendPriority>,
+    ) -> Option<Question> {
+        let state = lock(&self.state);
+        if priority.is_some_and(|priority| priority.persistent) && state.persists() {
+            return Some(state.ask_persistent(channel_id, text));
+        }
+        if !state.gates.confirm_channel_wide {
             return None;
         }
         if mentions::mentions_channel_wide(text) && state.may(channel_id, "use_channel_mentions") {
@@ -79,6 +93,7 @@ impl Session {
             return (members > ASK_ABOVE as i64).then(|| Question {
                 title: "Notify everyone in this channel?".into(),
                 text: format!("@all, @channel and @here notify all {members} members."),
+                can_send: true,
             });
         }
         if !state.may(channel_id, "use_group_mentions") {
@@ -94,11 +109,52 @@ impl Session {
                 "{people} people are in {}. Each of them in this channel gets a notification.",
                 names.join(", ")
             ),
+            can_send: true,
         })
     }
 }
 
 impl State {
+    fn ask_persistent(&self, channel_id: &str, text: &str) -> Question {
+        let channel = self.channel(channel_id);
+        let direct = channel.filter(|channel| channel.kind == "D");
+        let max = self.gates.persistent_max_recipients;
+        let (title, text) =
+            match mentions::persistent_ask(text, direct.is_some(), max, &self.groups.live) {
+                PersistentAsk::Confirm => {
+                    let who = direct.map_or("Everyone you mention", |one| &one.display_name);
+                    let often = match self.gates.persistent_interval_minutes {
+                        1 => "minute".to_owned(),
+                        minutes => format!("{minutes} minutes"),
+                    };
+                    return Question {
+                        title: "Send and keep notifying?".into(),
+                        text: format!(
+                            "{who} is notified every {often} until they acknowledge it or reply."
+                        ),
+                        can_send: true,
+                    };
+                }
+                PersistentAsk::ChannelWide(mention) => (
+                    format!("{mention} cannot keep notifying"),
+                    "Mention the people it is for instead.".into(),
+                ),
+                PersistentAsk::TooFew => (
+                    "Mention who it is for".into(),
+                    "Only the people you mention are notified again.".into(),
+                ),
+                PersistentAsk::TooMany { max, count } => (
+                    "Too many people".into(),
+                    format!("It mentions {count} people, and can keep notifying {max} at most."),
+                ),
+            };
+        Question {
+            title,
+            text,
+            can_send: false,
+        }
+    }
+
     /// Takes in who the server found for a name, and says what to show for it
     /// where it is still typed.
     pub(super) fn found_people(

@@ -3,7 +3,7 @@
 
 use flutter_rust_bridge::frb;
 
-use crate::api::rows::Presence;
+use crate::api::rows::{Presence, SendPriority};
 use crate::session::session;
 
 /// Something to put in place of the word being typed, in a message or a search.
@@ -72,6 +72,9 @@ pub struct Question {
     pub title: String,
     /// What it means.
     pub text: String,
+    /// The message can go when the user says yes. Otherwise this says what to
+    /// change in it first.
+    pub can_send: bool,
 }
 
 /// What goes with the word at the end of `before`, the text up to the cursor
@@ -88,9 +91,20 @@ pub fn complete(before: String, after: String, value: String) -> Halves {
     Halves { before, after }
 }
 
-/// The question to ask before `text` is sent to a channel, when it notifies
-/// many people.
+/// The question to ask before `text` is sent to a channel marked as `priority`
+/// says, when it notifies many people or more than once.
 #[frb(sync)]
-pub fn ask_before_sending(channel_id: String, text: String) -> Option<Question> {
-    session().ask_before_sending(&channel_id, &text)
+pub fn ask_before_sending(
+    channel_id: String,
+    text: String,
+    priority: Option<SendPriority>,
+) -> Option<Question> {
+    session().ask_before_sending(&channel_id, &text, priority)
+}
+
+/// How often, in minutes, an urgent message can notify until it is
+/// acknowledged, when the user may send one that does.
+#[frb(sync)]
+pub fn notifies_every() -> Option<u32> {
+    session().notifies_every()
 }

@@ -9,8 +9,8 @@ use gpui_kit::{
     SharedString, Stateful, StatefulInteractiveElement as _, Styled as _, Window, div,
 };
 use matty_sync::mentions::{
-    ASK_ABOVE, CHANNEL_WIDE, group_named, groups_to_ask_about, mentioned_handles,
-    mentions_channel_wide,
+    ASK_ABOVE, CHANNEL_WIDE, PersistentAsk, group_named, groups_to_ask_about, mentioned_handles,
+    mentions_channel_wide, persistent_ask,
 };
 
 use super::{
@@ -148,62 +148,6 @@ pub(super) fn reach_line(reached: &[Reach]) -> Option<SharedString> {
         (false, false, 0) => t!("chan-reach", names = names),
         (false, false, more) => t!("chan-reach-more", names = names, count = more),
     })
-}
-
-/// What sending an urgent post with persistent notifications needs first,
-/// as the web app checks it.
-#[derive(Clone, Debug, PartialEq, Eq)]
-pub(super) enum PersistentAsk {
-    /// "Send persistent notifications?", naming the person in a DM.
-    Confirm { person: Option<SharedString> },
-    /// @all, @channel or @here can't be used: the mention as written.
-    ChannelWide(String),
-    /// Nobody is mentioned.
-    TooFew,
-    /// More people mentioned than the server allows.
-    TooMany { max: u64, count: u64 },
-}
-
-/// Who `text` notifies persistently: each mentioned person once, a group
-/// as its members.
-fn persistent_recipients(text: &str, groups: &[matty_api::models::Group]) -> u64 {
-    mentioned_handles(text)
-        .iter()
-        .filter(|handle| !CHANNEL_WIDE.contains(&handle.as_str()))
-        .map(|handle| {
-            group_named(handle, groups)
-                .map_or(1, |group| u64::try_from(group.member_count).unwrap_or(0))
-        })
-        .sum()
-}
-
-/// The check for persistent notifications on `text`: in a DM with
-/// `person` only the confirmation, elsewhere the mentions decide.
-pub(super) fn persistent_ask(
-    text: &str,
-    person: Option<SharedString>,
-    max: u64,
-    groups: &[matty_api::models::Group],
-) -> PersistentAsk {
-    if person.is_some() {
-        return PersistentAsk::Confirm { person };
-    }
-    if let Some(mention) = first_channel_wide(text) {
-        return PersistentAsk::ChannelWide(mention);
-    }
-    match persistent_recipients(text, groups) {
-        0 => PersistentAsk::TooFew,
-        count if count > max => PersistentAsk::TooMany { max, count },
-        _ => PersistentAsk::Confirm { person: None },
-    }
-}
-
-/// The first @all, @channel or @here in `text` outside code, as written.
-fn first_channel_wide(text: &str) -> Option<String> {
-    mentioned_handles(text)
-        .into_iter()
-        .find(|handle| CHANNEL_WIDE.contains(&handle.as_str()))
-        .map(|handle| format!("@{handle}"))
 }
 
 /// `s/old/new/` (#1501): the text to find and its replacement, when the
@@ -467,15 +411,18 @@ impl ChannelView {
         if !persistent {
             return None;
         }
-        let person = self.model.as_ref().and_then(|channel| {
-            matches!(channel.kind, ChannelKind::Direct { .. }).then(|| channel.name.clone())
-        });
         Some(persistent_ask(
             text,
-            person,
+            self.person().is_some(),
             features.persistent_max_recipients,
             UserGroups::read(cx),
         ))
+    }
+
+    /// The person a direct message is with.
+    fn person(&self) -> Option<SharedString> {
+        let channel = self.model.as_ref()?;
+        matches!(channel.kind, ChannelKind::Direct { .. }).then(|| channel.name.clone())
     }
 
     pub(super) fn persistent_dialog(
@@ -486,8 +433,8 @@ impl ChannelView {
         let interval = Features::read(cx).persistent_interval_minutes;
         let ask = self.persistent_ask.clone().unwrap_or(PersistentAsk::TooFew);
         let (title, detail) = match &ask {
-            PersistentAsk::Confirm { person } => {
-                let detail = match person {
+            PersistentAsk::Confirm => {
+                let detail = match self.person() {
                     Some(person) => {
                         let person = person.to_string();
                         t!(
@@ -514,7 +461,7 @@ impl ChannelView {
                 (t!("persistent-too-many-title"), detail)
             }
         };
-        let (cancel, action) = if matches!(ask, PersistentAsk::Confirm { .. }) {
+        let (cancel, action) = if ask == PersistentAsk::Confirm {
             (t!("chan-cancel"), t!("persistent-send"))
         } else {
             (SharedString::default(), t!("persistent-got-it"))
@@ -531,7 +478,7 @@ impl ChannelView {
         .ask(&self.persistent, window, cx, |this, window, cx| {
             let ask = this.persistent_ask.take();
             let text = this.held_send.take();
-            if let (Some(PersistentAsk::Confirm { .. }), Some(text)) = (ask, text) {
+            if let (Some(PersistentAsk::Confirm), Some(text)) = (ask, text) {
                 this.send_uploaded(text, window, cx);
             }
         })
@@ -2151,34 +2098,5 @@ mod tests {
             events.borrow().as_slice(),
             [ChannelEvent::Send { priority: None, .. }]
         ));
-    }
-
-    #[test]
-    fn persistent_notifications_need_named_recipients_within_the_limit() {
-        let team = matty_api::models::Group {
-            name: "team".into(),
-            member_count: 8,
-            ..Default::default()
-        };
-        let groups = [team];
-        let ask = |text: &str| persistent_ask(text, None, 5, &groups);
-        assert_eq!(ask("ping"), PersistentAsk::TooFew);
-        assert_eq!(ask("`@ada` in code"), PersistentAsk::TooFew);
-        assert_eq!(
-            ask("@ada and @Channel"),
-            PersistentAsk::ChannelWide("@channel".into())
-        );
-        assert_eq!(ask("@ada @ken"), PersistentAsk::Confirm { person: None });
-        assert_eq!(
-            ask("@ada and @team"),
-            PersistentAsk::TooMany { max: 5, count: 9 }
-        );
-        // A DM only confirms, naming the other person.
-        assert_eq!(
-            persistent_ask("hi", Some("ada".into()), 5, &groups),
-            PersistentAsk::Confirm {
-                person: Some("ada".into())
-            }
-        );
     }
 }
