@@ -129,11 +129,13 @@ async fn a_search_from_a_first_name_asks_for_the_username() {
     });
     wait_for!(changes, ChangeSet::People { users, .. } => users);
     sync.send(Command::Search {
+        id: 1,
         team_id: "t1".into(),
         terms: "lunch from:Ada".into(),
         time_zone_offset: 0,
         page: 0,
         all_teams: false,
+        cached_first: true,
     });
     let posts = wait_for!(changes, ChangeSet::Search { posts, .. } => posts);
     assert_eq!(posts[0].id, "p1");
