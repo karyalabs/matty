@@ -1751,6 +1751,13 @@ pub(crate) trait PostHost:
     /// Puts post `id` in its in-place editor, when the user may still edit
     /// it or it waits to send (#195).
     fn start_edit(&mut self, id: SharedString, window: &mut Window, cx: &mut Context<Self>) {
+        // Its editor is open already and keeps what was typed.
+        if let Some(editing) = self.editing.as_ref().filter(|edit| edit.post == id) {
+            let composer = editing.composer.clone();
+            composer.update(cx, |composer, cx| composer.focus(window, cx));
+            self.edit_opened(&id, cx);
+            return;
+        }
         let Some(post) = self.shown_post(&id).filter(|post| {
             post.mine
                 && post.kind == PostKind::Regular
@@ -1800,6 +1807,14 @@ pub(crate) trait PostHost:
         });
         self.remeasure(cx);
         self.edit_opened(&id, cx);
+    }
+
+    /// Up in an empty composer: the edit still open, else the last own post.
+    fn edit_last(&mut self, window: &mut Window, cx: &mut Context<Self>) {
+        let open = self.editing.as_ref().map(|editing| editing.post.clone());
+        if let Some(id) = open.or_else(|| self.last_own_post()) {
+            self.start_edit(id, window, cx);
+        }
     }
 
     /// Leaves the inline editor without saving.
@@ -2317,10 +2332,7 @@ pub(crate) trait PostHost:
         if mods.shift {
             return self.reply_to_newest(cx);
         }
-        // Up in an empty composer edits the last own post.
-        if let Some(id) = self.last_own_post() {
-            self.start_edit(id, window, cx);
-        }
+        self.edit_last(window, cx);
         true
     }
 
@@ -2784,9 +2796,7 @@ pub(crate) trait PostHost:
             .key_context(key)
             .on_action(
                 cx.listener(|this, _: &actions::EditLastMessage, window, cx| {
-                    if let Some(id) = this.last_own_post() {
-                        this.start_edit(id, window, cx);
-                    }
+                    this.edit_last(window, cx)
                 }),
             )
             .on_action(cx.listener(|this, _: &actions::UndoEdit, window, cx| {
