@@ -4,6 +4,10 @@
 
 use matty_api::models::Post;
 
+/// The type of an out-of-office reply, which the server sends for someone who
+/// is away. It is a message from them, but nobody can edit it.
+pub const AUTO_REPLY: &str = "system_auto_responder";
+
 fn text<'a>(post: &'a Post, key: &str) -> Option<&'a str> {
     let text = post.props.get(key)?.as_str()?.trim();
     (!text.is_empty()).then_some(text)

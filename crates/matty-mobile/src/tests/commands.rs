@@ -2,7 +2,7 @@
 
 use super::App;
 use crate::api::actions;
-use crate::api::commands::{SendStep, commands_for, send_line};
+use crate::api::commands::{SendStep, commands_for, is_command, send_line};
 use crate::api::rows::{ChannelKind, CoreEvent};
 use crate::session::DEMO_KEY;
 
@@ -53,6 +53,19 @@ fn a_line_is_a_message_or_something_to_do() {
             _ => None,
         });
         assert_eq!(problem, "You need to be connected to do that.");
+    }
+}
+
+#[test]
+fn only_a_message_can_be_sent_later() {
+    for (text, command) in [
+        ("Hello /there", false),
+        ("//x", false),
+        ("/ x", false),
+        (" /shrug hi", true),
+        ("/leave", true),
+    ] {
+        assert_eq!(is_command(text.to_owned()), command, "{text}");
     }
 }
 

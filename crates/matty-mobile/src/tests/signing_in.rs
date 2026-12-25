@@ -262,6 +262,7 @@ async fn a_real_server_takes_a_message() {
         String::new(),
         text.clone(),
         Vec::new(),
+        None,
     );
     let sent = post(&events, |post| post.source == text && !post.sending);
     assert!(sent.mine && sent.can_edit);
@@ -276,6 +277,7 @@ async fn a_real_server_takes_a_message() {
         String::new(),
         "a".repeat(270_000),
         Vec::new(),
+        None,
     );
     let failed = post(&events, |post| post.failed.is_some());
     assert!(failed.can_delete && !failed.can_edit && !failed.sending);
@@ -415,6 +417,7 @@ async fn a_real_server_takes_a_message() {
         String::new(),
         word.clone(),
         vec![file_id],
+        None,
     );
     // Its files show from the start.
     let waiting = post(&events, |post| !post.files.is_empty());
@@ -440,7 +443,7 @@ async fn a_real_server_takes_a_message() {
             .then_some(()),
         _ => None,
     });
-    actions::search(word, 0, 0);
+    actions::search(word, 0, false);
     first(&events, |event| match event {
         CoreEvent::Found { rows, .. } => rows.iter().any(|r| r.post_id == sent.id).then_some(()),
         _ => None,
@@ -461,6 +464,7 @@ async fn a_real_server_takes_a_message() {
         sent.id.clone(),
         "A reply".into(),
         Vec::new(),
+        None,
     );
     let reply = first(&events, |event| match event {
         CoreEvent::Thread { posts, .. } => posts

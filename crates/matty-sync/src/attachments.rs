@@ -48,13 +48,13 @@ pub fn format_size(bytes: u64) -> String {
     let mut value = bytes as f64 / 1024.;
     let mut unit = UNITS[0];
     for next in &UNITS[1..] {
-        if value < 1024. {
+        if value.round() < 1024. {
             break;
         }
         value /= 1024.;
         unit = next;
     }
-    if value < 10. {
+    if (value * 10.).round() < 100. {
         format!("{value:.1} {unit}")
     } else {
         format!("{} {unit}", value.round())
@@ -87,5 +87,7 @@ mod tests {
         assert_eq!(format_size(2_516_582), "2.4 MB");
         assert_eq!(format_size(52_428_800), "50 MB");
         assert_eq!(format_size(1_288_490_189), "1.2 GB");
+        assert_eq!(format_size(1_048_575), "1.0 MB");
+        assert_eq!(format_size(10_485_759), "10 MB");
     }
 }

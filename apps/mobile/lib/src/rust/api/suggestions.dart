@@ -113,7 +113,7 @@ class Suggested {
           waiting == other.waiting;
 }
 
-/// Something to put in place of the word being typed.
+/// Something to put in place of the word being typed, in a message or a search.
 class Suggestion {
   /// What goes into the message, such as `@ada`.
   final String value;
@@ -170,6 +170,9 @@ sealed class SuggestionMark with _$SuggestionMark {
     /// Only those who were added see it.
     required bool private,
   }) = SuggestionMark_Channel;
+
+  /// A day, for a search.
+  const factory SuggestionMark.day() = SuggestionMark_Day;
 
   /// An emoji.
   const factory SuggestionMark.emoji({

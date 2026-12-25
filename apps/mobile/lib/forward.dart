@@ -80,7 +80,7 @@ class _PlaceScreenState extends State<PlaceScreen> {
 
   @override
   Widget build(BuildContext context) {
-    final channels = _channels.where((row) => row.name.toLowerCase().contains(_filter)).toList();
+    final channels = _channels.where((row) => row.matches(_filter)).toList();
     final known = {for (final channel in _channels) ?channel.userId};
     // Those the user has not written with yet.
     final people = _filter.isEmpty
@@ -88,7 +88,7 @@ class _PlaceScreenState extends State<PlaceScreen> {
         : Core.of(context).people
               .where((person) => !known.contains(person.id) && person.matches(_filter))
               .toList();
-    return Scaffold(
+    return Screen(
       appBar: AppBar(
         titleSpacing: 0,
         title: Text(widget.title),
@@ -179,18 +179,9 @@ class const ForwardScreen(
   State<ForwardScreen> createState() => _ForwardScreenState();
 }
 
-class _ForwardScreenState extends State<ForwardScreen> {
+class _ForwardScreenState extends State<ForwardScreen> with ForAccount {
   final _comment = TextEditingController();
   bool _sending = false;
-
-  /// The workspace the message is in.
-  late final int _workspace;
-
-  @override
-  void initState() {
-    super.initState();
-    _workspace = Core.read(context).workspace;
-  }
 
   @override
   void dispose() {
@@ -199,15 +190,14 @@ class _ForwardScreenState extends State<ForwardScreen> {
   }
 
   Future<void> _send() async {
-    final core = Core.read(context);
+    if (!mayGo('Forward it again.')) return;
     setState(() => _sending = true);
-    final stays = core.workspace == _workspace;
-    final channel = stays ? await widget.channel(context) : null;
-    if (core.workspace != _workspace) core.moved('Forward it again.');
+    final channel = await widget.channel(context);
+    final stays = mayGo('Forward it again.');
     if (!mounted) return;
-    if (channel == null || core.workspace != _workspace) return setState(() => _sending = false);
+    if (channel == null || !stays) return setState(() => _sending = false);
     rust.forwardMessage(
-      account: core.account,
+      account: account,
       postId: widget.postId,
       channelId: channel.id,
       comment: _comment.text,
@@ -218,7 +208,7 @@ class _ForwardScreenState extends State<ForwardScreen> {
   }
 
   @override
-  Widget build(BuildContext context) => Scaffold(
+  Widget build(BuildContext context) => Screen(
     appBar: AppBar(
       titleSpacing: 0,
       title: Text('Forward to ${widget.name}', overflow: .ellipsis),

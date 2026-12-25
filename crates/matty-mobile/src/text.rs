@@ -1,6 +1,6 @@
 //! Message Markdown into the blocks and spans the app draws.
 
-use std::collections::{HashMap, HashSet};
+use std::collections::HashMap;
 use std::sync::OnceLock;
 
 use matty_markdown::{Block, ImageDimensions, Inline};
@@ -67,8 +67,6 @@ pub fn emoji(name: &str) -> Option<&'static str> {
 pub struct Known<'a> {
     /// What mentions the user.
     pub keys: &'a MentionKeys,
-    /// The names of all groups in lowercase.
-    pub groups: &'a HashSet<String>,
     /// Whether the server has its own emoji of that name.
     pub is_custom: &'a dyn Fn(&str) -> bool,
     /// What the channel with that name in its address is called.
@@ -101,7 +99,6 @@ pub fn blocks(
     let mut blocks = Vec::new();
     let reader = Reader {
         keys: known.keys,
-        groups: known.groups,
         picture: &|url| picture(url, sizes.iter().find(|size| size.url == url)),
     };
     reader.push_blocks(&document.blocks, 0, &mut blocks);
@@ -152,7 +149,6 @@ pub fn one_line(blocks: Vec<RichBlock>) -> Vec<Span> {
 
 struct Reader<'a> {
     keys: &'a MentionKeys,
-    groups: &'a HashSet<String>,
     picture: &'a dyn Fn(&str) -> Option<ImageTile>,
 }
 
@@ -337,11 +333,7 @@ impl Reader<'_> {
                                 .any(|mine| mine.eq_ignore_ascii_case(name)),
                             _ => false,
                         };
-                        let opens = match kind {
-                            "user" => !self.groups.contains(&name.to_lowercase()),
-                            "channel" | "hashtag" => true,
-                            _ => false,
-                        };
+                        let opens = matches!(kind, "user" | "channel" | "hashtag");
                         s.url = opens.then(|| url.clone());
                         self.walk(children, &s, out);
                         continue;

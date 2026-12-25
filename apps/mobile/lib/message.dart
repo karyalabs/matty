@@ -14,6 +14,7 @@ import 'flag.dart';
 import 'forward.dart';
 import 'links.dart';
 import 'parts.dart';
+import 'priority.dart';
 import 'src/rust/api/actions.dart' as rust;
 import 'src/rust/api/rows.dart';
 import 'versions.dart';
@@ -127,6 +128,7 @@ class const Message(
                       name,
                       Wrap(spacing: 8, crossAxisAlignment: .center, children: marks),
                     ],
+                    if (post.autoReply) const AutoReplyTag(),
                     if (post.priority case final priority?) PriorityTag(priority),
                     if (post.aiGenerated case final by?)
                       Row(
@@ -285,30 +287,6 @@ class const Message(
           onTap: () => showWebhook(context, post),
           child: child,
         );
-}
-
-/// How much a message matters to its author.
-class const PriorityTag(final Priority priority, {super.key}) extends StatelessWidget {
-  @override
-  Widget build(BuildContext context) {
-    final (icon, word) = switch (priority) {
-      .important => (LucideIcons.circleAlert, 'Important'),
-      .urgent => (LucideIcons.triangleAlert, 'Urgent'),
-    };
-    final colors = ColorScheme.of(context);
-    final color = priority == .urgent ? colors.error : colors.primary;
-    return Row(
-      mainAxisSize: .min,
-      spacing: 6,
-      children: [
-        Icon(icon, size: 14, color: color),
-        Text(
-          word,
-          style: TextTheme.of(context).bodySmall!.copyWith(fontWeight: .w600, color: color),
-        ),
-      ],
-    );
-  }
 }
 
 /// Under a message that asks for it: a button to acknowledge it, and who did.
@@ -754,7 +732,7 @@ class _SpanTextState extends State<SpanText> {
 /// Asks when the server should remind the user of a message.
 Future<void> remind(BuildContext context, String postId) async {
   final now = DateTime.now();
-  final picked = await pickOne<DateTime?>(
+  final at = await pickMoment(
     context,
     title: 'Remind me',
     choices: [
@@ -765,16 +743,11 @@ Future<void> remind(BuildContext context, String postId) async {
         DateTime(now.year, now.month, now.day + 1, 9),
         'Tomorrow at ${const TimeOfDay(hour: 9, minute: 0).format(context)}',
       ),
-      (_another, 'Another time'),
     ],
   );
-  if (picked == null || !context.mounted) return;
-  final at = picked == _another ? await pickTime(context, title: 'Remind me') : picked;
   if (at == null) return;
   rust.remindMe(postId: postId, at: at.millisecondsSinceEpoch ~/ 1000);
 }
-
-final _another = DateTime(0);
 
 const _quick = [
   ('👍', '+1'),

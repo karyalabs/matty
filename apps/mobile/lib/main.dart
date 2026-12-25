@@ -3,6 +3,7 @@ import 'dart:async';
 import 'package:flutter/foundation.dart';
 import 'package:material_ui/material_ui.dart';
 
+import 'about.dart';
 import 'core.dart';
 import 'display.dart';
 import 'home.dart';
@@ -18,6 +19,7 @@ import 'transitions.dart';
 
 Future<void> main() async {
   WidgetsFlutterBinding.ensureInitialized();
+  LicenseRegistry.addLicense(rustLicenses);
   await RustLib.init();
   runApp(Core(core: MattyCore()..start(), child: const MattyApp()));
 }

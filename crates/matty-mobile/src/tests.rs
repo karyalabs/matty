@@ -1,6 +1,5 @@
 //! The bridge over the demo workspace, as Dart uses it but without Flutter.
 
-use std::collections::HashSet;
 use std::sync::{Mutex, MutexGuard, PoisonError, mpsc};
 use std::time::Duration;
 
@@ -10,10 +9,11 @@ use matty_notify::MentionKeys;
 
 use crate::api::rows::{
     ActivityKind, ActivityRow, ChannelKind, ChannelRow, ClearAfter, CoreEvent, LinkPlace, LinkStep,
-    Me, PostRow, Presence, Profile, RichBlock, Span, Transfer, WrittenPicture,
+    Me, PostRow, Presence, Priority, Profile, RichBlock, SendPriority, Span, Transfer,
+    WrittenPicture,
 };
 use crate::api::{actions, you};
-use crate::session::written_image;
+use crate::session::{allowed_priority, not_posted, written_image};
 use crate::{session, text};
 
 /// There is one open workspace per process, so these tests take turns.
@@ -110,6 +110,7 @@ fn a_channel_opens_and_takes_a_message() {
         String::new(),
         "Hello **there** :tada:".into(),
         Vec::new(),
+        None,
     );
     let after = app.posts(&channel, |posts| {
         posts.last().is_some_and(|p| plain(p) == "Hello there 🎉")
@@ -174,6 +175,7 @@ fn the_users_own_message_is_edited_and_deleted() {
         String::new(),
         "Frist".into(),
         Vec::new(),
+        None,
     );
     let sent = |posts: &[PostRow]| {
         posts
@@ -248,12 +250,72 @@ fn the_toolchain_is_the_repositorys() {
 }
 
 #[test]
+fn a_channel_has_words_of_its_own() {
+    let app = App::open();
+    let channels = app.channels();
+    let id = |name: &str| channels.iter().find(|c| c.name == name).unwrap().id.clone();
+    let launch = id("Launch v2");
+    actions::open_channel(launch.clone());
+    let marked = |posts: &[PostRow]| {
+        posts.iter().any(|post| {
+            post.blocks.iter().any(|block| {
+                matches!(block, RichBlock::Paragraph { spans }
+                    if spans.iter().any(|span| span.mentions_me && span.text.eq_ignore_ascii_case("the")))
+            })
+        })
+    };
+    app.posts(&launch, |posts| !posts.is_empty() && !marked(posts));
+    let words = actions::set_channel_words(launch.clone(), vec!["the, ,The".to_owned()]);
+    assert_eq!(words, ["the"]);
+    app.posts(&launch, marked);
+    assert!(actions::set_channel_words(launch.clone(), Vec::new()).is_empty());
+    app.posts(&launch, |posts| !marked(posts));
+}
+
+#[test]
+fn a_search_is_finished_and_narrowed() {
+    use crate::api::search::{
+        SearchDays, search_between, search_days, search_in_channel, search_on_days,
+        search_suggestions,
+    };
+    use crate::api::suggestions::SuggestionMark;
+    let app = App::open();
+    let channels = app.channels();
+    actions::load_people();
+    app.until(|event| matches!(event, CoreEvent::People { .. }).then_some(()));
+    let suggest = |terms: &str| search_suggestions(terms.to_owned(), "2026-12-24".to_owned());
+
+    let people = suggest("deploy -from:@aik");
+    assert_eq!(people[0].value, "deploy -from:aiko ");
+    assert_eq!(people[0].detail.split(" · ").next(), Some("@aiko"));
+    assert!(matches!(people[0].mark, SuggestionMark::Person { .. }));
+    assert_eq!(suggest("in:launch")[0].label, "Launch v2");
+    assert_eq!(suggest("on:yes")[0].value, "on:2026-12-23 ");
+    assert_eq!(suggest("on:").len(), 6);
+    assert!(suggest("deploy").is_empty() && suggest("from:aiko ").is_empty());
+
+    let days = |terms: &str| search_days(terms.to_owned(), "2026-12-24".to_owned(), 1);
+    let on = |terms: &str, days| search_on_days(terms.to_owned(), days, "2026-12-24".to_owned(), 1);
+    assert_eq!(days("deploy"), SearchDays::Any);
+    let week = on("on:2026-01-01 deploy", SearchDays::Week);
+    assert_eq!(week, "deploy after:2026-12-20");
+    assert_eq!(days(&week), SearchDays::Week);
+    assert_eq!(on(&week, SearchDays::Any), "deploy");
+    let between = search_between(week, "2026-12-01".to_owned(), "2026-12-05".to_owned());
+    assert_eq!(between, "deploy after:2026-11-30 before:2026-12-06");
+    assert_eq!(days(&between), SearchDays::Other);
+
+    let launch = channels.iter().find(|row| row.name == "Launch v2").unwrap();
+    assert_eq!(search_in_channel(launch.id.clone()), "in:launch-v2 ");
+}
+
+#[test]
 fn messages_are_searched_and_saved() {
     let app = App::open();
     // Once the team is known.
     app.channels();
     let search = |terms: &str| {
-        actions::search(terms.to_owned(), 0, 0);
+        actions::search(terms.to_owned(), 0, false);
         app.until(|event| match event {
             CoreEvent::Found {
                 terms: asked, rows, ..
@@ -374,6 +436,7 @@ fn only_safe_links_can_be_tapped() {
          [gitlab.com ![logo](https://pictures.example/a.png)](https://gitlab.com) end"
             .into(),
         Vec::new(),
+        None,
     );
     let posts = app.posts(&channel, |posts| {
         posts.last().is_some_and(|p| plain(p).ends_with("end"))
@@ -531,6 +594,54 @@ fn a_draft_is_kept_until_it_is_emptied() {
 }
 
 #[test]
+fn a_message_that_cannot_be_scheduled_says_so() {
+    let app = App::open();
+    let channel = app.channels().remove(0);
+    let tomorrow = jiff::Timestamp::now().as_millisecond() + 24 * 60 * 60_000;
+    actions::schedule_message(
+        channel.id,
+        String::new(),
+        "Good morning".into(),
+        Vec::new(),
+        tomorrow,
+        None,
+    );
+    // The demo has no server to keep it.
+    let why = app.until(|event| match event {
+        CoreEvent::NotScheduled { message } => Some(message),
+        _ => None,
+    });
+    assert_eq!(why, "You need to be connected to do that.");
+
+    assert_eq!(not_posted(""), None);
+    assert_eq!(
+        not_posted("channel_archived"),
+        Some("The channel is archived.")
+    );
+    assert_eq!(not_posted("something_new"), Some("Couldn't send"));
+}
+
+#[test]
+fn a_message_is_marked_as_the_server_allows() {
+    let urgent = SendPriority {
+        level: Some(Priority::Urgent),
+        ack: true,
+    };
+    let sent = allowed_priority(urgent, true, true).unwrap();
+    assert_eq!((&sent.priority[..], sent.requested_ack), ("urgent", true));
+    assert!(!sent.persistent_notifications);
+    assert!(!allowed_priority(urgent, true, false).unwrap().requested_ack);
+    assert_eq!(allowed_priority(urgent, false, true), None);
+    let only_ack = SendPriority {
+        ack: true,
+        ..SendPriority::default()
+    };
+    assert_eq!(allowed_priority(only_ack, true, false), None);
+    assert_eq!(allowed_priority(only_ack, true, true).unwrap().priority, "");
+    assert_eq!(session::priority(Some(urgent), "a thread"), None);
+}
+
+#[test]
 fn a_thread_is_unfollowed() {
     let app = App::open();
     let root = app.until(|event| match event {
@@ -558,10 +669,9 @@ fn a_thread_is_unfollowed() {
 }
 
 /// A server with one channel, `~launch`.
-fn known<'a>(keys: &'a MentionKeys, groups: &'a HashSet<String>) -> text::Known<'a> {
+fn known(keys: &MentionKeys) -> text::Known<'_> {
     text::Known {
         keys,
-        groups,
         is_custom: &|_| false,
         channel: &|name| (name == "launch").then(|| "Launch *2027*".to_owned()),
         emoticons: true,
@@ -573,7 +683,7 @@ fn messages_read_as_on_the_desktop() {
     let keys = MentionKeys::username("ada");
     // Each block on a line: bold in *stars*, each link in <angles>.
     let drawn = |message: &str| -> String {
-        let blocks = text::blocks(message, &known(&keys, &HashSet::new()), &|_, _| None);
+        let blocks = text::blocks(message, &known(&keys), &|_, _| None);
         let lines = blocks.iter().map(|block| match block {
             RichBlock::Paragraph { spans } => spans.iter().map(show).collect(),
             RichBlock::ListItem { marker, spans, .. } => {
@@ -611,10 +721,9 @@ fn what_mentions_the_user_is_marked() {
         groups: vec!["Developers".into()],
         ..Default::default()
     };
-    let groups = ["developers", "sales"].map(str::to_owned).into();
     // Each stretch marked for the user in [brackets], each link in <angles>.
     let drawn = |message: &str| -> String {
-        let blocks = text::blocks(message, &known(&keys, &groups), &|_, _| None);
+        let blocks = text::blocks(message, &known(&keys), &|_, _| None);
         let [RichBlock::Paragraph { spans }] = &blocks[..] else {
             panic!("one paragraph");
         };
@@ -639,7 +748,7 @@ fn what_mentions_the_user_is_marked() {
     );
     assert_eq!(
         drawn("@ada and @bea, @developers or @sales"),
-        "[<@ada>] and <@bea>, [@developers] or @sales"
+        "[<@ada>] and <@bea>, [<@developers>] or <@sales>"
     );
     assert_eq!(drawn("@channel"), "@channel", "turned off in the settings");
     // Words inside names, links and code stay part of them.
@@ -681,7 +790,7 @@ fn pictures_stand_between_the_lines() {
     let blocks = |message: &str| {
         let picture = |url: &str, asked: Option<&ImageDimensions>| written_image(url, asked, &post);
         let keys = MentionKeys::username("ada");
-        text::blocks(message, &known(&keys, &HashSet::new()), &picture)
+        text::blocks(message, &known(&keys), &picture)
     };
     let lines = |message: &str| drawn(&blocks(message));
     assert_eq!(

@@ -1,3 +1,4 @@
+import 'dart:async';
 import 'dart:io';
 
 import 'package:cupertino_ui/cupertino_ui.dart' show CupertinoTabBar;
@@ -10,12 +11,15 @@ import 'package:matty/channels.dart';
 import 'package:matty/conversation.dart';
 import 'package:matty/core.dart';
 import 'package:matty/files.dart';
+import 'package:matty/groups.dart';
 import 'package:matty/home.dart';
 import 'package:matty/main.dart';
 import 'package:matty/message.dart';
 import 'package:matty/parts.dart';
+import 'package:matty/src/rust/api/groups.dart';
 import 'package:matty/src/rust/api/rows.dart';
 import 'package:matty/src/rust/api/you.dart';
+import 'package:matty/teams.dart';
 
 import 'rust.dart';
 import 'server.dart';
@@ -451,6 +455,58 @@ void main() {
       await tester.pumpAndSettle();
       await tester.tap(find.byTooltip('Clear'));
       await tester.pumpAndSettle();
+      await tester.tap(find.byType(TeamTitle));
+      await tester.pumpAndSettle();
+      await tester.ensureVisible(find.text('People'));
+      await tester.pumpAndSettle();
+      await tester.tap(find.text('People'));
+      await waitFor(tester, () => find.byType(TeamPeopleScreen).evaluate().isNotEmpty);
+      await tester.pumpAndSettle();
+      await tester.pageBack();
+      await tester.pumpAndSettle();
+      for (final screen in [
+        const JoinTeamScreen(),
+        const JoinByLinkScreen(),
+        InviteScreen(core.teams.first),
+        InviteByEmailScreen(core.teams.first),
+        const GroupsScreen(),
+        const GroupEditScreen(null),
+        const GroupScreen(
+          GroupRow(
+            id: 'group',
+            name: 'Everyone who reads books',
+            handle: 'everyone-who-reads-books',
+            people: 3,
+            custom: true,
+            mine: true,
+            archived: false,
+          ),
+        ),
+      ]) {
+        unawaited(
+          Navigator.push(
+            tester.element(find.byType(ChannelsTab)),
+            MaterialPageRoute<void>(builder: (_) => screen),
+          ),
+        );
+        // The lists that a server would send keep waiting.
+        await tester.pump();
+        await tester.pump(const Duration(seconds: 1));
+        await tester.pageBack();
+        await tester.pump();
+        await tester.pump(const Duration(seconds: 1));
+      }
+      await tester.pumpAndSettle();
+      await tester.longPress(find.byType(SectionHeader).first);
+      await tester.pumpAndSettle();
+      await tester.ensureVisible(find.text('New section'));
+      await tester.pumpAndSettle();
+      await tester.tap(find.text('New section'));
+      await tester.pumpAndSettle();
+      await tester.enterText(find.byType(TextField).last, 'A name that is far too long');
+      await tester.pumpAndSettle();
+      await tester.pageBack();
+      await tester.pumpAndSettle();
       await scrollHome(tester, find.text('Browse channels'), 300);
       await tester.tap(find.text('Browse channels'));
       await waitFor(tester, () => find.byType(BrowseScreen).evaluate().isNotEmpty);
@@ -489,6 +545,72 @@ void main() {
       }
       await tester.pumpWidget(const SizedBox());
     }
+  }, variant: _phones);
+
+  testWidgets('nothing is under the camera of a phone on its side', (tester) async {
+    const side = 59.0;
+    const insets = FakeViewPadding(left: side, right: side, bottom: 21);
+    tester.view
+      ..physicalSize = const Size(852, 393)
+      ..devicePixelRatio = 1
+      ..padding = insets
+      ..viewPadding = insets;
+    addTearDown(tester.view.reset);
+
+    void check(String screen) {
+      final shown = find.byWidgetPredicate(
+        (widget) => widget is Text || widget is Icon || widget is TextField,
+      );
+      expect(shown, findsAtLeast(3), reason: screen);
+      for (final element in shown.evaluate()) {
+        // A wide table or a row of chips scrolls sideways.
+        if (Scrollable.maybeOf(element, axis: .horizontal) != null) continue;
+        final box = element.renderObject! as RenderBox;
+        final rect = box.localToGlobal(Offset.zero) & box.size;
+        expect(rect.left, greaterThanOrEqualTo(side), reason: '$screen: ${element.widget}');
+        expect(rect.right, lessThanOrEqualTo(852 - side), reason: '$screen: ${element.widget}');
+      }
+    }
+
+    await open(tester);
+    await tester.pumpAndSettle();
+    check('Home');
+    for (final tab in ['Messages', 'Activity', 'You']) {
+      await tester.tap(tabNamed(tab));
+      await tester.pumpAndSettle();
+      check(tab);
+    }
+    for (final row in ['Set a status', 'Edit profile', 'Appearance', 'About Matty']) {
+      await tester.ensureVisible(find.text(row));
+      await tester.pumpAndSettle();
+      await tester.tap(find.text(row));
+      await tester.pumpAndSettle();
+      check(row);
+      if (row == 'Appearance') {
+        await tester.tap(find.text('Light'));
+      } else {
+        await tester.pageBack();
+      }
+      await tester.pumpAndSettle();
+    }
+    await tester.tap(tabNamed('Home'));
+    await tester.pumpAndSettle();
+    await tester.tap(find.byTooltip('New message').first);
+    await tester.pumpAndSettle();
+    check('New message');
+    await tester.pageBack();
+    await tester.pumpAndSettle();
+    await openChannel(tester, 'Formatting Tour');
+    check('a channel');
+    await tester.longPress(find.byType(Message).hitTestable().first);
+    await tester.pumpAndSettle();
+    check('a message’s menu');
+    // Beside the sheet, which is not as wide as the screen.
+    await tester.tapAt(const Offset(80, 200));
+    await tester.pumpAndSettle();
+    await tester.tap(find.byTooltip('Channel details'));
+    await tester.pumpAndSettle();
+    check('channel details');
   }, variant: _phones);
 
   test('a small file that says it is a huge picture is not opened', () async {

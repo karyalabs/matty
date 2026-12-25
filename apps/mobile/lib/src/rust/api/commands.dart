@@ -24,6 +24,10 @@ List<CommandRow> commandsFor({
   text: text,
 );
 
+/// Whether a line asks for something to be done, now, and is not a message.
+bool isCommand({required String text}) =>
+    RustLib.instance.api.crateApiCommandsIsCommand(text: text);
+
 /// Finds out what a line is and does what Rust can do about it. Only a message
 /// is left to send. Nothing happens, and it is null, when the open account is
 /// not the one with the key `account`.

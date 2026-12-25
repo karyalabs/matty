@@ -64,6 +64,12 @@ impl Roles {
         requests
     }
 
+    /// A question did not get to the server, so `missing` asks again.
+    pub fn lost(&mut self) {
+        self.asked.clear();
+        self.asked_teams = self.teams.is_some();
+    }
+
     /// The user's roles that count in a team, and in a channel they are in.
     fn names(&self, team_id: &str, member: Option<&ChannelMember>) -> Vec<String> {
         let mut names = self.own.clone();
@@ -110,11 +116,19 @@ impl Roles {
         self.grant(&self.names(team_id, None), permission)
     }
 
+    /// Whether it is known what the user may do in a team. Until then
+    /// everything is allowed.
+    pub fn is_known_in_team(&self, team_id: &str) -> bool {
+        self.are_known(&self.names(team_id, None))
+    }
+
+    fn are_known(&self, names: &[String]) -> bool {
+        self.teams.is_some() && names.iter().all(|name| self.permissions.contains_key(name))
+    }
+
     /// Whether one of these roles has `permission`, or not all are known.
     fn grant(&self, names: &[String], permission: &str) -> bool {
-        let known =
-            self.teams.is_some() && names.iter().all(|name| self.permissions.contains_key(name));
-        !known
+        !self.are_known(names)
             || names.iter().any(|name| {
                 name == "system_admin" || self.permissions[name].iter().any(|p| p == permission)
             })
@@ -142,6 +156,8 @@ mod tests {
         let may = |roles: &Roles, what: &str| roles.allow(&channel, Some(&guest), what);
         assert_eq!(roles.missing(&channel, Some(&guest)).len(), 2);
         assert!(roles.missing(&channel, Some(&guest)).is_empty());
+        roles.lost();
+        assert_eq!(roles.missing(&channel, Some(&guest)).len(), 2);
         assert!(may(&roles, "create_post") && may(&roles, "delete_public_channel"));
 
         roles.know_teams(&[TeamMember {

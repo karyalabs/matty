@@ -138,7 +138,8 @@ pub fn group_unreads(sections: &mut Vec<ChannelSection>) {
             }
         }
     }
-    sections.retain(|section| !section.channels.is_empty());
+    // One the user just made is empty, and has to be there to be filled.
+    sections.retain(|section| section.custom || !section.channels.is_empty());
     if unread.is_empty() {
         return;
     }
@@ -147,6 +148,7 @@ pub fn group_unreads(sections: &mut Vec<ChannelSection>) {
         id: UNREADS.to_owned(),
         title: "Unreads".to_owned(),
         channels: unread,
+        ..ChannelSection::default()
     };
     sections.insert(0, unreads);
 }
@@ -255,6 +257,7 @@ mod tests {
             id: id.into(),
             title: id.into(),
             channels,
+            ..ChannelSection::default()
         };
         let shown = |sections: &[ChannelSection]| -> Vec<String> {
             let line = |section: &ChannelSection| {
@@ -279,5 +282,13 @@ mod tests {
         let mut read = vec![section("Channels", vec![row("b", false, 0, 9)])];
         group_unreads(&mut read);
         assert_eq!(shown(&read), ["Channels: b"]);
+        // One the user just made stays, to be filled.
+        let made = ChannelSection {
+            custom: true,
+            ..section("Reading", Vec::new())
+        };
+        let mut fresh = vec![made, section("Channels", vec![row("c", true, 0, 1)])];
+        group_unreads(&mut fresh);
+        assert_eq!(shown(&fresh), ["Unreads: c", "Reading: "]);
     }
 }

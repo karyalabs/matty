@@ -119,7 +119,8 @@ exception.
 
 **You never build Rust yourself.** Flutter runs `apps/mobile/hook/build.dart`
 before each build. It compiles `crates/matty-mobile` for the phone and puts the
-library in the app. There is no CocoaPods or Gradle setup for it.
+library in the app. There is no CocoaPods or Gradle setup for it. What it
+compiled is in `apps/mobile/.dart_tool/rust`, which `flutter clean` deletes.
 
 **Android checks certificates in Java,** which Rust calls through
 `rustls-platform-verifier`. Its Kotlin half comes from the maintainers' own
@@ -197,7 +198,7 @@ To show who is online, for example:
 2. In `session.rs`, handle the engine's change for it in `State::apply`, and
    fill the field in where the row is made. `matty_sync::ChangeSet` lists
    everything the engine reports.
-3. Add a test in `src/tests.rs`, and run `cargo test -p matty-mobile`.
+3. Run `cargo test -p matty-mobile`.
 4. Run `scripts/mobile bridge`. `channel.online` now exists in Dart.
 
 For something the user does, add a function to `api/actions.rs` that sends one
@@ -224,27 +225,45 @@ Rules:
 | Works | Not there yet |
 | --- | --- |
 | Signing in with a password (the server's own or AD/LDAP), a code, the server's own page or a token; staying signed in; more than one server, with what is unread on each; signing out | On Android, a certificate authority the user added to the phone |
-| The user's status, availability, picture, name and job title; light or dark; changing the password; the devices they are signed in on, and signing them out; multi-factor authentication and personal access tokens; what notifies them, and their keywords; how names, times, messages and unread channels show, on all their devices; the app's and the server's version, licenses and reporting a problem | Authorized apps |
-| Teams, sections, channels, direct messages, with unread and mention counts; opening on the team used last; favorites, muting and what a channel notifies the phone about | Words that notify in one channel |
+| The user's status, availability, picture, name and job title; light or dark; changing the password; the devices they are signed in on, and signing them out; multi-factor authentication and personal access tokens; the apps they let act for them; what notifies them, and their keywords; how names, times, messages and unread channels show, on all their devices; the app's and the server's version, licenses and reporting a problem | |
+| Teams, sections, channels, direct messages, with unread and mention counts; opening on the team used last; favorites, muting and what a channel notifies the phone about; words marked in one channel's messages; sections made, renamed, sorted, muted, closed, moved and deleted on every device, and channels moved between them; joining a team that is open or with an invite link, leaving one, who is in it, its admins, adding and inviting people, and marking all of it read; user groups, who is in them, making and changing them | Notifying for the words of one channel: only the server sends notifications to phones; making a team and changing its settings; inviting guests |
 | Browsing, joining, creating, renaming, archiving and leaving channels, reading archived ones and bringing them back, making one private or public, their purpose, header, pinned messages and bookmarks; who is in one, adding and removing people, choosing its admins; only what the user's roles allow | |
 | Direct messages' last message and who is online, starting a new one | Last messages the phone has never loaded |
 | Messages as formatted blocks, the "New messages" line, older messages; who is typing; bots, integrations under the names and pictures they post with, and what an AI agent wrote; what is important or urgent, acknowledging what asks for it, and who did | |
-| Searching channels, people, messages and files, and opening a message where it is; recent searches and help with terms such as `from:`; saved messages; a channel's files, by kind and sender | Pinned searches, more ways to narrow what was found |
-| Threads and following them, sending, slash commands with what the server suggests for them; people, groups, channels and emoji suggested while typing, a question before a message notifies many people, and adding those a mention missed; drafts with their files, any emoji as a reaction, saving, pinning, marking unread, reminders, editing, what a message said before and bringing it back, deleting, trying again what was not sent, forwarding to a channel or a person, reporting to the reviewers; only what the user's roles and the server's limits on length and reactions allow | Sending later, sending with a priority |
-| Activity: mentions of the user, by name, group or their own keywords, and followed threads with their newest reply | Mentions older than the newest 60; words highlighted in one channel only |
+| Searching channels, people, messages and files, in one channel or every team, narrowed by day, person, channel and kind, and opening a message where it is; recent and pinned searches, and help with terms such as `from:`; saved messages; a channel's files, by kind and sender | |
+| Threads and following them, sending, slash commands with what the server suggests for them; people, groups, channels and emoji suggested while typing, a question before a message notifies many people, and adding those a mention missed; drafts with their files, any emoji as a reaction, saving, pinning, marking unread, reminders, editing, what a message said before and bringing it back, deleting, trying again what was not sent, forwarding to a channel or a person, reporting to the reviewers; sending later, with a list of what waits; marking a new message as important or urgent and asking for acknowledgement; only what the user's roles and the server's limits on length and reactions allow | Notifying again and again until a message is acknowledged; repeating a scheduled message, sending when someone is back online |
+| Activity: mentions of the user, by name, group or their own keywords, and followed threads with their newest reply | |
 | Profile pictures, custom emoji; attaching photos and files within the server's limits, also from other apps' share sheets, opening, sharing and saving them; cards from integrations with their buttons, menus and forms, and what they answer only the user | |
 | Previews of links and quoted messages; links to people, channels, hashtags and messages open in the app, also on another server the user has, and from other apps; pictures written into a message; taking a preview off the user's own message | |
 | Notifications on an iPhone, once the server has [Matty's plugin](notifications.md) | Android; translations |
 
 ## Checks
 
-`Check` runs the Rust side's lints and tests with every other crate's. The
-`Mobile` workflow runs `scripts/mobile check` when a pull request touches the
-app or its bridge: the generated code is up to date, formatting, `flutter
-analyze`, and `flutter test` over the real Rust library. The tests run on a
-machine of their own, beside the rest. It also signs in to a
-real Mattermost server, reads a channel, writes in it and changes the user's
-status and name (`a_real_server` in `src/tests/signing_in.rs`).
+`Check` runs the Rust side's lints and tests with every other crate's. On a
+pull request that touches the app or its bridge, the `Mobile` workflow runs
+`scripts/mobile check lint`: the generated code is up to date, formatting and
+`flutter analyze`. The app needs no new tests for now (Arya's decision, 25
+December 2026): try a change on the simulator instead. The ones it has, over
+the real Rust library, run when someone starts the workflow by hand. That also
+signs in to a real Mattermost server, reads a channel, writes in it and changes
+the user's status and name (`a_real_server` in `src/tests/signing_in.rs`).
+
+After a merge the same workflow builds both apps, each on a machine of its own:
+`scripts/mobile build android` on Linux and `scripts/mobile build iphone` on a
+Mac. Run the same commands to see on your computer what CI sees. They make
+debug builds, the iPhone's for the simulator: that compiles all the code and
+every plugin quickly and needs no signing. They do not open the app, and do
+not cover what only a release does, such as shrinking the Android app or
+signing.
+
+## Licenses
+
+The license page under About Matty lists every Rust crate in the app beside
+Flutter's packages. It reads `apps/mobile/assets/rust_licenses.json`, which
+`python3 scripts/mobile-licenses.py` writes from `Cargo.lock` and the crates'
+sources. Run it after adding or removing a crate. `Check` fails when a crate is
+missing from the list or is no longer in the app; a new version alone does not
+fail it.
 
 ## Later
 

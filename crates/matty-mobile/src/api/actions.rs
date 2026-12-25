@@ -4,11 +4,12 @@
 use std::collections::HashMap;
 
 use flutter_rust_bridge::frb;
+use matty_api::models::{ScheduledMetadata, ScheduledPost};
 use matty_sync::{BookmarkCommand, Command, ImageSize, Listing, MAX_BOOKMARK_NAME, Request};
 
 use super::rows::{
     BookmarkProblem, ChannelRow, CoreEvent, EmojiChoice, FlagForm, ForwardHome, LinkStep,
-    NotifyChange, PersonRow,
+    NotifyChange, PersonRow, SendPriority,
 };
 use crate::frb_generated::StreamSink;
 use crate::session::{self, session};
@@ -102,11 +103,16 @@ pub fn show_newest(channel_id: String) {
     session::send(Command::LoadLatest { channel_id });
 }
 
-/// Searches the open team's messages and the user's direct ones. The answer
-/// is `CoreEvent::Found`. `utc_offset` is the phone's, in seconds, for terms
-/// such as `on:2026-12-24`.
-pub fn search(terms: String, page: u32, utc_offset: i32) {
-    session().search(terms, page, utc_offset);
+/// Searches the open team's messages and the user's direct ones, or those of
+/// `all_teams`. The answer is `CoreEvent::Found`. `utc_offset` is the phone's,
+/// in seconds, for terms such as `on:2026-12-24`.
+pub fn search(terms: String, utc_offset: i32, all_teams: bool) {
+    session().search(terms, utc_offset, all_teams);
+}
+
+/// Asks for the next page of what `search` found, also after that failed.
+pub fn search_more() {
+    session().search_more();
 }
 
 /// Loads the messages the user saved, which arrive as `CoreEvent::Saved`.
@@ -127,22 +133,36 @@ pub fn join_channel(channel_id: String) {
 }
 
 /// Creates a channel in the open team with the user in it.
-/// `CoreEvent::Opened` says when it can be opened.
-pub fn create_channel(name: String, purpose: String, private: bool) {
-    session().create_channel(&name, &purpose, private);
+/// `CoreEvent::Opened` says when it can be opened. False when the open account
+/// is not the one with the key `account`.
+#[frb(sync)]
+pub fn create_channel(account: String, name: String, purpose: String, private: bool) -> bool {
+    session::act_on(&account, |session| {
+        session.create_channel(&name, &purpose, private);
+    })
 }
 
 /// Changes a channel's name, what it is for and its header. Its address stays.
-pub fn change_channel(channel_id: String, name: String, purpose: String, header: String) {
-    session::send(Request::PatchChannel {
-        channel_id,
-        patch: matty_api::ChannelPatch {
-            display_name: Some(name.trim().to_owned()),
-            purpose: Some(purpose.trim().to_owned()),
-            header: Some(header.trim().to_owned()),
-            ..Default::default()
-        },
-    });
+/// False when the open account is not the one with the key `account`.
+#[frb(sync)]
+pub fn change_channel(
+    account: String,
+    channel_id: String,
+    name: String,
+    purpose: String,
+    header: String,
+) -> bool {
+    session::act_on(&account, |session| {
+        session.send(Request::PatchChannel {
+            channel_id,
+            patch: matty_api::ChannelPatch {
+                display_name: Some(name.trim().to_owned()),
+                purpose: Some(purpose.trim().to_owned()),
+                header: Some(header.trim().to_owned()),
+                ..Default::default()
+            },
+        });
+    })
 }
 
 /// Archives a channel: nobody can write in it any more, and it leaves
@@ -164,6 +184,14 @@ pub fn convert_channel(channel_id: String, private: bool) {
     });
 }
 
+/// Marks `words` in one channel's messages, on this phone. Each may hold
+/// several, separated by commas. Answers with the words it marks from now on,
+/// for `open_account`.
+#[frb(sync)]
+pub fn set_channel_words(channel_id: String, words: Vec<String>) -> Vec<String> {
+    session().set_channel_words(channel_id, &words)
+}
+
 /// Loads a channel's pinned messages, which arrive as `CoreEvent::Pinned`.
 pub fn load_pinned(channel_id: String) {
     session::send(Command::LoadListing(Listing::Pinned { channel_id }));
@@ -182,14 +210,17 @@ pub fn bookmark_problem(name: String, link: Option<String>) -> Option<BookmarkPr
 }
 
 /// Adds a link to a channel's bookmarks, or changes the bookmark
-/// `bookmark_id`. `link` is empty for a file's, and `emoji` is a name.
+/// `bookmark_id`. `link` is empty for a file's, and `emoji` is a name. False
+/// when the open account is not the one with the key `account`.
+#[frb(sync)]
 pub fn save_bookmark(
+    account: String,
     channel_id: String,
     bookmark_id: Option<String>,
     name: String,
     link: String,
     emoji: String,
-) {
+) -> bool {
     let link_url = matty_sync::bookmark_link(&link).unwrap_or_default();
     let display_name = match name.trim() {
         // As the web app names it.
@@ -199,7 +230,7 @@ pub fn save_bookmark(
             .unwrap_or_default(),
         name => name.to_owned(),
     };
-    session::send(Command::Bookmark(match bookmark_id {
+    let command = Command::Bookmark(match bookmark_id {
         Some(bookmark_id) => BookmarkCommand::Edit {
             channel_id,
             bookmark_id,
@@ -213,7 +244,8 @@ pub fn save_bookmark(
             link_url,
             emoji,
         },
-    }));
+    });
+    session::act_on(&account, |session| session.send(command))
 }
 
 /// Uploads the file at `path` and adds it to a channel's bookmarks. False when
@@ -239,7 +271,7 @@ pub fn add_bookmark_file(
         display_name: name.trim().to_owned(),
         emoji,
         file_name,
-        bytes,
+        bytes: bytes.into(),
     }));
     true
 }
@@ -274,6 +306,11 @@ pub fn leave_channel(channel_id: String) {
 /// Loads who is in a channel, which arrives as `CoreEvent::Members`.
 pub fn load_members(channel_id: String) {
     session().load_members(channel_id);
+}
+
+/// Loads older mentions of the user. `CoreEvent::Activity` brings them.
+pub fn load_older_mentions() {
+    session().load_older_mentions();
 }
 
 /// Loads older threads the user follows. `CoreEvent::Activity` brings them.
@@ -334,7 +371,9 @@ pub fn send_message(
     root_id: String,
     message: String,
     file_ids: Vec<String>,
+    priority: Option<SendPriority>,
 ) -> bool {
+    let priority = session::priority(priority, &root_id).map(Box::new);
     session::act_on(&account, |session| {
         session.send(Command::SendPost {
             pending_post_id: String::new(),
@@ -344,9 +383,62 @@ pub fn send_message(
             file_ids,
             local_files: Vec::new(),
             props: HashMap::new(),
-            priority: None,
+            priority,
             kind: String::new(),
         });
+    })
+}
+
+/// Has the server send a message at a time in milliseconds since 1970.
+/// `CoreEvent::Scheduled` lists it then, or `CoreEvent::NotScheduled` says why
+/// not. False when the open account is not the one with the key `account`.
+#[frb(sync)]
+pub fn schedule_message(
+    account: String,
+    channel_id: String,
+    root_id: String,
+    message: String,
+    file_ids: Vec<String>,
+    at: i64,
+    priority: Option<SendPriority>,
+) -> bool {
+    let priority = session::priority(priority, &root_id);
+    session::act_on(&account, |session| {
+        session.send(Command::Schedule(Box::new(ScheduledPost {
+            channel_id,
+            root_id,
+            message,
+            file_ids,
+            scheduled_at: at,
+            metadata: ScheduledMetadata { priority },
+            ..ScheduledPost::default()
+        })));
+    })
+}
+
+/// Changes a scheduled message's text and time. False as for
+/// [`schedule_message`].
+#[frb(sync)]
+pub fn change_scheduled(account: String, id: String, message: String, at: i64) -> bool {
+    session::act_on(&account, |session| {
+        session.change_scheduled(&id, message, at);
+    })
+}
+
+/// Sends a scheduled message now instead. False as for [`schedule_message`].
+#[frb(sync)]
+pub fn send_scheduled_now(account: String, id: String) -> bool {
+    session::act_on(&account, |session| {
+        session.send(Command::SendScheduledNow { id });
+    })
+}
+
+/// Deletes a scheduled message, so that it is never sent. False as for
+/// [`schedule_message`].
+#[frb(sync)]
+pub fn delete_scheduled(account: String, id: String) -> bool {
+    session::act_on(&account, |session| {
+        session.send(Command::DeleteScheduled { id });
     })
 }
 
@@ -358,13 +450,17 @@ pub fn flag_form() -> Option<FlagForm> {
 }
 
 /// Reports a message to the team's content reviewers, for one of the reasons
-/// of [`flag_form`].
-pub fn flag_message(post_id: String, reason: String, comment: String) {
-    session::send(Request::FlagPost {
-        post_id,
-        reason,
-        comment: comment.trim().to_owned(),
-    });
+/// of [`flag_form`]. False when the open account is not the one with the key
+/// `account`.
+#[frb(sync)]
+pub fn flag_message(account: String, post_id: String, reason: String, comment: String) -> bool {
+    session::act_on(&account, |session| {
+        session.send(Request::FlagPost {
+            post_id,
+            reason,
+            comment: comment.trim().to_owned(),
+        });
+    })
 }
 
 /// Where a message has to stay when it is forwarded, or null when it can go
@@ -387,7 +483,14 @@ pub fn forward_message(
         return false;
     };
     let message = matty_sync::forward::message(&comment, &session.link_to(&post_id));
-    send_message(account, channel_id, String::new(), message, Vec::new())
+    send_message(
+        account,
+        channel_id,
+        String::new(),
+        message,
+        Vec::new(),
+        None,
+    )
 }
 
 /// Changes a message's text. The row changes once the server has it. False

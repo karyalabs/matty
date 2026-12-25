@@ -168,20 +168,11 @@ class const BookmarksScreen(final String channelId, {super.key}) extends Statefu
   State<BookmarksScreen> createState() => _BookmarksScreenState();
 }
 
-class _BookmarksScreenState extends State<BookmarksScreen> {
+class _BookmarksScreenState extends State<BookmarksScreen> with ForAccount {
   Bookmarks? _bookmarks;
 
   /// They stay where they were dropped until the core says so too.
   List<Bookmark> _rows = const [];
-
-  /// The workspace this is in. Another can open while the screen closes.
-  late final int _workspace;
-
-  @override
-  void initState() {
-    super.initState();
-    _workspace = Core.read(context).workspace;
-  }
 
   @override
   void didChangeDependencies() {
@@ -203,7 +194,6 @@ class _BookmarksScreenState extends State<BookmarksScreen> {
   }
 
   Future<void> _add() async {
-    final core = Core.read(context);
     final isFile = await pickOne(
       context,
       title: 'Add a bookmark',
@@ -212,10 +202,7 @@ class _BookmarksScreenState extends State<BookmarksScreen> {
     if (isFile == null || !mounted) return;
     final file = isFile ? await pickFile(context) : null;
     if (isFile && file == null) return;
-    if (core.workspace != _workspace) {
-      return core.moved('Add it again.');
-    }
-    if (!mounted) return;
+    if (!mayGo('Add it again.') || !mounted) return;
     await Navigator.push(
       context,
       MaterialPageRoute<void>(builder: (_) => BookmarkScreen(widget.channelId, file: file)),
@@ -223,7 +210,7 @@ class _BookmarksScreenState extends State<BookmarksScreen> {
   }
 
   @override
-  Widget build(BuildContext context) => Scaffold(
+  Widget build(BuildContext context) => Screen(
     appBar: AppBar(
       titleSpacing: 0,
       title: const Text('Bookmarks'),
@@ -295,7 +282,7 @@ class const BookmarkScreen(
   State<BookmarkScreen> createState() => _BookmarkScreenState();
 }
 
-class _BookmarkScreenState extends State<BookmarkScreen> {
+class _BookmarkScreenState extends State<BookmarkScreen> with ForAccount {
   late final _link = TextEditingController(text: widget.bookmark?.link);
   late final _name = TextEditingController(text: widget.bookmark?.name ?? widget.file?.name);
 
@@ -305,15 +292,6 @@ class _BookmarkScreenState extends State<BookmarkScreen> {
     null => ('', ''),
   };
   BookmarkProblem? _problem;
-
-  /// The workspace this is for. Another can open while the screen closes.
-  late final int _workspace;
-
-  @override
-  void initState() {
-    super.initState();
-    _workspace = Core.read(context).workspace;
-  }
 
   bool get _isFile => widget.file != null || widget.bookmark?.file != null;
 
@@ -325,9 +303,7 @@ class _BookmarkScreenState extends State<BookmarkScreen> {
   }
 
   Future<void> _save() async {
-    if (Core.read(context) case final core when core.workspace != _workspace) {
-      return core.moved('Add it again.');
-    }
+    if (!mayGo('Add it again.')) return;
     final problem = rust.bookmarkProblem(name: _name.text, link: _isFile ? null : _link.text);
     if (problem != null) return setState(() => _problem = problem);
     if (widget.file case final file?) {
@@ -335,26 +311,25 @@ class _BookmarkScreenState extends State<BookmarkScreen> {
       ScaffoldMessenger.of(context).showSnackBar(SnackBar(content: Text('Adding ${file.name}…')));
       Navigator.pop(context);
       final read = await rust.addBookmarkFile(
-        account: core.account,
+        account: account,
         channelId: widget.channelId,
         path: file.path,
         fileName: file.name,
         name: _name.text,
         emoji: _emoji.$1,
       );
-      if (!read && core.workspace == _workspace) {
+      if (!read && core.account == account) {
         core.failures.add('Your phone could not read this file.');
       }
       return;
     }
-    unawaited(
-      rust.saveBookmark(
-        channelId: widget.channelId,
-        bookmarkId: widget.bookmark?.id,
-        name: _name.text,
-        link: _isFile ? '' : _link.text,
-        emoji: _emoji.$1,
-      ),
+    rust.saveBookmark(
+      account: account,
+      channelId: widget.channelId,
+      bookmarkId: widget.bookmark?.id,
+      name: _name.text,
+      link: _isFile ? '' : _link.text,
+      emoji: _emoji.$1,
     );
     Navigator.pop(context);
   }
@@ -368,7 +343,7 @@ class _BookmarkScreenState extends State<BookmarkScreen> {
   @override
   Widget build(BuildContext context) {
     final (emojiName, emoji) = _emoji;
-    return Scaffold(
+    return Screen(
       appBar: AppBar(
         titleSpacing: 0,
         title: Text(widget.bookmark == null ? 'Add bookmark' : 'Edit bookmark'),

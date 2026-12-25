@@ -28,7 +28,7 @@ class const YouTab({super.key}) extends StatelessWidget {
     final text = TextTheme.of(context);
     void open(Widget screen) =>
         Navigator.push(context, MaterialPageRoute<void>(builder: (_) => screen));
-    return Scaffold(
+    return Screen(
       appBar: AppBar(title: Text('You', style: text.headlineMedium)),
       body: switch (core.me) {
         null => null,
@@ -165,9 +165,10 @@ StatusLine? _notEnded(StatusLine? status) => switch (status) {
   final status => status,
 };
 
-/// Waits until [done], or until the server refuses what was sent to it. False
-/// when it did not happen.
+/// Waits until [done], or until the server refuses what was sent to it, and
+/// says so when it does not answer. False when it did not happen.
 Future<bool> _answered(MattyCore core, bool Function() done, Duration patience) async {
+  final workspace = core.workspace;
   var failed = false;
   final failures = core.failures.stream.listen((_) {
     failed = true;
@@ -175,7 +176,11 @@ Future<bool> _answered(MattyCore core, bool Function() done, Duration patience) 
   });
   await core.until(() => failed || done(), patience);
   unawaited(failures.cancel());
-  return done();
+  if (done()) return true;
+  if (!failed && core.workspace == workspace) {
+    core.failures.add('The server did not answer. Try again.');
+  }
+  return false;
 }
 
 /// The custom status, or what sets one.
@@ -268,7 +273,7 @@ class const StatusScreen(final StatusLine? now, {super.key}) extends StatefulWid
   State<StatusScreen> createState() => _StatusScreenState();
 }
 
-class _StatusScreenState extends State<StatusScreen> {
+class _StatusScreenState extends State<StatusScreen> with ForAccount {
   late final StatusLine? _now = _notEnded(widget.now);
   late final _text = TextEditingController(text: _now?.text);
 
@@ -320,8 +325,9 @@ class _StatusScreenState extends State<StatusScreen> {
     final before = core.me?.status;
     final wanted = StatusLine(name: name, emoji: emoji, text: _text.text.trim(), until: until ?? 0);
     if (wanted != before) {
+      if (!mayGo('Set it again.')) return;
       setState(() => _saving = true);
-      unawaited(rust.setStatus(emoji: name, text: wanted.text, clear: _clear, until: until));
+      rust.setStatus(account: account, emoji: name, text: wanted.text, clear: _clear, until: until);
       final saved = await _answered(
         core,
         () => core.me?.status != before,
@@ -336,7 +342,7 @@ class _StatusScreenState extends State<StatusScreen> {
   @override
   Widget build(BuildContext context) {
     final text = TextTheme.of(context);
-    return Scaffold(
+    return Screen(
       appBar: AppBar(
         titleSpacing: 0,
         title: const Text('Set a status'),
@@ -445,7 +451,7 @@ class const ProfileScreen(final Me me, {super.key}) extends StatefulWidget {
   State<ProfileScreen> createState() => _ProfileScreenState();
 }
 
-class _ProfileScreenState extends State<ProfileScreen> {
+class _ProfileScreenState extends State<ProfileScreen> with ForAccount {
   late final Profile _before = widget.me.profile;
   late final _firstName = TextEditingController(text: _before.firstName);
   late final _lastName = TextEditingController(text: _before.lastName);
@@ -476,8 +482,9 @@ class _ProfileScreenState extends State<ProfileScreen> {
       position: _position.text.trim(),
     );
     if (wanted != before) {
+      if (!mayGo('Change it again.')) return;
       setState(() => _saving = true);
-      unawaited(rust.setProfile(profile: wanted));
+      rust.setProfile(account: account, profile: wanted);
       final saved = await _answered(
         core,
         () => core.me?.profile != before,
@@ -492,14 +499,8 @@ class _ProfileScreenState extends State<ProfileScreen> {
   /// Changes the picture at once, apart from Save.
   Future<void> _changePicture(Me me) async {
     final core = Core.read(context);
-    final workspace = core.workspace;
     // The picture is for the server it was picked for.
-    bool moved() {
-      if (core.workspace == workspace) return false;
-      core.moved('Change your picture again.');
-      return true;
-    }
-
+    bool moved() => !mayGo('Change your picture again.');
     final choice = await pickOne(
       context,
       title: 'Your picture',
@@ -512,7 +513,7 @@ class _ProfileScreenState extends State<ProfileScreen> {
     if (choice == null || moved()) return;
     final before = core.avatars[me.id];
     if (choice == .none) {
-      await rust.removePicture(account: core.account);
+      await rust.removePicture(account: account);
     } else {
       final XFile? photo;
       try {
@@ -532,7 +533,7 @@ class _ProfileScreenState extends State<ProfileScreen> {
       if (photo == null) return;
       final bytes = await photo.readAsBytes();
       if (moved()) return;
-      await rust.setPicture(account: core.account, bytes: bytes, name: photo.name);
+      await rust.setPicture(account: account, bytes: bytes, name: photo.name);
     }
     if (!mounted) return;
     setState(() => _sending = true);
@@ -584,7 +585,7 @@ class _ProfileScreenState extends State<ProfileScreen> {
   Widget build(BuildContext context) {
     final me = Core.of(context).me ?? widget.me;
     final locks = me.locks;
-    return Scaffold(
+    return Screen(
       appBar: AppBar(
         titleSpacing: 0,
         title: const Text('Edit profile'),

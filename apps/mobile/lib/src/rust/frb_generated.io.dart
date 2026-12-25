@@ -7,9 +7,13 @@ import 'api/account.dart';
 import 'api/actions.dart';
 import 'api/attachments.dart';
 import 'api/commands.dart';
+import 'api/groups.dart';
 import 'api/integrations.dart';
 import 'api/rows.dart';
+import 'api/search.dart';
+import 'api/sections.dart';
 import 'api/suggestions.dart';
+import 'api/teams.dart';
 import 'api/you.dart';
 
 import 'dart:async';
@@ -30,6 +34,9 @@ abstract class RustLibApiImplPlatform extends BaseApiImpl<RustLibWire> {
 
   @protected
   AnyhowException dco_decode_AnyhowException(dynamic raw);
+
+  @protected
+  Map<String, List<String>> dco_decode_Map_String_list_String_None(dynamic raw);
 
   @protected
   RustStreamSink<CoreEvent> dco_decode_StreamSink_core_event_Sse(dynamic raw);
@@ -63,6 +70,9 @@ abstract class RustLibApiImplPlatform extends BaseApiImpl<RustLibWire> {
 
   @protected
   Arrival dco_decode_arrival(dynamic raw);
+
+  @protected
+  AuthorizedApp dco_decode_authorized_app(dynamic raw);
 
   @protected
   Bookmark dco_decode_bookmark(dynamic raw);
@@ -122,6 +132,9 @@ abstract class RustLibApiImplPlatform extends BaseApiImpl<RustLibWire> {
   ForwardHome dco_decode_box_autoadd_forward_home(dynamic raw);
 
   @protected
+  GroupRow dco_decode_box_autoadd_group_row(dynamic raw);
+
+  @protected
   PlatformInt64 dco_decode_box_autoadd_i_64(dynamic raw);
 
   @protected
@@ -165,6 +178,9 @@ abstract class RustLibApiImplPlatform extends BaseApiImpl<RustLibWire> {
 
   @protected
   ReplyTo dco_decode_box_autoadd_reply_to(dynamic raw);
+
+  @protected
+  SendPriority dco_decode_box_autoadd_send_priority(dynamic raw);
 
   @protected
   SendStep dco_decode_box_autoadd_send_step(dynamic raw);
@@ -213,6 +229,9 @@ abstract class RustLibApiImplPlatform extends BaseApiImpl<RustLibWire> {
 
   @protected
   ChannelNotify dco_decode_channel_notify(dynamic raw);
+
+  @protected
+  ChannelPlace dco_decode_channel_place(dynamic raw);
 
   @protected
   ChannelRow dco_decode_channel_row(dynamic raw);
@@ -308,6 +327,12 @@ abstract class RustLibApiImplPlatform extends BaseApiImpl<RustLibWire> {
   FoundFile dco_decode_found_file(dynamic raw);
 
   @protected
+  GroupProblems dco_decode_group_problems(dynamic raw);
+
+  @protected
+  GroupRow dco_decode_group_row(dynamic raw);
+
+  @protected
   Halves dco_decode_halves(dynamic raw);
 
   @protected
@@ -318,6 +343,9 @@ abstract class RustLibApiImplPlatform extends BaseApiImpl<RustLibWire> {
 
   @protected
   ImageTile dco_decode_image_tile(dynamic raw);
+
+  @protected
+  JoinableTeam dco_decode_joinable_team(dynamic raw);
 
   @protected
   LinkPlace dco_decode_link_place(dynamic raw);
@@ -333,6 +361,9 @@ abstract class RustLibApiImplPlatform extends BaseApiImpl<RustLibWire> {
 
   @protected
   List<ActivityRow> dco_decode_list_activity_row(dynamic raw);
+
+  @protected
+  List<AuthorizedApp> dco_decode_list_authorized_app(dynamic raw);
 
   @protected
   List<Bookmark> dco_decode_list_bookmark(dynamic raw);
@@ -392,7 +423,13 @@ abstract class RustLibApiImplPlatform extends BaseApiImpl<RustLibWire> {
   List<FoundFile> dco_decode_list_found_file(dynamic raw);
 
   @protected
+  List<GroupRow> dco_decode_list_group_row(dynamic raw);
+
+  @protected
   List<ImageTile> dco_decode_list_image_tile(dynamic raw);
+
+  @protected
+  List<JoinableTeam> dco_decode_list_joinable_team(dynamic raw);
 
   @protected
   List<List<String>> dco_decode_list_list_String(dynamic raw);
@@ -419,7 +456,18 @@ abstract class RustLibApiImplPlatform extends BaseApiImpl<RustLibWire> {
   List<ReactionChip> dco_decode_list_reaction_chip(dynamic raw);
 
   @protected
+  List<(String, List<String>)> dco_decode_list_record_string_list_string(
+    dynamic raw,
+  );
+
+  @protected
   List<RichBlock> dco_decode_list_rich_block(dynamic raw);
+
+  @protected
+  List<ScheduledRow> dco_decode_list_scheduled_row(dynamic raw);
+
+  @protected
+  List<SectionName> dco_decode_list_section_name(dynamic raw);
 
   @protected
   List<Span> dco_decode_list_span(dynamic raw);
@@ -533,6 +581,9 @@ abstract class RustLibApiImplPlatform extends BaseApiImpl<RustLibWire> {
   ReplyTo? dco_decode_opt_box_autoadd_reply_to(dynamic raw);
 
   @protected
+  SendPriority? dco_decode_opt_box_autoadd_send_priority(dynamic raw);
+
+  @protected
   SendStep? dco_decode_opt_box_autoadd_send_step(dynamic raw);
 
   @protected
@@ -581,10 +632,28 @@ abstract class RustLibApiImplPlatform extends BaseApiImpl<RustLibWire> {
   ReactionChip dco_decode_reaction_chip(dynamic raw);
 
   @protected
+  (String, List<String>) dco_decode_record_string_list_string(dynamic raw);
+
+  @protected
   ReplyTo dco_decode_reply_to(dynamic raw);
 
   @protected
   RichBlock dco_decode_rich_block(dynamic raw);
+
+  @protected
+  ScheduledRow dco_decode_scheduled_row(dynamic raw);
+
+  @protected
+  SearchDays dco_decode_search_days(dynamic raw);
+
+  @protected
+  SectionName dco_decode_section_name(dynamic raw);
+
+  @protected
+  SectionSort dco_decode_section_sort(dynamic raw);
+
+  @protected
+  SendPriority dco_decode_send_priority(dynamic raw);
 
   @protected
   SendStep dco_decode_send_step(dynamic raw);
@@ -647,6 +716,11 @@ abstract class RustLibApiImplPlatform extends BaseApiImpl<RustLibWire> {
   AnyhowException sse_decode_AnyhowException(SseDeserializer deserializer);
 
   @protected
+  Map<String, List<String>> sse_decode_Map_String_list_String_None(
+    SseDeserializer deserializer,
+  );
+
+  @protected
   RustStreamSink<CoreEvent> sse_decode_StreamSink_core_event_Sse(
     SseDeserializer deserializer,
   );
@@ -682,6 +756,9 @@ abstract class RustLibApiImplPlatform extends BaseApiImpl<RustLibWire> {
 
   @protected
   Arrival sse_decode_arrival(SseDeserializer deserializer);
+
+  @protected
+  AuthorizedApp sse_decode_authorized_app(SseDeserializer deserializer);
 
   @protected
   Bookmark sse_decode_bookmark(SseDeserializer deserializer);
@@ -751,6 +828,9 @@ abstract class RustLibApiImplPlatform extends BaseApiImpl<RustLibWire> {
   ForwardHome sse_decode_box_autoadd_forward_home(SseDeserializer deserializer);
 
   @protected
+  GroupRow sse_decode_box_autoadd_group_row(SseDeserializer deserializer);
+
+  @protected
   PlatformInt64 sse_decode_box_autoadd_i_64(SseDeserializer deserializer);
 
   @protected
@@ -802,6 +882,11 @@ abstract class RustLibApiImplPlatform extends BaseApiImpl<RustLibWire> {
   ReplyTo sse_decode_box_autoadd_reply_to(SseDeserializer deserializer);
 
   @protected
+  SendPriority sse_decode_box_autoadd_send_priority(
+    SseDeserializer deserializer,
+  );
+
+  @protected
   SendStep sse_decode_box_autoadd_send_step(SseDeserializer deserializer);
 
   @protected
@@ -848,6 +933,9 @@ abstract class RustLibApiImplPlatform extends BaseApiImpl<RustLibWire> {
 
   @protected
   ChannelNotify sse_decode_channel_notify(SseDeserializer deserializer);
+
+  @protected
+  ChannelPlace sse_decode_channel_place(SseDeserializer deserializer);
 
   @protected
   ChannelRow sse_decode_channel_row(SseDeserializer deserializer);
@@ -943,6 +1031,12 @@ abstract class RustLibApiImplPlatform extends BaseApiImpl<RustLibWire> {
   FoundFile sse_decode_found_file(SseDeserializer deserializer);
 
   @protected
+  GroupProblems sse_decode_group_problems(SseDeserializer deserializer);
+
+  @protected
+  GroupRow sse_decode_group_row(SseDeserializer deserializer);
+
+  @protected
   Halves sse_decode_halves(SseDeserializer deserializer);
 
   @protected
@@ -953,6 +1047,9 @@ abstract class RustLibApiImplPlatform extends BaseApiImpl<RustLibWire> {
 
   @protected
   ImageTile sse_decode_image_tile(SseDeserializer deserializer);
+
+  @protected
+  JoinableTeam sse_decode_joinable_team(SseDeserializer deserializer);
 
   @protected
   LinkPlace sse_decode_link_place(SseDeserializer deserializer);
@@ -968,6 +1065,11 @@ abstract class RustLibApiImplPlatform extends BaseApiImpl<RustLibWire> {
 
   @protected
   List<ActivityRow> sse_decode_list_activity_row(SseDeserializer deserializer);
+
+  @protected
+  List<AuthorizedApp> sse_decode_list_authorized_app(
+    SseDeserializer deserializer,
+  );
 
   @protected
   List<Bookmark> sse_decode_list_bookmark(SseDeserializer deserializer);
@@ -1031,7 +1133,15 @@ abstract class RustLibApiImplPlatform extends BaseApiImpl<RustLibWire> {
   List<FoundFile> sse_decode_list_found_file(SseDeserializer deserializer);
 
   @protected
+  List<GroupRow> sse_decode_list_group_row(SseDeserializer deserializer);
+
+  @protected
   List<ImageTile> sse_decode_list_image_tile(SseDeserializer deserializer);
+
+  @protected
+  List<JoinableTeam> sse_decode_list_joinable_team(
+    SseDeserializer deserializer,
+  );
 
   @protected
   List<List<String>> sse_decode_list_list_String(SseDeserializer deserializer);
@@ -1060,7 +1170,20 @@ abstract class RustLibApiImplPlatform extends BaseApiImpl<RustLibWire> {
   );
 
   @protected
+  List<(String, List<String>)> sse_decode_list_record_string_list_string(
+    SseDeserializer deserializer,
+  );
+
+  @protected
   List<RichBlock> sse_decode_list_rich_block(SseDeserializer deserializer);
+
+  @protected
+  List<ScheduledRow> sse_decode_list_scheduled_row(
+    SseDeserializer deserializer,
+  );
+
+  @protected
+  List<SectionName> sse_decode_list_section_name(SseDeserializer deserializer);
 
   @protected
   List<Span> sse_decode_list_span(SseDeserializer deserializer);
@@ -1196,6 +1319,11 @@ abstract class RustLibApiImplPlatform extends BaseApiImpl<RustLibWire> {
   ReplyTo? sse_decode_opt_box_autoadd_reply_to(SseDeserializer deserializer);
 
   @protected
+  SendPriority? sse_decode_opt_box_autoadd_send_priority(
+    SseDeserializer deserializer,
+  );
+
+  @protected
   SendStep? sse_decode_opt_box_autoadd_send_step(SseDeserializer deserializer);
 
   @protected
@@ -1246,10 +1374,30 @@ abstract class RustLibApiImplPlatform extends BaseApiImpl<RustLibWire> {
   ReactionChip sse_decode_reaction_chip(SseDeserializer deserializer);
 
   @protected
+  (String, List<String>) sse_decode_record_string_list_string(
+    SseDeserializer deserializer,
+  );
+
+  @protected
   ReplyTo sse_decode_reply_to(SseDeserializer deserializer);
 
   @protected
   RichBlock sse_decode_rich_block(SseDeserializer deserializer);
+
+  @protected
+  ScheduledRow sse_decode_scheduled_row(SseDeserializer deserializer);
+
+  @protected
+  SearchDays sse_decode_search_days(SseDeserializer deserializer);
+
+  @protected
+  SectionName sse_decode_section_name(SseDeserializer deserializer);
+
+  @protected
+  SectionSort sse_decode_section_sort(SseDeserializer deserializer);
+
+  @protected
+  SendPriority sse_decode_send_priority(SseDeserializer deserializer);
 
   @protected
   SendStep sse_decode_send_step(SseDeserializer deserializer);
@@ -1315,6 +1463,12 @@ abstract class RustLibApiImplPlatform extends BaseApiImpl<RustLibWire> {
   );
 
   @protected
+  void sse_encode_Map_String_list_String_None(
+    Map<String, List<String>> self,
+    SseSerializer serializer,
+  );
+
+  @protected
   void sse_encode_StreamSink_core_event_Sse(
     RustStreamSink<CoreEvent> self,
     SseSerializer serializer,
@@ -1355,6 +1509,9 @@ abstract class RustLibApiImplPlatform extends BaseApiImpl<RustLibWire> {
 
   @protected
   void sse_encode_arrival(Arrival self, SseSerializer serializer);
+
+  @protected
+  void sse_encode_authorized_app(AuthorizedApp self, SseSerializer serializer);
 
   @protected
   void sse_encode_bookmark(Bookmark self, SseSerializer serializer);
@@ -1447,6 +1604,12 @@ abstract class RustLibApiImplPlatform extends BaseApiImpl<RustLibWire> {
   );
 
   @protected
+  void sse_encode_box_autoadd_group_row(
+    GroupRow self,
+    SseSerializer serializer,
+  );
+
+  @protected
   void sse_encode_box_autoadd_i_64(
     PlatformInt64 self,
     SseSerializer serializer,
@@ -1519,6 +1682,12 @@ abstract class RustLibApiImplPlatform extends BaseApiImpl<RustLibWire> {
   void sse_encode_box_autoadd_reply_to(ReplyTo self, SseSerializer serializer);
 
   @protected
+  void sse_encode_box_autoadd_send_priority(
+    SendPriority self,
+    SseSerializer serializer,
+  );
+
+  @protected
   void sse_encode_box_autoadd_send_step(
     SendStep self,
     SseSerializer serializer,
@@ -1577,6 +1746,9 @@ abstract class RustLibApiImplPlatform extends BaseApiImpl<RustLibWire> {
 
   @protected
   void sse_encode_channel_notify(ChannelNotify self, SseSerializer serializer);
+
+  @protected
+  void sse_encode_channel_place(ChannelPlace self, SseSerializer serializer);
 
   @protected
   void sse_encode_channel_row(ChannelRow self, SseSerializer serializer);
@@ -1675,6 +1847,12 @@ abstract class RustLibApiImplPlatform extends BaseApiImpl<RustLibWire> {
   void sse_encode_found_file(FoundFile self, SseSerializer serializer);
 
   @protected
+  void sse_encode_group_problems(GroupProblems self, SseSerializer serializer);
+
+  @protected
+  void sse_encode_group_row(GroupRow self, SseSerializer serializer);
+
+  @protected
   void sse_encode_halves(Halves self, SseSerializer serializer);
 
   @protected
@@ -1685,6 +1863,9 @@ abstract class RustLibApiImplPlatform extends BaseApiImpl<RustLibWire> {
 
   @protected
   void sse_encode_image_tile(ImageTile self, SseSerializer serializer);
+
+  @protected
+  void sse_encode_joinable_team(JoinableTeam self, SseSerializer serializer);
 
   @protected
   void sse_encode_link_place(LinkPlace self, SseSerializer serializer);
@@ -1704,6 +1885,12 @@ abstract class RustLibApiImplPlatform extends BaseApiImpl<RustLibWire> {
   @protected
   void sse_encode_list_activity_row(
     List<ActivityRow> self,
+    SseSerializer serializer,
+  );
+
+  @protected
+  void sse_encode_list_authorized_app(
+    List<AuthorizedApp> self,
     SseSerializer serializer,
   );
 
@@ -1798,8 +1985,17 @@ abstract class RustLibApiImplPlatform extends BaseApiImpl<RustLibWire> {
   );
 
   @protected
+  void sse_encode_list_group_row(List<GroupRow> self, SseSerializer serializer);
+
+  @protected
   void sse_encode_list_image_tile(
     List<ImageTile> self,
+    SseSerializer serializer,
+  );
+
+  @protected
+  void sse_encode_list_joinable_team(
+    List<JoinableTeam> self,
     SseSerializer serializer,
   );
 
@@ -1843,8 +2039,26 @@ abstract class RustLibApiImplPlatform extends BaseApiImpl<RustLibWire> {
   );
 
   @protected
+  void sse_encode_list_record_string_list_string(
+    List<(String, List<String>)> self,
+    SseSerializer serializer,
+  );
+
+  @protected
   void sse_encode_list_rich_block(
     List<RichBlock> self,
+    SseSerializer serializer,
+  );
+
+  @protected
+  void sse_encode_list_scheduled_row(
+    List<ScheduledRow> self,
+    SseSerializer serializer,
+  );
+
+  @protected
+  void sse_encode_list_section_name(
+    List<SectionName> self,
     SseSerializer serializer,
   );
 
@@ -2026,6 +2240,12 @@ abstract class RustLibApiImplPlatform extends BaseApiImpl<RustLibWire> {
   );
 
   @protected
+  void sse_encode_opt_box_autoadd_send_priority(
+    SendPriority? self,
+    SseSerializer serializer,
+  );
+
+  @protected
   void sse_encode_opt_box_autoadd_send_step(
     SendStep? self,
     SseSerializer serializer,
@@ -2089,10 +2309,31 @@ abstract class RustLibApiImplPlatform extends BaseApiImpl<RustLibWire> {
   void sse_encode_reaction_chip(ReactionChip self, SseSerializer serializer);
 
   @protected
+  void sse_encode_record_string_list_string(
+    (String, List<String>) self,
+    SseSerializer serializer,
+  );
+
+  @protected
   void sse_encode_reply_to(ReplyTo self, SseSerializer serializer);
 
   @protected
   void sse_encode_rich_block(RichBlock self, SseSerializer serializer);
+
+  @protected
+  void sse_encode_scheduled_row(ScheduledRow self, SseSerializer serializer);
+
+  @protected
+  void sse_encode_search_days(SearchDays self, SseSerializer serializer);
+
+  @protected
+  void sse_encode_section_name(SectionName self, SseSerializer serializer);
+
+  @protected
+  void sse_encode_section_sort(SectionSort self, SseSerializer serializer);
+
+  @protected
+  void sse_encode_send_priority(SendPriority self, SseSerializer serializer);
 
   @protected
   void sse_encode_send_step(SendStep self, SseSerializer serializer);

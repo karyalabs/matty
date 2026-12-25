@@ -163,6 +163,7 @@ pub(crate) enum Loaded {
     Search {
         terms: String,
         page: u32,
+        all_teams: bool,
         posts: Vec<matty_api::models::Post>,
         more: bool,
         files: Vec<matty_api::models::FileInfo>,
@@ -261,6 +262,14 @@ pub(crate) enum Loaded {
     WriteFailed {
         action: &'static str,
         target: String,
+        error: Option<String>,
+    },
+    /// A page of a search failed, which `WriteFailed` follows. `error` is as
+    /// there.
+    SearchFailed {
+        terms: String,
+        page: u32,
+        all_teams: bool,
         error: Option<String>,
     },
     /// A listing could not reach the server: the cache answers instead.
@@ -856,7 +865,8 @@ pub(crate) async fn resync(client: Client, plan: ResyncPlan, results: UnboundedS
 }
 
 /// Every post changed in a channel since `since`; without it, or when the
-/// response is over `max_bytes` (too much to merge), the latest page.
+/// response is over `max_bytes` (too much to merge), the latest page. Both
+/// ask for reply counts, which replace those of the stored posts.
 async fn catch_up(
     client: &Client,
     channel_id: &str,
@@ -864,7 +874,7 @@ async fn catch_up(
     max_bytes: usize,
 ) -> Result<Loaded, ApiError> {
     if let Some(since) = since {
-        let path = format!("channels/{channel_id}/posts?since={since}");
+        let path = format!("channels/{channel_id}/posts?since={since}&skipFetchThreads=true");
         let posts = match client.get_bytes(&path, None).await? {
             Fetched::Fresh { bytes, .. } if bytes.len() > max_bytes => None,
             Fetched::Fresh { bytes, .. } => Some(
@@ -881,7 +891,7 @@ async fn catch_up(
         }
     }
     let posts = client
-        .channel_posts(channel_id, &PostsQuery::latest(RESET_PAGE))
+        .channel_posts(channel_id, &PostsQuery::latest(RESET_PAGE).reply_counts())
         .await?;
     Ok(Loaded::Reset {
         channel_id: channel_id.to_owned(),

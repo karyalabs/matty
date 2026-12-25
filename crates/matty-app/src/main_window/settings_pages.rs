@@ -856,11 +856,11 @@ fn sortable_card(
         .into_any_element()
 }
 
-/// A page: its title, one sentence, then its groups 24px apart.
 /// The widest a Settings page gets: a bit more than it has in the window at
 /// its default size, so that size looks as before.
 const PAGE_MAX_WIDTH: f32 = 760.;
 
+/// A page: its title, one sentence, then its groups 24px apart.
 fn render_page(
     title: SharedString,
     summary: Option<SharedString>,
@@ -1097,7 +1097,8 @@ pub(crate) fn mirror(preferences: &[Preference], settings: &mut Settings) {
     }
 }
 
-/// Asks for one file, or for one folder with `directories`.
+/// Asks for one file, or for one folder with `directories`. Says so when
+/// the system has no file picker to show.
 pub(super) fn pick_path(
     directories: bool,
     prompt: SharedString,
@@ -1109,7 +1110,8 @@ pub(super) fn pick_path(
         multiple: false,
         prompt: Some(prompt),
     });
-    async move { answer.await.ok()?.ok()??.into_iter().next() }
+    let picked = crate::attachments::dialog_answer(answer, super::style_library::say_error, cx);
+    async move { picked.await?.into_iter().next() }
 }
 
 /// The server preference for a message display.
@@ -1394,6 +1396,20 @@ impl MainWindow {
 }
 
 impl MainWindow {
+    /// "Reset all local settings". What the account decides is not local:
+    /// its copy here is put back from the server's.
+    fn reset_all(&mut self, cx: &mut Context<Self>) {
+        settings::change(cx, reset_all_local);
+        let shown = self.shown_server(cx);
+        if let Some(preferences) = self
+            .watches
+            .get(&shown)
+            .map(|watch| watch.account_preferences().to_vec())
+        {
+            self.mirror_account_preferences(&preferences, cx);
+        }
+    }
+
     /// The page for `section`, in Settings.
     pub(super) fn settings_page(
         &mut self,
@@ -1686,9 +1702,10 @@ impl MainWindow {
             .map_or((None, false), |live| live.row_on_any_team(id))
     }
 
-    /// The messages waiting for a reply (#1594): what "Remind me if no
-    /// reply" armed for the signed-in account, soonest first, each with
-    /// where, when, and a way to stop waiting. None when there are none.
+    /// The Reminders card: its settings, then the messages waiting for a
+    /// reply (#1594): what "Remind me if no reply" armed for the signed-in
+    /// account, soonest first, each with where, when, and a way to stop
+    /// waiting.
     fn reply_reminders_group(&self, cx: &mut Context<Self>) -> Group {
         let settings = settings::get(cx).clone();
         let account = settings
@@ -1853,11 +1870,8 @@ impl MainWindow {
                                     excerpt = nudge.excerpt.clone()
                                 ))
                                 .on_click(cx.listener(
-                                    move |this, _, _, cx| {
-                                        let clicked = clicked.clone();
-                                        this.in_main_window(cx, move |this, window, cx| {
-                                            this.open_notification(clicked, window, cx)
-                                        })
+                                    move |this, _, window, cx| {
+                                        this.open_notification(clicked.clone(), window, cx)
                                     },
                                 )),
                             )
@@ -1985,13 +1999,15 @@ impl MainWindow {
             .cloned()
             .collect();
         if hidden_users::set_words(words, cx) {
-            let hours = settings::get(cx).muted_word_hours;
-            if hours > 0 && !added.is_empty() {
-                let end = channel::now_ms() + i64::from(hours) * 3_600_000;
+            if !added.is_empty() {
                 settings::change(cx, |s| {
+                    // An end left from an earlier time on the list goes.
                     s.muted_word_ends.retain(|(word, _)| !added.contains(word));
-                    s.muted_word_ends
-                        .extend(added.iter().map(|word| (word.clone(), end)));
+                    if s.muted_word_hours > 0 {
+                        let end = channel::now_ms() + i64::from(s.muted_word_hours) * 3_600_000;
+                        s.muted_word_ends
+                            .extend(added.iter().map(|word| (word.clone(), end)));
+                    }
                 });
             }
             self.muted_words.set_text("", window, cx);
@@ -2025,6 +2041,44 @@ impl MainWindow {
             });
             cx.notify();
         }
+    }
+
+    /// Adds what the urgent-words field holds, split at commas (#2047).
+    pub(super) fn add_urgent_words(&mut self, window: &mut Window, cx: &mut Context<Self>) {
+        let typed = self.urgent_words.read(cx).value().to_string();
+        if typed.trim().is_empty() {
+            return;
+        }
+        settings::change(cx, |s| settings::add_words(&mut s.urgent_words, &typed));
+        self.urgent_words.set_text("", window, cx);
+        cx.notify();
+    }
+
+    /// Urgent words (#2047): direct messages and mentions with one get
+    /// through Do not disturb and quiet hours.
+    fn urgent_words_row(&self, cx: &mut Context<Self>) -> Row {
+        let theme = UiTheme::read(cx).clone();
+        let label = t!("prefs-urgent-words");
+        let view = cx.entity().downgrade();
+        let words = settings::get(cx).urgent_words.clone();
+        let changed = !words.is_empty();
+        Row::new("preferences.urgent-words", label.clone())
+            .description(t!("prefs-urgent-words-detail"))
+            .stacked()
+            .control(keyword_editor(
+                "preferences.urgent-words",
+                label,
+                &self.urgent_words,
+                words,
+                move |word, cx| {
+                    settings::change(cx, |s| s.urgent_words.retain(|kept| kept != word));
+                    view.update(cx, |_, cx| cx.notify()).ok();
+                },
+                &theme,
+            ))
+            .also(t!("prefs-dnd-reply-group"))
+            .local()
+            .rare(changed)
     }
 
     /// Quiet hours (#1486): this computer's notification schedule.
@@ -2197,13 +2251,17 @@ impl MainWindow {
             .or_else(dirs::download_dir)
             .map(|path| SharedString::from(path.display().to_string()))
             .unwrap_or_else(|| t!("prefs-download-folder-default"));
-        let mut startup = Group::new("preferences.startup", t!("prefs-window")).row(local_row(
-            "preferences.launch-at-login",
-            t!("prefs-launch-at-login"),
-            t!("prefs-launch-at-login-detail"),
-            flag!(settings.launch_at_login),
-        ));
-        if settings.launch_at_login {
+        let mut startup = Group::new("preferences.startup", t!("prefs-window"));
+        let opens_at_login = crate::login_item::is_supported();
+        if opens_at_login {
+            startup = startup.row(local_row(
+                "preferences.launch-at-login",
+                t!("prefs-launch-at-login"),
+                t!("prefs-launch-at-login-detail"),
+                flag!(settings.launch_at_login),
+            ));
+        }
+        if opens_at_login && settings.launch_at_login {
             startup = startup.row(local_row(
                 "preferences.launch-minimized",
                 t!("prefs-launch-minimized"),
@@ -3030,6 +3088,20 @@ impl MainWindow {
         cx.notify();
     }
 
+    /// Shows the links as saved when something other than their fields
+    /// changed them, such as an import; a link half typed stays.
+    pub(super) fn refill_links(&mut self, window: &mut Window, cx: &mut Context<Self>) {
+        let settings = settings::get(cx);
+        let saved = [settings.meeting_link.clone(), settings.issue_link.clone()];
+        let shown = std::mem::replace(&mut self.saved_links, saved.clone());
+        let fields = [self.meeting_link.clone(), self.issue_link.clone()];
+        for ((field, saved), shown) in fields.iter().zip(saved).zip(shown) {
+            if saved != shown && field.typed(cx) != saved {
+                field.set_text(saved, window, cx);
+            }
+        }
+    }
+
     /// Keeps the meeting link typed in Settings when it is a web link, or
     /// clears it when the field is empty (#1739).
     pub(super) fn save_meeting_link(&mut self, cx: &mut Context<Self>) {
@@ -3488,6 +3560,7 @@ impl MainWindow {
         )
         .also(t!("prefs-dnd-reply-group"))
         .fold();
+        let urgent_words = self.urgent_words_row(cx);
         let Some(props) = self.notify_props.clone() else {
             let offline = Group::new("preferences.desktop", t!("prefs-what-notifies"))
                 .rows(self.browser_permission_row(cx))
@@ -3498,6 +3571,7 @@ impl MainWindow {
             let quiet = Group::new("preferences.quiet-time", t!("prefs-quiet-time"))
                 .note(t!("prefs-this-computer"))
                 .row(dnd)
+                .row(urgent_words)
                 .row(dnd_reply);
             return vec![offline, quiet];
         };
@@ -3645,12 +3719,13 @@ impl MainWindow {
             )
             .rare(local.mattermost_sounds != USUAL.mattermost_sounds)
         });
-        let first_name = self.account.read(cx).account().display_name.clone();
-        let first_name = first_name
-            .split_whitespace()
-            .next()
-            .unwrap_or("")
-            .to_owned();
+        // The account's own first name notifies, whatever name is shown.
+        let first_name = self
+            .live
+            .as_ref()
+            .and_then(|live| live.me_user())
+            .map(|user| user.first_name.trim().to_owned())
+            .unwrap_or_default();
         let first_name_title: SharedString = if first_name.is_empty() {
             t!("prefs-first-name")
         } else {
@@ -3811,6 +3886,7 @@ impl MainWindow {
             .note(t!("prefs-this-computer"))
             .row(dnd)
             .rows(self.quiet_hours_rows(selects, window, cx))
+            .row(urgent_words)
             .row(dnd_reply);
         if features.automatic_replies {
             let active = on("auto_responder_active", false);
@@ -3972,6 +4048,10 @@ impl MainWindow {
             )
             .disabled(sent)
             .on_click(cx.listener(|this, _, _, cx| {
+                let action = "send a test notification"; // i18n-ignore: an action key
+                if this.refused_offline(action, cx) {
+                    return;
+                }
                 if let Some(live) = &this.live {
                     live.send(Request::SendTestNotification);
                     this.test_notification_sent = true;
@@ -4242,8 +4322,8 @@ impl MainWindow {
             t!("prefs-reset-all-confirm-detail"),
             t!("prefs-reset-all-confirm"),
         )
-        .ask(&selects.reset_all, window, cx, move |_, _, cx| {
-            settings::change(cx, reset_all_local);
+        .ask(&selects.reset_all, window, cx, move |this, _, cx| {
+            this.reset_all(cx)
         });
         let server = selects
             .server_action
@@ -4289,11 +4369,9 @@ impl MainWindow {
             t!("teams-leave-detail"),
             t!("teams-leave-confirm"),
         )
-        .ask(&selects.leave_team, window, cx, move |this, _, cx| {
+        .ask(&selects.leave_team, window, cx, move |this, window, cx| {
             if let Some((team, _)) = chosen.borrow_mut().take() {
-                this.in_main_window(cx, move |this, window, cx| {
-                    this.leave_team(team, window, cx)
-                });
+                this.leave_team(team, window, cx);
             }
         });
         let style_name = selects.style_target.borrow().clone().unwrap_or_default();
@@ -4436,8 +4514,9 @@ fn restore_appearance(settings: &mut Settings, before: &Settings) {
 }
 
 /// Every local setting back to its default, keeping the accounts, saved
-/// styles and window places, what the user wrote or collected, which is
-/// data rather than a setting, and their answer about the usage count.
+/// styles and window places, what the user wrote, collected or set up for
+/// one channel, search or word, which is data rather than a setting, and
+/// their answer about the usage count.
 ///
 /// [`Settings::with_imported`] keeps far more to this computer, such as its
 /// folders and sounds, which a reset is there to undo.
@@ -4459,6 +4538,19 @@ pub(super) fn reset_all_local(settings: &mut Settings) {
         status_presets: kept.status_presets,
         dictionary: kept.dictionary,
         hidden_posts: kept.hidden_posts,
+        urgent_words: kept.urgent_words,
+        pinned_searches: kept.pinned_searches,
+        search_names: kept.search_names,
+        category_rules: kept.category_rules,
+        category_ruled: kept.category_ruled,
+        category_mutes: kept.category_mutes,
+        link_rules: kept.link_rules,
+        channel_keywords: kept.channel_keywords,
+        muted_word_ends: kept.muted_word_ends,
+        reply_pins: kept.reply_pins,
+        meeting_link: kept.meeting_link,
+        issue_link: kept.issue_link,
+        splits: kept.splits,
         usage_count: kept.usage_count,
         usage: kept.usage,
         unknown: kept.unknown,
@@ -4791,10 +4883,12 @@ impl MainWindow {
                 t!("prefs-theme-dark"),
             ))
             .on_change(move |next, _, cx| {
+                // Choosing the chosen one again empties the value.
                 let choice = match next.first().map(|v| v.as_ref()) {
                     Some("light") => ThemeChoice::Light,
                     Some("dark") => ThemeChoice::Dark,
-                    _ => ThemeChoice::System,
+                    Some(_) => ThemeChoice::System,
+                    None => return,
                 };
                 settings::change(cx, |s| s.theme = choice);
             });
@@ -4933,36 +5027,16 @@ impl MainWindow {
                 .child(div().muted(&theme).child(t!("prefs-accent-hex-detail"))),
         );
         let (ui_font, code_font, fonts_under) = self.font_controls(window, cx);
-        let size_value: SharedString = TEXT_SIZES
+        let sizes: Vec<Choice<f32>> = TEXT_SIZES
             .iter()
-            .min_by(|a, b| {
-                (a.1 - settings.text_scale)
-                    .abs()
-                    .total_cmp(&(b.1 - settings.text_scale).abs())
-            })
-            .map(|(name, _)| *name)
-            .unwrap_or("default")
-            .into();
-        let mut size_group = ToggleGroup::new("preferences.text-size")
-            .aria_label(t!("prefs-text-size"))
-            .segmented(true)
-            .value([size_value]);
-        for (name, scale) in TEXT_SIZES {
-            let text = format!("{}%", (scale * 100.).round());
-            size_group = size_group.item(
-                ToggleGroupItem::new(id!("preferences.text-size.{name}"), *name)
-                    .aria_label(t!("prefs-text-size-option", size = text.clone()))
-                    .child(text),
-            );
-        }
-        let size_group = size_group.on_change(move |next, _, cx| {
-            let scale = TEXT_SIZES
-                .iter()
-                .find(|(name, _)| next.first().map(|v| v.as_ref()) == Some(*name))
-                .map(|(_, scale)| *scale)
-                .unwrap_or(1.);
-            settings::change(cx, |s| s.text_scale = scale);
-        });
+            .map(|(name, scale)| (*scale, *name, format!("{}%", (scale * 100.).round()).into()))
+            .collect();
+        let off = |scale: f32| (scale - settings.text_scale).abs();
+        let text_size = sizes
+            .iter()
+            .map(|(scale, ..)| *scale)
+            .min_by(|a, b| off(*a).total_cmp(&off(*b)))
+            .unwrap_or(1.);
         let forks = super::style_library::forks(&settings);
         let readable = editor.readability.failing.is_empty();
         // A theme edited or made here can differ from the one Matty starts
@@ -5040,7 +5114,13 @@ impl MainWindow {
                 Row::new("preferences.font-interface", t!("prefs-font-interface")).control(ui_font),
             )
             .row(Row::new("preferences.font-code", t!("prefs-font-code")).control(code_font))
-            .row(Row::new("preferences.text-size", t!("prefs-text-size")).control(size_group))
+            .row(
+                Row::new("preferences.text-size", t!("prefs-text-size")).segmented(
+                    &sizes,
+                    text_size,
+                    |scale, cx| settings::change(cx, |s| s.text_scale = scale),
+                ),
+            )
             .row(
                 local_row(
                     "preferences.reduce-motion",
@@ -5233,18 +5313,17 @@ impl MainWindow {
                     .when(!shown, |row| {
                         row.child(
                             outline_sm(id!("{id}.switch"), t!("prefs-server-switch")).on_click(
-                                cx.listener(move |this, _, _, cx| {
-                                    this.in_main_window(cx, move |this, window, cx| {
-                                        this.switch_server(index, window, cx)
-                                    })
+                                cx.listener(move |this, _, window, cx| {
+                                    this.switch_server(index, window, cx)
                                 }),
                             ),
                         )
                     })
-                    .child(options_menu(
+                    .child(style::options_menu(
                         &menu,
                         t!("prefs-server-options", server = name.to_string()),
-                        cx,
+                        metrics::ICON,
+                        UiTheme::read(cx),
                     ));
                 Row::new(id, name.clone())
                     .media(teams::server_icon(name, cx))
@@ -5262,11 +5341,7 @@ impl MainWindow {
                 })
                 .after(div().child(
                     outline_sm("preferences.add-server", t!("prefs-add-server")).on_click(
-                        cx.listener(|this, _, _, cx| {
-                            this.in_main_window(cx, |this, window, cx| {
-                                this.add_server(None, window, cx)
-                            })
-                        }),
+                        cx.listener(|this, _, window, cx| this.add_server(None, window, cx)),
                     ),
                 )),
         ];
@@ -5295,21 +5370,19 @@ impl MainWindow {
                         .when(!shown, |controls| {
                             controls.child(
                                 outline_sm(id!("{id}.switch"), t!("prefs-team-switch")).on_click(
-                                    cx.listener(move |this, _, _, cx| {
-                                        let team = team_id.clone();
-                                        this.in_main_window(cx, move |this, window, cx| {
-                                            this.switch_team(team, window, cx)
-                                        })
+                                    cx.listener(move |this, _, window, cx| {
+                                        this.switch_team(team_id.clone(), window, cx)
                                     }),
                                 ),
                             )
                         })
                         // A primary team's menu would hold nothing.
                         .when(team.leavable(), |controls| {
-                            controls.child(options_menu(
+                            controls.child(style::options_menu(
                                 &menu,
                                 t!("teams-options", team = team.name.to_string()),
-                                cx,
+                                metrics::ICON,
+                                UiTheme::read(cx),
                             ))
                         }),
                 )
@@ -5322,11 +5395,7 @@ impl MainWindow {
                 .after(div().when(may_join, |after| {
                     after.child(
                         outline_sm("preferences.join-team", t!("prefs-join-team")).on_click(
-                            cx.listener(|this, _, _, cx| {
-                                this.in_main_window(cx, |this, window, cx| {
-                                    this.join_team(window, cx)
-                                })
-                            }),
+                            cx.listener(|this, _, window, cx| this.join_team(window, cx)),
                         ),
                     )
                 })),
@@ -5524,22 +5593,6 @@ fn menu_of(
     }
 }
 
-/// The ⋯ button that opens `menu`.
-fn options_menu(menu: &Entity<MenuState>, label: SharedString, cx: &App) -> Menu {
-    let theme = UiTheme::read(cx).clone();
-    Menu::new(menu, label)
-        .trigger(muted_icon(LucideIcon::Ellipsis, metrics::ICON, &theme))
-        .trigger_style_with(move |button| {
-            style_button(
-                button,
-                false,
-                ButtonVariant::Ghost,
-                ButtonSize::IconSm,
-                &theme,
-            )
-        })
-}
-
 /// Says that some of a Mattermost theme's color pairs fall below WCAG AA
 /// (#214, PLAN §8): a destructive tag, then how many and the three that
 /// miss by most, with their ratios.
@@ -5623,6 +5676,19 @@ mod tests {
             "status_presets": [{"emoji": "coffee", "text": "Break"}],
             "dictionary": ["matty"],
             "hidden_posts": ["p1"],
+            "urgent_words": ["urgent"],
+            "pinned_searches": ["from:ada"],
+            "search_names": [["from:ada", "Ada"]],
+            "category_rules": [{"prefix": "proj-", "category": "Projects"}],
+            "category_ruled": ["c"],
+            "link_rules": [{"prefix": "PROJ", "url": "https://example.com/{key}"}],
+            "channel_keywords": [["c", ["deploy"]]],
+            "reply_pins": {"c": [1]},
+            "meeting_link": "https://example.com/room",
+            "issue_link": "https://example.com/new?title={title}",
+            "splits": [{"server": "s", "channel_id": "c", "ratio": 0.4}],
+            "category_mutes": [["cat", 1]],
+            "muted_word_ends": [["spoiler", 1]],
             "usage_count": false,
             "later_setting": 1
         }))
@@ -5644,6 +5710,8 @@ mod tests {
         assert_eq!(settings, expected);
         assert_eq!(settings.held_for_online.len(), 1);
         assert_eq!(settings.memos.len(), 1);
+        assert_eq!(settings.category_rules.len(), 1);
+        assert_eq!(settings.link_rules.len(), 1);
         assert!(!settings.usage_count);
         assert_eq!(settings.unknown["later_setting"], 1);
     }
@@ -5847,6 +5915,118 @@ mod tests {
                 "preferences.hover-pin"
             ]
         );
+    }
+
+    /// A signed-in window.
+    fn signed_in(
+        cx: &mut gpui_kit::TestAppContext,
+    ) -> (
+        gpui_kit::Entity<MainWindow>,
+        &mut gpui_kit::VisualTestContext,
+    ) {
+        let (main, sender, cx) = super::super::switch_tests::launch(cx);
+        // Closed, the queue would end the window's live task.
+        std::mem::forget(sender);
+        (main, cx)
+    }
+
+    /// The dialog says what the account keeps stays as it is.
+    #[gpui_kit::test]
+    fn a_reset_leaves_what_the_account_keeps(cx: &mut gpui_kit::TestAppContext) {
+        let (main, cx) = signed_in(cx);
+        let account = settings::SavedAccount {
+            server: "http://localhost".into(),
+            user_id: "me".into(),
+            ..Default::default()
+        };
+        let kept = server(&[
+            (DISPLAY, "message_display", "compact"),
+            (ADVANCED, "send_on_ctrl_enter", "true"),
+        ]);
+        main.update(cx, |main, cx| {
+            settings::change(cx, |s| {
+                s.sign_in_server(account.clone());
+                s.tint_own = true;
+            });
+            let store = matty_store::Store::open_in_memory().unwrap();
+            main.follow(matty_sync::spawn(store).unwrap(), &account, cx);
+            let change = matty_sync::ChangeSet::AccountPreferences(kept.clone().into());
+            main.heard(&account.data_key(), &change, cx);
+            main.mirror_account_preferences(&kept, cx);
+            main.reset_all(cx);
+            let settings = settings::get(cx);
+            assert!(!settings.tint_own);
+            assert_eq!(settings.display, MessageDisplay::Compact);
+            assert_eq!(settings.send_on, SendKey::ModEnter);
+        });
+    }
+
+    /// Only the first name on the profile notifies, so the switch names it,
+    /// not the nickname.
+    #[gpui_kit::test]
+    fn the_first_name_switch_names_what_notifies(cx: &mut gpui_kit::TestAppContext) {
+        let (main, cx) = signed_in(cx);
+        let mut title = |first_name: &str| {
+            let mut me = crate::live::tests::user("me", "ada");
+            me.first_name = first_name.into();
+            me.nickname = "Countess".into();
+            me.notify_props = [("first_name".to_owned(), "true".to_owned())].into();
+            let known = matty_sync::ChangeSet::Users([me.clone()].into());
+            let me = matty_sync::ChangeSet::Me(std::sync::Arc::new(me));
+            main.update_in(cx, |main, window, cx| {
+                main.apply(&known, window, cx);
+                main.apply(&me, window, cx);
+                let selects = &mut PageSelects::default();
+                main.settings_groups(Section::Notifications, selects, window, cx)
+                    .into_iter()
+                    .flat_map(|group| group.rows)
+                    .find(|row| row.id == "preferences.first-name")
+                    .map(|row| row.title.to_string())
+            })
+        };
+        let named = title("Ada").expect("the switch shows");
+        assert!(named.contains("Ada"), "{named}");
+        assert_eq!(title("").unwrap(), t!("prefs-first-name").to_string());
+    }
+
+    /// A word muted again for good is not still on its old clock.
+    #[gpui_kit::test]
+    fn a_word_muted_for_good_stays(cx: &mut gpui_kit::TestAppContext) {
+        let (main, cx) = signed_in(cx);
+        main.update_in(cx, |main, window, cx| {
+            settings::change(cx, |s| {
+                s.muted_word_hours = 0;
+                s.muted_word_ends = vec![("spoiler".into(), 1)];
+            });
+            main.muted_words.set_text("Spoiler", window, cx);
+            main.add_muted_words(window, cx);
+            assert_eq!(hidden_users::words(cx), ["spoiler"]);
+            main.expire_muted_words(cx);
+            assert_eq!(hidden_users::words(cx), ["spoiler"]);
+        });
+    }
+
+    /// The link fields save what they hold when left, so they follow a link
+    /// that changed elsewhere, as an import does.
+    #[gpui_kit::test]
+    fn the_link_fields_follow_an_import(cx: &mut gpui_kit::TestAppContext) {
+        let (main, cx) = signed_in(cx);
+        let mut import = |meeting: &str, issue: &str| {
+            let (meeting, issue) = (meeting.to_owned(), issue.to_owned());
+            cx.update(|_, cx| {
+                settings::change(cx, |s| {
+                    s.meeting_link = meeting;
+                    s.issue_link = issue;
+                })
+            });
+            cx.run_until_parked();
+            main.read_with(cx, |main, cx| {
+                (main.meeting_link.typed(cx), main.issue_link.typed(cx))
+            })
+        };
+        let (meeting, issue) = ("https://example.com/room", "https://example.com/new");
+        assert_eq!(import(meeting, issue), (meeting.into(), issue.into()));
+        assert_eq!(import("", issue), (String::new(), issue.into()));
     }
 
     /// Hosts the section list the way Preferences does, after a control
