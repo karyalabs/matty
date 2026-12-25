@@ -58,6 +58,49 @@ impl Kind {
         }
     }
 
+    /// The titles for adding and changing one, what the form says, and what
+    /// shows once it is made.
+    fn words(self) -> [SharedString; 4] {
+        match self {
+            Self::Webhooks => [
+                t!("integrations-add-hook"),
+                t!("integrations-edit-hook"),
+                t!("integrations-add-hook-text"),
+                t!("integrations-hook-created-text"),
+            ],
+            Self::Outgoing => [
+                t!("integrations-add-outgoing"),
+                t!("integrations-edit-outgoing"),
+                t!("integrations-add-outgoing-text"),
+                t!("integrations-outgoing-created-text"),
+            ],
+            Self::Commands => [
+                t!("integrations-add-command"),
+                t!("integrations-edit-command"),
+                t!("integrations-add-command-text"),
+                t!("integrations-command-created-text"),
+            ],
+            Self::Bots => [
+                t!("integrations-add-bot"),
+                t!("integrations-edit-bot"),
+                t!("integrations-add-bot-text"),
+                t!("integrations-add-bot-text"),
+            ],
+            Self::Apps => [
+                t!("integrations-add-app"),
+                t!("integrations-edit-app"),
+                t!("integrations-add-app-text"),
+                t!("integrations-app-made-text"),
+            ],
+            Self::Connections => [
+                t!("integrations-add-connection"),
+                t!("integrations-edit-connection"),
+                t!("integrations-add-connection-text"),
+                t!("integrations-add-connection-text"),
+            ],
+        }
+    }
+
     /// The kinds the server has on, in the webapp's order.
     fn available(cx: &App) -> Vec<Self> {
         let features = Features::read(cx);
@@ -1614,77 +1657,21 @@ impl IntegrationsView {
     }
 
     fn title(&self) -> (SharedString, SharedString) {
-        let titled = |add, edit| if self.editing.is_some() { edit } else { add };
-        match (&self.mode, self.kind) {
-            (Mode::List, _) => (
+        let [add, edit, text, made] = self.kind.words();
+        match self.mode {
+            Mode::List => (
                 t!("integrations-title"),
                 t!("integrations-description-text"),
             ),
-            (Mode::Form | Mode::Saving, Kind::Webhooks) => (
-                titled(t!("integrations-add-hook"), t!("integrations-edit-hook")),
-                t!("integrations-add-hook-text"),
-            ),
-            (Mode::Form | Mode::Saving, Kind::Outgoing) => (
-                titled(
-                    t!("integrations-add-outgoing"),
-                    t!("integrations-edit-outgoing"),
-                ),
-                t!("integrations-add-outgoing-text"),
-            ),
-            (Mode::Form | Mode::Saving, Kind::Commands) => (
-                titled(
-                    t!("integrations-add-command"),
-                    t!("integrations-edit-command"),
-                ),
-                t!("integrations-add-command-text"),
-            ),
-            (Mode::Created(_), Kind::Webhooks) => (
-                t!("integrations-add-hook"),
-                t!("integrations-hook-created-text"),
-            ),
-            (Mode::Created(_), Kind::Outgoing) => (
-                t!("integrations-add-outgoing"),
-                t!("integrations-outgoing-created-text"),
-            ),
-            (Mode::Created(_), Kind::Commands) => (
-                t!("integrations-add-command"),
-                t!("integrations-command-created-text"),
-            ),
-            (Mode::Form | Mode::Saving, Kind::Bots) if self.making_token => {
-                (t!("integrations-add-token"), t!("integrations-token-text"))
+            Mode::Form | Mode::Saving if !self.making_token => {
+                (if self.editing.is_some() { edit } else { add }, text)
             }
-            (Mode::Form | Mode::Saving, Kind::Bots) => (
-                titled(t!("integrations-add-bot"), t!("integrations-edit-bot")),
-                t!("integrations-add-bot-text"),
-            ),
-            (Mode::Created(_), Kind::Bots) => {
-                (t!("integrations-add-bot"), t!("integrations-add-bot-text"))
-            }
-            (Mode::Form | Mode::Saving, Kind::Apps) if self.making_token => (
+            Mode::Created(_) | Mode::AppMade { .. } => (add, made),
+            _ if self.kind == Kind::Apps => (
                 t!("integrations-new-secret"),
                 t!("integrations-new-secret-text"),
             ),
-            (Mode::Form | Mode::Saving, Kind::Apps) => (
-                titled(t!("integrations-add-app"), t!("integrations-edit-app")),
-                t!("integrations-add-app-text"),
-            ),
-            (Mode::Created(_) | Mode::AppMade { .. }, Kind::Apps) => {
-                (t!("integrations-add-app"), t!("integrations-app-made-text"))
-            }
-            (Mode::Form | Mode::Saving | Mode::Created(_), Kind::Connections) => (
-                titled(
-                    t!("integrations-add-connection"),
-                    t!("integrations-edit-connection"),
-                ),
-                t!("integrations-add-connection-text"),
-            ),
-            (Mode::Secret(_), Kind::Apps) => (
-                t!("integrations-new-secret"),
-                t!("integrations-new-secret-text"),
-            ),
-            (Mode::AppMade { .. }, _) | (Mode::Secret(_), _) => {
-                (t!("integrations-add-token"), t!("integrations-token-text"))
-            }
+            _ => (t!("integrations-add-token"), t!("integrations-token-text")),
         }
     }
 }
@@ -1731,18 +1718,9 @@ impl Render for IntegrationsView {
         let footer = match &self.mode {
             Mode::List => footer
                 .child(
-                    outline(
-                        "integrations.add",
-                        match self.kind {
-                            Kind::Webhooks => t!("integrations-add-hook"),
-                            Kind::Outgoing => t!("integrations-add-outgoing"),
-                            Kind::Commands => t!("integrations-add-command"),
-                            Kind::Bots => t!("integrations-add-bot"),
-                            Kind::Apps => t!("integrations-add-app"),
-                            Kind::Connections => t!("integrations-add-connection"),
-                        },
-                    )
-                    .on_click(cx.listener(|this, _, window, cx| this.start_form(None, window, cx))),
+                    outline("integrations.add", self.kind.words()[0].clone()).on_click(
+                        cx.listener(|this, _, window, cx| this.start_form(None, window, cx)),
+                    ),
                 )
                 .child(div().flex_1())
                 .child(

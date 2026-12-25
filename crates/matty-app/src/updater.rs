@@ -218,7 +218,6 @@ pub(crate) struct UpdatePrompt {
     /// `None` where this build cannot update itself.
     updater: Option<Updater>,
     ready: Option<Ready>,
-    prompted: bool,
     /// The prompt left the screen without updating, such as by "Later" or
     /// its close button, so the next check offers it again.
     snoozed: bool,
@@ -242,7 +241,6 @@ impl UpdatePrompt {
             toasts,
             updater: None,
             ready: None,
-            prompted: false,
             snoozed: false,
             deferral: Deferral::default(),
             channel: crate::settings::get(cx).update_channel,
@@ -464,7 +462,6 @@ impl UpdatePrompt {
 
     /// Offers the ready update again once the composers are free.
     fn rearm(&mut self, window: &mut Window, cx: &mut Context<Self>) {
-        self.prompted = false;
         self.snoozed = false;
         self.deferral = Deferral::default();
         self._poll = Some(cx.spawn_in(window, async move |this, cx| {
@@ -485,7 +482,6 @@ impl UpdatePrompt {
         self.toasts
             .update(cx, |toasts, cx| toasts.dismiss(&CHECK_TOAST.into(), cx));
         self._poll = None;
-        self.prompted = true;
         self.snoozed = false;
         self.show_prompt(cx);
     }
@@ -493,13 +489,12 @@ impl UpdatePrompt {
     /// Shows the prompt if it may show at `now`. Answers whether it is
     /// still waiting.
     pub(crate) fn tick(&mut self, now: Instant, window: &Window, cx: &mut Context<Self>) -> bool {
-        if self.ready.is_none() || self.prompted {
+        if self.ready.is_none() || self.snoozed {
             return false;
         }
         if !self.deferral.may_prompt(composer_busy(window, cx), now) {
             return true;
         }
-        self.prompted = true;
         self.show_prompt(cx);
         false
     }

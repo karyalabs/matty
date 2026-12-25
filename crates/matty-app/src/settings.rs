@@ -514,13 +514,7 @@ pub fn on_site(host: &str, site: &str) -> bool {
 /// The lowercase host of a web link, without a leading `www.`, which
 /// names the site its previews are muted by.
 pub fn preview_host(url: &str) -> Option<String> {
-    let url = url::Url::parse(url).ok()?;
-    if !matches!(url.scheme(), "http" | "https") {
-        return None;
-    }
-    let host = url.host_str()?.trim_end_matches('.').to_lowercase();
-    let host = host.strip_prefix("www.").unwrap_or(&host).to_string();
-    (!host.is_empty()).then_some(host)
+    matty_sync::links::web_host(url).filter(|host| !host.is_empty())
 }
 
 impl LinkRule {

@@ -74,29 +74,13 @@ fn outside_code(text: &str) -> impl Iterator<Item = &str> {
         .flat_map(|line| line.split('`').step_by(2))
 }
 
-/// The `@handles` in `text` outside code, lowercase and each once, as
-/// group mentions are written: letters, digits, `.`, `-` and `_`, less a
-/// sentence's closing dot.
+/// The [`typed_handles`] in `text`, lowercase and each once.
 fn mentioned_handles(text: &str) -> Vec<String> {
-    let word = |c: char| c.is_alphanumeric() || c == '_';
-    let handle = |c: char| c.is_ascii_alphanumeric() || matches!(c, '.' | '-' | '_');
     let mut found: Vec<String> = Vec::new();
-    for part in outside_code(text) {
-        for (at, _) in part.match_indices('@') {
-            // A word or path runs into it: mail@host, medium.com/@name.
-            if part[..at]
-                .chars()
-                .next_back()
-                .is_some_and(|c| word(c) || c == '/')
-            {
-                continue;
-            }
-            let rest = &part[at + 1..];
-            let end = rest.find(|c: char| !handle(c)).unwrap_or(rest.len());
-            let name = rest[..end].trim_end_matches('.').to_lowercase();
-            if !name.is_empty() && !found.contains(&name) {
-                found.push(name);
-            }
+    for (_, handle) in typed_handles(text) {
+        let name = handle.to_lowercase();
+        if !found.contains(&name) {
+            found.push(name);
         }
     }
     found
@@ -386,7 +370,8 @@ fn typed_handles(text: &str) -> Vec<(std::ops::Range<usize>, &str)> {
                 code = !code;
             } else if character == '@'
                 && !code
-                && !previous.is_some_and(|c| c.is_alphanumeric() || c == '_' || c == '.')
+                // A word or path runs into it: mail@host, medium.com/@name.
+                && !previous.is_some_and(|c| c.is_alphanumeric() || c == '_' || c == '/')
             {
                 let from = at + 1;
                 let mut to = from;
@@ -403,7 +388,7 @@ fn typed_handles(text: &str) -> Vec<(std::ops::Range<usize>, &str)> {
                     let from = start + from;
                     found.push((from..from + handle.len(), &text[from..from + handle.len()]));
                 }
-                previous = None;
+                previous = line[from..to].chars().next_back();
                 continue;
             }
             previous = Some(character);
@@ -1883,6 +1868,11 @@ mod tests {
         assert_eq!(
             groups_to_ask_about("ada@design-team.example", &groups),
             None
+        );
+        // A mention may follow a full stop, but not run on from another.
+        assert_eq!(
+            mentioned_handles("Thanks.@qa.leads. @ada@design-team"),
+            ["qa.leads", "ada"]
         );
     }
     use super::*;
