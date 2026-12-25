@@ -904,3 +904,27 @@ fn moving_the_window_draws_nothing(cx: &mut TestAppContext) {
     });
     assert_eq!(saved.map(|saved| (saved.x, saved.y)), Some((50., 7.)));
 }
+
+/// A screen reader keeps the whole window when only one part of it draws.
+#[gpui_kit::test]
+fn a_screen_reader_keeps_what_was_not_drawn_again(cx: &mut TestAppContext) {
+    let mut scene = Scene::new(cx);
+    scene.cx.simulate_accessibility_activation();
+    scene.settle();
+    let missing = |scene: &mut Scene, when: &str| {
+        let tree = scene.cx.update(|window, _| window.debug_a11y_tree_json());
+        let tree = tree.expect("a screen reader is on");
+        for part in ["general", "message 39"] {
+            assert!(tree.contains(part), "{part} is gone {when}");
+        }
+    };
+    missing(&mut scene, "at first");
+    scene.view.update(scene.cx, |this, cx| {
+        this.sidebar.update(cx, |_, cx| cx.notify());
+    });
+    scene.cx.run_until_parked();
+    missing(&mut scene, "after the sidebar drew");
+    scene.view.update(scene.cx, |_, cx| cx.notify());
+    scene.cx.run_until_parked();
+    missing(&mut scene, "after the window drew");
+}
