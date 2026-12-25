@@ -169,3 +169,29 @@ fn a_jump_by_key_lands_on_the_message(cx: &mut TestAppContext) {
         "the message takes its keys: R opened its thread"
     );
 }
+
+/// Tab in Threads stops at the threads themselves, Enter opens one with the
+/// caret in its reply box, and Escape goes back to its row.
+#[gpui_kit::test]
+fn tab_reaches_a_thread_in_threads(cx: &mut TestAppContext) {
+    let mut cx = open(cx);
+    cx.click("Threads");
+    cx.settle();
+    cx.click("Filter threads");
+    assert!(cx.in_text_field(), "in the filter field");
+    // Filters, then the first thread.
+    cx.press_and_settle("tab");
+    cx.press_and_settle("tab");
+    for from in ["Tab", "Escape"] {
+        assert!(!cx.has("Expand"), "no thread is open");
+        let keystroke = Keystroke::parse("enter").unwrap();
+        cx.press("enter");
+        cx.simulate_event(KeyUpEvent { keystroke });
+        cx.settle();
+        assert!(
+            cx.has("Expand") && cx.in_text_field(),
+            "after {from}, Enter opens the thread to reply"
+        );
+        cx.press_and_settle("escape");
+    }
+}

@@ -6260,9 +6260,9 @@ impl MainWindow {
         cx.notify();
     }
 
-    fn close_thread_detail(&mut self, cx: &mut Context<Self>) {
+    fn close_thread_detail(&mut self, window: &mut Window, cx: &mut Context<Self>) {
         self.threads
-            .update(cx, |threads, cx| threads.clear_selection(cx));
+            .update(cx, |threads, cx| threads.close_detail(window, cx));
         self.leave_thread();
         cx.notify();
     }
@@ -9903,7 +9903,7 @@ impl Render for MainWindow {
             .on_action(cx.listener(|this, _: &ToggleRightPane, window, cx| {
                 this.focus_saved = None;
                 if this.threads_open {
-                    this.close_thread_detail(cx);
+                    this.close_thread_detail(window, cx);
                 } else {
                     if this.right_pane_open && this.right_pane_focused(window, cx) {
                         this.focus_beside_right_pane(window, cx);

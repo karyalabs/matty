@@ -217,6 +217,10 @@ pub struct ThreadsView {
     items: std::rc::Rc<Vec<ListEntry>>,
     /// `items` by identity, to tell the list which rows changed.
     listed: Vec<SharedString>,
+    /// Each listed thread's row, for Tab to stop at.
+    row_focus: std::collections::HashMap<SharedString, gpui_kit::FocusHandle>,
+    /// The row the keys are on, scrolled into view as they reach it.
+    focused_row: Option<SharedString>,
     /// A page of threads is on its way (#122).
     loading_more: bool,
     /// A row's options, from its ⋯ button or a right click (#1014).
@@ -305,6 +309,8 @@ impl ThreadsView {
             },
             items: std::rc::Rc::default(),
             listed: Vec::new(),
+            row_focus: Default::default(),
+            focused_row: None,
             loading_more: false,
             row_menu: cx.new(|cx| MenuState::new([], cx).compact().consume_dismissing_press()),
             middle_down: None,
@@ -404,6 +410,18 @@ impl ThreadsView {
     /// Arriving at Threads starts with no thread open, so nothing is read
     /// before the user picks one.
     pub fn clear_selection(&mut self, cx: &mut Context<Self>) {
+        self.select(None, cx);
+    }
+
+    /// Closes the open thread. Keys that were in it go to its row.
+    pub fn close_detail(&mut self, window: &mut Window, cx: &mut Context<Self>) {
+        let detail = gpui_kit::Focusable::focus_handle(self.detail.read(cx), cx);
+        let row = self.selected.as_ref().and_then(|id| self.row_focus.get(id));
+        if let Some(row) = row
+            && detail.contains_focused(window, cx)
+        {
+            window.focus(row, cx);
+        }
         self.select(None, cx);
     }
 
@@ -533,7 +551,7 @@ impl ThreadsView {
     /// run between the rows that stayed at the start and those that stayed
     /// at the end. Rows paged in at the end, or one unfollowed, keep the
     /// rest measured and the list where it was.
-    fn sync_list(&mut self, items: Vec<ListEntry>) {
+    fn sync_list(&mut self, items: Vec<ListEntry>, window: &Window, cx: &mut Context<Self>) {
         let keys: Vec<SharedString> = items.iter().map(ListEntry::key).collect();
         if keys != self.listed {
             let old = &self.listed;
@@ -547,8 +565,37 @@ impl ThreadsView {
             self.list
                 .splice(start..old.len() - end, keys.len() - start - end);
             self.listed = keys;
+            let mut old = std::mem::take(&mut self.row_focus);
+            self.row_focus = items
+                .iter()
+                .filter_map(|item| match item {
+                    ListEntry::Thread(_, id) => Some(id.clone()),
+                    _ => None,
+                })
+                .map(|id| {
+                    let focus = old
+                        .remove(&id)
+                        .unwrap_or_else(|| cx.focus_handle().tab_stop(true));
+                    (id, focus)
+                })
+                .collect();
         }
         self.items = std::rc::Rc::new(items);
+        // Tab reaches the rows drawn just past the edge, too.
+        let focused = self
+            .row_focus
+            .iter()
+            .find(|(_, focus)| focus.is_focused(window))
+            .map(|(id, _)| id.clone());
+        if focused != self.focused_row {
+            if let Some(index) = focused
+                .as_ref()
+                .and_then(|id| self.listed.iter().position(|key| key == id))
+            {
+                self.list.scroll_to_reveal_item(index);
+            }
+            self.focused_row = focused;
+        }
     }
 
     /// Row `index` of the list.
@@ -1387,6 +1434,7 @@ impl ThreadsView {
         });
         div()
             .id(id!("threads.{id}"))
+            .when_some(self.row_focus.get(&id), |row, focus| row.track_focus(focus))
             .role(gpui_kit::Role::Button)
             .aria_label(t!(
                 "threads-row-label",
@@ -1399,6 +1447,9 @@ impl ThreadsView {
             .px(theme.space(3.))
             .py(theme.space(2.5))
             .rounded(theme.radius.md)
+            .border_1()
+            .border_color(theme.colors.border.opacity(0.))
+            .focus_visible(|row| row.border_color(theme.colors.ring))
             .flex()
             .gap(theme.space(3.))
             .cursor_pointer()
@@ -1929,7 +1980,7 @@ impl Render for ThreadsView {
                 items.push(ListEntry::End);
             }
         }
-        self.sync_list(items);
+        self.sync_list(items, window, cx);
         self.request_more(filtered, window, cx);
         let list = div()
             .when(self.compact, |list| list.w_full())

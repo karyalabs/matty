@@ -550,7 +550,7 @@ impl WindowHost for MainWindow {
         match event {
             RightPaneEvent::Post(event) => self.own_post_event(event, window, cx),
             RightPaneEvent::Close if pane == self.threads.read(cx).detail() => {
-                self.close_thread_detail(cx);
+                self.close_thread_detail(window, cx);
             }
             RightPaneEvent::Close => {
                 self.leave_thread();
