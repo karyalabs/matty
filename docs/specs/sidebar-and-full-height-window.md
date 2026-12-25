@@ -51,7 +51,7 @@ of their panes.
 Width as today (default 260, 200 to 400), surface `sidebar`, hairline on its right. Top to
 bottom: header, jump row, fixed rows, scrolling tree, footer. Only the tree scrolls.
 
-### 2.1 Header (46px, padding 0 8px)
+### 2.1 Header
 
 Replaced by the server switcher and team tabs in `sidebar-places-and-switching.md` §6 and §7.
 
