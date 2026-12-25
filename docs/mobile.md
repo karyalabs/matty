@@ -187,7 +187,7 @@ Rules:
 | Activity: mentions of the user, by name, group or their own keywords, and followed threads with their newest reply | Older ones than the first page; words highlighted in one channel only |
 | Profile pictures, custom emoji; attaching photos and files, opening, sharing and saving them; cards from integrations | Keeping files with a draft after Matty closes; buttons on cards |
 | Previews of links and quoted messages; links to people, channels, hashtags and messages open in the app; pictures written into a message | Taking a preview off; links to other servers |
-| Notifications on an iPhone, once the server has [Matty's plugin](notifications.md) | The plugin itself; Android; settings, translations |
+| Notifications on an iPhone, once the server has [Matty's plugin](notifications.md) | Android; settings, translations |
 
 ## Checks
 
@@ -205,7 +205,7 @@ status and name (`a_real_server` in `src/tests/signing_in.rs`).
   unread and grouping rules (`crates/matty-app/src/live.rs`). They should move
   to one GPUI-free crate that both apps use.
 - **Notifications.** Mattermost's hosted push service only serves the official
-  apps, so a server needs [Matty's plugin](notifications.md), which is still to
-  be written.
+  apps, so a server needs [Matty's plugin](notifications.md). Android needs
+  Google's service in the plugin and its own part in the app.
 - **The GPUI phone layout** (`scripts/ios-sim`, `packaging/ios`) goes away once
   this app replaces it.

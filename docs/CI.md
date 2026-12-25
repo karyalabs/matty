@@ -9,8 +9,10 @@ Three workflows, one required check, no merge queue and no CI labels.
 | `nightly.yml` | 02:23 UTC and by hand | Linux and macOS workspace tests, the macOS release build and dev bundle, the universal bundle, the Linux packages, Windows (clippy, tests, installer and its smoke test), live tests on every supported Mattermost, cargo-deny, and `check` as a fork's pull request runs it | no: a failure opens or comments on "Nightly is failing" |
 
 `mobile.yml` runs beside them on GitHub's machines when a pull request
-touches the phone app or its bridge ([mobile.md](mobile.md)). It is not
-required, so it does not block a merge.
+touches the phone app or its bridge ([mobile.md](mobile.md)), and
+`server-plugin.yml` when it touches the server's plugin
+([notifications.md](notifications.md)). They are not required, so they do not
+block a merge.
 
 ## From pull request to master
 
