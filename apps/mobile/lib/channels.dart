@@ -34,6 +34,8 @@ Future<void> openBrowse(BuildContext context) async {
   );
 }
 
+enum _Browsed { all, notJoined, archived }
+
 /// The team's channels, to join or open. [openBrowse] opens it.
 class const BrowseScreen({super.key}) extends StatefulWidget {
   @override
@@ -43,7 +45,7 @@ class const BrowseScreen({super.key}) extends StatefulWidget {
 class _BrowseScreenState extends State<BrowseScreen> with Waits {
   late final StreamSubscription<ChannelRow> _opened;
   String _filter = '';
-  bool _archived = false;
+  _Browsed _shown = .all;
 
   /// The channel being joined.
   String? _joining;
@@ -81,14 +83,20 @@ class _BrowseScreenState extends State<BrowseScreen> with Waits {
   Widget build(BuildContext context) {
     final core = Core.of(context);
     final all = core.directory;
-    final hasArchived = all?.any((row) => row.channel.archived) ?? false;
-    final archived = _archived && hasArchived;
-    final rows = [
-      for (final row in all ?? const <OpenChannel>[])
-        if (row.channel.archived == archived &&
-            '${row.channel.name} ${row.channel.purpose}'.toLowerCase().contains(_filter))
-          row,
-    ];
+    final rows = _byMatch(
+      all?.where(
+            (row) => switch (_shown) {
+              .all => !row.channel.archived,
+              .notJoined => !row.channel.archived && !row.joined,
+              .archived => row.channel.archived,
+            },
+          ) ??
+          const <OpenChannel>[],
+      // One that only its purpose names comes last.
+      (row) =>
+          row.channel.match(_filter) ??
+          (row.channel.purpose.toLowerCase().contains(_filter) ? 4 : null),
+    );
     return Screen(
       appBar: AppBar(
         titleSpacing: 0,
@@ -110,21 +118,26 @@ class _BrowseScreenState extends State<BrowseScreen> with Waits {
             'Search channels',
             onChanged: (text) => setState(() => _filter = text.toLowerCase()),
           ),
-          if (hasArchived)
-            Padding(
-              padding: const .fromLTRB(16, 0, 16, 8),
-              child: ChoiceBar(
-                archived,
-                choices: const {false: 'Active', true: 'Archived'},
-                onChanged: (archived) => setState(() => _archived = archived),
-              ),
+          Padding(
+            padding: const .fromLTRB(16, 0, 16, 8),
+            child: ChoiceBar<_Browsed>(
+              _shown,
+              choices: const {.all: 'All', .notJoined: 'Not joined', .archived: 'Archived'},
+              onChanged: (shown) => setState(() => _shown = shown),
             ),
+          ),
           const Divider(),
           Expanded(
             child: switch (rows) {
               _ when all == null => waiting(),
               [] => EmptyNote(
-                _filter.isEmpty ? 'This team has no channels.' : 'No channel has that name.',
+                _filter.isNotEmpty
+                    ? 'No channel has that name.'
+                    : switch (_shown) {
+                        .all => 'This team has no channels.',
+                        .notJoined => 'You are in every channel here.',
+                        .archived => 'No archived channels.',
+                      },
               ),
               _ => ListView.separated(
                 keyboardDismissBehavior: .onDrag,

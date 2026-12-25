@@ -461,33 +461,39 @@ pub(crate) async fn run(
                 None
             }
             Write::Browse { team_id } => {
-                let mut channels = pages(BROWSE_PAGES, |page| {
+                let public = pages(BROWSE_PAGES, |page| {
                     client.public_channels(&team_id, page, PAGE)
-                })
-                .await?;
+                });
                 // Archived channels follow, marked by `delete_at`. A server
                 // that hides them from users refuses the call, which leaves
                 // the rest of the list.
-                for page in 0..BROWSE_PAGES {
-                    let batch = match client.archived_channels(&team_id, page, PAGE).await {
-                        Ok(batch) => batch,
-                        Err(error) => {
-                            tracing::info!("no archived channels to browse: {error}");
+                let archived = async {
+                    let mut channels = Vec::new();
+                    for page in 0..BROWSE_PAGES {
+                        let batch = match client.archived_channels(&team_id, page, PAGE).await {
+                            Ok(batch) => batch,
+                            Err(error) => {
+                                tracing::info!("no archived channels to browse: {error}");
+                                break;
+                            }
+                        };
+                        let last = batch.len() < PAGE as usize;
+                        channels.extend(batch);
+                        if last {
                             break;
                         }
-                    };
-                    let last = batch.len() < PAGE as usize;
-                    channels.extend(batch);
-                    if last {
-                        break;
                     }
-                }
+                    channels
+                };
+                let (public, archived, mine) =
+                    futures_util::future::join3(public, archived, client.my_channels(&team_id))
+                        .await;
+                let mut channels = public?;
+                channels.extend(archived);
                 // The private channels the user is in, for the Private
                 // filter (#1010); public ones are listed above already.
                 channels.extend(
-                    client
-                        .my_channels(&team_id)
-                        .await?
+                    mine?
                         .into_iter()
                         .filter(|channel| channel.kind == "P" && channel.delete_at == 0),
                 );
