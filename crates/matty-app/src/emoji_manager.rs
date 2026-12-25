@@ -24,24 +24,17 @@ use crate::ui::{
     theme::UiTheme,
 };
 use matty_sync::Request;
-
-/// The server's limit on an emoji image.
-const MAX_BYTES: usize = 512 * 1024;
-/// The server's limit on a name.
-const MAX_NAME: usize = 64;
+use matty_sync::own_emoji::{self, NameProblem, PictureProblem};
 
 /// Why `name` can't be a new emoji's name, or `None` when it can. `taken`
 /// says whether a custom emoji already has it.
 pub fn name_problem(name: &str, taken: impl Fn(&str) -> bool) -> Option<SharedString> {
-    if name.is_empty() {
-        return Some(t!("emoji-manager-name-empty"));
-    }
-    if name.chars().count() > MAX_NAME {
-        return Some(t!("emoji-manager-name-long", max = MAX_NAME));
-    }
-    let allowed = |c: char| c.is_ascii_lowercase() || c.is_ascii_digit() || "-_+".contains(c);
-    if !name.chars().all(allowed) {
-        return Some(t!("emoji-manager-name-characters"));
+    if let Some(problem) = own_emoji::name_problem(name) {
+        return Some(match problem {
+            NameProblem::Empty => t!("emoji-manager-name-empty"),
+            NameProblem::Long => t!("emoji-manager-name-long", max = own_emoji::MAX_NAME),
+            NameProblem::Characters => t!("emoji-manager-name-characters"),
+        });
     }
     if crate::emoji::lookup(name).is_some() || taken(name) {
         return Some(t!("emoji-manager-name-taken", name = name));
@@ -51,15 +44,10 @@ pub fn name_problem(name: &str, taken: impl Fn(&str) -> bool) -> Option<SharedSt
 
 /// Why `bytes` can't be an emoji image, or `None` when it can.
 pub fn image_problem(bytes: &[u8]) -> Option<SharedString> {
-    use gpui_kit::ImageFormat;
-    let format = crate::live::image_format(bytes, "");
-    if !matches!(
-        format,
-        Some(ImageFormat::Png | ImageFormat::Jpeg | ImageFormat::Gif)
-    ) {
-        return Some(t!("emoji-manager-image-type"));
-    }
-    (bytes.len() > MAX_BYTES).then(|| t!("emoji-manager-image-size"))
+    own_emoji::picture_problem(bytes).map(|problem| match problem {
+        PictureProblem::Kind => t!("emoji-manager-image-type"),
+        PictureProblem::Large => t!("emoji-manager-image-size"),
+    })
 }
 
 /// One custom emoji in the list.
@@ -209,12 +197,7 @@ impl EmojiManager {
             preview,
         });
         if self.name.typed(cx).is_empty() {
-            let suggested: String = stem
-                .chars()
-                .map(|c| if c == ' ' || c == '.' { '-' } else { c })
-                .filter(|c| c.is_ascii_lowercase() || c.is_ascii_digit() || "-_+".contains(*c))
-                .take(MAX_NAME)
-                .collect();
+            let suggested = own_emoji::suggested_name(stem);
             self.name.set_text(suggested, window, cx);
         }
     }
@@ -437,7 +420,7 @@ mod tests {
             Some("Choose a PNG, JPEG or GIF image.")
         );
         let mut big = png.to_vec();
-        big.resize(MAX_BYTES + 1, 0);
+        big.resize(512 * 1024 + 1, 0);
         assert_eq!(
             image_problem(&big).as_deref(),
             Some("Choose an image of 512 KB or less.")

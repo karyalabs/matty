@@ -403,6 +403,11 @@ pub enum CoreEvent {
         /// The image file.
         bytes: Vec<u8>,
     },
+    /// The server's own emoji changed.
+    OwnEmoji {
+        /// The names of all of them.
+        names: Vec<String>,
+    },
     /// An image that `load_image` asked for.
     Image {
         /// The file's id.
@@ -496,6 +501,8 @@ pub struct Me {
     pub takes_files: bool,
     /// The server offers GIFs for messages.
     pub has_gifs: bool,
+    /// People can add emoji of their own.
+    pub has_own_emoji: bool,
     /// What the server's admin tells everyone.
     pub announcement: Option<AdminNote>,
     /// The server's address without `https://`.
@@ -1516,6 +1523,17 @@ pub enum SearchReach {
     PhoneFirst,
     /// What is on the phone, as the server did not answer.
     Phone,
+}
+
+/// One of the server's own emoji.
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub struct OwnEmoji {
+    /// Its id.
+    pub id: String,
+    /// Its name, without colons.
+    pub name: String,
+    /// The user may delete it: they added it, or they run the server.
+    pub can_delete: bool,
 }
 
 /// A line that stands out at the top of a screen.

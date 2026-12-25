@@ -838,6 +838,9 @@ class MattyCore extends ChangeNotifier {
         } else {
           teamIcons[teamId] = bytes;
         }
+      case CoreEvent_OwnEmoji(:final names):
+        final there = names.toSet();
+        customEmoji.removeWhere((name, _) => !there.contains(name));
       case CoreEvent_CustomEmoji():
         customEmoji[event.name] = event.bytes;
       case CoreEvent_Image(:final fileId, bytes: null):
