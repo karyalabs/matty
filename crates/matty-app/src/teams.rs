@@ -610,7 +610,7 @@ impl TeamsModel {
                         &team.name,
                         "teams.console",
                         t!("teams-console"),
-                        move |_, _, cx| cx.open_url(&console),
+                        move |_, _, cx| crate::browser::open(&console, cx),
                     )
                     .icon(LucideIcon::ShieldCheck)
                     .trailing(|_, cx| {

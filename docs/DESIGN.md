@@ -197,6 +197,75 @@ dots, so as status text (`success`, `warning`) they are moved to 4.5:1 too.
 A dark sidebar in a light Mattermost theme imports as the Accent or Dark
 sidebar choice when the theme is turned into a Matty theme.
 
+### Links
+
+Every link goes through one door, `links::route`: a page of the signed-in
+server opens in Matty, and anything else leaves for a browser through
+`browser::open`, the only call of its kind in the app. A card in a
+message and a link in a profile field use the same door as a link in the
+message body.
+
+The pages that open in Matty, in every shape the web app writes them, with
+a trailing slash, a query or a fragment ignored: `{server}/_redirect/pl/{post}`
+(the address notification emails carry), `{server}/{team}/pl/{post}`,
+`{server}/{team}/channels/{name}`, `{server}/{team}/messages/@{user}`,
+`{server}/{team}/messages/{a__b}` and `{server}/{team}/channels/{a__b}`
+(a group message by its people's usernames, sorted and joined with `__`;
+a channel's name never has `__`), `{server}/{team}/threads`,
+`{server}/{team}` (a team's home), and `{server}`, `{server}/` (the
+server's own page: the team on screen, at home). The same pages over
+`matty://` open too. A group-message link opens in the web app's order:
+the group message loaded for the team, else the server's channel of that
+name, else a new group message with those people, resolved among the
+people loaded; a name Matty cannot find earns a notice, never the browser.
+
+The server's other pages stay in the browser, and handed over by the
+system in router mode they go on to the browser chosen there:
+`/admin_console…`,
+`/{team}/boards`, `/recaps`, `/drafts`, `/integrations`, `/emoji`,
+`/plug/…`, `/login…`, `/signup…`, `/_redirect/integrations…`, `/help…`,
+`/_popout`, and `mailto:`. `links::tests::every_web_app_shape` and
+`everything_else_opens_in_the_browser` list each of them.
+
+A bundle built with `MATTY_WEB_URLS=1` (`scripts/macos-bundle --web-urls`,
+passed on by `scripts/dev-bundle` and `scripts/release-bundle`) registers
+`http` and `https`, so the system can hand Matty a web address, at launch
+or while running, and lists it as a default browser candidate. A build
+without the flag is the plain client and changes nothing. Matty never asks
+to be made the default; Settings → Links says which browser the system
+uses now, and its button opens System Settings at Desktop & Dock, where
+the default web browser is picked; the line next to it says to choose
+Matty there. While
+Matty is the default, a link to any other site goes to the browser chosen
+under Settings → Links rather than to the system default, which would hand
+it straight back; with no other browser it stays unopened, with a line in
+the log, rather than looping. A page of a server Matty is not signed into
+goes to that browser too.
+
+A link from another app is sorted before the window moves. A page of
+another site goes to the browser with the window as it was, closed or not;
+a page of Matty's opens the window if it is closed and runs in it before
+its first frame, so a closed window drops nothing and nothing is drawn
+that the link is about to replace. A link that arrives before the server's
+teams are known, as one does at a cold launch, waits
+(`MainWindow::pending_link`, with whether a message carried it) and opens
+right after the default channel. Every link leaves one line as it arrives,
+`the system opened a link`, and one more, written once the window has
+acted: `opening a link in Matty`, `opening a link in a
+browser`, `opening a link in the default browser`, `a link waits for the
+server's teams`, or `a link opened nothing` when Matty could not open it.
+
+The sign-in hand-off, `/login/desktop` with its two tokens, is read over
+`https` as well, so sign-in ends in Matty when Matty is the browser the
+server sends it to. `--associated-host HOST` goes further for a team that
+owns its server: it writes `packaging/macos/entitlements.plist` from the
+`.in` template with the Universal Links entitlement and signs with it,
+which needs a Developer ID (`MATTY_SIGN_IDENTITY`); the host serves
+`packaging/macos/apple-app-site-association.json`, with `<TEAMID>` and
+`<BUNDLE_ID>` replaced, at `/.well-known/`. The router mode above needs
+none of that. Settings → Links reads like the other pages (`Group`,
+`Row`, this computer only).
+
 ## 3. Type
 
 IBM Plex Sans for UI and messages, IBM Plex Mono for code, both bundled

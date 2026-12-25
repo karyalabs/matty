@@ -366,7 +366,7 @@ pub(crate) trait WindowHost: Sized + 'static {
     /// Opens a post Matty cannot draw in the web app (#104).
     fn open_in_browser(&mut self, post_id: &str, cx: &mut Context<Self>) {
         if let Some(link) = self.permalink(post_id) {
-            cx.open_url(&link);
+            crate::browser::open(&link, cx);
         }
     }
 
@@ -375,7 +375,7 @@ pub(crate) trait WindowHost: Sized + 'static {
         let template = settings::get(cx).issue_link.clone();
         let link = self.permalink(post_id).unwrap_or_default();
         if let Some(url) = crate::issue_link::new_issue_url(&template, text, &link) {
-            cx.open_url(&url);
+            crate::browser::open(&url, cx);
         }
     }
 
@@ -856,7 +856,7 @@ pub(crate) trait WindowHost: Sized + 'static {
         }
         if let Some((url, external)) = update.navigate.take() {
             if external && crate::links::opens_directly(&url) {
-                cx.open_url(&url);
+                crate::browser::open(&url, cx);
             } else {
                 self.open_link(url, window, cx);
             }

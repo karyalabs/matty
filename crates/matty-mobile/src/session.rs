@@ -1147,7 +1147,14 @@ impl Session {
         let teams: Vec<&str> = state.team_names.values().map(String::as_str).collect();
         let mut at = String::new();
         let query = match links::route(&url, Some(&state.server), &teams) {
-            LinkTarget::External(_) => {
+            // The web app's other pages (a team's home and threads, a group
+            // message, the server's own) open outside the phone app, as they
+            // did before their shapes were known here.
+            LinkTarget::External(_)
+            | LinkTarget::ServerHome
+            | LinkTarget::Home { .. }
+            | LinkTarget::Threads { .. }
+            | LinkTarget::GroupMessage { .. } => {
                 return LinkStep::Outside {
                     ask: !links::opens_directly(&url),
                 };

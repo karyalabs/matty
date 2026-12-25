@@ -110,7 +110,7 @@ fn main() -> ExitCode {
             #[cfg(windows)]
             attach_cli_console(STD_OUTPUT_HANDLE);
             println!(
-                "matty {}\n\nUSAGE:\n    matty [--offline | --at-login | --demo <file> | --version | --help | <link>]\n\n    --offline    open the last account's cache without connecting\n    --at-login   how the login item starts Matty; minimized if Launch minimized is on\n    --demo       open a sample workspace (the web demo's demo.sqlite) without connecting\n    <link>       open a matty:// or mattermost:// link: a channel, a post, or the SSO hand-off",
+                "matty {}\n\nUSAGE:\n    matty [--offline | --at-login | --demo <file> | --version | --help | <link>]\n\n    --offline    open the last account's cache without connecting\n    --at-login   how the login item starts Matty; minimized if Launch minimized is on\n    --demo       open a sample workspace (the web demo's demo.sqlite) without connecting\n    <link>       open a matty://, mattermost:// or https:// link: a channel, a post, or the SSO hand-off",
                 matty_app::VERSION
             );
             ExitCode::SUCCESS

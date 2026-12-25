@@ -1213,7 +1213,7 @@ fn help_item(updates_itself: bool, cx: &App) -> MenuItem {
             "account.help.guide",
             t!("account-help-guide"),
             |_, _, cx| {
-                cx.open_url(crate::welcome::GUIDE_URL);
+                crate::browser::open(crate::welcome::GUIDE_URL, cx);
             },
         )
         .icon(LucideIcon::ExternalLink),
@@ -1267,7 +1267,7 @@ fn help_item(updates_itself: bool, cx: &App) -> MenuItem {
     ] {
         if let Some(link) = link {
             items.push(
-                menu_commands::act(id, label, move |_, _, cx| cx.open_url(&link))
+                menu_commands::act(id, label, move |_, _, cx| crate::browser::open(&link, cx))
                     .icon(LucideIcon::ExternalLink),
             );
         }

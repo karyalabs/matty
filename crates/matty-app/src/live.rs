@@ -4211,6 +4211,33 @@ impl Live {
             .map(|user| self.profile(user))
     }
 
+    /// The group message loaded for the sidebar whose name is `name`, as a
+    /// link to one writes it (`ana__ben`); `None` when none is (#2458).
+    /// A group message shows under every team, so any team's counts.
+    pub fn group_message_named(&self, name: &str) -> Option<String> {
+        self.sections
+            .values()
+            .flat_map(|sections| sections.iter())
+            .flat_map(|section| section.channels.iter())
+            .find(|channel| channel.kind.as_str() == "G" && channel.name.eq_ignore_ascii_case(name))
+            .map(|channel| channel.id.to_string())
+    }
+
+    /// The people behind `usernames`, among those loaded, by id and in the
+    /// order given; `Err` names the first one Matty cannot find (#2458).
+    pub fn people_named(&self, usernames: &[String]) -> Result<Vec<String>, String> {
+        usernames
+            .iter()
+            .map(|username| {
+                self.users
+                    .values()
+                    .find(|user| user.username.eq_ignore_ascii_case(username))
+                    .map(|user| user.id.clone())
+                    .ok_or_else(|| username.clone())
+            })
+            .collect()
+    }
+
     /// Someone's presence, once sync has it.
     pub fn presence_of(&self, user_id: &str) -> Option<Presence> {
         self.presence.get(user_id).copied()
@@ -7492,6 +7519,62 @@ pub(crate) mod tests {
         );
         // Another team's sidebar changing leaves the shown one alone.
         assert_eq!(live.apply(&t2).categories, None);
+    }
+
+    /// #2458: a link to a group message opens the one loaded for the
+    /// sidebar by its name, and names the first person it cannot find.
+    #[test]
+    fn a_group_message_link_finds_its_channel_and_its_people() {
+        let mut live = live();
+        let named = |name: &str, kind: &str| SidebarChannel {
+            name: name.into(),
+            ..channel(name, kind, 0, 0)
+        };
+        live.apply(&ChangeSet::Sidebar {
+            team_id: "t1".into(),
+            sections: Arc::from(vec![section(
+                "dms",
+                vec![
+                    named("ana__ben", "G"),
+                    named("town-square", "O"),
+                    channel("dm-ana", "D", 0, 0),
+                ],
+            )]),
+        });
+        assert_eq!(
+            live.group_message_named("ana__ben").as_deref(),
+            Some("ana__ben")
+        );
+        assert_eq!(
+            live.group_message_named("ANA__BEN").as_deref(),
+            Some("ana__ben")
+        );
+        // A channel or a direct message is no group message.
+        assert_eq!(live.group_message_named("town-square"), None);
+        assert_eq!(live.group_message_named("dm-ana"), None);
+        assert_eq!(live.group_message_named("ana__cy"), None);
+
+        let person = |id: &str, username: &str| User {
+            id: id.into(),
+            username: username.into(),
+            ..User::default()
+        };
+        live.apply(&ChangeSet::Users(Arc::from(vec![
+            person("u-ana", "ana"),
+            person("u-ben", "ben"),
+        ])));
+        assert_eq!(
+            live.people_named(&["ana".into(), "ben".into()]),
+            Ok(vec!["u-ana".to_owned(), "u-ben".to_owned()])
+        );
+        assert_eq!(
+            live.people_named(&["Ben".into()]),
+            Ok(vec!["u-ben".to_owned()])
+        );
+        assert_eq!(
+            live.people_named(&["ana".into(), "cy".into()]),
+            Err("cy".to_owned())
+        );
     }
 
     #[test]

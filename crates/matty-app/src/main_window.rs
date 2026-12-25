@@ -392,6 +392,8 @@ mod drafts;
 mod font_menus;
 mod host;
 mod layout;
+#[cfg(test)]
+mod link_tests;
 mod open_items;
 mod other_servers;
 mod outbox;
@@ -763,10 +765,18 @@ pub struct MainWindow {
     picture_refresh: Option<Task<()>>,
     /// The link sync is finding, with the permalink's post (#85, #103).
     link_asked: Option<(LinkQuery, Option<SharedString>)>,
+    /// The people a group-message link named while sync looks for the
+    /// conversation by name; a new one opens with them when the server has
+    /// none (#2458).
+    group_link: Option<Vec<String>>,
     /// The team whose public channels `~` asked for (Browse's list).
     others_asked: Option<SharedString>,
     /// A link to a server being added, opened once signed in (#206).
     pending_page: Option<PendingPage>,
+    /// A link that came before the server's teams were known, as one
+    /// does at a cold launch, with `go_to_link`'s `external`: it opens
+    /// once they are, as it would have (#2458).
+    pending_link: Option<(String, bool)>,
     /// The web build's address named a channel at load or on Back: it
     /// opens once the server's teams are known.
     web_path: Option<String>,
@@ -896,6 +906,11 @@ impl MainWindow {
         cx.observe_window_activation(window, |this, window, cx| {
             if window.is_window_active() {
                 this.view_if_seen(window, cx);
+                // Back from System Settings or the Finder, the Links page
+                // reads the default browser and the installed ones again
+                // (#2458).
+                crate::browser::refresh();
+                cx.notify();
             }
         })
         .detach();
@@ -1669,8 +1684,10 @@ impl MainWindow {
             triage_walk: Vec::new(),
             triage_on_load: None,
             link_asked: None,
+            group_link: None,
             others_asked: None,
             pending_page: None,
+            pending_link: None,
             #[cfg(target_family = "wasm")]
             web_path: crate::web_route::initial(),
             #[cfg(not(target_family = "wasm"))]
@@ -2171,6 +2188,25 @@ impl MainWindow {
         cx.set_global(SavedDone::new(save.clone()));
         cx.set_global(crate::thread_snooze::ThreadSnooze::new(save.clone()));
         held_deletes::install(send, cx);
+        // A link in a profile field goes the way of a link in a message,
+        // from a card in a pop-out too (#2458).
+        let link_view = cx.weak_entity();
+        let main_handle = window.window_handle();
+        cx.set_global(crate::profile::OpenLink(Some(Rc::new(
+            move |link: SharedString, cx: &mut App| {
+                let link_view = link_view.clone();
+                cx.defer(move |cx| {
+                    main_handle
+                        .update(cx, |_, window, cx| {
+                            window.activate_window();
+                            link_view
+                                .update(cx, |this, cx| this.open_deep_link(&link, window, cx))
+                                .ok();
+                        })
+                        .ok();
+                });
+            },
+        ))));
         let editor_view = cx.weak_entity();
         let main_handle = window.window_handle();
         cx.set_global(UserNotes::new(
@@ -3898,6 +3934,7 @@ impl MainWindow {
             self.continue_triage(window, cx);
             self.open_first_channel(window, cx);
             self.open_pending_page(window, cx);
+            self.open_pending_link(window, cx);
         }
         match update.channel.take() {
             Some(ChannelUpdate::Replace(model)) => {
@@ -4239,6 +4276,7 @@ impl MainWindow {
             cx.set_global(SavedDone::default());
             thread_snooze::clear(cx);
             cx.set_global(FindMessages::default());
+            cx.set_global(crate::profile::OpenLink::default());
             self.mute_timer = None;
             cx.set_global(Nudges::default());
             self.nudge_timer = None;
@@ -6904,6 +6942,7 @@ impl MainWindow {
         cx.set_global(SavedDone::default());
         thread_snooze::clear(cx);
         cx.set_global(FindMessages::default());
+        cx.set_global(crate::profile::OpenLink::default());
         self.mute_timer = None;
         // Another account's messages are not this one's to wait on.
         cx.set_global(Nudges::default());
@@ -9188,9 +9227,21 @@ impl MainWindow {
         external: bool,
         window: &mut Window,
         cx: &mut Context<Self>,
-    ) {
+    ) -> LinkOutcome {
         use crate::deeplink::DeepLink;
         use crate::links::LinkTarget;
+        // Before the server's teams are known nothing can be placed, and
+        // the engine refuses a write while the session is still opening:
+        // the link waits, as one does at a cold launch (#2458).
+        if self
+            .live
+            .as_ref()
+            .is_some_and(|live| live.team_names().is_empty())
+        {
+            tracing::info!(link = %crate::deeplink::redacted(url), "a link waits for the server's teams");
+            self.pending_link = Some((url.to_owned(), external));
+            return LinkOutcome::Waiting;
+        }
         let (server, teams, team) = if let Some(live) = &self.live {
             (
                 Some(live.server().to_owned()),
@@ -9211,24 +9262,36 @@ impl MainWindow {
         match links::route(url, server.as_deref(), &names) {
             LinkTarget::External(url) if external => {
                 if self.open_on_other_server(&url, window, cx) {
-                    return;
+                    return LinkOutcome::Here;
                 }
                 // A `mattermost://` page is Matty's own to open.
                 if let Some(DeepLink::Page { host, path }) = DeepLink::parse(&url) {
                     // The link may have been clicked in a pop-out.
                     window.activate_window();
                     self.open_page(&host, &path, window, cx);
-                    return;
+                    return LinkOutcome::Here;
                 }
+                // A web address goes to the browser chosen under Settings >
+                // Links when Matty is the default one; anything else asks
+                // first, and goes on through the same door.
                 match links::opens_directly(&url) {
-                    true => cx.open_url(&url),
+                    true => crate::browser::open(&url, cx),
                     false => self.ask_to_open(url, window, cx),
                 }
+                LinkOutcome::Elsewhere
             }
+            // A page Matty cannot show, handed over by the system: on to the
+            // browser in router mode, where Matty is the default one and
+            // nothing else would open it; a plain build never gets one.
             LinkTarget::External(url) => {
-                tracing::info!(link = %crate::deeplink::redacted(&url), "ignored a link Matty cannot show");
+                if crate::browser::matty_takes_web_links() {
+                    crate::browser::open(&url, cx);
+                    LinkOutcome::Elsewhere
+                } else {
+                    LinkOutcome::Dropped("a page Matty cannot show")
+                }
             }
-            LinkTarget::Nothing => {}
+            LinkTarget::Nothing => LinkOutcome::Nothing,
             // Only from a message, never from a link the OS hands over.
             LinkTarget::AddToChannel {
                 channel_id,
@@ -9238,26 +9301,58 @@ impl MainWindow {
                     channel_id,
                     user_ids,
                 });
+                LinkOutcome::Here
             }
-            LinkTarget::AddToChannel { .. } => {}
-            LinkTarget::Hashtag(tag) => self.search(format!("#{tag}").into(), window, cx),
-            LinkTarget::User(username) => self.open_user(username, window, cx),
+            LinkTarget::AddToChannel { .. } => LinkOutcome::Nothing,
+            LinkTarget::Hashtag(tag) => {
+                self.search(format!("#{tag}").into(), window, cx);
+                LinkOutcome::Here
+            }
+            LinkTarget::User(username) => {
+                self.open_user(username, window, cx);
+                LinkOutcome::Here
+            }
             LinkTarget::Channel { team: named, name } => {
                 let team_id = match named {
                     Some(named) => teams
                         .iter()
                         .find(|(_, team)| team.eq_ignore_ascii_case(&named))
                         .map(|(id, _)| id.clone()),
-                    None => team,
+                    None => team.clone(),
                 };
-                if let Some(team_id) = team_id {
-                    let query = LinkQuery::Channel { team_id, name };
-                    self.resolve_link(query, None, window, cx);
+                match team_id {
+                    Some(team_id) => {
+                        let query = LinkQuery::Channel { team_id, name };
+                        self.resolve_link(query, None, window, cx);
+                        LinkOutcome::Here
+                    }
+                    None => LinkOutcome::Dropped("a team you are not on"),
                 }
             }
             LinkTarget::Permalink { post_id, .. } => {
                 let post = Some(post_id.as_str().into());
                 self.resolve_link(LinkQuery::Post { post_id }, post, window, cx);
+                LinkOutcome::Here
+            }
+            LinkTarget::GroupMessage { team: named, users } => {
+                self.open_group_message(&named, &users, &teams, team.as_deref(), window, cx)
+            }
+            // The server's own page: the team on screen, at home.
+            LinkTarget::ServerHome => match team
+                .clone()
+                .or_else(|| teams.first().map(|(id, _)| id.clone()))
+            {
+                Some(team_id) => {
+                    self.switch_team(team_id.into(), window, cx);
+                    LinkOutcome::Here
+                }
+                None => LinkOutcome::Dropped("no team on screen"),
+            },
+            LinkTarget::Home { team: named } => {
+                self.open_team_page(&named, &teams, team.as_deref(), false, window, cx)
+            }
+            LinkTarget::Threads { team: named } => {
+                self.open_team_page(&named, &teams, team.as_deref(), true, window, cx)
             }
         }
     }
@@ -9269,7 +9364,7 @@ impl MainWindow {
         // The link may have been clicked in a pop-out.
         window.activate_window();
         let shown = url.clone();
-        let open = Self::pressed(cx, move |_, _, cx| cx.open_url(&url));
+        let open = Self::pressed(cx, move |_, _, cx| crate::browser::open(&url, cx));
         self.show_notice(
             "open-in-app",
             Notice::new(t!("link-app-title"))
@@ -9279,6 +9374,126 @@ impl MainWindow {
                 .timeout(Duration::from_secs(30)),
             cx,
         );
+    }
+
+    /// A link to a group message (`{team}/messages/ana__ben`), in the
+    /// web app's order (#2458): the group message loaded for that team,
+    /// else the server's channel of that name, else a new group message
+    /// with those people. A name Matty cannot find earns a notice, never
+    /// the browser.
+    fn open_group_message(
+        &mut self,
+        named: &str,
+        users: &[String],
+        teams: &[(String, String)],
+        current: Option<&str>,
+        window: &mut Window,
+        cx: &mut Context<Self>,
+    ) -> LinkOutcome {
+        let team_id = teams
+            .iter()
+            .find(|(_, name)| name.eq_ignore_ascii_case(named))
+            .map(|(id, _)| id.clone())
+            .or_else(|| current.map(str::to_owned));
+        let Some(team_id) = team_id else {
+            self.push_error("That group message is on a team you're not on.", cx);
+            return LinkOutcome::Dropped("a team you are not on");
+        };
+        let Some(live) = &self.live else {
+            return self.open_group_message_offline(users, window, cx);
+        };
+        let name = users.join("__");
+        if let Some(id) = live.group_message_named(&name) {
+            self.open_channel(id.into(), window, cx);
+            return LinkOutcome::Here;
+        }
+        // The server's channel of that name; a new group message with
+        // those people follows when there is none.
+        self.group_link = Some(users.to_vec());
+        let query = matty_sync::LinkQuery::Channel { team_id, name };
+        self.resolve_link(query, None, window, cx);
+        LinkOutcome::Here
+    }
+
+    /// The third step for a group-message link: a new group message with
+    /// the people it named, among those loaded.
+    fn new_group_message(&mut self, users: &[String], cx: &mut Context<Self>) {
+        let Some(live) = &self.live else {
+            return;
+        };
+        match live.people_named(users) {
+            Ok(user_ids) => live.send(Request::OpenDirect { user_ids }),
+            Err(username) => {
+                tracing::warn!(username = %username, "a link opened nothing: no such person");
+                self.push_error(
+                    format!("Matty can't find @{username} on this server, so it can't open that group message."),
+                    cx,
+                );
+            }
+        }
+    }
+
+    /// Signed out or in the preview, a group-message link opens the
+    /// preview's group message when it knows everyone the link named, and
+    /// says who it does not know otherwise.
+    fn open_group_message_offline(
+        &mut self,
+        users: &[String],
+        window: &mut Window,
+        cx: &mut Context<Self>,
+    ) -> LinkOutcome {
+        let profiles = crate::preview::profiles();
+        let unknown = users.iter().find(|user| {
+            !profiles
+                .iter()
+                .any(|profile| profile.username.eq_ignore_ascii_case(user))
+        });
+        match unknown {
+            None if crate::preview::enabled() => {
+                self.open_channel(crate::preview::GROUP_MESSAGE.into(), window, cx);
+                LinkOutcome::Here
+            }
+            None => {
+                self.push_error("Sign in to open that group message.", cx);
+                LinkOutcome::Dropped("signed out")
+            }
+            Some(username) => {
+                self.push_error(
+                    format!("Matty can't find @{username} on this server, so it can't open that group message."),
+                    cx,
+                );
+                LinkOutcome::Dropped("a person Matty cannot find")
+            }
+        }
+    }
+
+    /// A team's page from a link: the team on screen, then its threads
+    /// when the link asked for them. A team the user is not in opens the
+    /// one on screen.
+    fn open_team_page(
+        &mut self,
+        named: &str,
+        teams: &[(String, String)],
+        current: Option<&str>,
+        threads: bool,
+        window: &mut Window,
+        cx: &mut Context<Self>,
+    ) -> LinkOutcome {
+        let team_id = teams
+            .iter()
+            .find(|(_, name)| name.eq_ignore_ascii_case(named))
+            .map(|(id, _)| id.clone())
+            .or_else(|| current.map(str::to_owned));
+        let Some(team_id) = team_id else {
+            return LinkOutcome::Dropped("a team you are not on");
+        };
+        // As choosing the team in its rail: where the user last was in
+        // it, or its default channel.
+        self.switch_team(team_id.into(), window, cx);
+        if threads {
+            self.show_threads(cx);
+        }
+        LinkOutcome::Here
     }
 
     /// A user group's people, in the members dialog (#1057).
@@ -9419,11 +9634,17 @@ impl MainWindow {
         let Some((_, post)) = self.link_asked.take_if(|(asked, _)| *asked == query) else {
             return;
         };
+        let group = self.group_link.take();
         let Some(live) = &self.live else {
             return;
         };
         match answer {
-            None => self.link_not_found(&query, cx),
+            // No channel of that name on the server: a group-message link
+            // opens a new group message with its people instead.
+            None => match group {
+                Some(users) => self.new_group_message(&users, cx),
+                None => self.link_not_found(&query, cx),
+            },
             Some(LinkAnswer::User(user)) => {
                 let profile = live.profile(&user);
                 self.message(&profile, window, cx);
@@ -9461,6 +9682,7 @@ impl MainWindow {
     }
 
     fn link_not_found(&mut self, query: &LinkQuery, cx: &mut Context<Self>) {
+        tracing::warn!(query = ?query, "a link opened nothing: not found");
         self.push_error(
             match query {
                 LinkQuery::Post { .. } => {
@@ -10599,6 +10821,39 @@ mod banner_tests {
         cx.executor().advance_clock(Duration::from_millis(1000));
         cx.run_until_parked();
         frames(&main, cx, 500, false, "closed");
+    }
+}
+
+/// What became of a link the window opened (#2458).
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+enum LinkOutcome {
+    /// Something opened here, or sync is finding it.
+    Here,
+    /// It waits for the server's teams.
+    Waiting,
+    /// Another app opens it, and said so.
+    Elsewhere,
+    /// Nothing to open, as expected: a mention, an emoji.
+    Nothing,
+    /// Matty could not open what the link named, and why.
+    Dropped(&'static str),
+}
+
+/// The one line for a link the system or the server handed over, written
+/// once the window knows what became of it; `on` names a saved server.
+fn link_line(url: &str, outcome: LinkOutcome, on: &str) {
+    match outcome {
+        LinkOutcome::Here => tracing::info!(
+            link = %crate::deeplink::redacted(url),
+            "opening a link in Matty{}",
+            on
+        ),
+        LinkOutcome::Dropped(why) => tracing::warn!(
+            link = %crate::deeplink::redacted(url),
+            why,
+            "a link opened nothing"
+        ),
+        LinkOutcome::Waiting | LinkOutcome::Elsewhere | LinkOutcome::Nothing => {}
     }
 }
 

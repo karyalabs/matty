@@ -52,8 +52,17 @@ impl MainWindow {
         };
         match parsed {
             // On the server shown, another saved one, or one to add (#206).
-            DeepLink::Page { host, path } => self.open_page(&host, &path, window, cx),
-            DeepLink::Entity(url) => self.go_to_link(&url, false, window, cx),
+            DeepLink::Page { host, path } => {
+                let outcome = self.open_page(&host, &path, window, cx);
+                super::link_line(link, outcome, "");
+            }
+            DeepLink::WebPage { host, path, url } => {
+                self.open_web_page(&host, &path, &url, window, cx)
+            }
+            DeepLink::Entity(url) => {
+                let outcome = self.go_to_link(&url, false, window, cx);
+                super::link_line(&url, outcome, "");
+            }
             DeepLink::SsoCallback {
                 client_token,
                 server_token,
@@ -93,7 +102,10 @@ impl MainWindow {
         cx: &mut Context<Self>,
     ) {
         let client_token = deeplink::new_client_token();
-        cx.open_url(&deeplink::sso_login_url(&server, provider, &client_token));
+        crate::browser::open(
+            &deeplink::sso_login_url(&server, provider, &client_token),
+            cx,
+        );
         tracing::info!(provider = provider.label(), "opened the browser for SSO");
         let view = view.downgrade();
         self.check_scheme_owner(view.clone(), 1, Duration::ZERO, window, cx);
