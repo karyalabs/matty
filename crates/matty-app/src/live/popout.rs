@@ -93,6 +93,7 @@ impl OpenViews {
                 | Command::WatchUsers { .. }
                 | Command::Peek { .. }
                 | Command::Prefetch { .. }
+                | Command::LoadPreview { .. }
                 | Command::KeepPost { .. }
                 | Command::ReadThread { .. }
                 | Command::Typing { .. }

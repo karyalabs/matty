@@ -1,3 +1,5 @@
+import 'dart:async';
+
 import 'package:cupertino_ui/cupertino_ui.dart' show CupertinoTabBar;
 import 'package:lucide_icons_flutter/lucide_icons.dart';
 import 'package:material_ui/material_ui.dart';
@@ -11,6 +13,7 @@ import 'lists.dart';
 import 'mfa.dart';
 import 'parts.dart';
 import 'sections.dart';
+import 'src/rust/api/actions.dart' show loadPreview;
 import 'src/rust/api/rows.dart';
 import 'src/rust/api/sections.dart' as rust;
 import 'teams.dart';
@@ -538,9 +541,47 @@ class const _OtherPerson(final PersonRow person) extends StatelessWidget {
 }
 
 /// A direct or group message, with the last thing said in it.
-class const MessageTile(final ChannelRow row, {super.key}) extends StatelessWidget {
+class const MessageTile(final ChannelRow row, {super.key}) extends StatefulWidget {
+  @override
+  State<MessageTile> createState() => _MessageTileState();
+}
+
+class _MessageTileState extends State<MessageTile> {
+  Timer? _later;
+
+  @override
+  void initState() {
+    super.initState();
+    _askPreview();
+  }
+
+  @override
+  void didUpdateWidget(MessageTile old) {
+    super.didUpdateWidget(old);
+    if (old.row.id != widget.row.id) _askPreview();
+  }
+
+  /// Asks for the last message where the phone has none, but not for all the
+  /// conversations that fly by.
+  void _askPreview() {
+    _later?.cancel();
+    if (widget.row.preview.isNotEmpty || widget.row.lastPostAt == 0) return;
+    if (Scrollable.recommendDeferredLoadingForContext(context)) {
+      _later = Timer(const Duration(milliseconds: 200), _askPreview);
+    } else {
+      unawaited(loadPreview(channelId: widget.row.id));
+    }
+  }
+
+  @override
+  void dispose() {
+    _later?.cancel();
+    super.dispose();
+  }
+
   @override
   Widget build(BuildContext context) {
+    final row = widget.row;
     final colors = ColorScheme.of(context);
     final text = TextTheme.of(context);
     final strong = row.unread || row.mentions > 0;
@@ -595,7 +636,8 @@ class const MessageTile(final ChannelRow row, {super.key}) extends StatelessWidg
                           ),
                       ],
                     ),
-                    if (row.preview.isNotEmpty || strong)
+                    // Also while it is on its way, or the name would move.
+                    if (row.preview.isNotEmpty || row.lastPostAt > 0 || strong)
                       Row(
                         spacing: 8,
                         children: [

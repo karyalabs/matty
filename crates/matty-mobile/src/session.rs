@@ -423,6 +423,7 @@ fn open(
             uploads: HashMap::new(),
             uploaded: HashMap::new(),
             files_asked: HashSet::new(),
+            previews_asked: HashSet::new(),
             failed: HashMap::new(),
             edit_limit: None,
             most_reactions: u64::MAX,
@@ -859,6 +860,15 @@ impl Session {
             current,
             new: chosen,
         });
+    }
+
+    /// Fetches the last message of a conversation the phone has none of.
+    /// Offline it waits for the connection.
+    pub fn load_preview(&self, channel_id: String) {
+        let first = lock(&self.state).previews_asked.insert(channel_id.clone());
+        if first {
+            self.send(Command::LoadPreview { channel_id });
+        }
     }
 
     pub fn load_devices(&self) {
@@ -1476,6 +1486,8 @@ struct State {
     uploaded: HashMap<String, FileInfo>,
     /// Files in drafts the server was asked about.
     files_asked: HashSet<String>,
+    /// Conversations shown without their last message.
+    previews_asked: HashSet<String>,
     sync: SyncHandle,
     me: Me,
     /// What mentions the user, and whether their settings said so.
@@ -3783,6 +3795,11 @@ impl State {
         self.ask_roles();
         if self.saved_asked {
             self.sync.send(Command::LoadListing(Listing::Saved));
+        }
+        self.previews_asked
+            .retain(|channel_id| !self.previews.contains_key(channel_id));
+        for channel_id in self.previews_asked.iter().cloned() {
+            self.sync.send(Command::LoadPreview { channel_id });
         }
         // Until now these were only the channels the phone knows.
         self.other_channels.clear();
