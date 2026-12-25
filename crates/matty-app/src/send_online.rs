@@ -6,12 +6,12 @@
 //! and go while Matty runs and sees the person come online.
 
 use gpui_kit::{App, Entity, SharedString, Window};
+use matty_api::models::PostPriority;
 use serde::{Deserialize, Serialize};
 
 use crate::channel::ChannelView;
 use crate::live::Live;
 use crate::settings::SettingsStore;
-use crate::surface::PostHost as _;
 
 /// One message waiting for its reader to come online.
 #[derive(Clone, Debug, PartialEq, Serialize, Deserialize)]
@@ -27,6 +27,9 @@ pub struct HeldMessage {
     /// server that can't schedule (#1890); `user_id` is empty then.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub due_ms: Option<i64>,
+    /// The priority the user gave it.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub priority: Option<PostPriority>,
 }
 
 /// At most this many messages wait at once; the oldest go first.
@@ -47,12 +50,12 @@ pub fn take(held: &mut Vec<HeldMessage>, go: impl Fn(&HeldMessage) -> bool) -> V
 }
 
 /// How text a composer let go of waits.
-#[derive(Clone, Copy, Debug)]
+#[derive(Clone, Debug)]
 pub(crate) enum Keep {
     /// Until the direct message's other person comes online (#1641).
-    Online,
+    Online(Option<PostPriority>),
     /// Until this time (ms), on a server that can't schedule (#1890).
-    Until(i64),
+    Until(i64, Option<PostPriority>),
     /// As a draft of its own (#1886).
     Aside,
 }
@@ -74,25 +77,29 @@ pub(crate) fn keep(
         let person = model.person.as_ref().map(|person| &person.user_id);
         (model.id.to_string(), person.map(ToString::to_string))
     });
-    let (user_id, due_ms) = match (how, &place) {
-        (Keep::Online, Some((_, person))) => (person.clone(), None),
-        (Keep::Until(at), _) => (Some(String::new()), Some(at)),
-        (Keep::Aside, _) => (Some(String::new()), None),
-        (Keep::Online, None) => (None, None),
+    let aside = matches!(how, Keep::Aside);
+    let online = matches!(how, Keep::Online(_));
+    let (user_id, due_ms, priority) = match how {
+        Keep::Online(priority) => {
+            let person = place.as_ref().and_then(|(_, person)| person.clone());
+            (person, None, priority)
+        }
+        Keep::Until(at, priority) => (Some(String::new()), Some(at), priority),
+        Keep::Aside => (Some(String::new()), None, None),
     };
     let (Some(account), Some((channel_id, _)), Some(user_id)) = (account, place, user_id) else {
-        view.update(cx, |view, cx| view.put_back(text, window, cx));
+        view.update(cx, |view, cx| {
+            view.put_back_held(text, priority.as_ref(), window, cx)
+        });
         return Some(crate::t!("notice-text-not-kept"));
     };
-    if matches!(how, Keep::Aside) {
+    if aside {
         crate::drafts::put_aside(account, channel_id, text.to_string(), cx);
         return Some(crate::t!("drafts-aside-done"));
     }
-    if matches!(how, Keep::Online)
-        && let Some(live) = live
-    {
+    if online && let Some(live) = live {
         if live.presence_of(&user_id) == Some(crate::sidebar::Presence::Online) {
-            live.send(send_command(&channel_id, text));
+            live.send(send_with(&channel_id, text, priority));
             return None;
         }
         live.send(matty_sync::Command::WatchUsers {
@@ -106,6 +113,7 @@ pub(crate) fn keep(
         message: text.to_string(),
         held_ms: jiff::Timestamp::now().as_millisecond(),
         due_ms,
+        priority,
     };
     crate::settings::change(cx, |settings| add(&mut settings.held_for_online, held));
     None
@@ -137,6 +145,15 @@ pub(crate) fn drop_newest(channel_id: &str, cx: &mut App) {
 
 /// Sends plain `text` to `channel_id`, as the composer would.
 pub(crate) fn send_command(channel_id: &str, text: impl Into<String>) -> matty_sync::Command {
+    send_with(channel_id, text, None)
+}
+
+/// [`send_command`] with a priority.
+pub(crate) fn send_with(
+    channel_id: &str,
+    text: impl Into<String>,
+    priority: Option<PostPriority>,
+) -> matty_sync::Command {
     matty_sync::Command::SendPost {
         pending_post_id: String::new(),
         channel_id: channel_id.to_string(),
@@ -146,7 +163,7 @@ pub(crate) fn send_command(channel_id: &str, text: impl Into<String>) -> matty_s
         local_files: Vec::new(),
         props: crate::embeds::send_props(true),
         kind: String::new(),
-        priority: None,
+        priority: priority.map(Box::new),
     }
 }
 
@@ -185,6 +202,7 @@ mod tests {
             message: format!("hello {at}"),
             held_ms: at,
             due_ms: None,
+            priority: None,
         }
     }
 

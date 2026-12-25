@@ -98,6 +98,17 @@ impl UploadSource {
     }
 }
 
+/// The pickers that hand files over themselves: the browser's, and the
+/// system's on iOS, where GPUI has none.
+#[cfg(any(target_family = "wasm", target_os = "ios"))]
+fn pick_sources(multiple: bool) -> async_channel::Receiver<Vec<UploadSource>> {
+    #[cfg(target_family = "wasm")]
+    let picked = crate::web_files::pick(multiple);
+    #[cfg(target_os = "ios")]
+    let picked = crate::ios_files::pick(multiple);
+    picked
+}
+
 /// Asks the user for files: the system's file dialog on the desktop, the
 /// browser's file chooser on the web, where a file comes as its bytes
 /// (#1116). Resolves to nothing when the user cancels.
@@ -112,11 +123,7 @@ pub fn choose_files(
 ) -> impl std::future::Future<Output = Vec<UploadSource>> + 'static {
     #[cfg(any(target_family = "wasm", target_os = "ios"))]
     {
-        // The browser's picker, and the system's on iOS, where GPUI has none.
-        #[cfg(target_family = "wasm")]
-        let picked = crate::web_files::pick(multiple);
-        #[cfg(target_os = "ios")]
-        let picked = crate::ios_files::pick(multiple);
+        let picked = pick_sources(multiple);
         async move { picked.recv().await.unwrap_or_default() }
     }
     #[cfg(not(any(target_family = "wasm", target_os = "ios")))]
@@ -130,6 +137,10 @@ pub fn choose_files(
         async move {
             match receiver.await {
                 Ok(Ok(Some(paths))) => paths.into_iter().map(UploadSource::Path).collect(),
+                Ok(Err(error)) => {
+                    tracing::warn!(%error, "could not open the file picker");
+                    Vec::new()
+                }
                 _ => Vec::new(),
             }
         }
@@ -361,20 +372,46 @@ impl Upload {
 }
 
 /// Opens the file picker (the browser's on the web) and hands what was
-/// picked to `then` on `V`.
-pub fn pick_files<V: 'static>(
+/// picked to `then` on `V`. Says so when the system has none to show.
+pub(crate) fn pick_files<V: crate::surface::PostHost>(
     window: &mut Window,
     cx: &mut gpui_kit::Context<V>,
     then: fn(&mut V, Vec<UploadSource>, &mut gpui_kit::Context<V>),
 ) {
-    let chosen = choose_files(true, None, cx);
-    cx.spawn_in(window, async move |this, cx| {
-        let files = chosen.await;
-        if !files.is_empty() {
-            this.update(cx, |this, cx| then(this, files, cx)).ok();
-        }
-    })
-    .detach();
+    #[cfg(any(target_family = "wasm", target_os = "ios"))]
+    {
+        let picked = pick_sources(true);
+        cx.spawn_in(window, async move |this, cx| {
+            if let Ok(files) = picked.recv().await {
+                this.update(cx, |this, cx| then(this, files, cx)).ok();
+            }
+        })
+        .detach();
+    }
+    #[cfg(not(any(target_family = "wasm", target_os = "ios")))]
+    {
+        let receiver = cx.prompt_for_paths(gpui_kit::PathPromptOptions {
+            files: true,
+            directories: false,
+            multiple: true,
+            prompt: None,
+        });
+        cx.spawn_in(window, async move |this, cx| match receiver.await {
+            Ok(Ok(Some(paths))) => {
+                let files = paths.into_iter().map(UploadSource::Path).collect();
+                this.update(cx, |this, cx| then(this, files, cx)).ok();
+            }
+            Ok(Err(error)) => {
+                tracing::warn!(%error, "could not open the file picker");
+                this.update(cx, |_, cx| {
+                    cx.emit(crate::surface::PostEvent::Notice(t!("notice-no-file-picker")).into())
+                })
+                .ok();
+            }
+            _ => {}
+        })
+        .detach();
+    }
 }
 
 /// Mattermost's limit on files per post.

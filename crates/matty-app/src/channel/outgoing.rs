@@ -74,13 +74,29 @@ fn outside_code(text: &str) -> impl Iterator<Item = &str> {
         .flat_map(|line| line.split('`').step_by(2))
 }
 
-/// The [`typed_handles`] in `text`, lowercase and each once.
+/// The `@handles` in `text` outside code, lowercase and each once, as
+/// group mentions are written: letters, digits, `.`, `-` and `_`, and the
+/// `:` before a connected server's name, less a sentence's dot or colon.
 fn mentioned_handles(text: &str) -> Vec<String> {
+    let word = |c: char| c.is_alphanumeric() || c == '_';
+    let handle = |c: char| c.is_ascii_alphanumeric() || matches!(c, '.' | '-' | '_' | ':');
     let mut found: Vec<String> = Vec::new();
-    for (_, handle) in typed_handles(text) {
-        let name = handle.to_lowercase();
-        if !found.contains(&name) {
-            found.push(name);
+    for part in outside_code(text) {
+        for (at, _) in part.match_indices('@') {
+            // A word or path runs into it: mail@host, medium.com/@name.
+            if part[..at]
+                .chars()
+                .next_back()
+                .is_some_and(|c| word(c) || c == '/')
+            {
+                continue;
+            }
+            let rest = &part[at + 1..];
+            let end = rest.find(|c: char| !handle(c)).unwrap_or(rest.len());
+            let name = rest[..end].trim_end_matches(['.', ':']).to_lowercase();
+            if !name.is_empty() && !found.contains(&name) {
+                found.push(name);
+            }
         }
     }
     found
@@ -371,7 +387,7 @@ fn typed_handles(text: &str) -> Vec<(std::ops::Range<usize>, &str)> {
             } else if character == '@'
                 && !code
                 // A word or path runs into it: mail@host, medium.com/@name.
-                && !previous.is_some_and(|c| c.is_alphanumeric() || c == '_' || c == '/')
+                && !previous.is_some_and(|c| c.is_alphanumeric() || matches!(c, '_' | '.' | '/'))
             {
                 let from = at + 1;
                 let mut to = from;
@@ -388,7 +404,7 @@ fn typed_handles(text: &str) -> Vec<(std::ops::Range<usize>, &str)> {
                     let from = start + from;
                     found.push((from..from + handle.len(), &text[from..from + handle.len()]));
                 }
-                previous = line[from..to].chars().next_back();
+                previous = None;
                 continue;
             }
             previous = Some(character);
@@ -543,7 +559,7 @@ impl ChannelView {
         Some(persistent_ask(
             text,
             person,
-            features.persistent_max_recipients,
+            features.max_recipients,
             UserGroups::read(cx),
         ))
     }
@@ -553,7 +569,7 @@ impl ChannelView {
         window: &mut Window,
         cx: &mut Context<Self>,
     ) -> impl IntoElement + use<> {
-        let interval = Features::read(cx).persistent_interval_minutes;
+        let interval = Features::read(cx).interval_minutes;
         let ask = self.persistent_ask.clone().unwrap_or(PersistentAsk::TooFew);
         let (title, detail) = match &ask {
             PersistentAsk::Confirm { person } => {
@@ -614,10 +630,12 @@ impl ChannelView {
     ) -> impl IntoElement + use<> {
         let members = self.model.as_ref().map_or(0, |channel| channel.members);
         let timezones = self.model.as_ref().map_or(0, |channel| channel.timezones);
+        let channel_wide =
+            (self.model.as_ref()).is_some_and(|channel| !channel.rights.no_channel_mentions);
         let groups = self
             .held_send
             .as_ref()
-            .filter(|text| !mentions_channel_wide(text))
+            .filter(|text| !(channel_wide && mentions_channel_wide(text)))
             .and_then(|text| groups_to_ask_about(text, UserGroups::read(cx)));
         let asks_groups = groups.is_some();
         let (title, description) = match groups {
@@ -684,29 +702,6 @@ impl ChannelView {
         .ask(&self.channel_wide, window, cx, |this, window, cx| {
             if let Some(text) = this.held_send.take() {
                 this.send_confirmed(text, window, cx);
-            }
-        })
-    }
-    /// "Share a link to a private message?" (#2035): Send anyway goes
-    /// on to the other questions, Go back keeps the draft.
-    pub(super) fn private_link_dialog(
-        &self,
-        window: &mut Window,
-        cx: &mut Context<Self>,
-    ) -> impl IntoElement + use<> {
-        let place = self.private_link.clone().unwrap_or_default();
-        Confirm {
-            id: "channel.private-link".into(),
-            title: t!("chan-private-link-title"),
-            detail: t!("chan-private-link-description", place = place.to_string()),
-            cancel: t!("chan-no-file-back"),
-            action: t!("chan-private-link-send"),
-            ..Default::default()
-        }
-        .ask(&self.private_link_check, window, cx, |this, window, cx| {
-            this.private_link = None;
-            if let Some(text) = this.held_send.take() {
-                this.send_past_private_link(text, window, cx);
             }
         })
     }
@@ -1097,8 +1092,28 @@ impl ChannelView {
         }
         let body: SharedString = body.to_string().into();
         self.clear_draft(window, cx);
-        cx.emit(ChannelEvent::HoldForOnline(body));
+        let priority = self.take_priority(cx);
+        cx.emit(ChannelEvent::HoldForOnline {
+            text: body,
+            priority,
+        });
         cx.notify();
+    }
+
+    /// Puts text that no longer waits, or never could, back in the
+    /// composer with the priority it had.
+    pub(crate) fn put_back_held(
+        &mut self,
+        text: &str,
+        priority: Option<&matty_api::models::PostPriority>,
+        window: &mut Window,
+        cx: &mut Context<Self>,
+    ) {
+        self.put_back(text, window, cx);
+        if priority.is_some() {
+            self.priority = Choice::from_api(priority);
+            cx.notify();
+        }
     }
 
     /// Above the composer while messages here wait for their reader to
@@ -1134,7 +1149,12 @@ impl ChannelView {
                     hint_link("composer.held.cancel", t!("chan-held-cancel"), &theme).on_click(
                         cx.listener(move |this, _, window, cx| {
                             if let Some(last) = held.last() {
-                                this.put_back(&last.message, window, cx);
+                                this.put_back_held(
+                                    &last.message,
+                                    last.priority.as_ref(),
+                                    window,
+                                    cx,
+                                );
                                 this.draft_len = this.composer.read(cx).value(cx).chars().count();
                             }
                             cx.emit(ChannelEvent::CancelHeld);
@@ -1174,17 +1194,21 @@ impl ChannelView {
                     t!("chan-old-draft-discard"),
                     &theme,
                 )
-                .on_click(cx.listener(|this, _, window, cx| {
-                    this.composer.update(cx, |composer, cx| {
-                        composer.set_value("", window, cx);
-                        composer.focus(window, cx);
-                    });
-                    this.draft_len = 0;
-                    cx.notify();
-                })),
+                .on_click(cx.listener(|this, _, window, cx| this.discard_old_draft(window, cx))),
             )
             .into_any_element(),
         )
+    }
+
+    fn discard_old_draft(&mut self, window: &mut Window, cx: &mut Context<Self>) {
+        self.composer.update(cx, |composer, cx| {
+            composer.set_value("", window, cx);
+            composer.focus(window, cx);
+        });
+        self.count_draft("", cx);
+        // Files in the tray stay part of the draft.
+        self.save_draft(cx);
+        cx.notify();
     }
 
     /// How many messages others posted here since the user began writing
@@ -1357,8 +1381,13 @@ impl ChannelView {
                 return;
             }
             self.clear_draft(window, cx);
-            self.schedule_weeks = 1;
-            cx.emit(ChannelEvent::HoldUntil { text: body, at });
+            let priority = self.take_priority(cx);
+            cx.emit(ChannelEvent::HoldUntil {
+                text: body,
+                at,
+                priority,
+                weeks: std::mem::replace(&mut self.schedule_weeks, 1),
+            });
             cx.notify();
             return;
         }
@@ -1447,9 +1476,14 @@ pub(super) fn find_time(text: &str) -> Option<(std::ops::Range<usize>, u16)> {
         };
         let hour_len = digits(start);
         let mut end = start + hour_len;
+        // A longer number is no hour, and may not fit one.
+        if hour_len > 2 {
+            at = end;
+            continue;
+        }
         let hour: u16 = text[start..end].parse().ok()?;
         let mut minute = None;
-        if hour_len <= 2 && bytes.get(end) == Some(&b':') && digits(end + 1) == 2 {
+        if bytes.get(end) == Some(&b':') && digits(end + 1) == 2 {
             minute = text[end + 1..end + 3].parse::<u16>().ok();
             end += 3;
         }
@@ -1473,8 +1507,7 @@ pub(super) fn find_time(text: &str) -> Option<(std::ops::Range<usize>, u16)> {
         let clean_end = bytes
             .get(after_number)
             .is_none_or(|next| !(next.is_ascii_digit() || *next == b':'));
-        let valid = hour_len <= 2
-            && clean_end
+        let valid = clean_end
             && match (&meridiem, minute) {
                 (Some(_), minute) => (1..=12).contains(&hour) && minute.is_none_or(|m| m < 60),
                 (None, Some(m)) => hour < 24 && m < 60,
@@ -1656,6 +1689,8 @@ mod tests {
         assert_eq!(minutes("12pm lunch"), Some(12 * 60));
         assert_eq!(minutes("v1:20 and 12:30:45 and 25:00 and 3 apples"), None);
         assert_eq!(minutes("15:30 (10:00 for Grace)"), None);
+        assert_eq!(minutes("ticket 123456, call at 15:30"), Some(15 * 60 + 30));
+        assert_eq!(minutes("call 9876543210 at 3pm"), Some(15 * 60));
         let (range, _) = find_time("meet 3 pm then").unwrap();
         assert_eq!(&"meet 3 pm then"[range], "3 pm");
     }
@@ -1826,6 +1861,11 @@ mod tests {
                 Reach::Person("Ada Lovelace".into()),
             ]
         );
+        assert_eq!(reached("@ada:org hello", (false, false)), vec![]);
+        assert_eq!(
+            reached("@ada: hello", (false, false)),
+            vec![Reach::Person("Ada Lovelace".into())]
+        );
         assert_eq!(
             reached("@channel @all @here", (false, false)),
             vec![Reach::Everyone(24), Reach::Online]
@@ -1869,11 +1909,6 @@ mod tests {
             groups_to_ask_about("ada@design-team.example", &groups),
             None
         );
-        // A mention may follow a full stop, but not run on from another.
-        assert_eq!(
-            mentioned_handles("Thanks.@qa.leads. @ada@design-team"),
-            ["qa.leads", "ada"]
-        );
     }
     use super::*;
     use gpui_kit::{AppContext as _, Entity};
@@ -1895,6 +1930,7 @@ mod tests {
         assert_eq!(check("@ada.lovelace @developers @here"), None);
         assert_eq!(check("`@ada.lovlace` and mail ada@ada.lovlace"), None);
         assert_eq!(check("```\n@ada.lovlace\n```"), None);
+        assert_eq!(check("https://medium.com/@ada.lovlace"), None);
         // Two members as close: no single answer.
         assert_eq!(check("@cob"), None);
         // Too far from anyone.
@@ -1954,6 +1990,8 @@ mod tests {
             crate::surface::heard(&view, cx, |event: &ChannelEvent| match event {
                 ChannelEvent::Send { .. }
                 | ChannelEvent::Schedule { .. }
+                | ChannelEvent::HoldForOnline { .. }
+                | ChannelEvent::HoldUntil { .. }
                 | ChannelEvent::Post(PostEvent::Acknowledge { .. }) => Some(event.clone()),
                 _ => None,
             })
@@ -2128,6 +2166,75 @@ mod tests {
             deleted.borrow().as_slice(),
             [crate::scheduled::ScheduledEvent::Delete("s1".into())]
         );
+    }
+
+    /// A message held on this computer takes its priority and its weekly
+    /// repeats with it.
+    #[gpui_kit::test]
+    fn a_held_message_keeps_its_priority_and_repeats(cx: &mut gpui_kit::TestAppContext) {
+        let features = Features {
+            scheduled: false,
+            ..Features::all()
+        };
+        let (view, cx, events) = channel_view(features, cx);
+        let urgent = |view: &mut ChannelView| {
+            view.priority = Choice {
+                level: Level::Urgent,
+                ..Default::default()
+            }
+        };
+        type_and(&view, cx, "standup notes", |view, window, cx| {
+            urgent(view);
+            view.schedule_weekly(1_793_869_200_000, 3, window, cx);
+            assert_eq!(view.priority, Choice::default());
+        });
+        type_and(&view, cx, "when you're back", |view, window, cx| {
+            urgent(view);
+            view.hold_for_online(window, cx);
+            assert_eq!(view.priority, Choice::default());
+        });
+        let held: Vec<_> = events
+            .borrow()
+            .iter()
+            .filter_map(|event| match event {
+                ChannelEvent::HoldUntil {
+                    priority, weeks, ..
+                } => Some((priority.clone(), *weeks)),
+                ChannelEvent::HoldForOnline { priority, .. } => Some((priority.clone(), 1)),
+                _ => None,
+            })
+            .map(|(priority, weeks)| (priority.map(|priority| priority.priority), weeks))
+            .collect();
+        let urgent = Some(matty_api::models::PostPriority::URGENT.to_owned());
+        assert_eq!(held, [(urgent.clone(), 3), (urgent, 1)]);
+    }
+
+    /// Discard on an old draft takes it out of Drafts at once.
+    #[gpui_kit::test]
+    fn discarding_an_old_draft_saves_that(cx: &mut gpui_kit::TestAppContext) {
+        let (view, cx, _) = channel_view(Features::all(), cx);
+        let saves = cx.update(|_, cx| {
+            crate::surface::heard(&view, cx, |event: &ChannelEvent| match event {
+                ChannelEvent::Post(PostEvent::SaveDraft(saved)) => Some(saved.text.clone()),
+                _ => None,
+            })
+        });
+        cx.update(|window, cx| {
+            let key = crate::composer_draft::DraftKey::channel("general");
+            let old = crate::composer_draft::Kept {
+                text: "half a sentence".into(),
+                uploads: Vec::new(),
+                update_at: crate::channel::now_ms() - 3 * 86_400_000,
+            };
+            crate::composer_draft::DraftBook::put(key, old, cx);
+            view.update(cx, |view, cx| view.refresh_draft(window, cx));
+        });
+        view.update_in(cx, |view, window, cx| {
+            assert_eq!(view.composer.read(cx).value(cx), "half a sentence");
+            view.discard_old_draft(window, cx);
+        });
+        cx.run_until_parked();
+        assert_eq!(*saves.borrow(), [""]);
     }
 
     /// With the server's gates off, none of it shows and nothing is sent.

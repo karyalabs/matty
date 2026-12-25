@@ -377,10 +377,12 @@ pub fn label(shown: Option<&Shown>, cx: &App) -> Option<AnyElement> {
 }
 
 /// The usernames `text` mentions with `@name`, lowercase, in order, once
-/// each (#1756). A trailing dot ends a sentence, not the name.
+/// each (#1756). A trailing dot or colon is the sentence's, not the name's.
 pub fn mentioned_usernames(text: &str) -> Vec<String> {
     let mut names: Vec<String> = Vec::new();
-    let mut rest = text;
+    // Code notifies nobody.
+    let text = matty_notify::mention::without_code(text);
+    let mut rest = text.as_ref();
     while let Some(at) = rest.find('@') {
         let before = rest[..at].chars().next_back();
         rest = &rest[at + 1..];
@@ -388,9 +390,9 @@ pub fn mentioned_usernames(text: &str) -> Vec<String> {
             continue;
         }
         let end = rest
-            .find(|c: char| !(c.is_ascii_alphanumeric() || matches!(c, '.' | '_' | '-')))
+            .find(|c: char| !(c.is_ascii_alphanumeric() || matches!(c, '.' | '_' | '-' | ':')))
             .unwrap_or(rest.len());
-        let name = rest[..end].trim_end_matches('.').to_lowercase();
+        let name = rest[..end].trim_end_matches(['.', ':']).to_lowercase();
         if !name.is_empty() && !names.contains(&name) {
             names.push(name);
         }
@@ -625,6 +627,17 @@ mod tests {
             mentioned_usernames("@Ana and @raj.k, see a@b.c and @ana. Thanks @team-x."),
             ["ana", "raj.k", "team-x"]
         );
+        // Someone from a connected server, and a name before a colon.
+        assert_eq!(
+            mentioned_usernames("@ana:org: hello, @raj: too"),
+            ["ana:org", "raj"]
+        );
+    }
+
+    #[test]
+    fn a_name_in_code_mentions_nobody() {
+        let text = "run `@ada` for @raj\n```\n@grace\n```";
+        assert_eq!(mentioned_usernames(text), ["raj"]);
     }
     use matty_api::models::PostAcknowledgement;
 
