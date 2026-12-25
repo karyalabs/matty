@@ -4105,12 +4105,13 @@ impl Engine {
                 posts: list,
             } => {
                 self.channel_loaded(&channel_id, dirty);
-                // The page brings the roots of its replies, which `order`
-                // leaves out. An old one waits for older pages, as nothing
-                // between it and the page is cached.
+                // Roots older than the page are cached too: those of its
+                // replies, which `order` leaves out, and those of followed
+                // threads. They wait for older pages, as nothing between
+                // them and the page is cached.
                 let page = list.order.iter().filter_map(|id| list.posts.get(id));
                 let oldest = page.map(|post| post.create_at).min();
-                let floor = oldest.filter(|_| list.posts.len() > list.order.len());
+                let floor = oldest.filter(|_| !list.prev_post_id.is_empty());
                 let tx = self.store.write()?;
                 posts::clear_channel(&tx, &channel_id)?;
                 let fresh: Vec<_> = list.posts.into_values().collect();
@@ -5691,7 +5692,7 @@ enum Page {
 
 /// An open channel's posts snapshot: its history window, or else the
 /// latest posts reaching back as far as history has loaded, newer than
-/// `floor` (see `Engine::floors`).
+/// `floor` (see `Engine::floors`), and those not sent yet.
 fn snapshot(
     conn: &rusqlite::Connection,
     channel_id: &str,
@@ -5716,7 +5717,8 @@ fn snapshot(
                 roots_only,
             )?;
             if let Some(floor) = floor {
-                posts.retain(|post| post.create_at > floor);
+                // One not sent yet is no part of the server's history.
+                posts.retain(|post| post.create_at > floor || post.id == post.pending_post_id);
             }
             Ok(posts)
         }
@@ -6115,6 +6117,59 @@ mod tests {
         let shown = snapshot(engine.store.conn(), "c1", None, floor, false).unwrap();
         let ids: Vec<&str> = shown.iter().map(|post| post.id.as_str()).collect();
         assert_eq!(ids, ["p8", "p9"]);
+    }
+
+    /// The Threads list shows a thread by its first message, so that stays,
+    /// out of the channel until older pages reach it. A message that could
+    /// not be sent stays in sight.
+    #[tokio::test]
+    async fn a_channel_that_starts_over_keeps_followed_threads() {
+        let mut engine = Engine::new(Store::open_in_memory().unwrap());
+        let post = |id: &str, at: i64| Post {
+            id: id.into(),
+            channel_id: "c1".into(),
+            create_at: at,
+            update_at: at,
+            ..Post::default()
+        };
+        let conn = engine.store.conn();
+        let thread = matty_api::models::UserThread {
+            id: "followed".into(),
+            reply_count: 1,
+            post: post("followed", 5),
+            ..Default::default()
+        };
+        posts::upsert_threads(conn, "t1", &[thread]).unwrap();
+        let unsent = Post {
+            pending_post_id: "me:1".into(),
+            message: "not sent".into(),
+            ..post("me:1", 20)
+        };
+        posts::insert_posts(conn, &[post("old", 6), unsent]).unwrap();
+        let queued = matty_store::outbox::Outgoing {
+            pending_post_id: "me:1".into(),
+            channel_id: "c1".into(),
+            ..Default::default()
+        };
+        matty_store::outbox::push(conn, &queued).unwrap();
+
+        let reset = Loaded::Reset {
+            channel_id: "c1".into(),
+            posts: matty_api::models::PostList {
+                order: vec!["p9".into()],
+                posts: [("p9".to_owned(), post("p9", 900))].into(),
+                prev_post_id: "p8".into(),
+                ..Default::default()
+            },
+        };
+        engine.write_loaded(reset, &mut Dirty::default()).unwrap();
+        let conn = engine.store.conn();
+        assert!(posts::exists(conn, "followed").unwrap());
+        assert!(!posts::exists(conn, "old").unwrap());
+        let floor = engine.floors.get("c1").copied();
+        let shown = snapshot(conn, "c1", None, floor, false).unwrap();
+        let ids: Vec<&str> = shown.iter().map(|post| post.id.as_str()).collect();
+        assert_eq!(ids, ["me:1", "p9"]);
     }
 
     /// A phrase among the mention keys is looked for whole.
