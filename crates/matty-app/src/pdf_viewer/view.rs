@@ -3,13 +3,14 @@
 use std::sync::Arc;
 use std::time::Duration;
 
-use blood_pdf_gpui::{Fit, PdfEvent, PdfSidebar, PdfTheme, PdfView, PdfWords};
+use blood_pdf_gpui::actions::Print;
+use blood_pdf_gpui::{Fit, PdfEvent, PdfSidebar, PdfTheme, PdfView, PdfWords, PrintWords};
 use gpui_icons::LucideIcon;
 use gpui_kit::{
     AnyElement, App, AppContext as _, Context, ElementId, Entity, EventEmitter, FocusHandle,
     Focusable as _, FontWeight, InteractiveElement as _, IntoElement, ParentElement as _, Render,
-    Role, SharedString, StatefulInteractiveElement as _, Styled as _, Subscription, Window, div,
-    hsla, prelude::FluentBuilder as _, rgb, transparent_black, white,
+    Role, SharedString, StatefulInteractiveElement as _, Styled as _, Subscription, Task, Window,
+    div, hsla, prelude::FluentBuilder as _, rgb, transparent_black, white,
 };
 
 use crate::actions::{FocusSearch, HistoryBack, HistoryForward, ResetZoom, ZoomIn, ZoomOut};
@@ -35,6 +36,12 @@ const BUDGET: Duration = Duration::from_secs(10);
 /// The most a page opens at: fitted to a wide window, its text would be far
 /// larger than it was made to be read. The lightbox's strips open so too.
 const OPEN_ZOOM: f64 = 1.25;
+
+/// Blood PDF prints through `lp`, which Windows doesn't have.
+const CAN_PRINT: bool = cfg!(not(windows));
+
+/// How long a message at the bottom stays.
+const MESSAGE: Duration = Duration::from_secs(6);
 
 /// What the viewer asks of the pane it is over.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
@@ -74,6 +81,8 @@ pub(crate) struct PdfViewer {
     focus_find: bool,
     find: Entity<InputState>,
     password: Entity<InputState>,
+    /// What happened, at the bottom for a while.
+    message: Option<(SharedString, Task<()>)>,
     _subscriptions: [Subscription; 3],
 }
 
@@ -146,6 +155,7 @@ impl PdfViewer {
             focus_find: false,
             find,
             password,
+            message: None,
             _subscriptions: subscriptions,
         }
     }
@@ -186,7 +196,7 @@ impl PdfViewer {
         self.shown = Some(Shown {
             _subscriptions: [
                 cx.observe(&pdf, |_, _, cx| cx.notify()),
-                cx.subscribe(&pdf, |this, pdf, event, cx| match event {
+                cx.subscribe_in(&pdf, window, |this, pdf, event, _, cx| match event {
                     // From the password field to the pages, or the other way.
                     PdfEvent::Opened | PdfEvent::PasswordNeeded => {
                         this.focus = true;
@@ -204,6 +214,7 @@ impl PdfViewer {
                         this.focus = true;
                         super::note_too_slow(this.file.clone(), cx);
                     }
+                    PdfEvent::Printed => this.say(t!("pdf-printed"), cx),
                     _ => {}
                 }),
             ],
@@ -269,6 +280,26 @@ impl PdfViewer {
     ) {
         if let Some(pdf) = self.open_pdf(cx).cloned() {
             pdf.update(cx, change);
+        }
+    }
+
+    /// Says `text` at the bottom for a while.
+    fn say(&mut self, text: SharedString, cx: &mut Context<Self>) {
+        let timer = cx.spawn(async move |this, cx| {
+            cx.background_executor().timer(MESSAGE).await;
+            this.update(cx, |this, cx| {
+                this.message = None;
+                cx.notify();
+            })
+            .ok();
+        });
+        self.message = Some((text, timer));
+        cx.notify();
+    }
+
+    fn print(&mut self, window: &mut Window, cx: &mut Context<Self>) {
+        if CAN_PRINT {
+            self.with_pdf(|pdf, cx| pdf.show_print(window, cx), cx);
         }
     }
 
@@ -382,6 +413,13 @@ impl PdfViewer {
                     ),
                 ))
         });
+        let print = (CAN_PRINT && self.open_pdf(cx).is_some()).then(|| {
+            hook(
+                "pdf-print",
+                button("pdf.print", t!("pdf-print"), LucideIcon::Printer)
+                    .on_click(cx.listener(|this, _, window, cx| this.print(window, cx))),
+            )
+        });
         let public_link = crate::priority::Features::read(cx).public_links.then(|| {
             button(
                 "pdf.public-link",
@@ -390,7 +428,6 @@ impl PdfViewer {
             )
             .on_click(cx.listener(|_, _, _, cx| cx.emit(PdfViewerEvent::CopyPublicLink)))
         });
-        let handle = self.handle.clone();
         let bar = div()
             .id("pdf.bar")
             .flex_none()
@@ -423,6 +460,7 @@ impl PdfViewer {
                     ),
             )
             .children(pages)
+            .children(print)
             .children(public_link)
             .child(hook(
                 "pdf-download",
@@ -431,7 +469,7 @@ impl PdfViewer {
             ))
             .child(
                 button("pdf.close", locale::text(cx, UiText::Close), LucideIcon::X)
-                    .on_click(move |_, window, cx| handle.close(window, cx)),
+                    .on_click(cx.listener(|this, _, window, cx| this.handle.close(window, cx))),
             );
         // The bar moves the window as a title bar does: the viewer covers
         // the window's own title area.
@@ -499,6 +537,31 @@ impl PdfViewer {
                     .on_click(cx.listener(|this, _, window, cx| this.close_find(window, cx))),
             );
         Some(surface::popover(find, &theme).into_any_element())
+    }
+
+    /// What happened, over the bottom of the pages.
+    fn message_box(&self, cx: &mut Context<Self>) -> Option<AnyElement> {
+        let (text, _) = self.message.as_ref()?;
+        let theme = UiTheme::read(cx).clone();
+        let message = div()
+            .id("pdf.message")
+            .role(Role::Status)
+            .aria_label(text.clone())
+            .max_w(theme.space(120.))
+            .px(theme.space(4.))
+            .py(theme.space(2.))
+            .child(text.clone());
+        Some(
+            div()
+                .absolute()
+                .bottom(theme.space(6.))
+                .left_0()
+                .w_full()
+                .flex()
+                .justify_center()
+                .child(surface::popover(message, &theme))
+                .into_any_element(),
+        )
     }
 
     /// In place of the pages: that the file is on its way, what is wrong
@@ -607,11 +670,15 @@ impl Render for PdfViewer {
             (None, None) => div().into_any_element(),
         };
         div()
+            .relative()
             .size_full()
             .flex()
             .flex_col()
             .text_color(white())
             .track_focus(&self.root)
+            // Not the window's own: letters typed here stay out of the
+            // composer behind.
+            .key_context("PdfViewer") // i18n-ignore: a key context
             // Matty's own keys for these, on the document while it shows.
             .on_action(cx.listener(|this, _: &FocusSearch, _, cx| this.show_find(cx)))
             .on_action(cx.listener(|this, _: &ZoomIn, _, cx| this.with_pdf(PdfView::zoom_in, cx)))
@@ -624,8 +691,10 @@ impl Render for PdfViewer {
                 cx.listener(|this, _: &HistoryBack, _, cx| this.with_pdf(PdfView::go_back, cx)),
             )
             .on_action(|_: &HistoryForward, _, _| {})
+            .on_action(cx.listener(|this, _: &Print, window, cx| this.print(window, cx)))
             .child(bar)
             .child(div().flex_1().min_h_0().child(body))
+            .children(self.message_box(cx))
     }
 }
 
@@ -726,6 +795,33 @@ fn words() -> PdfWords {
         to_page: t!("pdf-to-page", page = "{page}"),
         not_opened: t!("pdf-not-opened", address = "{address}"),
         other_file: t!("pdf-other-file", path = "{path}"),
+        print: PrintWords {
+            printer: t!("pdf-print-printer"),
+            pages: t!("pdf-pages"),
+            which: t!("pdf-print-which"),
+            this_page: t!("pdf-print-this-page"),
+            copies: t!("pdf-print-copies"),
+            sides: t!("pdf-print-sides"),
+            any_side: t!("pdf-print-any-side"),
+            one_side: t!("pdf-print-one-side"),
+            long_edge: t!("pdf-print-long-edge"),
+            short_edge: t!("pdf-print-short-edge"),
+            per_side: t!("pdf-print-per-side"),
+            size: t!("pdf-print-size"),
+            fit: t!("pdf-print-fit"),
+            true_size: t!("pdf-print-true-size"),
+            color: t!("pdf-print-color"),
+            as_it_is: t!("pdf-print-as-it-is"),
+            gray: t!("pdf-print-gray"),
+            cancel: t!("pdf-print-cancel"),
+            print: t!("pdf-print"),
+            not_allowed: t!("pdf-print-not-allowed"),
+            looking: t!("pdf-print-looking"),
+            none: t!("pdf-print-none"),
+            bad_pages: t!("pdf-print-bad-pages", count = "{count}"),
+            sending: t!("pdf-print-sending"),
+            failed: t!("pdf-print-failed", reason = "{reason}"),
+        },
         ..PdfWords::default()
     }
 }

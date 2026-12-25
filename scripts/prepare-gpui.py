@@ -35,9 +35,9 @@ CRATES = {
 # Blood PDF's Rust crates with its engine ready-built for the desktops, since
 # building it takes the Blood compiler. Cargo.toml depends on it by path.
 BLOOD_PDF = {
-    "version": "0.0.4",
-    "url": "https://github.com/karyalabs/blood-pdf/releases/download/rust-v0.0.4/blood-pdf-rust-0.0.4.tar.xz",
-    "sha256": "59a32c7ed57be51f8eab6b0e7f2b872a8a4959cf03b598f9e471f9546ca79e9b",
+    "version": "0.0.5",
+    "url": "https://github.com/karyalabs/blood-pdf/releases/download/rust-v0.0.5/blood-pdf-rust-0.0.5.tar.xz",
+    "sha256": "812ea6a2e1a3401ba2e81fb211d0b475629e2132e05bece1488d4782eff01371",
 }
 
 
