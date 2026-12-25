@@ -6,6 +6,8 @@ use gpui_kit::{
     SharedString, Window,
 };
 
+pub use matty_sync::forward::message;
+
 use crate::fields::{FocusSoon as _, TextEntity as _, save_on_enter};
 use crate::style::{actions_row, cancel, col, primary};
 use crate::t;
@@ -154,17 +156,6 @@ impl ForwardView {
     }
 }
 
-/// The post a forward sends: the comment, then the permalink the server
-/// turns into the quoted card, as the webapp writes it.
-pub fn message(comment: &str, link: &str) -> String {
-    let comment = comment.trim();
-    if comment.is_empty() {
-        link.to_owned()
-    } else {
-        format!("{comment}\n{link}")
-    }
-}
-
 impl Render for ForwardView {
     fn render(&mut self, window: &mut Window, cx: &mut Context<Self>) -> impl IntoElement {
         let theme = UiTheme::read(cx).clone();
@@ -211,17 +202,5 @@ impl Render for ForwardView {
                             .on_click(cx.listener(|this, _, window, cx| this.send(window, cx))),
                     ),
             )
-    }
-}
-
-#[cfg(test)]
-mod tests {
-    use super::*;
-
-    #[test]
-    fn a_comment_goes_above_the_link() {
-        assert_eq!(message("", "https://x/pl/1"), "https://x/pl/1");
-        assert_eq!(message("  ", "https://x/pl/1"), "https://x/pl/1");
-        assert_eq!(message(" Look ", "https://x/pl/1"), "Look\nhttps://x/pl/1");
     }
 }
