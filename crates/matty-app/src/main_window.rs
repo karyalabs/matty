@@ -437,6 +437,8 @@ mod thread_unread_tests;
 mod triage;
 #[cfg(test)]
 mod upload_tests;
+#[cfg(test)]
+mod urgent_words_tests;
 #[cfg(target_os = "windows")]
 pub(crate) mod window_geometry;
 
@@ -516,6 +518,8 @@ pub struct MainWindow {
     highlight_keywords: Entity<InputState>,
     /// Preferences' field for a new muted word (#1493).
     muted_words: Entity<InputState>,
+    /// Preferences' field for a new urgent word (#2047).
+    urgent_words: Entity<InputState>,
     /// The field that adds an issue-key link rule (#1507).
     link_rules: Entity<InputState>,
     category_rules: Entity<InputState>,
@@ -1455,6 +1459,11 @@ impl MainWindow {
             Self::add_muted_words,
             true,
         );
+        let urgent_words = field(
+            t!("prefs-urgent-words-placeholder"),
+            Self::add_urgent_words,
+            true,
+        );
         let link_rules = field(
             t!("prefs-link-rules-placeholder"),
             Self::add_link_rule,
@@ -1550,6 +1559,7 @@ impl MainWindow {
             keywords,
             highlight_keywords,
             muted_words,
+            urgent_words,
             link_rules,
             category_rules,
             mention_lists,
@@ -4859,8 +4869,11 @@ impl MainWindow {
             });
         } else {
             self.pending_open = None;
-            self.channel
-                .update(cx, |view, cx| view.set_model(Some(model), window, cx));
+            self.channel.update(cx, |view, cx| {
+                view.set_model(Some(model), window, cx);
+                // Loading starts afresh, also in the channel already shown.
+                view.set_load_failed(false, cx);
+            });
         }
         if let Some(sidebar) = sidebar {
             self.apply_update(sidebar, window, cx);
@@ -7915,6 +7928,7 @@ impl MainWindow {
         let app = AppState {
             dnd: self.holding_notifications(cx),
             dnd_allowed: DndAllowed::people(cx),
+            urgent_words: settings::get(cx).urgent_words.clone(),
             focused: window.is_window_active(),
             visible_channel: (!self.threads_open && !self.drafts_open)
                 .then(|| self.shown_channel(cx).map(|id| id.to_string()))
@@ -8384,7 +8398,8 @@ impl MainWindow {
     }
 
     /// Shows the reminders whose time came (#1700). While notifications
-    /// wait, so do these, rather than being lost.
+    /// wait or the screen is shared, so do these, rather than being lost:
+    /// screen sharing mode would hide their text, which is all they hold.
     fn fire_memos(&mut self, cx: &mut Context<Self>) {
         let now = channel::now_ms();
         let due: Vec<Memo> = settings::get(cx)
@@ -8393,7 +8408,7 @@ impl MainWindow {
             .filter(|memo| memo.due_ms <= now)
             .cloned()
             .collect();
-        if due.is_empty() || self.holds_back(cx) {
+        if due.is_empty() || self.holding_notifications(cx) || user_notes::sharing(cx) {
             return;
         }
         // A repeating one comes back at its next time (#1741).
@@ -8440,11 +8455,7 @@ impl MainWindow {
             self.show_notice(
                 format!("memo-due.{now}.{index}"),
                 Notice::new(title)
-                    .description(if user_notes::sharing(cx) {
-                        String::new()
-                    } else {
-                        memo.text
-                    })
+                    .description(memo.text)
                     .action(t!("memo-snooze"), snooze)
                     .cancel(if open.is_some() {
                         t!("memo-open-channel")
@@ -9272,6 +9283,7 @@ impl MainWindow {
         window: &mut Window,
         cx: &mut Context<Self>,
     ) {
+        use crate::deeplink::DeepLink;
         use crate::links::LinkTarget;
         let (server, teams, team) = if let Some(live) = &self.live {
             (
@@ -9293,6 +9305,13 @@ impl MainWindow {
         match links::route(url, server.as_deref(), &names) {
             LinkTarget::External(url) if external => {
                 if self.open_on_other_server(&url, window, cx) {
+                    return;
+                }
+                // A `mattermost://` page is Matty's own to open.
+                if let Some(DeepLink::Page { host, path }) = DeepLink::parse(&url) {
+                    // The link may have been clicked in a pop-out.
+                    window.activate_window();
+                    self.open_page(&host, &path, window, cx);
                     return;
                 }
                 match links::opens_directly(&url) {

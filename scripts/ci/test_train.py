@@ -70,7 +70,7 @@ class FilesTests(unittest.TestCase):
 
         files = train_files.matty(read, "999.0.0", "Notes", "2026-12-24")
         crates = {tomllib.loads(path.read_text())["package"]["name"]
-                  for folder in ("crates", "spikes") for path in ROOT.glob(f"{folder}/*/Cargo.toml")}
+                  for path in ROOT.glob("crates/*/Cargo.toml")}
         bumped = {package["name"] for package in tomllib.loads(files["Cargo.lock"])["package"]
                   if package["version"] == "999.0.0"}
         self.assertEqual(bumped, crates)

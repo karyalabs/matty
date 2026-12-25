@@ -19,7 +19,7 @@ use crate::window_host::WindowHost as _;
 
 /// Keeps what would have popped up.
 #[derive(Clone, Default)]
-struct Popped(Rc<RefCell<Vec<Notification>>>);
+pub(super) struct Popped(Rc<RefCell<Vec<Notification>>>);
 
 impl Notifier for Popped {
     fn show(&self, notification: &Notification) {
@@ -31,7 +31,7 @@ impl Notifier for Popped {
 
 impl Popped {
     /// What popped up since last asked: title and text.
-    fn take(&self) -> Vec<String> {
+    pub(super) fn take(&self) -> Vec<String> {
         let all = self.0.take();
         all.iter()
             .map(|one| format!("{}|{}", one.title, one.body))
@@ -39,7 +39,7 @@ impl Popped {
     }
 }
 
-fn saved(host: &str) -> settings::SavedAccount {
+pub(super) fn saved(host: &str) -> settings::SavedAccount {
     settings::SavedAccount {
         server: format!("http://{host}"),
         user_id: "me".into(),
@@ -48,7 +48,7 @@ fn saved(host: &str) -> settings::SavedAccount {
 }
 
 /// A window signed in to an account, sharing the screen when `sharing`.
-fn window(
+pub(super) fn window(
     sharing: bool,
     cx: &mut TestAppContext,
 ) -> (Entity<MainWindow>, Popped, &mut VisualTestContext) {
@@ -81,7 +81,7 @@ fn reaction() -> crate::live::ReactionNotice {
     }
 }
 
-fn arrival() -> Arrival {
+pub(super) fn arrival() -> Arrival {
     let arrived = matty_sync::Arrived {
         post: written("p2", "dm", "ada", "secret plan"),
         channel_type: "D".into(),
@@ -162,15 +162,24 @@ fn nothing_pops_up_over_a_shared_screen_until_it_ends(cx: &mut TestAppContext) {
 }
 
 /// With "Hold notifications while screen sharing" off they do pop up, but
-/// never with anyone's words.
+/// never with anyone's words. A reminder is nothing but words, so it still
+/// waits until sharing ends.
 #[gpui_kit::test]
 fn what_pops_up_while_sharing_quotes_nobody(cx: &mut TestAppContext) {
     let (view, popped, cx) = window(true, cx);
     cx.update(|_, cx| settings::change(cx, |settings| settings.sharing_quiet = false));
     everything(&view, cx);
     let shown = popped.take();
-    assert_eq!(shown.len(), 5, "{shown:?}");
+    assert_eq!(shown.len(), 4, "{shown:?}");
     assert!(!shown.join("\n").contains("secret"), "{shown:?}");
+
+    view.update(cx, |this, cx| {
+        this.toggle_screen_sharing(cx);
+        this.fire_memos(cx);
+    });
+    let shown = popped.take();
+    assert_eq!(shown.len(), 1, "{shown:?}");
+    assert!(shown[0].ends_with("|secret plan"), "{shown:?}");
 }
 
 #[gpui_kit::test]
