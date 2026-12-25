@@ -1,3 +1,4 @@
+import 'package:flutter/services.dart';
 import 'package:lucide_icons_flutter/lucide_icons.dart';
 import 'package:material_ui/material_ui.dart';
 
@@ -37,6 +38,7 @@ const darkColors = ColorScheme.dark(
 ThemeData mattyTheme(ColorScheme colors) {
   final base = ThemeData(colorScheme: colors);
   final iOS = base.platform == .iOS;
+  final isDark = colors.brightness == .dark;
   TextStyle size(double size, [FontWeight weight = .w400]) => TextStyle(
     fontSize: size,
     height: 1.375,
@@ -69,6 +71,14 @@ ThemeData mattyTheme(ColorScheme colors) {
         )
         .apply(bodyColor: colors.onSurface, displayColor: colors.onSurface),
     appBarTheme: AppBarThemeData(
+      // Android's own buttons sit on the app's color, not on a grey bar.
+      systemOverlayStyle: (isDark ? SystemUiOverlayStyle.light : SystemUiOverlayStyle.dark)
+          .copyWith(
+            statusBarColor: Colors.transparent,
+            systemNavigationBarColor: colors.surface,
+            systemNavigationBarIconBrightness: isDark ? .light : .dark,
+            systemNavigationBarContrastEnforced: false,
+          ),
       backgroundColor: colors.surface,
       foregroundColor: colors.onSurface,
       iconTheme: IconThemeData(color: colors.primary),

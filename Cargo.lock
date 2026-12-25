@@ -5195,11 +5195,13 @@ dependencies = [
  "flutter_rust_bridge",
  "getrandom 0.3.4",
  "jiff 0.2.39",
+ "jni",
  "matty-api",
  "matty-markdown",
  "matty-notify",
  "matty-store",
  "matty-sync",
+ "rustls-platform-verifier",
  "serde",
  "serde_json",
  "tempfile",
@@ -5270,6 +5272,7 @@ dependencies = [
  "jiff 0.2.39",
  "js-sys",
  "matty-api",
+ "matty-markdown",
  "matty-notify",
  "matty-store",
  "objc2 0.6.5",
@@ -8058,16 +8061,6 @@ checksum = "0d204abcbdf8e88729306a8d0ca01a79d8a49969fe1f84696909d6dbc4321c1a"
 dependencies = [
  "foldhash",
  "hashbrown 0.17.1",
-]
-
-[[package]]
-name = "spike-s1"
-version = "1.3.0"
-dependencies = [
- "gpui-icons",
- "gpui-kit",
- "gpui_platform",
- "gpuicn",
 ]
 
 [[package]]

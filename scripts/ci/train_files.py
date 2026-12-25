@@ -129,7 +129,7 @@ def matty(read, version, notes, date):
     # path dependencies have no source either, and keep their own versions.
     crates = {
         package["name"] for package in tomllib.loads(read("Cargo.lock"))["package"]
-        if "source" not in package and re.fullmatch("matty(-.+)?|spike-s1", package["name"])
+        if "source" not in package and re.fullmatch("matty(-.+)?", package["name"])
     }
     old, files = _workspace(read, version, crates)
     if not notes.strip() or re.search(r"^#{1,2} ", notes, re.M):

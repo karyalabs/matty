@@ -386,13 +386,11 @@ impl Updater {
                 "{}/repos/{}/releases?per_page={PAGE_SIZE}&page={page}",
                 self.api, self.repository
             );
-            let list = self
-                .get(&url, remaining, "the release list", |request| {
-                    request
-                        .header("accept", "application/vnd.github+json")
-                        .timeout(Duration::from_secs(30))
-                })
-                .await?;
+            let request = self
+                .http
+                .get(&url)
+                .header("accept", "application/vnd.github+json");
+            let list = Self::get(request, remaining, "the release list").await?;
             remaining -= list.len() as u64;
             let releases: Vec<Release> = serde_json::from_slice(&list)
                 .map_err(|error| UpdateError::Malformed(format!("release list: {error}")))?;
@@ -407,18 +405,10 @@ impl Updater {
             }
             page += 1;
         };
-        let quick = |request: reqwest::RequestBuilder| request.timeout(Duration::from_secs(30));
-        let manifest = self
-            .get(&candidate.manifest_url, MAX_MANIFEST, "the manifest", quick)
-            .await?;
-        let signature = self
-            .get(
-                &candidate.signature_url,
-                MAX_SIGNATURE,
-                "the signature",
-                quick,
-            )
-            .await?;
+        let request = self.http.get(&candidate.manifest_url);
+        let manifest = Self::get(request, MAX_MANIFEST, "the manifest").await?;
+        let request = self.http.get(&candidate.signature_url);
+        let signature = Self::get(request, MAX_SIGNATURE, "the signature").await?;
         let signature = String::from_utf8_lossy(&signature);
         let manifest = verify_manifest(&manifest, &signature, &self.public_key)?;
         offer(
@@ -481,13 +471,12 @@ impl Updater {
     }
 
     async fn get(
-        &self,
-        url: &str,
+        request: reqwest::RequestBuilder,
         limit: u64,
         what: &'static str,
-        build: impl FnOnce(reqwest::RequestBuilder) -> reqwest::RequestBuilder,
     ) -> Result<Vec<u8>, UpdateError> {
-        let mut response = build(self.http.get(url))
+        let mut response = request
+            .timeout(Duration::from_secs(30))
             .send()
             .await
             .and_then(reqwest::Response::error_for_status)
@@ -576,18 +565,12 @@ mod tests {
     }
 
     #[test]
-    fn a_signature_made_by_openssl_verifies() {
+    fn a_manifest_signed_by_openssl_verifies() {
         // `openssl genpkey -algorithm ed25519` and `openssl pkeyutl -sign
-        // -rawin`, as the release workflow signs, over "matty\n".
-        let public = "BNg/YSknS8OXSqtrdsS+MiqPkMUVDK/KIx/+ZcSvDNI=";
-        let signature = "UmQ+uNpo1VFcVMrCsczSi3QJvQcAa8dU0zl28x26tn1xu/IqwWinBPIHRlL5cmY06UnFBHOWjjtEHbYTakzOBQ==";
-        let key = BASE64.decode(public).unwrap();
-        let signature = BASE64.decode(signature).unwrap();
-        assert!(
-            UnparsedPublicKey::new(&ED25519, &key)
-                .verify(b"matty\n", &signature)
-                .is_ok()
-        );
+        // -rawin`, as the release workflow signs, over MANIFEST.
+        let public = "qvyKicZcThhbD0lC6hINmEdW630NNI9YV1Ss5R5J8RM=";
+        let signature = "uGf8s3ypHmMs98tyY7ZZIpzBSMvW5PZSkZ1/h42xwZYRj/E0BzUyHUvEnxd69Jmn8rd+awViK9J6bYwkPc4yBg==";
+        assert!(verify_manifest(MANIFEST.as_bytes(), signature, public).is_ok());
     }
 
     #[test]

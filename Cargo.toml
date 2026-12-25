@@ -1,5 +1,5 @@
 [workspace]
-members = ["crates/*", "spikes/*"]
+members = ["crates/*"]
 exclude = ["vendor/gpui"]
 default-members = ["crates/matty"]
 resolver = "3"
