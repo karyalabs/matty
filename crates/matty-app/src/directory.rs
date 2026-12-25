@@ -2500,23 +2500,6 @@ pub enum JoinTeamEvent {
     },
 }
 
-/// A team's URL name for `display_name`, as the web app makes it:
-/// lowercase letters, digits and dashes, starting with a letter, at most
-/// 64 characters.
-pub fn team_handle(display_name: &str) -> String {
-    let mut handle = String::new();
-    for c in display_name.trim().chars() {
-        let c = c.to_ascii_lowercase();
-        if c.is_ascii_lowercase() || (c.is_ascii_digit() && !handle.is_empty()) {
-            handle.push(c);
-        } else if !handle.is_empty() && !handle.ends_with('-') {
-            handle.push('-');
-        }
-    }
-    handle.truncate(64);
-    handle.trim_end_matches('-').to_owned()
-}
-
 /// The Join a team dialog body (#745): the server's open teams with
 /// search and Join, then a field for an invite link. The window wraps it
 /// in `dialog`.
@@ -2623,7 +2606,7 @@ impl JoinTeamView {
     /// enough for the server.
     fn new_team(&self, cx: &App) -> Option<(SharedString, String)> {
         let display_name = self.create.read(cx).value().trim().to_owned();
-        let name = team_handle(&display_name);
+        let name = matty_sync::teams::team_handle(&display_name);
         (name.len() >= 2).then(|| (display_name.into(), name))
     }
 
@@ -2956,14 +2939,6 @@ mod tests {
     }
 
     use matty_api::channel_handle;
-
-    #[test]
-    fn team_urls_start_with_a_letter() {
-        use super::team_handle;
-        assert_eq!(team_handle("Design Guild"), "design-guild");
-        assert_eq!(team_handle("  2026 Offsite!  "), "offsite");
-        assert_eq!(team_handle("R&D_team"), "r-d-team");
-    }
 
     #[test]
     fn handles_follow_mattermost_rules() {

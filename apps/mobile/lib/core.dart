@@ -12,7 +12,7 @@ import 'src/rust/api/actions.dart' as rust;
 import 'src/rust/api/groups.dart' show GroupRow;
 import 'src/rust/api/integrations.dart' as rust;
 import 'src/rust/api/rows.dart';
-import 'src/rust/api/teams.dart' show JoinableTeam;
+import 'src/rust/api/teams.dart' show JoinableTeam, TeamAbout;
 
 /// What the app is showing.
 enum Stage {
@@ -37,6 +37,7 @@ const _everything = TeamRights(
   invite: false,
   manage: false,
   joinTeams: false,
+  createTeams: false,
   leave: false,
   createGroups: false,
 );
@@ -187,6 +188,9 @@ class MattyCore extends ChangeNotifier {
 
   /// The teams the user can join, once asked for.
   List<JoinableTeam>? joinable;
+
+  /// The settings of the teams the user manages, by id, once asked for.
+  final teamAbout = <String, TeamAbout>{};
 
   /// Who can be invited to a team, and how, by team id.
   final invitable = <String, CoreEvent_Invitable>{};
@@ -603,6 +607,7 @@ class MattyCore extends ChangeNotifier {
     rights = _everything;
     directory = null;
     joinable = null;
+    teamAbout.clear();
     groups = null;
     invitable.clear();
     devices = null;
@@ -791,6 +796,8 @@ class MattyCore extends ChangeNotifier {
         groups = event.rows;
       case CoreEvent_JoinableTeams():
         joinable = event.rows;
+      case CoreEvent_TeamAbout():
+        teamAbout[event.about.id] = event.about;
       case CoreEvent_TeamJoined():
         teamJoined.add(event.teamId);
       case CoreEvent_Invitable():

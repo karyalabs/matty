@@ -2156,6 +2156,9 @@ impl State {
                 ChangeSet::JoinableTeams(teams) => events.push(CoreEvent::JoinableTeams {
                     rows: teams::joinable(&teams),
                 }),
+                ChangeSet::TeamSettings(team) => events.push(CoreEvent::TeamAbout {
+                    about: self.team_about(&team),
+                }),
                 ChangeSet::TeamJoined { team_id } => {
                     // The user has a role in it now.
                     self.sync.send(Request::TeamRoles);

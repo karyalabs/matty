@@ -1379,6 +1379,12 @@ sealed class CoreEvent with _$CoreEvent {
     required List<JoinableTeam> rows,
   }) = CoreEvent_JoinableTeams;
 
+  /// A team's settings, after `load_team` and each change to them.
+  const factory CoreEvent.teamAbout({
+    /// The settings.
+    required TeamAbout about,
+  }) = CoreEvent_TeamAbout;
+
   /// The user is in the team they asked to join, and can open it.
   const factory CoreEvent.teamJoined({
     /// The team.
@@ -3278,6 +3284,9 @@ class TeamRights {
   /// Join other teams on this server.
   final bool joinTeams;
 
+  /// Make teams on this server.
+  final bool createTeams;
+
   /// Leave it.
   final bool leave;
 
@@ -3291,6 +3300,7 @@ class TeamRights {
     required this.invite,
     required this.manage,
     required this.joinTeams,
+    required this.createTeams,
     required this.leave,
     required this.createGroups,
   });
@@ -3303,6 +3313,7 @@ class TeamRights {
       invite.hashCode ^
       manage.hashCode ^
       joinTeams.hashCode ^
+      createTeams.hashCode ^
       leave.hashCode ^
       createGroups.hashCode;
 
@@ -3317,6 +3328,7 @@ class TeamRights {
           invite == other.invite &&
           manage == other.manage &&
           joinTeams == other.joinTeams &&
+          createTeams == other.createTeams &&
           leave == other.leave &&
           createGroups == other.createGroups;
 }

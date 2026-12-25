@@ -60,6 +60,8 @@ Future<void> showTeamMenu(BuildContext context) => showSheet(context, (sheet, cl
           (LucideIcons.userPlus, 'Invite people', () => _openInvite(context, team)),
         if (groups != null)
           (LucideIcons.atSign, 'User groups', () => _push(context, const GroupsScreen())),
+        if (rights.manage)
+          (LucideIcons.settings, 'Team settings', () => _openSettings(context, team)),
         if (rights.joinTeams) (LucideIcons.plus, 'Join another team', () => openJoinTeam(context)),
       ])
         SheetAction(icon, label, onTap: () => close(act)),
@@ -110,6 +112,17 @@ Future<void> _openInvite(BuildContext context, TeamTab team) async {
   unawaited(rust.findInvitable(teamId: team.id));
   await core.until(() => core.invitable.containsKey(team.id), _patience);
   if (context.mounted) await _push(context, InviteScreen(team));
+}
+
+Future<void> _openSettings(BuildContext context, TeamTab team) async {
+  final core = Core.read(context);
+  core.teamAbout.remove(team.id);
+  await openList(
+    context,
+    load: () => rust.loadTeam(teamId: team.id),
+    ready: () => core.teamAbout.containsKey(team.id),
+    builder: (_) => TeamSettingsScreen(team),
+  );
 }
 
 /// Opens the list of teams the user can join.
@@ -205,6 +218,12 @@ class _JoinTeamScreenState extends State<JoinTeamScreen> with Waits, _JoinsTeams
             'Join with an invite link',
             onTap: () => _push(context, const JoinByLinkScreen()),
           ),
+          if (Core.of(context).rights.createTeams)
+            SettingRow(
+              LucideIcons.plus,
+              'Create a team',
+              onTap: () => _push(context, const CreateTeamScreen()),
+            ),
           const Divider(),
           Expanded(
             child: switch (rows) {
@@ -308,6 +327,231 @@ class _JoinByLinkScreenState extends State<JoinByLinkScreen> with Waits, _JoinsT
       ],
     ),
   );
+}
+
+/// Makes a team, which opens once it is there.
+class const CreateTeamScreen({super.key}) extends StatefulWidget {
+  @override
+  State<CreateTeamScreen> createState() => _CreateTeamScreenState();
+}
+
+class _CreateTeamScreenState extends State<CreateTeamScreen> with Waits, _JoinsTeams, ForAccount {
+  final _name = TextEditingController();
+  String? _problem;
+  bool _creating = false;
+
+  @override
+  void dispose() {
+    _name.dispose();
+    super.dispose();
+  }
+
+  void _create() {
+    if (_creating && !failed) return;
+    final problem = rust.teamNameProblem(name: _name.text);
+    if (problem == null) {
+      if (!mayGo('Create it again.')) return;
+      ScaffoldMessenger.of(context).removeCurrentSnackBar();
+      rust.createTeam(account: account, name: _name.text);
+    }
+    setState(() {
+      _problem = problem;
+      _creating = problem == null;
+      failed = false;
+    });
+  }
+
+  @override
+  Widget build(BuildContext context) => Screen(
+    appBar: AppBar(titleSpacing: 0, title: const Text('Create a team'), bottom: const BarLine()),
+    body: ListView(
+      padding: const .all(16),
+      children: [
+        LabeledField(
+          label: 'Team name',
+          controller: _name,
+          words: true,
+          action: .done,
+          autofocus: true,
+          problem: _problem,
+          note: 'You can invite people once it is there.',
+          onChanged: (_) => setState(() => _problem = null),
+          onSubmitted: _create,
+        ),
+        const SizedBox(height: 16),
+        MainButton('Create team', busy: _creating && !failed, onPressed: _create),
+      ],
+    ),
+  );
+}
+
+/// What a team is called, what it is for and who can join it.
+class const TeamSettingsScreen(final TeamTab team, {super.key}) extends StatefulWidget {
+  @override
+  State<TeamSettingsScreen> createState() => _TeamSettingsScreenState();
+}
+
+class _TeamSettingsScreenState extends State<TeamSettingsScreen> with Waits, ForAccount {
+  static final _longest = rust.longestTeamAbout();
+  final _name = TextEditingController();
+  final _about = TextEditingController();
+  final _domains = TextEditingController();
+
+  /// What the boxes were filled with.
+  rust.TeamAbout? _shown;
+  bool _saving = false;
+
+  @override
+  void didChangeDependencies() {
+    super.didChangeDependencies();
+    final latest = Core.of(context).teamAbout[widget.team.id];
+    if (latest == null) return;
+    final before = _shown;
+    // What the user has typed meanwhile stays.
+    if (before == null || _name.text == before.name) _name.text = latest.name;
+    if (before == null || _about.text == before.about) _about.text = latest.about;
+    if (before == null || _domains.text == before.domains) _domains.text = latest.domains;
+    _shown = latest;
+  }
+
+  @override
+  void dispose() {
+    _name.dispose();
+    _about.dispose();
+    _domains.dispose();
+    super.dispose();
+  }
+
+  String? get _nameProblem => rust.teamNameProblem(name: _name.text);
+  bool get _tooLong => _about.text.trim().characters.length > _longest;
+
+  Future<void> _save() async {
+    if (_saving || !mayGo('Change it again.')) return;
+    final core = Core.read(context);
+    final before = _shown;
+    // What was wrong the last time.
+    ScaffoldMessenger.of(context).removeCurrentSnackBar();
+    rust.changeTeam(
+      account: account,
+      teamId: widget.team.id,
+      name: _name.text,
+      about: _about.text,
+      domains: _domains.text,
+    );
+    setState(() => _saving = true);
+    bool there() => !identical(core.teamAbout[widget.team.id], before);
+    await core.refused(() => !mounted || there(), const Duration(seconds: 30));
+    if (!mounted) return;
+    if (there()) return Navigator.pop(context);
+    setState(() => _saving = false);
+  }
+
+  Future<void> _replaceLink() async {
+    final sure = await confirm(
+      context,
+      title: 'Replace the invite link?',
+      text: 'The old link stops working. People who are in the team stay in it.',
+      action: 'Replace link',
+    );
+    if (sure) unawaited(rust.replaceInviteLink(teamId: widget.team.id));
+  }
+
+  @override
+  Widget build(BuildContext context) {
+    final about = _shown;
+    return Screen(
+      appBar: AppBar(
+        titleSpacing: 0,
+        title: const Text('Team settings'),
+        bottom: const BarLine(),
+        actions: [
+          ListenableBuilder(
+            listenable: Listenable.merge([_name, _about]),
+            builder: (context, _) => BarButton(
+              'Save',
+              onPressed: about == null || _saving || _nameProblem != null || _tooLong
+                  ? null
+                  : _save,
+            ),
+          ),
+        ],
+      ),
+      body: about == null
+          ? waiting()
+          : ListenableBuilder(
+              listenable: Listenable.merge([_name, _about]),
+              builder: (context, _) => ListView(
+                keyboardDismissBehavior: .onDrag,
+                padding: const .symmetric(vertical: 16),
+                children: [
+                  Padding(
+                    padding: const .symmetric(horizontal: 16),
+                    child: Column(
+                      crossAxisAlignment: .stretch,
+                      spacing: 16,
+                      children: [
+                        LabeledField(
+                          label: 'Team name',
+                          controller: _name,
+                          words: true,
+                          action: .next,
+                          problem: _nameProblem,
+                        ),
+                        LabeledField(
+                          label: 'What it is for (optional)',
+                          controller: _about,
+                          sentences: true,
+                          action: .next,
+                          problem: _tooLong ? 'Use at most $_longest characters.' : null,
+                        ),
+                        LabeledField(
+                          label: 'Allowed email domains (optional)',
+                          controller: _domains,
+                          hint: 'Any email address',
+                          keyboard: .url,
+                          action: .done,
+                          note:
+                              'Only people with an address at one of these can join. Put commas '
+                              'between them.',
+                        ),
+                      ],
+                    ),
+                  ),
+                  const SizedBox(height: 16),
+                  const Divider(),
+                  Setting(
+                    icon: LucideIcons.doorOpen,
+                    title: 'Anyone on the server can join',
+                    about: about.synced
+                        ? "Linked groups add and remove this team's people."
+                        : 'When off, people need an invite.',
+                    value: about.open,
+                    onChanged: about.synced
+                        ? null
+                        : (open) => rust.openTeam(teamId: about.id, open: open),
+                  ),
+                  if (about.link case final link?) ...[
+                    SettingRow(
+                      LucideIcons.link,
+                      'Copy invite link',
+                      leads: false,
+                      onTap: () {
+                        Clipboard.setData(ClipboardData(text: link));
+                        _say(context, 'Invite link copied');
+                      },
+                    ),
+                    SettingRow(
+                      LucideIcons.refreshCw,
+                      'Replace invite link',
+                      leads: false,
+                      onTap: _replaceLink,
+                    ),
+                  ],
+                ],
+              ),
+            ),
+    );
+  }
 }
 
 /// Everyone in a team.

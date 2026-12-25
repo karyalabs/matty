@@ -8,7 +8,7 @@ use super::groups::GroupRow;
 use super::integrations::{CardAction, Choice, Form, FormProblem};
 use super::sections::SectionSort;
 use super::suggestions::Suggestion;
-use super::teams::JoinableTeam;
+use super::teams::{JoinableTeam, TeamAbout};
 
 /// Something changed on screen. Each event replaces what the last one of its
 /// kind said.
@@ -313,6 +313,11 @@ pub enum CoreEvent {
         /// The teams, by name.
         rows: Vec<JoinableTeam>,
     },
+    /// A team's settings, after `load_team` and each change to them.
+    TeamAbout {
+        /// The settings.
+        about: TeamAbout,
+    },
     /// The user is in the team they asked to join, and can open it.
     TeamJoined {
         /// The team.
@@ -535,6 +540,8 @@ pub struct TeamRights {
     pub manage: bool,
     /// Join other teams on this server.
     pub join_teams: bool,
+    /// Make teams on this server.
+    pub create_teams: bool,
     /// Leave it.
     pub leave: bool,
     /// Make user groups, on the whole server.

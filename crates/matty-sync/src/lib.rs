@@ -44,6 +44,7 @@ mod request;
 pub mod search_terms;
 pub mod sections;
 pub mod slash;
+pub mod teams;
 mod typing;
 #[cfg(not(target_family = "wasm"))]
 mod wake;

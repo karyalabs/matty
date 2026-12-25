@@ -7,12 +7,13 @@ use matty_api::InviteOutcome;
 use matty_api::capabilities::ServerCapabilities;
 use matty_api::models::{Team, User};
 use matty_sync::invites::{self, InviteLink, email_list};
+use matty_sync::teams::{normalize_domains, team_handle};
 use matty_sync::{Command, Request, TeamWithUnreads};
 
 use super::sections::is_unread;
 use super::{Session, State, lock};
 use crate::api::rows::{CoreEvent, TeamRights};
-use crate::api::teams::JoinableTeam;
+use crate::api::teams::{JoinableTeam, TeamAbout};
 
 /// What the server says about its teams.
 #[derive(Default)]
@@ -62,6 +63,30 @@ impl Session {
                 Some("That isn't an invite link. Invite links end in ?id= and a code.".to_owned())
             }
         }
+    }
+
+    pub fn create_team(&self, name: &str) {
+        let mut handle = team_handle(name);
+        if handle.len() < 2 {
+            // Nothing of a name such as "日本" can be in an address.
+            handle = format!("team-{}", jiff::Timestamp::now().as_millisecond());
+        }
+        self.send(Request::CreateTeam {
+            display_name: name.trim().to_owned(),
+            name: handle,
+        });
+    }
+
+    pub fn change_team(&self, team_id: String, name: &str, about: &str, domains: &str) {
+        self.send(Request::PatchTeam {
+            team_id,
+            patch: matty_api::TeamPatch {
+                display_name: Some(name.trim().to_owned()),
+                description: Some(about.trim().to_owned()),
+                allow_open_invite: None,
+                allowed_domains: Some(normalize_domains(domains)),
+            },
+        });
     }
 
     pub fn load_team_people(&self, team_id: String) {
@@ -128,6 +153,10 @@ impl State {
             invite: !self.demo && surely("add_user_to_team"),
             manage: surely("manage_team"),
             join_teams: !self.demo && rules.known && rules.primary.is_none(),
+            create_teams: !self.demo
+                && rules.known
+                && rules.primary.is_none()
+                && surely("create_team"),
             leave: !self.demo && rules.known && !is_primary,
             create_groups: self.groups.can_create,
         }
@@ -149,6 +178,19 @@ impl State {
             by_email: open && self.team_rules.emails,
             rows: self.people(users, false),
             team_id,
+        }
+    }
+
+    pub(super) fn team_about(&self, team: &Team) -> TeamAbout {
+        let link = !team.group_constrained && !team.invite_id.is_empty();
+        TeamAbout {
+            id: team.id.clone(),
+            name: team.display_name.clone(),
+            about: team.description.clone(),
+            open: team.allow_open_invite,
+            domains: normalize_domains(&team.allowed_domains),
+            link: link.then(|| invites::link_for(&self.server, &team.invite_id)),
+            synced: team.group_constrained,
         }
     }
 

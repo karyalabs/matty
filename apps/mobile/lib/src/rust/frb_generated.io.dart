@@ -205,6 +205,9 @@ abstract class RustLibApiImplPlatform extends BaseApiImpl<RustLibWire> {
   StatusLine dco_decode_box_autoadd_status_line(dynamic raw);
 
   @protected
+  TeamAbout dco_decode_box_autoadd_team_about(dynamic raw);
+
+  @protected
   TeamRights dco_decode_box_autoadd_team_rights(dynamic raw);
 
   @protected
@@ -726,6 +729,9 @@ abstract class RustLibApiImplPlatform extends BaseApiImpl<RustLibWire> {
   SuggestionMark dco_decode_suggestion_mark(dynamic raw);
 
   @protected
+  TeamAbout dco_decode_team_about(dynamic raw);
+
+  @protected
   TeamRights dco_decode_team_rights(dynamic raw);
 
   @protected
@@ -949,6 +955,9 @@ abstract class RustLibApiImplPlatform extends BaseApiImpl<RustLibWire> {
 
   @protected
   StatusLine sse_decode_box_autoadd_status_line(SseDeserializer deserializer);
+
+  @protected
+  TeamAbout sse_decode_box_autoadd_team_about(SseDeserializer deserializer);
 
   @protected
   TeamRights sse_decode_box_autoadd_team_rights(SseDeserializer deserializer);
@@ -1514,6 +1523,9 @@ abstract class RustLibApiImplPlatform extends BaseApiImpl<RustLibWire> {
   SuggestionMark sse_decode_suggestion_mark(SseDeserializer deserializer);
 
   @protected
+  TeamAbout sse_decode_team_about(SseDeserializer deserializer);
+
+  @protected
   TeamRights sse_decode_team_rights(SseDeserializer deserializer);
 
   @protected
@@ -1807,6 +1819,12 @@ abstract class RustLibApiImplPlatform extends BaseApiImpl<RustLibWire> {
   @protected
   void sse_encode_box_autoadd_status_line(
     StatusLine self,
+    SseSerializer serializer,
+  );
+
+  @protected
+  void sse_encode_box_autoadd_team_about(
+    TeamAbout self,
     SseSerializer serializer,
   );
 
@@ -2508,6 +2526,9 @@ abstract class RustLibApiImplPlatform extends BaseApiImpl<RustLibWire> {
     SuggestionMark self,
     SseSerializer serializer,
   );
+
+  @protected
+  void sse_encode_team_about(TeamAbout self, SseSerializer serializer);
 
   @protected
   void sse_encode_team_rights(TeamRights self, SseSerializer serializer);

@@ -2,7 +2,7 @@
 //! people. What the user may do of it is in `TeamRights`.
 
 use flutter_rust_bridge::frb;
-use matty_sync::Request;
+use matty_sync::{Request, teams};
 
 use crate::session::{self, session, with_session};
 
@@ -15,6 +15,87 @@ pub struct JoinableTeam {
     pub name: String,
     /// What it is for, or empty.
     pub about: String,
+}
+
+/// A team's settings, for those who manage it.
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub struct TeamAbout {
+    /// Team id.
+    pub id: String,
+    /// The name to show.
+    pub name: String,
+    /// What it is for, or empty.
+    pub about: String,
+    /// Anyone on the server can join it.
+    pub open: bool,
+    /// The email domains someone needs one of to join, or empty for any.
+    pub domains: String,
+    /// The link that lets anyone join it, unless it has none.
+    pub link: Option<String>,
+    /// Its people come from a directory, so nobody can join by themselves.
+    pub synced: bool,
+}
+
+/// Asks for a team's settings, which arrive as `CoreEvent::TeamAbout`.
+pub fn load_team(team_id: String) {
+    session::send(Request::TeamSettings { team_id });
+}
+
+/// Changes what a team is called, what it is for and whose email addresses
+/// can join. `CoreEvent::TeamAbout` follows. False when the open account is
+/// not the one with the key `account`.
+#[frb(sync)]
+pub fn change_team(
+    account: String,
+    team_id: String,
+    name: String,
+    about: String,
+    domains: String,
+) -> bool {
+    session::act_on(&account, |session| {
+        session.change_team(team_id, &name, &about, &domains);
+    })
+}
+
+/// Lets anyone on the server join a team, or only those with an invite.
+/// `CoreEvent::TeamAbout` follows.
+pub fn open_team(team_id: String, open: bool) {
+    session::send(Request::PatchTeam {
+        team_id,
+        patch: matty_api::TeamPatch {
+            allow_open_invite: Some(open),
+            ..matty_api::TeamPatch::default()
+        },
+    });
+}
+
+/// Gives a team a new invite link, after which the old one no longer works.
+/// `CoreEvent::TeamAbout` follows.
+pub fn replace_invite_link(team_id: String) {
+    session::send(Request::RegenerateInvite { team_id });
+}
+
+/// Makes a team and joins it. `CoreEvent::TeamJoined` follows. False when the
+/// open account is not the one with the key `account`.
+#[frb(sync)]
+pub fn create_team(account: String, name: String) -> bool {
+    session::act_on(&account, |session| session.create_team(&name))
+}
+
+/// What is wrong with a team's name, or nothing.
+#[frb(sync)]
+pub fn team_name_problem(name: String) -> Option<String> {
+    match name.trim().chars().count() {
+        0..teams::NAME_MIN => Some("Use at least two letters.".to_owned()),
+        teams::NAME_MIN..=teams::NAME_MAX => None,
+        _ => Some(format!("Use at most {} characters.", teams::NAME_MAX)),
+    }
+}
+
+/// The most characters in what a team is for.
+#[frb(sync)]
+pub fn longest_team_about() -> u32 {
+    teams::DESCRIPTION_MAX as u32
 }
 
 /// Asks for the teams the user can join, which arrive as
