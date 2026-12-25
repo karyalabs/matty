@@ -6,6 +6,7 @@
 //! optimistic row and the other changes nothing.
 
 use std::collections::HashMap;
+use std::path::{Path, PathBuf};
 
 use rusqlite::{Connection, OptionalExtension as _, Row, params};
 use serde_json::Value;
@@ -71,6 +72,31 @@ fn from_row(row: &Row<'_>) -> rusqlite::Result<Outgoing> {
         kind: row.get(11)?,
         root_gone: row.get(12)?,
     })
+}
+
+/// Where the app keeps its own copies of files attached while offline, such
+/// as pasted images, for the account whose database is `database`: each in
+/// a folder of its own. They go once uploaded or when their send does.
+pub fn copies_dir(database: &Path) -> PathBuf {
+    database.with_extension("outbox")
+}
+
+/// Deletes `path` if it is one of [`copies_dir`]'s; a file of the user's own
+/// stays.
+fn drop_copy(conn: &Connection, path: &str) {
+    let Some(database) = conn.path().filter(|path| !path.is_empty()) else {
+        return;
+    };
+    let folder = Path::new(path).parent();
+    // By name: SQLite resolves links in the database's path.
+    let copies = folder.and_then(Path::parent).and_then(Path::file_name);
+    if copies.is_some()
+        && copies == copies_dir(Path::new(database)).file_name()
+        && let Some(folder) = folder
+    {
+        // At worst it stays until sign out.
+        std::fs::remove_dir_all(folder).ok();
+    }
 }
 
 /// Queues a send. Queuing the same id again changes nothing.
@@ -173,6 +199,7 @@ pub fn file_up(
         serde_json::to_string(&outgoing.file_ids).unwrap_or_else(|_| "[]".into()),
         serde_json::to_string(&outgoing.local_files).unwrap_or_else(|_| "[]".into())
     ])?;
+    drop_copy(conn, path);
     Ok(true)
 }
 
@@ -214,9 +241,13 @@ pub fn channels(conn: &Connection) -> Result<Vec<String>> {
 
 /// Removes a send: the server has it, or the user discarded it.
 pub fn remove(conn: &Connection, pending_post_id: &str) -> Result<bool> {
+    let files = get(conn, pending_post_id)?.map(|outgoing| outgoing.local_files);
     let removed = conn
         .prepare_cached("DELETE FROM outbox WHERE pending_post_id = ?1")?
         .execute([pending_post_id])?;
+    for path in files.iter().flatten() {
+        drop_copy(conn, path);
+    }
     Ok(removed > 0)
 }
 

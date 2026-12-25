@@ -55,8 +55,13 @@ impl SearchBetween {
         self.from = None;
         self.reset_calendar(cx);
         self.handle.open(window, cx);
-        self.calendar
-            .update(cx, |calendar, cx| calendar.focus(window, cx));
+        // Once the dialog has been drawn, which takes the focus as it opens:
+        // the next frame is the one that draws it.
+        let calendar = self.calendar.clone();
+        window.on_next_frame(move |window, _| {
+            window
+                .on_next_frame(move |window, cx| calendar.read(cx).focus.clone().focus(window, cx))
+        });
         cx.notify();
     }
 
@@ -143,5 +148,52 @@ mod tests {
             between_terms(from, to),
             "after:2026-02-28 before:2026-03-06"
         );
+    }
+
+    /// The arrow keys work at once, and closing gives the keyboard back.
+    #[gpui_kit::test]
+    fn the_calendar_has_the_keyboard_while_it_is_open(cx: &mut gpui_kit::TestAppContext) {
+        use gpui_kit::{FocusHandle, InteractiveElement as _};
+        struct Host(FocusHandle, Entity<SearchBetween>);
+        impl Render for Host {
+            fn render(&mut self, _: &mut Window, _: &mut Context<Self>) -> impl IntoElement {
+                div()
+                    .size_full()
+                    .child(div().id("field").track_focus(&self.0).size_4())
+                    .child(self.1.clone())
+            }
+        }
+        cx.update(crate::init_for_tests);
+        let (host, cx) = cx.add_window_view(|_, cx| {
+            let dialog = cx.new(SearchBetween::new);
+            Host(cx.focus_handle(), dialog)
+        });
+        let (field, dialog) = host.read_with(cx, |host, _| (host.0.clone(), host.1.clone()));
+        let settle = |cx: &mut gpui_kit::VisualTestContext| {
+            for _ in 0..4 {
+                cx.run_until_parked();
+                cx.update(|window, cx| {
+                    window.refresh();
+                    window.draw(cx).clear(cx);
+                    window.simulate_next_frame(cx);
+                });
+            }
+        };
+        cx.update(|window, cx| {
+            window.activate_window();
+            field.focus(window, cx);
+        });
+        settle(cx);
+        cx.update(|window, cx| dialog.update(cx, |dialog, cx| dialog.open(window, cx)));
+        settle(cx);
+        cx.update(|window, cx| {
+            let calendar = dialog.read(cx).calendar.read(cx).focus.clone();
+            assert!(calendar.is_focused(window));
+        });
+        cx.update(|window, cx| {
+            dialog.update(cx, |dialog, cx| dialog.handle.close(window, cx));
+        });
+        settle(cx);
+        cx.update(|window, _| assert!(field.is_focused(window)));
     }
 }

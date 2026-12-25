@@ -202,7 +202,9 @@ pub fn scan(cx: &mut App, done: impl FnOnce(&mut App) + 'static) {
     if families.mono.is_some() || families.scanning || !cx.has_global::<Families>() {
         return;
     }
-    cx.global_mut::<Families>().scanning = true;
+    let families = cx.global_mut::<Families>();
+    families.scanning = true;
+    families.names.clear();
     let text_system: Arc<TextSystem> = cx.text_system().clone();
     cx.spawn(async move |cx| {
         let (names, mono) = cx
@@ -219,6 +221,11 @@ pub fn scan(cx: &mut App, done: impl FnOnce(&mut App) + 'static) {
             .await;
         cx.update(|cx| {
             let families = cx.global_mut::<Families>();
+            // A font file was added meanwhile: look again, with it.
+            if !families.names.is_empty() {
+                families.scanning = false;
+                return scan(cx, done);
+            }
             families.names = names;
             families.mono = Some(mono);
             families.scanning = false;
@@ -286,6 +293,27 @@ fn describe(bytes: &[u8]) -> Option<(String, bool)> {
     Some((family, monospace))
 }
 
+/// Where in `dir` the font file `name` of `family` goes: a number joins the
+/// name while a file of another family has it.
+fn place_for(dir: &Path, name: &Path, family: &str) -> PathBuf {
+    let taken = |place: &Path| {
+        std::fs::read(place)
+            .ok()
+            .and_then(|bytes| describe(&bytes))
+            .is_some_and(|(other, _)| other != family)
+    };
+    let mut place = dir.join(name);
+    let mut number = 2;
+    while taken(&place) {
+        let mut next = name.file_stem().unwrap_or_default().to_owned();
+        next.push(format!("-{number}."));
+        next.push(name.extension().unwrap_or_default());
+        place = dir.join(next);
+        number += 1;
+    }
+    place
+}
+
 /// Copies the font file at `path` into [`dir`], loads it, and returns its
 /// family name and whether it is monospace.
 pub fn add_file(path: &Path, cx: &mut App) -> Result<(SharedString, bool), AddError> {
@@ -294,11 +322,12 @@ pub fn add_file(path: &Path, cx: &mut App) -> Result<(SharedString, bool), AddEr
     let dir =
         dir().ok_or_else(|| AddError::Io(std::io::Error::other("there is no data folder")))?;
     let name = path.file_name().ok_or(AddError::NotAFont)?;
-    std::fs::create_dir_all(&dir).map_err(AddError::Io)?;
-    std::fs::write(dir.join(name), &bytes).map_err(AddError::Io)?;
     cx.text_system()
-        .add_fonts(vec![bytes.into()])
+        .add_fonts(vec![bytes.clone().into()])
         .map_err(|error| AddError::Rejected(error.to_string()))?;
+    std::fs::create_dir_all(&dir).map_err(AddError::Io)?;
+    let place = place_for(&dir, Path::new(name), &family);
+    std::fs::write(place, &bytes).map_err(AddError::Io)?;
     let names = list(cx.text_system());
     let family = SharedString::from(family);
     let current = families(cx);
@@ -326,6 +355,21 @@ mod tests {
         assert_eq!(describe(sans), Some((SANS.to_owned(), false)));
         assert_eq!(describe(mono), Some((MONO.to_owned(), true)));
         assert_eq!(describe(b"not a font"), None);
+    }
+
+    #[test]
+    fn two_fonts_with_one_file_name_are_both_kept() {
+        let sans = include_bytes!("../assets/fonts/IBMPlexSans-Regular.ttf");
+        let dir = tempfile::tempdir().unwrap();
+        let name = Path::new("Regular.ttf");
+        assert_eq!(place_for(dir.path(), name, SANS), dir.path().join(name));
+        std::fs::write(dir.path().join(name), sans).unwrap();
+        // The same font again takes its own place.
+        assert_eq!(place_for(dir.path(), name, SANS), dir.path().join(name));
+        assert_eq!(
+            place_for(dir.path(), name, MONO),
+            dir.path().join("Regular-2.ttf")
+        );
     }
 
     #[test]

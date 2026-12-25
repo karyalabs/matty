@@ -790,7 +790,8 @@ impl IntegrationsView {
     }
 
     fn save(&mut self, cx: &mut Context<Self>) {
-        if self.mode != Mode::Form {
+        // The answer to a check reads as the answer to a save.
+        if self.mode != Mode::Form || self.check == Check::Checking {
             return;
         }
         if self.problems(cx) {
@@ -1790,7 +1791,7 @@ impl Render for IntegrationsView {
                 )
                 .child(
                     primary("integrations.save", t!("integrations-save"))
-                        .disabled(self.mode == Mode::Saving)
+                        .disabled(self.mode == Mode::Saving || self.check == Check::Checking)
                         .on_click(cx.listener(|this, _, _, cx| this.save(cx))),
                 ),
             Mode::Created(_) | Mode::Secret(_) | Mode::AppMade { .. } => {
@@ -1922,6 +1923,53 @@ mod tests {
                 assert_eq!(view.loaded.as_ref().unwrap().commands.len(), 1);
             })
         });
+    }
+
+    /// The answer to Validate could not be told from the answer to a save.
+    #[gpui_kit::test]
+    fn a_connection_is_not_saved_while_it_is_validated(cx: &mut gpui_kit::TestAppContext) {
+        cx.update(crate::init_for_tests);
+        let window = cx.add_window(IntegrationsView::new);
+        let changes = std::rc::Rc::new(std::cell::Cell::new(0));
+        window
+            .update(cx, |view, window, cx| {
+                let changes = changes.clone();
+                cx.subscribe_self(move |_, event: &Request, _| {
+                    if let Request::ChangeIntegration(_) = event {
+                        changes.set(changes.get() + 1);
+                    }
+                })
+                .detach();
+                view.kind = Kind::Connections;
+                view.start_form(None, window, cx);
+                for (input, text) in [
+                    (&view.name, "Tracker"),
+                    (&view.client_id, "matty"),
+                    (&view.client_secret, "secret"),
+                    (&view.token_url, "https://auth.example.com/token"),
+                    (&view.audiences, "https://tracker.example.com"),
+                ] {
+                    input.set_text(text, window, cx);
+                }
+                view.validate(cx);
+                assert!(view.check == Check::Checking);
+                view.save(cx);
+                assert!(view.mode == Mode::Form);
+            })
+            .unwrap();
+        cx.run_until_parked();
+        assert_eq!(changes.get(), 1, "only the check was asked for");
+        window
+            .update(cx, |view, _, cx| {
+                let checked = Integrations {
+                    validated: true,
+                    ..Default::default()
+                };
+                view.set(Ok(Arc::new(checked)), cx);
+                view.save(cx);
+                assert!(view.mode == Mode::Saving);
+            })
+            .unwrap();
     }
 
     /// New secret asks first: the old secret dies at once (#2145).

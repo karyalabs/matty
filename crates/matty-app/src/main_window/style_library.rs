@@ -43,6 +43,11 @@ pub(super) fn say(text: SharedString, error: bool, cx: &mut App) {
     replace_toast(id, Notice::new(text), cx);
 }
 
+/// Shows `text`, which says what failed, as a toast in Settings.
+pub(super) fn say_error(text: SharedString, cx: &mut App) {
+    say(text, true, cx);
+}
+
 /// Shows `notice` in Settings, in place of the last one with its `id`
 /// rather than stacked on it.
 fn replace_toast(id: &'static str, notice: Notice, cx: &mut App) {
@@ -358,14 +363,10 @@ pub(super) fn save_settings_file(cx: &mut App) {
 /// Asks where to keep `text`, writes it there and says how that went.
 fn save_text(suggested: &str, text: String, cx: &mut App) {
     let answer = cx.prompt_for_new_path(&start_folder(settings::get(cx)), Some(suggested));
+    let picked = crate::attachments::dialog_answer(answer, say_error, cx);
     cx.spawn(async move |cx| {
-        let path = match answer.await {
-            Ok(Ok(Some(path))) => path,
-            Ok(Err(error)) => {
-                tracing::warn!(%error, "could not open the file picker");
-                return cx.update(|cx| say(t!("notice-no-file-picker"), true, cx));
-            }
-            _ => return,
+        let Some(path) = picked.await else {
+            return;
         };
         let written = std::fs::write(&path, text);
         cx.update(|cx| match written {
