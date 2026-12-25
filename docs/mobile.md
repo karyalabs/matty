@@ -179,11 +179,11 @@ Rules:
 | Signing in with a password, a code, the server's own page or a token; staying signed in; more than one server, with what is unread on each; signing out | Choosing AD/LDAP next to email. HTTPS on Android: `rustls-platform-verifier` needs its Android setup first |
 | The user's status, availability, picture, name and job title; light or dark; changing the password; the devices they are signed in on, and signing them out | Two-step sign-in, access tokens and authorized apps |
 | Teams, sections, channels, direct messages, with unread and mention counts; opening on the team used last; favorites, muting and what a channel notifies the phone about | Words that notify in one channel |
-| Browsing, joining, creating, renaming, archiving and leaving channels, reading archived ones and bringing them back, making one private or public, their purpose, header and pinned messages; who is in one, adding and removing people; only what the user's roles allow | Channel admins; hiding reactions and new channels from those who may not add them (the server refuses it) |
+| Browsing, joining, creating, renaming, archiving and leaving channels, reading archived ones and bringing them back, making one private or public, their purpose, header and pinned messages; who is in one, adding and removing people; only what the user's roles allow | Channel admins |
 | Direct messages' last message and who is online, starting a new one | Last messages the phone has never loaded |
 | Messages as formatted blocks, the "New messages" line, older messages; who is typing | |
 | Searching channels, people, messages and files, and opening a message where it is; saved messages; a channel's files | Choosing the kind of file or who sent it, and help with terms such as `from:` |
-| Threads and following them, sending, drafts, any emoji as a reaction, saving, pinning, marking unread, editing, deleting, trying again what was not sent | |
+| Threads and following them, sending, drafts, any emoji as a reaction, saving, pinning, marking unread, reminders, editing, deleting, trying again what was not sent; only what the user's roles and the server's length limit allow | Sending later, priorities |
 | Activity: mentions of the user, by name, group or their own keywords, and followed threads with their newest reply | Older ones than the first page; words highlighted in one channel only |
 | Profile pictures, custom emoji; attaching photos and files, opening, sharing and saving them; cards from integrations | Keeping files with a draft after Matty closes; buttons on cards |
 | Previews of links and quoted messages; links to people, channels, hashtags and messages open in the app; pictures written into a message | Taking a preview off; links to other servers |
