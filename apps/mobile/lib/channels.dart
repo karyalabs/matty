@@ -695,10 +695,25 @@ class const AddPeopleScreen(final ChannelRow channel, {super.key}) extends State
 class _AddPeopleScreenState extends State<AddPeopleScreen> with Waits {
   final _chosen = <String>{};
   String _filter = '';
+  bool _adding = false;
 
-  void _add() {
-    rust.addMembers(channelId: widget.channel.id, userIds: _chosen.toList());
-    Navigator.pop(context);
+  Future<void> _add() async {
+    final core = Core.read(context);
+    final channel = widget.channel;
+    final ids = _chosen.toList();
+    final count = core.latest(channel).members + ids.length;
+    // The list of a very large channel stops short, but the count does not.
+    bool there() =>
+        core.latest(channel).members >= count ||
+        {...?core.members[channel.id]?.map((person) => person.id)}.containsAll(ids);
+    // What was wrong the last time.
+    ScaffoldMessenger.of(context).removeCurrentSnackBar();
+    unawaited(rust.addMembers(channelId: channel.id, userIds: ids));
+    setState(() => _adding = true);
+    await core.refused(() => !mounted || there(), const Duration(seconds: 30));
+    if (!mounted) return;
+    if (there()) return Navigator.pop(context);
+    setState(() => _adding = false);
   }
 
   @override
@@ -709,7 +724,7 @@ class _AddPeopleScreenState extends State<AddPeopleScreen> with Waits {
       actions: [
         BarButton(
           _chosen.isEmpty ? 'Add' : 'Add ${_chosen.length}',
-          onPressed: _chosen.isEmpty ? null : _add,
+          onPressed: _adding || _chosen.isEmpty ? null : _add,
         ),
       ],
     ),

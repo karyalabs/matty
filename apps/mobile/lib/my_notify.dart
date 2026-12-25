@@ -1,3 +1,6 @@
+import 'dart:async';
+
+import 'package:flutter/foundation.dart';
 import 'package:lucide_icons_flutter/lucide_icons.dart';
 import 'package:material_ui/material_ui.dart';
 
@@ -23,10 +26,19 @@ class _MyNotifyScreenState extends State<MyNotifyScreen> {
     super.dispose();
   }
 
-  void _add() {
-    if (_word.text.trim().isEmpty) return;
-    rust.changeMyNotify(change: .addKeywords(_word.text));
+  Future<void> _add() async {
+    final typed = _word.text;
+    if (typed.trim().isEmpty) return;
+    final core = Core.read(context);
+    final before = core.me?.notify.keywords;
+    unawaited(rust.changeMyNotify(change: .addKeywords(typed)));
     _word.clear();
+    final refused = await core.refused(
+      () => !mounted || !listEquals(core.me?.notify.keywords, before),
+      const Duration(seconds: 30),
+    );
+    // What the server did not take is there to try again.
+    if (refused && mounted && _word.text.isEmpty) _word.text = typed;
   }
 
   @override

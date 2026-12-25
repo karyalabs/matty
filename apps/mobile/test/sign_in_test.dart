@@ -1933,7 +1933,17 @@ void main() {
     await _reveal(tester, 'My first name');
     await tester.tap(find.text('My first name'));
     await _reveal(tester, 'Add a keyword');
-    await tester.enterText(find.byType(TextField), 'release notes, Deploy, on-call');
+    const words = 'release notes, Deploy, on-call';
+    await tester.enterText(find.byType(TextField), words);
+    // What the server does not take is there to try again.
+    await waitFor(tester, () => server.settings!['first_name'] == 'true');
+    server.refuses = true;
+    await tester.tap(find.byTooltip('Add keyword'));
+    await waitFor(tester, () => shows('Not now.'));
+    expect(shows(words), isTrue);
+    server.refuses = false;
+    await tester.pump(const Duration(seconds: 5));
+    await tester.pumpAndSettle();
     await tester.tap(find.byTooltip('Add keyword'));
     await waitFor(tester, () => shows('on-call'));
     await tester.tap(find.byTooltip('Remove deploy'));
@@ -2041,6 +2051,12 @@ void main() {
     await waitFor(tester, () => shows('Bea Ortiz'));
     await tester.tap(find.text('Bea Ortiz'));
     await tester.pump();
+    // Who was chosen stays when the server does not add them.
+    server.refuses = true;
+    await tester.tap(find.text('Add 1'));
+    await waitFor(tester, () => shows('Not now.'));
+    expect(shows('Add 1'), isTrue);
+    server.refuses = false;
     await tester.tap(find.text('Add 1'));
     await waitFor(tester, () => shows('Bea Ortiz') && find.text('Add 1').evaluate().isEmpty);
 

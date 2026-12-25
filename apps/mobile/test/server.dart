@@ -197,6 +197,9 @@ class FakeServer._(final HttpServer _http, final bool _log) {
   /// How often someone signed out.
   int signOuts = 0;
 
+  /// It takes no new members and no changes to Ada's settings.
+  bool refuses = false;
+
   /// The server ended every session.
   bool ended = false;
 
@@ -813,6 +816,8 @@ class FakeServer._(final HttpServer _http, final bool _log) {
       ('GET', ['groups']) => (200, groups.map(_group).toList()),
       ('GET', ['users', 'me', 'groups']) => (200, groups.take(1).map(_group).toList()),
       ('GET', ['users', 'me']) => (200, {..._user('ada'), 'notify_props': ?settings}),
+      ('PUT', ['users', 'me' || 'ada', 'patch']) ||
+      ('POST', ['channels', _, 'members']) when refuses => refused(501, 'none', 'Not now.'),
       ('PUT', ['users', 'me' || 'ada', 'patch']) => () {
         final change = body! as Map<String, Object?>;
         if (change['notify_props'] case final Map<String, Object?> chosen) {
