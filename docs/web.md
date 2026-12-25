@@ -61,6 +61,11 @@ atomics (`-Z build-std`). The page must be cross-origin isolated (the
 `Cross-Origin-Opener-Policy` and `Cross-Origin-Embedder-Policy` headers in
 `crates/matty-web/web/_headers`) for the browser to allow that memory.
 
+Browsers: Chrome and Edge 91, Firefox 89 and Safari 16.4 (March 2023) are
+the oldest that run it, because the app is built with WebAssembly SIMD, which
+makes it about half a megabyte smaller. `index.html` checks for SIMD first
+and tells an older browser to update.
+
 ## The demo workspace
 
 On demo.karyalabs.dev (any `demo.` host) and locally, with no account
