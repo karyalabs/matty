@@ -51,7 +51,9 @@ fn ticking_people_and_go_opens_their_group_message(cx: &mut gpui_kit::TestAppCon
     let mut below = seen
         .iter()
         .skip_while(|e| e.label() != Some("Search people"));
-    let sam = below.find(|e| e.label() == Some("Sam Okafor, away")).unwrap();
+    let sam = below
+        .find(|e| e.label() == Some("Sam Okafor, away"))
+        .unwrap();
     cx.mouse(sam.bounds().center(), MouseButton::Left);
     assert!(cx.has("Search people"), "the row ticked Sam");
     assert!(cx.has("Remove Lena Fischer"), "Lena shows as picked");
