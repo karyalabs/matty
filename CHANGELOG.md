@@ -9,6 +9,11 @@ Fixed, Removed.
 
 ## [Unreleased]
 
+### Added
+
+- Go places with two keys: press G, then T for Threads, D for Drafts, M for mentions, S for saved messages or U for unreads. It's off until you turn on Settings › Keyboard › Go places with G, and in a text field G is still just a letter.
+- Let urgent messages through Do not disturb and quiet hours. In **Settings › Notifications**, under Quiet time's **More options**, add words to **Let urgent messages through**: a direct message, or a message that names you, notifies anyway when it has one of them. Bots never get through and muted channels stay muted. **Why did this notify me?** says when a word was the reason.
+
 ## [1.3.0] - 2026-12-24
 
 You can drag text into the message box, and move or copy it out of messages. The picture viewer zooms smoothly, and 100% is now a picture's actual size.

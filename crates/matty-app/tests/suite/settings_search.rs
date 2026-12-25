@@ -132,7 +132,7 @@ fn choosing_what_is_chosen_changes_nothing(cx: &mut TestAppContext) {
     open_settings(cx);
     cx.click("Appearance");
     cx.click("Light");
-    cx.click("Text size 115%");
+    cx.click("115%");
     let (theme, scale) = cx.update(|_, cx| {
         let settings = SettingsStore::global(cx).read(cx).get();
         (settings.theme, settings.text_scale)

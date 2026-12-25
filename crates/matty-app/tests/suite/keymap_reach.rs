@@ -16,7 +16,7 @@ use std::rc::Rc;
 use gpui_kit::{
     KeyBinding, KeyBindingContextPredicate, KeyContext, TestAppContext, VisualTestContext,
 };
-use matty_app::actions::{self, Platform};
+use matty_app::actions::{self, Binding, KeyGroup, Platform};
 
 /// Rows that are not expected to run an action here, and why.
 const ELSEWHERE: &[(&str, &str)] = &[
@@ -127,6 +127,18 @@ fn contexts(cx: &mut VisualTestContext) -> Vec<KeyContext> {
 /// failed in a new window.
 fn reach(place: Place, cx: &mut TestAppContext) {
     common::init(cx, "1");
+    reach_rows(place, |_| true, cx);
+}
+
+/// [`reach`] for the go-to keys, turned on (#2136); there it checks, with
+/// them off, that they stay out of the way.
+fn reach_go_to(place: Place, cx: &mut TestAppContext) {
+    common::init(cx, "1");
+    cx.update(|cx| matty_app::settings::change(cx, |settings| settings.go_to_keys = true));
+    reach_rows(place, |row| row.group() == KeyGroup::GoTo, cx);
+}
+
+fn reach_rows(place: Place, only: fn(&Binding) -> bool, cx: &mut TestAppContext) {
     let platform = Platform::current();
     let ran: Rc<RefCell<Option<String>>> = Rc::default();
     let _watch = cx.update(|cx| {
@@ -137,7 +149,7 @@ fn reach(place: Place, cx: &mut TestAppContext) {
     });
     let mut dead = Vec::new();
     let mut settled = None;
-    for row in actions::bindings() {
+    for row in actions::bindings().into_iter().filter(only) {
         if ELSEWHERE.iter().any(|(label, _)| *label == row.label) {
             continue;
         }
@@ -221,6 +233,19 @@ fn every_shortcut_works_from_a_reply(cx: &mut TestAppContext) {
 #[gpui_kit::test]
 fn every_shortcut_works_from_the_sidebar(cx: &mut TestAppContext) {
     reach(Place::Sidebar, cx);
+}
+
+#[gpui_kit::test]
+fn the_go_to_keys_work_outside_text_fields_only(cx: &mut TestAppContext) {
+    for place in [
+        Place::Window,
+        Place::Sidebar,
+        Place::Composer,
+        Place::Draft,
+        Place::Reply,
+    ] {
+        reach_go_to(place, cx);
+    }
 }
 
 /// A text field that binds a window shortcut's key for its own editing

@@ -7,6 +7,7 @@
 //! - `account` finds a server and signs in to it.
 //! - `session` keeps the open workspace and turns what the sync engine
 //!   reports into rows.
+//! - `display` works out how the user wants things shown.
 //! - `interactive` keeps what integrations ask and answer.
 //! - `android` sets up HTTPS on Android.
 //! - `watch` keeps the other servers connected, for their unread counts.
@@ -16,6 +17,7 @@ mod account;
 #[cfg(target_os = "android")]
 mod android;
 pub mod api;
+mod display;
 mod interactive;
 mod rights;
 mod session;

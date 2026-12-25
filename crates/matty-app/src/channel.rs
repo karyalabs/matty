@@ -5425,7 +5425,7 @@ impl ChannelView {
             .pt(theme.space(8.))
             .pb(theme.space(4.))
             .when_some(person, |intro, person| {
-                intro.child(crate::avatars::with_picture(
+                intro.child(crate::avatars::with_large_picture(
                     Avatar::new("channel.intro.avatar")
                         .size(AvatarSize::Lg)
                         .w(scaled(&theme, 72.))

@@ -219,6 +219,8 @@ pub struct Live {
     asked_team_roles: bool,
     /// The server's name, for the terms of service.
     site_name: SharedString,
+    /// The server's `SiteURL`, for the invite links made with it.
+    site_url: Option<SharedString>,
     /// The license shows channel banners.
     channel_banners: bool,
     /// Images from outside the server, in cards and inline, shared with
@@ -236,6 +238,10 @@ pub struct Live {
     channel_names: ChannelNames,
     /// Which windows hold each channel and thread open (#222).
     views: popout::OpenViews,
+    /// The server ids of tray files that are up, by the tray's id. Every
+    /// window shares it: a draft can show in one that didn't upload its
+    /// files.
+    uploaded: Rc<RefCell<HashMap<String, String>>>,
     /// What this window has open.
     view: View,
 }
@@ -346,8 +352,7 @@ struct View {
     /// The saved, pinned or mentions listing on screen and its posts once
     /// they come (#130–#132).
     listing: Option<(Listing, Option<Arc<[ServerPost]>>)>,
-    /// The composer's files, by the tray's id: where each goes and its
-    /// server id once up.
+    /// The files this view's composers added, by the tray's id.
     uploads: HashMap<String, UploadJob>,
     copying: HashSet<String>,
     /// The open channel's bookmarks and App bindings, and this view's App
@@ -368,7 +373,6 @@ pub struct UploadJob {
     pub channel_id: String,
     pub name: String,
     pub source: UploadSource,
-    file_id: Option<String>,
     /// Waiting on this computer for the connection (#194): it goes with
     /// its post through the outbox, or uploads once back online.
     queued: Option<PathBuf>,
@@ -384,7 +388,6 @@ impl UploadJob {
             channel_id: channel_id.into(),
             name: name.into(),
             source,
-            file_id: None,
             queued: None,
         }
     }
@@ -1272,14 +1275,13 @@ fn has_role(user: &User, role: &str) -> bool {
 const RECENT_CHANNELS: usize = 16;
 
 /// The channel the window will open at launch, opened in sync before its
-/// sidebar row is known (#791): its cached posts, row and counts wait
-/// here, so the frame that draws the first sidebar draws the messages too.
+/// sidebar row is known (#791): its cached posts and row wait here, so the
+/// frame that draws the first sidebar draws the messages too.
 #[derive(Default)]
 struct Early {
     channel_id: String,
     posts: Option<Arc<[ServerPost]>>,
     channel: Option<(Arc<Channel>, Option<Arc<ChannelMember>>)>,
-    stats: Option<Arc<ChannelStats>>,
 }
 
 impl Live {
@@ -1389,6 +1391,7 @@ impl Live {
                 team_roles: None,
                 asked_team_roles: false,
                 site_name: SharedString::default(),
+                site_url: None,
                 channel_banners: false,
                 remote_images,
                 full_images: HashMap::new(),
@@ -1399,6 +1402,7 @@ impl Live {
                 channel_names: ChannelNames::default(),
                 my_groups: Vec::new(),
                 views: popout::OpenViews::default(),
+                uploaded: Rc::default(),
                 view: View::default(),
             },
             changes,
@@ -1515,36 +1519,29 @@ impl Live {
 
     /// The server ids of tray files that are up, for a draft (#114).
     pub fn file_ids(&self, ids: &[SharedString]) -> Vec<String> {
+        let uploaded = self.uploaded.borrow();
         ids.iter()
-            .filter_map(|id| self.view.uploads.get(id.as_ref())?.file_id.clone())
+            .filter_map(|id| uploaded.get(id.as_ref()).cloned())
             .collect()
     }
 
     /// A file a stored draft carries, as a finished tray upload whose id is
     /// its file id, so a send or a later save finds it again.
-    pub fn draft_upload(&mut self, channel_id: &str, file_id: &str) -> Upload {
+    pub fn draft_upload(&self, file_id: &str) -> Upload {
+        let mut uploaded = self.uploaded.borrow_mut();
         let name = self
             .view
             .uploads
-            .values()
-            .find(|job| job.file_id.as_deref() == Some(file_id))
-            .map(|job| job.name.clone())
+            .iter()
+            .find(|(id, _)| uploaded.get(*id).is_some_and(|up| up == file_id))
+            .map(|(_, job)| job.name.clone())
             .or_else(|| self.file_name(file_id))
             .unwrap_or_else(|| "Attachment".to_owned());
         let source = match self.thumbnails.get(file_id) {
             Some(image) => UploadSource::Image(image.clone()),
             None => UploadSource::Path(PathBuf::new()),
         };
-        self.view
-            .uploads
-            .entry(file_id.to_owned())
-            .or_insert(UploadJob {
-                channel_id: channel_id.to_owned(),
-                name: name.clone(),
-                source: source.clone(),
-                file_id: Some(file_id.to_owned()),
-                queued: None,
-            });
+        uploaded.insert(file_id.to_owned(), file_id.to_owned());
         Upload {
             id: file_id.to_owned().into(),
             name: name.into(),
@@ -1572,11 +1569,11 @@ impl Live {
 
     /// Scheduling needs server file IDs. A regular post can also queue local files.
     pub(crate) fn can_take_files(&self, ids: &[SharedString], scheduling: bool) -> bool {
+        let uploaded = self.uploaded.borrow();
         ids.iter().all(|id| {
-            self.view
-                .uploads
-                .get(id.as_ref())
-                .is_some_and(|job| job.file_id.is_some() || (!scheduling && job.queued.is_some()))
+            let job = self.view.uploads.get(id.as_ref());
+            uploaded.contains_key(id.as_ref())
+                || (!scheduling && job.is_some_and(|job| job.queued.is_some()))
         })
     }
 
@@ -1586,14 +1583,13 @@ impl Live {
     pub fn take_files(&mut self, ids: &[SharedString]) -> (Vec<String>, Vec<PathBuf>) {
         let mut file_ids = Vec::new();
         let mut local = Vec::new();
-        for job in ids
-            .iter()
-            .filter_map(|id| self.view.uploads.remove(id.as_ref()))
-        {
-            match (job.file_id, job.queued) {
-                (Some(file_id), _) => file_ids.push(file_id),
-                (None, Some(path)) => local.push(path),
-                (None, None) => {}
+        let uploaded = self.uploaded.borrow();
+        for id in ids {
+            let job = self.view.uploads.remove(id.as_ref());
+            if let Some(file_id) = uploaded.get(id.as_ref()) {
+                file_ids.push(file_id.clone());
+            } else if let Some(path) = job.and_then(|job| job.queued) {
+                local.push(path);
             }
         }
         (file_ids, local)
@@ -1708,9 +1704,6 @@ impl Live {
                 self.view.channel = Some(channel);
                 self.view.member = member;
             }
-            if early.stats.is_some() {
-                self.view.stats = early.stats;
-            }
         }
         self.view.open = Some(row);
         let model = self.channel_model().expect("a channel is open");
@@ -1777,9 +1770,6 @@ impl Live {
             }
             ChangeSet::Channel { channel, member } if channel.id == early.channel_id => {
                 early.channel = Some((channel.clone(), member.clone()));
-            }
-            ChangeSet::Stats(stats) if stats.channel_id == early.channel_id => {
-                early.stats = Some(stats.clone());
             }
             _ => return false,
         }
@@ -4887,11 +4877,13 @@ impl Live {
                 update.avatars = self.remote_images.missing(url);
             }
             ChangeSet::Upload { upload_id, state } => {
-                if let Some(job) = self.view.uploads.get_mut(upload_id) {
+                if self.view.uploads.contains_key(upload_id) {
                     let status = match state {
                         UploadState::Sending(fraction) => AttachmentStatus::Uploading(*fraction),
                         UploadState::Done { file_id } => {
-                            job.file_id = Some(file_id.clone());
+                            self.uploaded
+                                .borrow_mut()
+                                .insert(upload_id.clone(), file_id.clone());
                             AttachmentStatus::Ready
                         }
                         UploadState::Failed(error) => {
@@ -5227,23 +5219,22 @@ impl Live {
             } if self.is_open(channel_id) => {
                 update.history = Some((*at_start, *at_end, *failed));
             }
-            ChangeSet::Stats(stats) if self.is_open(&stats.channel_id) => {
-                self.known_stats
-                    .insert(stats.channel_id.clone(), stats.clone());
-                self.view.stats = Some(stats.clone());
-                update.details = self.shown_details();
-                // Someone joined or left: a loaded member list follows.
-                if self.view.members.as_ref().is_some_and(|members| {
-                    i64::try_from(members.user_ids.len()).ok() != Some(stats.member_count)
-                }) {
-                    self.load_members(&stats.channel_id);
-                }
-            }
-            // Asked for with a thread opened from another channel, whose
-            // reply box says when guests read it (#1812).
+            // The open channel's, or asked for with a thread opened from
+            // another channel, whose reply box says when guests read it
+            // (#1812).
             ChangeSet::Stats(stats) => {
                 self.known_stats
                     .insert(stats.channel_id.clone(), stats.clone());
+                if self.is_open(&stats.channel_id) {
+                    self.view.stats = Some(stats.clone());
+                    update.details = self.shown_details();
+                    // Someone joined or left: a loaded member list follows.
+                    if self.view.members.as_ref().is_some_and(|members| {
+                        i64::try_from(members.user_ids.len()).ok() != Some(stats.member_count)
+                    }) {
+                        self.load_members(&stats.channel_id);
+                    }
+                }
                 update.thread = self
                     .thread_model()
                     .filter(|thread| thread.channel_id.as_ref() == stats.channel_id);
@@ -5656,6 +5647,7 @@ impl Live {
                     .clone()
                     .unwrap_or_else(|| "Mattermost".to_owned())
                     .into();
+                self.site_url = capabilities.site_url.clone().map(Into::into);
                 // The official client checks on every start; so does this,
                 // and again whenever the config comes back.
                 if let Some(re_acceptance_days) = capabilities.custom_terms {
@@ -5905,6 +5897,11 @@ impl Live {
     /// The server's address without a slash at its end.
     fn server_url(&self) -> &str {
         self.server.trim_end_matches('/')
+    }
+
+    /// The address the admin set, which may not be the one signed in to.
+    pub fn site_url(&self) -> Option<SharedString> {
+        self.site_url.clone()
     }
 
     /// The link to a channel, as the webapp's "Copy Link" gives it (#754):
@@ -9219,6 +9216,31 @@ pub(crate) mod tests {
         assert_eq!(model.posts.len(), 1);
     }
 
+    /// The question before a reply guests would read needs their count,
+    /// whether it came at launch, before the thread or after it.
+    #[test]
+    fn a_thread_knows_its_guests_whenever_their_count_came() {
+        let stats = ChangeSet::Stats(Arc::new(ChannelStats {
+            channel_id: "c1".into(),
+            guest_count: 2,
+            ..ChannelStats::default()
+        }));
+        let thread = change::thread("root", vec![written("root", "c1", "ada", "Plan?")]);
+        let guests = |update: Update| update.thread.map(|thread| thread.guests);
+
+        let mut at_launch = live();
+        at_launch.open_early("c1".into());
+        at_launch.apply(&stats);
+        at_launch.open_thread("root");
+        assert_eq!(guests(at_launch.apply(&thread)), Some(2));
+
+        let mut after = live();
+        after.open(ChannelRow::new("c1", "town", ChannelKind::Public));
+        after.open_thread("root");
+        assert_eq!(guests(after.apply(&thread)), Some(0));
+        assert_eq!(guests(after.apply(&stats)), Some(2));
+    }
+
     #[test]
     fn opening_another_channel_than_the_launch_one_drops_it() {
         let mut live = live();
@@ -10267,7 +10289,7 @@ pub(crate) mod tests {
         assert_eq!(key, crate::composer_draft::DraftKey::thread("c1", "r1"));
         assert_eq!(stored.unwrap().message, "later");
         // Its file comes back as a finished upload a send can carry.
-        let upload = live.draft_upload("c1", "f1");
+        let upload = live.draft_upload("f1");
         assert!(upload.is_ready());
         assert_eq!(live.file_ids(std::slice::from_ref(&upload.id)), ["f1"]);
         assert_eq!(live.take_files(&[upload.id]).0, ["f1"]);
