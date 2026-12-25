@@ -3,6 +3,7 @@ import 'dart:async';
 import 'package:lucide_icons_flutter/lucide_icons.dart';
 import 'package:material_ui/material_ui.dart';
 
+import 'banner.dart';
 import 'bookmarks.dart';
 import 'channel_notify.dart';
 import 'conversation.dart';
@@ -506,6 +507,16 @@ class const ChannelDetails(final ChannelRow channel, {super.key}) extends Statel
               count: row.members,
               onTap: () => _openMembers(context, row),
             ),
+          if (about?.bannerSettings case final banner?)
+            _More(
+              icon: LucideIcons.flag,
+              title: 'Channel banner',
+              about: banner.enabled ? 'On' : 'Off',
+              onTap: () => Navigator.push(
+                context,
+                MaterialPageRoute<void>(builder: (_) => EditBannerScreen(row.id, banner)),
+              ),
+            ),
           if (about?.canConvert ?? false)
             _More(
               icon: row.kind == .private ? LucideIcons.hash : LucideIcons.lock,
@@ -677,6 +688,166 @@ class _EditChannelScreenState extends State<EditChannelScreen> with ForAccount {
         LabeledField(label: 'Header (optional)', controller: _header, long: true),
       ],
     ),
+  );
+}
+
+/// Changes the line at a channel's top.
+class const EditBannerScreen(final String channelId, final BannerSettings saved, {super.key})
+    extends StatefulWidget {
+  @override
+  State<EditBannerScreen> createState() => _EditBannerScreenState();
+}
+
+class _EditBannerScreenState extends State<EditBannerScreen> with ForAccount {
+  static const _colors = [
+    ('Gray', 0xdddddd),
+    ('Red', 0xd24b4e),
+    ('Orange', 0xec8832),
+    ('Yellow', 0xffbc1f),
+    ('Green', 0x3db887),
+    ('Blue', 0x1c58d9),
+  ];
+
+  late final _text = TextEditingController(text: widget.saved.text);
+  late bool _enabled = widget.saved.enabled;
+  late int _color = widget.saved.color;
+  late final StreamSubscription<String> _failures;
+  bool _saving = false;
+
+  bool _isSaved(MattyCore core) =>
+      core.about[widget.channelId]?.bannerSettings ==
+      BannerSettings(enabled: _enabled, text: _text.text.trim(), color: _color);
+
+  @override
+  void initState() {
+    super.initState();
+    final core = Core.read(context);
+    _failures = core.failures.stream.listen((_) {
+      setState(() => _saving = false);
+      core.look();
+    });
+  }
+
+  @override
+  void dispose() {
+    _failures.cancel();
+    _text.dispose();
+    super.dispose();
+  }
+
+  Future<void> _save() async {
+    final core = Core.read(context);
+    // What was wrong the last time.
+    ScaffoldMessenger.of(context).removeCurrentSnackBar();
+    if (!_isSaved(core)) {
+      if (!mayGo('Change it again.')) return;
+      rust.changeBanner(
+        account: account,
+        channelId: widget.channelId,
+        banner: BannerSettings(enabled: _enabled, text: _text.text, color: _color),
+      );
+      setState(() => _saving = true);
+      await core.until(() => !mounted || !_saving || _isSaved(core), const Duration(seconds: 30));
+      if (!mounted) return;
+      if (!_saving || !_isSaved(core)) {
+        setState(() => _saving = false);
+        return;
+      }
+    }
+    Navigator.pop(context);
+  }
+
+  @override
+  Widget build(BuildContext context) => ListenableBuilder(
+    listenable: _text,
+    builder: (context, _) {
+      final written = _text.text.trim();
+      final colors = ColorScheme.of(context);
+      return Screen(
+        appBar: AppBar(
+          titleSpacing: 0,
+          title: const Text('Channel banner'),
+          bottom: const BarLine(),
+          actions: [
+            BarButton(
+              'Save',
+              onPressed: _saving || (_enabled && written.isEmpty) || written.length > 1024
+                  ? null
+                  : _save,
+            ),
+          ],
+        ),
+        body: ListView(
+          keyboardDismissBehavior: .onDrag,
+          children: [
+            Setting(
+              title: 'Show a banner',
+              about: 'A line at the top of the channel, for everyone in it.',
+              value: _enabled,
+              onChanged: (on) => setState(() => _enabled = on),
+            ),
+            Padding(
+              padding: const .all(16),
+              child: LabeledField(
+                label: 'Text',
+                controller: _text,
+                long: true,
+                problem: written.length > 1024 ? 'Use at most 1024 characters.' : null,
+              ),
+            ),
+            Padding(
+              padding: const .fromLTRB(16, 0, 16, 8),
+              child: Text('Color', style: TextTheme.of(context).labelLarge),
+            ),
+            Padding(
+              padding: const .symmetric(horizontal: 12),
+              child: Wrap(
+                children: [
+                  for (final (name, color) in [
+                    ..._colors,
+                    // One picked on a computer.
+                    if (!_colors.any((known) => known.$2 == widget.saved.color))
+                      ('The color now', widget.saved.color),
+                  ])
+                    Semantics(
+                      button: true,
+                      selected: color == _color,
+                      label: name,
+                      child: InkResponse(
+                        onTap: () => setState(() => _color = color),
+                        child: Container(
+                          width: 32,
+                          height: 32,
+                          margin: const .all(8),
+                          foregroundDecoration: ShapeDecoration(
+                            shape: CircleBorder(
+                              side: color == _color
+                                  ? BorderSide(color: colors.primary, width: 3)
+                                  : BorderSide(color: colors.outlineVariant),
+                            ),
+                          ),
+                          decoration: ShapeDecoration(
+                            shape: const CircleBorder(),
+                            color: Color(0xff000000 | color),
+                          ),
+                        ),
+                      ),
+                    ),
+                ],
+              ),
+            ),
+            if (written.isNotEmpty)
+              if (rust.bannerPreview(text: written, color: _color) case final note?) ...[
+                Padding(
+                  padding: const .fromLTRB(16, 16, 16, 8),
+                  child: Text('Preview', style: TextTheme.of(context).labelLarge),
+                ),
+                BannerLine(note),
+              ],
+          ],
+        ),
+      );
+    },
   );
 }
 

@@ -574,7 +574,13 @@ machine falls back to Plex, and Settings says so.
   file; clicking a thumbnail opens gpuicn's `lightbox` over the window
   with that post's images only, "1 of 2", the file name and "Author ·
   time" as the caption, zoom, arrows and ←/→, an Open (download) action
-  before Close, and Escape returning focus. The thread pane and the Saved,
+  before Close, and Escape returning focus. A PDF's card opens it over the
+  window the same way (`pdf_viewer.rs`), with a Download button of its own
+  on the card: the lightbox's bar and dark around Blood PDF's pages, which
+  open at the window's width or 125%, whichever is less, with Find, zoom
+  and a list of the pages and the outline. It is only read: form fields
+  take nothing. One that can't show says why and offers Download. The
+  thread pane and the Saved,
   Pinned, Mentions and Search listings show the same chips and lightbox.
 - **Editing in place** (PLAN §4.3 edit): Edit in a post's menu, or Up in
   an empty composer for the last own post, swaps the post body for an

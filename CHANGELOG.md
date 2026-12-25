@@ -9,12 +9,13 @@ Fixed, Removed.
 
 ## [Unreleased]
 
-## [1.3.3] - 2026-12-25
+## [1.4.0] - 2026-12-26
 
-GIFs and pictures show much sooner, a damaged GIF no longer keeps a processor core busy, and screen readers get the whole window again. Matty also comes back faster and more reliably after a dropped connection.
+PDF attachments open inside Matty on macOS, Windows and Linux. GIFs and pictures show much sooner, a damaged GIF no longer keeps a processor core busy, and screen readers get the whole window again. Matty also comes back faster and more reliably after a dropped connection.
 
 ### Added
 
+- PDF attachments open inside Matty on macOS, Windows and Linux. Click a PDF to scroll through its pages, zoom, search with Ctrl+F or Cmd+F, follow its links and copy its text. A list beside the pages shows small pictures of them and the outline. **Download** is still one click away on the file and in the viewer. On the web, PDFs open as before. Thanks to Francis Lavoie, whose own viewer this builds on.
 - More links to your server open in Matty: a group message, a team's home or Threads page, the server's own page, and the link in a notification email. Links in a preview card or on a profile open here too, as they do in a message.
 - Matty can be built to take web links from other apps on macOS, so that a link to your server clicked in Mail opens in Matty and every other link goes on to the browser you pick. The downloads don't have this turned on; `docs/DESIGN.md` says how to build it (#2458).
 
@@ -1564,8 +1565,8 @@ karyalabs organization.
 The beta 3 review fixes (#612). Earlier betas: see the
 [GitHub releases](https://github.com/karyalabs/matty/releases).
 
-[Unreleased]: https://github.com/karyalabs/matty/compare/v1.3.3...HEAD
-[1.3.3]: https://github.com/karyalabs/matty/releases/tag/v1.3.3
+[Unreleased]: https://github.com/karyalabs/matty/compare/v1.4.0...HEAD
+[1.4.0]: https://github.com/karyalabs/matty/releases/tag/v1.4.0
 [1.3.2]: https://github.com/karyalabs/matty/releases/tag/v1.3.2
 [1.3.1]: https://github.com/karyalabs/matty/releases/tag/v1.3.1
 [1.3.0]: https://github.com/karyalabs/matty/releases/tag/v1.3.0

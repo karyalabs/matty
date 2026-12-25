@@ -1110,6 +1110,44 @@ fn server_bindings() -> [Binding; 9] {
     ]
 }
 
+/// The keys that move through an open PDF. Like a list's or a text field's
+/// they belong to the control, so they stay out of [`bindings`]; finding,
+/// zooming and going back are the window's own shortcuts, which the viewer
+/// answers. Bound after those, so that they win while the pages have the
+/// focus.
+#[cfg(pdf)]
+fn pdf_bindings() -> Vec<KeyBinding> {
+    use blood_pdf_gpui::actions::*;
+    /// The pages, not the boxes over them, which take letters.
+    const PAGES: Option<&str> = Some("PdfPages");
+    let command = |mac, other| match Platform::current() {
+        Platform::MacOs => mac,
+        Platform::Other => other,
+    };
+    vec![
+        KeyBinding::new("up", LineUp, PAGES),
+        KeyBinding::new("down", LineDown, PAGES),
+        KeyBinding::new("left", LineLeft, PAGES),
+        KeyBinding::new("right", LineRight, PAGES),
+        KeyBinding::new("pageup", ScreenUp, PAGES),
+        KeyBinding::new("pagedown", ScreenDown, PAGES),
+        KeyBinding::new("shift-space", ScreenUp, PAGES),
+        KeyBinding::new("space", ScreenDown, PAGES),
+        KeyBinding::new("home", FirstPage, PAGES),
+        KeyBinding::new("end", LastPage, PAGES),
+        // From link to link, and into one.
+        KeyBinding::new("tab", NextField, PAGES),
+        KeyBinding::new("shift-tab", PreviousField, PAGES),
+        KeyBinding::new("enter", LeaveField, PAGES),
+        KeyBinding::new(command("cmd-c", "ctrl-c"), Copy, PAGES),
+        KeyBinding::new(command("cmd-a", "ctrl-a"), SelectAll, PAGES),
+        KeyBinding::new(command("cmd-g", "ctrl-g"), FindNext, PAGES),
+        KeyBinding::new(command("cmd-shift-g", "ctrl-shift-g"), FindPrevious, PAGES),
+        // Drops the selection; without one it goes on and closes the viewer.
+        KeyBinding::new("escape", Dismiss, PAGES),
+    ]
+}
+
 /// A window row's context as a predicate that matches at the depth of the
 /// focused element, not of the window: `MainWindow && !Input` becomes
 /// `!Input && (MainWindow > !Nowhere)`. The `!Input` stays outside the
@@ -1274,6 +1312,8 @@ pub fn bind(cx: &mut App) {
         }
     }
     cx.bind_keys(keymap);
+    #[cfg(pdf)]
+    cx.bind_keys(pdf_bindings());
 
     // Cmd/Ctrl+F finds a setting.
     let find = if platform == Platform::MacOs {
