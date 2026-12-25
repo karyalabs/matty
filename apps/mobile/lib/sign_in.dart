@@ -6,6 +6,7 @@ import 'package:lucide_icons_flutter/lucide_icons.dart';
 import 'package:material_ui/material_ui.dart';
 import 'package:url_launcher/url_launcher.dart';
 
+import 'accounts.dart';
 import 'core.dart';
 import 'form.dart';
 import 'parts.dart';
@@ -14,14 +15,16 @@ import 'src/rust/api/account.dart' as rust;
 void _push(BuildContext context, Widget screen) =>
     Navigator.push(context, MaterialPageRoute<void>(builder: (_) => screen));
 
-/// Asks for the server's address, the first thing anyone sees.
-class const ServerScreen({super.key}) extends StatefulWidget {
+/// Asks for the server's address, the first thing anyone sees. [again] is the
+/// account whose session ended. When [adding], another account stays open.
+class const ServerScreen({super.key, final SavedAccount? again, final bool adding = false})
+    extends StatefulWidget {
   @override
   State<ServerScreen> createState() => _ServerScreenState();
 }
 
 class _ServerScreenState extends State<ServerScreen> with _Asks {
-  final _address = TextEditingController();
+  late final _address = TextEditingController(text: widget.again?.info.address);
 
   @override
   void dispose() {
@@ -41,29 +44,38 @@ class _ServerScreenState extends State<ServerScreen> with _Asks {
   });
 
   @override
-  Widget build(BuildContext context) => _Form(
-    title: 'Connect to Mattermost',
-    note: Core.of(context).expired
-        ? 'Your session ended. Sign in again to go on.'
-        : 'Enter the address your team uses in a browser.',
-    children: [
-      LabeledField(
-        label: 'Server address',
-        hint: 'chat.example.com',
-        controller: _address,
-        problem: problem,
-        keyboard: .url,
-        autofill: const [AutofillHints.url],
-        action: .go,
-        onSubmitted: _continue,
-      ),
-      MainButton('Continue', busy: busy, onPressed: _continue),
-      TextButton(
-        onPressed: busy ? null : Core.read(context).openDemo,
-        child: const Text('Try the demo'),
-      ),
-    ],
-  );
+  Widget build(BuildContext context) {
+    final core = Core.of(context);
+    return _Form(
+      title: widget.adding && widget.again == null ? 'Add a server' : 'Connect to Mattermost',
+      note: widget.again == null
+          ? 'Enter the address your team uses in a browser.'
+          : 'Your session ended. Sign in again to go on.',
+      children: [
+        LabeledField(
+          label: 'Server address',
+          hint: 'chat.example.com',
+          controller: _address,
+          problem: problem,
+          keyboard: .url,
+          autofill: const [AutofillHints.url],
+          action: .go,
+          onSubmitted: _continue,
+        ),
+        MainButton('Continue', busy: busy, onPressed: _continue),
+        if (!widget.adding)
+          if (core.accounts.all.isEmpty)
+            TextButton(onPressed: busy ? null : core.openDemo, child: const Text('Try the demo'))
+          else
+            for (final account in core.accounts.all)
+              if (!account.expired)
+                TextButton(
+                  onPressed: busy ? null : () => core.show(account),
+                  child: Text('Go to ${account.info.host}'),
+                ),
+      ],
+    );
+  }
 }
 
 /// The ways one server lets people sign in.
@@ -92,7 +104,7 @@ class _SignInScreenState extends State<SignInScreen> with _Asks {
 
   Future<void> _withPassword() async {
     if (_login.text.trim().isEmpty || _password.text.isEmpty) {
-      setState(() => problem = 'Enter your ${_server.loginLabel} and password.');
+      setState(() => problem = 'Fill in both to sign in.');
       return;
     }
     await _take(() => _signIn(''));

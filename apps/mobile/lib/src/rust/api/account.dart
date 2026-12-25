@@ -11,7 +11,7 @@ import 'package:freezed_annotation/freezed_annotation.dart' hide protected;
 import 'rows.dart';
 part 'account.freezed.dart';
 
-// These function are ignored because they are on traits that is not defined in current crate (put an empty `#[frb]` on it to unignore): `clone`, `clone`, `clone`, `clone`, `clone`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`
+// These function are ignored because they are on traits that is not defined in current crate (put an empty `#[frb]` on it to unignore): `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`
 
 /// Finds the server at an address as someone typed it.
 Future<ServerAnswer> checkServer({required String address}) =>
@@ -55,6 +55,34 @@ Future<SignInAnswer> finishBrowser({
   opened: opened,
 );
 
+/// What `sign_in` answered, read. Null when it cannot be read.
+AccountInfo? accountInfo({required String account}) =>
+    RustLib.instance.api.crateApiAccountAccountInfo(account: account);
+
+/// Ends the session of an account that is not open, and deletes what the phone
+/// has of it. A server that does not answer is left to end it by itself.
+Future<void> leaveAccount({
+  required String account,
+  required String files,
+  required String cache,
+}) => RustLib.instance.api.crateApiAccountLeaveAccount(
+  account: account,
+  files: files,
+  cache: cache,
+);
+
+/// Deletes what the phone has of the account with this `key`. False when some
+/// of it is still there.
+Future<bool> forgetAccount({
+  required String key,
+  required String files,
+  required String cache,
+}) => RustLib.instance.api.crateApiAccountForgetAccount(
+  key: key,
+  files: files,
+  cache: cache,
+);
+
 /// Opens an account someone signed in to. What the phone has of it shows at
 /// once, then what the server says. `files` and `cache` are the app's folders
 /// for its data and for what it can load again. The stream ends when the
@@ -78,6 +106,42 @@ Future<void> signOut() => RustLib.instance.api.crateApiAccountSignOut();
 
 /// The app is on screen again after a while: connects at once.
 Future<void> resumed() => RustLib.instance.api.crateApiAccountResumed();
+
+/// An account someone signed in to, as a list of them shows it.
+class AccountInfo {
+  /// What tells it from the others: its server and its user.
+  final String key;
+
+  /// The server's address as someone types it.
+  final String address;
+
+  /// The same without `http://`.
+  final String host;
+
+  /// The user's name.
+  final String name;
+
+  const AccountInfo({
+    required this.key,
+    required this.address,
+    required this.host,
+    required this.name,
+  });
+
+  @override
+  int get hashCode =>
+      key.hashCode ^ address.hashCode ^ host.hashCode ^ name.hashCode;
+
+  @override
+  bool operator ==(Object other) =>
+      identical(this, other) ||
+      other is AccountInfo &&
+          runtimeType == other.runtimeType &&
+          key == other.key &&
+          address == other.address &&
+          host == other.host &&
+          name == other.name;
+}
 
 /// A way to sign in on a web page.
 class BrowserChoice {

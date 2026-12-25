@@ -93,12 +93,7 @@ pub fn open_account(
     let account: Account = serde_json::from_str(account).map_err(|error| error.to_string())?;
     let client = Client::new(&account.server).map_err(|error| error.to_string())?;
     let key = matty_sync::account_key(client.base_url(), &account.user_id);
-    let files = Files {
-        database: Path::new(files)
-            .join("accounts")
-            .join(format!("{key}.sqlite")),
-        media: Path::new(cache).join("media").join(key),
-    };
+    let files = Files::new(&key, files, cache);
     let sync = matty_sync::spawn_at(files.database.clone(), Some(files.media.clone()))
         .map_err(|error| error.to_string())?;
     let me = Me {
@@ -128,9 +123,27 @@ pub fn current() -> Option<Arc<Session>> {
 }
 
 /// Where an account is kept on the phone.
-struct Files {
+pub struct Files {
     database: PathBuf,
     media: PathBuf,
+}
+
+impl Files {
+    /// Those of the account called `key`, in the app's folders for its data
+    /// and for what it can load again.
+    pub fn new(key: &str, files: &str, cache: &str) -> Self {
+        Self {
+            database: Path::new(files)
+                .join("accounts")
+                .join(format!("{key}.sqlite")),
+            media: Path::new(cache).join("media").join(key),
+        }
+    }
+
+    /// Deletes them. Whether all are gone.
+    pub fn forget(&self) -> bool {
+        matty_sync::forget_account(&self.database, Some(&self.media)).is_ok()
+    }
 }
 
 fn open(
@@ -235,7 +248,7 @@ fn open(
                         // The app deletes what this could not the next time it
                         // starts.
                         if let Some(files) = files.as_ref().filter(|_| !expired) {
-                            let _ = matty_sync::forget_account(&files.database, Some(&files.media));
+                            files.forget();
                         }
                         emit(CoreEvent::SignedOut { expired });
                         return;

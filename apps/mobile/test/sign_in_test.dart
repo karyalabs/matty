@@ -93,6 +93,8 @@ void main() {
     await start(tester);
     await waitFor(tester, () => shows('Town Square'));
 
+    final kept = (await const FlutterSecureStorage().read(key: 'accounts'))!;
+    final key = core.accounts.current!.key;
     await tester.tap(find.text('You'));
     await tester.pumpAndSettle();
     expect(find.text('Ada Lovelace'), findsOneWidget);
@@ -108,21 +110,22 @@ void main() {
     // The app closed before signing out was done, and the keychain kept the
     // session.
     core.dispose();
-    await tester.runAsync(
-      () => File('${folder.path}/accounts/left.sqlite').create(recursive: true),
-    );
-    FlutterSecureStorage.setMockInitialValues({'account': '{}'});
+    await tester.runAsync(() async {
+      await File('${folder.path}/accounts/$key.sqlite').create(recursive: true);
+      await File('${folder.path}/left/$key').create(recursive: true);
+    });
+    FlutterSecureStorage.setMockInitialValues({'accounts': kept});
     await start(tester);
     expect(find.byType(ServerScreen), findsOneWidget);
-    expect(Directory('${folder.path}/accounts').existsSync(), isFalse);
+    expect(Directory('${folder.path}/accounts').listSync(), isEmpty);
+    expect(Directory('${folder.path}/left').listSync(), isEmpty);
+    expect(await const FlutterSecureStorage().read(key: 'accounts'), isNot(contains('secret')));
 
     // Nor does a session that makes no sense.
     core.dispose();
-    await tester.runAsync(() async {
-      await File('${folder.path}/signed-out').delete();
-      await Directory('${folder.path}/accounts').create();
+    FlutterSecureStorage.setMockInitialValues({
+      'accounts': '{"open":"x","accounts":[{"account":"{}","team":"","expired":false}]}',
     });
-    FlutterSecureStorage.setMockInitialValues({'account': '{}'});
     await start(tester);
     await waitFor(tester, () => find.byType(ServerScreen).evaluate().isNotEmpty);
 
@@ -339,6 +342,91 @@ void main() {
     await waitFor(tester, () => find.byType(Conversation).evaluate().isNotEmpty);
     expect(shows('Thread'), isTrue);
     expect(find.textContaining('What it will cost.', findRichText: true), findsOneWidget);
+    core.dispose();
+  });
+
+  testWidgets('someone uses two servers', (tester) async {
+    await begin(tester);
+    await findServer(tester);
+    await signIn(tester, 'ada', 'right');
+    await waitFor(tester, () => shows('Town Square') && core.loaded);
+    final first = server;
+    final firstHost = core.me!.server;
+    server = (await tester.runAsync(FakeServer.start))!..hasLab = true;
+    addTearDown(first.stop);
+
+    // The first stays open until there is a second.
+    await tester.tap(find.text('You'));
+    await tester.pumpAndSettle();
+    await tester.tap(find.text('Server'));
+    await tester.pumpAndSettle();
+    await tester.tap(find.text('Add a server'));
+    await tester.pumpAndSettle();
+    expect(find.text('Try the demo'), findsNothing);
+    await findServer(tester);
+    await signIn(tester, 'ada', 'right');
+    await waitFor(tester, () => find.byType(SignInScreen).evaluate().isEmpty && core.loaded);
+    final secondHost = core.me!.server;
+    expect(secondHost, isNot(firstHost));
+    expect(core.accounts.all, hasLength(2));
+    expect(shows('Town Square'), isTrue, reason: 'it opens on Home');
+
+    // Each keeps the team that was open.
+    core.showTeam('lab');
+    await waitFor(tester, () => shows('Bench'));
+    await tester.tap(find.byType(TeamTitle));
+    await tester.pumpAndSettle();
+    await tester.tap(find.text(firstHost));
+    await waitFor(tester, () => core.me?.server == firstHost && shows('Town Square'));
+    await tester.tap(find.byType(TeamTitle));
+    await tester.pumpAndSettle();
+    await tester.tap(find.text(secondHost));
+    await waitFor(tester, () => core.me?.server == secondHost && shows('Bench'));
+
+    // The one shown opens again.
+    core.dispose();
+    await start(tester);
+    await waitFor(tester, () => shows('Bench'));
+
+    // A session that ends does not shut the user out of the other server.
+    core.dispose();
+    server.ended = true;
+    await start(tester);
+    await waitFor(tester, () => shows('Your session ended. Sign in again to go on.'));
+    expect(find.widgetWithText(TextField, server.address), findsOneWidget);
+    await tester.tap(find.text('Go to $firstHost'));
+    await waitFor(tester, () => core.me?.server == firstHost && shows('Town Square'));
+    await tester.tap(find.text('You'));
+    await tester.pumpAndSettle();
+    await tester.tap(find.text('Server'));
+    await tester.pumpAndSettle();
+    expect(find.text('Sign in again'), findsOneWidget);
+    final files = Directory('${folder.path}/accounts');
+    final second = core.accounts.all.last.key;
+    expect(files.listSync().where((file) => file.path.contains(second)), isNotEmpty);
+    await tester.tap(find.byTooltip('Sign out of $secondHost'));
+    await tester.pumpAndSettle();
+    await tester.tap(find.text('Sign out'));
+    await waitFor(tester, () => !shows(secondHost));
+    await waitFor(
+      tester,
+      () => files.listSync().where((file) => file.path.contains(second)).isEmpty,
+    );
+
+    // Signing out of the one shown opens the next.
+    server.ended = false;
+    await tester.tap(find.text('Add a server'));
+    await tester.pumpAndSettle();
+    await findServer(tester);
+    await signIn(tester, 'ada', 'right');
+    await waitFor(tester, () => core.me?.server == secondHost && core.loaded);
+    await tester.tap(find.text('You'));
+    await tester.pumpAndSettle();
+    await tester.tap(find.text('Sign out'));
+    await tester.pumpAndSettle();
+    await tester.tap(find.text('Sign out').last);
+    await waitFor(tester, () => core.me?.server == firstHost && shows('Town Square'));
+    expect(core.accounts.all, hasLength(1));
     core.dispose();
   });
 

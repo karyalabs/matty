@@ -9,6 +9,7 @@ import 'core.dart';
 import 'dates.dart';
 import 'lists.dart';
 import 'parts.dart';
+import 'servers.dart';
 import 'src/rust/api/rows.dart';
 import 'you.dart';
 
@@ -269,6 +270,8 @@ class const TeamTitle({super.key}) extends StatelessWidget {
     final colors = ColorScheme.of(context);
     final team = core.teams.where((team) => team.id == core.teamId).firstOrNull;
     if (team == null) return const SizedBox.shrink();
+    final servers = core.accounts.all.where((account) => account != core.accounts.current);
+    final hasMenu = core.teams.length > 1 || servers.isNotEmpty;
     final title = Row(
       mainAxisSize: .min,
       spacing: 10,
@@ -292,19 +295,25 @@ class const TeamTitle({super.key}) extends StatelessWidget {
         Flexible(
           child: Text(team.name, overflow: .ellipsis, style: TextTheme.of(context).titleLarge),
         ),
-        if (core.teams.length > 1)
-          Icon(LucideIcons.chevronDown, size: 18, color: colors.onSurfaceVariant),
+        if (hasMenu) Icon(LucideIcons.chevronDown, size: 18, color: colors.onSurfaceVariant),
       ],
     );
-    if (core.teams.length < 2) return title;
+    if (!hasMenu) return title;
     return MenuAnchor(
       menuChildren: [
         for (final other in core.teams)
           MenuItemButton(
             onPressed: () => core.showTeam(other.id),
-            leadingIcon: Icon(other.id == team.id ? LucideIcons.check : null),
+            leadingIcon: Icon(other.id == team.id ? LucideIcons.check : null, size: 20),
             trailingIcon: other.mentions > 0 ? MentionBadge(other.mentions) : null,
             child: Text(other.name, style: TextStyle(fontWeight: other.unread ? .w600 : .w400)),
+          ),
+        if (servers.isNotEmpty) const Divider(),
+        for (final server in servers)
+          MenuItemButton(
+            onPressed: () => openServer(context, server),
+            leadingIcon: const Icon(LucideIcons.server, size: 20),
+            child: Text(server.info.host),
           ),
       ],
       builder: (context, menu, _) => Semantics(

@@ -45,7 +45,7 @@ class _MattyAppState extends State<MattyApp> {
 
   /// Signing out closes every screen that was open.
   void _followStage() {
-    if (_stage == .open && _core.stage == .signedOut) {
+    if (_stage == .open && _core.stage != .open) {
       _navigator.currentState!.popUntil((route) => route.isFirst);
       _messenger.currentState!.clearSnackBars();
     }
@@ -80,9 +80,13 @@ class _MattyAppState extends State<MattyApp> {
 /// The first screen: the account that is open, or signing in to one.
 class const _Home() extends StatelessWidget {
   @override
-  Widget build(BuildContext context) => switch (Core.of(context).stage) {
-    .starting => const Scaffold(),
-    .signedOut => const ServerScreen(),
-    .open => const Shell(),
-  };
+  Widget build(BuildContext context) {
+    final core = Core.of(context);
+    return switch (core.stage) {
+      .starting => const Scaffold(),
+      .signedOut => ServerScreen(again: core.accounts.current),
+      // Another account starts over on Home.
+      .open => Shell(key: ValueKey(core.accounts.open)),
+    };
+  }
 }

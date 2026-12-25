@@ -122,6 +122,9 @@ class FakeServer._(final HttpServer _http, final bool _log) {
     'delete_at': 0,
   };
 
+  /// The server ended every session.
+  bool ended = false;
+
   /// Ada's notification settings.
   Map<String, String>? settings;
 
@@ -457,7 +460,7 @@ class FakeServer._(final HttpServer _http, final bool _log) {
       return refused(401, 'api.user.login_with_desktop_token.validate.app_error', 'No.');
     }
     final open = path == 'system/ping' || path == 'config/client' || path == 'license/client';
-    if (!open && request.headers.value('Authorization') != 'Bearer secret') {
+    if (!open && (ended || request.headers.value('Authorization') != 'Bearer secret')) {
       return refused(401, 'api.context.session_expired.app_error', 'Sign in again.');
     }
     final parts = path.replaceFirst('users/ada/', 'users/me/').split('/');

@@ -6,6 +6,7 @@ import 'dates.dart';
 import 'emoji.dart';
 import 'form.dart';
 import 'parts.dart';
+import 'servers.dart';
 import 'sign_in.dart';
 import 'src/rust/api/rows.dart';
 import 'src/rust/api/you.dart' as rust;
@@ -74,7 +75,13 @@ class const YouTab({super.key}) extends StatelessWidget {
               ),
             ),
             const Divider(),
-            _Row(LucideIcons.server, 'Server', value: me.server),
+            _Row(
+              LucideIcons.server,
+              'Server',
+              value: me.server,
+              // The demo has none.
+              onTap: core.accounts.current == null ? null : () => open(const ServersScreen()),
+            ),
             const SignOutRow(),
           ],
         ),

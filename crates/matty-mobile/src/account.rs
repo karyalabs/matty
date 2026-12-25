@@ -6,8 +6,8 @@ use matty_api::models::User;
 use matty_api::{ApiError, Client, Credentials, ProbeError, ServerCapabilities, SignedIn};
 use serde::{Deserialize, Serialize};
 
-use crate::api::account::{BrowserChoice, BrowserStart, ServerInfo, SignInAnswer};
-use crate::session::display_name;
+use crate::api::account::{AccountInfo, BrowserChoice, BrowserStart, ServerInfo, SignInAnswer};
+use crate::session::{Files, display_name};
 
 /// The scheme the server's page hands a browser sign-in back with.
 const SCHEME: &str = "mattermost";
@@ -25,6 +25,33 @@ pub struct Account {
     pub username: String,
     pub name: String,
     pub token: String,
+}
+
+/// What to call an account in a list of them.
+pub fn info(account: &str) -> Option<AccountInfo> {
+    let account: Account = serde_json::from_str(account).ok()?;
+    let client = Client::new(&account.server).ok()?;
+    let server = &account.server;
+    Some(AccountInfo {
+        key: matty_sync::account_key(client.base_url(), &account.user_id),
+        address: server.strip_prefix("https://").unwrap_or(server).to_owned(),
+        host: host(server).to_owned(),
+        name: account.name,
+    })
+}
+
+/// Signs out of an account that is not open.
+pub async fn leave(account: &str, files: &str, cache: &str) {
+    if let Some(info) = info(account) {
+        Files::new(&info.key, files, cache).forget();
+    }
+    let Ok(account) = serde_json::from_str::<Account>(account) else {
+        return;
+    };
+    if let Ok(client) = Client::new(&account.server) {
+        let client = client.with_token(account.token);
+        let _ = run(async move { client.logout().await }).await;
+    }
 }
 
 /// Runs a request on the network thread.

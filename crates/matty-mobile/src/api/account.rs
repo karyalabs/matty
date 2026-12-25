@@ -121,6 +121,38 @@ pub async fn finish_browser(
     account::finish_browser(server, &started, &opened).await
 }
 
+/// An account someone signed in to, as a list of them shows it.
+#[derive(Clone, Debug)]
+pub struct AccountInfo {
+    /// What tells it from the others: its server and its user.
+    pub key: String,
+    /// The server's address as someone types it.
+    pub address: String,
+    /// The same without `http://`.
+    pub host: String,
+    /// The user's name.
+    pub name: String,
+}
+
+/// What `sign_in` answered, read. Null when it cannot be read.
+#[flutter_rust_bridge::frb(sync)]
+pub fn account_info(account: String) -> Option<AccountInfo> {
+    account::info(&account)
+}
+
+/// Ends the session of an account that is not open, and deletes what the phone
+/// has of it. A server that does not answer is left to end it by itself.
+pub async fn leave_account(account: String, files: String, cache: String) {
+    account::leave(&account, &files, &cache).await;
+}
+
+/// Deletes what the phone has of the account with this `key`. False when some
+/// of it is still there.
+pub fn forget_account(key: String, files: String, cache: String) -> bool {
+    // It names files to delete, so it has to be one of Matty's own.
+    matty_sync::is_account_key(&key) && session::Files::new(&key, &files, &cache).forget()
+}
+
 /// Opens an account someone signed in to. What the phone has of it shows at
 /// once, then what the server says. `files` and `cache` are the app's folders
 /// for its data and for what it can load again. The stream ends when the
