@@ -383,6 +383,7 @@ mod tests {
                     message: "a message".into(),
                     held_ms: 1,
                     due_ms: None,
+                    priority: None,
                 });
             settings.nudges.push(crate::nudges::Nudge {
                 post_id: "p1".into(),

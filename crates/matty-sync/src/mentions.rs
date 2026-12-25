@@ -246,11 +246,11 @@ pub fn mentions_channel_wide(text: &str) -> bool {
 }
 
 /// The `@handles` in `text` outside code, lowercase and each once, as
-/// group mentions are written: letters, digits, `.`, `-` and `_`, less a
-/// sentence's closing dot.
+/// group mentions are written: letters, digits, `.`, `-` and `_`, and the
+/// `:` before a connected server's name, less a sentence's dot or colon.
 pub fn mentioned_handles(text: &str) -> Vec<String> {
     let word = |c: char| c.is_alphanumeric() || c == '_';
-    let handle = |c: char| c.is_ascii_alphanumeric() || matches!(c, '.' | '-' | '_');
+    let handle = |c: char| c.is_ascii_alphanumeric() || matches!(c, '.' | '-' | '_' | ':');
     let mut found: Vec<String> = Vec::new();
     for part in outside_code(text) {
         for (at, _) in part.match_indices('@') {
@@ -264,7 +264,7 @@ pub fn mentioned_handles(text: &str) -> Vec<String> {
             }
             let rest = &part[at + 1..];
             let end = rest.find(|c: char| !handle(c)).unwrap_or(rest.len());
-            let name = rest[..end].trim_end_matches('.').to_lowercase();
+            let name = rest[..end].trim_end_matches(['.', ':']).to_lowercase();
             if !name.is_empty() && !found.contains(&name) {
                 found.push(name);
             }
@@ -455,6 +455,10 @@ mod tests {
         assert_eq!(
             groups_to_ask_about("@Design-Team and @qa.leads.", &groups),
             Some((vec!["@design-team".into(), "@qa.leads".into()], 7))
+        );
+        assert_eq!(
+            mentioned_handles("@design-team: hi, @ada:org"),
+            ["design-team", "ada:org"]
         );
         assert_eq!(
             groups_to_ask_about("`@design-team` @qa.leads @qa.leads", &groups),

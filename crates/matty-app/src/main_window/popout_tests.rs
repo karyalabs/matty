@@ -338,19 +338,48 @@ fn channel_info_follows_the_channel(cx: &mut TestAppContext) {
     });
 }
 
+fn hold(text: &str) -> ChannelEvent {
+    ChannelEvent::HoldForOnline {
+        text: text.to_string().into(),
+        priority: None,
+    }
+}
+
 /// The main window sends held messages, so it watches for a person a
 /// second pane holds one for.
 #[gpui_kit::test]
 fn the_main_window_watches_for_whom_a_second_pane_holds_text(cx: &mut TestAppContext) {
     let (main, cx) = in_town(cx);
     let second = split(&main, "ada", cx);
-    emit(&second, ChannelEvent::HoldForOnline("hello".into()), cx);
+    emit(&second, hold("hello"), cx);
     main.read_with(cx, |this, _| {
         let sent = this.live.as_ref().unwrap().sent.borrow();
         assert!(sent.iter().any(|command| matches!(
             command,
             Command::WatchUsers { ids } if ids.iter().any(|id| id == "u-ada")
         )));
+    });
+}
+
+/// With no room for another held message, the text stays in the composer
+/// and the ones waiting stay too.
+#[gpui_kit::test]
+fn a_full_list_of_held_messages_refuses_one_more(cx: &mut TestAppContext) {
+    let (main, cx) = in_town(cx);
+    let second = split(&main, "ada", cx);
+    let hold = |text: String| ChannelEvent::HoldForOnline {
+        text: text.into(),
+        priority: None,
+    };
+    for n in 0..crate::send_online::MAX {
+        emit(&second, hold(n.to_string()), cx);
+    }
+    let full = settings(cx).held_for_online;
+    emit(&second, hold("one more".into()), cx);
+    assert_eq!(settings(cx).held_for_online, full);
+    cx.update(|_, cx| {
+        let composer = second.read(cx).composer.read(cx);
+        assert_eq!(composer.value(cx), "one more");
     });
 }
 
@@ -432,12 +461,21 @@ fn held_messages_answer_in_a_pop_out_of_another_server(cx: &mut TestAppContext) 
     let (_main, cx) = in_town(cx);
     let (window, view) = pop_out(ELSEWHERE, "ada", cx);
     for text in ["one", "two"] {
-        emit(&view, ChannelEvent::HoldForOnline(text.into()), cx);
+        emit(&view, hold(text), cx);
     }
     emit(&view, ChannelEvent::CancelHeld, cx);
     let held = settings(cx).held_for_online;
     assert_eq!(held.len(), 1);
     assert_eq!(held[0].message, "one");
+    let urgent = matty_api::models::PostPriority {
+        priority: "urgent".into(),
+        ..Default::default()
+    };
+    cx.update(|_, cx| {
+        crate::settings::change(cx, |settings| {
+            settings.held_for_online[0].priority = Some(urgent)
+        })
+    });
     emit(&view, ChannelEvent::SendHeldNow, cx);
     assert!(settings(cx).held_for_online.is_empty());
     let sent = window
@@ -446,13 +484,17 @@ fn held_messages_answer_in_a_pop_out_of_another_server(cx: &mut TestAppContext) 
                 Command::SendPost {
                     channel_id,
                     message,
+                    priority,
                     ..
-                } => Some(format!("{channel_id}: {message}")),
+                } => {
+                    let priority = priority.clone().unwrap_or_default().priority;
+                    Some(format!("{channel_id}: {message}, {priority}"))
+                }
                 _ => None,
             })
         })
         .unwrap();
-    assert_eq!(sent, ["ada: one"]);
+    assert_eq!(sent, ["ada: one, urgent"]);
 }
 
 /// Text no account can keep, as its server was just removed, goes back in
@@ -732,4 +774,310 @@ fn a_link_to_another_app_asks_first(cx: &mut TestAppContext) {
         emit(&popped, click(url), cx);
         assert_eq!(cx.cx.opened_url().as_deref(), Some(url));
     }
+}
+
+fn draft(channel: &str, text: &'static str, cx: &mut VisualTestContext) -> crate::drafts::Draft {
+    use crate::composer_draft::{DraftBook, DraftKey, Kept};
+    let kept = Kept {
+        text: text.into(),
+        ..Kept::default()
+    };
+    cx.update(|_, cx| DraftBook::put(DraftKey::channel(channel.to_owned()), kept, cx));
+    crate::drafts::Draft {
+        channel_id: channel.to_owned().into(),
+        body: text.into(),
+        ..Default::default()
+    }
+}
+
+/// A draft sent or deleted in Drafts leaves the second pane too, so it
+/// can't go twice; only a deleted one can be brought back.
+#[gpui_kit::test]
+fn a_draft_done_with_leaves_the_second_pane(cx: &mut TestAppContext) {
+    let (main, cx) = in_town(cx);
+    let sent = draft("general", "on my way", cx);
+    let second = split(&main, "general", cx);
+    assert_eq!(written(&second, cx), "on my way");
+    main.update_in(cx, |this, window, cx| {
+        this.send_draft(&sent, window, cx);
+        assert!(!this.toasts.read(cx).contains("undo-drafts"));
+    });
+    assert_eq!(written(&second, cx), "");
+
+    let deleted = draft("ada", "never mind", cx);
+    let second = split(&main, "ada", cx);
+    main.update_in(cx, |this, window, cx| {
+        this.drop_draft(&deleted, window, cx);
+        assert!(this.toasts.read(cx).contains("undo-drafts"));
+    });
+    assert_eq!(written(&second, cx), "");
+}
+
+/// The channel the main pane shows.
+fn shown(main: &Entity<MainWindow>, cx: &mut VisualTestContext) -> String {
+    main.read_with(cx, |this, cx| this.shown_channel(cx).unwrap().to_string())
+}
+
+/// Files and Forward in the second pane leave the main pane where it is.
+#[gpui_kit::test]
+fn the_second_panes_files_and_forwards_leave_the_main_pane(cx: &mut TestAppContext) {
+    let (main, cx) = in_town(cx);
+    let second = split(&main, "general", cx);
+    emit(&second, ChannelEvent::OpenFiles, cx);
+    assert_eq!(shown(&main, cx), "town");
+    main.read_with(cx, |this, cx| {
+        assert!(this.right_pane_open);
+        assert!(matches!(
+            this.right_pane.read(cx).content(),
+            Some(crate::right_pane::RightPaneContent::ChannelFiles { channel_name, .. })
+                if channel_name == "general"
+        ));
+    });
+
+    let picked = vec!["general-1".into(), "general-2".into()];
+    emit(&second, ChannelEvent::ForwardMany(picked), cx);
+    assert_eq!(shown(&main, cx), "town");
+    main.read_with(cx, |this, _| assert_eq!(this.forward_more, ["general-2"]));
+
+    // One message forwarded after that goes alone.
+    let one = ChannelEvent::Post(PostEvent::Forward("general-3".into()));
+    emit(&second, one, cx);
+    main.read_with(cx, |this, _| assert!(this.forward_more.is_empty()));
+}
+
+/// A message from a direct message only goes back into it, from the second
+/// pane and from a pop-out as from the main pane: no picking where.
+#[gpui_kit::test]
+fn a_direct_message_is_forwarded_back_into_it(cx: &mut TestAppContext) {
+    let (main, cx) = in_town(cx);
+    let forward = || ChannelEvent::Post(PostEvent::Forward("ada-1".into()));
+    let asks = |cx: &mut VisualTestContext| {
+        cx.executor().advance_clock(super::MENU_CLOSED);
+        cx.run_until_parked();
+        main.update_in(cx, |this, window, cx| {
+            let handle = this.forward.read(cx).handle().clone();
+            let open = handle.is_open();
+            handle.close(window, cx);
+            open
+        })
+    };
+    let second = split(&main, "ada", cx);
+    emit(&second, forward(), cx);
+    assert!(asks(cx), "second pane");
+    main.update(cx, |this, _| this.split.pane = None);
+    let (_window, popped) = pop_out(HERE, "ada", cx);
+    emit(&popped, forward(), cx);
+    assert!(asks(cx), "pop-out");
+}
+
+/// Muted for good from a pop-out, a channel muted for an hour is no longer
+/// on the clock.
+#[gpui_kit::test]
+fn a_mute_for_good_in_a_pop_out_ends_the_timed_one(cx: &mut TestAppContext) {
+    let (_main, cx) = in_town(cx);
+    let (window, popped) = pop_out(HERE, "general", cx);
+    let until = crate::channel::now_ms() + 3_600_000;
+    cx.update(|_, cx| {
+        cx.set_global(crate::timed_mute::MuteExpiries(
+            [("general".into(), until)].into(),
+        ))
+    });
+    emit(
+        &popped,
+        ChannelEvent::SetNotifications {
+            muted: true,
+            notifications: Default::default(),
+        },
+        cx,
+    );
+    assert_eq!(
+        cx.update(|_, cx| crate::timed_mute::ends("general", cx)),
+        None
+    );
+    let saved = window
+        .update(&mut cx.cx, |pop_out, _, _| {
+            pop_out.sent_for_tests(|command| match command {
+                Command::SetPreferences { preferences } => Some(preferences[0].value.clone()),
+                _ => None,
+            })
+        })
+        .unwrap();
+    assert_eq!(saved, ["0"]);
+}
+
+/// "Added Ada to #general" is not left standing when it did not happen.
+#[gpui_kit::test]
+fn adding_someone_who_was_refused_is_not_said_done(cx: &mut TestAppContext) {
+    let (main, cx) = in_town(cx);
+    let add = |cx: &mut VisualTestContext| {
+        let ada = crate::profile::UserProfile {
+            user_id: "u-ada".into(),
+            display_name: "Ada".into(),
+            ..Default::default()
+        };
+        let switcher = main.read_with(cx, |this, _| this.switcher.clone());
+        switcher.update(cx, |_, cx| {
+            cx.emit(crate::switcher::SwitcherEvent::Picked {
+                pick: crate::switcher::Pick::AddTo(Box::new(ada)),
+                channel: "general".into(),
+            })
+        });
+        cx.run_until_parked();
+    };
+    let says_added = |cx: &mut VisualTestContext| {
+        main.read_with(cx, |this, cx| {
+            let toasts = this.toasts.read(cx);
+            toasts.contains("add-to-channel") || toasts.contains("add-to.u-ada.general")
+        })
+    };
+    add(cx);
+    assert!(says_added(cx));
+    main.update_in(cx, |this, window, cx| {
+        this.apply(&refusal("add members"), window, cx);
+    });
+    assert!(!says_added(cx));
+
+    main.update(cx, |this, cx| {
+        this.set_connection(super::ConnectionState::Offline, cx)
+    });
+    add(cx);
+    assert!(!says_added(cx));
+    main.read_with(cx, |this, cx| {
+        assert!(this.toasts.read(cx).contains("offline.add members"))
+    });
+}
+
+/// The terms of service and the test notification can be tried again after
+/// the server refused.
+#[gpui_kit::test]
+fn a_refused_request_can_be_made_again(cx: &mut TestAppContext) {
+    let (main, cx) = in_town(cx);
+    main.update_in(cx, |this, window, cx| {
+        let terms = matty_api::models::TermsOfService::default();
+        this.set_terms(Some((std::sync::Arc::new(terms), "Acme".into())), cx);
+        this.terms.as_mut().unwrap().busy = true;
+        this.apply(&refusal("answer the terms of service"), window, cx);
+        assert!(!this.terms.as_ref().unwrap().busy);
+        assert!(!this.toasts.read(cx).is_empty(), "and says so");
+
+        this.test_notification_sent = true;
+        this.apply(&refusal("send a test notification"), window, cx);
+        assert!(!this.test_notification_sent);
+        this.test_notification_sent = true;
+        this.leave_server(window, cx);
+        assert!(!this.test_notification_sent);
+    });
+}
+
+/// Jump from a popped-out list to a reply goes to its thread, which the
+/// channel leaves replies to with collapsed threads.
+#[gpui_kit::test]
+fn a_jump_to_a_reply_from_a_pop_out_opens_its_thread(cx: &mut TestAppContext) {
+    let (main, cx) = in_town(cx);
+    let dir = tempfile::tempdir().unwrap();
+    let (mut live, _changes) = Live::start(dir.path().join("db"), &account(HERE)).unwrap();
+    std::mem::forget(dir);
+    live.apply(&change::unreads(&["t1"]));
+    for change in sidebar() {
+        live.apply(&change);
+    }
+    live.apply(&ChangeSet::CollapsedThreads(true));
+    let (sync, changes) = async_channel::unbounded();
+    let window = cx.cx.add_window(|window, cx| {
+        let target = Target::Listing(crate::right_pane::PoppedListing::Saved);
+        let live = Some((live, changes));
+        PopOutView::new(target, HERE.into(), live, Host::Window, window, cx)
+    });
+    let reply = matty_api::models::Post {
+        root_id: "general-1".into(),
+        ..crate::live::tests::written("r1", "general", "ada", "On it")
+    };
+    sync.try_send(ChangeSet::Listing {
+        listing: matty_sync::Listing::Saved,
+        posts: std::sync::Arc::from(vec![reply]),
+    })
+    .unwrap();
+    cx.run_until_parked();
+    let pane = window
+        .read_with(&cx.cx, |pop_out, _| pop_out.pane().unwrap().clone())
+        .unwrap();
+    pane.update(cx, |_, cx| {
+        cx.emit(RightPaneEvent::Jump {
+            channel: "general".into(),
+            post: "r1".into(),
+        })
+    });
+    cx.run_until_parked();
+    main.read_with(cx, |this, _| {
+        assert_eq!(this.selected_channel.as_deref(), Some("general"));
+        assert!(this.right_pane_open);
+        let root = this.live.as_ref().unwrap().open_thread_root();
+        assert_eq!(root, Some("general-1"));
+    });
+}
+
+/// #2035: every copy of a private message's link is remembered, from every
+/// window, to ask before it goes elsewhere.
+#[gpui_kit::test]
+fn a_private_link_copied_in_a_pop_out_is_known(cx: &mut TestAppContext) {
+    let (_main, cx) = in_town(cx);
+    let (_window, popped) = pop_out(HERE, "ada", cx);
+    let copy = |post: &str| PostEvent::CopyTitledLink {
+        post: post.to_owned().into(),
+        text: "Plan".into(),
+    };
+    emit(&popped, ChannelEvent::Post(copy("p1")), cx);
+    let link = PostEvent::CopyLink("p2".into());
+    emit(&popped, ChannelEvent::Post(link), cx);
+    let known = cx.update(|_, cx| {
+        let links = cx.try_global::<crate::channel::PrivateLinks>().cloned();
+        let mut posts: Vec<_> = links.unwrap_or_default().0.into_keys().collect();
+        posts.sort();
+        posts
+    });
+    assert_eq!(known, ["p1", "p2"]);
+}
+
+/// Others see the user typing in a thread, as in the channel.
+#[gpui_kit::test]
+fn typing_a_reply_tells_the_thread(cx: &mut TestAppContext) {
+    let (main, cx) = in_town(cx);
+    let written = |id: &str, root: &str| matty_api::models::Post {
+        root_id: root.into(),
+        ..crate::live::tests::written(id, "town", "ada", "hello")
+    };
+    main.update_in(cx, |this, window, cx| {
+        this.open_thread("town-1".into(), cx);
+        let thread = [written("town-1", ""), written("r1", "town-1")];
+        this.apply(&change::thread("town-1", thread), window, cx);
+        let composer = this.right_pane.read(cx).composer.clone();
+        composer.update(cx, |composer, cx| composer.focus(window, cx));
+    });
+    crate::surface::draw(cx);
+    cx.simulate_input("On it");
+    main.read_with(cx, |this, _| {
+        let sent = this.live.as_ref().unwrap().sent.borrow();
+        assert!(sent.iter().any(|command| matches!(
+            command,
+            Command::Typing { channel_id, parent_id }
+                if channel_id == "town" && parent_id == "town-1"
+        )));
+    });
+}
+
+/// A click on a file a pop-out saved already opens it, as in the main
+/// window.
+#[gpui_kit::test]
+fn a_saved_file_opens_from_a_pop_out(cx: &mut TestAppContext) {
+    use crate::attachments::{Downloads, FileDownload};
+    let (_main, cx) = in_town(cx);
+    let (_window, popped) = pop_out(HERE, "general", cx);
+    let dir = tempfile::tempdir().unwrap();
+    let path = dir.path().join("roadmap.pdf");
+    std::fs::write(&path, "x").unwrap();
+    let saved = FileDownload::Saved(path.clone());
+    cx.update(|_, cx| Downloads::set(cx, "f1".into(), saved));
+    let click = PostEvent::OpenFile("f1".into());
+    emit(&popped, ChannelEvent::Post(click), cx);
+    assert_eq!(cx.cx.opened_path(), Some(path));
 }
