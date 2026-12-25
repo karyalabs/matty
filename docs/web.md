@@ -174,6 +174,12 @@ If there is no patch for its version, or anything goes wrong, it downloads
 the whole app as before. A new `sw.js` starts with the next
 update, so the release that first has it is still a whole download.
 
+Chrome keeps the machine code it compiled with the kept copy, so a later
+launch doesn't compile the app again, but only for a copy that has an address
+(`Response.url`). One that `sw.js` makes has none, so 5 seconds after such a
+launch the page puts the same copy back through a `fetch` of its own, which
+`sw.js` answers without asking the host.
+
 `patch.mjs` skips a version whose patch would be more than a third of the
 whole app: a change of compiler settings moves nearly all of the code, as
 between 1.1.0 and 1.2.0. The deploy must not depend on patches, so a failure

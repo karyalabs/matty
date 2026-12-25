@@ -9,6 +9,10 @@ Fixed, Removed.
 
 ## [Unreleased]
 
+### Fixed
+
+- In Chrome and Edge, the web app no longer compiles itself again at every launch after a small update.
+
 ## [1.3.2] - 2026-12-25
 
 Matty no longer freezes on code made to be slow to color, small pictures are sharp again, and the web app comes back when the browser's graphics crash. It is also much faster when you are in many channels or a message holds a big table.
