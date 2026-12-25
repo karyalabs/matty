@@ -124,10 +124,15 @@ Future<void> openConversation(
       for (final post in first)
         if (post.webhook case final webhook? when webhook.icon != null) webhook,
     ];
+    // Asks for all of them, not only up to the first that is not here.
+    icons.forEach(core.icon);
+    files.forEach(core.image);
     bool loaded() =>
         first.every((post) => post.webhook != null || core.avatars.containsKey(post.userId)) &&
-        icons.map(core.icon).every((bytes) => bytes != null) &&
-        files.map(core.image).every((bytes) => bytes != null);
+        icons.every(
+          (webhook) => core.icon(webhook) != null || core.noImage.contains(webhook.icon),
+        ) &&
+        files.every((file) => core.image(file) != null || core.noImage.contains(file.fileId));
     await core.until(loaded, const Duration(milliseconds: 100));
     if (context.mounted) {
       await Future.wait([
@@ -1004,7 +1009,8 @@ class _ConversationState extends State<Conversation> with ForAccount {
 
   /// A message under whatever line belongs above it.
   Widget _row(List<PostRow> posts, int at) {
-    if (at == 0) _loadOlder(posts.first);
+    // Early enough that they are here before the user is at the top.
+    if (at < 20) _loadOlder(posts.first);
     if (at == posts.length - 1) _loadNewer(posts.last);
     final post = posts[at];
     final moment = Moment(post.createdAt);
