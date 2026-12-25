@@ -120,6 +120,7 @@ class _ChannelsTabState extends State<ChannelsTab> {
               onSearch: _search,
             ),
           ),
+          if (core.needsMfa) const SliverToBoxAdapter(child: _MfaNeeded()),
           if (_filter.isEmpty && core.teams.isNotEmpty)
             SliverList.list(
               children: [
@@ -151,12 +152,10 @@ class _ChannelsTabState extends State<ChannelsTab> {
                 onTap: () => _search(_written),
               ),
             ),
-          if (core.teams.isEmpty)
+          if (core.teams.isEmpty && !core.needsMfa)
             SliverFillRemaining(
               hasScrollBody: false,
-              child: core.needsMfa
-                  ? const _MfaNeeded()
-                  : core.loaded
+              child: core.loaded
                   ? const EmptyNote('You are not in a team yet. Ask someone at work to invite you.')
                   : const Center(child: CircularProgressIndicator.adaptive()),
             ),
@@ -539,7 +538,8 @@ class const MessageTile(final ChannelRow row, {super.key}) extends StatelessWidg
   }
 }
 
-/// Why nothing shows on a server that wants multi-factor authentication first.
+/// Why nothing new comes from a server that wants multi-factor authentication
+/// first.
 class const _MfaNeeded() extends StatelessWidget {
   @override
   Widget build(BuildContext context) => Padding(

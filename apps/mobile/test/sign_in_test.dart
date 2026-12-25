@@ -1170,8 +1170,16 @@ void main() {
     await tester.tap(turnOn);
     await waitFor(tester, () => shows('Town Square'));
 
+    // Someone who used the server before keeps what the phone has.
+    server.mfaOn = false;
+    core.dispose();
+    await start(tester);
+    await waitFor(tester, () => shows('Set up') && shows('Town Square'));
+
     // Where the server only offers it, it can be turned off again.
-    server.mfaRequired = false;
+    server
+      ..mfaOn = true
+      ..mfaRequired = false;
     core.dispose();
     await start(tester);
     await waitFor(tester, () => shows('Town Square') && core.me?.mfa == .on_);
