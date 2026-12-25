@@ -682,7 +682,7 @@ class _ConversationState extends State<Conversation> with ForAccount {
             ? channel.name
             : archived
             ? 'Archived channel'
-            : switch (channel.members) {
+            : switch (channel.kind == .direct ? 0 : channel.members) {
                 // Always a line, so the name above stays put when the count comes.
                 0 =>
                   presenceWord(channel.presence) ??
