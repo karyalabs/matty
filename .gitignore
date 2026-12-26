@@ -15,6 +15,7 @@ site/.wrangler/
 packaging/macos/entitlements.plist
 # Recreated from crates.io and patches/gpui-base.
 /vendor/gpui-base/
+/vendor/cosmic-text/
 # Recreated from crates.io and patches/syntect.
 /vendor/syntect/
 # Recreated from crates.io and patches/onig_sys.

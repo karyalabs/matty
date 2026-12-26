@@ -117,6 +117,8 @@ gpui_sum_tree = { path = "vendor/gpui/crates/sum_tree" }
 gpui_util = { path = "vendor/gpui/crates/gpui_util" }
 # GPUI Kit's text crate with patches/gpui-base (scripts/prepare-gpui.py).
 gpui-base = { path = "vendor/gpui-base" }
+# The text library on Linux and the web with patches/cosmic-text (the same script).
+cosmic-text = { path = "vendor/cosmic-text" }
 # The code highlighter with patches/syntect (the same script).
 syntect = { path = "vendor/syntect" }
 # The regular expressions it runs on, with patches/onig_sys (the same script).
