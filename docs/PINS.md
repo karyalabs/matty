@@ -206,8 +206,20 @@ is about characters the app's own font lacks. For each word with one, the
 library tried every installed font in turn until one had it, and forgot the
 answer. It now skips the fonts that lack the character and remembers which ones
 have it. The order of the fonts, and so the font each character gets, stays the
-same. 0.19.0 is its newest release; offer the change upstream before the next
-one, and drop the patch with the release that has it.
+same. `02-weights-without-the-files.patch` goes with the `fontdb` patch below:
+the first text in each weight opened every font file to see which ones can
+change their weight, and `fontdb` now tells. 0.19.0 is its newest release;
+offer the changes upstream before the next one, and drop each patch with the
+release that has it.
+
+`fontdb` lists the fonts for it on Linux, and comes from `patches/fontdb`.
+`01-remember-font-files.patch` is about launch: fontdb opened every font file
+on the computer each time, which takes an old hard disk many seconds right
+after it starts. It now keeps what it read in `~/.cache/fontdb/faces` and opens
+a file again only when it changed. Which files there are is still read from the
+font folders each time, so the list and its order stay the same. The file can
+be deleted at any time. 0.23.0 is the version cosmic-text uses;
+`usvg` brings a newer one, which stays as it is.
 
 The script prepares `syntect`, which colors code blocks, the same way from
 `patches/syntect`. `01-no-endless-loop.patch` ends a loop: on some code, such

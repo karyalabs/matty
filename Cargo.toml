@@ -119,6 +119,8 @@ gpui_util = { path = "vendor/gpui/crates/gpui_util" }
 gpui-base = { path = "vendor/gpui-base" }
 # The text library on Linux and the web with patches/cosmic-text (the same script).
 cosmic-text = { path = "vendor/cosmic-text" }
+# What finds the font files for it on Linux, with patches/fontdb (the same script).
+fontdb = { path = "vendor/fontdb" }
 # The code highlighter with patches/syntect (the same script).
 syntect = { path = "vendor/syntect" }
 # The regular expressions it runs on, with patches/onig_sys (the same script).
