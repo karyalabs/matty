@@ -9,6 +9,10 @@ Fixed, Removed.
 
 ## [Unreleased]
 
+### Fixed
+
+- Dragging a channel into Favorites no longer leaves a copy in its original folder after the sidebar syncs.
+
 ## [1.4.0] - 2026-12-26
 
 PDF attachments open inside Matty on macOS, Windows and Linux. GIFs and pictures show much sooner, a damaged GIF no longer keeps a processor core busy, and screen readers get the whole window again. Matty also comes back faster and more reliably after a dropped connection.
