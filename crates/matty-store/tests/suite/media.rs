@@ -94,6 +94,15 @@ fn a_missing_or_damaged_file_drops_the_entry() {
     fs::remove_file(only_file(dir.path())).unwrap();
     assert!(cache.get_untouched(conn, &key).unwrap().is_none());
     assert_eq!(cache.total_size(conn).unwrap(), 0);
+
+    // As a power cut leaves it on Windows: all there by its size.
+    let mut picture = vec![7; 5000];
+    cache.put(conn, &key, &picture, "image/jpeg").unwrap();
+    assert!(cache.get_untouched(conn, &key).unwrap().is_some());
+    picture[4096..].fill(0);
+    fs::write(only_file(dir.path()), &picture).unwrap();
+    assert!(cache.get_untouched(conn, &key).unwrap().is_none());
+    assert_eq!(cache.total_size(conn).unwrap(), 0);
 }
 
 #[test]
