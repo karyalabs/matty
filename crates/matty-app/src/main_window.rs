@@ -547,6 +547,8 @@ pub struct MainWindow {
     notify_props: Option<HashMap<String, String>>,
     /// The server was told this device's time zone this session (#1016).
     zone_checked: bool,
+    /// The shown server's account came from the server, not only the cache.
+    account_loaded: bool,
     /// A test notification was asked for this session.
     test_notification_sent: bool,
     /// Whether the user may choose collapsed reply threads, and whether
@@ -1593,6 +1595,7 @@ impl MainWindow {
             shown_notifications: app_badge::ShownNotifications::default(),
             notify_props: preview_props,
             zone_checked: false,
+            account_loaded: false,
             test_notification_sent: false,
             expired_behind_card: false,
             collapsed_threads: preview::enabled().then_some((true, true)),
@@ -2273,6 +2276,7 @@ impl MainWindow {
         self.mfa_setup = false;
         gifs::reset(cx);
         self.zone_checked = false;
+        self.account_loaded = false;
         self.cache_limit_sent = None;
         self.send_cache_limit(cx);
         self.account.update(cx, |view, cx| {
@@ -4242,6 +4246,7 @@ impl MainWindow {
             None => {}
         }
         if let Some(loading) = update.account_loading.take() {
+            self.account_loaded |= !loading;
             self.account
                 .update(cx, |account, cx| account.set_loading(loading, cx));
         }
@@ -4332,18 +4337,14 @@ impl MainWindow {
         self.send_device_zone();
     }
 
-    /// Tells the server this device's time zone once the user is known,
-    /// unless they picked one by hand, as the official clients do (#1016):
-    /// others see the user's local time from it.
+    /// Tells the server this device's time zone once the account has loaded
+    /// and the user is known, unless they picked one by hand, as the
+    /// official clients do (#1016): others see the user's local time from it.
     fn send_device_zone(&mut self) {
         // The demo has no server to tell, and one that waits for the user to
-        // set up multi-factor authentication refuses. While the session is
-        // locked away nothing can be sent. Each would toast.
-        if self.zone_checked
-            || self.mfa_setup
-            || self.connection == ConnectionState::Locked
-            || crate::demo()
-        {
+        // set up multi-factor authentication refuses. With only the cache,
+        // sync refuses for it. Each would toast.
+        if self.zone_checked || !self.account_loaded || self.mfa_setup || crate::demo() {
             return;
         }
         let Some(live) = &self.live else {
