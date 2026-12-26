@@ -66,3 +66,4 @@ port=9100
 for label,exe in BINS:
     port+=1; run(label,exe,"none",port,label+"-fill"); run(label,exe,"none",port)
     for i in range(3): run(label,exe,"blocked",port,label+"-blocked" if i==0 else None)
+print(open("srv.log").read()[:3000])

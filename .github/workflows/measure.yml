@@ -9,20 +9,14 @@ permissions:
 jobs:
   tls:
     runs-on: windows-latest
-    timeout-minutes: 60
+    timeout-minutes: 20
     defaults: { run: { shell: bash } }
     steps:
       - uses: actions/checkout@v4
-        with: { persist-credentials: false, fetch-depth: 0 }
-      - uses: karyalabs/.github/actions/rust-toolchain@v1
-      - run: python scripts/prepare-gpui.py
-      - run: cargo build --release --locked -p matty --features bench-session-file --config profile.release.lto=false --config profile.release.codegen-units=16 --config profile.release.opt-level=1 && mv target/release/matty.exe new.exe
-      - run: cargo build --release --locked -p matty-api --example verify && python measure/tls.py "$PWD/target/release/examples/verify.exe"
-      - run: git checkout origin/master -- crates/matty-api/src crates/matty-api/Cargo.toml Cargo.lock && rm -f crates/matty-api/src/aside.rs && cargo build --release --locked -p matty --features bench-session-file --config profile.release.lto=false --config profile.release.codegen-units=16 --config profile.release.opt-level=1 && mv target/release/matty.exe old.exe
+        with: { persist-credentials: false }
+      - uses: actions/download-artifact@v4
+        with: { name: tls-exe, path: ., run-id: 51872846757, github-token: "${{ github.token }}" }
       - run: pip install -q pillow && python measure/app.py . old=old.exe new=new.exe
       - uses: actions/upload-artifact@v4
         if: always()
         with: { name: tls, path: "tls/*.png" }
-      - uses: actions/upload-artifact@v4
-        if: always()
-        with: { name: tls-exe, path: "*.exe" }

@@ -111,10 +111,10 @@ class H(BaseHTTPRequestHandler):
         except OSError: pass
         self.close_connection = True
 import ssl
-class T(ThreadingHTTPServer):
+class TLSServer(ThreadingHTTPServer):
     daemon_threads=True
     def finish_request(s,r,a):
-        try: super().finish_request(X.wrap_socket(r,server_side=True),a)
+        try: super().finish_request(CTX.wrap_socket(r,server_side=True),a)
         except OSError as e: print("tls",e,file=sys.stderr,flush=True)
-X=ssl.create_default_context(ssl.Purpose.CLIENT_AUTH); X.load_cert_chain(sys.argv[3]+".crt",sys.argv[3]+".key")
-T(("127.0.0.1",int(sys.argv[1])),H).serve_forever()
+CTX=ssl.create_default_context(ssl.Purpose.CLIENT_AUTH); CTX.load_cert_chain(sys.argv[3]+".crt",sys.argv[3]+".key")
+TLSServer(("127.0.0.1",int(sys.argv[1])),H).serve_forever()
