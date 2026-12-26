@@ -16,6 +16,7 @@ packaging/macos/entitlements.plist
 # Recreated from crates.io and patches/gpui-base.
 /vendor/gpui-base/
 /vendor/cosmic-text/
+/vendor/fontdb/
 # Recreated from crates.io and patches/syntect.
 /vendor/syntect/
 # Recreated from crates.io and patches/onig_sys.
