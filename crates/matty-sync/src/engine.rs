@@ -434,6 +434,8 @@ pub enum Command {
     /// dragging its row does. The category then sorts by hand;
     /// [`ChangeSet::Sidebar`](crate::ChangeSet::Sidebar) follows.
     PlaceChannel {
+        /// The category the row was dragged from.
+        source_id: String,
         /// The channel.
         channel_id: String,
         /// The category it ends up in.
@@ -2135,15 +2137,27 @@ impl Engine {
                     }
                 }
                 Command::PlaceChannel {
+                    source_id,
                     channel_id,
                     category_id,
                     index,
                 } => {
-                    if let Some(mut category) = sidebar::category(&tx, &category_id)?
-                        && place(&mut category.channel_ids, channel_id, index)
-                    {
-                        category.sorting = "manual".into();
-                        writes.push(category_write(self.me.as_deref(), category));
+                    if let Some(mut target) = sidebar::category(&tx, &category_id)? {
+                        let team_id = target.team_id.clone();
+                        if place(&mut target.channel_ids, channel_id.clone(), index) {
+                            target.sorting = "manual".into();
+                            writes.push(category_write(self.me.as_deref(), target));
+                        }
+                        // The server can leave a row dropped into Favorites in
+                        // its folder too, even if it already sits at `index`.
+                        if source_id != category_id
+                            && let Some(mut source) = sidebar::category(&tx, &source_id)?
+                            && source.team_id == team_id
+                            && source.channel_ids.contains(&channel_id)
+                        {
+                            source.channel_ids.retain(|id| id != &channel_id);
+                            writes.push(category_write(self.me.as_deref(), source));
+                        }
                     }
                 }
                 Command::DeleteCategory { category_id } => {
