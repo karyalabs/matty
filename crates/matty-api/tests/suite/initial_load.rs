@@ -1,6 +1,8 @@
 //! Initial-load models decode the responses recorded from Mattermost 10.5
 //! (`scripts/record-fixtures.py` against the seeded dev server), and the paged and conditional helpers work.
 
+use std::time::Duration;
+
 use crate::common::{fixture, ok, on};
 use matty_api::{
     Client, Fetched, ServerCapabilities,
@@ -89,6 +91,33 @@ async fn emoji_pages_until_a_short_page() {
         .await
         .unwrap();
     assert_eq!(all.len(), 403);
+}
+
+/// Pages past the end are asked for with the last one, and may fail.
+#[tokio::test]
+async fn emoji_pages_asked_for_together_keep_their_order() {
+    let server = MockServer::start().await;
+    for (page, count) in [(0, 200), (1, 200), (2, 200), (3, 7)] {
+        let items: Vec<Value> = (0..count)
+            .map(|i| json!({"id": format!("p{page}-{i}"), "name": "e"}))
+            .collect();
+        // The first of a group answers last.
+        let answer = ok(items).set_delay(Duration::from_millis(60 * (page % 2)));
+        on(&server, "GET", "emoji")
+            .and(query_param("page", page.to_string()))
+            .once(answer)
+            .await;
+    }
+    let all = Client::new(server.uri())
+        .unwrap()
+        .all_emoji()
+        .await
+        .unwrap();
+    let expected = [(0, 200), (1, 200), (2, 200), (3, 7)];
+    let expected = expected
+        .iter()
+        .flat_map(|(page, count)| (0..*count).map(move |i| format!("p{page}-{i}")));
+    assert!(all.iter().map(|one| one.id.clone()).eq(expected));
 }
 
 #[tokio::test]

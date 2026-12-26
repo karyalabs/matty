@@ -1,5 +1,6 @@
 //! What Matty loads at connect time (PLAN §6.3 "Initial load", "Users").
 
+use futures_util::future::join_all;
 use serde_json::json;
 
 use super::paged;
@@ -255,21 +256,31 @@ impl Client {
     }
 }
 
-/// Calls `page(0)`, `page(1)`, ... until a page comes back shorter than
-/// [`PAGE_SIZE`], and returns everything.
+/// The most pages [`collect_pages`] asks for at once.
+const PAGES_AT_ONCE: usize = 8;
+
+/// Returns everything on `page(0)`, `page(1)`, ... up to the first page
+/// shorter than [`PAGE_SIZE`]. Most lists are that one page. A longer one is
+/// asked for one, two, four and then eight pages at a time, since each page
+/// takes a round trip and nothing says how many there are.
 async fn collect_pages<T, F, Fut>(mut page: F) -> Result<Vec<T>>
 where
     F: FnMut(usize) -> Fut,
     Fut: std::future::Future<Output = Result<Vec<T>>>,
 {
     let mut all = Vec::new();
-    for index in 0.. {
-        let items = page(index).await?;
-        let last = items.len() < PAGE_SIZE;
-        all.extend(items);
-        if last {
-            break;
+    let (mut next, mut count) = (0, 1);
+    loop {
+        let pages = join_all((next..next + count).map(&mut page)).await;
+        for items in pages {
+            let items = items?;
+            let last = items.len() < PAGE_SIZE;
+            all.extend(items);
+            if last {
+                return Ok(all);
+            }
         }
+        next += count;
+        count = (count * 2).min(PAGES_AT_ONCE);
     }
-    Ok(all)
 }
