@@ -7,7 +7,7 @@ resolver = "3"
 [workspace.package]
 # The version of the next or current release, pre-release suffix included;
 # a release PR bumps it (docs/releasing.md).
-version = "1.3.2"
+version = "1.4.0"
 edition = "2024"
 rust-version = "1.100"
 license = "MIT"
@@ -123,6 +123,8 @@ cosmic-text = { path = "vendor/cosmic-text" }
 syntect = { path = "vendor/syntect" }
 # The regular expressions it runs on, with patches/onig_sys (the same script).
 onig_sys = { path = "vendor/onig_sys" }
+# What GPUI draws with on Linux and the web, with patches/wgpu-hal (the same script).
+wgpu-hal = { path = "vendor/wgpu-hal" }
 
 [workspace.lints.rust]
 missing_docs = "warn"

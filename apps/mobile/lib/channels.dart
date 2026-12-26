@@ -462,6 +462,11 @@ class const ChannelDetails(final ChannelRow channel, {super.key}) extends Statel
               ),
             ),
           _More(
+            icon: LucideIcons.calendar,
+            title: 'Jump to date',
+            onTap: () => _jumpToDate(context, row),
+          ),
+          _More(
             icon: LucideIcons.pin,
             title: 'Pinned messages',
             count: about?.pinned ?? 0,
@@ -524,6 +529,12 @@ class const ChannelDetails(final ChannelRow channel, {super.key}) extends Statel
                   ? 'Convert to public channel'
                   : 'Convert to private channel',
               onTap: () => _convert(context, row),
+            ),
+          if (row.kind == .group)
+            _More(
+              icon: LucideIcons.lock,
+              title: 'Convert to private channel',
+              onTap: () => _convertGroup(context, row),
             ),
           if (row.kind case .direct || .group)
             _More(
@@ -686,6 +697,186 @@ class _EditChannelScreenState extends State<EditChannelScreen> with ForAccount {
         LabeledField(label: 'Purpose (optional)', controller: _purpose, action: .next),
         const SizedBox(height: 16),
         LabeledField(label: 'Header (optional)', controller: _header, long: true),
+      ],
+    ),
+  );
+}
+
+/// Opens a channel at its first message on a day, or on one of the six after it.
+Future<void> _jumpToDate(BuildContext context, ChannelRow channel) async {
+  final core = Core.read(context);
+  final workspace = core.workspace;
+  final now = DateTime.now();
+  final today = DateTime(now.year, now.month, now.day);
+  final start = await pickOne(
+    context,
+    title: 'Jump to date',
+    choices: const [
+      (-7, 'A week ago'),
+      (-30, 'A month ago'),
+      (0, 'Another day'),
+      (1, 'The first message'),
+    ],
+    chosen: null,
+  );
+  if (start == null || !context.mounted) return;
+  final day = switch (start) {
+    1 => null,
+    0 => await pickDay(context, title: 'Jump to date', from: DateTime(2010), to: today),
+    _ => DateTime(today.year, today.month, today.day + start),
+  };
+  if (day == null && start != 1 || core.workspace != workspace) return;
+  final days = [
+    if (day != null)
+      for (var after = 0; after < 7; after++) DateTime(day.year, day.month, day.day + after),
+  ].where((day) => !day.isAfter(today));
+  final found = await core.answer(
+    core.datesFound.stream.where((found) => found.channelId == channel.id),
+    () => rust.jumpToDate(
+      channelId: channel.id,
+      days: [for (final day in days) (dayCode(day), day.millisecondsSinceEpoch)],
+      offset: now.timeZoneOffset.inSeconds,
+    ),
+  );
+  if (found == null || !context.mounted) return;
+  if (found.postId case final postId?) {
+    await openConversation(context, channel, showing: postId);
+  } else {
+    core.failures.add(
+      day == null
+          ? 'This channel has no messages yet.'
+          : 'No messages on that day or in the six days after it.',
+    );
+  }
+}
+
+/// Makes a private channel of a group message, once it is known which teams
+/// everyone in it is in.
+Future<void> _convertGroup(BuildContext context, ChannelRow group) async {
+  final core = Core.read(context);
+  final workspace = core.workspace;
+  final found = await core.answer(
+    core.commonTeams.stream.where((found) => found.channelId == group.id),
+    () => rust.findCommonTeams(channelId: group.id),
+  );
+  if (found == null || !context.mounted || core.workspace != workspace) return;
+  if (found.teams.isEmpty) {
+    return core.failures.add(
+      "No team has everyone here in it, so this conversation can't become a channel.",
+    );
+  }
+  await Navigator.push(
+    context,
+    MaterialPageRoute<void>(builder: (_) => ConvertGroupScreen(group, found.teams)),
+  );
+}
+
+/// Names the private channel a group message becomes, in one of [teams].
+class const ConvertGroupScreen(
+  final ChannelRow group,
+  final List<(String, String)> teams, {
+  super.key,
+}) extends StatefulWidget {
+  @override
+  State<ConvertGroupScreen> createState() => _ConvertGroupScreenState();
+}
+
+class _ConvertGroupScreenState extends State<ConvertGroupScreen> with ForAccount {
+  final _name = TextEditingController();
+  late String _teamId = widget.teams
+      .firstWhere((team) => team.$1 == Core.read(context).teamId, orElse: () => widget.teams.first)
+      .$1;
+  bool _converting = false;
+
+  @override
+  void dispose() {
+    _name.dispose();
+    super.dispose();
+  }
+
+  Future<void> _convert() async {
+    if (_converting || _name.text.trim().isEmpty) return;
+    if (!mayGo('Convert it again.')) return;
+    final core = Core.read(context);
+    final name = _name.text.trim();
+    setState(() => _converting = true);
+    final channel = await core.answer(
+      core.opened.stream.where((channel) => channel.id == widget.group.id),
+      () => rust.convertGroup(
+        account: account,
+        channelId: widget.group.id,
+        teamId: _teamId,
+        name: name,
+      ),
+    );
+    if (!mounted) return;
+    if (channel == null) return setState(() => _converting = false);
+    final navigator = Navigator.of(context)..popUntil((route) => route.isFirst);
+    ScaffoldMessenger.of(navigator.context)
+        .showSnackBar(SnackBar(content: Text('$name is a private channel now')));
+  }
+
+  @override
+  Widget build(BuildContext context) => Screen(
+    appBar: AppBar(
+      titleSpacing: 0,
+      title: const Text('Convert to channel'),
+      bottom: const BarLine(),
+      actions: [
+        ListenableBuilder(
+          listenable: _name,
+          builder: (context, _) => BarButton(
+            'Convert',
+            onPressed: _converting || _name.text.trim().isEmpty ? null : _convert,
+          ),
+        ),
+      ],
+    ),
+    body: ListView(
+      keyboardDismissBehavior: .onDrag,
+      padding: const .all(16),
+      children: [
+        const Text(
+          "Everyone here and the whole history move to a new private channel. It can't be turned "
+          'back into a group message.',
+        ),
+        const SizedBox(height: 16),
+        LabeledField(
+          label: 'Channel name',
+          controller: _name,
+          words: true,
+          autofocus: true,
+          action: .done,
+        ),
+        if (widget.teams case [(_, final team)]) ...[
+          const SizedBox(height: 16),
+          Text('It moves to $team, the only team everyone here is in.'),
+        ] else
+          Padding(
+            padding: const .only(top: 24),
+            child: Labeled(
+              label: 'Team',
+              child: Column(
+                children: [
+                  for (final (id, team) in widget.teams)
+                    ListTile(
+                      contentPadding: .zero,
+                      title: Text(team),
+                      selected: id == _teamId,
+                      selectedColor: ColorScheme.of(context).onSurface,
+                      trailing: id == _teamId
+                          ? Icon(
+                              LucideIcons.check,
+                              size: 20,
+                              color: ColorScheme.of(context).primary,
+                            )
+                          : null,
+                      onTap: () => setState(() => _teamId = id),
+                    ),
+                ],
+              ),
+            ),
+          ),
       ],
     ),
   );

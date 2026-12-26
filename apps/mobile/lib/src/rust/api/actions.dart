@@ -5,6 +5,7 @@
 
 import '../frb_generated.dart';
 import 'commands.dart';
+import 'details.dart';
 import 'groups.dart';
 import 'integrations.dart';
 
@@ -197,6 +198,36 @@ bool changeBanner({
 AdminNote? bannerPreview({required String text, required int color}) =>
     RustLib.instance.api.crateApiActionsBannerPreview(text: text, color: color);
 
+/// Counts a followed thread's newest reply as unread again.
+Future<void> unreadThread({required String rootId}) =>
+    RustLib.instance.api.crateApiActionsUnreadThread(rootId: rootId);
+
+/// Finds a channel's first message on the first of `days` that has any, which
+/// arrives as `CoreEvent::DateFound`. Each day is such as `2026-12-25`, with
+/// its start in milliseconds since 1970; with none it is the channel's first
+/// message. `offset` is how far the user's time zone is from UTC, in seconds.
+Future<void> jumpToDate({
+  required String channelId,
+  required List<(String, PlatformInt64)> days,
+  required int offset,
+}) => RustLib.instance.api.crateApiActionsJumpToDate(
+  channelId: channelId,
+  days: days,
+  offset: offset,
+);
+
+/// Makes a link to a file that works without signing in, which arrives as
+/// `CoreEvent::PublicLink`.
+Future<void> makePublicLink({required String fileId}) =>
+    RustLib.instance.api.crateApiActionsMakePublicLink(fileId: fileId);
+
+/// Accepts the server's terms of service, or declines them.
+Future<void> answerTerms({required String termsId, required bool accepted}) =>
+    RustLib.instance.api.crateApiActionsAnswerTerms(
+      termsId: termsId,
+      accepted: accepted,
+    );
+
 /// Archives a channel: nobody can write in it any more, and it leaves
 /// everyone's list.
 Future<void> archiveChannel({required String channelId}) =>
@@ -213,6 +244,36 @@ Future<void> convertChannel({
 }) => RustLib.instance.api.crateApiActionsConvertChannel(
   channelId: channelId,
   private: private,
+);
+
+/// Asks which teams everyone in a group message is in, which arrives as
+/// `CoreEvent::CommonTeams`.
+Future<void> findCommonTeams({required String channelId}) =>
+    RustLib.instance.api.crateApiActionsFindCommonTeams(channelId: channelId);
+
+/// Turns a group message into a private channel of one of those teams. False
+/// when the open account is not the one with the key `account`.
+bool convertGroup({
+  required String account,
+  required String channelId,
+  required String teamId,
+  required String name,
+}) => RustLib.instance.api.crateApiActionsConvertGroup(
+  account: account,
+  channelId: channelId,
+  teamId: teamId,
+  name: name,
+);
+
+/// Takes a message, or its thread, to another channel.
+Future<void> moveMessage({
+  required String postId,
+  required String channelId,
+  required Moves what,
+}) => RustLib.instance.api.crateApiActionsMoveMessage(
+  postId: postId,
+  channelId: channelId,
+  what: what,
 );
 
 /// Marks `words` in one channel's messages, on this phone. Each may hold
@@ -367,8 +428,10 @@ Future<void> closeThread({required String rootId}) =>
     RustLib.instance.api.crateApiActionsCloseThread(rootId: rootId);
 
 /// Sends a message, written in Markdown. `root_id` is the thread it replies
-/// to, or empty. `file_ids` are what `upload` answered with. False when the
-/// open account is not the one with the key `account`.
+/// to, or empty. `file_ids` are what `upload` answered with. With `burn` it is
+/// deleted some time after it is read; a server that does not do that refuses
+/// it, so it never goes as one that stays. False when the open account is not
+/// the one with the key `account`.
 bool sendMessage({
   required String account,
   required String channelId,
@@ -376,6 +439,7 @@ bool sendMessage({
   required String message,
   required List<String> fileIds,
   SendPriority? priority,
+  required bool burn,
 }) => RustLib.instance.api.crateApiActionsSendMessage(
   account: account,
   channelId: channelId,
@@ -383,6 +447,7 @@ bool sendMessage({
   message: message,
   fileIds: fileIds,
   priority: priority,
+  burn: burn,
 );
 
 /// Has the server send a message at a time in milliseconds since 1970.

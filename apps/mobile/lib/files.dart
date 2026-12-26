@@ -21,10 +21,12 @@ import 'parts.dart';
 import 'priority.dart';
 import 'text_file.dart';
 import 'gifs.dart';
+import 'src/rust/api/actions.dart' as rust;
 import 'src/rust/api/attachments.dart';
+import 'src/rust/api/burn.dart' show burnsAfter;
 import 'src/rust/api/rows.dart';
 
-enum _Source { photos, camera, files, gif, priority, replies }
+enum _Source { photos, camera, files, gif, priority, burn, replies }
 
 /// A file on the phone.
 typedef PickedFile = ({String path, String name});
@@ -34,7 +36,8 @@ typedef PickedFile = ({String path, String name});
 typedef NewAttachment = ({String path, String name, int size, bool named});
 
 /// Asks what to add to the message being written: files from somewhere, or in a
-/// channel its priority, where the server has that. [onWords] adds to its text:
+/// channel its priority or that it is deleted once it is read, where the
+/// server has that. [onWords] adds to its text:
 /// what a GIF or one of the user's saved replies says.
 Future<void> attachFiles(
   BuildContext context,
@@ -51,6 +54,7 @@ Future<void> attachFiles(
     files: core.me?.takesFiles ?? true,
     gifs: core.me?.hasGifs ?? false,
     priority: rootId.isEmpty && (core.me?.canPrioritize ?? false),
+    burn: rootId.isEmpty && burnsAfter(channelId: channelId) != null,
     replies: true,
   );
   if (source == null) return;
@@ -58,6 +62,7 @@ Future<void> attachFiles(
     if (context.mounted) await onWords(source == .gif ? () => pickGif(context) : replies);
     return;
   }
+  if (source == .burn) return core.burn(channelId, true);
   final picked = source == .priority ? null : await _pick(core, source, many: true);
   if (picked != null && picked.isEmpty) return;
   // It is for the server it was picked for.
@@ -122,6 +127,7 @@ Future<_Source?> _ask(
   bool files = true,
   bool gifs = false,
   bool priority = false,
+  bool burn = false,
   bool replies = false,
 }) => pickOne(
   context,
@@ -134,6 +140,7 @@ Future<_Source?> _ask(
     ],
     if (gifs) (.gif, 'GIF'),
     if (priority) (.priority, 'Priority'),
+    if (burn) (.burn, 'Burn-on-read'),
     if (replies) (.replies, 'Saved replies'),
   ],
 );
@@ -155,7 +162,7 @@ Future<List<(XFile, {bool named})>> _pick(
       .camera => [?await ImagePicker().pickImage(source: .camera, requestFullMetadata: false)],
       .files when many => await openFiles(acceptedTypeGroups: any),
       .files => [?await selector.openFile(acceptedTypeGroups: any)],
-      .gif || .priority || .replies => const <XFile>[],
+      .gif || .priority || .burn || .replies => const <XFile>[],
     };
     return [for (final file in files) (file, named: source == .files || isNamed(file.name))];
   } on PlatformException catch (error) {
@@ -255,6 +262,23 @@ Future<void> _share(BuildContext context, String id, String name) async {
       sharePositionOrigin: button.localToGlobal(.zero) & button.size,
     ),
   );
+}
+
+/// Copies a link to a file that works without signing in.
+Future<void> _copyPublicLink(BuildContext context, String id) async {
+  final core = Core.read(context);
+  final messenger = ScaffoldMessenger.of(context);
+  final made = await core.answer(
+    core.publicLinks.stream.where((made) => made.fileId == id),
+    () => rust.makePublicLink(fileId: id),
+  );
+  if (made == null) return;
+  await Clipboard.setData(ClipboardData(text: made.link));
+  messenger
+    ..hideCurrentSnackBar()
+    ..showSnackBar(
+      const SnackBar(content: Text('Link copied. Anyone who has it can open the file.')),
+    );
 }
 
 /// `2.4 MB`.
@@ -674,6 +698,12 @@ class const _FileTile(
                 'Share or save',
                 onTap: () => Navigator.pop(sheet, () => _share(context, file.id, file.name)),
               ),
+              if (Core.read(context).me?.hasPublicLinks ?? false)
+                SheetAction(
+                  LucideIcons.link,
+                  'Copy public link',
+                  onTap: () => Navigator.pop(sheet, () => _copyPublicLink(context, file.id)),
+                ),
             ],
           ),
         ),

@@ -3,16 +3,19 @@
 use std::sync::Arc;
 use std::time::Duration;
 
-use blood_pdf_gpui::{Fit, PdfEvent, PdfSidebar, PdfTheme, PdfView, PdfWords};
+use blood_pdf_gpui::actions::Print;
+use blood_pdf_gpui::blood_pdf::Request;
+use blood_pdf_gpui::{Fit, PdfEvent, PdfSidebar, PdfTheme, PdfView, PdfWords, PrintWords};
 use gpui_icons::LucideIcon;
 use gpui_kit::{
     AnyElement, App, AppContext as _, Context, ElementId, Entity, EventEmitter, FocusHandle,
     Focusable as _, FontWeight, InteractiveElement as _, IntoElement, ParentElement as _, Render,
-    Role, SharedString, StatefulInteractiveElement as _, Styled as _, Subscription, Window, div,
-    hsla, prelude::FluentBuilder as _, rgb, transparent_black, white,
+    Role, SharedString, StatefulInteractiveElement as _, Styled as _, Subscription, Task, Window,
+    div, hsla, prelude::FluentBuilder as _, rgb, transparent_black, white,
 };
 
 use crate::actions::{FocusSearch, HistoryBack, HistoryForward, ResetZoom, ZoomIn, ZoomOut};
+use crate::confirm::Confirm;
 use crate::fields::{TextEntity as _, focus_once};
 use crate::style::{glyph, primary, row};
 use crate::t;
@@ -35,6 +38,12 @@ const BUDGET: Duration = Duration::from_secs(10);
 /// The most a page opens at: fitted to a wide window, its text would be far
 /// larger than it was made to be read. The lightbox's strips open so too.
 const OPEN_ZOOM: f64 = 1.25;
+
+/// Blood PDF prints through `lp`, which Windows doesn't have.
+const CAN_PRINT: bool = cfg!(not(windows));
+
+/// How long a message at the bottom stays.
+const MESSAGE: Duration = Duration::from_secs(6);
 
 /// What the viewer asks of the pane it is over.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
@@ -74,6 +83,14 @@ pub(crate) struct PdfViewer {
     focus_find: bool,
     find: Entity<InputState>,
     password: Entity<InputState>,
+    /// What happened, at the bottom for a while.
+    message: Option<(SharedString, Task<()>)>,
+    /// A copy is being written, or the reader is asked where it goes.
+    saving: bool,
+    /// Something changed since that copy was written.
+    changed: bool,
+    /// Asks before what was filled in is lost.
+    leave: DialogHandle,
     _subscriptions: [Subscription; 3],
 }
 
@@ -86,6 +103,8 @@ pub(crate) struct State {
     pub(crate) finding: bool,
     pub(crate) summary: String,
     pub(crate) notice: Option<SharedString>,
+    pub(crate) edited: bool,
+    pub(crate) asks_to_leave: bool,
 }
 
 impl EventEmitter<PdfViewerEvent> for PdfViewer {}
@@ -106,7 +125,9 @@ impl PdfViewer {
             // Tab past the last link lands on the dialog's own edge, where
             // it would go on behind the dialog.
             cx.on_focus_out(&root, window, |this, _, window, cx| {
+                // The question before closing takes it for itself.
                 if let Some(dialog) = &this.dialog
+                    && !this.leave.is_open()
                     && dialog.contains_focused(window, cx)
                 {
                     window.focus(&this.root, cx);
@@ -146,6 +167,10 @@ impl PdfViewer {
             focus_find: false,
             find,
             password,
+            message: None,
+            saving: false,
+            changed: false,
+            leave: DialogHandle::new(false),
             _subscriptions: subscriptions,
         }
     }
@@ -171,7 +196,7 @@ impl PdfViewer {
             let mut pdf = PdfView::new(bytes, window, cx);
             pdf.set_words(words(), cx);
             pdf.set_host_controls(true, cx);
-            pdf.set_read_only(true, cx);
+            pdf.set_fill_in_only(true, cx);
             pdf.set_time_limit(Some(BUDGET), cx);
             pdf.set_theme(theme(), cx);
             pdf.on_open_address(|address, _, cx| {
@@ -186,7 +211,7 @@ impl PdfViewer {
         self.shown = Some(Shown {
             _subscriptions: [
                 cx.observe(&pdf, |_, _, cx| cx.notify()),
-                cx.subscribe(&pdf, |this, pdf, event, cx| match event {
+                cx.subscribe_in(&pdf, window, |this, pdf, event, window, cx| match event {
                     // From the password field to the pages, or the other way.
                     PdfEvent::Opened | PdfEvent::PasswordNeeded => {
                         this.focus = true;
@@ -204,6 +229,10 @@ impl PdfViewer {
                         this.focus = true;
                         super::note_too_slow(this.file.clone(), cx);
                     }
+                    PdfEvent::Edited => this.changed = true,
+                    PdfEvent::NotFilled(_) => this.say(t!("pdf-not-filled"), cx),
+                    PdfEvent::Printed => this.say(t!("pdf-printed"), cx),
+                    PdfEvent::Asked(request) => this.asked(request, window, cx),
                     _ => {}
                 }),
             ],
@@ -234,6 +263,8 @@ impl PdfViewer {
             finding: self.finding,
             summary: pdf.search_summary(),
             notice: pdf.notice(),
+            edited: pdf.is_edited(),
+            asks_to_leave: self.leave.is_open(),
         }
     }
 
@@ -269,6 +300,100 @@ impl PdfViewer {
     ) {
         if let Some(pdf) = self.open_pdf(cx).cloned() {
             pdf.update(cx, change);
+        }
+    }
+
+    /// Says `text` at the bottom for a while.
+    fn say(&mut self, text: SharedString, cx: &mut Context<Self>) {
+        let timer = cx.spawn(async move |this, cx| {
+            cx.background_executor().timer(MESSAGE).await;
+            this.update(cx, |this, cx| {
+                this.message = None;
+                cx.notify();
+            })
+            .ok();
+        });
+        self.message = Some((text, timer));
+        cx.notify();
+    }
+
+    /// What a button of the form wants. The file decides what that is, so
+    /// nothing is sent or opened for it.
+    fn asked(&mut self, request: &Request, window: &mut Window, cx: &mut Context<Self>) {
+        match request {
+            Request::Alert(text) => self.say(text.clone().into(), cx),
+            Request::Print => self.print(window, cx),
+            Request::Open(address) => {
+                self.say(t!("pdf-not-opened", address = address.clone()), cx);
+            }
+            Request::Submit(_) => self.say(t!("pdf-not-sent"), cx),
+            _ => {}
+        }
+    }
+
+    fn print(&mut self, window: &mut Window, cx: &mut Context<Self>) {
+        if CAN_PRINT {
+            self.with_pdf(|pdf, cx| pdf.show_print(window, cx), cx);
+        }
+    }
+
+    /// Asks where to put a copy with what was filled in, and writes it.
+    fn save_copy(&mut self, window: &mut Window, cx: &mut Context<Self>) {
+        let Some(pdf) = self.open_pdf(cx).cloned().filter(|_| !self.saving) else {
+            return;
+        };
+        self.saving = true;
+        let copy = pdf.update(cx, |pdf, cx| pdf.save(window, cx));
+        cx.spawn(async move |this, cx| {
+            let copy = copy.await;
+            let Ok(answer) = this.update(cx, |this, cx| {
+                this.changed = false;
+                // The server names the file, so no folder of its choosing.
+                let name = std::path::Path::new(this.name.as_ref())
+                    .file_name()
+                    .map(|name| name.to_string_lossy().into_owned())
+                    .unwrap_or_default();
+                copy.ok()
+                    .map(|copy| crate::channel::save_as(&name, copy, cx))
+            }) else {
+                return;
+            };
+            let saved = match answer {
+                Some(answer) => answer.await,
+                None => Some(Err(())),
+            };
+            this.update(cx, |this, cx| {
+                this.saving = false;
+                // The button goes away with the focus once all is saved.
+                this.focus = true;
+                match saved {
+                    Some(Ok(file)) => {
+                        if !this.changed {
+                            pdf.update(cx, |pdf, cx| pdf.mark_saved(cx));
+                        }
+                        this.say(t!("pdf-saved", file = file), cx);
+                    }
+                    Some(Err(())) => this.say(t!("pdf-not-saved"), cx),
+                    None => cx.notify(),
+                }
+            })
+            .ok();
+        })
+        .detach();
+    }
+
+    /// Closes the viewer, or asks first when what was filled in would be
+    /// lost.
+    fn close(&mut self, window: &mut Window, cx: &mut Context<Self>) {
+        self.with_pdf(|pdf, cx| pdf.leave_field(window, cx), cx);
+        if self
+            .open_pdf(cx)
+            .is_some_and(|pdf| pdf.read(cx).is_edited())
+        {
+            self.leave.open(window, cx);
+            cx.notify();
+        } else {
+            self.handle.close(window, cx);
         }
     }
 
@@ -382,6 +507,24 @@ impl PdfViewer {
                     ),
                 ))
         });
+        let edited = self.open_pdf(cx).is_some_and(|pdf| {
+            let pdf = pdf.read(cx);
+            pdf.is_edited() || pdf.in_field()
+        });
+        let save = edited.then(|| {
+            hook(
+                "pdf-save",
+                primary("pdf.save", t!("pdf-save"))
+                    .on_click(cx.listener(|this, _, window, cx| this.save_copy(window, cx))),
+            )
+        });
+        let print = (CAN_PRINT && self.open_pdf(cx).is_some()).then(|| {
+            hook(
+                "pdf-print",
+                button("pdf.print", t!("pdf-print"), LucideIcon::Printer)
+                    .on_click(cx.listener(|this, _, window, cx| this.print(window, cx))),
+            )
+        });
         let public_link = crate::priority::Features::read(cx).public_links.then(|| {
             button(
                 "pdf.public-link",
@@ -390,7 +533,6 @@ impl PdfViewer {
             )
             .on_click(cx.listener(|_, _, _, cx| cx.emit(PdfViewerEvent::CopyPublicLink)))
         });
-        let handle = self.handle.clone();
         let bar = div()
             .id("pdf.bar")
             .flex_none()
@@ -423,6 +565,8 @@ impl PdfViewer {
                     ),
             )
             .children(pages)
+            .children(save)
+            .children(print)
             .children(public_link)
             .child(hook(
                 "pdf-download",
@@ -431,7 +575,7 @@ impl PdfViewer {
             ))
             .child(
                 button("pdf.close", locale::text(cx, UiText::Close), LucideIcon::X)
-                    .on_click(move |_, window, cx| handle.close(window, cx)),
+                    .on_click(cx.listener(|this, _, window, cx| this.close(window, cx))),
             );
         // The bar moves the window as a title bar does: the viewer covers
         // the window's own title area.
@@ -499,6 +643,31 @@ impl PdfViewer {
                     .on_click(cx.listener(|this, _, window, cx| this.close_find(window, cx))),
             );
         Some(surface::popover(find, &theme).into_any_element())
+    }
+
+    /// What happened, over the bottom of the pages.
+    fn message_box(&self, cx: &mut Context<Self>) -> Option<AnyElement> {
+        let (text, _) = self.message.as_ref()?;
+        let theme = UiTheme::read(cx).clone();
+        let message = div()
+            .id("pdf.message")
+            .role(Role::Status)
+            .aria_label(text.clone())
+            .max_w(theme.space(120.))
+            .px(theme.space(4.))
+            .py(theme.space(2.))
+            .child(text.clone());
+        Some(
+            div()
+                .absolute()
+                .bottom(theme.space(6.))
+                .left_0()
+                .w_full()
+                .flex()
+                .justify_center()
+                .child(surface::popover(message, &theme))
+                .into_any_element(),
+        )
     }
 
     /// In place of the pages: that the file is on its way, what is wrong
@@ -580,6 +749,21 @@ impl Render for PdfViewer {
         focus_once(&mut self.focus_find, &self.find, window, cx);
         let theme = UiTheme::read(cx).clone();
         let bar = self.bar(window, cx);
+        let leave = Confirm {
+            id: "pdf.leave".into(),
+            title: t!("pdf-leave"),
+            detail: t!("pdf-leave-detail"),
+            cancel: t!("pdf-leave-stay"),
+            action: t!("pdf-leave-close"),
+            destructive: true,
+            ..Confirm::default()
+        }
+        .ask(&self.leave.clone(), window, cx, |this, window, cx| {
+            // From the question, which goes with the viewer, the focus
+            // would not find its way back to the channel.
+            window.focus(&this.root, cx);
+            this.handle.close(window, cx);
+        });
         let body = match (self.notice(cx), &self.shown) {
             (Some(notice), _) => notice,
             (None, Some(shown)) => div()
@@ -607,11 +791,15 @@ impl Render for PdfViewer {
             (None, None) => div().into_any_element(),
         };
         div()
+            .relative()
             .size_full()
             .flex()
             .flex_col()
             .text_color(white())
             .track_focus(&self.root)
+            // Not the window's own: letters typed here stay out of the
+            // composer behind.
+            .key_context("PdfViewer") // i18n-ignore: a key context
             // Matty's own keys for these, on the document while it shows.
             .on_action(cx.listener(|this, _: &FocusSearch, _, cx| this.show_find(cx)))
             .on_action(cx.listener(|this, _: &ZoomIn, _, cx| this.with_pdf(PdfView::zoom_in, cx)))
@@ -624,8 +812,11 @@ impl Render for PdfViewer {
                 cx.listener(|this, _: &HistoryBack, _, cx| this.with_pdf(PdfView::go_back, cx)),
             )
             .on_action(|_: &HistoryForward, _, _| {})
+            .on_action(cx.listener(|this, _: &Print, window, cx| this.print(window, cx)))
             .child(bar)
             .child(div().flex_1().min_h_0().child(body))
+            .children(self.message_box(cx))
+            .child(leave)
     }
 }
 
@@ -644,12 +835,14 @@ pub(crate) fn dialog(
     let scope = modal_focus::ModalFocus::new(id.clone());
     let content = window_content(window);
     let corners = gpui_kit::component::window_corner_radii(window, cx);
-    let (escape, searched) = (handle.clone(), viewer.clone());
-    let popup = dismiss::on_escape(scope.trap(div(), true), move |window, cx| {
+    // Tab stays in the question before closing while that shows.
+    let asking = viewer.read(cx).leave.is_open();
+    let searched = viewer.clone();
+    let popup = dismiss::on_escape(scope.trap(div(), !asking), move |window, cx| {
         // An open search closes first, wherever the focus is.
         match searched.read(cx).finding {
             true => searched.update(cx, |viewer, cx| viewer.close_find(window, cx)),
-            false => escape.close(window, cx),
+            false => searched.update(cx, |viewer, cx| viewer.close(window, cx)),
         }
         true
     })
@@ -726,6 +919,33 @@ fn words() -> PdfWords {
         to_page: t!("pdf-to-page", page = "{page}"),
         not_opened: t!("pdf-not-opened", address = "{address}"),
         other_file: t!("pdf-other-file", path = "{path}"),
+        print: PrintWords {
+            printer: t!("pdf-print-printer"),
+            pages: t!("pdf-pages"),
+            which: t!("pdf-print-which"),
+            this_page: t!("pdf-print-this-page"),
+            copies: t!("pdf-print-copies"),
+            sides: t!("pdf-print-sides"),
+            any_side: t!("pdf-print-any-side"),
+            one_side: t!("pdf-print-one-side"),
+            long_edge: t!("pdf-print-long-edge"),
+            short_edge: t!("pdf-print-short-edge"),
+            per_side: t!("pdf-print-per-side"),
+            size: t!("pdf-print-size"),
+            fit: t!("pdf-print-fit"),
+            true_size: t!("pdf-print-true-size"),
+            color: t!("pdf-print-color"),
+            as_it_is: t!("pdf-print-as-it-is"),
+            gray: t!("pdf-print-gray"),
+            cancel: t!("pdf-print-cancel"),
+            print: t!("pdf-print"),
+            not_allowed: t!("pdf-print-not-allowed"),
+            looking: t!("pdf-print-looking"),
+            none: t!("pdf-print-none"),
+            bad_pages: t!("pdf-print-bad-pages", count = "{count}"),
+            sending: t!("pdf-print-sending"),
+            failed: t!("pdf-print-failed", reason = "{reason}"),
+        },
         ..PdfWords::default()
     }
 }

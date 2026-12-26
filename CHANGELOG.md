@@ -9,14 +9,34 @@ Fixed, Removed.
 
 ## [Unreleased]
 
+## [1.4.0] - 2026-12-26
+
+PDF attachments open inside Matty on macOS, Windows and Linux. GIFs and pictures show much sooner, a damaged GIF no longer keeps a processor core busy, and screen readers get the whole window again. Matty also comes back faster and more reliably after a dropped connection.
+
 ### Added
 
-- PDF attachments open inside Matty on macOS, Windows and Linux. Click a PDF to scroll through its pages, zoom, search with Ctrl+F or Cmd+F, follow its links and copy its text. A list beside the pages shows small pictures of them and the outline. **Download** is still one click away on the file and in the viewer. On the web, PDFs open as before. Thanks to Francis Lavoie, whose own viewer this builds on.
+- PDF attachments open inside Matty on macOS, Windows and Linux. Click a PDF to scroll through its pages, zoom, search with Ctrl+F or Cmd+F, follow its links, copy its text, print it (on macOS and Linux) and fill in its form fields, then save a copy. A list beside the pages shows small pictures of them and the outline. **Download** is still one click away on the file and in the viewer. On the web, PDFs open as before. Thanks to Francis Lavoie, whose own viewer this builds on.
 - More links to your server open in Matty: a group message, a team's home or Threads page, the server's own page, and the link in a notification email. Links in a preview card or on a profile open here too, as they do in a message.
 - Matty can be built to take web links from other apps on macOS, so that a link to your server clicked in Mail opens in Matty and every other link goes on to the browser you pick. The downloads don't have this turned on; `docs/DESIGN.md` says how to build it (#2458).
 
+### Changed
+
+- A GIF shows its first frame at once instead of a grey box until all of it is read. For a long screen recording that took about 7 seconds.
+- The pictures on screen load first when you open a channel. They used to share the line with every other picture in it.
+- GIFs and animated emoji play with far less work, because the messages around them are no longer drawn again for each frame. A GIF that asks for 10 milliseconds or less a frame now plays at the speed browsers give it.
+- Moving the window no longer draws everything in it again.
+- On a Linux computer without a usable graphics card, such as a virtual machine or a remote desktop, Matty repaints only the part of the window that changed.
+- After an outage, sending a message or opening a channel reconnects at once. It could wait up to 30 seconds.
+- An update you put off with **Later** is downloaded once, not again at every launch.
+- Chrome and Edge start the web app faster after a small update.
+
 ### Fixed
 
+- A GIF that is damaged or cut short no longer keeps a processor core busy.
+- On Linux with Wayland, Matty starts on computers without a working Vulkan driver, and uses the graphics card there. It failed with "Failed to create surface", or drew everything on the processor.
+- Screen readers get the whole window again. The sidebar and the messages were often missing.
+- New messages arrive when the first of a server's addresses doesn't answer, for example where IPv6 is broken. Matty said "Connection lost. Reconnecting…" for good.
+- After a dropped connection, messages are no longer missing from the middle of a channel, a deleted message no longer comes back, and unread counts are corrected.
 - Adding a channel to Favorites takes it out of the folder it was in, as in the web app. It stayed in both, and the sidebar showed it twice.
 
 ## [1.3.2] - 2026-12-25
@@ -1546,7 +1566,8 @@ karyalabs organization.
 The beta 3 review fixes (#612). Earlier betas: see the
 [GitHub releases](https://github.com/karyalabs/matty/releases).
 
-[Unreleased]: https://github.com/karyalabs/matty/compare/v1.3.2...HEAD
+[Unreleased]: https://github.com/karyalabs/matty/compare/v1.4.0...HEAD
+[1.4.0]: https://github.com/karyalabs/matty/releases/tag/v1.4.0
 [1.3.2]: https://github.com/karyalabs/matty/releases/tag/v1.3.2
 [1.3.1]: https://github.com/karyalabs/matty/releases/tag/v1.3.1
 [1.3.0]: https://github.com/karyalabs/matty/releases/tag/v1.3.0

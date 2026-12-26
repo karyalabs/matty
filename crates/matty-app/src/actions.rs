@@ -1132,7 +1132,8 @@ fn pdf_bindings() -> Vec<KeyBinding> {
         KeyBinding::new("pageup", ScreenUp, PAGES),
         KeyBinding::new("pagedown", ScreenDown, PAGES),
         KeyBinding::new("shift-space", ScreenUp, PAGES),
-        KeyBinding::new("space", ScreenDown, PAGES),
+        // Ticks the box the keyboard is in, or scrolls.
+        KeyBinding::new("space", Toggle, PAGES),
         KeyBinding::new("home", FirstPage, PAGES),
         KeyBinding::new("end", LastPage, PAGES),
         // From link to link, and into one.
@@ -1143,6 +1144,7 @@ fn pdf_bindings() -> Vec<KeyBinding> {
         KeyBinding::new(command("cmd-a", "ctrl-a"), SelectAll, PAGES),
         KeyBinding::new(command("cmd-g", "ctrl-g"), FindNext, PAGES),
         KeyBinding::new(command("cmd-shift-g", "ctrl-shift-g"), FindPrevious, PAGES),
+        KeyBinding::new(command("cmd-p", "ctrl-p"), Print, Some("PdfView")),
         // Drops the selection; without one it goes on and closes the viewer.
         KeyBinding::new("escape", Dismiss, PAGES),
     ]
@@ -1312,6 +1314,8 @@ pub fn bind(cx: &mut App) {
         }
     }
     cx.bind_keys(keymap);
+    #[cfg(pdf)]
+    cx.bind_keys(blood_pdf_gpui::text_keys());
     #[cfg(pdf)]
     cx.bind_keys(pdf_bindings());
 

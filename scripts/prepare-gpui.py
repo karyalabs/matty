@@ -1,7 +1,7 @@
 #!/usr/bin/env python3
 """Materialize Matty's pinned GPUI in one shallow fetch, and the crates.io
-crates Matty patches (gpui-base, cosmic-text, syntect and onig_sys), and unpack Blood PDF,
-which shows PDFs. Warm runs work offline."""
+crates Matty patches (gpui-base, cosmic-text, syntect, onig_sys and
+wgpu-hal), and unpack Blood PDF, which shows PDFs. Warm runs work offline."""
 import hashlib
 import io
 import json
@@ -19,9 +19,10 @@ PATCHES = ROOT / "patches/gpui"
 TARGET = ROOT / "vendor/gpui"
 # The crates.io crates with patches in patches/<name>: GPUI Kit's text crate,
 # where Kit has no option for what Matty needs, the text library GPUI uses on
-# Linux and the web, the code highlighter and the regular expression library it
-# runs on. The [patch] in Cargo.toml drops each
-# from Cargo.lock, so the checksum of the version Matty patches is kept here.
+# Linux and the web, the code highlighter, the regular expression library it
+# runs on, and what talks to the graphics driver on Linux and the web. The
+# [patch] in Cargo.toml drops each from Cargo.lock, so the checksum of the
+# version Matty patches is kept here.
 CRATES = {
     "cosmic-text": {
         "0.19.0": "be17b688510d934ce13f48a2beba700e11583e281e0fda99c22bb256a14eda73",
@@ -35,13 +36,16 @@ CRATES = {
     "syntect": {
         "5.3.0": "656b45c05d95a5704399aeef6bd0ddec7b2b3531b7c9e900abbf7c4d2190c925",
     },
+    "wgpu-hal": {
+        "31.0.1": "97ba5a341557bbb85a670e1f710ea500d069013d4add5b23eea7548a3755e2db",
+    },
 }
 # Blood PDF's Rust crates with its engine ready-built for the desktops, since
 # building it takes the Blood compiler. Cargo.toml depends on it by path.
 BLOOD_PDF = {
-    "version": "0.0.4",
-    "url": "https://github.com/karyalabs/blood-pdf/releases/download/rust-v0.0.4/blood-pdf-rust-0.0.4.tar.xz",
-    "sha256": "59a32c7ed57be51f8eab6b0e7f2b872a8a4959cf03b598f9e471f9546ca79e9b",
+    "version": "0.0.5",
+    "url": "https://github.com/karyalabs/blood-pdf/releases/download/rust-v0.0.5/blood-pdf-rust-0.0.5.tar.xz",
+    "sha256": "812ea6a2e1a3401ba2e81fb211d0b475629e2132e05bece1488d4782eff01371",
 }
 
 

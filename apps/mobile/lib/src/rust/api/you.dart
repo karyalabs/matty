@@ -98,6 +98,11 @@ bool changePassword({
   chosen: chosen,
 );
 
+/// Deactivates the user's account, which `CoreEvent::Deactivated` answers.
+/// False as for [`change_password`].
+bool deactivateAccount({required String account}) =>
+    RustLib.instance.api.crateApiYouDeactivateAccount(account: account);
+
 /// Asks where the user is signed in, which `CoreEvent::Devices` answers.
 Future<void> loadDevices() => RustLib.instance.api.crateApiYouLoadDevices();
 

@@ -4,8 +4,10 @@
 //! outline in a list. Blood PDF (`vendor/blood-pdf`) reads and draws the
 //! file; the bar and boxes around it are Matty's.
 //!
-//! The document is only read: its form fields take nothing, since there is
-//! nowhere yet to put a filled-in copy.
+//! Its form fields can be filled in and the result saved as a copy; nothing
+//! else in it can be changed, and a form's own scripts don't run.
+//!
+//! It prints through the system's `lp`, so not on Windows yet.
 //!
 //! Blood PDF comes ready-built for the desktops (`build.rs` sets `pdf`
 //! there). The web and iOS builds open PDFs as they always have.

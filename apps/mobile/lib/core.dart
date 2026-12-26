@@ -12,6 +12,7 @@ import 'src/rust/api/account.dart' as rust;
 import 'src/rust/api/actions.dart' as rust;
 import 'src/rust/api/groups.dart' show GroupRow;
 import 'src/rust/api/integrations.dart' as rust;
+import 'src/rust/api/you.dart' as rust;
 import 'src/rust/api/rows.dart';
 import 'src/rust/api/teams.dart' show JoinableTeam, TeamAbout;
 
@@ -77,6 +78,9 @@ class MattyCore extends ChangeNotifier {
 
   /// The server shows nothing until the user has multi-factor authentication.
   bool needsMfa = false;
+
+  /// What the user has to accept before going on.
+  CoreEvent_Terms? terms;
 
   /// The key for an authenticator app, once the server has made one.
   CoreEvent_MfaKey? mfaKey;
@@ -153,6 +157,14 @@ class MattyCore extends ChangeNotifier {
 
   /// How the message being written in a channel is marked, by channel id.
   final priorities = <String, SendPriority>{};
+
+  /// The channels where the message being written is deleted once it is read.
+  final burning = <String>{};
+
+  void burn(String channelId, bool on) {
+    on ? burning.add(channelId) : burning.remove(channelId);
+    notifyListeners();
+  }
 
   void prioritize(String channelId, SendPriority? priority) {
     priority == null ? priorities.remove(channelId) : priorities[channelId] = priority;
@@ -240,6 +252,34 @@ class MattyCore extends ChangeNotifier {
 
   /// Where links into Matty lead.
   final linked = StreamController<CoreEvent_Linked>.broadcast();
+  final datesFound = StreamController<CoreEvent_DateFound>.broadcast();
+  final publicLinks = StreamController<CoreEvent_PublicLink>.broadcast();
+  final commonTeams = StreamController<CoreEvent_CommonTeams>.broadcast();
+  final details = StreamController<CoreEvent_Details>.broadcast();
+  final ownDetails = StreamController<CoreEvent_OwnDetails>.broadcast();
+  final messagesMoved = StreamController<CoreEvent>.broadcast();
+
+  /// The next of [events] once [ask] ran, or null when it failed, which the
+  /// app says, or took too long.
+  Future<T?> answer<T>(Stream<T> events, void Function() ask) async {
+    final first = Completer<T?>();
+    void take(T? answer) => first.isCompleted ? null : first.complete(answer);
+    final answers = events.listen(take);
+    final failed = failures.stream.listen((_) => take(null));
+    ask();
+    try {
+      return await first.future.timeout(
+        const Duration(seconds: 30),
+        onTimeout: () {
+          failures.add('The server did not answer. Try again.');
+          return null;
+        },
+      );
+    } finally {
+      unawaited(answers.cancel());
+      unawaited(failed.cancel());
+    }
+  }
 
   /// A screen is about to open, so nothing else does.
   bool opening = false;
@@ -428,7 +468,12 @@ class MattyCore extends ChangeNotifier {
             if (now.ended) {
               _unwatch(other);
               other.expired = true;
-              unawaited(accounts.save());
+              if (other.key == _deactivating) {
+                _deactivating = null;
+                unawaited(leave(other));
+              } else {
+                unawaited(accounts.save());
+              }
             }
             notifyListeners();
           });
@@ -545,6 +590,16 @@ class MattyCore extends ChangeNotifier {
     notifyListeners();
   }
 
+  /// The key of the account the user asked to deactivate, which ends its
+  /// session.
+  String? _deactivating;
+
+  /// Deactivates the account with the key [account]. The phone then deletes
+  /// what it has of it, as after signing out.
+  void deactivate(String account) {
+    if (rust.deactivateAccount(account: account)) _deactivating = account;
+  }
+
   /// Ends the session, deletes what the phone has of the account and opens the
   /// next one.
   Future<void> signOut() async {
@@ -630,6 +685,7 @@ class MattyCore extends ChangeNotifier {
     online = true;
     loaded = false;
     needsMfa = false;
+    terms = null;
     mfaKey = null;
     tokens = null;
     apps = null;
@@ -653,6 +709,7 @@ class MattyCore extends ChangeNotifier {
     drafts = const [];
     scheduled = const [];
     priorities.clear();
+    burning.clear();
     people = null;
     found = null;
     saved = null;
@@ -747,6 +804,11 @@ class MattyCore extends ChangeNotifier {
         _forget();
         _leaving = false;
         if (event.expired) accounts.current?.expired = true;
+        // The server ended the session before it said that it is done.
+        if (accounts.current case final gone? when event.expired && gone.key == _deactivating) {
+          _deactivating = null;
+          unawaited(leave(gone));
+        }
         unawaited(_openNext());
         unawaited(accounts.save());
       case CoreEvent_Connection():
@@ -789,6 +851,9 @@ class MattyCore extends ChangeNotifier {
         devices = event.rows;
       case CoreEvent_PasswordChanged():
         passwordChanged.add(null);
+      case CoreEvent_Deactivated():
+        _deactivating = null;
+        unawaited(signOut());
       case CoreEvent_MfaKey():
         mfaKey = event;
       case CoreEvent_MfaChanged():
@@ -867,6 +932,8 @@ class MattyCore extends ChangeNotifier {
         _takeTyping(event);
       case CoreEvent_Opened():
         opened.add(event.channel);
+      case CoreEvent_NotDeactivated():
+        _deactivating = null;
       case CoreEvent_Failed():
         failures.add(event.message);
       case CoreEvent_Avatar():
@@ -881,6 +948,20 @@ class MattyCore extends ChangeNotifier {
         } else {
           teamIcons[teamId] = bytes;
         }
+      case CoreEvent_DateFound():
+        datesFound.add(event);
+      case CoreEvent_PublicLink():
+        publicLinks.add(event);
+      case CoreEvent_CommonTeams():
+        commonTeams.add(event);
+      case CoreEvent_Details():
+        details.add(event);
+      case CoreEvent_OwnDetails():
+        ownDetails.add(event);
+      case CoreEvent_Moved():
+        messagesMoved.add(event);
+      case CoreEvent_Terms():
+        terms = event.id.isEmpty ? null : event;
       case CoreEvent_Chosen():
         // Who shows them asks again.
         break;
@@ -1387,6 +1468,12 @@ class MattyCore extends ChangeNotifier {
     tokenCreated.close();
     notShown.close();
     linked.close();
+    datesFound.close();
+    publicLinks.close();
+    commonTeams.close();
+    details.close();
+    ownDetails.close();
+    messagesMoved.close();
     gifs.close();
     commands.close();
     suggestions.close();

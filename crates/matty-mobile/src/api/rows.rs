@@ -4,6 +4,7 @@
 use serde::{Deserialize, Serialize};
 
 use super::commands::CommandRow;
+use super::details::{Detail, OwnDetail};
 use super::groups::GroupRow;
 use super::integrations::{CardAction, Choice, Form, FormProblem};
 use super::sections::SectionSort;
@@ -49,6 +50,10 @@ pub enum CoreEvent {
     },
     /// The user's password is the new one.
     PasswordChanged,
+    /// The user's account is deactivated, which ended their session.
+    Deactivated,
+    /// The server did not deactivate it. `CoreEvent::Failed` says why.
+    NotDeactivated,
     /// The key for an authenticator app, after `new_mfa_key`.
     MfaKey {
         /// The key, to type.
@@ -403,6 +408,52 @@ pub enum CoreEvent {
         /// The image file.
         bytes: Vec<u8>,
     },
+    /// The first message `jump_to_date` found, if any.
+    DateFound {
+        /// The channel's id.
+        channel_id: String,
+        /// The message.
+        post_id: Option<String>,
+    },
+    /// The teams everyone in a group message is in, where it may become a
+    /// channel.
+    CommonTeams {
+        /// The group message's id.
+        channel_id: String,
+        /// Their ids and names.
+        teams: Vec<(String, String)>,
+    },
+    /// A message `move_message` took to another channel is there.
+    Moved,
+    /// The link `make_public_link` asked for.
+    PublicLink {
+        /// The file's id.
+        file_id: String,
+        /// Its link, which works without signing in.
+        link: String,
+    },
+    /// What an admin added to someone's profile.
+    Details {
+        /// Whose it is.
+        user_id: String,
+        /// What it says, in the admin's order.
+        rows: Vec<Detail>,
+    },
+    /// What an admin added to the user's own profile.
+    OwnDetails {
+        /// All of it, in the admin's order.
+        rows: Vec<OwnDetail>,
+    },
+    /// The server's terms of service, which the user has to accept before
+    /// going on, or nothing once they did.
+    Terms {
+        /// The terms' id, or empty.
+        id: String,
+        /// What they say.
+        blocks: Vec<RichBlock>,
+        /// The server's name.
+        site: String,
+    },
     /// Notes, saved replies or what else the app asks for as it draws changed.
     Chosen,
     /// The server's own emoji changed.
@@ -474,6 +525,12 @@ pub struct Me {
     pub mfa: Mfa,
     /// They may make personal access tokens.
     pub has_tokens: bool,
+    /// The server makes links to files that work without signing in.
+    pub has_public_links: bool,
+    /// The server lets people deactivate their own account.
+    pub can_deactivate: bool,
+    /// Profiles have details an admin added.
+    pub has_details: bool,
     /// The server lets apps act for the people who allow it.
     pub has_apps: bool,
     /// What notifies them.
@@ -1245,11 +1302,36 @@ pub struct Acknowledgements {
     pub waiting: Vec<String>,
 }
 
+/// A message that is deleted some time after it is read.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum Burn {
+    /// The user has yet to open it, and only sees that it is there.
+    Concealed,
+    /// They opened it.
+    Revealed {
+        /// When it goes, in milliseconds since 1970.
+        expire_at: i64,
+    },
+    /// They wrote it.
+    Mine,
+}
+
+/// What goes to another channel with a message.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum Moves {
+    /// Its whole thread, which the server moves.
+    Thread,
+    /// The message alone: it is sent there and then deleted here.
+    Message,
+}
+
 /// One message.
 #[derive(Clone, Debug, PartialEq)]
 pub struct PostRow {
     /// Message id.
     pub id: String,
+    /// The channel it is in.
+    pub channel_id: String,
     /// The first message of the thread it replies in, or empty.
     pub root_id: String,
     /// That message, when this one shows in the channel away from it.
@@ -1269,6 +1351,8 @@ pub struct PostRow {
     pub ai_generated: Option<String>,
     /// The label its author gave it.
     pub priority: Option<Priority>,
+    /// It is deleted some time after it is read.
+    pub burn: Option<Burn>,
     /// Its author asked for acknowledgements.
     pub acks: Option<Acknowledgements>,
     /// The signed-in user wrote it.
@@ -1289,6 +1373,8 @@ pub struct PostRow {
     /// Why it could not be sent. It stays on the phone until the user tries
     /// again or deletes it.
     pub failed: Option<String>,
+    /// What the user may take to another channel, if anything.
+    pub moves: Option<Moves>,
     /// The user may still change its text.
     pub can_edit: bool,
     /// The user may delete it.

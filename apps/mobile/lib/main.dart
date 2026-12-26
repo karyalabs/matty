@@ -14,6 +14,7 @@ import 'sharing.dart';
 import 'sign_in.dart';
 import 'src/rust/api/account.dart' as rust;
 import 'src/rust/frb_generated.dart';
+import 'terms.dart';
 import 'theme.dart';
 import 'transitions.dart';
 import 'welcome.dart';
@@ -114,7 +115,7 @@ class _MattyAppState extends State<MattyApp> with WidgetsBindingObserver {
   /// Signing out closes every screen that was open. What a snack bar says or
   /// offers is about the account it came up in, and goes when another opens.
   void _followStage() {
-    if (_stage == .open && _core.stage != .open) {
+    if (_stage == .open && (_core.stage != .open || _core.terms != null)) {
       _navigator.currentState!.popUntil((route) => route.isFirst);
     }
     _stage = _core.stage;
@@ -187,6 +188,7 @@ class _HomeState extends State<_Home> {
     return switch (core.stage) {
       .starting => const Splash(),
       .signedOut => ServerScreen(again: core.accounts.current, arriving: _new),
+      .open when core.terms != null => TermsScreen(core.terms!),
       // Another account starts over on Home.
       .open => Shell(key: ValueKey(core.accounts.open)),
     };

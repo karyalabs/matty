@@ -141,3 +141,15 @@ fn a_dictionary_is_read_in_the_encoding_it_names() {
     assert_eq!(find(&["hu_HU", "pl_PL"]).unwrap().1, dic);
     std::fs::remove_dir_all(&dir).unwrap();
 }
+
+#[test]
+fn corrections_worked_out_ahead_are_the_same() {
+    let speller = speller();
+    let asked = speller.suggestions("relase", 3);
+    let corrector = speller
+        .corrector_for("relase")
+        .expect("nothing is known yet");
+    speller.remember_corrections("relase".into(), corrector.corrections("relase"));
+    assert!(speller.corrector_for("relase").is_none());
+    assert_eq!(speller.suggestions("relase", 3), asked);
+}

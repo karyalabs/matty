@@ -36,3 +36,47 @@ pdf-other-file = In another file: { $path }
 # field that has to be filled in.
 pdf-figure = Figure
 pdf-required = Required
+
+## Printing it
+
+pdf-print = Print
+pdf-printed = Sent to the printer.
+pdf-print-printer = Printer
+# In the empty box for the pages to print.
+pdf-print-which = All, or 1-3, 7
+pdf-print-this-page = This page
+pdf-print-copies = Copies
+# Which sides of the paper: as the printer is set up, one, or both, turned
+# like a book's pages or upward.
+pdf-print-sides = Sides
+pdf-print-any-side = As set up
+pdf-print-one-side = One
+pdf-print-long-edge = Both
+pdf-print-short-edge = Both, turned up
+# How many pages go on each side of a sheet.
+pdf-print-per-side = Per side
+pdf-print-size = Size
+pdf-print-fit = Fit the paper
+pdf-print-true-size = True size
+pdf-print-color = Color
+pdf-print-as-it-is = As it is
+pdf-print-gray = Gray
+pdf-print-cancel = Cancel
+pdf-print-not-allowed = The author of this PDF does not allow printing it.
+pdf-print-looking = Looking for printers
+pdf-print-none = No printer was found on this computer.
+pdf-print-bad-pages = Pages go from 1 to { $count }, as in 1-3, 7.
+pdf-print-sending = Sending it to the printer
+pdf-print-failed = Not printed: { $reason }
+
+## Filling in a form
+
+pdf-save = Save a copy
+pdf-saved = Saved as { $file }
+pdf-not-saved = The copy could not be saved.
+pdf-not-filled = This field doesn't take that.
+pdf-not-sent = Matty doesn't send forms. Save a copy and send that instead.
+pdf-leave = Close without saving?
+pdf-leave-detail = What you filled in is lost unless you save a copy.
+pdf-leave-stay = Keep editing
+pdf-leave-close = Close
