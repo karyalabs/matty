@@ -826,6 +826,18 @@ fn decode_in_background(key: Key, encoded: Encoded, side: u32, cx: &mut App) {
     // own decoder, on a worker, keeps scrolling smooth.
     #[cfg(target_family = "wasm")]
     if let Encoded::Image(image) = &encoded
+        && image.format == ImageFormat::Gif
+    {
+        let image = image.clone();
+        cx.spawn(async move |cx| {
+            let decoded = decode_gif(key, &image, side, cx).await;
+            cx.update(|cx| landed(key, decoded, side, cx));
+        })
+        .detach();
+        return;
+    }
+    #[cfg(target_family = "wasm")]
+    if let Encoded::Image(image) = &encoded
         && crate::browser_decode::handles(image.format)
         && let Some(answer) = crate::browser_decode::decode(
             &image.bytes,
@@ -838,9 +850,9 @@ fn decode_in_background(key: Key, encoded: Encoded, side: u32, cx: &mut App) {
             let decoded = match answer.recv().await {
                 // The worker never started: decode here.
                 Err(_) => decode(&image, filling(key.1, side, &image.bytes), None),
-                Ok(Ok(picture)) => RgbaImage::from_raw(picture.width, picture.height, picture.bgra)
-                    .map(|buffer| RenderImage::new(vec![Frame::new(buffer)]))
-                    .ok_or_else(|| "the decoder sent back too few pixels".to_string()), // i18n-ignore: a log message
+                Ok(Ok(picture)) => {
+                    browser_frame(picture).map(|frame| RenderImage::new(vec![frame]))
+                }
                 Ok(Err(error)) => Err(error),
             };
             cx.update(|cx| landed(key, decoded, side, cx));
@@ -865,6 +877,74 @@ fn decode_in_background(key: Key, encoded: Encoded, side: u32, cx: &mut App) {
         cx.update(|cx| landed(key, decoded, side, cx));
     })
     .detach();
+}
+
+/// A picture the browser decoded, as GPUI wants it.
+#[cfg(target_family = "wasm")]
+fn browser_frame(picture: crate::browser_decode::Decoded) -> Result<Frame, String> {
+    let delay = image::Delay::from_numer_denom_ms(picture.delay, 1);
+    RgbaImage::from_raw(picture.width, picture.height, picture.bgra)
+        .map(|buffer| Frame::from_parts(buffer, 0, 0, delay))
+        .ok_or_else(|| "the decoder sent back too few pixels".to_string()) // i18n-ignore: a log message
+}
+
+/// Decodes a GIF without holding up the page: on the browser's worker, or
+/// here one frame at a time where the browser has no decoder for it (Safari).
+/// Its first frame shows as soon as it is there.
+#[cfg(target_family = "wasm")]
+async fn decode_gif(
+    key: Key,
+    image: &Image,
+    side: u32,
+    cx: &mut gpui_kit::AsyncApp,
+) -> Result<RenderImage, String> {
+    let max_side = filling(key.1, side, &image.bytes).min(Fit::Full.max_side());
+    let mut frames: Vec<Frame> = Vec::new();
+    let mut keep = |frame: Frame, cx: &mut gpui_kit::AsyncApp| {
+        if frames.is_empty() {
+            let still = RenderImage::new(vec![frame.clone()]);
+            cx.update(|cx| still_landed(key, still, cx));
+        }
+        frames.push(frame);
+    };
+    let mut here = true;
+    if let Some(answers) = crate::browser_decode::decode(&image.bytes, image.format, max_side) {
+        while let Ok(Ok(picture)) = answers.recv().await {
+            keep(browser_frame(picture)?, cx);
+            here = false;
+        }
+    }
+    if here {
+        for frame in gif_frames(&image.bytes, max_side)? {
+            let started = Instant::now();
+            keep(frame?, cx);
+            // As much time for the page as the frame took.
+            cx.background_executor().timer(started.elapsed()).await;
+        }
+    }
+    if frames.is_empty() {
+        return Err("the GIF has no frames".into()); // i18n-ignore: a log message
+    }
+    Ok(RenderImage::new(frames))
+}
+
+/// A GIF's frames, each composited onto the whole canvas and scaled to fit
+/// `max_side`. Damaged ones are left out, and many in a row end it.
+fn gif_frames(
+    bytes: &[u8],
+    max_side: u32,
+) -> Result<impl Iterator<Item = Result<Frame, String>>, String> {
+    let decoder = image::codecs::gif::GifDecoder::new(Cursor::new(bytes)).map_err(err)?;
+    let mut failed = 0;
+    let whole = decoder.into_frames().map_while(move |frame| {
+        failed = if frame.is_ok() { 0 } else { failed + 1 };
+        (failed < MAX_FAILED_FRAMES).then_some(frame.ok())
+    });
+    Ok(whole.flatten().map(move |frame| {
+        let delay = frame.delay();
+        let buffer = bgra(shrunk(frame.into_buffer().into(), max_side)?);
+        Ok(Frame::from_parts(buffer, 0, 0, delay))
+    }))
 }
 
 /// Takes a GIF's first frame while the others decode.
@@ -1214,26 +1294,11 @@ fn decode_bytes(
     let frames = if format == image::ImageFormat::Gif {
         // Every frame is kept, so zooming in does not grow them all.
         let max_side = max_side.min(Fit::Full.max_side());
-        let decoder = image::codecs::gif::GifDecoder::new(Cursor::new(bytes)).map_err(err)?;
         let started = Instant::now();
         let mut frames: Vec<Frame> = Vec::new();
-        let mut failed = 0;
-        for frame in decoder.into_frames() {
-            let Ok(frame) = frame else {
-                failed += 1;
-                if failed == MAX_FAILED_FRAMES {
-                    break;
-                }
-                continue;
-            };
-            failed = 0;
-            // Each frame comes composited onto the whole canvas.
-            let delay = frame.delay();
-            let buffer = bgra(shrunk(frame.into_buffer().into(), max_side)?);
-            frames.push(Frame::from_parts(buffer, 0, 0, delay));
-            // The browser draws nothing until this returns.
-            if !cfg!(target_family = "wasm")
-                && started.elapsed() > STILL_AFTER
+        for frame in gif_frames(bytes, max_side)? {
+            frames.push(frame?);
+            if started.elapsed() > STILL_AFTER
                 && let Some(still) = still.take()
             {
                 let _ = still.try_send(RenderImage::new(vec![frames[0].clone()]));
