@@ -553,7 +553,9 @@ the database.
   connect time and feature-gate on them (Collapsed Reply Threads, message
   priority, custom emoji, etc.).
 - **Initial load:** `users/me`, `users/me/teams`, `users/me/teams/members`,
-  `users/me/teams/{team}/channels` and channel members, sidebar categories
+  `users/me/channels` and `users/{uid}/channel_members` for every team at once
+  (one team: `users/me/teams/{team}/channels` and channel members, which repeat
+  every direct message), sidebar categories
   (`users/me/teams/{team}/channels/categories`), preferences, custom emoji
   list (paged), and statuses for visible DMs. Then posts for the open channel
   only.
@@ -606,7 +608,7 @@ the database.
   reconnecting to `/api/v4/websocket?connection_id=…&sequence_number=…`. If the
   `hello` that follows carries a different `connection_id`, the server could
   not replay (reliable WebSockets off, buffer expired, or server restarted),
-  and a full REST resync is mandatory: `users/{uid}/teams/{tid}/channels/members`
+  and a full REST resync is mandatory: the channel lists of the initial load
   for unreads, `posts?since=` for the channels on screen and for the 50 newest
   others with a post Matty has not seen, and `threads?since=` under CRT. The
   other cached channels catch up when they open: a channel's stored `since`

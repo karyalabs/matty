@@ -31,6 +31,10 @@ endpoints! {
     my_channel_members(user_id: &str, team_id: &str) -> Vec<ChannelMember>
         = get("users/{user_id}/teams/{team_id}/channels/members");
 
+    /// `GET users/me/channels`: the user's channels in every team, DMs and
+    /// group messages once.
+    my_channels_everywhere() -> Vec<Channel> = get("users/me/channels");
+
     /// `GET users/me/teams/{team_id}/channels/categories`.
     sidebar_categories(team_id: &str) -> SidebarCategories
         = get("users/me/teams/{team_id}/channels/categories");
@@ -155,10 +159,25 @@ endpoints! {
 }
 
 impl Client {
+    /// `GET users/{user_id}/channel_members`: unread state for every channel
+    /// the user is in, in every team, with DMs and group messages once.
+    /// `channels` is how many there are at least.
+    pub async fn my_channel_members_everywhere(
+        &self,
+        user_id: &str,
+        channels: usize,
+    ) -> Result<Vec<ChannelMember>> {
+        let path = format!("users/{user_id}/channel_members");
+        collect_pages(channels / PAGE_SIZE + 1, |page| {
+            self.page_of(&path, &[], page as u32, PAGE_SIZE as u32)
+        })
+        .await
+    }
+
     /// Every group `@name` can mention, with member counts, paging until
     /// the server returns a short page. Licensed servers only.
     pub async fn mentionable_groups(&self) -> Result<Vec<Group>> {
-        collect_pages(|page| {
+        collect_pages(1, |page| {
             self.page_of(
                 "groups",
                 &[
@@ -206,7 +225,7 @@ impl Client {
 
     /// Every custom emoji, paging until the server returns a short page.
     pub async fn all_emoji(&self) -> Result<Vec<Emoji>> {
-        collect_pages(|page| self.emoji_page(page)).await
+        collect_pages(1, |page| self.emoji_page(page)).await
     }
 
     /// `PUT users/{user_id}/status`. `dnd_end_time` is seconds since the
@@ -260,16 +279,17 @@ impl Client {
 const PAGES_AT_ONCE: usize = 8;
 
 /// Returns everything on `page(0)`, `page(1)`, ... up to the first page
-/// shorter than [`PAGE_SIZE`]. Most lists are that one page. A longer one is
-/// asked for one, two, four and then eight pages at a time, since each page
-/// takes a round trip and nothing says how many there are.
-async fn collect_pages<T, F, Fut>(mut page: F) -> Result<Vec<T>>
+/// shorter than [`PAGE_SIZE`]. `likely` is how many there probably are. Most
+/// lists are one page. A longer one is asked for one, two, four and then
+/// eight pages at a time, since each page takes a round trip and nothing says
+/// how many there are.
+async fn collect_pages<T, F, Fut>(likely: usize, mut page: F) -> Result<Vec<T>>
 where
     F: FnMut(usize) -> Fut,
     Fut: std::future::Future<Output = Result<Vec<T>>>,
 {
     let mut all = Vec::new();
-    let (mut next, mut count) = (0, 1);
+    let (mut next, mut count) = (0, likely.clamp(1, PAGES_AT_ONCE));
     loop {
         let pages = join_all((next..next + count).map(&mut page)).await;
         for items in pages {
@@ -281,6 +301,10 @@ where
             }
         }
         next += count;
-        count = (count * 2).min(PAGES_AT_ONCE);
+        count = match likely.saturating_sub(next) {
+            0 => count * 2,
+            left => left,
+        }
+        .min(PAGES_AT_ONCE);
     }
 }
