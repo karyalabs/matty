@@ -630,10 +630,14 @@ pub(crate) trait WindowHost: Sized + 'static {
         }
         crate::attachments::drop_kept(outbox.as_deref(), &id);
         cx.spawn(async move |this, cx| {
-            // A pasted picture's bytes are copied, so off the UI thread.
-            let contents = cx
+            // A pasted picture's bytes are copied, and a bitmap compressed,
+            // so off the UI thread.
+            let (contents, file_name) = cx
                 .background_executor()
-                .spawn(async move { job.source.contents() })
+                .spawn(async move {
+                    let (source, name) = job.source.compressed(job.name);
+                    (source.contents(), name)
+                })
                 .await;
             this.update(cx, |this, _| {
                 // Removed from the tray meanwhile.
@@ -643,7 +647,7 @@ pub(crate) trait WindowHost: Sized + 'static {
                 live.send(Command::Upload {
                     upload_id: id.to_string(),
                     channel_id: job.channel_id,
-                    file_name: job.name,
+                    file_name,
                     contents,
                 });
             })

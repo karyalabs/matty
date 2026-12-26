@@ -5128,6 +5128,8 @@ dependencies = [
  "tokio",
  "tokio-rustls",
  "tokio-tungstenite",
+ "tower-layer",
+ "tower-service",
  "url",
  "wasm-bindgen",
  "wasm-bindgen-futures",

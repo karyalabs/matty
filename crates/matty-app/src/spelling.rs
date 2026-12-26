@@ -9,7 +9,7 @@
 
 use std::{cell::RefCell, rc::Rc, time::Duration};
 
-use gpui_kit::{App, Entity, SharedString, Task, WeakEntity};
+use gpui_kit::{App, AppContext as _, Entity, SharedString, Task, WeakEntity};
 use matty_spell::Speller;
 
 use crate::settings::SettingsStore;
@@ -19,6 +19,14 @@ use crate::ui::input::InputEvent;
 
 /// How long typing has to pause before the draft is checked.
 const PAUSE: Duration = Duration::from_millis(250);
+
+/// How long after that the menu's suggestions are worked out, so that a word
+/// still being typed costs nothing.
+const AHEAD_PAUSE: Duration = Duration::from_secs(1);
+
+/// With more misspelled words than this, the draft is more likely in another
+/// language than the dictionary, and nothing is worked out ahead.
+const AHEAD_WORDS: usize = 3;
 
 /// How many suggestions the menu offers.
 const SUGGESTIONS: usize = 5;
@@ -43,6 +51,7 @@ pub struct AddToDictionary {
 struct Spelling {
     /// `None` until loaded; then `None` inside when there is no checker.
     speller: Option<Option<Rc<RefCell<Speller>>>>,
+    loading: Option<Task<()>>,
     /// The words of "Ignore Spelling", for each checker loaded.
     ignored: Vec<SharedString>,
     composers: Vec<WeakEntity<ComposerState>>,
@@ -50,33 +59,49 @@ struct Spelling {
 
 impl gpui_kit::Global for Spelling {}
 
-/// The checker, loading it the first time.
+/// The checker, or `None` until it is loaded: a dictionary takes up to a
+/// tenth of a second to read. Every draft is checked once it is.
 fn speller(cx: &mut App) -> Option<Rc<RefCell<Speller>>> {
-    let loaded = cx
-        .try_global::<Spelling>()
-        .is_some_and(|spelling| spelling.speller.is_some());
-    if !loaded {
-        let (added, language) = (dictionary(cx), language(cx));
-        let mut speller = match language {
-            Some(language) => Speller::for_language(&language),
-            None => Speller::system(),
-        };
-        match &mut speller {
-            Some(speller) => {
-                for word in &added {
-                    speller.ignore(word);
-                }
-                for word in &cx.default_global::<Spelling>().ignored {
-                    speller.ignore(word);
-                }
-            }
-            None => tracing::info!("no spell checker for this language; drafts are not checked"),
-        }
-        cx.default_global::<Spelling>().speller =
-            Some(speller.map(|speller| Rc::new(RefCell::new(speller))));
-    }
     let spelling = cx.default_global::<Spelling>();
-    spelling.speller.clone().flatten()
+    if let Some(loaded) = &spelling.speller {
+        return loaded.clone();
+    }
+    if spelling.loading.is_none() {
+        let language = language(cx);
+        let load = cx.background_spawn(async move {
+            match language {
+                Some(language) => Speller::for_language(&language),
+                None => Speller::system(),
+            }
+        });
+        let loading = cx.spawn(async move |cx| {
+            let speller = load.await;
+            cx.update(|cx| loaded(speller, cx));
+        });
+        cx.default_global::<Spelling>().loading = Some(loading);
+    }
+    None
+}
+
+fn loaded(mut speller: Option<Speller>, cx: &mut App) {
+    let added = dictionary(cx);
+    let spelling = cx.default_global::<Spelling>();
+    match &mut speller {
+        Some(speller) => {
+            for word in &added {
+                speller.ignore(word);
+            }
+            for word in &spelling.ignored {
+                speller.ignore(word);
+            }
+        }
+        None => tracing::info!("no spell checker for this language; drafts are not checked"),
+    }
+    spelling.speller = Some(speller.map(|speller| Rc::new(RefCell::new(speller))));
+    if let Some(loading) = spelling.loading.take() {
+        loading.detach();
+    }
+    underline_all(cx);
 }
 
 /// Checks `composer`'s draft as the user types.
@@ -108,7 +133,9 @@ pub(crate) fn check(composer: &Entity<ComposerState>, cx: &mut App) {
                 words = now_words;
                 if now != was || removed {
                     if now.1 != was.1 || removed {
-                        cx.default_global::<Spelling>().speller = None;
+                        let spelling = cx.default_global::<Spelling>();
+                        spelling.speller = None;
+                        spelling.loading = None;
                     }
                     was = now;
                     underline_all(cx);
@@ -152,6 +179,14 @@ pub(crate) fn check(composer: &Entity<ComposerState>, cx: &mut App) {
                     underline(&composer, cx);
                 }
             });
+            cx.background_executor().timer(AHEAD_PAUSE).await;
+            let corrections = cx.update(|cx| {
+                let composer = weak.upgrade()?;
+                correct_ahead(&composer, cx)
+            });
+            if let Some(corrections) = corrections {
+                corrections.await;
+            }
         });
         // A newer edit restarts the wait.
         pending.replace(Some(task));
@@ -227,6 +262,40 @@ fn underline(composer: &Entity<ComposerState>, cx: &mut App) {
     composer.update(cx, |state, cx| state.set_misspellings(ranges, cx));
 }
 
+/// Works out the suggestions for the draft's misspelled words, so that the
+/// menu has them when it opens.
+fn correct_ahead(composer: &Entity<ComposerState>, cx: &mut App) -> Option<Task<()>> {
+    let speller = speller(cx)?;
+    let composer = composer.read(cx);
+    let text = composer.value(cx);
+    let ranges = composer.misspellings().read(cx).ranges();
+    if ranges.len() > AHEAD_WORDS {
+        return None;
+    }
+    let words: Vec<_> = ranges
+        .iter()
+        .filter_map(|range| text.get(range.clone()))
+        .filter_map(|word| Some((word.to_owned(), speller.borrow().corrector_for(word)?)))
+        .collect();
+    if words.is_empty() {
+        return None;
+    }
+    let corrections = cx.background_spawn(async move {
+        words
+            .into_iter()
+            .map(|(word, corrector)| {
+                let corrections = corrector.corrections(&word);
+                (word, corrections)
+            })
+            .collect::<Vec<_>>()
+    });
+    Some(cx.spawn(async move |_| {
+        for (word, corrections) in corrections.await {
+            speller.borrow().remember_corrections(word, corrections);
+        }
+    }))
+}
+
 /// Checks every open draft again.
 fn underline_all(cx: &mut App) {
     let composers: Vec<_> = cx
@@ -242,6 +311,7 @@ fn underline_all(cx: &mut App) {
 
 /// Ignores `word` and checks every draft again without it.
 fn ignore(word: &str, cx: &mut App) {
+    // One still loading reads the ignored words once it has.
     let Some(speller) = speller(cx) else {
         return;
     };
@@ -360,6 +430,19 @@ mod tests {
         cx.executor().advance_clock(PAUSE);
         cx.run_until_parked();
         assert_eq!(underlined(cx), ["wrold"]);
+
+        // A longer pause works out the menu's suggestions.
+        let known = |cx: &mut gpui_kit::VisualTestContext| {
+            cx.update(|_, cx| {
+                let speller = speller(cx).expect("the test dictionary is loaded");
+                speller.borrow().corrector_for("wrold").is_none()
+            })
+        };
+        assert!(!known(cx), "not while the user may still be typing");
+        cx.executor().advance_clock(AHEAD_PAUSE);
+        cx.run_until_parked();
+        assert!(known(cx), "the menu has its suggestions ready");
+
         let set_checking = |on: bool, cx: &mut gpui_kit::VisualTestContext| {
             cx.update(|_, cx| {
                 crate::settings::change(cx, |s| s.check_spelling = on);
