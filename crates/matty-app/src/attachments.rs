@@ -69,6 +69,38 @@ impl UploadSource {
         }
     }
 
+    /// Whether this is a pasted picture that isn't compressed, as Windows
+    /// hands over a screenshot: 33 MB for a 4K screen.
+    fn is_bitmap(&self) -> bool {
+        matches!(self, Self::Image(image) if image.format == ImageFormat::Bmp)
+    }
+
+    /// The source to upload, with its name: a pasted bitmap becomes the PNG
+    /// it was named as, often a tenth of the size or less. Slow for a large
+    /// one, so off the UI thread. A bitmap that can't be read goes as it is.
+    pub fn compressed(self, name: String) -> (Self, String) {
+        if !self.is_bitmap() {
+            return (self, name);
+        }
+        let Self::Image(image) = &self else {
+            return (self, name);
+        };
+        match bitmap_to_png(&image.bytes) {
+            Ok(bytes) => {
+                let png = Image::from_bytes(ImageFormat::Png, bytes);
+                (Self::Image(Arc::new(png)), name)
+            }
+            Err(error) => {
+                tracing::warn!(%error, "could not compress a pasted picture");
+                let name = match name.strip_suffix(".png") {
+                    Some(stem) => format!("{stem}.bmp"),
+                    None => name,
+                };
+                (self, name)
+            }
+        }
+    }
+
     /// What a message's upload sends: sync reads a file from disk as it goes.
     pub fn contents(self) -> matty_api::Contents {
         use matty_api::Contents;
@@ -113,6 +145,22 @@ impl UploadSource {
             Self::Picked(file) => Some(file.name.to_string()),
         }
     }
+}
+
+/// `bitmap` as a PNG.
+fn bitmap_to_png(bitmap: &[u8]) -> image::ImageResult<Vec<u8>> {
+    use image::{DynamicImage, ImageFormat};
+    let mut picture = image::load_from_memory_with_format(bitmap, ImageFormat::Bmp)?;
+    // Some apps leave the fourth byte of each pixel at zero, which would
+    // make the whole picture see-through.
+    if let DynamicImage::ImageRgba8(pixels) = &picture
+        && pixels.pixels().all(|pixel| pixel[3] == 0)
+    {
+        picture = picture.into_rgb8().into();
+    }
+    let mut bytes = std::io::Cursor::new(Vec::new());
+    picture.write_to(&mut bytes, ImageFormat::Png)?;
+    Ok(bytes.into_inner())
 }
 
 /// The pickers that hand files over themselves: the browser's, and the
@@ -245,9 +293,14 @@ impl Upload {
     /// An upload for a pasted image.
     pub fn from_image(id: impl Into<SharedString>, image: Arc<Image>) -> Self {
         let size = image.bytes.len() as u64;
+        // A bitmap goes up as a PNG: `UploadSource::compressed`.
+        let format = match image.format {
+            ImageFormat::Bmp => ImageFormat::Png,
+            format => format,
+        };
         Self {
             id: id.into(),
-            name: pasted_image_name(image.format, &crate::clock::now()),
+            name: pasted_image_name(format, &crate::clock::now()),
             size,
             source: UploadSource::Image(image),
             status: AttachmentStatus::Uploading(0.),
@@ -366,6 +419,10 @@ impl Upload {
         } else {
             kind(&self.name)
         };
+        // What a bitmap weighs here says nothing about what goes up.
+        if self.source.is_bitmap() {
+            return kind.into();
+        }
         format!("{kind} · {}", format_size(self.size)).into()
     }
 
@@ -568,7 +625,11 @@ impl UploadTray {
         // Empty files still go, as in the webapp, with a word about them.
         let mut empty: Vec<&Upload> = Vec::new();
         let mut accepted = Vec::new();
-        let sizes = files.iter().map(|file| file.size);
+        // A bitmap's size as a PNG isn't known yet, and is far smaller.
+        let sizes = files.iter().map(|file| match file.source.is_bitmap() {
+            true => file.size.min(self.max_file_size),
+            false => file.size,
+        });
         let verdicts = admit(sizes, self.uploads.len(), self.max_file_size);
         for (file, verdict) in files.iter().zip(verdicts) {
             match verdict {
@@ -780,6 +841,7 @@ pub fn keep_for_outbox(
     {
         return Ok(path.clone());
     }
+    let (source, name) = source.clone().compressed(name.to_owned());
     // A browser has no folder to keep it in.
     let dir = kept_in(dir.ok_or(std::io::ErrorKind::Unsupported)?, id);
     std::fs::create_dir_all(&dir)?;
@@ -1544,6 +1606,73 @@ mod tests {
         assert_eq!(answer(Err("no portal")), Some(t!("attachments-no-dialog")));
     }
 
+    /// A large plain picture as Windows puts a screenshot on the clipboard.
+    fn bitmap(color: image::Rgb<u8>) -> Arc<Image> {
+        let mut bytes = std::io::Cursor::new(Vec::new());
+        image::RgbImage::from_pixel(640, 360, color)
+            .write_to(&mut bytes, image::ImageFormat::Bmp)
+            .unwrap();
+        Arc::new(Image::from_bytes(ImageFormat::Bmp, bytes.into_inner()))
+    }
+
+    #[test]
+    fn a_pasted_bitmap_goes_up_as_a_png() {
+        let color = image::Rgb([9, 90, 200]);
+        let pasted = bitmap(color);
+        let mut tray = UploadTray::new("tray");
+        // Smaller than the bitmap, not than what is sent.
+        tray.set_max_file_size(100_000);
+        let upload = tray.add([UploadSource::Image(pasted.clone())]).remove(0);
+        assert!(upload.name.ends_with(".png"), "{}", upload.name);
+        assert_eq!(upload.meta(), "PNG");
+
+        let (sent, name) = upload.source.compressed(upload.name.to_string());
+        assert_eq!(name, upload.name);
+        let sent = sent.read().unwrap();
+        assert!(sent.len() * 20 < pasted.bytes.len(), "{}", sent.len());
+        let sent = image::load_from_memory_with_format(&sent, image::ImageFormat::Png).unwrap();
+        let same = image::RgbImage::from_pixel(640, 360, color);
+        assert_eq!(sent.into_rgb8(), same);
+
+        // Another picture keeps its bytes and its name.
+        let photo = UploadSource::Image(png(b"png"));
+        let kept = photo.clone().compressed("a.png".into());
+        assert_eq!(kept, (photo, "a.png".into()));
+    }
+
+    #[test]
+    fn a_bitmap_without_opacity_is_not_see_through() {
+        // 2 × 1 pixels of blue, green, red and an unused byte, described by
+        // a header that calls that byte opacity.
+        let pixels = [[1, 2, 3, 0], [4, 5, 6, 0]].concat();
+        let mut bytes = b"BM".to_vec();
+        for field in [130_u32, 0, 122, 108, 2, 1] {
+            bytes.extend(field.to_le_bytes());
+        }
+        bytes.extend([1, 0, 32, 0]);
+        for field in [3_u32, 8, 0, 0, 0, 0] {
+            bytes.extend(field.to_le_bytes());
+        }
+        for mask in [0xFF_0000_u32, 0xFF00, 0xFF, 0xFF00_0000] {
+            bytes.extend(mask.to_le_bytes());
+        }
+        bytes.resize(122, 0);
+        bytes.extend(pixels);
+        let sent = bitmap_to_png(&bytes).unwrap();
+        let sent = image::load_from_memory(&sent).unwrap().into_rgba8();
+        assert_eq!(sent.into_raw(), [3, 2, 1, 255, 6, 5, 4, 255]);
+    }
+
+    #[test]
+    fn a_bitmap_that_cannot_be_read_goes_as_it_is() {
+        let broken = UploadSource::Image(Arc::new(Image::from_bytes(
+            ImageFormat::Bmp,
+            b"BM, but nothing else".to_vec(),
+        )));
+        let sent = broken.clone().compressed("shot.png".into());
+        assert_eq!(sent, (broken, "shot.bmp".into()));
+    }
+
     #[test]
     fn a_file_kept_offline_has_the_name_it_shows() {
         let home = tempfile::tempdir().unwrap();
@@ -1560,6 +1689,10 @@ mod tests {
         assert_eq!(std::fs::read(&renamed).unwrap(), b"notes");
         let pasted = keep("tray-3", "shot.png", &UploadSource::Image(png(b"png")));
         assert!(pasted.starts_with(&outbox));
+        let bitmap = UploadSource::Image(bitmap(image::Rgb([9, 90, 200])));
+        let kept = keep("tray-4", "shot.png", &bitmap);
+        assert_eq!(kept.file_name().unwrap(), "shot.png");
+        assert!(std::fs::read(&kept).unwrap().starts_with(b"\x89PNG"));
         assert_eq!(std::fs::read(&pasted).unwrap(), b"png");
 
         for id in ["tray-1", "tray-2", "tray-3"] {
