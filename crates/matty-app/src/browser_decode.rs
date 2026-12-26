@@ -5,7 +5,8 @@
 //! froze scrolling for as long as it took. Here a small Web Worker hands the
 //! bytes to the browser's own decoder (`createImageBitmap`), scales the
 //! picture down and sends back its pixels. The main thread only copies them
-//! into memory.
+//! into memory. A GIF's frames come one by one, from the browser's
+//! `ImageDecoder`.
 //!
 //! The worker is made from a script in this file, so the page needs no extra
 //! file, and it runs on plain `ArrayBuffer`s, not the app's shared memory.
@@ -20,13 +21,59 @@ use wasm_bindgen::{JsCast as _, JsValue, closure::Closure};
 /// orientation applied, as everywhere in the browser), then the pixels as
 /// GPUI's BGRA.
 const SCRIPT: &str = r#"
-onmessage = async ({ data: { id, bytes, type, max } }) => {
+// GPUI draws BGRA.
+const bgra = (context, width, height) => {
+  const pixels = context.getImageData(0, 0, width, height).data;
+  for (let i = 0; i < pixels.length; i += 4) {
+    const red = pixels[i];
+    pixels[i] = pixels[i + 2];
+    pixels[i + 2] = red;
+  }
+  return pixels.buffer;
+};
+const fitted = ({ width, height }, max) => {
+  const scale = Math.min(1, max / Math.max(width, height));
+  return [width, height].map((side) => Math.max(1, Math.round(side * scale)));
+};
+const gif = async ({ id, bytes, type, max }) => {
+  const decoder = new ImageDecoder({ data: bytes, type, preferAnimation: true });
+  let sent = 0;
   try {
+    await decoder.tracks.ready;
+    await decoder.completed;
+    const { frameCount } = decoder.tracks.selectedTrack;
+    let context;
+    for (let frameIndex = 0; frameIndex < frameCount; frameIndex++) {
+      const { image } = await decoder.decode({ frameIndex });
+      const size = { width: image.displayWidth, height: image.displayHeight };
+      const [width, height] = fitted(size, max);
+      if (!context) {
+        context = new OffscreenCanvas(width, height).getContext("2d", { willReadFrequently: true });
+        context.imageSmoothingQuality = "high";
+      }
+      context.clearRect(0, 0, width, height);
+      context.drawImage(image, 0, 0, width, height);
+      const delay = (image.duration ?? 0) / 1000;
+      image.close();
+      const pixels = bgra(context, width, height);
+      postMessage({ id, width, height, delay, pixels, more: true }, [pixels]);
+      sent++;
+    }
+  } catch (error) {
+    // The frames before the damage still play.
+    if (!sent) throw error;
+  } finally {
+    decoder.close();
+  }
+  postMessage({ id });
+};
+onmessage = async ({ data }) => {
+  const { id, bytes, type, max } = data;
+  try {
+    if (type === "image/gif") return await gif(data);
     let bitmap = await createImageBitmap(new Blob([bytes], { type }));
-    const scale = Math.min(1, max / Math.max(bitmap.width, bitmap.height));
-    const width = Math.max(1, Math.round(bitmap.width * scale));
-    const height = Math.max(1, Math.round(bitmap.height * scale));
-    if (scale < 1) {
+    const [width, height] = fitted(bitmap, max);
+    if (width < bitmap.width || height < bitmap.height) {
       const scaled = await createImageBitmap(bitmap, {
         resizeWidth: width, resizeHeight: height, resizeQuality: "high",
       });
@@ -37,24 +84,20 @@ onmessage = async ({ data: { id, bytes, type, max } }) => {
     const context = canvas.getContext("2d", { willReadFrequently: true });
     context.drawImage(bitmap, 0, 0);
     bitmap.close();
-    const pixels = context.getImageData(0, 0, width, height).data;
-    // GPUI draws BGRA.
-    for (let i = 0; i < pixels.length; i += 4) {
-      const red = pixels[i];
-      pixels[i] = pixels[i + 2];
-      pixels[i + 2] = red;
-    }
-    postMessage({ id, width, height, pixels: pixels.buffer }, [pixels.buffer]);
+    const pixels = bgra(context, width, height);
+    postMessage({ id, width, height, pixels }, [pixels]);
   } catch (error) {
     postMessage({ id, error: String(error) });
   }
 };
 "#;
 
-/// A decoded picture: its size and BGRA pixels.
+/// A decoded picture, or one frame of a GIF: its size and BGRA pixels.
 pub struct Decoded {
     pub width: u32,
     pub height: u32,
+    /// How long a GIF shows this frame, in milliseconds.
+    pub delay: u32,
     pub bgra: Vec<u8>,
 }
 
@@ -75,8 +118,9 @@ thread_local! {
     static DECODER: RefCell<Option<Option<Decoder>>> = const { RefCell::new(None) };
 }
 
-/// Whether the browser decodes `format` (Chrome, Firefox and Safari all do
-/// these). GIFs are not sent: their frames are decoded in WebAssembly.
+/// Whether the browser decodes `format`. Chrome, Firefox and Safari all do
+/// these, but a GIF's frames only where there is an `ImageDecoder`; the
+/// worker answers with an error elsewhere.
 pub fn handles(format: ImageFormat) -> bool {
     matches!(
         format,
@@ -85,10 +129,12 @@ pub fn handles(format: ImageFormat) -> bool {
             | ImageFormat::Webp
             | ImageFormat::Bmp
             | ImageFormat::Ico
+            | ImageFormat::Gif
     )
 }
 
-/// Decodes `bytes` in the worker, scaled to fit `max_side`. `None` when
+/// Decodes `bytes` in the worker, scaled to fit `max_side`: one answer, or
+/// one for each frame of a GIF until the channel closes. `None` when
 /// there is no worker, and no answer when it turns out not to run; the
 /// caller decodes in WebAssembly then.
 pub fn decode(
@@ -124,7 +170,7 @@ pub fn decode(
             tracing::debug!(?error, "could not send a picture to the decoder");
             return None;
         }
-        let (reply, answer) = async_channel::bounded(1);
+        let (reply, answer) = async_channel::unbounded();
         decoder.waiting.insert(id, reply);
         Some(answer)
     })
@@ -181,21 +227,28 @@ fn answered(event: web_sys::MessageEvent) {
     let Some(id) = get("id").as_f64().map(|id| id as u32) else {
         return;
     };
+    let more = get("more").is_truthy();
     let Some(reply) = DECODER.with(|decoder| {
-        decoder
-            .borrow_mut()
-            .as_mut()
-            .and_then(Option::as_mut)
-            .and_then(|decoder| decoder.waiting.remove(&id))
+        let mut decoder = decoder.borrow_mut();
+        let waiting = &mut decoder.as_mut()?.as_mut()?.waiting;
+        if more {
+            waiting.get(&id).cloned()
+        } else {
+            waiting.remove(&id)
+        }
     }) else {
         return;
     };
+    let pixels = get("pixels");
     let result = match get("error").as_string() {
         Some(error) => Err(error),
+        // A GIF's last frame was the one before.
+        None if pixels.is_undefined() => return,
         None => Ok(Decoded {
             width: get("width").as_f64().unwrap_or(0.) as u32,
             height: get("height").as_f64().unwrap_or(0.) as u32,
-            bgra: js_sys::Uint8Array::new(&get("pixels")).to_vec(),
+            delay: get("delay").as_f64().unwrap_or(0.) as u32,
+            bgra: js_sys::Uint8Array::new(&pixels).to_vec(),
         }),
     };
     let _ = reply.try_send(result);
