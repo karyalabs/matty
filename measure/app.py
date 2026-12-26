@@ -49,21 +49,18 @@ def run(label,exe,crt,port,shot=None):
     t0=time.time(); p=subprocess.Popen([exe],env=env,stdout=-3,stderr=-3)
     while time.time()-t0<30 and not(pathlib.Path("perf").exists() and "first_paint" in pathlib.Path("perf").read_text()): time.sleep(.02)
     fp=time.time()-t0; time.sleep(.6)
-    out=[]
-    for k,y in ((0,YS[0]),(1,YS[1])):
-        u.SetCursorPos(100,y); time.sleep(.08); box=(280,330,900,620); a=hashlib.md5(grab(box).tobytes()).hexdigest(); c=time.time(); u.mouse_event(2,0,0,0,0); u.mouse_event(4,0,0,0,0); n=None
-        while time.time()-c<9:
-            if hashlib.md5(grab(box).tobytes()).hexdigest()!=a: n=time.time()-c; break
-            time.sleep(.01)
-        out.append(round(1000*n) if n else None); time.sleep(.5)
-        if shot: ImageGrab.grab().save(f"{shot}-{k}.png")
-    time.sleep(7); p.kill(); srv.kill(); log.close()
+    u.SetCursorPos(100,YS[0]); time.sleep(.1); box=(280,150,900,600); last=grab(box).tobytes(); c=time.time(); u.mouse_event(2,0,0,0,0); u.mouse_event(4,0,0,0,0); out=[]
+    while time.time()-c<7:
+        g=grab(box).tobytes()
+        if g!=last: out.append(round(1000*(time.time()-c))); last=g
+        if shot and 1<time.time()-c<1.2: ImageGrab.grab().save(f"{shot}-1s.png")
+        time.sleep(.01)
+    time.sleep(1); p.kill(); srv.kill(); log.close()
     q=[l.split(" ",1) for l in open("srv.log") if l[:1].isdigit()]
     f=lambda pat: next((round(1000*(float(a)-t0)) for a,b in q if pat in b),None)
-    print(f"{label:8}{crt:9} window {fp*1000:5.0f} ms, click on a saved channel to its messages {out} ms, first request at {f('GET')} ms, first messages asked at {f('/posts')} ms",flush=True)
-YS=(40+210,40+268)
+    print(f"{label:8}{crt:9} window {fp*1000:5.0f} ms, after a click on a saved channel the messages area changed at {out} ms, first request at {f('GET')} ms, first messages asked at {f('/posts')} ms",flush=True)
+YS=(40+239,)
 port=9100
 for label,exe in BINS:
     port+=1; run(label,exe,"none",port,label+"-fill"); run(label,exe,"none",port)
     for i in range(3): run(label,exe,"blocked",port,label+"-blocked" if i==0 else None)
-print(open("srv.log").read()[:3000])
