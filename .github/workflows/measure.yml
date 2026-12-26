@@ -5,18 +5,12 @@ on:
     branches: [claude/project-thread-07s6od-measure]
 permissions:
   contents: read
-  actions: read
 jobs:
-  tls:
-    runs-on: windows-latest
-    timeout-minutes: 20
-    defaults: { run: { shell: bash } }
+  flush:
+    strategy: { fail-fast: false, matrix: { os: [windows-latest, macos-15, ubuntu-latest] } }
+    runs-on: ${{ matrix.os }}
+    timeout-minutes: 10
     steps:
       - uses: actions/checkout@v4
         with: { persist-credentials: false }
-      - uses: actions/download-artifact@v4
-        with: { name: tls-exe, path: ., run-id: 51872846757, github-token: "${{ github.token }}" }
-      - run: pip install -q pillow && python measure/app.py . old=old.exe new=new.exe
-      - uses: actions/upload-artifact@v4
-        if: always()
-        with: { name: tls, path: "tls/*.png" }
+      - run: python3 measure/flush.py || python measure/flush.py
