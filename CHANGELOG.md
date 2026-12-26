@@ -33,6 +33,7 @@ PDF attachments open inside Matty on macOS, Windows and Linux. GIFs and pictures
 ### Fixed
 
 - A GIF that is damaged or cut short no longer keeps a processor core busy.
+- On Linux with Wayland, Matty starts on computers without a working Vulkan driver, and uses the graphics card there. It failed with "Failed to create surface", or drew everything on the processor.
 - Screen readers get the whole window again. The sidebar and the messages were often missing.
 - New messages arrive when the first of a server's addresses doesn't answer, for example where IPv6 is broken. Matty said "Connection lost. Reconnecting…" for good.
 - After a dropped connection, messages are no longer missing from the middle of a channel, a deleted message no longer comes back, and unread counts are corrected.
