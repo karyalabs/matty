@@ -28,6 +28,8 @@ web-time.workspace = true
 reqwest = { workspace = true, features = ["rustls", "http2", "stream", "gzip"] }
 rustls.workspace = true
 rustls-platform-verifier.workspace = true
+tower-layer = "0.3"
+tower-service = "0.3"
 tokio-tungstenite.workspace = true
 tokio = { workspace = true, features = ["fs", "io-util", "net"] }
 
