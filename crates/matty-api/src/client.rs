@@ -119,6 +119,7 @@ fn http_builder() -> Result<reqwest::ClientBuilder> {
         .user_agent(USER_AGENT)
         .timeout(TIMEOUT)
         .connect_timeout(CONNECT_TIMEOUT)
+        .connector_layer(crate::aside::Aside)
         .tls_backend_preconfigured(crate::tls::client_config(crate::tls::HTTP_ALPN)?))
 }
 

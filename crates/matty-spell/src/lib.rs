@@ -9,6 +9,7 @@
 use std::cell::RefCell;
 use std::collections::{HashMap, HashSet};
 use std::ops::Range;
+use std::sync::Arc;
 
 #[cfg(target_os = "macos")]
 mod macos;
@@ -23,10 +24,26 @@ pub struct Speller {
     ignored: HashSet<String>,
     /// Bounded cache for backend word lookups (never includes `ignored`).
     cache: RefCell<HashMap<String, bool>>,
+    /// Corrections worked out ahead of the menu that shows them.
+    corrections: RefCell<HashMap<String, Vec<String>>>,
+}
+
+/// Works out corrections away from the UI thread: a Hunspell dictionary
+/// can take a third of a second for one word.
+#[derive(Clone)]
+pub struct Corrector(Arc<spellbook::Dictionary>);
+
+impl Corrector {
+    /// Every correction for `word`, best first.
+    pub fn corrections(&self, word: &str) -> Vec<String> {
+        let mut out = Vec::new();
+        self.0.suggest(word, &mut out);
+        out
+    }
 }
 
 enum Backend {
-    Hunspell(Box<spellbook::Dictionary>),
+    Hunspell(Corrector),
     #[cfg(target_os = "macos")]
     MacOs(macos::Checker),
 }
@@ -66,7 +83,9 @@ impl Speller {
     /// `None` when they do not read as one.
     pub fn from_hunspell(aff: &str, dic: &str) -> Option<Self> {
         let dictionary = spellbook::Dictionary::new(aff, dic).ok()?;
-        Some(Self::with(Backend::Hunspell(Box::new(dictionary))))
+        Some(Self::with(Backend::Hunspell(Corrector(Arc::new(
+            dictionary,
+        )))))
     }
 
     fn with(backend: Backend) -> Self {
@@ -74,6 +93,7 @@ impl Speller {
             backend,
             ignored: HashSet::new(),
             cache: RefCell::new(HashMap::new()),
+            corrections: RefCell::new(HashMap::new()),
         }
     }
 
@@ -86,7 +106,7 @@ impl Speller {
             return cached;
         }
         let ok = match &self.backend {
-            Backend::Hunspell(dictionary) => dictionary.check(word),
+            Backend::Hunspell(Corrector(dictionary)) => dictionary.check(word),
             #[cfg(target_os = "macos")]
             Backend::MacOs(checker) => checker.check(word),
         };
@@ -131,17 +151,37 @@ impl Speller {
 
     /// Corrections for `word`, best first, at most `limit`.
     pub fn suggestions(&self, word: &str, limit: usize) -> Vec<String> {
+        if let Some(known) = self.corrections.borrow().get(word) {
+            return known.iter().take(limit).cloned().collect();
+        }
         let mut out = match &self.backend {
-            Backend::Hunspell(dictionary) => {
-                let mut out = Vec::new();
-                dictionary.suggest(word, &mut out);
-                out
-            }
+            Backend::Hunspell(corrector) => corrector.corrections(word),
             #[cfg(target_os = "macos")]
             Backend::MacOs(checker) => checker.suggestions(word),
         };
         out.truncate(limit);
         out
+    }
+
+    /// What to work out `word`'s corrections with ahead of time, or `None`
+    /// when they are known or the platform's checker is quick to ask.
+    pub fn corrector_for(&self, word: &str) -> Option<Corrector> {
+        match &self.backend {
+            Backend::Hunspell(corrector) => {
+                (!self.corrections.borrow().contains_key(word)).then(|| corrector.clone())
+            }
+            #[cfg(target_os = "macos")]
+            Backend::MacOs(_) => None,
+        }
+    }
+
+    /// Keeps `word`'s corrections for [`Self::suggestions`].
+    pub fn remember_corrections(&self, word: String, corrections: Vec<String>) {
+        let mut known = self.corrections.borrow_mut();
+        if known.len() >= SPELL_CACHE_CAP {
+            known.clear();
+        }
+        known.insert(word, corrections);
     }
 
     /// Stops flagging `word` until the app quits.

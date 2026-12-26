@@ -7,6 +7,8 @@
 //! The client is async and runs on tokio (spike S2, option A): Matty drives it
 //! from one background runtime and hands results to the UI through channels.
 
+#[cfg(not(target_family = "wasm"))]
+mod aside;
 pub mod capabilities;
 mod client;
 mod endpoints;
