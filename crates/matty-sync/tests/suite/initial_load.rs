@@ -126,6 +126,18 @@ fn open(dir: &Path) -> Store {
     Store::open(&dir.join("account.sqlite")).unwrap()
 }
 
+/// Missed and waiting messages go once the account is loaded.
+#[tokio::test(flavor = "multi_thread")]
+async fn a_long_list_of_emoji_does_not_hold_up_the_account() {
+    let slow =
+        request("GET", "emoji").respond_with(ok(json!([])).set_delay(Duration::from_secs(60)));
+    let server = server_with(Duration::ZERO, Some(slow)).await;
+    let dir = tempfile::tempdir().unwrap();
+    let (_sync, changes) = spawned_over(open(dir.path()), &server);
+    until(&changes, loaded).await;
+    assert_eq!(times_asked(&server, "emoji").await, 1);
+}
+
 #[tokio::test(flavor = "multi_thread")]
 async fn loads_every_team_and_matches_the_server_unreads() {
     let server = server(Duration::ZERO).await;

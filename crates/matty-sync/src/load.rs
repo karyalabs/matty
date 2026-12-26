@@ -542,15 +542,10 @@ pub(crate) async fn run(client: Client, results: UnboundedSender<Loaded>) {
                 }
             };
             if results.send(message).is_err() {
-                return;
+                break;
             }
         }
-        // After the teams, so the sidebar rows are there to take them.
-        if user_statuses && !partners.is_empty() {
-            let ids: Vec<String> = partners.into_iter().collect();
-            let statuses = client.statuses(&ids).await.map(Loaded::statuses);
-            send_or_log(&results, "statuses", statuses);
-        }
+        partners
     };
     let drafts = async {
         if !synced_drafts {
@@ -580,8 +575,19 @@ pub(crate) async fn run(client: Client, results: UnboundedSender<Loaded>) {
             send_or_log(&results, "user groups", groups);
         }
     };
-    futures_util::future::join5(teams, drafts, scheduled, emoji, groups).await;
-    let _ = results.send(Loaded::Done);
+    // Missed and waiting messages go once `Done` is sent, so nothing they
+    // don't need is waited for: a server can have thousands of emoji.
+    let loaded = async {
+        let (partners, (), ()) = tokio::join!(teams, drafts, scheduled);
+        let _ = results.send(Loaded::Done);
+        // After the teams, so the sidebar rows are there to take them.
+        if user_statuses {
+            let ids: Vec<String> = partners.into_iter().collect();
+            let statuses = client.statuses(&ids).await.map(Loaded::statuses);
+            send_or_log(&results, "statuses", statuses);
+        }
+    };
+    tokio::join!(loaded, emoji, groups);
 }
 
 /// How often a team that fails to load is asked for before it is left to
