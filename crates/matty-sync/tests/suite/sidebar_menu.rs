@@ -736,14 +736,14 @@ async fn dragged_channels_and_categories_land_where_they_are_dropped() {
     on(&server, "GET", "users/me/teams/t1/channels/categories")
         .instead(json!({
             "categories": [
-                {"id": "cat", "team_id": "t1", "type": "channels", "display_name": "Channels",
+                {"id": "cat", "team_id": "t1", "type": "custom", "display_name": "Folder",
                  "sorting": "alpha", "channel_ids": ["c1", "c2", "c3"]},
-                {"id": "mine", "team_id": "t1", "type": "custom", "display_name": "Mine",
-                 "channel_ids": ["c4"]},
+                {"id": "fav", "team_id": "t1", "type": "favorites", "display_name": "Favorites",
+                 "channel_ids": ["c4", "c5"]},
                 {"id": "dms", "team_id": "t1", "type": "direct_messages", "display_name": "DMs",
                  "channel_ids": []}
             ],
-            "order": ["cat", "mine", "dms"]
+            "order": ["cat", "fav", "dms"]
         }))
         .await;
     on(&server, "PUT", "users/me/teams/t1/channels/categories")
@@ -754,20 +754,22 @@ async fn dragged_channels_and_categories_land_where_they_are_dropped() {
         "PUT",
         "users/me/teams/t1/channels/categories/order",
     )
-    .answer(json!(["dms", "cat", "mine"]))
+    .answer(json!(["dms", "cat", "fav"]))
     .await;
     let (sync, _changes) = connected(&server).await;
 
     // Already in place: nothing is sent.
     sync.send(Command::PlaceChannel {
+        source_id: "cat".into(),
         channel_id: "c1".into(),
         category_id: "cat".into(),
         index: 0,
     });
     // Into another category, between its rows.
     sync.send(Command::PlaceChannel {
+        source_id: "cat".into(),
         channel_id: "c2".into(),
-        category_id: "mine".into(),
+        category_id: "fav".into(),
         index: 1,
     });
     // A category to the top.
@@ -775,15 +777,23 @@ async fn dragged_channels_and_categories_land_where_they_are_dropped() {
         category_id: "dms".into(),
         index: 0,
     });
-    let sent = category_requests(&server, 2).await;
-    assert_eq!(sent.len(), 2, "{sent:?}");
+    let sent = category_requests(&server, 3).await;
+    assert_eq!(sent.len(), 3, "{sent:?}");
     let order = sent.iter().find(|(_, p, _)| p.ends_with("/order")).unwrap();
-    assert_eq!(order.2, json!(["dms", "cat", "mine"]));
-    let moved = sent.iter().find(|(_, p, _)| !p.ends_with("/order"));
-    let moved = &moved.unwrap().2[0];
-    assert_eq!(moved["id"], "mine");
-    assert_eq!(moved["channel_ids"], json!(["c4", "c2"]));
+    assert_eq!(order.2, json!(["dms", "cat", "fav"]));
+    let category = |id: &str| {
+        &sent
+            .iter()
+            .find(|(_, _, body)| body[0]["id"] == id)
+            .unwrap()
+            .2[0]
+    };
+    let moved = category("fav");
+    assert_eq!(moved["channel_ids"], json!(["c4", "c2", "c5"]));
     assert_eq!(moved["sorting"], "manual");
+    let folder = category("cat");
+    assert_eq!(folder["channel_ids"], json!(["c1", "c3"]));
+    assert_eq!(folder["sorting"], "alpha");
 }
 
 #[tokio::test(flavor = "multi_thread")]

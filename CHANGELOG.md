@@ -16,6 +16,7 @@ Fixed, Removed.
 ### Fixed
 
 - After you pick a channel with Ctrl+K or Cmd+K, the caret stays in the message box while the channel loads, so typing, Up and Shift+Up work at once. The box could give way to "This channel is read-only" for a moment, and lose the caret.
+- Dragging a channel into Favorites no longer leaves a copy in its original folder after the sidebar syncs.
 
 ## [1.4.0] - 2026-12-26
 

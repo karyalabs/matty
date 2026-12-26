@@ -3492,6 +3492,7 @@ impl SidebarView {
             .map(|other| other.id.clone())
             .collect();
         let index = placed_index(&full, &shown, movement.to.index);
+        let source_id = from.id.to_string();
         let category_id = to.id.clone();
         // The dragged row leaves, and the one its new category may have.
         for group in [movement.from.group, movement.to.group] {
@@ -3506,6 +3507,7 @@ impl SidebarView {
         }
         self.model_changed();
         cx.emit(SidebarEvent::Sync(Command::PlaceChannel {
+            source_id,
             channel_id: channel_id.to_string(),
             category_id: category_id.to_string(),
             index,
