@@ -62,6 +62,7 @@ export class UsageCounter extends DurableObject {
         day TEXT NOT NULL, page TEXT NOT NULL, automated INTEGER NOT NULL,
         count INTEGER NOT NULL DEFAULT 0,
         PRIMARY KEY (day, page, automated))`);
+      leaveOutTestRuns(this.ctx.storage.sql);
     });
   }
 
@@ -95,6 +96,23 @@ export class UsageCounter extends DurableObject {
       .exec("SELECT day, page, automated, count FROM opens ORDER BY day")
       .toArray();
   }
+}
+
+// On 2026-12-25 about 124 of the 129 counts from Linux 1.3.0 were our own
+// test runs, told apart by when and from where they came in Cloudflare's
+// request log (#2514). `new` is the most that can have been real. The row as
+// it was counted stays in `usage_counted`. Only that exact row is changed, so
+// running this again does nothing.
+function leaveOutTestRuns(sql) {
+  const row = `day = '2026-12-25' AND os = 'linux' AND version = '1.3.0' AND signed_in = 1
+    AND daily = 129 AND new = 88 AND weekly = 127 AND monthly = 127`;
+  sql.exec(`CREATE TABLE IF NOT EXISTS usage_counted (
+    day TEXT NOT NULL, os TEXT NOT NULL, version TEXT NOT NULL, signed_in INTEGER NOT NULL,
+    daily INTEGER NOT NULL, new INTEGER NOT NULL, weekly INTEGER NOT NULL, monthly INTEGER NOT NULL,
+    PRIMARY KEY (day, os, version, signed_in))`);
+  sql.exec(`INSERT OR IGNORE INTO usage_counted
+    SELECT day, os, version, signed_in, daily, new, weekly, monthly FROM usage WHERE ${row}`);
+  sql.exec(`UPDATE usage SET daily = 5, new = 3, weekly = 3, monthly = 3 WHERE ${row}`);
 }
 
 const usage = (env) => env.USAGE.get(env.USAGE.idFromName("all"));

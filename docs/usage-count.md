@@ -56,6 +56,12 @@ request, and keeps no logs. The totals are public at
 [karyalabs.dev/matty/stats](https://karyalabs.dev/matty/stats#usage), as
 `/matty/api/usage` (JSON).
 
+One day was corrected by hand: on 25 December 2026 about 124 of the 129
+counts from Linux 1.3.0 were our own test runs. We found them by time and
+address in Cloudflare's request log, which the counter itself never reads.
+The stats show 5 (3 of them new, at most), and the Durable Object keeps the
+row as it was counted in `usage_counted`.
+
 Cloudflare carries the request and handles it under
 [its own privacy policy](https://www.cloudflare.com/privacypolicy/).
 
