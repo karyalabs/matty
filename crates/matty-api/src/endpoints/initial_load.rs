@@ -301,6 +301,10 @@ where
             }
         }
         next += count;
-        count = (count * 2).min(PAGES_AT_ONCE);
+        count = match likely.saturating_sub(next) {
+            0 => count * 2,
+            left => left,
+        }
+        .min(PAGES_AT_ONCE);
     }
 }
