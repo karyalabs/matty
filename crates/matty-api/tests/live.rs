@@ -16,7 +16,7 @@ use serde_json::{Value, json};
 use matty_api::{
     ApiError, Client, Contents, Credentials, Fetched, NewPost, PostPatch, PostsQuery, SearchQuery,
     ThreadQuery, ThreadsQuery, Upload,
-    models::{PostChange, Preference},
+    models::{Channel, ChannelMember, PostChange, Preference},
     ws::{ConnectionState, WsClient, WsConnection, WsMessage, WsSignal},
 };
 
@@ -69,6 +69,31 @@ async fn login_load_and_logout() {
         .await
         .unwrap();
     assert_eq!(channels.len(), members.len());
+    // The lists for every team at once hold this team's. Their counts may
+    // have moved on: other tests post in these channels.
+    let everywhere = session.my_channels_everywhere().await.unwrap();
+    for channel in &channels {
+        let same = |c: &Channel| {
+            (&c.id, &c.team_id, &c.name) == (&channel.id, &channel.team_id, &channel.name)
+        };
+        assert!(everywhere.iter().any(same), "{}", channel.name);
+    }
+    let unread_everywhere = session
+        .my_channel_members_everywhere(&signed_in.user.id, everywhere.len())
+        .await
+        .unwrap();
+    for member in &members {
+        let same = |m: &ChannelMember| {
+            (&m.channel_id, &m.user_id, &m.roles, &m.notify_props)
+                == (
+                    &member.channel_id,
+                    &member.user_id,
+                    &member.roles,
+                    &member.notify_props,
+                )
+        };
+        assert!(unread_everywhere.iter().any(same), "{}", member.channel_id);
+    }
     session.sidebar_categories(team).await.unwrap();
     session.preferences().await.unwrap();
     session.all_emoji().await.unwrap();
