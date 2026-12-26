@@ -246,14 +246,16 @@ impl WsConnection {
             let stream = dial::dial(&url)
                 .await
                 .map_err(|error| from_tungstenite(error.into()))?;
-            let (socket, _) = tokio_tungstenite::client_async_tls_with_config(
+            let open = tokio_tungstenite::client_async_tls_with_config(
                 request,
                 stream,
                 None,
                 Some(connector),
-            )
-            .await
-            .map_err(from_tungstenite)?;
+            );
+            let (socket, _) = crate::aside::aside(open)
+                .await
+                .ok_or(ApiError::Timeout)?
+                .map_err(from_tungstenite)?;
             Self::handshake(socket, token, config, resume).await
         })
         .await
