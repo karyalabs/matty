@@ -6,7 +6,7 @@
 use crate::window_host::WindowHost as _;
 use gpui_kit::{Context, SharedString, Window};
 
-use super::{ConnectionState, MainWindow};
+use super::MainWindow;
 use crate::switcher::{Elsewhere, Pick, RECENT, SwitcherEvent, TeamChannels};
 use crate::ui::toast::Notice;
 
@@ -156,7 +156,7 @@ impl MainWindow {
         let Some(live) = &self.live else {
             return;
         };
-        if self.connection == ConnectionState::Offline || live.is_offline() {
+        if self.connection.is_offline() || live.is_offline() {
             self.push_error(crate::t!("switcher-send-offline").to_string(), cx);
             return;
         }

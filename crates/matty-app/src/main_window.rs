@@ -177,8 +177,18 @@ pub enum ConnectionState {
     /// The server answers, but the account has not loaded from it; sync
     /// tries again on its own.
     LoadFailed,
+    /// The credential store has not handed out the session yet, perhaps
+    /// because it asks for its password first.
+    Locked,
     /// The web demo's sample workspace: no server, nothing leaves the page.
     Demo,
+}
+
+impl ConnectionState {
+    /// Whether what needs the server is refused, not tried.
+    pub(crate) fn is_offline(&self) -> bool {
+        matches!(self, Self::Offline | Self::Locked)
+    }
 }
 
 /// The main window's toasts, for an Undo offered from code that has no
@@ -279,7 +289,7 @@ const BANNER_SHOWN_AT_LEAST: Duration = Duration::from_secs(1);
 fn banner_grace(state: &ConnectionState) -> Duration {
     match state {
         ConnectionState::Online | ConnectionState::Demo => Duration::ZERO,
-        ConnectionState::Offline => OFFLINE_GRACE,
+        ConnectionState::Offline | ConnectionState::Locked => OFFLINE_GRACE,
         ConnectionState::Reconnecting { .. } | ConnectionState::LoadFailed => RECONNECTING_GRACE,
     }
 }
@@ -302,6 +312,7 @@ fn banner_text(state: &ConnectionState) -> Option<(SharedString, bool)> {
             true,
         ),
         ConnectionState::LoadFailed => (t!("offline-load-failed"), true),
+        ConnectionState::Locked => (t!("offline-locked"), false),
         ConnectionState::Demo if cfg!(target_family = "wasm") => (
             "This is a demo workspace with sample data. Nothing you do here leaves your browser."
                 .into(),
@@ -536,6 +547,8 @@ pub struct MainWindow {
     notify_props: Option<HashMap<String, String>>,
     /// The server was told this device's time zone this session (#1016).
     zone_checked: bool,
+    /// The shown server's account came from the server, not only the cache.
+    account_loaded: bool,
     /// A test notification was asked for this session.
     test_notification_sent: bool,
     /// Whether the user may choose collapsed reply threads, and whether
@@ -1582,6 +1595,7 @@ impl MainWindow {
             shown_notifications: app_badge::ShownNotifications::default(),
             notify_props: preview_props,
             zone_checked: false,
+            account_loaded: false,
             test_notification_sent: false,
             expired_behind_card: false,
             collapsed_threads: preview::enabled().then_some((true, true)),
@@ -2262,6 +2276,7 @@ impl MainWindow {
         self.mfa_setup = false;
         gifs::reset(cx);
         self.zone_checked = false;
+        self.account_loaded = false;
         self.cache_limit_sent = None;
         self.send_cache_limit(cx);
         self.account.update(cx, |view, cx| {
@@ -2727,7 +2742,7 @@ impl MainWindow {
         let Some(live) = &self.live else {
             return;
         };
-        if self.connection == ConnectionState::Offline || live.is_offline() {
+        if self.connection.is_offline() || live.is_offline() {
             self.self_note.update(cx, |note, cx| {
                 note.hold(crate::self_note::Held::Offline, cx)
             });
@@ -2829,7 +2844,7 @@ impl MainWindow {
         let Some(live) = &self.live else {
             return;
         };
-        if self.connection == ConnectionState::Offline || live.is_offline() {
+        if self.connection.is_offline() || live.is_offline() {
             self.push_error(t!("switcher-send-offline").to_string(), cx);
             return;
         }
@@ -4231,6 +4246,7 @@ impl MainWindow {
             None => {}
         }
         if let Some(loading) = update.account_loading.take() {
+            self.account_loaded |= !loading;
             self.account
                 .update(cx, |account, cx| account.set_loading(loading, cx));
         }
@@ -4321,13 +4337,14 @@ impl MainWindow {
         self.send_device_zone();
     }
 
-    /// Tells the server this device's time zone once the user is known,
-    /// unless they picked one by hand, as the official clients do (#1016):
-    /// others see the user's local time from it.
+    /// Tells the server this device's time zone once the account has loaded
+    /// and the user is known, unless they picked one by hand, as the
+    /// official clients do (#1016): others see the user's local time from it.
     fn send_device_zone(&mut self) {
         // The demo has no server to tell, and one that waits for the user to
-        // set up multi-factor authentication refuses. Either would toast.
-        if self.zone_checked || self.mfa_setup || crate::demo() {
+        // set up multi-factor authentication refuses. With only the cache,
+        // sync refuses for it. Each would toast.
+        if self.zone_checked || !self.account_loaded || self.mfa_setup || crate::demo() {
             return;
         }
         let Some(live) = &self.live else {
@@ -4469,6 +4486,7 @@ impl MainWindow {
             let _ = this.update_in(cx, |this, window, cx| match signed_in {
                 Ok(session) => {
                     let account = live::saved_account(&server, &session.user);
+                    this.watches.unlocked(&account.data_key());
                     if let Some(token) = session.client.token_value() {
                         secrets::save(&account, token);
                     }
@@ -6937,6 +6955,12 @@ impl MainWindow {
         if let Some(account) = &account {
             secrets::delete(account);
         }
+        self.sign_in_again(window, cx);
+    }
+
+    /// Asks to sign in to the shown server again, in the window's place.
+    fn sign_in_again(&mut self, window: &mut Window, cx: &mut Context<Self>) {
+        let account = settings::get(cx).account.clone();
         self.live = None;
         self.forget_server_about(cx);
         cx.set_global(MuteExpiries::default());
@@ -7000,7 +7024,7 @@ impl MainWindow {
             }
             self.connection = state;
             let away = self.connection != ConnectionState::Online;
-            let offline = self.connection == ConnectionState::Offline;
+            let offline = self.connection.is_offline();
             self.channel.update(cx, |view, cx| {
                 view.set_away(away, cx);
                 view.set_offline(offline);
@@ -7456,7 +7480,7 @@ impl MainWindow {
         let Some(since) = since else {
             return;
         };
-        if self.connection == ConnectionState::Offline {
+        if self.connection.is_offline() {
             return;
         }
         let name = self.channel_name(&id, cx);

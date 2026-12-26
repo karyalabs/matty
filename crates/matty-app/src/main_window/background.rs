@@ -8,9 +8,10 @@ use crate::window_host::WindowHost as _;
 use gpui_kit::{App, Context, Task, Window};
 use matty_sync::{ChangeSet, Command, SyncHandle};
 
-use super::MainWindow;
+use super::{ConnectionState, MainWindow};
 use crate::live::Live;
 use crate::people_lists::{DndAllow, Kind as _, Vip, names_in};
+use crate::secrets::Saved;
 use crate::settings::SavedAccount;
 use crate::switcher::ServerChannels;
 use crate::watch::{Heard, ServerWatch};
@@ -26,6 +27,9 @@ pub(super) struct Watches {
     /// Saved servers with no session to connect with, left alone until
     /// they sign in again.
     idle: std::collections::HashSet<String>,
+    /// Saved servers that show their cache until the credential store hands
+    /// out their session. Dropping one stops its waiting.
+    locked: std::collections::HashMap<String, Task<()>>,
     /// The latest notifications from servers not shown, by post id, with
     /// the server each came from, so a click switches to it.
     notified: std::collections::VecDeque<(String, String)>,
@@ -55,9 +59,20 @@ impl Watches {
             .find(|watch| watch.data_key() == data_key)
     }
 
+    /// Whether the server still waits for its session.
+    pub(super) fn is_locked(&self, data_key: &str) -> bool {
+        self.locked.contains_key(data_key)
+    }
+
+    /// The server has its session, or needs none any more.
+    pub(super) fn unlocked(&mut self, data_key: &str) {
+        self.locked.remove(data_key);
+    }
+
     /// Stops following the server; its engine stops once no window shows
     /// it either, closing its database.
     pub(super) fn stop(&mut self, data_key: &str) {
+        self.unlocked(data_key);
         self.running
             .retain(|running| running.watch.data_key() != data_key);
     }
@@ -181,13 +196,14 @@ impl MainWindow {
         let client = if crate::offline() {
             None
         } else {
-            let Some(token) = secrets::load(account) else {
+            let saved = secrets::load(account);
+            if matches!(saved, Saved::Now(None)) {
                 return false;
-            };
+            }
             let Ok(client) = matty_api::Client::new(&account.server) else {
                 return false;
             };
-            Some(client.with_token(token))
+            Some((client, saved))
         };
         let path = live::database_path(account);
         let sync = match matty_sync::spawn_at(path, live::media_dir(account)) {
@@ -199,13 +215,66 @@ impl MainWindow {
         };
         self.follow(sync, account, cx);
         let command = match client {
-            Some(client) => Command::Connect { client },
+            Some((client, Saved::Now(Some(token)))) => Command::Connect {
+                client: client.with_token(token),
+            },
+            Some((client, saved)) => {
+                self.connect_later(account, client, None, saved, cx);
+                Command::ShowCache
+            }
             None => Command::ShowCache,
         };
         if let Some(watch) = self.watches.get(&account.data_key()) {
             watch.send(command);
         }
         true
+    }
+
+    /// Connects `account`, whose cache shows already, once the credential
+    /// store hands out its session. Without one it asks to sign in again if
+    /// it is shown, as at launch.
+    pub(super) fn connect_later(
+        &mut self,
+        account: &SavedAccount,
+        client: matty_api::Client,
+        prefetch: Option<String>,
+        saved: Saved,
+        cx: &mut Context<Self>,
+    ) {
+        let key = account.data_key();
+        let window = self.window_handle;
+        let task = cx.spawn({
+            let key = key.clone();
+            async move |this, cx| {
+                let client = saved.wait().await.map(|token| client.with_token(token));
+                let _ = window.update(cx, |_, window, cx| {
+                    let _ = this.update(cx, |this, cx| {
+                        let shown = this.is_shown(&key, cx);
+                        if shown {
+                            this.set_connection(ConnectionState::Online, cx);
+                        }
+                        if let Some(client) = client {
+                            if let Some(watch) = this.watches.get(&key) {
+                                watch.send(Command::Connect { client });
+                                if let Some(channel_id) = prefetch {
+                                    watch.send(Command::Prefetch { channel_id });
+                                }
+                            }
+                            // Last: it drops this task.
+                            this.watches.unlocked(&key);
+                        } else {
+                            this.watches.idle.insert(key.clone());
+                            if shown {
+                                this.sign_in_again(window, cx);
+                            }
+                            this.show_servers(cx);
+                            this.watches.stop(&key);
+                        }
+                    });
+                });
+            }
+        });
+        self.watches.locked.insert(key, task);
     }
 
     pub(super) fn follow(
