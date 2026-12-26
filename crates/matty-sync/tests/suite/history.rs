@@ -267,6 +267,36 @@ async fn jumping_back_to_the_latest_leaves_the_history_window() {
     assert_eq!(ids(&shown), ["p3", "p4", "p5", "p6", "p7", "p8", "p9"]);
 }
 
+/// A reply the store holds needs no answer first to know its thread, so
+/// nothing is asked for around the reply itself.
+#[tokio::test(flavor = "multi_thread")]
+async fn a_jump_to_a_known_reply_asks_only_around_its_thread() {
+    let threads = json!({"CollapsedThreads": "always_on"});
+    let server = with_long_channel(common::server_with_config(threads).await).await;
+    let mut reply = post("r1", 35);
+    reply["root_id"] = json!("p3");
+    common::get("posts/r1", reply.clone()).mount(&server).await;
+    let thread = json!({"order": ["r1", "p3"], "posts": {"p3": post("p3", 30), "r1": reply}});
+    common::get("posts/p3/thread", thread).mount(&server).await;
+    let (sync, changes) = opened(&server);
+    wait_for!(changes, ChangeSet::Posts { posts, .. } if posts.len() == 2);
+    sync.send(Command::OpenThread {
+        root_id: "p3".into(),
+    });
+    wait_for!(changes, ChangeSet::Thread { posts, .. } if posts.len() == 2);
+
+    sync.send(Command::LoadAround {
+        channel_id: "c1".into(),
+        post_id: "r1".into(),
+    });
+    next(&changes, |c| matches!(c, ChangeSet::InThread { .. })).await;
+    let requests = server.received_requests().await.unwrap();
+    let around_the_reply = (requests.iter())
+        .filter(|r| r.url.query().is_some_and(|q| q.contains("=r1")))
+        .count();
+    assert_eq!(around_the_reply, 0);
+}
+
 /// A channel of `count` posts, `q0000` the oldest, served page by page as
 /// the server would: `before` and `after` another post, newest first.
 struct Pages(usize);

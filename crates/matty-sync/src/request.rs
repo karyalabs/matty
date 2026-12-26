@@ -2046,8 +2046,9 @@ async fn first_post_on(
 
 /// The first message in `channel_id` ever, for "Go to the first message"
 /// (#1842). The channel's posts come newest first by page, so the last page
-/// with any holds the oldest: found by doubling the page, then halving the
-/// gap. Joins and other notices before the first message are stepped over.
+/// with any holds the oldest. Finding it asks which of several pages, far
+/// apart, have a post, all at once and for one post each, then again between
+/// the last that has one and the first that has none. Joins and other notices before the first message are stepped over.
 async fn first_post_ever(
     client: &Client,
     channel_id: &str,
@@ -2056,28 +2057,42 @@ async fn first_post_ever(
     let shown = |post: &matty_api::models::Post| {
         !post.kind.starts_with("system_") && (!collapsed_threads || post.root_id.is_empty())
     };
-    let page = |page: u32| {
-        PostsQuery {
+    let fetch = |page: u32, per_page: u32| async move {
+        let query = PostsQuery {
             page,
-            ..PostsQuery::latest(DATE_JUMP_PAGE)
+            ..PostsQuery::latest(per_page)
         }
-        .collapsed_threads(collapsed_threads)
+        .collapsed_threads(collapsed_threads);
+        client.channel_posts(channel_id, &query).await
     };
-    let mut last = client.channel_posts(channel_id, &page(0)).await?;
-    // `full` has posts; `empty`, when known, has none.
-    let (mut full, mut empty) = (0u32, None::<u32>);
-    while (last.order.len() as u32) == DATE_JUMP_PAGE {
-        let probe = match empty {
-            None => (full * 2).max(1),
-            Some(empty) if empty - full > 1 => full + (empty - full) / 2,
-            Some(_) => break,
-        };
-        let list = client.channel_posts(channel_id, &page(probe)).await?;
-        if list.order.is_empty() {
-            empty = Some(probe);
-        } else {
-            full = probe;
-            last = list;
+    let mut last = fetch(0, DATE_JUMP_PAGE).await?;
+    if last.order.len() as u32 == DATE_JUMP_PAGE {
+        // `full` has posts; `empty`, when known, has none.
+        let (mut full, mut empty) = (0u32, None::<u32>);
+        while empty.is_none_or(|empty| empty - full > 1) {
+            let probes = first_page_probes(full, empty);
+            if probes.is_empty() {
+                break;
+            }
+            // A page of one post at this place is the post that opens `page`.
+            let found = futures_util::future::try_join_all(
+                (probes.iter()).map(|page| fetch(page.saturating_mul(DATE_JUMP_PAGE), 1)),
+            )
+            .await?;
+            for (page, list) in probes.into_iter().zip(found) {
+                if list.order.is_empty() {
+                    empty = Some(page);
+                    break;
+                }
+                full = page;
+            }
+        }
+        if full > 0 {
+            let page = fetch(full, DATE_JUMP_PAGE).await?;
+            // Empty only when posts were deleted in between.
+            if !page.order.is_empty() {
+                last = page;
+            }
         }
     }
     let Some(mut oldest) = last.ordered().min_by_key(|post| post.create_at).cloned() else {
@@ -2105,6 +2120,23 @@ async fn first_post_ever(
         }
     }
     Ok(None)
+}
+
+/// The pages to look at next for a channel's last one, in rising order:
+/// eight times farther each until one is `empty`, then evenly between it and
+/// the last `full` one.
+fn first_page_probes(full: u32, empty: Option<u32>) -> Vec<u32> {
+    let Some(empty) = empty else {
+        return std::iter::successors(Some(full.saturating_mul(8).max(1)), |page| {
+            page.checked_mul(8)
+        })
+        .take(5)
+        .filter(|page| *page > full && *page <= u32::MAX / DATE_JUMP_PAGE)
+        .collect();
+    };
+    let gap = empty - full;
+    let step = gap.div_ceil(8).max(1);
+    (full..empty).step_by(step as usize).skip(1).collect()
 }
 
 /// What may come next in a slash command: the server's suggestions, or on
@@ -2178,13 +2210,14 @@ pub(crate) fn on_server(base: &str, location: &str) -> String {
 /// A channel's people and which of them are its admins (#208), up to
 /// [`PEOPLE_PAGES`] pages of each.
 async fn channel_members(client: &Client, channel_id: String) -> Result<Loaded, ApiError> {
-    let users = pages(PEOPLE_PAGES, |page| {
-        client.channel_users(&channel_id, page, PAGE)
-    })
-    .await?;
-    let members = pages(PEOPLE_PAGES, |page| {
-        client.channel_members(&channel_id, page, PAGE)
-    })
+    let (users, members) = futures_util::future::try_join(
+        pages(PEOPLE_PAGES, |page| {
+            client.channel_users(&channel_id, page, PAGE)
+        }),
+        pages(PEOPLE_PAGES, |page| {
+            client.channel_members(&channel_id, page, PAGE)
+        }),
+    )
     .await?;
     let admins = members
         .into_iter()
@@ -2324,10 +2357,12 @@ fn listed<T>(list: &mut Arc<[T]>, answer: Result<Vec<T>, ApiError>, failed: &mut
 /// A team's people and which of them are its admins, for Team members
 /// (#988).
 async fn team_people(client: &Client, team_id: String) -> Result<Loaded, ApiError> {
-    let users = pages(PEOPLE_PAGES, |page| client.team_users(&team_id, page, PAGE)).await?;
-    let members = pages(PEOPLE_PAGES, |page| {
-        client.team_members(&team_id, page, PAGE)
-    })
+    let (users, members) = futures_util::future::try_join(
+        pages(PEOPLE_PAGES, |page| client.team_users(&team_id, page, PAGE)),
+        pages(PEOPLE_PAGES, |page| {
+            client.team_members(&team_id, page, PAGE)
+        }),
+    )
     .await?;
     let admins = members
         .into_iter()

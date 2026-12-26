@@ -736,14 +736,22 @@ pub(crate) async fn run(
     let _ = results.send(message);
 }
 
-/// A paged list, up to `limit` pages of [`PAGE`].
+/// A paged list, up to `limit` pages of [`PAGE`]. A full first page asks for
+/// the rest together, so a long list takes two round trips, not one a page.
 pub(crate) async fn pages<T, F>(limit: u32, fetch: impl Fn(u32) -> F) -> Result<Vec<T>, ApiError>
 where
     F: Future<Output = Result<Vec<T>, ApiError>>,
 {
-    let mut all = Vec::new();
-    for page in 0..limit {
-        let batch = fetch(page).await?;
+    use futures_util::StreamExt as _;
+
+    let mut all = fetch(0).await?;
+    if all.len() < PAGE as usize {
+        return Ok(all);
+    }
+    // In order, so whatever comes back for a page after the last is dropped.
+    let mut rest = futures_util::stream::iter((1..limit).map(fetch)).buffered(4);
+    while let Some(batch) = rest.next().await {
+        let batch = batch?;
         let last = batch.len() < PAGE as usize;
         all.extend(batch);
         if last {
