@@ -3,7 +3,7 @@
 
 use gpui_kit::{App, Context, Entity, SharedString, Task, Window};
 
-use super::{ConnectionState, Listing, MainWindow, VIEW_DEBOUNCE, download_folder};
+use super::{Listing, MainWindow, VIEW_DEBOUNCE, download_folder};
 use crate::attachments::{Downloads, FileDownload, RecentDownloads};
 use crate::channel::{ChannelEvent, ChannelView, RemindAt};
 use crate::later::Later as _;
@@ -57,7 +57,7 @@ impl WindowHost for MainWindow {
     }
 
     fn refused_offline(&mut self, action: &'static str, cx: &mut Context<Self>) -> bool {
-        let offline = self.connection == ConnectionState::Offline;
+        let offline = self.connection.is_offline();
         if offline {
             self.say_offline(action, cx);
         }

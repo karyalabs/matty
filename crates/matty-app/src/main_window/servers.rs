@@ -11,6 +11,7 @@ use std::time::Duration;
 use super::{ConnectionState, MainWindow};
 use crate::directory::AddMembersEvent;
 use crate::login::{LoginEvent, LoginModel, LoginView};
+use crate::secrets::Saved;
 use crate::settings::SavedAccount;
 use crate::sidebar::{ChannelKind, SidebarModel};
 use crate::teams::{Server, TeamsEvent};
@@ -37,14 +38,18 @@ impl MainWindow {
             self.send(Command::ShowCache);
             return true;
         }
-        let Some(token) = secrets::load(account) else {
+        let saved = secrets::load(account);
+        if matches!(saved, Saved::Now(None)) {
             return false;
-        };
+        }
         let Ok(client) = Client::new(&account.server) else {
             return false;
         };
         self.login = None;
         if self.start_live(account, window, cx) {
+            if self.watches.is_locked(&account.data_key()) {
+                self.set_connection(ConnectionState::Locked, cx);
+            }
             return true;
         }
         let opens_on = settings::get(cx).opens_on.get(&account.data_key()).cloned();
@@ -54,13 +59,19 @@ impl MainWindow {
             if let Some(channel_id) = &opens_on {
                 live.open_early(channel_id.clone());
             }
-            live.send(Command::Connect {
-                client: client.with_token(token),
-            });
-            if let Some(channel_id) = opens_on {
-                live.send(Command::Prefetch { channel_id });
+            if let Saved::Now(Some(token)) = saved {
+                live.send(Command::Connect {
+                    client: client.with_token(token),
+                });
+                if let Some(channel_id) = opens_on {
+                    live.send(Command::Prefetch { channel_id });
+                }
+                return true;
             }
+            live.send(Command::ShowCache);
         }
+        self.set_connection(ConnectionState::Locked, cx);
+        self.connect_later(account, client, opens_on, saved, cx);
         true
     }
 
@@ -193,7 +204,7 @@ impl MainWindow {
         let Some(account) = settings.servers.get(index).cloned() else {
             return;
         };
-        if !crate::offline() && secrets::load(&account).is_none() {
+        if !crate::offline() && matches!(secrets::load(&account), Saved::Now(None)) {
             return self.add_server(Some(account.server), window, cx);
         }
         settings::change(cx, |s| {
@@ -242,11 +253,13 @@ impl MainWindow {
         if settings.current_server() == Some(index) {
             return self.sign_out(window, cx);
         }
-        if let Some(token) = secrets::load(&account)
-            && let Ok(client) = Client::new(&account.server)
-        {
-            let client = client.with_token(token);
+        let saved = secrets::load(&account);
+        if let Ok(client) = Client::new(&account.server) {
             drop(matty_sync::io::run(async move {
+                let Some(token) = saved.wait().await else {
+                    return;
+                };
+                let client = client.with_token(token);
                 if let Err(error) = client.logout().await {
                     tracing::info!(%error, "could not end a removed server's session");
                 }

@@ -1296,7 +1296,7 @@ impl PopOutView {
         }
         if let Some(state) = &update.connection {
             let away = *state != ConnectionState::Online;
-            self.offline = *state == ConnectionState::Offline;
+            self.offline = state.is_offline();
             let offline = self.offline;
             match &self.content {
                 Content::Channel(view) => view.update(cx, |view, cx| {
