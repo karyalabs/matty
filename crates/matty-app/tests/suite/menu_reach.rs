@@ -53,45 +53,45 @@ struct Drawn {
     submenu: bool,
 }
 
+/// The item whose submenu holds the item at `path`, or none in the menu
+/// itself.
+fn parent(path: &[ElementId]) -> Option<String> {
+    path.iter().find_map(|id| match id {
+        ElementId::NamedChild(item, part) if part.as_ref() == "popup" => match &**item {
+            ElementId::Name(item) => Some(item.to_string()),
+            _ => None,
+        },
+        _ => None,
+    })
+}
+
 /// The open menu's items at each level, in order.
 fn drawn(cx: &mut VisualTestContext) -> Vec<Drawn> {
     cx.redraw();
-    let popups: Vec<_> = (0..4)
-        .map_while(|level| {
-            cx.debug_bounds(
-                [
-                    "menu-popup-0",
-                    "menu-popup-1",
-                    "menu-popup-2",
-                    "menu-popup-3",
-                ][level],
-            )
-        })
-        .collect();
-    cx.seen()
-        .into_iter()
-        .filter_map(|element| {
-            use gpui_kit::Role::{MenuItem, MenuItemCheckBox, MenuItemRadio};
-            if !matches!(element.role()?, MenuItem | MenuItemCheckBox | MenuItemRadio) {
-                return None;
-            }
-            let ElementId::Name(id) = element.path().last()? else {
-                return None;
-            };
-            // The deepest popup that holds it: a submenu overlaps none
-            // of its parent.
-            let level = popups
-                .iter()
-                .rposition(|popup| popup.contains(&element.bounds().center()))
-                .unwrap_or(0);
-            Some(Drawn {
-                level,
-                id: id.to_string(),
-                enabled: element.disabled() != Some(true),
-                submenu: element.expanded().is_some(),
-            })
-        })
-        .collect()
+    let mut items = Vec::new();
+    // Told by the submenu that holds the item, not by where it is: with
+    // little room beside it, a submenu opens over the menu before its own.
+    let mut parents = BTreeMap::new();
+    for element in cx.seen() {
+        use gpui_kit::Role::{MenuItem, MenuItemCheckBox, MenuItemRadio};
+        let (Some(MenuItem | MenuItemCheckBox | MenuItemRadio), Some(ElementId::Name(id))) =
+            (element.role(), element.path().last())
+        else {
+            continue;
+        };
+        parents.insert(id.to_string(), parent(element.path()));
+        items.push(Drawn {
+            level: 0,
+            id: id.to_string(),
+            enabled: element.disabled() != Some(true),
+            submenu: element.expanded().is_some(),
+        });
+    }
+    for item in &mut items {
+        let above = |id: &String| parents.get(id).cloned().flatten();
+        item.level = std::iter::successors(above(&item.id), above).count();
+    }
+    items
 }
 
 /// Every item of the open menu that does something, by the menu level it is
