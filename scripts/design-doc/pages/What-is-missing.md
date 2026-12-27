@@ -10,5 +10,5 @@ Places that exist and have no picture here yet.
 
 ## Phone
 
-- Light pictures of most screens. *Light theme*, *Integrations* and many of the sheets that slide up have them; the rest are dark only.
+- Light pictures of most screens. *Light theme*, *Start*, *Integrations* and many of the sheets that slide up have them; the rest are dark only.
 - Android. Every phone picture is from an iPhone.

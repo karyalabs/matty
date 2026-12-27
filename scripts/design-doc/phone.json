@@ -1,6 +1,5 @@
 {"sheets": {
   "7c64875a8cbf773b37240022f47a47ff": {"name": "Start-1.webp", "size": 121884},
-  "1f86b7815a586fb023c1e3c7eba5aeeb": {"name": "Start-2.webp", "size": 120816},
   "d4d420bc9c0d226d8a2dfabe69112f48": {"name": "Start-3.webp", "size": 63290},
   "040541d3ec4b64a29648ca38d008ccd8": {"name": "Tabs-1.webp", "size": 269538},
   "7d24fe5c105f54d2bdeed9f563014dbd": {"name": "Tabs-2.webp", "size": 109268},
@@ -113,18 +112,45 @@
   "c0cffb6808cd89b248adb5b796cffaeb": {"name": "You-appearance.webp", "size": 46228},
   "559c12d6cfc218e56243a1c5da2a1f46": {"name": "You-availability.webp", "size": 42634},
   "eb48a2df4cbad06a3704fa37760597d9": {"name": "You-emoji-picker-keyboard.webp", "size": 66790},
-  "63501ca6fb4ff8947e0a3dc5fa759f5a": {"name": "You-emoji-picker.webp", "size": 120568}
+  "63501ca6fb4ff8947e0a3dc5fa759f5a": {"name": "You-emoji-picker.webp", "size": 120568},
+  "fa30b22a5c179c0b44461526523ed3b2": {"name": "Start-server-address.webp", "size": 34546},
+  "781d56b976fd7427a2f7a8e6f3606405": {"name": "Start-server-address-keyboard.webp", "size": 59724},
+  "9b129a33751939df5ebf242d99d3bb37": {"name": "Start-sign-in.webp", "size": 34918},
+  "c43ce10ddcae167c48b122a80f66cc2c": {"name": "Start-sign-in-keyboard.webp", "size": 61456},
+  "cde3eedc027c57b2f2e6e9f1023f4165": {"name": "Start-sign-in-filled-in.webp", "size": 36142},
+  "a00f49ee3402ad5f85ac6a08ee72a9b2": {"name": "Start-other-ways-to-sign-in.webp", "size": 41624},
+  "07b2a98878d15c1ddc626ae85b948744": {"name": "Start-access-token.webp", "size": 35370},
+  "0b3c7186edb6b33f8ca3e40738c802a7": {"name": "Start-access-token-keyboard.webp", "size": 60762},
+  "81b0e2c4cbd3b97356e7d4f7636ae0ec": {"name": "Start-authenticator-code.webp", "size": 23790},
+  "f214b93bd455c4315b8b74316b1f2a35": {"name": "Start-authenticator-code-keyboard.webp", "size": 40436},
+  "0398477b5777cd84ddb7739fb3605dc2": {"name": "Start-authentication-secret.webp", "size": 48646},
+  "2c246e3ab4328facf20febcd6e5489a6": {"name": "Start-authentication-secret-keyboard.webp", "size": 74986},
+  "7fb365a080b40b55c6bd2ee2d45cb7e5": {"name": "Start-a-new-authentication-secret.webp", "size": 29476},
+  "060ec32aca5b4c42d0148dad4f664458": {"name": "Start-a-new-authentication-secret-keyboard.webp", "size": 55904},
+  "ae565747ba7cf1ea538bdf7fd7381f8e": {"name": "Home-a-new-authentication-secret.webp", "size": 43420},
+  "ccb04e4c6c6b22a279ecedd7bb3cc52e": {"name": "You-add-a-server.webp", "size": 28762},
+  "e9f70765f4004d5f72f005629b50f7e3": {"name": "You-add-a-server-keyboard.webp", "size": 53892}
 },
 "sections": [
   {"name": "PhoneStart", "title": "Start", "about": "Adding a server, signing in and what can go wrong on the way.", "screens": [
     {"title": "Splash", "sheet": "7c64875a8cbf773b37240022f47a47ff", "width": 402, "height": 874, "top": 0, "left": 0, "sheetWidth": 828, "sheetHeight": 2622},
-    {"title": "Server address", "sheet": "7c64875a8cbf773b37240022f47a47ff", "width": 828, "height": 874, "top": 874, "left": 0, "sheetWidth": 828, "sheetHeight": 2622},
-    {"title": "Sign in", "sheet": "7c64875a8cbf773b37240022f47a47ff", "width": 828, "height": 874, "top": 1748, "left": 0, "sheetWidth": 828, "sheetHeight": 2622},
-    {"title": "Sign in, filled in", "sheet": "1f86b7815a586fb023c1e3c7eba5aeeb", "width": 402, "height": 874, "top": 0, "left": 0, "sheetWidth": 828, "sheetHeight": 2622},
-    {"title": "Other ways to sign in", "sheet": "1f86b7815a586fb023c1e3c7eba5aeeb", "width": 402, "height": 874, "top": 874, "left": 0, "sheetWidth": 828, "sheetHeight": 2622},
-    {"title": "Access token", "sheet": "1f86b7815a586fb023c1e3c7eba5aeeb", "width": 828, "height": 874, "top": 1748, "left": 0, "sheetWidth": 828, "sheetHeight": 2622},
-    {"title": "Authenticator code", "sheet": "d4d420bc9c0d226d8a2dfabe69112f48", "width": 828, "height": 874, "top": 0, "left": 0, "sheetWidth": 828, "sheetHeight": 1748},
+    {"title": "Server address", "sheet": "fa30b22a5c179c0b44461526523ed3b2", "width": 828, "height": 874, "top": 0, "left": 0, "sheetWidth": 828, "sheetHeight": 874},
+    {"title": "Server address, keyboard open", "sheet": "781d56b976fd7427a2f7a8e6f3606405", "width": 828, "height": 874, "top": 0, "left": 0, "sheetWidth": 828, "sheetHeight": 874},
+    {"title": "Sign in", "sheet": "9b129a33751939df5ebf242d99d3bb37", "width": 828, "height": 874, "top": 0, "left": 0, "sheetWidth": 828, "sheetHeight": 874},
+    {"title": "Sign in, keyboard open", "sheet": "c43ce10ddcae167c48b122a80f66cc2c", "width": 828, "height": 874, "top": 0, "left": 0, "sheetWidth": 828, "sheetHeight": 874},
+    {"title": "Sign in, filled in", "sheet": "cde3eedc027c57b2f2e6e9f1023f4165", "width": 828, "height": 874, "top": 0, "left": 0, "sheetWidth": 828, "sheetHeight": 874},
+    {"title": "Other ways to sign in", "sheet": "a00f49ee3402ad5f85ac6a08ee72a9b2", "width": 828, "height": 874, "top": 0, "left": 0, "sheetWidth": 828, "sheetHeight": 874},
+    {"title": "Access token", "sheet": "07b2a98878d15c1ddc626ae85b948744", "width": 828, "height": 874, "top": 0, "left": 0, "sheetWidth": 828, "sheetHeight": 874},
+    {"title": "Access token, keyboard open", "sheet": "0b3c7186edb6b33f8ca3e40738c802a7", "width": 828, "height": 874, "top": 0, "left": 0, "sheetWidth": 828, "sheetHeight": 874},
+    {"title": "Authenticator code", "sheet": "81b0e2c4cbd3b97356e7d4f7636ae0ec", "width": 828, "height": 874, "top": 0, "left": 0, "sheetWidth": 828, "sheetHeight": 874},
+    {"title": "Authenticator code, keyboard open", "sheet": "f214b93bd455c4315b8b74316b1f2a35", "width": 828, "height": 874, "top": 0, "left": 0, "sheetWidth": 828, "sheetHeight": 874},
     {"title": "Terms of service", "sheet": "d4d420bc9c0d226d8a2dfabe69112f48", "width": 402, "height": 874, "top": 874, "left": 0, "sheetWidth": 828, "sheetHeight": 1748}
+  ]},
+  {"name": "PhoneStartSecret", "title": "Start: authentication secret", "about": "For a server that only lets apps in with a secret, and for when that secret changes.", "page": "PhoneStart", "screens": [
+    {"title": "Authentication secret", "sheet": "0398477b5777cd84ddb7739fb3605dc2", "width": 828, "height": 874, "top": 0, "left": 0, "sheetWidth": 828, "sheetHeight": 874},
+    {"title": "Authentication secret, keyboard open", "sheet": "2c246e3ab4328facf20febcd6e5489a6", "width": 828, "height": 874, "top": 0, "left": 0, "sheetWidth": 828, "sheetHeight": 874},
+    {"title": "A new authentication secret", "sheet": "7fb365a080b40b55c6bd2ee2d45cb7e5", "width": 828, "height": 874, "top": 0, "left": 0, "sheetWidth": 828, "sheetHeight": 874},
+    {"title": "A new authentication secret, keyboard open", "sheet": "060ec32aca5b4c42d0148dad4f664458", "width": 828, "height": 874, "top": 0, "left": 0, "sheetWidth": 828, "sheetHeight": 874}
   ]},
   {"name": "PhoneTabs", "title": "Tabs", "about": "The four tabs, and what each looks like with nothing in it.", "screens": [
     {"title": "Home", "sheet": "040541d3ec4b64a29648ca38d008ccd8", "width": 828, "height": 874, "top": 0, "left": 0, "sheetWidth": 828, "sheetHeight": 2622},
@@ -137,6 +163,7 @@
   {"name": "PhoneHome", "title": "Home", "about": "Teams, categories and channels, and what a long press on them opens.", "screens": [
     {"title": "Home: finding a channel or person", "sheet": "30936fed5f5f54b8ce28c7215154c398", "width": 402, "height": 874, "top": 0, "left": 0, "sheetWidth": 402, "sheetHeight": 2622},
     {"title": "Home: no connection, and a server notice", "sheet": "30936fed5f5f54b8ce28c7215154c398", "width": 402, "height": 874, "top": 874, "left": 0, "sheetWidth": 402, "sheetHeight": 2622},
+    {"title": "A new authentication secret", "sheet": "ae565747ba7cf1ea538bdf7fd7381f8e", "width": 828, "height": 874, "top": 0, "left": 0, "sheetWidth": 828, "sheetHeight": 874},
     {"title": "Hold a channel", "sheet": "30936fed5f5f54b8ce28c7215154c398", "width": 402, "height": 874, "top": 1748, "left": 0, "sheetWidth": 402, "sheetHeight": 2622},
     {"title": "Rename for me", "sheet": "fa41400398e021ea7628fc0fc0396e80", "width": 828, "height": 874, "top": 0, "left": 0, "sheetWidth": 828, "sheetHeight": 2622},
     {"title": "Color tag", "sheet": "c25993ee1d9d21d90f335fa9f86ac898", "width": 828, "height": 874, "top": 0, "left": 0, "sheetWidth": 828, "sheetHeight": 874},
@@ -322,7 +349,8 @@
     {"title": "Edit profile, scrolled", "sheet": "2e6b96279358638a25c0859c6b009bc3", "width": 402, "height": 874, "top": 1748, "left": 0, "sheetWidth": 828, "sheetHeight": 2622},
     {"title": "Appearance", "sheet": "c0cffb6808cd89b248adb5b796cffaeb", "width": 828, "height": 874, "top": 0, "left": 0, "sheetWidth": 828, "sheetHeight": 874},
     {"title": "Servers", "sheet": "b0625e2b63ee9483dd657681d64f950e", "width": 402, "height": 874, "top": 874, "left": 0, "sheetWidth": 828, "sheetHeight": 2622},
-    {"title": "Add a server", "sheet": "b0625e2b63ee9483dd657681d64f950e", "width": 828, "height": 874, "top": 1748, "left": 0, "sheetWidth": 828, "sheetHeight": 2622},
+    {"title": "Add a server", "sheet": "ccb04e4c6c6b22a279ecedd7bb3cc52e", "width": 828, "height": 874, "top": 0, "left": 0, "sheetWidth": 828, "sheetHeight": 874},
+    {"title": "Add a server, keyboard open", "sheet": "e9f70765f4004d5f72f005629b50f7e3", "width": 828, "height": 874, "top": 0, "left": 0, "sheetWidth": 828, "sheetHeight": 874},
     {"title": "About Matty", "sheet": "2d90254d8f812b7a32e4ea12f352677f", "width": 402, "height": 874, "top": 0, "left": 0, "sheetWidth": 828, "sheetHeight": 2622},
     {"title": "Sign out", "sheet": "2d90254d8f812b7a32e4ea12f352677f", "width": 402, "height": 874, "top": 874, "left": 0, "sheetWidth": 828, "sheetHeight": 2622}
   ]},
@@ -348,7 +376,7 @@
     {"title": "Custom emoji", "sheet": "7fc1dc2f3744b7754110bdd3571a9cd5", "width": 828, "height": 874, "top": 0, "left": 0, "sheetWidth": 828, "sheetHeight": 2622},
     {"title": "Add emoji", "sheet": "7fc1dc2f3744b7754110bdd3571a9cd5", "width": 828, "height": 874, "top": 874, "left": 0, "sheetWidth": 828, "sheetHeight": 2622}
   ]},
-  {"name": "PhoneLightTheme", "title": "Light theme", "about": "The main screens in light. Every screen has both; the other sections show dark.", "screens": [
+  {"name": "PhoneLightTheme", "title": "Light theme", "about": "The main screens in light. Every screen has both, though many are shown only in dark here.", "screens": [
     {"title": "Home", "sheet": "5ecd0584722547206ffe4fcef7da3fe1", "width": 402, "height": 874, "top": 0, "left": 0, "sheetWidth": 828, "sheetHeight": 2622},
     {"title": "Channel", "sheet": "5ecd0584722547206ffe4fcef7da3fe1", "width": 828, "height": 874, "top": 874, "left": 0, "sheetWidth": 828, "sheetHeight": 2622},
     {"title": "Thread", "sheet": "5ecd0584722547206ffe4fcef7da3fe1", "width": 828, "height": 874, "top": 1748, "left": 0, "sheetWidth": 828, "sheetHeight": 2622},
@@ -356,6 +384,7 @@
     {"title": "Messages", "sheet": "2b9d930e38faf81f7345c7e352d238b4", "width": 402, "height": 874, "top": 874, "left": 0, "sheetWidth": 402, "sheetHeight": 2622},
     {"title": "Activity", "sheet": "2b9d930e38faf81f7345c7e352d238b4", "width": 402, "height": 874, "top": 1748, "left": 0, "sheetWidth": 402, "sheetHeight": 2622},
     {"title": "You", "sheet": "eff97566de608c62fd5c4a27d98075f5", "width": 402, "height": 874, "top": 0, "left": 0, "sheetWidth": 828, "sheetHeight": 1748},
-    {"title": "Server address", "sheet": "eff97566de608c62fd5c4a27d98075f5", "width": 828, "height": 874, "top": 874, "left": 0, "sheetWidth": 828, "sheetHeight": 1748}
+    {"title": "Server address", "sheet": "fa30b22a5c179c0b44461526523ed3b2", "width": 402, "height": 874, "top": 0, "left": 426, "sheetWidth": 828, "sheetHeight": 874},
+    {"title": "Server address, keyboard open", "sheet": "781d56b976fd7427a2f7a8e6f3606405", "width": 402, "height": 874, "top": 0, "left": 426, "sheetWidth": 828, "sheetHeight": 874}
   ]}
 ]}
