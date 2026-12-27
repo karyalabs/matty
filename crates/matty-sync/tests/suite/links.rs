@@ -40,7 +40,7 @@ async fn a_permalink_finds_its_channel_on_the_server() {
     let server = server().await;
     get(
         "posts/p9",
-        json!({"id": "p9", "channel_id": "c9", "user_id": "u2", "message": "hi"}),
+        json!({"id": "p9", "channel_id": "c9", "user_id": "u2", "root_id": "p1", "message": "hi"}),
     )
     .mount(&server)
     .await;
@@ -62,7 +62,11 @@ async fn a_permalink_finds_its_channel_on_the_server() {
         },
     )
     .await;
-    assert!(matches!(found, Some(LinkAnswer::Channel(channel)) if channel.name == "elsewhere"));
+    assert!(matches!(
+        found,
+        Some(LinkAnswer::Post { channel, root_id })
+            if channel.name == "elsewhere" && root_id == "p1"
+    ));
     let gone = resolve(
         &sync,
         &changes,

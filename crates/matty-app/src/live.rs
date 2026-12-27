@@ -3330,8 +3330,9 @@ impl Live {
     }
 
     /// With collapsed reply threads on, the root of a reply in a listing
-    /// (search, saved, pinned, mentions): jumping to it opens that thread,
-    /// as the channel itself shows only roots.
+    /// (search, saved, pinned, mentions) or quoted in a post on screen:
+    /// jumping to it opens that thread, as the channel itself shows only
+    /// roots.
     pub fn collapsed_root(&self, post_id: &str) -> Option<String> {
         if !self.threads_on.unwrap_or(false) {
             return None;
@@ -3342,6 +3343,11 @@ impl Live {
             .find(|post| post.id == post_id)
             .map(|post| post.root_id.clone())
             .filter(|root| !root.is_empty())
+            .or_else(|| {
+                self.loaded_posts()
+                    .flat_map(|post| &post.metadata.embeds)
+                    .find_map(|embed| crate::embeds::quoted_root(embed, post_id))
+            })
     }
 
     /// With collapsed reply threads on, whether a post on screen is a

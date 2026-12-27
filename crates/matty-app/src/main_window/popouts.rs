@@ -6,6 +6,7 @@ use crate::window_host::WindowHost as _;
 use gpui_kit::{Context, Entity, Focusable as _, SharedString, Window};
 
 use super::MainWindow;
+use crate::links::LinkedPost;
 use crate::popout::{Ask, Request, Requests, Target};
 use crate::right_pane::{RightPaneContent, RightPaneView};
 
@@ -191,11 +192,7 @@ impl MainWindow {
                 post,
                 root,
             } => {
-                let at = root.clone().unwrap_or(post);
-                self.open_permalink(channel, at, window, cx);
-                if let Some(root) = root {
-                    self.open_thread(root, cx);
-                }
+                self.open_permalink(channel, LinkedPost { id: post, root }, window, cx);
             }
             Ask::OpenLink(url) => self.open_link(url, window, cx),
             Ask::OpenDirect(user_id) => self.open_direct(user_id, window, cx),

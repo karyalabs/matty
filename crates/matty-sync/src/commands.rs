@@ -790,7 +790,10 @@ async fn resolve(client: &Client, query: &crate::LinkQuery) -> Result<crate::Lin
     Ok(match query {
         LinkQuery::Post { post_id } => {
             let post = client.get_post(post_id).await?;
-            LinkAnswer::Channel(Arc::new(client.channel(&post.channel_id).await?))
+            LinkAnswer::Post {
+                channel: Arc::new(client.channel(&post.channel_id).await?),
+                root_id: post.root_id,
+            }
         }
         LinkQuery::Channel { team_id, name } => {
             LinkAnswer::Channel(Arc::new(client.channel_by_name(team_id, name).await?))

@@ -51,7 +51,7 @@ use crate::hidden_users::HiddenUsers;
 use crate::integrations::IntegrationsView;
 use crate::interactive_dialog::InteractiveDialogView;
 use crate::later::Later as _;
-use crate::links::JoinOffer;
+use crate::links::{JoinOffer, LinkedPost};
 use crate::live::{
     AccessTokens, Arrival, ChannelUpdate, CheckFailure, Live, RefusedIn, ResetStatus, Update,
 };
@@ -867,7 +867,7 @@ pub struct MainWindow {
     moving_mine: Vec<MovingMine>,
     link_join_offer: Option<JoinOffer>,
     /// A permalink's post to show once its channel, just joined, opens.
-    link_jump: Option<(SharedString, SharedString)>,
+    link_jump: Option<(SharedString, LinkedPost)>,
     sidebar_shown: bool,
 }
 
@@ -4658,10 +4658,8 @@ impl MainWindow {
             } else {
                 clicked.post_id.into()
             };
-            self.jump_in_channel(root.clone(), window, cx);
-            self.open_thread(root.clone(), cx);
-            self.right_pane
-                .update(cx, |pane, cx| pane.jump_to(root, post, cx));
+            let root = Some(root);
+            self.jump_to_linked(LinkedPost { id: post, root }, window, cx);
         } else if !clicked.post_id.is_empty() {
             self.jump_in_channel(clicked.post_id.into(), window, cx);
         }
@@ -5728,6 +5726,18 @@ impl MainWindow {
     fn jump_in_channel(&mut self, post: SharedString, window: &mut Window, cx: &mut Context<Self>) {
         self.end_pending_open(window, cx);
         self.channel.update(cx, |view, cx| view.jump_to(post, cx));
+    }
+
+    /// [`Self::jump_in_channel`], with a reply's thread opened at it.
+    fn jump_to_linked(&mut self, post: LinkedPost, window: &mut Window, cx: &mut Context<Self>) {
+        let LinkedPost { id, root } = post;
+        let Some(root) = root else {
+            return self.jump_in_channel(id, window, cx);
+        };
+        self.jump_in_channel(root.clone(), window, cx);
+        self.open_thread(root.clone(), cx);
+        self.right_pane
+            .update(cx, |pane, cx| pane.jump_to(root, id, cx));
     }
 
     /// The channel the channel view shows, whose messages and composer are
@@ -9647,10 +9657,11 @@ impl MainWindow {
     fn open_permalink(
         &mut self,
         channel: SharedString,
-        post: SharedString,
+        post: impl Into<LinkedPost>,
         window: &mut Window,
         cx: &mut Context<Self>,
     ) {
+        let post = post.into();
         let member = self
             .live
             .as_ref()
@@ -9659,9 +9670,9 @@ impl MainWindow {
             self.open_at(channel, Some(post), window, cx);
         } else {
             let query = LinkQuery::Post {
-                post_id: post.to_string(),
+                post_id: post.id.to_string(),
             };
-            self.resolve_link(query, Some(post), window, cx);
+            self.resolve_link(query, Some(post.id), window, cx);
         }
     }
 
@@ -9690,6 +9701,7 @@ impl MainWindow {
         window: &mut Window,
         cx: &mut Context<Self>,
     ) {
+        let post = post.map(LinkedPost::from);
         let rows: Vec<ChannelRow> = self.sidebar.read(cx).model().rows().cloned().collect();
         let found = match &query {
             LinkQuery::Post { post_id } => rows
@@ -9737,6 +9749,16 @@ impl MainWindow {
         let Some(live) = &self.live else {
             return;
         };
+        // With collapsed reply threads the channel shows no replies.
+        let root = match &answer {
+            Some(LinkAnswer::Post { root_id, .. })
+                if !root_id.is_empty() && live.threads_collapsed() =>
+            {
+                Some(root_id.clone().into())
+            }
+            _ => None,
+        };
+        let post = post.map(|id| LinkedPost { id, root });
         match answer {
             // No channel of that name on the server: a group-message link
             // opens a new group message with its people instead.
@@ -9748,7 +9770,7 @@ impl MainWindow {
                 let profile = live.profile(&user);
                 self.message(&profile, window, cx);
             }
-            Some(LinkAnswer::Channel(channel)) => {
+            Some(LinkAnswer::Channel(channel) | LinkAnswer::Post { channel, .. }) => {
                 use crate::links::Opening;
                 // Opening it shows its team first (#89).
                 // An archived channel a search found opens to read (#965).
@@ -9798,7 +9820,7 @@ impl MainWindow {
     fn open_at(
         &mut self,
         id: SharedString,
-        post: Option<SharedString>,
+        post: Option<LinkedPost>,
         window: &mut Window,
         cx: &mut Context<Self>,
     ) {
@@ -9809,7 +9831,7 @@ impl MainWindow {
         }
         self.open_channel(id, window, cx);
         if let Some(post) = post {
-            self.jump_in_channel(post, window, cx);
+            self.jump_to_linked(post, window, cx);
         }
     }
 
@@ -9817,7 +9839,7 @@ impl MainWindow {
         &mut self,
         channel_id: SharedString,
         name: SharedString,
-        post: Option<SharedString>,
+        post: Option<LinkedPost>,
         window: &mut Window,
         cx: &mut Context<Self>,
     ) {
@@ -9848,7 +9870,7 @@ impl MainWindow {
             .link_jump
             .take_if(|(channel, _)| selected.as_ref() == Some(channel))
         {
-            self.jump_in_channel(post, window, cx);
+            self.jump_to_linked(post, window, cx);
         }
     }
 

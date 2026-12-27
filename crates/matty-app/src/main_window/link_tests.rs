@@ -239,3 +239,122 @@ fn a_profile_link_matty_cannot_show_opens_in_the_browser(cx: &mut gpui_kit::Test
     cx.run_until_parked();
     assert_eq!(cx.opened_url().as_deref(), Some(page));
 }
+
+/// Follows a link to `r1`, a reply under `town-1`, in `channel`.
+fn follow_reply_link(
+    view: &Entity<MainWindow>,
+    channel: matty_api::models::Channel,
+    cx: &mut VisualTestContext,
+) {
+    view.update_in(cx, |this, window, cx| {
+        this.open_deep_link("mattermost://localhost/t1/pl/r1", window, cx);
+        let query = LinkQuery::Post {
+            post_id: "r1".into(),
+        };
+        let answer = LinkAnswer::Post {
+            channel: Arc::new(channel),
+            root_id: "town-1".into(),
+        };
+        this.link_resolved(query, Some(answer), window, cx);
+    });
+}
+
+fn town() -> matty_api::models::Channel {
+    matty_api::models::Channel {
+        id: "town".into(),
+        name: "town".into(),
+        team_id: "t1".into(),
+        kind: "O".into(),
+        ..Default::default()
+    }
+}
+
+/// The thread sync was last asked to open.
+fn thread_opened(view: &Entity<MainWindow>, cx: &mut VisualTestContext) -> Option<String> {
+    let opened = |command: &Command| match command {
+        Command::OpenThread { root_id } => Some(root_id.clone()),
+        _ => None,
+    };
+    sent(view, cx).iter().rev().find_map(opened)
+}
+
+/// The post the channel jumps to once its posts are there.
+fn jumps_to(view: &Entity<MainWindow>, cx: &mut VisualTestContext) -> Option<String> {
+    let (pending, ..) = view.read_with(cx, |this, cx| this.channel.read(cx).jump_for_tests());
+    pending.map(|post| post.to_string())
+}
+
+/// #2448: with collapsed reply threads a link to a reply goes to its
+/// thread's root in the channel and opens the thread; without them the
+/// channel shows the reply itself.
+#[gpui_kit::test]
+fn a_link_to_a_reply_opens_its_thread(cx: &mut gpui_kit::TestAppContext) {
+    let (view, _sender, cx) = super::switch_tests::launch(cx);
+    follow_reply_link(&view, town(), cx);
+    assert_eq!(thread_opened(&view, cx), None);
+    assert_eq!(jumps_to(&view, cx).as_deref(), Some("r1"));
+
+    view.update_in(cx, |this, window, cx| {
+        this.apply(&ChangeSet::CollapsedThreads(true), window, cx)
+    });
+    follow_reply_link(&view, town(), cx);
+    assert_eq!(thread_opened(&view, cx).as_deref(), Some("town-1"));
+    assert_eq!(jumps_to(&view, cx).as_deref(), Some("town-1"));
+    assert!(view.read_with(cx, |this, _| this.right_pane_open));
+}
+
+/// A link to a reply in a channel the user is not in opens the thread
+/// once they join, not before.
+#[gpui_kit::test]
+fn a_link_to_a_reply_opens_its_thread_after_joining(cx: &mut gpui_kit::TestAppContext) {
+    let (view, _sender, cx) = super::switch_tests::launch(cx);
+    view.update_in(cx, |this, window, cx| {
+        this.apply(&ChangeSet::CollapsedThreads(true), window, cx)
+    });
+    let elsewhere = matty_api::models::Channel {
+        id: "elsewhere".into(),
+        name: "elsewhere".into(),
+        ..town()
+    };
+    follow_reply_link(&view, elsewhere, cx);
+    assert_eq!(thread_opened(&view, cx), None, "the join prompt is up");
+    view.update_in(cx, |this, window, cx| {
+        this.join_from_link(window, cx);
+        this.open_channel("elsewhere".into(), window, cx);
+        this.finish_link_jump(window, cx);
+    });
+    assert_eq!(thread_opened(&view, cx).as_deref(), Some("town-1"));
+}
+
+/// Jump on a quoted reply opens the reply's thread too.
+#[gpui_kit::test]
+fn a_quoted_reply_opens_its_thread(cx: &mut gpui_kit::TestAppContext) {
+    let (view, _sender, cx) = super::switch_tests::launch(cx);
+    let mut quoting = crate::live::tests::written("q1", "town", "ada", "look");
+    quoting.metadata.embeds = serde_json::from_value(serde_json::json!([{
+        "type": "permalink",
+        "data": {
+            "post_id": "r1",
+            "channel_id": "general",
+            "channel_type": "O",
+            "post": {"id": "r1", "user_id": "ada", "root_id": "general-1", "message": "hi"},
+        },
+    }]))
+    .unwrap();
+    view.update_in(cx, |this, window, cx| {
+        this.apply(&ChangeSet::CollapsedThreads(true), window, cx);
+        this.show_channel("town".into(), window, cx);
+        let posts = crate::live::tests::change::posts("town", [quoting]);
+        this.apply(&posts, window, cx);
+        this.channel.update(cx, |_, cx| {
+            cx.emit(crate::channel::ChannelEvent::OpenPermalink {
+                channel: "general".into(),
+                post: "r1".into(),
+            })
+        });
+    });
+    cx.run_until_parked();
+    assert_eq!(thread_opened(&view, cx).as_deref(), Some("general-1"));
+    let shown = view.read_with(cx, |this, _| this.selected_channel.clone());
+    assert_eq!(shown.as_deref(), Some("general"));
+}

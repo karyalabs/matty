@@ -3080,7 +3080,8 @@ impl RightPaneView {
             return;
         }
         let Some(row) = self.row_of(&post) else {
-            return;
+            // Further up than what is loaded: page by page until it comes.
+            return self.request_older(cx);
         };
         self.pending_jump = None;
         self.flash_row(row, cx);
@@ -9119,6 +9120,29 @@ mod tests {
             *events.borrow(),
             [RightPaneEvent::LoadOlderReplies("root".into())]
         );
+    }
+
+    /// A link to a reply further up than the loaded ones asks for older
+    /// pages until the reply comes, then goes to it.
+    #[gpui_kit::test]
+    fn a_jump_to_a_reply_not_loaded_asks_for_older_ones(cx: &mut TestAppContext) {
+        let (view, events, cx) = pane(cx);
+        view.update(cx, |pane, cx| {
+            pane.set_thread(thread(40..50, true, false), cx);
+            pane.jump_to("root".into(), "r5".into(), cx);
+        });
+        let asked = [RightPaneEvent::LoadOlderReplies("root".into())];
+        assert_eq!(*events.borrow(), asked);
+        events.borrow_mut().clear();
+        view.update(cx, |pane, cx| {
+            pane.set_thread(thread(20..50, true, false), cx)
+        });
+        assert_eq!(*events.borrow(), asked, "not in that page: the next one");
+        view.update(cx, |pane, cx| {
+            pane.set_thread(thread(0..50, false, false), cx);
+            assert_eq!(pane.pending_jump, None);
+            assert_eq!(pane.permalink.as_deref(), Some("r5"));
+        });
     }
 
     /// A thread that did not load says so and is asked for again.

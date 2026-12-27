@@ -3674,7 +3674,9 @@ impl State {
                 Some(person) => LinkPlace::Person { person },
                 None => nowhere("That account is no longer active."),
             },
-            Some(LinkAnswer::Channel(channel)) => {
+            // A reply opens in its thread by itself: the channel's posts
+            // say it is one (`CoreEvent::InThread`).
+            Some(LinkAnswer::Channel(channel) | LinkAnswer::Post { channel, .. }) => {
                 let member = self.channel(&channel.id).cloned();
                 let on_team =
                     channel.team_id.is_empty() || self.team_names.contains_key(&channel.team_id);

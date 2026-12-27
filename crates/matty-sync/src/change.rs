@@ -724,7 +724,7 @@ pub enum ChangeSet {
     LinkResolved {
         /// What was asked.
         query: LinkQuery,
-        /// The channel (for a post, the post's channel) or the user.
+        /// The channel, the post's place, or the user.
         answer: Option<LinkAnswer>,
     },
     /// A channel's bookmarks changed, or were read from the cache when it
@@ -827,6 +827,14 @@ pub enum LinkQuery {
 pub enum LinkAnswer {
     /// The channel, whether or not the user is a member.
     Channel(Arc<Channel>),
+    /// Where a post is.
+    Post {
+        /// Its channel, whether or not the user is a member.
+        channel: Arc<Channel>,
+        /// The first message of the thread it replies in; empty for a post
+        /// that is not a reply.
+        root_id: String,
+    },
     /// The person.
     User(Arc<User>),
 }

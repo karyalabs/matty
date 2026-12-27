@@ -6093,8 +6093,10 @@ fn cached_link(db: &Db, query: &crate::LinkQuery) -> Result<Option<crate::LinkAn
     use crate::{LinkAnswer, LinkQuery};
     Ok(match query {
         LinkQuery::Post { post_id } => match posts::post(db, post_id)? {
-            Some(post) => sidebar::channel(db, &post.channel_id)?
-                .map(|channel| LinkAnswer::Channel(Arc::new(channel))),
+            Some(post) => sidebar::channel(db, &post.channel_id)?.map(|channel| LinkAnswer::Post {
+                channel: Arc::new(channel),
+                root_id: post.root_id,
+            }),
             None => None,
         },
         LinkQuery::Channel { team_id, name } => sidebar::channel_by_name(db, team_id, name)?

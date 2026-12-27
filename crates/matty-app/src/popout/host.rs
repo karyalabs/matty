@@ -337,14 +337,18 @@ impl WindowHost for PopOutView {
             ChannelEvent::Post(PostEvent::OpenDirect { user_id, .. }) => {
                 self.ask(Ask::OpenDirect(user_id.clone()), cx)
             }
-            ChannelEvent::OpenPermalink { channel, post } => self.ask(
-                Ask::Show {
-                    channel: channel.clone(),
-                    post: post.clone(),
-                    root: None,
-                },
-                cx,
-            ),
+            ChannelEvent::OpenPermalink { channel, post } => {
+                let live = self.live.as_ref();
+                let root = live.and_then(|live| live.collapsed_root(post));
+                self.ask(
+                    Ask::Show {
+                        channel: channel.clone(),
+                        post: post.clone(),
+                        root: root.map(Into::into),
+                    },
+                    cx,
+                )
+            }
             ChannelEvent::Post(PostEvent::Forward(post)) => self.ask(
                 Ask::Forward {
                     channel,

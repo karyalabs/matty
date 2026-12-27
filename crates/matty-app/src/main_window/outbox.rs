@@ -117,7 +117,8 @@ impl MainWindow {
     ) {
         let channel: SharedString = send.channel_id.clone().into();
         if send.root_id.is_empty() {
-            self.open_permalink(channel, send.pending_post_id.clone().into(), window, cx);
+            let post = SharedString::from(send.pending_post_id.clone());
+            self.open_permalink(channel, post, window, cx);
         } else {
             let root: SharedString = send.root_id.clone().into();
             if thread_gone(send) {

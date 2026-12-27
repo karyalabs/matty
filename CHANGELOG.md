@@ -9,6 +9,10 @@ Fixed, Removed.
 
 ## [Unreleased]
 
+### Fixed
+
+- A link to a reply opens its thread, at the reply, as the Mattermost web app does. It used to open only the channel, which doesn't show replies. **Jump** on a quoted reply does the same.
+
 ## [1.5.0] - 2026-12-27
 
 Matty starts and catches up much faster where it used to wait: on a slow connection, behind an office firewall, with a locked keyring, or on an old disk. Big threads open with their replies in place, GIFs no longer freeze the web app, and Matty can sign in to servers that ask for an authentication secret.

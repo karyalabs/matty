@@ -62,6 +62,17 @@ pub struct QuotedPost {
     pub files: Vec<PostFile>,
 }
 
+/// The root of the thread `post_id` replies in, if `embed` quotes that post
+/// and it is a reply.
+pub fn quoted_root(embed: &matty_api::models::PostEmbed, post_id: &str) -> Option<String> {
+    let data = embed.data.as_ref()?;
+    if embed.kind != EmbedKind::Permalink || data.get("post_id")?.as_str()? != post_id {
+        return None;
+    }
+    let root = data.get("post")?.get("root_id")?.as_str()?;
+    (!root.is_empty()).then(|| root.to_owned())
+}
+
 /// The quoted post of a `permalink` embed, if the server sent it.
 fn quoted_post(embed: &matty_api::models::PostEmbed) -> Option<QuotedPost> {
     if embed.kind != EmbedKind::Permalink {
