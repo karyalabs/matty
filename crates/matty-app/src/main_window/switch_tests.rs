@@ -506,3 +506,38 @@ fn a_channel_opened_again_drops_its_failed_load(cx: &mut TestAppContext) {
     comes(&view, ChangeSet::Connection(loaded), cx);
     assert!(!retry(cx));
 }
+
+/// A channel picked in the quick switcher opens before sync says what the
+/// user is in it. Its composer is there from the first frame, so the caret
+/// stays in it and Shift+Up opens the last message's thread.
+#[gpui_kit::test]
+fn a_switcher_pick_keeps_the_caret_while_the_channel_loads(cx: &mut TestAppContext) {
+    let (view, _sender, cx) = launch(cx);
+    in_town(&view, cx);
+    let role = matty_api::models::Role {
+        name: "system_user".into(),
+        permissions: vec!["create_team".into()],
+    };
+    comes(&view, change::roles([role]), cx);
+    comes(&view, change::members([]), cx);
+    let me = matty_api::models::User {
+        id: "me".into(),
+        roles: "system_user".into(),
+        ..Default::default()
+    };
+    comes(&view, change::users([me]), cx);
+
+    cx.simulate_keystrokes("secondary-k");
+    cx.simulate_input("general");
+    cx.simulate_keystrokes("enter");
+    let contexts =
+        |cx: &mut VisualTestContext| cx.update(|window, _| format!("{:?}", window.context_stack()));
+    assert_eq!(shown(&view, cx), ("general".into(), 0), "still loading");
+    assert!(contexts(cx).contains("Composer"), "{}", contexts(cx));
+
+    comes(&view, posts("general"), cx);
+    cx.run_until_parked();
+    assert_eq!(shown(&view, cx), ("general".into(), 1));
+    cx.simulate_keystrokes("shift-up");
+    assert!(view.read_with(cx, |this, _| this.right_pane_open));
+}

@@ -2387,7 +2387,9 @@ impl Live {
 
     /// What the user may do to the open channel, as their roles say. A
     /// system admin may do anything, conversations allow none of it, and
-    /// until the roles are known the server decides.
+    /// until the roles are known the server decides. While a channel opens,
+    /// sync hasn't sent it or the user's membership yet: the system roles
+    /// alone don't grant posting, so it would show as read-only.
     fn rights(&self) -> ChannelRights {
         let public = match self.view.open.as_ref().map(|row| &row.kind) {
             Some(ChannelKind::Public) => true,
@@ -2413,6 +2415,7 @@ impl Live {
         };
         let names = self.role_names();
         let known = !self.is_system_admin()
+            && self.view.channel.is_some()
             && self.team_roles.is_some()
             && !names.is_empty()
             && names.iter().all(|name| self.roles.contains_key(name));
@@ -6821,11 +6824,11 @@ pub(crate) mod tests {
             ChangeSet::Presence(statuses.into())
         }
 
-        pub(super) fn members(members: impl Into<Arc<[TeamMember]>>) -> ChangeSet {
+        pub(crate) fn members(members: impl Into<Arc<[TeamMember]>>) -> ChangeSet {
             ChangeSet::TeamMembers(members.into())
         }
 
-        pub(super) fn roles(roles: impl Into<Arc<[Role]>>) -> ChangeSet {
+        pub(crate) fn roles(roles: impl Into<Arc<[Role]>>) -> ChangeSet {
             ChangeSet::Roles(roles.into())
         }
 
@@ -9222,6 +9225,17 @@ pub(crate) mod tests {
         assert!(!live.details(0).rights.read_only);
         assert!(!live.details(0).rights.no_reactions);
         assert_eq!(live.closed_note("c1"), None);
+        // A channel that is only opening is not read-only by the system
+        // roles alone.
+        live.apply(&roles(vec![role("system_user", &[])]));
+        live.apply(&change::users([User {
+            id: "me".into(),
+            roles: "system_user".into(),
+            ..User::default()
+        }]));
+        live.open(ChannelRow::new("c2", "random", ChannelKind::Public));
+        assert!(!live.details(0).rights.read_only);
+        live.open(ChannelRow::new("c1", "town", ChannelKind::Public));
         live.apply(&change::users([User {
             id: "me".into(),
             roles: "system_user system_admin".into(),
