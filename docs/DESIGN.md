@@ -472,7 +472,8 @@ machine falls back to Plex, and Settings says so.
   its end: "Loading more threads…" or "Couldn't load more threads." with
   Retry, asked for within 240px of the bottom.
 - **Threads view** (PLAN §4.4) replaces the channel when the sidebar's
-  Threads row is chosen: a 360px list on the left and the selected thread
+  Threads row is chosen: a list on the left, 360px wide until the user drags
+  its edge (at least 280px, and the width is kept), and the selected thread
   on the right, drawn by the same view as the right pane. The header holds
   "Threads", a joined All / Unread toggle (Unread carries its count) and
   Mark all as read when anything is unread. Rows are avatar, author,

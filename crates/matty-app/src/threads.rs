@@ -212,8 +212,6 @@ pub struct ThreadsView {
     /// separate so widening the window restores the split automatically.
     compact: bool,
     expanded: bool,
-    /// The last user-selected width of the list in the two-pane view.
-    list_width: Option<Pixels>,
     /// The list, virtualized: only the rows on screen are built and laid
     /// out, and each row's height is kept once measured, so scrolling a
     /// long list costs what scrolling a short one does.
@@ -301,7 +299,6 @@ impl ThreadsView {
             detail,
             compact: false,
             expanded: false,
-            list_width: None,
             list: {
                 let list = gpui_kit::ListState::new(0, gpui_kit::ListAlignment::Top, px(400.));
                 // Scrolling the list draws it again without rendering the
@@ -2082,8 +2079,7 @@ impl Render for ThreadsView {
             Resizable::new(
                 "threads.split",
                 t!("threads-resize"),
-                self.list_width
-                    .unwrap_or_else(|| scaled(&theme, metrics::THREADS_LIST_WIDTH)),
+                scaled(&theme, crate::settings::get(cx).threads_list_width),
             )
             .first(list)
             .second(
@@ -2101,8 +2097,9 @@ impl Render for ThreadsView {
                 scaled(&theme, crate::settings::RIGHT_PANE_MIN),
                 px(100_000.),
             ))
-            .on_resize(cx.listener(|this, width: &Pixels, _, cx| {
-                this.list_width = Some(*width);
+            .on_resize(cx.listener(|_, width: &Pixels, _, cx| {
+                let width = *width / scaled(UiTheme::read(cx), 1.);
+                crate::settings::change(cx, |s| s.threads_list_width = width);
                 cx.notify();
             }))
             .into_any_element()
@@ -2165,6 +2162,9 @@ mod tests {
         draw(cx);
         assert!(cx.debug_bounds("threads.list-pane").unwrap().size.width > list.size.width);
         assert!(cx.debug_bounds("threads.detail-pane").unwrap().size.width < detail.size.width);
+        // Kept for the next launch.
+        let kept = cx.update(|_, cx| crate::settings::get(cx).threads_list_width);
+        assert!(kept > metrics::THREADS_LIST_WIDTH, "{kept}");
     }
 
     #[test]
@@ -2377,13 +2377,15 @@ mod tests {
             ..crate::preview::threads()
         };
         let window =
-            cx.add_window(|window, cx| ThreadsView::new(model(true, false), "me", window, cx));
+            cx.add_window(|window, cx| ThreadsView::new(model(false, false), "me", window, cx));
         let view = window.root(cx).unwrap();
         let events = cx.update(|cx| {
             crate::surface::heard(&view, cx, |event: &ThreadsEvent| {
                 matches!(event, ThreadsEvent::LoadMore).then_some(())
             })
         });
+        // More only once the test listens: the window's first frames ask.
+        cx.update(|cx| view.update(cx, |view, cx| view.set_model(model(true, false), cx)));
         let mut cx = gpui_kit::VisualTestContext::from_window(window.into(), cx);
         for _ in 0..3 {
             draw(&mut cx);
@@ -2458,11 +2460,11 @@ mod tests {
     #[gpui_kit::test]
     fn a_filter_narrows_the_list_and_pages_only_when_asked(cx: &mut gpui_kit::TestAppContext) {
         cx.update(crate::init_for_tests);
-        let model = ThreadsModel {
-            more: true,
+        let model = |more| ThreadsModel {
+            more,
             ..crate::preview::threads()
         };
-        let window = cx.add_window(|window, cx| ThreadsView::new(model, "me", window, cx));
+        let window = cx.add_window(|window, cx| ThreadsView::new(model(false), "me", window, cx));
         let view = window.root(cx).unwrap();
         let events = cx.update(|cx| {
             crate::surface::heard(&view, cx, |event: &ThreadsEvent| {
@@ -2474,7 +2476,8 @@ mod tests {
             view.update(cx, |view, cx| {
                 view.filter.update(cx, |filter, cx| {
                     filter.set_value("nothing matches this", window, cx)
-                })
+                });
+                view.set_model(model(true), cx);
             })
         });
         for _ in 0..3 {
