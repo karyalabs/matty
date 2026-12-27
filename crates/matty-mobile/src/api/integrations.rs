@@ -156,6 +156,8 @@ pub enum FieldKind {
 pub enum TextInput {
     /// Words.
     Words,
+    /// A name that does not start with a capital by itself.
+    Name,
     /// An email address.
     Email,
     /// A number.

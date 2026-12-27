@@ -14,6 +14,9 @@ use gpui_kit::{
 use matty_api::models::{
     Bot, CustomCommand, IncomingWebhook, OAuthApp, OutgoingOAuthConnection, OutgoingWebhook,
 };
+use matty_sync::integrations::{
+    MAX_TRIGGER, TriggerProblem, is_callable, offer, split_list, trigger_problem,
+};
 use matty_sync::{IntegrationChange, Integrations, Request};
 
 use crate::directory::{KeptList, kept_list, short_list};
@@ -154,34 +157,21 @@ enum Check {
 const CLIENT_CREDENTIALS: &str = "client_credentials";
 const PASSWORD_GRANT: &str = "password";
 
-/// The server's limits on a command's trigger.
-const TRIGGER_MAX: usize = 128;
 /// The outgoing webhook channel choice for "any channel".
 const ANY_CHANNEL: &str = "*";
 
-/// A slash command's trigger as typed, without its slash.
-fn trigger_problem(trigger: &str) -> Option<SharedString> {
-    if trigger.is_empty() {
-        Some(t!("integrations-trigger-empty"))
-    } else if trigger.starts_with('/') {
-        Some(t!("integrations-trigger-slash"))
-    } else if trigger.contains(char::is_whitespace) {
-        Some(t!("integrations-trigger-space"))
-    } else if trigger.chars().count() > TRIGGER_MAX {
-        Some(t!("channel-edit-too-long", max = TRIGGER_MAX))
-    } else {
-        None
-    }
+/// What is wrong with a slash command's trigger, if anything.
+fn trigger_note(trigger: &str) -> Option<SharedString> {
+    trigger_problem(trigger).map(|problem| match problem {
+        TriggerProblem::Empty => t!("integrations-trigger-empty"),
+        TriggerProblem::Slash => t!("integrations-trigger-slash"),
+        TriggerProblem::Space => t!("integrations-trigger-space"),
+        TriggerProblem::TooLong => t!("channel-edit-too-long", max = MAX_TRIGGER),
+    })
 }
 
 fn url_problem(url: &str) -> Option<SharedString> {
-    let rest = url
-        .strip_prefix("https://")
-        .or_else(|| url.strip_prefix("http://"));
-    match rest {
-        Some(host) if !host.is_empty() => None,
-        _ => Some(t!("integrations-url-invalid")),
-    }
+    (!is_callable(url)).then(|| t!("integrations-url-invalid"))
 }
 
 /// What is wrong with a bot's `@name`, if anything: the server's rule of
@@ -191,25 +181,10 @@ fn username_problem(username: &str) -> Option<SharedString> {
     crate::profile_editor::username_problem(username).map(|_| t!("integrations-username-invalid"))
 }
 
-/// Words or URLs typed into one field, split on commas and spaces.
-fn split_list(text: &str) -> Vec<String> {
-    text.split(|c: char| c == ',' || c.is_whitespace())
-        .filter(|word| !word.is_empty())
-        .map(str::to_owned)
-        .collect()
-}
-
 /// A copy of the one of `list` with `id`, or an empty one.
 fn found<T: Clone + Default>(list: &[T], id: Option<&str>, of: fn(&T) -> &String) -> T {
     let one = id.and_then(|id| list.iter().find(|one| of(one) == id));
     one.cloned().unwrap_or_default()
-}
-
-/// Adds to `list` what `old` has and it does not.
-fn keep<T: Clone>(list: &mut Arc<[T]>, old: &[T], of: fn(&T) -> &String) {
-    let known = |one: &&T| list.iter().any(|new| of(new) == of(one));
-    let gone: Vec<T> = old.iter().filter(|one| !known(one)).cloned().collect();
-    *list = gone.into_iter().chain(list.iter().cloned()).collect();
 }
 
 /// `field` with its problem, or the hint it has without one.
@@ -537,13 +512,7 @@ impl IntegrationsView {
                     .map(|reason| t!("integrations-not-loaded", reason = reason.clone()));
                 // A list that did not load keeps what it had.
                 if let (Some(_), Some(old)) = (&self.error, &self.loaded) {
-                    let all = Arc::make_mut(&mut integrations);
-                    keep(&mut all.hooks, &old.hooks, |hook| &hook.id);
-                    keep(&mut all.outgoing, &old.outgoing, |hook| &hook.id);
-                    keep(&mut all.commands, &old.commands, |command| &command.id);
-                    keep(&mut all.bots, &old.bots, |bot| &bot.user_id);
-                    keep(&mut all.apps, &old.apps, |app| &app.id);
-                    keep(&mut all.connections, &old.connections, |one| &one.id);
+                    Arc::make_mut(&mut integrations).keep(old);
                 }
                 self.loaded = Some(integrations);
             }
@@ -669,7 +638,7 @@ impl IntegrationsView {
         match self.kind {
             Kind::Webhooks => self.channel.read(cx).value().is_none(),
             Kind::Commands => {
-                trigger_problem(&Self::value(&self.trigger, cx)).is_some()
+                trigger_note(&Self::value(&self.trigger, cx)).is_some()
                     || url_problem(&Self::value(&self.url, cx)).is_some()
             }
             Kind::Outgoing => {
@@ -868,35 +837,19 @@ impl IntegrationsView {
                 }
             }
             Kind::Commands => {
-                let offered = |text: String| {
-                    if self.autocomplete {
-                        text
-                    } else {
-                        String::new()
-                    }
-                };
                 let saved = found(&loaded.commands, editing, |command| &command.id);
-                // The form does not show this one, so a text of its own, set
-                // elsewhere, stays. One that was the description follows it.
-                let own = saved.auto_complete_desc != saved.description
-                    && (saved.auto_complete || !saved.auto_complete_desc.is_empty());
-                let auto_complete_desc = if own {
-                    saved.auto_complete_desc.clone()
-                } else {
-                    description.clone()
-                };
-                let command = Box::new(CustomCommand {
+                let mut command = Box::new(CustomCommand {
                     team_id,
                     trigger: Self::value(&self.trigger, cx).to_lowercase(),
                     url: Self::value(&self.url, cx),
                     method: Self::choice(&self.method, cx),
                     display_name,
-                    auto_complete: self.autocomplete,
-                    auto_complete_desc: offered(auto_complete_desc),
-                    auto_complete_hint: offered(Self::value(&self.hint, cx)),
                     description,
-                    ..saved
+                    auto_complete: self.autocomplete,
+                    auto_complete_hint: Self::value(&self.hint, cx),
+                    ..saved.clone()
                 });
+                offer(&mut command, &saved);
                 if editing.is_some() {
                     IntegrationChange::UpdateCommand(command)
                 } else {
@@ -1535,7 +1488,7 @@ impl IntegrationsView {
                 let trigger = Field::new("integrations.trigger", &self.trigger)
                     .label(t!("integrations-trigger"));
                 let problem =
-                    trigger_problem(&trigger_now).filter(|_| self.tried || !trigger_now.is_empty());
+                    trigger_note(&trigger_now).filter(|_| self.tried || !trigger_now.is_empty());
                 let trigger = noted(trigger, problem, Some(t!("integrations-trigger-hint")));
                 let url = Field::new("integrations.url", &self.url).label(t!("integrations-url"));
                 let url = noted(
@@ -1851,28 +1804,7 @@ mod tests {
     use super::*;
 
     #[test]
-    fn triggers_are_one_plain_word() {
-        assert!(trigger_problem("deploy").is_none());
-        assert!(trigger_problem("").is_some());
-        assert!(trigger_problem("/deploy").is_some());
-        assert!(trigger_problem("deploy now").is_some());
-        assert!(trigger_problem(&"x".repeat(TRIGGER_MAX + 1)).is_some());
-    }
-
-    #[test]
-    fn command_urls_are_web_addresses() {
-        assert!(url_problem("https://ci.example.com/hook").is_none());
-        assert!(url_problem("http://10.0.0.2:8080").is_none());
-        assert!(url_problem("ci.example.com").is_some());
-        assert!(url_problem("https://").is_some());
-    }
-
-    #[test]
-    fn lists_split_on_commas_and_spaces() {
-        assert_eq!(
-            split_list("build, deploy  ship,,"),
-            vec!["build", "deploy", "ship"]
-        );
+    fn a_webhook_calls_web_addresses() {
         assert!(callbacks_problem(&split_list("")).is_some());
         assert!(callbacks_problem(&split_list("https://a.example https://b.example")).is_none());
         assert!(callbacks_problem(&split_list("https://a.example b.example")).is_some());

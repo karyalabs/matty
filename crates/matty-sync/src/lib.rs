@@ -31,6 +31,7 @@ pub mod file_text;
 pub mod forward;
 pub mod groups;
 mod images;
+pub mod integrations;
 pub mod invites;
 pub mod io;
 pub mod joins;

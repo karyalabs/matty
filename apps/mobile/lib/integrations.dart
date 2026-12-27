@@ -315,7 +315,7 @@ class const FormScreen(final Form form, {super.key}) extends StatefulWidget {
 }
 
 /// What is in a field.
-class _Answer(final FormField field) {
+class Answer(var FormField field) {
   final key = GlobalKey();
   late final text = TextEditingController(
     text: switch (field.kind) {
@@ -367,12 +367,10 @@ DateTime? _moment(String text, {required bool withTime}) {
   return day == null ? null : DateTime(day.year, day.month, day.day, withTime ? 9 : 0);
 }
 
-class _FormScreenState extends State<FormScreen> with ForAccount {
+class _FormScreenState extends State<FormScreen> with ForAccount, FillsIn {
   late final _core = Core.read(context);
   final _scroll = ScrollController();
   late Form _form = widget.form;
-  late List<_Answer> _answers = _form.fields.map(_Answer.new).toList();
-  Map<String, String> _problems = const {};
 
   /// It was sent, or a field changed what it asks. The integration has not
   /// answered yet.
@@ -383,10 +381,11 @@ class _FormScreenState extends State<FormScreen> with ForAccount {
   @override
   void initState() {
     super.initState();
+    ask(_form.fields);
     _core.addListener(_follow);
-    _refused = _core.formProblems.stream.listen((problems) {
+    _refused = _core.formProblems.stream.listen((wrong) {
       setState(() => _sent = _changing = false);
-      _show(problems);
+      show(wrong);
     });
   }
 
@@ -395,9 +394,6 @@ class _FormScreenState extends State<FormScreen> with ForAccount {
     _core.removeListener(_follow);
     _refused.cancel();
     _scroll.dispose();
-    for (final answer in _answers) {
-      answer.text.dispose();
-    }
     super.dispose();
   }
 
@@ -413,58 +409,38 @@ class _FormScreenState extends State<FormScreen> with ForAccount {
       return;
     }
     if (form.number == _form.number) return;
-    final before = _answers;
     // A step that follows starts at its top. One that only changed stays.
     if (!_changing && _scroll.hasClients) _scroll.jumpTo(0);
     setState(() {
       _form = form;
-      _answers = form.fields.map(_Answer.new).toList();
-      _problems = const {};
+      ask(form.fields);
+      problems = const {};
       _sent = _changing = false;
-    });
-    WidgetsBinding.instance.addPostFrameCallback((_) {
-      for (final answer in before) {
-        answer.text.dispose();
-      }
-    });
-  }
-
-  List<Filled> get _filled => [for (final answer in _answers) answer.filled];
-
-  void _show(List<FormProblem> problems) {
-    setState(() => _problems = {for (final problem in problems) problem.name: problem.text});
-    if (problems.isEmpty) return;
-    WidgetsBinding.instance.addPostFrameCallback((_) {
-      final first = _answers.where((answer) => _problems.containsKey(answer.field.name));
-      // What is wrong with the form as a whole is next to the button.
-      if (first.firstOrNull?.key.currentContext case final place? when place.mounted) {
-        Scrollable.ensureVisible(place, alignment: .1, duration: const Duration(milliseconds: 200));
-      }
     });
   }
 
   void _send() {
     FocusScope.of(context).unfocus();
     if (!mayGo('Open the form again.')) return;
-    final problems = sendForm(account: account, number: _form.number, filled: _filled);
-    _show(problems);
-    if (problems.isEmpty) setState(() => _sent = true);
+    final wrong = sendForm(account: account, number: _form.number, filled: filled);
+    show(wrong);
+    if (wrong.isEmpty) setState(() => _sent = true);
   }
 
-  void _changed(_Answer answer, VoidCallback change) {
-    setState(() {
-      change();
-      _problems = {..._problems}..remove(answer.field.name);
-    });
-    if (!answer.field.refreshes) return;
+  @override
+  void refresh(FormField field) {
     final waits = formChanged(
       account: account,
       number: _form.number,
-      name: answer.field.name,
-      filled: _filled,
+      name: field.name,
+      filled: filled,
     );
     if (waits) setState(() => _changing = true);
   }
+
+  @override
+  Future<List<Choice>> lookUp(FormField field, String typed) =>
+      _core.lookUp(_form.number, field.name, typed, filled);
 
   @override
   Widget build(BuildContext context) {
@@ -484,18 +460,8 @@ class _FormScreenState extends State<FormScreen> with ForAccount {
             spacing: 20,
             children: [
               if (_form.introduction.isNotEmpty) Blocks(_form.introduction),
-              AbsorbPointer(
-                absorbing: busy,
-                child: Column(
-                  crossAxisAlignment: .stretch,
-                  spacing: 20,
-                  children: [
-                    for (final answer in _answers)
-                      KeyedSubtree(key: answer.key, child: _field(answer)),
-                  ],
-                ),
-              ),
-              if (_problems[''] case final problem?) Problem(problem),
+              fields(busy: busy),
+              if (problems[''] case final problem?) Problem(problem),
               MainButton(_form.submit, busy: busy, onPressed: _send),
             ],
           ),
@@ -503,12 +469,101 @@ class _FormScreenState extends State<FormScreen> with ForAccount {
       ),
     );
   }
+}
 
-  Widget _field(_Answer answer) {
+/// A screen with [FormField]s to fill in.
+mixin FillsIn<T extends StatefulWidget> on State<T> {
+  List<Answer> answers = const [];
+  Map<String, String> problems = const {};
+
+  List<Filled> get filled => [for (final answer in answers) answer.filled];
+
+  /// A field that others depend on changed.
+  void refresh(FormField field);
+
+  /// Something else is filled in now.
+  void edited() {}
+
+  /// Finds choices for a field whose integration has them.
+  Future<List<Choice>> lookUp(FormField field, String typed) async => const [];
+
+  /// Asks for [fields] from now on. To [keep] is to leave what was filled in
+  /// for those that stay.
+  void ask(List<FormField> fields, {bool keep = false}) {
+    final before = {for (final answer in answers) answer.field.name: answer};
+    answers = [
+      for (final field in fields)
+        if (keep ? before.remove(field.name) : null case final answer?)
+          _asAsked(answer, field)
+        else
+          Answer(field),
+    ];
+    WidgetsBinding.instance.addPostFrameCallback((_) {
+      for (final answer in before.values) {
+        answer.text.dispose();
+      }
+    });
+  }
+
+  @override
+  void dispose() {
+    for (final answer in answers) {
+      answer.text.dispose();
+    }
+    super.dispose();
+  }
+
+  Answer _asAsked(Answer answer, FormField field) {
+    // That it was missing is no longer wrong.
+    if (!field.required_ && answer.field.required_) {
+      problems = {...problems}..remove(field.name);
+    }
+    return answer..field = field;
+  }
+
+  /// Shows what is wrong, and goes to the first of it.
+  void show(List<FormProblem> wrong) {
+    setState(() => problems = {for (final problem in wrong) problem.name: problem.text});
+    if (wrong.isEmpty) return;
+    WidgetsBinding.instance.addPostFrameCallback((_) {
+      final first = answers.where((answer) => problems.containsKey(answer.field.name));
+      // What is wrong with the form as a whole is next to the button.
+      if (first.firstOrNull?.key.currentContext case final place? when place.mounted) {
+        Scrollable.ensureVisible(place, alignment: .1, duration: const Duration(milliseconds: 200));
+      }
+    });
+  }
+
+  void _changed(Answer answer, VoidCallback change) {
+    setState(() {
+      change();
+      problems = {...problems}..remove(answer.field.name);
+    });
+    edited();
+    if (answer.field.refreshes) refresh(answer.field);
+  }
+
+  /// The fields. While [busy] they cannot be changed.
+  Widget fields({required bool busy, bool autofocus = false}) => AbsorbPointer(
+    absorbing: busy,
+    child: Column(
+      crossAxisAlignment: .stretch,
+      spacing: 20,
+      children: [
+        for (final (index, answer) in answers.indexed)
+          KeyedSubtree(
+            key: answer.key,
+            child: _field(answer, autofocus: autofocus && index == 0),
+          ),
+      ],
+    ),
+  );
+
+  Widget _field(Answer answer, {required bool autofocus}) {
     final field = answer.field;
     final label = field.required_ ? field.label : '${field.label} (optional)';
     final hint = field.hint.isEmpty ? null : field.hint;
-    final problem = _problems[field.name];
+    final problem = problems[field.name];
     final note = field.help.isEmpty ? null : field.help;
     return switch (field.kind) {
       FieldKind_Text(:final input, :final long) => LabeledField(
@@ -518,10 +573,12 @@ class _FormScreenState extends State<FormScreen> with ForAccount {
         problem: problem,
         note: note,
         long: long,
+        autofocus: autofocus,
         sentences: input == .words,
         hidden: input == .password,
         keyboard: switch (input) {
           .words => long ? .multiline : .text,
+          .name => .text,
           .email => .emailAddress,
           .number => const .numberWithOptions(signed: true, decimal: true),
           .password => .visiblePassword,
@@ -529,9 +586,10 @@ class _FormScreenState extends State<FormScreen> with ForAccount {
           .link => .url,
         },
         action: long ? .newline : .next,
-        onChanged: problem == null
-            ? null
-            : (_) => setState(() => _problems = {..._problems}..remove(field.name)),
+        onChanged: (_) {
+          edited();
+          if (problem != null) setState(() => problems = {...problems}..remove(field.name));
+        },
       ),
       FieldKind_Check() => Column(
         crossAxisAlignment: .stretch,
@@ -592,9 +650,7 @@ class _FormScreenState extends State<FormScreen> with ForAccount {
               chosen: answer.chosen,
               many: many,
               none: !field.required_,
-              lookUp: list.source == .integration
-                  ? (typed) => _core.lookUp(_form.number, field.name, typed, _filled)
-                  : null,
+              lookUp: list.source == .integration ? (typed) => lookUp(field, typed) : null,
             );
             if (chosen == null || !mounted) return;
             _changed(answer, () => answer.chosen = chosen);

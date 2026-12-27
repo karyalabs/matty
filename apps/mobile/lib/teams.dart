@@ -9,6 +9,7 @@ import 'core.dart';
 import 'files.dart';
 import 'form.dart';
 import 'groups.dart';
+import 'hooks.dart';
 import 'lists.dart';
 import 'parts.dart';
 import 'servers.dart';
@@ -62,6 +63,8 @@ Future<void> showTeamMenu(BuildContext context) => showSheet(context, (sheet, cl
           (LucideIcons.userPlus, 'Invite people', () => _openInvite(context, team)),
         if (groups != null)
           (LucideIcons.atSign, 'User groups', () => _push(context, const GroupsScreen())),
+        if (rights.integrate)
+          (LucideIcons.webhook, 'Integrations', () => openIntegrations(context, team.id)),
         if (rights.manage)
           (LucideIcons.settings, 'Team settings', () => _openSettings(context, team)),
         if (rights.joinTeams) (LucideIcons.plus, 'Join another team', () => openJoinTeam(context)),

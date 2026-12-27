@@ -12,6 +12,7 @@ import 'api/code.dart';
 import 'api/commands.dart';
 import 'api/details.dart';
 import 'api/groups.dart';
+import 'api/hooks.dart';
 import 'api/integrations.dart';
 import 'api/own_emoji.dart';
 import 'api/rows.dart';
@@ -177,6 +178,9 @@ abstract class RustLibApiImplPlatform extends BaseApiImpl<RustLibWire> {
 
   @protected
   ImageTile dco_decode_box_autoadd_image_tile(dynamic raw);
+
+  @protected
+  IntegrationMade dco_decode_box_autoadd_integration_made(dynamic raw);
 
   @protected
   LinkPlace dco_decode_box_autoadd_link_place(dynamic raw);
@@ -425,6 +429,18 @@ abstract class RustLibApiImplPlatform extends BaseApiImpl<RustLibWire> {
   ImageTile dco_decode_image_tile(dynamic raw);
 
   @protected
+  IntegrationKind dco_decode_integration_kind(dynamic raw);
+
+  @protected
+  IntegrationList dco_decode_integration_list(dynamic raw);
+
+  @protected
+  IntegrationMade dco_decode_integration_made(dynamic raw);
+
+  @protected
+  IntegrationRow dco_decode_integration_row(dynamic raw);
+
+  @protected
   JoinableTeam dco_decode_joinable_team(dynamic raw);
 
   @protected
@@ -522,6 +538,12 @@ abstract class RustLibApiImplPlatform extends BaseApiImpl<RustLibWire> {
 
   @protected
   List<ImageTile> dco_decode_list_image_tile(dynamic raw);
+
+  @protected
+  List<IntegrationList> dco_decode_list_integration_list(dynamic raw);
+
+  @protected
+  List<IntegrationRow> dco_decode_list_integration_row(dynamic raw);
 
   @protected
   List<JoinableTeam> dco_decode_list_joinable_team(dynamic raw);
@@ -704,6 +726,9 @@ abstract class RustLibApiImplPlatform extends BaseApiImpl<RustLibWire> {
 
   @protected
   ImageTile? dco_decode_opt_box_autoadd_image_tile(dynamic raw);
+
+  @protected
+  IntegrationMade? dco_decode_opt_box_autoadd_integration_made(dynamic raw);
 
   @protected
   Meeting? dco_decode_opt_box_autoadd_meeting(dynamic raw);
@@ -1060,6 +1085,11 @@ abstract class RustLibApiImplPlatform extends BaseApiImpl<RustLibWire> {
   ImageTile sse_decode_box_autoadd_image_tile(SseDeserializer deserializer);
 
   @protected
+  IntegrationMade sse_decode_box_autoadd_integration_made(
+    SseDeserializer deserializer,
+  );
+
+  @protected
   LinkPlace sse_decode_box_autoadd_link_place(SseDeserializer deserializer);
 
   @protected
@@ -1314,6 +1344,18 @@ abstract class RustLibApiImplPlatform extends BaseApiImpl<RustLibWire> {
   ImageTile sse_decode_image_tile(SseDeserializer deserializer);
 
   @protected
+  IntegrationKind sse_decode_integration_kind(SseDeserializer deserializer);
+
+  @protected
+  IntegrationList sse_decode_integration_list(SseDeserializer deserializer);
+
+  @protected
+  IntegrationMade sse_decode_integration_made(SseDeserializer deserializer);
+
+  @protected
+  IntegrationRow sse_decode_integration_row(SseDeserializer deserializer);
+
+  @protected
   JoinableTeam sse_decode_joinable_team(SseDeserializer deserializer);
 
   @protected
@@ -1419,6 +1461,16 @@ abstract class RustLibApiImplPlatform extends BaseApiImpl<RustLibWire> {
 
   @protected
   List<ImageTile> sse_decode_list_image_tile(SseDeserializer deserializer);
+
+  @protected
+  List<IntegrationList> sse_decode_list_integration_list(
+    SseDeserializer deserializer,
+  );
+
+  @protected
+  List<IntegrationRow> sse_decode_list_integration_row(
+    SseDeserializer deserializer,
+  );
 
   @protected
   List<JoinableTeam> sse_decode_list_joinable_team(
@@ -1633,6 +1685,11 @@ abstract class RustLibApiImplPlatform extends BaseApiImpl<RustLibWire> {
 
   @protected
   ImageTile? sse_decode_opt_box_autoadd_image_tile(
+    SseDeserializer deserializer,
+  );
+
+  @protected
+  IntegrationMade? sse_decode_opt_box_autoadd_integration_made(
     SseDeserializer deserializer,
   );
 
@@ -2064,6 +2121,12 @@ abstract class RustLibApiImplPlatform extends BaseApiImpl<RustLibWire> {
   );
 
   @protected
+  void sse_encode_box_autoadd_integration_made(
+    IntegrationMade self,
+    SseSerializer serializer,
+  );
+
+  @protected
   void sse_encode_box_autoadd_link_place(
     LinkPlace self,
     SseSerializer serializer,
@@ -2355,6 +2418,30 @@ abstract class RustLibApiImplPlatform extends BaseApiImpl<RustLibWire> {
   void sse_encode_image_tile(ImageTile self, SseSerializer serializer);
 
   @protected
+  void sse_encode_integration_kind(
+    IntegrationKind self,
+    SseSerializer serializer,
+  );
+
+  @protected
+  void sse_encode_integration_list(
+    IntegrationList self,
+    SseSerializer serializer,
+  );
+
+  @protected
+  void sse_encode_integration_made(
+    IntegrationMade self,
+    SseSerializer serializer,
+  );
+
+  @protected
+  void sse_encode_integration_row(
+    IntegrationRow self,
+    SseSerializer serializer,
+  );
+
+  @protected
   void sse_encode_joinable_team(JoinableTeam self, SseSerializer serializer);
 
   @protected
@@ -2504,6 +2591,18 @@ abstract class RustLibApiImplPlatform extends BaseApiImpl<RustLibWire> {
   @protected
   void sse_encode_list_image_tile(
     List<ImageTile> self,
+    SseSerializer serializer,
+  );
+
+  @protected
+  void sse_encode_list_integration_list(
+    List<IntegrationList> self,
+    SseSerializer serializer,
+  );
+
+  @protected
+  void sse_encode_list_integration_row(
+    List<IntegrationRow> self,
     SseSerializer serializer,
   );
 
@@ -2783,6 +2882,12 @@ abstract class RustLibApiImplPlatform extends BaseApiImpl<RustLibWire> {
   @protected
   void sse_encode_opt_box_autoadd_image_tile(
     ImageTile? self,
+    SseSerializer serializer,
+  );
+
+  @protected
+  void sse_encode_opt_box_autoadd_integration_made(
+    IntegrationMade? self,
     SseSerializer serializer,
   );
 

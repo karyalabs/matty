@@ -184,6 +184,7 @@ impl State {
                 && surely("create_team"),
             leave: !self.demo && rules.known && !is_primary,
             create_groups: self.groups.can_create,
+            integrate: self.may_integrate(),
         }
     }
 

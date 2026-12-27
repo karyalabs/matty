@@ -223,3 +223,64 @@ class const MainButton(
         : Text(label),
   );
 }
+
+/// What the server shows only once, to copy it. The last of [values] is what
+/// the user is here for.
+class const ShownOnce(final String about, {super.key, required final Map<String, String> values})
+    extends StatelessWidget {
+  @override
+  Widget build(BuildContext context) {
+    void copy(String name) {
+      Clipboard.setData(ClipboardData(text: values[name]!));
+      ScaffoldMessenger.of(context)
+        ..hideCurrentSnackBar()
+        ..showSnackBar(SnackBar(content: Text('$name copied.')));
+    }
+
+    Widget box(String name) => Container(
+      constraints: const BoxConstraints(minHeight: 48),
+      padding: const .only(left: 14),
+      decoration: BoxDecoration(
+        color: ColorScheme.of(context).surfaceContainer,
+        borderRadius: .circular(10),
+      ),
+      child: Row(
+        children: [
+          Expanded(
+            child: Padding(
+              padding: const .symmetric(vertical: 12),
+              child: Text(values[name]!, style: TextTheme.of(context).bodyLarge),
+            ),
+          ),
+          if (name == values.keys.last)
+            const SizedBox(width: 14)
+          else
+            IconButton(
+              tooltip: 'Copy ${_inside(name)}',
+              onPressed: () => copy(name),
+              icon: const Icon(LucideIcons.copy, size: 20),
+            ),
+        ],
+      ),
+    );
+
+    return Column(
+      crossAxisAlignment: .stretch,
+      spacing: 16,
+      children: [
+        Text(about),
+        for (final name in values.keys)
+          values.length == 1 ? box(name) : Labeled(label: name, child: box(name)),
+        FilledButton(
+          onPressed: () => copy(values.keys.last),
+          child: Text('Copy ${_inside(values.keys.last)}'),
+        ),
+        TextButton(onPressed: () => Navigator.pop(context), child: const Text('Done')),
+      ],
+    );
+  }
+
+  /// A name in the middle of a sentence.
+  String _inside(String name) =>
+      name.startsWith(RegExp('[A-Z]{2}')) ? name : name[0].toLowerCase() + name.substring(1);
+}

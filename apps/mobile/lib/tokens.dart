@@ -1,6 +1,5 @@
 import 'dart:async';
 
-import 'package:flutter/services.dart';
 import 'package:lucide_icons_flutter/lucide_icons.dart';
 import 'package:material_ui/material_ui.dart';
 
@@ -151,11 +150,6 @@ class _NewTokenScreenState extends State<NewTokenScreen> {
     setState(() => _busy = true);
   }
 
-  void _copy(String token) {
-    Clipboard.setData(ClipboardData(text: token));
-    ScaffoldMessenger.of(context).showSnackBar(const SnackBar(content: Text('Token copied.')));
-  }
-
   @override
   Widget build(BuildContext context) => Screen(
     appBar: AppBar(titleSpacing: 0, title: const Text('Create token'), bottom: const BarLine()),
@@ -178,17 +172,10 @@ class _NewTokenScreenState extends State<NewTokenScreen> {
               MainButton('Create', busy: _busy, onPressed: _create),
             ],
             final token => [
-              const Text('Copy this token now. You won’t be able to see it again.'),
-              Container(
-                padding: const .all(14),
-                decoration: BoxDecoration(
-                  color: ColorScheme.of(context).surfaceContainer,
-                  borderRadius: .circular(10),
-                ),
-                child: Text(token, style: TextTheme.of(context).bodyLarge),
+              ShownOnce(
+                'Copy this token now. You won’t be able to see it again.',
+                values: {'Token': token},
               ),
-              FilledButton(onPressed: () => _copy(token), child: const Text('Copy token')),
-              TextButton(onPressed: () => Navigator.pop(context), child: const Text('Done')),
             ],
           },
         ),

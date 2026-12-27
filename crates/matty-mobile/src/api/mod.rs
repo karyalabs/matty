@@ -2,7 +2,8 @@
 //! the user can change about themselves ([`you`]), the [`details`] an admin added to profiles, slash [`commands`], [`code`] in
 //! colors,
 //! [`suggestions`] while they type, [`attachments`], messages that
-//! [`burn`] once read, their own [`choices`], [`own_emoji`], what [`integrations`] ask,
+//! [`burn`] once read, their own [`choices`], [`own_emoji`], what [`integrations`] ask and
+//! managing them ([`hooks`]),
 //! help with a [`search`] and the [`rows`] it draws.
 
 pub mod account;
@@ -14,6 +15,7 @@ pub mod code;
 pub mod commands;
 pub mod details;
 pub mod groups;
+pub mod hooks;
 pub mod integrations;
 pub mod own_emoji;
 pub mod rows;

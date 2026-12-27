@@ -492,6 +492,9 @@ enum TextInput {
   /// Words.
   words,
 
+  /// A name that does not start with a capital by itself.
+  name,
+
   /// An email address.
   email,
 

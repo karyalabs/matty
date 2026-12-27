@@ -48,6 +48,7 @@ const _everything = TeamRights(
   createTeams: false,
   leave: false,
   createGroups: false,
+  integrate: false,
 );
 
 /// A channel on screen, or the thread that [root] starts there.
@@ -108,6 +109,12 @@ class MattyCore extends ChangeNotifier {
 
   /// The apps that act for the user, or null until they are known.
   List<AuthorizedApp>? apps;
+
+  /// The integrations of the team asked about last, once they are known.
+  CoreEvent_Integrations? integrations;
+
+  /// The same when they come, with what a change made.
+  final integrated = StreamController<CoreEvent_Integrations>.broadcast();
 
   /// Tells the secret of a token just made.
   final tokenCreated = StreamController<String>.broadcast();
@@ -689,6 +696,7 @@ class MattyCore extends ChangeNotifier {
     mfaKey = null;
     tokens = null;
     apps = null;
+    integrations = null;
     acting.clear();
     picked.clear();
     form = null;
@@ -863,6 +871,9 @@ class MattyCore extends ChangeNotifier {
         if (event.created case final created?) tokenCreated.add(created);
       case CoreEvent_Apps():
         apps = event.rows;
+      case CoreEvent_Integrations():
+        integrations = event;
+        integrated.add(event);
       case CoreEvent_ActionDone():
         acting.remove((event.postId, event.actionId));
       case CoreEvent_Form():

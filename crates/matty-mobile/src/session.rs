@@ -6,6 +6,7 @@
 //! `docs/mobile.md`.
 
 mod groups;
+mod hooks;
 pub mod sections;
 mod teams;
 
@@ -368,6 +369,7 @@ fn open(
             },
             keys_known: files.is_none(),
             groups: groups::Groups::default(),
+            hooks: hooks::Hooks::default(),
             me: Me {
                 has_statuses: true,
                 takes_files: true,
@@ -1611,6 +1613,7 @@ struct State {
     keys: MentionKeys,
     keys_known: bool,
     groups: groups::Groups,
+    hooks: hooks::Hooks,
     /// The server's address, for links to its messages.
     server: String,
     /// The made-up workspace, with no server behind it.
@@ -2040,6 +2043,7 @@ impl State {
                 ChangeSet::GroupMembers {
                     group_id, members, ..
                 } => events.push(self.group_people(group_id, &members)),
+                ChangeSet::Integrations(all) => events.push(self.know_integrations(all)),
                 ChangeSet::Me(user) => {
                     self.know_me(&user);
                     about.extend(self.open.keys().cloned());
@@ -2190,6 +2194,7 @@ impl State {
                     self.synced_profile = server.synced_profile;
                     self.team_rules.know_server(&server);
                     self.groups.can_create = server.custom_groups;
+                    self.hooks.know_server(&server);
                     self.password_rules = server.password_rules;
                     self.offers_mfa = (server.mfa, server.mfa_required);
                     self.offers_tokens = server.access_tokens;
