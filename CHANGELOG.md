@@ -9,16 +9,39 @@ Fixed, Removed.
 
 ## [Unreleased]
 
+## [1.5.0] - 2026-12-27
+
+Matty starts and catches up much faster where it used to wait: on a slow connection, behind an office firewall, with a locked keyring, or on an old disk. Big threads open with their replies in place, GIFs no longer freeze the web app, and Matty can sign in to servers that ask for an authentication secret.
+
+### Added
+
+- Matty on macOS, Windows and Linux can connect to a server behind a proxy that asks for an [authentication secret](https://docs.mattermost.com/deployment-guide/server/pre-authentication-secrets). It asks for the secret when you add the server, keeps it in the system's password store, and asks again when it changes. **Settings › Servers** has it too. A browser can't send the secret, so the web app can't connect to such a server, and for browser sign-in the proxy has to let the sign-in pages through.
+- Drag the line between the Threads list and the open thread to make either one wider. Matty keeps the width. Thanks to @crea7or.
+
 ### Changed
 
 - A thread shows its replies, faces and custom emoji the moment it opens. They used to arrive in steps after the click, slowest on a slow connection. Matty now fetches them while the pointer rests on the thread's replies, or, for the newest message, once you have been in the channel for half a second.
-- Drag the line between the Threads list and the open thread to make either one wider. Matty keeps the width.
+- On a slow connection, **Go to the first message**, jumps to an old message and long lists of people load about three to five times faster.
+- If you are in many teams, Matty loads your channels with far less data, and several times faster on a slow connection.
+- Messages you missed arrive sooner after launch on servers with many custom emoji. They used to wait for the whole emoji list.
+- Avatars, custom emoji and thumbnails show without waiting for the disk, which is much faster on a hard disk.
+- A screenshot you paste on Windows is sent as a PNG with the same pixels. It used to be a bitmap of 33 MB for a 4K screen.
+- On Linux, Matty no longer opens every font file at each launch. With an old hard disk or many fonts, the window comes much sooner.
+- On Linux, typing in Japanese, Korean, Arabic and other scripts no longer gets slow in a long message when their Noto fonts aren't installed.
+- Matty uses less power when nothing happens: on Linux with X11, and on Windows while it is minimized or in the tray.
+- On Windows without a graphics card, such as over remote desktop, Matty repaints only the part of the window that changed.
 
 ### Fixed
 
+- In the web app, a GIF no longer freezes the page while it loads.
+- Matty shows its window and your saved messages when the system's password store is still locked. It showed no window until you typed the keyring's password.
+- On Windows, saved messages show at once when a firewall blocks the check of the server's certificate. Channels stayed empty for the first 5 seconds after each launch.
+- On Linux, right-clicking a misspelled word no longer freezes Matty for a moment, most of all in German and French.
 - After you pick a channel with Ctrl+K or Cmd+K, the caret stays in the message box while the channel loads, so typing, Up and Shift+Up work at once. The box could give way to "This channel is read-only" for a moment, and lose the caret.
-- Dragging a channel into Favorites no longer leaves a copy in its original folder after the sidebar syncs.
+- Dragging a channel into Favorites no longer leaves a copy in its original folder after the sidebar syncs. Thanks to @ruttybob.
 - The title of an open thread lines up with the channel name beside it.
+- A library Matty draws its window with is updated to fix known memory-safety flaws.
+- On Linux, another program could cut Matty off from D-Bus with one unusual message, so that notifications, the tray icon and the keyring stopped working until a restart (RUSTSEC-2026-0724).
 
 ## [1.4.0] - 2026-12-26
 
@@ -1577,7 +1600,8 @@ karyalabs organization.
 The beta 3 review fixes (#612). Earlier betas: see the
 [GitHub releases](https://github.com/karyalabs/matty/releases).
 
-[Unreleased]: https://github.com/karyalabs/matty/compare/v1.4.0...HEAD
+[Unreleased]: https://github.com/karyalabs/matty/compare/v1.5.0...HEAD
+[1.5.0]: https://github.com/karyalabs/matty/releases/tag/v1.5.0
 [1.4.0]: https://github.com/karyalabs/matty/releases/tag/v1.4.0
 [1.3.2]: https://github.com/karyalabs/matty/releases/tag/v1.3.2
 [1.3.1]: https://github.com/karyalabs/matty/releases/tag/v1.3.1

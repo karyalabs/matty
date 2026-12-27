@@ -84,18 +84,23 @@
 <section class="speed ch" id="speed">
   <div class="wrap">
     <h2 data-stage-clear>Light on your machine.</h2>
-    <p class="section-lede" data-stage-clear>Matty is written in Rust on GPUI, the GPU-accelerated framework behind the Zed editor. Measured against Mattermost Desktop 6.3.2 on the same server, with Matty on the slower Mac.</p>
+    <p class="section-lede" data-stage-clear>Matty is written in Rust on GPUI, the GPU-accelerated framework behind the Zed editor. Measured against Mattermost Desktop 6.4.3 on the same Mac and the same server.</p>
     <div class="race" data-race data-stage-clear>
       <ul>
         <li>
           <h3>First window</h3>
-          <span class="lane us"><span class="who">Matty</span><svg class="track" aria-hidden="true"><rect data-ms="133" width="27.5%" height="100%" rx="3"/></svg><span class="ms"><span data-ms-label>133</span> ms</span></span>
-          <span class="lane"><span class="who">Desktop</span><svg class="track" aria-hidden="true"><rect data-ms="483" width="100.0%" height="100%" rx="3"/></svg><span class="ms"><span data-ms-label>483</span> ms</span></span>
+          <span class="lane us"><span class="who">Matty</span><svg class="track" aria-hidden="true"><rect data-ms="117" width="8.4%" height="100%" rx="3"/></svg><span class="ms"><span data-ms-label>117</span> ms</span></span>
+          <span class="lane"><span class="who">Desktop</span><svg class="track" aria-hidden="true"><rect data-ms="450" width="32.1%" height="100%" rx="3"/></svg><span class="ms"><span data-ms-label>450</span> ms</span></span>
         </li>
         <li>
           <h3>Switch channel</h3>
-          <span class="lane us"><span class="who">Matty</span><svg class="track" aria-hidden="true"><rect data-ms="75" width="15.5%" height="100%" rx="3"/></svg><span class="ms"><span data-ms-label>75</span> ms</span></span>
-          <span class="lane"><span class="who">Desktop</span><svg class="track" aria-hidden="true"><rect data-ms="117" width="24.2%" height="100%" rx="3"/></svg><span class="ms"><span data-ms-label>117</span> ms</span></span>
+          <span class="lane us"><span class="who">Matty</span><svg class="track" aria-hidden="true"><rect data-ms="50" width="3.6%" height="100%" rx="3"/></svg><span class="ms"><span data-ms-label>50</span> ms</span></span>
+          <span class="lane"><span class="who">Desktop</span><svg class="track" aria-hidden="true"><rect data-ms="150" width="10.7%" height="100%" rx="3"/></svg><span class="ms"><span data-ms-label>150</span> ms</span></span>
+        </li>
+        <li>
+          <h3>Open a 3,000-reply thread</h3>
+          <span class="lane us"><span class="who">Matty</span><svg class="track" aria-hidden="true"><rect data-ms="67" width="4.8%" height="100%" rx="3"/></svg><span class="ms"><span data-ms-label>67</span> ms</span></span>
+          <span class="lane"><span class="who">Desktop</span><svg class="track" aria-hidden="true"><rect data-ms="1400" width="100.0%" height="100%" rx="3"/></svg><span class="ms"><span data-ms-label>1400</span> ms</span></span>
         </li>
       </ul>
       <div class="race-go" data-race-go hidden>
@@ -105,20 +110,20 @@
     </div>
     <div class="memory">
       <div class="memory-copy">
-        <h3 data-stage-clear>181 MB, not 832.</h3>
+        <h3 data-stage-clear>92 MB, not 540.</h3>
         <p data-stage-clear>That is the memory each app holds once it has started. <span class="cubes">Here, every cube is one megabyte.</span></p>
       </div>
       <figure class="cubes-chart">
-        <div class="solid" data-stage="solid" data-stage-shape="bars:181,832" data-stage-tilt="14 -24 0" data-stage-flight="#3d5afe,#8a8a90"></div>
-        <svg class="squares" viewBox="0 0 100 45" aria-hidden="true"><rect class="us" x="15" y="24" width="21" height="21" rx="1"/><rect x="52.500" width="45" height="45" rx="1"/></svg>
-        <figcaption data-stage-clear><span><b>181 MB</b>Matty</span><span><b>832 MB</b>Mattermost Desktop</span></figcaption>
+        <div class="solid" data-stage="solid" data-stage-shape="bars:92,540" data-stage-tilt="14 -24 0" data-stage-flight="#3d5afe,#8a8a90"></div>
+        <svg class="squares" viewBox="0 0 100 45" aria-hidden="true"><rect class="us" x="16.2" y="26.4" width="18.6" height="18.6" rx="1"/><rect x="52.500" width="45" height="45" rx="1"/></svg>
+        <figcaption data-stage-clear><span><b>92 MB</b>Matty</span><span><b>540 MB</b>Mattermost Desktop</span></figcaption>
       </figure>
     </div>
     <dl class="stats" data-stage-clear>
       <div><dt>Processes</dt><dd><b>1</b><span>Desktop runs 10</span></dd></div>
-      <div><dt>CPU while idle</dt><dd><b>0.1%</b><span>Desktop uses 2.9%</span></dd></div>
+      <div><dt>CPU while idle</dt><dd><b>0.0%</b><span>Desktop uses 3.7%</span></dd></div>
     </dl>
-    <p class="fine" data-stage-clear>One run each, 480,000 posts: Matty 1.0.0-rc.7 on a Mac mini (M4), Mattermost Desktop on a MacBook Pro (M4 Max). The benchmark is in the repository, so you can <a href="https://github.com/karyalabs/matty/tree/master/bench">run it on yours</a>.</p>
+    <p class="fine" data-stage-clear>Measured on 27 December 2026 on a Mac mini (M4) with 480,000 posts. Matty was built from <a href="https://github.com/karyalabs/matty/commit/da341d2c">da341d2c</a>, after 1.4.0. The thread was measured later that day with build <a href="https://github.com/karyalabs/matty/commit/0dc65309">0dc65309</a>, until its replies showed. Matty had fetched them ahead, as it does for a channel's newest message. The benchmark is in the repository, so you can <a href="https://github.com/karyalabs/matty/tree/master/bench">run it on yours</a>.</p>
   </div>
 </section>
 
