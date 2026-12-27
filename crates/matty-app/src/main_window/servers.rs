@@ -4,20 +4,70 @@
 //! running sync.
 
 use crate::window_host::WindowHost as _;
-use gpui_kit::{App, AppContext as _, Context, Div, Entity, SharedString, Window};
+use gpui_kit::base::AlertDialog;
+use gpui_kit::{App, AppContext as _, Context, Div, Entity, IntoElement, SharedString, Window};
 use std::path::PathBuf;
 use std::time::Duration;
 
+use super::settings_pages::field_dialog;
+use super::settings_view::NameField;
 use super::{ConnectionState, MainWindow};
+use crate::confirm::Confirm;
 use crate::directory::AddMembersEvent;
 use crate::login::{LoginEvent, LoginModel, LoginView};
 use crate::secrets::Saved;
 use crate::settings::SavedAccount;
 use crate::sidebar::{ChannelKind, SidebarModel};
 use crate::teams::{Server, TeamsEvent};
+use crate::ui::dialog::DialogHandle;
 use crate::{live, preview, secrets, settings, t};
 use matty_api::Client;
 use matty_sync::{Command, Request};
+
+/// The dialog with the authentication secret of `account`'s server, filled
+/// with the one saved.
+pub(super) fn secret_dialog(
+    field: &mut NameField,
+    handle: &DialogHandle,
+    server: String,
+    account: Option<SavedAccount>,
+    id: &'static str,
+    window: &mut Window,
+    cx: &mut Context<MainWindow>,
+) -> AlertDialog {
+    let saved = match &account {
+        Some(account) if handle.is_open() && !field.filled => {
+            match secrets::load_preauth(account) {
+                Saved::Now(secret) => secret.unwrap_or_default(),
+                Saved::Later(_) => String::new(),
+            }
+        }
+        _ => String::new(),
+    };
+    let confirm = Confirm {
+        id: id.into(),
+        host: Some(format!("{id}.dialog").into()),
+        title: t!("prefs-server-secret-title", server = server),
+        detail: t!("prefs-server-secret-detail"),
+        cancel: t!("prefs-cancel"),
+        action: t!("prefs-server-secret-save"),
+        ..Default::default()
+    };
+    field_dialog(
+        field,
+        handle,
+        saved,
+        confirm,
+        t!("login-secret"),
+        move |this, secret, cx| {
+            if let Some(account) = &account {
+                this.set_server_secret(account, &secret, cx);
+            }
+        },
+        window,
+        cx,
+    )
+}
 
 impl MainWindow {
     /// Opens `account` at launch or after a switch: its cache alone with
@@ -59,9 +109,9 @@ impl MainWindow {
             if let Some(channel_id) = &opens_on {
                 live.open_early(channel_id.clone());
             }
-            if let Saved::Now(Some(token)) = saved {
+            if let Saved::Now(Some(session)) = saved {
                 live.send(Command::Connect {
-                    client: client.with_token(token),
+                    client: session.sign_in(&client),
                 });
                 if let Some(channel_id) = opens_on {
                     live.send(Command::Prefetch { channel_id });
@@ -256,16 +306,15 @@ impl MainWindow {
         let saved = secrets::load(&account);
         if let Ok(client) = Client::new(&account.server) {
             drop(matty_sync::io::run(async move {
-                let Some(token) = saved.wait().await else {
+                let Some(session) = saved.wait().await else {
                     return;
                 };
-                let client = client.with_token(token);
-                if let Err(error) = client.logout().await {
+                if let Err(error) = session.sign_in(&client).logout().await {
                     tracing::info!(%error, "could not end a removed server's session");
                 }
             }));
         }
-        secrets::delete(&account);
+        secrets::forget(&account);
         self.watches.stop(&account.data_key());
         settings::change(cx, |s| {
             s.remove_server(&account.data_key());
@@ -314,6 +363,50 @@ impl MainWindow {
             return;
         }
         settings::change(cx, |s| s.move_server(from, to));
+    }
+
+    /// Saves `secret` as the authentication secret of `account`'s server, or
+    /// none if it is empty, and connects with it.
+    pub(super) fn set_server_secret(
+        &mut self,
+        account: &SavedAccount,
+        secret: &str,
+        cx: &mut Context<Self>,
+    ) {
+        let secret = secret.trim();
+        // A store that is still locked could not fill the field, so an empty
+        // one says nothing.
+        if secret.is_empty() && matches!(secrets::load_preauth(account), Saved::Later(_)) {
+            return;
+        }
+        secrets::save_preauth(account, secret);
+        if !crate::offline()
+            && self.watches.get(&account.data_key()).is_some()
+            && let Ok(client) = Client::new(&account.server)
+        {
+            self.connect_later(account, client, None, secrets::load(account), cx);
+        }
+    }
+
+    /// The shown server's authentication secret, asked for from the banner.
+    pub(super) fn banner_secret_dialog(
+        &mut self,
+        window: &mut Window,
+        cx: &mut Context<Self>,
+    ) -> impl IntoElement + use<> {
+        let account = settings::get(cx).account.clone();
+        let server = account.as_ref().map_or("", |account| account.label());
+        let server = server.to_owned();
+        let handle = self.secret_dialog.clone();
+        secret_dialog(
+            &mut self.secret_field,
+            &handle,
+            server,
+            account,
+            "banner.secret",
+            window,
+            cx,
+        )
     }
 
     /// Names the `index`th saved server on this computer; the preview

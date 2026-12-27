@@ -370,6 +370,30 @@ async fn reconnect_now_skips_the_wait_and_replaces_a_live_connection() {
     );
 }
 
+/// The app asks for the secret then, and a proxy that lets Matty through
+/// again needs nothing from anyone.
+#[tokio::test(start_paused = true)]
+async fn a_refused_preauth_secret_is_said_and_tried_again() {
+    let refused = || Plan::Refuse(ApiError::PreauthRequired);
+    let dialer = ScriptedDialer::new(vec![
+        refused(),
+        refused(),
+        accept("conn-a", |mut socket| async move {
+            while next_json(&mut socket).await.is_some() {}
+        }),
+    ]);
+    let (_client, mut signals) = WsClient::start(dialer.clone(), Backoff::default(), Max);
+    let seen = collect(&mut signals, |s| {
+        matches!(
+            s.last(),
+            Some(WsSignal::State(ConnectionState::Connected { .. }))
+        )
+    })
+    .await;
+    let said = WsSignal::State(ConnectionState::PreauthRequired);
+    assert_eq!(seen.iter().filter(|signal| **signal == said).count(), 2);
+}
+
 #[tokio::test(start_paused = true)]
 async fn a_burst_of_reconnect_requests_dials_once() {
     let down = || Plan::Refuse(ApiError::Network("down".into()));

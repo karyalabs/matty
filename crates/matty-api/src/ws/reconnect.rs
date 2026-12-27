@@ -154,6 +154,9 @@ pub enum ConnectionState {
         /// Why the last connection or attempt ended.
         reason: String,
     },
+    /// As `Reconnecting`, because a proxy in front of the server refused the
+    /// authentication secret ([`Client::with_preauth_secret`]) or got none.
+    PreauthRequired,
     /// The server refused the session token; nothing more will be tried.
     Unauthorized,
     /// [`WsClient::stop`] was called or the client was dropped.
@@ -383,6 +386,7 @@ impl Supervisor {
             let Some(dialed) = dialed else {
                 break;
             };
+            let refused = matches!(dialed, Err(ApiError::PreauthRequired));
             let reason = match dialed {
                 Ok((connection, events)) => {
                     attempt = 0;
@@ -415,9 +419,10 @@ impl Supervisor {
                 attempt = attempt.saturating_add(1);
                 now + self.backoff.delay(attempt, self.jitter.unit())
             });
-            self.emit(WsSignal::State(ConnectionState::Reconnecting {
-                attempt,
-                reason,
+            self.emit(WsSignal::State(if refused {
+                ConnectionState::PreauthRequired
+            } else {
+                ConnectionState::Reconnecting { attempt, reason }
             }));
             let wait = crate::rt::sleep_until(until);
             let soon = crate::rt::sleep(WANTED_AFTER);

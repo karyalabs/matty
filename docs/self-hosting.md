@@ -210,6 +210,10 @@ about them reaches the machine that serves Matty's files.
   username and AD/LDAP passwords work, with multi-factor codes. For
   the others, people can sign in with a personal access token, if you turn
   those on in Mattermost.
+- **An [authentication secret](https://docs.mattermost.com/deployment-guide/server/pre-authentication-secrets)
+  shuts the browser out**: a proxy that asks for one in front of Mattermost
+  refuses every web page, because a browser can't send it on the live
+  connection. The desktop apps can.
 - The desktop apps don't need any of this: they connect to your server
   directly.
 - [What differs from the desktop](web.md#what-differs-from-the-desktop)

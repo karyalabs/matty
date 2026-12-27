@@ -15,6 +15,7 @@
 [DesktopSignIn | Sign in | One 400px card under the wordmark, never a wizard. The server first, then whatever that server offers.]
 signin-server | Connect to a server | login-server
 signin-add | Add another server | add-server
+signin-secret | Asking for the authentication secret | login-secret
 signin-version | Server too old | login-version
 signin-methods | Password and providers | login
 signin-ldap | With AD/LDAP | login-ldap
@@ -173,6 +174,7 @@ set-messages-end | Messages: checks and pictures | 1 | | k:ctrl+comma; c:160,219
 set-notifications | Notifications: what notifies you | 1 | | k:ctrl+comma; c:160,251
 set-notifications-quiet | Notifications: sound and quiet time | 1 | | k:ctrl+comma; c:160,251; h:700,500; w:12
 set-servers | Servers | servers | | k:ctrl+comma; c:160,283
+set-server-secret | A server's authentication secret | servers | | k:ctrl+comma; c:160,283; c:1022,223; s:.5; c:1030,327; s:1
 set-keyboard | Keyboard | 1 | | k:ctrl+comma; c:160,315
 set-advanced | Advanced | 1 | | k:ctrl+comma; c:160,347
 set-search | Search settings | 1 | | k:ctrl+comma; c:180,102; t:sound; s:.5
@@ -180,6 +182,7 @@ set-narrow | In a narrow window | 1 | 520x800 | k:ctrl+comma
 
 [DesktopSystem | Status, help and updates | What Matty says about itself. Banners for the connection, toasts for the rest.]
 sys-offline | Offline | offline
+sys-needs-secret | New authentication secret needed | needs-secret
 sys-reconnecting | Reconnecting | reconnecting
 sys-expired | Session ended | expires | | s:32
 sys-update | Update ready | update | | s:4

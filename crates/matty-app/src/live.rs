@@ -6312,6 +6312,7 @@ fn connection_state(state: &matty_api::ws::ConnectionState) -> ConnectionState {
         Ws::Connecting | Ws::Connected { .. } => ConnectionState::Online,
         Ws::Reconnecting { attempt, .. } if *attempt > OFFLINE_AFTER => ConnectionState::Offline,
         Ws::Reconnecting { attempt, .. } => ConnectionState::Reconnecting { attempt: *attempt },
+        Ws::PreauthRequired => ConnectionState::NeedsSecret,
         Ws::Unauthorized | Ws::Stopped => ConnectionState::Offline,
     }
 }
@@ -6319,10 +6320,15 @@ fn connection_state(state: &matty_api::ws::ConnectionState) -> ConnectionState {
 /// Checks `url` and reads how its server lets people sign in: `system/ping`
 /// first, then the client config. A server older than Matty supports is
 /// refused here, before anyone signs in.
-pub async fn check_server(url: String) -> Result<(ServerCapabilities, Option<Arc<Image>>), String> {
+/// `secret` is the server's authentication secret, if it is known.
+pub async fn check_server(
+    url: String,
+    secret: Option<String>,
+) -> Result<(ServerCapabilities, Option<Arc<Image>>), CheckFailure> {
     let address = url.clone();
+    let sent = secret.is_some();
     let answer = matty_sync::io::run(async move {
-        let client = Client::new(&url).map_err(ProbeError::Ping)?;
+        let client = client_for(&url, secret).map_err(ProbeError::Ping)?;
         let capabilities = client.probe().await?;
         // The sign-in page shows the brand image; without one the server
         // answers 404 and the page keeps its welcome.
@@ -6344,10 +6350,38 @@ pub async fn check_server(url: String) -> Result<(ServerCapabilities, Option<Arc
         Ok((capabilities, brand))
     });
     match answer.recv().await {
-        Ok(Ok((capabilities, brand))) => supported(capabilities).map(|caps| (caps, brand)),
-        Ok(Err(error)) => Err(probe_error(&address, &error)),
-        Err(_) => Err(STOPPED.into()),
+        Ok(Ok((capabilities, brand))) => supported(capabilities)
+            .map(|caps| (caps, brand))
+            .map_err(CheckFailure::Message),
+        Ok(Err(ProbeError::Ping(error) | ProbeError::Config(error)))
+            if error == ApiError::PreauthRequired =>
+        {
+            Err(CheckFailure::Secret(if cfg!(target_family = "wasm") {
+                t!("login-secret-web")
+            } else if sent {
+                t!("login-secret-refused")
+            } else {
+                t!("login-secret-needed")
+            }))
+        }
+        Ok(Err(error)) => Err(CheckFailure::Message(probe_error(&address, &error))),
+        Err(_) => Err(CheckFailure::Message(STOPPED.into())),
     }
+}
+
+/// Why [`check_server`] failed, as one sentence for the card.
+pub enum CheckFailure {
+    /// The authentication secret is missing or wrong.
+    Secret(SharedString),
+    Message(String),
+}
+
+/// A client for the server at `url` that sends its authentication secret.
+fn client_for(url: &str, secret: Option<String>) -> Result<Client, ApiError> {
+    Ok(crate::secrets::with_preauth(
+        &Client::new(url)?,
+        secret.as_deref(),
+    ))
 }
 
 /// `capabilities` if the server is at or above Matty's version floor
@@ -6376,7 +6410,11 @@ fn signed_in(
 /// server asked for one, and `ldap_only` for AD/LDAP. `device_id` stays
 /// empty: the server only takes a push-notification device there
 /// (PLAN §6.3).
-pub async fn sign_in(url: String, sign_in: PasswordSignIn) -> Result<SignedIn, SignInFailure> {
+pub async fn sign_in(
+    url: String,
+    secret: Option<String>,
+    sign_in: PasswordSignIn,
+) -> Result<SignedIn, SignInFailure> {
     let address = url.clone();
     let with = if sign_in.ldap_only {
         SignInWith::Ldap
@@ -6391,18 +6429,23 @@ pub async fn sign_in(url: String, sign_in: PasswordSignIn) -> Result<SignedIn, S
             ldap_only: sign_in.ldap_only,
             ..Default::default()
         };
-        Client::new(&url)?.login(&credentials).await
+        client_for(&url, secret)?.login(&credentials).await
     });
     signed_in(&address, with, answer.recv().await.ok())
 }
 
 /// Signs in with a personal access token.
-pub async fn sign_in_with_token(url: String, token: String) -> Result<SignedIn, SignInFailure> {
+pub async fn sign_in_with_token(
+    url: String,
+    secret: Option<String>,
+    token: String,
+) -> Result<SignedIn, SignInFailure> {
     let address = url.clone();
-    let answer =
-        matty_sync::io::run(
-            async move { Client::new(&url)?.login_personal_access_token(&token).await },
-        );
+    let answer = matty_sync::io::run(async move {
+        client_for(&url, secret)?
+            .login_personal_access_token(&token)
+            .await
+    });
     signed_in(&address, SignInWith::Token, answer.recv().await.ok())
 }
 
@@ -6410,11 +6453,12 @@ pub async fn sign_in_with_token(url: String, token: String) -> Result<SignedIn, 
 /// hand-off (PLAN §6.6, #75).
 pub async fn sign_in_with_desktop_token(
     url: String,
+    secret: Option<String>,
     server_token: String,
 ) -> Result<SignedIn, SignInFailure> {
     let address = url.clone();
     let answer = matty_sync::io::run(async move {
-        Client::new(&url)?
+        client_for(&url, secret)?
             .login_desktop_token(&server_token, "")
             .await
     });
@@ -6665,6 +6709,7 @@ fn wrong_credentials(id: &str) -> bool {
 fn sign_in_error(url: &str, with: SignInWith, error: &ApiError) -> SignInFailure {
     let message: String = match (error, error.id()) {
         (ApiError::MfaRequired, _) => return SignInFailure::MfaRequired,
+        (ApiError::PreauthRequired, _) => t!("login-secret-refused").to_string(),
         (
             _,
             Some(

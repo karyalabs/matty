@@ -5,6 +5,9 @@ offline-title = You're offline
 offline-load-failed = Can't load your channels. Trying again…
 # The computer's password store (keyring, wallet) that holds the session is locked or doesn't answer.
 offline-locked = Matty connects once your password store is unlocked. Until then it shows what it has.
+# A proxy in front of the server refused the authentication secret, usually because it was changed.
+offline-needs-secret = This server needs a new authentication secret. Your server's administrator has it.
+offline-enter-secret = Enter secret
 # A refused action's toast: what did not happen, then when it can work again.
 offline-notice = { $refused } Try again when you're back online.
 # In a dialog that says itself what went wrong, such as Security.

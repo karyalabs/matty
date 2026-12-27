@@ -2072,6 +2072,9 @@ impl State {
                         {
                             self.online = false;
                         }
+                        Connection::Socket(ConnectionState::PreauthRequired) => {
+                            self.online = false;
+                        }
                         Connection::Loaded => {
                             self.online = true;
                             self.loaded = true;

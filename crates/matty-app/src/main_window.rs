@@ -52,9 +52,11 @@ use crate::integrations::IntegrationsView;
 use crate::interactive_dialog::InteractiveDialogView;
 use crate::later::Later as _;
 use crate::links::JoinOffer;
-use crate::live::{AccessTokens, Arrival, ChannelUpdate, Live, RefusedIn, ResetStatus, Update};
+use crate::live::{
+    AccessTokens, Arrival, ChannelUpdate, CheckFailure, Live, RefusedIn, ResetStatus, Update,
+};
 use crate::login::{
-    Answered, LoginEvent, LoginModel, LoginStep, LoginView, SignInFailure, SignInMethods,
+    Answered, ErrorAt, LoginEvent, LoginModel, LoginStep, LoginView, SignInFailure, SignInMethods,
     SsoProvider,
 };
 use crate::memos::{Memo, MemoDialog};
@@ -70,6 +72,7 @@ use crate::right_pane::{ListedPost, RightPaneContent, RightPaneEvent, RightPaneV
 use crate::saved_done::SavedDone;
 use crate::saved_replies::SavedReplies;
 use crate::scheduled::Scheduled;
+use crate::secrets::{Saved, Session};
 use crate::security::SecurityView;
 use crate::self_note::{SelfNote, SelfNoteEvent};
 use crate::server_links::PendingPage;
@@ -170,6 +173,9 @@ const LOG_LEVELS: [(LogLevel, &str, &str); 5] = [
 pub enum ConnectionState {
     #[default]
     Online,
+    /// A proxy in front of the server wants its authentication secret, or a
+    /// newer one than Matty has.
+    NeedsSecret,
     /// Trying again on its own; `attempt` counts from 1.
     Reconnecting { attempt: u32 },
     /// Gave up until asked; cached content stays usable.
@@ -187,7 +193,7 @@ pub enum ConnectionState {
 impl ConnectionState {
     /// Whether what needs the server is refused, not tried.
     pub(crate) fn is_offline(&self) -> bool {
-        matches!(self, Self::Offline | Self::Locked)
+        matches!(self, Self::Offline | Self::Locked | Self::NeedsSecret)
     }
 }
 
@@ -289,7 +295,9 @@ const BANNER_SHOWN_AT_LEAST: Duration = Duration::from_secs(1);
 fn banner_grace(state: &ConnectionState) -> Duration {
     match state {
         ConnectionState::Online | ConnectionState::Demo => Duration::ZERO,
-        ConnectionState::Offline | ConnectionState::Locked => OFFLINE_GRACE,
+        ConnectionState::Offline | ConnectionState::Locked | ConnectionState::NeedsSecret => {
+            OFFLINE_GRACE
+        }
         ConnectionState::Reconnecting { .. } | ConnectionState::LoadFailed => RECONNECTING_GRACE,
     }
 }
@@ -313,6 +321,7 @@ fn banner_text(state: &ConnectionState) -> Option<(SharedString, bool)> {
         ),
         ConnectionState::LoadFailed => (t!("offline-load-failed"), true),
         ConnectionState::Locked => (t!("offline-locked"), false),
+        ConnectionState::NeedsSecret => (t!("offline-needs-secret"), true),
         ConnectionState::Demo if cfg!(target_family = "wasm") => (
             "This is a demo workspace with sample data. Nothing you do here leaves your browser."
                 .into(),
@@ -589,6 +598,9 @@ pub struct MainWindow {
     joining: Option<SharedString>,
     /// "Leave {team}?" from a team tab's menu, for the team in `leaving`.
     leave_team_dialog: DialogHandle,
+    /// The shown server's authentication secret, from the banner.
+    secret_dialog: DialogHandle,
+    secret_field: settings_view::NameField,
     leaving: Option<(SharedString, SharedString)>,
     new_message: Entity<NewMessageView>,
     create_channel: Entity<CreateChannelView>,
@@ -768,6 +780,8 @@ pub struct MainWindow {
     triage_on_load: Option<Step>,
     /// The server the sign-in card checked, for its next step.
     login_server: Option<String>,
+    /// The authentication secret that server let Matty through with.
+    login_secret: Option<String>,
     /// The browser sign-in the card waits on (#75).
     sso: Option<sso::PendingSso>,
     /// The sign-in the server is answering; dropping it cancels.
@@ -1616,6 +1630,8 @@ impl MainWindow {
             group_editor,
             joining: None,
             leave_team_dialog: DialogHandle::new(false),
+            secret_dialog: DialogHandle::new(false),
+            secret_field: settings_view::NameField::masked(),
             leaving: Default::default(),
             new_message,
             create_channel,
@@ -1738,6 +1754,7 @@ impl MainWindow {
             link_join_offer: None,
             link_jump: None,
             login_server: None,
+            login_secret: None,
             sso: None,
             signing_in: None,
             sidebar_shown: false,
@@ -4397,9 +4414,22 @@ impl MainWindow {
                 }
                 this.login_server = Some(url.clone());
                 let url = url.clone();
+                // Signing in again needs the secret saved for the server.
+                let saved = match view.read(cx).secret(cx) {
+                    Some(typed) => Saved::Now(Some(typed)),
+                    None => (settings::get(cx).servers.iter())
+                        .find(|account| account.server == url)
+                        .map_or(Saved::Now(None), secrets::load_preauth),
+                };
                 let view = view.downgrade();
-                cx.spawn_in(window, async move |_, cx| {
-                    let checked = live::check_server(url.clone()).await;
+                cx.spawn_in(window, async move |this, cx| {
+                    let secret = saved.wait().await;
+                    let checked = live::check_server(url.clone(), secret.clone()).await;
+                    let _ = this.update(cx, |this, _| {
+                        if this.login_server.as_ref() == Some(&url) {
+                            this.login_secret = secret.filter(|_| checked.is_ok());
+                        }
+                    });
                     let _ = view.update_in(cx, |view, window, cx| {
                         let mut model = view.model().clone();
                         model.busy = false;
@@ -4415,7 +4445,15 @@ impl MainWindow {
                                 });
                                 model.error = None;
                             }
-                            Err(error) => model.error = Some(error.into()),
+                            Err(CheckFailure::Secret(error)) => {
+                                model.error = Some(error);
+                                model.error_at = if cfg!(target_family = "wasm") {
+                                    ErrorAt::Form
+                                } else {
+                                    ErrorAt::Secret
+                                };
+                            }
+                            Err(CheckFailure::Message(error)) => model.error = Some(error.into()),
                         }
                         view.set_model(model, window, cx);
                     });
@@ -4436,12 +4474,17 @@ impl MainWindow {
             }
             LoginEvent::SignIn(sign_in) => {
                 model.busy = true;
-                let signing_in = live::sign_in(server.clone(), sign_in.clone());
+                let signing_in =
+                    live::sign_in(server.clone(), this.login_secret.clone(), sign_in.clone());
                 this.finish_sign_in(server, signing_in, view, window, cx);
             }
             LoginEvent::Token(token) => {
                 model.busy = true;
-                let signing_in = live::sign_in_with_token(server.clone(), token.clone());
+                let signing_in = live::sign_in_with_token(
+                    server.clone(),
+                    this.login_secret.clone(),
+                    token.clone(),
+                );
                 this.finish_sign_in(server, signing_in, view, window, cx);
             }
             LoginEvent::Sso(provider) => {
@@ -4488,7 +4531,13 @@ impl MainWindow {
                     let account = live::saved_account(&server, &session.user);
                     this.watches.unlocked(&account.data_key());
                     if let Some(token) = session.client.token_value() {
-                        secrets::save(&account, token);
+                        secrets::save(
+                            &account,
+                            Session {
+                                token: token.to_owned(),
+                                preauth: this.login_secret.take(),
+                            },
+                        );
                     }
                     settings::change(cx, |s| s.sign_in_server(account.clone()));
                     this.start_live(&account, window, cx);
@@ -6888,7 +6937,7 @@ impl MainWindow {
             }
         }
         if let Some(account) = &account {
-            secrets::delete(account);
+            secrets::forget(account);
         }
         // Signing out forgets the server along with its cache (#206).
         settings::change(cx, |s| {
@@ -7381,18 +7430,34 @@ impl MainWindow {
                         .child("Connect your server"),
                 )
             })
-            .when(offline, |row| {
+            .when(matches!(state, ConnectionState::NeedsSecret), |row| {
                 row.child(
-                    Button::new("banner.retry")
+                    Button::new("banner.secret")
                         .variant(ButtonVariant::Ghost)
                         .size(ButtonSize::Xs)
                         .flex_shrink_0()
-                        .aria_label("Retry now")
                         .text_color(theme.colors.destructive)
-                        .on_click(cx.listener(|this, _, _, cx| this.retry_connection(cx)))
-                        .child("Retry now"),
+                        .on_click(cx.listener(|this, _, window, cx| {
+                            this.secret_dialog.open(window, cx);
+                        }))
+                        .label(t!("offline-enter-secret")),
                 )
-            });
+            })
+            .when(
+                offline && !matches!(state, ConnectionState::NeedsSecret),
+                |row| {
+                    row.child(
+                        Button::new("banner.retry")
+                            .variant(ButtonVariant::Ghost)
+                            .size(ButtonSize::Xs)
+                            .flex_shrink_0()
+                            .aria_label("Retry now")
+                            .text_color(theme.colors.destructive)
+                            .on_click(cx.listener(|this, _, _, cx| this.retry_connection(cx)))
+                            .child("Retry now"),
+                    )
+                },
+            );
         // While the strip animates, keep the toggle clear until the
         // bottom of the traffic lights is above the navigation row.
         if height >= (metrics::TITLE_BAR_HEIGHT + 16.) / 2. {
@@ -9933,6 +9998,7 @@ impl MainWindow {
     fn any_dialog_open(&self, cx: &App) -> bool {
         let confirms = [
             &self.leave_team_dialog,
+            &self.secret_dialog,
             &self.link_join,
             &self.burn_dialog,
             &self.mark_all_dialog,
@@ -9962,6 +10028,7 @@ impl MainWindow {
                 cx,
             ))
             .child(self.leave_team_dialog(window, cx))
+            .child(self.banner_secret_dialog(window, cx))
             .child(self.categories.clone())
             .child(self.profile_editor.clone())
             .child(self.security.clone())

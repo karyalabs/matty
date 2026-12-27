@@ -84,8 +84,11 @@ impl MainWindow {
                     model.error = None;
                     view.set_model(model, window, cx);
                 });
-                let signing_in =
-                    crate::live::sign_in_with_desktop_token(pending.server.clone(), server_token);
+                let signing_in = crate::live::sign_in_with_desktop_token(
+                    pending.server.clone(),
+                    self.login_secret.clone(),
+                    server_token,
+                );
                 self.finish_sign_in(pending.server, signing_in, &view, window, cx);
             }
         }

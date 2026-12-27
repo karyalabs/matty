@@ -195,6 +195,7 @@ pub fn login() -> Option<LoginModel> {
     };
     let error_at = match value.as_str() {
         "login-error" => crate::login::ErrorAt::Password,
+        "login-secret" => crate::login::ErrorAt::Secret,
         _ => crate::login::ErrorAt::Form,
     };
     let server = crate::login::Answered {
@@ -223,6 +224,7 @@ pub fn login() -> Option<LoginModel> {
             Some("Sign-in timed out: the browser did not finish within three minutes.".into()),
         ),
         "login-server" | "add-server" => (LoginStep::Server, None),
+        "login-secret" => (LoginStep::Server, Some(crate::t!("login-secret-needed"))),
         "login-version" => {
             let old = matty_api::UnsupportedVersion {
                 found: matty_api::Version::new(9, 3, 2),
@@ -253,6 +255,7 @@ pub fn connection() -> crate::main_window::ConnectionState {
     use crate::main_window::ConnectionState;
     match value().as_deref() {
         Some("offline") => ConnectionState::Offline,
+        Some("needs-secret") => ConnectionState::NeedsSecret,
         Some("reconnecting") => ConnectionState::Reconnecting { attempt: 3 },
         _ => ConnectionState::Online,
     }

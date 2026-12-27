@@ -215,8 +215,8 @@ impl MainWindow {
         };
         self.follow(sync, account, cx);
         let command = match client {
-            Some((client, Saved::Now(Some(token)))) => Command::Connect {
-                client: client.with_token(token),
+            Some((client, Saved::Now(Some(session)))) => Command::Connect {
+                client: session.sign_in(&client),
             },
             Some((client, saved)) => {
                 self.connect_later(account, client, None, saved, cx);
@@ -246,7 +246,7 @@ impl MainWindow {
         let task = cx.spawn({
             let key = key.clone();
             async move |this, cx| {
-                let client = saved.wait().await.map(|token| client.with_token(token));
+                let client = saved.wait().await.map(|session| session.sign_in(&client));
                 let _ = window.update(cx, |_, window, cx| {
                     let _ = this.update(cx, |this, cx| {
                         let shown = this.is_shown(&key, cx);

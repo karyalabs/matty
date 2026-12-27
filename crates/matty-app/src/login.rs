@@ -196,6 +196,8 @@ pub enum ErrorAt {
     Form,
     Password,
     Token,
+    /// The server's authentication secret.
+    Secret,
 }
 
 /// Everything the card draws besides what the person typed.
@@ -345,6 +347,10 @@ pub struct LoginView {
     login_id: Entity<InputState>,
     password: Entity<InputState>,
     token: Entity<InputState>,
+    /// What a proxy in front of the server may ask for before it lets
+    /// anything through; its field shows when asked for either way.
+    secret: Entity<InputState>,
+    show_secret: bool,
     code: Entity<OtpState>,
     /// The password shows as typed (#2172).
     show_password: bool,
@@ -377,6 +383,7 @@ impl LoginView {
         let login_id = cx.new(|cx| InputState::new(window, cx).placeholder("you@example.com"));
         let password = cx.new(|cx| InputState::new(window, cx).masked(true));
         let token = cx.new(|cx| InputState::new(window, cx).masked(true));
+        let secret = cx.new(|cx| InputState::new(window, cx).masked(true));
         let code = cx.new(|cx| OtpState::new(MFA_CODE_LEN, window, cx));
         let mut subscriptions = Vec::new();
         // The last digit submits, as the code step has nothing else to fill.
@@ -389,6 +396,7 @@ impl LoginView {
         );
         for (state, submit) in [
             (&server, Submit::Server),
+            (&secret, Submit::Server),
             (&login_id, Submit::Password),
             (&password, Submit::Password),
             (&token, Submit::Token),
@@ -404,7 +412,11 @@ impl LoginView {
             ));
         }
         // Typing a new password or token takes back its complaint (#2172).
-        for (field, at) in [(&password, ErrorAt::Password), (&token, ErrorAt::Token)] {
+        for (field, at) in [
+            (&password, ErrorAt::Password),
+            (&token, ErrorAt::Token),
+            (&secret, ErrorAt::Secret),
+        ] {
             subscriptions.push(cx.subscribe_in(
                 field,
                 window,
@@ -430,11 +442,13 @@ impl LoginView {
             },
         ));
         let view = Self {
+            show_secret: model.error_at == ErrorAt::Secret,
             model,
             server,
             login_id,
             password,
             token,
+            secret,
             code,
             show_token: false,
             show_password: false,
@@ -484,7 +498,9 @@ impl LoginView {
             ErrorAt::Form => None,
             ErrorAt::Password => Some(self.password.clone()),
             ErrorAt::Token => Some(self.token.clone()),
+            ErrorAt::Secret => Some(self.secret.clone()),
         };
+        self.show_secret |= model.error_at == ErrorAt::Secret;
         self.model = model;
         if let Some(field) = wrong {
             window.on_next_frame(move |window, cx| {
@@ -497,10 +513,11 @@ impl LoginView {
         if step_changed && self.model.step == LoginStep::Server {
             // Keep credentials for MFA retries, never across server changes.
             // set_value also clears each field's undo history.
-            for field in [&self.login_id, &self.password, &self.token] {
+            for field in [&self.login_id, &self.password, &self.token, &self.secret] {
                 field.set_text("", window, cx);
             }
             self.picked_ldap = false;
+            self.show_secret = false;
         }
         let on_code = matches!(self.model.step, LoginStep::Mfa(_));
         if on_code && (step_changed || (self.model.error.is_some() && !self.model.busy)) {
@@ -613,6 +630,11 @@ impl LoginView {
     /// The URL as typed, for the window to keep across steps.
     pub fn server_url(&self, cx: &App) -> String {
         self.server.read(cx).value().to_string()
+    }
+
+    /// The authentication secret as typed, if any was.
+    pub fn secret(&self, cx: &App) -> Option<String> {
+        Some(self.secret.typed(cx)).filter(|secret| !secret.is_empty())
     }
 
     fn submit(&mut self, submit: Submit, cx: &mut Context<Self>) {
@@ -761,12 +783,43 @@ impl LoginView {
             .child(Field::new("login.server", &self.server).label(t!("login-address")))
             // Keep Continue and Cancel in place for a one-line URL error.
             // Longer errors still wrap and grow with the card.
-            .child(
-                div()
-                    .min_h(theme.text(style::META.line))
-                    .children(self.error_line(cx)),
-            )
+            .when(!self.show_secret, |step| {
+                step.child(
+                    div()
+                        .min_h(theme.text(style::META.line))
+                        .children(self.error_line(cx)),
+                )
+            })
+            .when(self.show_secret, |step| step.children(self.error_line(cx)))
+            .when(self.show_secret, |step| {
+                step.child(
+                    self.with_error(
+                        Field::new("login.secret", &self.secret)
+                            .label(t!("login-secret"))
+                            .description(t!("login-secret-hint")),
+                        ErrorAt::Secret,
+                    ),
+                )
+            })
             .child(self.primary("login.continue", t!("login-continue"), Submit::Server, cx))
+            // Matty asks by itself where the server says it wants one; this
+            // is for the servers that refuse without saying why.
+            .when(!self.show_secret && !cfg!(target_family = "wasm"), |step| {
+                step.child(
+                    div().flex().justify_center().child(
+                        Button::new("login.secret-toggle")
+                            .variant(ButtonVariant::Ghost)
+                            .size(ButtonSize::Sm)
+                            .text_color(theme.colors.muted_foreground)
+                            .on_click(cx.listener(|this, _, window, cx| {
+                                this.show_secret = true;
+                                this.secret.focus_soon(window, cx);
+                                cx.notify();
+                            }))
+                            .label(t!("login-secret-show")),
+                    ),
+                )
+            })
             .when(
                 !crate::settings::get(cx).recent_servers.is_empty(),
                 |step| step.child(self.recent_servers(cx)),
@@ -811,6 +864,10 @@ impl LoginView {
             .disabled(self.model.busy)
             .aria_label(t!("login-connect-to", server = server.name.to_string()))
             .on_click(cx.listener(move |this, _, window, cx| {
+                // A secret typed for another server stays off this one.
+                if normalize_server_url(&this.server_url(cx)).as_ref() != Ok(&url) {
+                    this.secret.set_text("", window, cx);
+                }
                 this.server.set_text(url.clone(), window, cx);
                 this.submit(Submit::Server, cx);
             }))
@@ -1878,6 +1935,45 @@ mod tests {
         );
         assert!(card.shows(&t!("login-forgot-password")));
         assert!(card.shows(&t!("login-sign-up")));
+    }
+
+    #[gpui_kit::test]
+    fn a_server_that_wants_a_secret_is_asked_again_with_it(cx: &mut gpui_kit::TestAppContext) {
+        let mut card = Card::open(cx, LoginModel::default());
+        card.type_text("chat.example.com");
+        assert!(!card.shows("Authentication secret"));
+        card.press("enter");
+        let check = LoginEvent::CheckServer("https://chat.example.com".into());
+        assert_eq!(card.sent(), std::slice::from_ref(&check));
+        assert_eq!(
+            card.view.read_with(&card.cx, |view, cx| view.secret(cx)),
+            None
+        );
+
+        card.set_model(LoginModel {
+            error: Some("It needs a secret.".into()),
+            error_at: ErrorAt::Secret,
+            ..LoginModel::default()
+        });
+        card.cx.update(|window, cx| window.simulate_next_frame(cx));
+        card.redraw();
+        // Its field has focus; typing takes the complaint back.
+        card.type_text("open sesame");
+        assert_eq!(card.error(), None);
+        assert_eq!(
+            card.view.read_with(&card.cx, |view, cx| view.secret(cx)),
+            Some("open sesame".into())
+        );
+        card.press("enter");
+        assert_eq!(card.sent(), [check.clone(), check]);
+
+        // Another server never gets it.
+        card.set_model(at_methods());
+        card.set_model(LoginModel::default());
+        assert_eq!(
+            card.view.read_with(&card.cx, |view, cx| view.secret(cx)),
+            None
+        );
     }
 
     #[gpui_kit::test]

@@ -111,6 +111,17 @@ pub(super) type MenuPlace = (usize, usize, bool, bool, Option<String>);
 pub(super) struct NameField {
     pub(super) input: Option<(Entity<InputState>, Subscription)>,
     pub(super) filled: bool,
+    /// Shows dots for what is typed.
+    pub(super) masked: bool,
+}
+
+impl NameField {
+    pub(super) fn masked() -> Self {
+        Self {
+            masked: true,
+            ..Self::default()
+        }
+    }
 }
 
 /// What the pages keep while Settings is open: the selects drawn, by id,
@@ -133,6 +144,9 @@ pub(super) struct PageSelects {
     /// "Rename {server}", with its name field.
     pub(super) rename_server: DialogHandle,
     pub(super) server_name: NameField,
+    /// The authentication secret of the server in `server_action`.
+    pub(super) server_secret: DialogHandle,
+    pub(super) secret_field: NameField,
     /// Each saved server's ⋯ menu, by its key, with what its items were
     /// built for.
     pub(super) server_menus: HashMap<SharedString, (Entity<MenuState>, MenuPlace)>,
@@ -172,6 +186,8 @@ impl Default for PageSelects {
             server_action: Rc::default(),
             rename_server: DialogHandle::new(false),
             server_name: NameField::default(),
+            server_secret: DialogHandle::new(false),
+            secret_field: NameField::masked(),
             server_menus: HashMap::new(),
             leave_team: DialogHandle::new(false),
             team_action: Rc::default(),

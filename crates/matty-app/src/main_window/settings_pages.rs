@@ -4520,7 +4520,7 @@ impl MainWindow {
             }
         });
         let target = selects.style_target.clone();
-        let rename_style = rename_dialog(
+        let rename_style = field_dialog(
             &mut selects.style_name,
             &selects.rename_style,
             style_name,
@@ -4543,14 +4543,14 @@ impl MainWindow {
         );
         // An empty name goes back to the server's own.
         let chosen = selects.server_action.clone();
-        let rename_server = rename_dialog(
+        let rename_server = field_dialog(
             &mut selects.server_name,
             &selects.rename_server,
             server.clone(),
             Confirm {
                 id: "preferences.rename-server".into(),
                 host: Some("preferences.rename-server.dialog".into()),
-                title: t!("prefs-server-rename-title", server = server),
+                title: t!("prefs-server-rename-title", server = server.clone()),
                 detail: t!("prefs-server-rename-detail"),
                 cancel: t!("prefs-cancel"),
                 action: t!("prefs-server-rename-confirm"),
@@ -4565,6 +4565,17 @@ impl MainWindow {
             window,
             cx,
         );
+        let account = (selects.server_action.get())
+            .and_then(|index| settings::get(cx).servers.get(index).cloned());
+        let server_secret = super::servers::secret_dialog(
+            &mut selects.secret_field,
+            &selects.server_secret,
+            server,
+            account,
+            "preferences.server-secret",
+            window,
+            cx,
+        );
         div()
             .child(clear)
             .child(reset)
@@ -4574,6 +4585,7 @@ impl MainWindow {
             .child(delete_style)
             .child(rename_style)
             .child(rename_server)
+            .child(server_secret)
             .into_any_element()
     }
 }
@@ -4581,7 +4593,7 @@ impl MainWindow {
 /// `confirm` with a field filled with `name` each time it opens; Enter or
 /// its action runs `save` with what the field holds.
 #[allow(clippy::too_many_arguments)]
-fn rename_dialog(
+pub(super) fn field_dialog(
     field: &mut NameField,
     handle: &DialogHandle,
     name: String,
@@ -4592,8 +4604,9 @@ fn rename_dialog(
     cx: &mut Context<MainWindow>,
 ) -> AlertDialog {
     let save = Rc::new(save);
+    let masked = field.masked;
     let (input, _) = field.input.get_or_insert_with(|| {
-        let input = cx.new(|cx| InputState::new(window, cx));
+        let input = cx.new(|cx| InputState::new(window, cx).masked(masked));
         let (save, dialog) = (save.clone(), handle.clone());
         let enter = cx.subscribe_in(&input, window, move |this, input, event, window, cx| {
             if matches!(event, InputEvent::PressEnter { .. }) {
@@ -5628,6 +5641,19 @@ impl MainWindow {
                     rename.open(window, cx);
                 }),
         );
+        #[cfg(not(target_family = "wasm"))]
+        {
+            let secret = selects.server_secret.clone();
+            let asking = selects.server_action.clone();
+            items.push(
+                MenuItem::new("preferences.server.secret", t!("prefs-server-secret"))
+                    .icon(LucideIcon::KeyRound)
+                    .on_click(move |_, window, cx| {
+                        asking.set(Some(index));
+                        secret.open(window, cx);
+                    }),
+            );
+        }
         // Pausing one server's notifications (#1661).
         let pause = |until: Option<i64>| {
             let (main, key) = (cx.entity().downgrade(), key.to_string());
