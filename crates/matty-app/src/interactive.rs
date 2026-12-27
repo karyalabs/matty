@@ -26,7 +26,7 @@ use crate::ui::select::{Select, SelectEvent, SelectItem, SelectState};
 use crate::ui::spinner::Spinner;
 use crate::ui::theme::UiTheme;
 
-pub use matty_sync::ephemeral::{
+pub use matty_model::ephemeral::{
     EPHEMERAL, is_ephemeral, take_ephemeral, with_ephemeral, with_thread_ephemeral,
 };
 
@@ -189,7 +189,7 @@ pub fn people(
 /// user is in, from the sidebar's `sections`, as `(channel id, name)`, by
 /// name.
 pub fn channels<'a>(
-    sections: impl Iterator<Item = &'a matty_sync::SidebarSection>,
+    sections: impl Iterator<Item = &'a matty_model::sidebar::SidebarSection>,
 ) -> Vec<(SharedString, SharedString)> {
     let mut channels: Vec<(SharedString, SharedString)> = Vec::new();
     for channel in sections
@@ -245,7 +245,7 @@ impl Session {
         posts: &mut [crate::channel::Post],
         users: &HashMap<String, User>,
         names: crate::settings::NameFormat,
-        sections: impl Iterator<Item = &'a matty_sync::SidebarSection>,
+        sections: impl Iterator<Item = &'a matty_model::sidebar::SidebarSection>,
     ) {
         let sources: HashSet<MenuSource> = posts
             .iter()

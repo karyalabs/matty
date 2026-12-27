@@ -12,7 +12,8 @@ use matty_api::models::{
     SidebarCategory, Team, User, UserThread,
 };
 use matty_api::ws::{Posted, ThreadReadChanged, WsEvent};
-use matty_store::sidebar::{self, UnreadMode};
+use matty_model::sidebar::UnreadMode;
+use matty_store::sidebar;
 use matty_store::{Store, posts};
 use matty_sync::{ChangeSet, Command};
 

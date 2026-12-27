@@ -1,8 +1,7 @@
 //! Which files can go with a message.
 
 use flutter_rust_bridge::frb;
-
-use matty_sync::file_text;
+use matty_model::file_text;
 
 use crate::api::rows::RichBlock;
 use crate::session::session;

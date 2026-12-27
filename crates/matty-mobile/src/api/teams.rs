@@ -2,7 +2,8 @@
 //! people. What the user may do of it is in `TeamRights`.
 
 use flutter_rust_bridge::frb;
-use matty_sync::{Request, teams};
+use matty_model::teams;
+use matty_sync::Request;
 
 use crate::api::rows::ChannelRow;
 use crate::session::{self, session, with_session};
@@ -176,7 +177,7 @@ pub fn add_to_team(team_id: String, user_ids: Vec<String>) {
 /// between.
 #[frb(sync)]
 pub fn count_addresses(text: String) -> u32 {
-    matty_sync::invites::email_list(&text).len() as u32
+    matty_model::invites::email_list(&text).len() as u32
 }
 
 /// Sends an invite to each address in a list, for the account with the key

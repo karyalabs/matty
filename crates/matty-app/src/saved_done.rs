@@ -9,7 +9,7 @@ use std::rc::Rc;
 
 use gpui_kit::{App, Global};
 use matty_api::models::Preference;
-pub use matty_sync::choices::{MENTION_DONE as MENTION_CATEGORY, SAVED_DONE as CATEGORY};
+pub use matty_model::choices::{MENTION_DONE as MENTION_CATEGORY, SAVED_DONE as CATEGORY};
 
 use crate::people_lists::{Save, names_in, preference};
 

@@ -8,7 +8,8 @@ use crate::events::cache;
 use std::path::Path;
 use std::time::Duration;
 
-use matty_store::sidebar::{self, UnreadMode};
+use matty_model::sidebar::UnreadMode;
+use matty_store::sidebar;
 use matty_store::{Store, posts};
 use matty_sync::{ChangeSet, Command, Connection};
 use serde_json::{Value, json};

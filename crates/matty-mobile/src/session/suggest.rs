@@ -1,11 +1,12 @@
 //! What to suggest for the word being typed, and what to ask before a message
-//! that notifies many people. The rules are `matty_sync::mentions`.
+//! that notifies many people. The rules are `matty_model::mentions`.
 
 use std::collections::HashSet;
 
 use matty_api::models::User;
-use matty_sync::mentions::{self, ASK_ABOVE, CHANNEL_WIDE, PeopleAsk, PersistentAsk, Word};
-use matty_sync::{Command, Request, outgoing};
+use matty_model::mentions::{self, ASK_ABOVE, CHANNEL_WIDE, PeopleAsk, PersistentAsk, Word};
+use matty_model::outgoing;
+use matty_sync::{Command, Request};
 
 use super::{Session, State, lock};
 use crate::api::rows::{CoreEvent, SendPriority};

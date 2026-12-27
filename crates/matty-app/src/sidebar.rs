@@ -12,9 +12,9 @@ use gpui_kit::{
     ParentElement as _, Render, SharedString, StatefulInteractiveElement as _, Styled as _, Window,
     div, px,
 };
+pub use matty_model::choices::ColorTag;
+pub use matty_model::sections::{CategoryKind, Sorting};
 use matty_sync::Command;
-pub use matty_sync::choices::ColorTag;
-pub use matty_sync::sections::{CategoryKind, Sorting};
 
 use crate::menu_commands;
 use crate::style::{

@@ -9,8 +9,8 @@ use std::time::{Duration, SystemTime, UNIX_EPOCH};
 use matty_api::models::{Channel, Post};
 use matty_api::ws::ConnectionState;
 use matty_api::{Client, NewPost, PostsQuery};
+use matty_model::sidebar::SidebarChannel;
 use matty_store::Store;
-use matty_store::sidebar::SidebarChannel;
 use matty_sync::{ChangeSet, Command, Connection, SyncHandle};
 use serde_json::{Value, json};
 

@@ -2,9 +2,9 @@
 
 use std::collections::HashSet;
 
-use matty_store::sidebar::{SidebarChannel, SidebarSection};
+use matty_model::sections::{CategoryKind, MAX_NAME, NameOrder, Sorting};
+use matty_model::sidebar::{SidebarChannel, SidebarSection};
 use matty_sync::Command;
-use matty_sync::sections::{CategoryKind, MAX_NAME, NameOrder, Sorting};
 
 use super::{Session, State, lock};
 use crate::api::rows::ChannelSection;

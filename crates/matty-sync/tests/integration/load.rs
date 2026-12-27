@@ -1,7 +1,8 @@
 //! Signing in, the initial load, and opening a channel.
 
+use matty_model::sidebar::UnreadMode;
 use matty_store::Store;
-use matty_store::sidebar::{self, UnreadMode};
+use matty_store::sidebar;
 use matty_sync::Command;
 
 use crate::common::sign_in;
@@ -38,7 +39,7 @@ async fn the_seeded_account_loads_with_the_servers_counts() {
             let Some(member) = members.iter().find(|m| m.channel_id == channel.id) else {
                 continue;
             };
-            let expected = sidebar::unreads(channel, member, UnreadMode::AllPosts);
+            let expected = matty_model::sidebar::unreads(channel, member, UnreadMode::AllPosts);
             let shown = sections
                 .iter()
                 .flat_map(|s| s.channels.iter())

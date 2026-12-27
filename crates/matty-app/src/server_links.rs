@@ -5,7 +5,7 @@
 //! link to a server Matty has not saved offers to add it.
 
 use crate::deeplink::page_url;
-pub use matty_sync::deeplink::{PageServer, page_server};
+pub use matty_model::deeplink::{PageServer, page_server};
 
 /// The saved server, other than the one shown (`shown`, its index), whose
 /// post, channel or direct message page `url` is: a link in a message that

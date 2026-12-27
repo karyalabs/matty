@@ -28,7 +28,7 @@ What it can't do:
 - **Redo what ran once**: `init`, the constructor of an open view, a listener
   registered at the start.
 - **Patch a crate `matty-demo` uses** (`matty-api`, `matty-store`,
-  `matty-sync`, and `matty-notify` through it). dx 0.7.10 rebuilds every workspace crate that depends on an
+  `matty-sync`, and `matty-model` and `matty-notify` through it). dx 0.7.10 rebuilds every workspace crate that depends on an
   edited one, and fails on those that are no part of the app. Press `r`.
 
 It is for development only: GPUI leaves the feature out of any build without

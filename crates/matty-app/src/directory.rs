@@ -2439,7 +2439,7 @@ impl Render for AddMembersView {
     }
 }
 
-pub use matty_sync::invites::{InviteLink, email_list, invite_link};
+pub use matty_model::invites::{InviteLink, email_list, invite_link};
 
 /// A team the user may join (#745).
 #[derive(Clone, Debug, PartialEq, Eq)]
@@ -2577,7 +2577,7 @@ impl JoinTeamView {
     /// enough for the server.
     fn new_team(&self, cx: &App) -> Option<(SharedString, String)> {
         let display_name = self.create.read(cx).value().trim().to_owned();
-        let name = matty_sync::teams::team_handle(&display_name);
+        let name = matty_model::teams::team_handle(&display_name);
         (name.len() >= 2).then(|| (display_name.into(), name))
     }
 

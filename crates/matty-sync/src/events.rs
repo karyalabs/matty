@@ -67,7 +67,7 @@ pub(crate) fn apply(
             new_post(conn, &post, me, mentions_me, dirty, fetches)?;
             // The user's own posts do not notify, except those an incoming
             // webhook posts under their name, as in the web app.
-            let from_webhook = crate::authors::from_webhook(&post);
+            let from_webhook = matty_model::authors::from_webhook(&post);
             if me.is_some_and(|me| post.user_id == me) && !from_webhook {
                 dirty.direct.push(ChangeSet::Wrote {
                     channel_id: post.channel_id.clone(),

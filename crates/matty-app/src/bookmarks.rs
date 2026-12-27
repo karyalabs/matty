@@ -17,7 +17,7 @@ use gpui_kit::{
     div, prelude::FluentBuilder as _, px,
 };
 use matty_api::models::{BookmarkKind, ChannelBookmark};
-use matty_sync::{MAX_BOOKMARK_NAME as MAX_NAME, bookmark_link};
+use matty_model::bookmarks::{MAX_BOOKMARK_NAME as MAX_NAME, bookmark_link};
 
 use crate::attachments::Upload;
 use crate::confirm::Confirm;
@@ -784,7 +784,7 @@ impl BookmarksBar {
         let mut items = Vec::new();
         if let Some(model) = &self.model {
             if model.can_edit {
-                let full = model.bookmarks.len() >= matty_sync::MAX_BOOKMARKS;
+                let full = model.bookmarks.len() >= matty_model::bookmarks::MAX_BOOKMARKS;
                 items.extend(
                     Self::add_items("bookmarks.more.add", cx)
                         .into_iter()
@@ -933,7 +933,7 @@ impl Render for BookmarksBar {
         let Some(model) = self.model.clone() else {
             return div().id("bookmarks");
         };
-        let full = model.bookmarks.len() >= matty_sync::MAX_BOOKMARKS;
+        let full = model.bookmarks.len() >= matty_model::bookmarks::MAX_BOOKMARKS;
         // Editors drag chips to reorder them; everyone else gets plain chips.
         let chips: Vec<_> = if model.can_edit {
             vec![self.sortable(&model.bookmarks, cx).into_any_element()]

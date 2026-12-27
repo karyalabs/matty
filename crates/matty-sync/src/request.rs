@@ -5,11 +5,12 @@ use std::sync::Arc;
 
 use matty_api::models::{ExecuteCommand, SubmitDialogRequest};
 use matty_api::{ApiError, Client, NewChannel, PostPatch, PostsQuery, SearchQuery};
+use matty_model::integrations::Integrations;
 use tokio::sync::mpsc::UnboundedSender;
 
 use crate::commands::{BROWSE_PAGES, PAGE, PEOPLE_PAGES, pages};
 use crate::load::{Loaded, TEAM_TRIES, retry_wait};
-use crate::{ChangeSet, Command, Integrations};
+use crate::{ChangeSet, Command};
 
 /// How many of a channel's files Channel files lists, newest first.
 const CHANNEL_FILES: u32 = 100;

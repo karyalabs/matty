@@ -4,7 +4,7 @@ use crate::api::suggestions::Suggestion;
 use crate::session::session;
 use flutter_rust_bridge::frb;
 use jiff::civil::Date;
-use matty_sync::search_terms::{self, DatePreset};
+use matty_model::search_terms::{self, DatePreset};
 
 /// Which days a search is about.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]

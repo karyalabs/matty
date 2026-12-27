@@ -98,7 +98,7 @@ pub fn suggestions_for(channel_id: String, root_id: String, before: String) -> S
 /// Puts a suggestion's value in place of the word at the cursor.
 #[frb(sync)]
 pub fn complete(before: String, after: String, value: String) -> Halves {
-    let (before, after) = matty_sync::mentions::complete(&before, &after, &value);
+    let (before, after) = matty_model::mentions::complete(&before, &after, &value);
     Halves { before, after }
 }
 

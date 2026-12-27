@@ -8,9 +8,10 @@ use matty_api::models::{
     Channel, ChannelMember, ChannelStats, Draft, FileInfo, Post, Preference, Status, User,
 };
 use matty_api::ws::ConnectionState;
+use matty_model::integrations::Integrations;
+use matty_model::sidebar::{SidebarChannel, SidebarSection, TeamWithUnreads};
+use matty_model::threads::ThreadSummary;
 use matty_store::outbox::Outgoing;
-use matty_store::posts::ThreadSummary;
-use matty_store::sidebar::{SidebarChannel, SidebarSection, TeamWithUnreads};
 
 /// Posts kept in an open channel's snapshot.
 pub const POSTS_WINDOW: usize = 200;
@@ -766,37 +767,6 @@ pub enum ChangeSet {
         /// The options, in the App's order.
         options: Vec<matty_api::models::AppSelectOption>,
     },
-}
-
-/// A team's integrations as the server sent them.
-#[derive(Clone, Debug, Default, PartialEq)]
-pub struct Integrations {
-    /// The team.
-    pub team_id: String,
-    /// Its incoming webhooks, oldest first.
-    pub hooks: Arc<[matty_api::models::IncomingWebhook]>,
-    /// Its custom slash commands, oldest first.
-    pub commands: Arc<[matty_api::models::CustomCommand]>,
-    /// Its outgoing webhooks, oldest first (#1073).
-    pub outgoing: Arc<[matty_api::models::OutgoingWebhook]>,
-    /// The bot accounts the user may see, disabled ones too (#1075).
-    pub bots: Arc<[matty_api::models::Bot]>,
-    /// The OAuth 2.0 applications the user may manage.
-    pub apps: Arc<[matty_api::models::OAuthApp]>,
-    /// The team's outgoing OAuth connections.
-    pub connections: Arc<[matty_api::models::OutgoingOAuthConnection]>,
-    /// The number of the change it answers, or 0.
-    pub number: u32,
-    /// The id of the webhook or command just made, so its URL or
-    /// token can be shown.
-    pub created: Option<String>,
-    /// A bot token just made, shown once (#1075).
-    pub secret: Option<String>,
-    /// The connection just checked works (#1317).
-    pub validated: bool,
-    /// Why some of the lists did not load, when asking again may help; each
-    /// of those then holds only what a change just made.
-    pub failed: Option<String>,
 }
 
 /// Something a link names that the app cannot find on its own (#85, #103).

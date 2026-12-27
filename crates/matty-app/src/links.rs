@@ -9,7 +9,7 @@ use gpui_kit::{
 };
 use std::sync::Arc;
 
-pub use matty_sync::links::{LinkTarget, Opening, opening, opens_directly, opens_on, route};
+pub use matty_model::links::{LinkTarget, Opening, opening, opens_directly, opens_on, route};
 
 use crate::channel::OpenEditHistory;
 use crate::confirm::Confirm;

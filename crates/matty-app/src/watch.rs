@@ -12,7 +12,8 @@ use std::sync::Arc;
 use matty_api::ServerCapabilities;
 use matty_api::models::{Preference, Status, User};
 use matty_api::ws::ConnectionState as Socket;
-use matty_sync::{ChangeSet, Connection, SidebarSection, SyncHandle, TeamWithUnreads};
+use matty_model::sidebar::{SidebarSection, TeamWithUnreads};
+use matty_sync::{ChangeSet, Connection, SyncHandle};
 
 use crate::live::Arrival;
 use crate::settings::SavedAccount;
@@ -125,7 +126,7 @@ impl ServerWatch {
     /// channels, as the app icon counts them.
     pub fn unreads(&self, count_wide: bool) -> (usize, bool) {
         let sections = self.sections.values().flat_map(|sections| sections.iter());
-        matty_sync::total_unreads(sections, count_wide)
+        matty_model::sidebar::total_unreads(sections, count_wide)
     }
 
     /// Whether each channel in the server's sidebars has unread messages
@@ -309,7 +310,7 @@ fn replay_order(change: &ChangeSet) -> Option<u8> {
 mod tests {
     use super::*;
     use crate::live::tests::{channel as open_channel, section, team};
-    use matty_sync::SidebarChannel;
+    use matty_model::sidebar::SidebarChannel;
 
     fn account() -> SavedAccount {
         SavedAccount {

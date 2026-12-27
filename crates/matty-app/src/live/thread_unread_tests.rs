@@ -3,7 +3,8 @@
 
 use std::sync::Arc;
 
-use matty_sync::{ChangeSet, Command, ThreadSummary};
+use matty_model::threads::ThreadSummary;
+use matty_sync::{ChangeSet, Command};
 
 use super::ChannelUpdate;
 use super::Live;

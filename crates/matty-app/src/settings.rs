@@ -513,7 +513,7 @@ pub fn on_site(host: &str, site: &str) -> bool {
 /// The lowercase host of a web link, without a leading `www.`, which
 /// names the site its previews are muted by.
 pub fn preview_host(url: &str) -> Option<String> {
-    matty_sync::links::web_host(url).filter(|host| !host.is_empty())
+    matty_model::links::web_host(url).filter(|host| !host.is_empty())
 }
 
 impl LinkRule {
@@ -2083,7 +2083,7 @@ const KEEP_FOLLOWED: usize = 200;
 impl Settings {
     /// Notes the people `text` mentions on `account` as the newest (#1892).
     pub fn note_mentions(&mut self, account: &str, text: &str) {
-        for name in matty_sync::acknowledgements::mentioned_usernames(text) {
+        for name in matty_model::acknowledgements::mentioned_usernames(text) {
             if matches!(name.as_str(), "here" | "channel" | "all") {
                 continue;
             }

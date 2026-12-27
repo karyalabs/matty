@@ -16,7 +16,6 @@ pub(crate) use outgoing::{
 
 use gpui_icons::{LucideIcon, lucide};
 use gpui_kit::base::TestSupportExt as _;
-use matty_sync::mentions::{CHANNEL_WIDE, channel_matches, person_match};
 use std::collections::{HashMap, HashSet};
 use std::ops::{Deref, DerefMut};
 use std::rc::Rc;
@@ -30,6 +29,7 @@ use gpui_kit::{
     ParentElement as _, Pixels, Render, SharedString, StatefulInteractiveElement as _, Styled as _,
     Window, div, prelude::FluentBuilder as _, px,
 };
+use matty_model::mentions::{CHANNEL_WIDE, channel_matches, person_match};
 
 use crate::actions::{self, FocusComposer, MarkChannelRead, ReplyToLastMessage};
 use crate::attachments::{PostFile, SendGate, UploadSource};
@@ -156,7 +156,7 @@ impl PostReaction {
 pub(crate) fn banner_colors(color: &str) -> Option<(gpui_kit::Rgba, gpui_kit::Hsla)> {
     let background = crate::mattermost_theme::parse_color(color)?;
     let gpui_kit::Rgba { r, g, b, a } = background;
-    let foreground = if matty_sync::colors::takes_black([r, g, b, a]) {
+    let foreground = if matty_model::colors::takes_black([r, g, b, a]) {
         gpui_kit::black()
     } else {
         gpui_kit::white()
@@ -2165,7 +2165,7 @@ fn my_link_label(url: &str, post: &Post) -> String {
             .map(|(_, label)| label)
     };
     let titled = titled.or_else(labelled);
-    titled.unwrap_or_else(|| matty_sync::choices::link_label(url))
+    titled.unwrap_or_else(|| matty_model::choices::link_label(url))
 }
 
 /// The transcript's list of `rows`: a channel too short to fill the view
@@ -3411,7 +3411,7 @@ pub struct ChannelView {
     /// Checks persistent notifications before an urgent post goes, as the
     /// web app does; `held_send` holds the message meanwhile.
     persistent: DialogHandle,
-    persistent_ask: Option<matty_sync::mentions::PersistentAsk>,
+    persistent_ask: Option<matty_model::mentions::PersistentAsk>,
     /// Confirmations for archiving the channel and making it private.
     archive: DialogHandle,
     convert: DialogHandle,
@@ -10228,7 +10228,7 @@ pub(crate) fn with_mention_lists(
 }
 
 /// The `@` name a composer last asked the server about, and the answer.
-pub(crate) type PeopleAsk = matty_sync::mentions::PeopleAsk<UserProfile>;
+pub(crate) type PeopleAsk = matty_model::mentions::PeopleAsk<UserProfile>;
 
 /// Suggestions for a composer trigger (PLAN §4.3): `@` people from `local`
 /// then the server's matches, plus the group mentions in a channel; `~`

@@ -51,7 +51,7 @@ fn group_messages_named(names: &[&str]) -> ChangeSet {
             "dms",
             names
                 .iter()
-                .map(|name| matty_sync::SidebarChannel {
+                .map(|name| matty_model::sidebar::SidebarChannel {
                     name: (*name).into(),
                     ..channel(name, "G", 0, 0)
                 })

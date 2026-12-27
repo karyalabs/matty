@@ -6,9 +6,10 @@ use std::collections::HashSet;
 use matty_api::InviteOutcome;
 use matty_api::capabilities::ServerCapabilities;
 use matty_api::models::{Team, User};
-use matty_sync::invites::{self, InviteLink, email_list};
-use matty_sync::teams::{normalize_domains, team_handle};
-use matty_sync::{Command, Picture, Request, TeamWithUnreads};
+use matty_model::invites::{self, InviteLink, email_list};
+use matty_model::sidebar::TeamWithUnreads;
+use matty_model::teams::{normalize_domains, team_handle};
+use matty_sync::{Command, Picture, Request};
 
 use super::sections::is_unread;
 use super::{Session, State, lock};

@@ -19,8 +19,8 @@ use gpui_kit::{
     SharedString, Styled as _, Window, div,
 };
 use matty_api::models::Preference;
-use matty_sync::choices;
-pub use matty_sync::choices::{
+use matty_model::choices;
+pub use matty_model::choices::{
     CHANNEL_LINKS as LINKS_CATEGORY, CHANNEL_NOTES as CHANNEL_CATEGORY, HIDDEN,
     HIDDEN_CHANNELS as HIDDEN_CATEGORY, HIDDEN_UNTIL_NEW, NOTE_MAX, OWN_NAME_MAX as ALIAS_MAX,
     OWN_NAMES as ALIAS_CATEGORY, PERSON_NOTES as CATEGORY, SAVED_DUE as DUE_CATEGORY,

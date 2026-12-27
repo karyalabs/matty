@@ -6,7 +6,7 @@
 use gpui_kit::{App, AppContext as _, Context, Entity};
 use jiff::{Timestamp, Zoned, civil::Date, tz::TimeZone};
 use matty_api::models::DialogElement;
-use matty_sync::dialogs::resolve;
+use matty_model::dialogs::resolve;
 
 use super::InteractiveDialogView;
 use crate::settings::ClockFormat;

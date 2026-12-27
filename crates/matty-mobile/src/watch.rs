@@ -7,9 +7,8 @@ use std::thread::JoinHandle;
 use std::time::{Duration, Instant};
 
 use matty_api::ws::ConnectionState;
-use matty_sync::{
-    ChangeSet, Command, Connection, SidebarSection, SyncHandle, TeamWithUnreads, total_unreads,
-};
+use matty_model::sidebar::{SidebarSection, TeamWithUnreads, total_unreads};
+use matty_sync::{ChangeSet, Command, Connection, SyncHandle};
 
 use crate::api::account::Elsewhere;
 use crate::session::{self, Workspace};

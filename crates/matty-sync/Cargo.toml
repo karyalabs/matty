@@ -18,6 +18,7 @@ icu_normalizer.workspace = true
 jiff.workspace = true
 matty-api.workspace = true
 matty-markdown.workspace = true
+matty-model.workspace = true
 matty-notify.workspace = true
 matty-store.workspace = true
 regex.workspace = true

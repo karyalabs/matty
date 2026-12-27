@@ -12,13 +12,12 @@
 use std::collections::{BTreeMap, BTreeSet, HashMap};
 use std::sync::{Arc, Mutex, PoisonError};
 
+use matty_model::sidebar::{TeamWithUnreads, UnreadMode};
 use rusqlite::hooks::{Action, AuthAction, AuthContext, Authorization};
 use rusqlite::{Connection, OptionalExtension as _};
 
 use crate::Result;
-use crate::sidebar::{
-    self, MutedMentions, SidebarAndClosed, TeamCount, TeamWithUnreads, UnreadMode,
-};
+use crate::sidebar::{self, MutedMentions, SidebarAndClosed, TeamCount};
 
 /// Rows written since the last read beyond which reading everything again
 /// is about as cheap as reading them one by one.

@@ -12,7 +12,7 @@ use std::rc::Rc;
 
 use gpui_kit::{App, Global};
 use matty_api::models::Preference;
-pub use matty_sync::choices::{
+pub use matty_model::choices::{
     MENTION_SNOOZE as MENTION_CATEGORY, THREAD_PIN as PIN_CATEGORY, THREAD_SNOOZE as CATEGORY,
 };
 

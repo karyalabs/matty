@@ -13,7 +13,7 @@ use gpui_kit::{
 };
 use matty_api::Gates;
 use matty_api::models::{PostMetadata, PostPriority};
-use matty_sync::acknowledgements::UNDO_WINDOW_MS;
+use matty_model::acknowledgements::UNDO_WINDOW_MS;
 
 use crate::menu_commands;
 use crate::style::{self, TypeStyleExt as _, ghost_icon, glyph, id, metrics, one_line, row};

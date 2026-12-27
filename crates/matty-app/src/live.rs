@@ -21,10 +21,11 @@ use matty_api::models::{
     ScheduledPost, TeamMember, User,
 };
 use matty_api::{AccessToken, ApiError, Client, ProbeError, ServerCapabilities, SignedIn};
-use matty_sync::sections::NameOrder;
+use matty_model::sections::NameOrder;
+use matty_model::sidebar::{SidebarChannel, SidebarSection, TeamWithUnreads};
 use matty_sync::{
     Answered, ChangeSet, Command, CommandError, Connection, ImageSize, Listing, Outgoing, Picture,
-    Request, SidebarChannel, SidebarSection, SyncHandle, TeamWithUnreads, UploadState,
+    Request, SyncHandle, UploadState,
 };
 
 use crate::about::ServerAbout;
@@ -825,7 +826,7 @@ impl Arrival {
                 message: post.message.clone(),
                 preview: notification_preview(&post.message, post.file_ids.len()),
                 system: post.kind.starts_with("system_") && !added(post, me),
-                from_webhook: matty_sync::authors::from_webhook(post),
+                from_webhook: matty_model::authors::from_webhook(post),
                 from_bot: post.props.get("from_bot").is_some_and(truthy),
                 silent: post
                     .props
@@ -850,7 +851,7 @@ impl Arrival {
                 post.kind.as_str(),
                 "system_join_channel" | "system_add_to_channel"
             ) && !added(post, me),
-            auto_reply: post.kind == matty_sync::authors::AUTO_REPLY
+            auto_reply: post.kind == matty_model::authors::AUTO_REPLY
                 || post.props.contains_key(crate::dnd::AUTO_REPLY_PROP)
                 || post.props.get("from_auto_responder").is_some_and(truthy),
         }
@@ -4902,7 +4903,7 @@ impl Live {
                 self.my_groups = groups
                     .iter()
                     .filter(|group| {
-                        mine.contains(&group.id) && matty_sync::groups::is_mentionable(group)
+                        mine.contains(&group.id) && matty_model::groups::is_mentionable(group)
                     })
                     .map(|group| group.name.clone())
                     .collect();
@@ -6470,7 +6471,7 @@ pub async fn sign_in_with_desktop_token(
 /// them failed (#122), and whether the server has answered since the
 /// connection came up.
 type ThreadList = (
-    Arc<[matty_sync::ThreadSummary]>,
+    Arc<[matty_model::threads::ThreadSummary]>,
     Arc<[ServerPost]>,
     bool,
     bool,
@@ -6824,7 +6825,7 @@ pub(crate) mod tests {
         assert_eq!(reset_choice(None, None), None);
     }
     use matty_api::models::Status;
-    use matty_sync::{SidebarChannel, Unreads};
+    use matty_model::sidebar::{SidebarChannel, Unreads};
 
     #[test]
     fn a_notification_previews_plain_text() {
@@ -9024,7 +9025,7 @@ pub(crate) mod tests {
         let mut live = live();
         live.apply(&change::unreads(&["t1"]));
         let root = written("root", "c1", "ada", "Plan?");
-        let summary = |id: &str, unread| matty_sync::ThreadSummary {
+        let summary = |id: &str, unread| matty_model::threads::ThreadSummary {
             id: id.into(),
             channel_id: "c1".into(),
             reply_count: 2,

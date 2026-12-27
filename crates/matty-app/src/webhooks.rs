@@ -5,7 +5,7 @@
 
 use gpui_icons::LucideIcon;
 use gpui_kit::{App, IntoElement, ParentElement as _, SharedString, Styled as _, div};
-use matty_sync::authors;
+use matty_model::authors;
 
 use crate::style::{self, TypeStyleExt as _, id, metrics, muted_icon, row, scaled};
 use crate::t;

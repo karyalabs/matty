@@ -6,8 +6,8 @@ use matty_api::models::{NameFormat, User, display_name_as};
 use matty_api::{
     ApiError, Client, Credentials, ProbeError, PushDevice, ServerCapabilities, SignedIn,
 };
-use matty_sync::deeplink::{DeepLink, PageServer, page_server};
-use matty_sync::links::{self, LinkTarget};
+use matty_model::deeplink::{DeepLink, PageServer, page_server};
+use matty_model::links::{self, LinkTarget};
 use serde::{Deserialize, Serialize};
 
 use crate::api::account::{

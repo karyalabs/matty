@@ -5,10 +5,6 @@
 //! while a search is written: people, channels and days.
 
 use jiff::{Span, civil::Date};
-use matty_api::models::Post;
-use matty_notify::mention::{has_word, without_code};
-use matty_store::{StoreError, posts};
-use rusqlite::Connection;
 
 use crate::mentions;
 
@@ -140,27 +136,11 @@ impl Typed<'_> {
     }
 }
 
-/// Cached posts in `team_id`'s channels and in direct and group messages
-/// that hold any of `terms`, read as the notifications read them, newest
-/// first: Recent mentions offline.
-pub(crate) fn mentioning(
-    conn: &Connection,
-    team_id: &str,
-    terms: &[&str],
-    skip: usize,
-    limit: usize,
-) -> Result<Vec<Post>, StoreError> {
-    posts::find(conn, Some(team_id), skip, limit, |post| {
-        let message = without_code(post.message);
-        terms.iter().any(|term| has_word(&message, term))
-    })
-}
-
 /// `terms` with each `from:` and `in:` (and `-from:`, `-in:`) value in the
 /// form the server matches: no `@`, `#` or `~` in front, a channel name in
 /// lower case, and a person's name swapped for their username when
 /// `username` finds one. Quoted phrases are left as they are.
-pub(crate) fn tidy(terms: &str, username: impl Fn(&str) -> Option<String>) -> String {
+pub fn tidy(terms: &str, username: impl Fn(&str) -> Option<String>) -> String {
     let mut words = Vec::new();
     let mut rest = terms;
     while let Some(start) = rest.find(|c: char| !c.is_whitespace()) {
@@ -198,7 +178,7 @@ fn tidy_word(word: &str, username: &impl Fn(&str) -> Option<String>) -> String {
 /// The username `name` stands for: `None` when it is already someone's
 /// username (or empty), else the username of the one person whose first
 /// name, nickname or username before its first dot is `name`.
-pub(crate) fn username_for(name: &str, people: &[matty_api::models::User]) -> Option<String> {
+pub fn username_for(name: &str, people: &[matty_api::models::User]) -> Option<String> {
     if name.is_empty() || people.iter().any(|p| p.username.eq_ignore_ascii_case(name)) {
         return None;
     }

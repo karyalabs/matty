@@ -112,7 +112,7 @@ pub(crate) fn detail(attribute: &ProfileAttribute) -> Detail {
         ProfileValueKind::Email => Some(format!("mailto:{value}")),
         // Only text unless it is a page.
         ProfileValueKind::Url if value.contains("://") => {
-            matty_sync::links::opens_directly(&value).then(|| value.clone())
+            matty_model::links::opens_directly(&value).then(|| value.clone())
         }
         ProfileValueKind::Url => Some(format!("https://{value}")),
     };

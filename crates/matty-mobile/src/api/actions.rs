@@ -5,7 +5,8 @@ use std::collections::HashMap;
 
 use flutter_rust_bridge::frb;
 use matty_api::models::{ScheduledMetadata, ScheduledPost};
-use matty_sync::{BookmarkCommand, Command, ImageSize, Listing, MAX_BOOKMARK_NAME, Request};
+use matty_model::bookmarks::MAX_BOOKMARK_NAME;
+use matty_sync::{BookmarkCommand, Command, ImageSize, Listing, Request};
 
 use super::rows::{
     AdminNote, BannerSettings, BookmarkProblem, ChannelRow, CoreEvent, EmojiChoice, FlagForm,
@@ -300,7 +301,9 @@ pub fn load_pinned(channel_id: String) {
 pub fn bookmark_problem(name: String, link: Option<String>) -> Option<BookmarkProblem> {
     let name = name.trim();
     match link {
-        Some(link) if matty_sync::bookmark_link(&link).is_none() => Some(BookmarkProblem::Link),
+        Some(link) if matty_model::bookmarks::bookmark_link(&link).is_none() => {
+            Some(BookmarkProblem::Link)
+        }
         None if name.is_empty() => Some(BookmarkProblem::NoName),
         _ if name.chars().count() > MAX_BOOKMARK_NAME => Some(BookmarkProblem::LongName),
         _ => None,
@@ -319,7 +322,7 @@ pub fn save_bookmark(
     link: String,
     emoji: String,
 ) -> bool {
-    let link_url = matty_sync::bookmark_link(&link).unwrap_or_default();
+    let link_url = matty_model::bookmarks::bookmark_link(&link).unwrap_or_default();
     let display_name = match name.trim() {
         // As the web app names it.
         "" => url::Url::parse(&link_url)
@@ -597,7 +600,7 @@ pub fn forward_message(
     let Some(session) = session::session_of(&account) else {
         return false;
     };
-    let message = matty_sync::forward::message(&comment, &session.link_to(&post_id));
+    let message = matty_model::forward::message(&comment, &session.link_to(&post_id));
     send_message(
         account,
         channel_id,

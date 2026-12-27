@@ -9,9 +9,9 @@ use jiff::Timestamp;
 use jiff::tz::TimeZone;
 pub use matty_api::models::display_name_as;
 use matty_api::models::{Post as ApiPost, User};
+use matty_model::acknowledgements::not_acknowledged;
+use matty_model::authors::{self, AUTO_REPLY, AiGenerated, webhook_name};
 use matty_notify::MentionKeys;
-use matty_sync::acknowledgements::not_acknowledged;
-use matty_sync::authors::{self, AUTO_REPLY, AiGenerated, webhook_name};
 
 use crate::attachments::PostFile;
 use crate::channel::{
@@ -113,7 +113,7 @@ pub fn channel_model(
         }
         let stamp = when(post.create_at, viewer.zone, today);
         let day = stamp.1.clone();
-        if !viewer.join_leave && matty_sync::joins::is_others(post, viewer.user_id) {
+        if !viewer.join_leave && matty_model::joins::is_others(post, viewer.user_id) {
             continue;
         }
         if let Some(entry) = Activity::of(post, users, viewer) {
@@ -745,7 +745,7 @@ fn follow_message(post: &ApiPost, viewer: &Viewer<'_>, ephemeral: bool) -> Optio
 /// A followed thread as the Threads view lists it (#124): its root post,
 /// and a summary of its replies from the server's thread record.
 pub fn thread_row(
-    thread: &matty_sync::ThreadSummary,
+    thread: &matty_model::threads::ThreadSummary,
     root: &ApiPost,
     channel_name: SharedString,
     users: &HashMap<String, User>,
@@ -1530,7 +1530,7 @@ mod tests {
     #[test]
     fn a_thread_row_leads_with_the_roots_author() {
         let zone = TimeZone::UTC;
-        let thread = matty_sync::ThreadSummary {
+        let thread = matty_model::threads::ThreadSummary {
             id: "root".into(),
             channel_id: "c1".into(),
             reply_count: 3,

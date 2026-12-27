@@ -8,13 +8,13 @@ use gpui_kit::{
     AnyElement, App, Context, Div, InteractiveElement as _, IntoElement, ParentElement as _,
     SharedString, Stateful, StatefulInteractiveElement as _, Styled as _, Window, div,
 };
-use matty_sync::mentions::{
+use matty_model::mentions::{
     ASK_ABOVE, PersistentAsk, group_named, groups_to_ask_about, mentioned_handles,
     mentions_channel_wide, persistent_ask,
 };
-use matty_sync::outgoing::REPEAT_WINDOW_MS;
+use matty_model::outgoing::REPEAT_WINDOW_MS;
 
-pub(crate) use matty_sync::outgoing::{
+pub(crate) use matty_model::outgoing::{
     fix_mention, mentions_attachment, mentions_secret, mistyped_mention,
 };
 

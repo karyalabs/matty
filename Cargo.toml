@@ -85,6 +85,7 @@ objc2-foundation = { version = "0.3", default-features = false, features = ["std
 objc2-user-notifications = { version = "0.3", default-features = false, features = ["std", "bitflags", "block2", "UNNotification", "UNNotificationContent", "UNNotificationRequest", "UNNotificationResponse", "UNNotificationSound", "UNNotificationTrigger", "UNUserNotificationCenter"] }
 
 matty-api = { path = "crates/matty-api" }
+matty-model = { path = "crates/matty-model" }
 matty-store = { path = "crates/matty-store" }
 matty-sync = { path = "crates/matty-sync" }
 matty-markdown = { path = "crates/matty-markdown" }
@@ -248,12 +249,13 @@ gpuicn = { opt-level = "s" }
 # The largest crate, and everything waits for it: 16 units build in a third
 # of the time on 4 cores.
 matty-app = { codegen-units = 16 }
-# Matty's own crates that no frame runs through (sync, the API client,
+# Matty's own crates that no frame runs through (sync, the API client, the rules,
 # the store, Markdown parsing, notification rules, updates)
 # are built for size, keeping the download under Cloudflare's 25 MiB
 # file limit as features land (#1846).
 matty-sync = { opt-level = "z" }
 matty-api = { opt-level = "z" }
+matty-model = { opt-level = "z" }
 matty-store = { opt-level = "z" }
 matty-markdown = { opt-level = "z" }
 matty-notify = { opt-level = "z" }

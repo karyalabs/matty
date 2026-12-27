@@ -16,8 +16,9 @@
 use std::collections::{HashMap, HashSet};
 
 use matty_api::models::{Post, User};
+use matty_model::sidebar::UnreadMode;
 use matty_notify::MentionKeys;
-use matty_store::sidebar::{MutedMentions, UnreadMode};
+use matty_store::sidebar::MutedMentions;
 use matty_store::{StoreError, posts};
 use rusqlite::Connection;
 

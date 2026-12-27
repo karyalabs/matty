@@ -12,7 +12,7 @@ use crate::live::tests::{change, written};
 /// The thread "root" in `general`, with `unread` replies the user has not
 /// read, as sync lists it.
 fn threads(unread: i64) -> ChangeSet {
-    let summary = |id: &str, unread| matty_sync::ThreadSummary {
+    let summary = |id: &str, unread| matty_model::threads::ThreadSummary {
         id: id.into(),
         channel_id: "general".into(),
         reply_count: 4,

@@ -12,9 +12,9 @@ use gpui_kit::{
     InteractiveElement as _, IntoElement as _, ParentElement as _, SharedString,
     StatefulInteractiveElement as _, Styled as _, Window, div,
 };
+use matty_model::attachments::{Refusal, admit};
 
-pub use matty_sync::attachments::{DEFAULT_MAX_FILE_SIZE, MAX_FILE_COUNT, format_size};
-use matty_sync::attachments::{Refusal, admit};
+pub use matty_model::attachments::{DEFAULT_MAX_FILE_SIZE, MAX_FILE_COUNT, format_size};
 
 use crate::decoded_images::{self, Fit};
 use crate::style::{self, TypeStyleExt as _, col, glyph, id, muted_icon};

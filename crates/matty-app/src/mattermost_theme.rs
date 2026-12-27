@@ -388,9 +388,9 @@ fn css_color(color: Rgba) -> String {
     }
 }
 
-/// A CSS color as Mattermost themes write them; see [`matty_sync::colors`].
+/// A CSS color as Mattermost themes write them; see [`matty_model::colors`].
 pub fn parse_color(value: &str) -> Option<Rgba> {
-    let [r, g, b, a] = matty_sync::colors::parse(value)?;
+    let [r, g, b, a] = matty_model::colors::parse(value)?;
     Some(Rgba { r, g, b, a })
 }
 

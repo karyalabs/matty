@@ -145,7 +145,7 @@ pub fn suggest(
     let frequent = frequent.iter().map(SharedString::as_ref);
     let known = |name: &&str| lookup(name).is_some() || custom.iter().any(|known| known == name);
     let entries = &catalog().entries;
-    matty_sync::mentions::matching_emoji(
+    matty_model::mentions::matching_emoji(
         query,
         limit,
         frequent.filter(known),

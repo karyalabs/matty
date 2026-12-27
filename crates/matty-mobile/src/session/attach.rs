@@ -1,6 +1,6 @@
-//! Which files can go with a message. The rules are `matty_sync::attachments`.
+//! Which files can go with a message. The rules are `matty_model::attachments`.
 
-use matty_sync::attachments::{MAX_FILE_COUNT, Refusal, admit, format_size};
+use matty_model::attachments::{MAX_FILE_COUNT, Refusal, admit, format_size};
 
 use super::{Session, lock};
 use crate::api::attachments::{Admitted, FileLimits, NewFile};

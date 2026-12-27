@@ -26,6 +26,8 @@
   component in Matty. The phone app (`apps/mobile`, Flutter) has its own
   widgets; every decision over Mattermost data stays in Rust, and generated
   code is never edited (`docs/mobile.md`).
+- A rule or model that both apps need goes in `crates/matty-model`, which has
+  no GPUI, database or network. The apps only turn its answers into views.
 - A change to the main window's chrome, focus or keymap is tested the way it
   is used (pointer moved and clicked, keys pressed with focus where a user
   has it, never only by dispatching the action), and the five minute walk in

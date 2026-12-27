@@ -17,7 +17,7 @@ use crate::ui::{
     theme::UiTheme,
 };
 
-pub use matty_sync::sections::MAX_NAME;
+pub use matty_model::sections::MAX_NAME;
 
 /// What the user confirmed.
 #[derive(Clone, Debug, PartialEq, Eq)]

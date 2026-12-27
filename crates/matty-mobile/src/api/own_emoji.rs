@@ -5,8 +5,8 @@ use super::rows::OwnEmoji;
 use crate::session::{self, session};
 use crate::text;
 use flutter_rust_bridge::frb;
+use matty_model::own_emoji::{self as rules, NameProblem, PictureProblem};
 use matty_sync::Request;
-use matty_sync::own_emoji::{self as rules, NameProblem, PictureProblem};
 
 /// All of them, A to Z.
 #[frb(sync)]

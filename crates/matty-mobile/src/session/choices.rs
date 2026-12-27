@@ -7,12 +7,13 @@ use std::collections::{HashMap, HashSet};
 use std::time::Duration;
 
 use matty_api::models::{Post, Preference};
-use matty_sync::choices::{
+use matty_model::choices::{
     self, CHANNEL_LINKS, CHANNEL_NOTES, HIDDEN_CHANNELS, HIDDEN_PEOPLE, MENTION_DONE,
     MENTION_SNOOZE, MUTE_UNTIL, OWN_NAMES, PERSON_NOTES, SAVED_DONE, SAVED_DUE, SAVED_NOTES, TAGS,
     THREAD_PIN, THREAD_SNOOZE, holds_word,
 };
-use matty_sync::{Command, Request, replies};
+use matty_model::replies;
+use matty_sync::{Command, Request};
 
 use super::{Session, State, lock, text, with_session};
 use crate::api::choices::{Aside, HideUntil, Noted, OwnLink, Reply};
@@ -188,7 +189,7 @@ impl OwnLink {
         Self {
             channel_id: channel_id.to_owned(),
             disguise: text::disguise(&name, &url),
-            host: matty_sync::links::web_host(&url).unwrap_or_else(|| url.clone()),
+            host: matty_model::links::web_host(&url).unwrap_or_else(|| url.clone()),
             name: if name.is_empty() {
                 choices::link_label(&url)
             } else {

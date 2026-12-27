@@ -7,6 +7,7 @@
 use std::collections::{HashMap, HashSet};
 
 use matty_api::models::{Draft, FileInfo, Post, PostMetadata, Reaction, UserThread};
+use matty_model::threads::ThreadSummary;
 use rusqlite::{Connection, OptionalExtension as _, Row, params};
 
 use crate::{Result, json};
@@ -870,27 +871,6 @@ pub fn delete_draft(conn: &Connection, channel_id: &str, root_id: &str) -> Resul
     conn.prepare_cached("DELETE FROM drafts WHERE channel_id = ?1 AND root_id = ?2")?
         .execute([channel_id, root_id])?;
     Ok(())
-}
-
-/// A followed thread as the Threads view lists it.
-#[derive(Clone, Debug, PartialEq, Eq)]
-pub struct ThreadSummary {
-    /// The root post's id.
-    pub id: String,
-    /// The root post's channel.
-    pub channel_id: String,
-    /// Replies in the thread.
-    pub reply_count: i64,
-    /// When the last reply arrived.
-    pub last_reply_at: i64,
-    /// When the user last read it.
-    pub last_viewed_at: i64,
-    /// Replies since then.
-    pub unread_replies: i64,
-    /// Mentions of the user in them.
-    pub unread_mentions: i64,
-    /// Ids of people who replied.
-    pub participants: Vec<String>,
 }
 
 /// Inserts or replaces followed threads from `users/{id}/teams/{team}/threads`

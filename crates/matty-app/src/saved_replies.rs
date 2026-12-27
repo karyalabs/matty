@@ -17,8 +17,8 @@ use gpui_kit::{
     SharedString, Window, div, prelude::FluentBuilder as _,
 };
 use matty_api::models::Preference;
-use matty_sync::replies;
-pub use matty_sync::replies::{CATEGORY, MAX_CHARS, encode};
+use matty_model::replies;
+pub use matty_model::replies::{CATEGORY, MAX_CHARS, encode};
 
 use crate::fields::{TextEntity as _, focus_once};
 use crate::menu_commands::act_in;

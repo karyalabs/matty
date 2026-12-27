@@ -8,6 +8,7 @@ use gpui_kit::{
     AppContext as _, Context, Entity, EventEmitter, IntoElement, ParentElement as _, Render,
     SharedString, Styled as _, Window, div, prelude::FluentBuilder as _,
 };
+use matty_model::file_text::renamed;
 
 use crate::fields::{TextEntity as _, focus_once, save_on_enter};
 use crate::style::{TypeStyleExt as _, actions_row, cancel, col, outline_sm, primary, row};
@@ -17,7 +18,6 @@ use crate::ui::{
     input::{Input, InputState},
     theme::UiTheme,
 };
-use matty_sync::file_text::renamed;
 
 /// The name the user gave the tray file `id`.
 #[derive(Clone, Debug, PartialEq, Eq)]

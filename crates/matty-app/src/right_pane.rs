@@ -17,8 +17,7 @@ use gpui_kit::{
     InteractiveElement as _, IntoElement, ParentElement as _, Render, SharedString,
     StatefulInteractiveElement as _, Styled as _, Window, div, prelude::FluentBuilder as _, px,
 };
-
-use matty_sync::search_terms::{self, DatePreset, Naming, with_date};
+use matty_model::search_terms::{self, DatePreset, Naming, with_date};
 
 use crate::actions::{self, CloseRightPane};
 use crate::attachments::SendGate;
@@ -7972,7 +7971,7 @@ fn without_muted(
 /// A mention list name from a channel's name (#1751): lowercase
 /// letters, digits and dashes, as Settings takes them.
 fn list_name(channel: &str) -> String {
-    let mut name = matty_sync::groups::handle_for(&channel.replace(['.', '_'], "-"));
+    let mut name = matty_model::groups::handle_for(&channel.replace(['.', '_'], "-"));
     name.truncate(22);
     match name.trim_end_matches('-') {
         "" => "people".to_string(), // i18n-ignore

@@ -3,8 +3,8 @@
 use std::collections::{HashMap, HashSet};
 
 use matty_api::models::{Group, User};
-use matty_sync::groups::{HandleProblem, MAX_NAME, handle_problem, is_mentionable, is_restorable};
-use matty_sync::mentions::group_named;
+use matty_model::groups::{HandleProblem, MAX_NAME, handle_problem, is_mentionable, is_restorable};
+use matty_model::mentions::group_named;
 use matty_sync::{GroupChange, Request};
 
 use super::{Session, State, lock};

@@ -4,8 +4,8 @@ use std::collections::HashMap;
 use std::sync::OnceLock;
 
 use matty_markdown::{Block, ImageDimensions, Inline};
+use matty_model::links::{self, Mismatch};
 use matty_notify::MentionKeys;
-use matty_sync::links::{self, Mismatch};
 
 use crate::api::rows::{Disguise, EmojiChoice, ImageTile, RichBlock, Span, WrittenPicture};
 

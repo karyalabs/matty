@@ -7,11 +7,12 @@ use matty_api::ServerCapabilities;
 use matty_api::models::{
     Bot, CustomCommand, IncomingWebhook, OAuthApp, OutgoingOAuthConnection, OutgoingWebhook,
 };
-use matty_store::sidebar::SidebarChannel;
-use matty_sync::integrations::{
+use matty_model::integrations::Integrations;
+use matty_model::integrations::{
     MAX_TRIGGER, TriggerProblem, is_callable, offer, split_list, trigger_problem,
 };
-use matty_sync::{CommandError, IntegrationChange, Integrations, Request};
+use matty_model::sidebar::SidebarChannel;
+use matty_sync::{CommandError, IntegrationChange, Request};
 
 use super::{Session, State, lock};
 use crate::api::hooks::{IntegrationKind, IntegrationList, IntegrationMade, IntegrationRow};

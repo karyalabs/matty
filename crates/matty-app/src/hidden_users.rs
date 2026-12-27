@@ -16,8 +16,8 @@ use std::rc::Rc;
 
 use gpui_kit::{App, Global};
 use matty_api::models::Preference;
-use matty_sync::choices::holds_word;
-pub use matty_sync::choices::{
+use matty_model::choices::holds_word;
+pub use matty_model::choices::{
     HIDDEN_PEOPLE as CATEGORY, MUTED_WORDS as WORDS_CATEGORY, WORDS_MAX,
     muted_words as words_from_preferences, parse_words, words_preference,
 };

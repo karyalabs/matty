@@ -65,7 +65,7 @@ pub fn take_ephemeral(ephemeral: &mut Vec<Post>, post: &Post) -> bool {
         let mut post = post.clone();
         // The server does not always stamp one; it shows now.
         if post.create_at == 0 {
-            post.create_at = matty_store::posts::now_ms();
+            post.create_at = jiff::Timestamp::now().as_millisecond();
         }
         ephemeral.push(post);
         return true;

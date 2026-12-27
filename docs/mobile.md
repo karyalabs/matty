@@ -64,6 +64,7 @@ crates/matty-mobile/src/frb_generated.rs   generated Rust: never edit it
 crates/matty-mobile/src/api                what Dart can see: rows and actions
 crates/matty-mobile/src                    turns the engine's changes into rows
         |
+matty-model    the rules, such as what a link opens; also under the desktop app
 matty-sync, matty-store, matty-api, matty-markdown    the core, also under the desktop app
 ```
 
@@ -189,7 +190,7 @@ was shared over the channel `matty/share`, once someone is signed in.
 - The copies stay in `shared/` in the cache until the next start.
 - What is shared is for the server the place was picked on. When another opens
   meanwhile, it stops and says so.
-- `admit` in `crates/matty-sync/src/attachments.rs` decides which files fit,
+- `admit` in `crates/matty-model/src/attachments.rs` decides which files fit,
   for the desktop app as well.
 
 The app group is `group.` and the app's identifier, and the extension's
@@ -252,7 +253,7 @@ check`: the generated code is up to date, formatting and `flutter analyze`.
 The phone app has no tests of its own for now (Arya's decision, 25 December
 2026). They come back together once the app is in good shape, so do not add any
 before that: try a change on the simulator instead. Rules it shares with the
-desktop are tested in the crates they live in, such as `matty-sync`.
+desktop are in `matty-model` and tested there.
 
 After a merge the same workflow builds both apps, each on a machine of its own:
 `scripts/mobile build android` on Linux and `scripts/mobile build iphone` on a

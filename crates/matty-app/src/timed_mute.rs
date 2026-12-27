@@ -1,7 +1,7 @@
 //! Muting a channel for a while: for an hour, for eight hours or until
 //! tomorrow morning, as Slack and Teams offer. Mattermost mutes until
 //! unmuted, so the end is kept as the user's own preference (category
-//! [`MUTE_UNTIL`](matty_sync::choices::MUTE_UNTIL), the channel id as name, Unix milliseconds as value) that
+//! [`MUTE_UNTIL`](matty_model::choices::MUTE_UNTIL), the channel id as name, Unix milliseconds as value) that
 //! syncs to their other Matty windows and devices; whichever Matty runs
 //! when it passes unmutes the channel.
 
@@ -10,7 +10,7 @@ use std::collections::HashMap;
 use gpui_kit::{App, Global, SharedString};
 use jiff::Zoned;
 use matty_api::models::Preference;
-pub use matty_sync::choices::mute_until as preference;
+pub use matty_model::choices::mute_until as preference;
 
 use crate::nudges::After;
 use crate::settings::ClockFormat;
@@ -64,7 +64,7 @@ impl MuteFor {
 
 /// Each channel's mute end, from the user's preferences.
 pub fn expiries(preferences: &[Preference]) -> HashMap<SharedString, i64> {
-    let ends = matty_sync::choices::mute_ends(preferences).into_iter();
+    let ends = matty_model::choices::mute_ends(preferences).into_iter();
     ends.map(|(channel, until)| (channel.into(), until))
         .collect()
 }

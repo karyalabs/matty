@@ -30,20 +30,20 @@ use matty_api::models::{
 use matty_api::ws::ConnectionState;
 use matty_api::{Client, ProfilePatch};
 use matty_markdown::ImageDimensions;
-use matty_notify::mention::{add_keywords, keywords, remove_keyword};
-use matty_notify::{KeywordList, Level, MentionKeys};
-use matty_store::posts::ThreadSummary;
-use matty_store::sidebar::{SidebarChannel, SidebarSection};
-use matty_sync::acknowledgements::{UNDO_WINDOW_MS, acknowledged, not_acknowledged};
-use matty_sync::authors::{
+use matty_model::acknowledgements::{UNDO_WINDOW_MS, acknowledged, not_acknowledged};
+use matty_model::authors::{
     AUTO_REPLY, AiGenerated, ai_generated, from_webhook, webhook_icon, webhook_name,
 };
-use matty_sync::colors;
-use matty_sync::ephemeral::{is_ephemeral, take_ephemeral, with_ephemeral, with_thread_ephemeral};
-use matty_sync::links::{self, LinkTarget, Opening};
-use matty_sync::meetings;
-use matty_sync::sections::NameOrder;
-use matty_sync::slash::{self, Builtin, Line, Local, Slash};
+use matty_model::colors;
+use matty_model::ephemeral::{is_ephemeral, take_ephemeral, with_ephemeral, with_thread_ephemeral};
+use matty_model::links::{self, LinkTarget, Opening};
+use matty_model::meetings;
+use matty_model::sections::NameOrder;
+use matty_model::sidebar::{SidebarChannel, SidebarSection};
+use matty_model::slash::{self, Builtin, Line, Local, Slash};
+use matty_model::threads::ThreadSummary;
+use matty_notify::mention::{add_keywords, keywords, remove_keyword};
+use matty_notify::{KeywordList, Level, MentionKeys};
 use matty_sync::{
     ChangeSet, Command, CommandError, Connection, DownloadState, LinkAnswer, LinkQuery, Listing,
     Picture, Request, SyncHandle, UploadState,
@@ -445,7 +445,7 @@ fn open(
             failed: HashMap::new(),
             edit_limit: None,
             most_reactions: u64::MAX,
-            max_file_size: matty_sync::attachments::DEFAULT_MAX_FILE_SIZE,
+            max_file_size: matty_model::attachments::DEFAULT_MAX_FILE_SIZE,
             is_admin: false,
             avatars_asked: HashMap::new(),
             team_icons: HashMap::new(),
@@ -1150,7 +1150,7 @@ impl Session {
             return;
         };
         let channel_id = post.channel_id.clone();
-        let user_ids = matty_sync::mentions::not_in_channel(post);
+        let user_ids = matty_model::mentions::not_in_channel(post);
         drop(state);
         self.add_members(channel_id, user_ids);
     }
@@ -2715,7 +2715,7 @@ impl State {
                     ref command,
                     ref outcome,
                 } => {
-                    if let Some(post) = slash::ephemeral(ran)
+                    if let Some(post) = matty_sync::slash::ephemeral(ran)
                         && take_ephemeral(&mut self.interactive.private, &post)
                     {
                         channels.insert(channel_id.clone());
@@ -3164,7 +3164,7 @@ impl State {
                 let shown: Vec<&Post> = posts
                     .iter()
                     .filter(|post| !threads || post.root_id.is_empty() || is_ephemeral(post))
-                    .filter(|post| joins || !matty_sync::joins::is_others(post, &self.me.id))
+                    .filter(|post| joins || !matty_model::joins::is_others(post, &self.me.id))
                     .collect();
                 self.fill(&id, posts, &shown);
                 let mut rows = self.rows(shown.iter().copied(), read_until);
@@ -4238,7 +4238,7 @@ impl State {
             return Bookmarks::default();
         };
         Bookmarks {
-            can_add: list.len() < matty_sync::MAX_BOOKMARKS && may("add"),
+            can_add: list.len() < matty_model::bookmarks::MAX_BOOKMARKS && may("add"),
             can_edit: may("edit"),
             can_delete: may("delete"),
             can_move: may("order"),
@@ -4490,7 +4490,7 @@ impl State {
                     .then(|| self.choices.hides(post))
                     .flatten(),
                 to_add: if private && may_add {
-                    matty_sync::mentions::not_in_channel(post)
+                    matty_model::mentions::not_in_channel(post)
                 } else {
                     Vec::new()
                 },

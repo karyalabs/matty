@@ -5,7 +5,7 @@ use std::sync::Arc;
 
 use jiff::{Span, civil::Date};
 use matty_api::models::{FileInfo, Post, User};
-use matty_sync::search_terms::{Naming, Typed, typed};
+use matty_model::search_terms::{Naming, Typed, typed};
 use matty_sync::{Answered, Command};
 
 use super::{Session, State, lock};

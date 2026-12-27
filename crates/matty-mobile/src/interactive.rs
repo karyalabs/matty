@@ -11,7 +11,7 @@ use matty_api::models::{
     Dialog, DialogElement, OpenDialogRequest, Post, PostAction, PostActionOption,
     SubmitDialogResponse,
 };
-use matty_sync::dialogs::{self, FieldValue};
+use matty_model::dialogs::{self, FieldValue};
 use matty_sync::{APP_DIALOG_URL, APP_LOOKUP_SOURCE, AppCommand, Command, Request};
 use serde_json::Value;
 

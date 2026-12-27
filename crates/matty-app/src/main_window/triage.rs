@@ -364,7 +364,7 @@ mod tests {
     #[gpui_kit::test]
     fn the_walk_passes_a_team_with_only_hidden_unreads(cx: &mut gpui_kit::TestAppContext) {
         use crate::live::tests::{change, channel, section, team};
-        let unread = |id: &str| matty_sync::TeamWithUnreads {
+        let unread = |id: &str| matty_model::sidebar::TeamWithUnreads {
             has_unreads: true,
             ..team(id)
         };

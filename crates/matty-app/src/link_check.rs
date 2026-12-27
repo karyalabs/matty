@@ -5,7 +5,7 @@
 
 use gpui_kit::{App, Context, SharedString, Window};
 
-pub use matty_sync::links::Mismatch;
+pub use matty_model::links::Mismatch;
 
 use crate::confirm::Confirm;
 use crate::t;
@@ -17,7 +17,7 @@ pub fn mismatch(body: &str, url: &str) -> Option<Mismatch> {
     matty_markdown::link_labels(&matty_markdown::parse(body))
         .into_iter()
         .filter(|(link, _)| link == url)
-        .find_map(|(_, label)| matty_sync::links::mismatch(&label, url))
+        .find_map(|(_, label)| matty_model::links::mismatch(&label, url))
 }
 
 /// The question, held until answered, for a view that shows messages.

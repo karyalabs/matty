@@ -4,12 +4,13 @@ use std::cell::RefCell;
 use std::path::{Path, PathBuf};
 use std::time::Duration;
 
+use matty_model::sidebar::{TeamWithUnreads, UnreadMode};
 use rusqlite::config::DbConfig;
 use rusqlite::{Connection, Transaction, TransactionBehavior};
 
 use crate::Result;
 use crate::migrations::{LATEST_VERSION, migrate_to};
-use crate::sidebar::{MutedMentions, SidebarAndClosed, TeamWithUnreads, UnreadMode};
+use crate::sidebar::{MutedMentions, SidebarAndClosed};
 use crate::sidebar_cache::SidebarCache;
 
 /// How long a connection waits for another's write lock before failing.

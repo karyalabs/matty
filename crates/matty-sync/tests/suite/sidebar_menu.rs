@@ -7,7 +7,7 @@ use crate::common::{
 };
 use matty_api::models::{Post, Preference};
 use matty_api::ws::{Posted, WsEvent};
-use matty_store::sidebar::SidebarSection;
+use matty_model::sidebar::SidebarSection;
 use matty_sync::{ChangeSet, Command, Request};
 use serde_json::{Value, json};
 use wiremock::MockServer;

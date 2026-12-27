@@ -7,7 +7,7 @@
 //! opens it through [`crate::links::route`] like a link in a message (#84).
 //! Anything else is logged and ignored, never an error the person sees.
 
-pub use matty_sync::deeplink::{DeepLink, page_url};
+pub use matty_model::deeplink::{DeepLink, page_url};
 
 /// `link` with its query dropped, for the log: the query carries tokens.
 pub fn redacted(link: &str) -> String {

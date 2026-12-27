@@ -515,6 +515,7 @@ Set by [DESIGN.md](DESIGN.md), which replaced the first proposal here.
 matty/
   crates/
     matty-api      REST v4 + WebSocket client, typed models (no GPUI)
+    matty-model    Models and rules every app shares: sidebar, links, mentions, slash commands (no GPUI, no database)
     matty-store    SQLite cache, migrations, queries (no GPUI)
     matty-sync     Sync engine: merges REST + WS into the store, emits change events (no GPUI)
     matty-markdown Mattermost Markdown flavor → AST used by the view (no GPUI)

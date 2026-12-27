@@ -6,7 +6,7 @@ use gpui_kit::{
     SharedString, Window,
 };
 
-pub use matty_sync::forward::message;
+pub use matty_model::forward::message;
 
 use crate::fields::{TextEntity as _, focus_once, save_on_enter};
 use crate::style::{actions_row, cancel, col, primary};

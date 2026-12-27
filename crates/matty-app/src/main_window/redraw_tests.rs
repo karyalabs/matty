@@ -10,8 +10,8 @@ use gpui_kit::{
     ScrollEvent, TestAppContext, VisualTestContext, point, px, size,
 };
 use matty_api::models::{Channel, ChannelMember, Post, Reaction, User};
-use matty_store::posts::ThreadSummary;
-use matty_store::sidebar::SidebarChannel;
+use matty_model::sidebar::SidebarChannel;
+use matty_model::threads::ThreadSummary;
 use matty_sync::{Arrived, ChangeSet, Connection};
 
 use super::MainWindow;

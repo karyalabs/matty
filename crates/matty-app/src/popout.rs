@@ -1897,7 +1897,7 @@ mod tests {
         (window, cx)
     }
 
-    fn sidebar(channel: matty_sync::SidebarChannel, favorite: bool) -> ChangeSet {
+    fn sidebar(channel: matty_model::sidebar::SidebarChannel, favorite: bool) -> ChangeSet {
         use crate::live::tests::{change, section};
         let mut favorites = section("fav", Vec::new());
         favorites.kind = "favorites".into();

@@ -7,8 +7,9 @@
 
 use std::path::PathBuf;
 
+use matty_model::sidebar::UnreadMode;
 use matty_store::posts::{self, Window};
-use matty_store::sidebar::{self, UnreadMode};
+use matty_store::sidebar;
 use matty_store::{LATEST_VERSION, Store, schema_version};
 
 use super::count;

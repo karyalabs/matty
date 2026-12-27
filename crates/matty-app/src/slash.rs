@@ -14,15 +14,16 @@
 //! message through the interactive session (#211), a dialog through
 //! `open_dialog`, and a `goto_location` opens like a link in a message.
 //!
-//! The rules are in [`matty_sync::slash`], which the phone app shares.
+//! The rules are in [`matty_model::slash`], which the phone app shares.
 
 use gpui_icons::{LucideIcon, lucide};
 use gpui_kit::{
     AnyElement, App, InteractiveElement as _, IntoElement, ParentElement as _, SharedString,
     StatefulInteractiveElement as _, Styled as _, div,
 };
-use matty_sync::slash::{Builtin, Suggestion};
-pub use matty_sync::slash::{Change, Line, Local, Place, Slash, ephemeral, parse};
+use matty_model::slash::{Builtin, Suggestion};
+pub use matty_model::slash::{Line, Local, Place, Slash, parse};
+pub use matty_sync::slash::{Change, ephemeral};
 
 use crate::style::{self, TypeStyleExt as _};
 use crate::ui::composer::ComposerSuggestion;
@@ -187,7 +188,7 @@ mod tests {
     /// words the phone app has.
     #[test]
     fn every_builtin_has_a_description() {
-        for command in matty_sync::slash::BUILTINS {
+        for command in matty_model::slash::BUILTINS {
             assert_eq!(describe(command), command.description);
         }
     }

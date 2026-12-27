@@ -1,8 +1,8 @@
 //! The sidebar's sections (Mattermost calls them categories): what each may
 //! hold, and how it orders its channels.
 
+use crate::sidebar::SidebarSection;
 use icu_normalizer::DecomposingNormalizerBorrowed;
-use matty_store::sidebar::SidebarSection;
 
 /// Mattermost's limit on a section's name.
 pub const MAX_NAME: usize = 22;

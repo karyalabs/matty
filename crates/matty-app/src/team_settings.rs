@@ -21,8 +21,8 @@ use crate::ui::{
     switch::Switch,
     theme::UiTheme,
 };
+use matty_model::teams::{DESCRIPTION_MAX, NAME_MAX, normalize_domains};
 use matty_sync::Request;
-use matty_sync::teams::{DESCRIPTION_MAX, NAME_MAX, normalize_domains};
 
 /// A team as the dialog shows it.
 #[derive(Clone, Debug, PartialEq, Eq)]
@@ -407,7 +407,7 @@ mod tests {
     use super::{TeamSettings, TeamSettingsView};
     use crate::fields::TextEntity as _;
     use gpui_kit::{AppContext as _, Entity, ParentElement as _, Styled as _, div, px};
-    use matty_sync::teams::normalize_domains;
+    use matty_model::teams::normalize_domains;
 
     /// The dialog's content box, at its 480 px width less its padding.
     const CONTENT: f32 = 448.;

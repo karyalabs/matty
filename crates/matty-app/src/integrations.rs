@@ -14,10 +14,11 @@ use gpui_kit::{
 use matty_api::models::{
     Bot, CustomCommand, IncomingWebhook, OAuthApp, OutgoingOAuthConnection, OutgoingWebhook,
 };
-use matty_sync::integrations::{
+use matty_model::integrations::Integrations;
+use matty_model::integrations::{
     MAX_TRIGGER, TriggerProblem, is_callable, offer, split_list, trigger_problem,
 };
-use matty_sync::{IntegrationChange, Integrations, Request};
+use matty_sync::{IntegrationChange, Request};
 
 use crate::directory::{KeptList, kept_list, short_list};
 use crate::fields::{FocusSoon as _, TextEntity as _};

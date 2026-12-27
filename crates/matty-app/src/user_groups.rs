@@ -12,6 +12,7 @@ use gpui_kit::{
     StatefulInteractiveElement as _, Styled as _, Window, div, prelude::FluentBuilder as _, px,
 };
 use matty_api::models::Group;
+use matty_model::groups::{HandleProblem, MAX_NAME, handle_for, is_mentionable, is_restorable};
 
 use crate::directory::{KeptList, kept_list, row_height, short_list};
 use crate::fields::{TextEntity as _, focus_once};
@@ -33,7 +34,6 @@ use crate::ui::{
     tag::Tag,
     theme::UiTheme,
 };
-use matty_sync::groups::{HandleProblem, MAX_NAME, handle_for, is_mentionable, is_restorable};
 use matty_sync::{GroupChange, Request};
 
 /// The signed-in server's mentionable groups and the ids of those the user
@@ -86,7 +86,7 @@ impl UserGroups {
 
     /// The group `@name` mentions, ignoring case.
     pub fn named<'a>(cx: &'a App, name: &str) -> Option<&'a Group> {
-        matty_sync::mentions::group_named(name, Self::read(cx))
+        matty_model::mentions::group_named(name, Self::read(cx))
     }
 }
 
@@ -122,7 +122,7 @@ impl Showing {
 /// `@` suggestions for the groups whose handle starts with `query`
 /// (lowercase), or whose name has it, as the webapp's Group Mentions.
 pub(crate) fn suggestions(groups: &[Group], query: &str, limit: usize) -> Vec<ComposerSuggestion> {
-    matty_sync::mentions::matching_groups(groups, query, limit)
+    matty_model::mentions::matching_groups(groups, query, limit)
         .into_iter()
         .map(|group| {
             ComposerSuggestion::new(format!("@{}", group.name), group.display_name.clone())
@@ -391,7 +391,7 @@ impl Render for UserGroupsView {
 /// Why `handle` can't be the `@name` of the group `group_id` (`None` for a
 /// new one), or `None` when it can.
 fn handle_problem(handle: &str, group_id: Option<&str>, groups: &[Group]) -> Option<SharedString> {
-    let problem = matty_sync::groups::handle_problem(handle, group_id, groups)?;
+    let problem = matty_model::groups::handle_problem(handle, group_id, groups)?;
     Some(match problem {
         HandleProblem::Empty => t!("group-editor-handle-empty"),
         HandleProblem::TooLong => t!("group-editor-too-long", max = MAX_NAME),

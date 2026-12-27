@@ -102,7 +102,7 @@ pub fn set_note(account: String, what: Noted, id: String, note: String) -> bool 
 /// The longest a note can be, in characters.
 #[frb(sync)]
 pub fn longest_note() -> u32 {
-    matty_sync::choices::NOTE_MAX as u32
+    matty_model::choices::NOTE_MAX as u32
 }
 
 /// Gives a channel or a conversation a name only the user sees. Empty, it has
@@ -116,7 +116,7 @@ pub fn name_channel(account: String, channel_id: String, name: String) -> bool {
 /// The longest such name, in characters.
 #[frb(sync)]
 pub fn longest_own_name() -> u32 {
-    matty_sync::choices::OWN_NAME_MAX as u32
+    matty_model::choices::OWN_NAME_MAX as u32
 }
 
 /// The colors a channel can be marked with.
@@ -155,7 +155,7 @@ pub fn new_links_in(post_id: String) -> Vec<OwnLink> {
 /// open account is not the one with the key `account`.
 #[frb(sync)]
 pub fn keep_link(account: String, channel_id: String, name: String, url: String) -> bool {
-    let Some(url) = matty_sync::bookmark_link(&url) else {
+    let Some(url) = matty_model::bookmarks::bookmark_link(&url) else {
         return false;
     };
     session::act_on(&account, |session| {

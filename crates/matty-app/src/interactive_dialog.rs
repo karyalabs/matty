@@ -22,7 +22,7 @@ use gpui_kit::{
     prelude::FluentBuilder as _,
 };
 use matty_api::models::{DialogElement, OpenDialogRequest, SubmitDialogResponse};
-pub use matty_sync::dialogs::{FieldValue, default_choices, problem, submitted};
+pub use matty_model::dialogs::{FieldValue, default_choices, problem, submitted};
 use serde_json::Value;
 
 use crate::style::{col, id, link_xs, outline, row};

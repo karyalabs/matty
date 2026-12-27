@@ -6,8 +6,9 @@ use matty_api::models::{
     Channel, ChannelMember, Emoji, Preference, SidebarCategories, SidebarCategory, Team, User,
     UserThread,
 };
+use matty_model::sidebar::{TeamWithUnreads, UnreadMode, Unreads};
 use matty_store::Store;
-use matty_store::sidebar::{self, TeamWithUnreads, UnreadMode, Unreads};
+use matty_store::sidebar;
 use rusqlite::Connection;
 
 use super::count;
@@ -168,7 +169,7 @@ fn unread_math_uses_root_fields_under_crt_and_all_fields_otherwise() {
         ..ChannelMember::default()
     };
     assert_eq!(
-        sidebar::unreads(&channel, &member, UnreadMode::CollapsedThreads),
+        matty_model::sidebar::unreads(&channel, &member, UnreadMode::CollapsedThreads),
         Unreads {
             messages: 2,
             mentions: 1,
@@ -177,7 +178,7 @@ fn unread_math_uses_root_fields_under_crt_and_all_fields_otherwise() {
         }
     );
     assert_eq!(
-        sidebar::unreads(&channel, &member, UnreadMode::AllPosts),
+        matty_model::sidebar::unreads(&channel, &member, UnreadMode::AllPosts),
         Unreads {
             messages: 20,
             mentions: 5,
@@ -192,8 +193,13 @@ fn unread_math_uses_root_fields_under_crt_and_all_fields_otherwise() {
         mention_count_root: 0,
         ..member.clone()
     };
-    assert!(!sidebar::unreads(&channel, &replies_only, UnreadMode::CollapsedThreads).is_unread());
-    assert!(sidebar::unreads(&channel, &replies_only, UnreadMode::AllPosts).is_unread());
+    assert!(
+        !matty_model::sidebar::unreads(&channel, &replies_only, UnreadMode::CollapsedThreads)
+            .is_unread()
+    );
+    assert!(
+        matty_model::sidebar::unreads(&channel, &replies_only, UnreadMode::AllPosts).is_unread()
+    );
 
     // A member count ahead of the channel's (events out of order) is not negative.
     let ahead = ChannelMember {
@@ -201,7 +207,7 @@ fn unread_math_uses_root_fields_under_crt_and_all_fields_otherwise() {
         ..member
     };
     assert_eq!(
-        sidebar::unreads(&channel, &ahead, UnreadMode::AllPosts).messages,
+        matty_model::sidebar::unreads(&channel, &ahead, UnreadMode::AllPosts).messages,
         0
     );
 }

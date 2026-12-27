@@ -11,7 +11,7 @@ use std::rc::Rc;
 
 use gpui_kit::{App, Global};
 use matty_api::models::Preference;
-pub use matty_sync::choices::{names_in, preference};
+pub use matty_model::choices::{names_in, preference};
 
 /// Saves the user's own preferences on the server (true) or deletes them
 /// (false).

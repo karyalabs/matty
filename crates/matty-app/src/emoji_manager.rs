@@ -23,8 +23,8 @@ use crate::ui::{
     input::InputState,
     theme::UiTheme,
 };
+use matty_model::own_emoji::{self, NameProblem, PictureProblem};
 use matty_sync::Request;
-use matty_sync::own_emoji::{self, NameProblem, PictureProblem};
 
 /// Why `name` can't be a new emoji's name, or `None` when it can. `taken`
 /// says whether a custom emoji already has it.

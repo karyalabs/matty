@@ -6,13 +6,13 @@ use gpui_kit::{
     SharedString, StatefulInteractiveElement as _, Styled as _, Window, div,
     prelude::FluentBuilder as _, px,
 };
+use matty_model::file_text::{MAX_COLUMNS, MAX_LINES, fenced, pretty_json, table, table_delimiter};
 
 use crate::style::{self, TypeStyleExt as _, closes, col, outline, primary};
 use crate::t;
 use crate::ui::{dialog::DialogHandle, markdown::markdown, theme::UiTheme};
-use matty_sync::file_text::{MAX_COLUMNS, MAX_LINES, fenced, pretty_json, table, table_delimiter};
 
-pub use matty_sync::file_text::{MAX_BYTES, language};
+pub use matty_model::file_text::{MAX_BYTES, language};
 
 pub struct FilePreviewView {
     name: SharedString,

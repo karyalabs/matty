@@ -5,8 +5,6 @@ use std::sync::Arc;
 
 use matty_api::models::CustomCommand;
 
-use crate::Integrations;
-
 /// The server's limit on a slash command's trigger.
 pub const MAX_TRIGGER: usize = 128;
 
@@ -69,6 +67,37 @@ pub fn offer(command: &mut CustomCommand, saved: &CustomCommand) {
     } else {
         command.auto_complete_desc.clone_from(&command.description);
     }
+}
+
+/// A team's integrations as the server sent them.
+#[derive(Clone, Debug, Default, PartialEq)]
+pub struct Integrations {
+    /// The team.
+    pub team_id: String,
+    /// Its incoming webhooks, oldest first.
+    pub hooks: Arc<[matty_api::models::IncomingWebhook]>,
+    /// Its custom slash commands, oldest first.
+    pub commands: Arc<[CustomCommand]>,
+    /// Its outgoing webhooks, oldest first (#1073).
+    pub outgoing: Arc<[matty_api::models::OutgoingWebhook]>,
+    /// The bot accounts the user may see, disabled ones too (#1075).
+    pub bots: Arc<[matty_api::models::Bot]>,
+    /// The OAuth 2.0 applications the user may manage.
+    pub apps: Arc<[matty_api::models::OAuthApp]>,
+    /// The team's outgoing OAuth connections.
+    pub connections: Arc<[matty_api::models::OutgoingOAuthConnection]>,
+    /// The number of the change it answers, or 0.
+    pub number: u32,
+    /// The id of the webhook or command just made, so its URL or
+    /// token can be shown.
+    pub created: Option<String>,
+    /// A bot token just made, shown once (#1075).
+    pub secret: Option<String>,
+    /// The connection just checked works (#1317).
+    pub validated: bool,
+    /// Why some of the lists did not load, when asking again may help; each
+    /// of those then holds only what a change just made.
+    pub failed: Option<String>,
 }
 
 impl Integrations {

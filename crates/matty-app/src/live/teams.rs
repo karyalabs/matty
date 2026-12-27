@@ -6,7 +6,8 @@
 use std::sync::Arc;
 
 use gpui_kit::SharedString;
-use matty_sync::{ChangeSet, Command, SidebarSection};
+use matty_model::sidebar::SidebarSection;
+use matty_sync::{ChangeSet, Command};
 
 use super::{Live, Update};
 use crate::sidebar::ChannelRow;

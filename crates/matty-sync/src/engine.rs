@@ -14,15 +14,17 @@ use matty_api::models::{
 };
 use matty_api::ws::{ConnectionState, WsClient, WsEvent, WsSignal};
 use matty_api::{Client, Fetched, PostsQuery, ServerCapabilities, ThreadQuery, ThreadsQuery};
+use matty_model::acknowledgements::acknowledged;
+use matty_model::search_terms;
+use matty_model::sidebar::UnreadMode;
 use matty_store::evict::{KEEP_POSTS_PER_CHANNEL, evict_to};
 use matty_store::posts::{self, Window};
-use matty_store::sidebar::{self, UnreadMode};
+use matty_store::sidebar;
 use matty_store::{Store, StoreError};
 use rusqlite::Connection as Db;
 use tokio::sync::mpsc;
 use tokio::task::JoinHandle;
 
-use crate::acknowledgements::acknowledged;
 use crate::catch_up::CatchUps;
 use crate::change::{
     Answered, ChangeSet, CommandError, Connection, DownloadState, ImageSize, POSTS_WINDOW, Picture,
@@ -37,7 +39,7 @@ use crate::presence::StatusBatcher;
 use crate::priority::{Scheduled, ScheduledChange};
 use crate::request::Request;
 use crate::typing::TypingThrottle;
-use crate::{Listing, bookmarks, muted, priority, search_terms};
+use crate::{Listing, bookmarks, muted, priority};
 use matty_store::outbox::{self as queue, Outgoing};
 
 /// Followed threads in a team's Threads list snapshot.
@@ -1993,7 +1995,8 @@ impl Engine {
                         // An unread conversation shows although closed, so
                         // closing one reads it.
                         if let Some(member) = sidebar::channel_member(&tx, &channel_id, me)?
-                            && sidebar::unreads(&channel, &member, unread_mode(&tx)).is_unread()
+                            && matty_model::sidebar::unreads(&channel, &member, unread_mode(&tx))
+                                .is_unread()
                         {
                             sidebar::mark_viewed(&tx, &channel_id, me, posts::now_ms(), None)?;
                             dirty.unreads = true;
@@ -5606,7 +5609,7 @@ fn cached_listing(conn: &Db, listing: Listing) -> Result<ChangeSet, StoreError> 
                     _ => words.push(part),
                 }
             }
-            crate::search_terms::mentioning(
+            mentioning(
                 conn,
                 team_id,
                 &words,
@@ -6695,6 +6698,24 @@ const PEEK_POSTS: usize = 3;
 fn peek_posts(conn: &Db, channel_id: &str) -> Result<Vec<Post>, StoreError> {
     let roots_only = cached_crt(conn)?;
     posts::posts_window(conn, channel_id, Window::Latest, PEEK_POSTS, roots_only)
+}
+
+/// Cached posts in `team_id`'s channels and in direct and group messages
+/// that hold any of `terms`, read as the notifications read them, newest
+/// first: Recent mentions offline.
+fn mentioning(
+    conn: &Db,
+    team_id: &str,
+    terms: &[&str],
+    skip: usize,
+    limit: usize,
+) -> Result<Vec<Post>, StoreError> {
+    posts::find(conn, Some(team_id), skip, limit, |post| {
+        let message = matty_notify::mention::without_code(post.message);
+        terms
+            .iter()
+            .any(|term| matty_notify::mention::has_word(&message, term))
+    })
 }
 
 #[cfg(test)]

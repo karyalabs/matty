@@ -42,7 +42,7 @@ pub fn load_group_people(group_id: String) {
 /// The `@name` that suits a group's name.
 #[frb(sync)]
 pub fn suggest_handle(name: String) -> String {
-    matty_sync::groups::handle_for(&name)
+    matty_model::groups::handle_for(&name)
 }
 
 /// What is wrong with the names of a group, which is null for a new one.

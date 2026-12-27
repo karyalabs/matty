@@ -3,7 +3,7 @@
 //! `CoreEvent::Commands` and `CoreEvent::CommandRan`.
 
 use flutter_rust_bridge::frb;
-use matty_sync::slash;
+use matty_model::slash;
 
 use crate::session::{session, session_of};
 
