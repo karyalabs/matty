@@ -122,18 +122,30 @@ function clean() {
   return document.querySelector("[data-theme]").outerHTML;
 }
 
+/** The file behind an address, or null for one outside the two folders the page needs. */
+function served(address) {
+  try {
+    const url = decodeURIComponent(address.split("?")[0]);
+    const [folder, name] = url.startsWith("/ds/matty/") ? [tokens, url.slice(10)] : [raw, url.slice(1)];
+    const file = fs.realpathSync(path.join(folder, name));
+    return file.startsWith(fs.realpathSync(folder) + path.sep) ? file : null;
+  } catch {
+    return null;
+  }
+}
+
 (async () => {
   fs.mkdirSync(out, { recursive: true });
   const types = { ".css": "text/css", ".ttf": "font/ttf", ".webp": "image/webp", ".html": "text/html" };
   const server = http.createServer((request, response) => {
-    const url = decodeURIComponent(request.url.split("?")[0]);
-    const file = url.startsWith("/ds/matty/") ? path.join(tokens, url.slice(10)) : path.join(raw, url);
-    response.setHeader("content-type", types[path.extname(file)] || "text/plain");
+    const file = served(request.url);
+    response.setHeader("content-type", types[path.extname(file || "")] || "text/plain");
+    if (!file) return response.writeHead(404).end();
     fs.readFile(file, (error, data) => response.end(error ? "" : data));
   });
-  await new Promise((done) => server.listen(0, done));
+  await new Promise((done) => server.listen(0, "127.0.0.1", done));
   const now = `now-${process.pid}.html`; // several can run at once
-  const at = `http://localhost:${server.address().port}/`;
+  const at = `http://127.0.0.1:${server.address().port}/`;
   const browser = await chromium.launch();
   const names = fs
     .readdirSync(raw)
