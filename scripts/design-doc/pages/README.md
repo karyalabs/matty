@@ -7,6 +7,7 @@ The desktop app and the phone app are two designs of one product. They share the
 - **Colors, Typography, Spacing**: the values. Names that start with `phone-` or `phone` are the phone app's; the rest are the desktop's.
 - **Components**: the parts, with when to use each.
 - **Desktop screens** and **Phone screens**: every screen there is, in sections. Look here before drawing a new one.
+- **[Matty screens, editable](https://claude.ai/artifact/RNwt6WycZMrAJQoWE3ohtG)**: the same screens as designs you can change, on a canvas with a page for each section. Start a new design from one of them.
 - **Desktop rules in full** and **Phone rules in full**: the written rules for each surface.
 
 ## Content fundamentals

@@ -20,7 +20,8 @@
   website, release notes).
 - Any visible change to the desktop or phone app also updates the design system
   doc in the same piece of work: the catalogue in `scripts/design-doc/`, the
-  pictures and the doc itself (`docs/design-doc.md`).
+  pictures, the doc itself and the screen's editable design on the canvas
+  (`docs/design-doc.md`).
 - How CI works: `docs/CI.md`. Releases: `docs/releasing.md`.
 - Reusable UI comes from gpuicn; never build a local substitute for a gpuicn
   component in Matty. The phone app (`apps/mobile`, Flutter) has its own

@@ -6,6 +6,13 @@ components, then every desktop screen (light and dark) and every phone screen,
 in sections. It is private to its owner. It is built from this repository by
 `scripts/design-doc/`, so fix it here, not in the doc.
 
+The screens themselves, as designs that can be edited, are on a design canvas:
+[Matty screens, editable](https://claude.ai/artifact/RNwt6WycZMrAJQoWE3ohtG).
+It has a page for each section and an artboard for each screen, made of real
+text, icons and boxes that use the doc's colors, with a light and dark switch.
+The doc has the pictures and the rules, the canvas has the designs: a change
+to a screen goes to both.
+
 ## When to update it
 
 In the same piece of work as any change a user can see. A new screen, dialog,
@@ -13,8 +20,8 @@ menu or state gets a new line; a removed one loses its line.
 
 | What changed | What to do |
 | --- | --- |
-| A desktop screen | Change its line in `desktop.screens` if needed, take the picture again |
-| A phone screen | Take it in the simulator, upload it to the doc, list it in `phone.json` |
+| A desktop screen | Change its line in `desktop.screens` if needed, take the picture and the artboard again |
+| A phone screen | Take it in the simulator, upload it to the doc, list it in `phone.json`, and change its artboard |
 | A color, size or font | Build. A new color needs its use described in `tokens.json` |
 | A component's look | Change its example in `components/` |
 | A design rule | Change `docs/DESIGN.md` or `docs/mobile.md`; the doc quotes them |
@@ -46,6 +53,58 @@ menu or state gets a new line; a removed one loses its line.
    that is not a picture, with `design-system.json` last. Keep the live
    `design-system.json`'s `createdOnFiles`. Remove the files of removed
    screens. The commit the doc matches is in its `lastChange`.
+
+## The editable screens
+
+The desktop artboards are not drawn by hand. A Matty built with
+`scripts/design-doc/export.patch` writes what it lays out and paints, frame by
+frame, and the tools below turn the last frame into an artboard. The patch is
+for this only and never ships: it is not in `patches/gpui`.
+
+1. Build Matty with the export, and take the screens that changed:
+
+   ```sh
+   python3 scripts/prepare-gpui.py
+   patch -d vendor/gpui -p1 < scripts/design-doc/export.patch
+   cargo build -p matty
+   scripts/design-doc/capture shots --slow 2.5 --displays 2 --only main msg-menu
+   ```
+
+   Next to each picture is now the frame (`main-light.json`), and
+   `shots/pictures` has the images in them. This build is slow, so without
+   `--slow` a screen can be caught before its last step. To get the normal
+   GPUI back, `patch -R` the same way.
+2. Turn the frames into artboards. `editable` needs the light and dark frame of
+   each screen, and `DS` is the canvas's `project/ds/matty` folder:
+
+   ```sh
+   scripts/design-doc/editable shots raw --tokens DS/tokens.json --only main msg-menu
+   mkdir -p raw/pictures
+   for f in shots/pictures/*.png; do cwebp -quiet -q 88 "$f" -o "raw/pictures/$(basename "$f" .png).webp"; done
+   node scripts/design-doc/settle.js raw artboards DS main msg-menu
+   ```
+
+   `settle.js` needs Playwright. It moves what a browser lays out elsewhere
+   than the app, and prints how many elements are still `off`, which should be
+   0. It saves a light and a dark picture of each artboard: compare them with
+   those in `shots`.
+3. Place them: download the live `project/canvas.json` and
+   `project/exported.json` into one folder, then
+
+   ```sh
+   scripts/design-doc/canvas canvas.json --sent artboards
+   ```
+
+4. Send the artboards, the pictures they name (`project/pictures/`), and the
+   two JSON files to the canvas (artifact
+   `c56bc4c2-c701-4bfc-911a-1e2a4ee614ed`). **An artboard someone edited by
+   hand is not overwritten without asking them.** It is one whose live hash is
+   not the one in the live `exported.json`.
+
+A new phone screen is an artboard named `phone-<page>-<title>.dc.html`, 402 by
+874, with the same `theme` switch. Copy the closest one and change it to match
+the app, then give `canvas` the list of all of them with `--phone`, or add its
+place to `canvas.json`.
 
 ## Phone pictures
 
