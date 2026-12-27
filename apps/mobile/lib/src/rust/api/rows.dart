@@ -1203,6 +1203,10 @@ sealed class CoreEvent with _$CoreEvent {
 
     /// It shows nothing until the user has multi-factor authentication.
     required bool needsMfa,
+
+    /// A proxy in front of it wants another authentication secret than
+    /// the account has.
+    required bool needsSecret,
   }) = CoreEvent_Connection;
 
   /// The account was signed out. Nothing follows.

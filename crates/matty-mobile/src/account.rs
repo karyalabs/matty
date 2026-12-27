@@ -27,6 +27,21 @@ pub struct Account {
     pub username: String,
     pub name: String,
     pub token: String,
+    /// What a proxy in front of the server wants to hear, if there is one.
+    #[serde(default, skip_serializing_if = "String::is_empty")]
+    pub secret: String,
+}
+
+impl Account {
+    /// Who asks its server.
+    pub fn client(&self) -> Result<Client, ApiError> {
+        Ok(ask(&self.server, &self.secret)?.with_token(self.token.clone()))
+    }
+}
+
+/// Who asks the server at `url`, through a proxy that may want a secret.
+fn ask(url: &str, secret: &str) -> Result<Client, ApiError> {
+    Ok(Client::new(url)?.with_preauth_secret(secret))
 }
 
 /// What to call an account in a list of them.
@@ -39,7 +54,19 @@ pub fn info(account: &str) -> Option<AccountInfo> {
         address: server.strip_prefix("https://").unwrap_or(server).to_owned(),
         host: host(server).to_owned(),
         name: account.name,
+        secret: account.secret,
     })
+}
+
+pub fn with_secret(account: String, secret: String) -> String {
+    match serde_json::from_str::<Account>(&account) {
+        Ok(kept) => kept_as(&Account { secret, ..kept }),
+        Err(_) => account,
+    }
+}
+
+fn kept_as(account: &Account) -> String {
+    serde_json::to_string(account).expect("text always becomes JSON")
 }
 
 /// Whether a link leads to a message, a channel or a person on an account's
@@ -136,8 +163,7 @@ pub async fn notify_here(account: &str, token: String, sandbox: bool) -> bool {
 /// Who asks an account's server.
 fn client(account: &str) -> Option<Client> {
     let account: Account = serde_json::from_str(account).ok()?;
-    let client = Client::new(&account.server).ok()?;
-    Some(client.with_token(account.token))
+    account.client().ok()
 }
 
 /// Runs a request on the network thread.
@@ -145,21 +171,25 @@ async fn run<T: Send + 'static>(request: impl Future<Output = T> + Send + 'stati
     matty_sync::io::run(request).recv().await.ok()
 }
 
-pub async fn check_server(address: &str) -> Result<ServerInfo, String> {
+/// `Ok(None)` when it wants a secret, or a different one.
+pub async fn check_server(address: &str, secret: String) -> Result<Option<ServerInfo>, String> {
     let url = server_url(address)?;
-    let asked = url.clone();
-    let answer = run(async move {
-        let client = Client::new(&asked).map_err(ProbeError::Ping)?;
-        client.probe().await
-    })
-    .await
-    .ok_or(STOPPED)?;
-    let found = answer.map_err(|error| probe_error(&url, &error))?;
+    let client = ask(&url, &secret);
+    let answer = run(async move { client.map_err(ProbeError::Ping)?.probe().await })
+        .await
+        .ok_or(STOPPED)?;
+    let found = match answer {
+        Err(
+            ProbeError::Ping(ApiError::PreauthRequired)
+            | ProbeError::Config(ApiError::PreauthRequired),
+        ) => return Ok(None),
+        answer => answer.map_err(|error| probe_error(&url, &error))?,
+    };
     found.minimum_supported().map_err(|old| old.to_string())?;
-    Ok(server_info(url, &found))
+    Ok(Some(server_info(url, secret, &found)))
 }
 
-fn server_info(url: String, found: &ServerCapabilities) -> ServerInfo {
+fn server_info(url: String, secret: String, found: &ServerCapabilities) -> ServerInfo {
     let own = found.email_login || found.username_login;
     let page = |path: &str| format!("{url}/{path}");
     let sso = &found.sso;
@@ -199,6 +229,7 @@ fn server_info(url: String, found: &ServerCapabilities) -> ServerInfo {
         }),
         sign_up: found.open_sign_up.then(|| page("signup_user_complete")),
         url,
+        secret,
     }
 }
 
@@ -259,7 +290,7 @@ pub async fn sign_in(
     password: String,
     code: String,
 ) -> SignInAnswer {
-    let url = server.url.clone();
+    let client = ask(&server.url, &server.secret);
     let answer = run(async move {
         let credentials = Credentials {
             login_id: login.trim().to_owned(),
@@ -268,18 +299,14 @@ pub async fn sign_in(
             ldap_only: ldap,
             ..Default::default()
         };
-        Client::new(&url)?.login(&credentials).await
+        client?.login(&credentials).await
     });
     signed_in(&server, Some(ldap), answer.await)
 }
 
 pub async fn sign_in_with_token(server: ServerInfo, token: String) -> SignInAnswer {
-    let url = server.url.clone();
-    let answer = run(async move {
-        let client = Client::new(&url)?;
-        client.login_personal_access_token(token.trim()).await
-    })
-    .await;
+    let client = ask(&server.url, &server.secret);
+    let answer = run(async move { client?.login_personal_access_token(token.trim()).await }).await;
     if let Some(Err(ApiError::Server { status: 401, .. })) = answer {
         return SignInAnswer::Failed {
             message: "The server didn't accept that token. Check that you copied all of it and that it is still active.".into(),
@@ -314,8 +341,8 @@ pub async fn finish_browser(
     let Some(token) = handed_back(started, opened) else {
         return refused();
     };
-    let url = server.url.clone();
-    let answer = run(async move { Client::new(&url)?.login_desktop_token(&token, "").await }).await;
+    let client = ask(&server.url, &server.secret);
+    let answer = run(async move { client?.login_desktop_token(&token, "").await }).await;
     match answer {
         Some(Err(ApiError::Server { status: 401, .. })) => refused(),
         answer => signed_in(&server, None, answer),
@@ -359,14 +386,14 @@ fn signed_in(
 }
 
 fn saved(server: &ServerInfo, user: &User, token: &str) -> String {
-    let account = Account {
+    kept_as(&Account {
         server: server.url.clone(),
         user_id: user.id.clone(),
         username: user.username.clone(),
         name: display_name_as(user, NameFormat::default()),
         token: token.to_owned(),
-    };
-    serde_json::to_string(&account).expect("text always becomes JSON")
+        secret: server.secret.clone(),
+    })
 }
 
 fn sign_in_error(server: &ServerInfo, ldap: Option<bool>, error: &ApiError) -> SignInAnswer {
@@ -468,6 +495,9 @@ fn server_error(url: &str, error: &ApiError) -> String {
             format!("That address sends Matty to {other}. Enter that address instead.")
         }
         ApiError::InvalidUrl(_) => "That does not look like a server address.".into(),
+        ApiError::PreauthRequired => {
+            format!("{host} has a new authentication secret. Go back and connect to it again.")
+        }
         _ => format!("Can't reach {host}. Check the address and your connection."),
     }
 }

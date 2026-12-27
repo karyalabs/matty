@@ -21,6 +21,7 @@ class const LabeledField({
   final int? digits,
   final bool hidden = false,
   final bool autofocus = false,
+  final FocusNode? focus,
 
   /// Names and titles, where each word starts with a capital.
   final bool words = false,
@@ -60,6 +61,7 @@ class const LabeledField({
         label: label,
         child: TextField(
           controller: controller,
+          focusNode: focus,
           readOnly: locked,
           enableInteractiveSelection: !locked,
           style: locked

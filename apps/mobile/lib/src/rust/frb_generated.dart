@@ -86,7 +86,7 @@ class RustLib extends BaseEntrypoint<RustLibApi, RustLibApiImpl, RustLibWire> {
   String get codegenVersion => '2.13.0';
 
   @override
-  int get rustContentHash => -1205629190;
+  int get rustContentHash => 417845980;
 
   static const kDefaultExternalLibraryLoaderConfig =
       ExternalLibraryLoaderConfig(
@@ -246,7 +246,10 @@ abstract class RustLibApi extends BaseApi {
 
   Future<ChannelSection> crateApiRowsChannelSectionDefault();
 
-  Future<ServerAnswer> crateApiAccountCheckServer({required String address});
+  Future<ServerAnswer> crateApiAccountCheckServer({
+    required String address,
+    required String secret,
+  });
 
   List<Choice> crateApiIntegrationsChoicesOf({required ChoiceSource source});
 
@@ -1111,6 +1114,11 @@ abstract class RustLibApi extends BaseApi {
     required String account,
     required String files,
     required String cache,
+  });
+
+  String crateApiAccountWithSecret({
+    required String account,
+    required String secret,
   });
 }
 
@@ -2234,12 +2242,16 @@ class RustLibApiImpl extends RustLibApiImplPlatform implements RustLibApi {
       const TaskConstMeta(debugName: "channel_section_default", argNames: []);
 
   @override
-  Future<ServerAnswer> crateApiAccountCheckServer({required String address}) {
+  Future<ServerAnswer> crateApiAccountCheckServer({
+    required String address,
+    required String secret,
+  }) {
     return handler.executeNormal(
       NormalTask(
         callFfi: (port_) {
           final serializer = SseSerializer(generalizedFrbRustBinding);
           sse_encode_String(address, serializer);
+          sse_encode_String(secret, serializer);
           pdeCallFfi(
             generalizedFrbRustBinding,
             serializer,
@@ -2252,14 +2264,16 @@ class RustLibApiImpl extends RustLibApiImplPlatform implements RustLibApi {
           decodeErrorData: null,
         ),
         constMeta: kCrateApiAccountCheckServerConstMeta,
-        argValues: [address],
+        argValues: [address, secret],
         apiImpl: this,
       ),
     );
   }
 
-  TaskConstMeta get kCrateApiAccountCheckServerConstMeta =>
-      const TaskConstMeta(debugName: "check_server", argNames: ["address"]);
+  TaskConstMeta get kCrateApiAccountCheckServerConstMeta => const TaskConstMeta(
+    debugName: "check_server",
+    argNames: ["address", "secret"],
+  );
 
   @override
   List<Choice> crateApiIntegrationsChoicesOf({required ChoiceSource source}) {
@@ -9272,6 +9286,39 @@ class RustLibApiImpl extends RustLibApiImplPlatform implements RustLibApi {
         argNames: ["events", "account", "files", "cache"],
       );
 
+  @override
+  String crateApiAccountWithSecret({
+    required String account,
+    required String secret,
+  }) {
+    return handler.executeSync(
+      SyncTask(
+        callFfi: () {
+          final serializer = SseSerializer(generalizedFrbRustBinding);
+          sse_encode_String(account, serializer);
+          sse_encode_String(secret, serializer);
+          return pdeCallFfi(
+            generalizedFrbRustBinding,
+            serializer,
+            funcId: 263,
+          )!;
+        },
+        codec: SseCodec(
+          decodeSuccessData: sse_decode_String,
+          decodeErrorData: null,
+        ),
+        constMeta: kCrateApiAccountWithSecretConstMeta,
+        argValues: [account, secret],
+        apiImpl: this,
+      ),
+    );
+  }
+
+  TaskConstMeta get kCrateApiAccountWithSecretConstMeta => const TaskConstMeta(
+    debugName: "with_secret",
+    argNames: ["account", "secret"],
+  );
+
   @protected
   AnyhowException dco_decode_AnyhowException(dynamic raw) {
     // Codec=Dco (DartCObject based), see doc to use other codecs
@@ -9324,13 +9371,14 @@ class RustLibApiImpl extends RustLibApiImplPlatform implements RustLibApi {
   AccountInfo dco_decode_account_info(dynamic raw) {
     // Codec=Dco (DartCObject based), see doc to use other codecs
     final arr = raw as List<dynamic>;
-    if (arr.length != 4)
-      throw Exception('unexpected arr length: expect 4 but see ${arr.length}');
+    if (arr.length != 5)
+      throw Exception('unexpected arr length: expect 5 but see ${arr.length}');
     return AccountInfo(
       key: dco_decode_String(arr[0]),
       address: dco_decode_String(arr[1]),
       host: dco_decode_String(arr[2]),
       name: dco_decode_String(arr[3]),
+      secret: dco_decode_String(arr[4]),
     );
   }
 
@@ -10189,6 +10237,7 @@ class RustLibApiImpl extends RustLibApiImplPlatform implements RustLibApi {
           online: dco_decode_bool(raw[1]),
           loaded: dco_decode_bool(raw[2]),
           needsMfa: dco_decode_bool(raw[3]),
+          needsSecret: dco_decode_bool(raw[4]),
         );
       case 14:
         return CoreEvent_SignedOut(expired: dco_decode_bool(raw[1]));
@@ -12183,6 +12232,8 @@ class RustLibApiImpl extends RustLibApiImplPlatform implements RustLibApi {
           server: dco_decode_box_autoadd_server_info(raw[1]),
         );
       case 1:
+        return ServerAnswer_NeedsSecret();
+      case 2:
         return ServerAnswer_Failed(message: dco_decode_String(raw[1]));
       default:
         throw Exception("unreachable");
@@ -12193,8 +12244,8 @@ class RustLibApiImpl extends RustLibApiImplPlatform implements RustLibApi {
   ServerInfo dco_decode_server_info(dynamic raw) {
     // Codec=Dco (DartCObject based), see doc to use other codecs
     final arr = raw as List<dynamic>;
-    if (arr.length != 7)
-      throw Exception('unexpected arr length: expect 7 but see ${arr.length}');
+    if (arr.length != 8)
+      throw Exception('unexpected arr length: expect 8 but see ${arr.length}');
     return ServerInfo(
       url: dco_decode_String(arr[0]),
       host: dco_decode_String(arr[1]),
@@ -12203,6 +12254,7 @@ class RustLibApiImpl extends RustLibApiImplPlatform implements RustLibApi {
       browser: dco_decode_list_browser_choice(arr[4]),
       forgotPassword: dco_decode_opt_String(arr[5]),
       signUp: dco_decode_opt_String(arr[6]),
+      secret: dco_decode_String(arr[7]),
     );
   }
 
@@ -12510,11 +12562,13 @@ class RustLibApiImpl extends RustLibApiImplPlatform implements RustLibApi {
     var var_address = sse_decode_String(deserializer);
     var var_host = sse_decode_String(deserializer);
     var var_name = sse_decode_String(deserializer);
+    var var_secret = sse_decode_String(deserializer);
     return AccountInfo(
       key: var_key,
       address: var_address,
       host: var_host,
       name: var_name,
+      secret: var_secret,
     );
   }
 
@@ -13471,10 +13525,12 @@ class RustLibApiImpl extends RustLibApiImplPlatform implements RustLibApi {
         var var_online = sse_decode_bool(deserializer);
         var var_loaded = sse_decode_bool(deserializer);
         var var_needsMfa = sse_decode_bool(deserializer);
+        var var_needsSecret = sse_decode_bool(deserializer);
         return CoreEvent_Connection(
           online: var_online,
           loaded: var_loaded,
           needsMfa: var_needsMfa,
+          needsSecret: var_needsSecret,
         );
       case 14:
         var var_expired = sse_decode_bool(deserializer);
@@ -16231,6 +16287,8 @@ class RustLibApiImpl extends RustLibApiImplPlatform implements RustLibApi {
         var var_server = sse_decode_box_autoadd_server_info(deserializer);
         return ServerAnswer_Found(server: var_server);
       case 1:
+        return ServerAnswer_NeedsSecret();
+      case 2:
         var var_message = sse_decode_String(deserializer);
         return ServerAnswer_Failed(message: var_message);
       default:
@@ -16248,6 +16306,7 @@ class RustLibApiImpl extends RustLibApiImplPlatform implements RustLibApi {
     var var_browser = sse_decode_list_browser_choice(deserializer);
     var var_forgotPassword = sse_decode_opt_String(deserializer);
     var var_signUp = sse_decode_opt_String(deserializer);
+    var var_secret = sse_decode_String(deserializer);
     return ServerInfo(
       url: var_url,
       host: var_host,
@@ -16256,6 +16315,7 @@ class RustLibApiImpl extends RustLibApiImplPlatform implements RustLibApi {
       browser: var_browser,
       forgotPassword: var_forgotPassword,
       signUp: var_signUp,
+      secret: var_secret,
     );
   }
 
@@ -16605,6 +16665,7 @@ class RustLibApiImpl extends RustLibApiImplPlatform implements RustLibApi {
     sse_encode_String(self.address, serializer);
     sse_encode_String(self.host, serializer);
     sse_encode_String(self.name, serializer);
+    sse_encode_String(self.secret, serializer);
   }
 
   @protected
@@ -17467,11 +17528,13 @@ class RustLibApiImpl extends RustLibApiImplPlatform implements RustLibApi {
         online: final online,
         loaded: final loaded,
         needsMfa: final needsMfa,
+        needsSecret: final needsSecret,
       ):
         sse_encode_i_32(13, serializer);
         sse_encode_bool(online, serializer);
         sse_encode_bool(loaded, serializer);
         sse_encode_bool(needsMfa, serializer);
+        sse_encode_bool(needsSecret, serializer);
       case CoreEvent_SignedOut(expired: final expired):
         sse_encode_i_32(14, serializer);
         sse_encode_bool(expired, serializer);
@@ -19878,8 +19941,10 @@ class RustLibApiImpl extends RustLibApiImplPlatform implements RustLibApi {
       case ServerAnswer_Found(server: final server):
         sse_encode_i_32(0, serializer);
         sse_encode_box_autoadd_server_info(server, serializer);
-      case ServerAnswer_Failed(message: final message):
+      case ServerAnswer_NeedsSecret():
         sse_encode_i_32(1, serializer);
+      case ServerAnswer_Failed(message: final message):
+        sse_encode_i_32(2, serializer);
         sse_encode_String(message, serializer);
     }
   }
@@ -19894,6 +19959,7 @@ class RustLibApiImpl extends RustLibApiImplPlatform implements RustLibApi {
     sse_encode_list_browser_choice(self.browser, serializer);
     sse_encode_opt_String(self.forgotPassword, serializer);
     sse_encode_opt_String(self.signUp, serializer);
+    sse_encode_String(self.secret, serializer);
   }
 
   @protected

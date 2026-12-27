@@ -7,6 +7,7 @@ import 'package:material_ui/material_ui.dart';
 
 import 'core.dart';
 import 'files.dart';
+import 'sign_in.dart';
 import 'src/rust/api/rows.dart';
 
 /// Someone's picture, or their initials until it arrives. A [webhook] has its
@@ -737,19 +738,45 @@ class const BarLine({super.key}) extends StatelessWidget implements PreferredSiz
 class const OfflineNote({super.key}) extends StatelessWidget {
   @override
   Widget build(BuildContext context) {
-    if (Core.of(context).online) return const SizedBox.shrink();
+    final core = Core.of(context);
+    if (core.online) return const SizedBox.shrink();
     final colors = ColorScheme.of(context);
+    final style = TextTheme.of(context).bodySmall!.copyWith(color: colors.onSurfaceVariant);
     return Semantics(
       liveRegion: true,
-      child: Container(
-        width: .infinity,
+      child: Material(
         color: colors.surfaceContainer,
-        padding: const .symmetric(horizontal: 16, vertical: 6),
-        child: Text(
-          'No connection. Trying again…',
-          textAlign: .center,
-          style: TextTheme.of(context).bodySmall!.copyWith(color: colors.onSurfaceVariant),
-        ),
+        child: core.needsSecret
+            ? InkWell(
+                onTap: () => Navigator.push(
+                  context,
+                  MaterialPageRoute<void>(builder: (_) => const SecretScreen()),
+                ),
+                child: Container(
+                  width: .infinity,
+                  constraints: const BoxConstraints(minHeight: 44),
+                  padding: const .symmetric(horizontal: 16, vertical: 6),
+                  alignment: .center,
+                  child: Text.rich(
+                    TextSpan(
+                      text: 'The server has a new authentication secret. ',
+                      children: [
+                        TextSpan(
+                          text: 'Enter it',
+                          style: TextStyle(color: colors.primary),
+                        ),
+                      ],
+                    ),
+                    textAlign: .center,
+                    style: style,
+                  ),
+                ),
+              )
+            : Container(
+                width: .infinity,
+                padding: const .symmetric(horizontal: 16, vertical: 6),
+                child: Text('No connection. Trying again…', textAlign: .center, style: style),
+              ),
       ),
     );
   }

@@ -32,17 +32,39 @@ class const ServerScreen({
 
 class _ServerScreenState extends State<ServerScreen> with _Asks {
   late final _address = TextEditingController(text: widget.again?.info.address);
+  late final _secret = TextEditingController(text: widget.again?.info.secret);
+
+  final _secretFocus = FocusNode();
+
+  /// A proxy in front of the server at [_address] wants a secret.
+  bool _guarded = false;
+
+  /// It did not take the one it was sent.
+  bool _wrong = false;
 
   @override
   void dispose() {
     _address.dispose();
+    _secret.dispose();
+    _secretFocus.dispose();
     super.dispose();
   }
 
   Future<void> _continue() => ask(() async {
-    final answer = await rust.checkServer(address: _address.text);
+    final secret = _secret.text.trim();
+    _wrong = false;
+    final answer = await rust.checkServer(address: _address.text, secret: secret);
     if (!mounted) return;
     switch (answer) {
+      case rust.ServerAnswer_NeedsSecret():
+        _wrong = _guarded || secret.isNotEmpty;
+        problem = switch (secret) {
+          _ when !_wrong => null,
+          '' => 'Enter the secret.',
+          _ => _wrongSecret,
+        };
+        _guarded = true;
+        _secretFocus.requestFocus();
       case rust.ServerAnswer_Found(:final server):
         _push(context, SignInScreen(server));
       case rust.ServerAnswer_Failed(:final message):
@@ -66,13 +88,35 @@ class _ServerScreenState extends State<ServerScreen> with _Asks {
           label: 'Server address',
           hint: 'chat.example.com',
           controller: _address,
-          problem: problem,
+          problem: _wrong ? null : problem,
           autofocus: true,
           keyboard: .url,
           autofill: const [AutofillHints.url],
           action: .go,
           onSubmitted: _continue,
+          // A secret is only for the server that asked for it.
+          onChanged: (_) {
+            _secret.clear();
+            if (!_guarded) return;
+            setState(() {
+              _guarded = _wrong = false;
+              problem = null;
+            });
+          },
         ),
+        if (_guarded)
+          LabeledField(
+            label: 'Authentication secret',
+            controller: _secret,
+            problem: _wrong ? problem : null,
+            note: _wrong
+                ? null
+                : 'This server only lets apps in with a secret. Your administrator has it.',
+            hidden: true,
+            focus: _secretFocus,
+            action: .go,
+            onSubmitted: _continue,
+          ),
         _Buttons([
           MainButton('Continue', busy: busy, onPressed: _continue),
           if (!widget.adding && core.accounts.all.isEmpty)
@@ -85,6 +129,65 @@ class _ServerScreenState extends State<ServerScreen> with _Asks {
                   child: Text('Go to ${account.info.host}', textAlign: .center),
                 ),
         ]),
+      ],
+    );
+  }
+}
+
+const _wrongSecret = 'That secret is not right. Check it, or ask your administrator.';
+
+/// Asks for the new secret of the proxy in front of the open account's server.
+class const SecretScreen({super.key}) extends StatefulWidget {
+  @override
+  State<SecretScreen> createState() => _SecretScreenState();
+}
+
+class _SecretScreenState extends State<SecretScreen> with _Asks {
+  final _secret = TextEditingController();
+
+  @override
+  void dispose() {
+    _secret.dispose();
+    super.dispose();
+  }
+
+  Future<void> _save(rust.AccountInfo info) => ask(() async {
+    final secret = _secret.text.trim();
+    final answer = await rust.checkServer(address: info.address, secret: secret);
+    if (!mounted) return;
+    switch (answer) {
+      case rust.ServerAnswer_Found():
+        await Core.read(context).changeSecret(secret);
+        if (mounted) Navigator.pop(context);
+      case rust.ServerAnswer_NeedsSecret():
+        problem = secret.isEmpty ? 'Enter the secret.' : _wrongSecret;
+      case rust.ServerAnswer_Failed(:final message):
+        problem = message;
+    }
+  });
+
+  @override
+  Widget build(BuildContext context) {
+    final info = Core.of(context).accounts.current?.info;
+    void save() {
+      if (info != null) _save(info);
+    }
+
+    return _Form(
+      title: 'Enter the new secret',
+      about: info?.host ?? '',
+      children: [
+        LabeledField(
+          label: 'Authentication secret',
+          controller: _secret,
+          problem: problem,
+          note: problem == null ? 'Your administrator has it.' : null,
+          hidden: true,
+          autofocus: true,
+          action: .go,
+          onSubmitted: save,
+        ),
+        MainButton('Connect', busy: busy, onPressed: save),
       ],
     );
   }

@@ -173,7 +173,7 @@ pub struct Workspace {
 /// Starts the engine of an account, in place of the one that watches it.
 pub fn start(account: &str, files: &str, cache: &str) -> Result<Workspace, String> {
     let account: Account = serde_json::from_str(account).map_err(|error| error.to_string())?;
-    let client = Client::new(&account.server).map_err(|error| error.to_string())?;
+    let client = account.client().map_err(|error| error.to_string())?;
     let key = matty_sync::account_key(client.base_url(), &account.user_id);
     let files = Files::new(&key, files, cache);
     watch::stop(&key);
@@ -181,7 +181,7 @@ pub fn start(account: &str, files: &str, cache: &str) -> Result<Workspace, Strin
         .map_err(|error| error.to_string())?;
     Ok(Workspace {
         key,
-        client: client.with_token(account.token.clone()),
+        client,
         account,
         files,
         sync,
@@ -454,6 +454,7 @@ fn open(
             lost_pictures: HashMap::new(),
             synced_profile: SyncedProfile::default(),
             needs_mfa: false,
+            needs_secret: false,
             site: String::new(),
             moves: None,
             email: String::new(),
@@ -1623,6 +1624,8 @@ struct State {
     /// Everything has come from the server once.
     loaded: bool,
     needs_mfa: bool,
+    /// The secret of the server's proxy changed.
+    needs_secret: bool,
     /// What the server calls itself.
     site: String,
     /// Who may move threads, where the server has that.
@@ -2055,8 +2058,16 @@ impl State {
                 }
                 ChangeSet::Connection(change) => {
                     match change {
+                        Connection::Socket(ConnectionState::Reconnecting { reason, .. })
+                        | Connection::Failed { error: reason }
+                            if reason == matty_api::ApiError::PreauthRequired.to_string() =>
+                        {
+                            self.online = false;
+                            self.needs_secret = true;
+                        }
                         Connection::Socket(ConnectionState::Connected { .. }) => {
                             self.online = true;
+                            self.needs_secret = false;
                             // Before the first load the engine does not know
                             // whose questions these are.
                             if self.loaded {
@@ -3029,6 +3040,7 @@ impl State {
                 online: self.online,
                 loaded: self.loaded,
                 needs_mfa: self.needs_mfa,
+                needs_secret: self.needs_secret,
             });
         }
         if display

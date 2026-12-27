@@ -21,9 +21,15 @@ part 'account.freezed.dart';
 
 // These function are ignored because they are on traits that is not defined in current crate (put an empty `#[frb]` on it to unignore): `assert_fields_are_eq`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `eq`, `eq`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`
 
-/// Finds the server at an address as someone typed it.
-Future<ServerAnswer> checkServer({required String address}) =>
-    RustLib.instance.api.crateApiAccountCheckServer(address: address);
+/// Finds the server at an address as someone typed it. `secret` is the one
+/// its proxy asks for, once the answer was `NeedsSecret`, or empty.
+Future<ServerAnswer> checkServer({
+  required String address,
+  required String secret,
+}) => RustLib.instance.api.crateApiAccountCheckServer(
+  address: address,
+  secret: secret,
+);
 
 /// Signs in with a password. `code` is the one from an authenticator app, once
 /// the answer was `NeedsCode`, or empty. With `ldap` only the company's
@@ -69,6 +75,12 @@ Future<SignInAnswer> finishBrowser({
 /// What `sign_in` answered, read. Null when it cannot be read.
 AccountInfo? accountInfo({required String account}) =>
     RustLib.instance.api.crateApiAccountAccountInfo(account: account);
+
+/// The account with another authentication secret for its server's proxy.
+String withSecret({required String account, required String secret}) => RustLib
+    .instance
+    .api
+    .crateApiAccountWithSecret(account: account, secret: secret);
 
 /// Whether a link leads to a message, a channel or a person on an account's
 /// server.
@@ -190,16 +202,24 @@ class AccountInfo {
   /// The user's name.
   final String name;
 
+  /// The authentication secret the server's proxy asks for, or empty.
+  final String secret;
+
   const AccountInfo({
     required this.key,
     required this.address,
     required this.host,
     required this.name,
+    required this.secret,
   });
 
   @override
   int get hashCode =>
-      key.hashCode ^ address.hashCode ^ host.hashCode ^ name.hashCode;
+      key.hashCode ^
+      address.hashCode ^
+      host.hashCode ^
+      name.hashCode ^
+      secret.hashCode;
 
   @override
   bool operator ==(Object other) =>
@@ -209,7 +229,8 @@ class AccountInfo {
           key == other.key &&
           address == other.address &&
           host == other.host &&
-          name == other.name;
+          name == other.name &&
+          secret == other.secret;
 }
 
 @freezed
@@ -324,6 +345,10 @@ sealed class ServerAnswer with _$ServerAnswer {
     required ServerInfo server,
   }) = ServerAnswer_Found;
 
+  /// A proxy in front of the server lets nobody through without its
+  /// authentication secret. If there was one, it is wrong.
+  const factory ServerAnswer.needsSecret() = ServerAnswer_NeedsSecret;
+
   /// Nobody can sign in there.
   const factory ServerAnswer.failed({
     /// Why, in a sentence.
@@ -354,6 +379,9 @@ class ServerInfo {
   /// Where to make an account, if anyone may.
   final String? signUp;
 
+  /// The authentication secret it was found with, or empty.
+  final String secret;
+
   const ServerInfo({
     required this.url,
     required this.host,
@@ -362,6 +390,7 @@ class ServerInfo {
     required this.browser,
     this.forgotPassword,
     this.signUp,
+    required this.secret,
   });
 
   @override
@@ -372,7 +401,8 @@ class ServerInfo {
       ldap.hashCode ^
       browser.hashCode ^
       forgotPassword.hashCode ^
-      signUp.hashCode;
+      signUp.hashCode ^
+      secret.hashCode;
 
   @override
   bool operator ==(Object other) =>
@@ -385,7 +415,8 @@ class ServerInfo {
           ldap == other.ldap &&
           browser == other.browser &&
           forgotPassword == other.forgotPassword &&
-          signUp == other.signUp;
+          signUp == other.signUp &&
+          secret == other.secret;
 }
 
 @freezed

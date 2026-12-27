@@ -104,6 +104,9 @@ pub enum CoreEvent {
         loaded: bool,
         /// It shows nothing until the user has multi-factor authentication.
         needs_mfa: bool,
+        /// A proxy in front of it wants another authentication secret than
+        /// the account has.
+        needs_secret: bool,
     },
     /// The account was signed out. Nothing follows.
     SignedOut {

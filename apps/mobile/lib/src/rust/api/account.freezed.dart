@@ -358,11 +358,12 @@ extension ServerAnswerPatterns on ServerAnswer {
 /// }
 /// ```
 
-@optionalTypeArgs TResult maybeMap<TResult extends Object?>({TResult Function( ServerAnswer_Found value)?  found,TResult Function( ServerAnswer_Failed value)?  failed,required TResult orElse(),}){
+@optionalTypeArgs TResult maybeMap<TResult extends Object?>({TResult Function( ServerAnswer_Found value)?  found,TResult Function( ServerAnswer_NeedsSecret value)?  needsSecret,TResult Function( ServerAnswer_Failed value)?  failed,required TResult orElse(),}){
 final _that = this;
 switch (_that) {
 case ServerAnswer_Found() when found != null:
-return found(_that);case ServerAnswer_Failed() when failed != null:
+return found(_that);case ServerAnswer_NeedsSecret() when needsSecret != null:
+return needsSecret(_that);case ServerAnswer_Failed() when failed != null:
 return failed(_that);case _:
   return orElse();
 
@@ -381,11 +382,12 @@ return failed(_that);case _:
 /// }
 /// ```
 
-@optionalTypeArgs TResult map<TResult extends Object?>({required TResult Function( ServerAnswer_Found value)  found,required TResult Function( ServerAnswer_Failed value)  failed,}){
+@optionalTypeArgs TResult map<TResult extends Object?>({required TResult Function( ServerAnswer_Found value)  found,required TResult Function( ServerAnswer_NeedsSecret value)  needsSecret,required TResult Function( ServerAnswer_Failed value)  failed,}){
 final _that = this;
 switch (_that) {
 case ServerAnswer_Found():
-return found(_that);case ServerAnswer_Failed():
+return found(_that);case ServerAnswer_NeedsSecret():
+return needsSecret(_that);case ServerAnswer_Failed():
 return failed(_that);}
 }
 /// A variant of `map` that fallback to returning `null`.
@@ -400,11 +402,12 @@ return failed(_that);}
 /// }
 /// ```
 
-@optionalTypeArgs TResult? mapOrNull<TResult extends Object?>({TResult? Function( ServerAnswer_Found value)?  found,TResult? Function( ServerAnswer_Failed value)?  failed,}){
+@optionalTypeArgs TResult? mapOrNull<TResult extends Object?>({TResult? Function( ServerAnswer_Found value)?  found,TResult? Function( ServerAnswer_NeedsSecret value)?  needsSecret,TResult? Function( ServerAnswer_Failed value)?  failed,}){
 final _that = this;
 switch (_that) {
 case ServerAnswer_Found() when found != null:
-return found(_that);case ServerAnswer_Failed() when failed != null:
+return found(_that);case ServerAnswer_NeedsSecret() when needsSecret != null:
+return needsSecret(_that);case ServerAnswer_Failed() when failed != null:
 return failed(_that);case _:
   return null;
 
@@ -422,10 +425,11 @@ return failed(_that);case _:
 /// }
 /// ```
 
-@optionalTypeArgs TResult maybeWhen<TResult extends Object?>({TResult Function( ServerInfo server)?  found,TResult Function( String message)?  failed,required TResult orElse(),}) {final _that = this;
+@optionalTypeArgs TResult maybeWhen<TResult extends Object?>({TResult Function( ServerInfo server)?  found,TResult Function()?  needsSecret,TResult Function( String message)?  failed,required TResult orElse(),}) {final _that = this;
 switch (_that) {
 case ServerAnswer_Found() when found != null:
-return found(_that.server);case ServerAnswer_Failed() when failed != null:
+return found(_that.server);case ServerAnswer_NeedsSecret() when needsSecret != null:
+return needsSecret();case ServerAnswer_Failed() when failed != null:
 return failed(_that.message);case _:
   return orElse();
 
@@ -444,10 +448,11 @@ return failed(_that.message);case _:
 /// }
 /// ```
 
-@optionalTypeArgs TResult when<TResult extends Object?>({required TResult Function( ServerInfo server)  found,required TResult Function( String message)  failed,}) {final _that = this;
+@optionalTypeArgs TResult when<TResult extends Object?>({required TResult Function( ServerInfo server)  found,required TResult Function()  needsSecret,required TResult Function( String message)  failed,}) {final _that = this;
 switch (_that) {
 case ServerAnswer_Found():
-return found(_that.server);case ServerAnswer_Failed():
+return found(_that.server);case ServerAnswer_NeedsSecret():
+return needsSecret();case ServerAnswer_Failed():
 return failed(_that.message);}
 }
 /// A variant of `when` that fallback to returning `null`
@@ -462,10 +467,11 @@ return failed(_that.message);}
 /// }
 /// ```
 
-@optionalTypeArgs TResult? whenOrNull<TResult extends Object?>({TResult? Function( ServerInfo server)?  found,TResult? Function( String message)?  failed,}) {final _that = this;
+@optionalTypeArgs TResult? whenOrNull<TResult extends Object?>({TResult? Function( ServerInfo server)?  found,TResult? Function()?  needsSecret,TResult? Function( String message)?  failed,}) {final _that = this;
 switch (_that) {
 case ServerAnswer_Found() when found != null:
-return found(_that.server);case ServerAnswer_Failed() when failed != null:
+return found(_that.server);case ServerAnswer_NeedsSecret() when needsSecret != null:
+return needsSecret();case ServerAnswer_Failed() when failed != null:
 return failed(_that.message);case _:
   return null;
 
@@ -542,6 +548,38 @@ as ServerInfo,
 
 
 }
+
+/// @nodoc
+
+
+class ServerAnswer_NeedsSecret extends ServerAnswer {
+  const ServerAnswer_NeedsSecret(): super._();
+  
+
+
+
+
+
+
+@override
+bool operator ==(Object other) {
+    return identical(this, other) || (other.runtimeType == runtimeType&&other is ServerAnswer_NeedsSecret);
+}
+
+
+@override
+int get hashCode => runtimeType.hashCode;
+
+@override
+String toString() {
+    return 'ServerAnswer.needsSecret()';
+}
+
+
+}
+
+
+
 
 /// @nodoc
 

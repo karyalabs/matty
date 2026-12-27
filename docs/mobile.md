@@ -146,6 +146,11 @@ list of servers and the team menu say what is unread on them.
   Nobody can switch servers until the open one has signed out. When the server
   ends a session they stay, so signing in again is quick and drafts are kept.
 - A file the user opens is in that cache too, in `opened/`, until the next start.
+- A server may sit behind a proxy that wants an
+  [authentication secret](https://docs.mattermost.com/deployment-guide/server/pre-authentication-secrets).
+  The field for it shows once a server asks. The secret is kept with the
+  session in the keychain and goes to that server only. When it changes, Home
+  and the open conversation offer to enter the new one.
 - GitLab, Google, SAML and the like sign in on the server's own page, in the
   phone's browser sheet. It uses the desktop app's way: the page opens
   `mattermost://…/login/desktop` with a token for this sign-in only. The sheet

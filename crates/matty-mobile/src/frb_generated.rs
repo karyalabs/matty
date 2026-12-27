@@ -39,7 +39,7 @@ flutter_rust_bridge::frb_generated_boilerplate!(
     default_rust_auto_opaque = RustAutoOpaqueMoi,
 );
 pub(crate) const FLUTTER_RUST_BRIDGE_CODEGEN_VERSION: &str = "2.13.0";
-pub(crate) const FLUTTER_RUST_BRIDGE_CODEGEN_CONTENT_HASH: i32 = -1205629190;
+pub(crate) const FLUTTER_RUST_BRIDGE_CODEGEN_CONTENT_HASH: i32 = 417845980;
 
 // Section: executor
 
@@ -1356,12 +1356,14 @@ fn wire__crate__api__account__check_server_impl(
             let mut deserializer =
                 flutter_rust_bridge::for_generated::SseDeserializer::new(message);
             let api_address = <String>::sse_decode(&mut deserializer);
+            let api_secret = <String>::sse_decode(&mut deserializer);
             deserializer.end();
             move |context| async move {
                 transform_result_sse::<_, ()>(
                     (move || async move {
-                        let output_ok =
-                            Ok::<_, ()>(crate::api::account::check_server(api_address).await)?;
+                        let output_ok = Ok::<_, ()>(
+                            crate::api::account::check_server(api_address, api_secret).await,
+                        )?;
                         std::result::Result::Ok(output_ok)
                     })()
                     .await,
@@ -9190,6 +9192,38 @@ fn wire__crate__api__account__watch_account_impl(
         },
     )
 }
+fn wire__crate__api__account__with_secret_impl(
+    ptr_: flutter_rust_bridge::for_generated::PlatformGeneralizedUint8ListPtr,
+    rust_vec_len_: i32,
+    data_len_: i32,
+) -> flutter_rust_bridge::for_generated::WireSyncRust2DartSse {
+    FLUTTER_RUST_BRIDGE_HANDLER.wrap_sync::<flutter_rust_bridge::for_generated::SseCodec, _>(
+        flutter_rust_bridge::for_generated::TaskInfo {
+            debug_name: "with_secret",
+            port: None,
+            mode: flutter_rust_bridge::for_generated::FfiCallMode::Sync,
+        },
+        move || {
+            let message = unsafe {
+                flutter_rust_bridge::for_generated::Dart2RustMessageSse::from_wire(
+                    ptr_,
+                    rust_vec_len_,
+                    data_len_,
+                )
+            };
+            let mut deserializer =
+                flutter_rust_bridge::for_generated::SseDeserializer::new(message);
+            let api_account = <String>::sse_decode(&mut deserializer);
+            let api_secret = <String>::sse_decode(&mut deserializer);
+            deserializer.end();
+            transform_result_sse::<_, ()>((move || {
+                let output_ok =
+                    Ok::<_, ()>(crate::api::account::with_secret(api_account, api_secret))?;
+                std::result::Result::Ok(output_ok)
+            })())
+        },
+    )
+}
 
 // Section: dart2rust
 
@@ -9258,11 +9292,13 @@ impl SseDecode for crate::api::account::AccountInfo {
         let mut var_address = <String>::sse_decode(deserializer);
         let mut var_host = <String>::sse_decode(deserializer);
         let mut var_name = <String>::sse_decode(deserializer);
+        let mut var_secret = <String>::sse_decode(deserializer);
         return crate::api::account::AccountInfo {
             key: var_key,
             address: var_address,
             host: var_host,
             name: var_name,
+            secret: var_secret,
         };
     }
 }
@@ -10049,10 +10085,12 @@ impl SseDecode for crate::api::rows::CoreEvent {
                 let mut var_online = <bool>::sse_decode(deserializer);
                 let mut var_loaded = <bool>::sse_decode(deserializer);
                 let mut var_needsMfa = <bool>::sse_decode(deserializer);
+                let mut var_needsSecret = <bool>::sse_decode(deserializer);
                 return crate::api::rows::CoreEvent::Connection {
                     online: var_online,
                     loaded: var_loaded,
                     needs_mfa: var_needsMfa,
+                    needs_secret: var_needsSecret,
                 };
             }
             14 => {
@@ -13242,6 +13280,9 @@ impl SseDecode for crate::api::account::ServerAnswer {
                 return crate::api::account::ServerAnswer::Found { server: var_server };
             }
             1 => {
+                return crate::api::account::ServerAnswer::NeedsSecret;
+            }
+            2 => {
                 let mut var_message = <String>::sse_decode(deserializer);
                 return crate::api::account::ServerAnswer::Failed {
                     message: var_message,
@@ -13264,6 +13305,7 @@ impl SseDecode for crate::api::account::ServerInfo {
         let mut var_browser = <Vec<crate::api::account::BrowserChoice>>::sse_decode(deserializer);
         let mut var_forgotPassword = <Option<String>>::sse_decode(deserializer);
         let mut var_signUp = <Option<String>>::sse_decode(deserializer);
+        let mut var_secret = <String>::sse_decode(deserializer);
         return crate::api::account::ServerInfo {
             url: var_url,
             host: var_host,
@@ -13272,6 +13314,7 @@ impl SseDecode for crate::api::account::ServerInfo {
             browser: var_browser,
             forgot_password: var_forgotPassword,
             sign_up: var_signUp,
+            secret: var_secret,
         };
     }
 }
@@ -13919,6 +13962,7 @@ fn pde_ffi_dispatcher_sync_impl(
         254 => wire__crate__api__teams__team_name_problem_impl(ptr, rust_vec_len, data_len),
         258 => wire__crate__api__choices__unmute_word_impl(ptr, rust_vec_len, data_len),
         260 => wire__crate__api__account__unwatch_account_impl(ptr, rust_vec_len, data_len),
+        263 => wire__crate__api__account__with_secret_impl(ptr, rust_vec_len, data_len),
         _ => unreachable!(),
     }
 }
@@ -13952,6 +13996,7 @@ impl flutter_rust_bridge::IntoDart for crate::api::account::AccountInfo {
             self.address.into_into_dart().into_dart(),
             self.host.into_into_dart().into_dart(),
             self.name.into_into_dart().into_dart(),
+            self.secret.into_into_dart().into_dart(),
         ]
         .into_dart()
     }
@@ -14832,11 +14877,13 @@ impl flutter_rust_bridge::IntoDart for crate::api::rows::CoreEvent {
                 online,
                 loaded,
                 needs_mfa,
+                needs_secret,
             } => [
                 13.into_dart(),
                 online.into_into_dart().into_dart(),
                 loaded.into_into_dart().into_dart(),
                 needs_mfa.into_into_dart().into_dart(),
+                needs_secret.into_into_dart().into_dart(),
             ]
             .into_dart(),
             crate::api::rows::CoreEvent::SignedOut { expired } => {
@@ -17044,8 +17091,9 @@ impl flutter_rust_bridge::IntoDart for crate::api::account::ServerAnswer {
             crate::api::account::ServerAnswer::Found { server } => {
                 [0.into_dart(), server.into_into_dart().into_dart()].into_dart()
             }
+            crate::api::account::ServerAnswer::NeedsSecret => [1.into_dart()].into_dart(),
             crate::api::account::ServerAnswer::Failed { message } => {
-                [1.into_dart(), message.into_into_dart().into_dart()].into_dart()
+                [2.into_dart(), message.into_into_dart().into_dart()].into_dart()
             }
             _ => {
                 unimplemented!("");
@@ -17075,6 +17123,7 @@ impl flutter_rust_bridge::IntoDart for crate::api::account::ServerInfo {
             self.browser.into_into_dart().into_dart(),
             self.forgot_password.into_into_dart().into_dart(),
             self.sign_up.into_into_dart().into_dart(),
+            self.secret.into_into_dart().into_dart(),
         ]
         .into_dart()
     }
@@ -17500,6 +17549,7 @@ impl SseEncode for crate::api::account::AccountInfo {
         <String>::sse_encode(self.address, serializer);
         <String>::sse_encode(self.host, serializer);
         <String>::sse_encode(self.name, serializer);
+        <String>::sse_encode(self.secret, serializer);
     }
 }
 
@@ -18096,11 +18146,13 @@ impl SseEncode for crate::api::rows::CoreEvent {
                 online,
                 loaded,
                 needs_mfa,
+                needs_secret,
             } => {
                 <i32>::sse_encode(13, serializer);
                 <bool>::sse_encode(online, serializer);
                 <bool>::sse_encode(loaded, serializer);
                 <bool>::sse_encode(needs_mfa, serializer);
+                <bool>::sse_encode(needs_secret, serializer);
             }
             crate::api::rows::CoreEvent::SignedOut { expired } => {
                 <i32>::sse_encode(14, serializer);
@@ -20701,8 +20753,11 @@ impl SseEncode for crate::api::account::ServerAnswer {
                 <i32>::sse_encode(0, serializer);
                 <crate::api::account::ServerInfo>::sse_encode(server, serializer);
             }
-            crate::api::account::ServerAnswer::Failed { message } => {
+            crate::api::account::ServerAnswer::NeedsSecret => {
                 <i32>::sse_encode(1, serializer);
+            }
+            crate::api::account::ServerAnswer::Failed { message } => {
+                <i32>::sse_encode(2, serializer);
                 <String>::sse_encode(message, serializer);
             }
             _ => {
@@ -20722,6 +20777,7 @@ impl SseEncode for crate::api::account::ServerInfo {
         <Vec<crate::api::account::BrowserChoice>>::sse_encode(self.browser, serializer);
         <Option<String>>::sse_encode(self.forgot_password, serializer);
         <Option<String>>::sse_encode(self.sign_up, serializer);
+        <String>::sse_encode(self.secret, serializer);
     }
 }
 

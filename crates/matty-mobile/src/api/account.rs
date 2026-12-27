@@ -14,6 +14,9 @@ pub enum ServerAnswer {
         /// The server.
         server: ServerInfo,
     },
+    /// A proxy in front of the server lets nobody through without its
+    /// authentication secret. If there was one, it is wrong.
+    NeedsSecret,
     /// Nobody can sign in there.
     Failed {
         /// Why, in a sentence.
@@ -38,6 +41,8 @@ pub struct ServerInfo {
     pub forgot_password: Option<String>,
     /// Where to make an account, if anyone may.
     pub sign_up: Option<String>,
+    /// The authentication secret it was found with, or empty.
+    pub secret: String,
 }
 
 /// A way to sign in on a web page.
@@ -84,10 +89,12 @@ pub enum SignInAnswer {
     },
 }
 
-/// Finds the server at an address as someone typed it.
-pub async fn check_server(address: String) -> ServerAnswer {
-    match account::check_server(&address).await {
-        Ok(server) => ServerAnswer::Found { server },
+/// Finds the server at an address as someone typed it. `secret` is the one
+/// its proxy asks for, once the answer was `NeedsSecret`, or empty.
+pub async fn check_server(address: String, secret: String) -> ServerAnswer {
+    match account::check_server(&address, secret).await {
+        Ok(Some(server)) => ServerAnswer::Found { server },
+        Ok(None) => ServerAnswer::NeedsSecret,
         Err(message) => ServerAnswer::Failed { message },
     }
 }
@@ -136,12 +143,20 @@ pub struct AccountInfo {
     pub host: String,
     /// The user's name.
     pub name: String,
+    /// The authentication secret the server's proxy asks for, or empty.
+    pub secret: String,
 }
 
 /// What `sign_in` answered, read. Null when it cannot be read.
 #[flutter_rust_bridge::frb(sync)]
 pub fn account_info(account: String) -> Option<AccountInfo> {
     account::info(&account)
+}
+
+/// The account with another authentication secret for its server's proxy.
+#[flutter_rust_bridge::frb(sync)]
+pub fn with_secret(account: String, secret: String) -> String {
+    account::with_secret(account, secret)
 }
 
 /// Whether a link leads to a message, a channel or a person on an account's
