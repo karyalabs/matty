@@ -45,21 +45,28 @@ def lockfiles(folder):
 def with_patched(lockfile, folder):
     """The lockfile to scan. osv-scanner passes over a crate without a source,
     which is what a crates.io crate under [patch.crates-io] is, so those get
-    their source back in a copy."""
+    their source back in a copy. The second value is what our own patches fix:
+    (crate, version, advisory), from the `Fixes:` lines in patches/<crate>."""
     manifest = lockfile.with_name("Cargo.toml")
     if lockfile.name != "Cargo.lock" or not manifest.exists():
-        return lockfile
+        return lockfile, set()
     patched = tomllib.loads(manifest.read_text()).get("patch", {}).get("crates-io", {})
     if not patched:
-        return lockfile
+        return lockfile, set()
     names = "|".join(re.escape(name) for name in patched)
+    unsourced = re.compile(rf'(name = "({names})"\nversion = "([^"]+)"\n)(?!source)')
+    text = lockfile.read_text()
+    fixed = {
+        (name, version, id)
+        for _, name, version in unsourced.findall(text)
+        for patch in lockfile.parent.glob(f"patches/{name}/*.patch")
+        for id in re.findall(r"^Fixes: (\S+)$", patch.read_text(), re.M)
+    }
     copy = Path(tempfile.mkdtemp(dir=folder), "Cargo.lock")
-    copy.write_text(re.sub(
-        rf'(name = "(?:{names})"\nversion = "[^"]+"\n)(?!source)',
-        r'\1source = "registry+https://github.com/rust-lang/crates.io-index"\n',
-        lockfile.read_text(),
+    copy.write_text(unsourced.sub(
+        r'\1source = "registry+https://github.com/rust-lang/crates.io-index"\n', text
     ))
-    return copy
+    return copy, fixed
 
 
 def scan(files):
@@ -87,8 +94,9 @@ def usable(ecosystem, current, fixed):
     return now[:2] == then[:2]
 
 
-def flaws(results, names):
-    """One entry for each flaw in each package of each lockfile."""
+def flaws(results, names, patched):
+    """One entry for each flaw in each package of each lockfile, but those in
+    `patched`, which our patches fix."""
     found = {}
     for result in results:
         file = names[str(Path(result["source"]["path"]).resolve())]
@@ -98,6 +106,8 @@ def flaws(results, names):
             # A group is one flaw under the ids that several databases gave it.
             for group in entry["groups"]:
                 group = sorted(group["ids"], key=lambda id: (not id.startswith("RUSTSEC"), id))
+                if any((file, package["name"], package["version"], id) in patched for id in group):
+                    continue
                 affected = [
                     a for id in group for a in known[id].get("affected", [])
                     if a["package"]["name"] == package["name"]
@@ -191,7 +201,7 @@ def main():
     parser.add_argument("folders", nargs="+", metavar="FOLDER")
     parser.add_argument("--dry-run", action="store_true")
     options = parser.parse_args()
-    names = {}
+    names, patched = {}, set()
     with tempfile.TemporaryDirectory() as copies:
         for folder in options.folders:
             root = Path(folder).resolve()
@@ -199,8 +209,11 @@ def main():
             if not tracked:
                 sys.exit(f"No lockfiles in {folder}")
             for file in tracked:
-                names[str(with_patched(file, copies).resolve())] = f"{root.name}/{file.relative_to(root)}"
-        found = flaws(scan(names), names)
+                name = f"{root.name}/{file.relative_to(root)}"
+                copy, fixed = with_patched(file, copies)
+                names[str(copy.resolve())] = name
+                patched |= {(name, *flaw) for flaw in fixed}
+        found = flaws(scan(names), names, patched)
     text = body(found)
     if options.dry_run:
         print(text)
