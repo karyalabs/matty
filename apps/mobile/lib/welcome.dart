@@ -1,3 +1,4 @@
+import 'package:flutter/rendering.dart';
 import 'package:material_ui/material_ui.dart';
 
 /// Matty's mark, the two arches of `packaging/icons`.
@@ -75,12 +76,9 @@ class const _Name() extends StatelessWidget {
 }
 
 /// The mark on top of a sign-in screen. When [arriving], it comes from where
-/// the splash had it, [top] being how far down it ends up.
-class const ArrivingMark({
-  super.key,
-  required final Animation<double> arriving,
-  required final double top,
-}) extends StatelessWidget {
+/// the splash had it.
+class const ArrivingMark({super.key, required final Animation<double> arriving})
+    extends StatelessWidget {
   static const _width = 56.0;
 
   @override
@@ -88,15 +86,14 @@ class const ArrivingMark({
     final height = MattyMark.heightOf(_width);
     final before = MattyMark.heightOf(Splash._mark);
     final splash = before + Splash._gap + _Name.size * _Name.height;
-    // From the middle of the one to the middle of the other.
-    final way = (MediaQuery.heightOf(context) - splash + before) / 2 - (top + height / 2);
     return AnimatedBuilder(
       animation: arriving,
       child: const MattyMark(width: _width),
       builder: (context, mark) {
         final left = 1 - arriving.value;
-        return Transform.translate(
-          offset: Offset(0, way * left),
+        return _ComingFrom(
+          middle: (MediaQuery.heightOf(context) - splash + before) / 2,
+          left: left,
           child: Stack(
             alignment: .center,
             clipBehavior: .none,
@@ -114,5 +111,31 @@ class const ArrivingMark({
         );
       },
     );
+  }
+}
+
+/// Paints [child] on its way from where its middle was [middle] down the
+/// screen, with [left] of the way to go. Where it ends up may still move, as
+/// the keyboard opens at the same time.
+class const _ComingFrom({
+  required final double middle,
+  required final double left,
+  required super.child,
+}) extends SingleChildRenderObjectWidget {
+  @override
+  _RenderComingFrom createRenderObject(BuildContext context) => _RenderComingFrom(middle, left);
+
+  @override
+  void updateRenderObject(BuildContext context, _RenderComingFrom renderObject) => renderObject
+    ..middle = middle
+    ..left = left
+    ..markNeedsPaint();
+}
+
+class _RenderComingFrom(var double middle, var double left) extends RenderProxyBox {
+  @override
+  void paint(PaintingContext context, Offset offset) {
+    final way = left == 0 ? 0.0 : middle - localToGlobal(size.center(.zero)).dy;
+    super.paint(context, offset + Offset(0, way * left));
   }
 }
