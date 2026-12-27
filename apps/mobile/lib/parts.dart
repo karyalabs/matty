@@ -741,16 +741,17 @@ class const OfflineNote({super.key}) extends StatelessWidget {
     final core = Core.of(context);
     if (core.online) return const SizedBox.shrink();
     final colors = ColorScheme.of(context);
+    final server = core.needsSecret ? core.accounts.current?.info : null;
     final style = TextTheme.of(context).bodySmall!.copyWith(color: colors.onSurfaceVariant);
     return Semantics(
       liveRegion: true,
       child: Material(
         color: colors.surfaceContainer,
-        child: core.needsSecret
+        child: server != null
             ? InkWell(
                 onTap: () => Navigator.push(
                   context,
-                  MaterialPageRoute<void>(builder: (_) => const SecretScreen()),
+                  MaterialPageRoute<void>(builder: (_) => SecretScreen(server)),
                 ),
                 child: Container(
                   width: .infinity,

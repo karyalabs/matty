@@ -136,8 +136,9 @@ class _ServerScreenState extends State<ServerScreen> with _Asks {
 
 const _wrongSecret = 'That secret is not right. Check it, or ask your administrator.';
 
-/// Asks for the new secret of the proxy in front of the open account's server.
-class const SecretScreen({super.key}) extends StatefulWidget {
+/// Asks for the new secret of the proxy in front of a [server]. Another
+/// account may open meanwhile, whose server must not get it.
+class const SecretScreen(final rust.AccountInfo server, {super.key}) extends StatefulWidget {
   @override
   State<SecretScreen> createState() => _SecretScreenState();
 }
@@ -151,13 +152,14 @@ class _SecretScreenState extends State<SecretScreen> with _Asks {
     super.dispose();
   }
 
-  Future<void> _save(rust.AccountInfo info) => ask(() async {
+  Future<void> _save() => ask(() async {
+    final address = widget.server.address;
     final secret = _secret.text.trim();
-    final answer = await rust.checkServer(address: info.address, secret: secret);
+    final answer = await rust.checkServer(address: address, secret: secret);
     if (!mounted) return;
     switch (answer) {
       case rust.ServerAnswer_Found():
-        await Core.read(context).changeSecret(secret);
+        await Core.read(context).changeSecret(address, secret);
         if (mounted) Navigator.pop(context);
       case rust.ServerAnswer_NeedsSecret():
         problem = secret.isEmpty ? 'Enter the secret.' : _wrongSecret;
@@ -167,30 +169,23 @@ class _SecretScreenState extends State<SecretScreen> with _Asks {
   });
 
   @override
-  Widget build(BuildContext context) {
-    final info = Core.of(context).accounts.current?.info;
-    void save() {
-      if (info != null) _save(info);
-    }
-
-    return _Form(
-      title: 'Enter the new secret',
-      about: info?.host ?? '',
-      children: [
-        LabeledField(
-          label: 'Authentication secret',
-          controller: _secret,
-          problem: problem,
-          note: problem == null ? 'Your administrator has it.' : null,
-          hidden: true,
-          autofocus: true,
-          action: .go,
-          onSubmitted: save,
-        ),
-        MainButton('Connect', busy: busy, onPressed: save),
-      ],
-    );
-  }
+  Widget build(BuildContext context) => _Form(
+    title: 'Enter the new secret',
+    about: widget.server.host,
+    children: [
+      LabeledField(
+        label: 'Authentication secret',
+        controller: _secret,
+        problem: problem,
+        note: problem == null ? 'Your administrator has it.' : null,
+        hidden: true,
+        autofocus: true,
+        action: .go,
+        onSubmitted: _save,
+      ),
+      MainButton('Connect', busy: busy, onPressed: _save),
+    ],
+  );
 }
 
 /// The ways one server lets people sign in.

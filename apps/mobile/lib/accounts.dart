@@ -21,7 +21,7 @@ Future<(Directory, Directory)> appFolders() =>
 class SavedAccount(
   /// What opens it, with its session.
   var String account,
-  final rust.AccountInfo info, {
+  var rust.AccountInfo info, {
 
   /// The team shown last.
   var String team = '',
@@ -180,6 +180,7 @@ class Accounts {
       _unread = false;
     }
     final info = rust.accountInfo(account: account)!;
+    changeSecret(info.address, info.secret);
     final mark = await _mark(info.key);
     if (mark.existsSync()) await mark.delete();
     _ending.remove(account);
@@ -194,6 +195,24 @@ class Accounts {
     return known
       ..account = account
       ..expired = false;
+  }
+
+  /// Has everything on the server at [address] use another secret for its
+  /// proxy, also the sessions that are still to end there. The accounts this
+  /// changed.
+  List<SavedAccount> changeSecret(String address, String secret) {
+    bool isOld(rust.AccountInfo? info) => info?.address == address && info?.secret != secret;
+    for (final MapEntry(key: account, value: since) in [..._ending.entries]) {
+      if (!isOld(rust.accountInfo(account: account))) continue;
+      _ending.remove(account);
+      _ending[rust.withSecret(account: account, secret: secret)] = since;
+    }
+    final changed = [...all.where((account) => isOld(account.info))];
+    for (final account in changed) {
+      account.account = rust.withSecret(account: account.account, secret: secret);
+      account.info = rust.accountInfo(account: account.account)!;
+    }
+    return changed;
   }
 
   /// Takes an account off the phone. What it kept there is deleted by whoever

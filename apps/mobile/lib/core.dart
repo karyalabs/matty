@@ -463,13 +463,13 @@ class MattyCore extends ChangeNotifier {
     await until(() => sections.isNotEmpty || loaded || needsMfa, const Duration(seconds: 2));
   }
 
-  /// Gives the account that is open another secret for its server's proxy, and
-  /// connects again.
-  Future<void> changeSecret(String secret) async {
-    final account = accounts.current;
-    if (account == null) return;
-    account.account = rust.withSecret(account: account.account, secret: secret);
-    await show(account);
+  /// Has the accounts on the server at [address] use another secret for its
+  /// proxy, and connects them again.
+  Future<void> changeSecret(String address, String secret) async {
+    accounts.changeSecret(address, secret).forEach(_unwatch);
+    await accounts.save();
+    if (accounts.current case final open?) await show(open);
+    await endSessions();
   }
 
   /// Done once Rust has the workspace asked for last. It opens each on a thread
