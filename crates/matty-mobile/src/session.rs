@@ -2058,9 +2058,12 @@ impl State {
                 }
                 ChangeSet::Connection(change) => {
                     match change {
-                        Connection::Socket(ConnectionState::Reconnecting { reason, .. })
-                        | Connection::Failed { error: reason }
-                            if reason == matty_api::ApiError::PreauthRequired.to_string() =>
+                        Connection::Socket(ConnectionState::PreauthRequired) => {
+                            self.online = false;
+                            self.needs_secret = true;
+                        }
+                        Connection::Failed { error }
+                            if error == matty_api::ApiError::PreauthRequired.to_string() =>
                         {
                             self.online = false;
                             self.needs_secret = true;
@@ -2081,9 +2084,6 @@ impl State {
                         Connection::Socket(ConnectionState::Reconnecting { attempt, .. })
                             if attempt > OFFLINE_AFTER =>
                         {
-                            self.online = false;
-                        }
-                        Connection::Socket(ConnectionState::PreauthRequired) => {
                             self.online = false;
                         }
                         Connection::Loaded => {
