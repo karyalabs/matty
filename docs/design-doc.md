@@ -21,7 +21,7 @@ menu or state gets a new line; a removed one loses its line.
 | What changed | What to do |
 | --- | --- |
 | A desktop screen | Change its line in `desktop.screens` if needed, take the picture and the artboard again |
-| A phone screen | Take it in the simulator, upload it to the doc, list it in `phone.json`, and change its artboard |
+| A phone screen | Take it in the simulator, upload it to the doc, list it in `phone.json`, and make its artboard again |
 | A color, size or font | Build. A new color needs its use described in `tokens.json` |
 | A component's look | Change its example in `components/` |
 | A design rule | Change `docs/DESIGN.md` or `docs/mobile.md`; the doc quotes them |
@@ -55,6 +55,8 @@ menu or state gets a new line; a removed one loses its line.
    screens. The commit the doc matches is in its `lastChange`.
 
 ## The editable screens
+
+### Desktop screens
 
 The desktop artboards are not drawn by hand. A Matty built with
 `scripts/design-doc/export.patch` writes what it lays out and paints, frame by
@@ -101,10 +103,53 @@ for this only and never ships: it is not in `patches/gpui`.
    hand is not overwritten without asking them.** It is one whose live hash is
    not the one in the live `exported.json`.
 
-A new phone screen is an artboard named `phone-<page>-<title>.dc.html`, 402 by
-874, with the same `theme` switch. Copy the closest one and change it to match
-the app, then give `canvas` the list of all of them with `--phone`, or add its
-place to `canvas.json`.
+### Phone screens
+
+These are made the same way, from the app in the iPhone simulator, with the
+tools in `scripts/design-doc/phone/`. They need a Mac with Xcode, Flutter,
+Chrome and ImageMagick.
+
+1. Build Matty with the export and start it in the booted simulator. The
+   artboards are 402 by 874, which is an iPhone 18 Pro:
+
+   ```sh
+   scripts/design-doc/phone/take --install
+   ```
+
+   It copies `export.dart` into the app for that build only, and takes it out
+   again. Don't commit it there.
+2. Take each screen that changed, by the steps that lead to it. It saves the
+   frame and a picture of it, light and dark. `--keyboard` adds the same screen
+   with its text field in use, and `--show` prints what is on screen, which is
+   what steps can name:
+
+   ```sh
+   scripts/design-doc/phone/take --show
+   scripts/design-doc/phone/take shots phone-tabs-home Home --keyboard --steps "home; tap:Home"
+   ```
+
+   The name is `phone-<page>-<title>`. The demo workspace has most screens. The
+   ones for team admins, forms, scheduled messages and the like need a server,
+   which must hold made-up data only.
+3. Turn them into artboards and compare them with the app:
+
+   ```sh
+   scripts/design-doc/phone/artboard shots artboards --tokens DS/tokens.json
+   scripts/design-doc/phone/compare shots artboards DS
+   ```
+
+   `artboard` prints what it does not know how to draw, which should be
+   nothing. `compare` puts both side by side and measures how far apart they
+   are. A wrong icon is too small to show in that number, so look at the pairs.
+4. Send the changed artboards and the pictures they name to the canvas, as
+   above. For a new screen, add its place to `canvas.json`, or give `canvas`
+   the list of all of them with `--phone`.
+
+The status bar and the keyboard belong to the phone, not the app, so `artboard`
+draws them itself. A text style it has not met keeps the app's letter spacing,
+which can come out a little wide or narrow in a browser: add it to `SPACING`.
+The splash screen is drawn by hand, because it is gone before anything can be
+read.
 
 ## Phone pictures
 
