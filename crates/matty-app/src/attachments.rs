@@ -1288,7 +1288,12 @@ pub fn post_files(
                 }
             })
         }))
-        .children((!cards.is_empty()).then(|| attachment_group(id!("{prefix}.cards"), cards, cx)))
+        .children((!cards.is_empty()).then(|| {
+            // Cards that don't fit beside each other go on the next line.
+            attachment_group(id!("{prefix}.cards"), cards, cx)
+                .flex_wrap()
+                .restrict_scroll_to_axis()
+        }))
 }
 
 /// Whether a scroll goes mostly sideways, as a swipe along an image strip.
@@ -2087,6 +2092,55 @@ mod tests {
         assert_eq!(*asked.borrow(), ["download f1"], "the viewer doesn't open");
         cx.simulate_click(point(px(40.), px(20.)), Modifiers::none());
         assert_eq!(*asked.borrow(), ["download f1", "open f1"]);
+    }
+
+    /// Two PDF cards in a column this wide.
+    struct TwoCards(f32);
+
+    impl gpui_kit::Render for TwoCards {
+        fn render(
+            &mut self,
+            _: &mut Window,
+            cx: &mut gpui_kit::Context<Self>,
+        ) -> impl gpui_kit::IntoElement {
+            let plan = PostFile {
+                id: "f2".into(),
+                ..notes()
+            };
+            let column = div().w(gpui_kit::px(self.0)).child(post_files(
+                "two",
+                &[notes(), plan],
+                |_, _, _| {},
+                |_, _, _| {},
+                None,
+                Some(Rc::new(|_, _: &mut Window, _: &mut App| {})),
+                cx,
+            ));
+            div().flex().items_start().child(column)
+        }
+    }
+
+    #[gpui_kit::test]
+    fn file_cards_stay_inside_a_narrow_column(cx: &mut gpui_kit::TestAppContext) {
+        use gpui_kit::{px, test::TestQueryExt as _};
+        cx.update(crate::init_for_tests);
+        for (width, stacked) in [(600., false), (400., true)] {
+            let (_, cx) = cx.add_window_view(|_, _| TwoCards(width));
+            cx.update(|window, cx| window.draw(cx).clear(cx));
+            // Download is the end of each card.
+            let ends = cx.update(|window, _| window.find_all_by_label("Download"));
+            let ends: Vec<_> = ends.iter().map(|end| end.bounds()).collect();
+            assert_eq!(ends.len(), 2);
+            assert!(
+                ends.iter().all(|end| end.right() <= px(width)),
+                "{width}: {ends:?}"
+            );
+            assert_eq!(
+                ends[1].top() >= ends[0].bottom(),
+                stacked,
+                "{width}: {ends:?}"
+            );
+        }
     }
 
     fn file(name: &str, size: u64) -> Upload {
