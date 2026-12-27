@@ -134,8 +134,9 @@ app region with the one before it:
 - *first change*: the first frame after the input where more than 0.15% of the
   window changed (for the quick switcher, usually the switcher closing);
 - *ready*: the end of the last such change before the window stayed still for
-  600ms (1s for launches). Spinners, placeholders and images popping in all
-  push "ready" later, as they should;
+  600ms (1s for launches; for the large thread, the last change before the
+  next input, since a thread can sit still on "Loading" for seconds). Spinners,
+  placeholders and images popping in all push "ready" later, as they should;
 - *frames shown per second* while scrolling: frames in which the picture moved,
   per second of input. The capture rate (60 by default) is perfect. *Longest freeze* is
   the longest stretch without a new picture while input kept coming;

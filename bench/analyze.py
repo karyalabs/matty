@@ -279,7 +279,10 @@ def analyze_app(d: Path) -> dict:
                     first, ready = response(rows, t0, t0 + 30, area, quiet=1.0, fps=fps)
                     res["first_paint_ms"], res["ready_ms"] = (round(first) if first else None), (round(ready) if ready else None)
                 elif e["name"] == "nav":
-                    first, ready = response(rows, t0, min(nexts[e["seq"]], t0 + 8), area, fps=fps)
+                    # A thread can sit on "Loading" for seconds, and nothing else
+                    # happens before the next input: wait for the replies.
+                    quiet = 8 if name == "thread" else 0.6
+                    first, ready = response(rows, t0, min(nexts[e["seq"]], t0 + 8), area, quiet=quiet, fps=fps)
                     navs.append({"target": e.get("target"), "round": e.get("round"), "first_ms": first, "ready_ms": ready})
                 elif e["name"] == "key":
                     lat = None
