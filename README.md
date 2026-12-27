@@ -215,7 +215,6 @@ machine.
 | Processes | 1 | 10 |
 | CPU while idle | 0.1 % | 2.9 % |
 | Switch channel (Alt+Up/Down, median) | 75 ms | 117 ms |
-| Open a thread with 3,000 replies | 100 ms | 300 ms |
 | CPU while scrolling 100,000 posts, both near 60 fps | 45 % | 110 % |
 | Memory after that scroll | 445 MB | 1,651 MB |
 | Keypress to glyph (median) | 17 ms | 17 ms |
