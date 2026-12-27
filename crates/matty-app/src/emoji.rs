@@ -1,16 +1,16 @@
 //! Matty's emoji catalog for gpuicn's picker (PLAN §3 M1 "Reactions"):
-//! the Mattermost webapp's own list (`emoji.tsv`, from
-//! `scripts/import-emoji.py`), so every name, alias and skin tone the
-//! official client sends means the same emoji here. Custom emoji join once
+//! the standard ones, from [`matty_model::emoji`]. Custom emoji join once
 //! sync loads them from the server.
 
 use std::cell::RefCell;
 use std::collections::HashMap;
 use std::rc::Rc;
-use std::sync::{Arc, OnceLock};
+use std::sync::Arc;
 
 use gpui_icons::LucideIcon;
 use gpui_kit::{App, Context, Global, Image, ImageSource, SharedString, Window};
+use matty_model::emoji::{Entry, entries, untoned};
+pub use matty_model::emoji::{glyph as lookup, name_of};
 
 use crate::avatars::EmojiImages;
 use crate::decoded_images::{self, Fit};
@@ -20,78 +20,6 @@ use crate::ui::message::Reaction;
 
 /// How many recently picked emoji the picker remembers.
 pub const RECENT_LIMIT: usize = 27;
-
-/// One emoji of the picker, as the webapp lists it.
-struct Entry {
-    category: &'static str,
-    glyph: &'static str,
-    /// Mattermost's names for it; the first is the one reactions use.
-    names: Vec<&'static str>,
-    /// Its Unicode name, which the picker's search also matches.
-    label: &'static str,
-    /// Its five single-tone versions' names, lightest first, or none.
-    tones: Vec<&'static str>,
-}
-
-struct Catalog {
-    entries: Vec<Entry>,
-    /// Every name, toned ones included, to its glyph.
-    glyphs: HashMap<&'static str, &'static str>,
-    /// Every glyph, without its variation selectors, to its first name.
-    names: HashMap<String, &'static str>,
-    /// A toned version's name to the name of its default-tone emoji.
-    untoned: HashMap<&'static str, &'static str>,
-}
-
-fn catalog() -> &'static Catalog {
-    static CATALOG: OnceLock<Catalog> = OnceLock::new();
-    CATALOG.get_or_init(|| parse(include_str!("emoji.tsv")))
-}
-
-fn parse(source: &'static str) -> Catalog {
-    let mut catalog = Catalog {
-        entries: Vec::new(),
-        glyphs: HashMap::new(),
-        names: HashMap::new(),
-        untoned: HashMap::new(),
-    };
-    for line in source.lines().filter(|line| !line.starts_with('#')) {
-        let fields: Vec<&'static str> = line.split('\t').collect();
-        let (glyph, names) = match fields.as_slice() {
-            ["E", category, glyph, names, label, tones] => {
-                let names: Vec<&'static str> = names.split(' ').collect();
-                let tones: Vec<&'static str> = tones.split(' ').filter(|t| !t.is_empty()).collect();
-                for tone in &tones {
-                    catalog.untoned.insert(tone, names[0]);
-                }
-                catalog.entries.push(Entry {
-                    category,
-                    glyph,
-                    names: names.clone(),
-                    label,
-                    tones,
-                });
-                (*glyph, names)
-            }
-            ["T", glyph, names] => (*glyph, names.split(' ').collect()),
-            _ => continue,
-        };
-        for name in &names {
-            catalog.glyphs.entry(name).or_insert(glyph);
-        }
-        catalog.names.entry(plain(glyph)).or_insert(names[0]);
-    }
-    catalog
-}
-
-/// `glyph` without variation selectors, which some clients send and
-/// others leave out (❤️ and ❤ are the same heart).
-fn plain(glyph: &str) -> String {
-    glyph
-        .chars()
-        .filter(|c| *c != '\u{fe0f}' && *c != '\u{fe0e}')
-        .collect()
-}
 
 /// The picker's categories, in tab order.
 fn categories() -> Vec<EmojiCategory> {
@@ -118,12 +46,10 @@ fn categories() -> Vec<EmojiCategory> {
         ("symbols", t!("emoji-group-symbols"), LucideIcon::Heart),
         ("flags", t!("emoji-group-flags"), LucideIcon::Flag),
     ];
-    let catalog = catalog();
     groups
         .into_iter()
         .map(|(group, name, icon)| {
-            let emoji = catalog
-                .entries
+            let emoji = entries()
                 .iter()
                 .filter(|entry| entry.category == group)
                 .filter_map(convert);
@@ -144,7 +70,7 @@ pub fn suggest(
 ) -> Vec<(SharedString, Option<SharedString>)> {
     let frequent = frequent.iter().map(SharedString::as_ref);
     let known = |name: &&str| lookup(name).is_some() || custom.iter().any(|known| known == name);
-    let entries = &catalog().entries;
+    let entries = entries();
     matty_model::mentions::matching_emoji(
         query,
         limit,
@@ -214,18 +140,6 @@ pub fn shortcode(emoji: &str) -> String {
     }
 }
 
-/// The glyph a Mattermost name stands for, `+1_medium_skin_tone` and
-/// aliases such as `thumbsup` included.
-pub fn lookup(name: &str) -> Option<&'static str> {
-    catalog().glyphs.get(name).copied()
-}
-
-/// The Mattermost name for a glyph, with its skin tone's suffix when it
-/// has one.
-pub fn name_of(glyph: &str) -> Option<&'static str> {
-    catalog().names.get(&plain(glyph)).copied()
-}
-
 /// The emoji picked most, for the picker's first row and the top of the
 /// `:` autocomplete (#209).
 pub fn frequent(cx: &App) -> Vec<SharedString> {
@@ -274,12 +188,7 @@ pub fn prepare_picker(picker: &mut EmojiPickerState, cx: &mut Context<EmojiPicke
 fn base_name(name: &str) -> String {
     // An alias counts as the name reactions use.
     let name = lookup(name).and_then(name_of).unwrap_or(name);
-    catalog()
-        .untoned
-        .get(name)
-        .copied()
-        .unwrap_or(name)
-        .to_owned()
+    untoned(name).unwrap_or(name).to_owned()
 }
 
 /// The server's custom emoji, name to id and creator (#153), as an app

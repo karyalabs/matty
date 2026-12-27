@@ -6,6 +6,8 @@ use std::collections::HashMap;
 use flutter_rust_bridge::frb;
 use matty_api::models::{ScheduledMetadata, ScheduledPost};
 use matty_model::bookmarks::MAX_BOOKMARK_NAME;
+use matty_model::messages::BURN_ON_READ;
+use matty_model::previews::is_web_page;
 use matty_sync::{BookmarkCommand, Command, ImageSize, Listing, Request};
 
 use super::rows::{
@@ -13,7 +15,7 @@ use super::rows::{
     ForwardHome, LinkStep, Moves, NotifyChange, PersonRow, SendPriority,
 };
 use crate::frb_generated::StreamSink;
-use crate::session::{self, BURN_ON_READ, session};
+use crate::session::{self, session};
 
 /// Runs once, when Dart calls `RustLib.init()`.
 #[frb(init)]
@@ -766,7 +768,7 @@ pub fn search_gifs(query: String, offset: u32) {
 /// Loads an attached image or one on the web, which arrives as
 /// `CoreEvent::Image`.
 pub fn load_image(file_id: String, animated: bool) {
-    if session::is_web_page(&file_id) {
+    if is_web_page(&file_id) {
         session::send(Command::LoadRemoteImage { url: file_id });
         return;
     }

@@ -15,6 +15,10 @@ use gpui_kit::{
     Styled as _, Window, div,
 };
 use matty_api::models::{EmbedKind, MessageAttachment, Post, PostImage};
+use matty_model::previews::{
+    LinkPreview as Preview, LinkedPicture, REMOVE_LINK_PREVIEW, attachment_fields, attachment_text,
+    link_preview,
+};
 use serde_json::Value;
 
 use crate::attachments::PostFile;
@@ -135,19 +139,18 @@ impl EmbedImage {
     /// `url` with the size the server measured, or the size the page
     /// declared; `None` without either, as the card needs one.
     fn new(url: &str, images: &HashMap<String, PostImage>, declared: (i64, i64)) -> Option<Self> {
-        if url.is_empty() {
-            return None;
-        }
-        let (width, height) = images
-            .get(url)
-            .map_or(declared, |image| (image.width, image.height));
-        let (width, height) = (u32::try_from(width).ok()?, u32::try_from(height).ok()?);
-        (width > 0 && height > 0).then(|| Self {
-            url: url.to_owned().into(),
-            width,
-            height,
+        LinkedPicture::new(url, images, declared).map(Self::from)
+    }
+}
+
+impl From<LinkedPicture> for EmbedImage {
+    fn from(picture: LinkedPicture) -> Self {
+        Self {
+            url: picture.url.into(),
+            width: picture.width,
+            height: picture.height,
             loaded: None,
-        })
+        }
     }
 }
 
@@ -197,63 +200,22 @@ pub fn from_post(post: &Post) -> Vec<Embed> {
     if let Some(quoted) = post.metadata.embeds.iter().find_map(quoted_post) {
         return vec![Embed::Permalink(quoted)];
     }
-    if post.props.get(REMOVE_LINK_PREVIEW).and_then(Value::as_str) == Some("true") {
-        return Vec::new();
-    }
-    let images = &post.metadata.images;
-    post.metadata
-        .embeds
-        .iter()
-        .find_map(|embed| match embed.kind {
-            EmbedKind::OpenGraph => open_graph(embed, images),
-            // The server measures a linked image into `metadata.images`;
-            // without that size the box cannot be reserved, so no card.
-            EmbedKind::Image => EmbedImage::new(&embed.url, images, (0, 0)).map(Embed::Image),
-            _ => None,
+    link_preview(post)
+        .map(|preview| match preview {
+            Preview::Picture(picture) => Embed::Image(picture.into()),
+            Preview::Page { url, page, picture } => Embed::Link(LinkCard {
+                image: picture.map(EmbedImage::from),
+                ..link_card(url, &page)
+            }),
         })
         .into_iter()
         .collect()
-}
-
-/// The size Open Graph recommends for a page's image, for one whose size
-/// nobody gave.
-const OPEN_GRAPH_SIZE: (i64, i64) = (1200, 630);
-
-fn open_graph(
-    embed: &matty_api::models::PostEmbed,
-    images: &HashMap<String, PostImage>,
-) -> Option<Embed> {
-    let graph = embed.opengraph()?;
-    let image = graph.images.first().and_then(|image| {
-        let url = if image.secure_url.is_empty() {
-            &image.url
-        } else {
-            &image.secure_url
-        };
-        // A page may name its image without a size, and the server may
-        // not have measured it (Figma's do neither, #756): size it as Open
-        // Graph images are meant to be, 1200×630, rather than drop it.
-        EmbedImage::new(url, images, (image.width, image.height))
-            .or_else(|| EmbedImage::new(url, &HashMap::new(), OPEN_GRAPH_SIZE))
-    });
-    Some(Embed::Link(LinkCard {
-        image,
-        ..link_card(&embed.url, &graph)
-    }))
 }
 
 fn attachment_card(
     attachment: &MessageAttachment,
     images: &HashMap<String, PostImage>,
 ) -> AttachmentCard {
-    let text = if attachment.text.is_empty()
-        && attachment.title.is_empty()
-        && attachment.fields.is_empty()
-    {
-        &attachment.fallback
-    } else {
-        &attachment.text
-    };
     AttachmentCard {
         color: attachment.color.clone().into(),
         pretext: attachment.pretext.clone().into(),
@@ -261,15 +223,12 @@ fn attachment_card(
         author_link: attachment.author_link.clone().into(),
         title: attachment.title.clone().into(),
         title_link: attachment.title_link.clone().into(),
-        text: text.clone().into(),
-        fields: attachment
-            .fields
-            .iter()
-            .filter(|field| !field.title.is_empty() || !field_value(&field.value).is_empty())
-            .map(|field| AttachmentFieldCard {
-                title: field.title.clone().into(),
-                value: field_value(&field.value).into(),
-                short: field.short,
+        text: attachment_text(attachment).to_owned().into(),
+        fields: attachment_fields(attachment)
+            .map(|(title, value, short)| AttachmentFieldCard {
+                title: title.to_owned().into(),
+                value: value.into(),
+                short,
             })
             .collect(),
         footer: attachment.footer.clone().into(),
@@ -352,15 +311,6 @@ impl Embed {
             Self::Permalink(quoted) => &quoted.files,
             _ => &[],
         }
-    }
-}
-
-/// A field's value: the server allows a string or a number.
-fn field_value(value: &Value) -> String {
-    match value {
-        Value::String(text) => text.clone(),
-        Value::Null => String::new(),
-        other => other.to_string(),
     }
 }
 
@@ -468,10 +418,6 @@ pub fn first_link(text: &str) -> Option<String> {
         (!host.is_empty() && host.contains('.')).then(|| link.to_owned())
     })
 }
-
-/// The post property Mattermost clients set to hide a post's link
-/// preview: the web app's Remove link preview writes `"true"`.
-const REMOVE_LINK_PREVIEW: &str = "remove_link_preview";
 
 /// A new post's properties: a link preview the user removed while
 /// composing stays off the post, for every client.

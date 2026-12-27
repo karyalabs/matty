@@ -61,6 +61,24 @@ pub fn unreads(channel: &Channel, member: &ChannelMember, mode: UnreadMode) -> U
     }
 }
 
+/// A group message's name as the web app shows it: the other people,
+/// comma-separated. The server names a group by every member's username, in
+/// `usernames`; `name` says what the app calls someone, and one it hasn't
+/// loaded yet stays a username. `me` is the user's own.
+pub fn group_name(usernames: &str, me: &str, name: impl Fn(&str) -> Option<String>) -> String {
+    let mut names: Vec<String> = usernames
+        .split(',')
+        .map(str::trim)
+        .filter(|username| !username.is_empty() && *username != me)
+        .map(|username| name(username).unwrap_or_else(|| username.to_owned()))
+        .collect();
+    if names.is_empty() {
+        return usernames.to_owned();
+    }
+    names.sort_by_key(|name| name.to_lowercase());
+    names.join(", ")
+}
+
 /// A channel row as the sidebar shows it.
 #[derive(Clone, Debug, PartialEq)]
 pub struct SidebarChannel {

@@ -5,6 +5,7 @@
 
 use gpui_kit::{App, IntoElement, ParentElement as _, SharedString, Styled as _, div};
 use matty_api::models::CustomStatus;
+use matty_model::custom_status::shown;
 
 use crate::t;
 
@@ -24,26 +25,11 @@ impl StatusLine {
     /// The status `status` describes, or `None` when it is empty or has
     /// expired by `now`.
     pub fn from_server(status: &CustomStatus, now: jiff::Timestamp) -> Option<Self> {
-        if status.emoji.is_empty() && status.text.is_empty() {
-            return None;
-        }
-        let until = (!status.expires_at.is_empty())
-            .then(|| status.expires_at.parse::<jiff::Timestamp>().ok())
-            .flatten()
-            // Mattermost's "never" is the zero time.
-            .filter(|at| at.as_second() > 0)
-            .map(|at| at.as_second());
-        if until.is_some_and(|until| until <= now.as_second()) {
-            return None;
-        }
+        let shown = shown(status, now)?;
         Some(Self {
-            emoji: if status.emoji.is_empty() {
-                "speech_balloon".into()
-            } else {
-                status.emoji.clone().into()
-            },
-            text: status.text.clone().into(),
-            until,
+            emoji: shown.emoji.to_owned().into(),
+            text: shown.text.to_owned().into(),
+            until: shown.until,
             duration: Duration::from_server(&status.duration),
         })
     }

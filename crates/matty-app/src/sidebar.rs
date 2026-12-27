@@ -13,6 +13,8 @@ use gpui_kit::{
     div, px,
 };
 pub use matty_model::choices::ColorTag;
+pub use matty_model::presence::Presence;
+use matty_model::rights::DEFAULT_CHANNEL;
 pub use matty_model::sections::{CategoryKind, Sorting};
 use matty_sync::Command;
 
@@ -34,10 +36,6 @@ use crate::ui::{
     theme::{UiTheme, transition_value},
     toggle::{Toggle, ToggleSize},
 };
-
-/// The handle of a team's default channel, Town Square, which nobody
-/// may leave, archive or make private.
-pub const DEFAULT_CHANNEL: &str = "town-square";
 
 /// The hover group of a category header: its + and options show while
 /// the pointer is over it or keyboard focus is on it.
@@ -73,19 +71,6 @@ struct OutOfView {
     count: usize,
     /// The content offset to scroll to so the nearest such row shows.
     target: f32,
-}
-
-/// A user's presence, as Mattermost reports it.
-#[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
-pub enum Presence {
-    Online,
-    Away,
-    Dnd,
-    #[default]
-    Offline,
-    /// The server's `ooo`: an automatic reply is on (#979). Only the
-    /// server sets it.
-    OutOfOffice,
 }
 
 /// What a sidebar row points at, which decides its icon.

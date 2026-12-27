@@ -1,6 +1,8 @@
 //! The sidebar's sections (Mattermost calls them categories): what each may
 //! hold, and how it orders its channels.
 
+use std::cmp::Reverse;
+
 use crate::sidebar::SidebarSection;
 use icu_normalizer::DecomposingNormalizerBorrowed;
 
@@ -47,6 +49,10 @@ impl CategoryKind {
     }
 }
 
+/// The id of the section of unread channels, which no section of the server
+/// has.
+pub const UNREADS_ID: &str = "matty-unreads";
+
 /// How a section orders its channels, as its Sort menu picks.
 #[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
 pub enum Sorting {
@@ -69,6 +75,23 @@ impl Sorting {
             "" | "alpha" => Self::Alphabetical,
             "recent" => Self::Recent,
             _ => Self::Manual,
+        }
+    }
+
+    /// Puts a section's `channels` in this order: by recent activity, newest
+    /// first; by the name each shows; or as the user placed them.
+    pub fn arrange<T>(
+        self,
+        channels: &mut [T],
+        active_at: impl Fn(&T) -> i64,
+        name: impl Fn(&T) -> String,
+    ) {
+        match self {
+            Self::Recent => channels.sort_by_key(|channel| Reverse(active_at(channel))),
+            Self::Alphabetical => {
+                channels.sort_by_cached_key(|channel| NameOrder::of(&name(channel)));
+            }
+            Self::Manual => {}
         }
     }
 

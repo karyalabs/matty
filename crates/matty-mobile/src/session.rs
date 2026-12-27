@@ -1,9 +1,9 @@
 //! The open workspace: what the sync engine reported last, and the rows made
 //! from it.
 //!
-//! Naming, unread and grouping rules here are small versions of the desktop
-//! app's (`matty-app/src/live.rs`). They move to a crate both apps share; see
-//! `docs/mobile.md`.
+//! What Mattermost data means, such as who may post, what is unread and which
+//! messages go under one header, is decided in `matty-model`, for every app.
+//! This module only turns the answers into rows.
 
 mod groups;
 mod hooks;
@@ -35,9 +35,18 @@ use matty_model::authors::{
     AUTO_REPLY, AiGenerated, ai_generated, from_webhook, webhook_icon, webhook_name,
 };
 use matty_model::colors;
+use matty_model::custom_status;
 use matty_model::ephemeral::{is_ephemeral, take_ephemeral, with_ephemeral, with_thread_ephemeral};
+use matty_model::file_kinds;
 use matty_model::links::{self, LinkTarget, Opening};
 use matty_model::meetings;
+use matty_model::messages::{self, patched, permalink, within_group};
+use matty_model::presence::{self, OFFLINE_AFTER, TYPING_FOR};
+use matty_model::previews::{
+    LinkPreview, LinkedPicture, attachment_fields, attachment_text, is_web_page, link_preview,
+};
+use matty_model::rights::{ChannelPermissions, DEFAULT_CHANNEL, Roles, Unknown};
+use matty_model::scheduled::NotPosted;
 use matty_model::sections::NameOrder;
 use matty_model::sidebar::{SidebarChannel, SidebarSection};
 use matty_model::slash::{self, Builtin, Line, Local, Slash};
@@ -66,7 +75,6 @@ use crate::api::rows::{
 };
 use crate::display::{self, Settings};
 use crate::interactive::{self, Answer, Interactive};
-use crate::rights::{DEFAULT_CHANNEL, Roles};
 use crate::text;
 use crate::watch;
 
@@ -90,21 +98,8 @@ pub const DEMO_KEY: &str = "demo";
 /// Who is online in the demo workspace, which has no server to say.
 const DEMO_ONLINE: [&str; 6] = ["aiko", "lena", "marcus", "maya", "nora", "sam"];
 
-/// Messages by one person this close together share one header.
-const SAME_GROUP_MS: i64 = 5 * 60_000;
-
-/// The type of a message that is deleted some time after it is read.
-pub const BURN_ON_READ: &str = "burn_on_read";
-
 /// "Everything is read": no message is newer.
 const ALL_READ: i64 = i64::MAX;
-
-/// Attempts to connect again that pass for a blip. The last comes about seven
-/// seconds after the connection went.
-const OFFLINE_AFTER: u32 = 3;
-
-/// How long a notice that someone types holds.
-const TYPING_FOR: Duration = Duration::from_secs(5);
 
 static SESSION: Mutex<Option<Arc<Session>>> = Mutex::new(None);
 
@@ -446,7 +441,6 @@ fn open(
             edit_limit: None,
             most_reactions: u64::MAX,
             max_file_size: matty_model::attachments::DEFAULT_MAX_FILE_SIZE,
-            is_admin: false,
             avatars_asked: HashMap::new(),
             team_icons: HashMap::new(),
             sent: HashMap::new(),
@@ -774,11 +768,12 @@ impl Session {
     pub fn set_presence(&self, presence: Presence, busy_until: Option<i64>) {
         let request = Request::SetStatus {
             status: match presence {
-                Presence::Online => "online",
-                Presence::Away => "away",
-                Presence::Busy => "dnd",
-                Presence::Offline => "offline",
+                Presence::Online => presence::Presence::Online,
+                Presence::Away => presence::Presence::Away,
+                Presence::Busy => presence::Presence::Dnd,
+                Presence::Offline => presence::Presence::Offline,
             }
+            .server_name()
             .into(),
             dnd_end_time: busy_until.map(|end| end / 1000),
         };
@@ -1465,7 +1460,7 @@ impl Session {
         let row = |one: &Emoji| OwnEmoji {
             id: one.id.clone(),
             name: one.name.clone(),
-            can_delete: state.is_admin || one.creator_id == state.me.id,
+            can_delete: state.roles.is_admin() || one.creator_id == state.me.id,
         };
         let mut rows: Vec<OwnEmoji> = state.own_emoji.iter().map(row).collect();
         rows.sort_by(|a, b| a.name.cmp(&b.name));
@@ -1716,7 +1711,6 @@ struct State {
     /// The most bytes in a file.
     max_file_size: u64,
     /// The user may delete what others wrote.
-    is_admin: bool,
     /// Words marked in one channel's messages, by channel id, and whether they
     /// just changed.
     channel_words: HashMap<String, Vec<String>>,
@@ -2231,11 +2225,13 @@ impl State {
                 }
                 ChangeSet::Presence(statuses) => {
                     for status in statuses.iter() {
-                        let presence = match status.status.as_str() {
-                            "online" => Presence::Online,
-                            "away" => Presence::Away,
-                            "dnd" => Presence::Busy,
-                            _ => Presence::Offline,
+                        let presence = match presence::Presence::from_server(&status.status) {
+                            presence::Presence::Online => Presence::Online,
+                            presence::Presence::Away => Presence::Away,
+                            presence::Presence::Dnd => Presence::Busy,
+                            presence::Presence::Offline | presence::Presence::OutOfOffice => {
+                                Presence::Offline
+                            }
                         };
                         self.presence.insert(status.user_id.clone(), presence);
                     }
@@ -3748,9 +3744,7 @@ impl State {
     /// Takes what the server says about the user.
     fn know_me(&mut self, user: &User) {
         self.email.clone_from(&user.email);
-        self.is_admin = user.roles.split(' ').any(|role| role == "system_admin");
-        let own: Vec<String> = user.roles.split_whitespace().map(str::to_owned).collect();
-        if std::mem::replace(&mut self.roles.own, own) != self.roles.own {
+        if self.roles.know_own(&user.roles) {
             self.ask_roles();
         }
         let (mfa, has_tokens) = self.sign_in_choices(Some(user));
@@ -3874,15 +3868,12 @@ impl State {
     /// The first names of the others in a group message, which Mattermost
     /// names after everyone's username.
     fn group_name(&self, usernames: &str) -> String {
-        let names: Vec<String> = usernames
-            .split(", ")
-            .filter(|username| *username != self.me.username)
-            .map(|username| {
-                let user = self.users.values().find(|user| user.username == username);
-                user.map_or_else(|| username.to_owned(), |user| self.names.short(user))
-            })
-            .collect();
-        names.join(", ")
+        matty_model::sidebar::group_name(usernames, &self.me.username, |username| {
+            let mut users = self.users.values();
+            users
+                .find(|user| user.username == username)
+                .map(|user| self.names.short(user))
+        })
     }
 
     /// The last message of a direct or group message on one line.
@@ -4006,16 +3997,10 @@ impl State {
     }
 
     fn burn(&self, post: &Post) -> Option<Burn> {
-        (post.kind == BURN_ON_READ).then(|| {
-            if post.user_id == self.me.id {
-                Burn::Mine
-            } else if post.metadata.expire_at > 0 {
-                Burn::Revealed {
-                    expire_at: post.metadata.expire_at,
-                }
-            } else {
-                Burn::Concealed
-            }
+        Some(match messages::Burn::of(post, &self.me.id)? {
+            messages::Burn::Mine => Burn::Mine,
+            messages::Burn::Concealed => Burn::Concealed,
+            messages::Burn::Revealed { expire_at } => Burn::Revealed { expire_at },
         })
     }
 
@@ -4028,9 +4013,14 @@ impl State {
     }
 
     fn link_to(&self, post_id: &str) -> String {
-        let team = self.team_names.get(&self.team);
-        let team = team.map_or("_redirect", String::as_str);
-        format!("{}/{team}/pl/{post_id}", self.server.trim_end_matches('/'))
+        let post = self.shown_post(post_id);
+        let team = post.map_or_else(|| self.team.clone(), |post| self.team_of(&post.channel_id));
+        let team = self.team_names.get(&team);
+        permalink(
+            &self.server,
+            team.map_or("_redirect", String::as_str),
+            post_id,
+        )
     }
 
     /// The row of a channel the user can open to read: their own, or an
@@ -4154,14 +4144,24 @@ impl State {
     /// Asks for what is not known about the user's roles in the open team and
     /// open channels.
     fn ask_roles(&mut self) {
-        for request in self.roles.missing_in_team(&self.team) {
-            self.sync.send(request);
-        }
+        let mut names = self.roles.names(&self.team, None);
         for (channel, member) in self.open.values() {
-            for request in self.roles.missing(channel, member.as_deref()) {
-                self.sync.send(request);
-            }
+            names.extend(self.roles.names(&channel.team_id, member.as_deref()));
         }
+        let Unknown { teams, roles } = self.roles.ask(names);
+        if teams {
+            self.sync.send(Request::TeamRoles);
+        }
+        if !roles.is_empty() {
+            self.sync.send(Request::Roles { names: roles });
+        }
+    }
+
+    /// Whether the user has `permission` in an open channel.
+    fn allowed(&self, channel: &Channel, member: Option<&ChannelMember>, permission: &str) -> bool {
+        // Someone can read an archived channel without being in it.
+        let known = member.is_some() || channel.delete_at != 0;
+        !known || (self.roles).allow(&self.roles.names(&channel.team_id, member), permission)
     }
 
     fn about(&self, channel_id: &str) -> Option<ChannelAbout> {
@@ -4174,10 +4174,11 @@ impl State {
         };
         let default = channel.name == DEFAULT_CHANNEL;
         let archived = channel.delete_at != 0;
-        let allow = |permission: &str| self.roles.allow(channel, member.as_deref(), permission);
+        let allow = |permission: &str| self.allowed(channel, member.as_deref(), permission);
         // The server changes nothing about an archived channel.
         let may = |permission: &str| !archived && allow(permission);
-        let people = shared && may(&format!("manage_{kind}_channel_members"));
+        let rights = ChannelPermissions::of(channel.kind == "O", &channel.name, may);
+        let people = shared && rights.members;
         let banner = channel
             .banner_info
             .as_ref()
@@ -4186,10 +4187,7 @@ impl State {
             banner: banner
                 .and_then(ChannelBanner::shown)
                 .and_then(channel_banner),
-            banner_settings: (self.channel_banners
-                && shared
-                && may(&format!("manage_{kind}_channel_banner")))
-            .then(|| {
+            banner_settings: (self.channel_banners && shared && rights.banner).then(|| {
                 let saved = channel.banner_info.clone().unwrap_or_default();
                 BannerSettings {
                     enabled: saved.enabled,
@@ -4201,23 +4199,17 @@ impl State {
             header: channel.header.clone(),
             header_blocks: self.blocks(channel_id, &channel.header),
             pinned: self.pinned.get(channel_id).copied().unwrap_or(0) as i32,
-            can_post: !shared || may("create_post"),
-            can_edit: shared && may(&format!("manage_{kind}_channel_properties")),
+            can_post: !shared || rights.post,
+            can_edit: shared && rights.edit,
             can_add: people,
             // Everyone in the team stays in its first channel, and groups on
             // the server decide who is in a channel that follows them.
             can_remove: people && !default && !channel.group_constrained,
-            can_set_admins: shared && may("manage_channel_roles"),
-            can_archive: shared && !default && may(&format!("delete_{kind}_channel")),
+            can_set_admins: shared && rights.roles,
+            can_archive: shared && rights.archive,
             archived,
             can_unarchive: archived && allow("manage_team"),
-            can_convert: shared
-                && !default
-                && may(if channel.kind == "O" {
-                    "convert_public_channel_to_private"
-                } else {
-                    "convert_private_channel_to_public"
-                }),
+            can_convert: shared && rights.convert,
             notify: self.notify(member.as_deref()),
             words: self
                 .channel_words
@@ -4228,7 +4220,7 @@ impl State {
                 if shared {
                     may(&format!("{what}_bookmark_{kind}_channel"))
                 } else {
-                    !archived && !self.roles.own.iter().any(|role| role == "system_guest")
+                    !archived && !self.roles.is_guest()
                 }
             }),
         })
@@ -4362,7 +4354,7 @@ impl State {
     fn may(&self, channel_id: &str, permission: &str) -> bool {
         !self.is_archived(channel_id)
             && self.open.get(channel_id).is_none_or(|(channel, member)| {
-                self.roles.allow(channel, member.as_deref(), permission)
+                self.allowed(channel, member.as_deref(), permission)
             })
     }
 
@@ -4373,6 +4365,10 @@ impl State {
         let [may_edit, may_delete, can_react] = ["edit_post", "delete_post", "add_reaction"]
             .map(|permission| self.may(channel_id, permission));
         let can_pin = !self.is_archived(channel_id);
+        let may_delete_others = self.open.get(channel_id).is_some_and(|(channel, member)| {
+            let names = self.roles.names(&channel.team_id, member.as_deref());
+            self.roles.grants(&names, "delete_others_posts")
+        });
         let may_move = can_pin && self.may_move_threads(channel_id);
         let mut rows: Vec<PostRow> = Vec::new();
         let may_add = self.about(channel_id).is_some_and(|about| about.can_add);
@@ -4419,7 +4415,7 @@ impl State {
                         && above.ai_generated.is_none()
                         && above.burn.is_none()
                         && above.user_id == post.user_id
-                        && post.create_at - above.created_at < SAME_GROUP_MS
+                        && within_group(above.created_at, post.create_at)
                 });
             let files = self.files(post);
             let preview = self.preview_under(post);
@@ -4473,7 +4469,8 @@ impl State {
                 // reply is deleted like someone else's message.
                 can_delete: !system
                     && !private
-                    && (mine && !auto_reply && (may_delete || unsent) || self.is_admin && can_pin),
+                    && (mine && !auto_reply && (may_delete || unsent)
+                        || may_delete_others && can_pin),
                 can_react: can_react && !private,
                 can_react_anew: can_react
                     && !private
@@ -4556,19 +4553,14 @@ impl State {
         let (Some(settings), Some(channel)) = (&self.moves, self.channel(channel_id)) else {
             return false;
         };
-        let from = match channel.kind.as_str() {
-            "O" => true,
-            "P" => settings.from_private,
-            "D" => settings.from_direct,
-            _ => settings.from_group,
-        };
-        from && settings.permits(&self.roles.own.join(" "), &self.email)
+        self.roles
+            .may_move_threads(settings, &channel.kind, &self.email)
     }
 
     /// Whether the user may have a message notify again and again. Guests need
     /// the server's leave of their own.
     fn persists(&self) -> bool {
-        if self.roles.own.iter().any(|role| role == "system_guest") {
+        if self.roles.is_guest() {
             self.gates.persistent_guests
         } else {
             self.gates.persistent
@@ -4650,45 +4642,29 @@ impl State {
             return None;
         }
         let embeds = &post.metadata.embeds;
-        let images = &post.metadata.images;
         if let Some(quote) = embeds.iter().find_map(|embed| self.quote(embed)) {
             return Some(quote);
         }
-        let removed = post.props.get("remove_link_preview");
-        let wanted = self.me.display.link_previews == Some(true);
-        if !wanted || removed.and_then(|value| value.as_str()) == Some("true") {
+        if self.me.display.link_previews != Some(true) {
             return None;
         }
-        embeds.iter().find_map(|embed| match embed.kind {
-            // Without its size there is no room to keep for it.
-            EmbedKind::Image => {
-                web_image(&embed.url, images, (0, 0)).map(|image| Preview::Picture { image })
+        match link_preview(post)? {
+            LinkPreview::Picture(picture) => {
+                web_tile(picture).map(|image| Preview::Picture { image })
             }
-            EmbedKind::OpenGraph if is_web_page(&embed.url) => {
-                let page = embed.opengraph()?;
-                let image = page.images.first().and_then(|image| {
-                    let url = match image.secure_url.as_str() {
-                        "" => &image.url,
-                        secure => secure,
-                    };
-                    web_image(url, images, (image.width, image.height))
-                        .or_else(|| web_image(url, images, OPEN_GRAPH_SIZE))
-                });
-                Some(Preview::Page {
-                    disguise: text::disguise(&page.title, &embed.url)
-                        .or_else(|| text::disguise(&page.site_name, &embed.url)),
-                    url: embed.url.clone(),
-                    site: page.site_name,
-                    title: match page.title.trim() {
-                        "" => embed.url.clone(),
-                        title => title.to_owned(),
-                    },
-                    text: page.description,
-                    image,
-                })
-            }
-            _ => None,
-        })
+            LinkPreview::Page { url, page, picture } => is_web_page(url).then(|| Preview::Page {
+                disguise: text::disguise(&page.title, url)
+                    .or_else(|| text::disguise(&page.site_name, url)),
+                url: url.to_owned(),
+                site: page.site_name,
+                title: match page.title.trim() {
+                    "" => url.to_owned(),
+                    title => title.to_owned(),
+                },
+                text: page.description,
+                image: picture.and_then(web_tile),
+            }),
+        }
     }
 
     /// The message a link to one names, when the server sent it along.
@@ -4719,7 +4695,6 @@ impl State {
 
     fn card(&self, card: &MessageAttachment, post: &Post) -> Card {
         let blocks = |text: &str| self.blocks_in(post, text);
-        let empty = card.title.is_empty() && card.text.is_empty() && card.fields.is_empty();
         Card {
             color: match card.color.as_str() {
                 "good" => Some(0x2e_a4_4f),
@@ -4737,18 +4712,17 @@ impl State {
                 .filter(|link| is_web_page(link))
                 .cloned(),
             disguise: text::disguise(&card.title, &card.title_link),
-            text: blocks(if empty { &card.fallback } else { &card.text }),
-            fields: card
-                .fields
-                .iter()
-                .map(|field| CardField {
-                    title: field.title.clone(),
-                    text: blocks(&field_text(&field.value)),
+            text: blocks(attachment_text(card)),
+            fields: attachment_fields(card)
+                .map(|(title, value, _)| CardField {
+                    title: title.to_owned(),
+                    text: blocks(&value),
                 })
                 .collect(),
             actions: interactive::actions(&card.actions),
             footer: card.footer.clone(),
-            image: web_image(&card.image_url, &post.metadata.images, (0, 0)),
+            image: LinkedPicture::new(&card.image_url, &post.metadata.images, (0, 0))
+                .and_then(web_tile),
         }
     }
 
@@ -4850,16 +4824,15 @@ fn action_done((post_id, action_id): (String, String)) -> CoreEvent {
 /// Why the server could not send a scheduled message, from its name for it,
 /// in the words of Mattermost's own apps.
 pub fn not_posted(code: &str) -> Option<&'static str> {
-    Some(match code {
-        "" => return None,
-        "channel_archived" => "The channel is archived.",
-        "channel_not_found" => "The channel was deleted.",
-        "user_missing" | "user_deleted" => "That account was deleted.",
-        "no_channel_permission" => "You don't have permission to post there.",
-        "no_channel_member" => "You're no longer in the channel.",
-        "thread_deleted" => "The thread was deleted.",
-        "unable_to_send" | "invalid_post" => "The server couldn't post it.",
-        _ => "Couldn't send",
+    Some(match NotPosted::of(code)? {
+        NotPosted::ChannelArchived => "The channel is archived.",
+        NotPosted::ChannelRemoved => "The channel was deleted.",
+        NotPosted::UserDeleted => "That account was deleted.",
+        NotPosted::NoPermission => "You don't have permission to post there.",
+        NotPosted::NotMember => "You're no longer in the channel.",
+        NotPosted::ThreadDeleted => "The thread was deleted.",
+        NotPosted::UnableToSend | NotPosted::Invalid => "The server couldn't post it.",
+        NotPosted::Unknown => "Couldn't send",
     })
 }
 
@@ -4901,29 +4874,14 @@ fn channel_address(name: &str) -> String {
     handle
 }
 
-/// The size pages are asked to make their picture, for one that does not say.
-const OPEN_GRAPH_SIZE: (i64, i64) = (1200, 630);
-
-/// Whether `url` is on the web.
-pub fn is_web_page(url: &str) -> bool {
-    url.starts_with("https://") || url.starts_with("http://")
-}
-
-/// The picture at `url`, in the size the server measured or else `said`.
-/// `None` without either, as the message must keep room for it.
-fn web_image(
-    url: &str,
-    images: &HashMap<String, PostImage>,
-    said: (i64, i64),
-) -> Option<ImageTile> {
-    let measured = images.get(url);
-    let (width, height) = measured.map_or(said, |image| (image.width, image.height));
-    (is_web_page(url) && width > 0 && height > 0).then(|| ImageTile {
-        file_id: url.to_owned(),
-        name: file_name(url),
-        width: i32::try_from(width).unwrap_or(i32::MAX),
-        height: i32::try_from(height).unwrap_or(i32::MAX),
+/// `picture` as the app draws it, when it is on the web.
+fn web_tile(picture: LinkedPicture) -> Option<ImageTile> {
+    is_web_page(&picture.url).then(|| ImageTile {
+        name: file_name(&picture.url),
+        width: i32::try_from(picture.width).unwrap_or(i32::MAX),
+        height: i32::try_from(picture.height).unwrap_or(i32::MAX),
         animated: false,
+        file_id: picture.url,
     })
 }
 
@@ -4948,7 +4906,7 @@ pub fn written_image(
     asked: Option<&ImageDimensions>,
     images: &HashMap<String, PostImage>,
 ) -> Option<ImageTile> {
-    let mut image = web_image(url, images, (0, 0))?;
+    let mut image = web_tile(LinkedPicture::new(url, images, (0, 0))?)?;
     let asked = |side: fn(&ImageDimensions) -> Option<u32>| asked.and_then(side).map(i64::from);
     let (w, h) = (i64::from(image.width), i64::from(image.height));
     let (width, height) = match (asked(|size| size.width), asked(|size| size.height)) {
@@ -4987,54 +4945,30 @@ fn unjoined(channel: &Channel) -> ChannelRow {
     }
 }
 
-/// Integrations send numbers and yes or no too.
-fn field_text(value: &serde_json::Value) -> String {
-    match value {
-        serde_json::Value::String(text) => text.clone(),
-        serde_json::Value::Null => String::new(),
-        other => other.to_string(),
-    }
-}
-
 /// A custom status to show, unless it has ended.
 fn status_line(status: &CustomStatus) -> Option<StatusLine> {
-    let until = match status.expires_at.parse::<jiff::Timestamp>() {
-        // Mattermost's "never" is the year 1.
-        Ok(end) => end.as_millisecond().max(0),
-        Err(_) => 0,
-    };
-    if until != 0 && until <= jiff::Timestamp::now().as_millisecond() {
-        return None;
-    }
-    let name = match status.emoji.as_str() {
-        "" => "speech_balloon",
-        name => name,
-    };
+    let shown = custom_status::shown(status, jiff::Timestamp::now())?;
     Some(StatusLine {
-        name: name.to_owned(),
-        emoji: text::emoji(name).unwrap_or_default().to_owned(),
-        text: status.text.clone(),
-        until,
+        name: shown.emoji.to_owned(),
+        emoji: text::emoji(shown.emoji).unwrap_or_default().to_owned(),
+        text: shown.text.to_owned(),
+        // 0 is for never.
+        until: shown.until.unwrap_or(0) * 1000,
     })
 }
 
-/// What a file is by its extension, as in Mattermost and the desktop app.
+/// What a file is by its extension.
 fn file_kind(name: &str) -> FileKind {
-    let extension = name.rsplit_once('.').map_or("", |(_, extension)| extension);
-    match extension.to_ascii_lowercase().as_str() {
-        "doc" | "docx" | "odt" | "pdf" | "txt" | "rtf" | "md" => FileKind::Document,
-        "xls" | "xlsx" | "ods" | "csv" => FileKind::Spreadsheet,
-        "ppt" | "pptx" | "odp" | "key" => FileKind::Presentation,
-        "png" | "jpg" | "jpeg" | "gif" | "bmp" | "webp" | "svg" | "heic" | "tif" | "tiff" => {
-            FileKind::Image
-        }
-        "mp3" | "m4a" | "wav" | "ogg" | "flac" | "aac" => FileKind::Audio,
-        "mp4" | "mov" | "webm" | "avi" | "mkv" | "m4v" => FileKind::Video,
-        "rs" | "py" | "js" | "mjs" | "cjs" | "jsx" | "ts" | "tsx" | "go" | "java" | "kt"
-        | "kts" | "swift" | "c" | "h" | "cc" | "cpp" | "cxx" | "hpp" | "hh" | "cs" | "rb"
-        | "php" | "sh" | "bash" | "zsh" | "sql" | "json" | "yaml" | "yml" | "toml" | "xml"
-        | "plist" | "html" | "htm" | "css" | "scss" | "lua" | "dart" => FileKind::Code,
-        _ => FileKind::Other,
+    use file_kinds::FileKind as Kind;
+    match Kind::of(name) {
+        Some(Kind::Document) => FileKind::Document,
+        Some(Kind::Spreadsheet) => FileKind::Spreadsheet,
+        Some(Kind::Presentation) => FileKind::Presentation,
+        Some(Kind::Image) => FileKind::Image,
+        Some(Kind::Audio) => FileKind::Audio,
+        Some(Kind::Video) => FileKind::Video,
+        Some(Kind::Code) => FileKind::Code,
+        None => FileKind::Other,
     }
 }
 
@@ -5067,19 +5001,6 @@ pub fn channel_banner((words, color): (&str, &str)) -> Option<AdminNote> {
 fn rgb([r, g, b, _]: [f32; 4]) -> u32 {
     let part = |part: f32| (part * 255.).round() as u32;
     part(r) << 16 | part(g) << 8 | part(b)
-}
-
-/// `posts` with `changed` in place of the message it edits, or without it once
-/// deleted. Nothing when they don't have it.
-fn patched(posts: &[Post], changed: &Post) -> Option<Vec<Post>> {
-    let at = posts.iter().position(|post| post.id == changed.id)?;
-    let mut posts = posts.to_vec();
-    if changed.delete_at == 0 {
-        posts[at] = changed.clone();
-    } else {
-        posts.remove(at);
-    }
-    Some(posts)
 }
 
 /// What Mattermost calls it.

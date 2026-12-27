@@ -212,7 +212,7 @@ impl ChannelEditView {
         };
         self.url_prefix = Some(format!("{prefix}/").into());
         self.url_initial = handle.to_owned();
-        self.url_locked = handle == crate::sidebar::DEFAULT_CHANNEL;
+        self.url_locked = handle == matty_model::rights::DEFAULT_CHANNEL;
         self.url.set_text(handle, window, cx);
         cx.notify();
     }

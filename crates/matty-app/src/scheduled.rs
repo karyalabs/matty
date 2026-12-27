@@ -21,6 +21,7 @@ use jiff::civil::Weekday;
 use jiff::tz::TimeZone;
 use jiff::{Timestamp, Zoned};
 use matty_api::models::ScheduledPost;
+use matty_model::scheduled::NotPosted;
 
 use crate::channel::outgoing::{hint, hint_link};
 use crate::fields::TextEntity as _;
@@ -611,16 +612,16 @@ enum Confirm {
 
 /// Why the server could not post it, in the web app's words.
 fn failure(code: &str) -> SharedString {
-    match code {
-        "channel_archived" => t!("scheduled-error-archived"),
-        "channel_not_found" => t!("scheduled-error-removed"),
-        "user_missing" | "user_deleted" => t!("scheduled-error-user-deleted"),
-        "no_channel_permission" => t!("scheduled-error-permission"),
-        "no_channel_member" => t!("scheduled-error-not-member"),
-        "thread_deleted" => t!("scheduled-error-thread-deleted"),
-        "unable_to_send" => t!("scheduled-error-unable"),
-        "invalid_post" => t!("scheduled-error-invalid"),
-        _ => t!("scheduled-failed"),
+    match NotPosted::of(code).unwrap_or(NotPosted::Unknown) {
+        NotPosted::ChannelArchived => t!("scheduled-error-archived"),
+        NotPosted::ChannelRemoved => t!("scheduled-error-removed"),
+        NotPosted::UserDeleted => t!("scheduled-error-user-deleted"),
+        NotPosted::NoPermission => t!("scheduled-error-permission"),
+        NotPosted::NotMember => t!("scheduled-error-not-member"),
+        NotPosted::ThreadDeleted => t!("scheduled-error-thread-deleted"),
+        NotPosted::UnableToSend => t!("scheduled-error-unable"),
+        NotPosted::Invalid => t!("scheduled-error-invalid"),
+        NotPosted::Unknown => t!("scheduled-failed"),
     }
 }
 

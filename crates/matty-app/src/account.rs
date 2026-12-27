@@ -11,6 +11,7 @@ use gpui_kit::{
     StatefulInteractiveElement as _, Styled as _, Subscription, Window, div,
     prelude::FluentBuilder as _, px,
 };
+use matty_model::custom_status::DEFAULT_EMOJI;
 
 use gpui_icons::LucideIcon;
 
@@ -81,10 +82,6 @@ pub enum AccountEvent {
     TurnOffAutoReply,
     SignOut,
 }
-
-/// The emoji a status starts with until the user picks one, as in
-/// Mattermost.
-const DEFAULT_EMOJI: &str = "speech_balloon";
 
 const PRESENCES: [(Presence, &str); 4] = [
     (Presence::Online, "online"),

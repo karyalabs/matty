@@ -17,6 +17,7 @@ use gpui_kit::{
     InteractiveElement as _, IntoElement, ParentElement as _, Render, SharedString,
     StatefulInteractiveElement as _, Styled as _, Window, div, prelude::FluentBuilder as _, px,
 };
+use matty_model::file_kinds::FileKind as Kind;
 use matty_model::search_terms::{self, DatePreset, Naming, with_date};
 
 use crate::actions::{self, CloseRightPane};
@@ -253,30 +254,19 @@ choices! {
 }
 
 impl FileKind {
-    /// Whether a file named `name` is of this kind, by its extension, with
-    /// Mattermost's lists of extensions per kind.
+    /// Whether a file named `name` is of this kind.
     fn matches(self, name: &str) -> bool {
-        let extension = std::path::Path::new(name)
-            .extension()
-            .and_then(|extension| extension.to_str())
-            .map(str::to_ascii_lowercase)
-            .unwrap_or_default();
-        let listed: &[&str] = match self {
+        let kind = match self {
             Self::All => return true,
-            Self::Documents => &["doc", "docx", "odt", "pdf", "txt", "rtf", "md"],
-            Self::Spreadsheets => &["xls", "xlsx", "ods", "csv"],
-            Self::Presentations => &["ppt", "pptx", "odp", "key"],
-            Self::Code => {
-                return crate::file_preview::language(std::path::Path::new(name))
-                    .is_some_and(|language| !language.is_empty() && language != "markdown");
-            }
-            Self::Images => &[
-                "png", "jpg", "jpeg", "gif", "bmp", "webp", "svg", "heic", "tif", "tiff",
-            ],
-            Self::Audio => &["mp3", "m4a", "wav", "ogg", "flac", "aac"],
-            Self::Video => &["mp4", "mov", "webm", "avi", "mkv", "m4v"],
+            Self::Documents => Kind::Document,
+            Self::Spreadsheets => Kind::Spreadsheet,
+            Self::Presentations => Kind::Presentation,
+            Self::Code => Kind::Code,
+            Self::Images => Kind::Image,
+            Self::Audio => Kind::Audio,
+            Self::Video => Kind::Video,
         };
-        listed.contains(&extension.as_str())
+        kind.holds(name)
     }
 }
 

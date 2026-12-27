@@ -7,6 +7,7 @@ use std::sync::Arc;
 use matty_api::ServerCapabilities;
 use matty_api::capabilities::CollapsedThreads;
 use matty_api::models::{NameFormat, Preference};
+use matty_model::sections::UNREADS_ID;
 use matty_sync::Command;
 
 use crate::api::rows::{ChannelRow, ChannelSection, Clock, Display, DisplayChange, NameStyle};
@@ -14,9 +15,6 @@ use crate::api::rows::{ChannelRow, ChannelSection, Clock, Display, DisplayChange
 const DISPLAY: &str = "display_settings";
 const ADVANCED: &str = "advanced_settings";
 const SIDEBAR: &str = "sidebar_settings";
-
-/// The section of unread channels. No section of the server has this id.
-const UNREADS: &str = "matty-unreads";
 
 /// What the settings come from.
 #[derive(Default)]
@@ -145,7 +143,7 @@ pub fn group_unreads(sections: &mut Vec<ChannelSection>) {
     }
     unread.sort_by_key(|row| std::cmp::Reverse(row.last_post_at));
     let unreads = ChannelSection {
-        id: UNREADS.to_owned(),
+        id: UNREADS_ID.to_owned(),
         title: "Unreads".to_owned(),
         channels: unread,
         ..ChannelSection::default()

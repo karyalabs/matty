@@ -1203,7 +1203,7 @@ impl MainWindow {
                 AccountEvent::SetPresence(presence, dnd_end) => {
                     this.change_status(
                         || Request::SetStatus {
-                            status: live::status(*presence).into(),
+                            status: presence.server_name().into(),
                             dnd_end_time: *dnd_end,
                         },
                         cx,

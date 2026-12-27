@@ -11,6 +11,7 @@ pub use matty_api::models::display_name_as;
 use matty_api::models::{Post as ApiPost, User};
 use matty_model::acknowledgements::not_acknowledged;
 use matty_model::authors::{self, AUTO_REPLY, AiGenerated, webhook_name};
+pub(crate) use matty_model::messages::within_group;
 use matty_notify::MentionKeys;
 
 use crate::attachments::PostFile;
@@ -19,12 +20,6 @@ use crate::channel::{
 };
 use crate::settings::NameFormat;
 use crate::sidebar::ChannelRow;
-
-/// A burn-on-read post's type.
-const BURN_ON_READ: &str = "burn_on_read";
-
-/// Posts by one person within this many milliseconds share a header.
-pub(crate) const GROUP_MS: i64 = 5 * 60 * 1000;
 
 /// Who is looking, and where.
 pub struct Viewer<'a> {
@@ -244,10 +239,6 @@ fn reply_summary(
     }
 }
 
-pub(crate) fn within_group(previous: i64, current: i64) -> bool {
-    current >= previous && current.abs_diff(previous) <= GROUP_MS as u64
-}
-
 #[derive(Default)]
 struct MessageRun<'a>(Option<(&'a str, i64, SharedString)>);
 
@@ -339,17 +330,7 @@ fn display_post(
         (_, Some(name)) => name.to_owned(),
         (_, None) => viewer.name_of(&post.user_id, users),
     };
-    let burn = (post.kind == BURN_ON_READ).then(|| {
-        if post.user_id == viewer.user_id {
-            Burn::Mine
-        } else if post.metadata.expire_at > 0 {
-            Burn::Revealed {
-                expire_at: post.metadata.expire_at,
-            }
-        } else {
-            Burn::Concealed
-        }
-    });
+    let burn = Burn::of(post, viewer.user_id);
     let kind = if is_regular(&post.kind) || ephemeral || burn.is_some() {
         PostKind::Regular
     } else if is_system(&post.kind) {
@@ -965,9 +946,19 @@ mod tests {
     fn thread_groups_follow_visible_neighbors_and_restart_after_a_gap() {
         let posts = [
             post("a", "sam", NOON, "One"),
-            post("b", "sam", NOON + GROUP_MS, "Two"),
-            post("c", "sam", NOON + 2 * GROUP_MS + 1, "Three"),
-            post("d", "ada", NOON + 2 * GROUP_MS + 2, "Four"),
+            post("b", "sam", NOON + matty_model::messages::GROUP_MS, "Two"),
+            post(
+                "c",
+                "sam",
+                NOON + 2 * matty_model::messages::GROUP_MS + 1,
+                "Three",
+            ),
+            post(
+                "d",
+                "ada",
+                NOON + 2 * matty_model::messages::GROUP_MS + 2,
+                "Four",
+            ),
         ];
         let replies = thread_replies(&posts, &people(), &viewer(&TimeZone::UTC));
         assert_eq!(

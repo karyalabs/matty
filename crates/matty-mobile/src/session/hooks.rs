@@ -11,6 +11,7 @@ use matty_model::integrations::Integrations;
 use matty_model::integrations::{
     MAX_TRIGGER, TriggerProblem, is_callable, offer, split_list, trigger_problem,
 };
+use matty_model::rights::INTEGRATIONS;
 use matty_model::sidebar::SidebarChannel;
 use matty_sync::{CommandError, IntegrationChange, Request};
 
@@ -26,21 +27,6 @@ const ANY_CHANNEL: &str = "*";
 const CLIENT_CREDENTIALS: &str = "client_credentials";
 const PASSWORD_GRANT: &str = "password";
 const FORM_CONTENT: &str = "application/x-www-form-urlencoded";
-
-/// Any of these shows a team's integrations, as in the webapp.
-const PERMISSIONS: [&str; 11] = [
-    "manage_incoming_webhooks",
-    "manage_own_incoming_webhooks",
-    "manage_slash_commands",
-    "manage_own_slash_commands",
-    "manage_outgoing_webhooks",
-    "manage_own_outgoing_webhooks",
-    "create_bot",
-    "manage_bots",
-    "manage_others_bots",
-    "manage_oauth",
-    "manage_outgoing_oauth_connections",
-];
 
 /// What is known of the integrations.
 #[derive(Default)]
@@ -651,9 +637,11 @@ impl Session {
         // Outgoing webhooks only hear public channels.
         let own = state.channels_in(team_id, kind == IntegrationKind::Outgoing);
         let saved = id.map(|_| state.integration(team_id, kind, id, &[]));
-        state
-            .integration(team_id, kind, id, filled)
-            .fields(&own, saved.as_ref(), state.is_admin)
+        state.integration(team_id, kind, id, filled).fields(
+            &own,
+            saved.as_ref(),
+            state.roles.is_admin(),
+        )
     }
 
     pub fn save_integration(
@@ -772,10 +760,9 @@ impl State {
     pub(super) fn may_integrate(&self) -> bool {
         !self.demo
             && !self.hooks.kinds.is_empty()
-            && self.roles.is_known_in_team(&self.team)
-            && PERMISSIONS
+            && INTEGRATIONS
                 .iter()
-                .any(|permission| self.roles.allow_in_team(&self.team, permission))
+                .any(|permission| self.roles.grant_in_team(&self.team, permission))
     }
 
     /// The channels of a team that the user is in, by name.

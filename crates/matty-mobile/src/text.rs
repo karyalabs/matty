@@ -1,66 +1,25 @@
 //! Message Markdown into the blocks and spans the app draws.
 
-use std::collections::HashMap;
-use std::sync::OnceLock;
-
 use matty_markdown::{Block, ImageDimensions, Inline};
+use matty_model::emoji::entries;
+pub use matty_model::emoji::glyph as emoji;
 use matty_model::links::{self, Mismatch};
 use matty_notify::MentionKeys;
 
 use crate::api::rows::{Disguise, EmojiChoice, ImageTile, RichBlock, Span, WrittenPicture};
 
-/// The desktop app's own list. `E` lines are emoji: group, character, names,
-/// words. `T` lines are their skin tones.
-const EMOJI: &str = include_str!("../../matty-app/src/emoji.tsv");
-
 /// Every standard emoji, in the order Mattermost shows them.
 pub fn emoji_choices() -> impl Iterator<Item = EmojiChoice> {
-    EMOJI.lines().filter_map(|line| {
-        let ["E", _, character, names, ref words @ ..] = line.split('\t').collect::<Vec<_>>()[..]
-        else {
-            return None;
-        };
-        Some(EmojiChoice {
-            name: names.split(' ').next()?.to_owned(),
-            emoji: character.to_owned(),
-            words: format!("{names} {}", words.join(" ")),
-        })
+    entries().iter().map(|entry| EmojiChoice {
+        name: entry.names[0].to_owned(),
+        emoji: entry.glyph.to_owned(),
+        words: format!(
+            "{} {} {}",
+            entry.names.join(" "),
+            entry.label,
+            entry.tones.join(" ")
+        ),
     })
-}
-
-/// All names of each standard emoji.
-pub fn emoji_names() -> &'static [Vec<&'static str>] {
-    static NAMES: OnceLock<Vec<Vec<&'static str>>> = OnceLock::new();
-    NAMES.get_or_init(|| {
-        EMOJI
-            .lines()
-            .filter_map(|line| match line.split('\t').collect::<Vec<_>>()[..] {
-                ["E", _, _, names, ..] => Some(names.split(' ').collect()),
-                _ => None,
-            })
-            .collect()
-    })
-}
-
-/// The character for a standard emoji's Mattermost name.
-pub fn emoji(name: &str) -> Option<&'static str> {
-    static TABLE: OnceLock<HashMap<&'static str, &'static str>> = OnceLock::new();
-    TABLE
-        .get_or_init(|| {
-            let mut table = HashMap::new();
-            for line in EMOJI.lines() {
-                let (character, names) = match line.split('\t').collect::<Vec<_>>()[..] {
-                    ["E", _, character, names, ..] | ["T", character, names] => (character, names),
-                    _ => continue,
-                };
-                for name in names.split(' ') {
-                    table.entry(name).or_insert(character);
-                }
-            }
-            table
-        })
-        .get(name)
-        .copied()
 }
 
 /// What the words of a message can mean on the server it is on.

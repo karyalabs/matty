@@ -2,7 +2,7 @@
 
 use std::collections::HashSet;
 
-use matty_model::sections::{CategoryKind, MAX_NAME, NameOrder, Sorting};
+use matty_model::sections::{CategoryKind, MAX_NAME, Sorting};
 use matty_model::sidebar::{SidebarChannel, SidebarSection};
 use matty_sync::Command;
 
@@ -40,7 +40,7 @@ impl Session {
     pub fn mark_read(&self, channel_ids: &[String]) {
         let unread: Vec<String> = lock(&self.state)
             .channels()
-            .filter(|channel| channel_ids.contains(&channel.id) && is_unread(channel))
+            .filter(|channel| channel_ids.contains(&channel.id) && channel.unreads.is_unread())
             .map(|channel| channel.id.clone())
             .collect();
         for channel_id in unread {
@@ -50,11 +50,6 @@ impl Session {
             });
         }
     }
-}
-
-/// Muted channels are read too: their messages count once they are not muted.
-pub(super) fn is_unread(channel: &SidebarChannel) -> bool {
-    channel.unreads.messages > 0 || channel.unreads.mentions > 0
 }
 
 /// Whether Home draws a section. One the user just made is empty, and has to
@@ -115,13 +110,11 @@ impl State {
                 .iter()
                 .map(|channel| (channel.active_at, self.channel_row(channel)))
                 .collect();
-            match sorting {
-                Sorting::Recent => channels.sort_by_key(|(at, _)| std::cmp::Reverse(*at)),
-                Sorting::Alphabetical => {
-                    channels.sort_by_cached_key(|(_, row)| NameOrder::of(&row.name));
-                }
-                Sorting::Manual => {}
-            }
+            sorting.arrange(
+                &mut channels,
+                |(active_at, _)| *active_at,
+                |(_, row)| row.name.clone(),
+            );
             drawn.push(ChannelSection {
                 id: section.id.clone(),
                 title: section.display_name.clone(),

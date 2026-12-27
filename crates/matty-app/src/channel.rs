@@ -30,6 +30,7 @@ use gpui_kit::{
     Window, div, prelude::FluentBuilder as _, px,
 };
 use matty_model::mentions::{CHANNEL_WIDE, channel_matches, person_match};
+pub use matty_model::messages::Burn;
 
 use crate::actions::{self, FocusComposer, MarkChannelRead, ReplyToLastMessage};
 use crate::attachments::{PostFile, SendGate, UploadSource};
@@ -1496,17 +1497,6 @@ pub struct Post {
     /// (`props.ai_generated_by`): "AI-generated", or who posted it for the
     /// agent, as in Mattermost 11.
     pub ai_generated: Option<SharedString>,
-}
-
-/// Where a burn-on-read message stands for the viewer.
-#[derive(Clone, Copy, Debug, PartialEq, Eq)]
-pub enum Burn {
-    /// Not revealed yet: its words stay hidden.
-    Concealed,
-    /// Revealed: it burns for the viewer at this time, in milliseconds.
-    Revealed { expire_at: i64 },
-    /// The viewer sent it.
-    Mine,
 }
 
 /// When "Remind me" brings a post back, as the webapp offers it.
@@ -5458,7 +5448,7 @@ impl ChannelView {
             .filter(|_| !direct)
             .and_then(|link| link.trim_end_matches('/').rsplit('/').next());
         let start = match handle {
-            Some(crate::sidebar::DEFAULT_CHANNEL) => t!("chan-start-of-default", name = hash),
+            Some(matty_model::rights::DEFAULT_CHANNEL) => t!("chan-start-of-default", name = hash),
             Some(OFF_TOPIC) => t!("chan-start-of-off-topic", name = hash),
             _ => start,
         };
@@ -13499,8 +13489,8 @@ mod tests {
             outgoing_stamp(&[mine(60_000)], now),
             (time, day.clone(), date, true)
         );
-        assert!(outgoing_stamp(&[mine(crate::transcript::GROUP_MS)], now).3);
-        assert!(!outgoing_stamp(&[mine(crate::transcript::GROUP_MS + 1)], now).3);
+        assert!(outgoing_stamp(&[mine(matty_model::messages::GROUP_MS)], now).3);
+        assert!(!outgoing_stamp(&[mine(matty_model::messages::GROUP_MS + 1)], now).3);
         let theirs = Post {
             mine: false,
             ..mine(1_000)

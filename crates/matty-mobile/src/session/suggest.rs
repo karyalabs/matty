@@ -5,7 +5,7 @@ use std::collections::HashSet;
 
 use matty_api::models::User;
 use matty_model::mentions::{self, ASK_ABOVE, CHANNEL_WIDE, PeopleAsk, PersistentAsk, Word};
-use matty_model::outgoing;
+use matty_model::{emoji, outgoing};
 use matty_sync::{Command, Request};
 
 use super::{Session, State, lock};
@@ -522,7 +522,7 @@ impl State {
 
     fn emoji_suggestions(&self, query: &str) -> Vec<Suggestion> {
         let custom = self.custom_emoji.values().map(String::as_str);
-        let names = text::emoji_names().iter().map(Vec::as_slice);
+        let names = emoji::entries().iter().map(|entry| entry.names.as_slice());
         mentions::matching_emoji(query, LIMIT, std::iter::empty(), names, custom)
             .into_iter()
             .map(|name| {

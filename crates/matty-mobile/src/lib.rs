@@ -21,7 +21,6 @@ pub mod api;
 mod code;
 mod display;
 mod interactive;
-mod rights;
 mod session;
 mod text;
 mod watch;

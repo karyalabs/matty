@@ -106,8 +106,7 @@ impl Live {
     /// default roles allow. The server has the last word.
     fn can_bookmark(&self) -> bool {
         let archived = self.view.channel.as_ref().is_some_and(|c| c.delete_at != 0);
-        let guest = self.my_roles().any(|role| role == "system_guest");
-        !archived && !guest
+        !archived && !self.roles.is_guest()
     }
 
     /// The open channel's App bindings for the views.

@@ -13,7 +13,7 @@ crates/matty-markdown/fixtures/webapp.json
   file. Copyright (c) 2015-present Mattermost, Inc. Licensed under the
   Apache License, Version 2.0: https://www.apache.org/licenses/LICENSE-2.0
 
-crates/matty-app/src/emoji.tsv
+crates/matty-model/src/emoji.tsv
   The emoji list of the Mattermost webapp
   (https://github.com/mattermost/mattermost,
   webapp/channels/src/utils/emoji.json), rewritten by

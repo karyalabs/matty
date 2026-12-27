@@ -274,9 +274,6 @@ fail it.
 
 ## Later
 
-- **Shared rules.** `session.rs` has small versions of the desktop app's
-  unread and grouping rules (`crates/matty-app/src/live.rs`). They should move
-  to one GPUI-free crate that both apps use.
 - **Notifications.** Mattermost's hosted push service only serves the official
   apps, so a server needs [Matty's plugin](notifications.md). Android needs
   Google's service in the plugin and its own part in the app.
