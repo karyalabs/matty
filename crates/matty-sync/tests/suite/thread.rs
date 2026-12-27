@@ -193,3 +193,43 @@ async fn replies_come_when_the_server_turns_collapsed_threads_off() {
     )));
     wait_for!(changes, ChangeSet::Posts { posts, .. } if posts.len() == 2);
 }
+
+/// A thread about to open comes with its authors, as it will when it opens;
+/// one the server doesn't answer for says nothing and opens as ever.
+#[tokio::test(flavor = "multi_thread")]
+async fn a_thread_about_to_open_comes_ahead() {
+    let server = server().await;
+    request("GET", "posts/root1/thread")
+        .respond_with(ResponseTemplate::new(500))
+        .up_to_n_times(1)
+        .with_priority(1)
+        .mount(&server)
+        .await;
+    on(&server, "GET", "posts/root1/thread")
+        .answer(json!({
+            "order": ["r2", "root1"],
+            "posts": {"root1": post("root1", "", 100), "r2": post("r2", "root1", 200)},
+            "has_next": true,
+        }))
+        .await;
+    let (sync, changes) = connected(&server).await;
+    let prepare = || Command::PrepareThread {
+        root_id: "root1".into(),
+    };
+    sync.send(prepare());
+    let refused = async || {
+        common::requested(&server)
+            .await
+            .iter()
+            .any(|path| path.ends_with("/thread"))
+    };
+    assert!(common::until(refused).await);
+    tokio::time::sleep(std::time::Duration::from_millis(100)).await;
+    sync.send(prepare());
+    let posts = wait_for!(changes, ChangeSet::ThreadReady { posts, older: true, .. } => posts);
+    assert_eq!(posts.len(), 2);
+    sync.send(Command::OpenThread {
+        root_id: "root1".into(),
+    });
+    wait_for!(changes, ChangeSet::Thread { posts, older: true, .. } if posts.len() == 2);
+}

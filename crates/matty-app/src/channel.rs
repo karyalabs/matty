@@ -21,6 +21,7 @@ use std::collections::{HashMap, HashSet};
 use std::ops::{Deref, DerefMut};
 use std::rc::Rc;
 use std::sync::Arc;
+use std::time::Duration;
 
 use gpui_kit::base::ElementExt as _;
 use gpui_kit::base::{h_flex, v_flex};
@@ -1942,6 +1943,12 @@ const FOLD_RUN: usize = 4;
 /// out only 400 px beyond the viewport, too little for a network round trip
 /// when scrolling quickly.
 const HISTORY_PREFETCH_ROWS: usize = 30;
+/// How long the pointer rests on a message's replies before they are
+/// fetched: longer than it takes to pass over them.
+const THREAD_HOVER: Duration = Duration::from_millis(50);
+/// How long a channel is open before the replies to its newest message are
+/// fetched: longer than channels passed on the way to another one are.
+const CHANNEL_REST: Duration = Duration::from_millis(500);
 
 /// Where the transcript stands in the channel's history.
 #[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
@@ -3029,6 +3036,8 @@ pub enum ChannelEvent {
     SaveFile(SharedString),
     /// The user asked to reply to this post in a thread.
     OpenThread(SharedString),
+    /// The user looks about to open the thread under this root.
+    PrepareThread(SharedString),
     /// "Reply with a saved reply" (#1727): the thread under `root`, with
     /// `text` added to its reply box.
     ReplyWith {
@@ -3343,6 +3352,10 @@ pub struct ChannelView {
     /// The thread footer the middle button went down on (#1551).
     middle_down: Option<SharedString>,
     _day_hide: Option<gpui_kit::Task<()>>,
+    /// The thread [`Self::prepare_newest_thread`] had last.
+    newest_thread: Option<SharedString>,
+    /// See [`Self::prepare_thread`].
+    _prepare_thread: Option<gpui_kit::Task<()>>,
     /// Unread messages that mention the user, oldest first, not yet on
     /// screen: the mentions pill steps through them (#1513).
     mention_hops: Vec<SharedString>,
@@ -4354,6 +4367,8 @@ impl ChannelView {
             day_hovered: false,
             middle_down: None,
             _day_hide: None,
+            newest_thread: None,
+            _prepare_thread: None,
             mention_hops: Vec::new(),
             mention_hops_for: None,
             seen_hops: Rc::default(),
@@ -4514,6 +4529,10 @@ impl ChannelView {
         self.day_hovered = false;
         self._day_hide = None;
         self.unseen = 0;
+        if switched {
+            self.newest_thread = None;
+            self._prepare_thread = None;
+        }
         self.keep_edit(cx);
         self.editing = None;
         // Open at the "New messages" line when there is one, as Mattermost
@@ -4578,6 +4597,7 @@ impl ChannelView {
         if !switched {
             self.follow_meanwhile(was_reading, cx);
         }
+        self.prepare_newest_thread(cx);
         self.notify_posts(cx);
     }
 
@@ -5040,6 +5060,7 @@ impl ChannelView {
         // Landed in view above the box the user is writing in, or not.
         let reading = self.window_active && self.in_view && !scrolled_up && self.history.at_end;
         self.follow_meanwhile(reading, cx);
+        self.prepare_newest_thread(cx);
         self.apply_pending_jump(cx);
         self.refresh_find();
         self.keep_permalink(cx);
@@ -8249,6 +8270,7 @@ impl ChannelView {
             row.footer(Self::reply_footer(&id, summary, cx))
         });
         let at_view = cx.weak_entity();
+        let pressed = post.replies.is_some().then(|| id.clone());
         // Right-click selects the row and opens the same actions as the
         // toolbar's "More" button, plus reply and react (PLAN §4.2). It
         // opens on release, after a link under the pointer has had the
@@ -8272,6 +8294,15 @@ impl ChannelView {
                     this.open_post_menu(&id, event.position, window, cx);
                 }),
             )
+            // The release opens the thread: its replies get a head start.
+            .when_some(pressed, |row, id| {
+                row.on_mouse_down(
+                    gpui_kit::MouseButton::Left,
+                    cx.listener(move |this, _, _, cx| {
+                        this.prepare_thread(Some(id.clone()), Duration::ZERO, cx);
+                    }),
+                )
+            })
             .child(row)
     }
 
@@ -8423,6 +8454,36 @@ impl ChannelView {
             .child(div().fill_w().truncate().child(context.excerpt.clone()))
     }
 
+    /// Has the replies of the thread under `root` fetched before it opens,
+    /// once `rest` passes without another call; `None` calls that off.
+    fn prepare_thread(
+        &mut self,
+        root: Option<SharedString>,
+        rest: Duration,
+        cx: &mut Context<Self>,
+    ) {
+        self._prepare_thread = root.map(|root| {
+            cx.spawn(async move |this, cx| {
+                cx.background_executor().timer(rest).await;
+                this.update(cx, |_, cx| cx.emit(ChannelEvent::PrepareThread(root)))
+                    .ok();
+            })
+        });
+    }
+
+    /// The thread Shift+Up opens, when it has replies to fetch.
+    fn prepare_newest_thread(&mut self, cx: &mut Context<Self>) {
+        let newest = self.model.as_ref().and_then(|model| {
+            let post = model.last_message()?;
+            let root = post.thread_root();
+            (post.replies.is_some() || root != post.id).then_some(root)
+        });
+        if newest != self.newest_thread {
+            self.newest_thread = newest.clone();
+            self.prepare_thread(newest, CHANNEL_REST, cx);
+        }
+    }
+
     /// The thread line under a post with replies: who replied, how many,
     /// when last, and Follow. Clicking it opens the thread.
     fn reply_footer(
@@ -8467,6 +8528,7 @@ impl ChannelView {
         let following = summary.following;
         let follow_theme = theme.clone();
         let (press_id, window_id) = (id.clone(), id.clone());
+        let near_id = id.clone();
         row(&theme, 2.)
             .id(id!("post.{id}.thread"))
             // A middle click opens the thread in its own window (#1551),
@@ -8500,6 +8562,9 @@ impl ChannelView {
             .max_w_full()
             .cursor_pointer()
             .hover(|style| style.bg(theme.colors.accent))
+            .on_hover(cx.listener(move |this, near: &bool, _, cx| {
+                this.prepare_thread(near.then(|| near_id.clone()), THREAD_HOVER, cx);
+            }))
             .on_click(cx.listener(move |_, _, _, cx| {
                 cx.stop_propagation();
                 cx.emit(ChannelEvent::OpenThread(open_id.clone()))
@@ -14188,6 +14253,56 @@ mod tests {
         );
         click(thread_line, cx);
         assert_eq!(opened.borrow().len(), 2, "a further click opens it");
+    }
+
+    /// The thread Shift+Up opens is fetched once the channel has been open
+    /// for a moment, and another one as the pointer rests on its replies or
+    /// presses on its message; passing by asks for nothing.
+    #[gpui_kit::test]
+    fn threads_about_to_open_are_prepared(cx: &mut TestAppContext) {
+        let mut model = crate::preview::channel("general").unwrap();
+        let replies = model.posts.iter().find_map(|post| post.replies.clone());
+        let last = model.posts.len() - 1;
+        let shown = [
+            model.posts[last - 1].id.clone(),
+            model.posts[last].id.clone(),
+        ];
+        for post in &mut model.posts[last - 1..] {
+            post.kind = PostKind::default();
+            post.replies = replies.clone();
+        }
+        let [other, newest] = shown;
+        let (view, cx) = open(model, cx);
+        let prepared = cx.update(|_, cx| {
+            crate::surface::heard(&view, cx, |event| match event {
+                ChannelEvent::PrepareThread(root) => Some(root.clone()),
+                _ => None,
+            })
+        });
+        let wait = |rest: Duration, cx: &mut VisualTestContext| {
+            cx.executor().advance_clock(rest);
+            draw(cx);
+        };
+        draw(cx);
+        assert_eq!(prepared.take(), Vec::<SharedString>::new(), "just opened");
+        wait(CHANNEL_REST, cx);
+        assert_eq!(prepared.take(), [newest]);
+
+        let footer = place(&format!("post.{other}.thread"), cx).expect("its replies show");
+        cx.simulate_mouse_move(footer.center(), None, Modifiers::none());
+        cx.simulate_mouse_move(point(px(1.), px(1.)), None, Modifiers::none());
+        wait(THREAD_HOVER, cx);
+        assert_eq!(prepared.take(), Vec::<SharedString>::new(), "passed by");
+        cx.simulate_mouse_move(footer.center(), None, Modifiers::none());
+        wait(THREAD_HOVER, cx);
+        assert_eq!(prepared.take(), std::slice::from_ref(&other));
+
+        let avatar = place(&format!("post.{other}.avatar"), cx).expect("the post shows");
+        let width = cx.update(|window, _| window.viewport_size().width);
+        let line = point(width - px(60.), avatar.center().y);
+        cx.simulate_mouse_down(line, MouseButton::Left, Modifiers::none());
+        wait(Duration::ZERO, cx);
+        assert_eq!(prepared.take(), [other]);
     }
 
     /// With one post's menu open, a click on another post's More actions

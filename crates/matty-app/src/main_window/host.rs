@@ -375,6 +375,11 @@ impl WindowHost for MainWindow {
                 self.open_thread(post_id.clone(), cx);
                 self.right_pane.update(cx, |pane, cx| pane.focus_reply(cx));
             }
+            ChannelEvent::PrepareThread(root) => {
+                if let Some(live) = &self.live {
+                    live.prepare_thread(root);
+                }
+            }
             ChannelEvent::OpenThreadWindow(root) => self.pop_out_thread(root.clone(), None, cx),
             ChannelEvent::ReplyWith { root, text } => {
                 self.open_thread(root.clone(), cx);

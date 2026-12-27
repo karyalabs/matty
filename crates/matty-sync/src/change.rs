@@ -77,6 +77,17 @@ pub enum ChangeSet {
         /// The last older page failed, or with no `posts`, the first one.
         failed: bool,
     },
+    /// A thread the user is about to open
+    /// ([`Command::PrepareThread`](crate::Command::PrepareThread)), as
+    /// [`ChangeSet::Thread`] would bring it.
+    ThreadReady {
+        /// The root post's id.
+        root_id: String,
+        /// The root, then its newest replies.
+        posts: Arc<[Post]>,
+        /// Older replies are on the server and not in `posts`.
+        older: bool,
+    },
     /// A team's followed threads changed: the Threads view's list.
     ThreadList {
         /// The team.

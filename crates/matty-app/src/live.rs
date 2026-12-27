@@ -277,10 +277,11 @@ struct View {
     /// The thread in the right pane: its root, and its posts once sync
     /// has published them (root first).
     thread: Option<(String, Option<Arc<[ServerPost]>>)>,
-    /// The posts of the last few threads closed, root first, and whether
-    /// older replies were left to page in, newest last, so a thread opened
-    /// again shows its replies in its first frame rather than its root
-    /// alone until sync sends them.
+    /// The posts of the last few threads closed or about to open
+    /// ([`Live::prepare_thread`]), root first, and whether older replies
+    /// were left to page in, newest last, so such a thread shows its
+    /// replies in its first frame rather than its root alone until sync
+    /// sends them.
     recent_threads: Vec<(String, Arc<[ServerPost]>, bool)>,
     /// Whether the open thread has older replies to page in, and whether
     /// the last page failed (#122).
@@ -1221,8 +1222,12 @@ fn deleted_among(
     (deleted, removed)
 }
 
-/// How many closed threads [`Live::recent_threads`] keeps.
+/// How many threads [`Live::recent_threads`] keeps.
 const RECENT_THREADS: usize = 16;
+/// About how many replies a thread shows when it opens.
+const THREAD_SCREEN: usize = 12;
+/// How many words between colons of a reply are looked up as emoji.
+const EMOJI_WORDS: usize = 64;
 
 /// A channel's posts, row and membership as it was left ([`Live::recent`]).
 struct Recent {
@@ -3247,6 +3252,42 @@ impl Live {
         self.thread_model()
     }
 
+    /// The user is about to open the thread under `root_id`: asks sync for
+    /// its replies, so that they show in its first frame.
+    pub fn prepare_thread(&self, root_id: &str) {
+        let kept = |(root, ..): &(String, Arc<[ServerPost]>, bool)| root == root_id;
+        if self.open_thread_root() != Some(root_id) && !self.view.recent_threads.iter().any(kept) {
+            self.send(Command::PrepareThread {
+                root_id: root_id.to_owned(),
+            });
+        }
+    }
+
+    /// Keeps a thread for when it opens ([`Self::recent_threads`]).
+    fn keep_thread(&mut self, root_id: &str, posts: Arc<[ServerPost]>, older: bool) {
+        let recent = &mut self.view.recent_threads;
+        recent.retain(|(root, ..)| root != root_id);
+        if recent.len() >= RECENT_THREADS {
+            recent.remove(0);
+        }
+        recent.push((root_id.to_owned(), posts, older));
+    }
+
+    /// Asks for the faces and custom emoji of a thread's last replies, the
+    /// ones on screen when it opens.
+    fn ask_pictures(&self, posts: &[ServerPost]) {
+        for post in posts.iter().rev().take(THREAD_SCREEN) {
+            self.avatars.image(&post.user_id);
+            let words = post.message.split(':').take(EMOJI_WORDS);
+            let reactions = post.metadata.reactions.iter();
+            for name in words.chain(reactions.map(|reaction| reaction.emoji_name.as_str())) {
+                if let Some(id) = self.custom_emoji.id(name) {
+                    self.emoji_images.image(&id);
+                }
+            }
+        }
+    }
+
     /// The open thread comes back on screen, after something else took its
     /// place: its "New messages" line goes where it does when it opens.
     pub fn reopen_thread(&mut self) -> Option<crate::right_pane::ThreadModel> {
@@ -3355,15 +3396,7 @@ impl Live {
         self.view.thread_typing.clear();
         if let Some((root_id, posts)) = self.view.thread.take() {
             if let Some(posts) = posts {
-                self.view
-                    .recent_threads
-                    .retain(|(root, ..)| *root != root_id);
-                if self.view.recent_threads.len() >= RECENT_THREADS {
-                    self.view.recent_threads.remove(0);
-                }
-                self.view
-                    .recent_threads
-                    .push((root_id.clone(), posts, self.view.thread_pages.0));
+                self.keep_thread(&root_id, posts, self.view.thread_pages.0);
             }
             self.send(Command::CloseThread { root_id });
         }
@@ -5586,6 +5619,16 @@ impl Live {
                     if *failed && posts.is_empty() {
                         update.thread_failed = Some(root_id.clone().into());
                     }
+                }
+            }
+            ChangeSet::ThreadReady {
+                root_id,
+                posts,
+                older,
+            } => {
+                if self.open_thread_root() != Some(root_id) {
+                    self.keep_thread(root_id, posts.clone(), *older);
+                    self.ask_pictures(posts);
                 }
             }
             ChangeSet::ReplyRoots { channel_id, roots } => {
@@ -8736,6 +8779,39 @@ pub(crate) mod tests {
         assert_eq!(live.apply(&thread("other")).thread, None);
         live.close_thread();
         assert_eq!(live.apply(&thread("root")).thread, None, "closed");
+    }
+
+    /// A thread fetched before it opens shows its replies at once, until
+    /// something changed in it.
+    #[test]
+    fn a_prepared_thread_opens_with_its_replies() {
+        let mut live = live();
+        let reply = |id: &str| ServerPost {
+            root_id: "root".into(),
+            ..written(id, "c1", "ada", id)
+        };
+        let ready = ChangeSet::ThreadReady {
+            root_id: "root".into(),
+            posts: Arc::from(vec![written("root", "c1", "ada", "Plan?"), reply("r1")]),
+            older: true,
+        };
+        let asks = |live: &Live| {
+            live.prepare_thread("root");
+            let sent = live.sent.take();
+            let asked = |command: &&Command| matches!(command, Command::PrepareThread { .. });
+            sent.iter().filter(asked).count()
+        };
+        assert_eq!(asks(&live), 1);
+        assert_eq!(live.apply(&ready).thread, None, "not open yet");
+        assert_eq!(asks(&live), 0, "it is here");
+        live.apply(&ChangeSet::PostChanged(Arc::new(reply("r1"))));
+        assert_eq!(asks(&live), 1, "it changed");
+        live.apply(&ready);
+
+        let model = live.open_thread("root").expect("its first frame");
+        assert_eq!(model.replies.len(), 1);
+        assert!(model.older);
+        assert_eq!(asks(&live), 0, "it is open");
     }
 
     /// #2225: a thread opened from the Threads view, with no channel open,
