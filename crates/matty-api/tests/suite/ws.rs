@@ -346,6 +346,49 @@ async fn a_refused_socket_is_checked_against_users_me() {
     }
 }
 
+/// A proxy in front of the server reads its secret off the upgrade. Without
+/// it, that is what the error says, and the session is not in doubt.
+#[tokio::test]
+async fn the_upgrade_carries_the_preauth_secret() {
+    use tokio_tungstenite::tungstenite::{
+        handshake::server::{ErrorResponse, Request, Response},
+        http::{HeaderValue, StatusCode},
+    };
+    let listener = TcpListener::bind("127.0.0.1:0").await.unwrap();
+    let addr = listener.local_addr().unwrap();
+    let proxy = tokio::spawn(async move {
+        for _ in 0..2 {
+            let (stream, _) = listener.accept().await.unwrap();
+            let check = |request: &Request, response: Response| {
+                let secret = request.headers().get("x-mattermost-preauth-secret");
+                if secret.is_some_and(|secret| secret == "open sesame") {
+                    return Ok(response);
+                }
+                let mut refusal = ErrorResponse::new(None);
+                *refusal.status_mut() = StatusCode::FORBIDDEN;
+                let reason = HeaderValue::from_static("pre-auth");
+                refusal.headers_mut().insert("X-Reject-Reason", reason);
+                Err(refusal)
+            };
+            if let Ok(mut socket) = tokio_tungstenite::accept_hdr_async(stream, check).await {
+                handshake(&mut socket).await;
+            }
+        }
+    });
+    let client = Client::new(format!("http://{addr}"))
+        .unwrap()
+        .with_token(TOKEN);
+    let dial = |client: Client| ClientDialer {
+        client,
+        config: WsConfig::default(),
+    };
+    let refused = dial(client.clone()).dial(None).await.map(drop);
+    assert_eq!(refused.unwrap_err(), ApiError::PreauthRequired);
+    let client = client.with_preauth_secret("open sesame");
+    dial(client).dial(None).await.unwrap();
+    proxy.await.unwrap();
+}
+
 #[tokio::test]
 async fn no_token_no_connection() {
     let client = Client::new("http://127.0.0.1:9").unwrap();

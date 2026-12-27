@@ -68,6 +68,76 @@ async fn sends_the_token_and_user_agent() {
 }
 
 #[cfg(not(target_family = "wasm"))]
+/// A proxy in front of the server lets nothing through without its secret,
+/// which must reach no other host.
+#[tokio::test]
+async fn the_preauth_secret_goes_with_every_request_to_the_server_only() {
+    const NAME: &str = "x-mattermost-preauth-secret";
+    let png = || {
+        ResponseTemplate::new(200)
+            .insert_header("content-type", "image/png")
+            .set_body_bytes(b"png".to_vec())
+    };
+    let (server, outside) = (MockServer::start().await, MockServer::start().await);
+    on(&outside, "GET", "/a.png").answer(png()).await;
+    on(&server, "GET", "/logo.png").answer(png()).await;
+    on(&server, "GET", "/moved.png")
+        .answer(
+            ResponseTemplate::new(302)
+                .insert_header("location", format!("{}/a.png", outside.uri())),
+        )
+        .await;
+    on(&server, "GET", "users/me")
+        .and(header(NAME, "open sesame"))
+        .answer(json!({"id": "me"}))
+        .await;
+    on(&server, "POST", "users/me/image")
+        .and(header(NAME, "open sesame"))
+        .answer(json!({}))
+        .await;
+    let client = Client::new(server.uri())
+        .unwrap()
+        .with_preauth_secret(" open sesame\n")
+        .with_token("t");
+    client.get::<Value>("users/me").await.unwrap();
+    client
+        .set_profile_image("me", b"png".to_vec(), "a.png".into())
+        .await
+        .unwrap();
+    for path in ["logo.png", "moved.png"] {
+        let url = format!("{}/{path}", server.uri());
+        client.outside_image(&url).await.unwrap();
+    }
+    let sent = server.received_requests().await.unwrap();
+    assert_eq!(sent.len(), 4);
+    assert!(sent.iter().all(|r| r.headers[NAME] == "open sesame"));
+    let sent = outside.received_requests().await.unwrap();
+    assert_eq!(sent.len(), 1);
+    assert!(!sent[0].headers.contains_key(NAME));
+}
+
+/// A missing or wrong secret has an error of its own, and an empty one is
+/// none.
+#[tokio::test]
+async fn a_proxy_that_wants_a_secret_is_told_from_a_refusal() {
+    let server = MockServer::start().await;
+    on(&server, "GET", "system/ping")
+        .answer(ResponseTemplate::new(403).insert_header("x-reject-reason", "pre-auth"))
+        .await;
+    on(&server, "GET", "users/me")
+        .answer(refused(403, "api.context.permissions.app_error", "no"))
+        .await;
+    let client = Client::new(server.uri()).unwrap().with_preauth_secret("");
+    let asked = |path: &'static str| {
+        let client = client.clone();
+        async move { client.get::<Value>(path).await.unwrap_err() }
+    };
+    assert_eq!(asked("system/ping").await, ApiError::PreauthRequired);
+    assert!(asked("users/me").await.is_forbidden());
+    let sent = server.received_requests().await.unwrap();
+    assert!(!sent[0].headers.contains_key("x-mattermost-preauth-secret"));
+}
+
 #[tokio::test]
 async fn decodes_gzip_responses() {
     // gzip.compress(b'{"id":"gz1","ok":true}', mtime=0)

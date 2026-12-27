@@ -58,6 +58,18 @@ impl fmt::Debug for Token {
     }
 }
 
+/// Asks a proxy in front of the server to let a request through.
+const PREAUTH_SECRET: &str = "X-Mattermost-Preauth-Secret";
+
+/// Whether an answer is from a proxy in front of the server that wants an
+/// authentication secret, or a different one.
+pub(crate) fn wants_preauth(status: StatusCode, headers: &header::HeaderMap) -> bool {
+    status == StatusCode::FORBIDDEN
+        && headers
+            .get("x-reject-reason")
+            .is_some_and(|reason| reason.as_bytes().eq_ignore_ascii_case(b"pre-auth"))
+}
+
 // The platform token of the user agent, as a browser on it writes it.
 #[cfg(target_os = "macos")]
 macro_rules! platform {
@@ -246,6 +258,9 @@ pub struct Client {
     pool: watch::Sender<Pool>,
     base: Url,
     token: Option<Token>,
+    /// See [`Client::with_preauth_secret`]. Marked sensitive, so its `Debug`
+    /// never shows the value.
+    preauth_secret: Option<header::HeaderValue>,
     sleeper: Arc<dyn Sleeper>,
     /// Called when the server says the session is over, see
     /// [`Client::on_session_expired`].
@@ -263,6 +278,7 @@ impl fmt::Debug for Client {
         f.debug_struct("Client")
             .field("base", &self.base.as_str())
             .field("token", &self.token)
+            .field("preauth_secret", &self.preauth_secret)
             .finish_non_exhaustive()
     }
 }
@@ -308,6 +324,7 @@ impl Client {
             pool: watch::Sender::new(pool),
             base,
             token: None,
+            preauth_secret: None,
             sleeper: Arc::new(TokioSleeper),
             expired: None,
             connection_id: None,
@@ -346,6 +363,41 @@ impl Client {
         Self {
             token: Some(Token(token.into())),
             ..self.clone()
+        }
+    }
+
+    /// The same client, sending `secret` with everything it asks of the
+    /// server: a proxy in front of the server may let only those requests
+    /// through, see [`ApiError::PreauthRequired`]. Empty for none. Not on the
+    /// web, where a browser can't put it on the WebSocket.
+    #[cfg(not(target_family = "wasm"))]
+    pub fn with_preauth_secret(&self, secret: impl Into<String>) -> Self {
+        let secret = secret.into();
+        // One that no header can hold, such as two lines, is wrong anyway.
+        let value = Some(secret.trim())
+            .filter(|secret| !secret.is_empty())
+            .and_then(|secret| header::HeaderValue::from_bytes(secret.as_bytes()).ok())
+            .map(|mut value| {
+                value.set_sensitive(true);
+                value
+            });
+        Self {
+            preauth_secret: value,
+            ..self.clone()
+        }
+    }
+
+    /// The header for [`Client::with_preauth_secret`]. Only for requests to
+    /// the server itself.
+    pub(crate) fn preauth_header(&self) -> Option<(header::HeaderName, header::HeaderValue)> {
+        let name = header::HeaderName::from_bytes(PREAUTH_SECRET.as_bytes()).ok()?;
+        Some((name, self.preauth_secret.clone()?))
+    }
+
+    fn preauthorized(&self, request: reqwest::RequestBuilder) -> reqwest::RequestBuilder {
+        match self.preauth_header() {
+            Some((name, value)) => request.header(name, value),
+            None => request,
         }
     }
 
@@ -713,11 +765,11 @@ impl Client {
                 crate::public::check(&parsed, Some(&self.base))?;
                 self.pool.borrow().outside.clone()
             };
-            let response = http
-                .get(parsed.clone())
-                .send()
-                .await
-                .map_err(ApiError::from_transport)?;
+            let mut request = http.get(parsed.clone());
+            if self.is_on_server(&parsed) {
+                request = self.preauthorized(request);
+            }
+            let response = request.send().await.map_err(ApiError::from_transport)?;
             match Self::checked(response).await {
                 Err(ApiError::Redirected { location }) if hops < MAX_REDIRECTS => {
                     parsed = parsed
@@ -765,7 +817,9 @@ impl Client {
         let mut moved = false;
         loop {
             let pool = current.borrow_and_update().clone();
-            let mut request = without_cookies(pool.http.request(method.clone(), url.clone()))
+            let request = without_cookies(pool.http.request(method.clone(), url.clone()));
+            let mut request = self
+                .preauthorized(request)
                 .header(header::ACCEPT, "application/json")
                 .header("X-Requested-With", "XMLHttpRequest");
             if !query.is_empty() {
@@ -831,6 +885,9 @@ impl Client {
             let location = text(response.headers(), "location").unwrap_or_default();
             return Err(ApiError::Redirected { location });
         }
+        if wants_preauth(status, response.headers()) {
+            return Err(ApiError::PreauthRequired);
+        }
         let request_id = text(response.headers(), "x-request-id");
         let bytes = response.bytes().await.unwrap_or_default();
         Err(ApiError::from_response(status, request_id, &bytes))
@@ -872,7 +929,8 @@ impl Client {
     }
 
     async fn send_once(&self, request: reqwest::RequestBuilder) -> Result<reqwest::Response> {
-        let mut request = without_cookies(request)
+        let mut request = self
+            .preauthorized(without_cookies(request))
             .header("X-Requested-With", "XMLHttpRequest")
             .timeout(UPLOAD_TIMEOUT);
         if let Some(token) = &self.token {
@@ -989,12 +1047,13 @@ mod tests {
     }
 
     #[test]
-    fn debug_never_shows_the_token() {
+    fn debug_never_shows_the_token_or_the_secret() {
         let client = Client::new("https://chat.example.com")
             .unwrap()
+            .with_preauth_secret("sekrit-proxy-456")
             .with_token("sekrit-token-123");
         let printed = format!("{client:?} {client:#?}");
-        assert!(!printed.contains("sekrit-token-123"), "{printed}");
+        assert!(!printed.contains("sekrit"), "{printed}");
         assert!(printed.contains("[redacted]"));
     }
 

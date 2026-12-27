@@ -239,7 +239,7 @@ impl WsConnection {
         .map_err(|_| ApiError::Timeout)?;
         #[cfg(not(target_family = "wasm"))]
         crate::rt::timeout(CONNECT_TIMEOUT, async move {
-            let request = upgrade_request(&url, &token)?;
+            let request = upgrade_request(client, &url, &token)?;
             let connector = Connector::Rustls(std::sync::Arc::new(tls::client_config(
                 tls::WEBSOCKET_ALPN,
             )?));
@@ -271,7 +271,7 @@ impl WsConnection {
         resume: Option<&Resume>,
     ) -> Result<(Self, mpsc::UnboundedReceiver<WsMessage>), ApiError> {
         let token = session_token(client)?;
-        let request = upgrade_request(&websocket_url(client, resume)?, &token)?;
+        let request = upgrade_request(client, &websocket_url(client, resume)?, &token)?;
         crate::rt::timeout(CONNECT_TIMEOUT, async move {
             let (socket, _) = tokio_tungstenite::client_async(request, stream)
                 .await
@@ -566,6 +566,7 @@ fn session_token(client: &Client) -> Result<String, ApiError> {
 /// which still works behind a proxy that strips the header).
 #[cfg_attr(target_family = "wasm", allow(dead_code))]
 fn upgrade_request(
+    client: &Client,
     url: &url::Url,
     token: &str,
 ) -> Result<tungstenite::handshake::client::Request, ApiError> {
@@ -579,6 +580,7 @@ fn upgrade_request(
         .map_err(|_| ApiError::InvalidUrl("the session token is not a valid header".into()))?;
     bearer.set_sensitive(true);
     headers.insert("Authorization", bearer);
+    headers.extend(client.preauth_header());
     Ok(request)
 }
 
@@ -620,6 +622,11 @@ fn closed() -> ApiError {
 fn from_tungstenite(error: tungstenite::Error) -> ApiError {
     use tungstenite::Error;
     match error {
+        Error::Http(response)
+            if crate::client::wants_preauth(response.status(), response.headers()) =>
+        {
+            ApiError::PreauthRequired
+        }
         Error::Http(response) => ApiError::Server {
             status: response.status().as_u16(),
             id: String::new(),

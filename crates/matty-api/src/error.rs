@@ -24,6 +24,11 @@ pub enum ApiError {
     /// The account needs a multi-factor code, or the code was wrong.
     #[error("enter the code from your authenticator app")]
     MfaRequired,
+    /// A proxy in front of the server wants an authentication secret, or a
+    /// different one, see `Client::with_preauth_secret`. It says nothing
+    /// about the session.
+    #[error("the server wants an authentication secret, or a different one")]
+    PreauthRequired,
     /// The server kept answering 429 after the retries ran out.
     #[error("the server is rate limiting requests; try again in a moment")]
     RateLimited,
@@ -164,6 +169,9 @@ impl ApiError {
                 "The server sent something Matty couldn't read.".into()
             }
             ApiError::MfaRequired => "Enter the code from your authenticator app.".into(),
+            ApiError::PreauthRequired => {
+                "This server needs an authentication secret, or a different one.".into()
+            }
             ApiError::Tls(text) => text.clone(),
             ApiError::InvalidUrl(_) => "That does not look like a server address.".into(),
             ApiError::Io(_) => {
@@ -300,6 +308,10 @@ mod tests {
             (ApiError::Timeout, connection),
             (ApiError::Network("dns error".into()), connection),
             (ApiError::Decode("expected value".into()), unreadable),
+            (
+                ApiError::PreauthRequired,
+                "This server needs an authentication secret, or a different one.",
+            ),
             (
                 ApiError::Redirected {
                     location: "https://x".into(),
