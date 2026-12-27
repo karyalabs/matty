@@ -1,6 +1,7 @@
 ## Threads view (threads.rs)
 
 threads-title = Threads
+threads-resize = Resize thread list
 threads-filter = Show
 threads-filter-all = All
 threads-unread-count = { $count ->

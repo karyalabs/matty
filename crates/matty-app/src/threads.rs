@@ -7,8 +7,8 @@ use gpui_icons::LucideIcon;
 use gpui_kit::base::v_flex;
 use gpui_kit::{
     App, AppContext as _, Context, Entity, EventEmitter, InteractiveElement as _, IntoElement,
-    ParentElement as _, Render, SharedString, StatefulInteractiveElement as _, Styled as _, Window,
-    div, prelude::FluentBuilder as _, px,
+    ParentElement as _, Pixels, Render, SharedString, StatefulInteractiveElement as _, Styled as _,
+    Window, div, prelude::FluentBuilder as _, px,
 };
 
 use crate::channel::ReplySummary;
@@ -29,6 +29,7 @@ use crate::ui::{
     input::{Input, InputEvent, InputState},
     input_group::{InputGroup, InputGroupAddon, InputGroupAddonAlignment, InputGroupButton},
     menu::{MenuItem, MenuState},
+    resizable::{PaneLimits, Resizable},
     spinner::Spinner,
     theme::UiTheme,
     toggle::{Toggle, ToggleSize},
@@ -211,6 +212,8 @@ pub struct ThreadsView {
     /// separate so widening the window restores the split automatically.
     compact: bool,
     expanded: bool,
+    /// The last user-selected width of the list in the two-pane view.
+    list_width: Option<Pixels>,
     /// The list, virtualized: only the rows on screen are built and laid
     /// out, and each row's height is kept once measured, so scrolling a
     /// long list costs what scrolling a short one does.
@@ -298,6 +301,7 @@ impl ThreadsView {
             detail,
             compact: false,
             expanded: false,
+            list_width: None,
             list: {
                 let list = gpui_kit::ListState::new(0, gpui_kit::ListAlignment::Top, px(400.));
                 // Scrolling the list draws it again without rendering the
@@ -1998,17 +2002,10 @@ impl Render for ThreadsView {
         }
         self.sync_list(items, window, cx);
         self.request_more(filtered, window, cx);
-        let list = div()
-            .when(self.compact, |list| list.w_full())
-            .when(!self.compact, |list| {
-                list.w(scaled(&theme, metrics::THREADS_LIST_WIDTH))
-            })
-            .flex_shrink_0()
-            .h_full()
-            .flex()
-            .flex_col()
-            .border_r(style::hairline())
-            .border_color(theme.colors.border)
+        let list = v_flex()
+            .debug_selector(|| "threads.list-pane".into())
+            .size_full()
+            .min_w_0()
             .child({
                 let header = self.header(cx);
                 let mut chrome = self.chrome;
@@ -2058,40 +2055,68 @@ impl Render for ThreadsView {
                         .into_any_element()
                 },
             );
+        let content = if self.compact {
+            list.into_any_element()
+        } else {
+            let detail = if show_detail {
+                crate::main_window::cached_pane(&self.detail)
+            } else {
+                // The picker still owns the trailing part of the window
+                // header while no thread is selected.
+                let top = div()
+                    .h(scaled(&theme, metrics::HEADER_HEIGHT))
+                    .border_b(style::hairline())
+                    .border_color(theme.colors.border);
+                v_flex()
+                    .size_full()
+                    .child(crate::chrome::frame(
+                        "threads.pick.header",
+                        detail_chrome,
+                        top,
+                        window,
+                        cx,
+                    ))
+                    .child(div().fill_h().child(self.pick_a_thread(&row_indices, cx)))
+                    .into_any_element()
+            };
+            Resizable::new(
+                "threads.split",
+                t!("threads-resize"),
+                self.list_width
+                    .unwrap_or_else(|| scaled(&theme, metrics::THREADS_LIST_WIDTH)),
+            )
+            .first(list)
+            .second(
+                div()
+                    .debug_selector(|| "threads.detail-pane".into())
+                    .size_full()
+                    .min_w_0()
+                    .child(detail),
+            )
+            .first_limits(PaneLimits::new(
+                scaled(&theme, metrics::THREADS_LIST_MIN),
+                px(100_000.),
+            ))
+            .second_limits(PaneLimits::new(
+                scaled(&theme, crate::settings::RIGHT_PANE_MIN),
+                px(100_000.),
+            ))
+            .on_resize(cx.listener(|this, width: &Pixels, _, cx| {
+                this.list_width = Some(*width);
+                cx.notify();
+            }))
+            .into_any_element()
+        };
         div()
             .size_full()
             .min_w_0()
             .flex()
             .bg(theme.colors.background)
-            .child(list)
+            .child(content)
             .child(crate::pointer_menu::host(
                 &self.row_menu,
                 t!("threads-options"),
             ))
-            .when(!self.compact, |row| {
-                row.child(div().fill_w().h_full().child(if show_detail {
-                    crate::main_window::cached_pane(&self.detail)
-                } else {
-                    // An empty top row over the picker, as the thread's
-                    // header would be, holds the window controls and drags
-                    // the window.
-                    let top = div()
-                        .h(scaled(&theme, metrics::HEADER_HEIGHT))
-                        .border_b(style::hairline())
-                        .border_color(theme.colors.border);
-                    v_flex()
-                        .size_full()
-                        .child(crate::chrome::frame(
-                            "threads.pick.header",
-                            detail_chrome,
-                            top,
-                            window,
-                            cx,
-                        ))
-                        .child(div().fill_h().child(self.pick_a_thread(&row_indices, cx)))
-                        .into_any_element()
-                }))
-            })
     }
 }
 
@@ -2099,6 +2124,48 @@ impl Render for ThreadsView {
 mod tests {
     use super::*;
     use crate::surface::draw;
+
+    #[gpui_kit::test]
+    fn dragging_the_threads_divider_resizes_both_panes(cx: &mut gpui_kit::TestAppContext) {
+        use gpui_kit::{Modifiers, MouseButton, point, size};
+
+        cx.update(crate::init_for_tests);
+        let model = crate::preview::threads();
+        let thread = model.threads[0].thread.clone();
+        let (view, cx) = cx.add_window_view(|window, cx| ThreadsView::new(model, "me", window, cx));
+        cx.simulate_resize(size(px(1200.), px(640.)));
+        view.update(cx, |view, cx| {
+            view.select(Some(thread.root.id.clone()), cx);
+            view.set_thread(thread, cx);
+        });
+        draw(cx);
+
+        let list = cx
+            .debug_bounds("threads.list-pane")
+            .expect("the threads list");
+        let detail = cx
+            .debug_bounds("threads.detail-pane")
+            .expect("the selected thread");
+        let divider = cx
+            .debug_bounds("resizable-handle")
+            .expect("the threads divider")
+            .center();
+        cx.simulate_mouse_move(divider, None, Modifiers::none());
+        cx.simulate_mouse_down(divider, MouseButton::Left, Modifiers::none());
+        for offset in [8., 100.] {
+            let at = point(divider.x + px(offset), divider.y);
+            cx.simulate_mouse_move(at, MouseButton::Left, Modifiers::none());
+            draw(cx);
+        }
+        cx.simulate_mouse_up(
+            point(divider.x + px(100.), divider.y),
+            MouseButton::Left,
+            Modifiers::none(),
+        );
+        draw(cx);
+        assert!(cx.debug_bounds("threads.list-pane").unwrap().size.width > list.size.width);
+        assert!(cx.debug_bounds("threads.detail-pane").unwrap().size.width < detail.size.width);
+    }
 
     #[test]
     fn a_thread_is_quiet_after_thirty_days_without_a_reply() {

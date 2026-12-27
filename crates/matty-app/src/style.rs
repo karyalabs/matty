@@ -709,8 +709,9 @@ pub mod metrics {
     pub const TYPING_LINE: f32 = 20.;
     /// The widest an empty state's text runs.
     pub const EMPTY_MAX_WIDTH: f32 = 420.;
-    /// The Threads view's list column.
+    /// Default and minimum widths of the Threads view's list column.
     pub const THREADS_LIST_WIDTH: f32 = 360.;
+    pub const THREADS_LIST_MIN: f32 = 280.;
     /// The widest a Drafts card runs.
     pub const DRAFTS_MAX_WIDTH: f32 = 760.;
     /// A short field such as a time picker.
