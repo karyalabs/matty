@@ -1340,7 +1340,8 @@ def setup(args, driver) -> None:
             driver.cmd("key return")
             time.sleep(3)
             driver.cmd(f"type 20 {user}")
-            driver.cmd(f"click {x + w // 2} {y + int(h * 0.613)}")
+            # On Linux Tab does not reach the password field; see `after_launch`.
+            driver.cmd("key tab" if MAC else f"click {x + w // 2} {y + int(h * 0.613)}")
             driver.cmd(f"type 20 {password}")
             driver.cmd("key return")
             time.sleep(10)
