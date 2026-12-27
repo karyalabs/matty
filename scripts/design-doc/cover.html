@@ -1,26 +1,24 @@
-<!-- @dsCard height=288 -->
-<!doctype html>
-<html lang="en"><head><meta charset="utf-8"><title>Cover</title>
-<style>
-html,body{margin:0;background:var(--background)}
-.cover{position:relative;width:960px;height:288px;overflow:hidden;background:var(--background)}
-svg{position:absolute;inset:0}
-.ink{fill:var(--primary)}.soft{fill:var(--sidebar)}.amber{fill:var(--mention-highlight)}.blue{fill:var(--link)}.line{fill:var(--border)}
-.on-ink{fill:var(--primary-foreground)}.quiet{fill:var(--muted-foreground)}.row{rx:4px}
-h1{position:absolute;left:40px;bottom:80px;margin:0;font:600 112px/.95 var(--font-sans);letter-spacing:-.04em;color:var(--foreground)}
-p{position:absolute;left:44px;bottom:36px;margin:0;max-width:440px;font:400 14px/20px var(--font-sans);color:var(--muted-foreground)}
-</style></head>
-<body><div class="cover">
-<!-- Blocks: sidebar 176x288, primary 304x144, link 152x144, mention-highlight 152x144.
-     Arrangement: the app's own window, a tall sidebar slab with panes flush against it, bleeding off three edges.
-     Pattern: dense UI, from "a list of places, exactly one row is selected": sidebar rows on a 28px pitch.
-     Scales: 28px size-row-height, 4px grid, 8px row height, space-5 gutters. -->
-<svg viewBox="0 0 960 288" width="960" height="288" aria-hidden="true">
-<rect class="soft" x="480" width="176" height="288"/><rect class="line" x="655" width="1" height="288"/>
-<rect class="ink" x="656" width="304" height="144"/><rect class="blue" x="656" y="144" width="152" height="144"/><rect class="amber" x="808" y="144" width="152" height="144"/>
-<g class="quiet"><rect class="row" x="500" y="38" width="92" height="8"/><rect class="row" x="500" y="66" width="64" height="8"/><rect class="row" x="500" y="122" width="108" height="8"/><rect class="row" x="500" y="150" width="76" height="8"/><rect class="row" x="500" y="178" width="96" height="8"/><rect class="row" x="500" y="234" width="84" height="8"/><rect class="row" x="500" y="262" width="60" height="8"/></g>
-<rect class="ink row" x="500" y="94" width="120" height="8"/><rect class="ink row" x="500" y="206" width="104" height="8"/>
-<g class="on-ink"><rect class="row" x="684" y="38" width="176" height="8"/><rect class="row" x="684" y="66" width="232" height="8"/><rect class="row" x="684" y="94" width="128" height="8"/></g>
+<div class="cover">
+<!-- The app's own window: a sidebar with one row in bold, and panes against it. -->
+<svg viewBox="0 0 1600 640" aria-hidden="true">
+<rect class="soft" x="780" y="0" width="300" height="640"/>
+<rect class="rule" x="1079" y="0" width="1" height="640"/>
+<rect class="ink" x="1080" y="0" width="520" height="320"/>
+<rect class="blue" x="1080" y="320" width="260" height="320"/>
+<rect class="amber" x="1340" y="320" width="260" height="320"/>
+<rect class="faint" x="820" y="84" width="175" height="14" rx="7"/>
+<rect class="faint" x="820" y="147" width="122" height="14" rx="7"/>
+<rect class="ink" x="820" y="209" width="228" height="14" rx="7"/>
+<rect class="faint" x="820" y="271" width="205" height="14" rx="7"/>
+<rect class="faint" x="820" y="333" width="144" height="14" rx="7"/>
+<rect class="faint" x="820" y="396" width="182" height="14" rx="7"/>
+<rect class="ink" x="820" y="458" width="198" height="14" rx="7"/>
+<rect class="faint" x="820" y="520" width="160" height="14" rx="7"/>
+<rect class="faint" x="820" y="582" width="114" height="14" rx="7"/>
+<rect class="on-ink" x="1130" y="84" width="282" height="14" rx="7"/>
+<rect class="on-ink" x="1130" y="147" width="371" height="14" rx="7"/>
+<rect class="on-ink" x="1130" y="209" width="205" height="14" rx="7"/>
 </svg>
-<h1>Matty</h1><p>A quiet, fast Mattermost client for the desktop and the phone.</p>
-</div></body></html>
+<h1>Matty</h1>
+<p>The whole design system in one document: the rules, the parts, and every desktop and phone screen as a design that can be edited.</p>
+</div>

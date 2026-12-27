@@ -1,8 +1,9 @@
-/* The look of every preview in the design system doc. Colors, sizes and radii
-   are the doc's own tokens, so a preview changes when a token does. */
+/* The look of the design system's own artboards. Colors, sizes and radii are
+   Matty's tokens, so an artboard changes when a token does. `build` gives each
+   artboard the rules it uses. */
 *{box-sizing:border-box}
-html,body{margin:0}
-body{background:var(--background);color:var(--foreground);font:400 14px/20px var(--font-sans);padding:20px;-webkit-font-smoothing:antialiased}
+body{margin:0}
+.artboard{background:var(--background);color:var(--foreground);font:400 14px/20px var(--font-sans);padding:64px;-webkit-font-smoothing:antialiased}
 svg.i{width:14px;height:14px;flex:none;vertical-align:-2px}
 .row,.line,.choice,.tools{display:flex;align-items:center;gap:8px;flex-wrap:wrap}
 .row{gap:16px}.row+.row{margin-top:20px}.row.top{align-items:flex-start}
@@ -59,16 +60,21 @@ kbd{font:500 12px/18px var(--font-sans);color:var(--muted-foreground)}
 .ptabs{height:54px;border-top:1px solid var(--phone-outline-variant);display:flex;margin-top:8px}.ptabs span{flex:1;display:flex;flex-direction:column;align-items:center;justify-content:center;font-size:13px;line-height:16px;gap:3px;color:var(--phone-on-surface-variant)}.ptabs .on{color:var(--phone-primary)}
 .ptabs svg.i{width:24px;height:24px}.grab{display:block;width:36px;height:4px;border-radius:2px;background:var(--phone-outline-variant);margin:0 auto 8px}.pad{padding-top:12px!important}
 .pbtn{height:44px;border:0;border-radius:10px;padding:0 16px;font:600 16px/22px inherit;font-size:16px;font-weight:600;background:var(--phone-primary);color:var(--phone-on-primary)}.pbtn.outline{background:none;color:var(--phone-on-surface);border:1px solid var(--phone-outline-variant);font-weight:500}
-/* Screens */
-.head{display:flex;justify-content:space-between;align-items:center;margin-bottom:16px;gap:24px}
-.shots{display:grid;grid-template-columns:repeat(2,1fr);gap:24px 20px;align-items:start}
-figure{margin:0}figure.open{grid-column:1/-1}
-figure button{all:unset;display:block;width:100%;cursor:zoom-in}figure.open button{cursor:zoom-out}figure button:focus-visible{outline:2px solid var(--ring);outline-offset:3px}
-figure img{display:block;width:100%;height:auto;border:1px solid var(--border);border-radius:var(--radius-md)}
-figure.narrow img{height:301px;width:auto}figure.narrow.open img{height:auto;width:520px}
-button:fullscreen{display:grid;place-items:center;height:100%;background:var(--background);cursor:zoom-out}button:fullscreen img{width:auto;height:auto;max-width:100%;max-height:100%}
-figcaption{margin-top:8px;font-weight:500}
-[data-show="light"] .d,[data-show="dark"] .l{display:none!important}
-.pick{display:inline-flex;background:var(--muted);border-radius:var(--radius-lg);padding:3px;flex:none}.pick button{all:unset;padding:3px 12px;border-radius:var(--radius-md);font-weight:500;cursor:pointer;color:var(--muted-foreground)}.pick button[aria-pressed="true"]{background:var(--background);color:var(--foreground)}.pick button:focus-visible{outline:2px solid var(--ring)}
-.phones{display:flex;flex-wrap:wrap;gap:24px 20px}.phones .crop{overflow:hidden;position:relative;border:1px solid var(--border);border-radius:18px}.phones .crop img{position:absolute;max-width:none;border:0;border-radius:0}
 .swatches{display:grid;grid-template-columns:1fr 1fr;gap:20px}.sw{border:1px solid;border-radius:var(--radius-lg);overflow:hidden;display:flex;height:96px}.sw .s{width:36%;padding:10px;font-size:12px;line-height:18px;border-right:1px solid}.sw .p{flex:1;padding:10px;font-size:13px}.sw .p b{display:inline-block;margin-top:8px;border-radius:6px;padding:3px 10px;font-weight:500;font-size:12px}
+/* The artboards themselves */
+.artboard h1{font:600 32px/40px var(--font-sans);letter-spacing:-.01em;margin:0 0 8px}.lead{font-size:15px;line-height:22px;color:var(--muted-foreground);max-width:760px;margin:0 0 32px}
+.artboard h2{font:600 17px/24px var(--font-sans);margin:32px 0 12px}.artboard h3{font:600 15px/22px var(--font-sans);margin:20px 0 6px}
+.artboard code{font:400 12px/18px var(--font-mono);color:var(--muted-foreground)}
+.prose{column-gap:64px;font-size:15px;line-height:22px}.prose h1{column-span:all;margin-bottom:24px}.prose h2,.prose h3{break-after:avoid}.prose p{margin:0 0 12px}.prose p.li{display:flex;gap:10px;margin-bottom:8px}.prose .li em{font-style:normal;color:var(--muted-foreground);flex:none;min-width:10px}
+.prose a{color:var(--link);text-decoration:none}.prose code{font-size:13px;color:var(--foreground);background:var(--muted);border-radius:var(--radius-sm);padding:1px 4px}
+.prose table{width:100%;border-collapse:collapse;font-size:13px;line-height:18px;margin:4px 0 20px}.prose th{text-align:left;font-weight:600;padding:6px 12px 6px 0;border-bottom:1px solid var(--input)}.prose td{vertical-align:top;padding:6px 12px 6px 0;border-bottom:1px solid var(--border)}.prose tr{break-inside:avoid}
+.prose pre{font:400 13px/20px var(--font-mono);background:var(--muted);border:1px solid var(--border);border-radius:var(--radius-lg);padding:8px 12px;margin:0 0 16px;white-space:pre-wrap}
+.stage{padding:20px;border:1px solid var(--border);border-radius:var(--radius-xl);margin-bottom:32px}
+.contents{columns:5;column-gap:40px}.contents section{break-inside:avoid;margin-bottom:28px;display:flex;flex-direction:column}.contents h3{margin:0 0 4px}.contents p{margin:0 0 6px;font-size:13px;line-height:18px}.contents a{color:var(--link);text-decoration:none;font-size:13px;line-height:20px}
+.colors{display:grid;grid-template-columns:repeat(3,1fr);gap:28px 32px}.color{display:grid;grid-template-columns:36px 36px 1fr}.color i{height:72px;border:1px solid var(--border)}.color i:first-child{border-radius:var(--radius-lg) 0 0 var(--radius-lg);border-right:0}.color i+i{border-radius:0 var(--radius-lg) var(--radius-lg) 0;border-left:0}.color div,.style div{display:flex;flex-direction:column;gap:2px}.color div{padding-left:14px}.color b,.style b,.bar-row b,.shape b,.logo b{font-weight:600}
+.style{display:grid;grid-template-columns:340px 1fr;gap:40px;padding:20px 0;border-top:1px solid var(--border);align-items:center}.style p{margin:0}
+.bar-row{display:grid;grid-template-columns:220px 60px 400px 1fr;gap:16px;align-items:center;padding:8px 0;border-top:1px solid var(--border)}.bar-row i{height:12px;background:var(--link);border-radius:2px}
+.shapes{display:grid;grid-template-columns:repeat(5,1fr);gap:24px}.shape{display:flex;flex-direction:column;gap:4px}.shape i{height:96px;background:var(--popover);border:1px solid var(--border);margin-bottom:8px}
+.logos{display:grid;grid-template-columns:repeat(3,1fr);gap:24px;margin-bottom:32px}.logo{display:flex;flex-direction:column;gap:2px}.logo div{height:200px;display:grid;place-items:center;background:var(--background);border:1px solid var(--border);border-radius:var(--radius-xl);margin-bottom:8px}.logo svg{width:112px;height:112px}
+.cover{position:relative;height:640px;margin:-64px;overflow:hidden;background:var(--background)}.cover svg{position:absolute;inset:0;width:100%;height:100%}.cover .ink{fill:var(--primary)}.cover .soft{fill:var(--sidebar)}.cover .amber{fill:var(--mention-highlight)}.cover .blue{fill:var(--link)}.cover .rule{fill:var(--border)}.cover .on-ink{fill:var(--primary-foreground)}.cover .faint{fill:var(--muted-foreground)}
+.cover h1{position:absolute;left:64px;bottom:188px;margin:0;font:600 160px/.95 var(--font-sans);letter-spacing:-.04em}.cover p{position:absolute;left:70px;bottom:64px;margin:0;max-width:500px;font-size:17px;line-height:26px;color:var(--muted-foreground)}

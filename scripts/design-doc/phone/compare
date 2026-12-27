@@ -3,7 +3,7 @@
 
     scripts/design-doc/phone/compare SHOTS ARTBOARDS DS [--only NAME ...] [--chrome PATH]
 
-SHOTS is what `take` saved, ARTBOARDS what `artboard` wrote, and DS the canvas's
+SHOTS is what `take` saved, ARTBOARDS what `artboard` wrote, and DS the document's
 project/ds/matty. It writes ARTBOARDS/<name>-<theme>.png, the app on the left,
 and prints the difference without the status bar and the keyboard, worst first.
 Under 1.0 only the edges of letters differ. It needs Chrome and ImageMagick.

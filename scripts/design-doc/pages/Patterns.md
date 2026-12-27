@@ -35,7 +35,7 @@ Under about 950px the right pane covers the conversation. Under about 640px the 
 
 ## Designing something new
 
-1. Find the nearest screen in this doc and start from it.
+1. Find the nearest screen in this document and start from it.
 2. Build it from the parts under Components. If a part is missing, add it there first.
 3. Use tokens by name. A value that has no token is a question to ask, not a color to pick.
 4. Draw light and dark, empty and full, and the error.

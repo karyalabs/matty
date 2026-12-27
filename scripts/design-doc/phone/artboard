@@ -4,7 +4,7 @@ be edited: one .dc.html artboard for each, made of real boxes, text and icons.
 
     scripts/design-doc/phone/artboard SHOTS OUT --tokens TOKENS_JSON [--only NAME ...]
 
-SHOTS holds <name>-dark.json and <name>-light.json. TOKENS_JSON is the canvas's
+SHOTS holds <name>-dark.json and <name>-light.json. TOKENS_JSON is the document's
 project/ds/matty/tokens.json: a color that is the same phone color in both
 themes becomes that color's variable. The pictures go to OUT/pictures. It
 prints what it met and does not know how to draw. The iPhone's status bar and

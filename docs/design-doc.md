@@ -1,17 +1,18 @@
-# The design system doc
+# The design system document
 
-[Matty design system](https://claude.ai/artifact/3rEY4GgvpjUkQK4MU8zghw) is
-the design reference for the whole product: colors, type, spacing, icons and
-components, then every desktop screen (light and dark) and every phone screen,
-in sections. It is private to its owner. It is built from this repository by
-`scripts/design-doc/`, so fix it here, not in the doc.
+[Matty design system](https://claude.ai/artifact/RNwt6WycZMrAJQoWE3ohtG) is
+the one design reference for the whole product. It is a design canvas, private
+to its owner, and everything in it can be edited: real text, icons and boxes
+that use Matty's tokens, with a light and a dark side. Its pages are:
 
-The screens themselves, as designs that can be edited, are on a design canvas:
-[Matty screens, editable](https://claude.ai/artifact/RNwt6WycZMrAJQoWE3ohtG).
-It has a page for each section and an artboard for each screen, made of real
-text, icons and boxes that use the doc's colors, with a light and dark switch.
-The doc has the pictures and the rules, the canvas has the designs: a change
-to a screen goes to both.
+- **Start here, Rules in full, Foundations, Components**: the design system.
+  `scripts/design-doc/build` writes these from this repository, so fix them
+  here, not in the document.
+- **Desktop** and **Phone** pages: every screen, a page for each section. They
+  are exported from the running apps.
+
+To take a copy, open Share, Export, Entire project. That is a zip with every
+artboard as a web page of its own; `design-contents.dc.html` links to them all.
 
 ## When to update it
 
@@ -20,50 +21,47 @@ menu or state gets a new line; a removed one loses its line.
 
 | What changed | What to do |
 | --- | --- |
-| A desktop screen | Change its line in `desktop.screens` if needed, take the picture and the artboard again |
-| A phone screen | Take it in the simulator, upload it to the doc, list it in `phone.json`, and make its artboard again |
+| A desktop screen | Change its line in `desktop.screens` if needed and make its artboard again |
+| A phone screen | Take it in the simulator and make its artboard again |
 | A color, size or font | Build. A new color needs its use described in `tokens.json` |
-| A component's look | Change its example in `components/` |
-| A design rule | Change `docs/DESIGN.md` or `docs/mobile.md`; the doc quotes them |
+| A component's look | Change its example in `components/`, then build |
+| A design rule | Change `docs/DESIGN.md`, `docs/mobile.md` or `pages/`, then build |
 
-## How to update it
+## The design system pages
 
-1. Take the pictures of the screens that changed. This runs on Linux only, on
-   displays of its own, with Matty's made-up data and no usage count. It needs
-   `xvfb xdotool imagemagick webp mesa-vulkan-drivers`.
-
-   ```sh
-   cargo build -p matty   # or MATTY_BIN=<the matty-linux-x86_64 CI artifact>
-   scripts/design-doc/capture shots --only main msg-menu
-   ```
-
-   Without `--only` it takes every screen, which is slow. To build without
-   retaking the rest, first download the doc's `project/assets/Desktop/`
-   pictures into `shots`.
-2. Look at every new picture. A click that missed leaves an ordinary window
-   behind, not an error.
-3. Build the doc, with a checkout of `karyalabs/gpui-icons` next to this one:
+1. Download the live `project/canvas.json` and `project/exported.json` into one
+   folder, and make the artboards. This needs Playwright for Node and a
+   checkout of `karyalabs/gpui-icons` next to this one:
 
    ```sh
-   scripts/design-doc/build out --shots shots
+   scripts/design-doc/build out --canvas canvas.json
    ```
 
-4. Send `out/project` to the doc (artifact
-   `17121046-277d-473f-8683-56098c36e87a`): the new pictures and every file
-   that is not a picture, with `design-system.json` last. Keep the live
-   `design-system.json`'s `createdOnFiles`. Remove the files of removed
-   screens. The commit the doc matches is in its `lastChange`.
+2. Look at `out/pictures`: every artboard, light and dark.
+3. Place them. `--commit` notes which Matty the whole document matches, so give
+   it only when the screens are up to date as well:
 
-## The editable screens
+   ```sh
+   scripts/design-doc/canvas canvas.json --design out --commit "$(git rev-parse HEAD)"
+   ```
 
-### Desktop screens
+4. Send the changed `design-*.dc.html`, `ds/matty` if a token changed, and the
+   two JSON files to `project/` in the document (artifact
+   `c56bc4c2-c701-4bfc-911a-1e2a4ee614ed`).
+
+The contents list every screen in `canvas.json`. After adding or removing one,
+place the screens first (below), then build and place the design system again.
+
+## Desktop screens
 
 The desktop artboards are not drawn by hand. A Matty built with
 `scripts/design-doc/export.patch` writes what it lays out and paints, frame by
 frame, and the tools below turn the last frame into an artboard. The patch is
 for this only and never ships: it is not in `patches/gpui`.
 
-1. Build Matty with the export, and take the screens that changed:
+1. Build Matty with the export, and take the screens that changed. This runs on
+   Linux only, on displays of its own, with Matty's made-up data and no usage
+   count. It needs `xvfb xdotool imagemagick webp mesa-vulkan-drivers`:
 
    ```sh
    python3 scripts/prepare-gpui.py
@@ -77,7 +75,7 @@ for this only and never ships: it is not in `patches/gpui`.
    `--slow` a screen can be caught before its last step. To get the normal
    GPUI back, `patch -R` the same way.
 2. Turn the frames into artboards. `editable` needs the light and dark frame of
-   each screen, and `DS` is the canvas's `project/ds/matty` folder:
+   each screen, and `DS` is the document's `project/ds/matty` folder:
 
    ```sh
    scripts/design-doc/editable shots raw --tokens DS/tokens.json --only main msg-menu
@@ -97,13 +95,12 @@ for this only and never ships: it is not in `patches/gpui`.
    scripts/design-doc/canvas canvas.json --sent artboards
    ```
 
-4. Send the artboards, the pictures they name (`project/pictures/`), and the
-   two JSON files to the canvas (artifact
-   `c56bc4c2-c701-4bfc-911a-1e2a4ee614ed`). **An artboard someone edited by
-   hand is not overwritten without asking them.** It is one whose live hash is
-   not the one in the live `exported.json`.
+4. Look at every new artboard, then send them, the pictures they name
+   (`project/pictures/`) and the two JSON files to the document. **An artboard
+   someone edited by hand is not overwritten without asking them.** It is one
+   whose live hash is not the one in the live `exported.json`.
 
-### Phone screens
+## Phone screens
 
 These are made the same way, from the app in the iPhone simulator, with the
 tools in `scripts/design-doc/phone/`. They need a Mac with Xcode, Flutter,
@@ -141,9 +138,9 @@ Chrome and ImageMagick.
    `artboard` prints what it does not know how to draw, which should be
    nothing. `compare` puts both side by side and measures how far apart they
    are. A wrong icon is too small to show in that number, so look at the pairs.
-4. Send the changed artboards and the pictures they name to the canvas, as
-   above. For a new screen, add its place to `canvas.json`, or give `canvas`
-   the list of all of them with `--phone`.
+4. Send the changed artboards and the pictures they name to the
+   document, as above. For a new screen, add its place to `canvas.json`, or give
+   `canvas` the list of all of them with `--phone`. `--sent` works here too.
 
 The status bar and the keyboard belong to the phone, not the app, so `artboard`
 draws them itself. A text style it has not met keeps the app's letter spacing,
@@ -151,16 +148,14 @@ which can come out a little wide or narrow in a browser: add it to `SPACING`.
 The splash screen is drawn by hand, because it is gone before anything can be
 read.
 
-## Phone pictures
+## Room
 
-They come from the iPhone simulator with the demo workspace, and are stored as
-uploads in the doc: one sheet holds several screens. `phone.json` lists the
-sheets, and where on its sheet each screen is. A new picture can be a sheet of
-its own, dark on the left and light on the right. A section taller than seven
-rows is cut off, so split it, and give the later parts the first one's name as
-`page`: they share its page on the canvas.
+A canvas holds 40 pages and 512 files, and `canvas` stops before that. Small
+phone sections share a page: one page of `phone.json` `holds` the others. When
+files run short, put the small images of `project/pictures/` into the artboards
+that use them.
 
 ## What is missing
 
-The doc's own "What is missing" page (`pages/What-is-missing.md`) lists the
-screens that cannot be taken this way yet. Keep it honest.
+The document's "What is missing" (`pages/What-is-missing.md`) lists the screens
+that cannot be made this way yet. Keep it honest.

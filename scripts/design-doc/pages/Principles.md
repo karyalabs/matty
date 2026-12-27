@@ -1,14 +1,15 @@
+# Principles
+
 Matty is a fast, native client for Mattermost. People keep it open all day beside their work, so it is built to be quiet: calm surfaces, one accent, and text that carries the order of things. Boring is a compliment here. Someone who has used any chat app should need no learning.
 
 The desktop app and the phone app are two designs of one product. They share the words, the icons and the rules on this page. They do not share layouts: the desktop is dense and driven by the keyboard, the phone is plain, large and driven by the thumb.
 
-**Where to look**
+**How to use this document**
 
-- **Colors, Typography, Spacing**: the values. Names that start with `phone-` or `phone` are the phone app's; the rest are the desktop's.
-- **Components**: the parts, with when to use each.
-- **Desktop screens** and **Phone screens**: every screen there is, in sections. Look here before drawing a new one.
-- **[Matty screens, editable](https://claude.ai/artifact/RNwt6WycZMrAJQoWE3ohtG)**: the same screens as designs you can change, on a canvas with a page for each section. Start a new design from one of them.
-- **Desktop rules in full** and **Phone rules in full**: the written rules for each surface.
+- **Start a design from the nearest screen.** Every screen is here as real text, icons and boxes. Duplicate its artboard and change the copy.
+- **Light and dark are one artboard.** The Tweaks button above it switches between them.
+- **Take colors and sizes by name** from *Foundations*. Names that start with `phone-` are the phone app's, the rest are the desktop's.
+- **Take the whole document with you**: Share, Export, Entire project. That is a zip with every artboard as a web page of its own. Start from `design-contents.dc.html`, which links to all of them.
 
 ## Content fundamentals
 
