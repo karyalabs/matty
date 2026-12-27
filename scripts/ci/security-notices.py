@@ -31,6 +31,17 @@ SECTIONS = {
     WAITING: "Waiting: no fixed version that can be used yet",
     UNMAINTAINED: "No flaw, but nobody maintains it any more",
 }
+# Unmaintained crates that someone looked at, and why they can stay. A flaw
+# found in one of them is listed like any other.
+CAN_STAY = {
+    "bincode": "syntect reads only the grammars and themes built into Matty with it.",
+    "paste": "a macro that runs only while Matty is built.",
+    "ttf-parser": "reads the bundled fonts and those on the person's own computer,"
+    " never a message or a download. It leaves when GPUI and fontdb move off it.",
+    "zbus_names": "part of zbus 6 now. It leaves when accesskit and atspi (screen readers) move there.",
+    "zvariant": "as zbus_names.",
+    "zvariant_derive": "as zbus_names.",
+}
 
 
 def lockfiles(folder):
@@ -155,6 +166,10 @@ def body(found):
         rows = [row for row in found.values() if row["status"] == status]
         if rows:
             parts.append(f"## {heading}\n\n{table(rows)}")
+        names = {row["package"].split()[0] for row in rows}
+        if status == UNMAINTAINED and (stay := sorted(names & CAN_STAY.keys())):
+            reasons = "\n".join(f"- `{name}`: {CAN_STAY[name]}" for name in stay)
+            parts.append(f"Looked at, and can stay:\n\n{reasons}")
     if not found:
         parts.append("None are known today.")
     state = sorted([key, row["status"]] for key, row in found.items())

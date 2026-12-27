@@ -55,7 +55,6 @@ fast_image_resize = { version = "5.5", default-features = false, features = ["on
 matty-spell.workspace = true
 tracing-appender.workspace = true
 sys-locale.workspace = true
-keyring.workspace = true
 
 # PDF attachments shown in Matty (pdf_viewer.rs). It comes ready-built for
 # these targets (scripts/prepare-gpui.py); build.rs sets `pdf` for the same.
@@ -73,9 +72,16 @@ objc2-foundation = { workspace = true, features = ["NSBundle", "NSURL", "NSNotif
 [target.'cfg(any(target_os = "macos", target_os = "linux"))'.dependencies]
 rustix.workspace = true
 
-# The tray icon for "Keep running when closed" (#634).
+# Linux takes the store below instead: keyring 4 still brings zbus 5.
+[target.'cfg(not(any(target_os = "linux", target_family = "wasm")))'.dependencies]
+keyring.workspace = true
+
 [target.'cfg(target_os = "linux")'.dependencies]
+# The tray icon for "Keep running when closed" (#634).
 zbus.workspace = true
+# The Secret Service, for the session token.
+keyring-core = "1"
+zbus-secret-service-keyring-store = { version = "2", features = ["crypto-rust"] }
 # The computer's idle time under X11, and from the compositor under Wayland,
 # for the automatic Away. GPUI already builds both Wayland crates.
 x11rb = { version = "0.13", default-features = false, features = ["screensaver"] }

@@ -15,8 +15,8 @@ use std::time::Duration;
 
 use futures_lite::{StreamExt as _, future};
 use matty_notify::{Badge, Clicked, Notification, Sound, SoundStyle};
+use zbus::OwnedVariant;
 use zbus::object_server::SignalEmitter;
-use zbus::zvariant::OwnedValue;
 
 #[derive(Default)]
 struct Calls {
@@ -44,7 +44,7 @@ impl Service {
         summary: String,
         body: String,
         actions: Vec<String>,
-        hints: HashMap<String, OwnedValue>,
+        hints: HashMap<String, OwnedVariant>,
         _expire_timeout: i32,
         #[zbus(header)] header: zbus::message::Header<'_>,
     ) -> u32 {
@@ -177,14 +177,11 @@ async fn within<T>(ms: u64, wait: impl Future<Output = Option<T>>) -> Option<T> 
 /// kept.
 async fn serve(calls: &Arc<Mutex<Calls>>, capabilities: Option<Vec<String>>) -> zbus::Connection {
     zbus::connection::Builder::session()
-        .unwrap()
         .name("org.freedesktop.Notifications")
-        .unwrap()
         .serve_at(
             "/org/freedesktop/Notifications",
             Service(calls.clone(), capabilities),
         )
-        .unwrap()
         .build()
         .await
         .unwrap()
@@ -203,8 +200,8 @@ fn notifications_post_open_and_close_through_the_service() {
         let rule = zbus::MatchRule::builder()
             .msg_type(zbus::message::Type::Signal)
             .interface("com.canonical.Unity.LauncherEntry")
-            .unwrap()
-            .build();
+            .build()
+            .unwrap();
         let mut badges = zbus::MessageStream::for_match_rule(rule, &watcher, None)
             .await
             .unwrap();
@@ -275,7 +272,7 @@ fn notifications_post_open_and_close_through_the_service() {
             .await
             .expect("a badge signal")
             .unwrap();
-        let (app_uri, properties): (String, HashMap<String, OwnedValue>) =
+        let (app_uri, properties): (String, HashMap<String, OwnedVariant>) =
             message.body().deserialize().unwrap();
         assert_eq!(app_uri, "application://dev.arya.matty.desktop");
         assert_eq!(i64::try_from(&properties["count"]).unwrap(), 3);
@@ -431,9 +428,7 @@ fn a_click_sent_right_behind_its_activation_token_arrives() {
                     "org.freedesktop.Notifications",
                     member.to_owned(),
                 )
-                .unwrap()
                 .destination(owner.clone())
-                .unwrap()
             };
             let token = signal("ActivationToken").build(&(id, "token")).unwrap();
             let action = signal("ActionInvoked").build(&(id, "default")).unwrap();

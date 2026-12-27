@@ -22,12 +22,13 @@
 //! Do not disturb. Only the preview in Settings plays the file itself.
 
 use std::collections::HashMap;
+use std::num::NonZeroUsize;
 use std::path::{Path, PathBuf};
 use std::process::Command as Process;
 
 use async_channel::{Receiver, Sender};
 use futures_lite::StreamExt as _;
-use zbus::zvariant::Value;
+use zbus::Variant;
 
 use crate::{Badge, Clicked, Notification, Notifier, Sound, SoundStyle};
 
@@ -45,7 +46,7 @@ const SERVICE_PATH: &str = "/org/freedesktop/Notifications";
 
 /// How many signals wait while the service answers a call. A service may
 /// send every app's signals to all of them.
-const WAITING_SIGNALS: usize = 1024;
+const WAITING_SIGNALS: NonZeroUsize = NonZeroUsize::new(1024).unwrap();
 
 /// Where the badge signal comes from. Docks match it to the app by the
 /// desktop entry it names, not by this path.
@@ -322,9 +323,9 @@ async fn listen() -> zbus::Result<Session> {
     let connection = zbus::Connection::session().await?;
     let rule = zbus::MatchRule::builder()
         .msg_type(zbus::message::Type::Signal)
-        .interface(SERVICE)?
-        .path(SERVICE_PATH)?
-        .build();
+        .interface(SERVICE)
+        .path(SERVICE_PATH)
+        .build()?;
     let signals =
         zbus::MessageStream::for_match_rule(rule, &connection, Some(WAITING_SIGNALS)).await?;
     Ok(Session {
@@ -403,21 +404,21 @@ async fn close(session: &zbus::Connection, id: u32) {
 fn hints(
     notification: &Notification,
     file: Option<&Path>,
-) -> HashMap<&'static str, Value<'static>> {
+) -> HashMap<&'static str, Variant<'static>> {
     let mut hints = HashMap::from([
-        ("desktop-entry", Value::from(DESKTOP_ENTRY)),
-        ("category", Value::from("im.received")),
+        ("desktop-entry", Variant::from(DESKTOP_ENTRY)),
+        ("category", Variant::from("im.received")),
     ]);
     let (name, value) = match (notification.sound, file.and_then(Path::to_str)) {
-        (Some(_), Some(file)) => ("sound-file", Value::from(file.to_owned())),
-        (Some(_), None) => ("sound-name", Value::from(SOUND_NAME)),
-        (None, _) => ("suppress-sound", Value::from(true)),
+        (Some(_), Some(file)) => ("sound-file", Variant::from(file.to_owned())),
+        (Some(_), None) => ("sound-name", Variant::from(SOUND_NAME)),
+        (None, _) => ("suppress-sound", Variant::from(true)),
     };
     hints.insert(name, value);
     // The author's picture beside the text, as GNOME, KDE and others draw
     // `image-path`; the app icon stays the notification's own icon.
     if let Some(image) = notification.image.as_ref().and_then(|path| path.to_str()) {
-        hints.insert("image-path", Value::from(image.to_owned()));
+        hints.insert("image-path", Variant::from(image.to_owned()));
     }
     hints
 }
@@ -520,9 +521,9 @@ fn launcher_properties(badge: Badge) -> (i64, bool) {
 
 async fn set_badge(session: &zbus::Connection, badge: Badge) {
     let (count, visible) = launcher_properties(badge);
-    let properties: HashMap<&str, Value<'_>> = HashMap::from([
-        ("count", Value::from(count)),
-        ("count-visible", Value::from(visible)),
+    let properties: HashMap<&str, Variant<'_>> = HashMap::from([
+        ("count", Variant::from(count)),
+        ("count-visible", Variant::from(visible)),
     ]);
     let app_uri = format!("application://{DESKTOP_ENTRY}.desktop");
     if let Err(error) = session
@@ -592,7 +593,7 @@ mod tests {
         assert_eq!(clicked.activation_token.as_deref(), Some("token"));
     }
 
-    fn hint(hints: &HashMap<&'static str, Value<'static>>, name: &str) -> Option<String> {
+    fn hint(hints: &HashMap<&'static str, Variant<'static>>, name: &str) -> Option<String> {
         hints
             .get(name)
             .map(|value| String::try_from(value.try_clone().unwrap()).unwrap())
@@ -614,11 +615,11 @@ mod tests {
             Some(DESKTOP_ENTRY)
         );
         assert_eq!(hint(&built, "category").as_deref(), Some("im.received"));
-        assert_eq!(built.get("suppress-sound"), Some(&Value::from(true)));
+        assert_eq!(built.get("suppress-sound"), Some(&Variant::from(true)));
         assert_eq!(hint(&built, "sound-name"), None);
         // A file for a notification without a sound stays unplayed.
         let built = hints(&notification, Some(Path::new("/cache/bing.ogg")));
-        assert_eq!(built.get("suppress-sound"), Some(&Value::from(true)));
+        assert_eq!(built.get("suppress-sound"), Some(&Variant::from(true)));
         assert_eq!(hint(&built, "sound-file"), None);
     }
 

@@ -15,6 +15,8 @@
 //! in the file `MATTY_BENCH_SESSION_FILE` names instead: bench/README.md.
 
 use crate::settings::SavedAccount;
+#[cfg(target_os = "linux")]
+use keyring_core as keyring;
 use matty_api::Client;
 #[cfg(not(target_family = "wasm"))]
 use std::sync::{
@@ -220,9 +222,25 @@ fn preauth_key(account: &SavedAccount) -> String {
 /// One item per server and user, and one for its authentication secret.
 #[cfg(not(target_family = "wasm"))]
 fn entry(key: &str) -> Option<keyring::Entry> {
+    #[cfg(target_os = "linux")]
+    if let Err(error) = secret_service() {
+        tracing::info!(%error, "no credential store");
+        return None;
+    }
     keyring::Entry::new(SERVICE, key)
         .inspect_err(|error| tracing::info!(%error, "no credential store"))
         .ok()
+}
+
+/// Connects to the Secret Service on the first call, and keeps the answer.
+#[cfg(target_os = "linux")]
+fn secret_service() -> &'static keyring::Result<()> {
+    static CONNECTED: OnceLock<keyring::Result<()>> = OnceLock::new();
+    CONNECTED.get_or_init(|| {
+        let store = zbus_secret_service_keyring_store::Store::new()?;
+        keyring::set_default_store(store);
+        Ok(())
+    })
 }
 
 #[cfg(not(target_family = "wasm"))]

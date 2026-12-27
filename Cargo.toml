@@ -77,7 +77,7 @@ pulldown-cmark = { version = "0.13", default-features = false }
 markdown = "1"
 insta = "1"
 keyring = "4.2"
-zbus = { version = "5.19", default-features = false, features = ["async-io"] }
+zbus = { version = "6.9", default-features = false, features = ["default-rt", "proxy", "service"] }
 block2 = "0.6"
 objc2 = "0.6"
 objc2-app-kit = { version = "0.3", default-features = false, features = ["std", "NSApplication", "NSDockTile", "NSResponder", "NSSound"] }

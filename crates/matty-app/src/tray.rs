@@ -151,7 +151,7 @@ mod platform {
     use std::collections::HashMap;
 
     use async_channel::Sender;
-    use zbus::zvariant::{OwnedObjectPath, OwnedValue, Value};
+    use zbus::{OwnedObjectPath, OwnedVariant, Variant};
 
     use matty_notify::Badge;
 
@@ -185,18 +185,15 @@ mod platform {
 
     pub async fn show(events: Sender<TrayEvent>) -> Result<Handle, String> {
         let connection = zbus::connection::Builder::session()
-            .and_then(|builder| {
-                builder.serve_at(
-                    ITEM_PATH,
-                    Item {
-                        events: events.clone(),
-                        badge: Badge::Clear,
-                        detail: String::new(),
-                    },
-                )
-            })
-            .and_then(|builder| builder.serve_at(MENU_PATH, Menu { events }))
-            .map_err(|error| error.to_string())?
+            .serve_at(
+                ITEM_PATH,
+                Item {
+                    events: events.clone(),
+                    badge: Badge::Clear,
+                    detail: String::new(),
+                },
+            )
+            .serve_at(MENU_PATH, Menu { events })
             .build()
             .await
             .map_err(|error| format!("no session bus: {error}"))?;
@@ -319,19 +316,19 @@ mod platform {
             .and_then(|index| MENU.get(index).copied())
     }
 
-    fn properties(id: i32) -> HashMap<String, OwnedValue> {
+    fn properties(id: i32) -> HashMap<String, OwnedVariant> {
         let mut properties = HashMap::new();
         if id == 0 {
-            properties.insert("children-display".into(), owned(Value::from("submenu")));
+            properties.insert("children-display".into(), owned(Variant::from("submenu")));
         } else if let Some((_, id)) = entry(id) {
-            properties.insert("label".into(), owned(Value::from(super::label(id))));
-            properties.insert("enabled".into(), owned(Value::from(true)));
-            properties.insert("visible".into(), owned(Value::from(true)));
+            properties.insert("label".into(), owned(Variant::from(super::label(id))));
+            properties.insert("enabled".into(), owned(Variant::from(true)));
+            properties.insert("visible".into(), owned(Variant::from(true)));
         }
         properties
     }
 
-    fn owned(value: Value<'_>) -> OwnedValue {
+    fn owned(value: Variant<'_>) -> OwnedVariant {
         value
             .try_to_owned()
             .expect("plain values have no file descriptors")
@@ -339,9 +336,9 @@ mod platform {
 
     /// One menu node as dbusmenu's `(ia{sv}av)`; children come wrapped
     /// in variants.
-    type Node = (i32, HashMap<String, OwnedValue>, Vec<OwnedValue>);
+    type Node = (i32, HashMap<String, OwnedVariant>, Vec<OwnedVariant>);
 
-    fn node(id: i32, children: Vec<OwnedValue>) -> Node {
+    fn node(id: i32, children: Vec<OwnedVariant>) -> Node {
         (id, properties(id), children)
     }
 
@@ -379,7 +376,7 @@ mod platform {
         ) -> (u32, Node) {
             let children = if parent_id == 0 {
                 ids()
-                    .map(|id| owned(Value::from(node(id, Vec::new()))))
+                    .map(|id| owned(Variant::from(node(id, Vec::new()))))
                     .collect()
             } else {
                 Vec::new()
@@ -391,7 +388,7 @@ mod platform {
             &self,
             ids: Vec<i32>,
             _property_names: Vec<String>,
-        ) -> Vec<(i32, HashMap<String, OwnedValue>)> {
+        ) -> Vec<(i32, HashMap<String, OwnedVariant>)> {
             let ids = if ids.is_empty() {
                 std::iter::once(0).chain(self::ids()).collect()
             } else {
@@ -400,13 +397,13 @@ mod platform {
             ids.into_iter().map(|id| (id, properties(id))).collect()
         }
 
-        fn get_property(&self, id: i32, name: String) -> zbus::fdo::Result<OwnedValue> {
+        fn get_property(&self, id: i32, name: String) -> zbus::fdo::Result<OwnedVariant> {
             properties(id)
                 .remove(&name)
                 .ok_or_else(|| zbus::fdo::Error::InvalidArgs(format!("no {name} on {id}")))
         }
 
-        fn event(&self, id: i32, event_id: String, _data: OwnedValue, _timestamp: u32) {
+        fn event(&self, id: i32, event_id: String, _data: OwnedVariant, _timestamp: u32) {
             if event_id == "clicked"
                 && let Some((event, _)) = entry(id)
             {
@@ -414,7 +411,7 @@ mod platform {
             }
         }
 
-        fn event_group(&self, events: Vec<(i32, String, OwnedValue, u32)>) -> Vec<i32> {
+        fn event_group(&self, events: Vec<(i32, String, OwnedVariant, u32)>) -> Vec<i32> {
             for (id, event_id, data, timestamp) in events {
                 self.event(id, event_id, data, timestamp);
             }

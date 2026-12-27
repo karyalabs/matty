@@ -11,7 +11,7 @@ silently**: a pin change is its own pull request that updates this table.
 | gpuicn | `=0.18.0` (tag `v0.18.0`), crate mode, `syntect` on native | crates.io `gpuicn` | 2026-12-25, release automation |
 | GPUI Kit | `gpui-kit =1.1.0` (`69b14e8`), features `gpui-pre` (Kit's name for "use GPUI"; it pulls the official crates), `x11` and `component` | gpuicn `release-pins.toml` `[gpui_kit]` | 2026-12-21, Claude for Arya |
 | GPUI runtime | `gpui_platform =0.3.0` (official GPUI, zed-industries/gpui tag `v0.3.0`, `531fd5d`) | gpuicn `release-pins.toml` `[gpui]` | 2026-12-16, Claude for Arya |
-| GPUI patches | Upstream v0.3.0 with Matty’s thirty-two local patches | [Pinned commit, order and expected tree](../patches/gpui/series.json) | 2026-12-25, Claude for Arya |
+| GPUI patches | Upstream v0.3.0 with Matty’s thirty-six local patches | [Pinned commit, order and expected tree](../patches/gpui/series.json) | 2026-12-25, Claude for Arya |
 | GPUI Kit patches | `gpui-base` 1.1.0 from crates.io with Matty's local patches (no break right after a link's `https://`, #2151; dragging text into and out of a selection; a box saying that its text may be moved; text drawn for the first time redraws the whole window to learn the selection order only while a selection runs across texts; a wrapped line's row widths read from the glyphs at its wraps; opening or closing a dialog redraws only the view it is in; a scrollbar fades without the view around it being drawn again) | [patches/gpui-base](../patches/gpui-base) and the checksum in `scripts/prepare-gpui.py` | 2026-12-25, Claude for Arya |
 | gpui-icons | `=0.11.0` (Lucide 1.89.0) | gpuicn `release-pins.toml` `[gpui_icons]` | 2026-12-16, Claude for Arya |
 | IBM Plex Sans and Mono fonts | Google Fonts static instances (Plex Sans v23, Plex Mono v20; Mono Medium given the typographic family name "IBM Plex Mono" so it joins its family), `crates/matty-app/assets/fonts` | Google Fonts API, OFL | 2026-11-07, Claude for Arya |
@@ -256,9 +256,12 @@ The script prepares `zbus` 5, which talks to D-Bus on Linux, from
 one message with a header field or flag that zbus didn't know ended the
 connection, and with it notifications, the tray icon, idle status and the
 keyring until Matty was started again. zbus 6.9.0 has the fix, but there is no
-zbus 5 release with it, and accesskit_unix and GPUI still need zbus 5. Matty
-also has zbus 6, through other crates, which stays as it is. Drop the patch with
-a zbus 5 release that has the fix, or when nothing needs zbus 5 any more. A
+zbus 5 release with it, and accesskit_unix and atspi (screen readers) still need
+zbus 5. Everything else is on zbus 6: `patches/gpui/36-zbus-6.patch` moves GPUI
+to ashpd 0.14, and on Linux Matty uses `zbus-secret-service-keyring-store` 2 by
+itself, since keyring 4 brings zbus 5. Go back to keyring with a release on
+zbus 6. Drop the zbus patch with a zbus 5 release that has the fix, or when
+nothing needs zbus 5 any more. A
 patch that fixes a published flaw says so in a `Fixes: <advisory>` line, and
 `scripts/ci/security-notices.py` then leaves that flaw out of its list.
 
