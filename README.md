@@ -222,11 +222,15 @@ Mattermost Desktop was 6.4.3.
 | Keypress to glyph (median) | 17 ms | 17 ms |
 | CPU at rest after the whole run | 0.5 % | 1.6 % |
 
-Mattermost Desktop opens a thread with 3,000 replies faster: in 50 to 67 ms.
-Matty took 83 to 100 ms, measured later that day with build
-[973ffbbf](https://github.com/karyalabs/matty/commit/973ffbbf) and the display
-at a higher resolution. The table shows the first of two runs, and the second
-agreed. The benchmark is in the repository so you can run both apps on yours.
+A thread with 3,000 replies shows them 67 ms after Shift+Up in Matty and 1.4
+seconds after it in Mattermost Desktop. That is the median of three tries each,
+measured later that day with build
+[0dc65309](https://github.com/karyalabs/matty/commit/0dc65309). Matty fetches
+the newest message's replies once a channel has been open for half a second, so
+they were already there. Pressed before that, it also took 67 ms.
+
+The table shows the first of two runs, and the second agreed. The benchmark is
+in the repository so you can run both apps on yours.
 
 What happens to a message you send with no connection?
 [Building a native Mattermost client in Rust with GPUI](https://aryak.dev/blog/matty-native-mattermost-rust-gpui/)
