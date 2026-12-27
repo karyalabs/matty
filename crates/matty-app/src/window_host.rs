@@ -1239,6 +1239,7 @@ pub(crate) trait WindowHost: Sized + 'static {
                 self.with_live(|live| live.follow_thread(post, *following))
             }
             ChannelEvent::OpenThread(_)
+            | ChannelEvent::PrepareThread(_)
             | ChannelEvent::OpenThreadWindow(_)
             | ChannelEvent::ReplyWith { .. }
             | ChannelEvent::OpenPinned

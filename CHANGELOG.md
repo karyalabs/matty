@@ -9,6 +9,10 @@ Fixed, Removed.
 
 ## [Unreleased]
 
+### Changed
+
+- A thread shows its replies, faces and custom emoji the moment it opens. They used to arrive in steps after the click, slowest on a slow connection. Matty now fetches them while the pointer rests on the thread's replies, or, for the newest message, once you have been in the channel for half a second.
+
 ### Fixed
 
 - After you pick a channel with Ctrl+K or Cmd+K, the caret stays in the message box while the channel loads, so typing, Up and Shift+Up work at once. The box could give way to "This channel is read-only" for a moment, and lose the caret.
