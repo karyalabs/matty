@@ -7,6 +7,7 @@ CANVAS_JSON is a fresh copy of the canvas's project/canvas.json, changed in
 place. The desktop screens come from desktop.screens, a page for each section.
 Phone screens stay where they are unless --phone gives their list: rows of
 {"file", "page", "title", "order"}, where page is a section of phone.json.
+A section there with a "page" is split off in the doc only, and has no page here.
 With --sent, exported.json next to CANVAS_JSON gets the hash of every desktop
 artboard in FOLDER, what `settle.js` wrote. A live artboard with another hash
 was edited by hand. Everything else in the file, such as notes someone added, is kept.
@@ -52,7 +53,7 @@ def main():
     canvas = json.loads(options.canvas.read_text())
     desktop, phone = capture.screens(), json.loads((HERE / "phone.json").read_text())["sections"]
     pages = [{"id": s["name"], "name": f"Desktop: {s['title']}"} for s in desktop]
-    pages += [{"id": s["name"], "name": f"Phone: {s['title']}"} for s in phone]
+    pages += [{"id": s["name"], "name": f"Phone: {s['title']}"} for s in phone if "page" not in s]
     ours = {page["id"] for page in pages}
     canvas["pages"] = pages + [page for page in canvas["pages"] if page["id"] not in ours]
     placed = {}

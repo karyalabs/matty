@@ -156,7 +156,9 @@ read.
 They come from the iPhone simulator with the demo workspace, and are stored as
 uploads in the doc: one sheet holds several screens. `phone.json` lists the
 sheets, and where on its sheet each screen is. A new picture can be a sheet of
-its own.
+its own, dark on the left and light on the right. A section taller than seven
+rows is cut off, so split it, and give the later parts the first one's name as
+`page`: they share its page on the canvas.
 
 ## What is missing
 
