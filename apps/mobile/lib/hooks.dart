@@ -275,22 +275,26 @@ class _IntegrationEditScreenState extends State<IntegrationEditScreen> with ForA
   Future<void> _send({bool check = false}) async {
     FocusScope.of(context).unfocus();
     if (_busy || _checking || !mayGo('Open its integrations again.')) return;
-    final wrong = rust.saveIntegration(
-      account: account,
-      teamId: widget.teamId,
-      kind: widget.kind,
-      id: widget.id,
-      filled: filled,
-      check: check,
-    );
+    var wrong = const <FormProblem>[];
+    final answer = Core.read(context).change((number) {
+      wrong = rust.saveIntegration(
+        account: account,
+        teamId: widget.teamId,
+        kind: widget.kind,
+        id: widget.id,
+        filled: filled,
+        check: check,
+        number: number,
+      );
+      return wrong.isEmpty;
+    });
     show(wrong);
     if (wrong.isNotEmpty) return;
     setState(() {
       _works = null;
       check ? _checking = true : _busy = true;
     });
-    final core = Core.read(context);
-    final event = await core.answer(core.integrated.stream, () {});
+    final event = await answer;
     if (!mounted) return;
     setState(() {
       _busy = _checking = false;
@@ -399,16 +403,16 @@ class _NewSecretScreenState extends State<NewSecretScreen> with ForAccount {
   }
 
   Future<void> _ask() async {
-    final core = Core.read(context);
-    final event = await core.answer(
-      core.integrated.stream,
-      () => rust.newIntegrationSecret(
+    final event = await Core.read(context).change((number) {
+      rust.newIntegrationSecret(
         account: account,
         teamId: widget.teamId,
         kind: widget.kind,
         id: widget.id,
-      ),
-    );
+        number: number,
+      );
+      return true;
+    });
     if (!mounted) return;
     if (event?.made case final made?) return setState(() => _secret = made.secret);
     Navigator.pop(context);

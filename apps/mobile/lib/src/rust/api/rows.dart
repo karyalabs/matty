@@ -1510,7 +1510,16 @@ sealed class CoreEvent with _$CoreEvent {
 
     /// What the change made, if anything. It is not sent again.
     IntegrationMade? made,
+
+    /// The number of the change it answers, or 0.
+    required int number,
   }) = CoreEvent_Integrations;
+
+  /// A change to an integration failed. `Failed` says why.
+  const factory CoreEvent.integrationNotChanged({
+    /// The change's number.
+    required int number,
+  }) = CoreEvent_IntegrationNotChanged;
 
   /// The teams the user can join, after `browse_teams`.
   const factory CoreEvent.joinableTeams({

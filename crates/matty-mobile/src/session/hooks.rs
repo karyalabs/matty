@@ -11,7 +11,7 @@ use matty_store::sidebar::SidebarChannel;
 use matty_sync::integrations::{
     MAX_TRIGGER, TriggerProblem, is_callable, offer, split_list, trigger_problem,
 };
-use matty_sync::{IntegrationChange, Integrations, Request};
+use matty_sync::{CommandError, IntegrationChange, Integrations, Request};
 
 use super::{Session, State, lock};
 use crate::api::hooks::{IntegrationKind, IntegrationList, IntegrationMade, IntegrationRow};
@@ -48,6 +48,8 @@ pub(super) struct Hooks {
     kinds: Vec<IntegrationKind>,
     /// Those of the team that was asked about last.
     loaded: Arc<Integrations>,
+    /// The numbers of the changes a screen waits for, with what they do.
+    asked: Vec<(u32, &'static str)>,
 }
 
 impl Hooks {
@@ -660,6 +662,7 @@ impl Session {
         id: Option<&str>,
         filled: &[Filled],
         check: bool,
+        number: u32,
     ) -> Vec<FormProblem> {
         let new = id.is_none();
         let (saved, draft) = {
@@ -672,57 +675,70 @@ impl Session {
             return problems;
         }
         let team_id = team_id.to_owned();
-        self.change_integration(match draft {
+        let change = match draft {
             Draft::Connection(connection) if check => IntegrationChange::ValidateConnection {
                 team_id,
                 connection: Box::new(connection),
             },
             draft => draft.change(saved, new, team_id),
-        });
+        };
+        self.change_integration(number, change);
         Vec::new()
     }
 
     pub fn delete_integration(&self, team_id: String, kind: IntegrationKind, id: String) {
-        self.change_integration(match kind {
-            IntegrationKind::Incoming => IntegrationChange::DeleteWebhook {
-                team_id,
-                hook_id: id,
+        self.change_integration(
+            0,
+            match kind {
+                IntegrationKind::Incoming => IntegrationChange::DeleteWebhook {
+                    team_id,
+                    hook_id: id,
+                },
+                IntegrationKind::Outgoing => IntegrationChange::DeleteOutgoing {
+                    team_id,
+                    hook_id: id,
+                },
+                IntegrationKind::Commands => IntegrationChange::DeleteCommand {
+                    team_id,
+                    command_id: id,
+                },
+                // As in the webapp, where a bot can come back.
+                IntegrationKind::Bots => IntegrationChange::SetBotActive {
+                    team_id,
+                    user_id: id,
+                    active: false,
+                },
+                IntegrationKind::Apps => IntegrationChange::DeleteApp {
+                    team_id,
+                    app_id: id,
+                },
+                IntegrationKind::Connections => IntegrationChange::DeleteConnection {
+                    team_id,
+                    connection_id: id,
+                },
             },
-            IntegrationKind::Outgoing => IntegrationChange::DeleteOutgoing {
-                team_id,
-                hook_id: id,
-            },
-            IntegrationKind::Commands => IntegrationChange::DeleteCommand {
-                team_id,
-                command_id: id,
-            },
-            // As in the webapp, where a bot can come back.
-            IntegrationKind::Bots => IntegrationChange::SetBotActive {
-                team_id,
-                user_id: id,
-                active: false,
-            },
-            IntegrationKind::Apps => IntegrationChange::DeleteApp {
-                team_id,
-                app_id: id,
-            },
-            IntegrationKind::Connections => IntegrationChange::DeleteConnection {
-                team_id,
-                connection_id: id,
-            },
-        });
+        );
     }
 
     pub fn enable_bot(&self, team_id: String, user_id: String) {
-        self.change_integration(IntegrationChange::SetBotActive {
-            team_id,
-            user_id,
-            active: true,
-        });
+        self.change_integration(
+            0,
+            IntegrationChange::SetBotActive {
+                team_id,
+                user_id,
+                active: true,
+            },
+        );
     }
 
-    pub fn new_integration_secret(&self, team_id: String, kind: IntegrationKind, id: String) {
-        self.change_integration(if kind == IntegrationKind::Bots {
+    pub fn new_integration_secret(
+        &self,
+        team_id: String,
+        kind: IntegrationKind,
+        id: String,
+        number: u32,
+    ) {
+        let change = if kind == IntegrationKind::Bots {
             let username = {
                 let state = lock(&self.state);
                 found(&state.hooks.loaded.bots, Some(&id), |bot| &bot.user_id).username
@@ -737,11 +753,16 @@ impl Session {
                 team_id,
                 app_id: id,
             }
-        });
+        };
+        self.change_integration(number, change);
     }
 
-    fn change_integration(&self, change: IntegrationChange) {
-        self.send(Request::ChangeIntegration(change));
+    fn change_integration(&self, number: u32, change: IntegrationChange) {
+        if number != 0 {
+            let mut state = lock(&self.state);
+            state.hooks.asked.push((number, change.action()));
+        }
+        self.send(Request::ChangeIntegration(number, change));
     }
 }
 
@@ -862,6 +883,7 @@ impl State {
             let old = self.hooks.loaded.clone();
             Arc::make_mut(&mut all).keep(&old);
         }
+        self.hooks.asked.retain(|(number, _)| *number != all.number);
         self.hooks.loaded = all;
         let all = &*self.hooks.loaded;
         let id = all.created.clone().unwrap_or_default();
@@ -875,6 +897,7 @@ impl State {
         });
         CoreEvent::Integrations {
             team_id: all.team_id.clone(),
+            number: all.number,
             lists: self
                 .hooks
                 .kinds
@@ -893,6 +916,23 @@ impl State {
                 secret: secret.unwrap_or_default(),
             }),
         }
+    }
+
+    /// Which changes that a screen waits for did not happen. Without a
+    /// connection the error has no number.
+    pub(super) fn not_changed(&mut self, error: &CommandError) -> Vec<CoreEvent> {
+        let is_it = |(number, does): &mut (u32, &'static str)| match error {
+            CommandError::Server { action, target, .. } => {
+                action == does && *target == number.to_string()
+            }
+            CommandError::Offline { action } => action == does,
+            CommandError::NotSentYet { .. } => false,
+        };
+        self.hooks
+            .asked
+            .extract_if(.., is_it)
+            .map(|(number, _)| CoreEvent::IntegrationNotChanged { number })
+            .collect()
     }
 
     fn integration_rows(&self, kind: IntegrationKind) -> Vec<IntegrationRow> {

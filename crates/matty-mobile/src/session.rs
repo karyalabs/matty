@@ -2820,6 +2820,7 @@ impl State {
                     {
                         self.sync.send(Request::ChannelMembers { channel_id });
                     }
+                    events.extend(self.not_changed(&error));
                     if error.action() == Some("deactivate your account") {
                         events.push(CoreEvent::NotDeactivated);
                     }

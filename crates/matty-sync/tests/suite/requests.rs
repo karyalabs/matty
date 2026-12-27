@@ -64,13 +64,16 @@ async fn a_new_token_shows_its_secret_when_the_lists_do_not_load() {
         .collect();
     assert_eq!(listed, [("k1", "")]);
 
-    sync.send(Request::ChangeIntegration(IntegrationChange::BotToken {
-        team_id: "t1".into(),
-        user_id: "bot".into(),
-        description: "ci".into(),
-    }));
+    sync.send(Request::ChangeIntegration(
+        7,
+        IntegrationChange::BotToken {
+            team_id: "t1".into(),
+            user_id: "bot".into(),
+            description: "ci".into(),
+        },
+    ));
     let all = wait_for!(changes, ChangeSet::Integrations(all) => all);
-    assert_eq!(all.secret.as_deref(), Some("bots"));
+    assert_eq!((all.number, all.secret.as_deref()), (7, Some("bots")));
     assert!(all.failed.is_some());
 }
 

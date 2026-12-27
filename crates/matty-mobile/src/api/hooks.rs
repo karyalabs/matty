@@ -1,7 +1,8 @@
 //! Managing a team's integrations: webhooks, slash commands, bot accounts and
 //! what signs in with OAuth. Everything asked here is answered with
 //! `CoreEvent::Integrations`, or `CoreEvent::Failed`. What goes to a server
-//! names the `account` it is for, and is not sent when another one is open.
+//! names the `account` it is for, and is not sent when another one is open. A
+//! change has a `number`, which its answer or `IntegrationNotChanged` names.
 
 use flutter_rust_bridge::frb;
 
@@ -85,9 +86,10 @@ pub fn save_integration(
     id: Option<String>,
     filled: Vec<Filled>,
     check: bool,
+    number: u32,
 ) -> Vec<FormProblem> {
     session_of(&account).map_or_else(Vec::new, |session| {
-        session.save_integration(&team_id, kind, id.as_deref(), &filled, check)
+        session.save_integration(&team_id, kind, id.as_deref(), &filled, check, number)
     })
 }
 
@@ -110,8 +112,14 @@ pub fn enable_bot(account: String, team_id: String, user_id: String) {
 /// Makes a token that a bot signs in with, or a new secret for an OAuth app,
 /// whose old one stops working at once.
 #[frb(sync)]
-pub fn new_integration_secret(account: String, team_id: String, kind: IntegrationKind, id: String) {
+pub fn new_integration_secret(
+    account: String,
+    team_id: String,
+    kind: IntegrationKind,
+    id: String,
+    number: u32,
+) {
     if let Some(session) = session_of(&account) {
-        session.new_integration_secret(team_id, kind, id);
+        session.new_integration_secret(team_id, kind, id, number);
     }
 }

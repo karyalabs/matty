@@ -113,8 +113,29 @@ class MattyCore extends ChangeNotifier {
   /// The integrations of the team asked about last, once they are known.
   CoreEvent_Integrations? integrations;
 
-  /// The same when they come, with what a change made.
-  final integrated = StreamController<CoreEvent_Integrations>.broadcast();
+  /// Changes to them that were asked for, by number.
+  final _changes = <int, Completer<CoreEvent_Integrations?>>{};
+  int _lastChange = 0;
+
+  /// Asks for a change to them, whose answer names the number [ask] gets.
+  /// Null when [ask] did not send it, or it failed, which the app says, or took
+  /// too long.
+  Future<CoreEvent_Integrations?> change(bool Function(int number) ask) async {
+    final number = ++_lastChange;
+    final answer = _changes[number] = Completer();
+    if (!ask(number)) {
+      _changes.remove(number);
+      return null;
+    }
+    return answer.future.timeout(
+      const Duration(seconds: 30),
+      onTimeout: () {
+        _changes.remove(number);
+        failures.add('The server did not answer. Try again.');
+        return null;
+      },
+    );
+  }
 
   /// Tells the secret of a token just made.
   final tokenCreated = StreamController<String>.broadcast();
@@ -873,7 +894,9 @@ class MattyCore extends ChangeNotifier {
         apps = event.rows;
       case CoreEvent_Integrations():
         integrations = event;
-        integrated.add(event);
+        _changes.remove(event.number)?.complete(event);
+      case CoreEvent_IntegrationNotChanged():
+        _changes.remove(event.number)?.complete(null);
       case CoreEvent_ActionDone():
         acting.remove((event.postId, event.actionId));
       case CoreEvent_Form():

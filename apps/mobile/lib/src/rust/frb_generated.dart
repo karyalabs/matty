@@ -677,6 +677,7 @@ abstract class RustLibApi extends BaseApi {
     required String teamId,
     required IntegrationKind kind,
     required String id,
+    required int number,
   });
 
   List<OwnLink> crateApiChoicesNewLinksIn({required String postId});
@@ -834,6 +835,7 @@ abstract class RustLibApi extends BaseApi {
     String? id,
     required List<Filled> filled,
     required bool check,
+    required int number,
   });
 
   String? crateApiChoicesSaveReply({
@@ -5946,6 +5948,7 @@ class RustLibApiImpl extends RustLibApiImplPlatform implements RustLibApi {
     required String teamId,
     required IntegrationKind kind,
     required String id,
+    required int number,
   }) {
     return handler.executeSync(
       SyncTask(
@@ -5955,6 +5958,7 @@ class RustLibApiImpl extends RustLibApiImplPlatform implements RustLibApi {
           sse_encode_String(teamId, serializer);
           sse_encode_integration_kind(kind, serializer);
           sse_encode_String(id, serializer);
+          sse_encode_u_32(number, serializer);
           return pdeCallFfi(
             generalizedFrbRustBinding,
             serializer,
@@ -5966,7 +5970,7 @@ class RustLibApiImpl extends RustLibApiImplPlatform implements RustLibApi {
           decodeErrorData: null,
         ),
         constMeta: kCrateApiHooksNewIntegrationSecretConstMeta,
-        argValues: [account, teamId, kind, id],
+        argValues: [account, teamId, kind, id, number],
         apiImpl: this,
       ),
     );
@@ -5975,7 +5979,7 @@ class RustLibApiImpl extends RustLibApiImplPlatform implements RustLibApi {
   TaskConstMeta get kCrateApiHooksNewIntegrationSecretConstMeta =>
       const TaskConstMeta(
         debugName: "new_integration_secret",
-        argNames: ["account", "teamId", "kind", "id"],
+        argNames: ["account", "teamId", "kind", "id", "number"],
       );
 
   @override
@@ -7264,6 +7268,7 @@ class RustLibApiImpl extends RustLibApiImplPlatform implements RustLibApi {
     String? id,
     required List<Filled> filled,
     required bool check,
+    required int number,
   }) {
     return handler.executeSync(
       SyncTask(
@@ -7275,6 +7280,7 @@ class RustLibApiImpl extends RustLibApiImplPlatform implements RustLibApi {
           sse_encode_opt_String(id, serializer);
           sse_encode_list_filled(filled, serializer);
           sse_encode_bool(check, serializer);
+          sse_encode_u_32(number, serializer);
           return pdeCallFfi(
             generalizedFrbRustBinding,
             serializer,
@@ -7286,7 +7292,7 @@ class RustLibApiImpl extends RustLibApiImplPlatform implements RustLibApi {
           decodeErrorData: null,
         ),
         constMeta: kCrateApiHooksSaveIntegrationConstMeta,
-        argValues: [account, teamId, kind, id, filled, check],
+        argValues: [account, teamId, kind, id, filled, check, number],
         apiImpl: this,
       ),
     );
@@ -7295,7 +7301,15 @@ class RustLibApiImpl extends RustLibApiImplPlatform implements RustLibApi {
   TaskConstMeta get kCrateApiHooksSaveIntegrationConstMeta =>
       const TaskConstMeta(
         debugName: "save_integration",
-        argNames: ["account", "teamId", "kind", "id", "filled", "check"],
+        argNames: [
+          "account",
+          "teamId",
+          "kind",
+          "id",
+          "filled",
+          "check",
+          "number",
+        ],
       );
 
   @override
@@ -10306,18 +10320,21 @@ class RustLibApiImpl extends RustLibApiImplPlatform implements RustLibApi {
           lists: dco_decode_list_integration_list(raw[2]),
           problem: dco_decode_opt_String(raw[3]),
           made: dco_decode_opt_box_autoadd_integration_made(raw[4]),
+          number: dco_decode_u_32(raw[5]),
         );
       case 41:
+        return CoreEvent_IntegrationNotChanged(number: dco_decode_u_32(raw[1]));
+      case 42:
         return CoreEvent_JoinableTeams(
           rows: dco_decode_list_joinable_team(raw[1]),
         );
-      case 42:
+      case 43:
         return CoreEvent_TeamAbout(
           about: dco_decode_box_autoadd_team_about(raw[1]),
         );
-      case 43:
-        return CoreEvent_TeamJoined(teamId: dco_decode_String(raw[1]));
       case 44:
+        return CoreEvent_TeamJoined(teamId: dco_decode_String(raw[1]));
+      case 45:
         return CoreEvent_Invitable(
           teamId: dco_decode_String(raw[1]),
           link: dco_decode_opt_String(raw[2]),
@@ -10325,16 +10342,16 @@ class RustLibApiImpl extends RustLibApiImplPlatform implements RustLibApi {
           guests: dco_decode_bool(raw[4]),
           rows: dco_decode_list_person_row(raw[5]),
         );
-      case 45:
+      case 46:
         return CoreEvent_Invited(
           sent: dco_decode_u_32(raw[1]),
           refused: dco_decode_list_String(raw[2]),
         );
-      case 46:
+      case 47:
         return CoreEvent_Opened(
           channel: dco_decode_box_autoadd_channel_row(raw[1]),
         );
-      case 47:
+      case 48:
         return CoreEvent_Typing(
           channelId: dco_decode_String(raw[1]),
           rootId: dco_decode_String(raw[2]),
@@ -10342,68 +10359,68 @@ class RustLibApiImpl extends RustLibApiImplPlatform implements RustLibApi {
           name: dco_decode_String(raw[4]),
           typing: dco_decode_bool(raw[5]),
         );
-      case 48:
-        return CoreEvent_Failed(message: dco_decode_String(raw[1]));
       case 49:
+        return CoreEvent_Failed(message: dco_decode_String(raw[1]));
+      case 50:
         return CoreEvent_Avatar(
           userId: dco_decode_String(raw[1]),
           bytes: dco_decode_list_prim_u_8_strict(raw[2]),
         );
-      case 50:
+      case 51:
         return CoreEvent_TeamIcon(
           teamId: dco_decode_String(raw[1]),
           bytes: dco_decode_list_prim_u_8_strict(raw[2]),
         );
-      case 51:
+      case 52:
         return CoreEvent_CustomEmoji(
           name: dco_decode_String(raw[1]),
           bytes: dco_decode_list_prim_u_8_strict(raw[2]),
         );
-      case 52:
+      case 53:
         return CoreEvent_DateFound(
           channelId: dco_decode_String(raw[1]),
           postId: dco_decode_opt_String(raw[2]),
         );
-      case 53:
+      case 54:
         return CoreEvent_CommonTeams(
           channelId: dco_decode_String(raw[1]),
           teams: dco_decode_list_record_string_string(raw[2]),
         );
-      case 54:
-        return CoreEvent_Moved();
       case 55:
+        return CoreEvent_Moved();
+      case 56:
         return CoreEvent_PublicLink(
           fileId: dco_decode_String(raw[1]),
           link: dco_decode_String(raw[2]),
         );
-      case 56:
+      case 57:
         return CoreEvent_Details(
           userId: dco_decode_String(raw[1]),
           rows: dco_decode_list_detail(raw[2]),
         );
-      case 57:
-        return CoreEvent_OwnDetails(rows: dco_decode_list_own_detail(raw[1]));
       case 58:
+        return CoreEvent_OwnDetails(rows: dco_decode_list_own_detail(raw[1]));
+      case 59:
         return CoreEvent_Terms(
           id: dco_decode_String(raw[1]),
           blocks: dco_decode_list_rich_block(raw[2]),
           site: dco_decode_String(raw[3]),
         );
-      case 59:
-        return CoreEvent_Chosen();
       case 60:
-        return CoreEvent_OwnEmoji(names: dco_decode_list_String(raw[1]));
+        return CoreEvent_Chosen();
       case 61:
+        return CoreEvent_OwnEmoji(names: dco_decode_list_String(raw[1]));
+      case 62:
         return CoreEvent_Image(
           fileId: dco_decode_String(raw[1]),
           bytes: dco_decode_opt_list_prim_u_8_strict(raw[2]),
         );
-      case 62:
+      case 63:
         return CoreEvent_Upload(
           id: dco_decode_String(raw[1]),
           state: dco_decode_box_autoadd_transfer(raw[2]),
         );
-      case 63:
+      case 64:
         return CoreEvent_Download(
           fileId: dco_decode_String(raw[1]),
           state: dco_decode_box_autoadd_transfer(raw[2]),
@@ -13643,22 +13660,27 @@ class RustLibApiImpl extends RustLibApiImplPlatform implements RustLibApi {
         var var_made = sse_decode_opt_box_autoadd_integration_made(
           deserializer,
         );
+        var var_number = sse_decode_u_32(deserializer);
         return CoreEvent_Integrations(
           teamId: var_teamId,
           lists: var_lists,
           problem: var_problem,
           made: var_made,
+          number: var_number,
         );
       case 41:
+        var var_number = sse_decode_u_32(deserializer);
+        return CoreEvent_IntegrationNotChanged(number: var_number);
+      case 42:
         var var_rows = sse_decode_list_joinable_team(deserializer);
         return CoreEvent_JoinableTeams(rows: var_rows);
-      case 42:
+      case 43:
         var var_about = sse_decode_box_autoadd_team_about(deserializer);
         return CoreEvent_TeamAbout(about: var_about);
-      case 43:
+      case 44:
         var var_teamId = sse_decode_String(deserializer);
         return CoreEvent_TeamJoined(teamId: var_teamId);
-      case 44:
+      case 45:
         var var_teamId = sse_decode_String(deserializer);
         var var_link = sse_decode_opt_String(deserializer);
         var var_byEmail = sse_decode_bool(deserializer);
@@ -13671,14 +13693,14 @@ class RustLibApiImpl extends RustLibApiImplPlatform implements RustLibApi {
           guests: var_guests,
           rows: var_rows,
         );
-      case 45:
+      case 46:
         var var_sent = sse_decode_u_32(deserializer);
         var var_refused = sse_decode_list_String(deserializer);
         return CoreEvent_Invited(sent: var_sent, refused: var_refused);
-      case 46:
+      case 47:
         var var_channel = sse_decode_box_autoadd_channel_row(deserializer);
         return CoreEvent_Opened(channel: var_channel);
-      case 47:
+      case 48:
         var var_channelId = sse_decode_String(deserializer);
         var var_rootId = sse_decode_String(deserializer);
         var var_userId = sse_decode_String(deserializer);
@@ -13691,67 +13713,67 @@ class RustLibApiImpl extends RustLibApiImplPlatform implements RustLibApi {
           name: var_name,
           typing: var_typing,
         );
-      case 48:
+      case 49:
         var var_message = sse_decode_String(deserializer);
         return CoreEvent_Failed(message: var_message);
-      case 49:
+      case 50:
         var var_userId = sse_decode_String(deserializer);
         var var_bytes = sse_decode_list_prim_u_8_strict(deserializer);
         return CoreEvent_Avatar(userId: var_userId, bytes: var_bytes);
-      case 50:
+      case 51:
         var var_teamId = sse_decode_String(deserializer);
         var var_bytes = sse_decode_list_prim_u_8_strict(deserializer);
         return CoreEvent_TeamIcon(teamId: var_teamId, bytes: var_bytes);
-      case 51:
+      case 52:
         var var_name = sse_decode_String(deserializer);
         var var_bytes = sse_decode_list_prim_u_8_strict(deserializer);
         return CoreEvent_CustomEmoji(name: var_name, bytes: var_bytes);
-      case 52:
+      case 53:
         var var_channelId = sse_decode_String(deserializer);
         var var_postId = sse_decode_opt_String(deserializer);
         return CoreEvent_DateFound(
           channelId: var_channelId,
           postId: var_postId,
         );
-      case 53:
+      case 54:
         var var_channelId = sse_decode_String(deserializer);
         var var_teams = sse_decode_list_record_string_string(deserializer);
         return CoreEvent_CommonTeams(
           channelId: var_channelId,
           teams: var_teams,
         );
-      case 54:
-        return CoreEvent_Moved();
       case 55:
+        return CoreEvent_Moved();
+      case 56:
         var var_fileId = sse_decode_String(deserializer);
         var var_link = sse_decode_String(deserializer);
         return CoreEvent_PublicLink(fileId: var_fileId, link: var_link);
-      case 56:
+      case 57:
         var var_userId = sse_decode_String(deserializer);
         var var_rows = sse_decode_list_detail(deserializer);
         return CoreEvent_Details(userId: var_userId, rows: var_rows);
-      case 57:
+      case 58:
         var var_rows = sse_decode_list_own_detail(deserializer);
         return CoreEvent_OwnDetails(rows: var_rows);
-      case 58:
+      case 59:
         var var_id = sse_decode_String(deserializer);
         var var_blocks = sse_decode_list_rich_block(deserializer);
         var var_site = sse_decode_String(deserializer);
         return CoreEvent_Terms(id: var_id, blocks: var_blocks, site: var_site);
-      case 59:
-        return CoreEvent_Chosen();
       case 60:
+        return CoreEvent_Chosen();
+      case 61:
         var var_names = sse_decode_list_String(deserializer);
         return CoreEvent_OwnEmoji(names: var_names);
-      case 61:
+      case 62:
         var var_fileId = sse_decode_String(deserializer);
         var var_bytes = sse_decode_opt_list_prim_u_8_strict(deserializer);
         return CoreEvent_Image(fileId: var_fileId, bytes: var_bytes);
-      case 62:
+      case 63:
         var var_id = sse_decode_String(deserializer);
         var var_state = sse_decode_box_autoadd_transfer(deserializer);
         return CoreEvent_Upload(id: var_id, state: var_state);
-      case 63:
+      case 64:
         var var_fileId = sse_decode_String(deserializer);
         var var_state = sse_decode_box_autoadd_transfer(deserializer);
         return CoreEvent_Download(fileId: var_fileId, state: var_state);
@@ -17632,20 +17654,25 @@ class RustLibApiImpl extends RustLibApiImplPlatform implements RustLibApi {
         lists: final lists,
         problem: final problem,
         made: final made,
+        number: final number,
       ):
         sse_encode_i_32(40, serializer);
         sse_encode_String(teamId, serializer);
         sse_encode_list_integration_list(lists, serializer);
         sse_encode_opt_String(problem, serializer);
         sse_encode_opt_box_autoadd_integration_made(made, serializer);
-      case CoreEvent_JoinableTeams(rows: final rows):
+        sse_encode_u_32(number, serializer);
+      case CoreEvent_IntegrationNotChanged(number: final number):
         sse_encode_i_32(41, serializer);
+        sse_encode_u_32(number, serializer);
+      case CoreEvent_JoinableTeams(rows: final rows):
+        sse_encode_i_32(42, serializer);
         sse_encode_list_joinable_team(rows, serializer);
       case CoreEvent_TeamAbout(about: final about):
-        sse_encode_i_32(42, serializer);
+        sse_encode_i_32(43, serializer);
         sse_encode_box_autoadd_team_about(about, serializer);
       case CoreEvent_TeamJoined(teamId: final teamId):
-        sse_encode_i_32(43, serializer);
+        sse_encode_i_32(44, serializer);
         sse_encode_String(teamId, serializer);
       case CoreEvent_Invitable(
         teamId: final teamId,
@@ -17654,18 +17681,18 @@ class RustLibApiImpl extends RustLibApiImplPlatform implements RustLibApi {
         guests: final guests,
         rows: final rows,
       ):
-        sse_encode_i_32(44, serializer);
+        sse_encode_i_32(45, serializer);
         sse_encode_String(teamId, serializer);
         sse_encode_opt_String(link, serializer);
         sse_encode_bool(byEmail, serializer);
         sse_encode_bool(guests, serializer);
         sse_encode_list_person_row(rows, serializer);
       case CoreEvent_Invited(sent: final sent, refused: final refused):
-        sse_encode_i_32(45, serializer);
+        sse_encode_i_32(46, serializer);
         sse_encode_u_32(sent, serializer);
         sse_encode_list_String(refused, serializer);
       case CoreEvent_Opened(channel: final channel):
-        sse_encode_i_32(46, serializer);
+        sse_encode_i_32(47, serializer);
         sse_encode_box_autoadd_channel_row(channel, serializer);
       case CoreEvent_Typing(
         channelId: final channelId,
@@ -17674,78 +17701,78 @@ class RustLibApiImpl extends RustLibApiImplPlatform implements RustLibApi {
         name: final name,
         typing: final typing,
       ):
-        sse_encode_i_32(47, serializer);
+        sse_encode_i_32(48, serializer);
         sse_encode_String(channelId, serializer);
         sse_encode_String(rootId, serializer);
         sse_encode_String(userId, serializer);
         sse_encode_String(name, serializer);
         sse_encode_bool(typing, serializer);
       case CoreEvent_Failed(message: final message):
-        sse_encode_i_32(48, serializer);
+        sse_encode_i_32(49, serializer);
         sse_encode_String(message, serializer);
       case CoreEvent_Avatar(userId: final userId, bytes: final bytes):
-        sse_encode_i_32(49, serializer);
+        sse_encode_i_32(50, serializer);
         sse_encode_String(userId, serializer);
         sse_encode_list_prim_u_8_strict(bytes, serializer);
       case CoreEvent_TeamIcon(teamId: final teamId, bytes: final bytes):
-        sse_encode_i_32(50, serializer);
+        sse_encode_i_32(51, serializer);
         sse_encode_String(teamId, serializer);
         sse_encode_list_prim_u_8_strict(bytes, serializer);
       case CoreEvent_CustomEmoji(name: final name, bytes: final bytes):
-        sse_encode_i_32(51, serializer);
+        sse_encode_i_32(52, serializer);
         sse_encode_String(name, serializer);
         sse_encode_list_prim_u_8_strict(bytes, serializer);
       case CoreEvent_DateFound(
         channelId: final channelId,
         postId: final postId,
       ):
-        sse_encode_i_32(52, serializer);
+        sse_encode_i_32(53, serializer);
         sse_encode_String(channelId, serializer);
         sse_encode_opt_String(postId, serializer);
       case CoreEvent_CommonTeams(
         channelId: final channelId,
         teams: final teams,
       ):
-        sse_encode_i_32(53, serializer);
+        sse_encode_i_32(54, serializer);
         sse_encode_String(channelId, serializer);
         sse_encode_list_record_string_string(teams, serializer);
       case CoreEvent_Moved():
-        sse_encode_i_32(54, serializer);
-      case CoreEvent_PublicLink(fileId: final fileId, link: final link):
         sse_encode_i_32(55, serializer);
+      case CoreEvent_PublicLink(fileId: final fileId, link: final link):
+        sse_encode_i_32(56, serializer);
         sse_encode_String(fileId, serializer);
         sse_encode_String(link, serializer);
       case CoreEvent_Details(userId: final userId, rows: final rows):
-        sse_encode_i_32(56, serializer);
+        sse_encode_i_32(57, serializer);
         sse_encode_String(userId, serializer);
         sse_encode_list_detail(rows, serializer);
       case CoreEvent_OwnDetails(rows: final rows):
-        sse_encode_i_32(57, serializer);
+        sse_encode_i_32(58, serializer);
         sse_encode_list_own_detail(rows, serializer);
       case CoreEvent_Terms(
         id: final id,
         blocks: final blocks,
         site: final site,
       ):
-        sse_encode_i_32(58, serializer);
+        sse_encode_i_32(59, serializer);
         sse_encode_String(id, serializer);
         sse_encode_list_rich_block(blocks, serializer);
         sse_encode_String(site, serializer);
       case CoreEvent_Chosen():
-        sse_encode_i_32(59, serializer);
-      case CoreEvent_OwnEmoji(names: final names):
         sse_encode_i_32(60, serializer);
+      case CoreEvent_OwnEmoji(names: final names):
+        sse_encode_i_32(61, serializer);
         sse_encode_list_String(names, serializer);
       case CoreEvent_Image(fileId: final fileId, bytes: final bytes):
-        sse_encode_i_32(61, serializer);
+        sse_encode_i_32(62, serializer);
         sse_encode_String(fileId, serializer);
         sse_encode_opt_list_prim_u_8_strict(bytes, serializer);
       case CoreEvent_Upload(id: final id, state: final state):
-        sse_encode_i_32(62, serializer);
+        sse_encode_i_32(63, serializer);
         sse_encode_String(id, serializer);
         sse_encode_box_autoadd_transfer(state, serializer);
       case CoreEvent_Download(fileId: final fileId, state: final state):
-        sse_encode_i_32(63, serializer);
+        sse_encode_i_32(64, serializer);
         sse_encode_String(fileId, serializer);
         sse_encode_box_autoadd_transfer(state, serializer);
     }

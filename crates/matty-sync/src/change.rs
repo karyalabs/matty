@@ -774,6 +774,8 @@ pub struct Integrations {
     pub apps: Arc<[matty_api::models::OAuthApp]>,
     /// The team's outgoing OAuth connections.
     pub connections: Arc<[matty_api::models::OutgoingOAuthConnection]>,
+    /// The number of the change it answers, or 0.
+    pub number: u32,
     /// The id of the webhook or command just made, so its URL or
     /// token can be shown.
     pub created: Option<String>,

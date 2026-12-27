@@ -715,6 +715,7 @@ impl IntegrationsView {
         self.error = None;
         self.refocus = true;
         cx.emit(Request::ChangeIntegration(
+            0,
             IntegrationChange::RegenerateAppSecret {
                 team_id: self.team_id.clone(),
                 app_id,
@@ -731,17 +732,21 @@ impl IntegrationsView {
         self.making_token = true;
         self.error = None;
         self.refocus = true;
-        cx.emit(Request::ChangeIntegration(IntegrationChange::BotToken {
-            team_id: self.team_id.clone(),
-            user_id,
-            description: t!("integrations-token-description", username = username).to_string(),
-        }));
+        cx.emit(Request::ChangeIntegration(
+            0,
+            IntegrationChange::BotToken {
+                team_id: self.team_id.clone(),
+                user_id,
+                description: t!("integrations-token-description", username = username).to_string(),
+            },
+        ));
         cx.notify();
     }
 
     fn set_bot_active(&mut self, user_id: String, active: bool, cx: &mut Context<Self>) {
         self.refocus = true;
         cx.emit(Request::ChangeIntegration(
+            0,
             IntegrationChange::SetBotActive {
                 team_id: self.team_id.clone(),
                 user_id,
@@ -795,6 +800,7 @@ impl IntegrationsView {
         self.check = Check::Checking;
         self.error = None;
         cx.emit(Request::ChangeIntegration(
+            0,
             IntegrationChange::ValidateConnection {
                 team_id: self.team_id.clone(),
                 connection: self.typed_connection(cx),
@@ -933,7 +939,7 @@ impl IntegrationsView {
         self.making_token = false;
         self.mode = Mode::Saving;
         self.error = None;
-        cx.emit(Request::ChangeIntegration(change));
+        cx.emit(Request::ChangeIntegration(0, change));
         cx.notify();
     }
 
@@ -947,34 +953,37 @@ impl IntegrationsView {
         self.confirm_delete = None;
         self.refocus = true;
         let team_id = self.team_id.clone();
-        cx.emit(Request::ChangeIntegration(match self.kind {
-            Kind::Webhooks => IntegrationChange::DeleteWebhook {
-                team_id,
-                hook_id: id,
+        cx.emit(Request::ChangeIntegration(
+            0,
+            match self.kind {
+                Kind::Webhooks => IntegrationChange::DeleteWebhook {
+                    team_id,
+                    hook_id: id,
+                },
+                Kind::Outgoing => IntegrationChange::DeleteOutgoing {
+                    team_id,
+                    hook_id: id,
+                },
+                Kind::Commands => IntegrationChange::DeleteCommand {
+                    team_id,
+                    command_id: id,
+                },
+                // A bot is disabled, not deleted, as in the webapp.
+                Kind::Bots => IntegrationChange::SetBotActive {
+                    team_id,
+                    user_id: id,
+                    active: false,
+                },
+                Kind::Apps => IntegrationChange::DeleteApp {
+                    team_id,
+                    app_id: id,
+                },
+                Kind::Connections => IntegrationChange::DeleteConnection {
+                    team_id,
+                    connection_id: id,
+                },
             },
-            Kind::Outgoing => IntegrationChange::DeleteOutgoing {
-                team_id,
-                hook_id: id,
-            },
-            Kind::Commands => IntegrationChange::DeleteCommand {
-                team_id,
-                command_id: id,
-            },
-            // A bot is disabled, not deleted, as in the webapp.
-            Kind::Bots => IntegrationChange::SetBotActive {
-                team_id,
-                user_id: id,
-                active: false,
-            },
-            Kind::Apps => IntegrationChange::DeleteApp {
-                team_id,
-                app_id: id,
-            },
-            Kind::Connections => IntegrationChange::DeleteConnection {
-                team_id,
-                connection_id: id,
-            },
-        }));
+        ));
         cx.notify();
     }
 
@@ -1855,7 +1864,8 @@ mod tests {
         cx.update(|cx| {
             let saved = saved.clone();
             cx.subscribe(&view, move |_, event: &Request, _| {
-                if let Request::ChangeIntegration(IntegrationChange::UpdateCommand(command)) = event
+                if let Request::ChangeIntegration(_, IntegrationChange::UpdateCommand(command)) =
+                    event
                 {
                     saved.replace(Some(command.auto_complete_desc.clone()));
                 }
@@ -1904,7 +1914,7 @@ mod tests {
             .update(cx, |view, window, cx| {
                 let changes = changes.clone();
                 cx.subscribe_self(move |_, event: &Request, _| {
-                    if let Request::ChangeIntegration(_) = event {
+                    if let Request::ChangeIntegration(..) = event {
                         changes.set(changes.get() + 1);
                     }
                 })
@@ -1951,9 +1961,10 @@ mod tests {
         cx.update(|cx| {
             let asked = asked.clone();
             cx.subscribe(&view, move |_, event: &Request, _| {
-                if let Request::ChangeIntegration(IntegrationChange::RegenerateAppSecret {
-                    ..
-                }) = event
+                if let Request::ChangeIntegration(
+                    _,
+                    IntegrationChange::RegenerateAppSecret { .. },
+                ) = event
                 {
                     asked.set(asked.get() + 1);
                 }

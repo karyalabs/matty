@@ -339,6 +339,13 @@ pub enum CoreEvent {
         problem: Option<String>,
         /// What the change made, if anything. It is not sent again.
         made: Option<IntegrationMade>,
+        /// The number of the change it answers, or 0.
+        number: u32,
+    },
+    /// A change to an integration failed. `Failed` says why.
+    IntegrationNotChanged {
+        /// The change's number.
+        number: u32,
     },
     /// The teams the user can join, after `browse_teams`.
     JoinableTeams {

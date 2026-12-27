@@ -208,7 +208,8 @@ pub enum IntegrationChange {
 }
 
 impl IntegrationChange {
-    fn action(&self) -> &'static str {
+    /// What it does, as a [`CommandError`](crate::CommandError) names it.
+    pub fn action(&self) -> &'static str {
         match self {
             Self::CreateWebhook { .. } => "create a webhook",
             Self::DeleteWebhook { .. } => "delete a webhook",
@@ -599,7 +600,12 @@ pub enum Request {
     },
     /// Makes or deletes an incoming webhook or a custom slash command
     /// (#1071); the team's lists come back in [`ChangeSet::Integrations`].
-    ChangeIntegration(IntegrationChange),
+    ///
+    /// The number comes back in [`Integrations::number`], or as the target of
+    /// the error, for an app that has to tell the answers apart: a secret
+    /// shows only once, and must not be taken for another's. 0 is for one
+    /// that does not.
+    ChangeIntegration(u32, IntegrationChange),
     /// The user's personal access tokens;
     /// [`ChangeSet::AccessTokens`](ChangeSet::AccessTokens) answers.
     AccessTokens,
@@ -970,7 +976,7 @@ impl Request {
             Self::Integrations { .. } => "list integrations",
             Self::FileLink { .. } => "get a public link",
             Self::FileInfos { .. } => "load draft files",
-            Self::ChangeIntegration(change) => change.action(),
+            Self::ChangeIntegration(_, change) => change.action(),
             Self::CreateAccessToken { .. } => "create an access token",
             Self::SetAccessTokenActive { active: true, .. } => "turn on an access token",
             Self::SetAccessTokenActive { active: false, .. } => "turn off an access token",
@@ -1061,7 +1067,7 @@ impl Request {
             | Self::CreateTeam { name, .. }
             | Self::CreateChannel { name, .. } => name.clone(),
             Self::ChangeGroup(change) => change.group_id().unwrap_or_default().to_owned(),
-            Self::ChangeIntegration(change) => change.team_id().to_owned(),
+            Self::ChangeIntegration(number, _) => number.to_string(),
             Self::OpenDirect { user_ids } => user_ids.join(","),
             Self::Roles { names } => names.join(","),
             Self::SuggestPeople { term, .. } => term.clone(),
@@ -1769,11 +1775,12 @@ impl Request {
                 }
                 Some(Loaded::change(ChangeSet::FileInfos(files.into())))
             }
-            Self::ChangeIntegration(change) => {
+            Self::ChangeIntegration(number, change) => {
                 let team_id = change.team_id().to_owned();
                 // What it made shows with the lists: a secret this once.
                 let mut made = Integrations {
                     team_id: team_id.clone(),
+                    number,
                     validated: matches!(change, IntegrationChange::ValidateConnection { .. }),
                     ..Integrations::default()
                 };

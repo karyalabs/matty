@@ -38,6 +38,7 @@ List<FormProblem> saveIntegration({
   String? id,
   required List<Filled> filled,
   required bool check,
+  required int number,
 }) => RustLib.instance.api.crateApiHooksSaveIntegration(
   account: account,
   teamId: teamId,
@@ -45,6 +46,7 @@ List<FormProblem> saveIntegration({
   id: id,
   filled: filled,
   check: check,
+  number: number,
 );
 
 /// Deletes an integration. A bot is turned off instead.
@@ -78,11 +80,13 @@ void newIntegrationSecret({
   required String teamId,
   required IntegrationKind kind,
   required String id,
+  required int number,
 }) => RustLib.instance.api.crateApiHooksNewIntegrationSecret(
   account: account,
   teamId: teamId,
   kind: kind,
   id: id,
+  number: number,
 );
 
 /// A kind of integration.
