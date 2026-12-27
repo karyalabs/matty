@@ -296,7 +296,7 @@ Map<String, Object?> _own(RenderObject o, Widget w) {
         'obscure': o.obscureText,
         'multi': o.maxLines != 1,
       });
-      if (o.hasFocus && o.selection != null) {
+      if (o.hasFocus && o.selection != null && o.text?.style?.color?.a != 0) {
         final c = o.getLocalRectForCaret(o.selection!.extent);
         m['caret'] = [c.left, c.top, c.width, c.height];
       }

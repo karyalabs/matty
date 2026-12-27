@@ -705,6 +705,9 @@ def split(n):
                 (k in hit[0].kids) or hit[0].kids.append(k)
                 continue
             fl.append(k)
+        elif any(over(f, k) for f in fl):
+            # In the flow, it would lie under what floats.
+            fl.append(k)
         else:
             flow.append(k)
     for f in flow:
