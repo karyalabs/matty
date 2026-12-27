@@ -8,14 +8,7 @@ import 'src/rust/api/rows.dart';
 /// Asks for an emoji.
 Future<EmojiChoice?> pickEmoji(BuildContext context) async {
   final core = Core.read(context);
-  final choice = await showModalBottomSheet<EmojiChoice>(
-    context: context,
-    isScrollControlled: true,
-    useSafeArea: true,
-    showDragHandle: true,
-    sheetAnimationStyle: MediaQuery.reduceMotionOf(context) ? .noAnimation : null,
-    builder: (_) => const EmojiPicker(),
-  );
+  final choice = await openSheet<EmojiChoice>(context, (_) => const EmojiPicker());
   if (choice != null) core.countEmoji(choice.name);
   return choice;
 }

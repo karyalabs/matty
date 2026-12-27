@@ -2,6 +2,7 @@ import 'package:lucide_icons_flutter/lucide_icons.dart';
 import 'package:material_ui/material_ui.dart';
 
 import 'core.dart';
+import 'parts.dart';
 import 'src/rust/api/rows.dart';
 import 'src/rust/api/suggestions.dart';
 
@@ -60,12 +61,9 @@ class const PriorityTag(
 /// Asks how the message being written in a channel is marked.
 Future<void> choosePriority(BuildContext context, String channelId) async {
   final core = Core.read(context);
-  final chosen = await showModalBottomSheet<SendPriority>(
-    context: context,
-    isScrollControlled: true,
-    useSafeArea: true,
-    sheetAnimationStyle: MediaQuery.reduceMotionOf(context) ? .noAnimation : null,
-    builder: (_) => _PrioritySheet(
+  final chosen = await openSheet<SendPriority>(
+    context,
+    (_) => _PrioritySheet(
       core.priorities[channelId] ?? _standard,
       asksAck: core.me?.canAskAck ?? false,
     ),
@@ -90,69 +88,45 @@ class _PrioritySheetState extends State<_PrioritySheet> {
   @override
   Widget build(BuildContext context) {
     final text = TextTheme.of(context);
-    return SafeArea(
-      child: SingleChildScrollView(
-        padding: const .only(top: 20, bottom: 16),
-        child: Column(
-          mainAxisSize: .min,
-          crossAxisAlignment: .stretch,
-          children: [
-            Padding(
-              padding: const .fromLTRB(20, 0, 20, 8),
-              child: Semantics(
-                header: true,
-                child: Text('Message priority', style: text.titleMedium),
-              ),
-            ),
-            for (final level in [null, ...Priority.values])
-              ListTile(
-                minTileHeight: 52,
-                contentPadding: const .symmetric(horizontal: 20),
-                selected: level == _chosen,
-                title: Text(_name(level), style: text.bodyLarge),
-                trailing: level == _chosen ? const Icon(LucideIcons.check, size: 20) : null,
-                onTap: () => setState(() => _chosen = level),
-              ),
-            if (widget.asksAck || _every != null) const Divider(),
-            if (widget.asksAck)
-              SwitchListTile.adaptive(
-                contentPadding: const .symmetric(horizontal: 20),
-                value: _ack,
-                onChanged: (ack) => setState(() => _ack = ack),
-                title: const Text('Request acknowledgement'),
-                subtitle: const Text('Those who read it can say that they have.'),
-              ),
-            if (_every case final every?)
-              SwitchListTile.adaptive(
-                contentPadding: const .symmetric(horizontal: 20),
-                value: _persistent && _chosen == .urgent,
-                onChanged: _chosen == .urgent
-                    ? (persistent) => setState(() => _persistent = persistent)
-                    : null,
-                title: const Text('Keep notifying'),
-                subtitle: Text(
-                  'For urgent messages. Notifies people every '
-                  '${every == 1 ? 'minute' : '$every minutes'} until they acknowledge it or reply.',
-                ),
-              ),
-            Padding(
-              padding: const .fromLTRB(20, 12, 20, 0),
-              child: FilledButton(
-                onPressed: () => Navigator.pop(
-                  context,
-                  SendPriority(
-                    level: _chosen,
-                    ack: _ack,
-                    persistent: _persistent && _chosen == .urgent,
-                  ),
-                ),
-                child: const Text('Done'),
-              ),
-            ),
-          ],
+    return SheetRows([
+      const SheetTitle('Message priority'),
+      for (final level in [null, ...Priority.values])
+        ListTile(
+          minTileHeight: 52,
+
+          selected: level == _chosen,
+          title: Text(_name(level), style: text.bodyLarge),
+          trailing: level == _chosen ? const Icon(LucideIcons.check, size: 20) : null,
+          onTap: () => setState(() => _chosen = level),
+        ),
+      if (widget.asksAck || _every != null) const Divider(),
+      if (widget.asksAck)
+        SwitchListTile.adaptive(
+          value: _ack,
+          onChanged: (ack) => setState(() => _ack = ack),
+          title: const Text('Request acknowledgement'),
+          subtitle: const Text('Those who read it can say that they have.'),
+        ),
+      if (_every case final every?)
+        SwitchListTile.adaptive(
+          value: _persistent && _chosen == .urgent,
+          onChanged: _chosen == .urgent
+              ? (persistent) => setState(() => _persistent = persistent)
+              : null,
+          title: const Text('Keep notifying'),
+          subtitle: Text(
+            'For urgent messages. Notifies people every '
+            '${every == 1 ? 'minute' : '$every minutes'} until they acknowledge it or reply.',
+          ),
+        ),
+      SheetButton(
+        'Done',
+        onPressed: () => Navigator.pop(
+          context,
+          SendPriority(level: _chosen, ack: _ack, persistent: _persistent && _chosen == .urgent),
         ),
       ),
-    );
+    ]);
   }
 }
 

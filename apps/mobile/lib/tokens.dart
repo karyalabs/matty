@@ -32,40 +32,18 @@ class _TokensScreenState extends State<TokensScreen> with Waits {
     if (sure) rust.deleteToken(id: token.id);
   }
 
-  void _show(AccessToken token) => showModalBottomSheet<void>(
-    context: context,
-    useSafeArea: true,
-    isScrollControlled: true,
-    sheetAnimationStyle: MediaQuery.reduceMotionOf(context) ? .noAnimation : null,
-    builder: (sheet) => SafeArea(
-      child: SingleChildScrollView(
-        child: Column(
-          mainAxisSize: .min,
-          children: [
-            const SheetHandle(),
-            ListTile(title: Text(_name(token)), subtitle: Text('Token ID: ${token.id}')),
-            const Divider(),
-            SheetAction(
-              token.active ? LucideIcons.circleOff : LucideIcons.circleCheck,
-              token.active ? 'Turn off' : 'Turn on',
-              onTap: () {
-                Navigator.pop(sheet);
-                rust.setTokenActive(id: token.id, active: !token.active);
-              },
-            ),
-            SheetAction(
-              LucideIcons.trash2,
-              'Delete',
-              danger: true,
-              onTap: () {
-                Navigator.pop(sheet);
-                _delete(token);
-              },
-            ),
-          ],
-        ),
+  void _show(AccessToken token) => showActions(
+    context,
+    _name(token),
+    about: 'Token ID: ${token.id}',
+    [
+      (
+        token.active ? LucideIcons.circleOff : LucideIcons.circleCheck,
+        token.active ? 'Turn off' : 'Turn on',
+        () => rust.setTokenActive(id: token.id, active: !token.active),
       ),
-    ),
+    ],
+    last: ('Delete', () => _delete(token)),
   );
 
   @override

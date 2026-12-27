@@ -8,14 +8,7 @@ import 'src/rust/api/actions.dart' as rust;
 import 'src/rust/api/rows.dart';
 
 /// Asks for a GIF, and answers with what a message says to show it.
-Future<String?> pickGif(BuildContext context) => showModalBottomSheet<String>(
-  context: context,
-  isScrollControlled: true,
-  useSafeArea: true,
-  showDragHandle: true,
-  sheetAnimationStyle: MediaQuery.reduceMotionOf(context) ? .noAnimation : null,
-  builder: (_) => const GifPicker(),
-);
+Future<String?> pickGif(BuildContext context) => openSheet(context, (_) => const GifPicker());
 
 class const GifPicker({super.key}) extends StatefulWidget {
   @override

@@ -53,35 +53,10 @@ VoidCallback? _menu(BuildContext screen, String channelId, Bookmark bookmark) {
           MaterialPageRoute<void>(builder: (_) => BookmarkScreen(channelId, bookmark: bookmark)),
         ),
       ),
-    if (rights?.canDelete ?? false) (LucideIcons.trash2, 'Delete bookmark', delete),
   ];
-  if (actions.isEmpty) return null;
-  return () => showModalBottomSheet<void>(
-    context: screen,
-    isScrollControlled: true,
-    useSafeArea: true,
-    sheetAnimationStyle: MediaQuery.reduceMotionOf(screen) ? .noAnimation : null,
-    builder: (context) => SafeArea(
-      child: SingleChildScrollView(
-        child: Column(
-          mainAxisSize: .min,
-          children: [
-            const SheetHandle(),
-            for (final (icon, label, act) in actions)
-              SheetAction(
-                icon,
-                label,
-                danger: act == delete,
-                onTap: () {
-                  Navigator.pop(context);
-                  act();
-                },
-              ),
-          ],
-        ),
-      ),
-    ),
-  );
+  final last = (rights?.canDelete ?? false) ? ('Delete bookmark', delete) : null;
+  if (actions.isEmpty && last == null) return null;
+  return () => showActions(screen, bookmark.name, actions, last: last);
 }
 
 /// What stands before a bookmark's name. It turns while its file comes.
