@@ -16,7 +16,7 @@ Matty starts and catches up much faster where it used to wait: on a slow connect
 ### Added
 
 - Matty on macOS, Windows and Linux can connect to a server behind a proxy that asks for an [authentication secret](https://docs.mattermost.com/deployment-guide/server/pre-authentication-secrets). It asks for the secret when you add the server, keeps it in the system's password store, and asks again when it changes. **Settings › Servers** has it too. A browser can't send the secret, so the web app can't connect to such a server, and for browser sign-in the proxy has to let the sign-in pages through.
-- Drag the line between the Threads list and the open thread to make either one wider. Matty keeps the width. Thanks to crea7or.
+- Drag the line between the Threads list and the open thread to make either one wider. Matty keeps the width. Thanks to @crea7or.
 
 ### Changed
 
@@ -38,9 +38,10 @@ Matty starts and catches up much faster where it used to wait: on a slow connect
 - On Windows, saved messages show at once when a firewall blocks the check of the server's certificate. Channels stayed empty for the first 5 seconds after each launch.
 - On Linux, right-clicking a misspelled word no longer freezes Matty for a moment, most of all in German and French.
 - After you pick a channel with Ctrl+K or Cmd+K, the caret stays in the message box while the channel loads, so typing, Up and Shift+Up work at once. The box could give way to "This channel is read-only" for a moment, and lose the caret.
-- Dragging a channel into Favorites no longer leaves a copy in its original folder after the sidebar syncs. Thanks to ruttybob.
+- Dragging a channel into Favorites no longer leaves a copy in its original folder after the sidebar syncs. Thanks to @ruttybob.
 - The title of an open thread lines up with the channel name beside it.
 - A library Matty draws its window with is updated to fix known memory-safety flaws.
+- On Linux, another program could cut Matty off from D-Bus with one unusual message, so that notifications, the tray icon and the keyring stopped working until a restart (RUSTSEC-2026-0724).
 
 ## [1.4.0] - 2026-12-26
 
