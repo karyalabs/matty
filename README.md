@@ -216,21 +216,21 @@ Mattermost Desktop was 6.4.3.
 | CPU while idle | 0.0 % | 3.7 % |
 | CPU while others type and change status | 1.5 % | 1.3 % |
 | Switch channel (Alt+Up/Down, median) | 50 ms | 150 ms |
+| Open a thread with 3,000 replies (median) | 67 ms | 1,400 ms |
 | CPU while scrolling 100,000 posts, both near 60 fps | 42 % | 115 % |
 | Memory after that scroll | 274 MB | 1,385 MB |
 | CPU while about 30 posts a second arrive | 12 % | 28 % |
 | Keypress to glyph (median) | 17 ms | 17 ms |
 | CPU at rest after the whole run | 0.5 % | 1.6 % |
 
-A thread with 3,000 replies shows them 67 ms after Shift+Up in Matty and 1.4
-seconds after it in Mattermost Desktop. That is the median of three tries each,
-measured later that day with build
-[0dc65309](https://github.com/karyalabs/matty/commit/0dc65309). Matty fetches
-the newest message's replies once a channel has been open for half a second, so
-they were already there. Pressed before that, it also took 67 ms.
+The thread was measured later that day with build
+[0dc65309](https://github.com/karyalabs/matty/commit/0dc65309), three times in
+each app, from Shift+Up until its replies showed. Matty fetches the newest
+message's replies once a channel has been open for half a second, so they were
+already there. Pressed before that, it also took 67 ms.
 
-The table shows the first of two runs, and the second agreed. The benchmark is
-in the repository so you can run both apps on yours.
+The other rows show the first of two runs, and the second agreed. The benchmark
+is in the repository so you can run both apps on yours.
 
 What happens to a message you send with no connection?
 [Building a native Mattermost client in Rust with GPUI](https://aryak.dev/blog/matty-native-mattermost-rust-gpui/)
