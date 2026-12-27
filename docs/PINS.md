@@ -251,6 +251,17 @@ not be used. Without them GPUI draws as it does with WebGL. 31.0.1 is the newest
 release; offer both upstream before the next one, and drop each with the release
 that has it.
 
+The script prepares `zbus` 5, which talks to D-Bus on Linux, from
+`patches/zbus`. `01-ignore-unknown-header-fields.patch` fixes RUSTSEC-2026-0724:
+one message with a header field or flag that zbus didn't know ended the
+connection, and with it notifications, the tray icon, idle status and the
+keyring until Matty was started again. zbus 6.9.0 has the fix, but there is no
+zbus 5 release with it, and accesskit_unix and GPUI still need zbus 5. Matty
+also has zbus 6, through other crates, which stays as it is. Drop the patch with
+a zbus 5 release that has the fix, or when nothing needs zbus 5 any more. A
+patch that fixes a published flaw says so in a `Fixes: <advisory>` line, and
+`scripts/ci/security-notices.py` then leaves that flaw out of its list.
+
 ## Changing a pin
 
 1. Read the gpuicn release notes and its `release-pins.toml` for the new

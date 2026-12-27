@@ -1,7 +1,8 @@
 #!/usr/bin/env python3
 """Materialize Matty's pinned GPUI in one shallow fetch, and the crates.io
-crates Matty patches (gpui-base, cosmic-text, fontdb, syntect, onig_sys and
-wgpu-hal), and unpack Blood PDF, which shows PDFs. Warm runs work offline."""
+crates Matty patches (gpui-base, cosmic-text, fontdb, syntect, onig_sys,
+wgpu-hal and zbus), and unpack Blood PDF, which shows PDFs. Warm runs work
+offline."""
 import hashlib
 import io
 import json
@@ -20,9 +21,9 @@ TARGET = ROOT / "vendor/gpui"
 # The crates.io crates with patches in patches/<name>: GPUI Kit's text crate,
 # where Kit has no option for what Matty needs, the text library GPUI uses on
 # Linux and the web, what finds the fonts for it, the code highlighter, the
-# regular expression library it runs on, and what talks to the graphics driver
-# on Linux and the web. The [patch] in Cargo.toml drops each from Cargo.lock, so
-# the checksum of the version Matty patches is kept here.
+# regular expression library it runs on, what talks to the graphics driver on
+# Linux and the web, and D-Bus on Linux. The [patch] in Cargo.toml drops each
+# from Cargo.lock, so the checksum of the version Matty patches is kept here.
 CRATES = {
     "cosmic-text": {
         "0.19.0": "be17b688510d934ce13f48a2beba700e11583e281e0fda99c22bb256a14eda73",
@@ -41,6 +42,9 @@ CRATES = {
     },
     "wgpu-hal": {
         "31.0.1": "97ba5a341557bbb85a670e1f710ea500d069013d4add5b23eea7548a3755e2db",
+    },
+    "zbus": {
+        "5.19.0": "5db4be7c075cb421e4b7ee645541604239bd243ba7c357511f4ff3a74b555907",
     },
 }
 # Blood PDF's Rust crates with its engine ready-built for the desktops, since
@@ -156,6 +160,7 @@ def prepare_crate(name, checksums):
     lets a warm run skip the download."""
     target = ROOT / "vendor" / name
     lock = (ROOT / "Cargo.lock").read_text()
+    # The oldest, where the lockfile has several: zbus 6 needs no patch.
     version = lock.split(f'name = "{name}"\nversion = "', 1)[1].split('"', 1)[0]
     patches = sorted((ROOT / "patches" / name).glob("*.patch"))
     stamp = hashlib.sha256(version.encode())
