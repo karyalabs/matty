@@ -895,6 +895,11 @@ def text(k, wide):
         body = body.replace("<br>", "\n")
     elif rows > 1 and nl and whole.count("\n") + 1 == rows and not k.n.get("cut"):
         css["white-space"] = "nowrap"
+    # An address that is wider than the line breaks after a slash, or anywhere.
+    longest = max(map(len, whole.split()), default=0)
+    if rows > 1 and longest * (base.get("s") or 16) * 0.45 > k.w:
+        css["overflow-wrap"] = "anywhere"
+        body = re.sub(r"(?<![<:/])/(?=[^/>\s]*[^<>\s/])(?![^<]*>)", "/<wbr>", body)
     if k.n.get("align") in ("center",) and rows > 1:
         css["text-align"] = "center"
     if k.n.get("align") in ("end", "right") and rows > 1:
