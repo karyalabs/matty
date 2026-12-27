@@ -3388,10 +3388,7 @@ impl RightPaneView {
             .border_b(style::hairline())
             .border_color(theme.colors.border)
             .child(
-                div()
-                    .flex()
-                    .items_baseline()
-                    .gap(theme.space(2.))
+                style::row(&theme, 2.)
                     .min_w_0()
                     .when(has_back, |row| {
                         row.child(style::tipped(
