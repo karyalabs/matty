@@ -1,0 +1,22 @@
+<!-- Buttons | One filled button per view; everything else steps down
+
+Says what happens when it is pressed. A view has at most one filled button; the rest are outline or ghost.
+
+- **Default** (`primary`) is the one action the view is for: Send, Continue, Create.
+- **Outline** sits beside it: Cancel, Browse. **Secondary** is a quiet filled button inside a card or a banner.
+- **Ghost** is for toolbars and headers. On the sidebar use the Sidebar variant, which takes the sidebar's own colors.
+- **Destructive** is a red label on a pale red fill, and only inside a dialog that asks first.
+- Label with a verb and its object: "Delete message", never "OK".
+- Heights are 24, 28, 32 (default) and 36. Icon buttons are square, 28 in headers, and always have a tooltip with the shortcut.
+- A request in flight puts a spinner in the button and never blocks the window.
+-->
+<div class="row">
+  <button class="btn">Send</button><button class="btn outline">Cancel</button><button class="btn secondary">Copy details</button>
+  <button class="btn ghost">Mark all as read</button><button class="btn destructive">Delete</button><button class="btn link">Browse channels</button>
+  <button class="btn" disabled>Create</button>
+</div>
+<div class="row">
+  <button class="btn xs">24</button><button class="btn sm">28</button><button class="btn">32</button><button class="btn lg">36</button>
+  <button class="btn outline">{{icon:external-link}}Continue with GitLab</button>
+  <button class="btn ghost icon" aria-label="Save">{{icon:bookmark}}</button><button class="btn outline icon" aria-label="Filter">{{icon:list-filter}}</button>
+</div>

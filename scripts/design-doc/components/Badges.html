@@ -1,0 +1,17 @@
+<!-- Badges | Counts, dots, presence and the amber mention
+
+Tells people how many, who is here, and what is about them.
+
+- A **pill** in `primary` is a number of mentions. A **dot** means unread and nothing more.
+- **Presence** reads without its color: a check for online, a clock for away, a minus for Do not disturb and a hollow ring for offline.
+- **Amber** (`mention-highlight`) means a mention of you and nothing else, in every theme. Other people's names are `link`.
+- An urgent message uses `destructive`. An important one is a filled tag in `primary`.
+-->
+<div class="row">
+  <span class="choice"><b class="pill">3</b>Mentions</span><span class="choice"><b class="pill muted">2</b>Drafts</span><span class="choice"><b class="dot"></b>Unread</span>
+  <span class="choice"><b class="pres online">{{icon:check}}</b>Online</span><span class="choice"><b class="pres away">{{icon:clock}}</b>Away</span><span class="choice"><b class="pres dnd">{{icon:minus}}</b>Do not disturb</span><span class="choice"><b class="pres off"></b>Offline</span>
+</div>
+<div class="row body">
+  <span><mark class="mention">@arya</mark> <span class="linked">@sam.okafor</span> could you take a look?</span>
+  <span class="tag urgent">{{icon:triangle-exclamation-point}}URGENT</span><span class="tag important">{{icon:circle-exclamation-point}}IMPORTANT</span><span class="tag plain">BOT</span>
+</div>

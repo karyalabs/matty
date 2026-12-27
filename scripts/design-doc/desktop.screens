@@ -1,0 +1,199 @@
+# Every desktop screen in the design system doc: docs/design-doc.md says how it is used.
+#
+# [Component name | Title | One line about the section]
+# id | title | state | size | steps
+#
+# state: comma-separated. A MATTY_PREVIEW name (1 is the plain fixtures), demo
+#   (the web demo's workspace), or key=json for settings.json.
+# size: the window, 1200x800 when empty.
+# steps, separated by ";":
+#   k:keys to press (xdotool names)     t:text to type
+#   p:command to run from the palette   s:seconds to wait
+#   c:x,y click   r:x,y right-click     h:x,y rest the pointer there
+#   w:n wheel notches down, or up when negative              o:WxH show the window that just opened
+
+[DesktopSignIn | Sign in | One 400px card under the wordmark, never a wizard. The server first, then whatever that server offers.]
+signin-server | Connect to a server | login-server
+signin-add | Add another server | add-server
+signin-version | Server too old | login-version
+signin-methods | Password and providers | login
+signin-ldap | With AD/LDAP | login-ldap
+signin-sso | Providers only | login-sso
+signin-error | Wrong password | login-error
+signin-mfa | Code step | login-mfa
+signin-mfa-error | Wrong code | login-mfa-error
+signin-waiting | Waiting for the browser | sso-waiting
+signin-expired | Browser sign-in timed out | sso-expired
+
+[DesktopWindow | Main window | Sidebar, conversation and right pane. The pane headers are the top edge; there is no title bar.]
+main | Channel | 1
+main-unread | Channel with unread messages | status
+main-empty | Empty channel | 1 | | c:100,447
+main-loading | Channel loading | loading | | c:60,476
+main-longpost | Long message, folded | 1 | | c:60,476
+main-dm | Direct message | 1 | | c:80,595
+main-gm | Group message with a long name | long-names | | c:80,624
+main-compact | Compact messages | 1,display="compact"
+main-split | Split view | 1 | | k:ctrl+backslash; s:.6; c:67,270
+main-hidden | Sidebar hidden | 1 | | k:ctrl+shift+d
+main-focus | Focus mode | 1 | | k:ctrl+shift+h
+main-narrow | Narrow window | 1 | 520x800
+main-drawer | Narrow window, sidebar open | sidebar | 520x800
+main-banner | Channel banner | banner
+main-demo | Demo workspace | demo
+
+[DesktopPlaces | Threads, drafts and unreads | The places above the channel list. Each one replaces the conversation, or opens beside it.]
+place-threads | Threads | 1 | | c:80,169
+place-thread-open | A thread open in Threads | 1 | | c:80,169; c:422,170
+place-drafts | Drafts | 1 | | c:80,198
+place-scheduled | Scheduled | priority | | c:80,198; c:377,23
+place-unreads | All unreads | demo | | k:ctrl+shift+a; s:.6
+place-caughtup | All unreads, caught up | 1 | | k:ctrl+shift+a; s:.6
+
+[DesktopSidebar | Sidebar and its menus | The list of places. Exactly one row is selected; unread rows are bold; counts are pills.]
+sb-server | Server menu | servers | | c:90,66
+sb-teams | More teams | 1 | | c:195,98
+sb-team | Team menu | 1 | | r:100,98
+sb-compose | New menu | 1 | | c:218,66
+sb-filter | Unread only | unreads | | c:216,132
+sb-row | Channel menu | 1 | | r:100,389
+sb-category | Category menu | 1 | | r:60,334
+sb-account | Account menu | 1 | | c:60,776
+sb-dnd | Do not disturb times | 1 | | c:60,776; h:92,411; s:.6
+
+[DesktopFind | Find and go | Everything Matty can do is one of two lists: places in the quick switcher, commands in the palette.]
+find-switcher | Quick switcher | 1 | | k:ctrl+k
+find-switcher-typed | Quick switcher, typed | 1 | | k:ctrl+k; t:de
+find-palette | Command palette | 1 | | k:ctrl+shift+p
+find-browse | Browse channels | 1 | | k:ctrl+shift+j
+find-newmessage | New message | 1 | | k:ctrl+shift+k
+find-create | Create channel | 1 | | k:ctrl+shift+n
+find-category | Create category | 1 | | c:218,66; c:300,228
+find-jointeam | Join a team | 1 | | c:195,98; c:265,170; s:.5
+find-inchannel | Find in channel | 1 | | k:ctrl+alt+f; t:the
+find-jumpdate | Jump to date | 1 | | p:Jump to date
+
+[DesktopMessages | Messages | Posts, what they carry, and what you can do to them.]
+msg-hover | Hover toolbar | 1 | | h:600,240
+msg-menu | Message menu | 1 | | r:420,235
+msg-menu-more | Message menu, More | 1 | | r:420,235; k:Up Up Right
+msg-menu-remind | Message menu, Remind me | 1 | | r:420,235; k:Down Down Down Down Down Right
+msg-remind-custom | Custom reminder | 1 | | r:420,235; k:Down Down Down Down Down Right; c:622,546
+msg-reaction | Add a reaction | 1 | | h:600,240; c:1077,212
+msg-profile | Profile card | 1 | | c:280,220
+msg-edit | Edit in place | 1 | | c:600,719; k:Up
+msg-selected | Selected with the keyboard | 1 | | c:600,719; k:shift+Tab Up
+msg-forward | Forward | 1 | | c:600,719; k:shift+Tab Up f
+msg-delete | Delete | 1 | | c:600,719; k:shift+Tab Delete
+
+[DesktopMessageStates | Message states | Sending, waiting, urgent, loading and open: what a message and its files go through.]
+msg-notsent | Not sent | failures | | c:720,632
+msg-queued | Waiting for the connection | offline | | c:723,652
+msg-priority | Urgent message | priority | | c:720,602
+msg-thumbs | Pictures loading | thumbnails-loading | | c:723,662
+msg-downloading | File downloading | downloading | | c:723,662
+msg-downloaded | File saved | downloaded | | c:723,662
+msg-downloadfailed | Download failed | download-failed | | c:723,662
+msg-lightbox | Picture viewer | 1 | | c:480,460
+msg-pdf | PDF viewer | 1 | | c:400,612
+msg-typing | Someone typing | activity
+
+[DesktopApps | Apps and bots | What an integration can put in Matty: buttons, menus and forms.]
+app-actions | Buttons and menus in a message | thread-actions
+app-dialog | Form | dialog
+app-dialog-dates | Form with dates | dialog-dates
+app-dialog-steps | Form in steps | dialog-steps
+
+[DesktopComposer | Composer | One bordered box: the text, the formatting bar under it, and Send at the right end.]
+cmp-typed | With text | 1 | | c:600,719; t:Ship it on **Thursday**, see `notes.md`
+cmp-nobar | Formatting bar hidden | 1 | | c:1018,755
+cmp-preview | Preview | 1 | | c:600,719; t:## Plan for **Thursday**; k:ctrl+alt+p
+cmp-mention | People list | 1 | | c:600,719; t:@
+cmp-channel | Channel list | 1 | | c:600,719; t:~
+cmp-emoji | Emoji by name | 1 | | c:600,719; t::sm
+cmp-slash | Slash commands | 1 | | c:600,719; t:/
+cmp-picker | Emoji picker | 1 | | c:1098,755
+cmp-textstyle | Text style | 1 | | c:375,755
+cmp-more | More formatting | 1 | | c:612,755
+cmp-replies | Saved replies | 1 | | c:612,755; k:Down Down Down Down Down Right
+cmp-priority | Priority | priority | | c:575,755
+cmp-schedule | Schedule | 1 | | c:600,719; t:See you tomorrow; c:1128,755
+cmp-schedule-custom | Schedule, custom time | 1 | | c:600,719; t:See you tomorrow; c:1128,755; c:940,662
+cmp-drop | Drop files | drop
+
+[DesktopPane | Right pane | 400px beside the conversation. It covers the conversation when the window is narrow.]
+pane-thread | Thread | 1 | | c:390,148
+pane-info | Channel info | 1 | | c:1070,23
+pane-members | Manage members | 1 | | p:Manage members
+pane-profile | Profile | 1 | | c:280,220; c:326,521
+pane-pinned | Pinned messages | 1 | | c:478,23
+pane-files | Files | 1 | | c:513,23
+pane-mentions | Recent mentions | 1 | | c:1149,23
+pane-saved | Saved messages | 1 | | c:1179,23
+pane-search | Search | 1 | | k:ctrl+shift+f
+pane-results | Search results | 1 | | k:ctrl+shift+f; t:sidebar; k:Return
+pane-filters | Search filters | 1 | | k:ctrl+shift+f; t:sidebar; k:Return; s:.6; c:1150,70
+
+[DesktopChannel | Channel menus and settings | The channel's name opens its menu. Each change is one small dialog.]
+ch-menu | Channel menu | 1 | | c:320,23
+ch-menu-mute | Mute | 1 | | c:320,23; k:Down Down Right
+ch-menu-find | Find in here | 1 | | c:320,23; k:Down Down Down Down Down Right
+ch-menu-view | View and alerts | 1 | | c:320,23; k:Down Down Down Down Down Down Right
+ch-more | Channel actions | 1 | | c:1102,23
+ch-bookmarks | Bookmarks menu | 1 | | c:1162,64
+ch-bookmark-add | Add a bookmark | 1 | | c:819,64; k:Return
+ch-notifications | Notifications | 1 | | p:Notifications…
+ch-addmembers | Add members | 1 | | p:Add members
+ch-rename | Rename channel | 1 | | p:Rename channel
+ch-purpose | Edit purpose | 1 | | p:Edit purpose
+ch-header | Edit header | 1 | | p:Edit header
+ch-banner | Channel banner | banner | | p:Channel banner
+ch-convert | Make private | 1 | | p:Convert to private
+ch-archive | Archive | 1 | | p:Archive channel
+ch-leave | Leave | 1 | | p:Leave channel
+
+[DesktopAccount | You and your team | Dialogs about the person and the team.]
+you-status | Set a status | 1 | | p:Set a status
+you-profile | Edit profile | 1 | | p:Edit profile
+you-security | Security | 1 | | p:Security
+you-emoji | Custom emoji | 1 | | p:Custom emoji
+you-remind | Remind me in a while | 1 | | p:Remind me about this channel
+you-markall | Mark all as read | 1 | | p:Mark all
+you-invite | Invite people | 1 | | p:Invite people
+you-signout | Sign out | 1 | | p:Sign out
+
+[DesktopSettings | Settings | A panel over the window. Every change applies as it is made; there is no Save.]
+set-general | General | 1 | | k:ctrl+comma
+set-appearance | Appearance: theme | 1 | | k:ctrl+comma; c:160,187
+set-appearance-edit | Appearance: theme editor | 1 | | k:ctrl+comma; c:160,187; h:700,500; w:12
+set-appearance-text | Appearance: text and sidebar | 1 | | k:ctrl+comma; c:160,187; h:700,500; w:40
+set-messages | Messages: reading | 1 | | k:ctrl+comma; c:160,219
+set-messages-write | Messages: writing | 1 | | k:ctrl+comma; c:160,219; h:700,500; w:12
+set-messages-end | Messages: checks and pictures | 1 | | k:ctrl+comma; c:160,219; h:700,500; w:60
+set-notifications | Notifications: what notifies you | 1 | | k:ctrl+comma; c:160,251
+set-notifications-quiet | Notifications: sound and quiet time | 1 | | k:ctrl+comma; c:160,251; h:700,500; w:12
+set-servers | Servers | servers | | k:ctrl+comma; c:160,283
+set-keyboard | Keyboard | 1 | | k:ctrl+comma; c:160,315
+set-advanced | Advanced | 1 | | k:ctrl+comma; c:160,347
+set-search | Search settings | 1 | | k:ctrl+comma; c:180,102; t:sound; s:.5
+set-narrow | In a narrow window | 1 | 520x800 | k:ctrl+comma
+
+[DesktopSystem | Status, help and updates | What Matty says about itself. Banners for the connection, toasts for the rest.]
+sys-offline | Offline | offline
+sys-reconnecting | Reconnecting | reconnecting
+sys-expired | Session ended | expires | | s:32
+sys-update | Update ready | update | | s:4
+sys-updated | Updated | updated
+sys-welcome | Welcome | 1 | | p:Welcome to Matty
+sys-help | Messaging help | 1 | | p:Messaging help
+sys-about | About | 1 | | p:About Matty
+sys-popout | A channel in its own window | 1 | | k:ctrl+shift+o; s:1.5; o:760x800
+
+[DesktopThemes | Built-in themes | Seven themes from one set of rules. Every screen above is Graphite, the default.]
+theme-graphite | Graphite | 1
+theme-porcelain | Porcelain | 1,theme_source="porcelain"
+theme-harbor | Harbor | 1,theme_source="harbor"
+theme-linen | Linen | 1,theme_source="linen"
+theme-tide | Tide | 1,theme_source="tide"
+theme-dusk | Dusk | 1,theme_source="dusk"
+theme-ember | Ember | 1,theme_source="ember"

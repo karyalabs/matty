@@ -1,0 +1,18 @@
+<!-- PhoneControls | Buttons, fields, filters, rows and the tab bar on the phone
+
+Bigger, simpler relatives of the desktop controls. Nothing on the phone is a shrunken desktop control.
+
+- Everything that can be tapped is 44 points or more, even when it is drawn smaller, such as a 32 point filter.
+- `phone-primary` is one blue for whatever can be tapped. Red is only for mentions, the "New messages" line and destructive actions.
+- Buttons are 44 high with 10 point corners; boxes to type in are 44 high and fully round.
+- Lists are plain rows with 16 point sides. A menu is a sheet from the bottom with 20 point corners.
+- The tab bar is 54 high and has four tabs: Home, Messages, Activity and You. A channel or a thread covers it.
+- Text is the phone's own font and every screen has to fit it at twice the size.
+-->
+<div class="cols"><div class="ph">
+  <span class="pfield">{{icon:search}}Search</span>
+  <span class="line"><span class="chip on">All</span><span class="chip">Unread</span><span class="chip">Mentions</span></span>
+  <span class="prow unread">{{icon:hash}}town-square<b>2</b></span><span class="prow">{{icon:lock}}release-2026-11</span><span class="prow">{{icon:hash}}general</span>
+  <span class="ptabs"><span class="on">{{icon:house}}Home</span><span>{{icon:message-circle}}Messages</span><span>{{icon:bell}}Activity</span><span>{{icon:circle-user-round}}You</span></span></div>
+<div class="ph sheet"><b class="grab"></b><span class="prow">{{icon:message-square-reply}}Reply in thread</span><span class="prow">{{icon:bookmark}}Save</span><span class="prow">{{icon:copy}}Copy text</span><span class="prow err">{{icon:trash}}Delete</span>
+  <span class="line pad"><button class="pbtn">Join channel</button><button class="pbtn outline">Not now</button></span></div></div>
