@@ -31,44 +31,23 @@ class _AppsScreenState extends State<AppsScreen> with Waits {
     if (sure) rust.deauthorizeApp(id: app.id);
   }
 
-  void _show(AuthorizedApp app) => showModalBottomSheet<void>(
-    context: context,
-    useSafeArea: true,
-    isScrollControlled: true,
-    sheetAnimationStyle: MediaQuery.reduceMotionOf(context) ? .noAnimation : null,
-    builder: (sheet) => SafeArea(
-      child: SingleChildScrollView(
-        child: Column(
-          mainAxisSize: .min,
-          children: [
-            const SheetHandle(),
-            ListTile(
-              title: Text(app.name),
-              subtitle: app.description.isEmpty ? null : Text(app.description),
-            ),
-            const Divider(),
-            if (app.homepage case final homepage?)
-              SheetAction(
-                LucideIcons.externalLink,
-                'Open its website',
-                onTap: () {
-                  Navigator.pop(sheet);
-                  launchUrl(.parse(homepage), mode: .externalApplication);
-                },
-              ),
-            SheetAction(
-              LucideIcons.ban,
-              'Remove access',
-              danger: true,
-              onTap: () {
-                Navigator.pop(sheet);
-                _deauthorize(app);
-              },
-            ),
-          ],
+  void _show(AuthorizedApp app) => showSheet(
+    context,
+    (_, close) => [
+      SheetTitle(app.name, about: app.description),
+      if (app.homepage case final homepage?)
+        SheetAction(
+          LucideIcons.externalLink,
+          'Open its website',
+          onTap: () => close(() => launchUrl(.parse(homepage), mode: .externalApplication)),
         ),
+      SheetAction(
+        LucideIcons.ban,
+        'Remove access',
+        danger: true,
+        onTap: () => close(() => _deauthorize(app)),
       ),
-    ),
+    ],
   );
 
   @override

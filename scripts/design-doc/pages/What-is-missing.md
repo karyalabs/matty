@@ -10,5 +10,5 @@ Places that exist and have no picture here yet.
 
 ## Phone
 
-- Light pictures of most screens. *Light theme* has the main eight; the rest are dark only.
+- Light pictures of most screens. *Light theme* has the main eight, *Integrations* has all of its own, and the rest are dark only.
 - Android. Every phone picture is from an iPhone.

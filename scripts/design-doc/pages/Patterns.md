@@ -12,7 +12,7 @@ Whatever can be done to a thing is one menu. It opens from a right-click and fro
 - **Over**: a dialog, for one decision or one short form. See *Channel menus and settings*.
 - **Instead**: a place of its own, for a list people work through: Threads, Drafts. See *Threads, drafts and unreads*.
 
-On the phone the same three are a pushed screen, a sheet from the bottom, and a tab.
+On the phone the same three are a pushed screen, a sheet from the bottom, and a tab. Every sheet starts with a handle to pull it down by, then its title, then rows that begin 20 from the edge.
 
 ## Go or do
 

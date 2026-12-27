@@ -397,34 +397,22 @@ class _SearchScreenState extends State<SearchScreen> {
     if (picked != null && mounted) setState(() => _channel = picked.$1);
   }
 
-  Future<void> _pickOnly() => showModalBottomSheet<void>(
-    context: context,
-    useSafeArea: true,
-    isScrollControlled: true,
-    sheetAnimationStyle: MediaQuery.reduceMotionOf(context) ? .noAnimation : null,
-    builder: (_) => StatefulBuilder(
-      builder: (context, redraw) => SafeArea(
-        child: SingleChildScrollView(
-          child: Column(
-            mainAxisSize: .min,
-            crossAxisAlignment: .stretch,
-            children: [
-              const SheetTitle('Filters'),
-              for (final only in _Only.values)
-                SwitchListTile.adaptive(
-                  contentPadding: const .symmetric(horizontal: 20),
-                  value: _only.contains(only),
-                  title: Text(only.label),
-                  subtitle: only.about.isEmpty ? null : Text(only.about),
-                  onChanged: (on) {
-                    setState(() => on ? _only.add(only) : _only.remove(only));
-                    redraw(() {});
-                  },
-                ),
-            ],
+  Future<void> _pickOnly() => openSheet(
+    context,
+    (_) => StatefulBuilder(
+      builder: (context, redraw) => SheetRows([
+        const SheetTitle('Filters'),
+        for (final only in _Only.values)
+          SwitchListTile.adaptive(
+            value: _only.contains(only),
+            title: Text(only.label),
+            subtitle: only.about.isEmpty ? null : Text(only.about),
+            onChanged: (on) {
+              setState(() => on ? _only.add(only) : _only.remove(only));
+              redraw(() {});
+            },
           ),
-        ),
-      ),
+      ]),
     ),
   );
 
@@ -854,100 +842,75 @@ Future<void> showPerson(
   context = lasting(context);
   final hidden = rust.hidesPerson(userId: person.id);
   final note = choices.noteOn(what: .person, id: person.id);
-  return showModalBottomSheet<void>(
-    context: context,
-    useSafeArea: true,
-    isScrollControlled: true,
-    sheetAnimationStyle: MediaQuery.reduceMotionOf(context) ? .noAnimation : null,
-    builder: (sheet) => SafeArea(
-      child: SingleChildScrollView(
-        child: Column(
-          mainAxisSize: .min,
-          children: [
-            const SheetHandle(),
-            PersonTile(person),
-            if (note.isNotEmpty)
+  return showSheet(
+    context,
+    (sheet, close) => [
+      PersonTile(person),
+      if (note.isNotEmpty)
+        Padding(
+          padding: const .fromLTRB(20, 0, 20, 12),
+          child: Row(
+            crossAxisAlignment: .start,
+            spacing: 8,
+            children: [
               Padding(
-                padding: const .fromLTRB(16, 0, 16, 12),
-                child: Row(
-                  crossAxisAlignment: .start,
-                  spacing: 8,
-                  children: [
-                    Padding(
-                      padding: const .only(top: 2),
-                      child: Icon(
-                        LucideIcons.stickyNote,
-                        size: 16,
-                        color: ColorScheme.of(sheet).onSurfaceVariant,
-                        semanticLabel: 'Private note',
-                      ),
-                    ),
-                    Expanded(child: Text(note)),
-                  ],
+                padding: const .only(top: 2),
+                child: Icon(
+                  LucideIcons.stickyNote,
+                  size: 16,
+                  color: ColorScheme.of(sheet).onSurfaceVariant,
+                  semanticLabel: 'Private note',
                 ),
               ),
-            const Divider(),
-            SheetAction(
-              LucideIcons.messageCircle,
-              'Message',
-              onTap: () {
-                Navigator.pop(sheet);
-                messagePerson(context, person.id);
-              },
-            ),
-            if (Core.read(context).me?.hasDetails ?? false)
-              SheetAction(
-                LucideIcons.idCard,
-                'Profile details',
-                onTap: () {
-                  Navigator.pop(sheet);
-                  Navigator.push(
-                    context,
-                    MaterialPageRoute<void>(builder: (_) => DetailsScreen(person)),
-                  );
-                },
-              ),
-            if (person.id != Core.read(context).me?.id) ...[
-              SheetAction(
-                LucideIcons.stickyNote,
-                note.isEmpty ? 'Add a private note' : 'Edit private note',
-                onTap: () {
-                  Navigator.pop(sheet);
-                  openNote(context, .person, person.id, hint: 'Where you met, what they work on');
-                },
-              ),
-              SheetAction(
-                hidden ? LucideIcons.eye : LucideIcons.eyeOff,
-                hidden ? 'Show their messages' : 'Hide their messages',
-                onTap: () {
-                  Navigator.pop(sheet);
-                  rust.hidePerson(userId: person.id, hidden: !hidden);
-                },
-              ),
+              Expanded(child: Text(note)),
             ],
-            if (onAdmin != null)
-              SheetAction(
-                person.admin ? LucideIcons.shieldOff : LucideIcons.shield,
-                person.admin ? 'Remove as $place admin' : 'Make $place admin',
-                onTap: () {
-                  Navigator.pop(sheet);
-                  onAdmin();
-                },
-              ),
-            if (onRemove != null)
-              SheetAction(
-                LucideIcons.userMinus,
-                'Remove from $place',
-                danger: true,
-                onTap: () {
-                  Navigator.pop(sheet);
-                  onRemove();
-                },
-              ),
-          ],
+          ),
         ),
+      const Divider(),
+      SheetAction(
+        LucideIcons.messageCircle,
+        'Message',
+        onTap: () => close(() => messagePerson(context, person.id)),
       ),
-    ),
+      if (Core.read(context).me?.hasDetails ?? false)
+        SheetAction(
+          LucideIcons.idCard,
+          'Profile details',
+          onTap: () => close(
+            () => Navigator.push(
+              context,
+              MaterialPageRoute<void>(builder: (_) => DetailsScreen(person)),
+            ),
+          ),
+        ),
+      if (person.id != Core.read(context).me?.id) ...[
+        SheetAction(
+          LucideIcons.stickyNote,
+          note.isEmpty ? 'Add a private note' : 'Edit private note',
+          onTap: () => close(
+            () => openNote(context, .person, person.id, hint: 'Where you met, what they work on'),
+          ),
+        ),
+        SheetAction(
+          hidden ? LucideIcons.eye : LucideIcons.eyeOff,
+          hidden ? 'Show their messages' : 'Hide their messages',
+          onTap: () => close(() => rust.hidePerson(userId: person.id, hidden: !hidden)),
+        ),
+      ],
+      if (onAdmin != null)
+        SheetAction(
+          person.admin ? LucideIcons.shieldOff : LucideIcons.shield,
+          person.admin ? 'Remove as $place admin' : 'Make $place admin',
+          onTap: () => close(onAdmin),
+        ),
+      if (onRemove != null)
+        SheetAction(
+          LucideIcons.userMinus,
+          'Remove from $place',
+          danger: true,
+          onTap: () => close(onRemove),
+        ),
+    ],
   );
 }
 

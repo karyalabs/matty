@@ -405,20 +405,14 @@ class const _Acknowledgements(final Acknowledgements acks, {required final PostR
 /// Who acknowledged a message. The user can take theirs back for a while.
 Future<void> _showAcknowledgements(BuildContext context, String postId, Acknowledgements acks) {
   final people = rust.people(userIds: acks.by);
-  return showModalBottomSheet<void>(
-    context: context,
-    useSafeArea: true,
-    isScrollControlled: true,
-    sheetAnimationStyle: MediaQuery.reduceMotionOf(context) ? .noAnimation : null,
-    builder: (context) => SafeArea(
+  return openSheet(
+    context,
+    (context) => SafeArea(
       child: Column(
         mainAxisSize: .min,
+        crossAxisAlignment: .stretch,
         children: [
-          const SheetHandle(),
-          Semantics(
-            header: true,
-            child: Text('Acknowledged by', style: TextTheme.of(context).titleMedium),
-          ),
+          const SheetTitle('Acknowledged by'),
           Flexible(
             child: ListView.builder(
               shrinkWrap: true,
@@ -445,43 +439,30 @@ Future<void> _showAcknowledgements(BuildContext context, String postId, Acknowle
 
 /// Who made the integration that posted a message. Its maker did not write it,
 /// so there is no way to them from here.
-Future<void> showWebhook(BuildContext context, PostRow post) => showModalBottomSheet<void>(
-  context: context,
-  useSafeArea: true,
-  isScrollControlled: true,
-  sheetAnimationStyle: MediaQuery.reduceMotionOf(context) ? .noAnimation : null,
-  builder: (context) {
-    final text = TextTheme.of(context);
-    final webhook = post.webhook!;
-    return SafeArea(
-      child: SingleChildScrollView(
-        padding: const .only(bottom: 16),
-        child: Column(
-          mainAxisSize: .min,
+Future<void> showWebhook(BuildContext context, PostRow post) {
+  final webhook = post.webhook!;
+  return openSheet(
+    context,
+    (context) => SheetRows(bottom: 16, [
+      ListTile(
+        minTileHeight: 60,
+        leading: Avatar(userId: post.userId, name: post.author, webhook: webhook, size: 40),
+        title: Row(
+          spacing: 8,
           children: [
-            const SheetHandle(),
-            ListTile(
-              minTileHeight: 60,
-              leading: Avatar(userId: post.userId, name: post.author, webhook: webhook, size: 40),
-              title: Row(
-                spacing: 8,
-                children: [
-                  Flexible(child: Text(post.author, style: text.bodyLarge)),
-                  const BotTag(),
-                ],
-              ),
-              subtitle: Text(
-                webhook.madeBy.isEmpty
-                    ? 'An integration posted this.'
-                    : 'An integration made by @${webhook.madeBy} posted this.',
-              ),
-            ),
+            Flexible(child: Text(post.author, style: TextTheme.of(context).bodyLarge)),
+            const BotTag(),
           ],
         ),
+        subtitle: Text(
+          webhook.madeBy.isEmpty
+              ? 'An integration posted this.'
+              : 'An integration made by @${webhook.madeBy} posted this.',
+        ),
       ),
-    );
-  },
-);
+    ]),
+  );
+}
 
 /// An emoji under a message. A tap adds the user's own, or takes it back.
 class const Reaction(final ReactionChip chip, {super.key, required final PostRow post})
@@ -822,148 +803,113 @@ Future<void> showMessageMenu(
   final account = Core.read(screen).account;
   final sent = !post.sending && post.failed == null && !post.private;
   final newLinks = sent ? newLinksIn(postId: post.id) : const <OwnLink>[];
-  return showModalBottomSheet<void>(
-    context: screen,
-    isScrollControlled: true,
-    useSafeArea: true,
-    sheetAnimationStyle: MediaQuery.reduceMotionOf(screen) ? .noAnimation : null,
-    builder: (context) {
-      final colors = ColorScheme.of(context);
-      void close(VoidCallback then) {
-        Navigator.pop(context);
-        then();
-      }
+  return openSheet(screen, (context) {
+    final colors = ColorScheme.of(context);
+    void close(VoidCallback then) {
+      Navigator.pop(context);
+      then();
+    }
 
-      void flag() {
-        final form = rust.flagForm();
-        if (form == null) return;
-        Navigator.push(screen, MaterialPageRoute<void>(builder: (_) => FlagScreen(post, form)));
-      }
+    void flag() {
+      final form = rust.flagForm();
+      if (form == null) return;
+      Navigator.push(screen, MaterialPageRoute<void>(builder: (_) => FlagScreen(post, form)));
+    }
 
-      void copy(String text, String done) {
-        Clipboard.setData(ClipboardData(text: text));
-        ScaffoldMessenger.of(screen).showSnackBar(SnackBar(content: Text(done)));
-      }
+    void copy(String text, String done) {
+      Clipboard.setData(ClipboardData(text: text));
+      ScaffoldMessenger.of(screen).showSnackBar(SnackBar(content: Text(done)));
+    }
 
-      return SafeArea(
-        child: SingleChildScrollView(
-          child: Column(
-            mainAxisSize: .min,
+    return SheetRows([
+      if (sent && post.canReactAnew)
+        Padding(
+          padding: const .fromLTRB(16, 6, 16, 12),
+          child: Row(
+            mainAxisAlignment: .spaceBetween,
             children: [
-              const SheetHandle(),
-              if (sent && post.canReactAnew)
-                Padding(
-                  padding: const .fromLTRB(16, 6, 16, 12),
-                  child: Row(
-                    mainAxisAlignment: .spaceBetween,
-                    children: [
-                      for (final (emoji, name) in _quick)
-                        IconButton.filled(
-                          tooltip: 'React with $emoji',
-                          style: IconButton.styleFrom(
-                            backgroundColor: colors.surfaceContainer,
-                            fixedSize: const .square(48),
-                          ),
-                          onPressed: () =>
-                              close(() => rust.toggleReaction(postId: post.id, name: name)),
-                          icon: Text(
-                            emoji,
-                            textScaler: .noScaling,
-                            style: const TextStyle(fontSize: 24),
-                          ),
-                        ),
-                      IconButton.filled(
-                        tooltip: 'More emoji',
-                        style: IconButton.styleFrom(
-                          backgroundColor: colors.surfaceContainer,
-                          foregroundColor: colors.onSurfaceVariant,
-                          fixedSize: const .square(48),
-                        ),
-                        onPressed: () => close(() async {
-                          final choice = await pickEmoji(screen);
-                          if (choice != null) {
-                            await rust.toggleReaction(postId: post.id, name: choice.name);
-                          }
-                        }),
-                        icon: const Icon(LucideIcons.smile),
-                      ),
-                    ],
+              for (final (emoji, name) in _quick)
+                IconButton.filled(
+                  tooltip: 'React with $emoji',
+                  style: IconButton.styleFrom(
+                    backgroundColor: colors.surfaceContainer,
+                    fixedSize: const .square(48),
                   ),
+                  onPressed: () => close(() => rust.toggleReaction(postId: post.id, name: name)),
+                  icon: Text(emoji, textScaler: .noScaling, style: const TextStyle(fontSize: 24)),
                 ),
-              if (sent && post.canReactAnew) const Divider(),
-              for (final (icon, label, act) in [
-                if (post.failed != null)
-                  (LucideIcons.rotateCw, 'Try again', () => rust.retryMessage(postId: post.id)),
-                if (sent && onOpenThread != null)
-                  (LucideIcons.reply, 'Reply in thread', onOpenThread),
-                if (sent) (LucideIcons.forward, 'Forward', () => forwardMessage(screen, post.id)),
-                if (post.canEdit) (LucideIcons.pencil, 'Edit message', onEdit),
-                if (post.moves case final what?)
-                  (
-                    LucideIcons.cornerUpRight,
-                    what == .thread ? 'Move thread' : 'Move to another channel',
-                    () => moveMessage(screen, post, what),
-                  ),
-                if (post.hasVersions)
-                  (LucideIcons.history, 'View edit history', () => openVersions(screen, post)),
-                if (post.canRemovePreview)
-                  (
-                    LucideIcons.unlink,
-                    'Remove link preview',
-                    () => rust.removeLinkPreview(postId: post.id),
-                  ),
-                if (sent)
-                  (
-                    post.saved ? LucideIcons.bookmarkMinus : LucideIcons.bookmark,
-                    post.saved ? 'Remove from saved' : 'Save message',
-                    () => rust.setSaved(postId: post.id, saved: !post.saved),
-                  ),
-                if (sent)
-                  (LucideIcons.mail, 'Mark as unread', () => rust.markUnread(postId: post.id)),
-                // The server sends the reminder.
-                if (sent && Core.read(screen).accounts.current != null)
-                  (LucideIcons.alarmClock, 'Remind me', () => remind(screen, post.id)),
-                if (post.source.isNotEmpty)
-                  (LucideIcons.copy, 'Copy text', () => copy(post.source, 'Text copied')),
-                if (sent)
-                  (
-                    LucideIcons.link,
-                    'Copy link',
-                    () => copy(rust.linkTo(postId: post.id), 'Link copied'),
-                  ),
-                if (newLinks.isNotEmpty)
-                  (
-                    LucideIcons.link2,
-                    'Add to my links',
-                    () => keepOneOf(screen, account, newLinks),
-                  ),
-                if (sent && post.canPin)
-                  (
-                    post.pinned ? LucideIcons.pinOff : LucideIcons.pin,
-                    post.pinned ? 'Unpin from channel' : 'Pin to channel',
-                    () => rust.setPinned(postId: post.id, pinned: !post.pinned),
-                  ),
-                if (post.webhook == null && !post.mine && !post.system && !post.private)
-                  (LucideIcons.user, 'View profile', () => showAuthor(screen, post)),
-                if (post.webhook != null)
-                  (LucideIcons.webhook, 'About this integration', () => showWebhook(screen, post)),
-                if (post.private)
-                  (LucideIcons.x, 'Dismiss', () => Core.read(screen).dismiss(post.id)),
-                if (post.burn is Burn_Revealed)
-                  (LucideIcons.flame, 'Delete for me now', () => burnNow(screen, post)),
-                if (post.canDelete) (LucideIcons.trash2, 'Delete message', onDelete),
-                if (post.canFlag) (LucideIcons.triangleAlert, 'Quarantine for Review', flag),
-              ])
-                SheetAction(
-                  icon,
-                  label,
-                  danger: act == onDelete || act == flag,
-                  onTap: () => close(act),
+              IconButton.filled(
+                tooltip: 'More emoji',
+                style: IconButton.styleFrom(
+                  backgroundColor: colors.surfaceContainer,
+                  foregroundColor: colors.onSurfaceVariant,
+                  fixedSize: const .square(48),
                 ),
+                onPressed: () => close(() async {
+                  final choice = await pickEmoji(screen);
+                  if (choice != null) {
+                    await rust.toggleReaction(postId: post.id, name: choice.name);
+                  }
+                }),
+                icon: const Icon(LucideIcons.smile),
+              ),
             ],
           ),
         ),
-      );
-    },
-  );
+      if (sent && post.canReactAnew) const Divider(),
+      for (final (icon, label, act) in [
+        if (post.failed != null)
+          (LucideIcons.rotateCw, 'Try again', () => rust.retryMessage(postId: post.id)),
+        if (sent && onOpenThread != null) (LucideIcons.reply, 'Reply in thread', onOpenThread),
+        if (sent) (LucideIcons.forward, 'Forward', () => forwardMessage(screen, post.id)),
+        if (post.canEdit) (LucideIcons.pencil, 'Edit message', onEdit),
+        if (post.moves case final what?)
+          (
+            LucideIcons.cornerUpRight,
+            what == .thread ? 'Move thread' : 'Move to another channel',
+            () => moveMessage(screen, post, what),
+          ),
+        if (post.hasVersions)
+          (LucideIcons.history, 'View edit history', () => openVersions(screen, post)),
+        if (post.canRemovePreview)
+          (
+            LucideIcons.unlink,
+            'Remove link preview',
+            () => rust.removeLinkPreview(postId: post.id),
+          ),
+        if (sent)
+          (
+            post.saved ? LucideIcons.bookmarkMinus : LucideIcons.bookmark,
+            post.saved ? 'Remove from saved' : 'Save message',
+            () => rust.setSaved(postId: post.id, saved: !post.saved),
+          ),
+        if (sent) (LucideIcons.mail, 'Mark as unread', () => rust.markUnread(postId: post.id)),
+        // The server sends the reminder.
+        if (sent && Core.read(screen).accounts.current != null)
+          (LucideIcons.alarmClock, 'Remind me', () => remind(screen, post.id)),
+        if (post.source.isNotEmpty)
+          (LucideIcons.copy, 'Copy text', () => copy(post.source, 'Text copied')),
+        if (sent)
+          (LucideIcons.link, 'Copy link', () => copy(rust.linkTo(postId: post.id), 'Link copied')),
+        if (newLinks.isNotEmpty)
+          (LucideIcons.link2, 'Add to my links', () => keepOneOf(screen, account, newLinks)),
+        if (sent && post.canPin)
+          (
+            post.pinned ? LucideIcons.pinOff : LucideIcons.pin,
+            post.pinned ? 'Unpin from channel' : 'Pin to channel',
+            () => rust.setPinned(postId: post.id, pinned: !post.pinned),
+          ),
+        if (post.webhook == null && !post.mine && !post.system && !post.private)
+          (LucideIcons.user, 'View profile', () => showAuthor(screen, post)),
+        if (post.webhook != null)
+          (LucideIcons.webhook, 'About this integration', () => showWebhook(screen, post)),
+        if (post.private) (LucideIcons.x, 'Dismiss', () => Core.read(screen).dismiss(post.id)),
+        if (post.burn is Burn_Revealed)
+          (LucideIcons.flame, 'Delete for me now', () => burnNow(screen, post)),
+        if (post.canDelete) (LucideIcons.trash2, 'Delete message', onDelete),
+        if (post.canFlag) (LucideIcons.triangleAlert, 'Quarantine for Review', flag),
+      ])
+        SheetAction(icon, label, danger: act == onDelete || act == flag, onTap: () => close(act)),
+    ]);
+  });
 }

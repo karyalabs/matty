@@ -292,7 +292,7 @@ class Doc:
         for section in sections:
             figures, across, rows = [], 0, 1
             for s in section["screens"]:
-                scale = 0.555
+                scale = 0.54
                 w, h = round(s["width"] * scale), round(s["height"] * scale)
                 if across and across + w > 920:
                     across, rows = 0, rows + 1
@@ -313,7 +313,7 @@ class Doc:
                 f'<div class="head"><div><div class="title">{html.escape(section["title"])}</div>'
                 f'<div class="quiet">{html.escape(section["about"])}</div></div></div>'
                 f'<div class="phones">{"".join(figures)}</div>',
-                min(4000, 76 + rows * 537),
+                min(4000, 76 + rows * 524),
                 960,
             )
 

@@ -710,12 +710,9 @@ mixin FillsIn<T extends StatefulWidget> on State<T> {
     var at = start ?? (withTime ? today.add(const Duration(hours: 9)) : today);
     if (first != null && at.isBefore(first)) at = first;
     if (end != null && at.isAfter(end)) at = end;
-    return showModalBottomSheet<DateTime>(
-      context: context,
-      isScrollControlled: true,
-      useSafeArea: true,
-      sheetAnimationStyle: MediaQuery.reduceMotionOf(context) ? .noAnimation : null,
-      builder: (context) => PickerSheet(
+    return openSheet(
+      context,
+      (context) => PickerSheet(
         title: title,
         picker: CupertinoDatePicker(
           mode: withTime ? CupertinoDatePickerMode.dateAndTime : CupertinoDatePickerMode.date,

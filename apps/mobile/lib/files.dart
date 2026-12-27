@@ -673,43 +673,18 @@ class const _FileTile(
   required final VoidCallback onTap,
 }) extends StatelessWidget {
   /// What else can be done with it.
-  Future<void> _more(BuildContext context) async {
-    final chosen = await showModalBottomSheet<VoidCallback>(
-      context: context,
-      useSafeArea: true,
-      isScrollControlled: true,
-      sheetAnimationStyle: MediaQuery.reduceMotionOf(context) ? .noAnimation : null,
-      builder: (sheet) => SafeArea(
-        child: SingleChildScrollView(
-          child: Column(
-            mainAxisSize: .min,
-            children: [
-              const SheetHandle(),
-              SheetAction(
-                LucideIcons.messageSquareText,
-                'Go to message',
-                onTap: () => Navigator.pop(
-                  sheet,
-                  () => openConversation(context, file.channel, showing: file.postId),
-                ),
-              ),
-              SheetAction(
-                LucideIcons.share,
-                'Share or save',
-                onTap: () => Navigator.pop(sheet, () => _share(context, file.id, file.name)),
-              ),
-              if (Core.read(context).me?.hasPublicLinks ?? false)
-                SheetAction(
-                  LucideIcons.link,
-                  'Copy public link',
-                  onTap: () => Navigator.pop(sheet, () => _copyPublicLink(context, file.id)),
-                ),
-            ],
-          ),
-        ),
+  Future<void> _more(BuildContext context) {
+    final screen = lasting(context);
+    return showActions(screen, file.name, [
+      (
+        LucideIcons.messageSquareText,
+        'Go to message',
+        () => openConversation(screen, file.channel, showing: file.postId),
       ),
-    );
-    if (context.mounted) chosen?.call();
+      (LucideIcons.share, 'Share or save', () => _share(screen, file.id, file.name)),
+      if (Core.read(context).me?.hasPublicLinks ?? false)
+        (LucideIcons.link, 'Copy public link', () => _copyPublicLink(screen, file.id)),
+    ]);
   }
 
   @override

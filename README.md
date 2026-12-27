@@ -225,8 +225,8 @@ Mattermost Desktop was 6.4.3.
 Mattermost Desktop opens a thread with 3,000 replies faster: in 50 to 67 ms.
 Matty took 83 to 100 ms, measured later that day with build
 [973ffbbf](https://github.com/karyalabs/matty/commit/973ffbbf) and the display
-at a higher resolution. The table shows the first of two runs, and the second agreed. The
-benchmark is in the repository so you can run both apps on yours.
+at a higher resolution. The table shows the first of two runs, and the second
+agreed. The benchmark is in the repository so you can run both apps on yours.
 
 What happens to a message you send with no connection?
 [Building a native Mattermost client in Rust with GPUI](https://aryak.dev/blog/matty-native-mattermost-rust-gpui/)

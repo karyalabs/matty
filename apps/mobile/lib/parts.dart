@@ -515,7 +515,6 @@ class const SheetAction(
     final colors = ColorScheme.of(context);
     return ListTile(
       minTileHeight: 52,
-      contentPadding: const .symmetric(horizontal: 20),
       leading: Icon(icon, size: 22, color: danger ? colors.error : colors.onSurfaceVariant),
       title: Text(
         label,
@@ -533,47 +532,64 @@ class const SheetAction(
 /// be gone by the time the user has chosen.
 BuildContext lasting(BuildContext row) => Navigator.of(row).context;
 
-/// Shows [rows] on a sheet from the bottom, which scrolls when they do not
-/// fit. What they do starts with `close`, which takes the sheet away first.
-Future<void> showSheet(
-  BuildContext context,
-  List<Widget> Function(BuildContext context, void Function(VoidCallback then) close) rows,
-) => showModalBottomSheet<void>(
+/// Shows something on a sheet from the bottom, which can be pulled down by its
+/// handle. All sheets start here, so that they look and move the same.
+Future<T?> openSheet<T>(BuildContext context, WidgetBuilder builder) => showModalBottomSheet<T>(
   context: context,
   isScrollControlled: true,
   useSafeArea: true,
   sheetAnimationStyle: MediaQuery.reduceMotionOf(context) ? .noAnimation : null,
-  builder: (context) => SafeArea(
-    child: SingleChildScrollView(
-      child: Column(
-        mainAxisSize: .min,
-        crossAxisAlignment: .stretch,
-        children: [
-          const Center(child: SheetHandle()),
-          ...rows(context, (then) {
-            Navigator.pop(context);
-            then();
-          }),
-        ],
-      ),
+  builder: (context) => ListTileTheme.merge(
+    contentPadding: const .symmetric(horizontal: 20),
+    child: Column(
+      mainAxisSize: .min,
+      children: [
+        const SheetHandle(),
+        Flexible(child: Builder(builder: builder)),
+      ],
     ),
   ),
 );
 
-/// Things to do with [title], on a sheet from the bottom. [last] takes
-/// something away.
+/// What is on a sheet, which scrolls when it does not fit.
+class const SheetRows(final List<Widget> children, {super.key, final double bottom = 0})
+    extends StatelessWidget {
+  @override
+  Widget build(BuildContext context) => SafeArea(
+    child: SingleChildScrollView(
+      padding: .only(bottom: bottom),
+      child: Column(mainAxisSize: .min, crossAxisAlignment: .stretch, children: children),
+    ),
+  );
+}
+
+/// Shows [rows] on a sheet. What they do starts with `close`, which takes the
+/// sheet away first.
+Future<void> showSheet(
+  BuildContext context,
+  List<Widget> Function(BuildContext context, void Function(VoidCallback then) close) rows,
+) => openSheet(
+  context,
+  (context) => SheetRows(
+    rows(context, (then) {
+      Navigator.pop(context);
+      then();
+    }),
+  ),
+);
+
+/// Things to do with [title], on a sheet. [about] says more about it, and [last]
+/// takes something away.
 Future<void> showActions(
   BuildContext context,
   String title,
   List<(IconData, String, VoidCallback)> actions, {
+  String about = '',
   (String, VoidCallback)? last,
 }) => showSheet(
   context,
   (context, close) => [
-    Padding(
-      padding: const .fromLTRB(20, 2, 20, 8),
-      child: Semantics(header: true, child: Text(title, style: TextTheme.of(context).titleMedium)),
-    ),
+    SheetTitle(title, about: about),
     for (final (icon, label, act) in actions) SheetAction(icon, label, onTap: () => close(act)),
     if (last case (final label, final act)?)
       SheetAction(LucideIcons.trash2, label, danger: true, onTap: () => close(act)),
@@ -739,13 +755,27 @@ class const OfflineNote({super.key}) extends StatelessWidget {
   }
 }
 
-/// What a sheet is about, at its top.
-class const SheetTitle(final String title, {super.key}) extends StatelessWidget {
+/// What a sheet is about, under its handle.
+class const SheetTitle(final String title, {super.key, final String about = ''})
+    extends StatelessWidget {
   @override
-  Widget build(BuildContext context) => Padding(
-    padding: const .fromLTRB(20, 20, 20, 8),
-    child: Semantics(header: true, child: Text(title, style: TextTheme.of(context).titleMedium)),
-  );
+  Widget build(BuildContext context) {
+    final text = TextTheme.of(context);
+    return Padding(
+      padding: const .fromLTRB(20, 2, 20, 8),
+      child: Column(
+        crossAxisAlignment: .start,
+        children: [
+          Semantics(header: true, child: Text(title, style: text.titleMedium)),
+          if (about.isNotEmpty)
+            Text(
+              about,
+              style: text.bodyMedium!.copyWith(color: ColorScheme.of(context).onSurfaceVariant),
+            ),
+        ],
+      ),
+    );
+  }
 }
 
 /// The dot the user marked a channel with, or an empty ring for none.
@@ -791,35 +821,20 @@ Future<T?> pickOne<T>(
   required List<(T, String)> choices,
   T? chosen,
   Widget Function(T choice)? leading,
-}) => showModalBottomSheet<T>(
-  context: context,
-  isScrollControlled: true,
-  useSafeArea: true,
-  sheetAnimationStyle: MediaQuery.reduceMotionOf(context) ? .noAnimation : null,
-  builder: (context) {
-    final text = TextTheme.of(context);
-    return SafeArea(
-      child: SingleChildScrollView(
-        child: Column(
-          mainAxisSize: .min,
-          crossAxisAlignment: .stretch,
-          children: [
-            SheetTitle(title),
-            for (final (choice, label) in choices)
-              ListTile(
-                minTileHeight: 52,
-                contentPadding: const .symmetric(horizontal: 20),
-                selected: choice == chosen,
-                leading: leading?.call(choice),
-                title: Text(label, style: text.bodyLarge),
-                trailing: choice == chosen ? const Icon(LucideIcons.check, size: 20) : null,
-                onTap: () => Navigator.pop(context, choice),
-              ),
-          ],
-        ),
+}) => openSheet(
+  context,
+  (context) => SheetRows([
+    SheetTitle(title),
+    for (final (choice, label) in choices)
+      ListTile(
+        minTileHeight: 52,
+        selected: choice == chosen,
+        leading: leading?.call(choice),
+        title: Text(label, style: TextTheme.of(context).bodyLarge),
+        trailing: choice == chosen ? const Icon(LucideIcons.check, size: 20) : null,
+        onTap: () => Navigator.pop(context, choice),
       ),
-    );
-  },
+  ]),
 );
 
 /// Asks for one of a few moments, or another one with [pickTime].
@@ -846,12 +861,9 @@ Future<DateTime?> pickTime(BuildContext context, {required String title, DateTim
   var at = start != null && start.isAfter(now)
       ? start
       : DateTime(now.year, now.month, now.day, now.hour + 1);
-  return showModalBottomSheet<DateTime>(
-    context: context,
-    isScrollControlled: true,
-    useSafeArea: true,
-    sheetAnimationStyle: MediaQuery.reduceMotionOf(context) ? .noAnimation : null,
-    builder: (context) => PickerSheet(
+  return openSheet(
+    context,
+    (context) => PickerSheet(
       title: title,
       picker: CupertinoDatePicker(
         initialDateTime: at,
@@ -874,12 +886,9 @@ Future<DateTime?> pickDay(
 }) {
   final now = DateTime.now();
   var day = DateTime(now.year, now.month, now.day);
-  return showModalBottomSheet<DateTime>(
-    context: context,
-    isScrollControlled: true,
-    useSafeArea: true,
-    sheetAnimationStyle: MediaQuery.reduceMotionOf(context) ? .noAnimation : null,
-    builder: (context) => PickerSheet(
+  return openSheet(
+    context,
+    (context) => PickerSheet(
       title: title,
       picker: CupertinoDatePicker(
         mode: .date,
@@ -901,20 +910,20 @@ class const PickerSheet({
   required final VoidCallback onDone,
 }) extends StatelessWidget {
   @override
-  Widget build(BuildContext context) => SafeArea(
-    child: SingleChildScrollView(
-      padding: const .fromLTRB(20, 20, 20, 16),
-      child: Column(
-        mainAxisSize: .min,
-        crossAxisAlignment: .stretch,
-        children: [
-          Semantics(header: true, child: Text(title, style: TextTheme.of(context).titleMedium)),
-          SizedBox(height: 216, child: picker),
-          const SizedBox(height: 12),
-          FilledButton(onPressed: onDone, child: const Text('Done')),
-        ],
-      ),
-    ),
+  Widget build(BuildContext context) => SheetRows([
+    SheetTitle(title),
+    SizedBox(height: 216, child: picker),
+    SheetButton('Done', onPressed: onDone),
+  ]);
+}
+
+/// What ends a sheet that is filled in, at its bottom.
+class const SheetButton(final String label, {super.key, required final VoidCallback onPressed})
+    extends StatelessWidget {
+  @override
+  Widget build(BuildContext context) => Padding(
+    padding: const .fromLTRB(20, 12, 20, 16),
+    child: FilledButton(onPressed: onPressed, child: Text(label)),
   );
 }
 
