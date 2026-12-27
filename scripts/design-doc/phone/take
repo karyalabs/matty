@@ -1,0 +1,130 @@
+#!/usr/bin/env python3
+"""Reads phone screens from Matty in the iPhone simulator, for `artboard`.
+
+    scripts/design-doc/phone/take --install
+    scripts/design-doc/phone/take SHOTS phone-tabs-activity "Activity" --steps "home; tap:Activity"
+
+The first line builds Matty with export.dart, and starts it in the booted
+simulator (--device for another), on a Mac. After it, each call goes through
+the steps and saves the screen it ends on in light and dark: SHOTS/<name>-dark
+and -light, a .json and a .png each. With --keyboard it also takes the screen
+with its text field in use, as <name>-keyboard. With --show it saves nothing
+and prints the texts on screen, which is what steps can name.
+
+Steps, parted by ";":
+    tap:TEXT  hold:TEXT     on a text, a label or a tooltip. TEXT@2 is the third such one
+    at:X,Y                  a tap on a place
+    type:TEXT               in the first text field
+    scroll:PIXELS           down, or up with a minus
+    back  home  unfocus     the screen before, the first screen, no keyboard
+    wait:SECONDS
+"""
+
+import argparse
+import json
+import shutil
+import subprocess
+import sys
+import time
+import urllib.parse
+import urllib.request
+from pathlib import Path
+
+HERE = Path(__file__).resolve().parent
+APP = HERE.parents[2] / "apps/mobile"
+
+
+def simctl(*args, **kwargs):
+    return subprocess.run(
+        ["xcrun", "simctl", *args], check=True, capture_output=True, text=True, **kwargs
+    ).stdout
+
+
+def ask(path, **query):
+    url = f"http://localhost:9099/{path}?{urllib.parse.urlencode(query)}"
+    answer = urllib.request.urlopen(url, timeout=20).read().decode()
+    if answer.startswith("ERR"):
+        sys.exit(f"{path} {query}: {answer[4:]}")
+    return answer
+
+
+def install(device):
+    entry = APP / "lib/shots.dart"
+    shutil.copy(HERE / "export.dart", entry)
+    try:
+        subprocess.run(
+            ["flutter", "build", "ios", "--debug", "--simulator", "-t", "lib/shots.dart"], cwd=APP, check=True
+        )
+    finally:
+        entry.unlink()
+    simctl("install", device, str(APP / "build/ios/iphonesimulator/Runner.app"))
+    simctl("launch", "--terminate-running-process", device, "dev.karyalabs.matty")
+
+
+def step(text):
+    verb, _, value = text.strip().partition(":")
+    if verb == "wait":
+        return time.sleep(float(value))
+    if verb in ("tap", "hold"):
+        name, _, index = value.rpartition("@")
+        ask(verb, **({"t": name, "n": index} if name and index.lstrip("-").isdigit() else {"t": value}))
+    elif verb == "at":
+        x, y = value.split(",")
+        ask("tap", x=x, y=y)
+    elif verb == "type":
+        ask("type", t=value)
+    elif verb == "scroll":
+        ask("scroll", dy=value)
+    elif verb in ("back", "home", "unfocus"):
+        ask(verb)
+    else:
+        sys.exit(f"no such step: {text}")
+    time.sleep(1.2)
+
+
+def save(device, shots, name, title):
+    for theme in ("dark", "light"):
+        simctl("ui", device, "appearance", theme)
+        time.sleep(0.8)
+        frame = json.loads(ask("export"))
+        (shots / f"{name}-{theme}.json").write_text(json.dumps({"title": title, **frame}))
+        simctl("io", device, "screenshot", str(shots / f"{name}-{theme}.png"))
+    print(name)
+
+
+def main():
+    parser = argparse.ArgumentParser(description=__doc__, formatter_class=argparse.RawTextHelpFormatter)
+    parser.add_argument("shots", type=Path, nargs="?")
+    parser.add_argument("name", nargs="?")
+    parser.add_argument("title", nargs="?")
+    parser.add_argument("--device", default="booted")
+    parser.add_argument("--install", action="store_true")
+    parser.add_argument("--keyboard", action="store_true")
+    parser.add_argument("--show", action="store_true")
+    parser.add_argument("--steps", default="")
+    options = parser.parse_args()
+    if options.install:
+        return install(options.device)
+    if not options.show and not options.title:
+        parser.error("needs SHOTS, a name and a title")
+    for text in filter(str.strip, options.steps.split(";")):
+        step(text)
+    if options.show:
+        return print(ask("dump"))
+    options.shots.mkdir(parents=True, exist_ok=True)
+    before = simctl("ui", options.device, "appearance").strip()
+    simctl("status_bar", options.device, "override", "--time", "9:41")
+    try:
+        save(options.device, options.shots, options.name, options.title)
+        if options.keyboard:
+            ask("focus")
+            time.sleep(1.2)
+            save(options.device, options.shots, f"{options.name}-keyboard", f"{options.title}, keyboard open")
+            ask("unfocus")
+    finally:
+        simctl("status_bar", options.device, "clear")
+        simctl("ui", options.device, "appearance", before)
+
+
+if __name__ == "__main__":
+    main()

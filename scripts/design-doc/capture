@@ -51,10 +51,23 @@ class NoWindow(Exception):
     """Matty started and showed nothing."""
 
 
+def keep_frame(frames, out):
+    """Keeps the last frame that an exporting Matty wrote, and its pictures."""
+    written = sorted(frames.glob("*.json"), key=lambda path: path.stat().st_mtime)
+    if not written:
+        return
+    shutil.copy(written[-1], out.with_suffix(".json"))
+    pictures = out.parent / "pictures"
+    pictures.mkdir(exist_ok=True)
+    for picture in frames.glob("*.png"):
+        shutil.copy(picture, pictures)
+
+
 class Display:
     """One Xvfb screen, and the Matty on it."""
 
-    def __init__(self, number, binary):
+    def __init__(self, number, binary, slow):
+        self.slow = slow
         self.binary = binary
         self.env = dict(os.environ, DISPLAY=f":{number}")
         self.server = subprocess.Popen(
@@ -69,6 +82,9 @@ class Display:
             ["xdotool", *map(str, arguments)], env=self.env, capture_output=True, text=True
         )
         return run.stdout.split()
+
+    def wait(self, seconds):
+        time.sleep(seconds * self.slow)
 
     def windows(self):
         return self.x("search", "--onlyvisible", "--name", "Matty")
@@ -99,6 +115,9 @@ class Display:
                 GPUI_X11_SCALE_FACTOR=str(SCALE),
                 MATTY_NO_USAGE_COUNT="1",
             )
+            frames = Path(home, "frames")
+            frames.mkdir()
+            env["GPUI_EXPORT"] = str(frames)
             command = [self.binary]
             for state in screen["state"].split(","):
                 key, value = state.partition("=")[::2]
@@ -117,6 +136,7 @@ class Display:
             )
             try:
                 self.drive(screen, width, height, out)
+                keep_frame(frames, out)
             finally:
                 app.kill()
                 app.wait()
@@ -129,20 +149,20 @@ class Display:
             time.sleep(0.15)
         window = opened[0]
         self.place(window, width, height)
-        time.sleep(2.2)
+        self.wait(2.2)
         for step in filter(None, (step.strip() for step in screen["steps"].split(";"))):
             kind, _, value = step.partition(":")
             if kind == "k":
                 for key in value.split():
                     self.x("key", key)
-                    time.sleep(0.08)
+                    self.wait(0.08)
             elif kind == "t":
                 self.x("type", "--delay", 12, "--", value)
             elif kind == "p":
                 self.x("key", "ctrl+shift+p")
-                time.sleep(0.5)
+                self.wait(0.5)
                 self.x("type", "--delay", 12, "--", value)
-                time.sleep(0.5)
+                self.wait(0.5)
                 self.x("key", "Return")
                 self.x("mousemove", *PARKED)
             elif kind in "crh":
@@ -161,8 +181,8 @@ class Display:
                 self.place(window, width, height)
             else:
                 raise ValueError(f"unknown step {step}")
-            time.sleep(0.35)
-        time.sleep(0.9)
+            self.wait(0.35)
+        self.wait(0.9)
         size = f"{width * SCALE}x{height * SCALE}+0+0"
         with tempfile.TemporaryDirectory() as folder:
             shot = f"{folder}/shot.png"
@@ -182,6 +202,7 @@ def main():
     parser.add_argument("--theme", choices=["light", "dark"], action="append")
     parser.add_argument("--only", nargs="+", metavar="ID")
     parser.add_argument("--displays", type=int, default=4)
+    parser.add_argument("--slow", type=float, default=1, metavar="N", help="wait N times as long after each step")
     options = parser.parse_args()
     binary = os.environ.get("MATTY_BIN", str(ROOT / "target/debug/matty"))
     if not shutil.which(binary):
@@ -194,7 +215,7 @@ def main():
         wanted = [screen for screen in wanted if screen["id"] in options.only]
     options.out.mkdir(parents=True, exist_ok=True)
     jobs = [(screen, theme) for theme in options.theme or ["light", "dark"] for screen in wanted]
-    displays = [Display(80 + n, binary) for n in range(min(options.displays, len(jobs)))]
+    displays = [Display(80 + n, binary, options.slow) for n in range(min(options.displays, len(jobs)))]
     free = Queue()
     for display in displays:
         free.put(display)

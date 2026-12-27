@@ -1,0 +1,668 @@
+#!/usr/bin/env python3
+"""Turns the frames that `capture` exported into designs that can be edited:
+one .dc.html artboard for each screen, made of real boxes, text and icons.
+
+    scripts/design-doc/editable FRAMES OUT [--only main msg-menu ...]
+
+FRAMES holds <id>-light.json and <id>-dark.json. A color that is the same
+design token in both themes becomes that token's variable. What this writes
+still has a data-b on every element, saying where the app drew it: settle.js
+moves whatever a browser lays out elsewhere, and takes the marks out.
+"""
+import argparse
+import html
+import json
+import re
+import sys
+from functools import cache
+from itertools import takewhile
+from pathlib import Path
+
+HERE = Path(__file__).resolve().parent
+ROOT = HERE.parents[1]
+REGISTRY = Path.home() / ".cargo/registry/src"
+TEXT = """foreground muted-foreground sidebar-muted-foreground link destructive success warning info
+primary-foreground destructive-foreground mention-highlight-foreground new-messages primary
+chart-1 chart-2 chart-3 chart-4 chart-5""".split()
+FILL = """background sidebar card primary secondary muted accent sidebar-accent destructive success warning
+info mention-highlight border input foreground muted-foreground new-messages link""".split()
+LINE = "border input ring background card destructive primary warning success info mention-highlight foreground".split()
+
+
+class Tokens:
+    def __init__(self, path):
+        self.values = {
+            token["name"]: (self.channels(token["value"]["light"]), self.channels(token["value"]["dark"]))
+            for token in json.loads(path.read_text())["color"]["tokens"]
+            if not token["name"].startswith("phone-")
+        }
+
+    @staticmethod
+    def channels(value):
+        value = value.lstrip("#")
+        return tuple(int(value[i : i + 2], 16) for i in range(0, len(value), 2))[:4]
+
+    def css(self, pair, use):
+        """The CSS for a (light, dark) pair of #rrggbbaa colors."""
+        if pair is None or pair[0] is None and pair[1] is None:
+            return None
+        light, dark = (self.channels(color) if color else None for color in pair)
+        for name in dict.fromkeys(use + list(self.values)):
+            token = self.values[name]
+            if all(
+                color is None or all(abs(a - b) <= 1 for a, b in zip(color[:3], known[:3]))
+                for color, known in zip((light, dark), token)
+            ):
+                shown = [color[3] for color in (light, dark) if color]
+                if len(set(shown)) > 1:
+                    continue
+                if shown[0] == 255:
+                    return f"var(--{name})"
+                if shown[0] == 0:
+                    return None
+                return f"color-mix(in srgb, var(--{name}) {round(shown[0] / 2.55)}%, transparent)"
+        light, dark = light or dark, dark or light
+        if light[3] == dark[3] == 0:
+            return None
+        if light == dark:
+            return self.plain(light)
+        return f"light-dark({self.plain(light)}, {self.plain(dark)})"
+
+    @staticmethod
+    def plain(color):
+        if color[3] == 255:
+            return "#%02x%02x%02x" % color[:3]
+        return "rgba(%d, %d, %d, %s)" % (*color[:3], number(color[3] / 255, 2))
+
+
+def number(value, places=1):
+    text = f"{value:.{places}f}".rstrip("0").rstrip(".")
+    return "0" if text in ("", "-0") else text
+
+
+def px(value):
+    if isinstance(value, str):
+        return number(float(value[:-1]), 3) + "%"
+    text = number(value)
+    return "0" if text == "0" else text + "px"
+
+
+CLEAR = "#00000000"
+COLORS = {"background", "border_color", "color", "underline"}
+
+
+def pair(light, dark):
+    """The light frame, with every color a (light, dark) pair."""
+    if isinstance(light, dict):
+        other = dark if isinstance(dark, dict) else {}
+        same = light.get("kind") == other.get("kind") and light.get("paint") == other.get("paint")
+        out = {}
+        for key, value in light.items():
+            known = other.get(key) if same else None
+            if key in COLORS and (value is None or isinstance(value, str)):
+                shown = known if isinstance(known, str) else CLEAR if same else None
+                out[key] = None if value is None and known is None else (value or CLEAR, shown)
+            else:
+                out[key] = pair(value, known)
+        if "file" in light:
+            out["files"] = (light["file"], other.get("file") or light["file"])
+        return out
+    if isinstance(light, list):
+        dark = dark if isinstance(dark, list) else []
+        if light and isinstance(light[0], str) and light[0].startswith("#"):  # a gradient's stop
+            return [(light[0], dark[0] if dark else None), light[1]]
+        return [pair(value, dark[i] if i < len(dark) else None) for i, value in enumerate(light)]
+    return light
+
+
+def near(a, b, by=0.75):
+    return all(abs(x - y) <= by for x, y in zip(a, b))
+
+
+def visible(color):
+    if isinstance(color, dict):
+        return True
+    return bool(color) and any(c and not c.endswith("00") for c in color)
+
+
+def lines(text):
+    return len(text["wraps"]) + 1
+
+
+def leaf(node):
+    paint = node["paint"]
+    if paint == "text":
+        # The 1px texts mark where a message starts and ends for copying.
+        if not node["text"].strip() or node["size"] < 4:
+            return []
+        x, y = node["origin"]
+        width = node["width"]
+        if node["align_width"] and (node["wraps"] or node["align"] != "Left"):
+            width = node["align_width"]
+        bounds = [x, y, width, node["line_height"] * lines(node)]
+        return [{"type": "text", "b": bounds, "lines": [node], "item": {}}]
+    if paint == "svg":
+        return [{"type": "svg", "b": node["bounds"], "icon": node, "item": {}}] if visible(node["color"]) else []
+    if paint == "image":
+        return [{"type": "image", "b": node["bounds"], "image": node, "item": {}}]
+    if paint == "quad":
+        drawn = visible(node["background"]) or (any(node["border"]) and visible(node["border_color"]))
+        if not drawn or min(node["bounds"][2:]) <= 0:
+            return []
+        look = {key: node[key] for key in ("background", "border", "border_color", "border_style", "radius")}
+        return [{"type": "box", "b": node["bounds"], "look": look, "layout": None, "children": [], "item": {"out": True}}]
+    return []
+
+
+ITEM = ("position", "inset", "margin", "align_self", "basis", "grow", "shrink", "size", "min", "max", "aspect", "grid_location")
+
+
+def simplify(node):
+    if "paint" in node:
+        return leaf(node)
+    children = [box for child in node["children"] for box in simplify(child)]
+    style, bounds = node.get("style"), node["bounds"]
+    if style is None:
+        texts = [child for child in children if child["type"] == "text"]
+        if children and len(texts) == len(children):
+            return [join(bounds, texts)]
+        if len(children) <= 1:
+            return children
+        # A list clips the rows that scroll out of it.
+        clips = {"clips": True} if "list" in node["kind"].lower() else {}
+        return [{"type": "box", "b": bounds, "look": {}, "layout": None, "children": children, "item": {}, **clips}]
+    item = {key: style[key] for key in ITEM}
+    item["out"] = style["position"] == "Absolute"
+    drawn = (
+        visible(style["background"])
+        or (any(style["border"]) and visible(style["border_color"]))
+        or any(visible(shadow["color"]) for shadow in style["shadows"])
+    )
+    clips = "Visible" not in style["overflow"] and any(style["radius"])
+    faded = style["opacity"] is not None and style["opacity"] < 1
+    if not children and not drawn:
+        if item["out"] or min(bounds[2:]) <= 0:
+            return []
+    if style["opacity"] == 0:
+        return []
+    kept = [child for child in children if child["type"] != "box" or child["children"] or child.get("drawn")]
+    if not drawn and not faded and not clips and len(kept) == 1 and near(kept[0]["b"], bounds):
+        only = kept[0]
+        if not only["item"].get("out") or item["out"] or near(only["b"], bounds):
+            only["item"] = {**item, "size": inner_size(only, item)}
+            name(only, node)
+            return [only]
+    box = {"type": "box", "b": bounds, "look": style, "layout": style, "children": children, "item": item, "drawn": drawn}
+    name(box, node)
+    return [box]
+
+
+def inner_size(child, item):
+    """The size to keep when a box without a look gives way to its only child."""
+    if child["type"] in ("svg", "image"):
+        return child["b"][2:]
+    own = child["item"].get("size") or [None, None]
+    return [
+        outer if outer is not None else (None if isinstance(inner, str) else inner)
+        for outer, inner in zip(item["size"], own)
+    ]
+
+
+def name(box, node):
+    if node.get("role") and not box.get("role"):
+        box["role"], box["label"] = node["role"], node.get("label")
+
+
+def join(bounds, texts):
+    """The lines of one paragraph, which are painted one by one."""
+    first = texts[0]["b"]
+    if len(texts) == 1:
+        texts[0]["b"] = [first[0], first[1], max(first[2], 0), first[3]]
+        return texts[0]
+    if any(abs(text["b"][0] - first[0]) > 1 for text in texts):
+        return {"type": "box", "b": bounds, "look": {}, "layout": None, "children": texts, "item": {}}
+    return {
+        "type": "text",
+        "b": [first[0], first[1], max(text["b"][2] for text in texts), sum(text["b"][3] for text in texts)],
+        "lines": [line for text in texts for line in text["lines"]],
+        "item": {},
+    }
+
+
+@cache
+def icon_source(path):
+    name = path.split("/", 1)[-1]
+    for folder in [ROOT / "crates", *REGISTRY.glob("*/gpui-icons-*"), *REGISTRY.glob("*/gpuicn-*"), *REGISTRY.glob("*/gpui-kit-assets-*")]:
+        for found in folder.rglob(Path(name).name):
+            if str(found).endswith(name):
+                return found.read_text()
+    print(f"no icon {path}", file=sys.stderr)
+    return None
+
+
+FLEX = {
+    "Start": "flex-start", "End": "flex-end", "FlexStart": "flex-start", "FlexEnd": "flex-end", "Center": "center",
+    "Baseline": "baseline", "Stretch": "stretch", "SpaceBetween": "space-between", "SpaceEvenly": "space-evenly",
+    "SpaceAround": "space-around",
+}
+DIRECTION = {"Row": "row", "Column": "column", "RowReverse": "row-reverse", "ColumnReverse": "column-reverse"}
+SIDES = ("top", "right", "bottom", "left")
+
+
+class Page:
+    def __init__(self, tokens):
+        self.tokens = tokens
+        self.pictures = set()
+
+    def look(self, look):
+        css = {}
+        fill = look.get("background")
+        if isinstance(fill, dict):
+            stops = ", ".join(f"{self.tokens.css(color, FILL) or 'transparent'} {number(at * 100)}%" for color, at in fill["stops"])
+            css["background"] = f"linear-gradient({number(fill['angle'])}deg, {stops})"
+        elif visible(fill):
+            css["background"] = self.tokens.css(fill, FILL)
+        border = look.get("border")
+        if border and any(border) and visible(look["border_color"]):
+            color = self.tokens.css(look["border_color"], LINE)
+            kind = look["border_style"].lower()
+            if len(set(border)) == 1:
+                css["border"] = f"{px(border[0])} {kind} {color}"
+            else:
+                for side, width in zip(SIDES, border):
+                    if width:
+                        css[f"border-{side}"] = f"{px(width)} {kind} {color}"
+        elif border and any(border):
+            css["border"] = f"{px(max(border))} solid transparent"
+            if len(set(border)) > 1:
+                css["border-width"] = " ".join(px(width) for width in border)
+        radius = look.get("radius")
+        if radius and any(radius):
+            css["border-radius"] = px(radius[0]) if len(set(radius)) == 1 else " ".join(px(r) for r in radius)
+        shadows = [shadow for shadow in look.get("shadows") or [] if visible(shadow["color"])]
+        if shadows:
+            css["box-shadow"] = ", ".join(
+                ("inset " if s["inset"] else "")
+                + " ".join(px(n) for n in (*s["offset"], s["blur"], s["spread"]))
+                + " "
+                + (self.tokens.css(s["color"], LINE) or "transparent")
+                for s in shadows
+            )
+        if look.get("opacity") is not None and look["opacity"] < 1:
+            css["opacity"] = number(look["opacity"], 2)
+        return css
+
+    def placed(self, box, parent):
+        """How a box sits in its parent: `parent` is None for what floats over the window."""
+        item, css = box["item"], {}
+        size, least, most = (item.get(key) or [None, None] for key in ("size", "min", "max"))
+        for at, side in enumerate(("width", "height")):
+            if size[at] is not None:
+                css[side] = px(size[at])
+            if least[at] is not None:
+                css[f"min-{side}"] = px(least[at])
+            if most[at] is not None:
+                css[f"max-{side}"] = px(most[at])
+        if box["out"]:
+            origin = parent["b"] if parent else [0, 0, 0, 0]
+            edge = (parent or {}).get("look", {}).get("border") or [0] * 4
+            inset = item.get("inset") or [None] * 4
+            css["position"] = "absolute"
+            left, top = box["b"][0] - origin[0] - edge[3], box["b"][1] - origin[1] - edge[0]
+            if parent and inset[1] is not None and inset[3] is None:
+                css["right"] = px(origin[2] - edge[1] - edge[3] - left - box["b"][2])
+            else:
+                css["left"] = px(left)
+            if parent and inset[2] is not None and inset[0] is None:
+                css["bottom"] = px(origin[3] - edge[0] - edge[2] - top - box["b"][3])
+            else:
+                css["top"] = px(top)
+            if box["type"] == "box" and not box["children"]:
+                css["width"], css["height"] = px(box["b"][2]), px(box["b"][3])
+            return css
+        for side, width in zip(SIDES, item.get("margin") or []):
+            if width:
+                css[f"margin-{side}"] = px(width)
+        if parent.get("flex"):
+            grow, shrink, basis = item.get("grow", 0), item.get("shrink", 1), item.get("basis")
+            if grow:
+                css["flex"] = f"{number(grow)} {number(shrink)} {'auto' if basis is None else px(basis)}"
+            elif not shrink or box["type"] in ("svg", "image"):
+                css["flex-shrink"] = "0"
+            if item.get("align_self"):
+                css["align-self"] = FLEX[item["align_self"]]
+        return css
+
+    def arrange(self, box):
+        """How a box lays out its children."""
+        layout, children = box["layout"], box["children"]
+        css = {}
+        if box.get("clips"):
+            css["overflow"] = "hidden"
+        if layout is None:
+            flow = [child for child in children if not child["item"].get("out")]
+            down = all(b["b"][1] >= a["b"][1] + a["b"][3] - 1 for a, b in zip(flow, flow[1:]))
+            across = all(b["b"][0] >= a["b"][0] + a["b"][2] - 1 for a, b in zip(flow, flow[1:]))
+            for child in children:
+                child["out"] = child["item"].get("out") or not (down or across)
+            if flow and (down or across):
+                box["flex"] = True
+                css["display"] = "flex"
+                if down:
+                    css["flex-direction"] = "column"
+                    css["align-items"] = "flex-start"
+        else:
+            for child in children:
+                child["out"] = bool(child["item"].get("out"))
+            padding = layout["padding"]
+            if any(isinstance(side, str) and side != "0%" or side for side in padding):
+                css["padding"] = px(padding[0]) if len(set(map(str, padding))) == 1 else (
+                    f"{px(padding[0])} {px(padding[1])}"
+                    if padding[0] == padding[2] and padding[1] == padding[3]
+                    else " ".join(px(side) for side in padding)
+                )
+            if layout["display"] in ("Flex", "Grid"):
+                box["flex"] = layout["display"] == "Flex"
+                css["display"] = layout["display"].lower()
+                if layout["direction"] != "Row":
+                    css["flex-direction"] = DIRECTION[layout["direction"]]
+                if layout["wrap"] != "NoWrap":
+                    css["flex-wrap"] = "wrap"
+                if layout["align_items"]:
+                    css["align-items"] = FLEX[layout["align_items"]]
+                if layout["justify"]:
+                    css["justify-content"] = FLEX[layout["justify"]]
+                across, down = layout["gap"]
+                if across or down:
+                    css["gap"] = px(across) if across == down else f"{px(down)} {px(across)}"
+                if layout["grid_cols"]:
+                    count = re.search(r"repeat: (\d+)", layout["grid_cols"]).group(1)
+                    css["grid-template-columns"] = f"repeat({count}, minmax(0, 1fr))"
+            if "Visible" not in layout["overflow"] or layout["overflow"] != ["Visible", "Visible"]:
+                css["overflow"] = "hidden"
+        if any(child["out"] for child in children):
+            css["position"] = "relative"
+        for at, child in enumerate(children):
+            if child["out"] and any(not after["out"] and overlap(child["b"], after["b"]) for after in children[at + 1 :]):
+                child["under"] = True
+                css["isolation"] = "isolate"
+        return css
+
+    def type(self, line, inherited):
+        """The text style of a line's first run, less what it inherits, and what its children inherit."""
+        family = next((font["family"] for font in line["fonts"] if font["family"]), None)
+        font = next((font for font in line["fonts"] if font["family"]), {"weight": 400, "italic": False})
+        now = {
+            "color": self.tokens.css(line["runs"][0]["color"], TEXT) if line["runs"] else inherited["color"],
+            "font-family": "var(--font-mono)" if family and "Mono" in family else "var(--font-sans)",
+            "font-size": px(line["size"]),
+            "line-height": px(line["line_height"]),
+            "font-weight": number(font["weight"] or 400),
+            "font-style": "italic" if font["italic"] else "normal",
+        }
+        return {key: value for key, value in now.items() if value != inherited.get(key)}, {**inherited, **now}
+
+    def words(self, box, inherited):
+        parts = []
+        for line in box["lines"]:
+            data, starts = line["text"].encode(), {0}
+            runs, at = [], 0
+            for run in line["runs"]:
+                starts.add(at)
+                runs.append((at, at + run["len"], run))
+                at += run["len"]
+            fonts = sorted((font["start"] or 0, font) for font in line["fonts"] if font["family"])
+            starts.update(start for start, _ in fonts)
+            cuts = sorted(start for start in starts if start < len(data)) + [len(data)]
+            shown, last = [], None
+            for start, end in zip(cuts, cuts[1:]):
+                run = next((run for a, b, run in runs if a <= start < b), None)
+                font = next((font for a, font in reversed(fonts) if a <= start), None)
+                css = {}
+                if run:
+                    color = self.tokens.css(run["color"], TEXT)
+                    if color != inherited["color"]:
+                        css["color"] = color
+                    if visible(run["background"]):
+                        css["background"] = self.tokens.css(run["background"], FILL)
+                    if run["underlined"]:
+                        color = self.tokens.css(run["underline"], TEXT)
+                        css["text-decoration"] = f"underline {color}" if color else "underline"
+                    if run["strikethrough"]:
+                        css["text-decoration"] = "line-through"
+                if font:
+                    if number(font["weight"]) != inherited["font-weight"]:
+                        css["font-weight"] = number(font["weight"])
+                    if font["italic"] != (inherited["font-style"] == "italic"):
+                        css["font-style"] = "italic" if font["italic"] else "normal"
+                    mono = "Mono" in font["family"]
+                    if mono != ("mono" in inherited["font-family"]):
+                        css["font-family"] = "var(--font-mono)" if mono else "var(--font-sans)"
+                words = data[start:end].decode(errors="ignore")
+                if shown and css == last:
+                    shown[-1][1] += words
+                else:
+                    shown.append([css, words])
+                last = css
+            parts.append("".join(
+                f'<span style="{style(css)}">{escape(words)}</span>' if css else escape(words) for css, words in shown
+            ))
+        return "<br>".join(parts)
+
+    def broken(self, box):
+        """Marks where the app broke the line, for settle.js to compare."""
+        line = box["lines"][0]
+        if len(box["lines"]) > 1 or not line["wraps"] or "\n" in line["text"] or "{{" in line["text"]:
+            return ""
+        data = line["text"].encode()
+        return ' data-w="%s"' % ",".join(str(len(data[:at].decode().encode("utf-16-le")) // 2) for at in line["wraps"])
+
+    def text_css(self, box):
+        css = {}
+        raw = [line["text"] for line in box["lines"]]
+        spaced = any("  " in text or text != text.strip() for text in raw)
+        if any(line["wraps"] for line in box["lines"]):
+            if spaced:
+                css["white-space"] = "pre-wrap"
+        else:
+            css["white-space"] = "pre" if spaced else "nowrap"
+        align = box["lines"][0]["align"]
+        if align != "Left":
+            css["text-align"] = align.lower()
+        return css
+
+    def draw(self, box, parent, inherited):
+        mark = 'data-b="%s"' % ",".join(number(n, 2) for n in box["b"])
+        css = self.placed(box, parent)
+        if parent and not box["out"]:
+            before = takewhile(lambda child: child is not box, parent["children"])
+            if any(overlap(child["b"], box["b"]) for child in before):
+                css["position"] = "relative"  # else what is positioned inside those paints over it
+        if box.get("under"):
+            css["z-index"] = "-1"
+        if box["type"] == "svg":
+            icon = box["icon"]
+            source = icon["data"] or icon_source(icon["path"])
+            if not source:
+                return ""
+            css["width"], css["height"] = px(box["b"][2]), px(box["b"][3])
+            (a, b), (c, d) = icon.get("matrix") or ((1, 0), (0, 1))
+            if not near((a, b, c, d), (1, 0, 0, 1), 0.01):
+                css["transform"] = f"matrix({number(a, 3)}, {number(c, 3)}, {number(b, 3)}, {number(d, 3)}, 0, 0)"
+            color = self.tokens.css(icon["color"], TEXT)
+            if color != inherited["color"]:
+                css["color"] = color
+            view = re.search(r'viewBox="([^"]+)"', source)
+            opening = re.search(r"<svg\b[^>]*>", source, re.S).group(0)
+            kept = " ".join(
+                f'{key}="{value}"'
+                for key, value in re.findall(r'\b(fill|stroke|stroke-width|stroke-linecap|stroke-linejoin)="([^"]*)"', opening)
+            )
+            kept = re.sub(r'"(black|#000|#000000)"', '"currentColor"', kept)
+            inside = re.search(r"<svg\b[^>]*>(.*)</svg>", source, re.S).group(1)
+            inside = re.sub(r"<!--.*?-->", "", re.sub(r"\s+", " ", inside)).strip()
+            inside = re.sub(r"<(\w+)([^<>]*?)\s*/>", r"<\1\2></\1>", inside)
+            inside = re.sub(r'"(black|#000|#000000)"', '"currentColor"', inside)
+            if "fill=" not in kept and "stroke=" not in kept:
+                kept += ' fill="currentColor"'
+            label = Path(icon["path"]).stem
+            return (
+                f'<svg {mark} data-icon="{label}" viewBox="{view.group(1) if view else "0 0 24 24"}" {kept.strip()} '
+                f'aria-hidden="true" style="{style(css)}">{inside}</svg>'
+            )
+        if box["type"] == "image":
+            image = box["image"]
+            css["width"], css["height"] = px(box["b"][2]), px(box["b"][3])
+            if any(image["radius"]):
+                css["border-radius"] = px(image["radius"][0])
+            if not near(image["image_bounds"], image["bounds"]):
+                css["object-fit"] = "cover"
+            self.pictures.add(image["files"][0])
+            return f'<img {mark} src="pictures/{Path(image["files"][0]).stem}.webp" alt="" style="{style(css)}">'
+        if box["type"] == "text":
+            own, inherited = self.type(box["lines"][0], inherited)
+            css.update(own)
+            css.update(self.text_css(box))
+            return f'<div {mark}{self.broken(box)} style="{style(css)}">{self.words(box, inherited)}</div>'
+        arranged = self.arrange(box)
+        if box["out"]:
+            arranged.pop("position", None)
+        css.update(arranged)
+        css.update(self.look(box["look"]))
+        children = box["children"]
+        inside = ""
+        if len(children) == 1 and children[0]["type"] == "text" and not children[0]["out"] and not any(children[0]["item"].get("margin") or []):
+            text = children[0]
+            own, inherited = self.type(text["lines"][0], inherited)
+            css.update(own)
+            css.update(self.text_css(text))
+            mark += ' data-t="%s"' % ",".join(number(n, 2) for n in text["b"]) + self.broken(text)
+            inside = self.words(text, inherited)
+        else:
+            if children and (color := common_color(self, children)) and color != inherited["color"] and len(children) > 1:
+                css["color"] = color
+                inherited = {**inherited, "color": color}
+            inside = "".join(self.draw(child, box, inherited) for child in children)
+        tag, extra = "div", ""
+        if box.get("role") == "Button" and "data-role" not in inside:
+            extra = ' data-role="button"'
+        if box.get("label") and "data-t" not in mark and not re.sub(r"<[^>]+>", "", inside).strip():
+            extra += f' aria-label="{html.escape(box["label"])}"'
+        return f'<{tag} {mark}{extra} style="{style(css)}">{inside}</{tag}>'
+
+
+def common_color(page, children):
+    """The color that all the text and icons right inside a box have."""
+    found = set()
+    for child in children:
+        if child["type"] == "text":
+            found.update(page.tokens.css(run["color"], TEXT) for line in child["lines"] for run in line["runs"])
+        elif child["type"] == "svg":
+            found.add(page.tokens.css(child["icon"]["color"], TEXT))
+    return found.pop() if len(found) == 1 else None
+
+
+def overlap(a, b):
+    return a[0] < b[0] + b[2] - 1 and b[0] < a[0] + a[2] - 1 and a[1] < b[1] + b[3] - 1 and b[1] < a[1] + a[3] - 1
+
+
+def style(css):
+    return "; ".join(f"{key}: {value}" for key, value in css.items()).replace('"', "&quot;")
+
+
+def escape(text):
+    return html.escape(text, quote=False).replace("{{", "{&#8203;{").replace("\n", "<br>")
+
+
+ARTBOARD = """<!doctype html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<title>{title}</title>
+<script src="./support.js"></script>
+<link rel="stylesheet" href="ds/matty/tokens.css">
+</head>
+<body>
+<x-dc>
+<helmet>
+<style>
+body{{margin:0}}
+*{{box-sizing:border-box}}
+</style>
+</helmet>
+{body}
+</x-dc>
+<script type="text/x-dc" data-dc-script data-props='{{"theme":{{"editor":"enum","options":["light","dark"],"default":"light"}},"$preview":{{"width":{width},"height":{height}}}}}'>
+class Component extends DCLogic {{
+renderVals() {{
+return {{ theme: this.props.theme ?? 'light' }};
+}}
+}}
+</script>
+</body>
+</html>
+"""
+
+
+def artboard(tokens, frames, screen):
+    light, dark = (json.loads((frames / f"{screen['id']}-{theme}.json").read_text()) for theme in ("light", "dark"))
+    frame = pair(light, dark)
+    page = Page(tokens)
+    width, height = (round(n) for n in frame["size"])
+    boxes = [box for root in frame["roots"] for box in simplify(root)]
+    inherited = {
+        "color": "var(--foreground)", "font-family": "var(--font-sans)", "font-size": "14px", "line-height": "20px",
+        "font-weight": "400", "font-style": "normal",
+    }
+    root = {"b": [0, 0, width, height], "look": {}}
+    inside = []
+    for box in boxes:
+        box["out"] = True
+        box["item"] = {**box["item"], "inset": None}
+        inside.append(page.draw(box, root, inherited))
+    css = {
+        "position": "relative", "width": f"{width}px", "height": f"{height}px", "overflow": "hidden",
+        "color-scheme": "{{theme}}", "background": "var(--background)", **inherited,
+        "-webkit-font-smoothing": "antialiased",
+    }
+    body = f'<div data-theme="{{{{theme}}}}" style="{style(css)}">\n' + "\n".join(inside) + "\n</div>"
+    return ARTBOARD.format(title=html.escape(screen["title"]), body=body, width=width, height=height), page.pictures
+
+
+def catalogue():
+    import importlib.machinery
+    import importlib.util
+
+    loader = importlib.machinery.SourceFileLoader("capture", str(HERE / "capture"))
+    module = importlib.util.module_from_spec(importlib.util.spec_from_loader("capture", loader))
+    loader.exec_module(module)
+    return module.screens()
+
+
+def main():
+    parser = argparse.ArgumentParser(description=__doc__, formatter_class=argparse.RawTextHelpFormatter)
+    parser.add_argument("frames", type=Path)
+    parser.add_argument("out", type=Path)
+    parser.add_argument("--tokens", type=Path, required=True, help="the design system's tokens.json")
+    parser.add_argument("--only", nargs="+", metavar="ID")
+    options = parser.parse_args()
+    tokens = Tokens(options.tokens)
+    options.out.mkdir(parents=True, exist_ok=True)
+    pictures = set()
+    count = 0
+    for section in catalogue():
+        for screen in section["screens"]:
+            if options.only and screen["id"] not in options.only:
+                continue
+            if not (options.frames / f"{screen['id']}-light.json").exists():
+                continue
+            text, used = artboard(tokens, options.frames, screen)
+            (options.out / f"desktop-{screen['id']}.dc.html").write_text(text)
+            pictures |= used
+            count += 1
+    (options.out / "pictures.json").write_text(json.dumps(sorted(pictures)))
+    print(f"{count} artboards, {len(pictures)} pictures")
+
+
+if __name__ == "__main__":
+    main()

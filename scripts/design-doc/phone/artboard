@@ -1,0 +1,1546 @@
+#!/usr/bin/env python3
+"""Turns the phone screens that `take` read from the app into designs that can
+be edited: one .dc.html artboard for each, made of real boxes, text and icons.
+
+    scripts/design-doc/phone/artboard SHOTS OUT --tokens TOKENS_JSON [--only NAME ...]
+
+SHOTS holds <name>-dark.json and <name>-light.json. TOKENS_JSON is the canvas's
+project/ds/matty/tokens.json: a color that is the same phone color in both
+themes becomes that color's variable. The pictures go to OUT/pictures. It
+prints what it met and does not know how to draw. The iPhone's status bar and
+keyboard are not in the app, so they are drawn here.
+"""
+
+import argparse
+import base64
+import hashlib
+import html
+import json
+import re
+from pathlib import Path
+
+HERE = Path(__file__).resolve().parent
+ICONS, NAMED, notes = {}, {}, set()
+OLD_NAME = (
+    '<circle cx="12" cy="12" r="10"/><line x1="12" y1="8" x2="12" y2="16"/>'
+    '<line x1="8" y1="12" x2="16" y2="12"/>'
+)
+# The letter spacing with which a browser sets a style as wide as the app does:
+# (size, weight, the app's own spacing, mono or not). Measured over all screens.
+SPACING = {
+    (14.0, 600, -0.15, ""): 0.0,
+    (13.0, 400, -0.08, ""): 0.0,
+    (20.0, 700, -0.43, ""): 0.26,
+    (16.0, 500, -0.31, ""): 0.0,
+    (16.0, 600, -0.31, ""): 0.0,
+    (16.0, 400, -0.31, ""): 0.0,
+    (17.0, 600, -0.5, ""): -0.07,
+    (15.0, 400, -0.23, ""): 0.0,
+    (17.0, 600, -0.43, ""): 0.0,
+    (13.0, 500, -0.08, ""): -0.01,
+    (13.0, 600, -0.08, ""): 0.0,
+    (10.0, 500, -0.24, ""): -0.36,
+    (14.0, 400, -0.15, ""): 0.0,
+    (21.0, 400, 0.4, ""): 0.06,
+    (28.0, 700, -0.6, ""): 0.37,
+    (15.0, 600, -0.23, ""): 0.0,
+    (13.0, 400, -0.2, ""): -0.12,
+    (20.0, 700, -0.23, ""): 0.47,
+    (14.0, 500, -0.15, ""): 0.0,
+}
+
+
+def missing_icon(code):
+    notes.add(f"no icon {code}")
+    return "?", ""
+
+
+def read_tokens(path):
+    """Phone colors by their (dark, light) values. The first of two equal ones wins."""
+    for token in reversed(json.loads(path.read_text())["color"]["tokens"]):
+        if token["name"].startswith("phone-"):
+            value = token["value"]
+            NAMED[value["dark"].lstrip("#").lower()[:6], value["light"].lstrip("#").lower()[:6]] = token[
+                "name"
+            ][6:]
+
+
+def read_icons():
+    """Lucide's drawings by character, from the package the app uses."""
+    config = json.loads((HERE.parents[2] / "apps/mobile/.dart_tool/package_config.json").read_text())
+    root = next(p["rootUri"] for p in config["packages"] if p["name"] == "lucide_icons_flutter")
+    source = (Path(root.removeprefix("file://")) / "lib/lucide_icons.dart").read_text()
+    found = (
+        r"base64,([\w+/=]+)\)\s*static const IconData (\w+) = const IconData\((\d+),\s*fontFamily: 'Lucide'"
+    )
+    drawings = {}
+    for drawing, name, code in re.findall(found, source):
+        inner = re.search(r"<svg[^>]*>(.*)</svg>", base64.b64decode(drawing).decode(), re.S)[1]
+        drawings[name] = re.sub(r"\s+", " ", inner).strip().replace(" />", "/>")
+        # An icon's old name comes with a plus sign in place of its drawing.
+        if ICONS.get(int(code), ("", OLD_NAME))[1] == OLD_NAME:
+            ICONS[int(code)] = name, drawings[name]
+    for code, (name, drawing) in ICONS.items():
+        if drawing == OLD_NAME:  # trash2 is now called trash
+            ICONS[code] = name, drawings.get(name.rstrip("0123456789"), drawing)
+
+
+# The iPhone keyboard.
+KEY = "light-dark(#ffffff, #464646)"
+KEY_TEXT = "light-dark(#000000, #ffffff)"
+
+
+def key(t, w="33.5px", fs="23px", bg=KEY, fg=None, grow=False):
+    return f'<div style="{"flex: 1" if grow else "width: " + w}; height: 43px; display: flex; align-items: center; justify-content: center; border-radius: 9px; background: {bg}; font-size: {fs}{"; color: " + fg if fg else ""}">{t}</div>'
+
+
+def line_icon(p, w=22):
+    return f'<svg width="{w}" height="{w}" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true">{p}</svg>'
+
+
+SHIFT = '<path d="M12 4 4 12.500h4V19h8v-6.500h4z"{}/>'
+DEL = '<path d="M20 5H9l-6 7 6 7h11a1 1 0 0 0 1-1V6a1 1 0 0 0-1-1z"/><path d="m12.500 9.500 5 5"/><path d="m17.500 9.500-5 5"/>'
+RET = '<path d="m9 10-5 5 5 5"/><path d="M20 4v7a4 4 0 0 1-4 4H4"/>'
+FIND = '<circle cx="11" cy="11" r="7"/><path d="m21 21-4.900-4.900"/>'
+GO = '<path d="M4 12h16"/><path d="m13 5 7 7-7 7"/>'
+NEXT = '<path d="m9 5 7 7-7 7"/>'
+DONE = '<path d="m5 12.500 5 5L20 7"/>'
+
+
+def key_row(ks, gap="6px", pad="6.5px"):
+    return f'<div style="display: flex; gap: {gap}; padding: 0 {pad}; justify-content: center">{"".join(ks)}</div>'
+
+
+def board(h, f, n):
+    t = f.get("kbt") or ""
+    act = f.get("action") or ("newline" if n.get("multi") else "done")
+    typed = "".join(s.get("x", "") for s in n.get("spans") or [])
+    if "number" in t:
+        return number_pad(h)
+    up = f.get("caps") in ("sentences", "words", "characters") and (
+        not typed or f.get("caps") == "characters"
+    )
+    sug = ["I", "The", "I’m"] if up and f.get("suggest") else ["", "", ""]
+    c = (lambda s: s.upper()) if up else (lambda s: s)
+    fl = ' fill="currentColor"' if up else ""
+    face, blue = {
+        "search": (line_icon(FIND), 1),
+        "go": (line_icon(GO), 1),
+        "next": (line_icon(NEXT), 0),
+        "send": (line_icon(GO), 1),
+        "done": (line_icon(DONE), 1),
+    }.get(act, (line_icon(RET), 0))
+    last = key(
+        face, "93px", "17px", **({"bg": "light-dark(#0088ff, #0091ff)", "fg": "#ffffff"} if blue else {})
+    )
+    num = key("123", "93px", "18px")
+    if "url" in t:
+        end = [
+            num,
+            key(".", grow=True, fs="20px"),
+            key("/", grow=True, fs="20px"),
+            key(".com", grow=True, fs="17px"),
+            last,
+        ]
+    elif "email" in t.lower():
+        end = [num, key("", grow=True), key("@", "40px", "20px"), key(".", "40px", "20px"), last]
+    else:
+        end = [num, key("", grow=True), last]
+    bar = "".join(
+        f'<div style="flex: 1; text-align: center{"; border-left: 1px solid light-dark(#c3c4c9, #3a3a3a)" if i else ""}">{s}</div>'
+        for i, s in enumerate(sug)
+    )
+    rows = (
+        key_row([key(c(x)) for x in "qwertyuiop"])
+        + key_row([key(c(x)) for x in "asdfghjkl"])
+        + key_row(
+            [
+                key(line_icon(SHIFT.format(fl), 26), "45px"),
+                f'<div style="display: flex; gap: 6px; padding: 0 8px">{"".join(key(c(x)) for x in "zxcvbnm")}</div>',
+                key(line_icon(DEL, 26), "45px"),
+            ],
+            "0",
+        )
+        + key_row(end)
+    )
+    foot = f'<div style="display: flex; justify-content: space-between; padding: 16px 29px 0">{line_icon("""<circle cx="12" cy="12" r="10"/><path d="M8 14s1.500 2 4 2 4-2 4-2"/><path d="M9 9h.01"/><path d="M15 9h.01"/>""", 27)}{line_icon("""<path d="M12 19v3"/><path d="M19 10v2a7 7 0 0 1-14 0v-2"/><rect x="9" y="2" width="6" height="13" rx="3"/>""", 27)}</div>'
+    return keyboard_panel(
+        h,
+        f'<div style="display: flex; align-items: center; height: 24px; margin: 14px 0; font-size: 17px; color: light-dark(#4c4d52, #a5a5a5)">{bar}</div><div style="display: flex; flex-direction: column; gap: 11px">{rows}</div>{foot}',
+    )
+
+
+def keyboard_panel(h, b):
+    return f'<div style="position: absolute; left: 0; right: 0; bottom: 0; height: {round(h)}px; box-sizing: border-box; border-radius: 27px 27px 0 0; overflow: hidden; background: light-dark(#d5d7dc, #212121); color: {KEY_TEXT}; letter-spacing: 0" aria-hidden="true">{b}</div>'
+
+
+def number_pad(h):
+    s = ["", "ABC", "DEF", "GHI", "JKL", "MNO", "PQRS", "TUV", "WXYZ"]
+
+    def k(a, b):
+        return f'<div style="flex: 1; height: 47px; display: flex; flex-direction: column; align-items: center; justify-content: center; border-radius: 9px; background: {KEY}; font-size: 24px; line-height: 26px">{a}<span style="font-size: 9px; line-height: 10px; font-weight: 600; letter-spacing: 1.500px">{b}</span></div>'
+
+    rs = [key_row([k(i * 3 + j + 1, s[i * 3 + j]) for j in range(3)]) for i in range(3)]
+    rs.append(
+        key_row(
+            [
+                '<div style="flex: 1"></div>',
+                k("0", ""),
+                f'<div style="flex: 1; height: 47px; display: flex; align-items: center; justify-content: center">{line_icon(DEL)}</div>',
+            ]
+        )
+    )
+    return keyboard_panel(
+        h,
+        f'<div style="display: flex; flex-direction: column; gap: 7px; padding-top: 12px">{"".join(rs)}</div>',
+    )
+
+
+# From the app's widgets to elements.
+def n1(v):
+    v = round(v * 2) / 2
+    return str(int(v)) if v == int(v) else str(v)
+
+
+def px(v):
+    return n1(v) + "px" if round(v * 2) else "0"
+
+
+def alpha(c):
+    return int(c[1:3], 16) if c else 0
+
+
+def css_hex(c):
+    a = c[1:3]
+    return "#" + c[3:] + ("" if a == "ff" else a)
+
+
+def color(c):
+    if isinstance(c, str):
+        c = (c, c)
+    d, l = c
+    t = NAMED.get((d[3:], l[3:]))
+    if t and d[1:3] == l[1:3]:
+        v = f"var(--phone-{t})"
+        a = alpha(d)
+        return v if a == 255 else f"color-mix(in srgb, {v} {round(a / 2.55)}%, transparent)"
+    if d == l:
+        return css_hex(d)
+    return f"light-dark({css_hex(l)}, {css_hex(d)})"
+
+
+def vis(c):
+    return bool(c) and alpha(c[0] if isinstance(c, tuple) else c) > 0
+
+
+COLOR_KEYS = {"bg", "c", "color", "cursor"}
+
+
+def pair(a, b):
+    """Both themes in one tree: every color becomes (dark, light)."""
+    if isinstance(a, dict):
+        o = {}
+        for k, v in a.items():
+            w = b.get(k) if isinstance(b, dict) else None
+            if k in COLOR_KEYS and isinstance(v, str) and v.startswith("#"):
+                o[k] = (v, w if isinstance(w, str) else v)
+            else:
+                o[k] = pair(v, w)
+        return o
+    if isinstance(a, list):
+        if not isinstance(b, list) or len(b) != len(a):
+            if a and isinstance(a[0], (dict,)):
+                notes.add("themes differ in shape")
+            b = [None] * len(a)
+        return [pair(x, y) for x, y in zip(a, b)]
+    return a
+
+
+class Node:
+    def __init__(s, kind, r, **k):
+        s.kind = kind
+        s.r = list(r)
+        s.kids = []
+        s.css = {}
+        s.tag = None
+        s.label = None
+        s.grow = None
+        s.gax = None
+        s.dir = None
+        s.scroll = False
+        s.main = None
+        s.cross = None
+        s.__dict__.update(k)
+
+    x = property(lambda s: s.r[0])
+    y = property(lambda s: s.r[1])
+    w = property(lambda s: s.r[2])
+    h = property(lambda s: s.r[3])
+    X = property(lambda s: s.r[0] + s.r[2])
+    Y = property(lambda s: s.r[1] + s.r[3])
+
+    @property
+    def painted(s):
+        return bool(s.css)
+
+
+def same(a, b, t=0.6):
+    return all(abs(p - q) < t for p, q in zip(a, b))
+
+
+def hull(ks):
+    x = min(k.x for k in ks)
+    y = min(k.y for k in ks)
+    return [x, y, max(k.X for k in ks) - x, max(k.Y for k in ks) - y]
+
+
+def radius(n):
+    if n.get("round"):
+        return "50%" if n["round"] == "circle" else "999px"
+    r = n.get("radius")
+    if not r or not any(r):
+        return None
+    return px(r[0]) if len(set(r)) == 1 else " ".join(px(v) for v in r)
+
+
+def look(n):
+    c = {}
+    if vis(n.get("bg")):
+        c["background"] = color(n["bg"])
+    if n.get("gradient"):
+        notes.add("gradient")
+    if n.get("image"):
+        notes.add("image in box")
+    s = n.get("side")
+    if s and vis(s["c"]):
+        c["border"] = f"{px(max(s['w'], 0.5))} solid {color(s['c'])}"
+    b = n.get("border")
+    if b:
+        ss = [x if x and vis(x["c"]) else None for x in b]
+        if all(ss) and all(x == ss[0] for x in ss):
+            c["border"] = f"{px(max(ss[0]['w'], 0.5))} solid {color(ss[0]['c'])}"
+        else:
+            for x, nm in zip(ss, ("top", "right", "bottom", "left")):
+                if x:
+                    c["border-" + nm] = f"{px(max(x['w'], 0.5))} solid {color(x['c'])}"
+    if n.get("shadow"):
+        c["box-shadow"] = ", ".join(
+            f"{px(a)} {px(b)} {px(bl)} {px(sp)} {css_hex(col if isinstance(col, str) else col[0])}"
+            for col, a, b, bl, sp in n["shadow"]
+        )
+    elif (n.get("elev") or 0) > 1.5:
+        c["box-shadow"] = "0 2px 8px rgba(0, 0, 0, 0.2)"
+    if c and radius(n):
+        c["border-radius"] = radius(n)
+    return c
+
+
+BUTTONS = {"IconButton", "TextButton", "FilledButton", "OutlinedButton", "ListTile"}
+
+
+def choice(b):
+    """The bar of choices: equal cells, the chosen one raised."""
+    ts = [k for k in b.kids if k.kind == "text"] + [
+        q for k in b.kids if k.kind != "text" for q in k.kids if q.kind == "text"
+    ]
+    ts.sort(key=lambda k: k.x)
+    if len(ts) < 2 or sum((t.spans[0].get("w") or 0) >= 600 for t in ts) != 1:
+        return
+    x, y, w, h = b.r
+    cw = (w - 6) / len(ts)
+    b.kids = []
+    b.css["padding"] = "2px 3px"
+    b.choice = True
+    for i, t in enumerate(ts):
+        cell = Node("box", [x + 3 + i * cw, y + 2, cw, h - 4])
+        cell.kids = [t]
+        cell.cell = True
+        cell.css = {"border-radius": "7px"}
+        if (t.spans[0].get("w") or 0) >= 600:
+            cell.css["background"] = "light-dark(var(--phone-surface), var(--phone-outline-variant))"
+        b.kids.append(cell)
+
+
+def simplify(n, st):
+    """The parts of a node that show."""
+    t = n["t"]
+    kids = []
+    for k in n["k"]:
+        kids += simplify(k, st)
+    g = n.get("grow")
+    r = n.get("r")
+
+    def out(ks):
+        if g and len(ks) == 1 and not ks[0].grow:
+            ks[0].grow = g
+            ks[0].gax = n.get("gax")
+        return ks
+
+    if t == "name":
+        nm = n["n"]
+        if nm == "Tooltip":
+            for k in kids[:1]:
+                k.label = k.label or n.get("tip")
+            return out(kids)
+        if nm == "EditableText" or "EditableText" in nm:
+            for e in st["edits"]:
+                if same(e.r, r, 3) and not getattr(e, "field", None):
+                    e.field = n
+            return out(kids)
+        if nm in ("TextField",):
+            box = [k for k in kids if k.kind == "box" and not k.kids and k.w > 40]
+            rest = [k for k in kids if k not in box]
+            if box:
+                b = box[-1]
+                b.kids = rest
+                b.tag = "field"
+                return out([b])
+            return out(kids)
+        if nm == "MattyMark":
+            return out([Node("mark", r)])
+        if nm in ("Switch",) or nm == "CupertinoSwitch":
+            return out(kids)
+        if nm == "Checkbox":
+            return out([Node("check", r, on=n.get("on"))])
+        if nm == "CircularProgressIndicator":
+            return out([Node("spin", r)])
+        if nm in BUTTONS and kids:
+            lab = None
+
+            def find(k):
+                nonlocal lab
+                lab = lab or k.label
+                for q in k.kids:
+                    find(q)
+
+            for k in kids:
+                find(k)
+            if len(kids) == 1 and same(kids[0].r, r) and kids[0].kind in ("box", "group") and not kids[0].tag:
+                b = kids[0]
+            else:
+                b = Node("group", r)
+                b.kids = kids
+                b.cross = "center" if nm == "ListTile" else None
+            b.tag = "button"
+            b.label = lab
+            b.kindof = nm
+            return out([b])
+        return out(kids)
+    if t == "text":
+        sp = [s for s in n["spans"]]
+        fam = (sp[0].get("f") or "") if sp else ""
+        if len(sp) == 1 and "Lucide" in fam and len(sp[0]["x"]) == 1:
+            return out([Node("icon", r, code=ord(sp[0]["x"]), c=sp[0]["c"])])
+        if (
+            len(sp) == 1
+            and len(sp[0].get("x", "")) == 1
+            and 0xE000 <= ord(sp[0]["x"]) <= 0xF8FF
+            or (len(sp) == 1 and len(sp[0].get("x", "")) == 1 and ord(sp[0]["x"]) > 0xF0000)
+        ):
+            if "MaterialIcons" in fam and r[0] < 30 and r[1] < 100:
+                return out([Node("icon", r, code=57778, c=sp[0]["c"])])
+            notes.add("icon font " + fam)
+        o = Node("text", r, spans=sp, n=n)
+        if n["lines"] <= 1 and not n["cut"] and n.get("nat") and n["nat"] < r[2] - 1:
+            d = r[2] - n["nat"]
+            o.r = [
+                r[0] + (d / 2 if n["align"] == "center" else d if n["align"] in ("end", "right") else 0),
+                r[1],
+                n["nat"],
+                r[3],
+            ]
+        o.kids = kids
+        return out([o])
+    if t == "edit":
+        o = Node("edit", r, n=n, spans=n["spans"])
+        st["edits"].append(o)
+        return out([o] if n["spans"] else [])
+    if t == "img":
+        key = n["src"]
+        o = Node("img", r, src=key, fit=n.get("fit"), tint=n.get("tint"))
+        return out([o])
+    if t == "paint":
+        p = n["painter"]
+        if p in ("_ShapeBorderPainter", "_InputBorderPainter"):
+            c = look(n)
+            if p == "_InputBorderPainter":
+                o = Node("box", r)
+                o.css = c
+                return out([o]) + kids if c else kids
+            if c and n.get("side"):
+                if len(kids) == 1 and same(kids[0].r, r) and kids[0].kind == "box":
+                    kids[0].css.update({k: v for k, v in c.items() if k != "background"})
+                    return out(kids)
+                o = Node("box", r)
+                o.css = {k: v for k, v in c.items() if k != "background"}
+                o.kids = kids
+                return out([o])
+            return out(kids)
+        if kids:
+            if not p.startswith("ScrollbarPainter"):
+                notes.add("painter around " + p)
+            return out(kids)
+        if p == "_MarkPainter":
+            return out([Node("mark", r)])
+        if p == "_SwitchPainter":
+            return out(
+                [
+                    Node(
+                        "switch",
+                        [r[0] + (r[2] - 51) / 2, r[1] + (r[3] - 31) / 2, 51, 31],
+                        on=float(n.get("value") or 0) > 0.5,
+                    )
+                ]
+            )
+        notes.add("painter " + p)
+        return out([Node("paint", r, painter=p, n=n)])
+    if t == "other":
+        notes.add("other " + n["kind"])
+        return out(kids)
+    if t == "fade":
+        for k in kids:
+            k.css["opacity"] = str(round(n["o"], 2))
+        return out(kids)
+    if t in ("box", "ink", "clip"):
+        c = look(n) if t != "clip" else {}
+        if t == "clip":
+            rd = radius(n)
+            if n.get("scroll"):
+                o = Node("box", r, scroll=True)
+                o.kids = kids
+                return out([o])
+            if rd:
+                if len(kids) == 1 and same(kids[0].r, r) and kids[0].kind != "group":
+                    q = kids[0]
+                    while q:
+                        q.css["border-radius"] = rd
+                        q = (
+                            q.kids[0]
+                            if len(q.kids) == 1 and same(q.kids[0].r, r) and q.kids[0].kind in ("box", "img")
+                            else None
+                        )
+                    return out(kids)
+                o = Node("box", r)
+                o.kids = kids
+                o.css = {"border-radius": rd, "overflow": "hidden"}
+                return out([o])
+            return out(kids)
+        if n.get("shape"):
+            notes.add("shape " + n["shape"][:40])
+        if not c or not kids and min(r[2], r[3]) < 0.05:
+            return out(kids)
+        # A surface drawn again on the same surface adds nothing.
+        if (
+            len(kids) == 1
+            and kids[0].kind == "box"
+            and same(kids[0].r, r)
+            and not kids[0].scroll
+            and not kids[0].tag
+        ):
+            for k, v in c.items():
+                kids[0].css.setdefault(k, v)
+            return out(kids)
+        o = Node("box", r)
+        o.css = c
+        o.kids = kids
+        o.full = False
+        if abs(r[3] - 32) < 1 and r[2] > 200 and c.get("border-radius") == "9px":
+            choice(o)
+        return out([o])
+    if t in ("flex", "wrap"):
+        if len(kids) < 2:
+            return out(kids)
+        o = Node("group", r, main=n.get("main"), cross=n.get("cross"), wrap=t == "wrap", dir=n.get("dir"))
+        o.kids = kids
+        xs = sorted({round(q.x) for q in kids})
+        ys = sorted({round(q.y) for q in kids})
+        if (
+            len(xs) > 1
+            and len(ys) > 2
+            and len(kids) == len(xs) * len(ys)
+            and all(q.kind == "text" for q in kids)
+        ):
+            cols = [xs[i + 1] - xs[i] for i in range(len(xs) - 1)] + [round(n["k"][len(xs) - 1]["r"][2] + 20)]
+            o = Node("table", [r[0], r[1], sum(cols) + 1, r[3]])
+            o.cells = kids
+            o.cols = cols
+            o.rh = round(ys[1] - ys[0])
+            return out([o])
+        return out([o])
+    return out(kids)
+
+
+def inherit(a, b):
+    if not a.grow:
+        a.grow, a.gax = b.grow, b.gax
+
+
+def squash(k):
+    """How far a date wheel has turned this line of text away."""
+    if k.kind != "text" or k.n.get("lines", 1) > 1 or not k.spans:
+        return 1
+    e = (k.spans[0].get("s") or 16) * (k.spans[0].get("h") or 1.19)
+    return k.h / e if 20 <= (k.spans[0].get("s") or 0) <= 22 else 1
+
+
+def wheels(n):
+    for k in n.kids:
+        wheels(k)
+    if sum(squash(k) < 0.8 for k in n.kids) >= 4:
+        ts = [k for k in n.kids if k.kind == "text" and 20 <= (k.spans[0].get("s") or 0) <= 22]
+        bs = [k for k in n.kids if k.kind == "box" and not k.kids and 30 < k.h < 40]
+        w = Node("wheel", hull(ts + bs))
+        w.r = [w.x, w.y, w.w, w.h]
+        w.kids = []
+        w.ts = ts
+        w.bs = bs
+        n.kids = [k for k in n.kids if k not in ts + bs] + [w]
+
+
+def tidy(n, bg):
+    """Drops surfaces painted on the same color and shrinks bare groups to what is in them."""
+    ks = []
+    for k in n.kids:
+        b = k.css.get("background") if k.kind == "box" else None
+        tidy(k, b or bg)
+        lone = not any(over(q, k) for q in ks)
+        if k.kind == "box" and not k.scroll and not k.tag:
+            if (
+                b == bg
+                and lone
+                and not getattr(k, "cell", False)
+                and set(k.css) <= {"background", "border-radius"}
+            ):
+                del k.css["background"]
+                k.css.pop("border-radius", None)
+            if not k.css and not getattr(k, "cell", False):
+                if not k.kids:
+                    continue
+                if len(k.kids) == 1:
+                    inherit(k.kids[0], k)
+                    ks += k.kids
+                    continue
+                k.kind = "group"
+        if k.kind == "group" and not k.kids:
+            continue
+        if k.kind == "group" and len(k.kids) == 1 and not k.tag:
+            inherit(k.kids[0], k)
+            ks += k.kids
+            continue
+        if k.kind == "group" and not k.tag and not k.css:
+            h = hull(k.kids)
+            fl = split(k)[2]
+            if fl:
+                h = hull([q for q in k.kids if q not in fl])
+            if h[0] >= 0 and h[0] + h[2] > 403 and split(k)[0] == "column":
+                h[2] = 402 - h[0]
+            if k.grow == "tight" and k.gax == "x":
+                h[0], h[2] = k.x, k.w
+            if k.grow == "tight" and k.gax == "y":
+                h[1], h[3] = k.y, k.h
+            k.r = h
+        ks.append(k)
+    n.kids = ks
+
+
+def over(a, b):
+    return min(a.X, b.X) - max(a.x, b.x) > 1 and min(a.Y, b.Y) - max(a.y, b.y) > 1
+
+
+def inside(a, b):
+    return a.x >= b.x - 1 and a.y >= b.y - 1 and a.X <= b.X + 1 and a.Y <= b.Y + 1
+
+
+def cuts(ks, ax):
+    lo, hi = ("x", "X") if ax == "x" else ("y", "Y")
+    out = []
+    end = None
+    for k in sorted(ks, key=lambda k: getattr(k, lo)):
+        if end is None or getattr(k, lo) >= end - 1:
+            out.append([k])
+            end = getattr(k, hi)
+        else:
+            out[-1].append(k)
+            end = max(end, getattr(k, hi))
+    return out
+
+
+def grp(ks):
+    if len(ks) == 1:
+        return ks[0]
+    g = Node("group", hull(ks))
+    g.kids = ks
+    if any(k.grow or k.scroll for k in ks):
+        g.grow = "loose"
+    mark(g)
+    return g
+
+
+def hasscroll(n):
+    return n.scroll or any(hasscroll(k) for k in n.kids)
+
+
+def split(n):
+    """What sits in the flow, which way it runs, and what floats over it."""
+    ks = [k for k in n.kids if k.w > 0 and k.h > 0 or k.kids]
+    if n.scroll or n.kind == "box":
+        ks = [k for k in ks if k.X > n.x + 0.5 and k.x < n.X - 0.5 and k.Y > n.y + 0.5 and k.y < n.Y - 0.5]
+    flow = []
+    fl = []
+    for k in ks:
+        hit = [f for f in flow if over(f, k)]
+        if hit:
+            # a bare backdrop takes in what is drawn on it
+            if len(hit) == 1 and hit[0].kind == "box" and not hit[0].kids and inside(k, hit[0]):
+                (k in hit[0].kids) or hit[0].kids.append(k)
+                continue
+            if (
+                len(hit) == 1
+                and hit[0].kind == "box"
+                and hit[0].kids
+                and inside(k, hit[0])
+                and hit[0].w * hit[0].h < 330000
+                and getattr(hit[0], "took", False)
+            ):
+                (k in hit[0].kids) or hit[0].kids.append(k)
+                continue
+            fl.append(k)
+        else:
+            flow.append(k)
+    for f in flow:
+        if f.kind == "box" and f.kids:
+            f.took = True
+    if len(flow) < 2:
+        return "column", flow, fl
+    xs = cuts(flow, "x")
+    ys = cuts(flow, "y")
+    if len(xs) == len(flow) and (len(ys) == 1 or len(ys) < len(flow)):
+        return "row", [a[0] for a in xs], fl
+    if len(ys) == len(flow):
+        return "column", [a[0] for a in ys], fl
+    if len(ys) > 1:
+        return "column", [grp(a) for a in ys], fl
+    if len(xs) > 1:
+        return "row", [grp(a) for a in xs], fl
+    return "column", flow[:1], fl + flow[1:]
+
+
+def css_text(d):
+    return "; ".join(f"{k}: {v}" for k, v in d.items() if v is not None)
+
+
+def escape(s):
+    return html.escape(s, False)
+
+
+MONO = re.compile("mono|menlo|courier", re.I)
+
+
+def mono(s):
+    return "mono" if MONO.search(s.get("f") or "") else ""
+
+
+def space(s):
+    """The letter spacing a browser needs for the width the app gives this style."""
+    k = (s.get("s") or 16, s.get("w") or 400, round(s.get("l") or 0, 2), mono(s))
+    if k[3]:
+        return k[2]
+    if k in SPACING:
+        return SPACING[k] if abs(SPACING[k]) > 0.02 else 0
+    return 0 if own(s) or k[3] else k[2]
+
+
+# What a browser gives an emoji to stand on, by size; under 24 it draws it larger than asked, and the app does not.
+EMOJI_WIDTH = {
+    10: 13,
+    11: 14,
+    12: 15,
+    13: 16,
+    14: 18,
+    15: 19,
+    16: 20,
+    17: 21,
+    18: 21,
+    19: 22,
+    20: 22,
+    21: 23,
+    22: 23,
+    23: 24,
+}
+
+
+def emoji_width(z):
+    return EMOJI_WIDTH.get(round(z), z)
+
+
+def emoji_size(v):
+    return next((z for z in range(8, 41) if emoji_width(z) >= v - 0.6), v) if v < 24 else v
+
+
+def own(s):
+    l = s.get("l") or 0
+    return any(abs(l - v) < 0.011 for v in (-0.6, -0.43, -0.31, -0.23, -0.15, -0.08, -0.24))
+
+
+def font(s, base=None):
+    o = {}
+    z = s.get("s")
+    e = bool(s.get("x")) and bool(EMOJI.match(s["x"]))
+    if e and z:
+        v = emoji_size(z * s.get("fit", 1))
+        o["font-size"] = px(v)
+        if base is not None and s is not base:
+            gap = emoji_width(z) + (s.get("l") or 0) - emoji_width(v)
+            if gap > 0.9:
+                o["letter-spacing"] = px(gap)
+    elif z and z != (base or {}).get("s"):
+        o["font-size"] = px(z)
+    if (s.get("w") or 400) != ((base or {}).get("w") or 400):
+        o["font-weight"] = str(s.get("w") or 400)
+    # The app sets the iPhone's own spacing by hand; a browser adds it by itself.
+    if not e:
+        l = space(s)
+        bl = space(base) if base else 0
+        if abs(l - bl) > 0.01:
+            o["letter-spacing"] = f"{round(l, 2)}px"
+    if s.get("i"):
+        o["font-style"] = "italic"
+    if mono(s) and not (base and mono(base)):
+        o["font-family"] = "Menlo, ui-monospace, monospace"
+    if base and mono(base) and not mono(s) and not e:
+        o["font-family"] = "var(--font-phone)"
+    if s.get("c") and s["c"] != (base or {}).get("c"):
+        o["color"] = color(s["c"])
+    if vis(s.get("bg")):
+        o["background"] = color(s["bg"])
+    if s.get("d"):
+        o["text-decoration"] = "line-through" if "lineThrough" in s["d"] else "underline"
+    return o
+
+
+EMOJI = re.compile("^(?=.*[^ ])[\u2190-\u3300\U0001f000-\U0001faff\ufe0f\u200d ]+$")
+EMOJI_RUN = re.compile("([🀀-🫿☀-➿⬀-⯿⌚-⏿][🏻-🏿️‍☀-➿🀀-🫿]*)")
+
+
+def split_emoji(s):
+    if not s.get("x") or EMOJI.match(s["x"]) or "Lucide" in (s.get("f") or ""):
+        return [s]
+    return [{**s, "x": p} for p in EMOJI_RUN.split(s["x"]) if p]
+
+
+def text(k, wide):
+    sp = [q for s in k.spans if "x" in s or s.get("widget") for q in split_emoji(s)]
+    real = [s for s in sp if s.get("x") and not EMOJI.match(s["x"])] or [s for s in sp if s.get("x")]
+    if not real:
+        return "", {}
+    if len(sp) == 1 and k.n.get("nat") and k.r[2] < k.n["nat"] * 0.95:
+        sp[0] = {**sp[0], "fit": k.r[2] / k.n["nat"]}
+        real = [sp[0]]
+    plain = [s for s in real if not vis(s.get("bg")) and not mono(s)] or real
+    base = max(plain, key=lambda s: len(s["x"]))
+    css = font(base)
+    if not css.get("font-size"):
+        css["font-size"] = "16px"
+    if css.get("color") == "var(--phone-on-surface)":
+        del css["color"]
+    lh = (base.get("s") or 16) * (base.get("h") or 0) or k.h / max(1, k.n.get("lines") or 1)
+    rows = max(1, round(k.h / lh))
+    lh = k.h / rows
+    css["line-height"] = px(lh)
+    body = ""
+    wid = iter(k.kids)
+    for s in sp:
+        if s.get("widget"):
+            w = next(wid, None)
+            if w:
+                h, c = emit(w, None)
+                body += wrap(
+                    w,
+                    h,
+                    {
+                        **c,
+                        "display": "inline-flex" if c.get("display") == "flex" else "inline-block",
+                        "vertical-align": "middle",
+                    },
+                )
+            continue
+        f = font(s, base) if s is not base else {}
+        if s is not base and EMOJI.match(s["x"]):
+            f["line-height"] = "0"
+        t = escape(s["x"]).replace("\n", "<br>")
+        body += f'<span style="{css_text(f)}">{t}</span>' if f else t
+    nl = "\n" in "".join(s.get("x", "") for s in sp)
+    if k.n.get("cut") and rows == 1:
+        css.update({"white-space": "nowrap", "overflow": "hidden", "text-overflow": "ellipsis"})
+    elif k.n.get("cut"):
+        css.update(
+            {
+                "display": "-webkit-box",
+                "-webkit-line-clamp": str(rows),
+                "-webkit-box-orient": "vertical",
+                "overflow": "hidden",
+            }
+        )
+    elif rows == 1:
+        css["white-space"] = "nowrap"
+        if EMOJI.match(base["x"]):
+            css.update({"width": px(k.w), "text-align": "center"})
+    whole = "".join(s.get("x", "") for s in sp)
+    if "  " in whole or "\n " in whole:
+        css["white-space"] = (
+            "pre"
+            if css.get("white-space") == "nowrap" or whole.count("\n") + 1 == k.n.get("lines")
+            else "pre-wrap"
+        )
+        body = body.replace("<br>", "\n")
+    elif rows > 1 and nl and whole.count("\n") + 1 == rows and not k.n.get("cut"):
+        css["white-space"] = "nowrap"
+    if k.n.get("align") in ("center",) and rows > 1:
+        css["text-align"] = "center"
+    if k.n.get("align") in ("end", "right") and rows > 1:
+        css["text-align"] = "right"
+    return body, css
+
+
+def wide(n):
+    return max([q.X for q in n.kids if q.kind == "text"] + [wide(q) for q in n.kids], default=0)
+
+
+def emit(k, par):
+    """(inside, css) of one node; its place in the parent is added by arrange."""
+    c = {}
+    if k.kind == "icon":
+        nm, inner = ICONS.get(k.code) or missing_icon(k.code)
+        if inner == OLD_NAME:
+            notes.add(f"drawing of the icon {nm}")
+        if nm == "?":
+            notes.add(f"unknown icon {k.code}")
+        return inner, {"color": color(k.c), "flex": "none"}
+    if k.kind == "text":
+        b, c = text(k, True)
+        c.update({a: v for a, v in k.css.items()})
+        return b, c
+    if k.kind == "edit":
+        if not k.spans:
+            return "", {}
+        k.n.setdefault("lines", 0)
+        b, c = text(k, True)
+        return b, c
+    if k.kind == "wheel":
+        o = ""
+        b = hull(k.bs) if k.bs else None
+        if b:
+            o += f'<div style="position: absolute; left: {px(b[0] - k.x)}; top: {px(b[1] - k.y)}; width: {px(b[2])}; height: {px(b[3])}; border-radius: 8px; background: {k.bs[0].css.get("background")}"></div>'
+        for t in k.ts:
+            s = squash(t)
+            mid = t.y + t.h / 2
+            on = b and b[1] < mid < b[1] + b[3]
+            z = t.spans[0].get("s") or 21
+            c = color(t.spans[0]["c"])
+            st = {
+                "position": "absolute",
+                "left": px(t.x - k.x),
+                "width": px(t.w),
+                "top": px(mid - k.y - 14),
+                "line-height": "28px",
+                "text-align": "center",
+                "font-size": px(z * (1.08 if on else 1)),
+                "white-space": "nowrap",
+            }
+            if c != "var(--phone-on-surface)":
+                st["color"] = c
+            if not on:
+                st["opacity"] = str(round(max(0.15, 0.5 * min(1, s)), 2))
+                st["transform"] = f"scaleY({round(min(1, s), 2)})"
+            o += f'<div style="{css_text(st)}">{escape(t.spans[0]["x"])}</div>'
+        return o, {"position": "relative", "width": px(k.w), "height": px(k.h), "flex": "none"}
+    if k.kind == "mark":
+        return (
+            '<path d="M0 44V22a22 22 0 0 1 44 0v22z" fill="light-dark(#3d5afe, #5c76ff)"/><path d="M24 44V22a22 22 0 0 1 44 0v22z" fill="light-dark(#ff4f7b, #ff5c86)"/><path d="M24 44V22a22 22 0 0 1 10-18.300A22 22 0 0 1 44 22v22z" fill="light-dark(#3d1c7a, #ff96ff)"/>',
+            {"flex": "none"},
+        )
+    if k.kind == "table":
+        line = "1px solid var(--phone-outline-variant)"
+        h = ""
+        for q in k.cells:
+            b, tc = text(q, True)
+            h += f'<div style="{css_text({**tc, "padding": "6px 10px", "border-right": line, "border-bottom": line, "box-sizing": "border-box", "height": px(k.rh)})}">{b}</div>'
+        return h, {
+            "display": "grid",
+            "grid-template-columns": " ".join(px(w) for w in k.cols),
+            "border-top": line,
+            "border-left": line,
+            "width": "max-content",
+            "flex": "none",
+        }
+    if k.kind == "img":
+        return "", {
+            "width": px(k.w),
+            "height": px(k.h),
+            "object-fit": k.fit or "fill",
+            "flex": "none",
+            **k.css,
+        }
+    if k.kind == "switch":
+        on = k.on
+        return (
+            '<span style="width: 27px; height: 27px; border-radius: 999px; background: #ffffff; box-shadow: 0 1px 3px rgba(0, 0, 0, 0.25)"></span>',
+            {
+                "width": "51px",
+                "height": "31px",
+                "box-sizing": "border-box",
+                "padding": "2px",
+                "display": "flex",
+                "justify-content": "flex-end" if on else "flex-start",
+                "border-radius": "999px",
+                "background": "light-dark(#34c759, #30d158)" if on else "light-dark(#e9e9ea, #39393d)",
+                "flex": "none",
+                **({"opacity": k.css["opacity"]} if "opacity" in k.css else {}),
+            },
+        )
+    if k.kind in ("check", "spin", "paint"):
+        return "", {"width": px(k.w), "height": px(k.h), "flex": "none", **k.css}
+    c = dict(k.css)
+    if getattr(k, "cell", False):
+        b, tc = text(k.kids[0], True)
+        return f'<div style="{css_text(tc)}">{b}</div>', {
+            **c,
+            "display": "flex",
+            "align-items": "center",
+            "justify-content": "center",
+            "height": px(k.h),
+        }
+    if getattr(k, "choice", False):
+        return "".join(
+            wrap(q, *(lambda h, e: (h, {**e, "flex": "1", "min-width": "0"}))(*emit(q, k))) for q in k.kids
+        ), {**c, "display": "flex", "box-sizing": "border-box", "height": px(k.h)}
+    if k.kind == "box" and k.css.get("background") and not k.tag and wide(k) > k.X + 3:
+        c["overflow"] = "hidden"
+    body = arrange(k, c)
+    if k.tag == "field":
+        c["height"] = px(k.h)
+    return body, c
+
+
+def bw(css, side):
+    v = css.get("border") or css.get("border-" + side)
+    return float(v.split("px")[0]) if v else 0
+
+
+FIX = {"table", "wheel", "mark", "icon", "img", "switch", "check", "spin", "paint"}
+
+
+def spread(k):
+    """A row with things at both ends: it should stretch, not hold a fixed gap."""
+    d, f, _ = split(k)
+    return d == "row" and len(f) > 1 and max(b.x - a.X for a, b in zip(f, f[1:])) > 40
+
+
+def arrange(n, c):
+    d, flow, fl = split(n)
+    L, T, Rr, B = (
+        n.x + bw(n.css, "left"),
+        n.y + bw(n.css, "top"),
+        n.X - bw(n.css, "right"),
+        n.Y - bw(n.css, "bottom"),
+    )
+    parts = []
+    if n.kind == "box" or n.tag:
+        c["box-sizing"] = "border-box"
+    if flow:
+        c["display"] = "flex"
+        if d == "column":
+            c["flex-direction"] = "column"
+        place = [{} for _ in flow]
+        if d == "row":
+            pl = flow[0].x - L
+            pr = Rr - flow[-1].X
+            gaps = [b.x - a.X for a, b in zip(flow, flow[1:])]
+            mid = [k.y + k.h / 2 for k in flow]
+            cy = (T + B) / 2
+            if getattr(n, "cross", None) == "baseline":
+                c["align-items"] = "baseline"
+            elif max(mid) - min(mid) < 0.8:
+                c["align-items"] = "center"
+                if n.kind == "group" and not n.tag:
+                    pass
+                elif abs(mid[0] - cy) < 1.3 and not n.scroll:
+                    c["height"] = px(n.h)
+                else:
+                    c["padding-top"] = px(flow[0].y - T)
+            elif max(k.y for k in flow) - min(k.y for k in flow) < 1:
+                c["align-items"] = "flex-start"
+                if min(k.y for k in flow) - T > 0.4:
+                    c["padding-top"] = px(min(k.y for k in flow) - T)
+                if B - max(k.Y for k in flow) > 0.4 and n.kind == "box":
+                    c["padding-bottom"] = px(B - max(k.Y for k in flow))
+            elif max(k.Y for k in flow) - min(k.Y for k in flow) < 1:
+                c["align-items"] = "flex-end"
+                if min(k.y for k in flow) - T > 0.4:
+                    c["padding-top"] = px(min(k.y for k in flow) - T)
+                if B - max(k.Y for k in flow) > 0.4:
+                    c["padding-bottom"] = px(B - max(k.Y for k in flow))
+            else:
+                c["align-items"] = "flex-start"
+                for k, p in zip(flow, place):
+                    if k.y - T > 0.4:
+                        p["margin-top"] = px(k.y - T)
+                if n.kind == "box" and B - max(k.Y for k in flow) > 0.4:
+                    c["padding-bottom"] = px(B - max(k.Y for k in flow))
+            full = [i for i, k in enumerate(flow) if k.kind == "edit"] or [
+                i
+                for i, k in enumerate(flow)
+                if (k.grow == "tight" and k.gax == "x" and k.kind not in FIX)
+                or (k.kind == "text" and (k.n.get("cut") and n.fill or k.h > 30 and k.n.get("lines", 1) > 1))
+                or k.tag == "field"
+                or hasscroll(k)
+            ]
+            if not full:
+                w = [
+                    i for i, k in enumerate(flow) if k.grow == "loose" and k.gax != "y" and k.kind == "group"
+                ]
+                full = w if w and n.fill else []
+            if not full and n.fill and len(flow) > 1:
+                full = [i for i, k in enumerate(flow) if many(k)][:1]
+                if (
+                    not full
+                    and getattr(n, "kindof", "") == "ListTile"
+                    and flow[-1].kind not in ("text",)
+                    and Rr - flow[-1].X < 40
+                ):
+                    full = [
+                        max(
+                            (
+                                i
+                                for i, k in enumerate(flow)
+                                if k.kind in ("text", "group") and not hasbutton(k) and not k.tag
+                            ),
+                            key=lambda i: flow[i].w,
+                            default=0,
+                        )
+                    ]
+                    if flow[full[0]].kind in FIX:
+                        full = []
+            if flow[-1].X > min(Rr, 402) + 1:
+                full = []
+            ws = [flow[i].w for i in full]
+            uneven = len(full) > 1 and max(ws) - min(ws) > 2 and all(flow[i].kind == "box" for i in full)
+            for i in full:
+                place[i].update({"flex": f"{round(flow[i].w)}" if uneven else "1", "min-width": "0"})
+            for i, k in enumerate(flow):
+                if i not in full and k.kind == "text" and k.n.get("cut"):
+                    place[i]["width"] = px(k.w)
+            for i, k in enumerate(flow):
+                if i not in full and k.kind not in FIX and not (k.kind == "text"):
+                    place[i]["flex"] = "none"
+            if len(gaps) and max(gaps) > 40 and not full and n.fill:
+                i = gaps.index(max(gaps))
+                place[i + 1]["margin-left"] = "auto"
+                eq = [g for j, g in enumerate(gaps) if j != i]
+            elif full and max([0] + [g for i, g in enumerate(gaps) if i in full]) > 24:
+                eq = [g for i, g in enumerate(gaps) if i not in full] or [0]
+            else:
+                eq = list(gaps)
+            if eq and max(eq) - min(eq) < 1:
+                if eq[0] > 0.4:
+                    c["gap"] = px(eq[0])
+            else:
+                for i, g in enumerate(gaps):
+                    if place[i + 1].get("margin-left") != "auto" and abs(g) > 0.4:
+                        place[i + 1]["margin-left"] = px(g)
+            if n.kind == "box" or n.tag:
+                if pl > 0.4:
+                    c["padding-left"] = px(pl)
+                if pr > 0.4 and (full or "auto" in [p.get("margin-left") for p in place] or not n.fill):
+                    c["padding-right"] = px(pr)
+        else:
+            pt = flow[0].y - T
+            pb = B - flow[-1].Y
+            gaps = [b.y - a.Y for a, b in zip(flow, flow[1:])]
+            deep = [
+                i
+                for i, k in enumerate(flow)
+                if hasscroll(k)
+                or (k.grow == "tight" and k.gax == "y" and n.tallfix and k.kind in ("box", "group"))
+            ]
+            if deep:
+                for i in deep:
+                    place[i].update({"flex": "1", "min-height": "0"})
+            ln = [k.x - L for k in flow]
+            rn = [max(0, Rr - k.X) for k in flow]
+            wideish = [
+                k.kind == "text"
+                and (k.n.get("cut") or k.n.get("lines", 1) > 1)
+                or k.kind == "group"
+                and not k.fit_
+                or k.kind == "box"
+                and not k.fit_
+                and (many(k) or not k.css or not k.kids)
+                for k in flow
+            ]
+            centred = [abs(a - b) < 1.6 for a, b in zip(ln, rn)]
+            pl = min(ln)
+            pr = min(rn)
+            single = len(flow) == 1
+            if (
+                single
+                and (flow[0].fit_ or not flow[0].kids and flow[0].kind == "box")
+                and centred[0]
+                and abs(pt - pb) < 1.6
+                and pl > 0.4
+                and (flow[0].kind in FIX or flow[0].kind == "text" or flow[0].kind in ("group", "box"))
+                and (n.kind == "box" or n.tag)
+                and flow[0].kind != "edit"
+            ):
+                c["align-items"] = "center"
+                c["justify-content"] = "center"
+                if n.w <= 130 or not n.fill:
+                    c["width"] = px(n.w)
+                if n.w > 130 and not n.fill:
+                    c["width"] = px(n.w)
+                c["height"] = px(n.h)
+                gaps = []
+                pt = pb = 0
+            else:
+                stretch = [
+                    abs(a - pl) < 1 and (abs(b - pr) < 1 or w) and not k.fit_
+                    for a, b, w, k in zip(ln, rn, wideish, flow)
+                ]
+                if (
+                    not any(stretch)
+                    and all(centred)
+                    and pl > 0.4
+                    and not any(k.kind == "text" and k.n.get("lines", 1) > 1 for k in flow)
+                ):
+                    c["align-items"] = "center"
+                    if (n.kind == "box" or n.tag) and not n.fill:
+                        c["padding-left"] = c["padding-right"] = px(pl)
+                else:
+                    if n.kind == "box" or n.tag:
+                        if pl > 0.4:
+                            c["padding-left"] = px(pl)
+                        if pr > 0.4:
+                            c["padding-right"] = px(pr if any(stretch) or pr < 30 else pl)
+                    for i, k in enumerate(flow):
+                        if stretch[i] and k.kind not in FIX and not k.fit_:
+                            continue
+                        if k.kind == "text" and abs(ln[i] - pl) < 1:
+                            if k.fit_:
+                                pass
+                            continue
+                        if k.kind == "text" and centred[i] and ln[i] > 1 and k.n.get("lines", 1) > 1:
+                            place[i].update(
+                                {
+                                    "margin-left": px(ln[i] - (pl if n.kind == "box" or n.tag else 0)),
+                                    "margin-right": px(rn[i] - (pr if n.kind == "box" or n.tag else 0)),
+                                }
+                            )
+                            continue
+                        if k.kind in ("group", "box") and spread(k):
+                            if ln[i] - pl > 0.4:
+                                place[i]["margin-left"] = px(ln[i] - pl)
+                            r = rn[i] - (pr if n.kind == "box" or n.tag else 0)
+                            if r > 0.4:
+                                place[i]["margin-right"] = px(r)
+                            k.fit_ = False
+                            continue
+                        if (
+                            k.kind in ("group", "box")
+                            and not k.fit_
+                            and k.kids
+                            and ln[i] - pl > 1
+                            and k.w > 0.5 * n.w
+                        ):
+                            place[i]["margin-left"] = px(ln[i] - pl)
+                            r = rn[i] - (pr if n.kind == "box" or n.tag else 0)
+                            if r > 0.4:
+                                place[i]["margin-right"] = px(r)
+                            continue
+                        if centred[i] and ln[i] - pl > 1:
+                            place[i]["align-self"] = "center"
+                        elif rn[i] - pr < 1 and ln[i] - pl > 8:
+                            place[i]["align-self"] = "flex-end"
+                        else:
+                            place[i]["align-self"] = "flex-start"
+                            if ln[i] - pl > 0.4:
+                                place[i]["margin-left"] = px(ln[i] - pl)
+                if n.scroll or n.css.get("overflow") == "hidden":
+                    for p in place:
+                        p.setdefault("flex", "none")
+                if n.scroll or pt < -0.4:
+                    if abs(pt) > 0.4:
+                        place[0]["margin-top"] = px(pt)
+                elif pt > 0.4 and (n.kind == "box" or n.tag or fl or n.grow == "tight" and n.gax == "y"):
+                    c["padding-top"] = px(pt)
+                if not deep and (n.kind == "box" or n.tag) and not n.scroll and pb > 0.4 and not n.tallfix:
+                    c["padding-bottom"] = px(pb)
+                elif deep and pb > 0.4 and n.kind == "box":
+                    c["padding-bottom"] = px(pb)
+            if gaps and max(gaps) - min(gaps) < 1:
+                if gaps[0] > 0.4:
+                    c["gap"] = px(gaps[0])
+                elif gaps[0] < -0.4:
+                    for i, g in enumerate(gaps):
+                        place[i + 1]["margin-top"] = px(g)
+            else:
+                for i, g in enumerate(gaps):
+                    if abs(g) > 0.4:
+                        place[i + 1]["margin-top"] = px(g)
+        for k, p in zip(flow, place):
+            k.fill = (d == "column" and "align-self" not in p and c.get("align-items") != "center") or (
+                d == "row" and p.get("flex") == "1"
+            )
+            k.tallfix = p.get("flex") == "1" and d == "column"
+            if k.scroll:
+                p["overflow"] = "hidden"
+                if "flex" not in p:
+                    p["height"] = px(k.h)
+            h, e = emit(k, n)
+            if k.kind == "box" and not k.kids:
+                if p.get("flex") != "1" and not k.fill:
+                    e["width"] = px(k.w)
+                bt = [s for s in ("border-top", "border-bottom") if s in e]
+                if k.h <= 1.5 and bt and "background" not in e:
+                    e = {
+                        "height": px(k.h),
+                        "background": e[bt[0]].split("solid ")[1],
+                        **{a: b for a, b in p.items() if a == "width"},
+                        **({"width": px(k.w)} if p.get("flex") != "1" and not k.fill else {}),
+                    }
+                else:
+                    e["height"] = px(k.h)
+            if (
+                d == "row"
+                and k.kind == "group"
+                and c.get("align-items") == "center"
+                and k.grow == "tight"
+                and k.w > 0
+            ):
+                pass
+            if p.get("margin-top") and "margin-top" in e:
+                pass
+            parts.append(wrap(k, h, {**e, **p}))
+    if n.scroll or n.kind == "box" and not flow and not fl:
+        pass
+    for k in fl:
+        c["position"] = "relative"
+        k.fill = False
+        k.tallfix = False
+        full = k.kind in ("box", "group")
+        h, e = emit(k, n)
+        p = {"position": "absolute"}
+        if full and abs(k.x - L) < 1 and abs(k.X - Rr) < 1 and abs(k.y - T) < 1 and abs(k.Y - B) < 1:
+            p["inset"] = "0"
+        elif full and abs(k.x - L) < 1 and abs(k.X - Rr) < 1 and k.w > 200:
+            p.update({"left": "0", "right": "0"})
+            p.update({"bottom": "0", "height": px(k.h)} if abs(k.Y - B) < 1 else {"top": px(k.y - T)})
+            if not k.kids:
+                p["height"] = px(k.h)
+        else:
+            p.update({"left": px(k.x - L), "top": px(k.y - T)})
+            if k.kind == "box" and not k.kids or k.kind in ("box", "group") and (k.w > 120):
+                p.setdefault("width", px(k.w))
+            if k.kind == "box" and not k.kids:
+                p["height"] = px(k.h)
+        parts.append(wrap(k, h, {**e, **p}))
+    return "".join(parts)
+
+
+RESET = {
+    "border": "0",
+    "background": "none",
+    "padding": "0",
+    "margin": "0",
+    "font-family": "inherit",
+    "color": "inherit",
+    "text-align": "inherit",
+}
+
+
+def hasbutton(n):
+    return any(k.tag == "button" or hasbutton(k) for k in n.kids)
+
+
+def many(n):
+    """Words that fill their line and go on to the next, or are cut."""
+    return (
+        n.kind == "text"
+        and n.w > 90
+        and (n.n.get("cut") or n.n.get("lines", 1) > 1 and n.n.get("nat", 0) > n.w + 1)
+        or any(many(k) for k in n.kids)
+    )
+
+
+def wrap(k, h, c):
+    if k.kind == "icon":
+        c = {a: b for a, b in c.items() if b}
+        return f'<svg width="{n1(k.w)}" height="{n1(k.h)}" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true" data-icon="{ICONS.get(k.code, ("?",))[0]}" style="{css_text(c)}">{h}</svg>'
+    if k.kind == "mark":
+        return f'<svg width="{n1(k.w)}" height="{n1(k.h)}" viewBox="0 0 68 44" role="img" aria-label="Matty" style="{css_text(c)}">{h}</svg>'
+    if k.kind == "img":
+        return f'<img src="pictures/{k.src}.png" alt="" style="{css_text(c)}">'
+    if k.tag == "button" and not hasbutton(k):
+        r = dict(RESET)
+        for a in list(r):
+            if a in c or a == "padding" and any(x.startswith("padding") for x in c):
+                r.pop(a)
+            if a == "background" and "background" in c:
+                r.pop(a, None)
+        if "border-radius" in c and not any(x in c for x in ("background", "border")):
+            c.pop("border-radius")
+        al = f' aria-label="{html.escape(k.label, True)}"' if k.label and k.kindof == "IconButton" else ""
+        if any(x.startswith("padding") for x in c):
+            r = {"padding": "0", **r}
+        return f'<button type="button"{al} style="{css_text({**r, **c})}">{h}</button>'
+    if k.kind == "edit" and not h:
+        return ""
+    return f'<div style="{css_text(c)}">{h}</div>'
+
+
+def mark(n):
+    """fit_: as wide as what is in it, rather than as wide as there is room."""
+    for k in n.kids:
+        mark(k)
+    n.fill = False
+    n.tallfix = False
+    n.fit_ = (
+        n.kind in FIX
+        or (n.kind == "text" and not n.n.get("cut") and n.n.get("lines", 1) <= 1)
+        or (
+            n.kind in ("box", "group")
+            and bool(n.kids)
+            and n.w < 200
+            and all(k.fit_ for k in n.kids)
+            and not n.scroll
+        )
+    )
+
+
+def status(color):
+    return f"""<div style="position: absolute; left: 0; right: 0; top: 0; height: 54px{color}" aria-hidden="true"><div style="position: absolute; left: 62px; top: 22px; font-size: 17px; line-height: 21px; font-weight: 600">9:41</div><svg width="86" height="14" viewBox="0 0 86 14" fill="currentColor" style="position: absolute; left: 277px; top: 25px"><rect x="0" y="8" width="3.4" height="6" rx="1"/><rect x="5.7" y="6" width="3.4" height="8" rx="1"/><rect x="11.4" y="3" width="3.4" height="11" rx="1"/><rect x="17.1" y="0" width="3.4" height="14" rx="1"/><g fill="none" stroke="currentColor" stroke-width="2.6"><path d="M29.8 5.2a12.4 12.4 0 0 1 17.6 0"/><path d="M33 8.6a8 8 0 0 1 11.2 0"/></g><path d="M38.6 13.6l-2.6-2.7a3.8 3.8 0 0 1 5.2 0z"/><rect x="56.5" y=".5" width="25" height="13" rx="4" fill="none" stroke="currentColor" opacity=".4"/><rect x="58" y="2" width="22" height="10" rx="2.6"/><path d="M83 5v4c1-.3 1.6-1 1.6-2S84 5.300 83 5z" opacity=".5"/></svg></div>"""
+
+
+def convert(title, dark, light, theme):
+    notes.clear()
+    d = pair(dark, light)
+    st = {"edits": []}
+    root = Node("box", [0, 0, 402, 874])
+    root.kids = []
+    for t in d["tree"]:
+        root.kids += simplify(t, st)
+    root.css = {"background": "var(--phone-surface)"}
+    # The screen itself is the first layer; the rest lie over it.
+    f = root.kids[0]
+    if f.kind == "box" and same(f.r, root.r) and not f.scroll:
+        root.kids = f.kids + root.kids[1:]
+        root.css["background"] = f.css.get("background") or root.css["background"]
+    wheels(root)
+    tidy(root, root.css["background"])
+    mark(root)
+    root.fill = True
+    root.tallfix = True
+    c = {}
+    body = arrange(root, c)
+    foc = [e for e in st["edits"] if e.n.get("focus")]
+    extra = status("; color: #ffffff" if root.css["background"] == "#000000" else "")
+    if d["kb"] > 0:
+        e = foc[-1] if foc else None
+        if e and e.n.get("caret"):
+            x, y, w, h = e.n["caret"]
+            extra += f'<div style="position: absolute; left: {px(e.x + x)}; top: {px(e.y + y)}; width: 2px; height: {px(h)}; border-radius: 1px; background: var(--phone-primary)" aria-hidden="true"></div>'
+        extra += board(d["kb"], getattr(e, "field", {}) if e else {}, e.n if e else {})
+    css = {
+        "position": "relative",
+        "width": "402px",
+        "height": "874px",
+        "overflow": "hidden",
+        "background": root.css["background"],
+        "color": "var(--phone-on-surface)",
+        "font-family": "var(--font-phone)",
+        "-webkit-font-smoothing": "antialiased",
+        "color-scheme": "{{theme}}",
+        **{k: v for k, v in c.items() if k != "position" and k != "background"},
+    }
+    return (
+        f'''<!doctype html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<title>{escape(title)}</title>
+<script src="./support.js"></script>
+<link rel="stylesheet" href="ds/matty/tokens.css">
+</head>
+<body>
+<x-dc>
+<helmet>
+<style>
+body{{margin:0}}
+</style>
+</helmet>
+<div data-theme="{{{{theme}}}}" style="{css_text(css)}">
+{body}
+{extra}
+</div>
+</x-dc>
+<script type="text/x-dc" data-dc-script data-props='{{"theme":{{"editor":"enum","options":["dark","light"],"default":"{theme}"}},"$preview":{{"width":402,"height":874}}}}'>
+class Component extends DCLogic {{
+renderVals() {{
+return {{ theme: this.props.theme ?? '{theme}' }};
+}}
+}}
+</script>
+</body>
+</html>
+''',
+        sorted(notes),
+    )
+
+
+def main():
+    parser = argparse.ArgumentParser(description=__doc__, formatter_class=argparse.RawTextHelpFormatter)
+    parser.add_argument("shots", type=Path)
+    parser.add_argument("out", type=Path)
+    parser.add_argument("--tokens", type=Path, required=True)
+    parser.add_argument("--only", nargs="+")
+    options = parser.parse_args()
+    read_tokens(options.tokens)
+    read_icons()
+    (options.out / "pictures").mkdir(parents=True, exist_ok=True)
+    for path in sorted(options.shots.glob("*-dark.json")):
+        name = path.name.removesuffix("-dark.json")
+        if options.only and name not in options.only:
+            continue
+        dark, light = (
+            json.loads((options.shots / f"{name}-{theme}.json").read_text()) for theme in ("dark", "light")
+        )
+        # A picture is named after what is in it, so that screens share one.
+        files = {}
+        for key, data in dark["pics"].items():
+            data = base64.b64decode(data)
+            files[key] = hashlib.sha256(data).hexdigest()[:16]
+            (options.out / "pictures" / f"{files[key]}.png").write_bytes(data)
+        rename(dark["tree"], files)
+        theme = "light" if name.startswith("phone-light-theme-") else "dark"
+        page, unknown = convert(dark["title"], dark, light, theme)
+        (options.out / f"{name}.dc.html").write_text(frost(page))
+        print(name, *(["does not know:", ", ".join(unknown)] if unknown else []))
+
+
+def frost(page):
+    """A dialog is one blurred panel, not a color on each of its parts."""
+    panel, corner = "background: light-dark(#f2f2f2cc, #2d2d2dcc)", "border-radius: 13px; overflow: hidden;"
+    if panel not in page or corner not in page:
+        return page
+    page = re.sub(re.escape(panel) + "(; )?", "", page)
+    return page.replace(corner, f"{corner} backdrop-filter: blur(30px); {panel};")
+
+
+def rename(nodes, files):
+    for node in nodes:
+        if "src" in node:
+            node["src"] = files[node["src"]]
+        rename(node["k"], files)
+
+
+if __name__ == "__main__":
+    main()
