@@ -26,7 +26,10 @@ bool canCopy(String url) => url.startsWith(RegExp('(https?|mailto|tel):', caseSe
 Future<void> showLinkMenu(BuildContext context, String url, {required Disguise? disguise}) {
   final screen = lasting(context);
   final (shown, what) = switch (url.split(':')) {
-    [final kind, final rest] when kind.toLowerCase() == 'mailto' => (rest.split('?').first, 'Email address'),
+    [final kind, final rest] when kind.toLowerCase() == 'mailto' => (
+      rest.split('?').first,
+      'Email address',
+    ),
     [final kind, final rest] when kind.toLowerCase() == 'tel' => (rest, 'Phone number'),
     _ => (url, 'Link'),
   };
