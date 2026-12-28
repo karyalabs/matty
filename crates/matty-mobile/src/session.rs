@@ -1710,7 +1710,6 @@ struct State {
     most_reactions: u64,
     /// The most bytes in a file.
     max_file_size: u64,
-    /// The user may delete what others wrote.
     /// Words marked in one channel's messages, by channel id, and whether they
     /// just changed.
     channel_words: HashMap<String, Vec<String>>,
@@ -4365,10 +4364,17 @@ impl State {
         let [may_edit, may_delete, can_react] = ["edit_post", "delete_post", "add_reaction"]
             .map(|permission| self.may(channel_id, permission));
         let can_pin = !self.is_archived(channel_id);
-        let may_delete_others = self.open.get(channel_id).is_some_and(|(channel, member)| {
-            let names = self.roles.names(&channel.team_id, member.as_deref());
-            self.roles.grants(&names, "delete_others_posts")
-        });
+        let names = match self.open.get(channel_id) {
+            Some((channel, member)) => self.roles.names(&channel.team_id, member.as_deref()),
+            // A thread can be open without its channel. It is one of this
+            // team, or of a conversation, where no team's roles count.
+            None => {
+                let channel = self.channel(channel_id);
+                let shared = channel.is_some_and(|one| matches!(one.kind.as_str(), "O" | "P"));
+                self.roles.names(if shared { &self.team } else { "" }, None)
+            }
+        };
+        let may_delete_others = self.roles.grants(&names, "delete_others_posts");
         let may_move = can_pin && self.may_move_threads(channel_id);
         let mut rows: Vec<PostRow> = Vec::new();
         let may_add = self.about(channel_id).is_some_and(|about| about.can_add);

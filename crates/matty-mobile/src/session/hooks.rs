@@ -13,6 +13,7 @@ use matty_model::integrations::{
 };
 use matty_model::rights::INTEGRATIONS;
 use matty_model::sidebar::SidebarChannel;
+use matty_model::usernames::username_problem;
 use matty_sync::{CommandError, IntegrationChange, Request};
 
 use super::{Session, State, lock};
@@ -184,15 +185,6 @@ fn names(name: &str, description: &str) -> [FormField; 2] {
             )
         },
     ]
-}
-
-/// Whether the server takes `name` as a bot's `@name`.
-fn is_username(name: &str) -> bool {
-    (3..=22).contains(&name.len())
-        && name.starts_with(|c: char| c.is_ascii_lowercase())
-        && name
-            .chars()
-            .all(|c| matches!(c, 'a'..='z' | '0'..='9' | '.' | '-' | '_'))
 }
 
 fn url_problem(url: &str) -> Option<String> {
@@ -502,7 +494,7 @@ impl Draft {
             ],
             Self::Bot(bot) => vec![(
                 "username",
-                (!is_username(&bot.username)).then(|| {
+                username_problem(&bot.username).map(|_| {
                     "Use 3 to 22 lowercase letters, numbers, dots, dashes or underscores, \
                      starting with a letter"
                         .into()

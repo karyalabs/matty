@@ -1231,7 +1231,8 @@ extension PersonSearch on Iterable<PersonRow> {
 
 extension ChannelSearch on Iterable<ChannelRow> {
   /// The same for channels, and for the people direct messages are with.
-  List<ChannelRow> named(String filter) => _byMatch(this, (row) => row.match(filter));
+  List<ChannelRow> named(String filter) =>
+      filter.isEmpty ? toList() : _byMatch(this, (row) => row.match(filter));
 }
 
 extension ChannelMatch on ChannelRow {

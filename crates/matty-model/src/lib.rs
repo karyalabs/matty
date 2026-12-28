@@ -41,3 +41,4 @@ pub mod sidebar;
 pub mod slash;
 pub mod teams;
 pub mod threads;
+pub mod usernames;

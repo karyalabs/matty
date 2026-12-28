@@ -10,6 +10,7 @@ use std::collections::HashMap;
 
 use matty_api::ProfilePatch;
 use matty_api::models::ProfileField;
+use matty_model::usernames::{self, UsernameProblem};
 use serde_json::Value;
 
 use crate::fields::{FocusSoon as _, TextEntity as _, save_on_enter};
@@ -141,25 +142,13 @@ pub const MAX_NAME: usize = 64;
 pub const MAX_NICKNAME: usize = 64;
 pub const MAX_POSITION: usize = 128;
 
-/// Why `username` is not one the server takes, or `None` when it is: 3 to
-/// 22 characters, starting with a letter, then lowercase letters, digits,
-/// `.`, `-` or `_`.
+/// Why `username` is not one the server takes, or `None` when it is.
 pub fn username_problem(username: &str) -> Option<SharedString> {
-    let name = username.trim();
-    let count = name.chars().count();
-    if !(3..=22).contains(&count) {
-        return Some(t!("profile-username-length"));
-    }
-    if !name.starts_with(|c: char| c.is_ascii_lowercase()) {
-        return Some(t!("profile-username-start"));
-    }
-    if !name
-        .chars()
-        .all(|c| c.is_ascii_lowercase() || c.is_ascii_digit() || matches!(c, '.' | '-' | '_'))
-    {
-        return Some(t!("profile-username-characters"));
-    }
-    None
+    Some(match usernames::username_problem(username.trim())? {
+        UsernameProblem::Length => t!("profile-username-length"),
+        UsernameProblem::Start => t!("profile-username-start"),
+        UsernameProblem::Characters => t!("profile-username-characters"),
+    })
 }
 
 /// The user changed custom profile attributes: the new values by field id.
