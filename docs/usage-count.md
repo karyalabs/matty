@@ -39,7 +39,9 @@ them. The Worker adds the flags to that day's totals, so:
 - daily active installs = the day's count;
 - weekly active installs = the week's `week` flags;
 - monthly active installs = the month's `month` flags;
-- new installs = the `new` flags.
+- new installs = the `new` flags;
+- installs counted so far = the `month` flags of the first month
+  (December 2026), then the `new` flags of every day after it.
 
 Fedora counts its installed systems the same way (`countme`).
 

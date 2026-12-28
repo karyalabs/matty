@@ -32,8 +32,8 @@ release on GitHub (`mac`, `mac-zip`, `windows`, `windows-zip`, `deb`, `rpm`, `ap
 By default each GET of `/matty/download/<kind>` adds one to a row in the `DownloadCounter`
 Durable Object (SQLite): day, kind, version, and whether the User-Agent
 looked automated. Nothing else about the request is read or stored.
-`/matty/api/downloads` returns the rows, and `/matty/stats` shows them next to GitHub's
-per-file counters. GitHub's counters alone overstate real use: every file of
+`/matty/api/downloads` returns the rows, and `/matty/stats#downloads` draws them, with
+the sum of GitHub's per-file counters in a line below. GitHub's counters alone overstate real use: every file of
 every release gets about one automated download soon after publishing.
 
 Open /matty/#exclude-me to skip the site counter on this browser. This sets
@@ -57,6 +57,10 @@ returns the rows, and `/matty/stats#web` shows them.
 `/matty/badge/product-hunt-light.svg` and `-dark.svg` are Product Hunt's own
 badge for the launch, fetched by the Worker and kept for five minutes, so the
 vote count stays current and browsers never contact Product Hunt.
+
+`/matty/stats` is one line chart for all three counts. The tiles pick the count,
+and the toggles pick the running total or each day, one line or one per platform
+or version, and the time range (`public/stats.js`).
 
 The 3D blocks on the landing page are shared by the Karya Labs sites and come
 from `karyalabs.dev/stage/1/stage.js` (`karyalabs/karyalabs.dev`, `src/stage/`,

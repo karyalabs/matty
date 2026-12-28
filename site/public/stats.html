@@ -17,88 +17,39 @@
 </div></header>
 <main class="page stats-page"><div class="wrap">
   <h1>Stats</h1>
-  <p class="stats-lede">How many copies of Matty are in use, how often it is opened on the web and how often it is downloaded. None of these counts knows who you are.</p>
-  <nav class="stats-jump" aria-label="On this page">
-    <a href="#usage">Installs in use</a><a href="#web">Matty on the web</a><a href="#site">Downloads from this site</a><a href="#github">Downloads from GitHub</a>
-  </nav>
+  <p class="stats-lede">How Matty is growing. None of these counts knows who you are.</p>
 
-  <section class="stat-section" id="usage" aria-labelledby="usage-h">
-    <header class="stat-head">
-      <h2 id="usage-h">Installs in use</h2>
-      <p>Copies of Matty that counted themselves, once a day. Days are UTC.</p>
-    </header>
-    <p class="stat-status" data-usage-status>Loading…</p>
-    <div class="stat-body" data-usage hidden>
-      <dl class="stats" data-usage-tiles></dl>
-      <p class="stat-note"><b>25 December 2026:</b> we took about 124 of our own test runs out of that day's Linux numbers, which had counted them as installs. What is left is a close estimate. Newer versions of Matty don't count test runs.</p>
-      <div class="stat-grid">
-        <figure class="card wide"><figcaption>Installs used each day <span>last 30 days</span></figcaption><div data-usage-chart></div></figure>
-        <div class="card"><h3>By platform <span>this month</span></h3><div data-usage-platforms></div></div>
-        <div class="card"><h3>By version <span data-usage-version-day></span></h3><div data-usage-versions></div></div>
+  <div class="metrics" role="group" aria-label="What to show">
+    <button type="button" data-metric="usage" aria-pressed="true"><span>Installs</span><b>…</b><small></small></button>
+    <button type="button" data-metric="downloads" aria-pressed="false"><span>Downloads</span><b>…</b><small></small></button>
+    <button type="button" data-metric="web" aria-pressed="false"><span>Web visits</span><b>…</b><small></small></button>
+  </div>
+
+  <section class="chart-card" aria-label="Chart">
+    <p data-status>Loading…</p>
+    <div data-panel hidden>
+      <div class="toggles">
+        <div class="toggle" role="group" aria-label="Total or each day" data-toggle="view"></div>
+        <div class="toggle" role="group" aria-label="Split into lines" data-toggle="split"></div>
+        <div class="toggle" role="group" aria-label="How far back" data-toggle="range"></div>
       </div>
-      <details class="how"><summary>Every number as a table</summary><div data-usage-tables></div></details>
+      <div aria-live="polite">
+        <h2 data-headline></h2>
+        <p class="chart-note" data-note></p>
+      </div>
+      <ul class="legend" data-legend hidden></ul>
+      <div class="chart" data-chart></div>
+      <p class="chart-note" data-github hidden></p>
     </div>
-    <details class="how"><summary>How this is counted</summary>
-      <p>Once a day a running copy of Matty sends its version, its platform, whether a server is signed in, and whether this is its first count ever, this week or this month. It sends no ID, so these are totals of those days and flags, nothing more. "This week" starts on Monday. Copies turned off in Settings or by an IT department, that never sign in, or that never get online are not counted. <a href="/matty/privacy#usage-count">What exactly is sent</a>.</p>
-    </details>
   </section>
 
-  <section class="stat-section" id="web" aria-labelledby="web-h">
-    <header class="stat-head">
-      <h2 id="web-h">Matty on the web</h2>
-      <p>Openings of the web app and the demo, not people. Days are UTC.</p>
-    </header>
-    <p class="stat-status" data-web-status>Loading…</p>
-    <div class="stat-body" data-web hidden>
-      <dl class="stats" data-web-tiles></dl>
-      <div class="stat-grid">
-        <figure class="card wide"><figcaption>Openings each day <span>last 30 days</span></figcaption><div data-web-chart></div></figure>
-      </div>
-      <details class="how"><summary>Every number as a table</summary><div data-web-tables></div></details>
-    </div>
-    <details class="how"><summary>How this is counted</summary>
-      <p>Each time the web app or the demo opens, the page says which of the two it was, and the site adds one to that day's total. Someone who opens the demo five times counts five times. Openings that look automated are left out of every number except "Automated", and browsers that ask not to be tracked are not counted at all. <a href="/matty/privacy#web-opens">What exactly is sent</a>.</p>
-    </details>
-  </section>
-
-  <section class="stat-section" id="site" aria-labelledby="site-h">
-    <header class="stat-head">
-      <h2 id="site-h">Downloads from this site</h2>
-      <p>Clicks on the download buttons on this site. Days are UTC.</p>
-    </header>
-    <p class="stat-status" data-site-status>Loading…</p>
-    <div class="stat-body" data-site hidden>
-      <dl class="stats" data-site-tiles></dl>
-      <div class="stat-grid">
-        <figure class="card wide"><figcaption>Downloads each day <span>last 30 days</span></figcaption><div data-site-chart></div></figure>
-        <div class="card"><h3>By platform <span>all time</span></h3><div data-site-platforms></div></div>
-        <div class="card"><h3>By version <span>newest five</span></h3><div data-site-versions></div></div>
-      </div>
-      <details class="how"><summary>Every number as a table</summary><div data-site-tables></div></details>
-    </div>
-    <details class="how"><summary>How this is counted</summary>
-      <p>Each click on a download button here adds one to a counter for that day, file and version. Requests that look automated (link previews, crawlers, scripts) still get the file but are counted apart and left out of every number above except "Automated". Checksum files are left out too.</p>
-    </details>
-  </section>
-
-  <section class="stat-section" id="github" aria-labelledby="github-h">
-    <header class="stat-head">
-      <h2 id="github-h">Downloads from GitHub</h2>
-      <p>GitHub's own counter for each release file, read live by your browser.</p>
-    </header>
-    <p class="stat-status" data-github-status>Loading…</p>
-    <div class="stat-body" data-github hidden>
-      <dl class="stats" data-github-tiles></dl>
-      <div class="stat-grid">
-        <div class="card"><h3>Installers by platform <span>all releases</span></h3><div data-github-platforms></div></div>
-        <div class="card"><h3>Installers by release <span>newest five</span></h3><div data-github-releases></div></div>
-      </div>
-      <details class="how"><summary>Every release as a table</summary><div data-github-table></div></details>
-    </div>
-    <details class="how"><summary>How this is counted</summary>
-      <p>It includes downloads that never came through this site, and every file of every release gets about one automated download soon after it is published. Installers are the .dmg, .msi, portable .zip, .deb, .rpm, AppImage and .tar.gz. "Mac updates" counts the .zip that Matty's updater fetches on a Mac, so it is roughly how many times a Mac updated to that version.</p>
-    </details>
-  </section>
+  <details class="how"><summary>This chart as a table</summary><div data-table></div></details>
+  <details class="how"><summary>How these are counted</summary>
+    <p><b>Installs</b> are copies of Matty that someone signed in to. Once a day a running copy sends its version, its platform, whether a server is signed in, and whether this is its first count ever, this week or this month. It sends no ID. Copies with the count turned off, or that never get online, are missing. A copy that moved from a version before 1.0.2 after December 2026 shows up in "Each day" but not in "Total". <a href="/matty/privacy#usage-count">What exactly is sent</a>.</p>
+    <p>On 25 December 2026 we took about 124 of our own test runs out of that day's Linux numbers, which had counted them as installs. What is left is a close estimate. Newer versions of Matty don't count test runs.</p>
+    <p><b>Downloads</b> are clicks on the download buttons on this site. Checksum files and requests that look automated (link previews, crawlers, scripts) are left out.</p>
+    <p><b>Web visits</b> are openings of the web app and the demo, not people. Openings that look automated are left out, and browsers that ask not to be tracked are not counted at all. <a href="/matty/privacy#web-opens">What exactly is sent</a>.</p>
+  </details>
 </div></main>
 <footer class="foot"><div class="wrap foot-row">
   <a class="karya" href="https://github.com/karyalabs" aria-label="Karya Labs">{{KARYA_LOCKUP}}</a>

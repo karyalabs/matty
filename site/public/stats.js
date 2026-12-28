@@ -1,252 +1,349 @@
-// The app's usage count (/api/usage), openings of the web app and the demo
-// (/api/opens), the site's own download counter
-// (/api/downloads, see worker.js for all three), then GitHub's per-file download
-// counters for every Matty release. Each section shows the same shapes:
-// headline tiles, a 30-day chart where there are days, breakdowns as bars,
-// and every number as a table under a disclosure.
-const fmt = (n) => n.toLocaleString("en");
-const esc = (s) => String(s).replace(/[&<>"']/g, (c) => `&#${c.charCodeAt(0)};`);
-const $ = (sel) => document.querySelector(sel);
-const sum = (rows, key) => rows.reduce((s, r) => s + r[key], 0);
-const byNewest = (a, b) => b.localeCompare(a, "en", { numeric: true });
-// The site's Content-Security-Policy blocks style attributes in markup, so a
-// bar carries its length as data-size and gets it as --size from here.
-const draw = (sel, html) => {
-  const el = $(sel);
-  el.innerHTML = html;
-  for (const bar of el.querySelectorAll("[data-size]")) bar.style.setProperty("--size", `${bar.dataset.size}%`);
-};
+// One chart for every count the site publishes: installs (/matty/api/usage),
+// downloads (/matty/api/downloads) and openings on the web (/matty/api/opens);
+// worker.js has all three. The tiles pick what is counted, and the toggles
+// pick the running total or each day, one line or several, and how far back.
 const DAY = 864e5;
+const fmt = (n) => n.toLocaleString("en");
 const isoDay = (ms) => new Date(ms).toISOString().slice(0, 10);
-const short = (day) => new Date(day + "T00:00:00Z").toLocaleDateString("en", { month: "short", day: "numeric", timeZone: "UTC" });
+const time = (day) => Date.parse(day + "T00:00:00Z");
+const date = (day, options) => new Date(time(day)).toLocaleDateString("en", { timeZone: "UTC", ...options });
+const short = (day) => date(day, { month: "short", day: "numeric" });
+const long = (day) => date(day, { month: "long", day: "numeric", year: "numeric" });
+const add = (counts, key, n) => counts.set(key, (counts.get(key) || 0) + n);
+const $ = (sel) => document.querySelector(sel);
 
-const table = (head, rows, foot) =>
-  `<table><thead><tr>${head.map((h, i) => `<th${i ? ' class="n"' : ""}>${h}</th>`).join("")}</tr></thead>` +
-  `<tbody>${rows.map((r) => `<tr>${r.map((c, i) => `<td${i ? ' class="n"' : ""}>${c}</td>`).join("")}</tr>`).join("")}</tbody>` +
-  (foot ? `<tfoot><tr>${foot.map((c, i) => `<th${i ? ' class="n"' : ""}>${c}</th>`).join("")}</tr></tfoot>` : "") +
-  `</table>`;
-
-// Headline numbers: [label, value, note?].
-const tiles = (items) => items.map(([label, value, note]) =>
-  `<div><dt>${label}</dt><dd><b>${fmt(value)}</b>${note ? `<span>${note}</span>` : ""}</dd></div>`).join("");
-
-// One bar per UTC day for the last 30 days, today on the right, empty days
-// included so gaps read as gaps.
-const dayChart = (counts, noun) => {
-  const today = Date.parse(isoDay(Date.now()));
-  const days = Array.from({ length: 30 }, (_, i) => isoDay(today - (29 - i) * DAY));
-  const max = Math.max(1, ...days.map((d) => counts.get(d) || 0));
-  const bars = days.map((d) => {
-    const n = counts.get(d) || 0;
-    const tip = `${short(d)}: ${fmt(n)} ${noun}`;
-    return `<li data-size="${(n / max) * 100}" data-tip="${tip}" title="${tip}"${n ? "" : ' class="zero"'}><span></span></li>`;
-  }).join("");
-  return `<div class="day-chart" role="img" aria-label="${noun} each day for the last 30 days, up to ${fmt(max)} a day">` +
-    `<span class="y">${fmt(max)}</span><ol>${bars}</ol>` +
-    `<div class="x"><span>${short(days[0])}</span><span>${short(days[15])}</span><span>Today</span></div></div>`;
+const el = (name, attributes = {}, ...children) => {
+  const node = document.createElement(name);
+  for (const [key, value] of Object.entries(attributes)) node.setAttribute(key, value);
+  node.append(...children);
+  return node;
+};
+const svg = (name, attributes, text) => {
+  const node = document.createElementNS("http://www.w3.org/2000/svg", name);
+  for (const [key, value] of Object.entries(attributes)) node.setAttribute(key, value);
+  if (text !== undefined) node.textContent = text;
+  return node;
 };
 
-// A labelled bar per row, longest first unless `keepOrder`; widths share one scale.
-const barList = (rows, keepOrder) => {
-  const list = keepOrder ? rows : [...rows].sort((a, b) => b[1] - a[1]);
-  if (!list.length) return `<p class="empty">Nothing yet.</p>`;
-  const max = Math.max(1, ...list.map((r) => r[1]));
-  return `<ul class="bar-list">${list.map(([label, n]) =>
-    `<li><span class="label">${label}</span><span class="track"><span data-size="${(n / max) * 100}"></span></span><span class="n">${fmt(n)}</span></li>`).join("")}</ul>`;
+const OTHER = "Other";
+const OLDER = "Older";
+const PLATFORMS = ["macOS", "Windows", "Linux"];
+const OS = { macos: "macOS", windows: "Windows", linux: "Linux" };
+const KIND = {
+  mac: "macOS", "mac-zip": "macOS", windows: "Windows", "windows-zip": "Windows",
+  deb: "Linux", rpm: "Linux", appimage: "Linux", "linux-tar": "Linux",
 };
+const byPlatform = { label: "Platform", key: (p) => p.platform };
+const byVersion = { label: "Version", key: (p) => p.version };
+const minor = (version) => version.split(".").slice(0, 2).join(".");
 
-const show = (name, error) => {
-  const status = $(`[data-${name}-status]`);
-  if (error) { status.textContent = error; return; }
-  status.hidden = true;
-  $(`[data-${name}]`).hidden = false;
+// `points` turns the API's rows into { day, each, total, platform, version }:
+// `each` counts towards that day, `total` towards the running total.
+const METRICS = {
+  usage: {
+    name: "Installs",
+    noun: ["install", "installs"],
+    api: "/matty/api/usage",
+    splits: { platform: byPlatform, version: byVersion },
+    // A copy changes version as it updates, so its version only means
+    // something on a given day.
+    onlyEach: "version",
+    // No copy has an ID. In the first month of counting each one sent
+    // `monthly` once, whether new or already installed; after it, only a new
+    // copy hasn't been counted before.
+    points(rows) {
+      const firstMonth = rows[0]?.day.slice(0, 7);
+      return rows.map((r) => ({
+        day: r.day, each: r.daily, total: r.day.startsWith(firstMonth) ? r.monthly : r.new,
+        platform: OS[r.os] || OTHER, version: minor(r.version),
+      }));
+    },
+    tile: (points, yesterday) => `${fmt(sum(points, "each", (p) => p.day === yesterday))} used yesterday`,
+    each: "used",
+    total: (n, since) => [`${n} used at least once since ${since}`,
+      "Each copy of Matty is counted once. The line climbs fastest in the first days because copies people already had were being counted for the first time."],
+  },
+  downloads: {
+    name: "Downloads",
+    noun: ["download", "downloads"],
+    api: "/matty/api/downloads",
+    splits: { platform: byPlatform, version: byVersion },
+    points: (rows) => rows.filter((r) => !r.automated && Object.hasOwn(KIND, r.kind)).map((r) => ({
+      day: r.day, each: r.count, total: r.count, platform: KIND[r.kind], version: minor(r.version),
+    })),
+    each: "from this site",
+    total: (n, since) => [`${n} from this site since ${since}`, ""],
+  },
+  web: {
+    name: "Web visits",
+    noun: ["visit", "visits"],
+    api: "/matty/api/opens",
+    splits: { page: { label: "Demo or app", key: (p) => p.page } },
+    points: (rows) => rows.filter((r) => !r.automated).map((r) => ({
+      day: r.day, each: r.count, total: r.count, page: r.page === "demo" ? "Demo" : "Web app",
+    })),
+    each: "to the web app and the demo",
+    total: (n, since) => [`${n} to the web app and the demo since ${since}`,
+      "Someone who opens the demo five times counts five times."],
+  },
 };
+// Links from before the page was one chart.
+const OLD_HASH = { site: "downloads", github: "downloads" };
 
-// Rows are per day, platform, version and signed-in: `daily` installs used
-// that day, of which `new` were new, `weekly` the first this week (Monday,
-// UTC) and `monthly` the first this month.
-(async () => {
-  const OS = { macos: "macOS", windows: "Windows", linux: "Linux", web: "Web", ios: "iOS" };
-  const os = (r) => OS[r.os] || esc(r.os);
-  const monday = (day) => {
-    const d = new Date(day + "T00:00:00Z");
-    d.setUTCDate(d.getUTCDate() - ((d.getUTCDay() + 6) % 7));
-    return d.toISOString().slice(0, 10);
-  };
-  try {
-    const res = await fetch("/matty/api/usage");
-    if (!res.ok) throw new Error(`the counter answered ${res.status}`);
-    const rows = await res.json();
-    if (!rows.length) return show("usage", "No counts yet.");
-    const today = isoDay(Date.now());
-    const yesterday = isoDay(Date.now() - DAY);
-    const on = (day) => rows.filter((r) => r.day === day);
-    const week = rows.filter((r) => monday(r.day) === monday(today));
-    const month = rows.filter((r) => r.day.slice(0, 7) === today.slice(0, 7));
-    $("[data-usage-tiles]").innerHTML = tiles([
-      ["Yesterday", sum(on(yesterday), "daily"), `${fmt(sum(on(today), "daily"))} so far today`],
-      ["This week", sum(week, "weekly")],
-      ["This month", sum(month, "monthly"), `${fmt(sum(month.filter((r) => r.signed_in), "monthly"))} signed in`],
-      ["New this month", sum(month, "new")],
-    ]);
+const sum = (points, key, test = () => true) => points.reduce((s, p) => s + (test(p) ? p[key] : 0), 0);
+const count = (metric, n) => `${fmt(n)} ${metric.noun[n === 1 ? 0 : 1]}`;
 
-    const daily = new Map();
-    for (const r of rows) daily.set(r.day, (daily.get(r.day) || 0) + r.daily);
-    draw("[data-usage-chart]", dayChart(daily, "installs used"));
+const fromHash = () => {
+  const hash = location.hash.slice(1);
+  const id = OLD_HASH[hash] || hash;
+  return Object.hasOwn(METRICS, id) ? id : "usage";
+};
+const state = { metric: fromHash(), view: "total", split: "none", range: "all" };
+const loaded = {}; // metric id → { points } or { error }
 
-    const platforms = [...new Set(rows.map(os))].sort();
-    draw("[data-usage-platforms]", barList(platforms.map((p) => [p, sum(month.filter((r) => os(r) === p), "monthly")])));
-
-    const days = [...daily.keys()].sort().reverse();
-    const latest = days.find((d) => d !== today) || today;
-    $("[data-usage-version-day]").textContent = latest === today ? "today so far" : latest === yesterday ? "yesterday" : short(latest);
-    const byVersion = new Map();
-    for (const r of on(latest)) byVersion.set(r.version, (byVersion.get(r.version) || 0) + r.daily);
-    draw("[data-usage-versions]", barList([...byVersion.keys()].sort(byNewest).map((v) => [esc(v), byVersion.get(v)]), true));
-
-    const months = [...new Set(rows.map((r) => r.day.slice(0, 7)))].sort().reverse();
-    $("[data-usage-tables]").innerHTML =
-      `<h3>Each month</h3>` + table(
-        ["Month", "Installs used", "Signed in", ...platforms, "New"],
-        months.map((m) => {
-          const these = rows.filter((r) => r.day.startsWith(m));
-          return [m, fmt(sum(these, "monthly")), fmt(sum(these.filter((r) => r.signed_in), "monthly")),
-            ...platforms.map((p) => fmt(sum(these.filter((r) => os(r) === p), "monthly"))),
-            fmt(sum(these, "new"))];
-        }),
-      ) +
-      `<h3>Each day</h3>` + table(
-        ["Day", "Installs used", "Signed in", "New"],
-        days.slice(0, 30).map((d) => [d, fmt(sum(on(d), "daily")), fmt(sum(on(d).filter((r) => r.signed_in), "daily")), fmt(sum(on(d), "new"))]),
-      );
-    show("usage");
-  } catch (e) {
-    show("usage", `Could not load the usage count (${e.message}).`);
+// The lines to draw: [{ name, tone, values }], one value per day. A tone is a
+// colour that stays with its platform or version whichever lines are shown.
+function series(points, metric, days) {
+  const split = metric.splits[state.split];
+  const nameOf = split ? split.key : () => metric.name;
+  let names = [...new Set(points.map(nameOf))];
+  let tone = () => 0;
+  let group = nameOf;
+  if (state.split === "platform") {
+    names = [...PLATFORMS, OTHER].filter((n) => names.includes(n));
+    tone = (name) => (name === OTHER ? "rest" : PLATFORMS.indexOf(name));
+  } else if (state.split === "version") {
+    const oldestFirst = names.sort((a, b) => a.localeCompare(b, "en", { numeric: true }));
+    const newest = oldestFirst.slice(-3).reverse();
+    tone = (name) => (name === OLDER ? "rest" : oldestFirst.indexOf(name) % 3);
+    group = (p) => (newest.includes(p.version) ? p.version : OLDER);
+    names = oldestFirst.length > 3 ? [...newest, OLDER] : newest;
+  } else if (split) {
+    names.sort();
+    tone = (name) => names.indexOf(name);
   }
-})();
+  return names.map((name) => {
+    const counts = new Map();
+    for (const p of points) if (group(p) === name) add(counts, p.day, p[state.view]);
+    let running = 0;
+    const values = days.map((d) => (state.view === "total" ? (running += counts.get(d) || 0) : counts.get(d) || 0));
+    return { name, tone: tone(name), values };
+  });
+}
 
-(async () => {
-  try {
-    const res = await fetch("/matty/api/opens");
-    if (!res.ok) throw new Error(`the counter answered ${res.status}`);
-    const rows = await res.json();
-    if (!rows.length) return show("web", "No openings counted yet.");
-    const people = rows.filter((r) => !r.automated);
-    const cutoff = isoDay(Date.now() - 29 * DAY);
-    const recent = people.filter((r) => r.day >= cutoff);
-    const of = (list, page) => sum(list.filter((r) => r.page === page), "count");
-    $("[data-web-tiles]").innerHTML = tiles([
-      ["Demo", of(recent, "demo"), "last 30 days"],
-      ["Web app", of(recent, "app"), "last 30 days"],
-      ["All openings", sum(people, "count"), `since ${short(rows[0].day)}`],
-      ["Automated", sum(rows.filter((r) => r.automated), "count"), "not counted above"],
-    ]);
-    const byDay = new Map();
-    for (const r of people) byDay.set(r.day, (byDay.get(r.day) || 0) + r.count);
-    draw("[data-web-chart]", dayChart(byDay, "openings"));
-    $("[data-web-tables]").innerHTML = table(
-      ["Day", "Demo", "Web app"],
-      [...byDay.keys()].sort().reverse().slice(0, 30).map((d) => {
-        const these = people.filter((r) => r.day === d);
-        return [d, fmt(of(these, "demo")), fmt(of(these, "app"))];
-      }),
+// Round steps, so the axis reads 0, 20, 40 and never 0, 17, 34.
+function ticks(max) {
+  const rough = Math.max(1, max) / 4;
+  const power = 10 ** Math.floor(Math.log10(rough));
+  const step = Math.max(1, [1, 2, 5, 10].map((m) => m * power).find((s) => s >= rough));
+  return Array.from({ length: Math.ceil(Math.max(1, max) / step) + 1 }, (_, i) => i * step);
+}
+
+let chart; // what is on screen, for the pointer and the arrow keys
+
+function drawChart() {
+  const root = $("[data-chart]");
+  root.replaceChildren();
+  if (!chart) return;
+  const { days, lines } = chart;
+  const width = root.clientWidth;
+  const height = width < 560 ? 240 : 320;
+  const marks = ticks(Math.max(...lines.flatMap((l) => l.values)));
+  const top = marks.at(-1);
+  const left = 12 + fmt(top).length * 8;
+  const right = 12;
+  const x = (i) => (days.length === 1 ? (left + width - right) / 2 : left + (i / (days.length - 1)) * (width - left - right));
+  const y = (n) => 12 + (1 - n / top) * (height - 12 - 30);
+  const plot = svg("svg", { width, height, viewBox: `0 0 ${width} ${height}`, role: "img", tabindex: 0, "aria-label": chart.label });
+
+  for (const n of marks) {
+    plot.append(svg("line", { class: n ? "grid-line" : "base-line", x1: left, x2: width - right, y1: y(n), y2: y(n) }));
+    plot.append(svg("text", { x: left - 10, y: y(n) + 4, "text-anchor": "end" }, fmt(n)));
+  }
+  const last = days.length - 1;
+  const every = Math.max(1, Math.ceil(last / Math.max(1, Math.floor((width - left) / 100))));
+  for (let i = last; i >= 0; i -= every) {
+    const anchor = i === last && last ? "end" : x(i) < left + 20 ? "start" : "middle";
+    plot.append(svg("text", { x: x(i), y: height - 6, "text-anchor": anchor }, i === last ? "Today" : short(days[i])));
+  }
+
+  const path = (values, from, to) => values.slice(from, to + 1).map((n, i) => `${i ? "L" : "M"}${x(from + i)} ${y(n)}`).join("");
+  if (lines.length === 1) {
+    plot.append(svg("path", { class: "wash", d: `${path(lines[0].values, 0, last)}L${x(last)} ${y(0)}L${x(0)} ${y(0)}Z` }));
+  }
+  // Today isn't over, so a day-by-day line reaches it dashed.
+  const solid = state.view === "each" && last ? last - 1 : last;
+  for (const line of [...lines].reverse()) {
+    // A version's line starts when the version does, not flat along zero.
+    const start = Math.min(solid, Math.max(0, line.values.findIndex((n) => n > 0) - 1));
+    plot.append(svg("path", { class: `line tone-${line.tone}`, d: path(line.values, start, solid) }));
+    if (solid < last) plot.append(svg("path", { class: `line today tone-${line.tone}`, d: path(line.values, solid, last) }));
+    plot.append(svg("circle", { class: `dot tone-${line.tone}`, cx: x(last), cy: y(line.values[last]), r: 4 }));
+  }
+
+  const hair = svg("line", { class: "hair", y1: 12, y2: y(0), visibility: "hidden" });
+  const dots = lines.map((l) => svg("circle", { class: `dot tone-${l.tone}`, r: 5, visibility: "hidden" }));
+  plot.append(hair, ...dots);
+  const tip = el("div", { class: "chart-tip", hidden: "" });
+  let at = null;
+  const point = (i) => {
+    at = i;
+    for (const mark of [hair, ...dots]) mark.setAttribute("visibility", i === null ? "hidden" : "visible");
+    tip.hidden = i === null;
+    if (i === null) return;
+    hair.setAttribute("x1", x(i));
+    hair.setAttribute("x2", x(i));
+    dots.forEach((dot, n) => { dot.setAttribute("cx", x(i)); dot.setAttribute("cy", y(lines[n].values[i])); });
+    tip.replaceChildren(
+      el("p", {}, i === last ? "Today so far" : date(days[i], { weekday: "short", month: "short", day: "numeric" })),
+      ...lines.map((l) => el("div", {}, el("i", { class: `tone-${l.tone}` }), el("b", {}, fmt(l.values[i])), el("span", {}, l.name))),
     );
-    show("web");
-  } catch (e) {
-    show("web", `Could not load the web counts (${e.message}).`);
-  }
-})();
-
-(async () => {
-  const PLATFORM = {
-    mac: "macOS", "mac-zip": "macOS", windows: "Windows", "windows-zip": "Windows",
-    deb: "Linux", rpm: "Linux", appimage: "Linux", "linux-tar": "Linux",
+    const wide = tip.offsetWidth;
+    const beside = x(i) + 14 + wide > width ? x(i) - 14 - wide : x(i) + 14;
+    tip.style.setProperty("left", `${Math.max(0, beside)}px`);
   };
-  const platforms = ["macOS", "Windows", "Linux"];
-  try {
-    const res = await fetch("/matty/api/downloads");
-    if (!res.ok) throw new Error(`the counter answered ${res.status}`);
-    const rows = await res.json();
-    const people = rows.filter((r) => !r.automated && Object.hasOwn(PLATFORM, r.kind));
-    if (!people.length) return show("site", "No downloads counted yet.");
-    const automated = rows.filter((r) => r.automated).reduce((s, r) => s + r.count, 0);
-    const since = rows[0].day;
-    const cutoff = isoDay(Date.now() - 29 * DAY);
+  const nearest = (event) => {
+    const across = event.clientX - plot.getBoundingClientRect().left;
+    point(Math.min(last, Math.max(0, Math.round(((across - left) / (width - left - right)) * last))));
+  };
+  plot.addEventListener("pointermove", nearest);
+  plot.addEventListener("pointerdown", nearest);
+  plot.addEventListener("pointerleave", () => point(null));
+  plot.addEventListener("blur", () => point(null));
+  plot.addEventListener("keydown", (event) => {
+    const to = { ArrowLeft: (at ?? last + 1) - 1, ArrowRight: (at ?? last - 1) + 1, Home: 0, End: last }[event.key];
+    if (event.key === "Escape") point(null);
+    if (to === undefined) return;
+    event.preventDefault();
+    point(Math.min(last, Math.max(0, to)));
+  });
+  root.append(plot, tip);
+}
 
-    const byDay = new Map();
-    for (const r of people) byDay.set(r.day, (byDay.get(r.day) || 0) + r.count);
-    const byVersion = new Map();
-    for (const r of people) {
-      const row = byVersion.get(r.version) || Object.fromEntries(platforms.map((p) => [p, 0]));
-      row[PLATFORM[r.kind]] += r.count;
-      byVersion.set(r.version, row);
-    }
-    const versions = [...byVersion.keys()].sort(byNewest);
-    const versionTotal = (v) => platforms.reduce((s, p) => s + byVersion.get(v)[p], 0);
-    const platformTotal = (p) => versions.reduce((s, v) => s + byVersion.get(v)[p], 0);
+const toggle = (name, options) => {
+  const group = $(`[data-toggle="${name}"]`);
+  group.hidden = options.length < 2;
+  // Reused buttons keep the keyboard's focus.
+  options.forEach(([value, label], i) => {
+    const button = group.children[i] || group.appendChild(el("button", { type: "button" }));
+    button.dataset.value = value;
+    button.textContent = label;
+    button.setAttribute("aria-pressed", String(state[name] === value));
+  });
+  while (group.children.length > options.length) group.lastChild.remove();
+};
 
-    $("[data-site-tiles]").innerHTML = tiles([
-      ["By people", sum(people, "count"), `since ${short(since)}`],
-      ["Last 30 days", sum(people.filter((r) => r.day >= cutoff), "count")],
-      ["Automated", automated, "not counted above"],
-    ]);
-    draw("[data-site-chart]", dayChart(byDay, "downloads"));
-    draw("[data-site-platforms]", barList(platforms.map((p) => [p, platformTotal(p)])));
-    draw("[data-site-versions]", barList(versions.slice(0, 5).map((v) => [esc(v), versionTotal(v)]), true));
-    $("[data-site-tables]").innerHTML =
-      `<h3>Each version</h3>` + table(
-        ["Version", ...platforms, "All"],
-        versions.map((v) => [esc(v), ...platforms.map((p) => fmt(byVersion.get(v)[p])), fmt(versionTotal(v))]),
-        ["All versions", ...platforms.map((p) => fmt(platformTotal(p))), fmt(sum(people, "count"))],
-      ) +
-      `<h3>Each day</h3>` + table(
-        ["Day", "Downloads"],
-        [...byDay.keys()].sort().reverse().slice(0, 30).map((d) => [d, fmt(byDay.get(d))]),
-      );
-    show("site");
-  } catch (e) {
-    show("site", `Could not load the site's counts (${e.message}).`);
+function render() {
+  const metric = METRICS[state.metric];
+  const now = Date.now();
+  const today = isoDay(now);
+  const yesterday = isoDay(now - DAY);
+  const weekAgo = isoDay(now - 6 * DAY);
+
+  for (const [id, m] of Object.entries(METRICS)) {
+    const tile = $(`[data-metric="${id}"]`);
+    tile.setAttribute("aria-pressed", String(id === state.metric));
+    const { points, error } = loaded[id] || {};
+    tile.querySelector("b").textContent = points ? fmt(sum(points, "total")) : error ? "–" : "…";
+    tile.querySelector("small").textContent = !points ? "" : m.tile ? m.tile(points, yesterday)
+      : `${fmt(sum(points, "each", (p) => p.day >= weekAgo))} in the last 7 days`;
   }
-})();
 
-(async () => {
-  const kinds = [
-    ["macOS", (n) => n.endsWith(".dmg")],
-    ["Windows", (n) => n.endsWith(".msi") || n.endsWith("-windows-x86_64.zip")],
-    ["Linux", (n) => /\.(deb|rpm|AppImage)$/.test(n) || n.endsWith("-linux-x86_64.tar.gz")],
-    ["Mac updates", (n) => n.endsWith("-macos-universal.zip")],
-  ];
+  const { points, error } = loaded[state.metric] || {};
+  const ready = points?.length > 0;
+  $("[data-panel]").hidden = !ready;
+  const status = $("[data-status]");
+  status.hidden = ready;
+  status.textContent = error ? `Could not load this count (${error}).` : points ? "Nothing counted yet." : "Loading…";
+  if (!ready) return;
+
+  const first = points[0].day;
+  const all = Array.from({ length: Math.max(0, Math.round((time(today) - time(first)) / DAY)) + 1 }, (_, i) => isoDay(time(first) + i * DAY));
+  toggle("view", [["total", "Total"], ["each", "Each day"]]);
+  toggle("split", [["none", "All"], ...Object.entries(metric.splits).map(([id, s]) => [id, s.label])]);
+  toggle("range", all.length > 30 ? [["all", "All time"], ["30", "30 days"]] : []);
+
+  const from = state.range === "30" ? Math.max(0, all.length - 30) : 0;
+  const days = all.slice(from);
+  const lines = series(points, metric, all).map((l) => ({ ...l, values: l.values.slice(from) }));
+
+  const on = (day) => sum(points, "each", (p) => p.day === day);
+  const [headline, note] = state.view === "total"
+    ? metric.total(count(metric, sum(points, "total")), long(first))
+    : [`${count(metric, on(yesterday))} ${metric.each} yesterday`, `${fmt(on(today))} so far today. Days are UTC.`];
+  $("[data-headline]").textContent = headline;
+  $("[data-note]").textContent = note;
+
+  $("[data-legend]").replaceChildren(...(lines.length < 2 ? [] : lines.map((l) =>
+    el("li", {}, el("i", { class: `tone-${l.tone}` }), l.name, el("b", {}, fmt(l.values.at(state.view === "each" && days.length > 1 ? -2 : -1)))))));
+  $("[data-legend]").hidden = lines.length < 2;
+
+  chart = { days, lines, label: `Line chart. ${headline}. Use the arrow keys to read each day, or the table below.` };
+  drawChart();
+
+  const row = (tag, cells) => el("tr", {}, ...cells.map((c, i) => el(tag, i ? { class: "n" } : {}, c)));
+  $("[data-table]").replaceChildren(el("table", {},
+    el("thead", {}, row("th", ["Day", ...lines.map((l) => l.name)])),
+    el("tbody", {}, ...days.map((d, i) => row("td", [d, ...lines.map((l) => fmt(l.values[i]))])).reverse())));
+
+  $("[data-github]").hidden = state.metric !== "downloads";
+  if (state.metric === "downloads") github();
+}
+
+// GitHub's own counter has no days, so it can't be a line. It is read by the
+// visitor's browser, once, and only when Downloads is looked at.
+let asked = false;
+async function github() {
+  if (asked) return;
+  asked = true;
+  const installer = /\.(dmg|msi|deb|rpm|AppImage)$|-windows-x86_64\.zip$|-linux-x86_64\.tar\.gz$/;
   try {
-    const releases = [];
+    let total = 0;
     for (let page = 1; page <= 5; page++) {
-      const r = await fetch(`https://api.github.com/repos/karyalabs/matty/releases?per_page=100&page=${page}`, { headers: { Accept: "application/vnd.github+json" } });
-      if (!r.ok) throw new Error(`GitHub answered ${r.status}`);
-      const batch = await r.json();
-      releases.push(...batch.filter((x) => !x.draft));
-      if (batch.length < 100) break;
+      const res = await fetch(`https://api.github.com/repos/karyalabs/matty/releases?per_page=100&page=${page}`, { headers: { Accept: "application/vnd.github+json" } });
+      if (!res.ok) return;
+      const releases = await res.json();
+      for (const release of releases) for (const file of release.assets) if (installer.test(file.name)) total += file.download_count;
+      if (releases.length < 100) break;
     }
-    if (!releases.length) return show("github", "No releases yet.");
-    const rows = releases.map((rel) => {
-      const counts = kinds.map(([, test]) => rel.assets.filter((a) => test(a.name)).reduce((s, a) => s + a.download_count, 0));
-      return { tag: esc(rel.tag_name), url: esc(rel.html_url), date: rel.published_at ? rel.published_at.slice(0, 10) : "", counts };
-    });
-    const sums = kinds.map((_, i) => rows.reduce((s, r) => s + r.counts[i], 0));
-    const installers = (counts) => counts[0] + counts[1] + counts[2];
-
-    $("[data-github-tiles]").innerHTML = tiles([
-      ["Installers", installers(sums), `across ${fmt(rows.length)} releases`],
-      ["Latest release", installers(rows[0].counts), rows[0].tag],
-      ["Mac updates", sums[3], "fetched by the updater"],
-    ]);
-    draw("[data-github-platforms]", barList(kinds.slice(0, 3).map(([k], i) => [k, sums[i]])));
-    draw("[data-github-releases]", barList(rows.slice(0, 5).map((r) => [r.tag, installers(r.counts)]), true));
-    $("[data-github-table]").innerHTML = table(
-      ["Release", ...kinds.map(([k]) => k)],
-      rows.map((r) => [`<a href="${r.url}">${r.tag}</a> <span class="fine">${r.date}</span>`, ...r.counts.map(fmt)]),
-      ["All releases", ...sums.map(fmt)],
-    );
-    show("github");
-  } catch (e) {
-    show("github", `Could not load the counts (${e.message}). GitHub allows 60 requests an hour from one address; try again later.`);
+    $("[data-github]").textContent = `GitHub's own counter says ${fmt(total)}. It has no dates, and it includes bots and downloads that never came through this site.`;
+  } catch {
+    // The line is an extra; without it the page is still whole.
   }
-})();
+}
+
+function pick(name, value) {
+  state[name] = value;
+  const metric = METRICS[state.metric];
+  if (name === "metric") history.replaceState(null, "", `#${value}`);
+  if (!Object.hasOwn(metric.splits, state.split)) state.split = "none";
+  if (metric.onlyEach === state.split && state.view === "total") {
+    if (name === "split") state.view = "each";
+    else state.split = "none";
+  }
+  render();
+}
+
+for (const tile of document.querySelectorAll("[data-metric]")) tile.addEventListener("click", () => pick("metric", tile.dataset.metric));
+for (const group of document.querySelectorAll("[data-toggle]")) {
+  group.addEventListener("click", (event) => {
+    const button = event.target.closest("button");
+    if (button) pick(group.dataset.toggle, button.dataset.value);
+  });
+}
+addEventListener("hashchange", () => pick("metric", fromHash()));
+let width = 0;
+new ResizeObserver(([entry]) => {
+  if (entry.contentRect.width === width) return;
+  width = entry.contentRect.width;
+  drawChart();
+}).observe($("[data-chart]"));
+
+render();
+for (const [id, metric] of Object.entries(METRICS)) {
+  fetch(metric.api)
+    .then((res) => (res.ok ? res.json() : Promise.reject(new Error(`the counter answered ${res.status}`))))
+    .then((rows) => { loaded[id] = { points: metric.points(rows) }; })
+    .catch((e) => { loaded[id] = { error: e.message }; })
+    .then(render);
+}
