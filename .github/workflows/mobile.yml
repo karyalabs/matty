@@ -29,7 +29,8 @@ permissions:
   contents: read
 
 concurrency:
-  group: mobile-${{ github.ref }}
+  # What is run by hand does not wait for the rest.
+  group: mobile-${{ github.ref }}-${{ inputs.release }}-${{ inputs.pictures }}
   cancel-in-progress: ${{ github.event_name == 'pull_request' }}
 
 env:
