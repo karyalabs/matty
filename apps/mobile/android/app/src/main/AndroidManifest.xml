@@ -1,6 +1,7 @@
 <manifest xmlns:android="http://schemas.android.com/apk/res/android">
     <uses-permission android:name="android.permission.INTERNET"/>
     <uses-permission android:name="android.permission.USE_BIOMETRIC"/>
+    <uses-permission android:name="android.permission.POST_NOTIFICATIONS"/>
     <application
         android:label="Matty"
         android:name="${applicationName}"
@@ -90,6 +91,8 @@
             android:exported="false"
             android:label="Video"
             android:theme="@android:style/Theme.Black.NoTitleBar"/>
+        <!-- The buttons of a notification. -->
+        <receiver android:name=".NotificationAnswers" android:exported="false"/>
         <!-- Lets another app read the one file the user opens in it. -->
         <provider
             android:name=".OpenedFiles"
