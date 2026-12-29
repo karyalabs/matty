@@ -37,9 +37,10 @@ server, with its thread, for the next one, because the library would leave
 another behind for each it opened.
 
 A direct call rings: a card, a sound every three seconds for half a minute,
-and a notification while Matty is in the background. The call's post then does
-not notify too. Where the ring keeps quiet (Settings, Do not disturb, a server
-without ringing), the post notifies as any message does.
+and a notification while Matty is in the background. The call's post does not
+notify too: it waits 2.5 seconds for the ring, and shows only if none came.
+Where nothing can ring (Settings, Do not disturb, a server without ringing) it
+does not wait.
 
 ## The engine
 
@@ -70,8 +71,8 @@ BSD licenses.
 
 **Devices that fail.** Each device opens and closes on a thread of its own,
 since a sound server that hangs keeps whoever asks it waiting. One that does
-not answer in eight seconds counts as missing and is tried again every three;
-the call goes on without it. A stream that runs but brings no sound for five
+not answer in eight seconds counts as missing and is tried again after three,
+up to three times; the call goes on without it. A stream that runs but brings no sound for five
 seconds is opened again: the Linux library says nothing when its server dies.
 
 **Networks.** Sound goes over UDP to the port the server names (8443 unless
@@ -141,7 +142,8 @@ the config asks for them, and `calls/{channel}/dismiss-notification`.
 Requests are `custom_com.mattermost.calls_` and a type:
 
 1. `join {channelID, threadID}`. This *starts* a call when none is going on,
-   so joining again after a loss first asks whether the call still exists.
+   and rings for it, so Matty asks right before whether the call it means to
+   join, now or again after a loss, still exists.
 2. The server answers with a `join` event (or `error`).
 3. `sdp`: the client offers, once. The description is JSON, zlib-compressed,
    sent as bytes in a MessagePack binary frame, because the server drops a
@@ -159,7 +161,9 @@ When that fails, Matty joins the call again as a new session, and gives up
 after a minute. A socket that comes back says nothing about the sound, which
 has a connection of its own: Matty shows "Reconnecting" until both are there,
 and joins again when only the sound stays away or the server has dropped the
-session. Leaving without a socket opens one to say so, or the others would see
+session. A call lost five times, each time soon after joining it, is given up.
+The user alone in a call comes back without leaving first, which would end it.
+Leaving without a socket opens one to say so, or the others would see
 the user for ten more seconds.
 
 **Screen sharing.** `user_screen_on` and `user_screen_off` name the
