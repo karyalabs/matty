@@ -33,6 +33,10 @@ look like the chat apps people already know, and need no learning.
   `LineIcon`, a heading over rows a `ListHeading` and a switch a `SwitchRow` or
   a `Setting`, so that each is spaced once, in `lib/parts.dart`.
 - Icons come from Lucide (`LucideIcons`), not Material's `Icons`.
+- On a tablet the lists stay on the left, as wide as a phone, and conversations
+  open on the right (`lib/split.dart`). Each side has its own `Navigator`, so a
+  screen opens on the side it was opened from and needs nothing special. Only
+  what should cover both, such as a picture or signing in, uses the root one.
 
 ## Run it
 
@@ -104,12 +108,25 @@ they come back the other way.
 
 **Rust tells Dart what changed** through one stream, which `open_account` and
 `open_demo` return.
-Each event is a whole list of rows, ready to draw, that replaces the last one:
+Most events are a whole list of rows, ready to draw, that replaces the last one:
 
 1. The sync engine reports a change.
 2. `session.rs` turns it into a `CoreEvent`, such as `Channel { id, posts }`.
 3. `lib/core.dart` stores it and tells its listeners.
 4. Every widget that called `Core.of(context)` is built again.
+
+The messages of a channel or a thread come as `PostChanges` instead: those that
+are new or different, and where each of the others was in the last list. One that
+did not change stays the same object in Dart, and `Conversation` hands the list
+the same row for it, so a new message or reaction draws one row and not all of
+them. What such a row reads from `Core` it must read with `Core.watch`, which
+draws a widget again only when what it watches is another. `Core.of` in a row
+draws every one of them after every event.
+
+`Home`, with the channels, comes whenever a message arrives in any of them. Rust
+leaves it out when nothing in it would look different, the rows that are as they
+were stay the same objects, and an open conversation watches `core.changes`,
+which does not count it.
 
 So a screen asks for what it needs when it opens, reads the rows from `Core`,
 and asks Rust to stop when it closes. `Conversation` in
@@ -314,12 +331,17 @@ says what is in it. Look before and after adding a package or a file.
 `Check` runs the Rust side's lints with every other crate's. On a pull request
 that touches the app or its bridge, the `Mobile` workflow runs `scripts/mobile
 check`: the generated code is up to date, formatting, sizes and `flutter
-analyze`.
+analyze`. Beside it, `scripts/mobile test` runs the app's tests.
 
-The phone app has no tests of its own for now (Arya's decision, 25 December
-2026). They come back together once the app is in good shape, so do not add any
-before that: try a change on the simulator instead. Rules it shares with the
-desktop are in `matty-model` and tested there.
+The tests in `apps/mobile/test` drive the real screens over the real Rust
+library, against `apps/mobile/tool/server.dart`, a small stand-in for a
+Mattermost server. Each one goes through a feature as a person would. Add to the
+one that covers the feature you change, and write a new one for a bug that a
+person would notice, not for how a widget is built. `flutter test
+test/reading_test.dart` runs one file. The Rust side's tests are in
+`crates/matty-mobile/src/tests`; the one named `a_real_server` signs in to the
+server in `MATTY_TEST_SERVER`. Rules shared with the desktop are in
+`matty-model` and tested there.
 
 After a merge the same workflow builds both apps, each on a machine of its own:
 `scripts/mobile build android` on Linux and `scripts/mobile build iphone` on a
@@ -329,24 +351,6 @@ every plugin quickly and needs no signing. They do not open the app, and do
 not cover what only a release does, such as shrinking the Android app or
 signing. The builds for the app stores do
 ([mobile-release.md](mobile-release.md)).
-
-### On Android phones, without having one
-
-`scripts/android-walk` goes through the app on an emulator as a user would and
-keeps a picture and a list of what is on screen at every step. The `Mobile`
-workflow runs it on GitHub's machines, against a test server with made-up data,
-on four phones: `new` (Android 16), `older` (11), `oldest` (7, small screen)
-and `tablet` (15). For any branch:
-
-```sh
-gh workflow run mobile.yml --ref my-branch -f phones=all
-gh workflow run mobile.yml --ref my-branch -f phones=new -f walks="channel files"
-```
-
-It takes about half an hour, and the pictures are in the run's `walk-*`
-artifacts. `-f app_from=<run>` takes the app an earlier run built, for when only
-the walks changed. A walk is a function in that script. It is no test: nothing
-runs it on its own, and somebody has to look at the pictures.
 
 ## Licenses
 

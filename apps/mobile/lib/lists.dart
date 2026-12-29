@@ -1,7 +1,6 @@
 import 'dart:async';
 
 import 'package:flutter/foundation.dart' show setEquals;
-import 'package:flutter/services.dart';
 import 'package:lucide_icons_flutter/lucide_icons.dart';
 import 'package:material_ui/material_ui.dart';
 
@@ -174,13 +173,17 @@ class _SavedScreenState extends State<SavedScreen> {
                 'Hold a saved message and mark it as done to move it here.',
               ),
               [] => const EmptyNote('Hold a message and choose Save to find it here later.'),
-              _ => ListView.separated(
-                key: ValueKey(_done),
-                padding: rowsPadding(context),
-                itemCount: rows.length,
-                separatorBuilder: (_, _) => const Divider(),
-                itemBuilder: (context, index) =>
-                    ActivityTile(rows[index], onHold: () => _showMenu(rows[index])),
+              _ => PullToCatchUp(
+                ask: rust.loadSaved,
+                child: ListView.separated(
+                  key: ValueKey(_done),
+                  physics: const AlwaysScrollableScrollPhysics(),
+                  padding: rowsPadding(context),
+                  itemCount: rows.length,
+                  separatorBuilder: (_, _) => const Divider(),
+                  itemBuilder: (context, index) =>
+                      ActivityTile(rows[index], onHold: () => _showMenu(rows[index])),
+                ),
               ),
             },
           ),
@@ -893,15 +896,7 @@ Future<void> _showDraftActions(BuildContext context, DraftRow row) {
     'Draft',
     [
       (LucideIcons.pencil, 'Edit', () => openConversation(screen, row.channel, rootId: row.rootId)),
-      if (row.text.trim().isNotEmpty)
-        (
-          LucideIcons.copy,
-          'Copy text',
-          () {
-            Clipboard.setData(ClipboardData(text: row.text));
-            ScaffoldMessenger.of(screen).showSnackBar(const SnackBar(content: Text('Text copied')));
-          },
-        ),
+      if (row.text.trim().isNotEmpty) copyAction(screen, 'Text', row.text),
     ],
     last: (
       'Delete',

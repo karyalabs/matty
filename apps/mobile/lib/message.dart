@@ -8,6 +8,7 @@ import 'package:lucide_icons_flutter/lucide_icons.dart';
 import 'package:material_ui/material_ui.dart';
 
 import 'activity.dart';
+import 'audio.dart';
 import 'burn.dart';
 import 'channels.dart';
 import 'code.dart';
@@ -26,6 +27,7 @@ import 'priority.dart';
 import 'reactions.dart';
 import 'src/rust/api/actions.dart' as rust;
 import 'src/rust/api/choices.dart' show OwnLink, newLinksIn;
+import 'src/rust/api/integrations.dart' as rust show dismiss;
 import 'src/rust/api/rows.dart';
 import 'versions.dart';
 
@@ -48,7 +50,11 @@ class const Message(
     final colors = ColorScheme.of(context);
     final text = TextTheme.of(context);
     final quiet = text.bodySmall!.copyWith(color: colors.onSurfaceVariant);
-    final display = Core.of(context).me?.display;
+    final closesPreviews = Core.watch(
+      context,
+      #previews,
+      (core) => core.me?.display.collapsePreviews ?? false,
+    );
     // Large text leaves no room for more than the name.
     final roomy = MediaQuery.textScalerOf(context).scale(16) < 24;
     final time = Moment(post.createdAt).time(context);
@@ -215,7 +221,8 @@ class const Message(
                           ),
                         ),
                       if (post.images.isNotEmpty) AttachedImages(post.images, by: post.author),
-                      for (final file in post.files) AttachedFile(file),
+                      for (final file in post.files)
+                        isAudio(file.name) ? AudioFile(file) : AttachedFile(file),
                       for (final card in post.cards) IntegrationCard(card, post: post),
                       if (post.meeting case Meeting(:final service, :final url))
                         Padding(
@@ -228,7 +235,7 @@ class const Message(
                         ),
                       if (post.preview case final preview?)
                         // A quoted message is no link to another page.
-                        if (preview is! Preview_Quote && (display?.collapsePreviews ?? false))
+                        if (preview is! Preview_Quote && closesPreviews)
                           ClosedPreview(preview)
                         else
                           LinkPreview(preview),
@@ -262,22 +269,27 @@ class const Message(
                             TextButton(
                               onPressed: () {
                                 rust.addMentioned(postId: post.id);
-                                Core.read(context).dismiss(post.id);
+                                rust.dismiss(postId: post.id);
                               },
                               child: const Text('Add'),
                             ),
                           ],
                         ),
                       if (post.private)
-                        Row(
-                          spacing: 8,
-                          children: [
-                            Expanded(child: Text('Only visible to you', style: quiet)),
-                            TextButton(
-                              onPressed: () => Core.read(context).dismiss(post.id),
-                              child: const Text('Dismiss'),
-                            ),
-                          ],
+                        SizedBox(
+                          width: .infinity,
+                          child: Wrap(
+                            spacing: 8,
+                            alignment: .spaceBetween,
+                            crossAxisAlignment: .center,
+                            children: [
+                              Text('Only visible to you', style: quiet),
+                              TextButton(
+                                onPressed: () => rust.dismiss(postId: post.id),
+                                child: const Text('Dismiss'),
+                              ),
+                            ],
+                          ),
                         ),
                       // The first message of an open thread offers one, as in Slack.
                       if (post.reactions.isNotEmpty ||
@@ -335,9 +347,20 @@ class const _Replies(final PostRow post, {required final VoidCallback onTap})
     final last = lastReplyAt > 0 ? Moment(lastReplyAt).short(context) : '';
     final more = post.replied - repliers.length;
     const shape = RoundedSuperellipseBorder(borderRadius: .all(.circular(10)));
+    final large = MediaQuery.textScalerOf(context).scale(16) >= 24;
+    final counts = [
+      Text(
+        count,
+        style: text.labelLarge!.copyWith(color: colors.primary, fontWeight: .w600),
+      ),
+      if (post.replyMentions > 0) MentionBadge(post.replyMentions),
+      if (newReplies > 0)
+        Text('$newReplies new', style: text.labelLarge!.copyWith(fontWeight: .w600)),
+    ];
     return Semantics(
       container: true,
       button: true,
+      onTap: onTap,
       label: [
         count,
         if (newReplies > 0) '$newReplies new',
@@ -361,15 +384,14 @@ class const _Replies(final PostRow post, {required final VoidCallback onTap})
               spacing: 8,
               children: [
                 if (repliers.isNotEmpty) _Faces(repliers, more: more),
-                Text(
-                  count,
-                  style: text.labelLarge!.copyWith(color: colors.primary, fontWeight: .w600),
-                ),
-                if (post.replyMentions > 0) MentionBadge(post.replyMentions),
-                if (newReplies > 0)
-                  Text('$newReplies new', style: text.labelLarge!.copyWith(fontWeight: .w600)),
+                if (large)
+                  Flexible(
+                    child: Wrap(spacing: 8, crossAxisAlignment: .center, children: counts),
+                  )
+                else
+                  ...counts,
                 // Large text leaves no room for it.
-                if (last.isNotEmpty && MediaQuery.textScalerOf(context).scale(16) < 24)
+                if (last.isNotEmpty && !large)
                   Flexible(
                     child: Text(
                       newReplies > 0 ? last : 'Last reply $last',
@@ -612,21 +634,29 @@ class const Blocks(final List<RichBlock> blocks, {super.key}) extends StatelessW
           child: SpanText(spans),
         ),
       ),
-      RichBlock_Code(:final code, :final language) => GestureDetector(
-        onTap: () => Navigator.push(
-          context,
-          MaterialPageRoute<void>(builder: (_) => WholeCode(code, language: language)),
-        ),
-        child: Container(
-          width: .infinity,
-          decoration: ShapeDecoration(
-            color: colors.surfaceContainer,
-            shape: const RoundedSuperellipseBorder(borderRadius: .all(.circular(10))),
-          ),
-          child: SingleChildScrollView(
-            scrollDirection: .horizontal,
-            padding: const .all(12),
-            child: CodeText(code, language: language),
+      RichBlock_Code(:final code, :final language) => Copied(
+        'Code',
+        code,
+        child: Semantics(
+          button: true,
+          label: 'Show all of the code',
+          child: GestureDetector(
+            onTap: () => Navigator.push(
+              context,
+              MaterialPageRoute<void>(builder: (_) => WholeCode(code, language: language)),
+            ),
+            child: Container(
+              width: .infinity,
+              decoration: ShapeDecoration(
+                color: colors.surfaceContainer,
+                shape: const RoundedSuperellipseBorder(borderRadius: .all(.circular(10))),
+              ),
+              child: SingleChildScrollView(
+                scrollDirection: .horizontal,
+                padding: const .all(12),
+                child: CodeText(code, language: language),
+              ),
+            ),
           ),
         ),
       ),
@@ -654,7 +684,7 @@ class const Blocks(final List<RichBlock> blocks, {super.key}) extends StatelessW
           ],
         ),
       ),
-      RichBlock_Table(:final rows) => SingleChildScrollView(
+      RichBlock_Table(:final rows, :final sides) => SingleChildScrollView(
         scrollDirection: .horizontal,
         child: Table(
           // Long words in a cell break instead of taking the table away.
@@ -664,13 +694,18 @@ class const Blocks(final List<RichBlock> blocks, {super.key}) extends StatelessW
             for (final (index, row) in rows.indexed)
               TableRow(
                 children: [
-                  for (final cell in row)
+                  for (final (column, cell) in row.indexed)
                     Padding(
                       padding: const .symmetric(horizontal: 12, vertical: 8),
-                      child: Text(
-                        cell,
+                      child: DefaultTextStyle.merge(
                         style: TextTheme.of(context).bodyMedium!
                             .copyWith(fontWeight: index == 0 ? .w600 : null),
+                        textAlign: switch (sides.elementAtOrNull(column)) {
+                          .center => .center,
+                          .end => .end,
+                          _ => .start,
+                        },
+                        child: SpanText(cell),
                       ),
                     ),
                 ],
@@ -721,10 +756,9 @@ class const Folded(final PostRow post, {super.key}) extends StatelessWidget {
 
   @override
   Widget build(BuildContext context) {
-    final core = Core.of(context);
     final whole = Blocks(post.blocks);
     if (post.source.length < 400 && !post.source.contains('\n')) return whole;
-    if (core.unfolded.contains(post.id)) return whole;
+    if (Core.watch(context, #unfolded, (core) => core.unfolded.contains(post.id))) return whole;
     final size = MediaQuery.textScalerOf(context).scale(16);
     final width = MediaQuery.sizeOf(context).width - 80;
     if (_lines(post.source, width / (size * .5)) * size * 1.3 < _height * 1.5) return whole;
@@ -750,7 +784,7 @@ class const Folded(final PostRow post, {super.key}) extends StatelessWidget {
         TextButton(
           onPressed: () {
             Unfolding(post.id).dispatch(context);
-            core.unfold(post.id);
+            Core.read(context).unfold(post.id);
           },
           style: TextButton.styleFrom(padding: .zero),
           child: const Text('Show more'),
@@ -886,10 +920,13 @@ class _SpanTextState extends State<SpanText> {
     )..onTap = () => followLink(context, url, disguise: disguise),
   );
 
+  Uint8List? _picture(String? emoji) => emoji == null
+      ? null
+      : Core.watch(context, (#emoji, emoji), (core) => core.customEmoji[emoji]);
+
   @override
   Widget build(BuildContext context) {
     final colors = ColorScheme.of(context);
-    final emoji = Core.of(context).customEmoji;
     final base = DefaultTextStyle.of(context).style;
     return Text.rich(
       // Every line the same height, with emoji or without.
@@ -899,7 +936,7 @@ class _SpanTextState extends State<SpanText> {
       TextSpan(
         children: [
           for (final span in widget.spans)
-            if (emoji[span.customEmoji] case final picture?)
+            if (_picture(span.customEmoji) case final picture?)
               WidgetSpan(
                 alignment: .middle,
                 child: Image.memory(
@@ -1089,7 +1126,7 @@ Future<void> showMessageMenu(
           (LucideIcons.user, 'View profile', () => showAuthor(screen, post)),
         if (post.webhook != null)
           (LucideIcons.webhook, 'About this integration', () => showWebhook(screen, post)),
-        if (post.private) (LucideIcons.x, 'Dismiss', () => Core.read(screen).dismiss(post.id)),
+        if (post.private) (LucideIcons.x, 'Dismiss', () => rust.dismiss(postId: post.id)),
         if (post.burn is Burn_Revealed)
           (LucideIcons.flame, 'Delete for me now', () => burnNow(screen, post)),
         if (post.canDelete) (LucideIcons.trash2, 'Delete message', onDelete),

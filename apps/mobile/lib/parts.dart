@@ -2,7 +2,7 @@ import 'dart:async';
 
 import 'package:cupertino_ui/cupertino_ui.dart'
     show CupertinoDatePicker, CupertinoSlidingSegmentedControl;
-import 'package:flutter/foundation.dart' show defaultTargetPlatform;
+import 'package:flutter/services.dart';
 import 'package:lucide_icons_flutter/lucide_icons.dart';
 import 'package:material_ui/material_ui.dart';
 
@@ -10,6 +10,7 @@ import 'core.dart';
 import 'files.dart';
 import 'form.dart';
 import 'sign_in.dart';
+import 'src/rust/api/actions.dart' show catchUp;
 import 'src/rust/api/rows.dart';
 import 'theme.dart';
 
@@ -25,11 +26,14 @@ class const Avatar({
   @override
   Widget build(BuildContext context) {
     final colors = ColorScheme.of(context);
-    final core = Core.of(context);
-    final picture = switch (webhook) {
-      null => core.avatars[userId],
-      final webhook => core.icon(webhook),
-    };
+    final picture = Core.watch(
+      context,
+      #picture,
+      (core) => switch (webhook) {
+        null => core.avatars[userId],
+        final webhook => core.icon(webhook),
+      },
+    );
     final without = ColoredBox(
       color: colors.surfaceContainer,
       child: Center(
@@ -76,7 +80,7 @@ class const TeamTile(
   @override
   Widget build(BuildContext context) {
     final colors = ColorScheme.of(context);
-    final icon = Core.of(context).teamIcons[teamId];
+    final icon = Core.watch(context, #icon, (core) => core.teamIcons[teamId]);
     final without = ColoredBox(
       color: colors.primary,
       child: Center(
@@ -767,6 +771,35 @@ Future<void> showSheet(
   ),
 );
 
+/// Copies [text], for a sheet of things to do. [what] names it.
+(IconData, String, VoidCallback) copyAction(BuildContext screen, String what, String text) => (
+  LucideIcons.copy,
+  'Copy ${what.toLowerCase()}',
+  () {
+    Clipboard.setData(ClipboardData(text: text));
+    ScaffoldMessenger.of(screen).showSnackBar(SnackBar(content: Text('$what copied')));
+  },
+);
+
+/// Holding it down offers to copy [text], as [what].
+class const Copied(final String what, final String text, {super.key, required final Widget child})
+    extends StatelessWidget {
+  @override
+  Widget build(BuildContext context) => Semantics(
+    container: true,
+    label: what,
+    child: GestureDetector(
+      behavior: .opaque,
+      onLongPress: () {
+        HapticFeedback.mediumImpact();
+        final screen = lasting(context);
+        showActions(screen, what, [copyAction(screen, what, text)]);
+      },
+      child: child,
+    ),
+  );
+}
+
 /// Things to do with [title], on a sheet. [about] says more about it, and [last]
 /// takes something away.
 Future<void> showActions(
@@ -785,6 +818,23 @@ Future<void> showActions(
       SheetAction(lastIcon, label, danger: true, onTap: () => close(act)),
   ],
 );
+
+/// A list that asks the server for what was missed when it is pulled down.
+class const PullToCatchUp({
+  required final Widget child,
+  final Future<void> Function() ask = catchUp,
+  super.key,
+}) extends StatelessWidget {
+  @override
+  Widget build(BuildContext context) => RefreshIndicator.adaptive(
+    onRefresh: () async {
+      unawaited(ask());
+      // What was missed comes on its own, as it always does.
+      await Future<void>.delayed(const Duration(milliseconds: 800));
+    },
+    child: child,
+  );
+}
 
 /// What an empty screen says.
 class const EmptyNote(final String text, {super.key, final EdgeInsets padding = const .all(32)})
@@ -1082,23 +1132,30 @@ Future<DateTime?> pickMoment(
   return pickTime(context, title: title, start: start);
 }
 
-/// Asks for a moment that has not passed yet. It begins at [start], or else at
-/// the next full hour.
+/// Asks for a moment that has not passed yet, on a sheet from the bottom. It
+/// begins at [start], or else at the next full hour.
 Future<DateTime?> pickTime(BuildContext context, {required String title, DateTime? start}) {
   final now = DateTime.now();
-  return pickDate(
+  var at = start != null && start.isAfter(now)
+      ? start
+      : DateTime(now.year, now.month, now.day, now.hour + 1);
+  return openSheet(
     context,
-    title: title,
-    withTime: true,
-    start: start != null && start.isAfter(now)
-        ? start
-        : DateTime(now.year, now.month, now.day, now.hour + 1),
-    first: now,
-    last: now.add(const Duration(days: 365)),
+    (context) => PickerSheet(
+      title: title,
+      picker: CupertinoDatePicker(
+        initialDateTime: at,
+        minimumDate: now,
+        maximumDate: now.add(const Duration(days: 365)),
+        use24hFormat: MediaQuery.alwaysUse24HourFormatOf(context),
+        onDateTimeChanged: (value) => at = value,
+      ),
+      onDone: () => Navigator.pop(context, at),
+    ),
   );
 }
 
-/// Asks for a day up to today or [to].
+/// Asks for a day up to today or [to], on a sheet from the bottom.
 Future<DateTime?> pickDay(
   BuildContext context, {
   required String title,
@@ -1106,67 +1163,19 @@ Future<DateTime?> pickDay(
   DateTime? to,
 }) {
   final now = DateTime.now();
-  return pickDate(
-    context,
-    title: title,
-    withTime: false,
-    start: DateTime(now.year, now.month, now.day),
-    first: from,
-    last: to ?? now,
-  );
-}
-
-/// Asks for a day, and a time on it, between [first] and [last]: with wheels on
-/// an iPhone, and a calendar and a clock on Android.
-Future<DateTime?> pickDate(
-  BuildContext context, {
-  required String title,
-  required bool withTime,
-  required DateTime start,
-  required DateTime? first,
-  required DateTime? last,
-}) async {
-  if (defaultTargetPlatform != .iOS) {
-    final day = await showDatePicker(
-      context: context,
-      helpText: title,
-      initialDate: start,
-      firstDate: first ?? DateTime(1900),
-      lastDate: last ?? DateTime(2200),
-    );
-    if (day == null || !withTime || !context.mounted) return day;
-    // The clock offers every hour, also those of the first day that are over.
-    var note = title;
-    var from = TimeOfDay.fromDateTime(start);
-    while (context.mounted) {
-      final time = await showTimePicker(context: context, helpText: note, initialTime: from);
-      if (time == null) return null;
-      final at = DateTime(day.year, day.month, day.day, time.hour, time.minute);
-      if (first != null && at.isBefore(first)) {
-        note = 'That is too early. Pick a later time.';
-      } else if (last != null && at.isAfter(last)) {
-        note = 'That is too late. Pick an earlier time.';
-      } else {
-        return at;
-      }
-      from = time;
-    }
-    return null;
-  }
-  var at = start;
+  var day = DateTime(now.year, now.month, now.day);
   return openSheet(
     context,
     (context) => PickerSheet(
       title: title,
       picker: CupertinoDatePicker(
-        mode: withTime ? .dateAndTime : .date,
-        initialDateTime: at,
-        minimumDate: first,
-        maximumDate: last,
-        use24hFormat: MediaQuery.alwaysUse24HourFormatOf(context),
-        onDateTimeChanged: (value) => at = value,
+        mode: .date,
+        initialDateTime: day,
+        minimumDate: from,
+        maximumDate: to ?? now,
+        onDateTimeChanged: (value) => day = value,
       ),
-      onDone: () => Navigator.pop(context, at),
+      onDone: () => Navigator.pop(context, day),
     ),
   );
 }

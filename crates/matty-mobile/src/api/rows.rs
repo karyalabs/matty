@@ -118,10 +118,15 @@ pub enum CoreEvent {
         /// The apps.
         rows: Vec<AuthorizedApp>,
     },
-    /// The signed-in user, their teams, and the channels of the open team.
-    Home {
+    /// The signed-in user. It comes before the first `Home`.
+    Me {
         /// The signed-in user.
         me: Box<Me>,
+        /// What they may do in the open team.
+        rights: TeamRights,
+    },
+    /// The user's teams, and the channels of the open one.
+    Home {
         /// Every team.
         teams: Vec<TeamTab>,
         /// The open team.
@@ -131,8 +136,6 @@ pub enum CoreEvent {
         sections: Vec<ChannelSection>,
         /// Every direct and group message, newest first.
         messages: Vec<ChannelRow>,
-        /// What the user may do in the open team.
-        rights: TeamRights,
     },
     /// Whether the server can be reached.
     Connection {
@@ -156,7 +159,7 @@ pub enum CoreEvent {
         /// Channel id.
         id: String,
         /// Its messages.
-        posts: Vec<PostRow>,
+        posts: PostChanges,
         /// They run to the newest one. After `show_message` they can stop
         /// short of it, and `load_newer` brings the next.
         at_end: bool,
@@ -299,7 +302,7 @@ pub enum CoreEvent {
         /// The first message's id.
         root_id: String,
         /// The messages.
-        posts: Vec<PostRow>,
+        posts: PostChanges,
         /// There are older replies, which `load_older_replies` brings.
         older: bool,
         /// They could not be loaded.
@@ -1137,8 +1140,16 @@ pub struct ChannelAbout {
     pub header_blocks: Vec<RichBlock>,
     /// How many messages are pinned in it.
     pub pinned: i32,
+    /// Who made it, or empty when that is not known.
+    pub made_by: String,
+    /// When that was, in milliseconds since 1970.
+    pub made_at: i64,
+    /// People on other servers are in it too.
+    pub shared: bool,
     /// The user may write in it.
     pub can_post: bool,
+    /// It is with someone whose account is deactivated, who gets no messages.
+    pub deactivated: bool,
     /// The user may change its name, purpose and header.
     pub can_edit: bool,
     /// The user may add people.
@@ -1550,6 +1561,23 @@ pub enum Moves {
     Message,
 }
 
+/// The messages of a channel or a thread, as what is new since the app last got
+/// them. Most of the time that is one message, and reading and drawing all of
+/// them again takes a phone longer than a frame.
+#[derive(Clone, Debug, PartialEq)]
+pub struct PostChanges {
+    /// Counts the lists sent. This one is `number`, and says what became of the
+    /// one called `base`, or 0 when it has all of its messages itself.
+    pub number: u32,
+    /// The list this one changes.
+    pub base: u32,
+    /// For each message, where it was in that list, or -1 for the next of
+    /// `rows`.
+    pub from: Vec<i32>,
+    /// The messages that are new or not as they were.
+    pub rows: Vec<PostRow>,
+}
+
 /// One message.
 #[derive(Clone, Debug, PartialEq)]
 pub struct PostRow {
@@ -1718,6 +1746,18 @@ pub struct Version {
     pub source: String,
 }
 
+/// Which side of its column a table's text keeps to.
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
+pub enum ColumnSide {
+    /// Where the text begins.
+    #[default]
+    Start,
+    /// The middle.
+    Center,
+    /// Where the text ends.
+    End,
+}
+
 /// One paragraph-like part of a message.
 #[derive(Clone, Debug, PartialEq)]
 pub enum RichBlock {
@@ -1757,7 +1797,9 @@ pub enum RichBlock {
     /// A table.
     Table {
         /// Rows of cells; the first row is the header.
-        rows: Vec<Vec<String>>,
+        rows: Vec<Vec<Vec<Span>>>,
+        /// Which side each column keeps to.
+        sides: Vec<ColumnSide>,
     },
     /// Pictures on the web, next to each other in the text.
     Pictures {

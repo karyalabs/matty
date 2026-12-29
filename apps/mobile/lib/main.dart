@@ -8,7 +8,6 @@ import 'package:material_ui/material_ui.dart';
 import 'about.dart';
 import 'core.dart';
 import 'display.dart';
-import 'files.dart';
 import 'guard.dart';
 import 'home.dart';
 import 'integrations.dart';
@@ -80,7 +79,6 @@ class _MattyAppState extends State<MattyApp> with WidgetsBindingObserver {
     }
     _sharing = Sharing(_core, _navigator)..start();
     _core.guard.start();
-    unawaited(Unpicked.takeBack(_core));
     WidgetsBinding.instance.addObserver(this);
     // Android names the link that started the app here. The iPhone sends it
     // once the app is on screen.
@@ -200,7 +198,8 @@ class _HomeState extends State<_Home> {
 
   @override
   Widget build(BuildContext context) {
-    final core = Core.of(context);
+    final core = Core.read(context);
+    Core.watch(context, #stage, (core) => (core.stage, core.accounts.open, core.terms));
     if (core.stage == .open) _new = false;
     return switch (core.stage) {
       .starting => const Splash(),

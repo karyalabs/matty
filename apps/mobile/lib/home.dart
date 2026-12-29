@@ -16,9 +16,10 @@ import 'mfa.dart';
 import 'message.dart' show emojiSized;
 import 'parts.dart';
 import 'sections.dart';
-import 'src/rust/api/actions.dart' show catchUp, closeAnnouncement, loadPreview;
+import 'src/rust/api/actions.dart' show closeAnnouncement, loadPreview;
 import 'src/rust/api/rows.dart';
 import 'src/rust/api/sections.dart' as rust;
+import 'split.dart';
 import 'teams.dart';
 import 'you.dart';
 
@@ -30,7 +31,7 @@ class const Shell({super.key}) extends StatelessWidget {
   Widget build(BuildContext context) => Core(
     core: Core.read(context),
     shown: TickerMode.valuesOf(context).enabled,
-    child: const _Tabs(),
+    child: const SideBySide(child: _Tabs()),
   );
 }
 
@@ -53,6 +54,20 @@ class _TabsState extends State<_Tabs> {
     super.dispose();
   }
 
+  /// The tab that shows, and what is unread in each of them.
+  static (int, int, int, bool, int) _waiting(MattyCore core) {
+    // What waits in the channels of any team, and on the other servers.
+    final others = core.accounts.all.where((account) => account != core.accounts.current);
+    return (
+      core.tab,
+      core.messages.fold(0, (sum, row) => sum + row.mentions),
+      core.teams.fold(0, (sum, team) => sum + team.mentions) +
+          others.fold(0, (sum, server) => sum + core.mentionsOn(server)),
+      core.teams.any((team) => team.unread) || others.any(core.isUnread),
+      core.unreadMentions,
+    );
+  }
+
   /// Tapping the tab that shows takes it to its top.
   void _tap(int index) {
     final core = Core.read(context);
@@ -70,28 +85,22 @@ class _TabsState extends State<_Tabs> {
   @override
   Widget build(BuildContext context) {
     final colors = ColorScheme.of(context);
-    final core = Core.of(context);
+    final core = Core.read(context);
     final shown = TickerMode.valuesOf(context).enabled;
-    final waiting = core.messages.fold(0, (sum, row) => sum + row.mentions);
-    // What waits in the channels of any team, and on the other servers.
-    final others = core.accounts.all.where((account) => account != core.accounts.current);
-    final int atHome =
-        core.teams.fold<int>(0, (sum, team) => sum + team.mentions) +
-        others.fold<int>(0, (sum, server) => sum + core.mentionsOn(server));
-    final unread = core.teams.any((team) => team.unread) || others.any(core.isUnread);
+    final (tab, waiting, atHome, unread, mentions) = Core.watch(context, #tabs, _waiting);
     final shell = Scaffold(
       body: IndexedStack(
-        index: core.tab,
+        index: tab,
         children: [
           // A tab out of sight is not drawn again, so a spinner left in one
           // would turn for ever.
-          for (final (at, tab) in _Tabs._tabs.indexed)
+          for (final (at, screen) in _Tabs._tabs.indexed)
             TickerMode(
-              enabled: at == core.tab,
+              enabled: at == tab,
               child: Core(
                 core: core,
-                shown: shown && at == core.tab,
-                child: PrimaryScrollController(controller: _lists[at], child: tab),
+                shown: shown && at == tab,
+                child: PrimaryScrollController(controller: _lists[at], child: screen),
               ),
             ),
         ],
@@ -104,7 +113,7 @@ class _TabsState extends State<_Tabs> {
           MediaQuery.withClampedTextScaling(
             maxScaleFactor: 1.3,
             child: CupertinoTabBar(
-              currentIndex: core.tab,
+              currentIndex: tab,
               onTap: _tap,
               iconSize: 24,
               backgroundColor: colors.surface,
@@ -115,7 +124,7 @@ class _TabsState extends State<_Tabs> {
               items: [
                 _tabItem('Home', LucideIcons.house, atHome, unread),
                 _tabItem('Messages', LucideIcons.messageCircle, waiting),
-                _tabItem('Activity', LucideIcons.bell, core.unreadMentions),
+                _tabItem('Activity', LucideIcons.bell, mentions),
                 _tabItem('You', LucideIcons.userRound),
               ],
             ),
@@ -125,7 +134,7 @@ class _TabsState extends State<_Tabs> {
     );
     // Android's back goes Home before it leaves the app.
     return PopScope(
-      canPop: core.tab == 0,
+      canPop: tab == 0,
       onPopInvokedWithResult: (popped, _) {
         if (!popped) core.showTab(0);
       },
@@ -202,7 +211,7 @@ class _ChannelsTabState extends State<ChannelsTab> {
 
   Widget _tiles(List<ChannelRow> rows) => SliverList.builder(
     itemCount: rows.length,
-    itemBuilder: (context, index) => ChannelTile(rows[index]),
+    itemBuilder: (context, index) => ChannelTile.of(rows[index]),
   );
 
   @override
@@ -223,12 +232,7 @@ class _ChannelsTabState extends State<ChannelsTab> {
                   const SizedBox(height: 8),
                 ],
                 Expanded(
-                  child: RefreshIndicator.adaptive(
-                    onRefresh: () async {
-                      unawaited(catchUp());
-                      // What was missed comes on its own, as it always does.
-                      await Future<void>.delayed(const Duration(milliseconds: 800));
-                    },
+                  child: PullToCatchUp(
                     child: CustomScrollView(
                       // Each team keeps its place.
                       key: PageStorageKey(core.teamId),
@@ -264,7 +268,7 @@ class _ChannelsTabState extends State<ChannelsTab> {
                           ),
                         if (core.teams.isEmpty && !core.needsMfa)
                           const SliverFillRemaining(hasScrollBody: false, child: NoTeams())
-                        else if (core.sections.isEmpty)
+                        else if (core.sections.isEmpty && !core.needsMfa)
                           const SliverFillRemaining(
                             hasScrollBody: false,
                             child: Center(child: CircularProgressIndicator.adaptive()),
@@ -532,42 +536,50 @@ class const SectionHeader(
 }
 
 class const ChannelTile(final ChannelRow row, {super.key}) extends StatelessWidget {
+  static final _of = Expando<ChannelTile>();
+
+  /// The same one for the same row, which is then not drawn again.
+  static ChannelTile of(ChannelRow row) => _of[row] ??= ChannelTile(row);
+
   @override
   Widget build(BuildContext context) {
-    final drafted = Core.of(context).draft(row.id, '') != null;
+    final drafted = Core.watch(context, #draft, (core) => core.draft(row.id, '') != null);
     return Opacity(
       opacity: row.muted ? .6 : 1,
-      child: HomeRow(
-        icon: switch (row.kind) {
-          // As on the desktop and in Mattermost.
-          _ when drafted => LucideIcons.pencil,
-          .public => LucideIcons.hash,
-          .private => LucideIcons.lock,
-          .group => LucideIcons.users,
-          .direct => LucideIcons.userRound,
-        },
-        picture: switch (row.userId) {
-          final userId? when !drafted => PresenceAvatar(
-            userId: userId,
-            name: row.name,
-            presence: row.presence,
-            size: 24,
-          ),
-          _ => null,
-        },
-        label: row.isMe ? '${row.name} (you)' : row.name,
-        status: row.status,
-        about: [
-          ?presenceWord(row.presence),
-          if (row.kind == .private) 'Private',
-          if (row.muted) 'Muted',
-          if (drafted) 'Draft',
-        ],
-        strong: row.unread || row.mentions > 0,
-        badge: row.mentions > 0 ? MentionBadge(row.mentions) : null,
-        tag: row.tag,
-        onTap: () => openConversation(context, row),
-        onLongPress: () => showChannelMenu(context, row),
+      child: OpenBeside(
+        row,
+        child: HomeRow(
+          icon: switch (row.kind) {
+            // As on the desktop and in Mattermost.
+            _ when drafted => LucideIcons.pencil,
+            .public => LucideIcons.hash,
+            .private => LucideIcons.lock,
+            .group => LucideIcons.users,
+            .direct => LucideIcons.userRound,
+          },
+          picture: switch (row.userId) {
+            final userId? when !drafted => PresenceAvatar(
+              userId: userId,
+              name: row.name,
+              presence: row.presence,
+              size: 24,
+            ),
+            _ => null,
+          },
+          label: row.isMe ? '${row.name} (you)' : row.name,
+          status: row.status,
+          about: [
+            ?presenceWord(row.presence),
+            if (row.kind == .private) 'Private',
+            if (row.muted) 'Muted',
+            if (drafted) 'Draft',
+          ],
+          strong: row.unread || row.mentions > 0,
+          badge: row.mentions > 0 ? MentionBadge(row.mentions) : null,
+          tag: row.tag,
+          onTap: () => openConversation(context, row),
+          onLongPress: () => showChannelMenu(context, row),
+        ),
       ),
     );
   }
@@ -610,13 +622,16 @@ class _MessagesTabState extends State<MessagesTab> {
                       : core.people == null
                       ? const SizedBox.shrink()
                       : const EmptyNote('Nobody has that name.')
-                : ListView.builder(
-                    keyboardDismissBehavior: .onDrag,
-                    padding: rowsPadding(context),
-                    itemCount: rows.length + others.length,
-                    itemBuilder: (context, index) => index < rows.length
-                        ? MessageTile(rows[index])
-                        : _OtherPerson(others[index - rows.length]),
+                : PullToCatchUp(
+                    child: ListView.builder(
+                      physics: const AlwaysScrollableScrollPhysics(),
+                      keyboardDismissBehavior: .onDrag,
+                      padding: rowsPadding(context),
+                      itemCount: rows.length + others.length,
+                      itemBuilder: (context, index) => index < rows.length
+                          ? MessageTile.of(rows[index])
+                          : _OtherPerson(others[index - rows.length]),
+                    ),
                   ),
           ),
         ],
@@ -634,6 +649,18 @@ class const _OtherPerson(final PersonRow person) extends StatelessWidget {
 
 /// A direct or group message, with the last thing said in it.
 class const MessageTile(final ChannelRow row, {super.key}) extends StatefulWidget {
+  static final _of = Expando<(int, MessageTile)>();
+
+  /// The same one for the same row, which is then not drawn again. The next day
+  /// "Today" is another.
+  static MessageTile of(ChannelRow row) {
+    final today = DateTime.now().day;
+    if (_of[row] case (final day, final tile) when day == today) return tile;
+    final tile = MessageTile(row);
+    _of[row] = (today, tile);
+    return tile;
+  }
+
   @override
   State<MessageTile> createState() => _MessageTileState();
 }
@@ -681,84 +708,92 @@ class _MessageTileState extends State<MessageTile> {
       button: true,
       value: presenceWord(row.presence),
       label: strong ? 'Unread' : null,
-      child: InkWell(
-        onTap: () => openConversation(context, row),
-        onLongPress: () => showChannelMenu(context, row),
-        child: Container(
-          constraints: const BoxConstraints(minHeight: 72),
-          padding: const .symmetric(horizontal: 16, vertical: 8),
-          child: Row(
-            spacing: 12,
-            children: [
-              if (row.userId case final userId?)
-                PresenceAvatar(userId: userId, name: row.name, presence: row.presence)
-              else
-                CircleAvatar(
-                  radius: 20,
-                  backgroundColor: colors.surfaceContainer,
-                  child: Icon(LucideIcons.users, size: 20, color: colors.onSurfaceVariant),
-                ),
-              Expanded(
-                child: Column(
-                  crossAxisAlignment: .start,
-                  children: [
-                    Row(
-                      crossAxisAlignment: .baseline,
-                      textBaseline: .alphabetic,
-                      spacing: 8,
-                      children: [
-                        Expanded(
-                          child: Tagged(
-                            row.tag,
-                            WithStatus(
-                              row.status,
-                              Text(
-                                row.isMe ? '${row.name} (you)' : row.name,
-                                overflow: .ellipsis,
-                                style: text.bodyLarge!.copyWith(fontWeight: strong ? .w600 : .w400),
-                              ),
-                            ),
-                          ),
-                        ),
-                        if (row.lastPostAt > 0)
-                          ConstrainedBox(
-                            constraints: const BoxConstraints(maxWidth: 120),
-                            child: Text(
-                              Moment(row.lastPostAt).short(context),
-                              textAlign: .end,
-                              style: text.bodySmall!.copyWith(color: colors.onSurfaceVariant),
-                            ),
-                          ),
-                      ],
-                    ),
-                    // Also while it is on its way, or the name would move.
-                    if (row.preview.isNotEmpty || row.lastPostAt > 0 || strong)
+      child: OpenBeside(
+        row,
+        child: InkWell(
+          onTap: () => openConversation(context, row),
+          onLongPress: () => showChannelMenu(context, row),
+          child: Container(
+            constraints: const BoxConstraints(minHeight: 72),
+            padding: const .symmetric(horizontal: 16, vertical: 8),
+            child: Row(
+              spacing: 12,
+              children: [
+                if (row.userId case final userId?)
+                  PresenceAvatar(userId: userId, name: row.name, presence: row.presence)
+                else
+                  CircleAvatar(
+                    radius: 20,
+                    backgroundColor: colors.surfaceContainer,
+                    child: Icon(LucideIcons.users, size: 20, color: colors.onSurfaceVariant),
+                  ),
+                Expanded(
+                  child: Column(
+                    crossAxisAlignment: .start,
+                    children: [
                       Row(
+                        crossAxisAlignment: .baseline,
+                        textBaseline: .alphabetic,
                         spacing: 8,
                         children: [
                           Expanded(
-                            child: Text.rich(
-                              TextSpan(
-                                children: [
-                                  if (row.previewBot) BotTag.span,
-                                  ...emojiSized(row.preview, text.bodyMedium!),
-                                ],
-                              ),
-                              maxLines: 1,
-                              overflow: .ellipsis,
-                              strutStyle: .fromTextStyle(text.bodyMedium!, forceStrutHeight: true),
-                              style: text.bodyMedium!.copyWith(
-                                color: strong ? null : colors.onSurfaceVariant,
+                            child: Tagged(
+                              row.tag,
+                              WithStatus(
+                                row.status,
+                                Text(
+                                  row.isMe ? '${row.name} (you)' : row.name,
+                                  overflow: .ellipsis,
+                                  style: text.bodyLarge!.copyWith(
+                                    fontWeight: strong ? .w600 : .w400,
+                                  ),
+                                ),
                               ),
                             ),
                           ),
-                          UnreadMark(mentions: row.mentions, unread: row.unread),
+                          if (row.lastPostAt > 0)
+                            ConstrainedBox(
+                              constraints: const BoxConstraints(maxWidth: 120),
+                              child: Text(
+                                Moment(row.lastPostAt).short(context),
+                                textAlign: .end,
+                                style: text.bodySmall!.copyWith(color: colors.onSurfaceVariant),
+                              ),
+                            ),
                         ],
                       ),
-                  ],
+                      // Also while it is on its way, or the name would move.
+                      if (row.preview.isNotEmpty || row.lastPostAt > 0 || strong)
+                        Row(
+                          spacing: 8,
+                          children: [
+                            Expanded(
+                              child: Text.rich(
+                                TextSpan(
+                                  children: [
+                                    if (row.previewBot) BotTag.span,
+                                    ...emojiSized(row.preview, text.bodyMedium!),
+                                  ],
+                                ),
+                                maxLines: 1,
+                                overflow: .ellipsis,
+                                strutStyle: .fromTextStyle(
+                                  text.bodyMedium!,
+                                  forceStrutHeight: true,
+                                ),
+                                style: text.bodyMedium!.copyWith(
+                                  color: strong ? null : colors.onSurfaceVariant,
+                                ),
+                              ),
+                            ),
+                            UnreadMark(mentions: row.mentions, unread: row.unread),
+                          ],
+                        ),
+                    ],
+                  ),
                 ),
-              ),
-            ],
+              ],
+            ),
           ),
         ),
       ),

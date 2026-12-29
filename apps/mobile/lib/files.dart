@@ -1,9 +1,7 @@
-import 'dart:convert';
 import 'dart:io';
 
 import 'package:file_selector/file_selector.dart' hide openFile;
 import 'package:file_selector/file_selector.dart' as selector show openFile;
-import 'package:flutter/foundation.dart' show defaultTargetPlatform;
 import 'package:flutter/services.dart';
 import 'package:image_picker/image_picker.dart';
 import 'package:lucide_icons_flutter/lucide_icons.dart';
@@ -11,7 +9,6 @@ import 'package:material_ui/material_ui.dart' hide Card;
 import 'package:share_plus/share_plus.dart';
 import 'package:url_launcher/url_launcher.dart';
 
-import 'accounts.dart';
 import 'conversation.dart';
 import 'core.dart';
 import 'dates.dart';
@@ -34,6 +31,7 @@ import 'theme.dart';
 enum const Extra(final String label, final IconData icon) {
   photos('Photos and videos', LucideIcons.image),
   camera('Take a photo', LucideIcons.camera),
+  video('Take a video', LucideIcons.video),
   files('Files', LucideIcons.paperclip),
   gif('GIF', LucideIcons.film),
   priority('Priority', LucideIcons.circleAlert),
@@ -78,9 +76,7 @@ Future<void> attachFiles(
     return;
   }
   if (source == .burn) return core.burn(channelId, true);
-  final picked = source == .priority
-      ? null
-      : await Unpicked.during(core, channelId, rootId, () => _pick(core, source, many: true));
+  final picked = source == .priority ? null : await _pick(core, source, many: true);
   if (picked != null && picked.isEmpty) return;
   // It is for the server it was picked for.
   if (core.workspace != workspace) return core.moved('Attach it again.');
@@ -92,54 +88,6 @@ Future<void> attachFiles(
       (path: file.path, name: file.name, size: _bytes(file.path), named: named),
   ]);
   if (note != null) core.failures.add(note);
-}
-
-/// Android may close Matty while its camera or photos are open, and hands over
-/// what was picked when Matty starts again. This remembers for what message.
-abstract final class Unpicked {
-  static Future<File> get _note async => File('${(await appFolders()).$2.path}/picking');
-
-  static Future<T> during<T>(
-    MattyCore core,
-    String channelId,
-    String rootId,
-    Future<T> Function() pick,
-  ) async {
-    if (!_isAndroid) return pick();
-    final note = await _note;
-    try {
-      await note.writeAsString(jsonEncode([core.accounts.open, channelId, rootId]));
-    } on FileSystemException {
-      // Without room on the phone, only this is lost.
-    }
-    try {
-      return await pick();
-    } finally {
-      if (note.existsSync()) note.deleteSync();
-    }
-  }
-
-  /// Puts what was picked with the message, once its account is open.
-  static Future<void> takeBack(MattyCore core) async {
-    if (!_isAndroid) return;
-    final note = await _note;
-    if (!note.existsSync()) return;
-    final [account, channelId, rootId] = [
-      ...(jsonDecode(note.readAsStringSync()) as List<Object?>).cast<String?>(),
-    ];
-    note.deleteSync();
-    final LostDataResponse(:files) = await ImagePicker().retrieveLostData();
-    if (files == null || files.isEmpty) return;
-    await core.until(() => core.loaded, const Duration(seconds: 30));
-    if (!core.loaded || core.accounts.open != account) return;
-    // Files of a draft stay with it only once they were asked for.
-    core.attached(channelId!, rootId!);
-    final problem = addFiles(core, channelId, rootId, [
-      for (final file in files)
-        (path: file.path, name: file.name, size: _bytes(file.path), named: isNamed(file.name)),
-    ]);
-    core.failures.add(problem ?? 'What you picked is with the message you were writing.');
-  }
 }
 
 /// Adds as many of [files] to the message being written as the server takes,
@@ -161,6 +109,14 @@ String? addFiles(MattyCore core, String channelId, String rootId, List<NewAttach
     if (taken[index]) core.attach(channelId, rootId, path: files[index].path, name: name);
   }
   return note;
+}
+
+/// Adds a picture that was pasted.
+void addPasted(MattyCore core, String channelId, String rootId, String path) {
+  final note = addFiles(core, channelId, rootId, [
+    (path: path, name: path.split('/').last, size: _bytes(path), named: false),
+  ]);
+  if (note != null) core.failures.add(note);
 }
 
 /// Whether a photo's name is one it was given, not one a phone made up.
@@ -186,7 +142,7 @@ Future<PickedFile?> pickFile(BuildContext context) async {
   return (path: file.path, name: named ? file.name : _nameFor(file.name, const []));
 }
 
-const _files = <Extra>[.photos, .camera, .files];
+const _files = <Extra>[.photos, .camera, .video, .files];
 
 Future<Extra?> _ask(BuildContext context, List<Extra> extras) => openSheet(
   context,
@@ -211,6 +167,7 @@ Future<List<(XFile, {bool named})>> _pick(
       .photos when many => await ImagePicker().pickMultipleMedia(requestFullMetadata: false),
       .photos => [?await ImagePicker().pickMedia(requestFullMetadata: false)],
       .camera => [?await ImagePicker().pickImage(source: .camera, requestFullMetadata: false)],
+      .video => [?await ImagePicker().pickVideo(source: .camera)],
       .files when many => await openFiles(acceptedTypeGroups: any),
       .files => [?await selector.openFile(acceptedTypeGroups: any)],
       .gif || .priority || .burn || .replies => const <XFile>[],
@@ -279,14 +236,27 @@ String _nameFor(String name, List<String> others) {
   return taken == 0 ? '$what.$kind' : '$what ${taken + 1}.$kind';
 }
 
+/// Whether the server lets phones have files. Says so when it does not.
+bool _mayFetch(MattyCore core) {
+  final account = core.accounts.current;
+  if (account?.rules?.downloads ?? true) return true;
+  core.failures.add('${account!.name} does not let phones download files.');
+  return false;
+}
+
+/// Fetches a file and gives its place on the phone, unless the server does not
+/// let phones have files.
+Future<String?> fetchFile(BuildContext context, String id, String name) async {
+  final core = Core.read(context);
+  return _mayFetch(core) ? core.download(id, name) : null;
+}
+
 /// Opens a file after fetching it: text here, and anything else in the phone's
 /// own viewer, unless the server keeps files inside the app.
 Future<void> openFile(BuildContext context, String id, String name) async {
   final core = Core.read(context);
   final account = core.accounts.current;
-  if (!(account?.rules?.downloads ?? true)) {
-    return core.failures.add('${account!.name} does not let phones download files.');
-  }
+  if (!_mayFetch(core)) return;
   final inside = account?.rules?.viewOnly ?? false;
   void refuse() => core.failures.add(
     'Matty cannot show this kind of file, and ${account!.name} keeps files inside the app.',
@@ -302,7 +272,11 @@ Future<void> openFile(BuildContext context, String id, String name) async {
     await Navigator.push(
       context,
       MaterialPageRoute<void>(
-        builder: (_) => TextFileScreen(text, name: name, buttons: FileButtons(id, name)),
+        builder: (_) => TextFileScreen(
+          text,
+          name: name,
+          onShare: core.sharesFiles ? (at) => _share(at, id, name) : null,
+        ),
       ),
     );
     return;
@@ -334,74 +308,6 @@ Future<void> _share(BuildContext context, String id, String name) async {
       sharePositionOrigin: button.localToGlobal(.zero) & button.size,
     ),
   );
-}
-
-/// Puts a file in an Android phone's Downloads, or on an older one where the
-/// user says. An iPhone does that from its share sheet.
-Future<void> _saveToPhone(BuildContext context, String id, String name) async {
-  final core = Core.read(context);
-  final messenger = ScaffoldMessenger.of(context);
-  final path = await core.download(id, name);
-  if (path == null) return;
-  switch (await saveOnPhone(path)) {
-    case 'saved':
-      messenger
-        ..hideCurrentSnackBar()
-        ..showSnackBar(SnackBar(content: Text('$name is saved on your phone.')));
-    case 'failed':
-      core.failures.add('Your phone could not save $name.');
-  }
-}
-
-final bool _isAndroid = defaultTargetPlatform == .android;
-
-/// What can be done with a file besides opening it.
-List<(IconData, String, VoidCallback)> _fileActions(BuildContext screen, String id, String name) {
-  final core = Core.read(screen);
-  return [
-    if (core.sharesFiles && _isAndroid) ...[
-      (LucideIcons.download, 'Save to phone', () => _saveToPhone(screen, id, name)),
-      (LucideIcons.share2, 'Share', () => _share(screen, id, name)),
-    ] else if (core.sharesFiles)
-      (LucideIcons.share, 'Share or save', () => _share(screen, id, name)),
-    if (core.linksFiles) (LucideIcons.link, 'Copy public link', () => _copyPublicLink(screen, id)),
-  ];
-}
-
-/// Saves and shares what a screen shows, at the end of its bar. Empty where files
-/// may not leave the app.
-class const FileButtons(final String id, final String name, {super.key, final Color? color})
-    extends StatelessWidget {
-  @override
-  Widget build(BuildContext context) {
-    final core = Core.of(context);
-    if (!core.sharesFiles) return const SizedBox.shrink();
-    final moving = core.downloads[id] is Transfer_Moving;
-    Widget button(String label, IconData icon, Future<void> Function(BuildContext) act) => Builder(
-      builder: (context) => IconButton(
-        tooltip: label,
-        color: color,
-        onPressed: moving ? null : () => act(context),
-        icon: Icon(icon),
-      ),
-    );
-    return Row(
-      mainAxisSize: .min,
-      children: [
-        if (moving)
-          const SizedBox.square(
-            dimension: 44,
-            child: Center(child: _Progress(0, label: 'Downloading')),
-          ),
-        if (_isAndroid) ...[
-          if (!moving)
-            button('Save to phone', LucideIcons.download, (at) => _saveToPhone(at, id, name)),
-          button('Share', LucideIcons.share2, (at) => _share(at, id, name)),
-        ] else if (!moving)
-          button('Share or save', LucideIcons.share, (at) => _share(at, id, name)),
-      ],
-    );
-  }
 }
 
 /// Copies a link to a file that works without signing in.
@@ -643,11 +549,31 @@ class _RenameScreenState extends State<_RenameScreen> {
 /// A file under a message. A tap opens it.
 class const AttachedFile(final FileRow file, {super.key}) extends StatelessWidget {
   @override
+  Widget build(BuildContext context) =>
+      FileCard(file, icon: fileIcon(file.name), onTap: () => openFile(context, file.id, file.name));
+}
+
+/// How a file looks under a message.
+class const FileCard(
+  final FileRow file, {
+  super.key,
+  required final IconData icon,
+  required final VoidCallback onTap,
+
+  /// What a tap does, for a screen reader, when it does not open the file.
+  final String? action,
+
+  /// Shows between its name and what is said about it.
+  final Widget? below,
+
+  /// What is said in place of its size.
+  final String? about,
+}) extends StatelessWidget {
+  @override
   Widget build(BuildContext context) {
     final colors = ColorScheme.of(context);
     final text = TextTheme.of(context);
-    final core = Core.of(context);
-    final state = core.downloads[file.id];
+    final state = Core.watch(context, #download, (core) => core.downloads[file.id]);
     return Padding(
       padding: const .only(top: 8, bottom: 4),
       child: Semantics(
@@ -655,7 +581,7 @@ class const AttachedFile(final FileRow file, {super.key}) extends StatelessWidge
         button: true,
         child: InkWell(
           customBorder: _box,
-          onTap: () => openFile(context, file.id, file.name),
+          onTap: onTap,
           child: Ink(
             decoration: ShapeDecoration(
               shape: _box.copyWith(side: BorderSide(color: colors.outlineVariant)),
@@ -664,41 +590,27 @@ class const AttachedFile(final FileRow file, {super.key}) extends StatelessWidge
             child: Row(
               spacing: 12,
               children: [
-                Icon(fileIcon(file.name), color: colors.onSurfaceVariant),
+                Icon(
+                  icon,
+                  color: action == null ? colors.onSurfaceVariant : colors.primary,
+                  semanticLabel: action,
+                ),
                 Expanded(
                   child: Column(
                     crossAxisAlignment: .start,
                     children: [
                       Text(file.name, maxLines: 2, overflow: .ellipsis, style: text.labelLarge),
-                      if (file.size > 0)
+                      ?below,
+                      if (about != null || file.size > 0)
                         Text(
-                          fileSize(file.size),
+                          about ?? fileSize(file.size),
                           style: text.bodySmall!.copyWith(color: colors.onSurfaceVariant),
                         ),
                     ],
                   ),
                 ),
                 if (state case Transfer_Moving(:final progress))
-                  _Progress(progress, label: 'Downloading')
-                else if (core.sharesFiles || core.linksFiles)
-                  // As high as the words beside it.
-                  SizedBox(
-                    width: 24,
-                    height: 36,
-                    child: OverflowBox(
-                      maxWidth: 44,
-                      maxHeight: 44,
-                      child: IconButton(
-                        tooltip: 'More for ${file.name}',
-                        onPressed: () => showActions(
-                          lasting(context),
-                          file.name,
-                          _fileActions(lasting(context), file.id, file.name),
-                        ),
-                        icon: Icon(LucideIcons.ellipsis, size: 20, color: colors.onSurfaceVariant),
-                      ),
-                    ),
-                  ),
+                  _Progress(progress, label: 'Downloading'),
               ],
             ),
           ),
@@ -833,6 +745,7 @@ class const _FileTile(
 }) extends StatelessWidget {
   /// What else can be done with it.
   Future<void> _more(BuildContext context) {
+    final core = Core.read(context);
     final screen = lasting(context);
     return showActions(screen, file.name, [
       (
@@ -840,7 +753,10 @@ class const _FileTile(
         'Go to message',
         () => openConversation(screen, file.channel, showing: file.postId),
       ),
-      ..._fileActions(screen, file.id, file.name),
+      if (core.sharesFiles)
+        (LucideIcons.share, 'Share or save', () => _share(screen, file.id, file.name)),
+      if (core.linksFiles)
+        (LucideIcons.link, 'Copy public link', () => _copyPublicLink(screen, file.id)),
     ]);
   }
 
@@ -1000,8 +916,11 @@ class const _ImageTile(final ImageTile image, {required final VoidCallback onTap
     extends StatelessWidget {
   @override
   Widget build(BuildContext context) {
-    final core = Core.of(context);
-    final bytes = core.image(image);
+    final (bytes, isMissing) = Core.watch(
+      context,
+      #image,
+      (core) => (core.image(image), core.noImage.contains(image.fileId)),
+    );
     final text = TextTheme.of(context);
     final colors = ColorScheme.of(context);
     return Semantics(
@@ -1018,7 +937,7 @@ class const _ImageTile(final ImageTile image, {required final VoidCallback onTap
           child: ColoredBox(
             color: colors.surfaceContainer,
             child: bytes == null
-                ? !core.noImage.contains(image.fileId)
+                ? !isMissing
                       ? null
                       : Center(
                           child: Padding(
@@ -1051,8 +970,7 @@ Future<void> openImages(
   List<ImageTile> images, {
   int first = 0,
   List<String> by = const [],
-}) => Navigator.push(
-  context,
+}) => Navigator.of(context, rootNavigator: true).push(
   PageRouteBuilder<void>(
     // What is under it shows while the picture is pulled away.
     opaque: false,
@@ -1174,8 +1092,26 @@ class _ImageScreenState extends State<ImageScreen> {
                 onPressed: () => launchUrl(.parse(image.fileId), mode: .externalApplication),
                 icon: const Icon(LucideIcons.externalLink),
               )
-            else
-              FileButtons(image.fileId, image.name, color: Colors.white),
+            else ...[
+              if (core.linksFiles)
+                IconButton(
+                  tooltip: 'Copy public link',
+                  color: Colors.white,
+                  onPressed: () => _copyPublicLink(context, image.fileId),
+                  icon: const Icon(LucideIcons.link),
+                ),
+              if (core.sharesFiles)
+                Builder(
+                  builder: (context) => IconButton(
+                    tooltip: 'Share or save',
+                    color: Colors.white,
+                    onPressed: () => _share(context, image.fileId, image.name),
+                    icon: core.downloads[image.fileId] is Transfer_Moving
+                        ? const _Progress(0, label: 'Downloading')
+                        : const Icon(LucideIcons.share),
+                  ),
+                ),
+            ],
           ],
         ),
         body: GestureDetector(

@@ -10,6 +10,7 @@ import io.flutter.embedding.engine.FlutterEngine
 class MainActivity : FlutterActivity() {
     private var shareIn: ShareIn? = null
     private var guard: Guard? = null
+    private var sound: Sound? = null
     private var notifications: Notifications? = null
 
     override fun onCreate(savedInstanceState: Bundle?) {
@@ -32,11 +33,13 @@ class MainActivity : FlutterActivity() {
         shareIn = ShareIn(applicationContext, engine.dartExecutor.binaryMessenger)
             .apply { arrived(intent) }
         guard = Guard(this, engine.dartExecutor.binaryMessenger)
+        sound = Sound(this, engine.dartExecutor.binaryMessenger)
         notifications = Notifications(this, engine.dartExecutor.binaryMessenger)
             .apply { arrived(intent) }
     }
 
     override fun cleanUpFlutterEngine(engine: FlutterEngine) {
+        sound?.close()
         notifications?.close()
         notifications = null
         super.cleanUpFlutterEngine(engine)
@@ -54,9 +57,9 @@ class MainActivity : FlutterActivity() {
         notifications?.isVisible = true
     }
 
-    @Deprecated("Older Androids ask for the screen lock, and where to save, this way.")
+    @Deprecated("Android 10 and older ask for the screen lock this way.")
     override fun onActivityResult(request: Int, result: Int, data: Intent?) {
-        if (guard?.returned(request, result, data) == true) return
+        if (guard?.returned(request, result) == true) return
         @Suppress("DEPRECATION")
         super.onActivityResult(request, result, data)
     }

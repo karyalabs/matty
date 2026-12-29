@@ -1,6 +1,5 @@
 import 'dart:async';
 
-import 'package:flutter/services.dart';
 import 'package:lucide_icons_flutter/lucide_icons.dart';
 import 'package:material_ui/material_ui.dart';
 import 'package:url_launcher/url_launcher.dart';
@@ -41,14 +40,7 @@ Future<void> showLinkMenu(BuildContext context, String url, {required Disguise? 
       'Open',
       () => unawaited(followLink(screen, url, disguise: disguise)),
     ),
-    (
-      LucideIcons.copy,
-      'Copy ${what.toLowerCase()}',
-      () {
-        Clipboard.setData(ClipboardData(text: shown));
-        ScaffoldMessenger.of(screen).showSnackBar(SnackBar(content: Text('$what copied')));
-      },
-    ),
+    copyAction(screen, what, shown),
   ]);
 }
 
@@ -75,8 +67,7 @@ Future<void> followLink(
     case LinkStep_Nothing():
       break;
     case LinkStep_Outside(:final ask):
-      final core = Core.read(context);
-      final accounts = core.accounts;
+      final accounts = Core.read(context).accounts;
       for (final account in accounts.all) {
         if (elsewhere &&
             account != accounts.current &&
@@ -96,11 +87,7 @@ Future<void> followLink(
         if (!sure) return;
       }
       if (Uri.tryParse(url) case final uri?) {
-        final opened = await launchUrl(
-          uri,
-          mode: .externalApplication,
-        ).onError<PlatformException>((_, _) => false);
-        if (!opened) core.failures.add('Your phone has no app that opens this link.');
+        await launchUrl(uri, mode: .externalApplication);
       }
     case LinkStep_Team(:final teamId, :final threads):
       final core = Core.read(context);
@@ -270,7 +257,7 @@ class const LinkPreview(final Preview preview, {super.key}) extends StatelessWid
     final image = page.image;
     final picture = image == null
         ? null
-        : switch (Core.of(context).image(image)) {
+        : switch (Core.watch(context, #image, (core) => core.image(image))) {
             null => null,
             final bytes => Image(
               image: inMessage(bytes),

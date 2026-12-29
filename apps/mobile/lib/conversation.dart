@@ -1,7 +1,7 @@
 import 'dart:async';
 import 'dart:math';
 
-import 'package:flutter/foundation.dart' show defaultTargetPlatform, listEquals;
+import 'package:flutter/foundation.dart' show listEquals;
 import 'package:flutter/rendering.dart'
     show
         CustomSemanticsAction,
@@ -27,6 +27,7 @@ import 'later.dart';
 import 'links.dart';
 import 'message.dart';
 import 'parts.dart';
+import 'pasting.dart';
 import 'priority.dart';
 import 'replies.dart';
 import 'src/rust/api/actions.dart' as rust;
@@ -61,6 +62,13 @@ Future<void> openConversation(
 }) async {
   final core = Core.read(context);
   if (core.opening) return;
+  // From the lists on a tablet it opens beside them.
+  final beside = core.pane?.navigator == Navigator.of(context) ? null : core.pane;
+  final place = (channel: channel.id, root: rootId);
+  if (beside != null && showing.isEmpty && beside.has(place)) {
+    _closeOver(context, replace);
+    return beside.back();
+  }
   core.opening = true;
   // Reading a channel can move the row that was tapped to another section, so
   // what goes on is up to the screen, not the row.
@@ -174,11 +182,28 @@ Future<void> openConversation(
   if (!goesOn() || !(await ready?.call() ?? true) || !goesOn() || !context.mounted) {
     return _close(core, channel, rootId);
   }
-  final route = BuiltFirstRoute(
-    builder: (_) =>
-        Conversation(channel: channel, rootId: rootId, showing: showing, replying: replying),
+  Conversation builder(BuildContext _) => Conversation(
+    channel: channel,
+    rootId: rootId,
+    showing: showing,
+    replying: replying,
+    beside: beside != null,
   );
+  if (beside?.navigator != null) {
+    _closeOver(context, replace);
+    return beside!.show(place, builder);
+  }
+  final route = BuiltFirstRoute(builder: builder);
   unawaited(replace ? Navigator.pushReplacement(context, route) : Navigator.push(context, route));
+}
+
+/// Closes what covers the side where a conversation is about to show, and with
+/// [replace] the screen it was picked on.
+void _closeOver(BuildContext context, bool replace) {
+  final own = Navigator.of(context);
+  final root = Navigator.of(context, rootNavigator: true);
+  if (replace && own != root) own.pop();
+  root.popUntil((route) => route.isFirst);
 }
 
 /// Only a thread's first message is on the phone, and there is more to come.
@@ -225,6 +250,9 @@ class const Conversation({
 
   /// It opens ready to write in.
   final bool replying = false,
+
+  /// It is next to the list it was opened from, with no way back to show.
+  final bool beside = false,
 }) extends StatefulWidget {
   @override
   State<Conversation> createState() => _ConversationState();
@@ -376,7 +404,11 @@ class _ConversationState extends State<Conversation> with ForAccount {
     final id = _isThread ? widget.rootId : widget.channel.id;
     final covered = (_core.screens[id] ?? _level) > _level;
     _covered = covered || _covered && _core.away.contains(id);
-    if (!_covered) _posts = _isThread ? _core.threads[id] : _core.channels[id];
+    // Once another workspace opens there are none, and what is here stays until
+    // this closes.
+    if (!_covered && _isOpen) {
+      _posts = (_isThread ? _core.threads[id] : _core.channels[id]) ?? _posts;
+    }
   }
 
   @override
@@ -400,8 +432,7 @@ class _ConversationState extends State<Conversation> with ForAccount {
     }
     _commands = Commands(_core, widget.channel, widget.rootId, onTaken: _taken)
       ..addListener(() => setState(() {}));
-    _suggestions = Suggestions(_core, widget.channel, widget.rootId)
-      ..addListener(() => setState(() {}));
+    _suggestions = Suggestions(_core, widget.channel, widget.rootId);
     // Something asked of the server failed. The new text stays, to try again.
     _failures = _core.failures.stream.listen((_) {
       if (_saving) setState(() => _saving = false);
@@ -409,10 +440,14 @@ class _ConversationState extends State<Conversation> with ForAccount {
     _pageFailures = _core.notShown.stream.listen((id) => _pageFailed |= id == widget.channel.id);
   }
 
+  /// Of the channels, only a change to this one matters here.
+  void _watch() =>
+      Core.watch(context, #changes, (core) => (core.changes, core.latest(widget.channel)));
+
   @override
   void didChangeDependencies() {
     super.didChangeDependencies();
-    Core.of(context);
+    _watch();
     final before = _posts;
     _look();
     if (before == null && _posts != null) {
@@ -891,7 +926,8 @@ class _ConversationState extends State<Conversation> with ForAccount {
 
   @override
   Widget build(BuildContext context) {
-    final core = Core.of(context);
+    final core = _core;
+    _watch();
     final text = TextTheme.of(context);
     final channel = core.latest(widget.channel);
     final about = core.about[channel.id];
@@ -909,11 +945,18 @@ class _ConversationState extends State<Conversation> with ForAccount {
     final typing = core.typingIn(channel.id, widget.rootId);
     final posts = _posts ?? const <PostRow>[];
     final deleted = _isThread && _shown && posts.isEmpty;
-    final writes = !archived && (about?.canPost ?? true) && !deleted;
+    // Something of the server's stands in for its first message.
+    final gone = _isThread && (posts.firstOrNull?.system ?? false);
+    final writes =
+        !archived &&
+        !(about?.deactivated ?? false) &&
+        (about?.canPost ?? true) &&
+        !deleted &&
+        !gone;
     final center = _center == null ? -1 : posts.indexWhere((post) => post.id == _center);
     return Screen(
       appBar: AppBar(
-        titleSpacing: 0,
+        titleSpacing: widget.beside ? null : 0,
         // The name opens the details too, as in other chat apps.
         title: GestureDetector(
           behavior: .opaque,
@@ -1082,42 +1125,44 @@ class _ConversationState extends State<Conversation> with ForAccount {
                 if (writes)
                   Align(
                     alignment: .bottomCenter,
-                    child: _suggestions.rows.isNotEmpty
-                        ? SuggestionList(_suggestions.rows, onPick: _suggestions.pick)
-                        : CommandList(
-                            _commands.rows,
-                            onPick: (line) => _composer.currentState?.write('$line '),
-                          ),
+                    child: ListenableBuilder(
+                      listenable: _suggestions,
+                      builder: (_, _) => _suggestions.rows.isNotEmpty
+                          ? SuggestionList(_suggestions.rows, onPick: _suggestions.pick)
+                          : CommandList(
+                              _commands.rows,
+                              onPick: (line) => _composer.currentState?.write('$line '),
+                            ),
+                    ),
                   ),
               ],
             ),
           ),
           if (archived)
             ArchivedNote(channel)
+          else if (about?.deactivated ?? false)
+            const DeactivatedNote()
           else if (!(about?.canPost ?? true))
             const ReadOnlyNote()
+          else if (gone)
+            const _NoWriting([
+              EmptyNote('You can no longer reply to this thread.', padding: .all(16)),
+            ])
           else if (writes)
             if (_editing case final editing?)
-              // Android's back gives up the change before it leaves.
-              PopScope(
-                canPop: defaultTargetPlatform == .iOS,
-                onPopInvokedWithResult: (popped, _) {
-                  if (!popped) setState(_stopEditing);
-                },
-                child: Composer(
-                  key: ValueKey(editing.id),
-                  draft: editing.source,
-                  hint: 'Message',
-                  longest: core.longestMessage,
-                  onLeave: (_) {},
-                  onChanged: _suggestions.typed,
-                  onSend: _saveEdit,
-                  onCancelEdit: () => setState(_stopEditing),
-                  files: _keeps,
-                  onDetach: (file) =>
-                      setState(() => _keeps = [..._keeps.where((kept) => kept != file)]),
-                  busy: _saving,
-                ),
+              Composer(
+                key: ValueKey(editing.id),
+                draft: editing.source,
+                hint: 'Message',
+                longest: core.longestMessage,
+                onLeave: (_) {},
+                onChanged: _suggestions.typed,
+                onSend: _saveEdit,
+                onCancelEdit: () => setState(_stopEditing),
+                files: _keeps,
+                onDetach: (file) =>
+                    setState(() => _keeps = [..._keeps.where((kept) => kept != file)]),
+                busy: _saving,
               )
             else
               Composer(
@@ -1152,6 +1197,9 @@ class _ConversationState extends State<Conversation> with ForAccount {
                     );
                   }
                 },
+                onPicture: (core.me?.takesFiles ?? true)
+                    ? (path) => addPasted(core, channel.id, widget.rootId, path)
+                    : null,
                 onRetry: (file) => core.upload(channel.id, file),
                 onDetach: (file) => core.detach(channel.id, widget.rootId, file),
                 onRename: (file, name) => core.rename(channel.id, widget.rootId, file, name),
@@ -1256,6 +1304,10 @@ class _ConversationState extends State<Conversation> with ForAccount {
     );
   }
 
+  /// The row last made for a message, and all it was made from besides the
+  /// message. Handing the list the same row again spares it drawing one.
+  final _rowOf = Expando<(Object, Widget)>();
+
   /// A message under whatever line belongs above it.
   Widget _row(List<PostRow> posts, int at) {
     // Early enough that they are here before the user is at the top.
@@ -1266,6 +1318,25 @@ class _ConversationState extends State<Conversation> with ForAccount {
     final newDay = at == 0 || !moment.sameDay(Moment(posts[at - 1].createdAt));
     // Whether older replies could not be loaded, when there are any.
     final failed = _isThread && at == 1 ? _core.olderReplies[widget.rootId] : null;
+    final showsAuthor = !post.continues || newDay || (_isThread && at == 1);
+    final day = newDay ? moment.day(context) : null;
+    final begins = at == 0 && !_isThread && _core.begun.contains(widget.channel.id);
+    final replies = !_isThread || at != 1
+        ? null
+        : failed == null
+        ? posts.length - 1
+        : max(posts.length - 1, posts.first.replies);
+    final colors = ColorScheme.of(context);
+    final from = (
+      showsAuthor,
+      day,
+      begins ? _core.latest(widget.channel) : null,
+      replies,
+      failed,
+      post.id == _lit,
+      colors,
+    );
+    if (_rowOf[post] case (final before, final row) when before == from) return row;
     void open({bool replying = false}) => openConversation(
       context,
       widget.channel,
@@ -1274,34 +1345,28 @@ class _ConversationState extends State<Conversation> with ForAccount {
     );
     final message = Message(
       post,
-      showsAuthor: !post.continues || newDay || (_isThread && at == 1),
+      showsAuthor: showsAuthor,
       onOpenThread: _isThread ? null : open,
       onReply: _isThread ? null : () => open(replying: true),
       onEdit: () => _edit(post),
       onDelete: () => _delete(post),
     );
-    return _Tall(
+    final row = _Tall(
       key: ValueKey(post.id),
       child: Column(
         crossAxisAlignment: .stretch,
         children: [
-          if (at == 0 && !_isThread && _core.begun.contains(widget.channel.id))
-            ConversationStart(_core.latest(widget.channel)),
-          if (_isThread && at == 1) ...[
-            LabeledLine(switch (failed == null
-                ? posts.length - 1
-                : max(posts.length - 1, posts.first.replies)) {
-              1 => '1 reply',
-              final replies => '$replies replies',
-            }),
+          if (begins) ConversationStart(_core.latest(widget.channel)),
+          if (replies != null) ...[
+            LabeledLine(replies == 1 ? '1 reply' : '$replies replies'),
             if (failed != null)
               MoreRow(
                 failed: failed,
                 onMore: () => rust.loadOlderReplies(rootId: widget.rootId),
               ),
-          ] else if (newDay)
-            LabeledLine(moment.day(context)),
-          if (post.firstUnread) LabeledLine('New messages', color: ColorScheme.of(context).error),
+          ] else if (day != null)
+            LabeledLine(day),
+          if (post.firstUnread) LabeledLine('New messages', color: colors.error),
           if (post.id == _lit)
             // Points out the message it opened at, for a moment.
             TweenAnimationBuilder(
@@ -1310,7 +1375,7 @@ class _ConversationState extends State<Conversation> with ForAccount {
               curve: const Interval(.5, 1),
               onEnd: () => setState(() => _lit = ''),
               builder: (context, alpha, child) => ColoredBox(
-                color: ColorScheme.of(context).primary.withValues(alpha: alpha),
+                color: colors.primary.withValues(alpha: alpha),
                 child: child,
               ),
               child: message,
@@ -1320,6 +1385,8 @@ class _ConversationState extends State<Conversation> with ForAccount {
         ],
       ),
     );
+    _rowOf[post] = (from, row);
+    return row;
   }
 }
 
@@ -1347,7 +1414,7 @@ class const ConversationStart(final ChannelRow channel, {super.key}) extends Sta
     final colors = ColorScheme.of(context);
     final text = TextTheme.of(context);
     final ChannelRow(:kind, :name, :userId, :purpose) = channel;
-    final about = Core.of(context).about[channel.id];
+    final about = Core.watch(context, #about, (core) => core.about[channel.id]);
     return Padding(
       padding: const .fromLTRB(16, 32, 16, 16),
       child: Column(
@@ -1432,6 +1499,17 @@ class const ReadOnlyNote({super.key}) extends StatelessWidget {
   ]);
 }
 
+/// In place of the box to write in, with someone who left the server.
+class const DeactivatedNote({super.key}) extends StatelessWidget {
+  @override
+  Widget build(BuildContext context) => const _NoWriting([
+    EmptyNote(
+      "This person's account is deactivated. New messages can't be sent.",
+      padding: .all(16),
+    ),
+  ]);
+}
+
 /// In place of the box to write in, in an archived channel.
 class const ArchivedNote(final ChannelRow channel, {super.key}) extends StatelessWidget {
   @override
@@ -1502,6 +1580,9 @@ class const Composer({
   final ValueChanged<Attachment>? onRetry,
   final ValueChanged<Attachment>? onDetach,
   final void Function(Attachment file, String name)? onRename,
+
+  /// Takes a picture that was pasted, by where it is on the phone.
+  final ValueChanged<String>? onPicture,
 
   /// Set while it changes a message that was sent already.
   final VoidCallback? onCancelEdit,
@@ -1597,6 +1678,9 @@ class _ComposerState extends State<Composer> {
   /// The formats show in place of the other tools.
   bool _formatting = false;
 
+  /// The user has copied a picture.
+  bool _copied = false;
+
   /// The draft that was put in the box, and what was last to become the draft
   /// while that has not happened yet.
   late String _loaded;
@@ -1610,8 +1694,19 @@ class _ComposerState extends State<Composer> {
   void initState() {
     super.initState();
     _loaded = widget.draft ?? '';
-    _app = AppLifecycleListener(onHide: _leave);
+    _app = AppLifecycleListener(onHide: _leave, onResume: _lookForPicture);
     _leaving = Core.read(context).leaving.stream.listen((_) => _leave());
+  }
+
+  Future<void> _lookForPicture() async {
+    if (!_inside || widget.onPicture == null) return;
+    final copied = await hasCopiedPicture();
+    if (mounted) setState(() => _copied = copied);
+  }
+
+  Future<void> _paste(Future<String?> picture) async {
+    final path = await picture;
+    if (path != null && mounted) widget.onPicture?.call(path);
   }
 
   bool get _untouched => _left == null && _text.text == _loaded;
@@ -1653,6 +1748,10 @@ class _ComposerState extends State<Composer> {
 
   void _send() {
     if (widget.onSend(_text.text)) _text.clear();
+  }
+
+  void _sendIfReady() {
+    if (!widget.busy && _ready(_text.text)) _send();
   }
 
   void write(String text) => _text.value = TextEditingValue(
@@ -1772,22 +1871,42 @@ class _ComposerState extends State<Composer> {
                         if (!inside) _formatting = false;
                       });
                       widget.onChanged?.call(inside ? _text : null);
+                      unawaited(_lookForPicture());
                     },
-                    child: TextField(
-                      controller: _text,
-                      focusNode: _focus,
-                      onChanged: (text) {
-                        if (text.isNotEmpty) widget.onTyping?.call();
+                    child: CallbackShortcuts(
+                      // With a keyboard of its own, as on the desktop.
+                      bindings: {
+                        const SingleActivator(.enter, meta: true): _sendIfReady,
+                        const SingleActivator(.enter, control: true): _sendIfReady,
                       },
-                      minLines: 1,
-                      maxLines: 6,
-                      autofocus: widget.autofocus || widget.onCancelEdit != null,
-                      // Only while a changed message is saved: this closes the keyboard.
-                      readOnly: widget.busy && widget.onCancelEdit != null,
-                      textCapitalization: .sentences,
-                      enableInlinePrediction: true,
-                      contextMenuBuilder: formatMenu,
-                      decoration: InputDecoration(hintText: widget.hint, hintMaxLines: 1),
+                      child: TextField(
+                        controller: _text,
+                        focusNode: _focus,
+                        onChanged: (text) {
+                          if (text.isNotEmpty) widget.onTyping?.call();
+                        },
+                        minLines: 1,
+                        maxLines: 6,
+                        autofocus: widget.autofocus || widget.onCancelEdit != null,
+                        // Only while a changed message is saved: this closes the keyboard.
+                        readOnly: widget.busy && widget.onCancelEdit != null,
+                        textCapitalization: .sentences,
+                        enableInlinePrediction: true,
+                        contentInsertionConfiguration: widget.onPicture == null
+                            ? null
+                            : ContentInsertionConfiguration(
+                                onContentInserted: (content) =>
+                                    unawaited(_paste(keyboardPicture(content))),
+                              ),
+                        contextMenuBuilder: (context, box) => formatMenu(
+                          context,
+                          box,
+                          onPicture: _copied && widget.onPicture != null
+                              ? () => unawaited(_paste(copiedPicture()))
+                              : null,
+                        ),
+                        decoration: InputDecoration(hintText: widget.hint, hintMaxLines: 1),
+                      ),
                     ),
                   ),
                 ),
@@ -1828,7 +1947,7 @@ class _ComposerState extends State<Composer> {
     Widget tool(String label, IconData icon, VoidCallback? onPressed) =>
         IconButton(tooltip: label, style: quiet, onPressed: onPressed, icon: Icon(icon, size: 20));
     final attach = widget.onAttach;
-    final files = Core.of(context).me?.takesFiles ?? true;
+    final files = Core.watch(context, #files, (core) => core.me?.takesFiles ?? true);
     return Container(
       alignment: .centerLeft,
       height: 44,
@@ -1862,6 +1981,7 @@ class _ComposerState extends State<Composer> {
                     if (files) ...[
                       tool('Photos and videos', LucideIcons.image, () => attach(.photos)),
                       tool('Take a photo', LucideIcons.camera, () => attach(.camera)),
+                      tool('Take a video', LucideIcons.video, () => attach(.video)),
                     ],
                   ],
                 ],
