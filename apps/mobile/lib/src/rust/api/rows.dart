@@ -2821,6 +2821,12 @@ class Notice {
   /// What it says.
   final String body;
 
+  /// Who wrote it, where the title is not their name, or empty.
+  final String author;
+
+  /// What they wrote: the body without the author.
+  final String words;
+
   /// The message's channel.
   final String channelId;
 
@@ -2830,21 +2836,31 @@ class Notice {
   /// The thread it is in, or empty.
   final String rootId;
 
+  /// The message whose thread an answer goes to, or empty when there is
+  /// nothing to answer.
+  final String replyTo;
+
   const Notice({
     required this.title,
     required this.body,
+    required this.author,
+    required this.words,
     required this.channelId,
     required this.postId,
     required this.rootId,
+    required this.replyTo,
   });
 
   @override
   int get hashCode =>
       title.hashCode ^
       body.hashCode ^
+      author.hashCode ^
+      words.hashCode ^
       channelId.hashCode ^
       postId.hashCode ^
-      rootId.hashCode;
+      rootId.hashCode ^
+      replyTo.hashCode;
 
   @override
   bool operator ==(Object other) =>
@@ -2853,9 +2869,12 @@ class Notice {
           runtimeType == other.runtimeType &&
           title == other.title &&
           body == other.body &&
+          author == other.author &&
+          words == other.words &&
           channelId == other.channelId &&
           postId == other.postId &&
-          rootId == other.rootId;
+          rootId == other.rootId &&
+          replyTo == other.replyTo;
 }
 
 @freezed

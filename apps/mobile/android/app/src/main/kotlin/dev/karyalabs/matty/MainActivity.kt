@@ -10,6 +10,7 @@ import io.flutter.embedding.engine.FlutterEngine
 class MainActivity : FlutterActivity() {
     private var shareIn: ShareIn? = null
     private var guard: Guard? = null
+    private var notifications: Notifications? = null
 
     override fun onCreate(savedInstanceState: Bundle?) {
         System.loadLibrary("matty_mobile")
@@ -31,16 +32,26 @@ class MainActivity : FlutterActivity() {
         shareIn = ShareIn(applicationContext, engine.dartExecutor.binaryMessenger)
             .apply { arrived(intent) }
         guard = Guard(this, engine.dartExecutor.binaryMessenger)
+        notifications = Notifications(this, engine.dartExecutor.binaryMessenger)
+            .apply { arrived(intent) }
+    }
+
+    override fun cleanUpFlutterEngine(engine: FlutterEngine) {
+        notifications?.close()
+        notifications = null
+        super.cleanUpFlutterEngine(engine)
     }
 
     override fun onPause() {
         guard?.left(true)
+        notifications?.isVisible = false
         super.onPause()
     }
 
     override fun onResume() {
         super.onResume()
         guard?.left(false)
+        notifications?.isVisible = true
     }
 
     @Deprecated("Android 10 and older ask for the screen lock this way.")
@@ -53,6 +64,7 @@ class MainActivity : FlutterActivity() {
     override fun onNewIntent(intent: Intent) {
         super.onNewIntent(intent)
         shareIn?.arrived(intent)
+        notifications?.arrived(intent)
     }
 
     /** In crates/matty-mobile/src/android.rs. */

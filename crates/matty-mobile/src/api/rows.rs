@@ -19,12 +19,19 @@ pub struct Notice {
     pub title: String,
     /// What it says.
     pub body: String,
+    /// Who wrote it, where the title is not their name, or empty.
+    pub author: String,
+    /// What they wrote: the body without the author.
+    pub words: String,
     /// The message's channel.
     pub channel_id: String,
     /// The message.
     pub post_id: String,
     /// The thread it is in, or empty.
     pub root_id: String,
+    /// The message whose thread an answer goes to, or empty when there is
+    /// nothing to answer.
+    pub reply_to: String,
 }
 
 /// Something changed on screen. Each event replaces what the last one of its
