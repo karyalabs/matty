@@ -181,7 +181,8 @@ def row(name):
         node = find(said, wait=1)
         if node and node.bottom - node.top > 60 and node.bottom < h * 0.88:
             return node
-        swipe(0.5, 0.7, 0.5, 0.4)
+        # Slowly, so that it stops where the finger does.
+        swipe(0.5, 0.7, 0.5, 0.4, 1200)
     return need(said)
 
 
