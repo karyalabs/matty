@@ -46,8 +46,8 @@ class Guard(final MattyCore _core) extends ChangeNotifier {
   /// The account on screen.
   String? _key;
 
-  /// The address of the server someone was let in to sign in on.
-  String? _admitted;
+  /// The address of the server someone was let in to sign in on, and when.
+  (String, DateTime)? _admitted;
 
   bool? _trusted;
   bool _asking = false;
@@ -85,7 +85,10 @@ class Guard(final MattyCore _core) extends ChangeNotifier {
       problem = null;
       if (account != null) {
         if (_isLong(_opened[account.key])) _opened.remove(account.key);
-        if (_admitted == account.info.address) _opened[account.key] = now;
+        if (_admitted case (final address, final since)
+            when address == account.info.address && !_isLong(since)) {
+          _opened[account.key] = now;
+        }
         _admitted = null;
       }
     }
@@ -144,7 +147,10 @@ class Guard(final MattyCore _core) extends ChangeNotifier {
   void _hide() => _hidden = .now();
 
   void _show() {
-    if (_isLong(_hidden)) _opened.clear();
+    if (_isLong(_hidden)) {
+      _opened.clear();
+      _admitted = null;
+    }
     // It may have a passcode by now.
     if (shut == .unsecured) shut = .locked;
     // Android can ask on a screen of its own, which this comes back from.
@@ -197,7 +203,7 @@ class Guard(final MattyCore _core) extends ChangeNotifier {
     if (_asking) return '';
     switch (await _unlock(site)) {
       case .open:
-        _admitted = address;
+        _admitted = (address, .now());
         return null;
       case .unsecured:
         return _unsecured(site);
