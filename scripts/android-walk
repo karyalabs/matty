@@ -175,7 +175,7 @@ def is_home():
 
 def row(name):
     """The row of a channel in the list on Home, further down if need be."""
-    said = re.compile(rf"^{name}$", re.I | re.M)
+    said = re.compile(rf"(^|, ){name}$", re.I | re.M)
     _, h = size()
     for _ in range(6):
         node = find(said, wait=1)
