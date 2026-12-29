@@ -931,6 +931,15 @@ impl gpui_kit::Global for TrayClose {}
 /// Handles closing the main window without destroying it when Matty should
 /// keep running. The window owns sync and notifications (#929, #932).
 pub(crate) fn keep_running_on_close(window: &mut Window, cx: &mut App) -> bool {
+    let runs = runs_on(window, cx);
+    if runs {
+        // Its microphone may be on, and nothing on screen says so.
+        calls::window_hidden(cx);
+    }
+    runs
+}
+
+fn runs_on(window: &mut Window, cx: &mut App) -> bool {
     if close_hides(cx) {
         if cx.has_global::<ClosingFullscreen>() {
             return true;

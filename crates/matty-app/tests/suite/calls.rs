@@ -95,6 +95,18 @@ fn without_the_sidebar_the_call_is_in_the_header(cx: &mut TestAppContext) {
     assert!(pill.bottom() <= px(46.) && pill.left() >= info.right());
     click(cx, "Unmute");
     click(cx, "Mute");
+
+    // Beside it a narrow window still says which channel this is.
+    for width in [760., 640., 560., 480.] {
+        cx.simulate_resize(size(px(width), px(700.)));
+        cx.settle();
+        let (name, pill) = (cx.bounds("Channel menu"), cx.debug_bounds(PILL).unwrap());
+        assert!(name.size.width >= px(80.), "{width}: {name:?} {pill:?}");
+        assert!(
+            pill.left() >= name.right() && pill.right() <= px(width),
+            "{width}"
+        );
+    }
     click(cx, "Leave");
     assert!(!drawn(cx, PILL));
 }

@@ -750,6 +750,9 @@ pub struct MainWindow {
     /// Settings' menus of this computer's sound devices.
     #[cfg(not(target_family = "wasm"))]
     call_devices: calls::DeviceMenus,
+    /// The sound of each ringing call, by its id.
+    #[cfg(not(target_family = "wasm"))]
+    call_rings: HashMap<String, Task<()>>,
     /// The signed-out account's database and media folder, deleted once
     /// sync has ended the session (#160).
     forget: Option<(PathBuf, Option<PathBuf>)>,
@@ -1718,6 +1721,8 @@ impl MainWindow {
             watches: Default::default(),
             #[cfg(not(target_family = "wasm"))]
             call_devices: Default::default(),
+            #[cfg(not(target_family = "wasm"))]
+            call_rings: Default::default(),
             forget: None,
             _typing_task: None,
             _view_task: None,
@@ -8059,6 +8064,10 @@ impl MainWindow {
             return;
         }
         self.answer_while_dnd(arrival, cx);
+        let shown = self.account_key(cx);
+        if shown.is_some_and(|key| self.rung_for(&key, arrival, cx)) {
+            return;
+        }
         let app = self.on_screen(window, cx);
         // The next message in a channel the user waits on (#1768)
         // notifies whatever the channel's settings, then the wait ends;

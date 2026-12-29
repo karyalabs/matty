@@ -769,6 +769,8 @@ pub struct Arrival {
     /// An automatic answer, Matty's (#2041) or the server's out of office
     /// one: never answered automatically.
     pub auto_reply: bool,
+    /// A call's post, which may ring too.
+    pub call: bool,
 }
 
 impl Arrival {
@@ -795,6 +797,7 @@ impl Arrival {
             auto_reply: post.kind == matty_model::authors::AUTO_REPLY
                 || post.props.contains_key(crate::dnd::AUTO_REPLY_PROP)
                 || notices::has(post, "from_auto_responder"),
+            call: post.kind == "custom_calls",
         }
     }
 

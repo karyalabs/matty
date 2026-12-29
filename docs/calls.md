@@ -31,7 +31,15 @@ so the sidebar (or the header, while the sidebar is hidden) only keeps a
 A call has a thread of its own ("matty-call") with its own runtime,
 WebSocket and media engine, all gone when it ends. With no call there is no
 audio thread, socket or timer; following the calls costs three requests per
-connection and otherwise reads events the app's WebSocket gets anyway.
+connection and otherwise reads events the app's WebSocket gets anyway. One
+exception: on Linux the first call leaves an idle connection to the sound
+server, with its thread, for the next one, because the library would leave
+another behind for each it opened.
+
+A direct call rings: a card, a sound every three seconds for half a minute,
+and a notification while Matty is in the background. The call's post then does
+not notify too. Where the ring keeps quiet (Settings, Do not disturb, a server
+without ringing), the post notifies as any message does.
 
 ## The engine
 
@@ -53,10 +61,18 @@ BSD licenses.
   `scripts/ci/alsa-dev` fetches them in CI), and the app needs
   `libasound.so.2`, which desktops have. Sound goes to PulseAudio, or
   PipeWire in its place, and to ALSA where there is neither.
+- **Windows.** The default is the default *communications* device, which is the
+  headset where someone chose one for calls.
 - **macOS.** Releases use the hardened runtime, so the app needs the
   `com.apple.security.device.audio-input` entitlement
   (`packaging/macos/app.entitlements.plist`), and the text of its permission
   question is in `Info.plist.in`.
+
+**Devices that fail.** Each device opens and closes on a thread of its own,
+since a sound server that hangs keeps whoever asks it waiting. One that does
+not answer in eight seconds counts as missing and is tried again every three;
+the call goes on without it. A stream that runs but brings no sound for five
+seconds is opened again: the Linux library says nothing when its server dies.
 
 **Networks.** Sound goes over UDP to the port the server names (8443 unless
 changed). Where that has not connected after two seconds, Matty also tries TCP
@@ -140,7 +156,11 @@ names the old `connection_id` and `sequence_number`, then sends `reconnect
 {channelID, originalConnID, prevConnID}`. A resumed socket opens without a
 word, so Matty waits for the answer to a `ping` before it counts as back.
 When that fails, Matty joins the call again as a new session, and gives up
-after a minute.
+after a minute. A socket that comes back says nothing about the sound, which
+has a connection of its own: Matty shows "Reconnecting" until both are there,
+and joins again when only the sound stays away or the server has dropped the
+session. Leaving without a socket opens one to say so, or the others would see
+the user for ten more seconds.
 
 **Screen sharing.** `user_screen_on` and `user_screen_off` name the
 connection that shares, and the call's state has it as

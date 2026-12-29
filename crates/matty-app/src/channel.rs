@@ -7485,9 +7485,13 @@ impl ChannelView {
     /// Whether the header has room for its members, pinned and files
     /// buttons. They stay past the compact width, the name truncating
     /// first, and fold into the channel actions only when the header is too
-    /// narrow to keep some of the name beside them.
+    /// narrow to keep some of the name beside them. A call in the header
+    /// takes some of that room.
     fn header_counts_shown(&self, theme: &UiTheme) -> bool {
-        !matches!(self.list_width.get(), width if width > 0. && width < f32::from(scaled(theme, 440.)))
+        let chrome = &self.chrome;
+        let call = chrome.call_room.is_some() && chrome.leading && chrome.sidebar_hidden;
+        let needed = f32::from(scaled(theme, if call { 610. } else { 440. }));
+        !matches!(self.list_width.get(), width if width > 0. && width < needed)
     }
 
     // Build the overflow only when requested. Channel settings and favorites

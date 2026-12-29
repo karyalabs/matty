@@ -316,6 +316,9 @@ impl MainWindow {
         if hidden_users::hides(preferences, &event.author_id, &event.message) {
             return;
         }
+        if self.rung_for(data_key, arrival, cx) {
+            return;
+        }
         // The people the user picked on that server, not on the shown one.
         let vips = names_in(preferences, Vip::CATEGORY);
         let vip = vips.contains(&event.author_id);

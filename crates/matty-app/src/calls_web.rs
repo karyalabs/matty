@@ -29,6 +29,8 @@ pub fn init(_: &mut App) {}
 
 pub fn follow<T: 'static>(_: &mut Context<T>, _: impl Fn(&mut T, &mut Context<T>) + 'static) {}
 
+pub fn window_hidden(_: &mut App) {}
+
 pub fn in_call(_: &App) -> bool {
     false
 }
@@ -72,6 +74,10 @@ impl MainWindow {
         _: matty_sync::SyncHandle,
         _: &mut Context<Self>,
     ) {
+    }
+
+    pub(crate) fn rung_for(&self, _: &str, _: &crate::live::Arrival, _: &Context<Self>) -> bool {
+        false
     }
 
     pub(crate) fn sync_calls_servers(&self, _: &mut Context<Self>) {}

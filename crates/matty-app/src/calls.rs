@@ -120,8 +120,12 @@ pub enum CallsEvent {
     Ended {
         place: Place,
         name: SharedString,
+        /// The call it was, once known: trying again joins no other.
+        call_id: Option<String>,
         end: End,
     },
+    /// The window closed or hid while the user is in this call.
+    InBackground { place: Place, name: SharedString },
     /// The microphone does not work.
     Microphone(Microphone),
     /// The user talks while muted, or is no longer to be told so.
@@ -146,9 +150,23 @@ struct Server {
     places: HashMap<String, SharedString>,
 }
 
+/// How long a call waits for its caller's name before it rings for
+/// "Someone".
+const NAME_WAIT: Duration = Duration::from_millis(1500);
+
+/// A call on its way to the user.
+struct Ringing {
+    ring: Ring,
+    /// It rang: before that, the caller's name is awaited.
+    told: bool,
+    _stop: Task<()>,
+}
+
 struct Active {
     place: Place,
     name: SharedString,
+    /// The call the user asked for; `None` for one they started.
+    call_id: Option<String>,
     call: Call,
     handle: Option<CallHandle>,
     clock: Entity<Clock>,
@@ -176,7 +194,7 @@ pub struct Calls {
     /// The server the window shows.
     shown: String,
     active: Option<Active>,
-    ringing: Vec<(Ring, Task<()>)>,
+    ringing: Vec<Ringing>,
     /// Calls that rang, so none rings twice.
     rung: HashSet<String>,
     /// Goes up when what channels show changes: which have a call, who is in
@@ -269,6 +287,11 @@ fn with(cx: &mut App, change: impl FnOnce(&mut Calls, &mut Context<Calls>)) {
     if let Some(calls) = entity(cx) {
         calls.update(cx, change);
     }
+}
+
+/// The main window closed or hid, and Matty runs on.
+pub fn window_hidden(cx: &mut App) {
+    with(cx, |calls, cx| calls.in_background(cx));
 }
 
 /// Runs `changed` on a view when what channels show of the calls changes.
@@ -513,6 +536,16 @@ impl Calls {
             news |= known.names.insert(id, name.clone()) != Some(name);
         }
         if news {
+            let known: Vec<String> = self
+                .ringing
+                .iter()
+                .filter(|ringing| ringing.ring.place.server == server)
+                .filter(|ringing| self.name(server, &ringing.ring.caller).is_some())
+                .map(|ringing| ringing.ring.call_id.clone())
+                .collect();
+            for call_id in known {
+                self.tell_ring(&call_id, cx);
+            }
             self.changed(cx);
         }
     }
@@ -600,30 +633,85 @@ impl Calls {
         let over: Vec<String> = self
             .ringing
             .iter()
-            .filter(|(ring, _)| !rings.iter().any(|(now, _)| now.call_id == ring.call_id))
-            .map(|(ring, _)| ring.call_id.clone())
+            .map(|ringing| &ringing.ring.call_id)
+            .filter(|call_id| !rings.iter().any(|(now, _)| now.call_id == **call_id))
+            .cloned()
             .collect();
         for call_id in over {
             self.stop_ringing(&call_id, cx);
         }
         for (ring, starts) in rings {
-            if !starts || self.is_in(&ring.place) || !self.rung.insert(ring.call_id.clone()) {
+            // One the user is in counts as heard, also once they left it.
+            if !starts || !self.rung.insert(ring.call_id.clone()) || self.is_in(&ring.place) {
                 continue;
             }
             let call_id = ring.call_id.clone();
-            let stop = cx.spawn(async move |this, cx| {
-                cx.background_executor().timer(RING).await;
-                this.update(cx, |this, cx| this.stop_ringing(&call_id, cx))
-                    .ok();
+            let named = self.name(&ring.place.server, &ring.caller).is_some();
+            let stop = cx.spawn({
+                let call_id = call_id.clone();
+                async move |this, cx| {
+                    cx.background_executor().timer(NAME_WAIT).await;
+                    this.update(cx, |this, cx| this.tell_ring(&call_id, cx))
+                        .ok();
+                    cx.background_executor().timer(RING - NAME_WAIT).await;
+                    this.update(cx, |this, cx| this.stop_ringing(&call_id, cx))
+                        .ok();
+                }
             });
-            self.ringing.push((ring.clone(), stop));
-            cx.emit(CallsEvent::Ring(ring));
+            self.ringing.push(Ringing {
+                ring,
+                told: false,
+                _stop: stop,
+            });
+            if named {
+                self.tell_ring(&call_id, cx);
+            }
         }
+    }
+
+    /// Rings, unless that call did.
+    fn tell_ring(&mut self, call_id: &str, cx: &mut Context<Self>) {
+        let waits = |ringing: &&mut Ringing| ringing.ring.call_id == call_id && !ringing.told;
+        if let Some(ringing) = self.ringing.iter_mut().find(waits) {
+            ringing.told = true;
+            cx.emit(CallsEvent::Ring(ringing.ring.clone()));
+        }
+    }
+
+    /// A server whose direct calls ring.
+    #[cfg(test)]
+    pub(crate) fn rings_on(&mut self, server: &str) {
+        let calls = ServerCalls {
+            config: Some(matty_api::models::CallsConfig {
+                enable_ringing: true,
+                ..Default::default()
+            }),
+            ..Default::default()
+        };
+        let known = Server {
+            sync: None,
+            calls: Arc::new(calls),
+            admin: false,
+            names: HashMap::new(),
+            asked: HashSet::new(),
+            places: HashMap::new(),
+        };
+        self.servers.insert(server.to_owned(), known);
+    }
+
+    /// Whether direct calls ring on this server at all.
+    pub(crate) fn rings(&self, server: &str) -> bool {
+        let config = self
+            .servers
+            .get(server)
+            .and_then(|s| s.calls.config.as_ref());
+        config.is_some_and(|config| config.enable_ringing)
     }
 
     fn stop_ringing(&mut self, call_id: &str, cx: &mut Context<Self>) {
         let before = self.ringing.len();
-        self.ringing.retain(|(ring, _)| ring.call_id != call_id);
+        self.ringing
+            .retain(|ringing| ringing.ring.call_id != call_id);
         if self.ringing.len() != before {
             cx.emit(CallsEvent::RingStopped {
                 call_id: call_id.to_owned(),
@@ -661,8 +749,8 @@ impl Calls {
         let ringing: Vec<String> = self
             .ringing
             .iter()
-            .filter(|(ring, _)| ring.place == place)
-            .map(|(ring, _)| ring.call_id.clone())
+            .filter(|ringing| ringing.ring.place == place)
+            .map(|ringing| ringing.ring.call_id.clone())
             .collect();
         for call_id in ringing {
             self.stop_ringing(&call_id, cx);
@@ -678,6 +766,7 @@ impl Calls {
             .and_then(|server| server.sync.clone());
         let audio = audio(cx);
         let channel_id = place.channel_id.clone();
+        let wanted = call_id.clone();
         let task = cx.spawn(async move |this, cx| {
             let end = async {
                 let (answer, client) = async_channel::bounded(1);
@@ -687,7 +776,7 @@ impl Calls {
                 let (handle, updates) = matty_calls::start(matty_calls::Options {
                     client,
                     channel_id,
-                    call_id,
+                    call_id: wanted,
                     thread_id: String::new(),
                     muted,
                     notice_talking,
@@ -722,6 +811,9 @@ impl Calls {
             this.update(cx, |this, cx| this.ended(end, cx)).ok();
         });
         self.begin(place, name, muted, task, cx);
+        if let Some(active) = &mut self.active {
+            active.call_id = call_id;
+        }
     }
 
     fn begin(
@@ -747,6 +839,7 @@ impl Calls {
         self.active = Some(Active {
             place,
             name,
+            call_id: None,
             call,
             handle: None,
             clock: cx.new(|_| Clock::default()),
@@ -880,7 +973,15 @@ impl Calls {
     fn ended(&mut self, end: End, cx: &mut Context<Self>) {
         self.forget_talking_muted(cx);
         if let Some(active) = self.active.take() {
+            let known = || {
+                let server = self.servers.get(&active.place.server)?;
+                let call = server.calls.call(&active.place.channel_id)?;
+                let started = active.call.phase != Phase::Connecting;
+                started.then(|| call.id.clone())
+            };
+            let call_id = active.call_id.clone().or_else(known);
             cx.emit(CallsEvent::Ended {
+                call_id,
                 place: active.place,
                 name: active.name,
                 end,
@@ -900,6 +1001,16 @@ impl Calls {
             handle.leave();
         }
         self.changed(cx);
+    }
+
+    /// The window closed or hid: whoever is in a call is told it goes on.
+    pub fn in_background(&mut self, cx: &mut Context<Self>) {
+        if let Some(active) = &self.active {
+            cx.emit(CallsEvent::InBackground {
+                place: active.place.clone(),
+                name: active.name.clone(),
+            });
+        }
     }
 
     /// Mutes or unmutes the user, on screen at once.
@@ -2210,7 +2321,13 @@ pub fn post_card(
             button
                 .variant(ButtonVariant::Outline)
                 .label(t!("calls-leave"))
-                .on_click(|_, _, cx| with(cx, |calls, cx| calls.leave(cx)))
+                // It takes Join's place under the pointer, where a double
+                // click would leave again.
+                .on_click(|event, _, cx| {
+                    if event.click_count() < 2 {
+                        with(cx, |calls, cx| calls.leave(cx))
+                    }
+                })
         } else {
             let name = calls.place_name(&place).unwrap_or_else(|| t!("calls-call"));
             button
@@ -2317,7 +2434,7 @@ pub(crate) mod tests {
                     sync: None,
                     calls: Arc::default(),
                     admin: false,
-                    names: HashMap::new(),
+                    names: [("ben".to_owned(), "Ben".into())].into(),
                     asked: HashSet::new(),
                     places: HashMap::new(),
                 },
@@ -2366,6 +2483,36 @@ pub(crate) mod tests {
     }
 
     #[gpui_kit::test]
+    fn a_ring_waits_a_moment_for_the_callers_name(cx: &mut gpui_kit::TestAppContext) {
+        let entity = setup(cx);
+        add(&entity, HOME, cx);
+        let events = heard(&entity, cx);
+        let rang = |cx: &mut gpui_kit::TestAppContext| {
+            cx.run_until_parked();
+            std::mem::take(&mut *events.borrow_mut()).len()
+        };
+        let call = |cx: &mut gpui_kit::TestAppContext, id: &str| {
+            let mut calls = calls("cleo", &["cleo"], 1_000);
+            let server = Arc::make_mut(&mut calls);
+            let known = server.channels.get_mut("dm").unwrap();
+            Arc::make_mut(known.call.as_mut().unwrap()).id = id.to_owned();
+            entity.update(cx, |this, cx| this.set_calls(HOME, calls, cx));
+        };
+        call(cx, "one");
+        assert_eq!(rang(cx), 0);
+        cx.executor().advance_clock(NAME_WAIT);
+        assert_eq!(rang(cx), 1, "for Someone");
+        call(cx, "two");
+        assert_eq!(rang(cx), 1, "the first is over");
+        entity.update(cx, |this, cx| {
+            this.set_names(HOME, [("cleo".to_owned(), "Cleo".into())], cx)
+        });
+        assert_eq!(rang(cx), 1);
+        cx.executor().advance_clock(NAME_WAIT);
+        assert_eq!(rang(cx), 0, "once");
+    }
+
+    #[gpui_kit::test]
     fn joining_without_a_connection_says_so_and_ends(cx: &mut gpui_kit::TestAppContext) {
         let entity = setup(cx);
         add(&entity, HOME, cx);
@@ -2384,6 +2531,7 @@ pub(crate) mod tests {
             [CallsEvent::Ended {
                 place,
                 name: "Ben".into(),
+                call_id: None,
                 end: End::Unreachable
             }]
         );

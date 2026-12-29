@@ -22,6 +22,9 @@ use crate::window_host::WindowHost as _;
 /// The toast that tells of talking while muted.
 const MUTED: &str = "calls.talking-muted";
 
+/// How often a ringing call sounds.
+const RING_EVERY: Duration = Duration::from_secs(3);
+
 /// The toast of a ringing call.
 fn ring_id(call_id: &str) -> SharedString {
     format!("calls.ring.{call_id}").into()
@@ -179,10 +182,29 @@ impl MainWindow {
         match event {
             CallsEvent::Ring(ring) => self.ring(ring, window, cx),
             CallsEvent::RingStopped { call_id } => {
+                self.call_rings.remove(call_id);
                 let id = ring_id(call_id);
                 self.toasts.update(cx, |toasts, cx| toasts.dismiss(&id, cx));
             }
-            CallsEvent::Ended { place, name, end } => self.call_ended(place, name, end, cx),
+            CallsEvent::Ended {
+                place,
+                name,
+                call_id,
+                end,
+            } => self.call_ended(place, name, call_id.clone(), end, cx),
+            CallsEvent::InBackground { place, name } => {
+                let hidden = !super::shows_text(cx);
+                self.notifier.show(&matty_notify::Notification {
+                    title: if hidden {
+                        t!("calls-still-in-hidden").to_string()
+                    } else {
+                        t!("calls-still-in", name = name.to_string()).to_string()
+                    },
+                    body: t!("calls-still-in-detail").to_string(),
+                    channel_id: place.channel_id.clone(),
+                    ..matty_notify::Notification::default()
+                });
+            }
             CallsEvent::Microphone(state) => {
                 let (title, detail) = match state {
                     Microphone::Missing => {
@@ -234,13 +256,12 @@ impl MainWindow {
         };
         let settings = settings::get(cx);
         let key = &ring.place.server;
-        let now = jiff::Timestamp::now();
         let watch = self.watches.get(key);
-        let quiet = !settings.call_ring
-            || settings.quiet_hours.holds_now()
-            || settings.server_paused(key, now.as_millisecond())
-            || watch.is_some_and(|watch| watch.dnd(now.as_second()));
-        if quiet {
+        if !self.call_rings(key, cx)
+            || watch.is_some_and(|watch| {
+                crate::hidden_users::hides(watch.account_preferences(), &ring.caller, "")
+            })
+        {
             return;
         }
         let sharing = crate::user_notes::sharing(cx);
@@ -306,6 +327,9 @@ impl MainWindow {
             notice = notice.media(move |_, cx| calls::caller_face(&ring, &caller, cx));
         }
         self.show_notice(ring_id(&ring.call_id), asking(notice), cx);
+        if sound {
+            self.sound_ring(&ring.call_id, window.is_window_active(), cx);
+        }
         if !window.is_window_active() {
             self.notified_on(key, &ring.post_id);
             self.notifier.show(&matty_notify::Notification {
@@ -329,17 +353,71 @@ impl MainWindow {
         }
     }
 
+    /// Whether a direct call on this server rings now: Settings, Do not
+    /// disturb and quiet hours let it.
+    fn call_rings(&self, key: &str, cx: &Context<Self>) -> bool {
+        let settings = settings::get(cx);
+        let now = jiff::Timestamp::now();
+        let watch = self.watches.get(key);
+        settings.call_ring
+            && !settings.quiet_hours.holds_now()
+            && !settings.server_paused(key, now.as_millisecond())
+            && !watch.is_some_and(|watch| watch.dnd(now.as_second()))
+    }
+
+    /// Whether `arrival` is the post of a call that rings, which says more
+    /// than its message would: one call tells of itself once.
+    pub(super) fn rung_for(
+        &self,
+        key: &str,
+        arrival: &crate::live::Arrival,
+        cx: &Context<Self>,
+    ) -> bool {
+        use matty_notify::ChannelKind;
+        let direct = matches!(
+            arrival.event.channel_kind,
+            ChannelKind::Direct | ChannelKind::Group
+        );
+        arrival.call
+            && direct
+            && arrival.event.author_id != arrival.me
+            && self.call_rings(key, cx)
+            && calls::entity(cx).is_some_and(|calls| calls.read(cx).rings(key))
+    }
+
+    /// Sounds until the call stops ringing. In a call it sounds once, so as
+    /// not to talk over it. In the background the notification has the first
+    /// sound.
+    fn sound_ring(&mut self, call_id: &str, now: bool, cx: &mut Context<Self>) {
+        if now {
+            super::sounds::ring(cx);
+        }
+        if calls::in_call(cx) {
+            return;
+        }
+        let task = cx.spawn(async move |_, cx| {
+            loop {
+                cx.background_executor().timer(RING_EVERY).await;
+                cx.update(|cx| super::sounds::ring(cx));
+            }
+        });
+        self.call_rings.insert(call_id.to_owned(), task);
+    }
+
     fn call_ended(
         &mut self,
         place: &Place,
         name: &SharedString,
+        call_id: Option<String>,
         end: &End,
         cx: &mut Context<Self>,
     ) {
         let name = name.to_string();
         let (text, again) = match end {
             // The sign-in screen says the rest.
-            End::Left | End::SignedOut => return,
+            End::Left => return,
+            End::SignedOut if self.is_shown(&place.server, cx) => return,
+            End::SignedOut => (t!("calls-end-lost", name = name.clone()), false),
             End::Over => (t!("calls-end-over", name = name.clone()), false),
             End::Removed => (t!("calls-end-removed", name = name.clone()), false),
             End::Refused(reason) if !reason.trim().is_empty() => {
@@ -356,7 +434,7 @@ impl MainWindow {
             notice.action(t!("calls-try-again"), move |_, cx| {
                 if let Some(calls) = calls::entity(cx) {
                     calls.update(cx, |calls, cx| {
-                        calls.join(place.clone(), name.clone(), None, cx)
+                        calls.join(place.clone(), name.clone(), call_id.clone(), cx)
                     });
                 }
             })
@@ -693,6 +771,37 @@ mod tests {
         }
         fn withdraw(&self, _: &str) {}
         fn set_badge(&self, _: matty_notify::Badge) {}
+    }
+
+    /// A direct call's post, as it arrives.
+    fn call_post(kind: &str) -> crate::live::Arrival {
+        let mut arrival = crate::main_window::sharing_tests::arrival();
+        arrival.call = kind == "custom_calls";
+        arrival
+    }
+
+    #[gpui_kit::test]
+    fn a_direct_call_notifies_once(cx: &mut gpui_kit::TestAppContext) {
+        cx.update(calls::install);
+        let (view, _sender, cx) = crate::main_window::switch_tests::launch(cx);
+        let kept = Kept::default();
+        let mut shows = |kind: &str| {
+            view.update_in(cx, |this, _, cx| {
+                this.notifier = Box::new(kept.clone());
+                let key = "http://localhost me";
+                calls::entity(cx)
+                    .unwrap()
+                    .update(cx, |calls, _| calls.rings_on(key));
+                !this.rung_for(key, &call_post(kind), cx)
+            })
+        };
+        assert!(!shows("custom_calls"), "the ring says it");
+        assert!(shows(""), "a message is no call");
+        cx.update(|_, cx| settings::change(cx, |s| s.call_ring = false));
+        let shows = view.update_in(cx, |this, _, cx| {
+            !this.rung_for("http://localhost me", &call_post("custom_calls"), cx)
+        });
+        assert!(shows, "nothing rings, so its message still tells of it");
     }
 
     #[gpui_kit::test]

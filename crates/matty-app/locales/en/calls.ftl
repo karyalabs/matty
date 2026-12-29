@@ -80,6 +80,12 @@ calls-no-microphone-detail = You can listen, but nobody can hear you. Connect a 
 calls-no-sound = No sound from your microphone
 calls-no-sound-detail = Nobody can hear you. Check that the system lets Matty use the microphone and that it isn't turned off.
 
+# A notification when Matty's window closes during a call. $name is a channel
+# or person; the hidden one is for when notifications show no text.
+calls-still-in = Still in the call: { $name }
+calls-still-in-hidden = Still in the call
+calls-still-in-detail = Open Matty to leave it.
+
 # How a call ended.
 calls-end-over = Call ended: { $name }
 calls-end-removed = The host removed you from the call: { $name }
