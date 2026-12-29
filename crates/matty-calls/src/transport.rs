@@ -18,6 +18,8 @@ pub(crate) enum Ask {
     Listen(bool),
     /// Move to other devices.
     Audio(Audio),
+    /// Join again: the server no longer knows this connection.
+    Rejoin,
     /// Leave the call and finish.
     Leave,
 }

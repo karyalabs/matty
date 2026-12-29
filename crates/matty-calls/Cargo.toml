@@ -40,6 +40,15 @@ str0m = { version = "0.26", default-features = false, features = ["aws-lc-rs"] }
 [target.'cfg(any(target_os = "linux", target_os = "freebsd"))'.dependencies]
 cpal = { version = "0.18", features = ["pulseaudio"] }
 
+# Has Windows and macOS run the sound threads before others.
+[target.'cfg(any(windows, target_os = "macos"))'.dependencies]
+audio_thread_priority = { version = "0.35", default-features = false }
+
+[target.'cfg(windows)'.dependencies]
+cpal = { version = "0.18", features = ["realtime"] }
+# The device Windows keeps for calls.
+windows = { version = "0.62", features = ["Win32_Media_Audio", "Win32_System_Com"] }
+
 [dev-dependencies]
 tokio = { workspace = true, features = ["macros", "net", "rt", "sync", "test-util", "time"] }
 tokio-tungstenite.workspace = true

@@ -40,6 +40,7 @@ fn quick() -> Timing {
         resume: Duration::from_millis(600),
         redial: Duration::from_millis(20),
         rejoin: Duration::from_millis(1200),
+        refresh: Duration::from_millis(50),
         tend: Duration::from_millis(50),
         leave: Duration::from_millis(300),
         listen: Duration::from_millis(10),
@@ -654,4 +655,83 @@ async fn talking_while_muted_is_said_now_and_then_and_sent_never() {
     let looks = media.looks.load(Ordering::Relaxed);
     assert_eq!(updates.talking_muted(500).await, 0);
     assert_eq!(media.looks.load(Ordering::Relaxed), looks);
+}
+
+/// The sound is dead and the socket comes back: that is no reason to say
+/// the call is fine.
+#[tokio::test]
+async fn a_socket_that_comes_back_does_not_stand_for_the_sound() {
+    let mut server = Server::start(Rest::default()).await;
+    let media = Fake::default();
+    let (_handle, updates) = server.join(&media, None);
+    let (mut socket, _) = server.socket().await;
+    socket.accept("s1").await;
+    updates.until(connected).await;
+
+    media.says(MediaEvent::Interrupted);
+    updates
+        .until(|call| call.phase == Phase::Reconnecting)
+        .await;
+    drop(socket);
+    let (mut socket, _) = server.socket().await;
+    socket.hello("s1").await;
+    socket.expect("reconnect").await;
+    let (mut again, query) = server.socket().await;
+    assert!(!query.contains("connection_id"), "a new session: {query}");
+    while let Ok(update) = updates.0.try_recv() {
+        assert!(!matches!(update, Update::Call(call) if connected(&call)));
+    }
+    again.accept("s2").await;
+    updates.until(connected).await;
+}
+
+/// The server dropped the session, and says so or only no longer lists it.
+#[tokio::test]
+async fn a_session_the_server_dropped_is_joined_again() {
+    let mut server = Server::start(Rest::default()).await;
+    let media = Fake::default();
+    let (_handle, updates) = server.join(&media, None);
+    let (mut socket, _) = server.socket().await;
+    socket.accept("s1").await;
+    updates.until(connected).await;
+    socket
+        .calls(
+            "user_left",
+            json!({"channelID": CHANNEL, "session_id": "s1", "user_id": "ada"}),
+        )
+        .await;
+    let (mut socket, _) = server.socket().await;
+    socket.accept("s1").await;
+    updates.until(connected).await;
+
+    server.rest.lock().unwrap().call["sessions"][0]["session_id"] = json!("s3");
+    drop(socket);
+    let (mut socket, query) = server.socket().await;
+    assert!(query.contains("connection_id=s1"), "{query}");
+    socket.hello("s1").await;
+    socket.expect("reconnect").await;
+    let (mut socket, query) = server.socket().await;
+    assert!(!query.contains("connection_id"), "a new session: {query}");
+    socket.accept("s3").await;
+    updates.until(connected).await;
+}
+
+#[tokio::test]
+async fn leaving_without_a_connection_is_told_on_a_new_one() {
+    let mut server = Server::start(Rest::default()).await;
+    let media = Fake::default();
+    let (handle, updates) = server.join(&media, None);
+    let (mut socket, _) = server.socket().await;
+    socket.accept("s1").await;
+    updates.until(connected).await;
+    drop(socket);
+    // It says nothing, so the call waits for it.
+    let (_silent, _) = server.socket().await;
+    handle.leave();
+    let (mut socket, query) = server.socket().await;
+    assert!(query.contains("connection_id=s1"), "{query}");
+    socket.hello("s1").await;
+    socket.expect("reconnect").await;
+    socket.expect("leave").await;
+    assert_eq!(updates.end().await, End::Left);
 }

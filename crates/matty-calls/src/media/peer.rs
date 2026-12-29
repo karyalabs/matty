@@ -30,6 +30,8 @@ pub(super) enum Step {
     Connected,
     /// The server stopped answering. It may come back.
     Interrupted,
+    /// The server closed the connection for good.
+    Closed,
     /// Nothing until then.
     Wait(Instant),
 }
@@ -206,6 +208,7 @@ impl Peer {
             Event::IceConnectionStateChange(state) if state.is_connected() && self.connected => {
                 Some(Step::Connected)
             }
+            Event::Closed => Some(Step::Closed),
             Event::MediaAdded(added) => {
                 self.mid.get_or_insert(added.mid);
                 None

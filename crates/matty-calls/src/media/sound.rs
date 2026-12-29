@@ -9,7 +9,7 @@ use std::{
     sync::{
         Arc, Mutex, PoisonError,
         atomic::{AtomicBool, Ordering},
-        mpsc::{Receiver, Sender, TryRecvError, channel},
+        mpsc::{Receiver, RecvTimeoutError, Sender, TryRecvError, channel},
     },
     thread,
     time::{Duration, Instant},
@@ -24,7 +24,7 @@ use tokio::sync::mpsc::UnboundedSender;
 
 use super::{
     Audio, FRAME, MediaError, MediaEvent, PACKET, RATE,
-    devices::{self, Speakers, Wanted},
+    devices::{self, Slot, Speakers, Wanted},
     voices::Voices,
 };
 use crate::{call::Microphone, speech::Loudness};
@@ -33,8 +33,10 @@ use crate::{call::Microphone, speech::Loudness};
 const BITRATE: u32 = 32_000;
 /// The longest Opus packet asked for.
 const MAX_PACKET: usize = 1_000;
-/// Before trying again a device that would not open.
-const RETRY: Duration = Duration::from_secs(3);
+/// How long joining waits for the speakers.
+const FIRST: Duration = Duration::from_secs(3);
+/// How long the end of a call waits for the devices to close.
+const CLOSING: Duration = Duration::from_secs(2);
 
 /// 20 ms of the user's voice, encoded.
 pub(super) struct Packet {
@@ -60,7 +62,9 @@ enum Order {
 pub(super) struct Sound {
     orders: Option<Sender<Order>>,
     audio: Arc<Mutex<Audio>>,
-    thread: Option<thread::JoinHandle<()>>,
+    thread: thread::Thread,
+    /// Closes when the thread has ended.
+    ended: Receiver<()>,
     /// Looks for other devices when unparked; none for the test tone.
     watch: Option<thread::Thread>,
     /// The watch goes on as long as this lives.
@@ -84,12 +88,17 @@ impl Sound {
         let shared = Arc::new(Mutex::new(audio.clone()));
         let alive = Arc::new(());
         let builder = thread::Builder::new().name("matty-call-sound".into());
+        let (ending, ended) = channel::<()>();
         if *audio == Audio::Synthetic {
-            let thread = builder.spawn(move || engine().run_synthetic(&ordered));
+            let thread = builder.spawn(move || {
+                let _ending = ending;
+                engine().run_synthetic(&ordered);
+            });
             return Ok(Self {
                 orders: Some(orders),
                 audio: shared,
-                thread: Some(thread.map_err(failed)?),
+                thread: thread.map_err(failed)?.thread().clone(),
+                ended,
                 watch: None,
                 alive: Some(alive),
             });
@@ -99,21 +108,23 @@ impl Sound {
         let first = audio.clone();
         let thread = builder
             .spawn(move || {
-                let host = cpal::default_host();
-                let first = Wanted::find(&host, &first);
-                let mut engine = Running::new(engine(), host, first.clone());
-                engine.speakers();
-                let microphone = first.microphone.is_some();
-                let _ = opened.send((first, engine.speakers.is_some() || microphone));
-                if !microphone {
+                // Declared first, so gone last: after the devices.
+                let _ending = ending;
+                let _urgent = urgent();
+                let first = Wanted::find(&first);
+                let mut engine = Running::new(engine(), first.clone());
+                let usable = engine.first() || first.microphone.is_some();
+                if first.microphone.is_none() {
                     engine.say(Microphone::Missing);
                 }
+                let _ = opened.send((first, usable));
                 engine.run(&ordered, &wanted);
             })
             .map_err(failed)?;
+        // Finding the devices can hang with the system's sound server.
         let (first, usable) = open
-            .recv()
-            .map_err(|_| MediaError("the sound thread ended".into()))?;
+            .recv_timeout(FIRST * 2)
+            .map_err(|_| MediaError("the sound devices do not answer".into()))?;
         if !usable {
             return Err(MediaError("no sound device could be opened".into()));
         }
@@ -127,7 +138,8 @@ impl Sound {
         Ok(Self {
             orders: Some(orders),
             audio: shared,
-            thread: Some(thread),
+            thread: thread.thread().clone(),
+            ended,
             watch: Some(watch.map_err(failed)?),
             alive: Some(alive),
         })
@@ -140,9 +152,7 @@ impl Sound {
         if let Some(orders) = &self.orders {
             let _ = orders.send(Order::Talk { muted, listening });
         }
-        if let Some(thread) = &self.thread {
-            thread.thread().unpark();
-        }
+        self.thread.unpark();
     }
 
     /// Moves to other devices.
@@ -165,11 +175,25 @@ impl Drop for Sound {
         if let Some(watch) = &self.watch {
             watch.unpark();
         }
-        if let Some(thread) = self.thread.take() {
-            thread.thread().unpark();
-            let _ = thread.join();
+        self.thread.unpark();
+        if self.ended.recv_timeout(CLOSING) == Err(RecvTimeoutError::Timeout) {
+            tracing::warn!("a call's sound device takes long to close");
         }
     }
+}
+
+/// Has the system run this thread before ordinary ones: a sound that comes
+/// late is a gap.
+#[cfg(any(windows, target_os = "macos"))]
+fn urgent() -> impl Sized {
+    audio_thread_priority::promote_current_thread_to_real_time(FRAME as u32, RATE)
+        .map_err(|error| tracing::debug!(%error, "the sound thread runs as any other"))
+}
+
+/// Linux gives this to nobody who does not ask over D-Bus.
+#[cfg(not(any(windows, target_os = "macos")))]
+const fn urgent() -> Option<()> {
+    None
 }
 
 /// Adds up the energy of a sound the way WebRTC's statistics do, which
@@ -205,6 +229,11 @@ struct Engine {
     packets: UnboundedSender<Packet>,
     events: UnboundedSender<MediaEvent>,
     processing: AudioProcessing,
+    /// Fits the sound to the speakers while the microphone is closed: the echo
+    /// canceller has nothing to do then, and would keep what it cannot use.
+    fitting: AudioProcessing,
+    /// The microphone is open.
+    recording: bool,
     encoder: Option<ropus::Encoder>,
     /// Cleaned samples waiting to fill a packet.
     pending: Vec<f32>,
@@ -222,27 +251,16 @@ impl Engine {
         packets: UnboundedSender<Packet>,
         events: UnboundedSender<MediaEvent>,
     ) -> Self {
-        let config = sonora::Config {
-            high_pass_filter: Some(HighPassFilter::default()),
-            echo_canceller: Some(EchoCanceller::default()),
-            noise_suppression: Some(NoiseSuppression::default()),
-            gain_controller2: Some(GainController2 {
-                adaptive_digital: Some(AdaptiveDigital::default()),
-                ..GainController2::default()
-            }),
-            ..sonora::Config::default()
-        };
-        let stream = StreamConfig::new(RATE, 1);
         Self {
             voices,
             heard,
             packets,
             events,
-            processing: AudioProcessing::builder()
-                .config(config)
-                .capture_config(stream)
-                .render_config(stream)
+            processing: processing(),
+            fitting: AudioProcessing::builder()
+                .render_config(StreamConfig::new(RATE, 1))
                 .build(),
+            recording: false,
             encoder: encoder(),
             pending: Vec::with_capacity(PACKET),
             muted: true,
@@ -266,9 +284,18 @@ impl Engine {
         }
     }
 
-    /// The next 10 ms for speakers running at `rate`, which the echo
-    /// canceller remembers.
-    fn play(&mut self, rate: u32, speakers: &mut Vec<f32>) {
+    /// The microphone was opened or closed. What was learned of the last one's
+    /// echo and noise says nothing of this one's.
+    fn record(&mut self, recording: bool) {
+        if recording && !self.recording {
+            self.processing = processing();
+            self.pending.clear();
+        }
+        self.recording = recording;
+    }
+
+    /// The next 10 ms of everyone.
+    fn mix(&mut self) -> [f32; FRAME] {
         let mut mixed = [0.0; FRAME];
         self.voices
             .lock()
@@ -276,10 +303,22 @@ impl Engine {
             .mix(&mut mixed, Instant::now());
         let energy = self.others.hear(&mixed);
         self.loudness().others += energy;
+        mixed
+    }
+
+    /// The next 10 ms for speakers running at `rate`, which the echo
+    /// canceller remembers.
+    fn play(&mut self, rate: u32, speakers: &mut Vec<f32>) {
+        let mixed = self.mix();
         speakers.resize(rate as usize / 100, 0.0);
         let to = StreamConfig::new(rate, 1);
         let from = StreamConfig::new(RATE, 1);
-        if let Err(error) = self.processing.process_render_f32_with_config(
+        let processing = if self.recording {
+            &mut self.processing
+        } else {
+            &mut self.fitting
+        };
+        if let Err(error) = processing.process_render_f32_with_config(
             &[&mixed],
             &from,
             &to,
@@ -355,6 +394,7 @@ impl Engine {
                 Err(TryRecvError::Disconnected) => return,
                 Err(TryRecvError::Empty) => {}
             }
+            self.record(self.hears());
             self.play(RATE, &mut buffer);
             if self.hears() {
                 tone(&mut buffer, &mut at);
@@ -369,30 +409,37 @@ impl Engine {
 /// The engine on the system's devices.
 struct Running {
     engine: Engine,
-    /// Made anew when a device does not open, since the system's sound server
-    /// may have started again.
-    host: cpal::Host,
     wanted: Wanted,
-    speakers: Option<Speakers>,
-    microphone: Option<devices::Microphone>,
-    /// Not before these: the device would not open a moment ago.
-    speakers_from: Option<Instant>,
-    microphone_from: Option<Instant>,
+    speakers: Slot<Speakers>,
+    microphone: Slot<devices::Microphone>,
     /// What the call was last told of the microphone.
     said: Microphone,
+    /// When the next 10 ms are due with no speakers to ask for them.
+    unheard: Instant,
 }
 
 impl Running {
-    fn new(engine: Engine, host: cpal::Host, wanted: Wanted) -> Self {
+    fn new(engine: Engine, wanted: Wanted) -> Self {
         Self {
             engine,
-            host,
             wanted,
-            speakers: None,
-            microphone: None,
-            speakers_from: None,
-            microphone_from: None,
+            speakers: Slot::default(),
+            microphone: Slot::default(),
             said: Microphone::Ready,
+            unheard: Instant::now(),
+        }
+    }
+
+    /// Opens the speakers for the first time; whether they are, or may yet
+    /// be.
+    fn first(&mut self) -> bool {
+        let until = Instant::now() + FIRST;
+        loop {
+            let _ = self.speakers.tend(self.wanted.speakers.as_ref());
+            if !self.speakers.opening() || Instant::now() > until {
+                return self.speakers.opening() || self.speakers.stream.is_some();
+            }
+            thread::park_timeout(Duration::from_millis(20));
         }
     }
 
@@ -405,12 +452,10 @@ impl Running {
     /// Takes the devices to use now, and closes those that changed.
     fn want(&mut self, wanted: Wanted) {
         if wanted.speakers != self.wanted.speakers {
-            self.speakers = None;
-            self.speakers_from = None;
+            self.speakers.clear();
         }
         if wanted.microphone != self.wanted.microphone {
-            self.microphone = None;
-            self.microphone_from = None;
+            self.microphone.clear();
             self.say(if wanted.microphone.is_some() {
                 Microphone::Ready
             } else {
@@ -420,62 +465,30 @@ impl Running {
         self.wanted = wanted;
     }
 
-    /// Opens the speakers if they are not open.
-    fn speakers(&mut self) {
-        if self.speakers.as_mut().is_some_and(Speakers::broken) {
-            self.speakers = None;
-            self.speakers_from = Some(Instant::now() + RETRY / 10);
-        }
-        let Some(id) = &self.wanted.speakers else {
-            return;
-        };
-        if self.speakers.is_some() || self.speakers_from.is_some_and(|at| at > Instant::now()) {
-            return;
-        }
-        match Speakers::open(&self.host, id) {
-            Ok(speakers) => self.speakers = Some(speakers),
-            Err(error) => {
-                tracing::warn!(%error, "could not open the speakers");
-                self.host = cpal::default_host();
-                self.speakers_from = Some(Instant::now() + RETRY);
-            }
-        }
-    }
-
     /// Opens the microphone if it is needed, and closes it if not.
     fn microphone(&mut self) {
         if !self.engine.hears() {
-            self.microphone = None;
-            return;
+            self.microphone.clear();
+        } else if let Some(opened) = self.microphone.tend(self.wanted.microphone.as_ref()) {
+            self.say(match opened {
+                Ok(()) => Microphone::Ready,
+                Err(ErrorKind::DeviceNotAvailable) => Microphone::Missing,
+                Err(_) => Microphone::Blocked,
+            });
         }
-        if self
-            .microphone
-            .as_mut()
-            .is_some_and(devices::Microphone::broken)
-        {
-            self.microphone = None;
-            self.microphone_from = Some(Instant::now() + RETRY / 10);
+        self.engine.record(self.microphone.stream.is_some());
+    }
+
+    /// Takes the voices out of their buffers while there are no speakers, so
+    /// that they do not come late once there are.
+    fn unheard(&mut self) {
+        let now = Instant::now();
+        if self.speakers.stream.is_some() || now.duration_since(self.unheard).as_secs() > 0 {
+            self.unheard = now;
         }
-        let Some(id) = &self.wanted.microphone else {
-            return;
-        };
-        if self.microphone.is_some() || self.microphone_from.is_some_and(|at| at > Instant::now()) {
-            return;
-        }
-        match devices::Microphone::open(&self.host, id) {
-            Ok(microphone) => {
-                self.microphone = Some(microphone);
-                self.say(Microphone::Ready);
-            }
-            Err(error) => {
-                tracing::warn!(%error, "could not open the microphone");
-                self.host = cpal::default_host();
-                self.microphone_from = Some(Instant::now() + RETRY);
-                self.say(match error.kind() {
-                    ErrorKind::DeviceNotAvailable => Microphone::Missing,
-                    _ => Microphone::Blocked,
-                });
-            }
+        while self.speakers.stream.is_none() && self.unheard <= now {
+            self.engine.mix();
+            self.unheard += Duration::from_millis(10);
         }
     }
 
@@ -492,25 +505,46 @@ impl Running {
             if let Ok(wanted) = found.try_recv() {
                 self.want(wanted);
             }
-            self.speakers();
+            let _ = self.speakers.tend(self.wanted.speakers.as_ref());
             self.microphone();
-            if let Some(speakers) = &mut self.speakers {
+            self.unheard();
+            if let Some(speakers) = &mut self.speakers.stream {
                 while speakers.wants_more() {
                     self.engine.play(speakers.rate, &mut buffer);
                     speakers.push(&buffer);
                 }
             }
-            if let Some(microphone) = &mut self.microphone {
+            if let Some(microphone) = &mut self.microphone.stream {
                 buffer.resize(microphone.rate as usize / 100, 0.0);
                 while microphone.pop(&mut buffer) {
                     self.engine.hear(microphone.rate, &buffer);
                 }
             }
             // The devices wake it when there is work; the wait only bounds
-            // how long a lost wake lasts.
-            thread::park_timeout(Duration::from_millis(50));
+            // how long a lost wake lasts. Without speakers nothing wakes it.
+            let quiet = self.speakers.stream.is_none();
+            thread::park_timeout(Duration::from_millis(if quiet { 10 } else { 50 }));
         }
     }
+}
+
+/// What the user's voice goes through.
+fn processing() -> AudioProcessing {
+    let stream = StreamConfig::new(RATE, 1);
+    AudioProcessing::builder()
+        .config(sonora::Config {
+            high_pass_filter: Some(HighPassFilter::default()),
+            echo_canceller: Some(EchoCanceller::default()),
+            noise_suppression: Some(NoiseSuppression::default()),
+            gain_controller2: Some(GainController2 {
+                adaptive_digital: Some(AdaptiveDigital::default()),
+                ..GainController2::default()
+            }),
+            ..sonora::Config::default()
+        })
+        .capture_config(stream)
+        .render_config(stream)
+        .build()
 }
 
 /// The encoder for the user's voice, or nothing to send if it refuses.

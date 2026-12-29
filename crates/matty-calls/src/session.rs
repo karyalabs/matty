@@ -95,6 +95,8 @@ pub(crate) struct Timing {
     pub(crate) redial: Duration,
     /// For a lost call to be joined again before giving up.
     pub(crate) rejoin: Duration,
+    /// Before asking again for a call the server's answer was not right for.
+    pub(crate) refresh: Duration,
     /// Between looks at the media while in a call.
     pub(crate) tend: Duration,
     /// For the server to be told of leaving.
@@ -112,6 +114,7 @@ impl Default for Timing {
             resume: Duration::from_secs(9),
             redial: Duration::from_millis(500),
             rejoin: Duration::from_secs(60),
+            refresh: Duration::from_secs(2),
             tend: Duration::from_secs(4),
             leave: Duration::from_secs(1),
             listen: speech::LOOK,
@@ -251,6 +254,7 @@ impl Session {
             }
             Ask::Listen(on) => self.options.notice_talking = *on,
             Ask::Audio(audio) => self.options.audio = audio.clone(),
+            Ask::Rejoin => {}
             Ask::Leave => return true,
         }
         false
@@ -267,6 +271,7 @@ impl Session {
             } else {
                 self.options.call_id.clone()
             },
+            again,
         );
         tokio::pin!(preparing);
         let ice_servers = loop {
@@ -309,6 +314,9 @@ impl Session {
             tells: link_tells,
         });
         let mut refresh = None;
+        // What was told while the server was answering, which its answer may
+        // not have.
+        let mut meanwhile = Vec::new();
         loop {
             tokio::select! {
                 // What was told before it stopped comes first.
@@ -319,9 +327,14 @@ impl Session {
                         // missed if the connection was away.
                         let client = self.options.client.clone();
                         let channel_id = self.options.channel_id.clone();
+                        let session_id = self.roster.session_id().to_owned();
+                        let wait = self.timing.refresh;
+                        meanwhile.clear();
                         refresh = Some(async move {
-                            client.calls_channel(&channel_id).await
+                            refresh_call(&client, &channel_id, &session_id, wait).await
                         }.boxed_local());
+                    } else if let Tell::Call(event) = &tell && refresh.is_some() {
+                        meanwhile.push(event.clone());
                     }
                     if let Some(muted) = self.on_tell(tell) {
                         self.note(&Ask::Mute(muted));
@@ -348,23 +361,23 @@ impl Session {
                     }
                 } => {
                     refresh = None;
-                    if let Ok(channel) = fetched && let Some(call) = channel.call {
-                        self.refreshed(&call);
+                    match fetched {
+                        Refreshed::Here(call) => {
+                            self.roster.replace(&call);
+                            for event in meanwhile.drain(..) {
+                                self.roster.apply(&event);
+                            }
+                            self.tell();
+                        }
+                        // It says fine, and nobody hears anybody.
+                        Refreshed::Gone => {
+                            tracing::info!("the server no longer has this session");
+                            let _ = asks.send(Ask::Rejoin);
+                        }
+                        Refreshed::Unknown => {}
                     }
                 }
             }
-        }
-    }
-
-    fn refreshed(&mut self, call: &CallState) {
-        // One that no longer lists this session was read too early or late.
-        if call
-            .sessions
-            .iter()
-            .any(|session| session.session_id == self.roster.session_id())
-        {
-            self.roster.replace(call);
-            self.tell();
         }
     }
 
@@ -378,6 +391,8 @@ impl Session {
                 self.lost_at = None;
             }
             Tell::Interrupted => {
+                // Who stops talking meanwhile is not told again.
+                self.roster.hush();
                 if self.roster.call.phase == Phase::Connected {
                     self.roster.call.phase = Phase::Reconnecting;
                 }
@@ -417,27 +432,63 @@ impl Session {
     }
 }
 
+/// The server's view of a call this connection should be in.
+enum Refreshed {
+    Here(Box<CallState>),
+    /// The call is over, or goes on without this session.
+    Gone,
+    /// The server does not say.
+    Unknown,
+}
+
+/// Asks for the call, more than once if the answer is not as it should be:
+/// it can be a little older than what this connection was told.
+async fn refresh_call(
+    client: &Client,
+    channel_id: &str,
+    session_id: &str,
+    wait: Duration,
+) -> Refreshed {
+    let mut found = Refreshed::Unknown;
+    for turn in 0..4 {
+        sleep(wait * turn).await;
+        found = match client.calls_channel(channel_id).await {
+            Ok(channel) => match channel.call {
+                Some(call) if call.sessions.iter().any(|s| s.session_id == session_id) => {
+                    return Refreshed::Here(Box::new(call));
+                }
+                _ => Refreshed::Gone,
+            },
+            Err(_) => Refreshed::Unknown,
+        };
+    }
+    found
+}
+
 /// Asks the server what joining takes: a version this build speaks, the
-/// relays, and that `call_id` is still going.
+/// relays, and that `call_id` is still going; joining `again`, that any call
+/// is, since the join would start another.
 async fn prepare(
     client: Client,
     channel_id: String,
     call_id: Option<String>,
+    again: bool,
 ) -> Result<Vec<CallsIceServer>, Stop> {
     let still_going = async {
-        let Some(call_id) = call_id else {
+        if call_id.is_none() && !again {
             return Ok(true);
-        };
+        }
         let channel = client.calls_channel(&channel_id).await?;
-        Ok(channel
-            .call
-            .is_some_and(|call| call.id == call_id && !call.sessions.is_empty()))
+        Ok(channel.call.is_some_and(|call| {
+            call_id.is_none_or(|id| id == call.id) && !call.sessions.is_empty()
+        }))
     };
     let (version, config, still_going) =
         tokio::join!(client.calls_version(), client.calls_config(), still_going);
     let failed = |error| {
-        // The server has no Calls, or no longer.
-        if matty_api::ApiError::is_not_found(&error) {
+        // The server has no Calls. In a call it has: the plugin is starting
+        // again.
+        if matty_api::ApiError::is_not_found(&error) && !again {
             Stop::End(End::Unsupported)
         } else {
             stop_for(&error)

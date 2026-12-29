@@ -36,6 +36,9 @@ const LIVENESS: WsConfig = WsConfig {
 /// one that keeps dropping waits longer each time.
 const SETTLED: Duration = Duration::from_secs(10);
 
+/// The most signals kept until the offer is made.
+const MAX_EARLY: usize = 64;
+
 /// What joining needs.
 pub(crate) struct V1 {
     pub(crate) client: Client,
@@ -105,8 +108,10 @@ struct Running {
     media_events: Option<UnboundedReceiver<MediaEvent>>,
     /// Signals that came before the offer was made.
     early: VecDeque<Signal>,
-    /// The media connected.
+    /// The media connected once.
     media_up: bool,
+    /// Nor has it dropped since.
+    media_ok: bool,
     /// The socket is being brought back.
     dialing: Option<LocalBoxFuture<'static, Dialed>>,
     /// How many times in a row, each later than the last.
@@ -146,6 +151,7 @@ impl Running {
             media_events: None,
             early: VecDeque::new(),
             media_up: false,
+            media_ok: false,
             dialing: None,
             dials: 0,
             back_at: None,
@@ -167,6 +173,7 @@ impl Running {
             }),
         );
         let mut tend = tokio::time::interval(self.joining.timing.tend);
+        tend.set_missed_tick_behavior(MissedTickBehavior::Delay);
         let mut listen = tokio::time::interval(self.joining.timing.listen);
         listen.set_missed_tick_behavior(MissedTickBehavior::Delay);
         loop {
@@ -244,7 +251,19 @@ impl Running {
     /// Leaves, so that the server ends the session at once rather than when
     /// it misses the connection, and waits for that to be sent: nothing of
     /// the call runs once this returns.
-    async fn close(self) {
+    async fn close(mut self) {
+        if self.messages.is_none() {
+            // The server has to hear it on a new connection.
+            self.dials = 0;
+            self.dial();
+            let dialed = timeout(self.joining.timing.leave, dialed(&mut self.dialing)).await;
+            if let Ok(Ok((socket, messages))) = dialed {
+                let hello = socket.hello().clone();
+                self.socket = socket;
+                self.messages = Some(messages);
+                self.rejoin_as(&hello);
+            }
+        }
         self.request("leave", json!({}));
         let Self {
             socket,
@@ -254,9 +273,10 @@ impl Running {
             media,
             ..
         } = self;
-        drop((opened, media));
-        // The socket sends what is queued, closes and says so.
+        // The socket sends what is queued, closes and says so. First, because
+        // closing a sound device can take a while.
         drop(socket);
+        drop((opened, media));
         if let Some(mut messages) = messages {
             let closed = async { while messages.recv().await.is_some() {} };
             let _ = timeout(joining.timing.leave, closed).await;
@@ -279,7 +299,12 @@ impl Running {
         // shows as the socket dropping.
         if let Err(ApiError::Decode(error) | ApiError::Io(error)) = sent {
             tracing::warn!(%error, "could not send a session description");
-            return Some(Stop::End(End::Unreachable));
+            // A new session's descriptions start small again.
+            return Some(if self.media_up {
+                Stop::Lost
+            } else {
+                Stop::End(End::Unreachable)
+            });
         }
         None
     }
@@ -310,6 +335,7 @@ impl Running {
                 }
                 self.joining.audio = audio;
             }
+            Ask::Rejoin => return Some(Stop::Lost),
             Ask::Leave => return Some(Stop::End(End::Left)),
         }
         None
@@ -321,7 +347,7 @@ impl Running {
     }
 
     async fn on_event(&mut self, raw: RawEvent) -> Option<Stop> {
-        self.next_seq = raw.seq + 1;
+        self.next_seq = raw.seq.saturating_add(1);
         let event = CallEvent::decode(&raw.event, &raw.data, &raw.broadcast.channel_id)?;
         match event {
             CallEvent::Accepted { connection_id } if self.is_here(&connection_id) => {
@@ -342,6 +368,12 @@ impl Running {
                 connection_id,
                 message,
             } if self.is_here(&connection_id) => {
+                if self.opened.is_none() {
+                    // Not a refusal to join, which it did: joining again
+                    // finds out what is wrong.
+                    tracing::warn!("the server ended the call's session");
+                    return Some(Stop::Lost);
+                }
                 return Some(Stop::End(End::Refused(message)));
             }
             CallEvent::Ended { channel_id } if channel_id == self.joining.channel_id => {
@@ -349,6 +381,10 @@ impl Running {
             }
             CallEvent::HostRemoved { session_id } if session_id == self.session_id => {
                 return Some(Stop::End(End::Removed));
+            }
+            // The server dropped it, after a while without the connection.
+            CallEvent::Left { session_id, .. } if session_id == self.session_id => {
+                return Some(Stop::Lost);
             }
             CallEvent::Accepted { .. } | CallEvent::Signal { .. } | CallEvent::Error { .. } => {}
             event => self.link.tell(Tell::Call(event)),
@@ -390,7 +426,9 @@ impl Running {
 
     async fn on_signal(&mut self, signal: Signal) -> Option<Stop> {
         let Some(media) = &self.media else {
-            self.early.push_back(signal);
+            if self.early.len() < MAX_EARLY {
+                self.early.push_back(signal);
+            }
             return None;
         };
         let done = match signal {
@@ -419,6 +457,7 @@ impl Running {
             MediaEvent::Connected => {
                 let first = !self.media_up;
                 self.media_up = true;
+                self.media_ok = true;
                 if first {
                     // The server takes everyone as muted when they join.
                     self.say_muted();
@@ -429,6 +468,7 @@ impl Running {
                 }
             }
             MediaEvent::Interrupted => {
+                self.media_ok = false;
                 self.link.tell(Tell::Interrupted);
                 self.deadline
                     .get_or_insert(Instant::now() + self.joining.timing.resume);
@@ -502,6 +542,8 @@ impl Running {
                 if self.media_up {
                     // It may have changed while the socket was away.
                     self.say_muted();
+                }
+                if self.media_ok {
                     self.deadline = None;
                     self.link.tell(Tell::Connected);
                 }

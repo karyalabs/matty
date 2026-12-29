@@ -11,6 +11,9 @@ use super::{FRAME, RATE};
 /// sends nothing at all, and every buffer costs work each 10 ms.
 const QUIET: Duration = Duration::from_secs(2);
 
+/// The loudest that everyone together gets, just below full volume.
+const LOUD: f32 = 0.98;
+
 struct Voice {
     buffer: NetEq,
     heard: Instant,
@@ -20,6 +23,8 @@ struct Voice {
 pub(super) struct Voices {
     by_stream: HashMap<u32, Voice>,
     frame: AudioFrame,
+    /// Lower while several loud voices together are more than full volume.
+    gain: f32,
     started: Instant,
 }
 
@@ -28,6 +33,7 @@ impl Default for Voices {
         Self {
             by_stream: HashMap::new(),
             frame: AudioFrame::new(),
+            gain: 1.0,
             started: Instant::now(),
         }
     }
@@ -73,10 +79,29 @@ impl Voices {
                 *sum += f32::from(sample[0]) / 32_768.0;
             }
         }
-        for sample in out.iter_mut() {
-            *sample = sample.clamp(-1.0, 1.0);
-        }
+        self.limit(out);
         !self.by_stream.is_empty()
+    }
+
+    /// Keeps the sum of the voices within full volume: down at once, and up
+    /// again over a third of a second or so, as cutting off the peaks sounds
+    /// harsh.
+    fn limit(&mut self, out: &mut [f32; FRAME]) {
+        let peak = out.iter().fold(LOUD, |peak, s| peak.max(s.abs()));
+        let from = self.gain;
+        let wanted = LOUD / peak;
+        self.gain = if wanted < from {
+            wanted
+        } else {
+            from + (wanted - from) * 0.1
+        };
+        // Falling, it is there after 1 ms, before most of the peak.
+        let steps = if self.gain < from { FRAME / 10 } else { FRAME };
+        let step = (self.gain - from) / steps as f32;
+        for (i, sample) in out.iter_mut().enumerate() {
+            let gain = from + step * (i + 1).min(steps) as f32;
+            *sample = (*sample * gain).clamp(-1.0, 1.0);
+        }
     }
 }
 
@@ -143,5 +168,27 @@ mod tests {
         assert!(level(last, 650.) < 0.05, "{}", level(last, 650.));
         assert!(!voices.mix(&mut frame, start + Duration::from_secs(9)));
         assert!(frame.iter().all(|sample| *sample == 0.));
+    }
+
+    /// Three people shouting at once are quieter, not cut off at the peaks.
+    #[test]
+    fn loud_voices_together_are_not_clipped() {
+        let mut voices = Voices::default();
+        let mut cut = 0;
+        for frame in 0..100_usize {
+            let mut out = std::array::from_fn(|i| {
+                let at = (frame * FRAME + i) as f32 / RATE as f32;
+                2.4 * (std::f32::consts::TAU * 200. * at).sin()
+            });
+            voices.limit(&mut out);
+            cut += out.iter().filter(|sample| sample.abs() >= 1.0).count();
+        }
+        assert!(cut < 50, "{cut}");
+        assert!(voices.gain < 0.5);
+        // Alone again, a voice is as loud as before.
+        for _ in 0..100 {
+            voices.limit(&mut [0.1; FRAME]);
+        }
+        assert!(voices.gain > 0.99);
     }
 }

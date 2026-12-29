@@ -1,7 +1,7 @@
 //! The calls going on in a server's channels, as the Calls plugin tells
 //! them. Joining one is `matty-calls`' work; this only watches.
 
-use std::{collections::BTreeMap, sync::Arc};
+use std::{collections::BTreeMap, sync::Arc, time::Duration};
 
 use matty_api::{
     ApiError, Client,
@@ -98,6 +98,15 @@ impl ServerCalls {
     }
 }
 
+/// When to ask for the calls, and to ask again when that failed: nothing
+/// else would until the next reconnect.
+const FETCH_AFTER: [Duration; 4] = [
+    Duration::ZERO,
+    Duration::from_secs(2),
+    Duration::from_secs(8),
+    Duration::from_secs(20),
+];
+
 /// What the server answered.
 #[derive(Debug)]
 pub(crate) struct Fetched {
@@ -145,13 +154,17 @@ impl Watch {
         self.stale = false;
         let (client, loaded) = (client.clone(), loaded.clone());
         matty_api::rt::spawn(async move {
-            let fetched = match fetch(&client).await {
-                Ok(fetched) => Some(fetched),
-                Err(error) => {
-                    tracing::warn!(%error, "could not ask for the calls");
-                    None
+            let mut fetched = None;
+            for wait in FETCH_AFTER {
+                matty_api::rt::sleep(wait).await;
+                match fetch(&client).await {
+                    Ok(answer) => {
+                        fetched = Some(answer);
+                        break;
+                    }
+                    Err(error) => tracing::warn!(%error, "could not ask for the calls"),
                 }
-            };
+            }
             let _ = loaded.send(Loaded::Calls(fetched));
         });
     }

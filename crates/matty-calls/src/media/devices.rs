@@ -5,7 +5,7 @@ use std::{
     sync::{
         Arc, Weak,
         atomic::{AtomicBool, AtomicUsize, Ordering},
-        mpsc::Sender,
+        mpsc::{Receiver, Sender, TryRecvError, channel},
     },
     thread,
     time::{Duration, Instant},
@@ -27,9 +27,46 @@ const LOOK: Duration = Duration::from_secs(3);
 /// does not say so: PulseAudio's client says nothing when the server ends.
 const DEAD: Duration = Duration::from_secs(5);
 
+/// Before trying again a device that would not open.
+const RETRY: Duration = Duration::from_secs(3);
+
+/// A device that takes longer than this to open is as good as missing.
+const LATE: Duration = Duration::from_secs(8);
+
+/// How long the system may take over one step of opening a stream.
+const PATIENCE: Duration = Duration::from_secs(5);
+
+/// The system's sound.
+#[cfg(not(any(target_os = "linux", target_os = "freebsd")))]
+fn host() -> cpal::Host {
+    cpal::default_host()
+}
+
+/// The system's sound: one connection to its server for as long as that
+/// runs, since the library leaves a thread behind for each it closes.
+#[cfg(any(target_os = "linux", target_os = "freebsd"))]
+fn host() -> Arc<cpal::Host> {
+    static HOST: std::sync::Mutex<Option<Arc<cpal::Host>>> = std::sync::Mutex::new(None);
+    let known = || {
+        HOST.lock()
+            .unwrap_or_else(std::sync::PoisonError::into_inner)
+    };
+    let last = known().clone();
+    if let Some(host) = last
+        // ALSA stands in while there is no server.
+        && host.id() != cpal::HostId::Alsa
+        && host.devices().is_ok()
+    {
+        return host;
+    }
+    let host = Arc::new(cpal::default_host());
+    *known() = Some(host.clone());
+    host
+}
+
 /// Lists the devices without opening one.
 pub(super) fn devices() -> Result<Devices, DeviceError> {
-    let host = cpal::default_host();
+    let host = host();
     let all = host.devices().map_err(|error| {
         tracing::warn!(%error, "could not list the sound devices");
         DeviceError::Unavailable
@@ -82,7 +119,8 @@ pub(super) struct Wanted {
 impl Wanted {
     /// What `audio` asks for, and the system's default for what is not
     /// chosen or not there.
-    pub(super) fn find(host: &cpal::Host, audio: &Audio) -> Self {
+    pub(super) fn find(audio: &Audio) -> Self {
+        let host = host();
         let (microphone, speaker) = match audio {
             Audio::Chosen {
                 microphone,
@@ -96,10 +134,46 @@ impl Wanted {
         };
         let id = |device: Option<cpal::Device>| device?.id().ok();
         Self {
-            microphone: chosen(microphone).or_else(|| id(host.default_input_device())),
-            speakers: chosen(speaker).or_else(|| id(host.default_output_device())),
+            microphone: chosen(microphone)
+                .or_else(|| for_calls(true))
+                .or_else(|| id(host.default_input_device())),
+            speakers: chosen(speaker)
+                .or_else(|| for_calls(false))
+                .or_else(|| id(host.default_output_device())),
         }
     }
+}
+
+/// The device the system keeps for calls, on Windows: its "default
+/// communication device", often a headset while music plays elsewhere.
+#[cfg(windows)]
+#[allow(unsafe_code)]
+fn for_calls(records: bool) -> Option<DeviceId> {
+    use windows::Win32::{
+        Media::Audio::{
+            IMMDeviceEnumerator, MMDeviceEnumerator, eCapture, eCommunications, eRender,
+        },
+        System::Com::{CLSCTX_ALL, CoCreateInstance, CoTaskMemFree},
+    };
+    let flow = if records { eCapture } else { eRender };
+    // SAFETY: `cpal`'s host, which every caller has made, started COM on this
+    // thread, and without it the first call fails. The id is freed once, after
+    // it was copied.
+    unsafe {
+        let all: IMMDeviceEnumerator =
+            CoCreateInstance(&MMDeviceEnumerator, None, CLSCTX_ALL).ok()?;
+        let device = all.GetDefaultAudioEndpoint(flow, eCommunications).ok()?;
+        let id = device.GetId().ok()?;
+        let copy = id.to_string();
+        CoTaskMemFree(Some(id.0.cast()));
+        Some(DeviceId::new(cpal::HostId::Wasapi, copy.ok()?))
+    }
+}
+
+/// The device the system keeps for calls: only Windows has one.
+#[cfg(not(windows))]
+const fn for_calls(_records: bool) -> Option<DeviceId> {
+    None
 }
 
 /// Tells `found` each time the devices to use change, on a thread of its own
@@ -115,7 +189,6 @@ pub(super) fn watch(
     let watching = thread::Builder::new()
         .name("matty-call-devices".into())
         .spawn(move || {
-            let mut host = cpal::default_host();
             loop {
                 thread::park_timeout(LOOK);
                 if alive.strong_count() == 0 {
@@ -125,13 +198,7 @@ pub(super) fn watch(
                     .lock()
                     .unwrap_or_else(std::sync::PoisonError::into_inner)
                     .clone();
-                let mut now = Wanted::find(&host, &audio);
-                // Nothing there can mean that the sound server stopped, and
-                // ALSA that there was none: look afresh.
-                if now == Wanted::default() || host.id().name() == "ALSA" {
-                    host = cpal::default_host();
-                    now = Wanted::find(&host, &audio);
-                }
+                let now = Wanted::find(&audio);
                 if now != known {
                     known.clone_from(&now);
                     if found.send(now).is_err() {
@@ -175,7 +242,7 @@ impl Turns {
 struct Shared {
     /// The device is gone or has to be opened again.
     broken: AtomicBool,
-    /// The most samples the device has moved at once.
+    /// The most samples the device has moved at once lately.
     most: AtomicUsize,
     /// How often it has moved some.
     turns: AtomicUsize,
@@ -183,13 +250,25 @@ struct Shared {
 }
 
 impl Shared {
-    fn new() -> Arc<Self> {
+    /// `worker` is woken for each block of samples.
+    fn new(worker: thread::Thread) -> Arc<Self> {
         Arc::new(Self {
             broken: AtomicBool::new(false),
             most: AtomicUsize::new(0),
             turns: AtomicUsize::new(0),
-            worker: thread::current(),
+            worker,
         })
+    }
+
+    /// The device moved `samples`. One large block, as after a stall, is
+    /// forgotten in a few seconds: what is kept ready for the next one is
+    /// heard as delay.
+    fn moved(&self, samples: usize) {
+        let most = self.most.load(Ordering::Relaxed);
+        let fading = most - most.div_ceil(128);
+        self.most.store(samples.max(fading), Ordering::Relaxed);
+        self.turns.fetch_add(1, Ordering::Relaxed);
+        self.worker.unpark();
     }
 
     fn error(self: &Arc<Self>) -> impl FnMut(cpal::Error) + Send + 'static {
@@ -204,6 +283,113 @@ impl Shared {
                 shared.worker.unpark();
             }
         }
+    }
+}
+
+/// A stream that a [`Slot`] keeps open.
+pub(super) trait Opens: Sized + Send + 'static {
+    /// Opens the device, which wakes `worker`.
+    fn open(id: &DeviceId, worker: thread::Thread) -> Result<Self, cpal::Error>;
+    /// Whether it has to be opened again.
+    fn broken(&mut self) -> bool;
+}
+
+/// A device that is open, being opened, or tried again in a while.
+///
+/// Opening and closing one can take seconds, with a Bluetooth headset, or
+/// never end, with a sound server that hangs. So each happens on a thread of
+/// its own, and the sound thread goes on with the other device meanwhile.
+pub(super) struct Slot<T> {
+    pub(super) stream: Option<T>,
+    opening: Option<Opening<T>>,
+    /// Not before this: it did not open a moment ago.
+    from: Option<Instant>,
+}
+
+struct Opening<T> {
+    done: Receiver<Result<T, cpal::Error>>,
+    since: Instant,
+    /// It was said that this takes too long.
+    late: bool,
+}
+
+impl<T> Default for Slot<T> {
+    fn default() -> Self {
+        Self {
+            stream: None,
+            opening: None,
+            from: None,
+        }
+    }
+}
+
+impl<T: Opens> Slot<T> {
+    /// Whether it may still open.
+    pub(super) const fn opening(&self) -> bool {
+        self.opening.is_some()
+    }
+
+    /// Closes the device, and forgets one that is being opened: it closes
+    /// as soon as it is open.
+    pub(super) fn clear(&mut self) {
+        self.opening = None;
+        self.from = None;
+        if let Some(stream) = self.stream.take() {
+            let closing = thread::Builder::new().name("matty-call-close".into());
+            let _ = closing.spawn(move || drop(stream));
+        }
+    }
+
+    /// Opens `wanted` unless it is open. Says when it opened, and when it
+    /// failed or takes long, after which it goes on trying.
+    pub(super) fn tend(&mut self, wanted: Option<&DeviceId>) -> Option<Result<(), ErrorKind>> {
+        if self.stream.as_mut().is_some_and(T::broken) {
+            self.clear();
+            self.from = Some(Instant::now() + RETRY / 10);
+        }
+        if let Some(opening) = &mut self.opening {
+            let done = match opening.done.try_recv() {
+                Ok(done) => done,
+                Err(TryRecvError::Disconnected) => Err(ErrorKind::BackendError.into()),
+                Err(TryRecvError::Empty) => {
+                    let late = opening.since.elapsed() > LATE;
+                    return (late && !std::mem::replace(&mut opening.late, late)).then(|| {
+                        tracing::warn!("a call's sound device takes long to open");
+                        Err(ErrorKind::BackendError)
+                    });
+                }
+            };
+            self.opening = None;
+            return Some(match done {
+                Ok(stream) => {
+                    self.stream = Some(stream);
+                    Ok(())
+                }
+                Err(error) => {
+                    tracing::warn!(%error, "could not open a call's sound device");
+                    self.from = Some(Instant::now() + RETRY);
+                    Err(error.kind())
+                }
+            });
+        }
+        if self.stream.is_none() && self.from.is_none_or(|from| from <= Instant::now()) {
+            let id = wanted?.clone();
+            let worker = thread::current();
+            let (opened, done) = channel();
+            self.opening = Some(Opening {
+                done,
+                since: Instant::now(),
+                late: false,
+            });
+            let opening = thread::Builder::new().name("matty-call-open".into());
+            let _ = opening.spawn(move || {
+                let stream = T::open(&id, worker.clone());
+                // Nobody waits any more: it closes here.
+                let _ = opened.send(stream);
+                worker.unpark();
+            });
+        }
+        None
     }
 }
 
@@ -235,6 +421,9 @@ macro_rules! typed {
             SampleFormat::I24 => $on.stream::<I24>($device, $config),
             SampleFormat::I32 => $on.stream::<i32>($device, $config),
             SampleFormat::U8 => $on.stream::<u8>($device, $config),
+            SampleFormat::U16 => $on.stream::<u16>($device, $config),
+            SampleFormat::I8 => $on.stream::<i8>($device, $config),
+            SampleFormat::F64 => $on.stream::<f64>($device, $config),
             _ => Err(ErrorKind::UnsupportedConfig.into()),
         }
     };
@@ -251,8 +440,9 @@ pub(super) struct Speakers {
     _stream: cpal::Stream,
 }
 
-impl Speakers {
-    pub(super) fn open(host: &cpal::Host, id: &DeviceId) -> Result<Self, cpal::Error> {
+impl Opens for Speakers {
+    fn open(id: &DeviceId, worker: thread::Thread) -> Result<Self, cpal::Error> {
+        let host = host();
         let device = host
             .device_by_id(id)
             .or_else(|| host.default_output_device())
@@ -260,7 +450,7 @@ impl Speakers {
         let config = device.default_output_config()?;
         let rate = config.sample_rate();
         let (ring, samples) = RingBuffer::new(rate as usize);
-        let shared = Shared::new();
+        let shared = Shared::new(worker);
         let play = Play {
             samples,
             shared: shared.clone(),
@@ -278,17 +468,20 @@ impl Speakers {
         })
     }
 
-    pub(super) fn broken(&mut self) -> bool {
+    fn broken(&mut self) -> bool {
         self.turns.over(&self.shared)
     }
+}
 
+impl Speakers {
     /// Whether the device could ask for more than is ready: what it takes
-    /// at once and 10 ms on top, for the time the sound thread needs.
+    /// at once and 20 ms on top, for the time the sound thread needs and may
+    /// have to wait for a busy processor.
     pub(super) fn wants_more(&self) -> bool {
         let capacity = self.ring.buffer().capacity();
         let ready = capacity - self.ring.slots();
         let step = self.rate as usize / 100;
-        let wanted = self.shared.most.load(Ordering::Relaxed) + step;
+        let wanted = self.shared.most.load(Ordering::Relaxed) + 2 * step;
         ready < wanted.min(capacity.saturating_sub(step))
     }
 
@@ -315,15 +508,13 @@ impl Play {
             config,
             move |out: &mut [T], _| {
                 let asked = out.len() / self.channels;
-                self.shared.most.fetch_max(asked, Ordering::Relaxed);
                 for frame in out.chunks_mut(self.channels) {
                     frame.fill(T::from_sample(self.samples.pop().unwrap_or(0.0)));
                 }
-                self.shared.turns.fetch_add(1, Ordering::Relaxed);
-                self.shared.worker.unpark();
+                self.shared.moved(asked);
             },
             error,
-            None,
+            Some(PATIENCE),
         )
     }
 }
@@ -339,8 +530,9 @@ pub(super) struct Microphone {
     _stream: cpal::Stream,
 }
 
-impl Microphone {
-    pub(super) fn open(host: &cpal::Host, id: &DeviceId) -> Result<Self, cpal::Error> {
+impl Opens for Microphone {
+    fn open(id: &DeviceId, worker: thread::Thread) -> Result<Self, cpal::Error> {
+        let host = host();
         let device = host
             .device_by_id(id)
             .or_else(|| host.default_input_device())
@@ -348,7 +540,7 @@ impl Microphone {
         let config = device.default_input_config()?;
         let rate = config.sample_rate();
         let (samples, ring) = RingBuffer::new(rate as usize);
-        let shared = Shared::new();
+        let shared = Shared::new(worker);
         let record = Record {
             samples,
             shared: shared.clone(),
@@ -366,10 +558,12 @@ impl Microphone {
         })
     }
 
-    pub(super) fn broken(&mut self) -> bool {
+    fn broken(&mut self) -> bool {
         self.turns.over(&self.shared)
     }
+}
 
+impl Microphone {
     /// Fills `out` with the next samples, or returns false when there are
     /// not that many yet.
     pub(super) fn pop(&mut self, out: &mut [f32]) -> bool {
@@ -398,15 +592,78 @@ impl Record {
             config,
             move |heard: &[T], _| {
                 for frame in heard.chunks(self.channels) {
-                    let sum: f32 = frame.iter().map(|sample| f32::from_sample(*sample)).sum();
+                    // Of a studio's many inputs, the others are only noise.
+                    let used = &frame[..frame.len().min(2)];
+                    let sum: f32 = used.iter().map(|sample| f32::from_sample(*sample)).sum();
                     // Full only when the sound thread is a second behind.
-                    let _ = self.samples.push(sum / frame.len() as f32);
+                    let _ = self.samples.push(sum / used.len() as f32);
                 }
-                self.shared.turns.fetch_add(1, Ordering::Relaxed);
-                self.shared.worker.unpark();
+                self.shared.moved(heard.len() / self.channels);
             },
             error,
-            None,
+            Some(PATIENCE),
         )
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    #![allow(clippy::unwrap_used)]
+
+    use super::*;
+
+    /// A device named after what it does.
+    struct Fake;
+
+    impl Opens for Fake {
+        fn open(id: &DeviceId, _worker: thread::Thread) -> Result<Self, cpal::Error> {
+            match id.id() {
+                "hangs" => loop {
+                    thread::park();
+                },
+                "gone" => Err(ErrorKind::DeviceNotAvailable.into()),
+                _ => Ok(Self),
+            }
+        }
+        fn broken(&mut self) -> bool {
+            false
+        }
+    }
+
+    fn told(slot: &mut Slot<Fake>, id: &str) -> Option<Result<(), ErrorKind>> {
+        let id = DeviceId::new(cpal::default_host().id(), id);
+        let until = Instant::now() + Duration::from_secs(1);
+        loop {
+            let told = slot.tend(Some(&id));
+            if told.is_some() || Instant::now() > until {
+                return told;
+            }
+            thread::sleep(Duration::from_millis(5));
+        }
+    }
+
+    #[test]
+    fn a_device_that_hangs_holds_nothing_up() {
+        let mut slot = Slot::<Fake>::default();
+        assert_eq!(told(&mut slot, "hangs"), None);
+        assert!(slot.opening());
+        // Another is chosen instead.
+        slot.clear();
+        assert_eq!(told(&mut slot, "works"), Some(Ok(())));
+        assert!(slot.stream.is_some());
+        slot.clear();
+        let gone = Some(Err(ErrorKind::DeviceNotAvailable));
+        assert_eq!(told(&mut slot, "gone"), gone);
+        assert_eq!(told(&mut slot, "works"), None, "not again at once");
+    }
+
+    #[test]
+    fn one_large_block_does_not_delay_the_rest_of_the_call() {
+        let shared = Shared::new(thread::current());
+        shared.moved(4_800);
+        for _ in 0..500 {
+            shared.moved(480);
+        }
+        assert_eq!(shared.most.load(Ordering::Relaxed), 480);
     }
 }

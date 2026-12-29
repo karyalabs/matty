@@ -120,6 +120,13 @@ impl Roster {
         &self.session_id
     }
 
+    /// Nobody talks, as far as is known.
+    pub(crate) fn hush(&mut self) {
+        for person in &mut self.call.participants {
+            person.talking = false;
+        }
+    }
+
     /// Takes the server's whole view of the call. Who is talking is only
     /// ever told as it changes, so it is kept.
     pub(crate) fn replace(&mut self, call: &CallState) {

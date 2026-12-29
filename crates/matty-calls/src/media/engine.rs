@@ -22,7 +22,7 @@ use tokio::{
     io::{AsyncReadExt as _, AsyncWriteExt as _},
     net::{TcpStream, UdpSocket},
     sync::{
-        mpsc::{UnboundedReceiver, UnboundedSender, unbounded_channel},
+        mpsc::{UnboundedReceiver, UnboundedSender, channel, unbounded_channel},
         oneshot,
     },
     task::{AbortHandle, JoinSet},
@@ -43,6 +43,13 @@ const SILENT_LOOKS: u32 = 2;
 /// How long UDP may take before TCP is tried too: some networks let no UDP
 /// out, and it is much the better of the two for sound.
 const TCP_AFTER: Duration = Duration::from_secs(2);
+
+/// The most of the server's TCP addresses tried.
+const MAX_TCP: usize = 8;
+
+/// How many packets wait for a slow TCP connection, about a second of sound.
+/// Later ones are lost, which listeners notice less than a growing delay.
+const MAX_WAITING: usize = 50;
 
 /// The largest packet read from the network.
 const MAX_DATAGRAM: usize = 2_000;
@@ -101,6 +108,7 @@ impl MediaFactory for Engine {
             listening: Cell::new(false),
             microphone: Cell::new(Microphone::Ready),
             silent: Cell::new(0),
+            proved: Cell::new(false),
         };
         Ok((Box::new(media), received))
     }
@@ -118,6 +126,9 @@ struct Native {
     microphone: Cell<Microphone>,
     /// Looks in a row at a silent microphone.
     silent: Cell<u32>,
+    /// The microphone gave sound since it was chosen, so its silence is the
+    /// user's or their headset's.
+    proved: Cell<bool>,
 }
 
 /// What the call asks of the connection.
@@ -155,7 +166,8 @@ impl Native {
             self.silent.set(0);
             return;
         }
-        let state = if sound {
+        let state = if sound || self.proved.get() {
+            self.proved.set(true);
             self.silent.set(0);
             Microphone::Ready
         } else {
@@ -214,6 +226,7 @@ impl Media for Native {
 
     fn set_audio(&self, audio: &Audio) {
         self.silent.set(0);
+        self.proved.set(false);
         self.sound.set_audio(audio);
     }
 
@@ -246,7 +259,7 @@ enum Arrived {
     Open {
         local: SocketAddr,
         remote: Candidate,
-        sends: UnboundedSender<Vec<u8>>,
+        sends: tokio::sync::mpsc::Sender<Vec<u8>>,
     },
 }
 
@@ -256,7 +269,7 @@ struct Paths {
     /// from.
     udp: HashMap<SocketAddr, Arc<UdpSocket>>,
     /// By this computer's address and the server's.
-    tcp: HashMap<(SocketAddr, SocketAddr), UnboundedSender<Vec<u8>>>,
+    tcp: HashMap<(SocketAddr, SocketAddr), tokio::sync::mpsc::Sender<Vec<u8>>>,
     arrived: UnboundedSender<Arrived>,
     /// Reads them; ends with the call.
     tasks: JoinSet<()>,
@@ -329,7 +342,7 @@ impl Paths {
                     return;
                 }
             };
-            let (sends, mut sending) = unbounded_channel::<Vec<u8>>();
+            let (sends, mut sending) = channel::<Vec<u8>>(MAX_WAITING);
             let open = Arrived::Open {
                 local,
                 remote,
@@ -376,7 +389,7 @@ impl Paths {
         if packet.proto == Protocol::Tcp {
             let path = (packet.source, packet.destination);
             if let Some(sends) = self.tcp.get(&path) {
-                let _ = sends.send(packet.contents.to_vec());
+                let _ = sends.try_send(packet.contents.to_vec());
             }
         } else if let Some(socket) = self.udp.get(&packet.source) {
             let _ = socket.try_send_to(&packet.contents, packet.destination);
@@ -457,6 +470,7 @@ impl Driver {
                     MediaEvent::Connected
                 }
                 Step::Interrupted => MediaEvent::Interrupted,
+                Step::Closed => MediaEvent::Failed,
             };
             let _ = self.events.send(event);
         }
@@ -481,14 +495,20 @@ impl Driver {
                     self.peer.add_remote(remote);
                 }
                 Protocol::Tcp if remote.tcptype() == Some(TcpType::Passive) => {
-                    self.tcp.push(remote);
+                    if self.tcp.len() < MAX_TCP {
+                        self.tcp.push(remote);
+                    }
                     if !self.connected {
                         self.tcp_at.get_or_insert(Instant::now() + TCP_AFTER);
                     }
                 }
                 _ => {}
             },
-            Order::Ping => self.peer.ping(),
+            Order::Ping => {
+                self.peer.ping();
+                // The computer may be on another network by now.
+                self.gather();
+            }
         }
     }
 
