@@ -15,6 +15,11 @@ on:
     branches: [master]
     paths: *paths
   workflow_dispatch:
+    inputs:
+      release:
+        description: Make the builds for the app stores instead (docs/mobile-release.md). Uploads nothing to them
+        type: boolean
+        default: false
 
 permissions:
   contents: read
@@ -66,7 +71,7 @@ jobs:
   # required check, and it stays off our own Mac, which the required one needs.
   build:
     name: build (${{ matrix.app }})
-    if: github.event_name != 'pull_request'
+    if: github.event_name != 'pull_request' && !inputs.release
     runs-on: ${{ matrix.machine }}
     timeout-minutes: 40
     strategy:
@@ -83,7 +88,8 @@ jobs:
       # The machine has other NDKs and points ANDROID_NDK_HOME at an older one,
       # which would compile the Rust side. Use the one Flutter asks for, as on
       # a developer's computer.
-      - name: Android NDK
+      - &ndk
+        name: Android NDK
         if: matrix.app == 'android'
         run: |
           version=$(sed -n 's/.*val ndkVersion.*"\(.*\)"/\1/p' \
@@ -98,3 +104,67 @@ jobs:
       # Gradle's downloads are not cached: they are 4 GB unpacked, and would push the
       # other workflows' caches out of the 10 GB GitHub keeps.
       - run: scripts/mobile build ${{ matrix.app }}
+
+  # The files a person hands to Google Play and App Store Connect. They are
+  # signed on master once the keys exist, and otherwise only show that a release
+  # builds. It takes no cache: what is released is built from nothing.
+  release:
+    name: release (${{ matrix.app }})
+    if: inputs.release
+    runs-on: ${{ matrix.machine }}
+    timeout-minutes: 90
+    strategy:
+      fail-fast: false
+      matrix:
+        include:
+          - app: android
+            machine: ubuntu-latest
+          - app: iphone
+            machine: macos-26
+    env:
+      # Every run's is higher than the last one's, as both stores want.
+      MATTY_BUILD: ${{ github.run_number }}
+    steps:
+      - uses: actions/checkout@v4
+      - *flutter
+      - *ndk
+      - name: Google Play's upload key
+        if: matrix.app == 'android' && github.ref == 'refs/heads/master'
+        env:
+          KEYSTORE: ${{ secrets.ANDROID_UPLOAD_KEYSTORE }}
+        run: |
+          [[ -n "$KEYSTORE" ]] || { echo "::warning::No upload key, so Google Play will refuse this build"; exit 0; }
+          umask 077
+          base64 --decode <<<"$KEYSTORE" >"$RUNNER_TEMP/upload.p12"
+          echo "MATTY_UPLOAD_KEYSTORE=$RUNNER_TEMP/upload.p12" >>"$GITHUB_ENV"
+      - name: App Store Connect's key
+        if: matrix.app == 'iphone' && github.ref == 'refs/heads/master'
+        env:
+          KEY: ${{ secrets.APPLE_STORE_KEY_P8 }}
+        run: |
+          [[ -n "$KEY" ]] || { echo "::warning::No key of App Store Connect, so this build is not signed"; exit 0; }
+          umask 077
+          printf '%s' "$KEY" >"$RUNNER_TEMP/store.p8"
+          echo "APPLE_KEY_PATH=$RUNNER_TEMP/store.p8" >>"$GITHUB_ENV"
+      - run: scripts/mobile release ${{ matrix.app }}
+        env:
+          MATTY_UPLOAD_PASSWORD: ${{ matrix.app == 'android' && github.ref == 'refs/heads/master' && secrets.ANDROID_UPLOAD_PASSWORD || '' }}
+          APPLE_KEY_ID: ${{ github.ref == 'refs/heads/master' && secrets.APPLE_STORE_KEY_ID || '' }}
+          APPLE_KEY_ISSUER: ${{ github.ref == 'refs/heads/master' && secrets.APPLE_STORE_KEY_ISSUER || '' }}
+          APPLE_TEAM_ID: ${{ vars.APPLE_TEAM_ID }}
+      - name: Pack the archive that was not signed
+        if: matrix.app == 'iphone' && env.APPLE_KEY_PATH == ''
+        run: ditto -c -k --keepParent apps/mobile/build/ios/archive/Runner.xcarchive apps/mobile/build/ios/unsigned.xcarchive.zip
+      - uses: actions/upload-artifact@v4
+        with:
+          name: matty-${{ matrix.app }}-${{ github.run_number }}
+          path: |
+            apps/mobile/build/app/outputs/bundle/release/*.aab
+            apps/mobile/build/ios/ipa/*.ipa
+            apps/mobile/build/ios/unsigned.xcarchive.zip
+            apps/mobile/build/symbols
+          if-no-files-found: error
+          retention-days: 90
+      - name: Remove the keys
+        if: always()
+        run: rm -f "$RUNNER_TEMP/upload.p12" "$RUNNER_TEMP/store.p8"
