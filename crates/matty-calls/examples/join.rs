@@ -6,10 +6,10 @@
 //!     --login ada --channel <channel id> --seconds 30
 //! ```
 //!
-//! It sends a test tone and plays nothing, so it opens no sound device. Mute
+//! It sends a test tone and plays nothing, so it opens no sound device, unless
+//! `--microphone` and `--speakers` name some that `--devices` lists. Mute
 //! switches at a third and two thirds of the time. `--cut 10 --cut-for 3`
-//! takes the server away 10 seconds in, for 3 seconds. `--devices` lists
-//! this computer's devices instead.
+//! takes the server away 10 seconds in, for 3 seconds.
 
 #![allow(clippy::print_stdout, clippy::expect_used, clippy::unwrap_used)]
 
@@ -77,7 +77,13 @@ async fn main() {
         thread_id: String::new(),
         muted: false,
         notice_talking: true,
-        audio: Audio::Synthetic,
+        audio: match (given.get("--microphone"), given.get("--speakers")) {
+            (None, None) => Audio::Synthetic,
+            (microphone, speaker) => Audio::Chosen {
+                microphone: microphone.cloned(),
+                speaker: speaker.cloned(),
+            },
+        },
     });
     let printing = async {
         while let Ok(update) = updates.recv().await {

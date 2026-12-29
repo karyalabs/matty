@@ -93,7 +93,8 @@ port altogether has no calls.
 
 - `cargo run -p matty-calls --example join -- --channel <id>`
   joins a call with a test tone, and prints what happens. `--cut 10` takes
-  the server away for a few seconds, and `--devices` lists the devices.
+  the server away for a few seconds. `--devices` lists the devices, two of
+  which `--microphone` and `--speakers` take in place of the tone.
 - `MATTY_CALLS_AUDIO=synthetic` makes Matty itself send the tone and play
   nothing.
 - `MATTY_PREVIEW=call`, `call-share`, `call-offer` and `call-ring` show the

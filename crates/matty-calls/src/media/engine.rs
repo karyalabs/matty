@@ -58,6 +58,10 @@ fn failed(error: impl std::fmt::Display) -> MediaError {
     MediaError(error.to_string())
 }
 
+/// How long nothing may come from the server, which is asked for a sign of
+/// life every four seconds.
+const QUIET: Duration = Duration::from_secs(if cfg!(test) { 1 } else { 6 });
+
 /// Makes a connection, with its threads, each time it is asked.
 pub(super) struct Engine;
 
@@ -96,6 +100,8 @@ impl MediaFactory for Engine {
             tcp: Vec::new(),
             tcp_at: None,
             connected: false,
+            heard_at: Instant::now(),
+            quiet: false,
         };
         let running = tokio::spawn(driver.run(ordered, spoken, arriving)).abort_handle();
         let media = Native {
@@ -408,6 +414,10 @@ struct Driver {
     /// When to try it.
     tcp_at: Option<Instant>,
     connected: bool,
+    /// When something last came from the network.
+    heard_at: Instant,
+    /// Nothing has for longer than it should.
+    quiet: bool,
 }
 
 impl Driver {
@@ -505,10 +515,21 @@ impl Driver {
                 _ => {}
             },
             Order::Ping => {
+                self.listen();
                 self.peer.ping();
                 // The computer may be on another network by now.
                 self.gather();
             }
+        }
+    }
+
+    /// Says when nothing comes from the server any more, which answers each
+    /// ping. ICE notices too, but takes half a minute.
+    fn listen(&mut self) {
+        if self.connected && !self.quiet && self.heard_at.elapsed() > QUIET {
+            tracing::info!("nothing comes from the call's server");
+            self.quiet = true;
+            let _ = self.events.send(MediaEvent::Interrupted);
         }
     }
 
@@ -555,6 +576,10 @@ impl Driver {
                 let Ok(contents) = bytes.as_slice().try_into() else {
                     return Ok(());
                 };
+                self.heard_at = Instant::now();
+                if std::mem::take(&mut self.quiet) {
+                    let _ = self.events.send(MediaEvent::Connected);
+                }
                 let packet = Receive {
                     proto,
                     source,
@@ -637,5 +662,20 @@ mod tests {
         let (here, there) = (heard(&ada).await, heard(&ben).await);
         assert!(here.microphone > 1e-3 && here.seconds > 0.5, "{here:?}");
         assert!(there.others < 1e-9, "nothing of Ada's is sent: {there:?}");
+
+        // Ben's network goes away without a word.
+        let events = |peer: &mut Opened| {
+            std::iter::from_fn(|| peer.1.try_recv().ok())
+                .filter(|event| *event == MediaEvent::Interrupted)
+                .count()
+        };
+        ada.0.tend().await;
+        tokio::time::sleep(Duration::from_millis(100)).await;
+        assert_eq!(events(&mut ada), 0);
+        drop(ben);
+        tokio::time::sleep(Duration::from_millis(1_200)).await;
+        ada.0.tend().await;
+        tokio::time::sleep(Duration::from_millis(100)).await;
+        assert_eq!(events(&mut ada), 1, "said long before ICE does");
     }
 }
