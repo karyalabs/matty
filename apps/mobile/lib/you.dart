@@ -19,6 +19,7 @@ import 'sign_in.dart';
 import 'security.dart';
 import 'src/rust/api/details.dart' show loadOwnDetails, setOwnDetails;
 import 'src/rust/api/rows.dart';
+import 'theme.dart';
 import 'src/rust/api/you.dart' as rust;
 
 /// The signed-in user, how others see them, and the app's settings.
@@ -34,7 +35,7 @@ class const YouTab({super.key}) extends StatelessWidget {
       body: switch (core.me) {
         null => null,
         final me => ListView(
-          padding: const .only(bottom: 16),
+          padding: rowsPadding(context),
           children: [
             InkWell(
               onTap: () => open(ProfileScreen(me)),
@@ -61,7 +62,7 @@ class const YouTab({super.key}) extends StatelessWidget {
                       ),
                       Icon(
                         LucideIcons.chevronRight,
-                        size: 20,
+                        size: 16,
                         color: ColorScheme.of(context).onSurfaceVariant,
                       ),
                     ],
@@ -116,6 +117,8 @@ class const YouTab({super.key}) extends StatelessWidget {
                 onTap: () => _pickAppearance(context, appearance),
               ),
             ),
+            if (core.accounts.current != null)
+              SettingRow(LucideIcons.hardDrive, 'Storage', onTap: () => _showStorage(context)),
             const Divider(),
             SettingRow(
               LucideIcons.server,
@@ -149,7 +152,11 @@ Future<void> _pickPresence(BuildContext context, Presence? now) async {
   final presence = await pickOne(
     context,
     title: 'Availability',
-    choices: [for (final presence in Presence.values) (presence, presenceWord(presence)!)],
+    choices: [
+      for (final presence in Presence.values)
+        // The automatic reply in the user's notifications turns that on.
+        if (presence != .out) (presence, presenceWord(presence)!),
+    ],
     chosen: now,
     leading: PresenceDot.new,
   );
@@ -175,22 +182,36 @@ Future<void> _pickPresence(BuildContext context, Presence? now) async {
   );
 }
 
-/// Waits until [done], or until the server refuses what was sent to it, and
-/// says so when it does not answer. False when it did not happen.
-Future<bool> _answered(MattyCore core, bool Function() done, Duration patience) async {
-  final workspace = core.workspace;
-  var failed = false;
-  final failures = core.failures.stream.listen((_) {
-    failed = true;
-    core.look();
-  });
-  await core.until(() => failed || done(), patience);
-  unawaited(failures.cancel());
-  if (done()) return true;
-  if (!failed && core.workspace == workspace) {
-    core.failures.add('The server did not answer. Try again.');
-  }
-  return false;
+/// Shows how much the phone keeps of the open account, and deletes it.
+Future<void> _showStorage(BuildContext context) async {
+  final core = Core.read(context);
+  final account = core.account;
+  final used = await rust.storageUsed();
+  if (!context.mounted) return;
+  await showActions(
+    context,
+    'Storage',
+    const [],
+    about: used == 0
+        ? 'No pictures or files are stored on this phone.'
+        : 'Pictures and files take ${fileSize(used)} on this phone. Once deleted, they load '
+              'again when you look at them.',
+    last: used == 0
+        ? null
+        : (
+            'Delete stored files',
+            () async {
+              // Another account can open while this shows.
+              if (core.account != account) return;
+              await rust.freeStorage();
+              core.forgetDownloads();
+              if (!context.mounted) return;
+              ScaffoldMessenger.of(context)
+                ..hideCurrentSnackBar()
+                ..showSnackBar(SnackBar(content: Text('${fileSize(used)} freed.')));
+            },
+          ),
+  );
 }
 
 /// The custom status, or what sets one.
@@ -224,7 +245,7 @@ class const _StatusRow(final StatusLine? status, {required final VoidCallback on
                       if (status.until > 0)
                         Text(
                           'Until ${Moment(status.until).end(context)}',
-                          style: text.bodySmall!.copyWith(color: quiet),
+                          style: text.bodyMedium!.copyWith(color: quiet),
                         ),
                     ],
                   ),
@@ -338,8 +359,7 @@ class _StatusScreenState extends State<StatusScreen> with ForAccount {
       if (!mayGo('Set it again.')) return;
       setState(() => _saving = true);
       rust.setStatus(account: account, emoji: name, text: wanted.text, clear: _clear, until: until);
-      final saved = await _answered(
-        core,
+      final saved = await core.answered(
         () => core.me?.status != before,
         const Duration(seconds: 30),
       );
@@ -367,7 +387,7 @@ class _StatusScreenState extends State<StatusScreen> with ForAccount {
       ),
       body: ListView(
         keyboardDismissBehavior: .onDrag,
-        padding: const .symmetric(vertical: 16),
+        padding: rowsPadding(context, top: 16),
         children: [
           Padding(
             padding: const .symmetric(horizontal: 16),
@@ -393,7 +413,7 @@ class _StatusScreenState extends State<StatusScreen> with ForAccount {
                     decoration: const InputDecoration(
                       hintText: 'What’s your status?',
                       counterText: '',
-                      contentPadding: .symmetric(horizontal: 12, vertical: 11),
+                      contentPadding: .symmetric(horizontal: 12, vertical: fieldInset),
                       border: OutlineInputBorder(
                         borderRadius: .all(.circular(10)),
                         borderSide: .none,
@@ -412,16 +432,7 @@ class _StatusScreenState extends State<StatusScreen> with ForAccount {
             onTap: _pickClear,
           ),
           const Divider(),
-          Padding(
-            padding: const .fromLTRB(16, 16, 16, 4),
-            child: Semantics(
-              header: true,
-              child: Text(
-                'Suggestions',
-                style: text.labelLarge!.copyWith(color: ColorScheme.of(context).onSurfaceVariant),
-              ),
-            ),
-          ),
+          const ListHeading('Suggestions'),
           for (final (name, emoji, label, clear) in _suggestions)
             Semantics(
               container: true,
@@ -509,8 +520,7 @@ class _ProfileScreenState extends State<ProfileScreen> with ForAccount {
       if (!mayGo('Change it again.')) return;
       setState(() => _saving = true);
       rust.setProfile(account: account, profile: wanted);
-      final saved = await _answered(
-        core,
+      final saved = await core.answered(
         () => core.me?.profile != before,
         const Duration(seconds: 30),
       );
@@ -551,11 +561,7 @@ class _ProfileScreenState extends State<ProfileScreen> with ForAccount {
     }
     if (!mounted) return;
     setState(() => _sending = true);
-    await _answered(
-      core,
-      () => !identical(core.avatars[me.id], before),
-      const Duration(seconds: 20),
-    );
+    await core.answered(() => !identical(core.avatars[me.id], before), const Duration(seconds: 20));
     if (mounted) setState(() => _sending = false);
   }
 
@@ -612,7 +618,7 @@ class _ProfileScreenState extends State<ProfileScreen> with ForAccount {
       ),
       body: ListView(
         keyboardDismissBehavior: .onDrag,
-        padding: const .all(16),
+        padding: pagePadding(context),
         children: [
           Column(
             spacing: 16,
