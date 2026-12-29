@@ -10145,6 +10145,12 @@ class RustLibApiImpl extends RustLibApiImplPlatform implements RustLibApi {
   }
 
   @protected
+  PostChanges dco_decode_box_autoadd_post_changes(dynamic raw) {
+    // Codec=Dco (DartCObject based), see doc to use other codecs
+    return dco_decode_post_changes(raw);
+  }
+
+  @protected
   Presence dco_decode_box_autoadd_presence(dynamic raw) {
     // Codec=Dco (DartCObject based), see doc to use other codecs
     return dco_decode_presence(raw);
@@ -10603,7 +10609,7 @@ class RustLibApiImpl extends RustLibApiImplPlatform implements RustLibApi {
       case 16:
         return CoreEvent_Channel(
           id: dco_decode_String(raw[1]),
-          posts: dco_decode_list_post_row(raw[2]),
+          posts: dco_decode_box_autoadd_post_changes(raw[2]),
           atEnd: dco_decode_bool(raw[3]),
           atStart: dco_decode_bool(raw[4]),
         );
@@ -10686,7 +10692,7 @@ class RustLibApiImpl extends RustLibApiImplPlatform implements RustLibApi {
       case 31:
         return CoreEvent_Thread(
           rootId: dco_decode_String(raw[1]),
-          posts: dco_decode_list_post_row(raw[2]),
+          posts: dco_decode_box_autoadd_post_changes(raw[2]),
           older: dco_decode_bool(raw[3]),
           olderFailed: dco_decode_bool(raw[4]),
         );
@@ -11685,6 +11691,12 @@ class RustLibApiImpl extends RustLibApiImplPlatform implements RustLibApi {
   }
 
   @protected
+  Int32List dco_decode_list_prim_i_32_strict(dynamic raw) {
+    // Codec=Dco (DartCObject based), see doc to use other codecs
+    return raw as Int32List;
+  }
+
+  @protected
   List<int> dco_decode_list_prim_u_8_loose(dynamic raw) {
     // Codec=Dco (DartCObject based), see doc to use other codecs
     return raw as List<int>;
@@ -12338,6 +12350,20 @@ class RustLibApiImpl extends RustLibApiImplPlatform implements RustLibApi {
       downloads: dco_decode_bool(arr[3]),
       viewOnly: dco_decode_bool(arr[4]),
       watermark: dco_decode_bool(arr[5]),
+    );
+  }
+
+  @protected
+  PostChanges dco_decode_post_changes(dynamic raw) {
+    // Codec=Dco (DartCObject based), see doc to use other codecs
+    final arr = raw as List<dynamic>;
+    if (arr.length != 4)
+      throw Exception('unexpected arr length: expect 4 but see ${arr.length}');
+    return PostChanges(
+      number: dco_decode_u_32(arr[0]),
+      base: dco_decode_u_32(arr[1]),
+      from: dco_decode_list_prim_i_32_strict(arr[2]),
+      rows: dco_decode_list_post_row(arr[3]),
     );
   }
 
@@ -13584,6 +13610,14 @@ class RustLibApiImpl extends RustLibApiImplPlatform implements RustLibApi {
   }
 
   @protected
+  PostChanges sse_decode_box_autoadd_post_changes(
+    SseDeserializer deserializer,
+  ) {
+    // Codec=Sse (Serialization based), see doc to use other codecs
+    return (sse_decode_post_changes(deserializer));
+  }
+
+  @protected
   Presence sse_decode_box_autoadd_presence(SseDeserializer deserializer) {
     // Codec=Sse (Serialization based), see doc to use other codecs
     return (sse_decode_presence(deserializer));
@@ -14088,7 +14122,7 @@ class RustLibApiImpl extends RustLibApiImplPlatform implements RustLibApi {
         return CoreEvent_SignedOut(expired: var_expired);
       case 16:
         var var_id = sse_decode_String(deserializer);
-        var var_posts = sse_decode_list_post_row(deserializer);
+        var var_posts = sse_decode_box_autoadd_post_changes(deserializer);
         var var_atEnd = sse_decode_bool(deserializer);
         var var_atStart = sse_decode_bool(deserializer);
         return CoreEvent_Channel(
@@ -14208,7 +14242,7 @@ class RustLibApiImpl extends RustLibApiImplPlatform implements RustLibApi {
         return CoreEvent_Saved(rows: var_rows);
       case 31:
         var var_rootId = sse_decode_String(deserializer);
-        var var_posts = sse_decode_list_post_row(deserializer);
+        var var_posts = sse_decode_box_autoadd_post_changes(deserializer);
         var var_older = sse_decode_bool(deserializer);
         var var_olderFailed = sse_decode_bool(deserializer);
         return CoreEvent_Thread(
@@ -15492,6 +15526,13 @@ class RustLibApiImpl extends RustLibApiImplPlatform implements RustLibApi {
   }
 
   @protected
+  Int32List sse_decode_list_prim_i_32_strict(SseDeserializer deserializer) {
+    // Codec=Sse (Serialization based), see doc to use other codecs
+    var len_ = sse_decode_i_32(deserializer);
+    return deserializer.buffer.getInt32List(len_);
+  }
+
+  @protected
   List<int> sse_decode_list_prim_u_8_loose(SseDeserializer deserializer) {
     // Codec=Sse (Serialization based), see doc to use other codecs
     var len_ = sse_decode_i_32(deserializer);
@@ -16553,6 +16594,21 @@ class RustLibApiImpl extends RustLibApiImplPlatform implements RustLibApi {
       downloads: var_downloads,
       viewOnly: var_viewOnly,
       watermark: var_watermark,
+    );
+  }
+
+  @protected
+  PostChanges sse_decode_post_changes(SseDeserializer deserializer) {
+    // Codec=Sse (Serialization based), see doc to use other codecs
+    var var_number = sse_decode_u_32(deserializer);
+    var var_base = sse_decode_u_32(deserializer);
+    var var_from = sse_decode_list_prim_i_32_strict(deserializer);
+    var var_rows = sse_decode_list_post_row(deserializer);
+    return PostChanges(
+      number: var_number,
+      base: var_base,
+      from: var_from,
+      rows: var_rows,
     );
   }
 
@@ -17910,6 +17966,15 @@ class RustLibApiImpl extends RustLibApiImplPlatform implements RustLibApi {
   }
 
   @protected
+  void sse_encode_box_autoadd_post_changes(
+    PostChanges self,
+    SseSerializer serializer,
+  ) {
+    // Codec=Sse (Serialization based), see doc to use other codecs
+    sse_encode_post_changes(self, serializer);
+  }
+
+  @protected
   void sse_encode_box_autoadd_presence(
     Presence self,
     SseSerializer serializer,
@@ -18342,7 +18407,7 @@ class RustLibApiImpl extends RustLibApiImplPlatform implements RustLibApi {
       ):
         sse_encode_i_32(16, serializer);
         sse_encode_String(id, serializer);
-        sse_encode_list_post_row(posts, serializer);
+        sse_encode_box_autoadd_post_changes(posts, serializer);
         sse_encode_bool(atEnd, serializer);
         sse_encode_bool(atStart, serializer);
       case CoreEvent_NotLoaded(channelId: final channelId):
@@ -18462,7 +18527,7 @@ class RustLibApiImpl extends RustLibApiImplPlatform implements RustLibApi {
       ):
         sse_encode_i_32(31, serializer);
         sse_encode_String(rootId, serializer);
-        sse_encode_list_post_row(posts, serializer);
+        sse_encode_box_autoadd_post_changes(posts, serializer);
         sse_encode_bool(older, serializer);
         sse_encode_bool(olderFailed, serializer);
       case CoreEvent_Activity(
@@ -19572,6 +19637,16 @@ class RustLibApiImpl extends RustLibApiImplPlatform implements RustLibApi {
   }
 
   @protected
+  void sse_encode_list_prim_i_32_strict(
+    Int32List self,
+    SseSerializer serializer,
+  ) {
+    // Codec=Sse (Serialization based), see doc to use other codecs
+    sse_encode_i_32(self.length, serializer);
+    serializer.buffer.putInt32List(self);
+  }
+
+  @protected
   void sse_encode_list_prim_u_8_loose(
     List<int> self,
     SseSerializer serializer,
@@ -20532,6 +20607,15 @@ class RustLibApiImpl extends RustLibApiImplPlatform implements RustLibApi {
     sse_encode_bool(self.downloads, serializer);
     sse_encode_bool(self.viewOnly, serializer);
     sse_encode_bool(self.watermark, serializer);
+  }
+
+  @protected
+  void sse_encode_post_changes(PostChanges self, SseSerializer serializer) {
+    // Codec=Sse (Serialization based), see doc to use other codecs
+    sse_encode_u_32(self.number, serializer);
+    sse_encode_u_32(self.base, serializer);
+    sse_encode_list_prim_i_32_strict(self.from, serializer);
+    sse_encode_list_post_row(self.rows, serializer);
   }
 
   @protected

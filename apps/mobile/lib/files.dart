@@ -528,7 +528,7 @@ class const AttachedFile(final FileRow file, {super.key}) extends StatelessWidge
   Widget build(BuildContext context) {
     final colors = ColorScheme.of(context);
     final text = TextTheme.of(context);
-    final state = Core.of(context).downloads[file.id];
+    final state = Core.watch(context, #download, (core) => core.downloads[file.id]);
     return Padding(
       padding: const .only(top: 8, bottom: 4),
       child: Semantics(
@@ -865,8 +865,11 @@ class const _ImageTile(final ImageTile image, {required final VoidCallback onTap
     extends StatelessWidget {
   @override
   Widget build(BuildContext context) {
-    final core = Core.of(context);
-    final bytes = core.image(image);
+    final (bytes, isMissing) = Core.watch(
+      context,
+      #image,
+      (core) => (core.image(image), core.noImage.contains(image.fileId)),
+    );
     final text = TextTheme.of(context);
     final colors = ColorScheme.of(context);
     return Semantics(
@@ -883,7 +886,7 @@ class const _ImageTile(final ImageTile image, {required final VoidCallback onTap
           child: ColoredBox(
             color: colors.surfaceContainer,
             child: bytes == null
-                ? !core.noImage.contains(image.fileId)
+                ? !isMissing
                       ? null
                       : Center(
                           child: Padding(

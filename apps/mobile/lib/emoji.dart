@@ -262,7 +262,11 @@ class const EmojiGlyph({
   required final double size,
 }) extends StatelessWidget {
   @override
-  Widget build(BuildContext context) => switch (Core.of(context).customEmoji[name]) {
+  Widget build(BuildContext context) => switch (Core.watch(
+    context,
+    #picture,
+    (core) => core.customEmoji[name],
+  )) {
     final picture? when emoji.isEmpty => Image.memory(
       picture,
       width: size,
