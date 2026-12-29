@@ -1109,6 +1109,9 @@ class _ConversationState extends State<Conversation> with ForAccount {
                     );
                   }
                 },
+                onInsert: core.me?.takesFiles ?? true
+                    ? (content) => attachInserted(core, channel.id, widget.rootId, content)
+                    : null,
                 onRetry: (file) => core.upload(channel.id, file),
                 onDetach: (file) => core.detach(channel.id, widget.rootId, file),
                 onRename: (file, name) => core.rename(channel.id, widget.rootId, file, name),
@@ -1456,9 +1459,11 @@ class const Composer({
   final Widget? tag,
 
   /// What goes with it, and what to do with each. [onAttach] adds something, and
-  /// asks what when it is told nothing.
+  /// asks what when it is told nothing. [onInsert] takes a picture out of the
+  /// keyboard.
   final List<Attachment> files = const [],
   final ValueChanged<Extra?>? onAttach,
+  final ValueChanged<KeyboardInsertedContent>? onInsert,
   final ValueChanged<Attachment>? onRetry,
   final ValueChanged<Attachment>? onDetach,
   final void Function(Attachment file, String name)? onRename,
@@ -1743,6 +1748,10 @@ class _ComposerState extends State<Composer> {
                       textCapitalization: .sentences,
                       enableInlinePrediction: true,
                       contextMenuBuilder: formatMenu,
+                      contentInsertionConfiguration: switch (widget.onInsert) {
+                        final insert? => ContentInsertionConfiguration(onContentInserted: insert),
+                        null => null,
+                      },
                       decoration: InputDecoration(hintText: widget.hint, hintMaxLines: 1),
                     ),
                   ),
