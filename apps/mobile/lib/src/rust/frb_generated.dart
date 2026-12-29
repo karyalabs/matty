@@ -194,7 +194,11 @@ abstract class RustLibApi extends BaseApi {
 
   int? crateApiBurnBurnsAfter({required String channelId});
 
-  Future<bool?> crateApiAccountCanNotify({required String account});
+  Future<bool?> crateApiAccountCanNotify({
+    required String account,
+    required String platform,
+    required String app,
+  });
 
   Future<void> crateApiActionsCancelUpload({required String id});
 
@@ -734,8 +738,7 @@ abstract class RustLibApi extends BaseApi {
 
   Future<bool> crateApiAccountNotifyHere({
     required String account,
-    required String token,
-    required bool sandbox,
+    required PushPhone phone,
   });
 
   Future<NotifyLevel> crateApiRowsNotifyLevelDefault();
@@ -1878,12 +1881,18 @@ class RustLibApiImpl extends RustLibApiImplPlatform implements RustLibApi {
       const TaskConstMeta(debugName: "burns_after", argNames: ["channelId"]);
 
   @override
-  Future<bool?> crateApiAccountCanNotify({required String account}) {
+  Future<bool?> crateApiAccountCanNotify({
+    required String account,
+    required String platform,
+    required String app,
+  }) {
     return handler.executeNormal(
       NormalTask(
         callFfi: (port_) {
           final serializer = SseSerializer(generalizedFrbRustBinding);
           sse_encode_String(account, serializer);
+          sse_encode_String(platform, serializer);
+          sse_encode_String(app, serializer);
           pdeCallFfi(
             generalizedFrbRustBinding,
             serializer,
@@ -1896,14 +1905,16 @@ class RustLibApiImpl extends RustLibApiImplPlatform implements RustLibApi {
           decodeErrorData: null,
         ),
         constMeta: kCrateApiAccountCanNotifyConstMeta,
-        argValues: [account],
+        argValues: [account, platform, app],
         apiImpl: this,
       ),
     );
   }
 
-  TaskConstMeta get kCrateApiAccountCanNotifyConstMeta =>
-      const TaskConstMeta(debugName: "can_notify", argNames: ["account"]);
+  TaskConstMeta get kCrateApiAccountCanNotifyConstMeta => const TaskConstMeta(
+    debugName: "can_notify",
+    argNames: ["account", "platform", "app"],
+  );
 
   @override
   Future<void> crateApiActionsCancelUpload({required String id}) {
@@ -6611,16 +6622,14 @@ class RustLibApiImpl extends RustLibApiImplPlatform implements RustLibApi {
   @override
   Future<bool> crateApiAccountNotifyHere({
     required String account,
-    required String token,
-    required bool sandbox,
+    required PushPhone phone,
   }) {
     return handler.executeNormal(
       NormalTask(
         callFfi: (port_) {
           final serializer = SseSerializer(generalizedFrbRustBinding);
           sse_encode_String(account, serializer);
-          sse_encode_String(token, serializer);
-          sse_encode_bool(sandbox, serializer);
+          sse_encode_box_autoadd_push_phone(phone, serializer);
           pdeCallFfi(
             generalizedFrbRustBinding,
             serializer,
@@ -6633,7 +6642,7 @@ class RustLibApiImpl extends RustLibApiImplPlatform implements RustLibApi {
           decodeErrorData: null,
         ),
         constMeta: kCrateApiAccountNotifyHereConstMeta,
-        argValues: [account, token, sandbox],
+        argValues: [account, phone],
         apiImpl: this,
       ),
     );
@@ -6641,7 +6650,7 @@ class RustLibApiImpl extends RustLibApiImplPlatform implements RustLibApi {
 
   TaskConstMeta get kCrateApiAccountNotifyHereConstMeta => const TaskConstMeta(
     debugName: "notify_here",
-    argNames: ["account", "token", "sandbox"],
+    argNames: ["account", "phone"],
   );
 
   @override
@@ -10597,6 +10606,12 @@ class RustLibApiImpl extends RustLibApiImplPlatform implements RustLibApi {
   }
 
   @protected
+  PushPhone dco_decode_box_autoadd_push_phone(dynamic raw) {
+    // Codec=Dco (DartCObject based), see doc to use other codecs
+    return dco_decode_push_phone(raw);
+  }
+
+  @protected
   ReplyTo dco_decode_box_autoadd_reply_to(dynamic raw) {
     // Codec=Dco (DartCObject based), see doc to use other codecs
     return dco_decode_reply_to(raw);
@@ -12992,6 +13007,21 @@ class RustLibApiImpl extends RustLibApiImplPlatform implements RustLibApi {
   }
 
   @protected
+  PushPhone dco_decode_push_phone(dynamic raw) {
+    // Codec=Dco (DartCObject based), see doc to use other codecs
+    final arr = raw as List<dynamic>;
+    if (arr.length != 5)
+      throw Exception('unexpected arr length: expect 5 but see ${arr.length}');
+    return PushPhone(
+      platform: dco_decode_String(arr[0]),
+      app: dco_decode_String(arr[1]),
+      token: dco_decode_String(arr[2]),
+      sandbox: dco_decode_bool(arr[3]),
+      key: dco_decode_String(arr[4]),
+    );
+  }
+
+  @protected
   Question dco_decode_question(dynamic raw) {
     // Codec=Dco (DartCObject based), see doc to use other codecs
     final arr = raw as List<dynamic>;
@@ -14158,6 +14188,12 @@ class RustLibApiImpl extends RustLibApiImplPlatform implements RustLibApi {
   Profile sse_decode_box_autoadd_profile(SseDeserializer deserializer) {
     // Codec=Sse (Serialization based), see doc to use other codecs
     return (sse_decode_profile(deserializer));
+  }
+
+  @protected
+  PushPhone sse_decode_box_autoadd_push_phone(SseDeserializer deserializer) {
+    // Codec=Sse (Serialization based), see doc to use other codecs
+    return (sse_decode_push_phone(deserializer));
   }
 
   @protected
@@ -17430,6 +17466,23 @@ class RustLibApiImpl extends RustLibApiImplPlatform implements RustLibApi {
   }
 
   @protected
+  PushPhone sse_decode_push_phone(SseDeserializer deserializer) {
+    // Codec=Sse (Serialization based), see doc to use other codecs
+    var var_platform = sse_decode_String(deserializer);
+    var var_app = sse_decode_String(deserializer);
+    var var_token = sse_decode_String(deserializer);
+    var var_sandbox = sse_decode_bool(deserializer);
+    var var_key = sse_decode_String(deserializer);
+    return PushPhone(
+      platform: var_platform,
+      app: var_app,
+      token: var_token,
+      sandbox: var_sandbox,
+      key: var_key,
+    );
+  }
+
+  @protected
   Question sse_decode_question(SseDeserializer deserializer) {
     // Codec=Sse (Serialization based), see doc to use other codecs
     var var_title = sse_decode_String(deserializer);
@@ -18641,6 +18694,15 @@ class RustLibApiImpl extends RustLibApiImplPlatform implements RustLibApi {
   void sse_encode_box_autoadd_profile(Profile self, SseSerializer serializer) {
     // Codec=Sse (Serialization based), see doc to use other codecs
     sse_encode_profile(self, serializer);
+  }
+
+  @protected
+  void sse_encode_box_autoadd_push_phone(
+    PushPhone self,
+    SseSerializer serializer,
+  ) {
+    // Codec=Sse (Serialization based), see doc to use other codecs
+    sse_encode_push_phone(self, serializer);
   }
 
   @protected
@@ -21466,6 +21528,16 @@ class RustLibApiImpl extends RustLibApiImplPlatform implements RustLibApi {
     // Codec=Sse (Serialization based), see doc to use other codecs
     sse_encode_opt_String(self.username, serializer);
     sse_encode_opt_String(self.email, serializer);
+  }
+
+  @protected
+  void sse_encode_push_phone(PushPhone self, SseSerializer serializer) {
+    // Codec=Sse (Serialization based), see doc to use other codecs
+    sse_encode_String(self.platform, serializer);
+    sse_encode_String(self.app, serializer);
+    sse_encode_String(self.token, serializer);
+    sse_encode_bool(self.sandbox, serializer);
+    sse_encode_String(self.key, serializer);
   }
 
   @protected
