@@ -27,6 +27,7 @@ import 'later.dart';
 import 'links.dart';
 import 'message.dart';
 import 'parts.dart';
+import 'pasting.dart';
 import 'priority.dart';
 import 'replies.dart';
 import 'src/rust/api/actions.dart' as rust;
@@ -61,6 +62,13 @@ Future<void> openConversation(
 }) async {
   final core = Core.read(context);
   if (core.opening) return;
+  // From the lists on a tablet it opens beside them.
+  final beside = core.pane?.navigator == Navigator.of(context) ? null : core.pane;
+  final place = (channel: channel.id, root: rootId);
+  if (beside != null && showing.isEmpty && beside.has(place)) {
+    _closeOver(context, replace);
+    return beside.back();
+  }
   core.opening = true;
   // Reading a channel can move the row that was tapped to another section, so
   // what goes on is up to the screen, not the row.
@@ -174,11 +182,28 @@ Future<void> openConversation(
   if (!goesOn() || !(await ready?.call() ?? true) || !goesOn() || !context.mounted) {
     return _close(core, channel, rootId);
   }
-  final route = BuiltFirstRoute(
-    builder: (_) =>
-        Conversation(channel: channel, rootId: rootId, showing: showing, replying: replying),
+  Conversation builder(BuildContext _) => Conversation(
+    channel: channel,
+    rootId: rootId,
+    showing: showing,
+    replying: replying,
+    beside: beside != null,
   );
+  if (beside?.navigator != null) {
+    _closeOver(context, replace);
+    return beside!.show(place, builder);
+  }
+  final route = BuiltFirstRoute(builder: builder);
   unawaited(replace ? Navigator.pushReplacement(context, route) : Navigator.push(context, route));
+}
+
+/// Closes what covers the side where a conversation is about to show, and with
+/// [replace] the screen it was picked on.
+void _closeOver(BuildContext context, bool replace) {
+  final own = Navigator.of(context);
+  final root = Navigator.of(context, rootNavigator: true);
+  if (replace && own != root) own.pop();
+  root.popUntil((route) => route.isFirst);
 }
 
 /// Only a thread's first message is on the phone, and there is more to come.
@@ -225,6 +250,9 @@ class const Conversation({
 
   /// It opens ready to write in.
   final bool replying = false,
+
+  /// It is next to the list it was opened from, with no way back to show.
+  final bool beside = false,
 }) extends StatefulWidget {
   @override
   State<Conversation> createState() => _ConversationState();
@@ -909,11 +937,12 @@ class _ConversationState extends State<Conversation> with ForAccount {
     final typing = core.typingIn(channel.id, widget.rootId);
     final posts = _posts ?? const <PostRow>[];
     final deleted = _isThread && _shown && posts.isEmpty;
-    final writes = !archived && (about?.canPost ?? true) && !deleted;
+    final writes =
+        !archived && !(about?.deactivated ?? false) && (about?.canPost ?? true) && !deleted;
     final center = _center == null ? -1 : posts.indexWhere((post) => post.id == _center);
     return Screen(
       appBar: AppBar(
-        titleSpacing: 0,
+        titleSpacing: widget.beside ? null : 0,
         // The name opens the details too, as in other chat apps.
         title: GestureDetector(
           behavior: .opaque,
@@ -1094,6 +1123,8 @@ class _ConversationState extends State<Conversation> with ForAccount {
           ),
           if (archived)
             ArchivedNote(channel)
+          else if (about?.deactivated ?? false)
+            const DeactivatedNote()
           else if (!(about?.canPost ?? true))
             const ReadOnlyNote()
           else if (writes)
@@ -1152,6 +1183,9 @@ class _ConversationState extends State<Conversation> with ForAccount {
                     );
                   }
                 },
+                onPicture: (core.me?.takesFiles ?? true)
+                    ? (path) => addPasted(core, channel.id, widget.rootId, path)
+                    : null,
                 onRetry: (file) => core.upload(channel.id, file),
                 onDetach: (file) => core.detach(channel.id, widget.rootId, file),
                 onRename: (file, name) => core.rename(channel.id, widget.rootId, file, name),
@@ -1432,6 +1466,17 @@ class const ReadOnlyNote({super.key}) extends StatelessWidget {
   ]);
 }
 
+/// In place of the box to write in, with someone who left the server.
+class const DeactivatedNote({super.key}) extends StatelessWidget {
+  @override
+  Widget build(BuildContext context) => const _NoWriting([
+    EmptyNote(
+      "This person's account is deactivated. New messages can't be sent.",
+      padding: .all(16),
+    ),
+  ]);
+}
+
 /// In place of the box to write in, in an archived channel.
 class const ArchivedNote(final ChannelRow channel, {super.key}) extends StatelessWidget {
   @override
@@ -1502,6 +1547,9 @@ class const Composer({
   final ValueChanged<Attachment>? onRetry,
   final ValueChanged<Attachment>? onDetach,
   final void Function(Attachment file, String name)? onRename,
+
+  /// Takes a picture that was pasted, by where it is on the phone.
+  final ValueChanged<String>? onPicture,
 
   /// Set while it changes a message that was sent already.
   final VoidCallback? onCancelEdit,
@@ -1597,6 +1645,9 @@ class _ComposerState extends State<Composer> {
   /// The formats show in place of the other tools.
   bool _formatting = false;
 
+  /// The user has copied a picture.
+  bool _copied = false;
+
   /// The draft that was put in the box, and what was last to become the draft
   /// while that has not happened yet.
   late String _loaded;
@@ -1610,8 +1661,19 @@ class _ComposerState extends State<Composer> {
   void initState() {
     super.initState();
     _loaded = widget.draft ?? '';
-    _app = AppLifecycleListener(onHide: _leave);
+    _app = AppLifecycleListener(onHide: _leave, onResume: _lookForPicture);
     _leaving = Core.read(context).leaving.stream.listen((_) => _leave());
+  }
+
+  Future<void> _lookForPicture() async {
+    if (!_inside || widget.onPicture == null) return;
+    final copied = await hasCopiedPicture();
+    if (mounted) setState(() => _copied = copied);
+  }
+
+  Future<void> _paste(Future<String?> picture) async {
+    final path = await picture;
+    if (path != null && mounted) widget.onPicture?.call(path);
   }
 
   bool get _untouched => _left == null && _text.text == _loaded;
@@ -1653,6 +1715,10 @@ class _ComposerState extends State<Composer> {
 
   void _send() {
     if (widget.onSend(_text.text)) _text.clear();
+  }
+
+  void _sendIfReady() {
+    if (!widget.busy && _ready(_text.text)) _send();
   }
 
   void write(String text) => _text.value = TextEditingValue(
@@ -1772,22 +1838,42 @@ class _ComposerState extends State<Composer> {
                         if (!inside) _formatting = false;
                       });
                       widget.onChanged?.call(inside ? _text : null);
+                      unawaited(_lookForPicture());
                     },
-                    child: TextField(
-                      controller: _text,
-                      focusNode: _focus,
-                      onChanged: (text) {
-                        if (text.isNotEmpty) widget.onTyping?.call();
+                    child: CallbackShortcuts(
+                      // With a keyboard of its own, as on the desktop.
+                      bindings: {
+                        const SingleActivator(.enter, meta: true): _sendIfReady,
+                        const SingleActivator(.enter, control: true): _sendIfReady,
                       },
-                      minLines: 1,
-                      maxLines: 6,
-                      autofocus: widget.autofocus || widget.onCancelEdit != null,
-                      // Only while a changed message is saved: this closes the keyboard.
-                      readOnly: widget.busy && widget.onCancelEdit != null,
-                      textCapitalization: .sentences,
-                      enableInlinePrediction: true,
-                      contextMenuBuilder: formatMenu,
-                      decoration: InputDecoration(hintText: widget.hint, hintMaxLines: 1),
+                      child: TextField(
+                        controller: _text,
+                        focusNode: _focus,
+                        onChanged: (text) {
+                          if (text.isNotEmpty) widget.onTyping?.call();
+                        },
+                        minLines: 1,
+                        maxLines: 6,
+                        autofocus: widget.autofocus || widget.onCancelEdit != null,
+                        // Only while a changed message is saved: this closes the keyboard.
+                        readOnly: widget.busy && widget.onCancelEdit != null,
+                        textCapitalization: .sentences,
+                        enableInlinePrediction: true,
+                        contentInsertionConfiguration: widget.onPicture == null
+                            ? null
+                            : ContentInsertionConfiguration(
+                                onContentInserted: (content) =>
+                                    unawaited(_paste(keyboardPicture(content))),
+                              ),
+                        contextMenuBuilder: (context, box) => formatMenu(
+                          context,
+                          box,
+                          onPicture: _copied && widget.onPicture != null
+                              ? () => unawaited(_paste(copiedPicture()))
+                              : null,
+                        ),
+                        decoration: InputDecoration(hintText: widget.hint, hintMaxLines: 1),
+                      ),
                     ),
                   ),
                 ),
@@ -1862,6 +1948,7 @@ class _ComposerState extends State<Composer> {
                     if (files) ...[
                       tool('Photos and videos', LucideIcons.image, () => attach(.photos)),
                       tool('Take a photo', LucideIcons.camera, () => attach(.camera)),
+                      tool('Take a video', LucideIcons.video, () => attach(.video)),
                     ],
                   ],
                 ],

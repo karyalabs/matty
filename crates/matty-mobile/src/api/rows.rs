@@ -1117,8 +1117,16 @@ pub struct ChannelAbout {
     pub header_blocks: Vec<RichBlock>,
     /// How many messages are pinned in it.
     pub pinned: i32,
+    /// Who made it, or empty when that is not known.
+    pub made_by: String,
+    /// When that was, in milliseconds since 1970.
+    pub made_at: i64,
+    /// People on other servers are in it too.
+    pub shared: bool,
     /// The user may write in it.
     pub can_post: bool,
+    /// It is with someone whose account is deactivated, who gets no messages.
+    pub deactivated: bool,
     /// The user may change its name, purpose and header.
     pub can_edit: bool,
     /// The user may add people.
@@ -1698,6 +1706,18 @@ pub struct Version {
     pub source: String,
 }
 
+/// Which side of its column a table's text keeps to.
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
+pub enum ColumnSide {
+    /// Where the text begins.
+    #[default]
+    Start,
+    /// The middle.
+    Center,
+    /// Where the text ends.
+    End,
+}
+
 /// One paragraph-like part of a message.
 #[derive(Clone, Debug, PartialEq)]
 pub enum RichBlock {
@@ -1737,7 +1757,9 @@ pub enum RichBlock {
     /// A table.
     Table {
         /// Rows of cells; the first row is the header.
-        rows: Vec<Vec<String>>,
+        rows: Vec<Vec<Vec<Span>>>,
+        /// Which side each column keeps to.
+        sides: Vec<ColumnSide>,
     },
     /// Pictures on the web, next to each other in the text.
     Pictures {

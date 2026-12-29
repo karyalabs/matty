@@ -34,6 +34,7 @@ import 'theme.dart';
 enum const Extra(final String label, final IconData icon) {
   photos('Photos and videos', LucideIcons.image),
   camera('Take a photo', LucideIcons.camera),
+  video('Take a video', LucideIcons.video),
   files('Files', LucideIcons.paperclip),
   gif('GIF', LucideIcons.film),
   priority('Priority', LucideIcons.circleAlert),
@@ -163,6 +164,14 @@ String? addFiles(MattyCore core, String channelId, String rootId, List<NewAttach
   return note;
 }
 
+/// Adds a picture that was pasted.
+void addPasted(MattyCore core, String channelId, String rootId, String path) {
+  final note = addFiles(core, channelId, rootId, [
+    (path: path, name: path.split('/').last, size: _bytes(path), named: false),
+  ]);
+  if (note != null) core.failures.add(note);
+}
+
 /// Whether a photo's name is one it was given, not one a phone made up.
 bool isNamed(String name) => !_nameless.hasMatch(name);
 
@@ -186,7 +195,7 @@ Future<PickedFile?> pickFile(BuildContext context) async {
   return (path: file.path, name: named ? file.name : _nameFor(file.name, const []));
 }
 
-const _files = <Extra>[.photos, .camera, .files];
+const _files = <Extra>[.photos, .camera, .video, .files];
 
 Future<Extra?> _ask(BuildContext context, List<Extra> extras) => openSheet(
   context,
@@ -211,6 +220,7 @@ Future<List<(XFile, {bool named})>> _pick(
       .photos when many => await ImagePicker().pickMultipleMedia(requestFullMetadata: false),
       .photos => [?await ImagePicker().pickMedia(requestFullMetadata: false)],
       .camera => [?await ImagePicker().pickImage(source: .camera, requestFullMetadata: false)],
+      .video => [?await ImagePicker().pickVideo(source: .camera)],
       .files when many => await openFiles(acceptedTypeGroups: any),
       .files => [?await selector.openFile(acceptedTypeGroups: any)],
       .gif || .priority || .burn || .replies => const <XFile>[],
@@ -1051,8 +1061,7 @@ Future<void> openImages(
   List<ImageTile> images, {
   int first = 0,
   List<String> by = const [],
-}) => Navigator.push(
-  context,
+}) => Navigator.of(context, rootNavigator: true).push(
   PageRouteBuilder<void>(
     // What is under it shows while the picture is pulled away.
     opaque: false,
@@ -1174,8 +1183,16 @@ class _ImageScreenState extends State<ImageScreen> {
                 onPressed: () => launchUrl(.parse(image.fileId), mode: .externalApplication),
                 icon: const Icon(LucideIcons.externalLink),
               )
-            else
+            else ...[
+              if (core.linksFiles)
+                IconButton(
+                  tooltip: 'Copy public link',
+                  color: Colors.white,
+                  onPressed: () => _copyPublicLink(context, image.fileId),
+                  icon: const Icon(LucideIcons.link),
+                ),
               FileButtons(image.fileId, image.name, color: Colors.white),
+            ],
           ],
         ),
         body: GestureDetector(
