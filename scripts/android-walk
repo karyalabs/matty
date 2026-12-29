@@ -164,6 +164,26 @@ def in_front():
     return re.findall(r"mCurrentFocus=.*? (\S+)}", sh("dumpsys window"))[-1:] or [""]
 
 
+def tab(name):
+    tap(re.compile(rf"(^|, ){name}, Tab "))
+
+
+def is_home():
+    return find(re.compile(r"(^|, )Home, Tab "), wait=1.5) is not None
+
+
+def row(name):
+    """The row of a channel in the list on Home, further down if need be."""
+    said = re.compile(rf"^{name}$", re.I | re.M)
+    _, h = size()
+    for _ in range(6):
+        node = find(said, wait=1)
+        if node and node.bottom - node.top > 60 and node.bottom < h * 0.88:
+            return node
+        swipe(0.5, 0.7, 0.5, 0.4)
+    return need(said)
+
+
 def launch(*more):
     sh(f"am start -W -n {APP}/.MainActivity " + " ".join(more))
 
@@ -174,13 +194,15 @@ def home():
         if APP not in in_front()[0]:
             launch()
             time.sleep(1.5)
-        if find(re.compile("^Home"), wait=2) and find(re.compile("^Activity"), wait=0):
-            tap(re.compile("^Home"))
+        if is_home():
+            # The second tap goes to the top.
+            tab("Home")
+            tab("Home")
             return
         back()
     sh(f"am force-stop {APP}")
     launch()
-    need(re.compile("^Activity"), wait=20)
+    need(re.compile("Activity, Tab "), wait=20)
 
 
 SERVER = "http://localhost:8065"
@@ -208,14 +230,14 @@ def walk_sign_in():
     write("Password1!")
     shot("password-filled")
     key("ENTER")
-    need(re.compile("^Activity"), wait=40)
+    need(re.compile("Activity, Tab "), wait=40)
     shot("home", wait=3)
 
 
 def walk_tabs():
-    for tab in "Messages", "Activity", "You":
-        tap(re.compile(f"^{tab}"))
-        shot(f"tab-{tab.lower()}")
+    for name in "Messages", "Activity", "You":
+        tab(name)
+        shot(f"tab-{name.lower()}")
     # Back goes Home first, and then out of the app.
     back()
     shot("back-to-home")
@@ -231,7 +253,7 @@ def walk_channel():
     swipe(0.5, 0.8, 0.5, 0.3)
     shot("home-lower")
     home()
-    tap(re.compile("^Town Square", re.I))
+    tap(row("Town Square"))
     shot("channel")
     box = need(re.compile("^Message ", re.I), kind="EditText")
     tap(box)
@@ -301,7 +323,7 @@ def send_files(where):
 
 def walk_files():
     send_files("announcements")
-    tap(re.compile("^Announcements", re.I))
+    tap(row("Announcements"))
     shot("files")
     tap("More for data.odd")
     shot("file-menu")
@@ -332,7 +354,7 @@ def walk_files():
 
 
 def walk_attach():
-    tap(re.compile("^Off-Topic", re.I))
+    tap(row("Off-Topic"))
     tap("Add to message")
     shot("add-menu")
     for what in "Photos and videos", "Take a photo", "Files":
@@ -350,7 +372,7 @@ def walk_attach():
 
 
 def walk_dates():
-    tap(re.compile("^Off-Topic", re.I))
+    tap(row("Off-Topic"))
     tap(need(re.compile("^Message ", re.I), kind="EditText"))
     write("Remember this")
     tap("Send")
@@ -391,7 +413,7 @@ def walk_links():
 
 def walk_away():
     """Android ends the app while it is away, and it comes back."""
-    tap(re.compile("^Off-Topic", re.I))
+    tap(row("Off-Topic"))
     tap(need(re.compile("^Message ", re.I), kind="EditText"))
     write("A draft to keep")
     key("HOME")
@@ -399,7 +421,7 @@ def walk_away():
     sh(f"am kill {APP}")
     launch()
     shot("came-back-new", wait=4)
-    tap(re.compile("^Off-Topic", re.I))
+    tap(row("Off-Topic"))
     shot("draft-kept")
     box = need(re.compile("draft to keep"), kind="EditText")
     tap(box)
@@ -445,12 +467,12 @@ KEEP = re.compile("sign out|leave|archive|delete|remove|deactivate|mute|favorite
 
 
 def walk_you():
-    tap(re.compile("^You"))
+    tab("You")
     every_row("you", KEEP, deep=1)
 
 
 def walk_details():
-    tap(re.compile("^Town Square", re.I))
+    tap(row("Town Square"))
     tap("Channel details")
     shot("details")
     every_row("details", KEEP)
@@ -461,7 +483,7 @@ def walk_message():
     """The menu of someone else's message, and all that it opens."""
     api, _ = as_user("admin")
     api.post("/posts", {"channel_id": channel(api, "random")["id"], "message": "Lunch at noon?"})
-    tap(re.compile("^Random", re.I))
+    tap(row("Random"))
     hold("Lunch at noon?", last=True)
     shot("menu")
     swipe(0.5, 0.7, 0.5, 0.3)
@@ -477,12 +499,12 @@ def walk_message():
             shot("emoji-search")
             break
     home()
-    tap(re.compile("^Random", re.I))
+    tap(row("Random"))
     hold("Lunch at noon?", last=True)
     tap("Forward")
     shot("forward")
     home()
-    tap(re.compile("^Random", re.I))
+    tap(row("Random"))
     hold("Lunch at noon?", last=True)
     tap("Reply in thread")
     shot("thread")
@@ -507,7 +529,7 @@ def walk_search():
 
 
 def walk_lists():
-    for what in "Threads", "Drafts", "Unread":
+    for what in "Threads", "Drafts", "Saved":
         if find(what, wait=1):
             tap(what)
             shot(f"list-{what.lower()}")
@@ -531,12 +553,11 @@ def walk_looks():
     """Every tab and a channel in the dark, on its side and with large text."""
 
     def round_trip(name):
-        for tab in "Home", "Messages", "Activity", "You":
-            tap(re.compile(f"^{tab}"))
-            shot(f"{name}-{tab.lower()}")
-        tap(re.compile("^Home"))
-        tap(re.compile("^Markdown", re.I)) if find(re.compile("^Markdown", re.I), wait=1) else tap(
-            re.compile("^Announcements", re.I))
+        for place in "Home", "Messages", "Activity", "You":
+            tab(place)
+            shot(f"{name}-{place.lower()}")
+        tab("Home")
+        tap(row("Markdown"))
         shot(f"{name}-channel", wait=2)
         tap(need(re.compile("^Message ", re.I), kind="EditText"))
         shot(f"{name}-writing")
