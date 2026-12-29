@@ -1,0 +1,278 @@
+#!/usr/bin/env python3
+"""Goes through the phone app on an Android emulator, as a user would.
+
+    scripts/android-walk OUT [walk ...]      every walk, or only those named
+
+It wants one emulator that adb sees, with the app on it, and the development
+server with its test data (scripts/dev-server up, scripts/seed.py). OUT gets a
+picture and a list of what is on screen for every step, and the phone's log.
+The Mobile workflow runs it on several phones: see docs/mobile.md.
+
+A walk is a function below whose name starts with `walk_`. They go in order and
+each starts on Home.
+"""
+
+import re
+import subprocess
+import sys
+import time
+import traceback
+import xml.etree.ElementTree as ET
+from pathlib import Path
+
+APP = "dev.karyalabs.matty"
+OUT = Path(sys.argv[1] if len(sys.argv) > 1 else "walk")
+
+
+def adb(*args, check=False, timeout=60):
+    done = subprocess.run(["adb", *args], capture_output=True, timeout=timeout)
+    if check and done.returncode:
+        raise RuntimeError(done.stderr.decode())
+    return done.stdout
+
+
+def sh(command, timeout=60):
+    return adb("shell", command, timeout=timeout).decode(errors="replace")
+
+
+class Node:
+    def __init__(self, element):
+        said = [element.get("text"), element.get("content-desc"), element.get("hint")]
+        self.says = " ".join(part for part in said if part).strip()
+        self.kind = element.get("class", "").rsplit(".", 1)[-1]
+        self.app = element.get("package", "")
+        self.left, self.top, self.right, self.bottom = map(
+            int, re.findall(r"-?\d+", element.get("bounds", "[0,0][0,0]"))
+        )
+        self.taps = element.get("clickable") == "true"
+        self.focused = element.get("focused") == "true"
+
+    @property
+    def middle(self):
+        return (self.left + self.right) // 2, (self.top + self.bottom) // 2
+
+    def __str__(self):
+        marks = ("*" if self.taps else " ") + (">" if self.focused else " ")
+        place = f"{self.left},{self.top} {self.right - self.left}x{self.bottom - self.top}"
+        return f"{marks} {self.kind:12} {place:22} {self.says!r}"
+
+
+def screen():
+    """What is on screen, as a screen reader has it."""
+    for _ in range(4):
+        text = adb("exec-out", "uiautomator dump /dev/tty").decode(errors="replace")
+        start, end = text.find("<?xml"), text.rfind("</hierarchy>")
+        if start >= 0 and end > 0:
+            nodes = [Node(e) for e in ET.fromstring(text[start:end + 12]).iter("node")]
+            return [node for node in nodes if node.says or node.taps or node.kind == "EditText"]
+        time.sleep(1)
+    return []
+
+
+count = 0
+
+
+def shot(name, wait=0.8):
+    """Keeps a picture of the screen and a list of what is on it."""
+    global count
+    time.sleep(wait)
+    count += 1
+    place = OUT / f"{count:03}-{name}"
+    place.with_suffix(".png").write_bytes(adb("exec-out", "screencap -p"))
+    nodes = screen()
+    place.with_suffix(".txt").write_text("\n".join(map(str, nodes)) + "\n")
+    return nodes
+
+
+def find(what, wait=6, kind=None, last=False):
+    """The thing that says [what], or that matches it when it is a pattern."""
+    pattern = what if isinstance(what, re.Pattern) else None
+    until = time.time() + wait
+    while True:
+        nodes = [n for n in screen() if kind is None or n.kind == kind]
+        if pattern:
+            found = [n for n in nodes if pattern.search(n.says)]
+        else:
+            found = [n for n in nodes if n.says == what] or [
+                n for n in nodes if n.says.startswith(what)
+            ] or [n for n in nodes if what in n.says]
+        if found:
+            return found[-1 if last else 0]
+        if time.time() > until:
+            return None
+        time.sleep(0.5)
+
+
+class Missing(Exception):
+    pass
+
+
+def need(what, **how):
+    node = find(what, **how)
+    if node is None:
+        shot("missing")
+        raise Missing(f"{what!r} is not on screen")
+    return node
+
+
+def tap(what, **how):
+    node = what if isinstance(what, Node) else need(what, **how)
+    sh("input tap {} {}".format(*node.middle))
+    time.sleep(0.6)
+
+
+def hold(what, **how):
+    x, y = need(what, **how).middle
+    sh(f"input swipe {x} {y} {x} {y} 900")
+    time.sleep(0.6)
+
+
+def write(text):
+    quoted = text.replace(" ", "%s").replace("'", "'\\''")
+    sh(f"input text '{quoted}'")
+    time.sleep(0.4)
+
+
+def key(name):
+    sh(f"input keyevent KEYCODE_{name}")
+    time.sleep(0.7)
+
+
+def back():
+    key("BACK")
+
+
+def size():
+    return tuple(map(int, re.findall(r"(\d+)x(\d+)", sh("wm size"))[-1]))
+
+
+def swipe(x1, y1, x2, y2, ms=300):
+    """Between places given as parts of the screen."""
+    w, h = size()
+    sh(f"input swipe {int(x1 * w)} {int(y1 * h)} {int(x2 * w)} {int(y2 * h)} {ms}")
+    time.sleep(0.8)
+
+
+def in_front():
+    return re.findall(r"mCurrentFocus=.*? (\S+)}", sh("dumpsys window"))[-1:] or [""]
+
+
+def launch(*more):
+    sh(f"am start -W -n {APP}/.MainActivity " + " ".join(more))
+
+
+def home():
+    """Back to the first screen, from anywhere."""
+    for _ in range(8):
+        if APP not in in_front()[0]:
+            launch()
+            time.sleep(1.5)
+        if find(re.compile("^Home"), wait=2) and find(re.compile("^Activity"), wait=0):
+            tap(re.compile("^Home"))
+            return
+        back()
+    sh(f"am force-stop {APP}")
+    launch()
+    need(re.compile("^Activity"), wait=20)
+
+
+SERVER = "http://localhost:8065"
+
+
+def walk_sign_in():
+    adb("reverse", "tcp:8065", "tcp:8065")
+    sh(f"pm clear {APP}")
+    launch()
+    shot("first")
+    fields = [n for n in screen() if n.kind == "EditText"]
+    if not fields:
+        raise Missing("the box for the server's address")
+    tap(fields[0])
+    shot("server-keyboard")
+    write(SERVER)
+    key("ENTER")
+    need(re.compile("assword"), wait=20)
+    shot("password")
+    fields = [n for n in screen() if n.kind == "EditText"]
+    tap(fields[0])
+    write("tester")
+    fields = [n for n in screen() if n.kind == "EditText"]
+    tap(fields[1])
+    write("Password1!")
+    shot("password-filled")
+    key("ENTER")
+    need(re.compile("^Activity"), wait=40)
+    shot("home", wait=3)
+
+
+def walk_tabs():
+    for tab in "Messages", "Activity", "You":
+        tap(re.compile(f"^{tab}"))
+        shot(f"tab-{tab.lower()}")
+    # Back goes Home first, and then out of the app.
+    back()
+    shot("back-to-home")
+    back()
+    time.sleep(1)
+    print("after back on Home:", in_front())
+    shot("back-out")
+    launch()
+    shot("came-back")
+
+
+def walk_channel():
+    swipe(0.5, 0.8, 0.5, 0.3)
+    shot("home-lower")
+    home()
+    tap(re.compile("^Town Square", re.I))
+    shot("channel")
+    box = need(re.compile("^Message ", re.I), kind="EditText")
+    tap(box)
+    shot("channel-keyboard")
+    write("Hello from Android")
+    shot("channel-written")
+    tap("Send")
+    shot("channel-sent")
+    back()
+    shot("back-from-keyboard")
+    hold("Hello from Android", last=True)
+    shot("message-menu")
+    back()
+    shot("menu-closed")
+    back()
+    shot("channel-left")
+
+
+def main():
+    OUT.mkdir(parents=True, exist_ok=True)
+    named = [name.replace("-", "_") for name in sys.argv[2:]]
+    walks = {k[5:]: f for k, f in globals().items() if k.startswith("walk_")}
+    for name in named:
+        if name not in walks:
+            sys.exit(f"There is no walk {name}. There are: {', '.join(walks)}")
+    adb("logcat", "-c")
+    failed = []
+    for name, walk in walks.items():
+        # Nothing works before signing in.
+        if named and name not in named and name != "sign_in":
+            continue
+        print(f"== {name}", flush=True)
+        try:
+            if name != "sign_in":
+                home()
+            walk()
+        except Exception:
+            traceback.print_exc()
+            failed.append(name)
+            if name == "sign_in":
+                break
+    log = adb("logcat", "-d", timeout=120).decode(errors="replace")
+    (OUT / "log.txt").write_text(log)
+    crashes = [line for line in log.splitlines() if "FATAL EXCEPTION" in line or "Fatal signal" in line]
+    print("\n".join(crashes))
+    print("Failed:", ", ".join(failed) or "none")
+    sys.exit(1 if failed or crashes else 0)
+
+
+if __name__ == "__main__":
+    main()
