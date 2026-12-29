@@ -8,6 +8,7 @@ import 'package:material_ui/material_ui.dart';
 import 'about.dart';
 import 'core.dart';
 import 'display.dart';
+import 'files.dart';
 import 'guard.dart';
 import 'home.dart';
 import 'integrations.dart';
@@ -79,6 +80,7 @@ class _MattyAppState extends State<MattyApp> with WidgetsBindingObserver {
     }
     _sharing = Sharing(_core, _navigator)..start();
     _core.guard.start();
+    unawaited(Unpicked.takeBack(_core));
     WidgetsBinding.instance.addObserver(this);
     // Android names the link that started the app here. The iPhone sends it
     // once the app is on screen.

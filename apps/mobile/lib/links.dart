@@ -75,7 +75,8 @@ Future<void> followLink(
     case LinkStep_Nothing():
       break;
     case LinkStep_Outside(:final ask):
-      final accounts = Core.read(context).accounts;
+      final core = Core.read(context);
+      final accounts = core.accounts;
       for (final account in accounts.all) {
         if (elsewhere &&
             account != accounts.current &&
@@ -95,7 +96,11 @@ Future<void> followLink(
         if (!sure) return;
       }
       if (Uri.tryParse(url) case final uri?) {
-        await launchUrl(uri, mode: .externalApplication);
+        final opened = await launchUrl(
+          uri,
+          mode: .externalApplication,
+        ).onError<PlatformException>((_, _) => false);
+        if (!opened) core.failures.add('Your phone has no app that opens this link.');
       }
     case LinkStep_Team(:final teamId, :final threads):
       final core = Core.read(context);
