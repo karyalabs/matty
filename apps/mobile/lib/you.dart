@@ -86,11 +86,7 @@ class const YouTab({super.key}) extends StatelessWidget {
             ),
             // The demo has no server to keep these.
             if (core.accounts.current != null) ...[
-              SettingRow(
-                LucideIcons.bell,
-                'Notifications',
-                onTap: () => open(const MyNotifyScreen()),
-              ),
+              SettingRow(LucideIcons.bell, 'Notifications', onTap: () => openMyNotify(context)),
               SettingRow(
                 LucideIcons.slidersHorizontal,
                 'Display',
@@ -102,11 +98,7 @@ class const YouTab({super.key}) extends StatelessWidget {
                   'Custom emoji',
                   onTap: () => open(const OwnEmojiScreen()),
                 ),
-              SettingRow(
-                LucideIcons.shieldCheck,
-                'Security',
-                onTap: () => open(const SecurityScreen()),
-              ),
+              SettingRow(LucideIcons.shieldCheck, 'Security', onTap: () => openSecurity(context)),
             ],
             ValueListenableBuilder(
               valueListenable: core.appearance,
@@ -206,9 +198,7 @@ Future<void> _showStorage(BuildContext context) async {
               await rust.freeStorage();
               core.forgetDownloads();
               if (!context.mounted) return;
-              ScaffoldMessenger.of(context)
-                ..hideCurrentSnackBar()
-                ..showSnackBar(SnackBar(content: Text('${fileSize(used)} freed.')));
+              say(context, '${fileSize(used)} freed.');
             },
           ),
   );

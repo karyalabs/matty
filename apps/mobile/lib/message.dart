@@ -542,6 +542,7 @@ class const _Acknowledgements(final Acknowledgements acks, {required final PostR
 /// Who acknowledged a message. The user can take theirs back for a while.
 Future<void> _showAcknowledgements(BuildContext context, String postId, Acknowledgements acks) {
   final people = rust.people(userIds: acks.by);
+  final screen = lasting(context);
   return openSheet(
     context,
     (context) => SafeArea(
@@ -554,7 +555,13 @@ Future<void> _showAcknowledgements(BuildContext context, String postId, Acknowle
             child: ListView.builder(
               shrinkWrap: true,
               itemCount: people.length,
-              itemBuilder: (_, index) => PersonTile(people[index]),
+              itemBuilder: (_, index) => PersonTile(
+                people[index],
+                onTap: () {
+                  Navigator.pop(context);
+                  showPerson(screen, people[index]);
+                },
+              ),
             ),
           ),
           if (DateTime.now().millisecondsSinceEpoch < acks.undoUntil) ...[
@@ -924,10 +931,6 @@ class _SpanTextState extends State<SpanText> {
     )..onTap = () => followLink(context, url, disguise: disguise),
   );
 
-  Uint8List? _picture(String? emoji) => emoji == null
-      ? null
-      : Core.watch(context, (#emoji, emoji), (core) => core.customEmoji[emoji]);
-
   @override
   Widget build(BuildContext context) {
     final colors = ColorScheme.of(context);
@@ -940,14 +943,14 @@ class _SpanTextState extends State<SpanText> {
       TextSpan(
         children: [
           for (final span in widget.spans)
-            if (_picture(span.customEmoji) case final picture?)
+            if (span.customEmoji case final emoji?)
               WidgetSpan(
                 alignment: .middle,
-                child: Image.memory(
-                  picture,
-                  width: base.fontSize! > 20 ? base.fontSize : 20,
-                  height: base.fontSize! > 20 ? base.fontSize : 20,
-                  semanticLabel: span.text,
+                child: EmojiPicture(
+                  emoji,
+                  key: ValueKey(emoji),
+                  size: base.fontSize! > 20 ? base.fontSize! : 20,
+                  label: span.text,
                 ),
               )
             else
@@ -1003,9 +1006,14 @@ Future<DateTime?> pickLater(BuildContext context, {required String title}) {
 
 /// Asks when the server should remind the user of a message.
 Future<void> remind(BuildContext context, String postId) async {
+  final core = Core.read(context);
+  final account = core.account;
   final at = await pickLater(context, title: 'Remind me');
-  if (at == null) return;
+  // Another account can open meanwhile.
+  if (at == null || core.account != account) return;
   rust.remindMe(postId: postId, at: at.millisecondsSinceEpoch ~/ 1000);
+  final when = Moment(at.millisecondsSinceEpoch);
+  if (context.mounted) say(context, 'You will be reminded ${when.coming(context)}');
 }
 
 /// What can be done with a message.
@@ -1037,7 +1045,7 @@ Future<void> showMessageMenu(
 
     void copy(String text, String done) {
       Clipboard.setData(ClipboardData(text: text));
-      ScaffoldMessenger.of(screen).showSnackBar(SnackBar(content: Text(done)));
+      say(screen, done);
     }
 
     return SheetRows([
