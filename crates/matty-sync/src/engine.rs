@@ -54,6 +54,11 @@ const QUIET: Duration = Duration::from_secs(5);
 /// and how long that answer may take. Slow networks take seconds.
 const SLOW_SEND: Duration = Duration::from_secs(4);
 const ANSWERS_WITHIN: Duration = Duration::from_secs(6);
+/// The same while a channel loads, which holds up the answer on a slow network.
+const ANSWERS_WHILE_LOADING: Duration = Duration::from_secs(10);
+/// How long an upload may stand still before the same check. Longer, as the
+/// system takes much of a file before the network does.
+const STILL_FOR: Duration = Duration::from_secs(10);
 /// How long commands wait when the database could not take them.
 const STORE_AGAIN: Duration = Duration::from_secs(1);
 /// How long after lost events caused a full sync more of them cause another.
@@ -247,6 +252,10 @@ pub enum Command {
     /// requests on new connections: the offline banner's Retry now (#162),
     /// a network change and a wake.
     Reconnect,
+    /// Finds out soon whether the connection still works, and keeps it if it
+    /// does: the network may have changed, but often has not. Without a
+    /// connection it is the same as [`Command::Reconnect`].
+    CheckConnection,
     /// Sends a post: an optimistic row shows at once, the outbox keeps the
     /// send until the server has it, and a failure keeps the text for
     /// [`Command::Retry`] (#38).
@@ -878,6 +887,13 @@ struct Session {
 }
 
 impl Session {
+    /// Gives up the connection unless the server answers on it `within` a
+    /// while. False without one.
+    fn check(&self, within: Duration) -> bool {
+        let socket = self.socket.connection();
+        socket.inspect(|it| it.check(within)).is_some()
+    }
+
     /// Loads the account again now, if it failed to load and no load is
     /// running.
     fn load_again(&mut self, loaded: &mpsc::UnboundedSender<Loaded>) {
@@ -913,6 +929,9 @@ pub(crate) struct Engine {
     /// The preferences changed here since launch, each a category and a name
     /// on a line of its own. The server may not have them yet.
     changed_preferences: BTreeSet<String>,
+    /// The preferences of closed conversations opened before the account has
+    /// loaded, which show them again. The server does not have them yet.
+    shown_early: Vec<Preference>,
     /// Authors already sent in [`ChangeSet::Users`], and those asked of
     /// the server, so neither repeats.
     sent_users: BTreeSet<String>,
@@ -963,7 +982,7 @@ pub(crate) struct Engine {
     /// before it instead.
     writing: HashMap<String, async_channel::Receiver<()>>,
     /// Uploads still sending, by the caller's id; aborting one cancels it.
-    uploads: HashMap<String, JoinHandle<()>>,
+    uploads: HashMap<String, Uploading>,
     /// Where images are kept between runs; without it they are fetched
     /// each time.
     media: Option<matty_store::media::MediaCache>,
@@ -1033,6 +1052,7 @@ impl Engine {
             events_lost_at: None,
             resync_waits: false,
             changed_preferences: BTreeSet::new(),
+            shown_early: Vec::new(),
             sent_users: BTreeSet::new(),
             asked_users: BTreeSet::new(),
             sent_channels: BTreeMap::new(),
@@ -1451,9 +1471,12 @@ impl Engine {
                         (Some(channel), Some(me)) if is_closed(&tx, &channel, me)? => {
                             let shown = show_conversation(&tx, &channel, me, true)?;
                             dirty.all_teams = true;
-                            // Offline it shows here, with nothing to report.
+                            // Before the account has loaded, the server hears
+                            // of it once it has. The web demo has none.
                             if connected(self.session.as_ref()) {
                                 writes.extend(shown.map(|shown| Write::Preferences(vec![shown])));
+                            } else if !self.demo {
+                                self.shown_early.extend(shown);
                             }
                         }
                         _ => {}
@@ -1647,7 +1670,12 @@ impl Engine {
                     }
                     dirty.resync = true;
                 }
-                Command::Reconnect => {
+                Command::CheckConnection
+                    if self
+                        .session
+                        .as_ref()
+                        .is_some_and(|s| s.check(ANSWERS_WITHIN)) => {}
+                Command::Reconnect | Command::CheckConnection => {
                     if let Some(session) = &mut self.session {
                         // Now, not once the open socket reports its drop: a
                         // message sent in between would wait on a dead
@@ -2119,7 +2147,7 @@ impl Engine {
                     name,
                 } => downloads.push((file_id, folder, name)),
                 Command::CancelUpload { upload_id } => {
-                    if let Some(task) = self.uploads.remove(&upload_id) {
+                    if let Some(Uploading { task, .. }) = self.uploads.remove(&upload_id) {
                         task.abort();
                     }
                 }
@@ -2506,6 +2534,11 @@ impl Engine {
             && let Some(session) = &self.session
         {
             session.socket.wanted();
+            // What opens needs one that works, and its request would hang on a
+            // network that was left.
+            if !to_fetch.is_empty() {
+                session.check(ANSWERS_WHILE_LOADING);
+            }
         }
         for channel_id in to_fetch {
             self.fetch_channel(&channel_id, true);
@@ -3308,14 +3341,18 @@ impl Engine {
             return;
         };
         if let Some(old) = self.uploads.remove(&upload_id) {
-            old.abort();
+            old.task.abort();
         }
+        let moved = outbox::Moved::new(Instant::now().into());
         let task = matty_api::rt::spawn(outbox::upload(
             session.client.clone(),
             upload,
+            moved.clone(),
             self.loaded.clone(),
         ));
-        self.uploads.insert(upload_id, task);
+        self.uploads
+            .insert(upload_id.clone(), Uploading { task, moved });
+        send_after(&self.loaded, STILL_FOR, Loaded::UploadIsSlow { upload_id });
     }
 
     /// Sends the held deletes whose time has come (#1542): every one held
@@ -3846,6 +3883,7 @@ impl Engine {
                     [kept],
                 )?;
                 sidebar::upsert_preferences(&tx, &preferences)?;
+                sidebar::upsert_preferences(&tx, &self.shown_early)?;
                 // Teams the user left since the last load go.
                 let current: BTreeSet<&str> = teams
                     .iter()
@@ -3870,6 +3908,10 @@ impl Engine {
                 }
                 dirty.modes(crt, &capabilities, &preferences);
                 self.me = Some(me.id.clone());
+                if !self.shown_early.is_empty() {
+                    let shown = std::mem::take(&mut self.shown_early);
+                    self.write(Write::Preferences(shown), dirty);
+                }
                 self.capabilities = Some((*capabilities).clone());
                 // The window reads the user's own notification preferences
                 // (mention keywords) from here.
@@ -4609,6 +4651,19 @@ impl Engine {
                             }
                             !stuck
                         });
+                        // Nor would a file from before get any further.
+                        self.uploads.retain(|upload_id, upload| {
+                            let stuck = upload.is_still();
+                            if stuck {
+                                upload.task.abort();
+                                let reason = matty_api::ApiError::Timeout.user_reason();
+                                dirty.direct.push(ChangeSet::Upload {
+                                    upload_id: upload_id.clone(),
+                                    state: UploadState::Failed(reason),
+                                });
+                            }
+                            !stuck
+                        });
                         // What was written while offline, or before a
                         // restart, goes now, channel by channel.
                         for channel_id in queue::channels(self.store.conn())? {
@@ -4864,9 +4919,23 @@ impl Engine {
             Loaded::SendIsSlow { pending_post_id } => {
                 if in_flight(&self.sending, &pending_post_id)
                     && let Some(session) = &self.session
-                    && let Some(socket) = session.socket.connection()
                 {
-                    socket.check(ANSWERS_WITHIN);
+                    session.check(ANSWERS_WITHIN);
+                }
+            }
+            Loaded::UploadIsSlow { upload_id } => {
+                if let Some(upload) = self.uploads.get(&upload_id) {
+                    // Not before it can have stood still that long.
+                    let mut again = STILL_FOR.saturating_sub(upload.still_for());
+                    if again.is_zero() {
+                        again = STILL_FOR;
+                    }
+                    if upload.is_still()
+                        && let Some(session) = &self.session
+                    {
+                        session.check(ANSWERS_WITHIN);
+                    }
+                    send_after(&self.loaded, again, Loaded::UploadIsSlow { upload_id });
                 }
             }
             Loaded::ResyncDue => {
@@ -6438,6 +6507,26 @@ struct History {
     stored_newer: Option<Option<i64>>,
 }
 
+/// A file on its way to the server.
+#[derive(Debug)]
+struct Uploading {
+    task: JoinHandle<()>,
+    moved: outbox::Moved,
+}
+
+impl Uploading {
+    /// Whether it has got no further for a while. Browsers don't say how far
+    /// it is.
+    fn is_still(&self) -> bool {
+        !cfg!(target_family = "wasm") && self.still_for() >= STILL_FOR
+    }
+
+    fn still_for(&self) -> Duration {
+        let moved = self.moved.lock().unwrap_or_else(|error| error.into_inner());
+        moved.elapsed()
+    }
+}
+
 impl History {
     fn change(&self, channel_id: &str, failed: bool) -> ChangeSet {
         ChangeSet::History {
@@ -6944,6 +7033,48 @@ mod tests {
         };
         send(&mut engine, [Command::ShowCache, left]);
         assert_eq!(dialed().await, 0);
+        send(&mut engine, [Command::CheckConnection]);
+        assert_eq!(dialed().await, 1, "there is none to check");
+    }
+
+    /// What the server answers for the user `me` with these preferences.
+    fn account(preferences: Vec<Preference>) -> Loaded {
+        let config = std::collections::HashMap::from([("Version".to_owned(), "11.0.0".into())]);
+        let capabilities = ServerCapabilities::from_old_format(&config, &Default::default());
+        Loaded::Account {
+            me: Box::new(User {
+                id: "me".into(),
+                ..User::default()
+            }),
+            capabilities: Box::new(capabilities.unwrap()),
+            preferences,
+            teams: Vec::new(),
+        }
+    }
+
+    /// A closed conversation shows again when it is opened, also when the
+    /// server does not know yet.
+    #[tokio::test]
+    async fn a_closed_conversation_opened_before_the_load_stays() {
+        let mut engine = connecting();
+        engine.me = Some("me".into());
+        let conn = engine.store.conn();
+        let direct = Channel {
+            id: "d1".into(),
+            kind: "D".into(),
+            name: "me__ada".into(),
+            ..Channel::default()
+        };
+        sidebar::upsert_channels(conn, std::slice::from_ref(&direct)).unwrap();
+        let closed = show_conversation(conn, &direct, "me", false).unwrap();
+        let open = Command::OpenChannel {
+            channel_id: "d1".into(),
+        };
+        send(&mut engine, [open]);
+        write(&mut engine, account(closed.into_iter().collect()));
+        assert!(!is_closed(engine.store.conn(), &direct, "me").unwrap());
+        let told = "direct_channel_show\nada";
+        assert!(engine.changed_preferences.contains(told));
     }
 
     /// The account's load can answer from before a preference changed here
@@ -6951,23 +7082,11 @@ mod tests {
     #[tokio::test]
     async fn a_preference_changed_here_outlasts_an_older_answer() {
         let mut engine = connecting();
-        let config = std::collections::HashMap::from([("Version".to_owned(), "11.0.0".into())]);
-        let capabilities =
-            ServerCapabilities::from_old_format(&config, &Default::default()).unwrap();
         let preference = |name: &str| Preference {
             user_id: "me".into(),
             category: "display_settings".into(),
             name: name.into(),
             value: "true".into(),
-        };
-        let account = |preferences: Vec<Preference>| Loaded::Account {
-            me: Box::new(User {
-                id: "me".into(),
-                ..User::default()
-            }),
-            capabilities: Box::new(capabilities.clone()),
-            preferences,
-            teams: Vec::new(),
         };
         write(&mut engine, account(vec![preference("elsewhere")]));
         let preferences = vec![preference("here")];
@@ -7874,6 +7993,33 @@ mod tests {
         back(&mut engine);
         assert_eq!(tries(&engine), 2);
         assert_eq!(engine.sending["town"], "me:1");
+    }
+
+    #[tokio::test]
+    async fn a_file_stuck_on_a_lost_network_fails_once_there_is_another() {
+        let mut engine = sending();
+        for (id, since) in [("stuck", STILL_FOR * 2), ("moving", Duration::ZERO)] {
+            let task = tokio::spawn(std::future::pending());
+            let moved = Instant::now().checked_sub(since).unwrap();
+            let moved = outbox::Moved::new(moved.into());
+            engine.uploads.insert(id.into(), Uploading { task, moved });
+        }
+        let lost = ConnectionState::Reconnecting {
+            attempt: 1,
+            reason: "moved".into(),
+        };
+        write(&mut engine, socket(lost));
+        assert_eq!(engine.uploads.len(), 2, "either may still get there");
+        let mut dirty = Dirty::default();
+        engine
+            .write_loaded(connected("session"), &mut dirty)
+            .unwrap();
+        assert!(engine.uploads.keys().eq(["moving"]));
+        let failed = dirty.direct.iter().any(|change| {
+            matches!(change, ChangeSet::Upload { upload_id, state: UploadState::Failed(_) }
+                if upload_id == "stuck")
+        });
+        assert!(failed);
     }
 
     #[tokio::test]
