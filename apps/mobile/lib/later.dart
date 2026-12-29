@@ -176,46 +176,49 @@ class const ScheduledList({super.key}) extends StatelessWidget {
   Widget build(BuildContext context) {
     final rows = Core.of(context).scheduled;
     if (rows.isEmpty) {
-      return const EmptyNote(
+      return const EmptyPull(
         'To send a message later, write it and hold the send button. It waits here until then.',
       );
     }
     final colors = ColorScheme.of(context);
-    return ListView.separated(
-      padding: rowsPadding(context),
-      itemCount: rows.length,
-      separatorBuilder: (_, _) => const Divider(),
-      itemBuilder: (context, index) {
-        final row = rows[index];
-        final color = row.problem == null ? colors.onSurfaceVariant : colors.error;
-        return UnsentTile(
-          key: ValueKey(row.id),
-          place: _place(row),
-          text: row.text,
-          files: row.files,
-          marks: switch (row.priority) {
-            final priority? => PriorityTag.of(priority),
-            null => null,
-          },
-          onTap: () => _showActions(context, row),
-          note: Row(
-            spacing: 8,
-            children: [
-              Icon(
-                row.problem == null ? LucideIcons.calendarClock : LucideIcons.circleAlert,
-                size: 16,
-                color: color,
-              ),
-              Expanded(
-                child: Text(
-                  row.problem ?? 'Send ${Moment(row.at).coming(context)}',
-                  style: TextTheme.of(context).bodySmall!.copyWith(color: color),
+    return PullToCatchUp(
+      child: ListView.separated(
+        physics: const AlwaysScrollableScrollPhysics(),
+        padding: rowsPadding(context),
+        itemCount: rows.length,
+        separatorBuilder: (_, _) => const Divider(),
+        itemBuilder: (context, index) {
+          final row = rows[index];
+          final color = row.problem == null ? colors.onSurfaceVariant : colors.error;
+          return UnsentTile(
+            key: ValueKey(row.id),
+            place: _place(row),
+            text: row.text,
+            files: row.files,
+            marks: switch (row.priority) {
+              final priority? => PriorityTag.of(priority),
+              null => null,
+            },
+            onTap: () => _showActions(context, row),
+            note: Row(
+              spacing: 8,
+              children: [
+                Icon(
+                  row.problem == null ? LucideIcons.calendarClock : LucideIcons.circleAlert,
+                  size: 16,
+                  color: color,
                 ),
-              ),
-            ],
-          ),
-        );
-      },
+                Expanded(
+                  child: Text(
+                    row.problem ?? 'Send ${Moment(row.at).coming(context)}',
+                    style: TextTheme.of(context).bodySmall!.copyWith(color: color),
+                  ),
+                ),
+              ],
+            ),
+          );
+        },
+      ),
     );
   }
 }
@@ -309,7 +312,6 @@ class const EditScheduledScreen(final ScheduledRow row, {super.key}) extends Sta
 class _EditScheduledScreenState extends State<EditScheduledScreen> with ForAccount {
   late final _text = TextEditingController(text: widget.row.text);
   late int _at = widget.row.at;
-  late final StreamSubscription<String> _failures;
   bool _saving = false;
 
   bool _isSaved(MattyCore core) => core.scheduled.any(
@@ -317,18 +319,7 @@ class _EditScheduledScreenState extends State<EditScheduledScreen> with ForAccou
   );
 
   @override
-  void initState() {
-    super.initState();
-    final core = Core.read(context);
-    _failures = core.failures.stream.listen((_) {
-      setState(() => _saving = false);
-      core.look();
-    });
-  }
-
-  @override
   void dispose() {
-    _failures.cancel();
     _text.dispose();
     super.dispose();
   }
@@ -346,9 +337,9 @@ class _EditScheduledScreenState extends State<EditScheduledScreen> with ForAccou
       if (!mayGo('Change it again.')) return;
       rust.changeScheduled(account: account, id: widget.row.id, message: _text.text, at: _at);
       setState(() => _saving = true);
-      await core.until(() => !mounted || !_saving || _isSaved(core), const Duration(seconds: 30));
+      await core.answered(() => !mounted || _isSaved(core), const Duration(seconds: 30));
       if (!mounted) return;
-      if (!_saving || !_isSaved(core)) return setState(() => _saving = false);
+      if (!_isSaved(core)) return setState(() => _saving = false);
     }
     Navigator.pop(context);
   }

@@ -89,8 +89,7 @@ class const WholeCode(final String code, {super.key, required final String langu
           tooltip: 'Copy code',
           onPressed: () {
             Clipboard.setData(ClipboardData(text: code));
-            ScaffoldMessenger.of(context)
-                .showSnackBar(const SnackBar(content: Text('Code copied')));
+            say(context, 'Code copied');
           },
           icon: const Icon(LucideIcons.copy),
         ),
@@ -98,7 +97,7 @@ class const WholeCode(final String code, {super.key, required final String langu
     ),
     body: SelectionArea(
       child: ListView(
-        padding: .fromLTRB(0, 12, 0, 12 + MediaQuery.paddingOf(context).bottom),
+        padding: rowsPadding(context, top: 16),
         children: [
           SingleChildScrollView(
             scrollDirection: .horizontal,
