@@ -182,13 +182,19 @@ def row(name):
         if node and node.bottom - node.top > 60 and node.bottom < h * 0.88:
             return node
         # Slowly, so that it stops where the finger does.
-        swipe(0.5, 0.7, 0.5, 0.4, 1200)
+        swipe(0.15, 0.7, 0.15, 0.4, 1200)
     return need(said)
 
 
 def box():
     """The box to write in. Older phones don't list what it says when empty."""
     return need(re.compile(""), kind="EditText", last=True)
+
+
+def put_keyboard_away():
+    """Older phones close it by themselves after a tap from adb."""
+    if "mInputShown=true" in sh("dumpsys input_method"):
+        back()
 
 
 def launch(*more):
@@ -257,7 +263,7 @@ def walk_tabs():
 
 
 def walk_channel():
-    swipe(0.5, 0.8, 0.5, 0.3)
+    swipe(0.15, 0.8, 0.15, 0.3)
     shot("home-lower")
     home()
     tap(row("Town Square"))
@@ -268,7 +274,7 @@ def walk_channel():
     shot("channel-written")
     tap("Send")
     shot("channel-sent")
-    back()
+    put_keyboard_away()
     shot("back-from-keyboard")
     hold("Hello from Android", last=True)
     shot("message-menu")
@@ -345,7 +351,9 @@ def walk_files():
         time.sleep(3)
         print(name, "opened", in_front())
         shot(f"opened-{name}")
-        back()
+        # Still there when nothing opens it.
+        if APP not in in_front()[0] or not find("Newest messages", wait=0) and not find("More for", wait=0):
+            back()
         if APP not in in_front()[0]:
             launch()
     tap(re.compile("screen.png"))
@@ -384,7 +392,7 @@ def walk_dates():
     tap(box())
     write("Remember this")
     tap("Send")
-    back()
+    put_keyboard_away()
     hold("Remember this", last=True)
     tap("Remind me")
     shot("remind")
@@ -435,7 +443,7 @@ def walk_photo():
     tap("Add to message")
     tap("Photos and videos")
     shot("photos", wait=3)
-    tap(re.compile(r"^(Photo|Image|Media|walk\.png)", re.I), last=True)
+    tap(re.compile(r"^(Photo taken|Image|Media|walk\.png)", re.I), last=True)
     shot("photo-chosen", wait=2)
     done = find(re.compile(r"^(Add|Done|Select|Open)\b", re.I), wait=1)
     if done and APP not in in_front()[0]:
@@ -451,7 +459,7 @@ def walk_edit():
     tap(box())
     write("A mstake")
     tap("Send")
-    back()
+    put_keyboard_away()
     hold("A mstake", last=True)
     tap("Edit message")
     shot("editing")
@@ -497,8 +505,10 @@ def walk_away():
 
 def rows():
     """The rows of the screen in front that open something."""
-    _, h = size()
-    return [n for n in screen() if n.taps and n.says and n.right - n.left > size()[0] * 0.6
+    w, h = size()
+    # On a tablet the lists are as wide as a phone.
+    wide = min(w * 0.6, 600)
+    return [n for n in screen() if n.taps and n.says and n.right - n.left > wide
             and h * 0.1 < n.top and n.bottom < h * 0.9]
 
 
@@ -531,7 +541,7 @@ def every_row(name, skip="^$", deep=0):
             if heading() != title:
                 return
         still = 0 if fresh else still + 1
-        swipe(0.5, 0.75, 0.5, 0.35)
+        swipe(0.15, 0.75, 0.15, 0.35)
 
 
 # Rows that change something for good, or that leave.

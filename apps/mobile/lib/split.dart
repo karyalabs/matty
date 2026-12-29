@@ -48,7 +48,8 @@ class Pane(final MattyCore _core) {
   /// the list, and goes Home before it leaves the app.
   void _goBack(NavigatorState? list) {
     final over = navigator?.canPop() ?? false;
-    if (over && !(_route?.isCurrent ?? false)) {
+    // A change to a message is given up before anything closes.
+    if (over && (!(_route?.isCurrent ?? false) || _route!.popDisposition == .doNotPop)) {
       navigator!.maybePop();
     } else if (list?.canPop() ?? false) {
       list!.maybePop();
