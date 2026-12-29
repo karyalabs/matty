@@ -1,6 +1,7 @@
 import 'dart:async';
 import 'dart:math';
 
+import 'package:flutter/foundation.dart' show defaultTargetPlatform;
 import 'package:flutter/rendering.dart'
     show
         CustomSemanticsAction,
@@ -1065,16 +1066,23 @@ class _ConversationState extends State<Conversation> with ForAccount {
             const ReadOnlyNote()
           else if (writes)
             if (_editing case final editing?)
-              Composer(
-                key: ValueKey(editing.id),
-                draft: editing.source,
-                hint: 'Message',
-                longest: core.longestMessage,
-                onLeave: (_) {},
-                onChanged: _suggestions.typed,
-                onSend: _saveEdit,
-                onCancelEdit: () => setState(_stopEditing),
-                busy: _saving,
+              // Android's back gives up the change before it leaves.
+              PopScope(
+                canPop: defaultTargetPlatform == .iOS,
+                onPopInvokedWithResult: (popped, _) {
+                  if (!popped) setState(_stopEditing);
+                },
+                child: Composer(
+                  key: ValueKey(editing.id),
+                  draft: editing.source,
+                  hint: 'Message',
+                  longest: core.longestMessage,
+                  onLeave: (_) {},
+                  onChanged: _suggestions.typed,
+                  onSend: _saveEdit,
+                  onCancelEdit: () => setState(_stopEditing),
+                  busy: _saving,
+                ),
               )
             else
               Composer(
@@ -1109,9 +1117,6 @@ class _ConversationState extends State<Conversation> with ForAccount {
                     );
                   }
                 },
-                onInsert: core.me?.takesFiles ?? true
-                    ? (content) => attachInserted(core, channel.id, widget.rootId, content)
-                    : null,
                 onRetry: (file) => core.upload(channel.id, file),
                 onDetach: (file) => core.detach(channel.id, widget.rootId, file),
                 onRename: (file, name) => core.rename(channel.id, widget.rootId, file, name),
@@ -1459,11 +1464,9 @@ class const Composer({
   final Widget? tag,
 
   /// What goes with it, and what to do with each. [onAttach] adds something, and
-  /// asks what when it is told nothing. [onInsert] takes a picture out of the
-  /// keyboard.
+  /// asks what when it is told nothing.
   final List<Attachment> files = const [],
   final ValueChanged<Extra?>? onAttach,
-  final ValueChanged<KeyboardInsertedContent>? onInsert,
   final ValueChanged<Attachment>? onRetry,
   final ValueChanged<Attachment>? onDetach,
   final void Function(Attachment file, String name)? onRename,
@@ -1748,10 +1751,6 @@ class _ComposerState extends State<Composer> {
                       textCapitalization: .sentences,
                       enableInlinePrediction: true,
                       contextMenuBuilder: formatMenu,
-                      contentInsertionConfiguration: switch (widget.onInsert) {
-                        final insert? => ContentInsertionConfiguration(onContentInserted: insert),
-                        null => null,
-                      },
                       decoration: InputDecoration(hintText: widget.hint, hintMaxLines: 1),
                     ),
                   ),

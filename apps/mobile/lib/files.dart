@@ -7,7 +7,6 @@ import 'package:flutter/services.dart';
 import 'package:image_picker/image_picker.dart';
 import 'package:lucide_icons_flutter/lucide_icons.dart';
 import 'package:material_ui/material_ui.dart' hide Card;
-import 'package:path_provider/path_provider.dart';
 import 'package:share_plus/share_plus.dart';
 import 'package:url_launcher/url_launcher.dart';
 
@@ -109,29 +108,6 @@ String? addFiles(MattyCore core, String channelId, String rootId, List<NewAttach
     if (taken[index]) core.attach(channelId, rootId, path: files[index].path, name: name);
   }
   return note;
-}
-
-/// Attaches a picture that Android's keyboard put in the message, such as a GIF
-/// or a screenshot that was copied.
-Future<void> attachInserted(
-  MattyCore core,
-  String channelId,
-  String rootId,
-  KeyboardInsertedContent content,
-) async {
-  final bytes = content.data;
-  if (bytes == null || bytes.isEmpty) {
-    return core.failures.add('Your keyboard did not hand that over.');
-  }
-  final workspace = core.workspace;
-  final kind = content.mimeType.split('/').last.replaceFirst('jpeg', 'jpg');
-  final folder = await (await getTemporaryDirectory()).createTemp('keyboard');
-  final file = await File('${folder.path}/image_picker.$kind').writeAsBytes(bytes);
-  if (core.workspace != workspace) return core.moved('Attach it again.');
-  final note = addFiles(core, channelId, rootId, [
-    (path: file.path, name: 'image_picker.$kind', size: bytes.length, named: false),
-  ]);
-  if (note != null) core.failures.add(note);
 }
 
 /// Whether a photo's name is one it was given, not one a phone made up.
