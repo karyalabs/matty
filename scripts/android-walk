@@ -243,6 +243,11 @@ def walk_sign_in():
     write("Password1!")
     shot("password-filled")
     key("ENTER")
+    # Newer Androids ask about notifications once the first screen is there.
+    need(re.compile("^Allow$|Activity, Tab "), wait=40)
+    if find("Allow", wait=5, kind="Button"):
+        shot("may-it-notify")
+        tap("Allow", kind="Button")
     need(re.compile("Activity, Tab "), wait=40)
     shot("home", wait=3)
 
@@ -469,6 +474,101 @@ def walk_edit():
     shot("editing-given-up")
     back()
     shot("editing-left")
+
+
+def shade(name, wait=2):
+    """What the phone's notifications say, with a picture of them."""
+    sh("cmd statusbar expand-notifications")
+    time.sleep(wait)
+    # A folded one says only what is newest. Android's own are under "Silent".
+    for _ in range(6):
+        nodes = screen()
+        end = min((n.top for n in nodes if n.says == "Silent"), default=size()[1])
+        folded = [n for n in nodes if n.says == "Expand" and n.bottom < end]
+        if not folded:
+            break
+        tap(folded[0])
+    nodes = shot(name)
+    return " | ".join(n.says for n in nodes if n.says)
+
+
+def expect(what, said, there=True):
+    if (what in said) != there:
+        raise Missing(f"{what!r} should {'' if there else 'not '}be in the notifications: {said}")
+
+
+def walk_notifications():
+    """Someone writes while the user is elsewhere, who answers from there."""
+    # Newer phones hold back several in a short time, and say so.
+    sh("settings put system notification_cooldown_enabled 0")
+    api, me = as_user("admin")
+    tester = api.get("/users/username/tester")["id"]
+    direct = api.post("/channels/direct", [me["id"], tester])["id"]
+    town = channel(api, "off-topic")["id"]
+
+    def say(where, words):
+        api.post("/posts", {"channel_id": where, "message": words})
+        time.sleep(3)
+
+    def said():
+        posts = api.get(f"/channels/{direct}/posts?per_page=10")
+        return [posts["posts"][i]["message"] for i in posts["order"]]
+
+    def reply(words):
+        tap("Reply", kind="Button")
+        time.sleep(1)
+        write(words)
+        shot("replying")
+        tap(re.compile("^Send"))
+        time.sleep(4)
+
+    # While Matty is on screen, over it.
+    say(direct, "Are you there?")
+    shot("over-the-app", wait=0)
+    key("HOME")
+    say(direct, "The build is ready")
+    say(town, "@tester please have a look")
+    text = shade("shade")
+    for words in "Are you there?", "The build is ready", "please have a look":
+        expect(words, text)
+    # The conversation that is on screen stays quiet, and takes its own away.
+    tap(re.compile("please have a look"))
+    shot("opened-from-shade", wait=4)
+    say(town, "@tester and this")
+    text = shade("shade-while-reading")
+    expect("and this", text, there=False)
+    expect("please have a look", text, there=False)
+    expect("The build is ready", text)
+    reply("On my way")
+    # Android itself keeps an answered one, with the answer, until this closes.
+    shot("answered")
+    sh("cmd statusbar collapse")
+    time.sleep(1)
+    text = shade("shade-after-reply")
+    expect("The build is ready", text, there=False)
+    print("said:", said()[:3])
+    if "On my way" not in said():
+        raise Missing("the reply did not arrive")
+    sh("cmd statusbar collapse")
+    key("HOME")
+    say(direct, "One more thing")
+    expect("One more thing", shade("shade-to-read"))
+    tap("Mark as read")
+    time.sleep(3)
+    expect("One more thing", shade("shade-read"), there=False)
+    # Android has closed Matty meanwhile.
+    sh("cmd statusbar collapse")
+    say(direct, "Lunch?")
+    sh(f"am kill {APP}")
+    time.sleep(1)
+    print("running:", sh(f"pidof {APP}"))
+    expect("Lunch?", shade("shade-closed"))
+    reply("Yes please")
+    expect("Open Matty to send your reply", shade("shade-reply-waits"))
+    tap("Open Matty to send your reply")
+    shot("reply-sent", wait=6)
+    if "Yes please" not in said():
+        raise Missing("the reply from before did not arrive")
 
 
 def walk_links():
