@@ -304,7 +304,14 @@ pub(super) struct Slot<T> {
     opening: Option<Opening<T>>,
     /// Not before this: it did not open a moment ago.
     from: Option<Instant>,
+    /// How many times in a row it took too long, each still waiting on a
+    /// thread.
+    late: u32,
 }
+
+/// So many threads wait for a device that hangs; the last is waited for
+/// until it opens.
+const STUCK: u32 = 3;
 
 struct Opening<T> {
     done: Receiver<Result<T, cpal::Error>>,
@@ -319,6 +326,7 @@ impl<T> Default for Slot<T> {
             stream: None,
             opening: None,
             from: None,
+            late: 0,
         }
     }
 }
@@ -352,17 +360,25 @@ impl<T: Opens> Slot<T> {
                 Ok(done) => done,
                 Err(TryRecvError::Disconnected) => Err(ErrorKind::BackendError.into()),
                 Err(TryRecvError::Empty) => {
-                    let late = opening.since.elapsed() > LATE;
-                    return (late && !std::mem::replace(&mut opening.late, late)).then(|| {
-                        tracing::warn!("a call's sound device takes long to open");
-                        Err(ErrorKind::BackendError)
-                    });
+                    if opening.late || opening.since.elapsed() <= LATE {
+                        return None;
+                    }
+                    opening.late = true;
+                    tracing::warn!("a call's sound device takes long to open");
+                    self.late += 1;
+                    if self.late < STUCK {
+                        // What it asks may be gone, while another try works.
+                        self.opening = None;
+                        self.from = Some(Instant::now() + RETRY);
+                    }
+                    return Some(Err(ErrorKind::BackendError));
                 }
             };
             self.opening = None;
             return Some(match done {
                 Ok(stream) => {
                     self.stream = Some(stream);
+                    self.late = 0;
                     Ok(())
                 }
                 Err(error) => {

@@ -735,3 +735,75 @@ async fn leaving_without_a_connection_is_told_on_a_new_one() {
     socket.expect("leave").await;
     assert_eq!(updates.end().await, End::Left);
 }
+
+/// Whether the client asks to `kind` before it closes the socket.
+async fn asks(socket: &mut Socket, kind: &str) -> bool {
+    let kind = format!("{CALLS_PREFIX}{kind}");
+    while let Some(Ok(message)) = within(socket.stream.next()).await {
+        if matches!(&message, Message::Text(text) if text.contains(&kind)) {
+            return true;
+        }
+    }
+    false
+}
+
+/// The last one leaves, or the user does, while the devices open and the
+/// socket connects: joining then would call everyone.
+#[tokio::test]
+async fn a_call_over_before_it_is_joined_is_not_started_anew() {
+    let mut server = Server::start(Rest::default()).await;
+    let (_handle, updates) = server.join(&Fake::default(), Some("call1"));
+    let (mut socket, _) = server.socket().await;
+    server.rest.lock().unwrap().call = Value::Null;
+    socket.hello("s1").await;
+    assert!(!asks(&mut socket, "join").await);
+    assert_eq!(updates.end().await, End::Over);
+
+    let (handle, updates) = server.join(&Fake::default(), None);
+    let (mut socket, _) = server.socket().await;
+    handle.leave();
+    tokio::time::sleep(Duration::from_millis(50)).await;
+    socket.hello("s1").await;
+    assert!(!asks(&mut socket, "join").await);
+    assert_eq!(updates.end().await, End::Left);
+}
+
+#[tokio::test]
+async fn a_call_that_is_lost_again_and_again_is_given_up() {
+    let mut server = Server::start(Rest::default()).await;
+    let media = Fake::default();
+    let (_handle, updates) = server.join(&media, None);
+    let mut joined = 0;
+    let end = loop {
+        tokio::select! {
+            opened = server.sockets.recv() => {
+                let (mut socket, _) = opened.unwrap();
+                socket.accept("s1").await;
+                updates.until(connected).await;
+                joined += 1;
+                media.says(MediaEvent::Failed);
+                socket.expect("leave").await;
+            }
+            end = updates.end() => break end,
+        }
+    };
+    assert_eq!((end, joined), (End::Lost, 5));
+}
+
+/// Leaving would end the call that someone is being rung for.
+#[tokio::test]
+async fn someone_alone_comes_back_without_leaving() {
+    let mut rest = Rest::default();
+    rest.call["sessions"].as_array_mut().unwrap().pop();
+    let mut server = Server::start(rest).await;
+    let media = Fake::default();
+    let (_handle, updates) = server.join(&media, None);
+    let (mut socket, _) = server.socket().await;
+    socket.accept("s1").await;
+    updates.until(|call| call.participants.len() == 1).await;
+    media.says(MediaEvent::Failed);
+    assert!(!asks(&mut socket, "leave").await);
+    let (mut socket, _) = server.socket().await;
+    socket.accept("s1").await;
+    updates.until(|call| call.phase == Phase::Connected).await;
+}

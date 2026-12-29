@@ -4386,14 +4386,14 @@ impl Engine {
                 tx.commit()?;
             }
             Loaded::Changes(changes) => dirty.direct.extend(changes),
-            Loaded::Calls(fetched) => {
+            Loaded::Calls { account, fetched } => {
                 // An answer that crossed a sign out is nobody's.
                 let session = self.session.as_ref().filter(|s| !s.user_id.is_empty());
                 if let Some(user_id) = session.map(|session| session.user_id.clone()) {
                     let conn = self.store.conn();
                     let again = self
                         .calls
-                        .fetched(fetched, &user_id, |id| is_direct(conn, id));
+                        .fetched(account, fetched, &user_id, |id| is_direct(conn, id));
                     if again {
                         self.fetch_calls();
                     }
@@ -5139,6 +5139,7 @@ impl Engine {
                 .direct
                 .push(ChangeSet::Scheduled(self.scheduled.snapshot()));
         }
+        self.calls.sort_out(|id| is_direct(self.store.conn(), id));
         if let Some(calls) = self.calls.take_change() {
             dirty.direct.push(ChangeSet::Calls(calls));
         }

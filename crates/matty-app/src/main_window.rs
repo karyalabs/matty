@@ -753,6 +753,9 @@ pub struct MainWindow {
     /// The sound of each ringing call, by its id.
     #[cfg(not(target_family = "wasm"))]
     call_rings: HashMap<String, Task<()>>,
+    /// The posts of the calls that rang.
+    #[cfg(not(target_family = "wasm"))]
+    rang: HashSet<String>,
     /// The signed-out account's database and media folder, deleted once
     /// sync has ended the session (#160).
     forget: Option<(PathBuf, Option<PathBuf>)>,
@@ -1723,6 +1726,8 @@ impl MainWindow {
             call_devices: Default::default(),
             #[cfg(not(target_family = "wasm"))]
             call_rings: Default::default(),
+            #[cfg(not(target_family = "wasm"))]
+            rang: Default::default(),
             forget: None,
             _typing_task: None,
             _view_task: None,
@@ -8065,7 +8070,18 @@ impl MainWindow {
         }
         self.answer_while_dnd(arrival, cx);
         let shown = self.account_key(cx);
-        if shown.is_some_and(|key| self.rung_for(&key, arrival, cx)) {
+        if let Some(key) = shown.filter(|key| self.may_ring(key, arrival, cx)) {
+            let arrival = arrival.after_ring();
+            cx.spawn_in(window, async move |this, cx| {
+                cx.background_executor().timer(live::RING_WAIT).await;
+                this.update_in(cx, |this, window, cx| {
+                    if !this.rang(&arrival.event.post_id) && this.is_shown(&key, cx) {
+                        this.notify(&arrival, window, cx);
+                    }
+                })
+                .ok();
+            })
+            .detach();
             return;
         }
         let app = self.on_screen(window, cx);

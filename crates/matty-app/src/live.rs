@@ -749,6 +749,10 @@ pub struct Update {
 
 /// A post that just arrived, with the preferences that decide whether it
 /// notifies. Only the window knows what is on screen, so it decides.
+/// How long a direct call's post waits for the ring: longer than the ring
+/// waits for its caller's name.
+pub(crate) const RING_WAIT: std::time::Duration = std::time::Duration::from_millis(2500);
+
 #[derive(Clone, Debug, PartialEq)]
 pub struct Arrival {
     pub me: String,
@@ -769,7 +773,7 @@ pub struct Arrival {
     /// An automatic answer, Matty's (#2041) or the server's out of office
     /// one: never answered automatically.
     pub auto_reply: bool,
-    /// A call's post, which may ring too.
+    /// A call's post, which waits to see whether the call rings.
     pub call: bool,
 }
 
@@ -798,6 +802,14 @@ impl Arrival {
                 || post.props.contains_key(crate::dnd::AUTO_REPLY_PROP)
                 || notices::has(post, "from_auto_responder"),
             call: post.kind == "custom_calls",
+        }
+    }
+
+    /// The arrival once its call had time to ring.
+    pub(crate) fn after_ring(&self) -> Self {
+        Self {
+            call: false,
+            ..self.clone()
         }
     }
 

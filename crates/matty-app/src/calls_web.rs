@@ -76,7 +76,11 @@ impl MainWindow {
     ) {
     }
 
-    pub(crate) fn rung_for(&self, _: &str, _: &crate::live::Arrival, _: &Context<Self>) -> bool {
+    pub(crate) fn rang(&self, _: &str) -> bool {
+        false
+    }
+
+    pub(crate) fn may_ring(&self, _: &str, _: &crate::live::Arrival, _: &Context<Self>) -> bool {
         false
     }
 

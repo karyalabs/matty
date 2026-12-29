@@ -316,7 +316,18 @@ impl MainWindow {
         if hidden_users::hides(preferences, &event.author_id, &event.message) {
             return;
         }
-        if self.rung_for(data_key, arrival, cx) {
+        if self.may_ring(data_key, arrival, cx) {
+            let (key, arrival) = (data_key.to_owned(), arrival.after_ring());
+            cx.spawn(async move |this, cx| {
+                cx.background_executor().timer(crate::live::RING_WAIT).await;
+                this.update(cx, |this, cx| {
+                    if !this.rang(&arrival.event.post_id) {
+                        this.notify_from(&key, &arrival, cx);
+                    }
+                })
+                .ok();
+            })
+            .detach();
             return;
         }
         // The people the user picked on that server, not on the shown one.

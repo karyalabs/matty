@@ -2,7 +2,7 @@
 //! media straight to the plugin's server (or `rtcd`). docs/calls.md has the
 //! protocol.
 
-use std::{collections::VecDeque, future::pending, time::Duration};
+use std::{cell::Cell, collections::VecDeque, future::pending, rc::Rc, time::Duration};
 
 use futures_util::{FutureExt as _, future::LocalBoxFuture};
 use matty_api::{
@@ -19,7 +19,7 @@ use tokio::{
 use crate::{
     call::{End, Microphone},
     media::{Audio, Media, MediaEvent, MediaFactory},
-    session::Timing,
+    session::{Going, Timing},
     signal::{self, Signal},
     speech::Speech,
     transport::{Ask, Link, Stop, Tell, Transport},
@@ -45,8 +45,11 @@ pub(crate) struct V1 {
     pub(crate) channel_id: String,
     /// The call's thread, when it is started from one.
     pub(crate) thread_id: String,
+    pub(crate) going: Going,
+    /// Nobody else is in the call.
+    pub(crate) alone: Rc<Cell<bool>>,
     pub(crate) ice_servers: Vec<CallsIceServer>,
-    pub(crate) factory: std::rc::Rc<dyn MediaFactory>,
+    pub(crate) factory: Rc<dyn MediaFactory>,
     pub(crate) muted: bool,
     /// Notice talking while muted.
     pub(crate) listening: bool,
@@ -162,7 +165,37 @@ impl Running {
         }
     }
 
+    /// What happened while the devices opened and the socket connected, which
+    /// takes a moment: the user left, or the last one of the call did.
+    /// Joining would start a call then.
+    async fn called_off(&mut self) -> Option<Stop> {
+        let V1 {
+            going,
+            client,
+            channel_id,
+            ..
+        } = &self.joining;
+        let stop = match going.holds(client, channel_id).await {
+            Ok(true) => None,
+            Ok(false) => Some(Stop::End(End::Over)),
+            Err(error) => Some(stop_for(&error)),
+        };
+        if stop.is_some() {
+            return stop;
+        }
+        while let Ok(ask) = self.link.asks.try_recv() {
+            let stop = self.on_ask(ask);
+            if stop.is_some() {
+                return stop;
+            }
+        }
+        None
+    }
+
     async fn run(mut self) -> Stop {
+        if let Some(stop) = self.called_off().await {
+            return stop;
+        }
         self.request(
             "join",
             json!({
@@ -220,7 +253,10 @@ impl Running {
                 }
             };
             if let Some(stop) = stop {
-                self.close().await;
+                // The user alone keeps the call by coming back before the
+                // server misses this session.
+                let keep = matches!(stop, Stop::Lost) && self.joining.alone.get();
+                self.close(!keep).await;
                 return stop;
             }
         }
@@ -251,8 +287,8 @@ impl Running {
     /// Leaves, so that the server ends the session at once rather than when
     /// it misses the connection, and waits for that to be sent: nothing of
     /// the call runs once this returns.
-    async fn close(mut self) {
-        if self.messages.is_none() {
+    async fn close(mut self, leave: bool) {
+        if leave && self.messages.is_none() {
             // The server has to hear it on a new connection.
             self.dials = 0;
             self.dial();
@@ -264,7 +300,9 @@ impl Running {
                 self.rejoin_as(&hello);
             }
         }
-        self.request("leave", json!({}));
+        if leave {
+            self.request("leave", json!({}));
+        }
         let Self {
             socket,
             messages,

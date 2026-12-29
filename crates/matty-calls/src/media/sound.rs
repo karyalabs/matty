@@ -599,4 +599,66 @@ mod tests {
         assert!((10.0 * (first / second).log10() - 12.0).abs() < 1.5);
         assert!((10.0 * (second / third).log10() - 12.0).abs() < 1.5);
     }
+
+    /// A voice of sorts: noise that comes and goes four times a second.
+    fn voice(seed: u32) -> impl FnMut() -> f32 {
+        let (mut state, mut low, mut at) = (seed, 0.0, 0_u32);
+        move || {
+            state = state.wrapping_mul(1_664_525).wrapping_add(1_013_904_223);
+            low += 0.2 * (state as f32 / u32::MAX as f32 - 0.5 - low);
+            at = at.wrapping_add(1);
+            let syllable = std::f32::consts::TAU * 4.0 * at as f32 / RATE as f32;
+            low * syllable.sin().max(0.0)
+        }
+    }
+
+    /// The speakers' sound gets into the microphone, fainter and later, as
+    /// on a laptop: the others must not hear themselves, and still hear the
+    /// user.
+    #[test]
+    fn the_others_do_not_hear_themselves() {
+        for delay in [40, 120, 250] {
+            let mut processing = processing();
+            let config = StreamConfig::new(RATE, 1);
+            let (mut others, mut user) = (voice(1), voice(7));
+            let late = RATE as usize / 1000 * delay;
+            let mut room = std::collections::VecDeque::from(vec![0.0; late]);
+            // The energy sent in the last two seconds: of echo alone, then
+            // with the user talking.
+            let (mut echo, mut left, mut said) = (0.0, 0.0, 0.0);
+            for frame in 0..1_000 {
+                let played: [f32; FRAME] = std::array::from_fn(|_| others());
+                let mut out = [0.0; FRAME];
+                processing
+                    .process_render_f32_with_config(&[&played], &config, &config, &mut [&mut out])
+                    .unwrap();
+                room.extend(out.map(|sample| sample * 0.3));
+                let talks = frame >= 800;
+                let heard: [f32; FRAME] = std::array::from_fn(|_| {
+                    room.pop_front().unwrap() + if talks { user() } else { 0.0 }
+                });
+                processing
+                    .process_capture_f32_with_config(&[&heard], &config, &config, &mut [&mut out])
+                    .unwrap();
+                let energy = |samples: &[f32]| samples.iter().map(|s| s * s).sum::<f32>();
+                if talks {
+                    said += energy(&out);
+                } else if frame >= 600 {
+                    echo += energy(&heard);
+                    left += energy(&out);
+                }
+            }
+            let below = |quiet: f32, loud: f32| 10.0 * (loud / quiet.max(1e-9)).log10();
+            assert!(
+                below(left, echo) > 25.0,
+                "{delay} ms: {}",
+                below(left, echo)
+            );
+            assert!(
+                below(left, said) > 25.0,
+                "{delay} ms: {}",
+                below(left, said)
+            );
+        }
+    }
 }

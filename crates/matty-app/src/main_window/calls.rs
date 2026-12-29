@@ -264,6 +264,7 @@ impl MainWindow {
         {
             return;
         }
+        self.rang.insert(ring.post_id.clone());
         let sharing = crate::user_notes::sharing(cx);
         let hidden = sharing || !settings.notification_text;
         let sound = watch.is_none_or(|watch| watch.calls_sound());
@@ -365,9 +366,15 @@ impl MainWindow {
             && !watch.is_some_and(|watch| watch.dnd(now.as_second()))
     }
 
-    /// Whether `arrival` is the post of a call that rings, which says more
-    /// than its message would: one call tells of itself once.
-    pub(super) fn rung_for(
+    /// Whether the call whose post this is rang.
+    pub(super) fn rang(&self, post_id: &str) -> bool {
+        self.rang.contains(post_id)
+    }
+
+    /// Whether `arrival` is the post of a call that may ring, which says more
+    /// than its message would: one call tells of itself once. Its message
+    /// waits for the ring, and shows if none comes.
+    pub(super) fn may_ring(
         &self,
         key: &str,
         arrival: &crate::live::Arrival,
@@ -398,6 +405,10 @@ impl MainWindow {
         let task = cx.spawn(async move |_, cx| {
             loop {
                 cx.background_executor().timer(RING_EVERY).await;
+                // Not over a call the user joined meanwhile.
+                if cx.update(|cx| calls::in_call(cx)) {
+                    break;
+                }
                 cx.update(|cx| super::sounds::ring(cx));
             }
         });
@@ -773,35 +784,51 @@ mod tests {
         fn set_badge(&self, _: matty_notify::Badge) {}
     }
 
-    /// A direct call's post, as it arrives.
-    fn call_post(kind: &str) -> crate::live::Arrival {
-        let mut arrival = crate::main_window::sharing_tests::arrival();
-        arrival.call = kind == "custom_calls";
-        arrival
-    }
-
     #[gpui_kit::test]
     fn a_direct_call_notifies_once(cx: &mut gpui_kit::TestAppContext) {
+        use crate::main_window::sharing_tests::{arrival, saved, window};
         cx.update(calls::install);
-        let (view, _sender, cx) = crate::main_window::switch_tests::launch(cx);
-        let kept = Kept::default();
-        let mut shows = |kind: &str| {
-            view.update_in(cx, |this, _, cx| {
-                this.notifier = Box::new(kept.clone());
-                let key = "http://localhost me";
-                calls::entity(cx)
-                    .unwrap()
-                    .update(cx, |calls, _| calls.rings_on(key));
-                !this.rung_for(key, &call_post(kind), cx)
-            })
+        let (view, popped, cx) = window(false, cx);
+        let other = saved("other");
+        let key = other.data_key();
+        let mut arrival = arrival();
+        arrival.call = true;
+        let ring = Ring {
+            place: Place {
+                server: key.clone(),
+                channel_id: "dm".into(),
+            },
+            call_id: "call".into(),
+            caller: "ada".into(),
+            post_id: arrival.event.post_id.clone(),
         };
-        assert!(!shows("custom_calls"), "the ring says it");
-        assert!(shows(""), "a message is no call");
-        cx.update(|_, cx| settings::change(cx, |s| s.call_ring = false));
-        let shows = view.update_in(cx, |this, _, cx| {
-            !this.rung_for("http://localhost me", &call_post("custom_calls"), cx)
+        view.update(cx, |this, cx| {
+            let store = matty_store::Store::open_in_memory().unwrap();
+            this.follow(matty_sync::spawn(store).unwrap(), &other, cx);
+            calls::entity(cx)
+                .unwrap()
+                .update(cx, |calls, _| calls.rings_on(&key));
+            this.notify_from(&key, &arrival, cx);
         });
-        assert!(shows, "nothing rings, so its message still tells of it");
+        assert_eq!(popped.take().len(), 0, "the call may ring");
+        // It does not, as when the caller gave up at once.
+        cx.executor().advance_clock(crate::live::RING_WAIT);
+        cx.run_until_parked();
+        assert_eq!(popped.take().len(), 1, "so its message tells of it");
+
+        view.update_in(cx, |this, window, cx| {
+            this.notify_from(&key, &arrival, cx);
+            this.on_calls_event(&CallsEvent::Ring(ring), window, cx);
+        });
+        cx.executor().advance_clock(crate::live::RING_WAIT);
+        cx.run_until_parked();
+        assert_eq!(popped.take().len(), 1, "the ring says it");
+
+        view.update(cx, |this, cx| {
+            settings::change(cx, |s| s.call_ring = false);
+            this.notify_from(&key, &arrival, cx);
+        });
+        assert_eq!(popped.take().len(), 1, "nothing rings, so no wait");
     }
 
     #[gpui_kit::test]

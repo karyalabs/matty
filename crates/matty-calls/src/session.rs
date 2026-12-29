@@ -1,10 +1,10 @@
 //! One call from joining to its end, on a thread of its own.
 
-use std::{rc::Rc, time::Duration};
+use std::{cell::Cell, rc::Rc, time::Duration};
 
 use futures_util::FutureExt as _;
 use matty_api::{
-    Client,
+    ApiError, Client,
     models::{CallEvent, CallState, CallsIceServer},
 };
 use tokio::{
@@ -177,7 +177,17 @@ struct Session {
     told: Option<Call>,
     /// When the call was lost, until it is back.
     lost_at: Option<Instant>,
+    /// Since when it connects without joining again.
+    connected_at: Option<Instant>,
+    /// How often in a row it was lost soon after.
+    lapses: u32,
+    /// Nobody else is in the call: leaving it ends it.
+    alone: Rc<Cell<bool>>,
 }
+
+/// A call lost this often, each time soon after it was joined, is no call:
+/// the others would only see the user come and go.
+const LAPSES: u32 = 5;
 
 impl Session {
     fn new(
@@ -195,6 +205,9 @@ impl Session {
             roster,
             told: None,
             lost_at: None,
+            connected_at: None,
+            lapses: 0,
+            alone: Rc::default(),
         }
     }
 
@@ -214,6 +227,13 @@ impl Session {
             let was_in = connected_before || self.roster.call.phase != Phase::Connecting;
             if !was_in {
                 return End::Unreachable;
+            }
+            if let Some(at) = self.connected_at.take() {
+                let soon = at.elapsed() < self.timing.rejoin;
+                self.lapses = if soon { self.lapses + 1 } else { 1 };
+            }
+            if self.lapses >= LAPSES {
+                return End::Lost;
             }
             let since = *self.lost_at.get_or_insert_with(Instant::now);
             if since.elapsed() >= self.timing.rejoin {
@@ -263,15 +283,18 @@ impl Session {
     /// One connection to the call, from joining to however it stops.
     async fn connection(&mut self, asked: &mut UnboundedReceiver<Ask>) -> Stop {
         let again = self.roster.call.phase != Phase::Connecting;
-        let preparing = prepare(
-            self.options.client.clone(),
-            self.options.channel_id.clone(),
-            if again {
+        let going = Going {
+            call_id: if again {
                 Some(self.roster.call.call_id.clone()).filter(|id| !id.is_empty())
             } else {
                 self.options.call_id.clone()
             },
             again,
+        };
+        let preparing = prepare(
+            self.options.client.clone(),
+            self.options.channel_id.clone(),
+            going.clone(),
         );
         tokio::pin!(preparing);
         let ice_servers = loop {
@@ -292,6 +315,8 @@ impl Session {
             client: self.options.client.clone(),
             channel_id: self.options.channel_id.clone(),
             thread_id: self.options.thread_id.clone(),
+            going,
+            alone: self.alone.clone(),
             ice_servers,
             factory: self.engine.clone(),
             muted: self.options.muted,
@@ -389,6 +414,7 @@ impl Session {
             Tell::Connected => {
                 self.roster.call.phase = Phase::Connected;
                 self.lost_at = None;
+                self.connected_at.get_or_insert_with(Instant::now);
             }
             Tell::Interrupted => {
                 // Who stops talking meanwhile is not told again.
@@ -423,6 +449,8 @@ impl Session {
 
     /// Tells the app of the call when it changed.
     fn tell(&mut self) {
+        let people = &self.roster.call.participants;
+        self.alone.set(people.iter().all(|person| person.here));
         if self.told.as_ref() != Some(&self.roster.call) {
             self.told = Some(self.roster.call.clone());
             let _ = self
@@ -465,30 +493,46 @@ async fn refresh_call(
     found
 }
 
+/// The call that joining is for, since joining none starts one, and rings
+/// for it.
+#[derive(Clone, Debug)]
+pub(crate) struct Going {
+    /// Only this one, if set.
+    call_id: Option<String>,
+    /// Joining again, so any call has to be there.
+    again: bool,
+}
+
+impl Going {
+    /// Whether joining now does what was meant.
+    pub(crate) async fn holds(&self, client: &Client, channel_id: &str) -> Result<bool, ApiError> {
+        if self.call_id.is_none() && !self.again {
+            return Ok(true);
+        }
+        let channel = client.calls_channel(channel_id).await?;
+        Ok(channel.call.is_some_and(|call| {
+            self.call_id.as_ref().is_none_or(|id| *id == call.id) && !call.sessions.is_empty()
+        }))
+    }
+}
+
 /// Asks the server what joining takes: a version this build speaks, the
-/// relays, and that `call_id` is still going; joining `again`, that any call
-/// is, since the join would start another.
+/// relays, and that the call is still going.
 async fn prepare(
     client: Client,
     channel_id: String,
-    call_id: Option<String>,
-    again: bool,
+    going: Going,
 ) -> Result<Vec<CallsIceServer>, Stop> {
-    let still_going = async {
-        if call_id.is_none() && !again {
-            return Ok(true);
-        }
-        let channel = client.calls_channel(&channel_id).await?;
-        Ok(channel.call.is_some_and(|call| {
-            call_id.is_none_or(|id| id == call.id) && !call.sessions.is_empty()
-        }))
-    };
-    let (version, config, still_going) =
-        tokio::join!(client.calls_version(), client.calls_config(), still_going);
+    let again = going.again;
+    let (version, config, still_going) = tokio::join!(
+        client.calls_version(),
+        client.calls_config(),
+        going.holds(&client, &channel_id)
+    );
     let failed = |error| {
         // The server has no Calls. In a call it has: the plugin is starting
         // again.
-        if matty_api::ApiError::is_not_found(&error) && !again {
+        if ApiError::is_not_found(&error) && !again {
             Stop::End(End::Unsupported)
         } else {
             stop_for(&error)

@@ -125,6 +125,8 @@ pub(crate) struct Watch {
     /// Something happened while the server was answering, which its answer
     /// may not have.
     stale: bool,
+    /// Goes up as the account changes: an answer for another is nobody's.
+    account: u64,
 }
 
 impl Watch {
@@ -138,6 +140,7 @@ impl Watch {
         self.now = ServerCalls::default();
         self.fetching = false;
         self.stale = false;
+        self.account += 1;
     }
 
     /// Asks the server for everything, once the account has loaded and
@@ -152,7 +155,7 @@ impl Watch {
         }
         self.fetching = true;
         self.stale = false;
-        let (client, loaded) = (client.clone(), loaded.clone());
+        let (client, loaded, account) = (client.clone(), loaded.clone(), self.account);
         matty_api::rt::spawn(async move {
             let mut fetched = None;
             for wait in FETCH_AFTER {
@@ -165,7 +168,7 @@ impl Watch {
                     Err(error) => tracing::warn!(%error, "could not ask for the calls"),
                 }
             }
-            let _ = loaded.send(Loaded::Calls(fetched));
+            let _ = loaded.send(Loaded::Calls { account, fetched });
         });
     }
 
@@ -173,14 +176,18 @@ impl Watch {
     /// leaves what was known.
     pub(crate) fn fetched(
         &mut self,
+        account: u64,
         fetched: Option<Fetched>,
         me: &str,
         is_direct: impl Fn(&str) -> bool,
     ) -> bool {
+        if account != self.account {
+            return false;
+        }
         self.fetching = false;
         let again = std::mem::take(&mut self.stale);
         let Some(fetched) = fetched else {
-            return false;
+            return again;
         };
         let channels = fetched
             .channels
@@ -317,6 +324,17 @@ impl Watch {
         Some(Arc::make_mut(call))
     }
 
+    /// Looks again which channels are direct messages: someone's first call
+    /// can come before their conversation does, and should ring.
+    pub(crate) fn sort_out(&mut self, is_direct: impl Fn(&str) -> bool) {
+        for (id, channel) in &mut self.now.channels {
+            if channel.call.is_some() && !channel.direct && is_direct(id) {
+                channel.direct = true;
+                self.changed = true;
+            }
+        }
+    }
+
     /// The calls, when they changed since the last time.
     pub(crate) fn take_change(&mut self) -> Option<Arc<ServerCalls>> {
         std::mem::take(&mut self.changed).then(|| Arc::new(self.now.clone()))
@@ -384,7 +402,7 @@ mod tests {
             }),
             channels: Vec::new(),
         };
-        assert!(!watch.fetched(Some(fetched), "me", |_| true));
+        assert!(!watch.fetched(0, Some(fetched), "me", |_| true));
         watch
     }
 
@@ -487,9 +505,29 @@ mod tests {
             config: watch.now.config.clone(),
             channels: Vec::new(),
         };
-        assert!(watch.fetched(Some(empty), "me", |_| true));
+        assert!(watch.fetched(0, Some(empty), "me", |_| true));
         // Someone joining an unknown call asks too.
         assert!(joined(&mut watch, "dm", "ben"));
+    }
+
+    #[test]
+    fn an_answer_for_another_account_is_nobodys() {
+        let mut watch = watch();
+        watch.clear();
+        watch.fetching = true;
+        assert!(!watch.fetched(0, None, "me", |_| true));
+        assert!(watch.fetching, "the new account's is still to come");
+        watch.stale = true;
+        assert!(watch.fetched(1, None, "me", |_| true), "asked meanwhile");
+    }
+
+    #[test]
+    fn a_first_call_rings_once_its_conversation_is_known() {
+        let mut watch = watch();
+        started(&mut watch, "town", "ben");
+        assert!(rings(&watch).is_empty());
+        watch.sort_out(|_| true);
+        assert_eq!(rings(&watch), ["town"]);
     }
 
     #[test]

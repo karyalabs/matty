@@ -7488,9 +7488,25 @@ impl ChannelView {
     /// narrow to keep some of the name beside them. A call in the header
     /// takes some of that room.
     fn header_counts_shown(&self, theme: &UiTheme) -> bool {
+        let needed = if self.call_in_header() { 610. } else { 440. };
+        self.header_holds(needed, theme)
+    }
+
+    /// Whether the call is in this header, since the sidebar is hidden.
+    fn call_in_header(&self) -> bool {
         let chrome = &self.chrome;
-        let call = chrome.call_room.is_some() && chrome.leading && chrome.sidebar_hidden;
-        let needed = f32::from(scaled(theme, if call { 610. } else { 440. }));
+        chrome.call_room.is_some() && chrome.leading && chrome.sidebar_hidden
+    }
+
+    /// Whether the header is `needed` wide, beside the window's own buttons
+    /// where it has them (macOS).
+    fn header_holds(&self, needed: f32, theme: &UiTheme) -> bool {
+        let inset = if self.call_in_header() {
+            f32::from(self.chrome.navigation_inset)
+        } else {
+            0.
+        };
+        let needed = f32::from(scaled(theme, needed)) + inset;
         !matches!(self.list_width.get(), width if width > 0. && width < needed)
     }
 
@@ -7738,7 +7754,8 @@ impl ChannelView {
         });
         // Keep the guest warning in the fixed controls even when the topic
         // collapses. The tooltip and accessible name retain the total.
-        let guests = (!gpui_kit::is_mobile() && channel.guests > 0 && !direct).then(|| {
+        let room = !self.call_in_header() || self.header_holds(480., &theme);
+        let guests = (!gpui_kit::is_mobile() && channel.guests > 0 && !direct && room).then(|| {
             let total = t!("chan-members-count", count = channel.members);
             let guests = t!("chan-guest-count", count = channel.guests);
             Button::new("channel.guests")

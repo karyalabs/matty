@@ -979,7 +979,9 @@ impl Calls {
                 let started = active.call.phase != Phase::Connecting;
                 started.then(|| call.id.clone())
             };
-            let call_id = active.call_id.clone().or_else(known);
+            let told = Some(&active.call.call_id).filter(|id| !id.is_empty());
+            let call_id = active.call_id.clone().or_else(|| told.cloned());
+            let call_id = call_id.or_else(known);
             cx.emit(CallsEvent::Ended {
                 call_id,
                 place: active.place,
