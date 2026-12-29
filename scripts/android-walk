@@ -405,6 +405,63 @@ def walk_share_in():
     back()
 
 
+def a_photo():
+    """Puts a picture among the phone's photos, and says its address."""
+    sh("mkdir -p /sdcard/Pictures; screencap -p /sdcard/Pictures/walk.png")
+    sh("am broadcast -a android.intent.action.MEDIA_SCANNER_SCAN_FILE "
+       "-d file:///sdcard/Pictures/walk.png")
+    sh("content call --uri content://media --method scan_file --arg /sdcard/Pictures/walk.png")
+    time.sleep(2)
+    photos = "content://media/external/images/media"
+    ids = re.findall(r"_id=(\d+)", sh(f"content query --uri {photos} --projection _id"))
+    return f"{photos}/{ids[-1]}"
+
+
+def walk_share_photo():
+    photo = a_photo()
+    sh(f"am start -a android.intent.action.SEND -t image/png --eu android.intent.extra.STREAM "
+       f"{photo} --grant-read-uri-permission -n {APP}/.ShareActivity")
+    time.sleep(3)
+    tap(row("Off-Topic"))
+    shot("share-photo", wait=2)
+    tap("Send")
+    shot("share-photo-sent", wait=3)
+
+
+def walk_photo():
+    a_photo()
+    tap(row("Random"))
+    tap("Add to message")
+    tap("Photos and videos")
+    shot("photos", wait=3)
+    tap(re.compile(r"^(Photo|Image|Media|walk\.png)", re.I), last=True)
+    shot("photo-chosen", wait=2)
+    done = find(re.compile(r"^(Add|Done|Select|Open)\b", re.I), wait=1)
+    if done and APP not in in_front()[0]:
+        tap(done)
+    shot("photo-attached", wait=3)
+    tap("Send")
+    shot("photo-sent", wait=3)
+
+
+def walk_edit():
+    """Back gives up a change, and then leaves the channel."""
+    tap(row("Random"))
+    tap(box())
+    write("A mstake")
+    tap("Send")
+    back()
+    hold("A mstake", last=True)
+    tap("Edit message")
+    shot("editing")
+    back()
+    shot("editing-keyboard-gone")
+    back()
+    shot("editing-given-up")
+    back()
+    shot("editing-left")
+
+
 def walk_links():
     api, _ = as_user("tester")
     post = api.get(f"/channels/{channel(api, 'busy')['id']}/posts?per_page=60")["order"][-1]
