@@ -121,6 +121,7 @@ class _MattyAppState extends State<MattyApp> with WidgetsBindingObserver {
   }
 
   bool _keyboard = false;
+  Timer? _keyboardGone;
 
   /// Android's back puts the keyboard away and leaves the cursor, so it would
   /// come back by itself when a sheet closes.
@@ -130,6 +131,13 @@ class _MattyAppState extends State<MattyApp> with WidgetsBindingObserver {
     final wasOpen = _keyboard;
     _keyboard = View.of(context).viewInsets.bottom > 0;
     if (!wasOpen || _keyboard) return;
+    // Older ones are away for a moment when the box is emptied.
+    _keyboardGone?.cancel();
+    _keyboardGone = Timer(const Duration(milliseconds: 300), _leaveBox);
+  }
+
+  void _leaveBox() {
+    if (_keyboard) return;
     final focus = FocusManager.instance.primaryFocus;
     if (focus?.context?.findAncestorStateOfType<EditableTextState>() != null) focus!.unfocus();
   }
@@ -168,6 +176,7 @@ class _MattyAppState extends State<MattyApp> with WidgetsBindingObserver {
       ..removeListener(_followStage)
       ..removeListener(_openForm);
     WidgetsBinding.instance.removeObserver(this);
+    _keyboardGone?.cancel();
     _lifecycle.dispose();
     _notifications?.dispose();
     _sharing.dispose();
