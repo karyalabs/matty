@@ -467,6 +467,10 @@ def walk_notifications():
     expect("please have a look", text, there=False)
     expect("The build is ready", text)
     reply("On my way")
+    # Android itself keeps an answered one, with the answer, until this closes.
+    shot("answered")
+    sh("cmd statusbar collapse")
+    time.sleep(1)
     text = shade("shade-after-reply")
     expect("The build is ready", text, there=False)
     print("said:", said()[:3])
