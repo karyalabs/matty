@@ -150,7 +150,8 @@ def back():
 
 
 def size():
-    return tuple(map(int, re.findall(r"(\d+)x(\d+)", sh("wm size"))[-1]))
+    """Of the screen as it is turned now."""
+    return tuple(map(int, re.search(r" cur=(\d+)x(\d+)", sh("dumpsys window displays")).groups()))
 
 
 def swipe(x1, y1, x2, y2, ms=300):
@@ -422,9 +423,10 @@ def walk_away():
     write("A draft to keep")
     key("HOME")
     time.sleep(2)
-    sh(f"am kill {APP}")
+    print("ended:", sh(f"su 0 kill -9 $(pidof {APP})").strip() or "yes")
     launch()
     shot("came-back-new", wait=4)
+    home()
     tap(row("Off-Topic"))
     shot("draft-kept")
     tap(box())

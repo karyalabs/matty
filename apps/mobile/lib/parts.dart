@@ -540,7 +540,8 @@ class const MentionBadge(
     label: mentionWords(count),
     excludeSemantics: true,
     child: small
-        ? Badge.count(count: count, maxCount: 99)
+        // The picture does not grow with the text either.
+        ? MediaQuery.withNoTextScaling(child: Badge.count(count: count, maxCount: 99))
         : Badge.count(
             count: count,
             largeSize: 20,
@@ -1142,6 +1143,25 @@ Future<DateTime?> pickDay(
   );
 }
 
+/// Android's clock shows the half of the day in the color of the chosen hour,
+/// not in the one that marks a mention.
+Widget _clock(BuildContext context, Widget? clock) {
+  final colors = ColorScheme.of(context);
+  Color half(Set<WidgetState> states, Color chosen, Color other) =>
+      states.contains(WidgetState.selected) ? chosen : other;
+  return TimePickerTheme(
+    data: TimePickerThemeData(
+      dayPeriodColor: WidgetStateColor.resolveWith(
+        (states) => half(states, colors.primary, Colors.transparent),
+      ),
+      dayPeriodTextColor: WidgetStateColor.resolveWith(
+        (states) => half(states, colors.onPrimary, colors.onSurfaceVariant),
+      ),
+    ),
+    child: clock!,
+  );
+}
+
 /// Asks for a day, and a time on it, between [first] and [last]: with wheels on
 /// an iPhone, and a calendar and a clock on Android.
 Future<DateTime?> pickDate(
@@ -1165,7 +1185,12 @@ Future<DateTime?> pickDate(
     var note = title;
     var from = TimeOfDay.fromDateTime(start);
     while (context.mounted) {
-      final time = await showTimePicker(context: context, helpText: note, initialTime: from);
+      final time = await showTimePicker(
+        context: context,
+        helpText: note,
+        initialTime: from,
+        builder: _clock,
+      );
       if (time == null) return null;
       final at = DateTime(day.year, day.month, day.day, time.hour, time.minute);
       if (first != null && at.isBefore(first)) {
