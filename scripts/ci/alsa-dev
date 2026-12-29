@@ -1,0 +1,31 @@
+#!/usr/bin/env bash
+# Finds or fetches ALSA's development files, which voice calls link on Linux
+# (docs/calls.md). Machines set up by setup-linux-runners have them. One set
+# up earlier gets them unpacked beside the job, with no root needed.
+set -euo pipefail
+
+if [[ "$(uname)" != Linux ]] || pkg-config --exists alsa 2>/dev/null; then
+	echo "ALSA is here already, or not needed"
+	exit 0
+fi
+if [[ "${RUNNER_ENVIRONMENT:-}" != self-hosted ]] && sudo -n true 2>/dev/null; then
+	sudo apt-get update -q
+	sudo apt-get install -y -q --no-install-recommends libasound2-dev
+	exit 0
+fi
+home="${RUNNER_TOOL_CACHE:?}/matty/alsa-dev"
+lib="$home/usr/lib/$(uname -m)-linux-gnu"
+if [[ ! -e "$lib/pkgconfig/alsa.pc" ]]; then
+	work="$(mktemp -d)"
+	trap 'rm -rf "$work"' EXIT
+	(cd "$work" && apt-get download libasound2-dev libasound2t64)
+	mkdir -p "$home"
+	for package in "$work"/*.deb; do
+		dpkg-deb -x "$package" "$home"
+	done
+	sed -i "s|=/usr|=$home/usr|" "$lib/pkgconfig/alsa.pc"
+fi
+{
+	echo "PKG_CONFIG_PATH=$lib/pkgconfig${PKG_CONFIG_PATH:+:$PKG_CONFIG_PATH}"
+	echo "LD_LIBRARY_PATH=$lib${LD_LIBRARY_PATH:+:$LD_LIBRARY_PATH}"
+} >>"${GITHUB_ENV:?}"
