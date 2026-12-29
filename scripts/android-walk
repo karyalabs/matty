@@ -329,6 +329,8 @@ def send_files(where):
 def walk_files():
     send_files("announcements")
     tap(row("Announcements"))
+    if find("Newest messages", wait=2):
+        tap("Newest messages")
     shot("files")
     tap("More for data.odd")
     shot("file-menu")
@@ -442,9 +444,13 @@ def rows():
             and h * 0.1 < n.top and n.bottom < h * 0.9]
 
 
+def heading():
+    return next((n.says for n in screen() if n.says not in ("", "Back")), "")
+
+
 def every_row(name, skip="^$", deep=0):
     """Opens each row of a screen, takes its picture and comes back by Back."""
-    seen, still = set(), 0
+    seen, still, title = set(), 0, heading()
     while still < 2:
         fresh = [n for n in rows() if n.says not in seen and not re.search(skip, n.says)]
         for node in fresh:
@@ -463,6 +469,9 @@ def every_row(name, skip="^$", deep=0):
             if APP not in in_front()[0]:
                 print("row", node.says, "left the app for", in_front())
                 launch()
+            # A step too many or too few, and the rest would be of another screen.
+            if heading() != title:
+                return
         still = 0 if fresh else still + 1
         swipe(0.5, 0.75, 0.5, 0.35)
 
