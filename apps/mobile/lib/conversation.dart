@@ -40,8 +40,13 @@ import 'theme.dart';
 import 'transitions.dart';
 import 'writing.dart';
 
-/// Room under the newest message to say who is typing.
-const _typingRoom = 22.0;
+/// Room under the newest message to say who is typing: a line of small text
+/// and 4 under it, at the size the phone shows text in.
+double _typingRoom(BuildContext context) {
+  final style = TextTheme.of(context).bodySmall!;
+  final line = MediaQuery.textScalerOf(context).scale(style.fontSize!) * style.height!;
+  return line.ceilToDouble() + 4;
+}
 
 /// Opens a channel, or the thread [rootId] starts. Its messages come from the
 /// phone in a few milliseconds, so it waits for them: the screen slides in
@@ -96,10 +101,14 @@ Future<void> openConversation(
     }
     // The phone can still lack the unread ones.
     final waits = !isThread && showing.isEmpty && open == 1 && core.latest(channel).unread;
+    // What says whether the user may write here: the box to write in is as
+    // high as it stays.
+    bool known() => isThread || core.about.containsKey(channel.id);
     bool answered() =>
         (waits
-            ? posts()?.any((post) => post.firstUnread) ?? false
-            : posts() != null && !(isThread && _lacksReplies(posts()))) ||
+                ? posts()?.any((post) => post.firstUnread) ?? false
+                : posts() != null && !(isThread && _lacksReplies(posts()))) &&
+            known() ||
         core.notLoaded.contains(id);
     await core.until(answered, const Duration(milliseconds: 250));
     if (showing.isNotEmpty && !isThread) {
@@ -1072,7 +1081,7 @@ class _ConversationState extends State<Conversation> with ForAccount {
                                             parent: const AlwaysScrollableScrollPhysics(),
                                           ),
                                           keyboardDismissBehavior: .onDrag,
-                                          padding: const .only(top: 8, bottom: _typingRoom),
+                                          padding: .only(top: 8, bottom: _typingRoom(context)),
                                           itemCount: posts.length,
                                           // A row keeps its state when a newer one moves it up.
                                           findChildIndexCallback: (key) {
@@ -1260,7 +1269,7 @@ class _ConversationState extends State<Conversation> with ForAccount {
       slivers: [
         SliverPadding(
           key: _newer,
-          padding: const .only(bottom: _typingRoom),
+          padding: .only(bottom: _typingRoom(context)),
           sliver: SliverList.builder(
             itemCount: posts.length - 1 - center,
             itemBuilder: (context, index) => _row(posts, center + 1 + index),
@@ -1438,15 +1447,7 @@ class const ConversationStart(final ChannelRow channel, {super.key}) extends Sta
                 color: colors.surfaceContainer,
                 borderRadius: .circular(10),
               ),
-              child: Icon(
-                switch (kind) {
-                  .private => LucideIcons.lock,
-                  .group => LucideIcons.users,
-                  _ => LucideIcons.hash,
-                },
-                size: 24,
-                color: colors.onSurfaceVariant,
-              ),
+              child: Icon(channelIcon(kind), size: 24, color: colors.onSurfaceVariant),
             ),
           Text(name, style: text.titleLarge),
           Text(switch (kind) {
@@ -1817,46 +1818,59 @@ class _ComposerState extends State<Composer> {
         padding: .fromLTRB(6, 8, 4, 8),
         child: Column(
           children: [
-            ?widget.tag,
-            if (widget.onCancelEdit case final cancel?)
-              Row(
+            // What is above the text comes and goes with the box growing, not at once.
+            AnimatedSize(
+              duration: MediaQuery.reduceMotionOf(context) ? .zero : Durations.short4,
+              curve: Easing.standard,
+              alignment: .bottomCenter,
+              child: Column(
                 children: [
-                  const SizedBox(width: besideButton),
-                  Expanded(child: Text('Edit message', style: TextTheme.of(context).labelLarge)),
-                  IconButton(
-                    tooltip: 'Cancel',
-                    onPressed: cancel,
-                    icon: Icon(
-                      LucideIcons.x,
-                      size: 20,
-                      color: ColorScheme.of(context).onSurfaceVariant,
+                  const SizedBox(width: .infinity),
+                  ?widget.tag,
+                  if (widget.onCancelEdit case final cancel?)
+                    Row(
+                      children: [
+                        const SizedBox(width: besideButton),
+                        Expanded(
+                          child: Text('Edit message', style: TextTheme.of(context).labelLarge),
+                        ),
+                        IconButton(
+                          tooltip: 'Cancel',
+                          onPressed: cancel,
+                          icon: Icon(
+                            LucideIcons.x,
+                            size: 20,
+                            color: ColorScheme.of(context).onSurfaceVariant,
+                          ),
+                        ),
+                      ],
                     ),
+                  if (widget.files.isNotEmpty)
+                    AttachedFiles(
+                      widget.files,
+                      onRetry: widget.onRetry,
+                      onDetach: widget.onDetach!,
+                      onRename: widget.onRename,
+                    ),
+                  ValueListenableBuilder(
+                    valueListenable: _text,
+                    builder: (context, value, _) =>
+                        LengthCounter(length: messageLength(value.text), longest: widget.longest),
                   ),
+                  if (widget.problem case final problem?)
+                    Container(
+                      padding: const .fromLTRB(besideButton, 0, besideButton, 8),
+                      // The server can say a lot, and the box has to stay on screen.
+                      constraints: const BoxConstraints(maxHeight: 96),
+                      child: Align(
+                        alignment: .centerLeft,
+                        heightFactor: 1,
+                        child: SingleChildScrollView(child: Problem(problem)),
+                      ),
+                    ),
                 ],
               ),
-            if (widget.files.isNotEmpty)
-              AttachedFiles(
-                widget.files,
-                onRetry: widget.onRetry,
-                onDetach: widget.onDetach!,
-                onRename: widget.onRename,
-              ),
-            ValueListenableBuilder(
-              valueListenable: _text,
-              builder: (context, value, _) =>
-                  LengthCounter(length: messageLength(value.text), longest: widget.longest),
             ),
-            if (widget.problem case final problem?)
-              Container(
-                padding: const .fromLTRB(besideButton, 0, besideButton, 8),
-                // The server can say a lot, and the box has to stay on screen.
-                constraints: const BoxConstraints(maxHeight: 96),
-                child: Align(
-                  alignment: .centerLeft,
-                  heightFactor: 1,
-                  child: SingleChildScrollView(child: Problem(problem)),
-                ),
-              ),
             Row(
               crossAxisAlignment: .end,
               children: [

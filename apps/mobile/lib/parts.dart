@@ -378,7 +378,14 @@ class _SearchBoxState extends State<SearchBox> {
   @override
   void initState() {
     super.initState();
-    _text.addListener(() => widget.onChanged?.call(_text.text.trim()));
+    // Only for other words: the cursor moving is a change to the box too.
+    var last = _text.text.trim();
+    _text.addListener(() {
+      final now = _text.text.trim();
+      if (now == last) return;
+      last = now;
+      widget.onChanged?.call(now);
+    });
   }
 
   @override
@@ -779,7 +786,7 @@ Future<void> showSheet(
   'Copy ${what.toLowerCase()}',
   () {
     Clipboard.setData(ClipboardData(text: text));
-    ScaffoldMessenger.of(screen).showSnackBar(SnackBar(content: Text('$what copied')));
+    say(screen, '$what copied');
   },
 );
 
@@ -835,6 +842,51 @@ class const PullToCatchUp({
       await Future<void>.delayed(const Duration(milliseconds: 800));
     },
     child: child,
+  );
+}
+
+/// One of a few things to choose from, with a tick when it is the one.
+class const PickRow(
+  final String label, {
+  super.key,
+  required final bool chosen,
+  final bool enabled = true,
+  final double height = 52,
+  final Widget? leading,
+  required final VoidCallback onTap,
+}) extends StatelessWidget {
+  @override
+  Widget build(BuildContext context) => ListTile(
+    minTileHeight: height,
+    enabled: enabled,
+    selected: chosen,
+    leading: leading,
+    title: Text(label, style: TextTheme.of(context).bodyLarge),
+    trailing: chosen ? const Icon(LucideIcons.check, size: 20) : null,
+    onTap: onTap,
+  );
+}
+
+/// The icon of a channel of some kind, as on the desktop and in Mattermost.
+IconData channelIcon(ChannelKind kind) => switch (kind) {
+  .public => LucideIcons.hash,
+  .private => LucideIcons.lock,
+  .group => LucideIcons.users,
+  .direct => LucideIcons.userRound,
+};
+
+/// What an empty list says, where the list could be pulled when it had rows:
+/// it still can, so that what is missing can be asked for.
+class const EmptyPull(final String text, {super.key, final Future<void> Function() ask = catchUp})
+    extends StatelessWidget {
+  @override
+  Widget build(BuildContext context) => PullToCatchUp(
+    ask: ask,
+    child: ListView(
+      physics: const AlwaysScrollableScrollPhysics(),
+      padding: .zero,
+      children: [EmptyNote(text)],
+    ),
   );
 }
 
@@ -1106,12 +1158,10 @@ Future<T?> pickOne<T>(
   (context) => SheetRows([
     SheetTitle(title),
     for (final (choice, label) in choices)
-      ListTile(
-        minTileHeight: 52,
-        selected: choice == chosen,
+      PickRow(
+        label,
+        chosen: choice == chosen,
         leading: leading?.call(choice),
-        title: Text(label, style: TextTheme.of(context).bodyLarge),
-        trailing: choice == chosen ? const Icon(LucideIcons.check, size: 20) : null,
         onTap: () => Navigator.pop(context, choice),
       ),
   ]),
@@ -1305,6 +1355,11 @@ Future<bool> confirm(
       ),
     ) ??
     false;
+
+/// Says something at the bottom of the screen, in place of what was said there.
+void say(BuildContext context, String text) => ScaffoldMessenger.of(context)
+  ..hideCurrentSnackBar()
+  ..showSnackBar(SnackBar(content: Text(text)));
 
 /// Asks for a list and opens its screen once it is [ready], or takes too long,
 /// or could not be loaded. [Waits] tells the last two apart. A second tap

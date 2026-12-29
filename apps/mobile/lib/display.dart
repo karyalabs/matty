@@ -8,108 +8,131 @@ import 'src/rust/api/you.dart' as rust;
 
 /// How names, times, messages and channels show. The server keeps it, so it is
 /// the same on the user's other devices.
-class const DisplayScreen({super.key}) extends StatelessWidget {
+class const DisplayScreen({super.key}) extends StatefulWidget {
+  @override
+  State<DisplayScreen> createState() => _DisplayScreenState();
+}
+
+class _DisplayScreenState extends State<DisplayScreen> {
+  /// As last known: when the session ends, this is still there to slide away.
+  late Me _me;
+
   @override
   Widget build(BuildContext context) {
     final core = Core.of(context);
-    final display = core.me!.display;
+    final me = _me = core.me ?? _me;
+    final display = me.display;
     // Without a connection the server would not hear of a change.
     ValueChanged<T>? change<T>(DisplayChange Function(T) to) =>
         core.online ? (value) => rust.changeDisplay(change: to(value)) : null;
     return Screen(
       appBar: AppBar(titleSpacing: 0, title: const Text('Display'), bottom: const BarLine()),
-      body: ListView(
-        padding: rowsPadding(context),
+      body: Column(
         children: [
-          const ListHeading('Names and times'),
-          if (display.names case final names?)
-            _Choice(
-              LucideIcons.userRound,
-              'Show names as',
-              value: names,
-              choices: const [
-                (NameStyle.nickname, 'Nickname'),
-                (NameStyle.fullName, 'Full name'),
-                (NameStyle.username, 'Username'),
+          // Says why nothing here can be changed, while it cannot.
+          const OfflineNote(),
+          Expanded(
+            child: ListView(
+              padding: rowsPadding(context),
+              children: [
+                const ListHeading('Names and times'),
+                if (display.names case final names?)
+                  _Choice(
+                    LucideIcons.userRound,
+                    'Show names as',
+                    value: names,
+                    choices: const [
+                      (NameStyle.nickname, 'Nickname'),
+                      (NameStyle.fullName, 'Full name'),
+                      (NameStyle.username, 'Username'),
+                    ],
+                    onChanged: change(DisplayChange.names),
+                  ),
+                _Choice(
+                  LucideIcons.clock,
+                  'Clock',
+                  value: display.clock,
+                  choices: const [
+                    (Clock.phone, 'Same as phone'),
+                    (Clock.hours12, '12-hour'),
+                    (Clock.hours24, '24-hour'),
+                  ],
+                  onChanged: change(DisplayChange.clock),
+                ),
+                Kept(
+                  value: me.zone.picked,
+                  onChanged: (zone) => rust.changeZone(zone: zone),
+                  builder: (picked, change) => SettingRow(
+                    LucideIcons.globe,
+                    'Time zone',
+                    value: picked == null ? 'Same as phone' : zoneName(picked),
+                    onTap: !core.online
+                        ? null
+                        : () async {
+                            final zones = await rust.zones();
+                            if (!context.mounted) return;
+                            final chosen = await Navigator.push(
+                              context,
+                              MaterialPageRoute<(String?,)>(
+                                builder: (_) => ZoneScreen(zones, me.zone.phone, chosen: picked),
+                              ),
+                            );
+                            if (chosen case (final zone,)) change(zone);
+                          },
+                  ),
+                ),
+                const Divider(),
+                const ListHeading('Messages'),
+                if (display.mayChooseThreads)
+                  Setting(
+                    icon: LucideIcons.messagesSquare,
+                    title: 'Collapsed reply threads',
+                    about: 'Replies stay in their thread instead of the channel.',
+                    value: display.threads,
+                    onChanged: change(DisplayChange.threads),
+                  ),
+                if (display.linkPreviews case final previews?) ...[
+                  Setting(
+                    icon: LucideIcons.link,
+                    title: 'Website link previews',
+                    about: 'A card with the title and picture of a linked page.',
+                    value: previews,
+                    onChanged: change(DisplayChange.linkPreviews),
+                  ),
+                  Setting(
+                    icon: LucideIcons.chevronsDownUp,
+                    title: 'Collapse link previews',
+                    about: 'Previews start closed. A tap opens them.',
+                    value: display.collapsePreviews,
+                    // There is nothing to close without previews.
+                    onChanged: previews ? change(DisplayChange.collapsePreviews) : null,
+                  ),
+                ],
+                Setting(
+                  icon: LucideIcons.smile,
+                  title: 'Emoticons as emoji',
+                  about: 'Show :) as 🙂 and <3 as ❤️.',
+                  value: display.emoticons,
+                  onChanged: change(DisplayChange.emoticons),
+                ),
+                Setting(
+                  icon: LucideIcons.logIn,
+                  title: 'Join and leave messages',
+                  about: 'When people join or leave a channel. Yours always show.',
+                  value: display.joins,
+                  onChanged: change(DisplayChange.joins),
+                ),
+                const Divider(),
+                const ListHeading('Home'),
+                Setting(
+                  icon: LucideIcons.listFilter,
+                  title: 'Group unread channels',
+                  about: 'Unread channels gather at the top.',
+                  value: display.groupUnreads,
+                  onChanged: change(DisplayChange.groupUnreads),
+                ),
               ],
-              onChanged: change(DisplayChange.names),
             ),
-          _Choice(
-            LucideIcons.clock,
-            'Clock',
-            value: display.clock,
-            choices: const [
-              (Clock.phone, 'Same as phone'),
-              (Clock.hours12, '12-hour'),
-              (Clock.hours24, '24-hour'),
-            ],
-            onChanged: change(DisplayChange.clock),
-          ),
-          Kept(
-            value: core.me!.zone.picked,
-            onChanged: (zone) => rust.changeZone(zone: zone),
-            builder: (picked, change) => SettingRow(
-              LucideIcons.globe,
-              'Time zone',
-              value: picked == null ? 'Same as phone' : zoneName(picked),
-              onTap: !core.online
-                  ? null
-                  : () async {
-                      final zones = await rust.zones();
-                      if (!context.mounted) return;
-                      final chosen = await Navigator.push(
-                        context,
-                        MaterialPageRoute<(String?,)>(
-                          builder: (_) => ZoneScreen(zones, core.me!.zone.phone, chosen: picked),
-                        ),
-                      );
-                      if (chosen case (final zone,)) change(zone);
-                    },
-            ),
-          ),
-          const Divider(),
-          const ListHeading('Messages'),
-          if (display.mayChooseThreads)
-            Setting(
-              title: 'Collapsed reply threads',
-              about: 'Replies stay in their thread instead of the channel.',
-              value: display.threads,
-              onChanged: change(DisplayChange.threads),
-            ),
-          if (display.linkPreviews case final previews?) ...[
-            Setting(
-              title: 'Website link previews',
-              about: 'A card with the title and picture of a linked page.',
-              value: previews,
-              onChanged: change(DisplayChange.linkPreviews),
-            ),
-            Setting(
-              title: 'Collapse link previews',
-              about: 'Previews start closed. A tap opens them.',
-              value: display.collapsePreviews,
-              // There is nothing to close without previews.
-              onChanged: previews ? change(DisplayChange.collapsePreviews) : null,
-            ),
-          ],
-          Setting(
-            title: 'Emoticons as emoji',
-            about: 'Show :) as 🙂 and <3 as ❤️.',
-            value: display.emoticons,
-            onChanged: change(DisplayChange.emoticons),
-          ),
-          Setting(
-            title: 'Join and leave messages',
-            about: 'When people join or leave a channel. Yours always show.',
-            value: display.joins,
-            onChanged: change(DisplayChange.joins),
-          ),
-          const Divider(),
-          const ListHeading('Home'),
-          Setting(
-            title: 'Group unread channels',
-            about: 'Unread channels gather at the top.',
-            value: display.groupUnreads,
-            onChanged: change(DisplayChange.groupUnreads),
           ),
         ],
       ),
@@ -138,13 +161,8 @@ class _ZoneScreenState extends State<ZoneScreen> {
   @override
   Widget build(BuildContext context) {
     final ZoneScreen(:zones, :phone, :chosen) = widget;
-    Widget row(String? zone, String label) => ListTile(
-      minTileHeight: 52,
-      selected: zone == chosen,
-      title: Text(label, style: TextTheme.of(context).bodyLarge),
-      trailing: zone == chosen ? const Icon(LucideIcons.check, size: 20) : null,
-      onTap: () => Navigator.pop(context, (zone,)),
-    );
+    Widget row(String? zone, String label) =>
+        PickRow(label, chosen: zone == chosen, onTap: () => Navigator.pop(context, (zone,)));
     final found = [
       for (final zone in zones)
         if (zoneName(zone).toLowerCase().contains(_filter)) zone,

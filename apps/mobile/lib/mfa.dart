@@ -11,8 +11,22 @@ import 'parts.dart';
 import 'theme.dart';
 import 'src/rust/api/you.dart' as rust;
 
+/// Opens [MfaScreen] once the server has made a new key, or takes too long.
+Future<void> openMfa(BuildContext context) {
+  final core = Core.read(context);
+  return openList(
+    context,
+    load: () {
+      core.mfaKey = null;
+      rust.newMfaKey();
+    },
+    ready: () => core.mfaKey != null,
+    builder: (_) => const MfaScreen(),
+  );
+}
+
 /// Turns multi-factor authentication on: a key goes into an authenticator app,
-/// and a code from that app proves it.
+/// and a code from that app proves it. [openMfa] opens it.
 class const MfaScreen({super.key}) extends StatefulWidget {
   @override
   State<MfaScreen> createState() => _MfaScreenState();
@@ -29,12 +43,9 @@ class _MfaScreenState extends State<MfaScreen> with Waits {
   void initState() {
     super.initState();
     final core = Core.read(context);
-    core.mfaKey = null;
-    rust.newMfaKey();
     _changed = core.mfaChanged.stream.listen((on) {
       if (!mounted || !on) return;
-      ScaffoldMessenger.of(context)
-          .showSnackBar(const SnackBar(content: Text('Multi-factor authentication is on.')));
+      say(context, 'Multi-factor authentication is on.');
       Navigator.pop(context);
     });
     _refused = core.failures.stream.listen((_) => setState(() => _busy = false));
@@ -61,8 +72,7 @@ class _MfaScreenState extends State<MfaScreen> with Waits {
     });
   }
 
-  void _say(String text) =>
-      ScaffoldMessenger.of(context).showSnackBar(SnackBar(content: Text(text)));
+  void _say(String text) => say(context, text);
 
   Future<void> _openApp(String link) async {
     var opened = false;

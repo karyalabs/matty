@@ -9,19 +9,24 @@ import 'parts.dart';
 import 'src/rust/api/rows.dart';
 import 'src/rust/api/you.dart' as rust;
 
-/// The user's personal access tokens.
+/// Opens the user's access tokens once they are known, or take too long.
+Future<void> openTokens(BuildContext context) {
+  final core = Core.read(context);
+  return openList(
+    context,
+    load: rust.loadTokens,
+    ready: () => core.tokens != null,
+    builder: (_) => const TokensScreen(),
+  );
+}
+
+/// The user's personal access tokens. [openTokens] opens it.
 class const TokensScreen({super.key}) extends StatefulWidget {
   @override
   State<TokensScreen> createState() => _TokensScreenState();
 }
 
 class _TokensScreenState extends State<TokensScreen> with Waits {
-  @override
-  void initState() {
-    super.initState();
-    rust.loadTokens();
-  }
-
   Future<void> _delete(AccessToken token) async {
     final sure = await confirm(
       context,
@@ -69,12 +74,9 @@ class _TokensScreenState extends State<TokensScreen> with Waits {
           : ListView(
               padding: rowsPadding(context),
               children: [
-                const Padding(
-                  padding: .all(16),
-                  child: Note(
-                    'Tokens let scripts and integrations act as you. Keep them as safe as your '
-                    'password.',
-                  ),
+                const RowsNote(
+                  'Tokens let scripts and integrations act as you. Keep them as safe as your '
+                  'password.',
                 ),
                 if (tokens.isEmpty) const EmptyNote('No tokens yet.'),
                 for (final token in tokens)
