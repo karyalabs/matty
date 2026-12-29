@@ -10,9 +10,10 @@ use std::collections::HashMap;
 
 use matty_api::ProfilePatch;
 use matty_api::models::ProfileField;
+use matty_model::usernames::{self, UsernameProblem};
 use serde_json::Value;
 
-use crate::fields::{FocusSoon as _, TextEntity as _};
+use crate::fields::{FocusSoon as _, TextEntity as _, save_on_enter};
 use crate::style::{
     self, TypeStyleExt as _, actions_row, closes, col, ghost_sm, outline, outline_sm, primary, row,
 };
@@ -23,7 +24,7 @@ use crate::ui::{
     avatar::{Avatar, AvatarSize},
     dialog::{DialogHandle, dialog, dialog_description, dialog_popup, dialog_title},
     field::Field,
-    input::{InputEvent, InputState},
+    input::InputState,
     select::{Select, SelectEvent, SelectItem, SelectState},
     theme::UiTheme,
 };
@@ -127,19 +128,6 @@ fn same_value(now: &Value, before: &Value) -> bool {
     now == before || (empty(now) && empty(before))
 }
 
-/// The sign-in service as Mattermost names it to people.
-pub fn service_name(service: &str) -> String {
-    match service {
-        "gitlab" => "GitLab".into(),         // i18n-ignore: product name
-        "google" => "Google".into(),         // i18n-ignore: product name
-        "office365" => "Entra ID".into(),    // i18n-ignore: product name
-        "ldap" => "AD/LDAP".into(),          // i18n-ignore: product name
-        "saml" => "SAML".into(),             // i18n-ignore: product name
-        "openid" => "OpenID Connect".into(), // i18n-ignore: product name
-        other => other.to_string(),
-    }
-}
-
 /// Why `email` is not an address, or `None` when it looks like one.
 pub fn email_problem(email: &str) -> Option<SharedString> {
     let email = email.trim();
@@ -154,25 +142,13 @@ pub const MAX_NAME: usize = 64;
 pub const MAX_NICKNAME: usize = 64;
 pub const MAX_POSITION: usize = 128;
 
-/// Why `username` is not one the server takes, or `None` when it is: 3 to
-/// 22 characters, starting with a letter, then lowercase letters, digits,
-/// `.`, `-` or `_`.
+/// Why `username` is not one the server takes, or `None` when it is.
 pub fn username_problem(username: &str) -> Option<SharedString> {
-    let name = username.trim();
-    let count = name.chars().count();
-    if !(3..=22).contains(&count) {
-        return Some(t!("profile-username-length"));
-    }
-    if !name.starts_with(|c: char| c.is_ascii_lowercase()) {
-        return Some(t!("profile-username-start"));
-    }
-    if !name
-        .chars()
-        .all(|c| c.is_ascii_lowercase() || c.is_ascii_digit() || matches!(c, '.' | '-' | '_'))
-    {
-        return Some(t!("profile-username-characters"));
-    }
-    None
+    Some(match usernames::username_problem(username.trim())? {
+        UsernameProblem::Length => t!("profile-username-length"),
+        UsernameProblem::Start => t!("profile-username-start"),
+        UsernameProblem::Characters => t!("profile-username-characters"),
+    })
 }
 
 /// The user changed custom profile attributes: the new values by field id.
@@ -297,17 +273,8 @@ impl ProfileEditor {
             &inputs.email,
             &inputs.password,
         ]
-        .into_iter()
-        .map(|input| {
-            cx.subscribe_in(input, window, |this, _, event: &InputEvent, window, cx| {
-                match event {
-                    InputEvent::PressEnter { .. } => this.save(window, cx),
-                    // The Save button and the username hint follow the text.
-                    _ => cx.notify(),
-                }
-            })
-        })
-        .collect();
+        .map(|input| save_on_enter(input, Self::save, window, cx))
+        .into();
         Self {
             dialog: DialogHandle::new(false),
             inputs,
@@ -318,6 +285,11 @@ impl ProfileEditor {
             _attribute_subscriptions: Vec::new(),
             _subscriptions: subscriptions,
         }
+    }
+
+    /// Whether the dialog is open.
+    pub fn is_open(&self) -> bool {
+        self.dialog.is_open()
     }
 
     pub fn open(&mut self, fields: ProfileFields, window: &mut Window, cx: &mut Context<Self>) {
@@ -380,13 +352,11 @@ impl ProfileEditor {
                     let input = cx.new(|cx| InputState::new(window, cx));
                     let text = before.as_str().unwrap_or_default().to_string();
                     input.set_text(text, window, cx);
-                    self._attribute_subscriptions.push(cx.subscribe_in(
+                    self._attribute_subscriptions.push(save_on_enter(
                         &input,
+                        Self::save,
                         window,
-                        |this, _, event: &InputEvent, window, cx| match event {
-                            InputEvent::PressEnter { .. } => this.save(window, cx),
-                            _ => cx.notify(),
-                        },
+                        cx,
                     ));
                     AttributeControl::Text(input)
                 }
@@ -560,6 +530,14 @@ impl ProfileEditor {
         self.before.email_editable && self.inputs.email.read(cx).value().trim() != self.before.email
     }
 
+    /// Why `typed` cannot be saved as the username. The one they have may
+    /// stay, though older accounts have names Matty would refuse.
+    fn new_username_problem(&self, typed: &str) -> Option<SharedString> {
+        (typed.trim() != self.before.username)
+            .then(|| username_problem(typed))
+            .flatten()
+    }
+
     /// The patch to send when the typed fields change something; `Err`
     /// while one is invalid.
     fn patch(&self, cx: &gpui_kit::App) -> Result<Option<ProfilePatch>, ()> {
@@ -569,7 +547,7 @@ impl ProfileEditor {
             || typed.nickname.trim().chars().count() > MAX_NICKNAME
             || typed.position.trim().chars().count() > MAX_POSITION;
         let bad_username =
-            !self.before.locks.username && username_problem(&typed.username).is_some();
+            !self.before.locks.username && self.new_username_problem(&typed.username).is_some();
         if too_long || bad_username {
             return Err(());
         }
@@ -660,8 +638,9 @@ impl Render for ProfileEditor {
     fn render(&mut self, window: &mut Window, cx: &mut Context<Self>) -> impl IntoElement {
         let theme = UiTheme::read(cx).clone();
         let username = self.inputs.username.read(cx).value().to_string();
-        let username_hint: SharedString =
-            username_problem(&username).unwrap_or_else(|| t!("profile-username-hint"));
+        let username_hint: SharedString = self
+            .new_username_problem(&username)
+            .unwrap_or_else(|| t!("profile-username-hint"));
         let usable = match self.patch(cx) {
             Ok(patch) => patch.is_some() || !self.attribute_changes(cx).is_empty(),
             Err(()) => false,
@@ -768,7 +747,8 @@ impl Render for ProfileEditor {
                             )
                             .child(div().muted(&theme).child(t!(
                                 "profile-email-sso",
-                                service = service_name(&self.before.sign_in)
+                                service =
+                                    matty_api::capabilities::service_name(&self.before.sign_in)
                             ))),
                         )
                     })
@@ -883,14 +863,6 @@ mod tests {
     }
 
     #[test]
-    fn sign_in_services_read_as_people_know_them() {
-        assert_eq!(service_name("gitlab"), "GitLab");
-        assert_eq!(service_name("ldap"), "AD/LDAP");
-        assert_eq!(service_name("office365"), "Entra ID");
-        assert_eq!(service_name("keycloak"), "keycloak");
-    }
-
-    #[test]
     fn pictures_are_images_the_server_takes() {
         use std::path::Path;
         assert_eq!(picture_problem(Path::new("me.PNG")), None);
@@ -1001,5 +973,25 @@ mod tests {
         assert_eq!(patch.first_name, None);
         assert_eq!(patch.username, None);
         assert_eq!(patch.nickname.as_deref(), Some("Countess"));
+    }
+
+    #[gpui_kit::test]
+    fn a_username_matty_would_refuse_can_stay_as_it_is(cx: &mut gpui_kit::TestAppContext) {
+        cx.update(crate::init_for_tests);
+        let window = cx.add_window(ProfileEditor::new);
+        let fields = ProfileFields {
+            username: "1ada.lovelace.of.the.analytical.engine".into(),
+            ..Default::default()
+        };
+        window
+            .update(cx, |editor, window, cx| {
+                editor.open(fields, window, cx);
+                editor.inputs.nickname.set_text("Countess", window, cx);
+                let patch = editor.patch(cx).expect("nothing is wrong");
+                assert_eq!(patch.unwrap().nickname.as_deref(), Some("Countess"));
+                editor.inputs.username.set_text("2ada", window, cx);
+                assert!(editor.patch(cx).is_err(), "a new one follows the rules");
+            })
+            .unwrap();
     }
 }

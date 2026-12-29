@@ -39,9 +39,13 @@ async fn listings_come_newest_first() {
         .await;
     on(&server, "POST", "teams/t1/posts/search")
         .and(body_partial_json(
-            json!({"terms": "@me deploy", "is_or_search": true}),
+            json!({"terms": "@me deploy", "is_or_search": true, "page": 0}),
         ))
         .answer(ok(post_list(&[("m1", 3)])))
+        .await;
+    on(&server, "POST", "teams/t1/posts/search")
+        .and(body_partial_json(json!({"terms": "@me deploy", "page": 1})))
+        .answer(ok(post_list(&[("m0", 2)])))
         .await;
     let (sync, changes) = connected(&server).await;
 
@@ -55,9 +59,17 @@ async fn listings_come_newest_first() {
     let mentions = Listing::Mentions {
         team_id: "t1".into(),
         terms: "@me deploy".into(),
+        page: 0,
     };
     sync.send(Command::LoadListing(mentions.clone()));
     assert_eq!(posts_of(&changes, mentions).await, ["m1"]);
+    let older = Listing::Mentions {
+        team_id: "t1".into(),
+        terms: "@me deploy".into(),
+        page: 1,
+    };
+    sync.send(Command::LoadListing(older.clone()));
+    assert_eq!(posts_of(&changes, older).await, ["m0"]);
 }
 
 #[tokio::test(flavor = "multi_thread")]
@@ -142,7 +154,7 @@ async fn a_post_action_reaches_the_server_and_answers() {
         cookie: "sealed".into(),
     });
     wait_for!(
-        changes, ChangeSet::PostActionDone { post_id, action_id }
+        changes, ChangeSet::PostActionDone { post_id, action_id, .. }
             if post_id == "p1" && action_id == "approve"
     );
     sync.send(Request::RunPostAction {
@@ -183,6 +195,7 @@ async fn a_dialog_submission_reaches_the_server_and_answers() {
         .await;
     let (sync, changes) = connected(&server).await;
     let submit = |cancelled: bool| Request::SubmitDialog {
+        number: 7,
         url: "https://hook.example.com".into(),
         callback_id: "deploy".into(),
         state: String::new(),
@@ -198,7 +211,7 @@ async fn a_dialog_submission_reaches_the_server_and_answers() {
     };
     sync.send(submit(false));
     let (answer, cancelled) = wait_for!(
-        changes, ChangeSet::DialogSubmitted { answer, cancelled, callback_id, .. }
+        changes, ChangeSet::DialogSubmitted { number: 7, answer, cancelled, callback_id }
             if callback_id == "deploy" => (answer, cancelled)
     );
     assert!(!cancelled);

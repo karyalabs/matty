@@ -12,10 +12,16 @@ use gpui_kit::{
     ParentElement as _, Render, SharedString, StatefulInteractiveElement as _, Styled as _, Window,
     div, px,
 };
+pub use matty_model::choices::ColorTag;
+pub use matty_model::presence::Presence;
+use matty_model::rights::DEFAULT_CHANNEL;
+pub use matty_model::sections::{CategoryKind, Sorting};
 use matty_sync::Command;
 
 use crate::menu_commands;
-use crate::style::{self, Palette, TypeStyleExt as _, glyph, id, metrics, outline_sm, scaled};
+use crate::style::{
+    self, Palette, TypeStyleExt as _, glyph, id, metrics, outline_sm, primary_sm, scaled,
+};
 use crate::t;
 use crate::ui::{
     avatar::{Avatar, AvatarSize},
@@ -24,15 +30,12 @@ use crate::ui::{
     collapsible::collapsible_trigger,
     item::Reveal,
     menu::{Menu, MenuItem, MenuState},
+    scroll_area::RowsInView,
     sidebar::{Sidebar, SidebarItem, SidebarItemSize, sidebar_menu_action, sidebar_menu_skeleton},
     sortable::{Sortable, SortableGroup, SortableMove, SortableRow, move_group},
     theme::{UiTheme, transition_value},
     toggle::{Toggle, ToggleSize},
 };
-
-/// The handle of a team's default channel, Town Square, which nobody
-/// may leave, archive or make private.
-pub const DEFAULT_CHANNEL: &str = "town-square";
 
 /// The hover group of a category header: its + and options show while
 /// the pointer is over it or keyboard focus is on it.
@@ -53,7 +56,8 @@ const SECTION_NOTE: style::TypeStyle = style::TypeStyle {
 };
 
 /// An unread row's place in the tree's scrolling content, in px from its
-/// top, as last painted: what the "N unread below" pill counts.
+/// top, in the last frame, in view or not: what the "N unread below" pill
+/// counts.
 #[derive(Clone, Debug)]
 struct PaintedRow {
     top: f32,
@@ -67,19 +71,6 @@ struct OutOfView {
     count: usize,
     /// The content offset to scroll to so the nearest such row shows.
     target: f32,
-}
-
-/// A user's presence, as Mattermost reports it.
-#[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
-pub enum Presence {
-    Online,
-    Away,
-    Dnd,
-    #[default]
-    Offline,
-    /// The server's `ooo`: an automatic reply is on (#979). Only the
-    /// server sets it.
-    OutOfOffice,
 }
 
 /// What a sidebar row points at, which decides its icon.
@@ -190,44 +181,16 @@ pub(crate) fn short_ago(millis: i64, now: &jiff::Zoned) -> Option<SharedString> 
     })
 }
 
-/// A color the user tags a sidebar row with, a dot after its name, as
-/// Finder's tags are (#1598). Kept by name in the account's preferences.
-#[derive(Clone, Copy, Debug, PartialEq, Eq)]
-pub enum ColorTag {
-    Red,
-    Orange,
-    Yellow,
-    Green,
-    Blue,
-    Purple,
+/// How a color tag shows on a sidebar row: a dot after its name (#1598).
+pub trait TagLook {
+    fn label(self) -> SharedString;
+    fn color(self) -> gpui_kit::Hsla;
+    /// The dot itself, for the row and the menu.
+    fn dot(self, theme: &UiTheme) -> gpui_kit::Div;
 }
 
-impl ColorTag {
-    pub const ALL: [Self; 6] = [
-        Self::Red,
-        Self::Orange,
-        Self::Yellow,
-        Self::Green,
-        Self::Blue,
-        Self::Purple,
-    ];
-
-    pub fn name(self) -> &'static str {
-        match self {
-            Self::Red => "red",
-            Self::Orange => "orange",
-            Self::Yellow => "yellow",
-            Self::Green => "green",
-            Self::Blue => "blue",
-            Self::Purple => "purple",
-        }
-    }
-
-    pub fn from_name(name: &str) -> Option<Self> {
-        Self::ALL.into_iter().find(|tag| tag.name() == name)
-    }
-
-    pub fn label(self) -> SharedString {
+impl TagLook for ColorTag {
+    fn label(self) -> SharedString {
         match self {
             Self::Red => t!("sidebar-tag-red"),
             Self::Orange => t!("sidebar-tag-orange"),
@@ -238,21 +201,11 @@ impl ColorTag {
         }
     }
 
-    /// Mid tones that hold up on light and dark sidebars alike.
-    pub fn color(self) -> gpui_kit::Hsla {
-        gpui_kit::rgb(match self {
-            Self::Red => 0xe5484d,
-            Self::Orange => 0xf76b15,
-            Self::Yellow => 0xe2a336,
-            Self::Green => 0x30a46c,
-            Self::Blue => 0x0090ff,
-            Self::Purple => 0x8e4ec6,
-        })
-        .into()
+    fn color(self) -> gpui_kit::Hsla {
+        gpui_kit::rgb(self.rgb()).into()
     }
 
-    /// The dot itself, for the row and the menu.
-    pub fn dot(self, theme: &UiTheme) -> gpui_kit::Div {
+    fn dot(self, theme: &UiTheme) -> gpui_kit::Div {
         div()
             .flex_none()
             .size(scaled(theme, 8.))
@@ -359,76 +312,6 @@ impl ChannelRow {
 }
 
 /// A server-side category (Favorites, Channels, Direct messages, custom).
-/// Mattermost's category types: which channels each may hold.
-#[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
-pub enum CategoryKind {
-    Favorites,
-    /// Public and private channels only.
-    #[default]
-    Channels,
-    /// Direct and group messages only.
-    Direct,
-    /// Made by the user; holds anything.
-    Custom,
-    /// Unread channels gathered at the top (#966): made by Matty, not the
-    /// server, so nothing moves into, out of or around it.
-    Unreads,
-}
-
-impl CategoryKind {
-    /// The kind for the server's `type`.
-    pub fn from_server(kind: &str) -> Self {
-        match kind {
-            "favorites" => Self::Favorites,
-            "direct_messages" => Self::Direct,
-            "custom" => Self::Custom,
-            _ => Self::Channels,
-        }
-    }
-
-    /// Whether a row of `kind` may move into a category of this kind.
-    pub fn takes(self, kind: &ChannelKind) -> bool {
-        match self {
-            Self::Favorites | Self::Custom => true,
-            Self::Channels => !kind.is_direct(),
-            Self::Direct => kind.is_direct(),
-            Self::Unreads => false,
-        }
-    }
-}
-
-/// How a category orders its channels, as its Sort menu picks.
-#[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
-pub enum Sorting {
-    /// By name.
-    Alphabetical,
-    /// By recent activity, newest first.
-    Recent,
-    /// As the user placed them; the server's default.
-    #[default]
-    Manual,
-}
-
-impl Sorting {
-    /// A category's `sorting` as the server sends it.
-    pub fn from_server(sorting: &str) -> Self {
-        match sorting {
-            "alpha" => Self::Alphabetical,
-            "recent" => Self::Recent,
-            _ => Self::Manual,
-        }
-    }
-
-    /// The server's name for it.
-    pub fn server_name(self) -> &'static str {
-        match self {
-            Self::Alphabetical => "alpha",
-            Self::Recent => "recent",
-            Self::Manual => "manual",
-        }
-    }
-}
-
 #[derive(Clone, Debug, Default, PartialEq, Eq)]
 pub struct Category {
     pub id: SharedString,
@@ -456,6 +339,14 @@ impl Category {
             rows,
             ..Self::default()
         }
+    }
+
+    /// The row of the channel `id`, which was at `index` when it was drawn.
+    fn row(&self, index: usize, id: &SharedString) -> Option<&ChannelRow> {
+        self.rows
+            .get(index)
+            .filter(|row| &row.id == id)
+            .or_else(|| self.rows.iter().find(|row| &row.id == id))
     }
 }
 
@@ -515,17 +406,15 @@ impl SidebarModel {
         self.rows().filter(move |row| seen.insert(row.id.clone()))
     }
 
-    /// The row one `step` away from the selection, wrapping at the ends;
-    /// with `unread_only`, the nearest unread row in that direction, or
-    /// `None` when nothing is unread. Muted channels never count as unread.
-    pub fn neighbor(&self, step: Step, unread_only: bool) -> Option<SharedString> {
+    /// The row one `step` away from the selection, wrapping at the ends.
+    pub fn neighbor(&self, step: Step) -> Option<SharedString> {
         // Where a channel comes first, when it is in two categories.
-        let place = |id: &SharedString| self.rows().position(|row| &row.id == id);
-        let candidates: Vec<usize> = self
-            .rows()
-            .filter(|row| !unread_only || (row.unread && !row.muted))
-            .filter_map(|row| place(&row.id))
-            .collect();
+        let mut places = std::collections::HashMap::new();
+        for (at, row) in self.rows().enumerate() {
+            places.entry(&row.id).or_insert(at);
+        }
+        let place = |id: &SharedString| places.get(id).copied();
+        let candidates: Vec<usize> = self.channels().filter_map(|row| place(&row.id)).collect();
         let (first, last) = (candidates.first()?, candidates.last()?);
         let next = match (self.selected.as_ref().and_then(place), step) {
             (None, Step::Next) => first,
@@ -622,8 +511,14 @@ impl SidebarModel {
         self.rows().find(|row| row.id.as_ref() == id)
     }
 
-    fn row_mut(&mut self, id: &str) -> Option<&mut ChannelRow> {
-        self.rows_mut().find(|row| row.id.as_ref() == id)
+    /// Changes every row of the channel `id`; false when it has none.
+    fn change_rows(&mut self, id: &str, change: impl Fn(&mut ChannelRow)) -> bool {
+        let mut found = false;
+        for row in self.rows_mut().filter(|row| row.id.as_ref() == id) {
+            change(row);
+            found = true;
+        }
+        found
     }
 
     /// The indices of the categories the sidebar draws: all but an empty
@@ -638,7 +533,7 @@ impl SidebarModel {
             .map(|(index, _)| index)
     }
 
-    /// Whether `id` sits in the Favorites category.
+    /// Whether `id` is a favorite, also while it shows in Unreads.
     pub fn is_favorite(&self, id: &str) -> bool {
         self.categories.iter().any(|category| {
             category.rows.iter().any(|row| {
@@ -649,7 +544,16 @@ impl SidebarModel {
 
     /// Takes `id` out of whatever category holds it.
     pub fn remove(&mut self, id: &str) -> Option<ChannelRow> {
+        self.take_from(id, None)
+    }
+
+    /// Takes `id` out of the first category that holds it, or of `kind`
+    /// alone when given.
+    fn take_from(&mut self, id: &str, kind: Option<CategoryKind>) -> Option<ChannelRow> {
         for category in &mut self.categories {
+            if kind.is_some_and(|kind| category.kind != kind) {
+                continue;
+            }
             if let Some(index) = category.rows.iter().position(|row| row.id.as_ref() == id) {
                 return Some(category.rows.remove(index));
             }
@@ -659,9 +563,26 @@ impl SidebarModel {
 
     /// Moves `id` into Favorites, or back to the category its kind lives
     /// in (`channels` or `direct`), appending at the end as Mattermost does.
-    /// Missing categories are created so the row never disappears.
+    /// Missing categories are created so the row never disappears. A
+    /// channel another category holds too leaves Favorites for that
+    /// category, as the engine writes the server (#2463).
     pub fn set_favorite(&mut self, id: &str, favorite: bool) {
-        let Some(row) = self.remove(id) else { return };
+        let row = if favorite {
+            let Some(row) = self.remove(id) else { return };
+            row
+        } else {
+            // Out of Favorites alone.
+            let Some(row) = self
+                .take_from(id, Some(CategoryKind::Favorites))
+                .or_else(|| self.remove(id))
+            else {
+                return;
+            };
+            if self.row(id).is_some() {
+                return;
+            }
+            row
+        };
         let (target_kind, target_id, target_name) = if favorite {
             (
                 CategoryKind::Favorites,
@@ -703,13 +624,6 @@ impl SidebarModel {
             .collect()
     }
 
-    /// Unread channels that are not muted: the Unreads row's count.
-    pub fn unread_count(&self) -> usize {
-        self.channels()
-            .filter(|row| row.unread && !row.muted)
-            .count()
-    }
-
     /// The channels the unread digest lists, in sidebar order: unread
     /// ones that are not muted, and any with a mention (#223).
     pub fn digest_ids(&self) -> Vec<SharedString> {
@@ -733,7 +647,6 @@ impl SidebarModel {
             .collect()
     }
 
-    /// Clears the unread marks of `ids`.
     pub fn mark_read(&mut self, ids: &[SharedString]) {
         for row in self.rows_mut().filter(|row| ids.contains(&row.id)) {
             row.unread = false;
@@ -802,10 +715,9 @@ fn more_to_scroll(scroll: &gpui_kit::ScrollHandle) -> (bool, bool) {
     (offset > 1., offset < max - 1.)
 }
 
-/// The unread rows painted out of view above and below the tree's
-/// visible part, from last frame's places and this frame's offset. A row
-/// where the unread button floats, `room` from an edge with more past it,
-/// is out of view too.
+/// The unread rows out of view above and below the tree's visible part, from
+/// last frame's places and this frame's offset. A row where the unread button
+/// floats, `room` from an edge with more past it, is out of view too.
 fn out_of_view(
     painted: &[PaintedRow],
     scroll: &gpui_kit::ScrollHandle,
@@ -840,7 +752,6 @@ fn out_of_view(
     )
 }
 
-/// A stable element id from a prefix and a server id.
 fn element_id(prefix: &str, id: &SharedString) -> gpui_kit::ElementId {
     id!("{prefix}.{id}")
 }
@@ -891,17 +802,15 @@ pub enum SidebarEvent {
     CreateChannel,
     /// "Invite people…" from the sidebar's plus menu, to the team shown.
     InvitePeople,
-    /// "Mark as read" from a row's menu or its peek card; the row is
-    /// already clear.
+    /// "Mark as read" from a row's menu or its peek card.
     MarkRead(SharedString),
     /// "Mark as unread" from a read row's menu: unread from its newest
     /// message.
     MarkUnread(SharedString),
-    /// Favorite or unfavorite a channel from its row menu; the row has
-    /// already moved between Favorites and its home category.
+    /// Favorite or unfavorite a channel from its row menu.
     SetFavorite { id: SharedString, favorite: bool },
-    /// Mute or unmute a channel from its row menu; the row already shows it.
-    SetMuted { id: SharedString, muted: bool },
+    /// "Unmute channel" from its row menu.
+    Unmute(SharedString),
     /// "Mute channel" for a while, or until unmuted, from its row menu.
     MuteFor { id: SharedString, choice: MuteFor },
     /// "Open in new window" from a row's menu (#222).
@@ -928,8 +837,8 @@ pub enum SidebarEvent {
         id: SharedString,
         name: SharedString,
     },
-    /// "Mute category" or "Unmute category" from its menu.
-    MuteCategory { id: SharedString, muted: bool },
+    /// "Unmute category" from its menu.
+    UnmuteCategory(SharedString),
     /// A choice under a category's "Mute category" (#1763): for a while,
     /// or until unmuted.
     MuteCategoryFor { id: SharedString, choice: MuteFor },
@@ -978,7 +887,7 @@ pub struct SidebarView {
     account: Option<Entity<crate::account::AccountView>>,
     /// The tree's scroll position, for the unread pills.
     scroll: gpui_kit::ScrollHandle,
-    /// The unread rows as last painted, keyed by their tree order.
+    /// The unread rows' places in the last frame, in tree order.
     painted: std::rc::Rc<std::cell::RefCell<Vec<PaintedRow>>>,
     /// The pills this frame drew; a paint that finds them stale redraws.
     pills: std::rc::Rc<std::cell::Cell<(Option<OutOfView>, Option<OutOfView>)>>,
@@ -1108,7 +1017,7 @@ impl SidebarView {
             }
             if model != this.model {
                 this.model = model;
-                cx.notify();
+                this.changed(cx);
             }
         });
         // Row times age with the clock (#1699): a redraw a minute, only
@@ -1198,8 +1107,7 @@ impl SidebarView {
         mut posts: Vec<crate::channel::Post>,
         cx: &mut Context<Self>,
     ) {
-        let skip = posts.len().saturating_sub(PEEK_POSTS);
-        posts.drain(..skip);
+        crate::settings::keep_newest(&mut posts, PEEK_POSTS);
         // Faces whose picture is here now; the rest keep their initial
         // while the card is open rather than swap in under the pointer.
         let pictured = posts
@@ -1238,41 +1146,57 @@ impl SidebarView {
         self.unreads_cache = self.unreads_only.then(|| self.model.unreads());
     }
 
-    pub fn model_version(&self) -> u64 {
-        self.model_version
-    }
-
-    fn set_unreads_only(&mut self, on: bool, cx: &mut Context<Self>) {
-        self.unreads_only = on;
+    fn changed(&mut self, cx: &mut Context<Self>) {
         self.model_changed();
         cx.notify();
     }
 
-    /// The rows as drawn: the whole model, or what the Unreads filter
-    /// leaves, so Alt+Up/Down walks what the user sees.
+    pub fn model_version(&self) -> u64 {
+        self.model_version
+    }
+
+    pub(crate) fn set_unreads_only(&mut self, on: bool, cx: &mut Context<Self>) {
+        self.unreads_only = on;
+        self.changed(cx);
+    }
+
+    /// The rows as the keyboard walks them: what the user sees, without
+    /// the direct messages screen sharing mode hides (#1822) and the rows
+    /// the user hid (#1676).
     pub fn shown(&self) -> std::borrow::Cow<'_, SidebarModel> {
-        use std::borrow::Cow;
-        match &self.unreads_cache {
-            _ if !self.unreads_only => Cow::Borrowed(&self.model),
-            Some(cached) => Cow::Borrowed(cached),
-            None => Cow::Owned(self.model.unreads()),
+        let mut shown = std::borrow::Cow::Borrowed(self.filtered());
+        if self.hide_direct || !self.hidden_rows.is_empty() {
+            let open = self.model.selected.as_ref();
+            for category in &mut shown.to_mut().categories {
+                category
+                    .rows
+                    .retain(|row| open == Some(&row.id) || !self.out_of_sight(row));
+            }
         }
+        shown
+    }
+
+    /// Whether `row` is kept from the list while it is not open.
+    pub fn out_of_sight(&self, row: &ChannelRow) -> bool {
+        self.hide_direct && row.kind.is_direct()
+            || is_hidden(row, &self.hidden_rows, &self.hidden_until_new)
+    }
+
+    /// The whole model, or what the Unreads filter leaves.
+    fn filtered(&self) -> &SidebarModel {
+        self.unreads_cache.as_ref().unwrap_or(&self.model)
     }
 
     /// Clears one row's unread mark, as "Mark as read" does.
     pub fn mark_read(&mut self, id: &str, cx: &mut Context<Self>) {
-        if let Some(row) = self.model.row_mut(id) {
-            row.clear();
-            self.model_changed();
-            cx.notify();
+        if self.model.change_rows(id, ChannelRow::clear) {
+            self.changed(cx);
         }
     }
 
     pub fn set_muted(&mut self, id: &str, muted: bool, cx: &mut Context<Self>) {
-        if let Some(row) = self.model.row_mut(id) {
-            row.muted = muted;
-            self.model_changed();
-            cx.notify();
+        if self.model.change_rows(id, |row| row.muted = muted) {
+            self.changed(cx);
         }
     }
 
@@ -1299,8 +1223,7 @@ impl SidebarView {
 
     pub fn set_favorite(&mut self, id: &str, favorite: bool, cx: &mut Context<Self>) {
         self.model.set_favorite(id, favorite);
-        self.model_changed();
-        cx.notify();
+        self.changed(cx);
     }
 
     /// The icon for a row or category menu action, by id; choices (mute
@@ -1318,8 +1241,6 @@ impl SidebarView {
             "sidebar.row.pop-out" => LucideIcon::AppWindow,
             "sidebar.row.close" => LucideIcon::X,
             "sidebar.row.leave" => LucideIcon::LogOut,
-            "sidebar.category.up" => LucideIcon::ArrowUp,
-            "sidebar.category.down" => LucideIcon::ArrowDown,
             "sidebar.row.move.new" | "sidebar.category.new" => LucideIcon::FolderPlus,
             "sidebar.category.close-read" => LucideIcon::X,
             "sidebar.category.copy-list" => LucideIcon::Copy,
@@ -1380,10 +1301,7 @@ impl SidebarView {
                 } else {
                     t!("sidebar-unmute-channel")
                 },
-                SidebarEvent::SetMuted {
-                    id: row.id.clone(),
-                    muted: false,
-                },
+                SidebarEvent::Unmute(row.id.clone()),
             );
             let ends = crate::timed_mute::ends(&row.id, cx);
             match ends.and_then(|until| crate::timed_mute::until_now(until, cx)) {
@@ -1429,7 +1347,7 @@ impl SidebarView {
             t!("sidebar-copy-id"),
             SidebarEvent::CopyId(row.id.clone()),
         ));
-        if crate::user_notes::editable(cx) {
+        if crate::user_notes::offered(cx) {
             let key: SharedString = crate::user_notes::alias_key(&row.id).into();
             let name = row.own_name().clone();
             items.push(
@@ -1526,17 +1444,9 @@ impl SidebarView {
             }
         };
         let mut items: Vec<MenuItem> = Vec::new();
-        if let Some(category) = self
-            .model
-            .categories
-            .iter()
-            .find(|category| category.rows.iter().any(|other| other.id == row.id))
-        {
-            let at = category
-                .rows
-                .iter()
-                .position(|other| other.id == row.id)
-                .unwrap_or_default();
+        let mut categories = self.model.categories.iter();
+        let place = categories.find_map(|c| Some((c, c.rows.iter().position(|o| o.id == row.id)?)));
+        if let Some((category, at)) = place.filter(|(c, _)| c.kind != CategoryKind::Unreads) {
             for (up, id, label, listed, icon, end) in [
                 (
                     true,
@@ -1578,7 +1488,7 @@ impl SidebarView {
                 .categories
                 .iter()
                 .filter(|category| {
-                    category.kind.takes(&row.kind)
+                    category.kind.takes(row.kind.is_direct())
                         && !category.rows.iter().any(|other| other.id == row.id)
                 })
                 .map(|category| {
@@ -1714,10 +1624,7 @@ impl SidebarView {
             let unmute = emit(
                 "sidebar.category.mute",
                 t!("sidebar-unmute-category"),
-                SidebarEvent::MuteCategory {
-                    id: id.clone(),
-                    muted: false,
-                },
+                SidebarEvent::UnmuteCategory(id.clone()),
             );
             let ends = crate::settings::get(cx).category_mute_end(&id);
             items.push(
@@ -1811,7 +1718,10 @@ impl SidebarView {
             SidebarEvent::NewCategory { channel_id: None },
         ));
         items.push(MenuItem::separator());
-        let (first, last) = (index == 0, index + 1 >= categories.len());
+        let mut places = (self.model.drawn_categories())
+            .filter(|&at| categories[at].kind != CategoryKind::Unreads);
+        let first = places.next() == Some(index);
+        let last = places.last().is_none_or(|last| last == index);
         for (item, label, up, end) in [
             (
                 "sidebar.category.up",
@@ -1826,9 +1736,17 @@ impl SidebarView {
                 last,
             ),
         ] {
-            let category_id = id.to_string();
-            let moved = SidebarEvent::Sync(Command::MoveCategory { category_id, up });
-            items.push(emit(item, label, moved).disabled(end));
+            let id = id.clone();
+            items.push(
+                MenuItem::new(item, label)
+                    .icon(if up {
+                        LucideIcon::ArrowUp
+                    } else {
+                        LucideIcon::ArrowDown
+                    })
+                    .on_click(cx.listener(move |this, _, _, cx| this.step_category(&id, up, cx)))
+                    .disabled(end),
+            );
         }
         if custom {
             items.push(MenuItem::separator());
@@ -1905,7 +1823,7 @@ impl SidebarView {
             self.toggle_picked(id, cx);
             return;
         };
-        let range = self.model.categories.iter().find_map(|category| {
+        let range = self.shown().categories.iter().find_map(|category| {
             let rows = self.shown_rows(category);
             let from = rows.iter().position(|row| row.id == anchor)?;
             let to = rows.iter().position(|row| &row.id == id)?;
@@ -1966,7 +1884,8 @@ impl SidebarView {
             .categories
             .iter()
             .filter(|category| {
-                rows.iter().all(|row| category.kind.takes(&row.kind))
+                rows.iter()
+                    .all(|row| category.kind.takes(row.kind.is_direct()))
                     && !rows
                         .iter()
                         .all(|row| category.rows.iter().any(|other| other.id == row.id))
@@ -2040,16 +1959,12 @@ impl SidebarView {
         self.model_changed();
         // Every message moves its channel's last activity and count of
         // unread ones, which show only when the user asks for them.
-        let (times, counts) =
-            crate::settings::SettingsStore::try_global(cx).map_or((true, true), |store| {
-                let settings = store.read(cx).get();
-                (settings.sidebar_times, settings.sidebar_unread_counts)
-            });
+        let settings = crate::settings::get(cx);
         for (old, new) in old.rows_mut().zip(self.model.rows()) {
-            if !times {
+            if !settings.sidebar_times {
                 old.active_at = new.active_at;
             }
-            if !counts {
+            if !settings.sidebar_unread_counts {
                 old.unread_count = new.unread_count;
             }
         }
@@ -2064,12 +1979,11 @@ impl SidebarView {
     /// Selects `id` and clears its unread mark, as viewing a channel does;
     /// sync confirms the view with the server.
     pub fn select(&mut self, id: Option<SharedString>, cx: &mut Context<Self>) {
-        if let Some(row) = id.as_ref().and_then(|id| self.model.row_mut(id)) {
-            row.clear();
+        if let Some(id) = &id {
+            self.model.change_rows(id, ChannelRow::clear);
         }
         self.model.selected = id;
-        self.model_changed();
-        cx.notify();
+        self.changed(cx);
     }
 
     /// Marks `id` as the one shown, leaving its unread mark: split view's
@@ -2077,23 +1991,15 @@ impl SidebarView {
     pub fn highlight(&mut self, id: Option<SharedString>, cx: &mut Context<Self>) {
         if self.model.selected != id {
             self.model.selected = id;
-            self.model_changed();
-            cx.notify();
+            self.changed(cx);
         }
     }
 
     /// Marks one row unread, as U on a selected post does.
     pub fn mark_unread(&mut self, id: &str, cx: &mut Context<Self>) {
-        if let Some(row) = self.model.row_mut(id) {
-            row.unread = true;
-            self.model_changed();
-            cx.notify();
+        if self.model.change_rows(id, |row| row.unread = true) {
+            self.changed(cx);
         }
-    }
-
-    /// Whether the sidebar on screen lists the channel.
-    pub fn has_row(&self, id: &str) -> bool {
-        self.model.row(id).is_some()
     }
 
     /// Whether `id` shows unread messages or mentions.
@@ -2118,15 +2024,9 @@ impl SidebarView {
         choices
     }
 
-    /// The channels Mark all read clears.
-    pub fn unread_ids(&self) -> Vec<SharedString> {
-        self.model.unread_ids()
-    }
-
     pub fn mark_all_read(&mut self, cx: &mut Context<Self>) {
         self.model.mark_all_read();
-        self.model_changed();
-        cx.notify();
+        self.changed(cx);
     }
 
     /// See [`SidebarModel::unread_without_mentions`].
@@ -2136,8 +2036,7 @@ impl SidebarView {
 
     pub fn mark_many_read(&mut self, ids: &[SharedString], cx: &mut Context<Self>) {
         self.model.mark_read(ids);
-        self.model_changed();
-        cx.notify();
+        self.changed(cx);
     }
 
     fn toggle_category(&mut self, id: &SharedString, cx: &mut Context<Self>) {
@@ -2150,8 +2049,7 @@ impl SidebarView {
             .find(|c| &c.id == id && c.kind != CategoryKind::Unreads)
         {
             category.collapsed = !category.collapsed;
-            self.model_changed();
-            cx.notify();
+            self.changed(cx);
         }
     }
 
@@ -2168,26 +2066,7 @@ impl SidebarView {
                 category.collapsed = collapse;
             }
         }
-        self.model_changed();
-        cx.notify();
-    }
-
-    /// The team name without a switcher, as in a test's sidebar.
-    fn plain_team_button(&self, theme: &UiTheme) -> Button {
-        let theme = theme.clone();
-        Button::new("sidebar.team")
-            .variant(ButtonVariant::Sidebar)
-            .size(ButtonSize::Sm)
-            .aria_label(t!("sidebar-team-menu"))
-            .px(theme.space(2.))
-            .text(style::TITLE, theme.colors.sidebar_foreground, &theme)
-            .child(self.team_name.clone())
-            .child(glyph(
-                LucideIcon::ChevronDown,
-                metrics::ICON_SMALL,
-                theme.colors.sidebar_muted_foreground(),
-                &theme,
-            ))
+        self.changed(cx);
     }
 
     /// The server button (docs/specs/sidebar-places-and-switching.md §6),
@@ -2198,15 +2077,14 @@ impl SidebarView {
         let (server, tabs) = match &self.switcher {
             Some(switcher) => {
                 let name = self.team_name.clone();
-                let entity = switcher.clone();
                 switcher.update(cx, |model, cx| {
                     (
                         model.header_button(name, false, cx),
-                        model.team_tabs(&entity, width - 16., cx),
+                        model.team_tabs(width - 16., cx),
                     )
                 })
             }
-            None => (self.plain_team_button(&theme).into_any_element(), None),
+            None => (div().into_any_element(), None),
         };
         let loading = self.model.loading;
         let button_theme = theme.clone();
@@ -2239,11 +2117,7 @@ impl SidebarView {
                             .flex()
                             .child(server),
                     )
-                    .child(style::tipped(
-                        "sidebar.compose.tip",
-                        t!("sidebar-new-label"),
-                        compose,
-                    )),
+                    .child(style::tipped(t!("sidebar-new-label"), compose)),
             )
             .children(tabs.map(|tabs| {
                 crate::chrome::exclude_from_drag(div())
@@ -2368,46 +2242,23 @@ impl SidebarView {
             .pb(theme.space(2.))
             .child(
                 style::tipped(
-                    "sidebar.jump.tip",
                     crate::actions::tooltip_text(&t!("sidebar-jump-tip"), "Quick switcher"),
                     jump.w_full(),
                 )
                 .fill_w(),
             )
-            .child(style::tipped("sidebar.filter.tip", filter_tip, filter))
-    }
-
-    /// A 28px icon button of the sidebar that runs `action`.
-    fn icon_button(
-        id: &'static str,
-        label: SharedString,
-        icon: LucideIcon,
-        action: impl gpui_kit::Action,
-        theme: &UiTheme,
-    ) -> Button {
-        Button::new(id)
-            .variant(ButtonVariant::Sidebar)
-            .size(ButtonSize::IconSm)
-            .w(scaled(theme, 28.))
-            .h(scaled(theme, 28.))
-            .aria_label(label)
-            .on_click(move |_, window, cx| window.dispatch_action(action.boxed_clone(), cx))
-            .child(glyph(
-                icon,
-                metrics::ICON,
-                theme.colors.sidebar_muted_foreground(),
-                theme,
-            ))
+            .child(style::tipped(filter_tip, filter))
     }
 
     /// The drawer's top row: room for the window controls, then Close.
     fn drawer_top(&self, window: &mut Window, cx: &mut Context<Self>) -> gpui_kit::AnyElement {
         let theme = UiTheme::read(cx).clone();
-        let close = Self::icon_button(
+        let close = crate::chrome::icon_button(
             "sidebar.drawer-close",
             t!("sidebar-close-drawer"),
             LucideIcon::X,
-            crate::actions::ToggleSidebar,
+            Box::new(crate::actions::ToggleSidebar),
+            false,
             &theme,
         );
         crate::ui::title_bar::window_drag_area(
@@ -2420,11 +2271,10 @@ impl SidebarView {
                 .pr(theme.space(2.))
                 .border_b(style::hairline())
                 .border_color(theme.colors.sidebar_border)
-                .child(crate::chrome::exclude_from_drag(div()).child(style::tipped(
-                    "sidebar.drawer-close.tip",
-                    t!("sidebar-close-drawer"),
-                    close,
-                ))),
+                .child(
+                    crate::chrome::exclude_from_drag(div())
+                        .child(style::tipped(t!("sidebar-close-drawer"), close)),
+                ),
             window,
             cx,
         )
@@ -2436,11 +2286,12 @@ impl SidebarView {
     /// Help live in the account menu.
     fn footer(&self, cx: &mut Context<Self>) -> impl IntoElement + use<> {
         let theme = UiTheme::read(cx).clone();
-        let settings = Self::icon_button(
+        let settings = crate::chrome::icon_button(
             "sidebar.settings",
             t!("sidebar-settings"),
             LucideIcon::SlidersHorizontal,
-            crate::actions::OpenSettings,
+            Box::new(crate::actions::OpenSettings),
+            false,
             &theme,
         );
         style::row(&theme, 0.5)
@@ -2452,7 +2303,6 @@ impl SidebarView {
             .border_color(theme.colors.sidebar_border)
             .child(div().fill_w().flex().children(self.account.clone()))
             .child(style::tipped(
-                "sidebar.settings.tip",
                 crate::actions::tooltip_text(&t!("sidebar-settings"), "Settings"),
                 settings,
             ))
@@ -2712,16 +2562,14 @@ impl SidebarView {
                 ),
             )
             .child(
-                Button::new("sidebar.peek.open")
-                    .variant(ButtonVariant::Default)
-                    .size(ButtonSize::Sm)
-                    .label(t!("sidebar-peek-open"))
-                    .on_click(cx.listener(move |this, _, window, cx| {
+                primary_sm("sidebar.peek.open", t!("sidebar-peek-open")).on_click(cx.listener(
+                    move |this, _, window, cx| {
                         this.model.selected = Some(open.clone());
                         cx.emit(SidebarEvent::Select(open.clone()));
                         window.dispatch_action(Box::new(crate::actions::FocusComposer), cx);
                         cx.notify();
-                    })),
+                    },
+                )),
             );
         crate::ui::preview_card::preview_card_popup(element_id("sidebar.peek.card", &row.id), cx)
             .w(scaled(&theme, 300.))
@@ -2736,23 +2584,39 @@ impl SidebarView {
             .into_any_element()
     }
 
-    /// `drawn`, which records where it painted in the tree's content space
-    /// when `row` is unread.
-    fn track_unread(&self, row: &ChannelRow, drawn: impl IntoElement) -> gpui_kit::AnyElement {
-        if !row.unread || row.muted {
-            return drawn.into_any_element();
+    /// A category's `header`, which records where the unread ones among the
+    /// `rows` right under it are in the tree's content space. Only rows in
+    /// view are drawn, so the places follow from the header's and the rows'
+    /// one `height`.
+    fn track_unread(
+        &self,
+        rows: &DrawnRows,
+        header: impl IntoElement,
+        height: gpui_kit::Pixels,
+    ) -> gpui_kit::AnyElement {
+        if rows.unread.borrow().is_empty() {
+            return header.into_any_element();
         }
+        let height = f32::from(height);
         let (painted, scroll) = (self.painted.clone(), self.scroll.clone());
+        let unread = rows.unread.clone();
         div()
             .w_full()
             .on_prepaint(move |bounds, _, _| {
                 let origin = f32::from(scroll.bounds().top()) + f32::from(scroll.offset().y);
-                painted.borrow_mut().push(PaintedRow {
-                    top: f32::from(bounds.top()) - origin,
-                    bottom: f32::from(bounds.bottom()) - origin,
-                });
+                let first = f32::from(bounds.bottom()) - origin;
+                // Taken, so the copy of a header that is dragged adds none.
+                painted
+                    .borrow_mut()
+                    .extend(unread.take().into_iter().map(|index| {
+                        let top = first + index as f32 * height;
+                        PaintedRow {
+                            top,
+                            bottom: top + height,
+                        }
+                    }));
             })
-            .child(drawn)
+            .child(header)
             .into_any_element()
     }
 
@@ -2816,12 +2680,12 @@ impl SidebarView {
         MenuItem::submenu("sidebar.row.tag", t!("sidebar-tag"), items).icon(LucideIcon::Tag)
     }
 
-    fn draft_icon(theme: &UiTheme) -> impl IntoElement + use<> {
+    fn slot_icon(icon: LucideIcon, theme: &UiTheme) -> impl IntoElement + use<> {
         div()
             .size(scaled(theme, metrics::ROW_SLOT))
             .centered()
             .child(glyph(
-                LucideIcon::Pencil,
+                icon,
                 metrics::ICON,
                 theme.colors.sidebar_muted_foreground(),
                 theme,
@@ -2935,7 +2799,7 @@ impl SidebarView {
             .icon(if self.model.drafted.contains(&row.id) && !selected {
                 // An unsent draft takes the icon's place, as in Mattermost
                 // (#114).
-                Self::draft_icon(&theme).into_any_element()
+                Self::slot_icon(LucideIcon::Pencil, &theme).into_any_element()
             } else {
                 let surface = if selected {
                     palette.sidebar_selected
@@ -3015,8 +2879,7 @@ impl SidebarView {
                 )
                 .label_suffix_tooltip(tooltip)
                 .label_suffix_tooltip_view(move |_, cx| {
-                    let glyph =
-                        crate::emoji::glyph(&name).unwrap_or_else(|| format!(":{name}:").into());
+                    let glyph = crate::emoji::glyph_or_code(&name);
                     let image = crate::emoji::custom_source(&name, cx);
                     crate::ui::message::emoji_tooltip(glyph, image, text.clone(), hint.clone(), cx)
                 });
@@ -3186,7 +3049,7 @@ impl SidebarView {
         let theme = UiTheme::read(cx).clone();
         let entry = |id: &'static str,
                      label: SharedString,
-                     glyph: LucideIcon,
+                     icon: LucideIcon,
                      count: EntryCount,
                      selected: bool,
                      opens: SidebarEvent,
@@ -3195,17 +3058,7 @@ impl SidebarView {
             let mut item = SidebarItem::new(id, label)
                 .size(SidebarItemSize::Small)
                 .selected(selected)
-                .icon(
-                    div()
-                        .size(scaled(&theme, metrics::ROW_SLOT))
-                        .centered()
-                        .child(crate::style::glyph(
-                            glyph,
-                            metrics::ICON,
-                            theme.colors.sidebar_muted_foreground(),
-                            &theme,
-                        )),
-                )
+                .icon(Self::slot_icon(icon, &theme))
                 .type_style(if strong { style::UI_STRONG } else { style::UI }, &theme);
             if selected {
                 item = item.bg(Palette::read(cx).sidebar_selected);
@@ -3237,7 +3090,8 @@ impl SidebarView {
                         _ => t!("threads-unread-count", count = self.model.unread_threads),
                     };
                     item.trailing(
-                        style::tipped("sidebar.threads.count", label.clone(), chip)
+                        style::tipped(label.clone(), chip)
+                            .id("sidebar.threads.count")
                             .role(gpui_kit::Role::Status)
                             .aria_label(label),
                     )
@@ -3481,10 +3335,36 @@ impl SidebarView {
         rows
     }
 
+    /// `category`'s [`Self::shown_rows`], as the list draws them.
+    fn drawn_rows(&self, category: &Category) -> DrawnRows {
+        let shown = self.shown_rows(category);
+        let open = self.model.selected.as_ref();
+        DrawnRows {
+            open: shown.iter().position(|row| Some(&row.id) == open),
+            unread: std::rc::Rc::new(std::cell::RefCell::new(
+                shown
+                    .iter()
+                    .enumerate()
+                    .filter(|(_, row)| row.unread && !row.muted)
+                    .map(|(index, _)| index)
+                    .collect(),
+            )),
+            rows: shown
+                .into_iter()
+                .map(|row| DrawnRow {
+                    index: category.rows.element_offset(row).unwrap_or_default(),
+                    id: row.id.clone(),
+                    name: row.name.clone(),
+                })
+                .collect(),
+        }
+    }
+
     /// The categories as one list whose rows and headers drag, or move
     /// with Alt+Shift+Up and Down (#121).
-    fn sortable(&self, cx: &mut Context<Self>) -> Sortable {
+    fn sortable(&self, window: &Window, cx: &mut Context<Self>) -> Sortable {
         let view = cx.entity();
+        let height = row_height(UiTheme::read(cx), window);
         // An empty Favorites is not drawn, as in Mattermost; the drag
         // handlers get model indices back through `drawn`.
         let drawn: std::rc::Rc<[usize]> = self.model.drawn_categories().collect();
@@ -3492,6 +3372,8 @@ impl SidebarView {
             .iter()
             .filter_map(|&index| self.model.categories.get(index).map(|cat| (index, cat)))
             .map(|(cat_ix, category)| {
+                let list = self.drawn_rows(category);
+                let (rows, open) = (list.rows.clone(), list.open);
                 let header = {
                     let view = view.clone();
                     move |window: &mut Window, cx: &mut App| {
@@ -3499,38 +3381,35 @@ impl SidebarView {
                             let Some(category) = this.model.categories.get(cat_ix) else {
                                 return div().into_any_element();
                             };
-                            this.category_header(category, window, cx)
-                                .into_any_element()
+                            let header = this.category_header(category, window, cx);
+                            this.track_unread(&list, header, height)
                         })
                     }
                 };
+                let view = view.clone();
                 SortableGroup::new(
                     element_id("sidebar.group", &category.id),
                     category.name.clone(),
                 )
                 .header(header)
-                .rows(self.shown_rows(category).into_iter().map(|row| {
-                    let (view, row_id) = (view.clone(), row.id.clone());
+                .rows_in_view(rows.len(), height, open, move |index, _| {
+                    let row = rows[index].clone();
+                    let view = view.clone();
                     SortableRow::new(
                         element_id("sidebar.drag", &row.id),
                         row.name.clone(),
                         move |_: &mut Window, cx: &mut App| {
                             view.update(cx, |this, cx| {
-                                let Some(row) = this
-                                    .model
-                                    .categories
-                                    .get(cat_ix)
-                                    .and_then(|cat| cat.rows.iter().find(|r| r.id == row_id))
-                                else {
-                                    return div().into_any_element();
-                                };
+                                let category = this.model.categories.get(cat_ix);
+                                let row = category.and_then(|cat| cat.row(row.index, &row.id));
                                 // The 1px under each row keeps the static list's spacing.
-                                let drawn = div().pb(px(1.)).child(this.peekable(row, cx));
-                                this.track_unread(row, drawn)
+                                div()
+                                    .pb(px(1.))
+                                    .children(row.map(|row| this.peekable(row, cx)))
                             })
                         },
                     )
-                }))
+                })
             });
         let (rows, groups_moved) = (view.downgrade(), view.downgrade());
         let (rows_drawn, groups_drawn) = (drawn.clone(), drawn.clone());
@@ -3580,7 +3459,9 @@ impl SidebarView {
         else {
             return;
         };
-        if from.kind == CategoryKind::Unreads || (from.id != to.id && !to.kind.takes(&row.kind)) {
+        if from.kind == CategoryKind::Unreads
+            || (from.id != to.id && !to.kind.takes(row.kind.is_direct()))
+        {
             return;
         }
         let full: Vec<SharedString> = to
@@ -3596,8 +3477,14 @@ impl SidebarView {
             .map(|other| other.id.clone())
             .collect();
         let index = placed_index(&full, &shown, movement.to.index);
+        let source_id = from.id.to_string();
         let category_id = to.id.clone();
-        self.model.remove(&row.id);
+        // The dragged row leaves, and the one its new category may have.
+        for group in [movement.from.group, movement.to.group] {
+            self.model.categories[group]
+                .rows
+                .retain(|other| other.id != row.id);
+        }
         let channel_id = row.id.clone();
         if let Some(category) = self.model.categories.get_mut(movement.to.group) {
             let index = index.min(category.rows.len());
@@ -3605,6 +3492,7 @@ impl SidebarView {
         }
         self.model_changed();
         cx.emit(SidebarEvent::Sync(Command::PlaceChannel {
+            source_id,
             channel_id: channel_id.to_string(),
             category_id: category_id.to_string(),
             index,
@@ -3612,7 +3500,20 @@ impl SidebarView {
         cx.notify();
     }
 
-    /// Applies a dragged or Alt+Shift-moved category header.
+    /// Moves category `id` past the next one drawn above or below it.
+    fn step_category(&mut self, id: &SharedString, up: bool, cx: &mut Context<Self>) {
+        let categories = &self.model.categories;
+        let drawn: Vec<usize> = self.model.drawn_categories().collect();
+        let Some(at) = drawn.iter().position(|&index| &categories[index].id == id) else {
+            return;
+        };
+        let to = if up { at.checked_sub(1) } else { Some(at + 1) };
+        if let Some(&to) = to.and_then(|to| drawn.get(to)) {
+            self.place_category(drawn[at], to, cx);
+        }
+    }
+
+    /// Applies a dragged, Alt+Shift-moved or stepped category header.
     fn place_category(&mut self, from: usize, to: usize, cx: &mut Context<Self>) {
         if from >= self.model.categories.len() {
             return;
@@ -3635,6 +3536,32 @@ impl SidebarView {
         }));
         cx.notify();
     }
+}
+
+/// A category's rows for one frame; only those in view are built.
+struct DrawnRows {
+    rows: std::rc::Rc<[DrawnRow]>,
+    /// The open channel's row, drawn also out of view: Tab goes to it.
+    open: Option<usize>,
+    /// The unread rows the pills count.
+    unread: std::rc::Rc<std::cell::RefCell<Vec<usize>>>,
+}
+
+/// One of a category's rows.
+#[derive(Clone)]
+struct DrawnRow {
+    /// Its place among all of the category's rows.
+    index: usize,
+    id: SharedString,
+    name: SharedString,
+}
+
+/// A channel row's height with the 1px under it, each in whole device pixels
+/// as layout rounds them.
+fn row_height(theme: &UiTheme, window: &Window) -> gpui_kit::Pixels {
+    let scale = window.scale_factor();
+    let round = |height: gpui_kit::Pixels| px((f32::from(height) * scale).round() / scale);
+    round(theme.space(7.)) + round(px(1.))
 }
 
 /// Asks for the newest messages of the channel `id`, for its peek card.
@@ -3729,31 +3656,56 @@ impl Render for SidebarView {
         }
         if self.unreads_only {
             sidebar = sidebar.child(self.filter_chip(cx));
+            let height = row_height(&theme, window);
             // The filtered list leaves rows out, so it does not reorder.
-            for category in &self.shown().categories {
+            let open = self.model.selected.as_ref();
+            for (cat_ix, category) in self.filtered().categories.iter().enumerate() {
+                // Every row in it is hidden, so its heading goes too.
+                let hidden = |row: &ChannelRow| open != Some(&row.id) && self.out_of_sight(row);
+                if category.rows.iter().all(hidden) {
+                    continue;
+                }
+                let list = self.drawn_rows(category);
                 let header = self.category_header(category, window, cx);
-                let rows: Vec<_> = self
-                    .shown_rows(category)
-                    .into_iter()
-                    .map(|row| self.track_unread(row, self.peekable(row, cx)))
-                    .collect();
+                let header = self.track_unread(&list, header, height);
+                let (rows, ids) = (list.rows.clone(), list.rows);
+                let view = cx.entity();
                 sidebar = sidebar.child(
                     v_flex()
-                        .pb(theme.space(3.))
+                        // The last row has its own 1px under it.
+                        .pb(theme.space(3.) - px(1.))
                         .child(header)
-                        .child(v_flex().gap(px(1.)).children(rows)),
+                        .child(
+                            RowsInView::new(
+                                element_id("sidebar.unreads", &category.id),
+                                rows.len(),
+                                height,
+                                move |index, _| element_id("sidebar.channel", &ids[index].id),
+                                move |index, _, cx| {
+                                    view.update(cx, |this, cx| {
+                                        let row = &rows[index];
+                                        let shown = this.filtered();
+                                        let category = shown.categories.get(cat_ix);
+                                        let row =
+                                            category.and_then(|cat| cat.row(row.index, &row.id));
+                                        div().children(row.map(|row| this.peekable(row, cx)))
+                                    })
+                                },
+                            )
+                            .keep(list.open),
+                        ),
                 );
             }
         } else {
             sidebar = sidebar.child(
                 div()
                     .key_context(crate::actions::SIDEBAR_SORTABLE)
-                    .child(self.sortable(cx)),
+                    .child(self.sortable(window, cx)),
             );
         }
         // Under the filter with nothing to read, only the open channel is
         // left; say so rather than look broken.
-        if self.unreads_only && self.model.caught_up() {
+        if self.unreads_only && self.shown().caught_up() {
             sidebar = sidebar.child(div().pt(theme.space(4.)).child(style::empty_state(
                 LucideIcon::CircleCheck,
                 t!("sidebar-caught-up"),
@@ -3833,13 +3785,18 @@ fn shown_rows<'a>(
                 || ((row.unread || row.mentions > 0) && !collapse_unreads)
                 || selected == Some(&row.id)
         })
-        .filter(|row| {
-            !hidden.contains(row.id.as_ref())
-                || row.mentions > 0
-                || selected == Some(&row.id)
-                || (row.unread && until_new.contains(row.id.as_ref()))
-        })
+        .filter(|row| selected == Some(&row.id) || !is_hidden(row, hidden, until_new))
         .collect()
+}
+
+/// Whether the user hid `row` (#1676), and nothing in it brings it back.
+fn is_hidden(
+    row: &ChannelRow,
+    hidden: &std::collections::HashSet<String>,
+    until_new: &std::collections::HashSet<String>,
+) -> bool {
+    let id = row.id.as_ref();
+    hidden.contains(id) && row.mentions == 0 && !(row.unread && until_new.contains(id))
 }
 
 /// The category a user filed `channel_id` in by hand, a custom one or
@@ -4000,6 +3957,444 @@ mod tests {
             "at the end"
         );
         assert_eq!(list(cx), floating, "the buttons take no room");
+    }
+
+    /// Rows out of view are not drawn, so the pills' places for them come
+    /// from the row height: they are where the rows show once scrolled to.
+    #[gpui_kit::test]
+    fn unread_rows_are_placed_where_they_draw(cx: &mut gpui_kit::TestAppContext) {
+        use gpui_kit::test::TestQueryExt as _;
+        cx.update(|cx| {
+            crate::ui::theme::init(cx);
+            crate::settings::SettingsStore::init(None, cx);
+        });
+        let rows = |range: std::ops::Range<usize>| -> Vec<ChannelRow> {
+            range
+                .map(|ix| {
+                    let row =
+                        ChannelRow::new(format!("c{ix}"), format!("Row {ix}"), ChannelKind::Public);
+                    if ix % 4 == 1 { row.unread() } else { row }
+                })
+                .collect()
+        };
+        let model = SidebarModel {
+            selected: Some("c1".into()),
+            categories: vec![
+                Category::new("one", "One", rows(0..30)),
+                Category::new("two", "Two", rows(30..400)),
+            ],
+            ..Default::default()
+        };
+        let (view, cx) = cx.add_window_view(|_, cx| SidebarView::new("Matty", model, cx));
+        cx.simulate_resize(gpui_kit::size(px(260.), px(700.)));
+        for (zoom, unreads_only) in [(1., false), (1.1, false), (1.37, true)] {
+            cx.update(|_, cx| {
+                let mut theme = UiTheme::read(cx).clone();
+                theme.spacing.unit = px(4. * zoom);
+                theme.text_scale = zoom;
+                UiTheme::set(cx, theme);
+            });
+            view.update(cx, |view, cx| view.set_unreads_only(unreads_only, cx));
+            for (index, row) in [(0, 1), (7, 29), (8, 33), (99, 397)] {
+                let place = view.read_with(cx, |view, _| view.painted.borrow().get(index).cloned());
+                let top = place.map_or(0., |place| place.top - 100.);
+                view.update(cx, |view, cx| {
+                    view.scroll
+                        .set_offset(gpui_kit::point(px(0.), px(-top.max(0.))));
+                    cx.notify();
+                });
+                for _ in 0..3 {
+                    cx.run_until_parked();
+                    cx.update(|window, cx| window.draw(cx).clear(cx));
+                }
+                let label = format!("Row {row}");
+                let drawn = cx.update(|window, _| {
+                    let rows = window.find_all_by_role(gpui_kit::Role::Button);
+                    let row = rows.iter().find(|row| {
+                        row.label()
+                            .is_some_and(|name| name.split(',').next() == Some(&label))
+                    });
+                    row.map(|row| row.bounds())
+                });
+                let drawn = drawn.unwrap_or_else(|| panic!("{label} is drawn at {zoom}"));
+                view.read_with(cx, |view, _| {
+                    let place = &view.painted.borrow()[index];
+                    let origin = view.scroll.bounds().top() + view.scroll.offset().y;
+                    let top = f32::from(drawn.top() - origin);
+                    assert!(
+                        (place.top - top).abs() < 0.01,
+                        "{label} at {zoom}: {place:?}, {top}"
+                    );
+                    let bottom = f32::from(drawn.bottom() - origin) + 1.;
+                    assert!(
+                        (place.bottom - bottom).abs() < 0.01,
+                        "{label} at {zoom}: {bottom}"
+                    );
+                });
+            }
+        }
+    }
+
+    /// The same numbers for the same seed (xorshift).
+    struct Random(u64);
+
+    impl Random {
+        fn below(&mut self, end: usize) -> usize {
+            self.0 ^= self.0 << 13;
+            self.0 ^= self.0 >> 7;
+            self.0 ^= self.0 << 17;
+            (self.0 % end.max(1) as u64) as usize
+        }
+
+        fn one_in(&mut self, times: usize) -> bool {
+            self.below(times) == 0
+        }
+
+        /// A row of the model, as its category and its place in it.
+        fn row(&mut self, model: &SidebarModel) -> Option<(usize, usize)> {
+            let category = self.below(model.categories.len());
+            let rows = model.categories[category].rows.len();
+            (rows > 0).then(|| (category, self.below(rows)))
+        }
+    }
+
+    /// What a person can tell of the sidebar: the rows in view and where
+    /// they are, the one with the keyboard, how far it is scrolled, the open
+    /// channel, and the channels in order.
+    #[derive(Debug, PartialEq)]
+    struct Seen {
+        rows: Vec<(String, [i32; 4])>,
+        focused: Vec<String>,
+        scroll: i32,
+        unread: [Option<usize>; 2],
+        selected: Option<SharedString>,
+        order: Vec<Vec<SharedString>>,
+    }
+
+    fn seen(view: &Entity<SidebarView>, cx: &mut gpui_kit::VisualTestContext) -> Seen {
+        use gpui_kit::test::TestQueryExt as _;
+        cx.run_until_parked();
+        cx.update(|window, cx| window.draw(cx).clear(cx));
+        let viewport = view.read_with(cx, |view, _| view.scroll.bounds());
+        let (rows, focused) = cx.update(|window, _| {
+            let buttons = window.find_all_by_role(gpui_kit::Role::Button);
+            let name = |label: Option<&str>| label.unwrap_or_default().to_owned();
+            let focused = buttons
+                .iter()
+                .filter(|button| button.focused() == Some(true));
+            let focused = focused.map(|button| name(button.label())).collect();
+            let shown = buttons.iter().filter(|button| {
+                let bounds = button.bounds();
+                bounds.intersects(&viewport) && bounds.size.height > px(0.)
+            });
+            let place = |bounds: gpui_kit::Bounds<gpui_kit::Pixels>| {
+                [
+                    bounds.left(),
+                    bounds.top(),
+                    bounds.size.width,
+                    bounds.size.height,
+                ]
+                .map(|side| (f32::from(side) * 10.).round() as i32)
+            };
+            let mut rows: Vec<_> = shown
+                .map(|button| (name(button.label()), place(button.bounds())))
+                .collect();
+            rows.sort_by_key(|(_, [left, top, ..])| (*top, *left));
+            (rows, focused)
+        });
+        view.read_with(cx, |view, _| Seen {
+            rows,
+            focused,
+            scroll: (f32::from(view.scroll.offset().y) * 10.).round() as i32,
+            unread: {
+                let (above, below) = view.pills.get();
+                [above, below].map(|pill| pill.map(|pill| pill.count))
+            },
+            selected: view.model.selected.clone(),
+            order: view
+                .model
+                .categories
+                .iter()
+                .map(|category| category.rows.iter().map(|row| row.id.clone()).collect())
+                .collect(),
+        })
+    }
+
+    /// Only the rows in view are built, except for a screen reader, which
+    /// gets them all. Whatever a person does, with the pointer, the wheel or
+    /// the keyboard, and whatever arrives meanwhile, both show and do the same.
+    #[gpui_kit::test]
+    fn rows_left_out_change_nothing_a_person_can_tell(cx: &mut gpui_kit::TestAppContext) {
+        use gpui_kit::{Modifiers, MouseButton, point};
+        cx.update(|cx| {
+            crate::ui::theme::init(cx);
+            crate::settings::SettingsStore::init(None, cx);
+            crate::actions::bind(cx);
+        });
+        for seed in [5_u64, 7] {
+            let mut random = Random(seed.wrapping_mul(0x9E37_79B9_7F4A_7C15));
+            let mut made = 0;
+            let mut row = |random: &mut Random| {
+                made += 1;
+                let mut row = ChannelRow::new(
+                    format!("c{made}"),
+                    format!("Row {made}"),
+                    ChannelKind::Public,
+                );
+                row.unread = random.one_in(6);
+                row.muted = random.one_in(9);
+                row
+            };
+            let categories = (0..2 + random.below(4)).map(|index| {
+                let count = match random.below(4) {
+                    0 => random.below(4),
+                    _ => 10 + random.below(10),
+                };
+                let rows = (0..count).map(|_| row(&mut random)).collect();
+                let mut category =
+                    Category::new(format!("g{index}"), format!("Group {index}"), rows);
+                category.kind = CategoryKind::Custom;
+                category
+            });
+            let mut model = SidebarModel {
+                categories: categories.collect(),
+                ..Default::default()
+            };
+            model.selected = random
+                .row(&model)
+                .map(|(category, row)| model.categories[category].rows[row].id.clone());
+            let mut sides: Vec<_> = [false, true]
+                .into_iter()
+                .map(|all| {
+                    let model = model.clone();
+                    let window = cx.add_window(|_, cx| SidebarView::new("Matty", model, cx));
+                    let view = window.root(cx).unwrap();
+                    let mut cx = gpui_kit::VisualTestContext::from_window(window.into(), cx);
+                    cx.simulate_resize(gpui_kit::size(px(260.), px(500.)));
+                    if all {
+                        cx.simulate_accessibility_activation();
+                    }
+                    (view, cx)
+                })
+                .collect();
+            let mut log = Vec::new();
+            for step in 0..15 {
+                let [now, all] = [0, 1].map(|side| {
+                    let (view, cx) = &mut sides[side];
+                    seen(view, cx)
+                });
+                assert_eq!(now, all, "seed {seed}, before step {step}: {log:#?}");
+                let model = sides[0].0.read_with(cx, |view, _| view.model.clone());
+                let channels: Vec<_> = now
+                    .rows
+                    .iter()
+                    .filter(|(name, _)| name.starts_with("Row "))
+                    .collect();
+                let place = |random: &mut Random| {
+                    let (_, [left, top, width, height]) =
+                        channels.get(random.below(channels.len()))?;
+                    let x = (*left as f32 + *width as f32 / 3.) / 10.;
+                    let y = (*top as f32 + *height as f32 * random.below(9) as f32 / 9.) / 10.;
+                    (y > 60. && y < 440.).then(|| point(px(x), px(y)))
+                };
+                let mut changed = model.clone();
+                match random.below(20) {
+                    0..7 => {
+                        let keys = [
+                            "tab",
+                            "shift-tab",
+                            "down",
+                            "down",
+                            "down",
+                            "up",
+                            "up",
+                            "home",
+                            "end",
+                            "pagedown",
+                            "pageup",
+                            "alt-shift-down",
+                            "alt-shift-up",
+                            "enter",
+                            "escape",
+                            "left",
+                            "right",
+                            "r",
+                        ];
+                        let key = keys[random.below(keys.len())];
+                        let mut times = 1 + random.below(6);
+                        if key.ends_with("tab") {
+                            // Out of the rows. Back in, it goes to the open
+                            // channel when the last row used is not drawn.
+                            let on_row = now.focused.iter().any(|name| name.starts_with("Row "));
+                            times = usize::from(on_row);
+                        }
+                        log.push(format!("{key} x{times}"));
+                        for (_, cx) in &mut sides {
+                            // Keys go to the active window only.
+                            cx.update(|window, _| window.activate_window());
+                            cx.run_until_parked();
+                            for _ in 0..times {
+                                cx.simulate_keystrokes(key);
+                            }
+                        }
+                    }
+                    7..10 => {
+                        let by = random.below(1600) as f32 - 800.;
+                        log.push(format!("wheel {by}"));
+                        for (_, cx) in &mut sides {
+                            cx.simulate_event(gpui_kit::ScrollEvent {
+                                position: point(px(100.), px(250.)),
+                                delta: gpui_kit::ScrollDelta::Pixels(point(px(0.), px(by))),
+                                ..Default::default()
+                            });
+                        }
+                    }
+                    10 => {
+                        let Some(at) = place(&mut random) else {
+                            continue;
+                        };
+                        log.push(format!("click {at:?}"));
+                        for (_, cx) in &mut sides {
+                            cx.simulate_click(at, Modifiers::none());
+                        }
+                    }
+                    11..13 => {
+                        // Dragged, over other rows and maybe with the wheel.
+                        let (Some(from), Some(to)) = (place(&mut random), place(&mut random))
+                        else {
+                            continue;
+                        };
+                        let wheel = random.one_in(2).then(|| random.below(1200) as f32 - 600.);
+                        log.push(format!("drag {from:?} to {to:?} wheel {wheel:?}"));
+                        for (_, cx) in &mut sides {
+                            let left = MouseButton::Left;
+                            cx.simulate_mouse_down(from, left, Modifiers::none());
+                            cx.simulate_mouse_move(
+                                from + point(px(0.), px(9.)),
+                                left,
+                                Modifiers::none(),
+                            );
+                            if let Some(by) = wheel {
+                                cx.simulate_event(gpui_kit::ScrollEvent {
+                                    position: to,
+                                    delta: gpui_kit::ScrollDelta::Pixels(point(px(0.), px(by))),
+                                    ..Default::default()
+                                });
+                                cx.run_until_parked();
+                            }
+                            for _ in 0..2 {
+                                cx.simulate_mouse_move(to, left, Modifiers::none());
+                                cx.run_until_parked();
+                            }
+                            cx.simulate_mouse_up(to, left, Modifiers::none());
+                        }
+                    }
+                    13 => {
+                        let Some((category, at)) = random.row(&model) else {
+                            continue;
+                        };
+                        let id = model.categories[category].rows[at].id.clone();
+                        log.push(format!("open {id}"));
+                        for (view, cx) in &mut sides {
+                            view.update(cx, |view, cx| view.select(Some(id.clone()), cx));
+                        }
+                    }
+                    14 => {
+                        let on = random.one_in(2);
+                        log.push(format!("unreads only {on}"));
+                        for (view, cx) in &mut sides {
+                            // From its button, which takes the keyboard.
+                            cx.update(|window, cx| window.blur(cx));
+                            view.update(cx, |view, cx| view.set_unreads_only(on, cx));
+                        }
+                    }
+                    15 => {
+                        let height = 300. + random.below(500) as f32;
+                        log.push(format!("height {height}"));
+                        for (_, cx) in &mut sides {
+                            cx.simulate_resize(gpui_kit::size(px(260.), px(height)));
+                        }
+                    }
+                    what => {
+                        let Some((category, at)) = random.row(&model) else {
+                            continue;
+                        };
+                        let to = random.below(changed.categories.len());
+                        match what {
+                            16 => {
+                                let row = &mut changed.categories[category].rows[at];
+                                row.unread = !row.unread;
+                                log.push(format!("unread {}", row.id));
+                            }
+                            17 => {
+                                // A post moves it up, or it changes category.
+                                let row = changed.categories[category].rows.remove(at);
+                                log.push(format!("{} moves to {to}", row.id));
+                                if to != category && now.focused == [row.name.as_ref()] {
+                                    // Out of view it would lose the keyboard.
+                                    for (_, cx) in &mut sides {
+                                        cx.update(|window, cx| window.blur(cx));
+                                    }
+                                }
+                                let rows = &mut changed.categories[to].rows;
+                                rows.insert(random.below(rows.len() + 1), row);
+                            }
+                            18 => {
+                                let gone = changed.categories[category].rows.remove(at);
+                                log.push(format!("{} goes", gone.id));
+                                let rows = &mut changed.categories[to].rows;
+                                rows.insert(random.below(rows.len() + 1), row(&mut random));
+                            }
+                            _ => {
+                                let category = &mut changed.categories[to];
+                                category.collapsed = !category.collapsed;
+                                log.push(format!("fold {}", category.id));
+                            }
+                        }
+                        for (view, cx) in &mut sides {
+                            let changed = changed.clone();
+                            view.update(cx, |view, cx| view.set_model(changed, cx));
+                        }
+                    }
+                }
+            }
+        }
+    }
+
+    /// The copy of a category's header that follows the pointer while it is
+    /// dragged has no rows under it, so its unread ones count once.
+    #[gpui_kit::test]
+    fn a_dragged_category_counts_its_unread_rows_once(cx: &mut gpui_kit::TestAppContext) {
+        use gpui_kit::{Modifiers, MouseButton, test::TestQueryExt as _};
+        cx.update(|cx| {
+            crate::ui::theme::init(cx);
+            crate::settings::SettingsStore::init(None, cx);
+        });
+        let unread = |id: &str| ChannelRow::new(id, id, ChannelKind::Public).unread();
+        let model = SidebarModel {
+            categories: vec![
+                Category::new("one", "One", vec![unread("a"), unread("b")]),
+                Category::new("two", "Two", vec![unread("c")]),
+            ],
+            ..Default::default()
+        };
+        let (view, cx) = cx.add_window_view(|_, cx| SidebarView::new("Matty", model, cx));
+        let draw = |cx: &mut gpui_kit::VisualTestContext| {
+            cx.run_until_parked();
+            cx.update(|window, cx| window.draw(cx).clear(cx));
+        };
+        draw(cx);
+        let header = cx.update(|window, _| window.find_by_label("One").bounds().center());
+        let left = MouseButton::Left;
+        cx.simulate_mouse_down(header, left, Modifiers::none());
+        for y in [10., 60.] {
+            let to = header + gpui_kit::point(px(0.), px(y));
+            cx.simulate_mouse_move(to, left, Modifiers::none());
+            view.update(cx, |_, cx| cx.notify());
+            draw(cx);
+        }
+        assert!(cx.update(|_, cx| cx.has_active_drag()));
+        view.read_with(cx, |view, _| assert_eq!(view.painted.borrow().len(), 3));
     }
 
     #[test]
@@ -4189,12 +4584,6 @@ mod tests {
             category
         }
         let mut model = SidebarModel {
-            loading: false,
-            selected: None,
-            unread_threads: 0,
-            thread_mentions: 0,
-            drafts: 0,
-            drafted: Default::default(),
             categories: vec![
                 // Ids as the server names them, per user and team.
                 kind(
@@ -4224,6 +4613,7 @@ mod tests {
                     CategoryKind::Direct,
                 ),
             ],
+            ..SidebarModel::default()
         };
         // An empty Favorites is not drawn, as in Mattermost.
         assert_eq!(model.drawn_categories().collect::<Vec<_>>(), [1, 2]);
@@ -4254,6 +4644,54 @@ mod tests {
     }
 
     #[test]
+    fn unfavoriting_a_channel_a_folder_holds_too_leaves_it_in_the_folder() {
+        fn kind(mut category: Category, kind: CategoryKind) -> Category {
+            category.kind = kind;
+            category
+        }
+        let mut model = SidebarModel {
+            loading: false,
+            selected: None,
+            unread_threads: 0,
+            thread_mentions: 0,
+            drafts: 0,
+            drafted: Default::default(),
+            categories: vec![
+                // The folder comes first, as the server may order it.
+                kind(
+                    Category::new(
+                        "mine_u_t",
+                        "Mine",
+                        vec![ChannelRow::new("a", "a", ChannelKind::Public)],
+                    ),
+                    CategoryKind::Custom,
+                ),
+                kind(
+                    Category::new(
+                        "favorites_u_t",
+                        "Favorites",
+                        vec![ChannelRow::new("a", "a", ChannelKind::Public)],
+                    ),
+                    CategoryKind::Favorites,
+                ),
+                Category::new("channels_u_t", "Channels", vec![]),
+            ],
+        };
+        assert!(model.is_favorite("a"));
+        model.set_favorite("a", false);
+        // Out of Favorites and in the folder alone: not in Channels too.
+        assert!(!model.is_favorite("a"));
+        assert_eq!(model.categories[0].rows.len(), 1);
+        assert!(model.categories[1].rows.is_empty());
+        assert!(model.categories[2].rows.is_empty());
+        // Favoriting it again takes it out of the folder.
+        model.set_favorite("a", true);
+        assert!(model.is_favorite("a"));
+        assert!(model.categories[0].rows.is_empty());
+        assert_eq!(model.categories[1].rows.len(), 1);
+    }
+
+    #[test]
     fn the_unreads_filter_keeps_unread_rows_and_the_open_channel() {
         // Muted c is left out; the open channel stays though it is read.
         // Mentioned e leads, in a group of its own.
@@ -4263,13 +4701,10 @@ mod tests {
             [vec!["e"], vec!["b"], vec!["d"]]
         );
         // Alt+Down walks the filtered rows: from b straight to e.
-        assert_eq!(
-            model("b").unreads().neighbor(Step::Next, false),
-            Some("e".into())
-        );
+        assert_eq!(model("b").unreads().neighbor(Step::Next), Some("e".into()));
         // A mention in muted c waits in a group of its own, last (#2168).
         let mut mentioned = model("a");
-        mentioned.row_mut("c").unwrap().mentions = 1;
+        mentioned.categories[1].rows[0].mentions = 1;
         let unreads = mentioned.unreads();
         assert_eq!(ids(&unreads), [vec!["e"], vec!["a", "b"], vec!["c"]]);
         assert_eq!(unreads.categories[2].id, MUTED_MENTIONS_ID);
@@ -4291,7 +4726,6 @@ mod tests {
         };
         assert_eq!(model.unread_ids(), ["b"]);
         assert_eq!(model.digest_ids(), ["b"]);
-        assert_eq!(model.unread_count(), 1);
         assert_eq!(
             model.unread_without_mentions(&Default::default()),
             Vec::<SharedString>::new()
@@ -4318,12 +4752,7 @@ mod tests {
 
     fn model(selected: &str) -> SidebarModel {
         SidebarModel {
-            loading: false,
             selected: Some(selected.into()),
-            unread_threads: 0,
-            thread_mentions: 0,
-            drafts: 0,
-            drafted: Default::default(),
             categories: vec![
                 Category::new(
                     "fav",
@@ -4345,34 +4774,17 @@ mod tests {
                     ],
                 ),
             ],
+            ..SidebarModel::default()
         }
     }
 
     #[test]
     fn neighbor_walks_across_categories_and_wraps() {
         let m = model("b");
-        assert_eq!(m.neighbor(Step::Next, false).as_deref(), Some("c"));
-        assert_eq!(m.neighbor(Step::Previous, false).as_deref(), Some("a"));
-        assert_eq!(model("e").neighbor(Step::Next, false).as_deref(), Some("a"));
-        assert_eq!(
-            model("a").neighbor(Step::Previous, false).as_deref(),
-            Some("e")
-        );
-    }
-
-    #[test]
-    fn unread_neighbor_skips_read_and_muted_rows() {
-        let m = model("a");
-        assert_eq!(m.neighbor(Step::Next, true).as_deref(), Some("b"));
-        assert_eq!(model("b").neighbor(Step::Next, true).as_deref(), Some("e"));
-        assert_eq!(
-            model("b").neighbor(Step::Previous, true).as_deref(),
-            Some("e")
-        );
-        let mut read = model("a");
-        read.mark_all_read();
-        assert_eq!(read.neighbor(Step::Next, true), None);
-        assert_eq!(read.neighbor(Step::Next, false).as_deref(), Some("b"));
+        assert_eq!(m.neighbor(Step::Next).as_deref(), Some("c"));
+        assert_eq!(m.neighbor(Step::Previous).as_deref(), Some("a"));
+        assert_eq!(model("e").neighbor(Step::Next).as_deref(), Some("a"));
+        assert_eq!(model("a").neighbor(Step::Previous).as_deref(), Some("e"));
     }
 
     #[test]
@@ -4414,44 +4826,280 @@ mod tests {
         assert_eq!(model.threads_count(), EntryCount::None);
     }
 
-    #[test]
-    fn mentions_imply_unread_and_set_model_keeps_collapse() {
-        let row = ChannelRow::new("a", "a", ChannelKind::Public).mentions(3);
-        assert!(row.unread);
-        let mut old = SidebarModel::default();
-        old.categories.push(Category {
-            collapsed: true,
-            ..Category::new("c", "C", vec![])
+    /// A new model from the server keeps the categories the user folded.
+    #[gpui_kit::test]
+    fn set_model_keeps_collapse(cx: &mut gpui_kit::TestAppContext) {
+        cx.update(|cx| {
+            crate::ui::theme::init(cx);
+            crate::settings::SettingsStore::init(None, cx);
         });
-        let mut next = SidebarModel::default();
-        next.categories.push(Category::new("c", "C", vec![row]));
-        // The same merge the view does.
-        for category in &mut next.categories {
-            if let Some(prev) = old.categories.iter().find(|c| c.id == category.id) {
-                category.collapsed = prev.collapsed;
-            }
-        }
-        assert!(next.categories[0].collapsed);
+        let model = |mentions: usize| {
+            let row = ChannelRow::new("a", "a", ChannelKind::Public).mentions(mentions);
+            let mut model = SidebarModel::default();
+            model.categories.push(Category::new("c", "C", vec![row]));
+            model
+        };
+        let mut folded = model(0);
+        folded.categories[0].collapsed = true;
+        let view = cx.new(|cx| SidebarView::new("Matty", folded, cx));
+        view.update(cx, |view, cx| {
+            assert!(view.set_model(model(3), cx), "a mention came");
+            assert_eq!(view.model.categories[0].rows[0].mentions, 3);
+            assert!(view.model.categories[0].collapsed);
+        });
     }
 
-    #[test]
-    fn categories_take_only_the_rows_mattermost_allows() {
-        let channel = ChannelKind::Public;
-        let direct = ChannelKind::Direct {
-            presence: Presence::Online,
+    fn shown_in_a_view(
+        model: SidebarModel,
+        cx: &mut gpui_kit::TestAppContext,
+    ) -> (Entity<SidebarView>, &mut gpui_kit::VisualTestContext) {
+        cx.update(|cx| {
+            crate::init_for_tests(cx);
+            cx.set_global(crate::user_notes::UserNotes::default());
+        });
+        let (view, cx) = cx.add_window_view(|_, cx| SidebarView::new("Matty", model, cx));
+        cx.simulate_resize(gpui_kit::size(px(260.), px(700.)));
+        (view, cx)
+    }
+
+    /// The user's own name for a channel shows in the filtered list too.
+    #[gpui_kit::test]
+    fn ones_own_name_for_a_channel_reaches_the_unreads_filter(cx: &mut gpui_kit::TestAppContext) {
+        let (view, cx) = shown_in_a_view(model("a"), cx);
+        view.update(cx, |view, cx| view.set_unreads_only(true, cx));
+        let key = crate::user_notes::alias_key("b");
+        cx.update(|_, cx| crate::user_notes::set(&key, "Launch", cx));
+        view.read_with(cx, |view, _| {
+            assert_eq!(view.shown().row("b").unwrap().name, "Launch");
+        });
+    }
+
+    /// The Unreads section is Matty's own, so its rows have no place to
+    /// move to within it.
+    #[gpui_kit::test]
+    fn rows_in_the_unreads_section_do_not_move_up_or_down(cx: &mut gpui_kit::TestAppContext) {
+        let mut model = model("a");
+        let (view, cx) = shown_in_a_view(model.clone(), cx);
+        let offered = |view: &Entity<SidebarView>, cx: &mut gpui_kit::VisualTestContext| {
+            view.update(cx, |view, cx| {
+                let commands = view.row_commands(&"d".into(), cx);
+                let up = t!("palette-row-up");
+                commands.iter().any(|one| one.label.contains(up.as_ref()))
+            })
         };
-        let group = ChannelKind::Group { members: 3 };
-        assert!(CategoryKind::Channels.takes(&channel));
-        assert!(!CategoryKind::Channels.takes(&direct));
-        assert!(CategoryKind::Direct.takes(&group));
-        assert!(!CategoryKind::Direct.takes(&ChannelKind::Private));
-        for any in [CategoryKind::Favorites, CategoryKind::Custom] {
-            assert!(any.takes(&channel) && any.takes(&direct));
+        assert!(offered(&view, cx));
+        model.categories[1].kind = CategoryKind::Unreads;
+        view.update(cx, |view, cx| view.set_model(model, cx));
+        assert!(!offered(&view, cx));
+    }
+
+    /// Shift and a click picks the rows between two in the filtered list,
+    /// not the read ones it leaves out.
+    #[gpui_kit::test]
+    fn a_picked_range_holds_only_rows_the_filter_shows(cx: &mut gpui_kit::TestAppContext) {
+        let row = |id: &str| ChannelRow::new(id.to_string(), id.to_string(), ChannelKind::Public);
+        let rows = vec![
+            row("a").unread(),
+            row("read"),
+            row("b").unread(),
+            row("c").unread(),
+        ];
+        let model = SidebarModel {
+            categories: vec![Category::new("ch", "Channels", rows)],
+            ..SidebarModel::default()
+        };
+        let (view, cx) = shown_in_a_view(model, cx);
+        view.update(cx, |view, cx| {
+            view.set_unreads_only(true, cx);
+            view.toggle_picked(&"a".into(), cx);
+            view.pick_through(&"b".into(), cx);
+            assert_eq!(view.picked, ["a", "b"]);
+        });
+    }
+
+    /// A channel in two categories is one stop on the way, where it comes
+    /// first.
+    #[test]
+    fn neighbor_counts_a_channel_in_two_categories_once() {
+        let row = |id: &str| ChannelRow::new(id.to_string(), id.to_string(), ChannelKind::Public);
+        let walked = |first: &[&str], second: &[&str], from: &str| {
+            let rows = |ids: &[&str]| ids.iter().map(|id| row(id)).collect();
+            let model = SidebarModel {
+                selected: Some(from.to_string().into()),
+                categories: vec![
+                    Category::new("one", "One", rows(first)),
+                    Category::new("two", "Two", rows(second)),
+                ],
+                ..SidebarModel::default()
+            };
+            model.neighbor(Step::Previous).unwrap()
+        };
+        assert_eq!(walked(&["a", "b", "c"], &["a"], "a"), "c");
+        assert_eq!(walked(&["a", "b", "c", "d"], &["b", "e"], "e"), "d");
+    }
+
+    /// A channel in two categories is read, muted and unread in both.
+    #[gpui_kit::test]
+    fn a_change_reaches_every_row_of_a_channel(cx: &mut gpui_kit::TestAppContext) {
+        let twice = ChannelRow::new("b", "b", ChannelKind::Public).unread();
+        let model = SidebarModel {
+            categories: vec![
+                Category::new("one", "One", vec![twice.clone()]),
+                Category::new("two", "Two", vec![twice]),
+            ],
+            ..SidebarModel::default()
+        };
+        let (view, cx) = shown_in_a_view(model, cx);
+        view.update(cx, |view, cx| {
+            let rows = |view: &SidebarView| -> Vec<(bool, bool)> {
+                let rows = view.model.rows();
+                rows.map(|row| (row.unread, row.muted)).collect()
+            };
+            view.mark_read("b", cx);
+            assert_eq!(rows(view), [(false, false); 2]);
+            view.set_muted("b", true, cx);
+            assert_eq!(rows(view), [(false, true); 2]);
+            view.mark_unread("b", cx);
+            assert_eq!(rows(view), [(true, true); 2]);
+            view.select(Some("b".into()), cx);
+            assert_eq!(rows(view), [(false, true); 2]);
+        });
+    }
+
+    /// The first category in sight can't move up past the Unreads section
+    /// or an empty Favorites, which has no heading.
+    #[gpui_kit::test]
+    fn the_first_category_in_sight_does_not_move_up(cx: &mut gpui_kit::TestAppContext) {
+        use gpui_kit::test::TestQueryExt as _;
+        for before in [CategoryKind::Unreads, CategoryKind::Favorites] {
+            let mut model = model("a");
+            let mut extra = Category::new("extra", "Extra", Vec::new());
+            extra.kind = before;
+            model.categories.insert(0, extra);
+            let (view, cx) = shown_in_a_view(model, cx);
+            let moves = cx.update(|_, cx| {
+                crate::surface::heard(&view, cx, |event: &SidebarEvent| match event {
+                    SidebarEvent::Sync(Command::PlaceCategory { category_id, .. }) => {
+                        Some(category_id.clone())
+                    }
+                    _ => None,
+                })
+            });
+            for id in ["fav", "ch"] {
+                view.update_in(cx, |view, window, cx| {
+                    let at = gpui_kit::point(px(20.), px(20.));
+                    view.open_category_menu(&id.into(), at, window, cx);
+                });
+                cx.run_until_parked();
+                cx.update(|window, cx| window.draw(cx).clear(cx));
+                let up = t!("sidebar-category-up");
+                let item = cx.update(|window, _| window.find_by_label(up.as_ref()).bounds());
+                cx.simulate_click(item.center(), Default::default());
+                cx.run_until_parked();
+            }
+            assert_eq!(*moves.borrow(), ["ch"], "{before:?}");
         }
-        assert_eq!(CategoryKind::from_server("custom"), CategoryKind::Custom);
-        assert_eq!(
-            CategoryKind::from_server("direct_messages"),
-            CategoryKind::Direct
+    }
+
+    /// Move up and Move down step past an empty Favorites, which has no
+    /// heading, in one go.
+    #[gpui_kit::test]
+    fn a_category_moves_past_an_empty_favorites(cx: &mut gpui_kit::TestAppContext) {
+        use gpui_kit::test::TestQueryExt as _;
+        let row = |id: &str| ChannelRow::new(id.to_string(), id.to_string(), ChannelKind::Public);
+        for (id, label, order, place) in [
+            ("two", t!("sidebar-category-up"), ["two", "one", "fav"], 0),
+            ("one", t!("sidebar-category-down"), ["fav", "two", "one"], 2),
+        ] {
+            let mut favorites = Category::new("fav", "Favorites", Vec::new());
+            favorites.kind = CategoryKind::Favorites;
+            let model = SidebarModel {
+                categories: vec![
+                    Category::new("one", "One", vec![row("a")]),
+                    favorites,
+                    Category::new("two", "Two", vec![row("b")]),
+                ],
+                ..SidebarModel::default()
+            };
+            let (view, cx) = shown_in_a_view(model, cx);
+            let placed = cx.update(|_, cx| {
+                crate::surface::heard(&view, cx, |event: &SidebarEvent| match event {
+                    SidebarEvent::Sync(Command::PlaceCategory { index, .. }) => Some(*index),
+                    _ => None,
+                })
+            });
+            view.update_in(cx, |view, window, cx| {
+                let at = gpui_kit::point(px(20.), px(20.));
+                view.open_category_menu(&id.into(), at, window, cx);
+            });
+            cx.run_until_parked();
+            cx.update(|window, cx| window.draw(cx).clear(cx));
+            let item = cx.update(|window, _| window.find_by_label(label.as_ref()).bounds());
+            cx.simulate_click(item.center(), Default::default());
+            cx.run_until_parked();
+            let shown: Vec<_> = view.read_with(cx, |view, _| {
+                let categories = view.model.categories.iter();
+                categories.map(|category| category.id.clone()).collect()
+            });
+            assert_eq!(shown, order);
+            assert_eq!(*placed.borrow(), [place]);
+        }
+    }
+
+    /// Dragging a channel's row in one category leaves its row in another
+    /// alone, and a category holds it once.
+    #[gpui_kit::test]
+    fn dragging_a_channels_second_row_moves_that_row(cx: &mut gpui_kit::TestAppContext) {
+        use crate::ui::sortable::SortablePosition as At;
+        let row = |id: &str| ChannelRow::new(id.to_string(), id.to_string(), ChannelKind::Public);
+        let model = SidebarModel {
+            categories: vec![
+                Category::new("one", "One", vec![row("a"), row("b")]),
+                Category::new("two", "Two", vec![row("b"), row("c")]),
+            ],
+            ..SidebarModel::default()
+        };
+        let (view, cx) = shown_in_a_view(model, cx);
+        let mut place = |from, to| {
+            view.update(cx, |view, cx| {
+                view.place_channel(&SortableMove { from, to }, cx);
+                let model = view.model.clone();
+                ids(&model).concat().join(" ")
+            })
+        };
+        assert_eq!(place(At::new(1, 0), At::new(1, 1)), "a b c b");
+        assert_eq!(place(At::new(0, 1), At::new(1, 0)), "a b c");
+    }
+
+    /// A hidden channel with something new leaves no bare heading under
+    /// the Unreads filter: the user is all caught up.
+    #[gpui_kit::test]
+    fn the_unreads_filter_leaves_out_headings_with_nothing_in_sight(
+        cx: &mut gpui_kit::TestAppContext,
+    ) {
+        use gpui_kit::test::TestQueryExt as _;
+        let row = ChannelRow::new("b", "b", ChannelKind::Public).unread();
+        let model = SidebarModel {
+            categories: vec![Category::new("ch", "Projects", vec![row])],
+            ..SidebarModel::default()
+        };
+        let (view, cx) = shown_in_a_view(model, cx);
+        view.update(cx, |view, cx| view.set_unreads_only(true, cx));
+        let heading = |cx: &mut gpui_kit::VisualTestContext| {
+            cx.run_until_parked();
+            cx.update(|window, cx| window.draw(cx).clear(cx));
+            cx.update(|window, _| {
+                let buttons = window.find_all_by_role(gpui_kit::Role::Button);
+                buttons.iter().any(|one| one.label() == Some("Projects"))
+            })
+        };
+        assert!(heading(cx));
+        let (key, hidden) = (
+            crate::user_notes::hidden_key("b"),
+            crate::user_notes::HIDDEN,
         );
+        cx.update(|_, cx| crate::user_notes::set(&key, hidden, cx));
+        assert!(!heading(cx));
+        assert!(view.read_with(cx, |view, _| view.shown().caught_up()));
     }
 }

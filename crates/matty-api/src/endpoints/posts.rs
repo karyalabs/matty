@@ -9,9 +9,8 @@ use serde_json::{Value, json};
 use crate::{
     Client, Result,
     models::{
-        ChannelUnreadAt, ChannelViewed, Draft, Post, PostAcknowledgement, PostActionOption,
-        PostActionResponse, PostList, Reaction, ScheduledPost, SubmitDialogRequest,
-        SubmitDialogResponse, UserThread, UserThreads,
+        ChannelUnreadAt, Draft, Post, PostAcknowledgement, PostActionOption, PostList, Reaction,
+        ScheduledPost, SubmitDialogRequest, SubmitDialogResponse, UserThread, UserThreads,
     },
 };
 
@@ -31,6 +30,9 @@ pub struct PostsQuery {
     pub per_page: u32,
     /// Leave thread replies out (Collapsed Reply Threads).
     pub collapsed_threads: bool,
+    /// Count each thread's replies. A query that keeps replies in otherwise
+    /// says that every thread has none.
+    pub reply_counts: bool,
 }
 
 impl PostsQuery {
@@ -74,6 +76,12 @@ impl PostsQuery {
         self
     }
 
+    /// Sets [`PostsQuery::reply_counts`].
+    pub fn reply_counts(mut self) -> Self {
+        self.reply_counts = true;
+        self
+    }
+
     fn params(&self) -> Vec<(&'static str, String)> {
         let mut params = Vec::new();
         if let Some(since) = self.since {
@@ -90,6 +98,9 @@ impl PostsQuery {
         }
         if self.collapsed_threads {
             params.push(("collapsedThreads", "true".into()));
+        }
+        if self.reply_counts {
+            params.push(("skipFetchThreads", "true".into()));
         }
         params
     }
@@ -122,14 +133,6 @@ impl ThreadQuery {
     /// The whole thread.
     pub fn all() -> Self {
         Self::default()
-    }
-
-    /// The first `per_page` posts, oldest first.
-    pub fn first(per_page: u32) -> Self {
-        Self {
-            per_page,
-            ..Self::default()
-        }
     }
 
     /// The newest `per_page` replies, with the root; page further back with
@@ -183,34 +186,24 @@ impl ThreadQuery {
 pub struct ThreadsQuery {
     /// Threads changed since this time (milliseconds since the epoch).
     pub since: Option<i64>,
-    /// Only threads with unread replies.
-    pub unread: bool,
     /// Threads older than this thread id.
     pub before: Option<String>,
-    /// Threads newer than this thread id.
-    pub after: Option<String>,
-    /// Threads per page; 0 for the server's default (25).
+    /// Threads per page; 0 for the server's default (60).
     pub per_page: u32,
     /// Include threads whose root post was deleted.
     pub deleted: bool,
-    /// Return participants as full users rather than ids.
-    pub extended: bool,
 }
 
 impl ThreadsQuery {
     fn params(&self) -> Vec<(&'static str, String)> {
-        let on = |flag: bool| flag.then(|| "true".to_owned());
         [
             ("since", self.since.map(|since| since.to_string())),
-            ("unread", on(self.unread)),
             ("before", self.before.clone()),
-            ("after", self.after.clone()),
             (
-                "pageSize",
+                "per_page",
                 (self.per_page > 0).then(|| self.per_page.to_string()),
             ),
-            ("deleted", on(self.deleted)),
-            ("extended", on(self.extended)),
+            ("deleted", self.deleted.then(|| "true".to_owned())),
         ]
         .into_iter()
         .filter_map(|(name, value)| Some((name, value?)))
@@ -288,9 +281,6 @@ pub struct PostPatch {
     /// New message.
     #[serde(skip_serializing_if = "Option::is_none")]
     pub message: Option<String>,
-    /// Pin or unpin.
-    #[serde(skip_serializing_if = "Option::is_none")]
-    pub is_pinned: Option<bool>,
     /// New attached files.
     #[serde(skip_serializing_if = "Option::is_none")]
     pub file_ids: Option<Vec<String>>,
@@ -388,8 +378,8 @@ endpoints! {
 
     /// `POST channels/members/me/view`: marks `channel_id` read, and
     /// `prev_channel_id` (the channel the user left, may be empty) too.
-    view_channel(channel_id: &str, prev_channel_id: &str) -> ChannelViewed
-        = post(
+    view_channel(channel_id: &str, prev_channel_id: &str) -> ()
+        = post_ok(
             "channels/members/me/view",
             &json!({
                 "channel_id": channel_id,
@@ -456,14 +446,20 @@ impl Client {
     /// message's button, or picks `selected_option` from its menu. The
     /// server passes the choice on to the integration. `cookie` is the
     /// action's [`cookie`](crate::models::PostAction::cookie), which an
-    /// ephemeral post needs; empty leaves it out.
+    /// ephemeral post needs; empty leaves it out. Answers the `trigger_id`
+    /// of a dialog the integration may open.
     pub async fn do_post_action(
         &self,
         post_id: &str,
         action_id: &str,
         selected_option: Option<&str>,
         cookie: &str,
-    ) -> Result<PostActionResponse> {
+    ) -> Result<String> {
+        #[derive(serde::Deserialize)]
+        struct Answer {
+            #[serde(default)]
+            trigger_id: String,
+        }
         let mut body = serde_json::Map::new();
         if let Some(option) = selected_option {
             body.insert("selected_option".into(), json!(option));
@@ -471,11 +467,13 @@ impl Client {
         if !cookie.is_empty() {
             body.insert("cookie".into(), json!(cookie));
         }
-        self.post(
-            &format!("posts/{post_id}/actions/{action_id}"),
-            &Value::Object(body),
-        )
-        .await
+        let answer: Option<Answer> = self
+            .post_maybe(
+                &format!("posts/{post_id}/actions/{action_id}"),
+                &Value::Object(body),
+            )
+            .await?;
+        Ok(answer.map(|answer| answer.trigger_id).unwrap_or_default())
     }
 
     /// `POST actions/dialogs/submit`: sends an interactive dialog's values,

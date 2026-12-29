@@ -3,27 +3,8 @@
 use std::sync::{Arc, Barrier};
 use std::thread;
 
-use matty_store::{LATEST_VERSION, Store, StoreError, database_file_name, schema_version};
-
-const TABLES: &[&str] = &[
-    "teams",
-    "channels",
-    "channel_members",
-    "categories",
-    "category_channels",
-    "users",
-    "posts",
-    "reactions",
-    "files",
-    "threads",
-    "drafts",
-    "outbox",
-    "preferences",
-    "emoji",
-    "sync_cursors",
-    "channel_bookmarks",
-    "schema_version",
-];
+use matty_store::{LATEST_VERSION, Store, StoreError, account_key, schema_version};
+use rusqlite::{StatementStatus, params};
 
 fn names(store: &Store, kind: &str) -> Vec<String> {
     let mut statement = store
@@ -66,13 +47,6 @@ fn a_fresh_database_migrates_to_the_latest_version() {
     let store = Store::open(&path).unwrap();
     assert!(path.exists());
     assert_eq!(schema_version(store.conn()).unwrap(), LATEST_VERSION);
-    let tables = names(&store, "table");
-    for table in TABLES {
-        assert!(
-            tables.iter().any(|t| t == table),
-            "{table} missing: {tables:?}"
-        );
-    }
     drop(store);
 
     // Reopening is a no-op and keeps data.
@@ -108,6 +82,54 @@ fn migrating_from_an_empty_file_starts_at_zero() {
     drop(store);
     let store = Store::open(&path).unwrap();
     assert_eq!(schema_version(store.conn()).unwrap(), LATEST_VERSION);
+}
+
+/// Everything in the database, as the statements that make it, in the order
+/// it was made.
+fn definitions(store: &Store) -> Vec<(String, String)> {
+    let mut statement = store
+        .conn()
+        .prepare("SELECT name, coalesce(sql, '') FROM sqlite_master ORDER BY rowid")
+        .unwrap();
+    statement
+        .query_map([], |row| Ok((row.get(0)?, row.get(1)?)))
+        .unwrap()
+        .collect::<Result<_, _>>()
+        .unwrap()
+}
+
+/// `migrations/schema.sql` stands in for every migration on a new database.
+/// After adding a migration, run this test with `MATTY_WRITE_SCHEMA=1`.
+#[test]
+fn a_new_database_gets_the_schema_the_migrations_leave() {
+    let dir = tempfile::tempdir().unwrap();
+    let path = dir.path().join("a.sqlite");
+    // From version 1, so the rest run one by one.
+    drop(Store::open_at_version(&path, 1).unwrap());
+    let migrated = definitions(&Store::open(&path).unwrap());
+    if std::env::var_os("MATTY_WRITE_SCHEMA").is_some() {
+        let mut schema = String::from(
+            "-- What the migrations beside this file leave, for a new database.\n\
+             -- Written by a test (see SCHEMA in src/migrations.rs); not edited by hand.\n",
+        );
+        for (name, sql) in &migrated {
+            // SQLite makes its own tables, and `migrate_to` the version's.
+            if !sql.is_empty() && !name.starts_with("sqlite_") && name != "schema_version" {
+                schema.push_str(&format!("{sql};\n"));
+            }
+        }
+        std::fs::write(
+            concat!(env!("CARGO_MANIFEST_DIR"), "/migrations/schema.sql"),
+            schema,
+        )
+        .unwrap();
+        return;
+    }
+    let new = definitions(&Store::open_in_memory().unwrap());
+    assert_eq!(
+        new, migrated,
+        "run this test again with MATTY_WRITE_SCHEMA=1 to update migrations/schema.sql"
+    );
 }
 
 #[test]
@@ -226,40 +248,62 @@ fn two_threads_opening_and_writing_the_same_file_do_not_deadlock() {
 fn database_names_are_per_server_and_user() {
     let url = |s: &str| url::Url::parse(s).unwrap();
     assert_eq!(
-        database_file_name(&url("https://Chat.Example.com:8065/team/"), "abc"),
-        "chat.example.com_8065_team-abc.sqlite"
+        account_key(&url("https://Chat.Example.com:8065/team/"), "abc"),
+        "chat.example.com_8065_team-abc"
     );
     assert_eq!(
-        database_file_name(&url("https://chat.example.com"), "abc"),
-        "chat.example.com-abc.sqlite"
-    );
-    assert_ne!(
-        database_file_name(&url("https://chat.example.com"), "abc"),
-        database_file_name(&url("https://chat.example.com"), "xyz")
-    );
-    assert_ne!(
-        database_file_name(&url("https://a.example.com"), "abc"),
-        database_file_name(&url("https://b.example.com"), "abc")
+        account_key(&url("https://chat.example.com"), "abc"),
+        "chat.example.com-abc"
     );
     // Nothing that could escape the folder.
-    let odd = database_file_name(&url("https://x.example.com/../../etc"), "../u");
+    let odd = account_key(&url("https://x.example.com/../../etc"), "../u");
     assert!(!odd.contains('/') && !odd.contains(".."), "{odd}");
 }
 
 #[test]
 fn account_keys_name_the_same_files_and_refuse_odd_ones() {
-    use matty_store::{account_key, default_path, is_account_key, media, path_for_key};
+    use matty_store::{is_account_key, media, path_for_key};
     let server = url::Url::parse("https://chat.example.com:8065").unwrap();
     let key = account_key(&server, "abc");
     assert_eq!(key, "chat.example.com_8065-abc");
     assert!(is_account_key(&key));
     // A saved key finds the files the account always had.
-    assert_eq!(path_for_key(&key), default_path(&server, "abc"));
-    assert_eq!(media::dir_for_key(&key), media::default_dir(&server, "abc"));
+    let database = path_for_key(&key).unwrap();
+    assert!(database.ends_with("Matty/accounts/chat.example.com_8065-abc.sqlite"));
+    let media_dir = media::dir_for_key(&key).unwrap();
+    assert!(media_dir.ends_with("Matty/media/chat.example.com_8065-abc"));
     // A hand-edited key never names a file outside Matty's folders.
     for odd in ["", "..", "../x", "a/b", "a\\b", "x..y", "é"] {
         assert!(!is_account_key(odd), "{odd:?}");
         assert_eq!(path_for_key(odd), None);
         assert_eq!(media::dir_for_key(odd), None);
+    }
+}
+
+/// A cached statement is compiled once, however often it runs with new
+/// values, on every kind of connection.
+#[test]
+fn a_cached_statement_is_not_compiled_again() {
+    let dir = tempfile::tempdir().unwrap();
+    let path = dir.path().join("a.sqlite");
+    let on_disk = Store::open(&path).unwrap();
+    on_disk
+        .conn()
+        .query_row("PRAGMA wal_checkpoint(TRUNCATE)", [], |_| Ok(()))
+        .unwrap();
+    let snapshot = Store::open_snapshot(&std::fs::read(&path).unwrap()).unwrap();
+    for store in [on_disk, snapshot, Store::open_in_memory().unwrap()] {
+        for (channel, limit) in [("c1", 30), ("c2", 60), ("c1", 30)] {
+            let mut statement = store
+                .conn()
+                .prepare_cached(
+                    "SELECT id FROM posts WHERE channel_id = ?1 AND delete_at = 0
+                     ORDER BY create_at DESC LIMIT ?2",
+                )
+                .unwrap();
+            assert!(!statement.exists(params![channel, limit]).unwrap());
+            let recompiled = statement.get_status(StatementStatus::RePrepare);
+            assert_eq!(recompiled, 0);
+        }
     }
 }

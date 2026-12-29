@@ -1,0 +1,17 @@
+{
+	"applinks": {
+		"details": [
+			{
+				"appIDs": ["<TEAMID>.<BUNDLE_ID>"],
+				"components": [
+					{ "/": "/*/_redirect/pl/*" },
+					{ "/": "/*/pl/*" },
+					{ "/": "/*/channels/*" },
+					{ "/": "/*/messages/*" },
+					{ "/": "/*/threads" },
+					{ "/": "/*/threads/" }
+				]
+			}
+		]
+	}
+}

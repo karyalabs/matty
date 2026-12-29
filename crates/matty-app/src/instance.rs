@@ -43,10 +43,8 @@ pub(crate) fn listen(links: async_channel::Sender<String>) {
     }
 }
 
-#[cfg(any(unix, windows))]
 const MAX_LINK: usize = 8 * 1024;
 
-#[cfg(any(unix, windows))]
 fn deliver(links: &async_channel::Sender<String>, link: &str) -> bool {
     let link = link.trim();
     if !link.is_empty() {
@@ -131,23 +129,7 @@ mod imp {
 #[path = "instance/windows.rs"]
 mod imp;
 
-#[cfg(not(any(unix, windows)))]
-mod imp {
-    use std::path::Path;
-
-    pub(super) fn forward(_path: &Path, _link: &str) -> bool {
-        false
-    }
-
-    pub(super) fn listen(
-        _path: &Path,
-        _links: async_channel::Sender<String>,
-    ) -> std::io::Result<()> {
-        Ok(())
-    }
-}
-
-#[cfg(all(test, any(unix, windows)))]
+#[cfg(test)]
 mod tests {
     use super::imp;
 

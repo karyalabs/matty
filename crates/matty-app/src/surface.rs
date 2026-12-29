@@ -4,8 +4,8 @@
 //! [`PostEvent`] what both ask the window to do. The post rows themselves
 //! are [`crate::post_row`]'s.
 
+use std::collections::HashMap;
 use std::ops::DerefMut;
-use std::rc::Rc;
 use std::sync::Arc;
 
 use gpui_icons::LucideIcon;
@@ -32,15 +32,16 @@ use crate::fields::TextEntity as _;
 use crate::file_rename::{FileMoved, FileRename, FileRenamed};
 use crate::gifs::{ComposerGifs, ComposerGifsEvent};
 use crate::later::Later as _;
+use crate::pdf_viewer::{self, PdfViewer, PdfViewerEvent};
 use crate::post_menu::{self, Act};
-use crate::post_row::{self, LightboxMenu, MenuAction};
+use crate::post_row;
 use crate::profile::{ProfileAction, ProfileActions, UserProfile, profile_card};
 use crate::saved_replies;
 use crate::scheduled::{ScheduleDialog, ScheduleDialogEvent};
 use crate::settings::{ClockFormat, SettingsChanged, SettingsStore};
 use crate::sidebar::ChannelRow;
 use crate::slash::{Change, Line, Local, Place, Request};
-use crate::style::{self, TypeStyleExt as _, ghost_sm, glyph, id, metrics, outline_sm};
+use crate::style::{self, TypeStyleExt as _, ghost_sm, glyph, id, metrics, outline, outline_sm};
 use crate::t;
 use crate::ui::{
     attachment::Attachment,
@@ -150,6 +151,12 @@ pub enum PostEvent {
     RetryUpload(SharedString),
     /// The user clicked a file on a post; sync opens or downloads it.
     OpenFile(SharedString),
+    /// Download on a file card whose click previews the file: sync saves
+    /// it to the download folder without opening it.
+    SaveFile(SharedString),
+    /// The PDF viewer opened on this file; the window fetches its bytes
+    /// and hands them back through `set_pdf`.
+    ViewPdf(SharedString),
     /// The user asked for a file's public link, to copy.
     CopyPublicLink(SharedString),
     /// Copy image for a file: its original, full resolution, which may
@@ -283,6 +290,8 @@ impl PostEvent {
 /// was (PLAN §4.3 edit).
 pub(crate) struct Editing {
     pub(crate) post: SharedString,
+    /// The post's text as the edit began.
+    body: SharedString,
     pub(crate) composer: Entity<ComposerState>,
     pub(crate) heading: Entity<MenuState>,
     /// Files taken off the post, which go when the edit is saved.
@@ -291,6 +300,15 @@ pub(crate) struct Editing {
     pub(crate) added: UploadTray,
     _subscription: Subscription,
 }
+
+/// Edits left for another message or place before they were saved, by post
+/// id: the post's text as the edit began, and what was typed. Editing the
+/// post again goes on from there; held in memory, so a restart lets them
+/// go.
+#[derive(Default)]
+struct LeftEdits(HashMap<SharedString, (SharedString, SharedString)>);
+
+impl gpui_kit::Global for LeftEdits {}
 
 /// What is behind an image in the lightbox, for its actions.
 #[derive(Clone, Debug, PartialEq, Eq)]
@@ -433,6 +451,21 @@ pub struct Surface {
     pub(crate) picker: Entity<EmojiPickerState>,
     /// The picker's GIFs tab, when the server offers GIFs (#958).
     pub(crate) gifs: Entity<ComposerGifs>,
+    /// "Share a link to a private message?" (#2035) and the place the link
+    /// leads to.
+    private_link_check: DialogHandle,
+    private_link: Option<SharedString>,
+    /// Asks "Did you mean @…?" before a mention that names nobody here
+    /// but nearly names a member goes (#1853), holding the message in
+    /// `held_send` and the handle typed and meant in `mistyped`.
+    mistyped_check: DialogHandle,
+    mistyped: Option<(String, String)>,
+    /// The channel and thread whose [`channel::MemberNames`] were asked
+    /// for as a mention was typed, so they are asked once.
+    pub(crate) members_asked: Option<(SharedString, SharedString)>,
+    /// Everyone the server named for a typed `@` here, by lowercase
+    /// username, so the draft's reach names only real people (#1531).
+    pub(crate) known_people: HashMap<String, SharedString>,
     pub(crate) picker_open: bool,
     /// The picker is open for the edit box, not to react.
     pub(crate) picker_edits: bool,
@@ -452,6 +485,8 @@ pub struct Surface {
     pub(crate) lightbox_items: Vec<LightboxItem>,
     /// The file in the lightbox whose original was last asked for.
     original_asked: Option<SharedString>,
+    /// The PDF open in place of the lightbox's images.
+    pub(crate) pdf: Option<(Entity<PdfViewer>, Subscription)>,
     pub(crate) _subscriptions: Vec<Subscription>,
 }
 
@@ -487,7 +522,7 @@ impl Surface {
         channel::register_copy_host(H::shown_post, cx);
         let composer = Self::composer(rows, window, cx);
         let menu = cx.new(|cx| MenuState::new([], cx).compact().consume_dismissing_press());
-        let picker = cx.new(|cx| EmojiPickerState::new(crate::emoji::categories(), window, cx));
+        let picker = cx.new(|cx| crate::emoji::new_picker(window, cx));
         let gifs = cx.new(|cx| ComposerGifs::new(window, cx));
         let file_rename = cx.new(|cx| FileRename::new(window, cx));
         let links_dialog = cx.new(|cx| links_dialog::LinksDialog::new(window, cx));
@@ -636,6 +671,12 @@ impl Surface {
             secret_check: DialogHandle::new(false),
             no_attachment: DialogHandle::new(false),
             duplicate: DialogHandle::new(false),
+            private_link_check: DialogHandle::new(false),
+            private_link: None,
+            mistyped_check: DialogHandle::new(false),
+            mistyped: None,
+            members_asked: None,
+            known_people: HashMap::new(),
             editing: None,
             delete: DialogHandle::new(false),
             deleting: None,
@@ -657,6 +698,7 @@ impl Surface {
             lightbox_handle: DialogHandle::new(false),
             lightbox_items: Vec::new(),
             original_asked: None,
+            pdf: None,
             _subscriptions: subscriptions,
         }
     }
@@ -766,6 +808,53 @@ impl Surface {
         self.me = name;
     }
 
+    /// Before the open edit goes without a save or a Cancel: what was typed
+    /// waits in [`LeftEdits`].
+    pub(crate) fn keep_edit(&self, cx: &mut App) {
+        let Some(editing) = self.editing.as_ref() else {
+            return;
+        };
+        let typed = editing.composer.read(cx).value(cx);
+        if typed != editing.body {
+            cx.default_global::<LeftEdits>()
+                .0
+                .insert(editing.post.clone(), (editing.body.clone(), typed));
+        }
+    }
+
+    /// Remembers the people the server named for a typed `@`.
+    pub(crate) fn learn_handles(&mut self, people: &[UserProfile]) {
+        for person in people {
+            self.known_people
+                .insert(person.username.to_lowercase(), person.display_name.clone());
+        }
+    }
+
+    /// A mention in `text` that is a slip away from the name of a member
+    /// of `channel` (#1853). Only asked once the channel's whole member
+    /// list is known, so someone who simply hasn't posted isn't taken for
+    /// a slip.
+    fn mistyped_mention(&self, text: &str, channel: &str, cx: &App) -> Option<(String, String)> {
+        if !text.contains('@') || !crate::settings::get(cx).mention_check {
+            return None;
+        }
+        let members = cx
+            .try_global::<channel::MemberNames>()?
+            .0
+            .get(channel)?
+            .iter()
+            .map(String::as_str)
+            .collect::<Vec<_>>();
+        // Groups, and people the server named for an `@` query, are real
+        // handles even when not members.
+        let others: Vec<&str> = crate::user_groups::UserGroups::read(cx)
+            .iter()
+            .map(|group| group.name.as_str())
+            .chain(self.known_people.keys().map(String::as_str))
+            .collect();
+        channel::mistyped_mention(text, &members, &others)
+    }
+
     pub fn set_directory(&mut self, rows: Arc<[ChannelRow]>) {
         self.directory = rows;
     }
@@ -804,6 +893,31 @@ pub(crate) fn suggested_id<H: PostHost>(
 /// What a button on a profile card does in its view.
 type CardAction<V> = Box<dyn Fn(&mut V, &mut Window, &mut Context<V>)>;
 
+/// What to ask before a message goes to the channel `id`, if the user
+/// wants to be asked there: its name and why (#1669, #1812).
+pub(crate) fn guard_question(
+    id: &str,
+    name: &SharedString,
+    guests: usize,
+    shared: bool,
+    cx: &App,
+) -> Option<(SharedString, SharedString)> {
+    let settings = crate::settings::get(cx);
+    if !settings.guards_in(id, guests > 0 || shared) {
+        return None;
+    }
+    let channel = name.to_string();
+    // Asked by the rule for channels others read (#1812): say why.
+    let detail = if settings.guards(id) {
+        t!("chan-guard-description", channel = channel)
+    } else if shared {
+        t!("chan-guard-shared", channel = channel)
+    } else {
+        t!("chan-guard-guests", channel = channel, count = guests)
+    };
+    Some((name.clone(), detail))
+}
+
 /// A view that shows posts over a composer: the channel, or the thread
 /// pane. The required items are where the two differ; everything else is
 /// the same in both.
@@ -817,17 +931,11 @@ pub(crate) trait PostHost:
     const PREFIX: &'static str;
     /// The start of the ids of what the view draws around its posts.
     const VIEW: &'static str;
-    /// The start of the ids of its find bar and of its questions before a
-    /// send.
-    const NAME: &'static str;
-    /// The id of the dialog that renames a tray file.
-    const FILE_RENAME: &'static str;
     /// What the ids of the composer's parts start with.
     const COMPOSER: &'static str;
     /// What the ids of the tray's uploads and their chips start with, and
     /// those of the edit box's uploads.
     const UPLOADS: &'static str;
-    const CHIPS: &'static str;
     const EDIT_UPLOADS: &'static str;
     /// Where its slash commands run.
     const COMMANDS: Place;
@@ -837,9 +945,7 @@ pub(crate) trait PostHost:
     /// The posts shown, oldest first.
     fn posts(&self) -> impl DoubleEndedIterator<Item = &Post>;
     fn post_mut(&mut self, id: &str) -> Option<&mut Post>;
-    /// Draws the posts again.
     fn notify_posts(&mut self, cx: &mut Context<Self>);
-    /// The post on row `row`.
     fn row_post(&self, row: usize) -> Option<&Post>;
     /// Selects the row of post `id`, if it has one, and focuses the posts.
     fn select_post(&mut self, id: &SharedString, window: &mut Window, cx: &mut Context<Self>);
@@ -855,7 +961,6 @@ pub(crate) trait PostHost:
     /// The people `@` can name without asking the server, for their
     /// avatars beside the suggestions.
     fn known_people(&self) -> impl Iterator<Item = &UserProfile>;
-    /// What the composer offers for `query` after `trigger`.
     fn suggestions(&self, trigger: char, query: &str, cx: &App) -> Vec<ComposerSuggestion>;
     /// The composer's text is now `text`, typed or set.
     fn composer_changed(&mut self, text: &str, cx: &mut Context<Self>);
@@ -868,13 +973,53 @@ pub(crate) trait PostHost:
     /// The channel's name and what "Send to this channel?" says of it
     /// (#1669), when the user asked to confirm each message there.
     fn guard_question(&self, cx: &App) -> Option<(SharedString, SharedString)>;
-    /// Sends past the duplicate check (#1537).
-    fn send_past_duplicate(
+    /// Sends past the mistyped mention check: the view's own questions,
+    /// then the message.
+    fn send_past_mistyped(
         &mut self,
         text: SharedString,
         window: &mut Window,
         cx: &mut Context<Self>,
     );
+    /// Sends past the private link check: the mistyped mention check
+    /// (#1853), then the rest.
+    fn send_past_private_link(
+        &mut self,
+        text: SharedString,
+        window: &mut Window,
+        cx: &mut Context<Self>,
+    ) {
+        let fix = self
+            .place_ids()
+            .and_then(|(here, _)| self.mistyped_mention(&text, &here, cx));
+        if let Some(fix) = fix {
+            self.held_send = Some(text);
+            self.mistyped = Some(fix);
+            self.mistyped_check.open(window, cx);
+            return;
+        }
+        self.send_past_mistyped(text, window, cx);
+    }
+    /// Sends past the duplicate check (#1537): the private link check
+    /// (#2035), then the rest.
+    fn send_past_duplicate(
+        &mut self,
+        text: SharedString,
+        window: &mut Window,
+        cx: &mut Context<Self>,
+    ) {
+        let elsewhere = self.place_ids().and_then(|(here, _)| {
+            let links = cx.try_global::<channel::PrivateLinks>()?;
+            channel::private_link_elsewhere(&text, &here, &links.0)
+        });
+        if let Some(name) = elsewhere {
+            self.held_send = Some(text);
+            self.private_link = Some(name.into());
+            self.private_link_check.open(window, cx);
+            return;
+        }
+        self.send_past_private_link(text, window, cx);
+    }
     /// Sends the composer's text once its files are up.
     fn send_uploaded(&mut self, text: SharedString, window: &mut Window, cx: &mut Context<Self>);
     /// Schedules the composer's message past every question.
@@ -931,9 +1076,7 @@ pub(crate) trait PostHost:
     }
     /// Whether the user may react to posts here; a moderated channel can
     /// take that away.
-    fn may_react(&self) -> bool {
-        true
-    }
+    fn may_react(&self) -> bool;
     /// Whether `post`'s right-click menu is open, which holds the same
     /// actions as its hover bar: the bar hides meanwhile (#2148).
     fn context_menu_on(&self, _post: &str, _cx: &App) -> bool {
@@ -979,8 +1122,12 @@ pub(crate) trait PostHost:
     fn card_channel(&self) -> Option<SharedString> {
         self.place_ids().map(|(channel, _)| channel)
     }
-    /// The user reacted with `emoji`, or its shortcode.
-    fn note_reaction(&self, _emoji: &str, _cx: &mut Context<Self>) {}
+    /// What you react with leads the hover bar's quick reactions (#679).
+    fn note_reaction(&self, emoji: &str, cx: &mut Context<Self>) {
+        if let Some(name) = crate::emoji::name_for(emoji) {
+            crate::emoji::record_pick(&name, cx);
+        }
+    }
     /// Notes that the menu of `post` opens, from its hover bar or not.
     fn note_menu(&mut self, _post: &Post, _from_bar: bool) {}
     /// A key only this view takes on the selected post; whether it did.
@@ -1077,19 +1224,32 @@ pub(crate) trait PostHost:
     /// Times the next send still settling, to draw it pending when its
     /// grace ends.
     fn watch_sends(&mut self, cx: &mut Context<Self>) {
-        let mut grace = std::mem::take(&mut self.send_grace);
+        let slow_through = self.send_grace.slow_through;
         // Unsent posts sit at the bottom.
         let recent = self.posts().rev().take(50);
-        grace.watch(
-            recent,
-            cx,
-            |this: &mut Self| &mut this.send_grace,
-            |this, cx| {
-                this.watch_sends(cx);
-                this.notify_posts(cx);
-            },
-        );
-        self.send_grace = grace;
+        let next = recent
+            .filter(|post| post_row::settling(post, false, slow_through))
+            .map(|post| post.created_ms)
+            .min();
+        let waiting = &mut self.send_grace.waiting;
+        let Some(at) = next else {
+            *waiting = None;
+            return;
+        };
+        if waiting.as_ref().is_some_and(|(waiting, _)| *waiting == at) {
+            return;
+        }
+        let left = at + post_row::SEND_GRACE_MS - channel::now_ms();
+        let wait = std::time::Duration::from_millis(u64::try_from(left).unwrap_or(0));
+        let task = cx.after(wait, move |this, cx| {
+            let grace = &mut this.send_grace;
+            grace.slow_through = grace.slow_through.max(at);
+            grace.waiting = None;
+            this.watch_sends(cx);
+            this.notify_posts(cx);
+            cx.notify();
+        });
+        *waiting = Some((at, task));
     }
 
     /// Follows the countdowns of the revealed burn-on-read posts.
@@ -1135,7 +1295,6 @@ pub(crate) trait PostHost:
         cx.notify();
     }
 
-    /// Sends a failed post again.
     fn retry_post(&mut self, id: SharedString, cx: &mut Context<Self>) {
         if self.mutate_post(&id, |post| post.status = PostStatus::Pending, cx) {
             cx.emit(PostEvent::Retry(id).into());
@@ -1147,11 +1306,9 @@ pub(crate) trait PostHost:
         if !self.may_react() {
             return;
         }
-        let mine = self.shown_post(&id).is_some_and(|post| {
-            post.reactions
-                .iter()
-                .any(|reaction| reaction.emoji == emoji && reaction.mine)
-        });
+        let mine = self
+            .shown_post(&id)
+            .is_some_and(|post| channel::has_my_reaction(post, &emoji));
         if self.refused_offline(
             if mine {
                 "remove reaction" // i18n-ignore: an offline key
@@ -1378,7 +1535,6 @@ pub(crate) trait PostHost:
         cx.notify();
     }
 
-    /// Opens a link in a post's text.
     fn open_post_link(&mut self, url: SharedString, cx: &mut Context<Self>) {
         cx.emit(PostEvent::OpenLink(url).into());
     }
@@ -1386,6 +1542,73 @@ pub(crate) trait PostHost:
     /// Opens or downloads one of a post's files.
     fn open_post_file(&mut self, file: SharedString, cx: &mut Context<Self>) {
         cx.emit(PostEvent::OpenFile(file).into());
+    }
+
+    /// A click on one of a post's file cards: a PDF opens in the viewer,
+    /// anything else opens or downloads.
+    fn view_post_file(&mut self, file: SharedString, window: &mut Window, cx: &mut Context<Self>) {
+        if !self.open_pdf(&file, window, cx) {
+            self.open_post_file(file, cx);
+        }
+    }
+
+    /// Opens a post's file in the PDF viewer when it is a PDF this build
+    /// can show; returns whether it did. Its bytes come through the window
+    /// ([`PostEvent::ViewPdf`], then [`Self::set_pdf`]).
+    fn open_pdf(
+        &mut self,
+        file: &SharedString,
+        window: &mut Window,
+        cx: &mut Context<Self>,
+    ) -> bool {
+        let Some((name, caption)) = self.posts().find_map(|post| {
+            let shown = post.files.iter().find(|shown| shown.id == *file)?;
+            pdf_viewer::opens(&shown.name, shown.size)
+                .then(|| (shown.name.clone(), self.shared_caption(post, cx)))
+        }) else {
+            return false;
+        };
+        if pdf_viewer::too_slow(file, cx) {
+            return false;
+        }
+        let handle = self.lightbox_handle.clone();
+        let viewer = cx.new(|cx| PdfViewer::new(file.clone(), name, caption, handle, window, cx));
+        let events = cx.subscribe(&viewer, |this, viewer, event, cx| {
+            let file = viewer.read(cx).file().clone();
+            match event {
+                PdfViewerEvent::Download => this.save_post_file(file, cx),
+                PdfViewerEvent::CopyPublicLink => this.copy_post_file_link(file, cx),
+            }
+        });
+        self._tray_preview = None;
+        self.original_asked = None;
+        self.lightbox_items = Vec::new();
+        self.pdf = Some((viewer, events));
+        self.lightbox_handle.open(window, cx);
+        cx.emit(PostEvent::ViewPdf(file.clone()).into());
+        cx.notify();
+        true
+    }
+
+    /// The bytes of the PDF the viewer waits for, or that they can't be had.
+    fn set_pdf(
+        &mut self,
+        file: &SharedString,
+        bytes: Option<Arc<[u8]>>,
+        window: &mut Window,
+        cx: &mut Context<Self>,
+    ) {
+        if let Some((viewer, _)) = &self.pdf
+            && viewer.read(cx).file() == file
+        {
+            viewer.update(cx, |viewer, cx| viewer.load(bytes, window, cx));
+        }
+    }
+
+    /// The Download button on a card whose click previews the file: saves
+    /// it without opening it.
+    fn save_post_file(&mut self, file: SharedString, cx: &mut Context<Self>) {
+        cx.emit(PostEvent::SaveFile(file).into());
     }
 
     /// Copies a public link to one of a post's files.
@@ -1415,7 +1638,7 @@ pub(crate) trait PostHost:
         cx: &mut Context<Self>,
     ) -> Option<String> {
         let body = self.shown_post(id)?.body.clone();
-        let mut selected = channel::selected_text(window, cx);
+        let mut selected = crate::ui::message::selection_copy_text(window, cx);
         if selected.trim().is_empty() {
             selected = std::mem::take(&mut self.menu_selection);
         }
@@ -1425,7 +1648,17 @@ pub(crate) trait PostHost:
     /// Undo send (#1489): the taken-back message goes back into the
     /// composer, ahead of anything typed since.
     fn put_back(&mut self, text: &str, window: &mut Window, cx: &mut Context<Self>) {
-        channel::put_back_into(&self.composer, text, window, cx);
+        self.composer.update(cx, |composer, cx| {
+            let typed = composer.value(cx).to_string();
+            let text = if typed.trim().is_empty() {
+                text.to_string()
+            } else {
+                format!("{text}\n\n{typed}")
+            };
+            composer.set_selection(0..typed.len(), cx);
+            composer.insert(text, window, cx);
+            composer.focus(window, cx);
+        });
     }
 
     /// Puts text at the caret and focuses the composer.
@@ -1530,7 +1763,7 @@ pub(crate) trait PostHost:
                     this.mention(&username, window, cx);
                 }
             })),
-            on_view: Some(sends(PostEvent::ViewProfile(profile.clone()))),
+            on_view: sends(PostEvent::ViewProfile(profile.clone())),
             on_add_to_channel: (!own).then(|| sends(PostEvent::AddToChannel(profile.clone()))),
             on_set_status: own.then(|| {
                 closing(Box::new(|_, window, cx| {
@@ -1645,7 +1878,12 @@ pub(crate) trait PostHost:
                 Some(editing) if edits => &editing.composer,
                 _ => &self.composer,
             };
-            composer.update(cx, |composer, cx| composer.focus(window, cx));
+            // Opened from the picked message, it goes back to the message.
+            if self.selection.is_some() && !edits {
+                window.focus(&self.list_focus, cx);
+            } else {
+                composer.update(cx, |composer, cx| composer.focus(window, cx));
+            }
             cx.notify();
         }
     }
@@ -1667,7 +1905,7 @@ pub(crate) trait PostHost:
     }
 
     fn pick_emoji(&mut self, name: SharedString, window: &mut Window, cx: &mut Context<Self>) {
-        let glyph = crate::emoji::glyph(&name).unwrap_or_else(|| format!(":{name}:").into());
+        let glyph = crate::emoji::glyph_or_code(&name);
         if self.picker_edits {
             crate::emoji::record_pick(&name, cx);
             if let Some(editing) = self.editing.as_ref() {
@@ -1696,6 +1934,13 @@ pub(crate) trait PostHost:
     /// Puts post `id` in its in-place editor, when the user may still edit
     /// it or it waits to send (#195).
     fn start_edit(&mut self, id: SharedString, window: &mut Window, cx: &mut Context<Self>) {
+        // Its editor is open already and keeps what was typed.
+        if let Some(editing) = self.editing.as_ref().filter(|edit| edit.post == id) {
+            let composer = editing.composer.clone();
+            composer.update(cx, |composer, cx| composer.focus(window, cx));
+            self.edit_opened(&id, cx);
+            return;
+        }
         let Some(post) = self.shown_post(&id).filter(|post| {
             post.mine
                 && post.kind == PostKind::Regular
@@ -1705,10 +1950,20 @@ pub(crate) trait PostHost:
             return;
         };
         let body = post.body.clone();
+        // An edit still open goes, and its uploads with it; its text waits.
+        self.keep_edit(cx);
+        self.cancel_edit(window, cx);
+        // Not over a text that changed since, on another device.
+        let typed = cx
+            .default_global::<LeftEdits>()
+            .0
+            .remove(&id)
+            .filter(|(began, _)| *began == body)
+            .map_or_else(|| body.clone(), |(_, typed)| typed);
         let view = cx.weak_entity();
         let people = view.clone();
         let composer = edit_composer(
-            body,
+            typed,
             move |window, cx| {
                 view.update(cx, |this, cx| this.cancel_edit(window, cx))
                     .ok();
@@ -1735,6 +1990,7 @@ pub(crate) trait PostHost:
         );
         self.editing = Some(Editing {
             post: id.clone(),
+            body,
             heading: format_bar::heading_menu(&composer, cx),
             composer,
             removed: Vec::new(),
@@ -1743,6 +1999,14 @@ pub(crate) trait PostHost:
         });
         self.remeasure(cx);
         self.edit_opened(&id, cx);
+    }
+
+    /// Up in an empty composer: the edit still open, else the last own post.
+    fn edit_last(&mut self, window: &mut Window, cx: &mut Context<Self>) {
+        let open = self.editing.as_ref().map(|editing| editing.post.clone());
+        if let Some(id) = open.or_else(|| self.last_own_post()) {
+            self.start_edit(id, window, cx);
+        }
     }
 
     /// Leaves the inline editor without saving.
@@ -1765,18 +2029,21 @@ pub(crate) trait PostHost:
         let id = editing.post.clone();
         let removed = editing.removed.clone();
         let added = editing.added.uploads().to_vec();
-        if added.iter().any(|upload| !upload.is_ready()) {
-            // Files are still uploading: the editor stays open until they
-            // are up, or are removed.
+        if added.iter().any(|upload| !upload.is_ready()) || editing.added.has_queued() {
+            // Files are still uploading, or wait for the connection: the
+            // editor stays open until they are up, or are removed.
+            cx.emit(PostEvent::Notice(t!("chan-edit-uploading")).into());
             return;
         }
         let body: SharedString = text.trim().to_string().into();
         let stored = self.shown_post(&id);
         let unchanged =
             stored.is_none_or(|post| post.body == body) && removed.is_empty() && added.is_empty();
+        let sent = stored.is_some_and(|post| post.status == PostStatus::Sent);
         let files = stored.map_or(&[][..], |post| post.files.as_slice());
         let file_ids = post_row::kept_files(files, &removed, !added.is_empty());
-        if body.is_empty() && post_row::left_after(files, &removed) == 0 && added.is_empty() {
+        let none_left = files.iter().all(|file| removed.contains(&file.id));
+        if body.is_empty() && none_left && added.is_empty() {
             // Emptying a message, files and all, asks to delete it, as the
             // webapp does.
             self.cancel_edit(window, cx);
@@ -1789,13 +2056,12 @@ pub(crate) trait PostHost:
         }
         if body.chars().count() > self.max_post_size() {
             // Too long to save: the editor keeps the text.
+            let max = self.max_post_size();
+            cx.emit(PostEvent::Notice(t!("chan-edit-too-long", max = max)).into());
             return;
         }
         // A waiting send takes the new text offline (#195); a sent one
         // keeps its editor open for another try.
-        let sent = self
-            .shown_post(&id)
-            .is_some_and(|post| post.status == PostStatus::Sent);
         if sent && self.refused_offline("edit", cx) {
             return;
         }
@@ -1939,6 +2205,11 @@ pub(crate) trait PostHost:
         taken
     }
 
+    /// Whether the file `id` is one added to the composer or the open edit.
+    fn has_upload(&self, id: &str) -> bool {
+        self.tray.has(id) || self.editing.as_ref().is_some_and(|edit| edit.added.has(id))
+    }
+
     /// Sync reports an upload's progress; a send waiting on the files goes
     /// once the last one is up.
     fn set_upload_status(
@@ -1971,6 +2242,16 @@ pub(crate) trait PostHost:
     /// Sync could not reach the server for a file: it waits and uploads
     /// with the message once online (#195).
     fn set_upload_queued(&mut self, id: &str, window: &mut Window, cx: &mut Context<Self>) {
+        if let Some(editing) = self.editing.as_mut().filter(|edit| edit.added.has(id)) {
+            editing.added.set_queued(id);
+            self.notify_posts(cx);
+            return;
+        }
+        if !self.tray.has(id) {
+            // A file in another place's draft.
+            self.set_upload_status(id, AttachmentStatus::Ready, window, cx);
+            return;
+        }
         if self.tray.set_queued(id) {
             self.send_queued(window, cx);
         }
@@ -2006,7 +2287,7 @@ pub(crate) trait PostHost:
         let renamable = self.tray.renamable(&upload.id);
         upload
             .chip(
-                Self::CHIPS,
+                Self::UPLOADS,
                 // The chip has a click of its own, so these stop here.
                 cx.listener(move |this, _, window, cx| {
                     cx.stop_propagation();
@@ -2041,6 +2322,7 @@ pub(crate) trait PostHost:
             .iter()
             .map(|upload| LightboxItem::Upload(upload.id.clone()))
             .collect();
+        self.pdf = None;
         self.lightbox_items = items;
         self._tray_preview =
             Some(
@@ -2248,10 +2530,7 @@ pub(crate) trait PostHost:
         if mods.shift {
             return self.reply_to_newest(cx);
         }
-        // Up in an empty composer edits the last own post.
-        if let Some(id) = self.last_own_post() {
-            self.start_edit(id, window, cx);
-        }
+        self.edit_last(window, cx);
         true
     }
 
@@ -2312,7 +2591,7 @@ pub(crate) trait PostHost:
     }
 
     fn show_commands(&self, query: &str, cx: &mut Context<Self>) {
-        let rows = self.slash.suggestions(query);
+        let rows = crate::slash::suggestions(&self.slash, query);
         self.composer
             .update(cx, |composer, cx| composer.set_suggestions(rows, cx));
     }
@@ -2362,7 +2641,7 @@ pub(crate) trait PostHost:
                 return window.dispatch_action(Box::new(crate::actions::OpenSettings), cx);
             }
             Local::Search(terms) => Request::Search(terms),
-            Local::Status(presence) => Request::Status(presence),
+            Local::Status(status) => Request::Status(status),
             Local::CollapsePreviews(collapsed) => Request::CollapsePreviews(collapsed),
             Local::SignOut => Request::SignOut,
         };
@@ -2412,7 +2691,7 @@ pub(crate) trait PostHost:
                     self.clear_command(window, cx);
                 }
                 if let Some(goto) = ran.goto {
-                    cx.emit(PostEvent::OpenLink(goto).into());
+                    cx.emit(PostEvent::OpenLink(goto.into()).into());
                 }
                 cx.notify();
             }
@@ -2437,7 +2716,27 @@ pub(crate) trait PostHost:
             && let Some(post) = channel::latest_reactable(self.posts())
         {
             let id = post.id.clone();
-            if add != channel::has_my_reaction(post, &emoji) {
+            let changes = add != channel::has_my_reaction(post, &emoji);
+            let refused = if !self.may_react() {
+                Some(t!("chan-react-not-allowed"))
+            } else if !self.shows_newest() {
+                Some(t!("chan-react-not-newest"))
+            } else {
+                None
+            };
+            if let Some(refused) = refused {
+                cx.emit(PostEvent::Notice(refused).into());
+                return;
+            }
+            if changes {
+                let action = if add {
+                    "add reaction" // i18n-ignore: an offline key
+                } else {
+                    "remove reaction" // i18n-ignore: an offline key
+                };
+                if self.refused_offline(action, cx) {
+                    return;
+                }
                 self.toggle_reaction(id, emoji, cx);
             }
             self.clear_draft(window, cx);
@@ -2581,9 +2880,9 @@ pub(crate) trait PostHost:
         let sent = post.status == PostStatus::Sent;
         let act = match keystroke.key.as_str() {
             // Some keyboards report the capital with Shift.
-            "r" | "R" if modifiers.shift => Act::ThreadWindow,
+            "r" | "R" if modifiers.shift && sent => Act::ThreadWindow,
             "u" | "U" if modifiers.shift => Act::ReadToHere,
-            "r" => Act::Reply,
+            "r" if sent => Act::Reply,
             "e" if channel::editable_now(&post, cx) || waiting_to_send(&post, self.away) => {
                 self.selection = None;
                 Act::Edit
@@ -2595,10 +2894,17 @@ pub(crate) trait PostHost:
             "s" if sent => Act::Save,
             "u" if sent => Act::Unread,
             "f" if sent => Act::Forward,
-            "t" if post.replies.is_some() || place.at == post_menu::At::Thread => Act::Follow,
+            "t" if post.replies.is_some()
+                || post.follow_message.is_some()
+                || place.at == post_menu::At::Thread =>
+            {
+                Act::Follow
+            }
             "l" if sent => Act::CopyLink,
             "q" if place.write && channel::quotable(&post) => {
                 self.selection = None;
+                // Words picked for an earlier menu are not this quote.
+                self.menu_selection.clear();
                 Act::Quote
             }
             "w" => match crate::nudges::toggle_default(&post, &place.channel, cx) {
@@ -2688,9 +2994,7 @@ pub(crate) trait PostHost:
             .key_context(key)
             .on_action(
                 cx.listener(|this, _: &actions::EditLastMessage, window, cx| {
-                    if let Some(id) = this.last_own_post() {
-                        this.start_edit(id, window, cx);
-                    }
+                    this.edit_last(window, cx)
                 }),
             )
             .on_action(cx.listener(|this, _: &actions::UndoEdit, window, cx| {
@@ -2806,7 +3110,6 @@ pub(crate) trait PostHost:
             cx,
         );
         let send = style::tipped(
-            id!("{}.send.tip", Self::COMPOSER),
             actions::send_tooltip(&label, send_on),
             Button::new(id!("{}.send", Self::COMPOSER))
                 .variant(ButtonVariant::Default)
@@ -2972,7 +3275,7 @@ pub(crate) trait PostHost:
 
     // The dialogs both have.
 
-    /// Whether one of [`Self::shared_dialogs`] is open.
+    /// Whether a dialog both have is open.
     fn shared_dialog_open(&self, cx: &App) -> bool {
         self.link_check.is_open()
             || self.source.is_open()
@@ -2980,13 +3283,18 @@ pub(crate) trait PostHost:
             || self.secret_check.is_open()
             || self.no_attachment.is_open()
             || self.duplicate.is_open()
+            || self.private_link_check.is_open()
+            || self.mistyped_check.is_open()
             || self.ticks.is_open()
             || self.delete.is_open()
-            || self.file_rename.read(cx).handle().is_open()
-            || self.reply_editor.read(cx).handle().is_open()
+            || self.file_rename.read(cx).handle.is_open()
+            || self.reply_editor.read(cx).handle.is_open()
+            || self.schedule_dialog.read(cx).is_open()
+            || self.remind_dialog.read(cx).is_open()
+            || self.links_dialog.read(cx).is_open()
     }
 
-    fn shared_dialogs(&mut self, window: &mut Window, cx: &mut Context<Self>) -> [AnyElement; 9] {
+    fn shared_dialogs(&mut self, window: &mut Window, cx: &mut Context<Self>) -> [AnyElement; 11] {
         let held = |step: fn(&mut Self, SharedString, &mut Window, &mut Context<Self>)| {
             move |this: &mut Self, window: &mut Window, cx: &mut Context<Self>| {
                 if let Some(text) = this.held_send.take() {
@@ -2995,26 +3303,32 @@ pub(crate) trait PostHost:
             }
         };
         let (name, detail) = self.guard_question(cx).unwrap_or_default();
-        let file_rename = self.file_rename.read(cx).handle().clone();
+        let file_rename = self.file_rename.read(cx).handle.clone();
         let rename_popup = dialog_popup(
-            id!("{}.popup", Self::FILE_RENAME),
+            id!("{}.file-rename.popup", Self::VIEW),
             t!("file-rename-title"),
             cx,
         )
         .child(self.file_rename.clone());
-        let reply_editor = self.reply_editor.read(cx).handle().clone();
+        let reply_editor = self.reply_editor.read(cx).handle.clone();
         let reply_popup = dialog_popup(
             "saved-replies.editor.popup",
             t!("saved-replies-edit-title"),
             cx,
         )
         .child(self.reply_editor.clone());
-        let asks = |ask: &str| SharedString::from(format!("{}.{ask}", Self::NAME));
+        let asks = |ask: &str| SharedString::from(format!("{}.{ask}", Self::VIEW));
+        let (typed, meant) = self.mistyped.clone().unwrap_or_default();
+        let as_written = outline(asks("mistyped.as-written"), t!("chan-mistyped-as-written"))
+            .on_click(cx.listener(move |this, _, window, cx| {
+                this.mistyped_check.close(window, cx);
+                this.mistyped = None;
+                held(Self::send_past_mistyped)(this, window, cx);
+            }));
         [
             self.link_check
                 .dialog(
                     &format!("{}.link-check", Self::VIEW),
-                    cx.entity().downgrade(),
                     |this| &mut this.link_check,
                     Self::open_post_link,
                     window,
@@ -3087,7 +3401,49 @@ pub(crate) trait PostHost:
             }
             .ask(&self.duplicate, window, cx, held(Self::send_past_duplicate))
             .into_any_element(),
-            dialog(Self::FILE_RENAME, &file_rename, rename_popup, window, cx).into_any_element(),
+            Confirm {
+                id: asks("private-link"),
+                title: t!("chan-private-link-title"),
+                detail: t!(
+                    "chan-private-link-description",
+                    place = self.private_link.clone().unwrap_or_default().to_string()
+                ),
+                cancel: t!("chan-no-file-back"),
+                action: t!("chan-private-link-send"),
+                ..Default::default()
+            }
+            .ask(
+                &self.private_link_check,
+                window,
+                cx,
+                held(Self::send_past_private_link),
+            )
+            .into_any_element(),
+            // Use @… sends the message with the mention fixed, Send as
+            // written sends it as it is, Go back keeps it in the composer.
+            Confirm {
+                id: asks("mistyped"),
+                title: t!("chan-mistyped-title", name = meant.clone()),
+                detail: t!("chan-mistyped-description", typed = typed),
+                cancel: t!("chan-no-file-back"),
+                action: t!("chan-mistyped-fix", name = meant),
+                other: Some(as_written.into_any_element()),
+                ..Default::default()
+            }
+            .ask(
+                &self.mistyped_check,
+                window,
+                cx,
+                |this: &mut Self, window, cx| {
+                    let fix = this.mistyped.take();
+                    if let (Some(text), Some((typed, meant))) = (this.held_send.take(), fix) {
+                        let fixed = channel::fix_mention(&text, &typed, &meant);
+                        this.send_past_mistyped(fixed.into(), window, cx);
+                    }
+                },
+            )
+            .into_any_element(),
+            dialog(asks("file-rename"), &file_rename, rename_popup, window, cx).into_any_element(),
             dialog(
                 "saved-replies.editor",
                 &reply_editor,
@@ -3126,7 +3482,6 @@ pub(crate) trait PostHost:
         }
     }
 
-    /// Picks or unpicks post `id` while picking.
     fn toggle_picked(&mut self, id: &SharedString, cx: &mut Context<Self>) {
         let Some(picked) = self.picking.as_mut() else {
             return;
@@ -3164,11 +3519,7 @@ pub(crate) trait PostHost:
         }
         let quotes = format!("{}\n\n", quotes.join("\n\n"));
         let existing = self.composer.read(cx).value(cx).to_string();
-        let lead = match existing.as_str() {
-            text if text.trim().is_empty() || text.ends_with("\n\n") => "",
-            text if text.ends_with('\n') => "\n",
-            _ => "\n\n",
-        };
+        let lead = channel::blank_line_after(&existing);
         // Cut short, a quote would misquote: say so and keep the draft.
         // The server counts characters, not bytes.
         let length = existing.chars().count() + lead.chars().count() + quotes.chars().count();
@@ -3248,7 +3599,6 @@ pub(crate) trait PostHost:
         self.copy_picked(true, window, cx);
     }
 
-    /// Copies the picked messages as text, or as Markdown.
     fn copy_picked(&mut self, markdown: bool, window: &mut Window, cx: &mut Context<Self>) {
         let posts: Vec<Post> = self.picked_posts().into_iter().cloned().collect();
         let text = channel::picked_text(&posts, markdown, cx);
@@ -3332,21 +3682,28 @@ pub(crate) trait PostHost:
         let linked = LightboxItem::Link(url.clone());
         match items.iter().position(|item| *item == linked) {
             Some(index) => self.show_images(items, images, index, window, cx),
-            None => cx.open_url(&url),
+            None => crate::browser::open(&url, cx),
         }
     }
 
-    fn lightbox_images(&self, post: &Post, cx: &App) -> (Vec<LightboxItem>, Vec<LightboxImage>) {
-        let mut caption = post_caption(post, cx);
+    /// Who posted `post`, when and where, under its files in the lightbox
+    /// and the PDF viewer.
+    fn shared_caption(&self, post: &Post, cx: &App) -> SharedString {
+        let caption = post_caption(post, cx);
         // As the official viewer says where the image was shared; a direct
         // or group message's name is only the people in it.
         if let Some(channel) = self.shared_in() {
-            caption = format!(
+            return format!(
                 "{caption} · {}",
                 t!("lightbox-shared-in", channel = channel.to_string())
             )
             .into();
         }
+        caption
+    }
+
+    fn lightbox_images(&self, post: &Post, cx: &App) -> (Vec<LightboxItem>, Vec<LightboxImage>) {
+        let caption = self.shared_caption(post, cx);
         let mut items = Vec::new();
         let mut images = file_images(&post.files, &caption, &mut items);
         for embed in &post.embeds {
@@ -3388,6 +3745,7 @@ pub(crate) trait PostHost:
                 LightboxItem::Link(_) | LightboxItem::Upload(_) => None,
             })
             .collect();
+        self.pdf = None;
         self._tray_preview = None;
         self.original_asked = None;
         self.lightbox_items = items;
@@ -3429,45 +3787,58 @@ pub(crate) trait PostHost:
     /// A right-click on the lightbox's image `index`: Copy image (a file's
     /// original, fetched if need be), then what the file or link offers.
     fn lightbox_menu(&self, view: &WeakEntity<Self>, index: usize, cx: &App) -> Vec<MenuItem> {
-        let menu = match self.lightbox_items.get(index) {
-            Some(LightboxItem::File(file)) => {
-                let action = |run: fn(&mut Self, SharedString, &mut Context<Self>)| {
-                    let (view, file) = (view.clone(), file.clone());
-                    Rc::new(move |cx: &mut App| {
-                        view.update(cx, |this, cx| run(this, file.clone(), cx)).ok();
-                    }) as MenuAction
-                };
-                LightboxMenu {
-                    copy: Some(action(Self::copy_post_image)),
-                    download: Some(action(Self::open_post_file)),
-                    public_link: crate::priority::Features::read(cx)
-                        .public_links
-                        .then(|| action(Self::copy_post_file_link)),
-                    address: None,
-                }
-            }
-            Some(LightboxItem::Link(url)) => LightboxMenu {
-                copy: self
-                    .posts()
-                    .flat_map(|post| &post.embeds)
-                    .find_map(|embed| match embed {
-                        Embed::Image(image) if image.url == *url => image.loaded.clone(),
-                        _ => None,
-                    })
-                    .map(|image| {
-                        let view = view.clone();
-                        Rc::new(move |cx: &mut App| {
-                            let event = PostEvent::CopyLoadedImage(image.clone());
-                            view.update(cx, |_, cx| cx.emit(event.into())).ok();
-                        }) as MenuAction
-                    }),
-                download: None,
-                public_link: None,
-                address: Some(url.clone()),
-            },
-            Some(LightboxItem::Upload(_)) | None => return Vec::new(),
+        let item = |part: &str, label: SharedString, icon: LucideIcon| {
+            MenuItem::new(id!("{}.lightbox.{part}", Self::PREFIX), label).icon(icon)
         };
-        menu.items(Self::PREFIX)
+        let copy_image = || item("copy-image", t!("chan-copy-image"), LucideIcon::Image);
+        match self.lightbox_items.get(index) {
+            Some(LightboxItem::File(file)) => {
+                let runs =
+                    |item: MenuItem, run: fn(&mut Self, SharedString, &mut Context<Self>)| {
+                        let (view, file) = (view.clone(), file.clone());
+                        item.on_click(move |_, _, cx| {
+                            view.update(cx, |this, cx| run(this, file.clone(), cx)).ok();
+                        })
+                    };
+                let mut items = vec![runs(copy_image(), Self::copy_post_image)];
+                if crate::priority::Features::read(cx).public_links {
+                    let link = item("public-link", t!("chan-copy-public-link"), LucideIcon::Link);
+                    items.push(runs(link, Self::copy_post_file_link));
+                }
+                let download = item("download", t!("chan-download"), LucideIcon::Download);
+                items.push(runs(download, Self::open_post_file));
+                items
+            }
+            Some(LightboxItem::Link(url)) => {
+                let loaded =
+                    self.posts()
+                        .flat_map(|post| &post.embeds)
+                        .find_map(|embed| match embed {
+                            Embed::Image(image) if image.url == *url => image.loaded.clone(),
+                            _ => None,
+                        });
+                let copy = loaded.map(|image| {
+                    let view = view.clone();
+                    copy_image().on_click(move |_, _, cx| {
+                        let event = PostEvent::CopyLoadedImage(image.clone());
+                        view.update(cx, |_, cx| cx.emit(event.into())).ok();
+                    })
+                });
+                let (address, page) = (url.to_string(), url.clone());
+                let copy_address = item(
+                    "copy-address",
+                    t!("chan-copy-image-address"),
+                    LucideIcon::Link,
+                )
+                .on_click(move |_, _, cx| {
+                    cx.write_to_clipboard(gpui_kit::ClipboardItem::new_string(address.clone()))
+                });
+                let open = item("open", t!("chan-open-in-browser"), LucideIcon::ExternalLink)
+                    .on_click(move |_, _, cx| crate::browser::open(&page, cx));
+                copy.into_iter().chain([copy_address, open]).collect()
+            }
+            Some(LightboxItem::Upload(_)) | None => Vec::new(),
+        }
     }
 
     /// The lightbox, with Download for a file and Copy link and Open in
@@ -3475,7 +3846,12 @@ pub(crate) trait PostHost:
     fn lightbox(&mut self, window: &mut Window, cx: &mut Context<Self>) -> Dialog {
         let host = id!("{}.lightbox", Self::VIEW);
         if !self.lightbox_handle.is_open() {
+            // A closed viewer lets go of its PDF, and the pages of the GPU.
+            self.pdf = None;
             return lightbox(host, &self.lightbox_handle, &self.lightbox, [], window, cx);
+        }
+        if let Some((viewer, _)) = &self.pdf {
+            return pdf_viewer::dialog(host, &self.lightbox_handle, viewer, window, cx);
         }
         let theme = UiTheme::read(cx).clone();
         let button = |part: &str, label: SharedString, icon: LucideIcon| {
@@ -3504,13 +3880,11 @@ pub(crate) trait PostHost:
             Some(LightboxItem::File(id)) => {
                 let link = id.clone();
                 let public_link = crate::priority::Features::read(cx).public_links.then(|| {
-                    hook(
-                        "lightbox-public-link",
-                        button("public-link", t!("chan-copy-public-link"), LucideIcon::Link)
-                            .on_click(cx.listener(move |this, _, _, cx| {
-                                this.copy_post_file_link(link.clone(), cx)
-                            })),
-                    )
+                    button("public-link", t!("chan-copy-public-link"), LucideIcon::Link)
+                        .on_click(cx.listener(move |this, _, _, cx| {
+                            this.copy_post_file_link(link.clone(), cx)
+                        }))
+                        .into_any_element()
                 });
                 let download = hook(
                     "lightbox-download",
@@ -3540,19 +3914,18 @@ pub(crate) trait PostHost:
                             t!("chan-open-in-browser"),
                             LucideIcon::ExternalLink,
                         )
-                        .on_click(move |_, _, cx| cx.open_url(&url)),
+                        .on_click(move |_, _, cx| crate::browser::open(&url, cx)),
                     ),
                 ]
             }
-            Some(LightboxItem::Upload(id)) if self.tray.renamable(&id) => vec![hook(
-                "lightbox-rename",
-                button("rename", t!("file-rename-title"), LucideIcon::Pencil).on_click(
-                    cx.listener(move |this, _, window, cx| {
+            Some(LightboxItem::Upload(id)) if self.tray.renamable(&id) => vec![
+                button("rename", t!("file-rename-title"), LucideIcon::Pencil)
+                    .on_click(cx.listener(move |this, _, window, cx| {
                         this.lightbox_handle.close(window, cx);
                         this.ask_new_name(&id, window, cx);
-                    }),
-                ),
-            )],
+                    }))
+                    .into_any_element(),
+            ],
             Some(LightboxItem::Upload(_)) | None => Vec::new(),
         };
         lightbox(
@@ -3603,14 +3976,22 @@ pub(crate) fn heard<V: gpui_kit::EventEmitter<E>, E: 'static, T: 'static>(
     view: &Entity<V>,
     cx: &mut App,
     keep: impl Fn(&E) -> Option<T> + 'static,
-) -> Rc<std::cell::RefCell<Vec<T>>> {
-    let events = Rc::new(std::cell::RefCell::new(Vec::new()));
+) -> std::rc::Rc<std::cell::RefCell<Vec<T>>> {
+    let events = std::rc::Rc::new(std::cell::RefCell::new(Vec::new()));
     let kept = events.clone();
     cx.subscribe(view, move |_, event: &E, _| {
         kept.borrow_mut().extend(keep(event))
     })
     .detach();
     events
+}
+
+/// Draws the window with all that waits before and after it done.
+#[cfg(test)]
+pub(crate) fn draw(cx: &mut gpui_kit::VisualTestContext) {
+    cx.run_until_parked();
+    cx.update(|window, cx| window.draw(cx).clear(cx));
+    cx.run_until_parked();
 }
 
 #[cfg(test)]

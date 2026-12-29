@@ -1,0 +1,550 @@
+#!/usr/bin/env python3
+"""Writes the design system's own artboards from the app's sources.
+
+    scripts/design-doc/build OUT --canvas CANVAS_JSON [--icons gpui-icons/assets/lucide]
+
+OUT gets an artboard for each part of the design system: the contents, the
+rules from docs/DESIGN.md and docs/mobile.md, colors from the theme CSS and
+theme.dart, sizes and type from style.rs, and the examples in components/. It
+also gets ds/matty (the tokens and fonts every artboard uses), design.json (the
+place of each artboard, for `canvas`) and, in pictures/, how each one looks.
+CANVAS_JSON is the document's live canvas.json; the contents list its screens.
+It needs Playwright for Node. docs/design-doc.md says how to send the result.
+"""
+import argparse
+import html
+import json
+import re
+import shutil
+import subprocess
+from pathlib import Path
+
+HERE = Path(__file__).resolve().parent
+ROOT = HERE.parents[1]
+ASSETS = ROOT / "crates/matty-app/assets"
+STYLE = (ROOT / "crates/matty-app/src/style.rs").read_text()
+PAGES = {"Start": "Start here", "Rules": "Rules in full", "Foundations": "Foundations", "Components": "Components"}
+COMPONENTS = [
+    "Buttons", "Fields", "Choices", "Badges", "Menus", "Dialogs", "SidebarRows", "MessageRow", "ComposerBox",
+    "Feedback", "EmptyStates", "Tooltips", "Icons", "PhoneControls",
+]
+THEMES = ["graphite", "porcelain", "harbor", "linen", "tide", "dusk", "ember"]
+TITLE = "Matty design system"
+
+# What each color is for. A color without a line here stops the build, so a
+# new token always arrives with its use.
+USAGE = json.loads((HERE / "tokens.json").read_text())
+
+
+def theme(name):
+    """A theme file's variables: {"light": {...}, "dark": {...}}."""
+    css = (ASSETS / f"theme-{name}.css").read_text()
+    blocks = {}
+    for theme_id, selector in (("light", ":root"), ("dark", ".dark")):
+        body = re.search(re.escape(selector) + r" \{(.*?)\}", css, re.S).group(1)
+        blocks[theme_id] = dict(re.findall(r"--([\w-]+): ([^;]+);", body))
+    return blocks
+
+
+def phone_colors():
+    dart = (ROOT / "apps/mobile/lib/theme.dart").read_text()
+    themes = {}
+    for theme_id in ("light", "dark"):
+        body = re.search(rf"ColorScheme\.{theme_id}\((.*?)\);", dart, re.S).group(1)
+        themes[theme_id] = {
+            "phone-" + re.sub(r"([A-Z])", r"-\1", name).lower(): f"#{value}"
+            for name, value in re.findall(r"(\w+): Color\(0xff(\w{6})\)", body)
+        }
+    return themes
+
+
+def tokens():
+    desktop, phone = theme("graphite"), phone_colors()
+    colors = []
+    for source in (desktop, phone):
+        for name, light in source["light"].items():
+            if name == "radius":
+                continue
+            value = {"light": light, "dark": source["dark"].get(name, light)}
+            colors.append({"name": name, "value": value, "usage": USAGE["color"][name]})
+
+    weights = {"NORMAL": 400, "MEDIUM": 500, "SEMIBOLD": 600}
+    styles = []
+    for name, size, line, weight in re.findall(
+        r"pub const (\w+): TypeStyle = TypeStyle \{\s*size: ([\d.]+),\s*line: ([\d.]+),\s*weight: FontWeight::(\w+)",
+        STYLE,
+    ):
+        style = name.lower()
+        styles.append(text_style(style, size, line, weights[weight], USAGE["type"][style]))
+    code = [text_style("code", 13, 20, 400, USAGE["type"]["code"])]
+    dart = (ROOT / "apps/mobile/lib/theme.dart").read_text()
+    phone_styles = [
+        text_style("phone-" + re.sub(r"([A-Z])", r"-\1", name).lower(), size, None, int(weight or 400), "")
+        for name, size, weight in re.findall(r"(\w+): size\((\d+)(?:, \.w(\d+))?\)", dart)
+        if name[:4] in ("head", "titl", "body", "labe")
+    ]
+    for style in phone_styles:
+        style["usage"] = USAGE["type"][style["name"]]
+
+    metrics = re.search(r"pub mod metrics \{(.*?)\n\}", STYLE, re.S).group(1)
+    sizes = [
+        {
+            "name": "size-" + name.lower().replace("_", "-"),
+            "value": f"{float(value):g}px",
+            "usage": first_sentence(note),
+        }
+        for note, name, value in re.findall(r"((?:\s*///[^\n]*\n)+)\s*pub const (\w+): f32 = ([\d.]+);", metrics)
+    ]
+    radius = float(desktop["light"]["radius"].removesuffix("px"))
+    fonts = [
+        {"family": family, "file": f"fonts/{file}.ttf", "weight": weight, "style": style}
+        for family, file, weight, style in (
+            ("IBM Plex Sans", "IBMPlexSans-Regular", "400", "normal"),
+            ("IBM Plex Sans", "IBMPlexSans-Italic", "400", "italic"),
+            ("IBM Plex Sans", "IBMPlexSans-Medium", "500", "normal"),
+            ("IBM Plex Sans", "IBMPlexSans-SemiBold", "600", "normal"),
+            ("IBM Plex Mono", "IBMPlexMono-Regular", "400", "normal"),
+            ("IBM Plex Mono", "IBMPlexMono-Medium", "500", "normal"),
+        )
+    ]
+    return {
+        "name": TITLE,
+        "version": 1,
+        "color": {
+            "themes": [{"id": "light", "name": "Light"}, {"id": "dark", "name": "Dark"}],
+            "tokens": colors,
+        },
+        "type": {
+            "fonts": fonts,
+            "families": {
+                "sans": '"IBM Plex Sans", system-ui, sans-serif',
+                "mono": '"IBM Plex Mono", ui-monospace, monospace',
+                "phone": "-apple-system, BlinkMacSystemFont, Roboto, system-ui, sans-serif",
+            },
+            "groups": [
+                {"name": "Desktop", "family": "sans", "styles": styles},
+                {"name": "Code", "family": "mono", "styles": code},
+                {"name": "Phone", "family": "phone", "styles": phone_styles},
+            ],
+        },
+        "spacing": {
+            "note": "Everything sits on a 4px grid. The phone uses only 4, 8, 12, 16, 24 and 32. "
+            "The sizes are the desktop app's, at zoom 100%.",
+            "tokens": USAGE["spacing"] + sizes,
+        },
+        "radius": {
+            "note": "Worked out from one base radius, 8px here. Themes can be square, soft or round.",
+            "tokens": [
+                {"name": f"radius-{name}", "value": f"{radius * factor:g}px", "usage": USAGE["radius"][name]}
+                for name, factor in (("sm", 0.6), ("md", 0.8), ("lg", 1), ("xl", 1.4), ("2xl", 1.8))
+            ],
+        },
+        "shadow": {"tokens": USAGE["shadow"]},
+    }
+
+
+def first_sentence(note):
+    """What a doc comment says a size is for, without its references."""
+    text = re.sub(r" \([^)]*[#§][^)]*\)", "", " ".join(note.replace("///", "").split()))
+    return re.match(r".*?[.](?= |$)", text).group(0).replace("`", "")
+
+
+def text_style(name, size, line, weight, usage):
+    if line is None:  # the phone's sizes share one line height, but for the two largest titles
+        line = {"phone-headline-medium": 1.2, "phone-title-medium": 1.25}.get(name, 1.375)
+    else:
+        line = f"{float(line):g}px"
+    return {"name": name, "fontSize": f"{float(size):g}px", "lineHeight": line, "fontWeight": weight, "usage": usage}
+
+
+def tokens_css(data):
+    colors = data["color"]["tokens"]
+    lines = [f"/* {TITLE} — generated from tokens.json */"]
+    for selector, theme_id in ((':root, [data-theme="light"]', "light"), ('[data-theme="dark"]', "dark")):
+        lines.append(selector + " {")
+        lines += [f"  --{c['name']}: {c['value'][theme_id]};" for c in colors]
+        if theme_id == "light":
+            lines += [f"  --{s['name']}: {s['value']};" for s in data["shadow"]["tokens"]]
+        lines.append("}")
+    lines.append(":root {")
+    lines += [f"  --{t['name']}: {t['value']};" for family in ("spacing", "radius") for t in data[family]["tokens"]]
+    lines += [f"  --font-{key}: {stack};" for key, stack in data["type"]["families"].items()]
+    lines.append("}")
+    for group in data["type"]["groups"]:
+        for s in group["styles"]:
+            lines.append(
+                f".{s['name']} {{ font: {s['fontWeight']} {s['fontSize']}/{s['lineHeight']} var(--font-{group['family']}); }}"
+            )
+    for f in data["type"]["fonts"]:
+        lines.append(
+            f"@font-face {{ font-family: \"{f['family']}\"; src: url(\"{f['file']}\"); "
+            f"font-weight: {f['weight']}; font-style: {f['style']}; }}"
+        )
+    return "\n".join(lines) + "\n"
+
+
+PAGE = """<!doctype html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<title>{title}</title>
+<script src="./support.js"></script>
+<link rel="stylesheet" href="ds/matty/tokens.css">
+</head>
+<body>
+<x-dc>
+<helmet>
+<style>
+{css}
+</style>
+</helmet>
+<div class="artboard" data-theme="{{{{theme}}}}" style="position: relative; width: {width}px; min-height: {height}px; color-scheme: {{{{theme}}}}">
+{body}
+</div>
+</x-dc>
+<script type="text/x-dc" data-dc-script data-props='{{"theme":{{"editor":"enum","options":["light","dark"],"default":"light"}},"$preview":{{"width":{width},"height":{height}}}}}'>
+class Component extends DCLogic {{
+  renderVals() {{
+    return {{ theme: this.props.theme ?? 'light' }};
+  }}
+}}
+</script>
+</body>
+</html>
+"""
+
+
+def inline(text):
+    """One line of Markdown as HTML. A link inside the repository keeps its words only."""
+    codes = []
+
+    def hold(match):
+        codes.append(f"<code>{match[1]}</code>")
+        return f"\0{len(codes) - 1}\0"
+
+    text = re.sub(r"`([^`]+)`", hold, html.escape(text, quote=False))
+    text = re.sub(r"\[([^\]]+)\]\((https?://[^)]+)\)", r'<a href="\2">\1</a>', text)
+    text = re.sub(r"\[([^\]]+)\]\([^)]+\)", r"\1", text)
+    text = re.sub(r"\*\*(.+?)\*\*", r"<b>\1</b>", text)
+    text = re.sub(r"(?<![\w*])\*([^*\s][^*]*)\*(?![\w*])", r"<i>\1</i>", text)
+    return re.sub(r"\0(\d+)\0", lambda match: codes[int(match[1])], text)
+
+
+def markdown(text):
+    """The Markdown our own docs use: headings, lists, tables, code blocks and paragraphs."""
+    out, lines, i = [], text.strip().splitlines(), 0
+    item = re.compile(r"( *)([-*]|\d+\.) (.*)")
+    while i < len(lines):
+        line = lines[i]
+        if not line.strip():
+            i += 1
+        elif line.startswith("```"):
+            end = next(n for n in range(i + 1, len(lines)) if lines[n].startswith("```"))
+            code = html.escape("\n".join(lines[i + 1 : end]), quote=False)
+            out.append(f"<pre>{code}</pre>")
+            i = end + 1
+        elif heading := re.match(r"(#+) (.*)", line):
+            level = len(heading[1])
+            out.append(f"<h{level}>{inline(heading[2])}</h{level}>")
+            i += 1
+        elif line.startswith("|"):
+            rows = []
+            while i < len(lines) and lines[i].startswith("|"):
+                rows.append([cell.strip() for cell in lines[i].strip().strip("|").split("|")])
+                i += 1
+            head = "".join(f"<th>{inline(cell)}</th>" for cell in rows[0])
+            cells = ("".join(f"<td>{inline(cell)}</td>" for cell in row) for row in rows[2:])
+            out.append(f"<table><tr>{head}</tr>{''.join(f'<tr>{row}</tr>' for row in cells)}</table>")
+        elif item.match(line):
+            items = []
+            while i < len(lines) and lines[i].strip():
+                if start := item.match(lines[i]):
+                    items.append([len(start[1]) // 2, start[2][0].isdigit(), start[3]])
+                else:
+                    items[-1][2] += " " + lines[i].strip()
+                i += 1
+            for n, (depth, number, words) in enumerate(items, 1):
+                mark = f"{n}." if number else "•"
+                out.append(f'<p class="li" style="margin-left:{depth * 20}px"><em>{mark}</em><span>{inline(words)}</span></p>')
+        else:
+            words = []
+            while i < len(lines) and lines[i].strip() and not re.match(r"#+ |```|\|", lines[i]) and not item.match(lines[i]):
+                words.append(lines[i].strip())
+                i += 1
+            out.append(f"<p>{inline(' '.join(words))}</p>")
+    return "\n".join(out)
+
+
+def used(css, body):
+    """The rules of a style sheet that an artboard's elements can use."""
+    classes = {name for value in re.findall(r'class="([^"]*)"', body) for name in value.split()} | {"artboard"}
+    kept = []
+    for selectors, rules in re.findall(r"([^{}]+)\{([^{}]*)\}", re.sub(r"/\*.*?\*/", "", css, flags=re.S)):
+        wanted = [s.strip() for s in selectors.split(",") if set(re.findall(r"\.([a-zA-Z][\w-]*)", s)) <= classes]
+        if wanted:
+            kept.append(f"{','.join(wanted)}{{{rules.strip()}}}")
+    return "\n".join(kept)
+
+
+class Design:
+    """The artboards of the design system, page by page."""
+
+    def __init__(self, out, icons):
+        self.out, self.icons, self.boards = out, icons, []
+        self.css = (HERE / "sheet.css").read_text()
+
+    def icon(self, name):
+        svg = (self.icons / f"{name}.svg").read_text()
+        body = re.search(r"<svg.*?>(.*)</svg>", svg, re.S).group(1)
+        return (
+            '<svg class="i" aria-hidden="true" viewBox="0 0 24 24" fill="none" stroke="currentColor" '
+            f'stroke-width="2" stroke-linecap="round" stroke-linejoin="round">{" ".join(body.split())}</svg>'
+        )
+
+    def add(self, page, name, title, about, body, width=1200):
+        """An artboard with its title and one line on top."""
+        head = f'<h1>{html.escape(title)}</h1><p class="lead">{inline(about)}</p>' if about else ""
+        self.boards.append({"file": f"design-{name}.dc.html", "page": page, "title": title, "w": width, "body": head + body})
+
+    def write(self):
+        """Writes the artboards, each as high as a browser finds it to be."""
+
+        def files(height):
+            for board in self.boards:
+                body = board["body"]
+                (self.out / board["file"]).write_text(
+                    PAGE.format(
+                        title=html.escape(board["title"]), css=used(self.css, body), body=body,
+                        width=board["w"], height=height(board),
+                    )
+                )
+
+        files(lambda board: 40)
+        names = [board["file"] for board in self.boards]
+        ran = subprocess.run(
+            ["node", str(HERE / "measure.js"), str(self.out), *names], capture_output=True, text=True, check=True
+        )
+        heights = json.loads(ran.stdout)
+        tall = [name for name in names if heights[name] > 8000]
+        if tall:
+            raise SystemExit(f"Higher than a canvas allows (8000): {', '.join(tall)}. Split them.")
+        files(lambda board: heights[board["file"]])
+        places = [
+            {"file": b["file"], "page": b["page"], "title": b["title"], "width": b["w"], "height": heights[b["file"]]}
+            for b in self.boards
+        ]
+        found = {"pages": PAGES, "boards": places}
+        (self.out / "design.json").write_text(json.dumps(found, indent=1, ensure_ascii=False) + "\n")
+
+    def start(self):
+        self.add("Start", "cover", "Cover", "", (HERE / "cover.html").read_text().strip(), 1600)
+        for name, title, file in (
+            ("principles", "Principles", "Principles"),
+            ("patterns", "Patterns", "Patterns"),
+            ("missing", "What is missing", "What-is-missing"),
+        ):
+            text = (HERE / f"pages/{file}.md").read_text()
+            self.text("Start", name, title, text)
+
+    def text(self, page, name, title, text):
+        """An artboard of prose, in as many columns as it takes to stay readable."""
+        words = len(text.split())
+        columns = 1 if words < 420 else 2 if words < 2200 else 4
+        body = f'<div class="prose" style="columns:{columns}">{markdown(text)}</div>'
+        self.add(page, name, title, "", body, 128 + columns * 640 + (columns - 1) * 64)
+
+    def contents(self, canvas):
+        """Every artboard by page. The names are links, which also work in a downloaded copy."""
+        about = {page["name"]: page["about"] for page in json.loads((HERE / "phone.json").read_text())}
+        for line in (HERE / "desktop.screens").read_text().splitlines():
+            if line.startswith("["):
+                name, _, words = (part.strip() for part in line[1:-1].split("|", 2))
+                about[name] = words
+        listed = [(name, [(b["file"], b["title"]) for b in self.boards if b["page"] == page]) for page, name in PAGES.items()]
+        parts = [(name, "", links) for name, links in listed]
+        for page in canvas["pages"]:
+            boards = [
+                (board["y"], board["x"], file, board.get("title", file))
+                for file, board in canvas["boards"].items()
+                if board.get("page") == page["id"] and not file.startswith("design-")
+            ]
+            if boards:
+                parts.append((page["name"], about.get(page["id"], ""), [board[2:] for board in sorted(boards)]))
+        sections = "".join(
+            f'<section><h3>{html.escape(name)}</h3>{f'<p class="quiet">{html.escape(words)}</p>' if words else ""}'
+            + "".join(f'<a href="{file}">{html.escape(title)}</a>' for file, title in links)
+            + "</section>"
+            for name, words, links in parts
+        )
+        desktop, phone = (sum(file.startswith(kind) for file in canvas["boards"]) for kind in ("desktop-", "phone-"))
+        self.add(
+            "Start", "contents", "Contents",
+            f"The design system, then {desktop} desktop screens and {phone} phone screens. "
+            "Each is a design made of real text, icons and boxes, not a picture.",
+            f'<div class="contents">{sections}</div>', 1600,
+        )
+        self.boards.insert(1, self.boards.pop())  # right after the cover
+
+    def rules(self):
+        design = (ROOT / "docs/DESIGN.md").read_text()
+        for part in re.split(r"\n(?=## \d)", design.split("## 6.")[0])[1:]:
+            title = re.match(r"## \d+\. (.*)", part)[1]
+            name = "rules-desktop-" + title.lower()
+            title = f"Desktop: {title.lower()}"
+            self.text("Rules", name, title, f"# {title}\n" + part.split("\n", 1)[1])
+        mobile = (ROOT / "docs/mobile.md").read_text()
+        rules = re.search(r"## Design\n(.*?)\n## ", mobile, re.S).group(1)
+        self.text("Rules", "rules-phone", "Phone", f"# Phone\n{rules}")
+
+    def foundations(self, data):
+        def swatches(tokens):
+            return '<div class="colors">' + "".join(
+                f'<div class="color"><i data-theme="light" style="background:var(--{t["name"]})"></i>'
+                f'<i data-theme="dark" style="background:var(--{t["name"]})"></i>'
+                f'<div><b>{t["name"]}</b><span class="quiet">{html.escape(t["usage"])}</span>'
+                f'<code>{t["value"]["light"]} light, {t["value"]["dark"]} dark</code></div></div>'
+                for t in tokens
+            ) + "</div>"
+
+        colors = data["color"]["tokens"]
+        phone = [t for t in colors if t["name"].startswith("phone-")]
+        self.add(
+            "Foundations", "colors-desktop", "Desktop colors",
+            "Graphite, the default theme. The left half of each square is the light color, the right half the dark one.",
+            swatches([t for t in colors if t not in phone]), 1400,
+        )
+        self.add(
+            "Foundations", "colors-phone", "Phone colors",
+            "One blue for what can be tapped, on white or dark grey. Light on the left, dark on the right.",
+            swatches(phone), 1400,
+        )
+        self.themes()
+        sample = {"Code": "let theme = UiTheme::read(cx);"}
+        for group in data["type"]["groups"]:
+            if group["name"] == "Code":
+                continue
+            styles = group["styles"] + (data["type"]["groups"][1]["styles"] if group["name"] == "Desktop" else [])
+            rows = "".join(
+                f'<div class="style"><div><b>{s["name"]}</b><span class="quiet">{html.escape(s["usage"])}</span>'
+                f'<code>{s["fontSize"]} / {s["lineHeight"]}, weight {s["fontWeight"]}</code></div>'
+                f'<p style="font:{s["fontWeight"]} {s["fontSize"]}/{s["lineHeight"]} '
+                f'var(--font-{"mono" if s["name"] == "code" else group["family"]})">'
+                f'{sample["Code"] if s["name"] == "code" else "Mark all as read in Design reviews"}</p></div>'
+                for s in styles
+            )
+            fonts = {
+                "Desktop": "IBM Plex Sans, with IBM Plex Mono for code. SemiBold is the only bold step.",
+                "Phone": "The phone's own font: SF Pro on iPhone, Roboto on Android.",
+            }
+            self.add("Foundations", f"type-{group['name'].lower()}", f"{group['name']} type", fonts[group["name"]], rows)
+
+        def bars(tokens):
+            return "".join(
+                f'<div class="bar-row"><b>{t["name"]}</b><code>{t["value"]}</code>'
+                f'<i style="width:min(100%,{t["value"]})"></i><span class="quiet">{html.escape(t["usage"])}</span></div>'
+                for t in tokens
+            )
+
+        spacing = data["spacing"]["tokens"]
+        self.add(
+            "Foundations", "spacing", "Spacing and sizes", data["spacing"]["note"] + " Bars stop at 400px.",
+            f"<h2>Spacing</h2>{bars([t for t in spacing if t['name'].startswith('space')])}"
+            f"<h2>Desktop sizes</h2>{bars([t for t in spacing if t['name'].startswith('size')])}"
+            f"<h2>Phone sizes</h2>{bars([t for t in spacing if t['name'].startswith('phone')])}",
+        )
+        shapes = "".join(
+            f'<div class="shape"><i style="border-radius:{t["value"]}"></i><b>{t["name"]}</b><code>{t["value"]}</code>'
+            f'<span class="quiet">{t["usage"]}</span></div>'
+            for t in data["radius"]["tokens"]
+        )
+        depths = "".join(
+            f'<div class="shape"><i style="box-shadow:var(--{t["name"]})"></i><b>{t["name"]}</b>'
+            f'<span class="quiet">{t["usage"]}</span></div>'
+            for t in data["shadow"]["tokens"]
+        )
+        self.add(
+            "Foundations", "shape", "Corners and depth", data["radius"]["note"],
+            f'<h2>Corners</h2><div class="shapes">{shapes}</div><h2>Shadows</h2><div class="shapes">{depths}</div>',
+        )
+        self.logos()
+
+    def logos(self):
+        marks = ""
+        for name, words, dark in (
+            ("matty-mark", "The mark", False), ("matty-mark", "The mark on a dark ground", True),
+            ("matty-mark-mono", "One color only, such as the menu bar", False),
+            ("matty-icon", "The app icon", False), ("matty-icon-dark", "The app icon, dark", True),
+            ("matty-icon-macos", "The app icon on macOS", False),
+        ):
+            svg = (ROOT / f"packaging/icons/{name}.svg").read_text()
+            svg = re.sub(r"<\?xml.*?\?>|<!--.*?-->", "", svg, flags=re.S).strip()
+            for used_id in set(re.findall(r'id="([^"]+)"', svg)):  # several drawings share this artboard
+                svg = svg.replace(f'id="{used_id}"', f'id="{name}-{used_id}"').replace(f"#{used_id})", f"#{name}-{used_id})")
+            ground = "dark" if dark else "light"
+            marks += f'<div class="logo"><div data-theme="{ground}">{svg}</div><b>{words}</b><code>{name}.svg</code></div>'
+        rules = markdown((HERE / "logos.md").read_text().split("\n\n", 2)[2])
+        about = (HERE / "logos.md").read_text().split("\n\n", 2)[1]
+        self.add("Foundations", "logos", "Logos", about, f'<div class="logos">{marks}</div><div class="prose">{rules}</div>')
+
+    def themes(self):
+        cells = []
+        for name in THEMES:
+            for theme_id, v in theme(name).items():
+                cells.append(
+                    f'<div class="sw" style="border-color:{v["border"]}">'
+                    f'<div class="s" style="background:{v["sidebar"]};color:{v["sidebar-foreground"]};border-color:{v["sidebar-border"]}">'
+                    f'<b class="ui_strong">{name.capitalize()}</b><br><span style="color:{v["sidebar-muted-foreground"]}">{theme_id}</span></div>'
+                    f'<div class="p" style="background:{v["background"]};color:{v["foreground"]}">Text, <span style="color:{v["muted-foreground"]}">quiet text</span> '
+                    f'and <span style="color:{v["link"]}">a link</span><br><b style="background:{v["primary"]};color:{v["primary-foreground"]}">Send</b></div></div>'
+                )
+        self.add(
+            "Foundations", "themes", "Built-in themes",
+            "Every token has the same job in all seven, so a design that names tokens works in each. Graphite is the "
+            "default. People can make their own from an accent, a background tint, a sidebar fill, a contrast level and a corner radius.",
+            f'<div class="swatches">{"".join(cells)}</div>', 1000,
+        )
+
+    def components(self):
+        for name in COMPONENTS:
+            source = (HERE / f"components/{name}.html").read_text()
+            head, body = source.removeprefix("<!--").split("-->", 1)
+            first, guide = head.strip().split("\n", 1)
+            body = re.sub(
+                r"\{\{icons:(.*?)\}\}",
+                lambda m: "".join(f"<span>{self.icon(i)}{i}</span>" for i in m[1].split()),
+                body,
+            )
+            body = re.sub(r"\{\{icon:(.*?)\}\}", lambda m: self.icon(m[1]), body)
+            title = re.sub(r"(?<=[a-z])([A-Z])", lambda m: " " + m[1].lower(), name)
+            self.add(
+                "Components", re.sub(r"\W+", "-", title.lower()), title, first.split("|")[1].strip(),
+                f'<div class="stage">{body.strip()}</div><div class="prose">{markdown(guide)}</div>', 968,
+            )
+
+
+def main():
+    parser = argparse.ArgumentParser(description=__doc__, formatter_class=argparse.RawTextHelpFormatter)
+    parser.add_argument("out", type=Path)
+    parser.add_argument("--canvas", type=Path, required=True)
+    parser.add_argument("--icons", type=Path, default=ROOT.parent / "gpui-icons/assets/lucide")
+    options = parser.parse_args()
+
+    data = tokens()
+    folder = options.out / "ds/matty"
+    (folder / "fonts").mkdir(parents=True, exist_ok=True)
+    (folder / "tokens.json").write_text(json.dumps(data, indent=1, ensure_ascii=False) + "\n")
+    (folder / "tokens.css").write_text(tokens_css(data))
+    for font in data["type"]["fonts"]:
+        shutil.copyfile(ASSETS / font["file"], folder / font["file"])
+    design = Design(options.out, options.icons)
+    design.start()
+    design.rules()
+    design.foundations(data)
+    design.components()
+    design.contents(json.loads(options.canvas.read_text()))
+    design.write()
+    print(f"{len(design.boards)} artboards in {options.out}")
+
+
+if __name__ == "__main__":
+    main()

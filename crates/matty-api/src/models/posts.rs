@@ -5,7 +5,7 @@ use std::collections::HashMap;
 use serde::{Deserialize, Serialize};
 use serde_json::Value;
 
-use super::{Emoji, User, null_as_default};
+use super::{User, null_as_default};
 
 /// A post (a message or a thread reply).
 #[derive(Clone, Debug, Default, PartialEq, Deserialize, Serialize)]
@@ -37,8 +37,6 @@ pub struct Post {
     /// Free-form properties: `attachments`, `from_webhook`, `override_username`, ...
     #[serde(deserialize_with = "null_as_default")]
     pub props: HashMap<String, Value>,
-    /// Space-separated hashtags found in the message.
-    pub hashtags: String,
     /// Attached file ids.
     #[serde(deserialize_with = "null_as_default")]
     pub file_ids: Vec<String>,
@@ -97,9 +95,6 @@ pub struct PostMetadata {
     /// Previews: link, image, Open Graph and message attachment embeds.
     #[serde(deserialize_with = "null_as_default")]
     pub embeds: Vec<PostEmbed>,
-    /// Custom emoji used in the message and reactions.
-    #[serde(deserialize_with = "null_as_default")]
-    pub emojis: Vec<Emoji>,
     /// Attached files.
     #[serde(deserialize_with = "null_as_default")]
     pub files: Vec<FileInfo>,
@@ -118,9 +113,6 @@ pub struct PostMetadata {
     /// in milliseconds; 0 otherwise.
     #[serde(deserialize_with = "null_as_default")]
     pub expire_at: i64,
-    /// A burn-on-read post's author's copy: who has revealed it.
-    #[serde(deserialize_with = "null_as_default")]
-    pub recipients: Vec<String>,
 }
 
 /// A preview the server made for a post.
@@ -171,11 +163,6 @@ pub enum EmbedKind {
 #[derive(Clone, Debug, Default, PartialEq, Deserialize, Serialize)]
 #[serde(default)]
 pub struct OpenGraph {
-    /// `og:type`.
-    #[serde(rename = "type")]
-    pub kind: String,
-    /// `og:url`.
-    pub url: String,
     /// `og:title`.
     pub title: String,
     /// `og:description`.
@@ -211,8 +198,6 @@ pub struct PostImage {
     pub height: i64,
     /// `png`, `jpeg`, `gif`, ...
     pub format: String,
-    /// Frames, for an animated GIF; 0 otherwise.
-    pub frame_count: i64,
 }
 
 /// An uploaded file.
@@ -245,8 +230,6 @@ pub struct FileInfo {
     pub height: i64,
     /// Whether `files/{id}/preview` exists.
     pub has_preview_image: bool,
-    /// A tiny base64 JPEG to show while the preview loads.
-    pub mini_preview: Option<String>,
 }
 
 /// A page of files, as `POST teams/{id}/files/search` answers.
@@ -385,16 +368,6 @@ pub struct PostActionOption {
     pub value: String,
 }
 
-/// What `posts/{post_id}/actions/{action_id}` answers.
-#[derive(Clone, Debug, Default, PartialEq, Eq, Deserialize, Serialize)]
-#[serde(default)]
-pub struct PostActionResponse {
-    /// `OK`.
-    pub status: String,
-    /// Set when the integration wants to open an interactive dialog.
-    pub trigger_id: String,
-}
-
 /// One field of a [`MessageAttachment`].
 #[derive(Clone, Debug, Default, PartialEq, Deserialize, Serialize)]
 #[serde(default)]
@@ -455,17 +428,13 @@ impl PostList {
     }
 }
 
-/// `teams/{id}/posts/search`: matching posts, newest first, and the words
-/// that matched in each.
+/// `teams/{id}/posts/search`: matching posts, newest first.
 #[derive(Clone, Debug, Default, PartialEq, Deserialize, Serialize)]
 #[serde(default)]
 pub struct SearchResults {
     /// The posts, in [`PostList`] form.
     #[serde(flatten)]
     pub list: PostList,
-    /// The terms that matched, by post id, for highlighting.
-    #[serde(deserialize_with = "null_as_default")]
-    pub matches: HashMap<String, Vec<String>>,
 }
 
 /// One entry of [`PostList::changes`].
@@ -505,8 +474,6 @@ pub struct UserThread {
     pub unread_replies: i64,
     /// Mentions the user has not read.
     pub unread_mentions: i64,
-    /// Whether an unread mention is urgent.
-    pub is_urgent: bool,
     /// Milliseconds since the epoch; nonzero when the root post was deleted.
     pub delete_at: i64,
 }
@@ -520,23 +487,6 @@ pub struct UserThreads {
     pub threads: Vec<UserThread>,
     /// Followed threads in the team.
     pub total: i64,
-    /// Followed threads with unread replies.
-    pub total_unread_threads: i64,
-    /// Unread mentions across followed threads.
-    pub total_unread_mentions: i64,
-    /// Unread urgent mentions across followed threads.
-    pub total_unread_urgent_mentions: i64,
-}
-
-/// What `channels/members/me/view` answers.
-#[derive(Clone, Debug, Default, PartialEq, Deserialize, Serialize)]
-#[serde(default)]
-pub struct ChannelViewed {
-    /// `OK`.
-    pub status: String,
-    /// The new `last_viewed_at` of each channel marked viewed, by channel id.
-    #[serde(deserialize_with = "null_as_default")]
-    pub last_viewed_at_times: HashMap<String, i64>,
 }
 
 /// A channel's unread state after marking a post unread.

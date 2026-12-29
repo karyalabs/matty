@@ -12,16 +12,11 @@ use std::rc::Rc;
 
 use gpui_kit::{App, Global};
 use matty_api::models::Preference;
+pub use matty_model::choices::{
+    MENTION_SNOOZE as MENTION_CATEGORY, THREAD_PIN as PIN_CATEGORY, THREAD_SNOOZE as CATEGORY,
+};
 
 use crate::people_lists::{Save, preference};
-
-/// The preference category that holds the snoozes.
-pub const CATEGORY: &str = "matty_thread_snooze";
-/// The preference category that holds the pins (#1646).
-pub const PIN_CATEGORY: &str = "matty_thread_pin";
-/// The preference category that holds snoozed mentions (#1825), the post's
-/// id as name.
-pub const MENTION_CATEGORY: &str = "matty_mention_snooze";
 
 /// When each snoozed thread comes back, and how the signed-in window saves
 /// a change.
@@ -40,17 +35,10 @@ impl Global for ThreadSnooze {}
 impl ThreadSnooze {
     pub fn new(save: Save) -> Self {
         Self {
-            until: Rc::default(),
-            pins: Rc::default(),
-            mentions: Rc::default(),
             save: Some(save),
+            ..Self::default()
         }
     }
-}
-
-/// The snoozes in the user's preferences.
-pub fn from_preferences(preferences: &[Preference]) -> HashMap<String, i64> {
-    times_in(preferences, CATEGORY)
 }
 
 fn times_in(preferences: &[Preference], category: &str) -> HashMap<String, i64> {
@@ -63,7 +51,7 @@ fn times_in(preferences: &[Preference], category: &str) -> HashMap<String, i64> 
 
 /// Takes the snoozes from the user's preferences.
 pub fn load(preferences: &[Preference], cx: &mut App) {
-    let until = from_preferences(preferences);
+    let until = times_in(preferences, CATEGORY);
     let pins = times_in(preferences, PIN_CATEGORY);
     let mentions = times_in(preferences, MENTION_CATEGORY);
     let mut snoozes = cx.try_global::<ThreadSnooze>().cloned().unwrap_or_default();
@@ -92,23 +80,25 @@ pub fn editable(cx: &App) -> bool {
         .is_some_and(|snoozes| snoozes.save.is_some())
 }
 
+fn away(times: &HashMap<String, i64>, id: &str, now_ms: i64) -> Option<i64> {
+    times.get(id).copied().filter(|until| *until > now_ms)
+}
+
+fn soonest(times: &HashMap<String, i64>, now_ms: i64) -> Option<i64> {
+    let ahead = times.values().copied().filter(|until| *until > now_ms);
+    ahead.min()
+}
+
 /// When the thread under `root` comes back, while it is still away at
 /// `now_ms`.
 pub fn until(root: &str, now_ms: i64, cx: &App) -> Option<i64> {
-    cx.try_global::<ThreadSnooze>()
-        .and_then(|snoozes| snoozes.until.get(root).copied())
-        .filter(|until| *until > now_ms)
+    away(&cx.try_global::<ThreadSnooze>()?.until, root, now_ms)
 }
 
 /// The soonest time a snoozed thread comes back after `now_ms`, so the
 /// list can show it then.
 pub fn next_wake(now_ms: i64, cx: &App) -> Option<i64> {
-    cx.try_global::<ThreadSnooze>()?
-        .until
-        .values()
-        .copied()
-        .filter(|until| *until > now_ms)
-        .min()
+    soonest(&cx.try_global::<ThreadSnooze>()?.until, now_ms)
 }
 
 /// Which times a change is to.
@@ -158,19 +148,12 @@ pub fn set_pin(root: &str, pin: Option<i64>, cx: &mut App) {
 /// When the mention `post_id` comes back, while it is still away at
 /// `now_ms` (#1825).
 pub fn mention_until(post_id: &str, now_ms: i64, cx: &App) -> Option<i64> {
-    cx.try_global::<ThreadSnooze>()
-        .and_then(|snoozes| snoozes.mentions.get(post_id).copied())
-        .filter(|until| *until > now_ms)
+    away(&cx.try_global::<ThreadSnooze>()?.mentions, post_id, now_ms)
 }
 
 /// The soonest time a snoozed mention comes back after `now_ms`.
 pub fn next_mention_wake(now_ms: i64, cx: &App) -> Option<i64> {
-    cx.try_global::<ThreadSnooze>()?
-        .mentions
-        .values()
-        .copied()
-        .filter(|until| *until > now_ms)
-        .min()
+    soonest(&cx.try_global::<ThreadSnooze>()?.mentions, now_ms)
 }
 
 /// Snoozes the mention `post_id` until `until_ms`, or brings it back
@@ -185,17 +168,18 @@ pub fn set_mention(post_id: &str, until_ms: Option<i64>, cx: &mut App) {
     );
 }
 
+fn ended_in(times: &HashMap<String, i64>, now_ms: i64) -> Vec<String> {
+    times
+        .iter()
+        .filter(|(_, until)| **until <= now_ms)
+        .map(|(id, _)| id.clone())
+        .collect()
+}
+
 /// Mention snoozes that ended, which nothing needs any more.
 pub fn ended_mentions(now_ms: i64, cx: &App) -> Vec<String> {
     cx.try_global::<ThreadSnooze>()
-        .map(|snoozes| {
-            snoozes
-                .mentions
-                .iter()
-                .filter(|(_, until)| **until <= now_ms)
-                .map(|(post, _)| post.clone())
-                .collect()
-        })
+        .map(|snoozes| ended_in(&snoozes.mentions, now_ms))
         .unwrap_or_default()
 }
 
@@ -213,14 +197,7 @@ pub fn snoozed(now_ms: i64, cx: &App) -> usize {
 /// Snoozes that ended, which nothing needs any more.
 pub fn ended(now_ms: i64, cx: &App) -> Vec<String> {
     cx.try_global::<ThreadSnooze>()
-        .map(|snoozes| {
-            snoozes
-                .until
-                .iter()
-                .filter(|(_, until)| **until <= now_ms)
-                .map(|(root, _)| root.clone())
-                .collect()
-        })
+        .map(|snoozes| ended_in(&snoozes.until, now_ms))
         .unwrap_or_default()
 }
 
@@ -245,12 +222,25 @@ mod tests {
             assert_eq!(until("root", 1_000, cx), None);
             // Waking a thread that isn't snoozed saves nothing.
             set("other", None, cx);
+            set_mention("post", Some(3_000), cx);
+            assert_eq!(mention_until("post", 1_000, cx), Some(3_000));
+            assert_eq!(mention_until("post", 3_000, cx), None);
+            assert_eq!(next_mention_wake(1_000, cx), Some(3_000));
+            assert_eq!(
+                next_wake(1_000, cx),
+                None,
+                "threads and mentions keep apart"
+            );
         });
         let saved = saved.borrow();
-        assert_eq!(saved.len(), 2);
+        assert_eq!(saved.len(), 3);
         assert_eq!(saved[0].0[0].value, "2000");
         assert!(saved[0].1);
         assert!(!saved[1].1);
+        assert_eq!(
+            saved[2].0,
+            [preference("matty_mention_snooze", "post", 3_000)]
+        );
     }
 
     #[test]
@@ -259,7 +249,7 @@ mod tests {
         other.category = "matty_saved_done".into();
         let mut broken = preference(CATEGORY, "y", 5);
         broken.value = "soon".into();
-        let loaded = from_preferences(&[preference(CATEGORY, "root", 42), other, broken]);
+        let loaded = times_in(&[preference(CATEGORY, "root", 42), other, broken], CATEGORY);
         assert_eq!(loaded, HashMap::from([("root".to_string(), 42)]));
     }
 }

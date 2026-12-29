@@ -1,8 +1,6 @@
 //! Older posts load page by page, until the channel's first post.
 
-use crate::common::{
-    self, ME, Response, next, ok, on, opened, opened_over, request, server, wait_for,
-};
+use crate::common::{self, ME, next, ok, on, opened, opened_over, request, server, wait_for};
 use matty_store::Store;
 use matty_sync::{ChangeSet, Command};
 use serde_json::{Value, json};
@@ -112,7 +110,10 @@ async fn a_failed_page_says_so_and_can_be_asked_again() {
 
 /// A channel whose newest posts are p8 and p9, with p1 to p7 on the server.
 async fn long_channel() -> wiremock::MockServer {
-    let server = server().await;
+    with_long_channel(server().await).await
+}
+
+async fn with_long_channel(server: wiremock::MockServer) -> wiremock::MockServer {
     on(
         &server,
         "GET",
@@ -192,6 +193,27 @@ async fn a_jump_shows_the_posts_around_an_old_post_then_pages_forward() {
 }
 
 #[tokio::test(flavor = "multi_thread")]
+async fn a_jump_to_a_reply_names_its_thread() {
+    let threads = json!({"CollapsedThreads": "always_on"});
+    let server = with_long_channel(common::server_with_config(threads).await).await;
+    let mut reply = post("r1", 35);
+    reply["root_id"] = json!("p3");
+    common::get("posts/r1", reply).mount(&server).await;
+    let (sync, changes) = opened(&server);
+    wait_for!(changes, ChangeSet::Posts { posts, .. } if posts.len() == 2);
+
+    sync.send(Command::LoadAround {
+        channel_id: "c1".into(),
+        post_id: "r1".into(),
+    });
+    let named = next(&changes, |c| matches!(c, ChangeSet::InThread { .. })).await;
+    assert!(matches!(
+        named,
+        ChangeSet::InThread { post_id, root_id, .. } if post_id == "r1" && root_id == "p3"
+    ));
+}
+
+#[tokio::test(flavor = "multi_thread")]
 async fn jumping_back_to_the_latest_leaves_the_history_window() {
     let server = long_channel().await;
     let (sync, changes) = opened(&server);
@@ -245,6 +267,36 @@ async fn jumping_back_to_the_latest_leaves_the_history_window() {
     assert_eq!(ids(&shown), ["p3", "p4", "p5", "p6", "p7", "p8", "p9"]);
 }
 
+/// A reply the store holds needs no answer first to know its thread, so
+/// nothing is asked for around the reply itself.
+#[tokio::test(flavor = "multi_thread")]
+async fn a_jump_to_a_known_reply_asks_only_around_its_thread() {
+    let threads = json!({"CollapsedThreads": "always_on"});
+    let server = with_long_channel(common::server_with_config(threads).await).await;
+    let mut reply = post("r1", 35);
+    reply["root_id"] = json!("p3");
+    common::get("posts/r1", reply.clone()).mount(&server).await;
+    let thread = json!({"order": ["r1", "p3"], "posts": {"p3": post("p3", 30), "r1": reply}});
+    common::get("posts/p3/thread", thread).mount(&server).await;
+    let (sync, changes) = opened(&server);
+    wait_for!(changes, ChangeSet::Posts { posts, .. } if posts.len() == 2);
+    sync.send(Command::OpenThread {
+        root_id: "p3".into(),
+    });
+    wait_for!(changes, ChangeSet::Thread { posts, .. } if posts.len() == 2);
+
+    sync.send(Command::LoadAround {
+        channel_id: "c1".into(),
+        post_id: "r1".into(),
+    });
+    next(&changes, |c| matches!(c, ChangeSet::InThread { .. })).await;
+    let requests = server.received_requests().await.unwrap();
+    let around_the_reply = (requests.iter())
+        .filter(|r| r.url.query().is_some_and(|q| q.contains("=r1")))
+        .count();
+    assert_eq!(around_the_reply, 0);
+}
+
 /// A channel of `count` posts, `q0000` the oldest, served page by page as
 /// the server would: `before` and `after` another post, newest first.
 struct Pages(usize);
@@ -266,12 +318,6 @@ impl Pages {
             "prev_post_id": if range.start == 0 { String::new() } else { Self::id(range.start - 1) },
             "next_post_id": if range.end >= self.0 { String::new() } else { Self::id(range.end) },
         })
-    }
-}
-
-impl Response for Pages {
-    fn answers(self, asked: wiremock::MockBuilder) -> wiremock::Mock {
-        asked.respond_with(self)
     }
 }
 
@@ -315,8 +361,9 @@ async fn a_long_read_back_keeps_a_bounded_window() {
     )
     .instead(ok(Pages(all).list(all - 60..all)))
     .await;
-    on(&server, "GET", "channels/c1/posts")
-        .answer(Pages(all))
+    request("GET", "channels/c1/posts")
+        .respond_with(Pages(all))
+        .mount(&server)
         .await;
     let (sync, changes) = opened(&server);
     wait_for!(changes, ChangeSet::Posts { posts, .. } if posts.len() == 60);
@@ -387,4 +434,102 @@ async fn a_stored_post_that_does_not_reach_the_opened_page_stays_out() {
     )
     .await;
     assert_eq!(ids(&shown), ["p8", "p9"]);
+}
+
+/// Without collapsed threads a page brings the roots of its replies, however
+/// old: they are not the page's posts, so one waits until older pages reach
+/// it, here and in the page before.
+#[tokio::test(flavor = "multi_thread")]
+async fn an_old_root_that_came_with_a_page_waits_for_its_place() {
+    let reply = |id: &str, at: i64| {
+        let mut reply = post(id, at);
+        reply["root_id"] = "p1".into();
+        reply
+    };
+    let server = server().await;
+    on(
+        &server,
+        "GET",
+        format!("users/{ME}/channels/c1/posts/unread"),
+    )
+    .instead(json!({
+        "order": ["p9", "p8"],
+        "posts": {"p1": post("p1", 10), "p8": post("p8", 80), "p9": reply("p9", 90)},
+        "prev_post_id": "p7"
+    }))
+    .await;
+    for (before, page) in [
+        (
+            "p8",
+            json!({
+                "order": ["p7", "p6"],
+                "posts": {"p1": post("p1", 10), "p6": post("p6", 60), "p7": reply("p7", 70)},
+                "prev_post_id": "p5"
+            }),
+        ),
+        (
+            "p6",
+            json!({"order": ["p1"], "posts": {"p1": post("p1", 10)}, "prev_post_id": ""}),
+        ),
+    ] {
+        request("GET", "channels/c1/posts")
+            .and(query_param("before", before))
+            .respond_with(ok(page))
+            .mount(&server)
+            .await;
+    }
+    let (sync, changes) = opened(&server);
+    let holds = |id: &'static str| move |c: &ChangeSet| matches!(c, ChangeSet::Posts { posts, .. } if posts.iter().any(|p| p.id == id));
+    assert_eq!(ids(&next(&changes, holds("p9")).await), ["p8", "p9"]);
+    let older = || {
+        sync.send(Command::LoadOlder {
+            channel_id: "c1".into(),
+        });
+    };
+    older();
+    let shown = next(&changes, holds("p7")).await;
+    assert_eq!(ids(&shown), ["p6", "p7", "p8", "p9"]);
+    older();
+    let shown = next(&changes, holds("p1")).await;
+    assert_eq!(ids(&shown), ["p1", "p6", "p7", "p8", "p9"]);
+}
+
+/// A message that was never sent shows at its old time, but older pages
+/// start at the oldest one the server knows.
+#[tokio::test(flavor = "multi_thread")]
+async fn older_posts_are_asked_for_from_one_the_server_knows() {
+    use matty_store::outbox::{self, Outgoing};
+    let server = long_channel().await;
+    request("GET", "channels/c1/posts?before=p8")
+        .respond_with(ok(json!({
+            "order": ["p7"], "posts": {"p7": post("p7", 70)}, "prev_post_id": "p6"
+        })))
+        .mount(&server)
+        .await;
+    let store = Store::open_in_memory().unwrap();
+    let mut unsent = post("me:1", 50);
+    unsent["pending_post_id"] = json!("me:1");
+    let unsent: matty_api::models::Post = serde_json::from_value(unsent).unwrap();
+    matty_store::posts::insert_posts(store.conn(), &[unsent]).unwrap();
+    let queued = Outgoing {
+        pending_post_id: "me:1".into(),
+        channel_id: "c1".into(),
+        attempts: 1,
+        last_error: Some("Bad post.".into()),
+        ..Outgoing::default()
+    };
+    outbox::push(store.conn(), &queued).unwrap();
+    let (sync, changes) = opened_over(store, &server);
+    let shown = next(
+        &changes,
+        |c| matches!(c, ChangeSet::Posts { posts, .. } if posts.iter().any(|p| p.id == "p9")),
+    )
+    .await;
+    assert_eq!(ids(&shown), ["me:1", "p8", "p9"]);
+
+    sync.send(Command::LoadOlder {
+        channel_id: "c1".into(),
+    });
+    let history = next(&changes, |c| matches!(c, ChangeSet::History { .. })).await;
+    assert!(matches!(history, ChangeSet::History { failed: false, .. }));
 }

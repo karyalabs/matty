@@ -8,7 +8,6 @@ use wasm_bindgen::JsCast as _;
 
 use crate::attachments::{PickedFile, UploadSource};
 
-/// Reads a browser `FileList` into uploads.
 async fn read(files: web_sys::FileList) -> Vec<UploadSource> {
     let mut picked = Vec::new();
     for index in 0..files.length() {

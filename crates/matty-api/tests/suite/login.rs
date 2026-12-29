@@ -44,7 +44,6 @@ async fn login_takes_the_token_from_the_header() {
         .await
         .unwrap();
     assert_eq!(signed_in.user.username, "arya");
-    assert!(signed_in.client.is_signed_in());
     assert_eq!(signed_in.client.me().await.unwrap().id, "u1");
 }
 
@@ -175,9 +174,11 @@ async fn personal_access_token_and_sessions() {
         .and(header("authorization", "Bearer pat"))
         .answer(ok(user()))
         .await;
-    on(&server, "GET", "users/u1/sessions").answer(json!([
-            {"id": "s1", "device_id": "matty-test", "create_at": 1, "expires_at": 0, "last_activity_at": 2, "token": "never-read"}
-        ])).await;
+    on(&server, "GET", "users/u1/sessions")
+        .answer(json!([
+            {"id": "s1", "last_activity_at": 2, "token": "never-read"}
+        ]))
+        .await;
     on(&server, "POST", "users/u1/sessions/revoke")
         .and(body_partial_json(json!({"session_id": "s1"})))
         .once(json!({"status": "OK"}))
@@ -188,7 +189,7 @@ async fn personal_access_token_and_sessions() {
         .await
         .unwrap();
     let sessions = signed_in.client.sessions(&signed_in.user.id).await.unwrap();
-    assert_eq!(sessions[0].device_id, "matty-test");
+    assert_eq!(sessions[0].id, "s1");
     signed_in.client.revoke_session("u1", "s1").await.unwrap();
 }
 

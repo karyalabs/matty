@@ -5,7 +5,7 @@ mod api;
 
 use std::time::Duration;
 
-pub use api::{Response, fixture, made, ok, on, recorded, refused, request};
+pub use api::{Response, bookmark, fixture, made, ok, on, recorded, refused, request, written};
 
 use matty_api::Client;
 use matty_store::Store;
@@ -38,17 +38,10 @@ pub async fn server_unpooled() -> MockServer {
 /// channel bookmarks.
 pub async fn server_licensed(overrides: Value) -> MockServer {
     let server = MockServer::start().await;
-    let license = format!(
-        "{}/../matty-api/tests/fixtures/license_client_enterprise.json",
-        env!("CARGO_MANIFEST_DIR")
-    );
     // Mounted first, so it answers before the recorded (unlicensed) one.
-    get(
-        "license/client",
-        serde_json::from_slice(&std::fs::read(license).unwrap()).unwrap(),
-    )
-    .mount(&server)
-    .await;
+    get("license/client", written("license_client_enterprise"))
+        .mount(&server)
+        .await;
     account_on(server, overrides).await
 }
 
@@ -137,7 +130,6 @@ pub fn opened(server: &MockServer) -> (SyncHandle, async_channel::Receiver<Chang
     opened_over(Store::open_in_memory().unwrap(), server)
 }
 
-/// [`opened`] over `store`.
 pub fn opened_over(
     store: Store,
     server: &MockServer,
@@ -206,6 +198,19 @@ macro_rules! wait_for {
 }
 pub(crate) use wait_for;
 
+/// What each change in `seen` that matches the pattern (and its `if`) gives
+/// after `=>`, in order.
+macro_rules! all {
+    ($seen:expr, $change:pat $(if $guard:expr)? => $out:expr) => {{
+        let matching = $seen.iter().filter_map(|change| match change {
+            $change $(if $guard)? => Some($out),
+            _ => None,
+        });
+        matching.collect::<Vec<_>>()
+    }};
+}
+pub(crate) use all;
+
 /// Asks `done` again until it is true; false when it never is.
 pub async fn until(done: impl AsyncFn() -> bool) -> bool {
     for _ in 0..500 {
@@ -222,6 +227,12 @@ pub async fn asked(server: &MockServer, path: &str) -> bool {
     requested(server).await.iter().any(|p| p.ends_with(path))
 }
 
+/// How many requests `server` has had whose path ends with `path`.
+pub async fn times_asked(server: &MockServer, path: &str) -> usize {
+    let paths = requested(server).await;
+    paths.iter().filter(|p| p.ends_with(path)).count()
+}
+
 /// The bodies of the `verb` requests `server` has had whose path ends with
 /// `path`, as JSON.
 pub async fn sent(server: &MockServer, verb: &str, path: &str) -> Vec<Value> {
@@ -233,7 +244,6 @@ pub async fn sent(server: &MockServer, verb: &str, path: &str) -> Vec<Value> {
         .collect()
 }
 
-/// The preferences saved to `server`.
 pub async fn saved_preferences(server: &MockServer) -> Vec<Value> {
     let bodies = sent(server, "PUT", &format!("/users/{ME}/preferences")).await;
     let lists = bodies.iter().map(|body| body.as_array().unwrap().clone());

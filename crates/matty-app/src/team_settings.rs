@@ -4,11 +4,11 @@
 
 use gpui_kit::{
     App, AppContext as _, Context, Entity, EventEmitter, InteractiveElement as _, IntoElement,
-    ParentElement as _, Render, SharedString, Styled as _, StyledImage as _, Window, div,
+    ParentElement as _, Render, SharedString, Styled as _, Window, div,
     prelude::FluentBuilder as _,
 };
 
-use crate::fields::{FocusSoon as _, TextEntity as _};
+use crate::fields::{TextEntity as _, focus_once, save_on_enter};
 use crate::style::{
     self, TypeStyleExt as _, actions_row, cancel, col, ghost, ghost_sm, outline, outline_sm,
     primary, row,
@@ -17,15 +17,12 @@ use crate::t;
 use crate::ui::{
     dialog::{DialogHandle, dialog_description, dialog_title},
     field::Field,
-    input::{InputEvent, InputState},
+    input::InputState,
     switch::Switch,
     theme::UiTheme,
 };
+use matty_model::teams::{DESCRIPTION_MAX, NAME_MAX, normalize_domains};
 use matty_sync::Request;
-
-/// Mattermost's limits on a team's display name and description.
-const NAME_MAX: usize = 64;
-const DESCRIPTION_MAX: usize = 255;
 
 /// A team as the dialog shows it.
 #[derive(Clone, Debug, PartialEq, Eq)]
@@ -56,7 +53,7 @@ pub struct TeamSettingsView {
     copied: bool,
     /// Why the last picked icon was refused.
     icon_error: Option<SharedString>,
-    handle: DialogHandle,
+    pub(crate) handle: DialogHandle,
     focus_name: bool,
     _subscriptions: Vec<gpui_kit::Subscription>,
 }
@@ -65,24 +62,19 @@ impl EventEmitter<Request> for TeamSettingsView {}
 
 impl TeamSettingsView {
     pub fn new(window: &mut Window, cx: &mut Context<Self>) -> Self {
-        let name = cx.new(|cx| InputState::new(window, cx));
-        let description = cx.new(|cx| InputState::new(window, cx));
-        let domains = cx.new(|cx| InputState::new(window, cx));
-        let on_input = |this: &mut Self,
-                        _: &Entity<InputState>,
-                        event: &InputEvent,
-                        window: &mut Window,
-                        cx: &mut Context<Self>| {
-            if let InputEvent::PressEnter { .. } = event {
-                this.save(window, cx);
-            } else {
-                cx.notify();
-            }
-        };
+        let name = cx.new(|cx| {
+            InputState::new(window, cx).placeholder(t!("team-settings-name-placeholder"))
+        });
+        let description = cx.new(|cx| {
+            InputState::new(window, cx).placeholder(t!("team-settings-description-placeholder"))
+        });
+        let domains = cx.new(|cx| {
+            InputState::new(window, cx).placeholder(t!("team-settings-domains-placeholder"))
+        });
         let subscriptions = vec![
-            cx.subscribe_in(&name, window, on_input),
-            cx.subscribe_in(&description, window, on_input),
-            cx.subscribe_in(&domains, window, on_input),
+            save_on_enter(&name, Self::save, window, cx),
+            save_on_enter(&description, Self::save, window, cx),
+            save_on_enter(&domains, Self::save, window, cx),
         ];
         Self {
             team: None,
@@ -96,10 +88,6 @@ impl TeamSettingsView {
             focus_name: false,
             _subscriptions: subscriptions,
         }
-    }
-
-    pub fn handle(&self) -> &DialogHandle {
-        &self.handle
     }
 
     /// The team the dialog is open for.
@@ -119,21 +107,31 @@ impl TeamSettingsView {
         cx.notify();
     }
 
-    /// The server's answer for the open team: its fields, unless the user
-    /// started typing, and its invite link.
+    /// The server's answer for the open team: its invite link, and the
+    /// fields the user has not changed.
     pub fn set_team(&mut self, team: TeamSettings, window: &mut Window, cx: &mut Context<Self>) {
-        let Some(shown_link) = self
-            .team
-            .as_ref()
-            .filter(|shown| shown.id == team.id)
-            .map(|shown| shown.link.clone())
-        else {
+        let Some(shown) = self.team.clone().filter(|shown| shown.id == team.id) else {
             return;
         };
-        if !self.edited(cx) {
-            self.fill(&team, window, cx);
+        if self.name.typed(cx) == shown.name.as_ref() {
+            self.name.update(cx, |input, cx| {
+                input.set_value(team.name.as_ref(), window, cx)
+            });
         }
-        if shown_link != team.link {
+        if self.description.typed(cx) == shown.description.as_ref() {
+            self.description.update(cx, |input, cx| {
+                input.set_value(team.description.as_ref(), window, cx)
+            });
+        }
+        if self.domains(cx) == normalize_domains(&shown.domains) {
+            self.domains.update(cx, |input, cx| {
+                input.set_value(team.domains.as_ref(), window, cx)
+            });
+        }
+        if self.open == shown.open {
+            self.open = team.open;
+        }
+        if shown.link != team.link {
             self.copied = false;
         }
         self.team = Some(team);
@@ -141,27 +139,10 @@ impl TeamSettingsView {
     }
 
     fn fill(&mut self, team: &TeamSettings, window: &mut Window, cx: &mut Context<Self>) {
-        self.name.update(cx, |input, cx| {
-            input.set_value(team.name.as_ref(), window, cx);
-            input.set_placeholder(t!("team-settings-name-placeholder"), window, cx);
-        });
-        self.description.update(cx, |input, cx| {
-            input.set_value(team.description.as_ref(), window, cx);
-            input.set_placeholder(t!("team-settings-description-placeholder"), window, cx);
-        });
-        self.domains.update(cx, |input, cx| {
-            input.set_value(team.domains.as_ref(), window, cx);
-            input.set_placeholder(t!("team-settings-domains-placeholder"), window, cx);
-        });
+        self.name.set_text(&team.name, window, cx);
+        self.description.set_text(&team.description, window, cx);
+        self.domains.set_text(&team.domains, window, cx);
         self.open = team.open;
-    }
-
-    fn name(&self, cx: &App) -> String {
-        self.name.typed(cx)
-    }
-
-    fn description(&self, cx: &App) -> String {
-        self.description.typed(cx)
     }
 
     /// The typed domains as the server keeps them: lowercase, without a
@@ -172,18 +153,18 @@ impl TeamSettingsView {
 
     fn edited(&self, cx: &App) -> bool {
         self.team.as_ref().is_some_and(|team| {
-            self.name(cx) != team.name.as_ref()
-                || self.description(cx) != team.description.as_ref()
+            self.name.typed(cx) != team.name.as_ref()
+                || self.description.typed(cx) != team.description.as_ref()
                 || self.domains(cx) != normalize_domains(&team.domains)
                 || self.open != team.open
         })
     }
 
     fn can_save(&self, cx: &App) -> bool {
-        let name = self.name(cx).chars().count();
+        let name = self.name.typed(cx).chars().count();
         self.edited(cx)
             && (2..=NAME_MAX).contains(&name)
-            && self.description(cx).chars().count() <= DESCRIPTION_MAX
+            && self.description.typed(cx).chars().count() <= DESCRIPTION_MAX
     }
 
     fn save(&mut self, window: &mut Window, cx: &mut Context<Self>) {
@@ -193,7 +174,7 @@ impl TeamSettingsView {
         let Some(team) = &self.team else {
             return;
         };
-        let (name, description) = (self.name(cx), self.description(cx));
+        let (name, description) = (self.name.typed(cx), self.description.typed(cx));
         let domains = self.domains(cx);
         let patch = matty_api::TeamPatch {
             display_name: (name != team.name.as_ref()).then_some(name),
@@ -250,24 +231,7 @@ impl TeamSettingsView {
             .map(|team| (team.id.clone(), team.name.clone(), team.icon))
             .unwrap_or_default();
         let team = crate::teams::Team::new(id, name).icon(version);
-        let square = div()
-            .size(gpui_kit::px(48.))
-            .flex_none()
-            .centered()
-            .rounded(theme.radius.lg)
-            .bg(theme.colors.secondary)
-            .text_color(theme.colors.secondary_foreground)
-            .text_size(theme.text(18.))
-            .font_weight(gpui_kit::FontWeight::SEMIBOLD);
-        let square = match team.icon_image(cx) {
-            Some(image) => square.child(
-                gpui_kit::img(image)
-                    .size_full()
-                    .rounded(theme.radius.lg)
-                    .object_fit(gpui_kit::ObjectFit::Cover),
-            ),
-            None => square.child(team.initials().to_uppercase()),
-        };
+        let square = crate::teams::team_tile(&team, 48., 18., theme.radius.lg, cx);
         row(theme, 3.).child(square).child(
             // The hint wraps beside the icon rather than running past
             // the dialog's edge.
@@ -320,11 +284,9 @@ impl TeamSettingsView {
 impl Render for TeamSettingsView {
     fn render(&mut self, window: &mut Window, cx: &mut Context<Self>) -> impl IntoElement {
         let theme = UiTheme::read(cx).clone();
-        if std::mem::take(&mut self.focus_name) {
-            self.name.focus_soon(window, cx);
-        }
-        let name_len = self.name(cx).chars().count();
-        let description_len = self.description(cx).chars().count();
+        focus_once(&mut self.focus_name, &self.name, window, cx);
+        let name_len = self.name.typed(cx).chars().count();
+        let description_len = self.description.typed(cx).chars().count();
         let mut name = Field::new("team-settings.name", &self.name).label(t!("team-settings-name"));
         if name_len > NAME_MAX {
             name = name.error(t!("channel-edit-too-long", max = NAME_MAX));
@@ -440,21 +402,12 @@ impl Render for TeamSettingsView {
     }
 }
 
-/// `domains` as Mattermost keeps a team's allowed domains: each one
-/// lowercase and without a leading `@`, joined by ", ".
-fn normalize_domains(domains: &str) -> String {
-    domains
-        .split(|c: char| c == ',' || c.is_whitespace())
-        .map(|domain| domain.trim().trim_start_matches('@').to_lowercase())
-        .filter(|domain| !domain.is_empty())
-        .collect::<Vec<_>>()
-        .join(", ")
-}
-
 #[cfg(test)]
 mod tests {
-    use super::{TeamSettingsView, normalize_domains};
+    use super::{TeamSettings, TeamSettingsView};
+    use crate::fields::TextEntity as _;
     use gpui_kit::{AppContext as _, Entity, ParentElement as _, Styled as _, div, px};
+    use matty_model::teams::normalize_domains;
 
     /// The dialog's content box, at its 480 px width less its padding.
     const CONTENT: f32 = 448.;
@@ -476,9 +429,8 @@ mod tests {
     #[gpui_kit::test]
     fn the_icon_hint_stays_inside_the_dialog(cx: &mut gpui_kit::TestAppContext) {
         cx.update(crate::init_for_tests);
-        let window =
-            cx.add_window(|window, cx| Dialog(cx.new(|cx| TeamSettingsView::new(window, cx))));
-        let mut cx = gpui_kit::VisualTestContext::from_window(window.into(), cx);
+        let (_, cx) =
+            cx.add_window_view(|window, cx| Dialog(cx.new(|cx| TeamSettingsView::new(window, cx))));
         cx.update(|window, cx| window.draw(cx).clear(cx));
         let hint = cx
             .debug_bounds("team-settings-icon-hint")
@@ -489,6 +441,49 @@ mod tests {
             hint.right()
         );
         assert!(hint.size.height > px(20.), "it wraps onto a second line");
+    }
+
+    /// The dialog opens on the name alone and the rest comes from the
+    /// server: typing before it is there must not save the team without a
+    /// description and closed to everyone.
+    #[gpui_kit::test]
+    fn typing_before_the_team_loads_keeps_its_other_settings(cx: &mut gpui_kit::TestAppContext) {
+        cx.update(crate::init_for_tests);
+        let window =
+            cx.add_window(|window, cx| Dialog(cx.new(|cx| TeamSettingsView::new(window, cx))));
+        let mut cx = gpui_kit::VisualTestContext::from_window(window.into(), cx);
+        let view = window
+            .read_with(&cx.cx, |dialog, _| dialog.0.clone())
+            .unwrap();
+        let known = TeamSettings {
+            id: "t1".into(),
+            name: "Design".into(),
+            description: "".into(),
+            open: false,
+            domains: "".into(),
+            icon: 0,
+            link: None,
+            group_synced: false,
+        };
+        view.update_in(&mut cx, |view, window, cx| {
+            view.open(known.clone(), window, cx);
+            view.name
+                .update(cx, |input, cx| input.set_value("Design crew", window, cx));
+            view.set_team(
+                TeamSettings {
+                    description: "Where design happens".into(),
+                    open: true,
+                    domains: "example.com".into(),
+                    ..known
+                },
+                window,
+                cx,
+            );
+            assert_eq!(view.name.typed(cx), "Design crew");
+            assert_eq!(view.description.typed(cx), "Where design happens");
+            assert_eq!(view.domains(cx), "example.com");
+            assert!(view.open);
+        });
     }
 
     #[test]

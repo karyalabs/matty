@@ -18,6 +18,10 @@ use std::path::{Path, PathBuf};
 
 use crate::UpdateError;
 
+/// The environment variable that tells the Matty started after a failed
+/// install on Windows the installer's exit code.
+pub const FAILED: &str = "MATTY_UPDATE_FAILED";
+
 /// What an update replaces: on macOS the `.app` bundle this process runs
 /// from, on Windows `matty.exe` where the MSI installed it. `None` for a
 /// binary anywhere else (a `cargo run` build, the portable zip), which has
@@ -104,6 +108,38 @@ pub fn stage(_archive: &Path) -> Result<PathBuf, UpdateError> {
     ))
 }
 
+/// Deletes the updates before this one from `dir`, the updates folder. It
+/// leaves `staged` and the archive it was unpacked from, which the next start
+/// needs if this one ends without a restart to update.
+pub fn keep_only(staged: &Path, dir: &Path) {
+    let Ok(entries) = std::fs::read_dir(dir) else {
+        return;
+    };
+    for path in entries.flatten().map(|entry| entry.path()) {
+        if staged.starts_with(&path) || staged.starts_with(path.with_extension("staged")) {
+            continue;
+        }
+        let removed = if path.is_dir() {
+            std::fs::remove_dir_all(&path)
+        } else {
+            std::fs::remove_file(&path)
+        };
+        if let Err(error) = removed {
+            tracing::warn!(%error, "an old update could not be deleted");
+        }
+    }
+}
+
+/// Deletes `dir`, the updates folder, once nothing in it is newer than this
+/// build, such as after the update it held.
+pub fn clear(dir: &Path) {
+    if let Err(error) = std::fs::remove_dir_all(dir)
+        && error.kind() != std::io::ErrorKind::NotFound
+    {
+        tracing::warn!(%error, "an old update could not be deleted");
+    }
+}
+
 /// Moves `staged` over `bundle`, keeping the old bundle until the new one is
 /// in place, then starts a shell that opens the new bundle once this
 /// process exits. The caller quits the app next.
@@ -128,6 +164,9 @@ pub fn install_and_relaunch(staged: &Path, bundle: &Path) -> Result<(), UpdateEr
         return Err(error.into());
     }
     let _ = std::fs::remove_dir_all(&old);
+    if let Some(unpacked) = staged.parent() {
+        let _ = std::fs::remove_file(unpacked.with_extension("zip"));
+    }
     Command::new("/bin/sh")
         .arg("-c")
         .arg(r#"while kill -0 "$1" 2>/dev/null; do sleep 0.2; done; exec /usr/bin/open "$2""#)
@@ -139,9 +178,10 @@ pub fn install_and_relaunch(staged: &Path, bundle: &Path) -> Result<(), UpdateEr
 }
 
 /// Starts a hidden PowerShell that waits for this process to exit, runs the
-/// MSI at `staged` over the install and starts `exe` again. The caller
-/// quits the app next. The paths travel in environment variables, so no
-/// quoting can break them.
+/// MSI at `staged` over the install and starts `exe` again, with the MSI's
+/// exit code in [`FAILED`] when it did not install. The caller quits the app
+/// next. The paths travel in environment variables, so no quoting can break
+/// them.
 #[cfg(target_os = "windows")]
 pub fn install_and_relaunch(staged: &Path, exe: &Path) -> Result<(), UpdateError> {
     use std::os::windows::process::CommandExt as _;
@@ -153,8 +193,10 @@ pub fn install_and_relaunch(staged: &Path, exe: &Path) -> Result<(), UpdateError
         "Wait-Process -Id $env:MATTY_UPDATE_PID -ErrorAction SilentlyContinue; ",
         "$msi = Start-Process -FilePath msiexec.exe -Wait -PassThru -ArgumentList ",
         "('/i \"' + $env:MATTY_UPDATE_MSI + '\" /passive /norestart'); ",
+        // Emptied first: this process may carry an earlier failure's.
+        "$env:MATTY_UPDATE_FAILED = ''; ",
         "if ($msi.ExitCode -ne 0 -and $msi.ExitCode -ne 3010) { ",
-        "Write-Error ('msiexec exited with ' + $msi.ExitCode) }; ",
+        "$env:MATTY_UPDATE_FAILED = $msi.ExitCode }; ",
         "Start-Process -FilePath $env:MATTY_UPDATE_EXE",
     );
     Command::new("powershell.exe")
@@ -230,5 +272,38 @@ mod tests {
             Path::new(r"C:\Users\ada\Downloads\matty.exe"),
             programs
         ));
+    }
+
+    #[test]
+    fn only_the_staged_update_stays_in_the_updates_folder() {
+        let dir = tempfile::tempdir().unwrap();
+        let updates = dir.path();
+        let left = || {
+            let mut names: Vec<_> = std::fs::read_dir(updates)
+                .unwrap()
+                .map(|entry| entry.unwrap().file_name().into_string().unwrap())
+                .collect();
+            names.sort();
+            names
+        };
+        // macOS: the unpacked bundle and the zip it came from.
+        let app = updates.join("Matty-1.2.0.staged/Matty.app");
+        std::fs::create_dir_all(&app).unwrap();
+        std::fs::create_dir_all(updates.join("Matty-1.1.0.staged/Matty.app")).unwrap();
+        for name in ["Matty-1.1.0.zip", "Matty-1.2.0.zip", "Matty-1.2.0.zip.part"] {
+            std::fs::write(updates.join(name), b"zip").unwrap();
+        }
+        keep_only(&app, updates);
+        assert_eq!(left(), ["Matty-1.2.0.staged", "Matty-1.2.0.zip"]);
+        assert!(app.is_dir());
+        // Windows: the MSI installs as it is.
+        let msi = updates.join("Matty-1.3.0.msi");
+        std::fs::write(&msi, b"msi").unwrap();
+        keep_only(&msi, updates);
+        assert_eq!(left(), ["Matty-1.3.0.msi"]);
+        // Installed: nothing is left, and clearing again is fine.
+        clear(updates);
+        assert!(!updates.exists());
+        clear(updates);
     }
 }

@@ -91,8 +91,10 @@ fn ten_thousand_nested_brackets_parse_quickly() {
         let started = std::time::Instant::now();
         let document = parse(&input);
         let elapsed = started.elapsed();
-        // Debug builds are slower; the budget is for an optimized build.
-        let budget = if cfg!(debug_assertions) { 500 } else { 50 };
+        // Debug builds are slower; the budget is for an optimized build. A
+        // debug build takes about 100 ms: the rest is for a busy machine,
+        // and time that grows with the square of the input goes past it.
+        let budget = if cfg!(debug_assertions) { 2_000 } else { 50 };
         assert!(
             elapsed.as_millis() < budget,
             "{} took {elapsed:?}",
@@ -101,6 +103,34 @@ fn ten_thousand_nested_brackets_parse_quickly() {
         assert!(depth(&document.blocks) <= matty_markdown::MAX_DEPTH + 2);
         drop(document);
     }
+}
+
+#[test]
+fn formatting_nested_too_deep_keeps_its_words() {
+    let plain = |text: &str| matty_markdown::to_plain(&parse(text));
+    let stars = "*".repeat(80);
+    assert_eq!(
+        plain(&format!("# one {stars}two{stars} three")),
+        "one two three"
+    );
+    let quotes = "> ".repeat(40);
+    let flat = |text: &str| plain(text).split_whitespace().collect::<Vec<_>>().join(" ");
+    assert_eq!(
+        flat(&format!("{quotes}one **two** [three](https://x.test) four")),
+        "one two three four"
+    );
+    assert_eq!(
+        flat(&format!(
+            "{quotes}one\n{quotes}\n{quotes}- two *three* four"
+        )),
+        "one two three four"
+    );
+    assert_eq!(
+        flat(&format!(
+            "{quotes}| one | *two* |\n{quotes}|---|---|\n{quotes}| three | four |"
+        )),
+        "one two three four"
+    );
 }
 
 fn depth(blocks: &[Block]) -> usize {

@@ -9,7 +9,7 @@
 //! GPUI's test window panics on `start_window_move` and `zoom`, so a press
 //! that would drag or zoom the window by mistake fails these tests.
 
-use crate::common::{self, Drive};
+use crate::common::{self, Drive, press, release};
 use gpui_kit::{
     Decorations, Modifiers, MouseButton, NavigationDirection, Pixels, Point, Tiling,
     VisualTestContext, point, px, size,
@@ -30,26 +30,6 @@ fn client_decorated(cx: &mut VisualTestContext) {
             tiling: Tiling::default(),
         },
     );
-    cx.run_until_parked();
-}
-
-fn press(cx: &mut VisualTestContext, at: Point<Pixels>, count: usize) {
-    cx.simulate_event(gpui_kit::MouseDownEvent {
-        button: MouseButton::Left,
-        position: at,
-        modifiers: Modifiers::none(),
-        click_count: count,
-        first_mouse: false,
-    });
-}
-
-fn release(cx: &mut VisualTestContext, at: Point<Pixels>, count: usize) {
-    cx.simulate_event(gpui_kit::MouseUpEvent {
-        button: MouseButton::Left,
-        position: at,
-        modifiers: Modifiers::none(),
-        click_count: count,
-    });
     cx.run_until_parked();
 }
 
@@ -339,9 +319,7 @@ fn a_click_right_after_closing_the_right_pane_drawer_lands(cx: &mut gpui_kit::Te
     cx.click("Channel files");
     assert_eq!(cx.pressed("Channel files"), Some(true));
     // Let the drawer finish sliding in.
-    cx.executor()
-        .advance_clock(std::time::Duration::from_millis(400));
-    cx.update(|window, cx| window.draw(cx).clear(cx));
+    cx.settle();
     let panel = cx
         .debug_bounds("drawer-panel")
         .expect("the pane is a drawer");
@@ -403,9 +381,7 @@ fn a_right_pane_docks_at_820px_with_the_sidebar_aside(cx: &mut gpui_kit::TestApp
     cx.simulate_resize(size(px(820.), px(800.)));
     assert!(cx.has("Threads"), "the sidebar is pinned");
     cx.click("Recent mentions");
-    cx.executor()
-        .advance_clock(std::time::Duration::from_millis(400));
-    cx.update(|window, cx| window.draw(cx).clear(cx));
+    cx.settle();
     assert!(
         cx.debug_bounds("drawer-panel").is_none(),
         "the pane docks rather than sliding over the channel"
@@ -442,4 +418,33 @@ fn no_post_shows_its_hover_bar_while_the_pointer_is_out_of_the_window(
     cx.update(|window, cx| window.draw(cx).clear(cx));
     cx.run_until_parked();
     assert!(!cx.has("More actions"), "a hover bar a frame later");
+}
+
+/// The Downloads button is reached and opened with the keys alone.
+#[gpui_kit::test]
+fn downloads_open_from_the_keyboard(cx: &mut gpui_kit::TestAppContext) {
+    use matty_app::attachments::{Downloads, FileDownload, RecentDownloads};
+    let mut cx = preview(cx);
+    cx.update(|window, cx| {
+        window.activate_window();
+        let saved = FileDownload::Saved("/downloads/notes.txt".into());
+        RecentDownloads::started(cx, "f1".into(), "notes.txt".into());
+        Downloads::set(cx, "f1".into(), saved);
+        window.refresh();
+    });
+    cx.settle();
+    let focused = |cx: &mut VisualTestContext| {
+        cx.find("Downloads")
+            .is_some_and(|button| button.focused() == Some(true))
+    };
+    for _ in 0..200 {
+        if focused(&mut cx) {
+            break;
+        }
+        cx.press("tab");
+    }
+    assert!(focused(&mut cx));
+    assert!(!cx.has("Show notes.txt in its folder"));
+    cx.press_and_settle("enter");
+    assert!(cx.has("Show notes.txt in its folder"));
 }

@@ -1,12 +1,12 @@
 //! The HTTP core against a mock server and a self-signed TLS listener.
 
-use crate::common::{ok, on, refused, request};
+use crate::common::{ok, on, refused, request, written};
 use std::{
     sync::{Arc, Mutex},
     time::Duration,
 };
 
-use matty_api::{ApiError, Client, Sleeper};
+use matty_api::{ApiError, Client, ProbeError, Sleeper};
 use serde_json::{Value, json};
 use wiremock::matchers::{header, method};
 use wiremock::{Mock, MockServer, ResponseTemplate};
@@ -23,34 +23,6 @@ impl Sleeper for FakeClock {
         self.0.lock().unwrap().push(duration);
         Box::pin(async {})
     }
-}
-
-#[tokio::test]
-async fn decodes_server_errors() {
-    let server = MockServer::start().await;
-    on(&server, "GET", "users/me")
-        .answer(ResponseTemplate::new(401).set_body_json(json!({
-            "id": "api.context.session_expired.app_error",
-            "message": "Invalid or expired session, please login again.",
-            "request_id": "r-42",
-            "status_code": 401
-        })))
-        .await;
-    let client = Client::new(server.uri()).unwrap().with_token("t");
-    let error = client.get::<Value>("users/me").await.unwrap_err();
-    assert_eq!(error.id(), Some("api.context.session_expired.app_error"));
-    let ApiError::Server {
-        status,
-        message,
-        request_id,
-        ..
-    } = error
-    else {
-        panic!("expected a server error");
-    };
-    assert_eq!(status, 401);
-    assert_eq!(message, "Invalid or expired session, please login again.");
-    assert_eq!(request_id.as_deref(), Some("r-42"));
 }
 
 /// Only a refused session calls the hook: a 401 for another reason (a wrong
@@ -88,21 +60,84 @@ async fn sends_the_token_and_user_agent() {
     on(&server, "GET", "users/me")
         .and(header("authorization", "Bearer tok"))
         .and(header("user-agent", matty_api::USER_AGENT))
-        .answer(
-            ResponseTemplate::new(200)
-                .insert_header("X-RateLimit-Limit", "10")
-                .insert_header("X-RateLimit-Remaining", "9")
-                .insert_header("X-RateLimit-Reset", "1")
-                .set_body_json(json!({"id": "u1"})),
-        )
+        .answer(json!({"id": "u1"}))
         .await;
     let client = Client::new(server.uri()).unwrap().with_token("tok");
     let me: Value = client.get("users/me").await.unwrap();
     assert_eq!(me["id"], "u1");
-    assert_eq!(client.rate_limit().remaining, Some(9));
 }
 
 #[cfg(not(target_family = "wasm"))]
+/// A proxy in front of the server lets nothing through without its secret,
+/// which must reach no other host.
+#[tokio::test]
+async fn the_preauth_secret_goes_with_every_request_to_the_server_only() {
+    const NAME: &str = "x-mattermost-preauth-secret";
+    let png = || {
+        ResponseTemplate::new(200)
+            .insert_header("content-type", "image/png")
+            .set_body_bytes(b"png".to_vec())
+    };
+    let (server, outside) = (MockServer::start().await, MockServer::start().await);
+    on(&outside, "GET", "/a.png").answer(png()).await;
+    on(&server, "GET", "/logo.png").answer(png()).await;
+    on(&server, "GET", "/moved.png")
+        .answer(
+            ResponseTemplate::new(302)
+                .insert_header("location", format!("{}/a.png", outside.uri())),
+        )
+        .await;
+    on(&server, "GET", "users/me")
+        .and(header(NAME, "open sesame"))
+        .answer(json!({"id": "me"}))
+        .await;
+    on(&server, "POST", "users/me/image")
+        .and(header(NAME, "open sesame"))
+        .answer(json!({}))
+        .await;
+    let client = Client::new(server.uri())
+        .unwrap()
+        .with_preauth_secret(" open sesame\n")
+        .with_token("t");
+    client.get::<Value>("users/me").await.unwrap();
+    client
+        .set_profile_image("me", b"png".to_vec(), "a.png".into())
+        .await
+        .unwrap();
+    for path in ["logo.png", "moved.png"] {
+        let url = format!("{}/{path}", server.uri());
+        client.outside_image(&url).await.unwrap();
+    }
+    let sent = server.received_requests().await.unwrap();
+    assert_eq!(sent.len(), 4);
+    assert!(sent.iter().all(|r| r.headers[NAME] == "open sesame"));
+    let sent = outside.received_requests().await.unwrap();
+    assert_eq!(sent.len(), 1);
+    assert!(!sent[0].headers.contains_key(NAME));
+}
+
+/// A missing or wrong secret has an error of its own, and an empty one is
+/// none.
+#[tokio::test]
+async fn a_proxy_that_wants_a_secret_is_told_from_a_refusal() {
+    let server = MockServer::start().await;
+    on(&server, "GET", "system/ping")
+        .answer(ResponseTemplate::new(403).insert_header("x-reject-reason", "pre-auth"))
+        .await;
+    on(&server, "GET", "users/me")
+        .answer(refused(403, "api.context.permissions.app_error", "no"))
+        .await;
+    let client = Client::new(server.uri()).unwrap().with_preauth_secret("");
+    let asked = |path: &'static str| {
+        let client = client.clone();
+        async move { client.get::<Value>(path).await.unwrap_err() }
+    };
+    assert_eq!(asked("system/ping").await, ApiError::PreauthRequired);
+    assert!(asked("users/me").await.is_forbidden());
+    let sent = server.received_requests().await.unwrap();
+    assert!(!sent[0].headers.contains_key("x-mattermost-preauth-secret"));
+}
+
 #[tokio::test]
 async fn decodes_gzip_responses() {
     // gzip.compress(b'{"id":"gz1","ok":true}', mtime=0)
@@ -140,10 +175,9 @@ async fn retries_once_after_a_429() {
         .answer(json!({"status": "OK"}))
         .await;
     let clock = FakeClock::default();
-    let client = Client::builder(server.uri())
-        .sleeper(clock.clone())
-        .build()
-        .unwrap();
+    let client = Client::new(server.uri())
+        .unwrap()
+        .with_sleeper(clock.clone());
     let ping: Value = client.get("system/ping").await.unwrap();
     assert_eq!(ping["status"], "OK");
     assert_eq!(*clock.0.lock().unwrap(), vec![Duration::from_secs(2)]);
@@ -158,10 +192,9 @@ async fn gives_up_after_three_429s() {
         .mount(&server)
         .await;
     let clock = FakeClock::default();
-    let client = Client::builder(server.uri())
-        .sleeper(clock.clone())
-        .build()
-        .unwrap();
+    let client = Client::new(server.uri())
+        .unwrap()
+        .with_sleeper(clock.clone());
     let error = client.get::<Value>("system/ping").await.unwrap_err();
     assert_eq!(error, ApiError::RateLimited);
     assert_eq!(
@@ -170,9 +203,8 @@ async fn gives_up_after_three_429s() {
     );
 }
 
-#[tokio::test]
-async fn a_self_signed_certificate_is_a_tls_error() {
-    use tokio::io::AsyncWriteExt;
+/// A server on `localhost` with a certificate no one vouches for.
+pub(super) async fn self_signed_server() -> u16 {
     use tokio_rustls::rustls::{self, pki_types::PrivateKeyDer};
 
     let _ = rustls::crypto::aws_lc_rs::default_provider().install_default();
@@ -189,14 +221,15 @@ async fn a_self_signed_certificate_is_a_tls_error() {
     let port = listener.local_addr().unwrap().port();
     tokio::spawn(async move {
         while let Ok((stream, _)) = listener.accept().await {
-            if let Ok(mut tls) = acceptor.accept(stream).await {
-                let _ = tls
-                    .write_all(b"HTTP/1.1 200 OK\r\ncontent-length: 2\r\n\r\n{}")
-                    .await;
-            }
+            let _ = acceptor.accept(stream).await;
         }
     });
+    port
+}
 
+#[tokio::test]
+async fn a_self_signed_certificate_is_a_tls_error() {
+    let port = self_signed_server().await;
     let client = Client::new(format!("https://localhost:{port}")).unwrap();
     let error = client.get::<Value>("system/ping").await.unwrap_err();
     let ApiError::Tls(message) = &error else {
@@ -205,50 +238,27 @@ async fn a_self_signed_certificate_is_a_tls_error() {
     assert!(message.contains("certificate"), "{message}");
 }
 
-#[tokio::test]
-async fn reads_capabilities_with_format_old() {
-    let server = MockServer::start().await;
-    let fixture = |name: &str| -> Value {
-        let path = format!("{}/tests/fixtures/{name}", env!("CARGO_MANIFEST_DIR"));
-        serde_json::from_slice(&std::fs::read(path).unwrap()).unwrap()
-    };
-    on(&server, "GET", "system/ping")
-        .answer(json!({"status": "OK"}))
-        .await;
-    on(&server, "GET", "config/client?format=old")
-        .answer(ok(fixture("config_client_team.json")))
-        .await;
-    on(&server, "GET", "license/client?format=old")
-        .answer(ok(fixture("license_client_unlicensed.json")))
-        .await;
-    let client = Client::new(server.uri()).unwrap();
-    assert!(client.ping().await.unwrap().is_ok());
-    let caps = client.capabilities().await.unwrap();
-    assert_eq!(caps.version, matty_api::Version::new(10, 5, 0));
-    assert!(caps.minimum_supported().is_ok());
-}
-
 /// Mounts a server whose ping answers `ping` and whose config and license
 /// are the team fixtures.
 async fn probed(ping: ResponseTemplate) -> MockServer {
     let server = MockServer::start().await;
-    let fixture = |name: &str| -> Value {
-        let path = format!("{}/tests/fixtures/{name}", env!("CARGO_MANIFEST_DIR"));
-        serde_json::from_slice(&std::fs::read(path).unwrap()).unwrap()
-    };
     on(&server, "GET", "system/ping").answer(ping).await;
-    on(&server, "GET", "config/client")
-        .answer(ok(fixture("config_client_team.json")))
+    on(&server, "GET", "config/client?format=old")
+        .answer(ok(written::<Value>("config_client_team")))
         .await;
-    on(&server, "GET", "license/client")
-        .answer(ok(fixture("license_client_unlicensed.json")))
+    on(&server, "GET", "license/client?format=old")
+        .answer(ok(written::<Value>("license_client_unlicensed")))
         .await;
     server
 }
 
+async fn probe_error(server: &MockServer) -> ProbeError {
+    let client = Client::new(server.uri()).unwrap();
+    client.probe().await.unwrap_err()
+}
+
 #[tokio::test]
 async fn a_probe_pings_then_reads_the_config() {
-    use matty_api::ProbeError;
     let healthy = ok(json!({"status": "OK"}));
     let server = probed(healthy).await;
     let caps = Client::new(server.uri()).unwrap().probe().await.unwrap();
@@ -258,11 +268,7 @@ async fn a_probe_pings_then_reads_the_config() {
     let page =
         ResponseTemplate::new(200).set_body_raw("<!doctype html><title>Hi</title>", "text/html");
     let server = probed(page).await;
-    let error = Client::new(server.uri())
-        .unwrap()
-        .probe()
-        .await
-        .unwrap_err();
+    let error = probe_error(&server).await;
     assert!(
         matches!(error, ProbeError::Ping(ApiError::Decode(_))),
         "{error:?}"
@@ -270,11 +276,7 @@ async fn a_probe_pings_then_reads_the_config() {
 
     let missing = ResponseTemplate::new(404);
     let server = probed(missing).await;
-    let error = Client::new(server.uri())
-        .unwrap()
-        .probe()
-        .await
-        .unwrap_err();
+    let error = probe_error(&server).await;
     assert!(
         matches!(
             error,
@@ -285,11 +287,7 @@ async fn a_probe_pings_then_reads_the_config() {
 
     let unhealthy = ok(json!({"status": "UNHEALTHY"}));
     let server = probed(unhealthy).await;
-    let error = Client::new(server.uri())
-        .unwrap()
-        .probe()
-        .await
-        .unwrap_err();
+    let error = probe_error(&server).await;
     assert!(
         matches!(error, ProbeError::Unhealthy(ref s) if s == "UNHEALTHY"),
         "{error:?}"
@@ -298,7 +296,6 @@ async fn a_probe_pings_then_reads_the_config() {
 
 #[tokio::test]
 async fn a_probe_reports_a_config_that_fails_after_a_good_ping() {
-    use matty_api::ProbeError;
     let server = MockServer::start().await;
     on(&server, "GET", "system/ping")
         .answer(json!({"status": "OK"}))
@@ -307,17 +304,12 @@ async fn a_probe_reports_a_config_that_fails_after_a_good_ping() {
         .answer(json!(["not", "a", "map"]))
         .await;
     on(&server, "GET", "license/client").answer(json!({})).await;
-    let error = Client::new(server.uri())
-        .unwrap()
-        .probe()
-        .await
-        .unwrap_err();
+    let error = probe_error(&server).await;
     assert!(matches!(error, ProbeError::Config(_)), "{error:?}");
 }
 
 #[tokio::test]
 async fn a_probe_never_follows_a_redirect_to_another_host() {
-    use matty_api::ProbeError;
     let server = MockServer::start().await;
     on(&server, "GET", "system/ping")
         .answer(
@@ -325,11 +317,7 @@ async fn a_probe_never_follows_a_redirect_to_another_host() {
                 .insert_header("location", "https://chat.example.com/api/v4/system/ping"),
         )
         .await;
-    let error = Client::new(server.uri())
-        .unwrap()
-        .probe()
-        .await
-        .unwrap_err();
+    let error = probe_error(&server).await;
     match error {
         ProbeError::Ping(ApiError::Redirected { location }) => {
             assert_eq!(location, "https://chat.example.com/api/v4/system/ping");

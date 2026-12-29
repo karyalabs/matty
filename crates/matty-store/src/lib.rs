@@ -12,12 +12,10 @@ mod open;
 pub mod outbox;
 pub mod posts;
 pub mod sidebar;
+mod sidebar_cache;
 
 pub use migrations::{LATEST_VERSION, schema_version};
-pub use open::{
-    BUSY_TIMEOUT, Store, account_key, database_file_name, default_path, forget, is_account_key,
-    path_for_key,
-};
+pub use open::{BUSY_TIMEOUT, Store, account_key, forget, is_account_key, path_for_key};
 
 /// Why the store could not be opened or used.
 #[derive(Debug, thiserror::Error)]
@@ -36,6 +34,14 @@ pub enum StoreError {
         /// The newest version this build knows.
         supported: i64,
     },
+}
+
+impl StoreError {
+    /// Whether another connection held the database: trying again helps.
+    pub fn is_locked(&self) -> bool {
+        matches!(self, Self::Sqlite(rusqlite::Error::SqliteFailure(error, _))
+            if matches!(error.code, rusqlite::ErrorCode::DatabaseBusy | rusqlite::ErrorCode::DatabaseLocked))
+    }
 }
 
 /// Store results.

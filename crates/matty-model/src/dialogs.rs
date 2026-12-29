@@ -1,0 +1,292 @@
+//! What an interactive dialog's fields hold (#211): what they start with,
+//! what is wrong with them, and how the integration reads them. The forms
+//! themselves are the apps'.
+
+use jiff::{Span, civil::Date};
+use matty_api::models::DialogElement;
+use serde_json::Value;
+
+/// A field's value as the user has it.
+#[derive(Clone, Debug, PartialEq)]
+pub enum FieldValue {
+    /// What was typed, or a day or a time as its field sends it.
+    Text(String),
+    /// A checkbox.
+    Bool(bool),
+    /// A select or radio choice; `None` for none.
+    Choice(Option<String>),
+    /// A multiselect's picks, in the order they were picked.
+    Choices(Vec<String>),
+}
+
+/// A multiselect's `default`: values joined by commas, or a JSON list.
+pub fn default_choices(default: &str) -> Vec<String> {
+    let default = default.trim();
+    if default.starts_with('[')
+        && let Ok(values) = serde_json::from_str::<Vec<Value>>(default)
+    {
+        return values
+            .into_iter()
+            .filter_map(|value| match value {
+                Value::String(text) => Some(text),
+                Value::Object(option) => option
+                    .get("value")
+                    .and_then(Value::as_str)
+                    .map(str::to_owned),
+                Value::Null => None,
+                other => Some(other.to_string()),
+            })
+            .filter(|value| !value.is_empty())
+            .collect();
+    }
+    default
+        .split(',')
+        .map(str::trim)
+        .filter(|value| !value.is_empty())
+        .map(str::to_owned)
+        .collect()
+}
+
+/// What is wrong with `value` for `element`, in the web app's words, or
+/// `None` when it can go.
+pub fn problem(element: &DialogElement, value: &FieldValue) -> Option<String> {
+    let empty = match value {
+        FieldValue::Text(text) => text.trim().is_empty(),
+        FieldValue::Bool(checked) => !checked,
+        FieldValue::Choice(choice) => choice.as_ref().is_none_or(|value| value.is_empty()),
+        FieldValue::Choices(choices) => choices.is_empty(),
+    };
+    if empty {
+        return (!element.optional).then(|| "This field is required.".to_owned());
+    }
+    match value {
+        FieldValue::Text(text) => {
+            let length = i64::try_from(text.chars().count()).unwrap_or(i64::MAX);
+            if element.min_length > 0 && length < element.min_length {
+                return Some(format!(
+                    "Must be at least {} characters.",
+                    element.min_length
+                ));
+            }
+            if element.max_length > 0 && length > element.max_length {
+                return Some(format!(
+                    "Must be at most {} characters.",
+                    element.max_length
+                ));
+            }
+            let text = text.trim();
+            match element.subtype.as_str() {
+                "email" if !text.contains('@') => Some("Must be a valid email address.".into()),
+                "number" if text.parse::<f64>().is_err() => Some("Must be a number.".into()),
+                "url" if !(text.starts_with("http://") || text.starts_with("https://")) => {
+                    Some("Must be a link starting with http:// or https://.".into())
+                }
+                _ => None,
+            }
+        }
+        FieldValue::Choice(Some(choice)) if element.kind == "radio" => {
+            (!element.options.iter().any(|option| option.value == *choice))
+                .then(|| "Choose one of the options.".to_owned())
+        }
+        _ => None,
+    }
+}
+
+/// `value` as the integration reads it: a number for a `number` field, a
+/// bool for a checkbox, `null` for nothing.
+pub fn submitted(element: &DialogElement, value: &FieldValue) -> Value {
+    match value {
+        FieldValue::Bool(checked) => Value::Bool(*checked),
+        FieldValue::Text(text) if text.trim().is_empty() => Value::Null,
+        FieldValue::Text(text) if element.subtype == "number" => text
+            .trim()
+            .parse::<f64>()
+            .ok()
+            .and_then(|number| {
+                if number.fract() == 0.0 && number.abs() < 9e15 {
+                    #[allow(clippy::cast_possible_truncation)]
+                    Some(Value::from(number as i64))
+                } else {
+                    serde_json::Number::from_f64(number).map(Value::Number)
+                }
+            })
+            .unwrap_or_else(|| Value::String(text.clone())),
+        FieldValue::Text(text) => Value::String(text.clone()),
+        FieldValue::Choice(Some(choice)) if !choice.is_empty() => Value::String(choice.clone()),
+        FieldValue::Choice(_) => Value::Null,
+        FieldValue::Choices(choices) if choices.is_empty() => Value::Null,
+        FieldValue::Choices(choices) => Value::Array(
+            choices
+                .iter()
+                .map(|choice| Value::String(choice.clone()))
+                .collect(),
+        ),
+    }
+}
+
+/// The day `text` names, counted from `today`: `today`, `tomorrow`,
+/// `yesterday`, `+3d`, `-1w`, `+2m`, or a date such as `2026-12-02` (a
+/// datetime's date part counts too).
+pub fn resolve(text: &str, today: Date) -> Option<Date> {
+    let text = text.trim().to_lowercase();
+    match text.as_str() {
+        "" => return None,
+        "today" => return Some(today),
+        "tomorrow" => return today.tomorrow().ok(),
+        "yesterday" => return today.yesterday().ok(),
+        _ => {}
+    }
+    if let Some(unit) = text.chars().last().filter(|unit| "dwm".contains(*unit))
+        && let Some(count) = text
+            .strip_suffix(unit)
+            .filter(|count| count.starts_with(['+', '-']) && count.len() <= 5)
+            .and_then(|count| count.parse::<i64>().ok())
+    {
+        let span = match unit {
+            'd' => Span::new().try_days(count),
+            'w' => Span::new().try_weeks(count),
+            _ => Span::new().try_months(count),
+        };
+        return span.ok().and_then(|span| today.checked_add(span).ok());
+    }
+    text.get(..10)?.parse().ok()
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    fn element(kind: &str) -> DialogElement {
+        DialogElement {
+            name: "f".into(),
+            display_name: "F".into(),
+            kind: kind.into(),
+            ..DialogElement::default()
+        }
+    }
+
+    #[test]
+    fn required_fields_and_lengths_are_checked() {
+        let text = DialogElement {
+            min_length: 3,
+            max_length: 5,
+            ..element("text")
+        };
+        let check = |value: &str| problem(&text, &FieldValue::Text(value.into()));
+        assert_eq!(check("  ").as_deref(), Some("This field is required."));
+        assert_eq!(
+            check("ab").as_deref(),
+            Some("Must be at least 3 characters.")
+        );
+        assert_eq!(
+            check("abcdef").as_deref(),
+            Some("Must be at most 5 characters.")
+        );
+        assert_eq!(check("abcd"), None);
+        let optional = DialogElement {
+            optional: true,
+            ..text.clone()
+        };
+        assert_eq!(problem(&optional, &FieldValue::Text(String::new())), None);
+        // A required checkbox must be ticked, as in the web app.
+        assert!(problem(&element("bool"), &FieldValue::Bool(false)).is_some());
+        assert!(problem(&element("select"), &FieldValue::Choice(None)).is_some());
+    }
+
+    #[test]
+    fn subtypes_and_options_are_checked() {
+        let of = |subtype: &str, value: &str| {
+            let element = DialogElement {
+                subtype: subtype.into(),
+                ..element("text")
+            };
+            problem(&element, &FieldValue::Text(value.into()))
+        };
+        assert!(of("email", "ada").is_some());
+        assert!(of("email", "ada@example.com").is_none());
+        assert!(of("number", "12a").is_some());
+        assert!(of("number", "12.5").is_none());
+        assert!(of("url", "example.com").is_some());
+        assert!(of("url", "https://example.com").is_none());
+        let radio = DialogElement {
+            options: vec![matty_api::models::PostActionOption {
+                text: "Now".into(),
+                value: "now".into(),
+            }],
+            ..element("radio")
+        };
+        assert!(problem(&radio, &FieldValue::Choice(Some("later".into()))).is_some());
+        assert!(problem(&radio, &FieldValue::Choice(Some("now".into()))).is_none());
+    }
+
+    #[test]
+    fn a_multiselect_starts_with_its_defaults_and_sends_a_list() {
+        assert_eq!(default_choices(" a, b ,,c"), vec!["a", "b", "c"]);
+        assert_eq!(
+            default_choices(r#"["a", {"label": "B", "value": "b"}]"#),
+            vec!["a", "b"]
+        );
+        assert!(default_choices("").is_empty());
+        let multiselect = DialogElement {
+            multiselect: true,
+            ..element("select")
+        };
+        assert!(problem(&multiselect, &FieldValue::Choices(Vec::new())).is_some());
+        let picks = FieldValue::Choices(vec!["b".into(), "a".into()]);
+        assert!(problem(&multiselect, &picks).is_none());
+        assert_eq!(
+            submitted(&multiselect, &picks),
+            Value::Array(vec![Value::from("b"), Value::from("a")])
+        );
+    }
+
+    #[test]
+    fn values_go_as_the_integration_reads_them() {
+        let number = DialogElement {
+            subtype: "number".into(),
+            ..element("text")
+        };
+        assert_eq!(
+            submitted(&number, &FieldValue::Text("42".into())),
+            Value::from(42)
+        );
+        assert_eq!(
+            submitted(&number, &FieldValue::Text("1.5".into())),
+            Value::from(1.5)
+        );
+        assert_eq!(
+            submitted(&element("text"), &FieldValue::Text(" ".into())),
+            Value::Null
+        );
+        assert_eq!(
+            submitted(&element("bool"), &FieldValue::Bool(false)),
+            Value::Bool(false)
+        );
+        assert_eq!(
+            submitted(&element("select"), &FieldValue::Choice(Some("u1".into()))),
+            Value::from("u1")
+        );
+    }
+
+    fn day(text: &str) -> Date {
+        text.parse().unwrap()
+    }
+
+    #[test]
+    fn days_read_like_the_web_app() {
+        let today = day("2026-12-02");
+        let read = |text: &str| resolve(text, today);
+        assert_eq!(read("today"), Some(today));
+        assert_eq!(read(" Tomorrow "), Some(day("2026-12-03")));
+        assert_eq!(read("yesterday"), Some(day("2026-12-01")));
+        assert_eq!(read("+3d"), Some(day("2026-12-05")));
+        assert_eq!(read("-1w"), Some(day("2026-11-25")));
+        assert_eq!(read("+2m"), Some(day("2027-02-02")));
+        assert_eq!(read("2027-01-15"), Some(day("2027-01-15")));
+        assert_eq!(read("2027-01-15T10:00:00Z"), Some(day("2027-01-15")));
+        assert_eq!(read(""), None);
+        assert_eq!(read("3d"), None);
+        assert_eq!(read("+99999d"), None);
+        assert_eq!(read("soon"), None);
+    }
+}

@@ -1223,7 +1223,6 @@ fn browser_button(
         .as_ref()
         .map_or_else(|| on.quiet(theme), |colors| colors.strong);
     style::tipped(
-        SharedString::from(format!("{id}.tip")),
         tip.clone(),
         Button::new(id)
             .variant(on.variant())
@@ -1316,7 +1315,7 @@ fn sharing_strip(sharing: &Sharing, theme: &UiTheme) -> AnyElement {
                     .text_color(colors.strong),
             ));
         // The first to give way, long before the text beside it does.
-        style::tipped("calls.bar.view.tip", tip, button)
+        style::tipped(tip, button)
             .flex_shrink(1000.)
             .min_w(scaled(theme, 42.))
     });
@@ -1425,7 +1424,6 @@ fn mute_button(id: &'static str, call: &Call, word: bool, on: On, theme: &UiThem
         button.child(icon)
     };
     style::tipped(
-        SharedString::from(format!("{id}.tip")),
         actions::tooltip_text(&label, "Mute in a call"), // i18n-ignore: a keymap row
         button,
     )
@@ -1435,7 +1433,6 @@ fn mute_button(id: &'static str, call: &Call, word: bool, on: On, theme: &UiThem
 
 fn leave_button(id: &'static str, on: On, theme: &UiTheme) -> AnyElement {
     style::tipped(
-        SharedString::from(format!("{id}.tip")),
         t!("calls-leave"),
         Button::new(id)
             .variant(on.variant())
@@ -1832,13 +1829,7 @@ fn people_button(id: &'static str, on: On, cx: &App) -> AnyElement {
                     .text_color(on.quiet(&theme)),
             )
             .child(count.to_string());
-        style::tipped_when(
-            !open,
-            SharedString::from(format!("{id}.tip")),
-            tip.clone(),
-            button,
-        )
-        .into_any_element()
+        style::tipped_when(!open, tip.clone(), button).into_any_element()
     })
 }
 
@@ -2152,7 +2143,6 @@ pub fn header_button(channel: &Channel, compact: bool, cx: &App) -> Option<AnyEl
     };
     Some(
         style::tipped(
-            "channel.call.tip",
             actions::tooltip_text(&label, "Start or join a call"), // i18n-ignore: a keymap row
             button.on_click(click),
         )
@@ -2774,7 +2764,7 @@ pub(crate) mod tests {
         use crate::ui::theme::ThemeMode;
         for preset in crate::style::Preset::ALL {
             for mode in [ThemeMode::Light, ThemeMode::Dark] {
-                let theme = crate::style::theme_for(preset, mode);
+                let theme = crate::style::theme_from(&preset.style(), mode);
                 for on in [On::Sidebar, On::Page] {
                     let colors = share_colors(on, &theme);
                     for color in [colors.text, colors.quiet, colors.strong] {
@@ -2813,7 +2803,7 @@ pub(crate) mod tests {
         use crate::ui::theme::ThemeMode;
         for preset in crate::style::Preset::ALL {
             for mode in [ThemeMode::Light, ThemeMode::Dark] {
-                let theme = crate::style::theme_for(preset, mode);
+                let theme = crate::style::theme_from(&preset.style(), mode);
                 let (fill, text) = muted_colors(&theme);
                 let (shown, hover, on_it) = tint_colors(fill, &theme);
                 assert_eq!(on_it, text);

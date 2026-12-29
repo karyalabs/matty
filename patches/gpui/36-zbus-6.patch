@@ -1,0 +1,100 @@
+diff --git a/Cargo.toml b/Cargo.toml
+index 7a136d0fcca3e25b22bd7e54b915547f52619221..2329f12acee3b4b564fdf1d9934b1aa1eba5bad0 100644
+--- a/Cargo.toml
++++ b/Cargo.toml
+@@ -57,7 +57,7 @@ accesskit_macos = "0.26.0"
+ accesskit_unix = "0.22"
+ accesskit_windows = "0.34"
+ anyhow = "1.0.86"
+-ashpd = { version = "0.13", default-features = false, features = ["async-io", "inhibit", "open_uri", "file_chooser", "settings"] }
++ashpd = { version = "0.14", default-features = false, features = ["async-io", "inhibit", "open_uri", "file_chooser", "settings"] }
+ async-channel = { version = "2.5", default-features = false }
+ async-task = "4.8.0"
+ async-tungstenite = "0.33"
+@@ -100,7 +100,7 @@ js-sys = "0.3"
+ libc = "0.2"
+ log = { version = "0.4", default-features = false, features = ["std"] }
+ mach2 = "0.6"
+-notify-rust = "4"
++notify-rust = "4.19"
+ objc2 = "0.6"
+ objc2-app-kit = { version = "0.3.2", default-features = false, features = ["NSAlert", "NSAppearance", "NSApplication", "NSButton", "NSCell", "NSColor", "NSControl", "NSCursor", "NSDocumentController", "NSDragging", "NSDraggingItem", "NSEvent", "NSGraphics", "NSImage", "NSMenu", "NSMenuItem", "NSOpenPanel", "NSPanel", "NSPasteboard", "NSResponder", "NSRunningApplication", "NSSavePanel", "NSScreen", "NSScroller", "NSTrackingArea", "NSView", "NSVisualEffectView", "NSWindow", "NSWorkspace", "block2", "objc2-core-foundation"] }
+ objc2-core-foundation = { version = "=0.3.2", default-features = false }
+diff --git a/crates/gpui_platform_linux/src/linux/platform.rs b/crates/gpui_platform_linux/src/linux/platform.rs
+index fe0e382096649ad574800770926b3036685abd03..4906a15b9558dfd2bc5edf86450f106b9d32755c 100644
+--- a/crates/gpui_platform_linux/src/linux/platform.rs
++++ b/crates/gpui_platform_linux/src/linux/platform.rs
+@@ -19,7 +19,6 @@ use ashpd::{
+         Request,
+         inhibit::{InhibitFlags, InhibitOptions, InhibitProxy},
+     },
+-    enumflags2::BitFlags,
+ };
+ use calloop::{EventLoop, LoopHandle, LoopSignal, channel::Sender};
+ use futures::channel::oneshot;
+@@ -1749,7 +1748,7 @@ async fn inhibit_idle_sleep(reason: String, executor: BackgroundExecutor) -> Res
+     let request = proxy
+         .inhibit(
+             None,
+-            BitFlags::from(InhibitFlags::Suspend),
++            InhibitFlags::SUSPEND,
+             InhibitOptions::default().set_reason(reason.as_str()),
+         )
+         .await
+diff --git a/crates/gpui_platform_linux/src/linux/power.rs b/crates/gpui_platform_linux/src/linux/power.rs
+index 2f0fa227a7b637b50e67ea2c6e9b3d281a72f755..6536e4c5d791df03982337216a8296e50da5cead 100644
+--- a/crates/gpui_platform_linux/src/linux/power.rs
++++ b/crates/gpui_platform_linux/src/linux/power.rs
+@@ -35,15 +35,15 @@ pub(super) async fn monitor_power_mode(
+     let mut changes = Vec::new();
+     for (service, path) in POWER_PROFILES_SERVICES {
+         let proxy = Builder::<Proxy<'_>>::new(connection)
+-            .destination(service)?
+-            .path(path)?
+-            .interface(service)?
++            .destination(service)
++            .path(path)
++            .interface(service)
+             .cache_properties(CacheProperties::No)
+             .build()
+             .await?;
+         let properties = PropertiesProxy::builder(connection)
+-            .destination(service)?
+-            .path(path)?
++            .destination(service)
++            .path(path)
+             .build()
+             .await?;
+         changes.push(
+@@ -183,18 +183,18 @@ mod tests {
+         let (_bus, address) = TestBus::start()?;
+         let modern_profile = Arc::new(parking_lot::Mutex::new("balanced".to_owned()));
+         let legacy_profile = Arc::new(parking_lot::Mutex::new("balanced".to_owned()));
+-        let server = ashpd::zbus::connection::Builder::address(address.as_str())?
++        let server = ashpd::zbus::connection::Builder::address(address.as_str())
+             .serve_at(
+                 POWER_PROFILES_SERVICES[0].1,
+                 ModernProfiles(modern_profile.clone()),
+-            )?
++            )
+             .serve_at(
+                 POWER_PROFILES_SERVICES[1].1,
+                 LegacyProfiles(legacy_profile.clone()),
+-            )?
++            )
+             .build()
+             .await?;
+-        let connection = ashpd::zbus::connection::Builder::address(address.as_str())?
++        let connection = ashpd::zbus::connection::Builder::address(address.as_str())
+             .build()
+             .await?;
+         let (sender, mut receiver) = mpsc::unbounded();
+@@ -233,7 +233,7 @@ mod tests {
+                             service,
+                             gpui_util::collections::FxHashMap::from_iter([(
+                                 "ActiveProfile",
+-                                ashpd::zbus::zvariant::Value::from(profile),
++                                ashpd::zbus::Variant::from(profile),
+                             )]),
+                             Vec::<&str>::new(),
+                         ),

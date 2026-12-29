@@ -8,7 +8,7 @@
 //! check, and a check never shows it twice. The feed,
 //! signature and download checks live in `matty-update`.
 //!
-//! "Check for updates" (the app menu, Preferences > Advanced) checks at
+//! "Check for updates" (the app menu, Settings > General) checks at
 //! once and answers in a toast: up to date, downloading, failed, or the
 //! prompt itself, which then shows without waiting for the composers.
 
@@ -40,6 +40,8 @@ const CHECK_TOAST: &str = "update.check";
 const RELEASES_URL: &str = "https://github.com/karyalabs/matty/releases";
 /// The id of the toast that says Matty was updated.
 const UPDATED_TOAST: &str = "update.whats-new";
+/// The id of the toast that says an update did not install.
+const FAILED_TOAST: &str = "update.failed";
 
 /// Whether Matty moved up to `current` since `last` ran here (#1775): a
 /// first launch, a downgrade or a version that does not parse says
@@ -66,7 +68,9 @@ fn whats_new(toasts: &Entity<ToastState>, cx: &mut App) {
         let url = format!("{RELEASES_URL}/tag/v{}", crate::VERSION);
         let notice = Notice::new(t!("update-updated", version = crate::VERSION))
             .description(t!("update-updated-detail"))
-            .action(t!("update-whats-new"), move |_, cx| cx.open_url(&url))
+            .action(t!("update-whats-new"), move |_, cx| {
+                crate::browser::open(&url, cx)
+            })
             .cancel(t!("update-dismiss"))
             .persistent();
         toasts.update(cx, |toasts, cx| toasts.push(UPDATED_TOAST, notice, cx));
@@ -76,6 +80,23 @@ fn whats_new(toasts: &Entity<ToastState>, cx: &mut App) {
             settings.last_version = Some(crate::VERSION.to_owned())
         });
     }
+}
+
+/// Says so when Matty was started again by an update that did not install,
+/// which only Windows finds out after Matty has quit.
+fn failed_install(toasts: &Entity<ToastState>, cx: &mut App) {
+    let Some(code) = std::env::var(matty_update::install::FAILED)
+        .ok()
+        .filter(|code| !code.is_empty())
+    else {
+        return;
+    };
+    tracing::warn!(code, "the update did not install");
+    let notice = Notice::new(t!("update-install-failed"))
+        .description(t!("update-installer-failed-detail", code = code))
+        .cancel(t!("update-dismiss"))
+        .persistent();
+    toasts.update(cx, |toasts, cx| toasts.push(FAILED_TOAST, notice, cx));
 }
 
 /// Decides when a ready update may be offered: only once no composer has
@@ -181,6 +202,11 @@ async fn check(
         return Ok(None);
     };
     let Some(update) = found.map_err(|error| error.to_string())? else {
+        if staged.is_none() {
+            cx.background_executor()
+                .spawn(async move { matty_update::install::clear(&dir) })
+                .await;
+        }
         return Ok(Some(Outcome::UpToDate));
     };
     if staged.as_ref() == Some(&update.version) {
@@ -200,7 +226,13 @@ async fn check(
     let zip = zip.map_err(|error| error.to_string())?;
     let app = cx
         .background_executor()
-        .spawn(async move { matty_update::install::stage(&zip) })
+        .spawn(async move {
+            let staged = matty_update::install::stage(&zip)?;
+            if let Some(dir) = zip.parent() {
+                matty_update::install::keep_only(&staged, dir);
+            }
+            Ok::<_, UpdateError>(staged)
+        })
         .await
         .map_err(|error| {
             tracing::warn!(%error, "the update could not be staged");
@@ -218,7 +250,8 @@ pub(crate) struct UpdatePrompt {
     /// `None` where this build cannot update itself.
     updater: Option<Updater>,
     ready: Option<Ready>,
-    prompted: bool,
+    /// The version the last prompt offered.
+    named: Option<Version>,
     /// The prompt left the screen without updating, such as by "Later" or
     /// its close button, so the next check offers it again.
     snoozed: bool,
@@ -226,7 +259,6 @@ pub(crate) struct UpdatePrompt {
     channel: crate::settings::UpdateChannel,
     /// Checks repeat on their own; off, only "Check for updates" checks.
     automatic: bool,
-    /// A check is running.
     checking: bool,
     /// The person asked for the running check, so its outcome is shown.
     report: bool,
@@ -242,7 +274,7 @@ impl UpdatePrompt {
             toasts,
             updater: None,
             ready: None,
-            prompted: false,
+            named: None,
             snoozed: false,
             deferral: Deferral::default(),
             channel: crate::settings::get(cx).update_channel,
@@ -264,6 +296,7 @@ impl UpdatePrompt {
         cx: &mut App,
     ) -> Entity<Self> {
         whats_new(&toasts, cx);
+        failed_install(&toasts, cx);
         cx.new(|cx| {
             let mut this = Self::new(toasts, cx);
             if std::env::var("MATTY_PREVIEW").as_deref() == Ok("update") {
@@ -350,7 +383,7 @@ impl UpdatePrompt {
             let notice = Notice::new(t!("update-unsupported"))
                 .description(t!("update-unsupported-detail"))
                 .action(t!("update-open-releases"), |_, cx| {
-                    cx.open_url(RELEASES_URL)
+                    crate::browser::open(RELEASES_URL, cx)
                 })
                 .cancel(t!("update-dismiss"))
                 .timeout(Duration::from_secs(8));
@@ -381,7 +414,7 @@ impl UpdatePrompt {
                 let Ok((channel, staged)) = this.update(cx, |this, _| {
                     this.checking = true;
                     let staged = this.ready.as_ref().map(|ready| ready.version.clone());
-                    (this.channel.feed(), staged)
+                    (this.channel, staged)
                 }) else {
                     return;
                 };
@@ -464,10 +497,6 @@ impl UpdatePrompt {
 
     /// Offers the ready update again once the composers are free.
     fn rearm(&mut self, window: &mut Window, cx: &mut Context<Self>) {
-        if self.ready.is_none() {
-            return;
-        }
-        self.prompted = false;
         self.snoozed = false;
         self.deferral = Deferral::default();
         self._poll = Some(cx.spawn_in(window, async move |this, cx| {
@@ -488,7 +517,6 @@ impl UpdatePrompt {
         self.toasts
             .update(cx, |toasts, cx| toasts.dismiss(&CHECK_TOAST.into(), cx));
         self._poll = None;
-        self.prompted = true;
         self.snoozed = false;
         self.show_prompt(cx);
     }
@@ -496,25 +524,26 @@ impl UpdatePrompt {
     /// Shows the prompt if it may show at `now`. Answers whether it is
     /// still waiting.
     pub(crate) fn tick(&mut self, now: Instant, window: &Window, cx: &mut Context<Self>) -> bool {
-        if self.ready.is_none() || self.prompted {
+        if self.ready.is_none() || self.snoozed {
             return false;
         }
         if !self.deferral.may_prompt(composer_busy(window, cx), now) {
             return true;
         }
-        self.prompted = true;
         self.show_prompt(cx);
         false
     }
 
-    /// Puts the prompt on screen unless it is there from an earlier offer.
+    /// Puts the prompt on screen unless it is there from an earlier offer
+    /// of the same version.
     fn show_prompt(&mut self, cx: &mut Context<Self>) {
         let Some(ready) = self.ready.clone() else {
             return;
         };
-        if self.toasts.read(cx).contains(TOAST) {
+        if self.toasts.read(cx).contains(TOAST) && self.named.as_ref() == Some(&ready.version) {
             return;
         }
+        self.named = Some(ready.version.clone());
         let this = cx.weak_entity();
         let dismissed = this.clone();
         let notice = Notice::new(t!("update-ready"))
@@ -564,7 +593,7 @@ impl UpdatePrompt {
                     .timeout(Duration::from_secs(8))
                     .cancel(t!("update-dismiss"));
                 self.toasts
-                    .update(cx, |toasts, cx| toasts.push("update.failed", notice, cx));
+                    .update(cx, |toasts, cx| toasts.push(FAILED_TOAST, notice, cx));
             }
         }
     }
@@ -574,6 +603,13 @@ impl UpdatePrompt {
 mod tests {
     use super::*;
     use gpui_kit::TestAppContext;
+
+    fn ready() -> Ready {
+        Ready {
+            version: Version::new(0, 2, 0),
+            staged: None,
+        }
+    }
 
     #[test]
     fn an_update_is_news_once() {
@@ -616,10 +652,7 @@ mod tests {
             let toasts = cx.new(ToastState::new);
             let prompt = cx.new(|cx| {
                 let mut prompt = UpdatePrompt::new(toasts.clone(), cx);
-                prompt.ready = Some(Ready {
-                    version: Version::new(0, 2, 0),
-                    staged: None,
-                });
+                prompt.ready = Some(ready());
                 prompt
             });
             (toasts, prompt)
@@ -679,10 +712,7 @@ mod tests {
         let prompt = cx.update(|_, cx| {
             cx.new(|cx| {
                 let mut prompt = UpdatePrompt::new(toasts.clone(), cx);
-                prompt.ready = Some(Ready {
-                    version: Version::new(0, 2, 0),
-                    staged: None,
-                });
+                prompt.ready = Some(ready());
                 prompt
             })
         });
@@ -714,13 +744,7 @@ mod tests {
             cx.update(|window, cx| window.draw(cx).clear(cx));
             let at = cx.update(|window, _| {
                 use gpui_kit::test::TestQueryExt as _;
-                window
-                    .elements()
-                    .into_iter()
-                    .find(|element| element.label().is_some_and(|l| l == label))
-                    .unwrap_or_else(|| panic!("nothing is labelled {label:?}"))
-                    .bounds()
-                    .center()
+                window.find_all_by_label(label)[0].bounds().center()
             });
             cx.simulate_click(at, gpui_kit::Modifiers::none());
             cx.run_until_parked();
@@ -748,6 +772,32 @@ mod tests {
         check(cx);
         assert!(showing(cx));
     }
+
+    #[gpui_kit::test]
+    fn a_newer_update_takes_the_place_of_the_prompt_on_screen(cx: &mut TestAppContext) {
+        cx.update(crate::init_for_tests);
+        let (toasts, cx) = cx.add_window_view(|_, cx| ToastState::new(cx));
+        let prompt = cx.update(|_, cx| cx.new(|cx| UpdatePrompt::new(toasts.clone(), cx)));
+        let newer = Ready {
+            version: Version::new(0, 3, 0),
+            staged: None,
+        };
+        for update in [ready(), newer.clone()] {
+            cx.update(|_, cx| {
+                prompt.update(cx, |prompt, cx| {
+                    prompt.set_ready(update);
+                    prompt.offer_now(cx);
+                })
+            });
+            cx.run_until_parked();
+        }
+        let (named, snoozed) =
+            prompt.read_with(cx, |prompt, _| (prompt.named.clone(), prompt.snoozed));
+        assert_eq!(named, Some(newer.version));
+        assert!(!snoozed, "replaced, not put off");
+        assert!(cx.update(|_, cx| toasts.read(cx).contains(TOAST)));
+    }
+
     #[gpui_kit::test]
     fn check_for_updates_always_answers(cx: &mut TestAppContext) {
         cx.update(crate::init_for_tests);
@@ -779,13 +829,7 @@ mod tests {
         assert!(!showing(cx, TOAST));
 
         // A new version offers its prompt at once, in place of the answer.
-        finish(
-            cx,
-            Outcome::New(Ready {
-                version: Version::new(0, 2, 0),
-                staged: None,
-            }),
-        );
+        finish(cx, Outcome::New(ready()));
         assert!(showing(cx, TOAST));
         assert!(!showing(cx, CHECK_TOAST));
 

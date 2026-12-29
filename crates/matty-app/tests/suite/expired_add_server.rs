@@ -45,16 +45,7 @@ fn an_expired_session_opens_that_servers_sign_in(cx: &mut gpui_kit::TestAppConte
     cx.update(|window, cx| matty_app::test_support::expire_session(&view, window, cx));
     cx.run_until_parked();
     assert_eq!(card(&mut cx, &view), Some((false, None)));
-    cx.update(|window, cx| window.draw(cx).clear(cx));
-    let on_methods = cx.update(|window, _| {
-        use gpui_kit::test::TestQueryExt as _;
-        window.elements().iter().any(|element| {
-            element
-                .label()
-                .is_some_and(|label| label == "Change server")
-        })
-    });
-    assert!(on_methods, "the card stayed on the address");
+    assert!(cx.has("Change server"), "the card stayed on the address");
 }
 
 #[gpui_kit::test]

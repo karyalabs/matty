@@ -4,19 +4,70 @@
 //! running sync.
 
 use crate::window_host::WindowHost as _;
-use gpui_kit::{App, AppContext as _, Context, Div, Entity, SharedString, Window};
+use gpui_kit::base::AlertDialog;
+use gpui_kit::{App, AppContext as _, Context, Div, Entity, IntoElement, SharedString, Window};
 use std::path::PathBuf;
 use std::time::Duration;
 
+use super::settings_pages::field_dialog;
+use super::settings_view::NameField;
 use super::{ConnectionState, MainWindow};
+use crate::confirm::Confirm;
 use crate::directory::AddMembersEvent;
 use crate::login::{LoginEvent, LoginModel, LoginView};
+use crate::secrets::Saved;
 use crate::settings::SavedAccount;
 use crate::sidebar::{ChannelKind, SidebarModel};
 use crate::teams::{Server, TeamsEvent};
+use crate::ui::dialog::DialogHandle;
 use crate::{live, preview, secrets, settings, t};
 use matty_api::Client;
 use matty_sync::{Command, Request};
+
+/// The dialog with the authentication secret of `account`'s server, filled
+/// with the one saved.
+pub(super) fn secret_dialog(
+    field: &mut NameField,
+    handle: &DialogHandle,
+    server: String,
+    account: Option<SavedAccount>,
+    id: &'static str,
+    window: &mut Window,
+    cx: &mut Context<MainWindow>,
+) -> AlertDialog {
+    let saved = match &account {
+        Some(account) if handle.is_open() && !field.filled => {
+            match secrets::load_preauth(account) {
+                Saved::Now(secret) => secret.unwrap_or_default(),
+                Saved::Later(_) => String::new(),
+            }
+        }
+        _ => String::new(),
+    };
+    let confirm = Confirm {
+        id: id.into(),
+        host: Some(format!("{id}.dialog").into()),
+        title: t!("prefs-server-secret-title", server = server),
+        detail: t!("prefs-server-secret-detail"),
+        cancel: t!("prefs-cancel"),
+        action: t!("prefs-server-secret-save"),
+        ..Default::default()
+    };
+    field_dialog(
+        field,
+        handle,
+        saved,
+        confirm,
+        t!("login-secret"),
+        move |this, secret, cx| {
+            if let Some(account) = &account {
+                this.set_server_secret(account, &secret, cx);
+            }
+        },
+        window,
+        cx,
+    )
+}
 
 impl MainWindow {
     /// Opens `account` at launch or after a switch: its cache alone with
@@ -37,14 +88,18 @@ impl MainWindow {
             self.send(Command::ShowCache);
             return true;
         }
-        let Some(token) = secrets::load(account) else {
+        let saved = secrets::load(account);
+        if matches!(saved, Saved::Now(None)) {
             return false;
-        };
+        }
         let Ok(client) = Client::new(&account.server) else {
             return false;
         };
         self.login = None;
         if self.start_live(account, window, cx) {
+            if self.watches.is_locked(&account.data_key()) {
+                self.set_connection(ConnectionState::Locked, cx);
+            }
             return true;
         }
         let opens_on = settings::get(cx).opens_on.get(&account.data_key()).cloned();
@@ -54,13 +109,19 @@ impl MainWindow {
             if let Some(channel_id) = &opens_on {
                 live.open_early(channel_id.clone());
             }
-            live.send(Command::Connect {
-                client: client.with_token(token),
-            });
-            if let Some(channel_id) = opens_on {
-                live.send(Command::Prefetch { channel_id });
+            if let Saved::Now(Some(session)) = saved {
+                live.send(Command::Connect {
+                    client: session.sign_in(&client),
+                });
+                if let Some(channel_id) = opens_on {
+                    live.send(Command::Prefetch { channel_id });
+                }
+                return true;
             }
+            live.send(Command::ShowCache);
         }
+        self.set_connection(ConnectionState::Locked, cx);
+        self.connect_later(account, client, opens_on, saved, cx);
         true
     }
 
@@ -77,6 +138,7 @@ impl MainWindow {
         self._view_task = None;
         cx.set_global(crate::avatars::Avatars::default());
         cx.set_global(crate::composer_draft::DraftBook::default());
+        cx.set_global(crate::scheduled::Scheduled::default());
         self.forget_server_about(cx);
         self.selected_channel = None;
         self.history.clear();
@@ -86,11 +148,13 @@ impl MainWindow {
         self.link_join_offer = None;
         self.link_jump = None;
         self.right_pane_open = false;
+        self.right_pane.update(cx, |pane, _| pane.forget_filters());
         self.threads_open = false;
         self.drafts_open = false;
         self.notify_props = None;
         self.collapsed_threads = None;
         self.highlight_keys = false;
+        self.test_notification_sent = false;
         self.set_connection(ConnectionState::Online, cx);
         self.sidebar.update(cx, |sidebar, cx| {
             sidebar.set_model(SidebarModel::loading(), cx)
@@ -136,6 +200,7 @@ impl MainWindow {
             return;
         }
         self.cancel_sso();
+        self.signing_in = None;
         self.login = None;
         self.login_server = None;
         self.pending_page = None;
@@ -189,7 +254,7 @@ impl MainWindow {
         let Some(account) = settings.servers.get(index).cloned() else {
             return;
         };
-        if !crate::offline() && secrets::load(&account).is_none() {
+        if !crate::offline() && matches!(secrets::load(&account), Saved::Now(None)) {
             return self.add_server(Some(account.server), window, cx);
         }
         settings::change(cx, |s| {
@@ -238,17 +303,18 @@ impl MainWindow {
         if settings.current_server() == Some(index) {
             return self.sign_out(window, cx);
         }
-        if let Some(token) = secrets::load(&account)
-            && let Ok(client) = Client::new(&account.server)
-        {
-            let client = client.with_token(token);
+        let saved = secrets::load(&account);
+        if let Ok(client) = Client::new(&account.server) {
             drop(matty_sync::io::run(async move {
-                if let Err(error) = client.logout().await {
+                let Some(session) = saved.wait().await else {
+                    return;
+                };
+                if let Err(error) = session.sign_in(&client).logout().await {
                     tracing::info!(%error, "could not end a removed server's session");
                 }
             }));
         }
-        secrets::delete(&account);
+        secrets::forget(&account);
         self.watches.stop(&account.data_key());
         settings::change(cx, |s| {
             s.remove_server(&account.data_key());
@@ -256,8 +322,6 @@ impl MainWindow {
         forget_files(live::database_path(&account), live::media_dir(&account), cx);
     }
 
-    /// Saves the servers' new order after a move or a drag; the preview
-    /// saves none, so it reorders its own list.
     /// Pauses desktop notifications from the server `data_key` names
     /// until `until` (milliseconds), or resumes them with `None` (#1661).
     pub(super) fn pause_server(
@@ -281,6 +345,8 @@ impl MainWindow {
         cx.notify();
     }
 
+    /// Saves the servers' new order after a move or a drag; the preview
+    /// saves none, so it reorders its own list.
     pub(super) fn move_server(&mut self, from: usize, to: usize, cx: &mut Context<Self>) {
         if preview::enabled() {
             self.teams_model.update(cx, |model, cx| {
@@ -288,21 +354,59 @@ impl MainWindow {
                 if from >= servers.len() || to >= servers.len() {
                     return;
                 }
-                let current = model.current_server().map(|shown| {
-                    let key = servers[shown].key.clone();
-                    let server = servers.remove(from);
-                    servers.insert(to, server);
-                    servers.iter().position(|s| s.key == key).unwrap_or(shown)
-                });
-                if current.is_none() {
-                    let server = servers.remove(from);
-                    servers.insert(to, server);
-                }
+                let shown = model.current_server().map(|at| servers[at].key.clone());
+                let server = servers.remove(from);
+                servers.insert(to, server);
+                let current = shown.and_then(|key| servers.iter().position(|s| s.key == key));
                 model.set_servers(servers, current, cx);
             });
             return;
         }
         settings::change(cx, |s| s.move_server(from, to));
+    }
+
+    /// Saves `secret` as the authentication secret of `account`'s server, or
+    /// none if it is empty, and connects with it.
+    pub(super) fn set_server_secret(
+        &mut self,
+        account: &SavedAccount,
+        secret: &str,
+        cx: &mut Context<Self>,
+    ) {
+        let secret = secret.trim();
+        // A store that is still locked could not fill the field, so an empty
+        // one says nothing.
+        if secret.is_empty() && matches!(secrets::load_preauth(account), Saved::Later(_)) {
+            return;
+        }
+        secrets::save_preauth(account, secret);
+        if !crate::offline()
+            && self.watches.get(&account.data_key()).is_some()
+            && let Ok(client) = Client::new(&account.server)
+        {
+            self.connect_later(account, client, None, secrets::load(account), cx);
+        }
+    }
+
+    /// The shown server's authentication secret, asked for from the banner.
+    pub(super) fn banner_secret_dialog(
+        &mut self,
+        window: &mut Window,
+        cx: &mut Context<Self>,
+    ) -> impl IntoElement + use<> {
+        let account = settings::get(cx).account.clone();
+        let server = account.as_ref().map_or("", |account| account.label());
+        let server = server.to_owned();
+        let handle = self.secret_dialog.clone();
+        secret_dialog(
+            &mut self.secret_field,
+            &handle,
+            server,
+            account,
+            "banner.secret",
+            window,
+            cx,
+        )
     }
 
     /// Names the `index`th saved server on this computer; the preview
@@ -448,12 +552,13 @@ impl MainWindow {
                 .map(|server| server.name.clone())
                 .unwrap_or_else(|| "Matty".into()) // i18n-ignore
         };
+        let site_url = self.live.as_ref().and_then(|live| live.site_url());
         if self.settings_host.view.is_some() {
             self.close_settings(window, cx);
         }
         window.activate_window();
         self.join_team_view
-            .update(cx, |view, cx| view.open(name, url, window, cx));
+            .update(cx, |view, cx| view.open(name, url, site_url, window, cx));
         if let Some(live) = &self.live {
             live.send(Request::BrowseTeams);
         } else if preview::enabled() {
@@ -521,13 +626,7 @@ impl MainWindow {
         let Some(id) = self.joining.clone() else {
             return;
         };
-        if self
-            .teams_model
-            .read(cx)
-            .teams()
-            .iter()
-            .any(|team| team.id == id)
-        {
+        if self.teams_model.read(cx).team(&id).is_some() {
             self.joining = None;
             self.switch_team(id, window, cx);
         }
@@ -540,13 +639,7 @@ impl MainWindow {
             return;
         }
         let team = self.current_team(cx).and_then(|id| {
-            let teams = self.teams_model.read(cx);
-            let name = teams
-                .teams()
-                .iter()
-                .find(|team| team.id == id)?
-                .name
-                .clone();
+            let name = self.teams_model.read(cx).team(&id)?.name.clone();
             Some((id, name))
         });
         if let Some((id, name)) = team {
@@ -645,15 +738,12 @@ impl MainWindow {
         window: &mut Window,
         cx: &mut Context<Self>,
     ) {
-        let name = self
+        let (name, icon) = self
             .teams_model
             .read(cx)
-            .teams()
-            .iter()
-            .find(|team| team.id == id)
+            .team(&id)
             .map(|team| (team.name.clone(), team.icon))
             .unwrap_or_default();
-        let (name, icon) = name;
         let team = crate::team_settings::TeamSettings {
             id: id.clone(),
             name,
@@ -726,7 +816,7 @@ impl MainWindow {
         window: &mut Window,
         cx: &mut Context<Self>,
     ) {
-        self.leaving.replace(Some((id, name)));
+        self.leaving = Some((id, name));
         self.leave_team_dialog.open(window, cx);
         cx.notify();
     }
@@ -810,6 +900,8 @@ pub(super) fn forget_files(database: PathBuf, media: Option<PathBuf>, cx: &mut A
     let executor = cx.background_executor().clone();
     cx.background_executor()
         .spawn(async move {
+            // Copies of files whose messages never went.
+            std::fs::remove_dir_all(matty_sync::outbox_dir(&database)).ok();
             for _ in 0..20 {
                 match matty_sync::forget_account(&database, media.as_deref()) {
                     Ok(()) => return,

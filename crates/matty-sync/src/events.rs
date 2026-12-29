@@ -5,14 +5,14 @@
 
 use std::sync::Arc;
 
-use matty_api::models::{Post, Status};
+use matty_api::models::{Channel, Post, Preference, Status};
 use matty_api::ws::WsEvent;
-use matty_store::sidebar::{self, NewPost, ReadState};
+use matty_store::sidebar::{self, NewPost};
 use matty_store::{StoreError, outbox, posts};
 use rusqlite::Connection;
 
 use crate::change::{Arrived, ChangeSet, Reacted};
-use crate::engine::Dirty;
+use crate::engine::{Dirty, cached_team_ids};
 
 /// What an event needs from the server before the cache is right again.
 #[derive(Clone, Debug, PartialEq, Eq)]
@@ -67,10 +67,7 @@ pub(crate) fn apply(
             new_post(conn, &post, me, mentions_me, dirty, fetches)?;
             // The user's own posts do not notify, except those an incoming
             // webhook posts under their name, as in the web app.
-            let from_webhook = post
-                .props
-                .get("from_webhook")
-                .is_some_and(|value| value.as_str() == Some("true"));
+            let from_webhook = matty_model::authors::from_webhook(&post);
             if me.is_some_and(|me| post.user_id == me) && !from_webhook {
                 dirty.direct.push(ChangeSet::Wrote {
                     channel_id: post.channel_id.clone(),
@@ -110,6 +107,12 @@ pub(crate) fn apply(
                 .direct
                 .push(ChangeSet::PostChanged(Arc::new((*post).clone())));
             let Some(stored) = posts::post(conn, &post.id)? else {
+                // An old post the cache does not hold, edited or pinned.
+                if sidebar::channel(conn, &post.channel_id)?
+                    .is_some_and(|channel| post.create_at <= channel.last_post_at)
+                {
+                    return Ok(());
+                }
                 // The edit outran `posted`: count it now, so the late
                 // `posted` is a no-op and nothing counts twice.
                 return new_post(conn, &post, me, false, dirty, fetches);
@@ -152,7 +155,7 @@ pub(crate) fn apply(
                 // An unsent reply to it learns that its thread is gone.
                 dirty.outbox.insert(stored.channel_id.clone());
                 dirty.unreads = true;
-            } else {
+            } else if stored.delete_at == 0 {
                 posts::add_replies(conn, &stored.root_id, -1)?;
             }
             touch_posts(&stored, dirty);
@@ -161,8 +164,11 @@ pub(crate) fn apply(
         WsEvent::EphemeralMessage(post) => {
             dirty.direct.push(ChangeSet::Ephemeral(Arc::from(post)));
         }
-        WsEvent::OpenDialog(dialog) => {
-            dirty.direct.push(ChangeSet::OpenDialog(Arc::from(dialog)));
+        WsEvent::OpenDialog(mut request) => {
+            if !crate::apps::is_app_dialog(&request.url) {
+                crate::apps::keep_out(&mut request.dialog);
+                dirty.direct.push(ChangeSet::OpenDialog(Arc::from(request)));
+            }
         }
         WsEvent::ReactionAdded(reaction) => {
             dirty.direct.push(ChangeSet::ReactionChanged {
@@ -199,15 +205,7 @@ pub(crate) fn apply(
         }
         WsEvent::PostUnread { channel_id, unread } => {
             if let Some(me) = me {
-                let state = ReadState {
-                    last_viewed_at: unread.last_viewed_at,
-                    msg_count: unread.msg_count,
-                    msg_count_root: unread.msg_count_root,
-                    mention_count: unread.mention_count,
-                    mention_count_root: unread.mention_count_root,
-                    urgent_mention_count: unread.urgent_mention_count,
-                };
-                sidebar::set_read_state(conn, &channel_id, me, &state)?;
+                sidebar::set_read_state(conn, &channel_id, me, &unread)?;
                 touch_channel(conn, &channel_id, dirty)?;
                 dirty.direct.push(ChangeSet::MarkedUnread {
                     channel_id,
@@ -235,15 +233,8 @@ pub(crate) fn apply(
         | WsEvent::DirectAdded { channel_id, .. }
         | WsEvent::GroupAdded { channel_id, .. } => fetches.push(Fetch::Channel(channel_id)),
         WsEvent::ChannelUpdated(channel) => {
-            // Keep the counts events have moved; the rest is the server's.
             let mut channel = *channel;
-            if let Some(cached) = sidebar::channel(conn, &channel.id)? {
-                channel.total_msg_count = channel.total_msg_count.max(cached.total_msg_count);
-                channel.total_msg_count_root = channel
-                    .total_msg_count_root
-                    .max(cached.total_msg_count_root);
-                channel.last_post_at = channel.last_post_at.max(cached.last_post_at);
-            }
+            keep_counts(conn, &mut channel)?;
             if sidebar::upsert_channels(conn, std::slice::from_ref(&channel))? {
                 dirty.all_teams = true;
             }
@@ -327,21 +318,14 @@ pub(crate) fn apply(
             sidebar::upsert_preferences(conn, &preferences)?;
             dirty.preferences = true;
             dirty.all_teams |= preferences.iter().any(shows_conversation);
-            if let Some(order) = preferences.iter().find(|p| p.category == "teams_order") {
-                let ids: Vec<String> = order
-                    .value
-                    .split(',')
-                    .filter(|id| !id.is_empty())
-                    .map(str::to_owned)
-                    .collect();
-                sidebar::set_team_order(conn, &ids)?;
-                dirty.unreads = true;
-            }
+            favorites(conn, &preferences, fetches)?;
+            order_teams(conn, &preferences, dirty)?;
         }
         WsEvent::PreferencesDeleted(preferences) => {
             sidebar::delete_preferences(conn, &preferences)?;
             dirty.preferences = true;
             dirty.all_teams |= preferences.iter().any(shows_conversation);
+            favorites(conn, &preferences, fetches)?;
         }
         WsEvent::UpdateTeam(team) => {
             sidebar::upsert_teams(conn, std::slice::from_ref(&*team))?;
@@ -427,6 +411,10 @@ pub(crate) fn apply(
             ..
         } => {
             posts::set_following(conn, &thread_id, following)?;
+            if let Some(root) = posts::post(conn, &thread_id)? {
+                dirty.channels.insert(root.channel_id);
+            }
+            dirty.threads.insert(thread_id.clone());
             if let Some(team_id) = posts::thread_team(conn, &thread_id)? {
                 dirty.thread_lists.insert(team_id);
             }
@@ -493,11 +481,9 @@ pub(crate) fn apply(
             tracing::warn!(event = %raw.event, %error, "could not decode an event");
             dirty.resync = true;
         }
-        // Not cached, or nothing to do yet: the hello is the WebSocket
-        // client's, roles and new accounts load lazily, and scheme changes
-        // come with their feature.
-        WsEvent::Hello(_)
-        | WsEvent::NewUser { .. }
+        // Not cached, or nothing to do yet: roles and new accounts load
+        // lazily, and scheme changes come with their feature.
+        WsEvent::NewUser { .. }
         | WsEvent::UserRoleUpdated { .. }
         | WsEvent::ChannelSchemeUpdated { .. }
         // The engine keeps the calls itself, outside the store.
@@ -594,6 +580,34 @@ fn touch_thread_lists(conn: &Connection, post: &Post, dirty: &mut Dirty) -> Resu
     Ok(())
 }
 
+/// Puts the teams in the order `preferences` gives, if they give one.
+pub(crate) fn order_teams(
+    conn: &Connection,
+    preferences: &[Preference],
+    dirty: &mut Dirty,
+) -> Result<(), StoreError> {
+    if let Some(order) = preferences.iter().find(|p| p.category == "teams_order") {
+        let ids = order.value.split(',').filter(|id| !id.is_empty());
+        let ids: Vec<String> = ids.map(str::to_owned).collect();
+        sidebar::set_team_order(conn, &ids)?;
+        dirty.unreads = true;
+    }
+    Ok(())
+}
+
+/// Keeps the counts events have moved in a channel from the server, which
+/// may be from before them. They only go up.
+pub(crate) fn keep_counts(conn: &Connection, channel: &mut Channel) -> Result<(), StoreError> {
+    if let Some(cached) = sidebar::channel(conn, &channel.id)? {
+        channel.total_msg_count = channel.total_msg_count.max(cached.total_msg_count);
+        channel.total_msg_count_root = channel
+            .total_msg_count_root
+            .max(cached.total_msg_count_root);
+        channel.last_post_at = channel.last_post_at.max(cached.last_post_at);
+    }
+    Ok(())
+}
+
 /// The sidebar the channel is in and the team rail. Direct and group
 /// messages show in every team's sidebar.
 pub(crate) fn touch_channel(
@@ -613,10 +627,32 @@ pub(crate) fn touch_channel(
 
 /// Whether a preference shows or hides a direct or group conversation.
 fn shows_conversation(preference: &matty_api::models::Preference) -> bool {
-    matches!(
-        preference.category.as_str(),
-        "direct_channel_show" | "group_channel_show"
-    )
+    sidebar::shows_conversation(&preference.category)
+}
+
+/// Asks for the categories of the teams where a favorite changed: the server
+/// moved the channel, and its event for that names no category.
+fn favorites(
+    conn: &Connection,
+    preferences: &[matty_api::models::Preference],
+    fetches: &mut Vec<Fetch>,
+) -> Result<(), StoreError> {
+    for favorite in preferences
+        .iter()
+        .filter(|p| p.category == "favorite_channel")
+    {
+        // A direct or group message is a favorite in every team.
+        let teams = match sidebar::channel_team_id(conn, &favorite.name)? {
+            Some(team_id) if !team_id.is_empty() => vec![team_id],
+            _ => cached_team_ids(conn)?,
+        };
+        for fetch in teams.into_iter().map(Fetch::Categories) {
+            if !fetches.contains(&fetch) {
+                fetches.push(fetch);
+            }
+        }
+    }
+    Ok(())
 }
 
 /// Whether `post` is one only this user sees, which is never stored.

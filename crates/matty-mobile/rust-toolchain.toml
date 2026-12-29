@@ -2,7 +2,7 @@
 # the crate, with an exact version and the targets it may build; a test keeps
 # the version equal to the one at the root of the repository.
 [toolchain]
-channel = "1.100.1"
+channel = "1.101.0"
 components = ["rustfmt", "clippy"]
 profile = "minimal"
 targets = [
@@ -12,7 +12,7 @@ targets = [
   "aarch64-linux-android",
   "armv7-linux-androideabi",
   "x86_64-linux-android",
-  # The computer itself, for `flutter test`.
+  # The computer itself, for tests once the app has them.
   "aarch64-apple-darwin",
   "x86_64-apple-darwin",
   "aarch64-unknown-linux-gnu",

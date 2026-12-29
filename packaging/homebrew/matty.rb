@@ -18,7 +18,7 @@ cask "matty" do
   # The in-app updater is the one update path (PLAN §10), so brew leaves an
   # installed copy alone unless asked with --greedy.
   auto_updates true
-  depends_on macos: ">= :ventura"
+  depends_on macos: :ventura
 
   app "Matty.app"
 

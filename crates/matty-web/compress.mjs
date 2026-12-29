@@ -1,6 +1,7 @@
 // Packs the app's files in dist/ with Brotli at its best setting, each
-// beside its original, for worker.js to serve. Runs before every deploy, not
-// in every build: it takes a minute or two.
+// beside its original, for worker.js to serve, and for the web servers of
+// people who host their own copy. Runs before every deploy and in `scripts/web
+// package`, not in every build: it takes a minute or two.
 //
 //   node compress.mjs
 import { copyFile, readdir, readFile, writeFile } from "node:fs/promises";
@@ -10,7 +11,7 @@ import { brotliCompress, constants } from "node:zlib";
 const brotli = promisify(brotliCompress);
 const dist = new URL("dist/matty/", import.meta.url);
 const app = new URL("app/", dist);
-const files = (await readdir(app)).filter((name) => /^matty-web.*\.(wasm|js|ttf)$/.test(name));
+const files = (await readdir(app)).filter((name) => /^matty-web.*\.(wasm|js|ttf|patch)$/.test(name));
 if (!files.some((name) => name.endsWith(".wasm"))) {
   throw new Error("no web build in dist/; run scripts/web build");
 }

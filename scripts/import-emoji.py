@@ -1,6 +1,6 @@
 #!/usr/bin/env python3
 """Imports the Mattermost webapp's emoji list into
-crates/matty-app/src/emoji.tsv, so Matty knows every emoji, name and skin
+crates/matty-model/src/emoji.tsv, so Matty knows every emoji, name and skin
 tone the official client does (a reaction called
 `badminton_racquet_and_shuttlecock` is 🏸 in both).
 
@@ -31,7 +31,7 @@ import sys
 from pathlib import Path
 
 SOURCE = "webapp/channels/src/utils/emoji.json"
-OUT = Path(__file__).resolve().parent.parent / "crates/matty-app/src/emoji.tsv"
+OUT = Path(__file__).resolve().parent.parent / "crates/matty-model/src/emoji.tsv"
 TONES = ["1F3FB", "1F3FC", "1F3FD", "1F3FE", "1F3FF"]
 CATEGORIES = {
     "smileys-emotion",

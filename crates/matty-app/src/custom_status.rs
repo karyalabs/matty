@@ -5,6 +5,7 @@
 
 use gpui_kit::{App, IntoElement, ParentElement as _, SharedString, Styled as _, div};
 use matty_api::models::CustomStatus;
+use matty_model::custom_status::shown;
 
 use crate::t;
 
@@ -24,26 +25,11 @@ impl StatusLine {
     /// The status `status` describes, or `None` when it is empty or has
     /// expired by `now`.
     pub fn from_server(status: &CustomStatus, now: jiff::Timestamp) -> Option<Self> {
-        if status.emoji.is_empty() && status.text.is_empty() {
-            return None;
-        }
-        let until = (!status.expires_at.is_empty())
-            .then(|| status.expires_at.parse::<jiff::Timestamp>().ok())
-            .flatten()
-            // Mattermost's "never" is the zero time.
-            .filter(|at| at.as_second() > 0)
-            .map(|at| at.as_second());
-        if until.is_some_and(|until| until <= now.as_second()) {
-            return None;
-        }
+        let shown = shown(status, now)?;
         Some(Self {
-            emoji: if status.emoji.is_empty() {
-                "speech_balloon".into()
-            } else {
-                status.emoji.clone().into()
-            },
-            text: status.text.clone().into(),
-            until,
+            emoji: shown.emoji.to_owned().into(),
+            text: shown.text.to_owned().into(),
+            until: shown.until,
             duration: Duration::from_server(&status.duration),
         })
     }
@@ -117,6 +103,14 @@ impl Duration {
         Self::ThisWeek,
         Self::DateAndTime,
     ];
+
+    /// The duration to offer again: a picked date means nothing next time.
+    pub fn reusable(self) -> Self {
+        match self {
+            Self::DateAndTime => Self::Today,
+            other => other,
+        }
+    }
 
     pub fn from_server(name: &str) -> Self {
         Self::ALL
@@ -196,7 +190,11 @@ pub fn to_server(
     CustomStatus {
         emoji: emoji.to_string(),
         text: text.to_string(),
-        duration: duration.server_name().to_string(),
+        // The server takes no word for a status that stays.
+        duration: match duration {
+            Duration::DontClear => String::new(),
+            duration => duration.server_name().to_string(),
+        },
         expires_at: end.map(|end| end.to_string()).unwrap_or_default(),
     }
 }
@@ -278,6 +276,21 @@ mod tests {
             StatusLine::from_server(&CustomStatus::default(), before),
             None
         );
+    }
+
+    #[test]
+    fn a_status_that_stays_names_no_preset_and_no_end() {
+        let now = zoned("2026-10-23T15:20:00+02:00[Europe/Berlin]");
+        let stays = to_server("house", "At home", Duration::DontClear, None, &now);
+        assert_eq!(
+            serde_json::to_value(&stays).unwrap(),
+            serde_json::json!({"emoji": "house", "text": "At home", "duration": ""})
+        );
+        let line = StatusLine::from_server(&stays, now.timestamp()).unwrap();
+        assert_eq!((line.duration, line.until), (Duration::DontClear, None));
+        let ends = to_server("house", "At home", Duration::OneHour, None, &now);
+        assert_eq!(ends.duration, "one_hour");
+        assert_eq!(ends.expires_at, "2026-10-23T14:20:00Z");
     }
 
     #[test]

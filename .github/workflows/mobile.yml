@@ -1,8 +1,8 @@
 name: Mobile
 
 # The phone app's Dart side (docs/mobile.md): the generated bridge code is up
-# to date, formatting, lints, and its tests over the real Rust library. The
-# Rust side is a workspace crate, so check.yml covers it.
+# to date, formatting, lints and the tests. Both apps are built after a merge. The Rust
+# side is a workspace crate, so check.yml covers the rest of it.
 
 on:
   pull_request:
@@ -10,17 +10,37 @@ on:
       - 'apps/mobile/**'
       - 'crates/matty-mobile/**'
       - 'scripts/mobile'
+      - 'scripts/mobile-sizes.py'
       - '.github/workflows/mobile.yml'
   push:
     branches: [master]
     paths: *paths
   workflow_dispatch:
+    inputs:
+      phones:
+        description: Go through the Android app on these emulators instead (all, or names from the list in the walk job)
+        default: ''
+      walks:
+        description: Which walks of scripts/android-walk, or all without any
+        default: ''
+      app_from:
+        description: Take the app from this earlier run instead of building it
+        default: ''
+      release:
+        description: Make the builds for the app stores instead (docs/mobile-release.md). Uploads nothing to them
+        type: boolean
+        default: false
+      pictures:
+        description: Take the screens for the stores' pictures instead (scripts/store-pictures)
+        type: boolean
+        default: false
 
 permissions:
   contents: read
 
 concurrency:
-  group: mobile-${{ github.ref }}
+  # What is run by hand does not wait for the rest.
+  group: mobile-${{ github.ref }}-${{ inputs.release }}-${{ inputs.pictures }}-${{ inputs.phones && github.run_id }}
   cancel-in-progress: ${{ github.event_name == 'pull_request' }}
 
 env:
@@ -33,14 +53,307 @@ jobs:
     timeout-minutes: 30
     steps:
       - uses: actions/checkout@v4
-      - name: Flutter
+      - &flutter
+        name: Flutter
         run: |
           git clone --quiet --depth 1 --branch "$FLUTTER_VERSION" \
             https://github.com/flutter/flutter.git "$RUNNER_TEMP/flutter"
           echo "$RUNNER_TEMP/flutter/bin" >> "$GITHUB_PATH"
       - uses: Swatinem/rust-cache@v2
         with:
-          shared-key: mobile
+          shared-key: mobile-lint
+          # Where apps/mobile/hook/build.dart has Cargo build.
+          workspaces: . -> apps/mobile/.dart_tool/rust
           save-if: ${{ github.ref == 'refs/heads/master' }}
+      # The bridge generator and cargo-expand take over two minutes to build.
+      # rust-cache clears everything in target/ that is not the workspace's.
+      # Saved before the checks, so a failing check does not lose them.
+      - uses: actions/cache/restore@v4
+        id: tools
+        with:
+          path: target/mobile-tools/bin
+          key: mobile-tools-${{ runner.os }}-${{ hashFiles('scripts/mobile') }}
       - run: scripts/mobile setup
+      - uses: actions/cache/save@v4
+        if: steps.tools.outputs.cache-hit != 'true'
+        with:
+          path: target/mobile-tools/bin
+          key: ${{ steps.tools.outputs.cache-primary-key }}
       - run: scripts/mobile check
+
+  # A machine of its own, since the tests build the Rust library another way.
+  test:
+    if: ${{ !inputs.release && !inputs.pictures }}
+    runs-on: ubuntu-latest
+    timeout-minutes: 30
+    steps:
+      - uses: actions/checkout@v4
+      - *flutter
+      - uses: Swatinem/rust-cache@v2
+        with:
+          shared-key: mobile-test
+          workspaces: . -> apps/mobile/.dart_tool/rust
+          save-if: ${{ github.ref == 'refs/heads/master' }}
+      - run: scripts/mobile test
+
+  # Builds the two apps, unsigned, after a merge. GitHub's Macs are often short,
+  # and the job is given up when none is free in about 15 minutes. It is not a
+  # required check, and it stays off our own Mac, which the required one needs.
+  build:
+    name: build (${{ matrix.app }})
+    if: github.event_name != 'pull_request' && !inputs.release && !inputs.pictures && !inputs.phones
+    runs-on: ${{ matrix.machine }}
+    timeout-minutes: 40
+    strategy:
+      fail-fast: false
+      matrix:
+        include:
+          - app: android
+            machine: ubuntu-latest
+          - app: iphone
+            machine: macos-26
+    steps:
+      - uses: actions/checkout@v4
+      - *flutter
+      # The machine has other NDKs and points ANDROID_NDK_HOME at an older one,
+      # which would compile the Rust side. Use the one Flutter asks for, as on
+      # a developer's computer.
+      - &ndk
+        name: Android NDK
+        if: matrix.app != 'iphone'
+        run: |
+          version=$(sed -n 's/.*val ndkVersion.*"\(.*\)"/\1/p' \
+            "$RUNNER_TEMP/flutter/packages/flutter_tools/gradle/src/main/kotlin/FlutterExtension.kt")
+          "$ANDROID_HOME/cmdline-tools/latest/bin/sdkmanager" "ndk;$version" >/dev/null
+          echo "ANDROID_NDK_HOME=$ANDROID_HOME/ndk/$version" >> "$GITHUB_ENV"
+      - uses: Swatinem/rust-cache@v2
+        with:
+          shared-key: mobile-build-${{ matrix.app }}
+          workspaces: . -> apps/mobile/.dart_tool/rust
+          save-if: ${{ github.ref == 'refs/heads/master' }}
+      # Gradle's downloads are not cached: they are 4 GB unpacked, and would push the
+      # other workflows' caches out of the 10 GB GitHub keeps.
+      - run: scripts/mobile build ${{ matrix.app }}
+
+  # The files a person hands to Google Play and App Store Connect. They are
+  # signed on master once the keys exist, and otherwise only show that a release
+  # builds. It takes no cache: what is released is built from nothing.
+  release:
+    name: release (${{ matrix.app }})
+    if: inputs.release
+    runs-on: ${{ matrix.machine }}
+    timeout-minutes: 90
+    strategy:
+      fail-fast: false
+      matrix:
+        include:
+          - app: android
+            machine: ubuntu-latest
+          - app: iphone
+            machine: macos-26
+    env:
+      # Every run's is higher than the last one's, as both stores want.
+      MATTY_BUILD: ${{ github.run_number }}
+    steps:
+      - uses: actions/checkout@v4
+      - *flutter
+      - *ndk
+      - name: Google Play's upload key
+        if: matrix.app == 'android' && github.ref == 'refs/heads/master'
+        env:
+          KEYSTORE: ${{ secrets.ANDROID_UPLOAD_KEYSTORE }}
+        run: |
+          [[ -n "$KEYSTORE" ]] || { echo "::warning::No upload key, so Google Play will refuse this build"; exit 0; }
+          umask 077
+          base64 --decode <<<"$KEYSTORE" >"$RUNNER_TEMP/upload.p12"
+          echo "MATTY_UPLOAD_KEYSTORE=$RUNNER_TEMP/upload.p12" >>"$GITHUB_ENV"
+      - name: App Store Connect's key
+        if: matrix.app == 'iphone' && github.ref == 'refs/heads/master'
+        env:
+          KEY: ${{ secrets.APPLE_STORE_KEY_P8 }}
+        run: |
+          [[ -n "$KEY" ]] || { echo "::warning::No key of App Store Connect, so this build is not signed"; exit 0; }
+          umask 077
+          printf '%s' "$KEY" >"$RUNNER_TEMP/store.p8"
+          echo "APPLE_KEY_PATH=$RUNNER_TEMP/store.p8" >>"$GITHUB_ENV"
+      - run: scripts/mobile release ${{ matrix.app }}
+        env:
+          MATTY_UPLOAD_PASSWORD: ${{ matrix.app == 'android' && github.ref == 'refs/heads/master' && secrets.ANDROID_UPLOAD_PASSWORD || '' }}
+          APPLE_KEY_ID: ${{ github.ref == 'refs/heads/master' && secrets.APPLE_STORE_KEY_ID || '' }}
+          APPLE_KEY_ISSUER: ${{ github.ref == 'refs/heads/master' && secrets.APPLE_STORE_KEY_ISSUER || '' }}
+          APPLE_TEAM_ID: ${{ vars.APPLE_TEAM_ID }}
+      - name: Pack the archive that was not signed
+        if: matrix.app == 'iphone' && env.APPLE_KEY_PATH == ''
+        run: ditto -c -k --keepParent apps/mobile/build/ios/archive/Runner.xcarchive apps/mobile/build/ios/unsigned.xcarchive.zip
+      - uses: actions/upload-artifact@v4
+        with:
+          name: matty-${{ matrix.app }}-${{ github.run_number }}
+          path: |
+            apps/mobile/build/app/outputs/bundle/release/*.aab
+            apps/mobile/build/ios/ipa/*.ipa
+            apps/mobile/build/ios/unsigned.xcarchive.zip
+            apps/mobile/build/symbols
+          if-no-files-found: error
+          retention-days: 90
+      - name: Remove the keys
+        if: always()
+        run: rm -f "$RUNNER_TEMP/upload.p12" "$RUNNER_TEMP/store.p8"
+
+  # The screens that the pictures in the stores show, from the demo workspace.
+  pictures:
+    name: pictures (${{ matrix.app }})
+    if: inputs.pictures
+    runs-on: ${{ matrix.machine }}
+    timeout-minutes: 60
+    strategy:
+      fail-fast: false
+      matrix:
+        include:
+          - app: android
+            machine: ubuntu-latest
+          - app: iphone
+            machine: macos-26
+    steps:
+      - uses: actions/checkout@v4
+      - *flutter
+      - *ndk
+      - name: Emulator
+        if: matrix.app == 'android'
+        run: |
+          sudo chmod 666 /dev/kvm
+          export PATH="$ANDROID_HOME/cmdline-tools/latest/bin:$ANDROID_HOME/platform-tools:$PATH"
+          # avdmanager and the emulator don't look in the same folder on these machines.
+          export ANDROID_AVD_HOME="$HOME/.android/avd"
+          mkdir -p "$ANDROID_AVD_HOME"
+          image="system-images;android-36;google_apis;x86_64"
+          sdkmanager "$image" emulator platform-tools >/dev/null
+          echo no | avdmanager create avd --name pictures --package "$image"
+          nohup "$ANDROID_HOME/emulator/emulator" -avd pictures -skin 1080x2160 \
+            -memory 4096 -no-window -no-audio -no-boot-anim -no-snapshot -gpu swiftshader_indirect >"$RUNNER_TEMP/emulator.log" 2>&1 &
+          timeout 300 adb wait-for-device shell 'while [ "$(getprop sys.boot_completed)" != 1 ]; do sleep 2; done' ||
+            { tail -50 "$RUNNER_TEMP/emulator.log"; exit 1; }
+          # A phone's text size: without this the screen is as roomy as a tablet's.
+          adb shell wm density 420
+          echo "$ANDROID_HOME/platform-tools" >>"$GITHUB_PATH"
+      - name: Simulator
+        if: matrix.app == 'iphone'
+        run: |
+          xcrun simctl boot "iPhone 17 Pro Max"
+          xcrun simctl bootstatus "iPhone 17 Pro Max"
+      - run: scripts/mobile prepare
+      - run: scripts/store-pictures take ${{ matrix.app }} "$RUNNER_TEMP/shots"
+      - uses: actions/upload-artifact@v4
+        if: always()
+        with:
+          name: shots-${{ matrix.app }}
+          path: ${{ runner.temp }}/shots
+          retention-days: 14
+
+  # Started by hand only (docs/mobile.md): the release build on emulators, with
+  # a picture of every step to look at. It says nothing about a pull request.
+  walk-app:
+    if: inputs.phones != '' && inputs.app_from == ''
+    runs-on: ubuntu-latest
+    timeout-minutes: 40
+    steps:
+      - uses: actions/checkout@v4
+      - *flutter
+      - *ndk
+      - uses: Swatinem/rust-cache@v2
+        with:
+          shared-key: mobile-walk
+          workspaces: . -> apps/mobile/.dart_tool/rust
+      - run: scripts/mobile build walk
+      - uses: actions/upload-artifact@v4
+        with:
+          name: app
+          path: apps/mobile/build/app/outputs/flutter-apk/app-release.apk
+          retention-days: 7
+
+  walk:
+    needs: walk-app
+    if: ${{ !cancelled() && !failure() && inputs.phones != '' }}
+    name: walk (${{ matrix.phone.name }}, ${{ matrix.part }})
+    runs-on: ubuntu-latest
+    timeout-minutes: 40
+    permissions:
+      contents: read
+      actions: read
+    strategy:
+      fail-fast: false
+      matrix:
+        # The newest Android, one from before many changes, the oldest that
+        # Matty runs on with a small screen, and a tablet.
+        phone:
+          - { name: new, android: 36, kind: google_apis, screen: 1080x2400, density: 420 }
+          - { name: older, android: 30, kind: google_apis, screen: 1080x1920, density: 420 }
+          - { name: oldest, android: 24, kind: google_apis, screen: 720x1280, density: 320 }
+          - { name: tablet, android: 35, kind: google_apis, screen: 2560x1600, density: 320 }
+        # Each phone's walks are shared out, to have them sooner.
+        part: [1, 2, 3]
+    env:
+      WANTED: ${{ inputs.phones == 'all' || contains(format(' {0} ', inputs.phones), format(' {0} ', matrix.phone.name)) }}
+      WALKS: ${{ inputs.walks }}
+    steps:
+      - if: env.WANTED == 'true'
+        uses: actions/checkout@v4
+      - if: env.WANTED == 'true'
+        uses: actions/download-artifact@v4
+        with:
+          name: app
+          run-id: ${{ inputs.app_from || github.run_id }}
+          github-token: ${{ github.token }}
+      - name: Server
+        if: env.WANTED == 'true'
+        run: |
+          scripts/dev-server up
+          python3 scripts/seed.py --users 40 --posts 1500 | tail -3
+      - name: Emulator
+        if: env.WANTED == 'true'
+        env:
+          IMAGE: system-images;android-${{ matrix.phone.android }};${{ matrix.phone.kind }};x86_64
+          SCREEN: ${{ matrix.phone.screen }}
+          DENSITY: ${{ matrix.phone.density }}
+        run: |
+          echo 'KERNEL=="kvm", GROUP="kvm", MODE="0666", OPTIONS+="static_node=kvm"' |
+            sudo tee /etc/udev/rules.d/99-kvm.rules
+          sudo udevadm control --reload-rules
+          sudo udevadm trigger --name-match=kvm
+          tools="$ANDROID_HOME/cmdline-tools/latest/bin"
+          # avdmanager and the emulator don't look in the same folder on these machines.
+          export ANDROID_AVD_HOME="$HOME/.android/avd"
+          mkdir -p "$ANDROID_AVD_HOME"
+          { yes || true; } | "$tools/sdkmanager" --install emulator platform-tools "$IMAGE" >/dev/null
+          echo no | "$tools/avdmanager" create avd --name phone --package "$IMAGE" --device pixel_6
+          config="$ANDROID_AVD_HOME/phone.avd/config.ini"
+          sed -i -E "/^(hw.lcd|hw.ramSize|hw.cpu.ncore|skin|disk.dataPartition.size|hw.keyboard)/d" "$config"
+          cat >>"$config" <<END
+          hw.lcd.width=${SCREEN%x*}
+          hw.lcd.height=${SCREEN#*x}
+          hw.lcd.density=$DENSITY
+          hw.ramSize=3072
+          hw.cpu.ncore=3
+          hw.keyboard=no
+          disk.dataPartition.size=4G
+          END
+          echo "$ANDROID_HOME/platform-tools" >>"$GITHUB_PATH"
+          nohup "$ANDROID_HOME/emulator/emulator" -avd phone -no-window -no-audio \
+            -no-boot-anim -no-snapshot -gpu swiftshader_indirect >emulator.log 2>&1 &
+          export PATH="$ANDROID_HOME/platform-tools:$PATH"
+          timeout 420 bash -c 'adb wait-for-device
+            until [[ "$(adb shell getprop sys.boot_completed)" == 1 ]]; do sleep 2; done'
+          adb shell wm density "$DENSITY"
+          adb shell settings put global hide_error_dialogs 1
+          adb shell svc power stayon true
+          adb install app-release.apk
+      - name: Walk
+        if: env.WANTED == 'true'
+        run: scripts/android-walk --part ${{ matrix.part }}/3 walk $WALKS
+      - if: always() && env.WANTED == 'true'
+        uses: actions/upload-artifact@v4
+        with:
+          name: walk-${{ matrix.phone.name }}-${{ matrix.part }}
+          path: |
+            walk
+            emulator.log
+          retention-days: 7

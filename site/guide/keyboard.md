@@ -26,6 +26,8 @@ Press [[Ctrl+/]] in Matty for the shortcut sheet, or open **Settings › Keyboar
 | [[Ctrl+Shift+U]] | Show only unread channels |
 | [[Ctrl+Shift+D]] | Show or hide the sidebar |
 
+To go places without a modifier, turn on **Settings › Keyboard › Go places with G**. Then, when you're not typing, press [[G]] and then [[T]] for Threads, [[D]] for Drafts, [[M]] for mentions, [[S]] for saved messages or [[U]] for unreads.
+
 ## Panes and windows
 
 | Shortcut | What it does |

@@ -5,26 +5,16 @@ use std::time::Duration;
 use matty_api::ws::{Posted, WsEvent};
 use matty_store::Store;
 use matty_sync::{ChangeSet, Command, CommandError, Connection};
-use serde_json::json;
+use serde_json::{Value, json};
 use wiremock::ResponseTemplate;
 
 use crate::common::{
-    ME, Response, connected, created, made, next, on, refused, request, server, spawned_over,
+    self, ME, Response, connected, created, made, next, on, refused, request, server, spawned_over,
     wait_for,
 };
 
 fn send() -> Command {
-    Command::SendPost {
-        pending_post_id: "me:1".into(),
-        channel_id: "c1".into(),
-        root_id: String::new(),
-        message: "hello".into(),
-        file_ids: Vec::new(),
-        local_files: Vec::new(),
-        props: Default::default(),
-        kind: String::new(),
-        priority: None,
-    }
+    post_in("c1", "me:1", "hello")
 }
 
 fn window(change: &ChangeSet) -> Vec<String> {
@@ -73,7 +63,7 @@ async fn a_failed_send_keeps_its_text_and_a_retry_sends_it() {
 async fn a_send_on_its_way_cannot_be_edited_or_discarded() {
     let server = server().await;
     on(&server, "POST", "posts")
-        .answer(created().set_delay(Duration::from_secs(2)))
+        .answer(created().set_delay(Duration::from_millis(700)))
         .await;
     let (sync, changes) = connected(&server).await;
     sync.send(send());
@@ -347,19 +337,11 @@ impl wiremock::Respond for Echo {
 
 /// The posts the server was sent, as (channel, message), in arrival order.
 async fn sent(server: &wiremock::MockServer) -> Vec<(String, String)> {
-    server
-        .received_requests()
-        .await
-        .unwrap()
-        .into_iter()
-        .filter(|request| request.url.path() == "/api/v4/posts")
-        .map(|request| {
-            let body: serde_json::Value = serde_json::from_slice(&request.body).unwrap();
-            (
-                body["channel_id"].as_str().unwrap().to_owned(),
-                body["message"].as_str().unwrap().to_owned(),
-            )
-        })
+    let bodies = common::sent(server, "POST", "/api/v4/posts").await;
+    let text = |body: &Value, key: &str| body[key].as_str().unwrap().to_owned();
+    bodies
+        .iter()
+        .map(|body| (text(body, "channel_id"), text(body, "message")))
         .collect()
 }
 
@@ -378,6 +360,84 @@ async fn a_server_fault_is_tried_again_without_retry() {
     next(&changes, |c| window(c) == ["server1"]).await;
 }
 
+/// The channel's posts since a time, for a send that is tried again.
+async fn since_answers(server: &wiremock::MockServer, posts: &[Value]) {
+    let by_id: serde_json::Map<String, Value> = posts
+        .iter()
+        .map(|post| (post["id"].as_str().unwrap().to_owned(), post.clone()))
+        .collect();
+    let order: Vec<&String> = by_id.keys().collect();
+    request("GET", "channels/c1/posts")
+        .and(wiremock::matchers::query_param_contains("since", ""))
+        .respond_with(ResponseTemplate::new(200).set_body_json(json!({
+            "order": order, "posts": by_id
+        })))
+        .mount(server)
+        .await;
+}
+
+/// The first answer to a post is lost on the way back.
+async fn answer_lost(server: &wiremock::MockServer) {
+    request("POST", "posts")
+        .respond_with(refused(504, "gateway", "Timed out."))
+        .up_to_n_times(1)
+        .mount(server)
+        .await;
+}
+
+/// The server kept the message, but its answer never came: trying again
+/// finds it there and does not post it a second time.
+#[tokio::test(flavor = "multi_thread")]
+async fn a_send_whose_answer_was_lost_is_not_posted_twice() {
+    let server = server().await;
+    answer_lost(&server).await;
+    on(&server, "POST", "posts").answer(created()).await;
+    since_answers(
+        &server,
+        &[json!({
+            "id": "kept", "channel_id": "c1", "user_id": ME, "message": "hello",
+            "create_at": matty_store::posts::now_ms(), "update_at": 100
+        })],
+    )
+    .await;
+    let (sync, changes) = connected(&server).await;
+    sync.send(send());
+    next(&changes, |c| window(c) == ["kept"]).await;
+    assert_eq!(post_requests(&server).await, 1);
+}
+
+/// The same text sent just before is another message, so it does not stand
+/// in for one whose answer was lost.
+#[tokio::test(flavor = "multi_thread")]
+async fn a_lost_send_is_not_mistaken_for_the_same_text_before_it() {
+    let server = server().await;
+    let first = json!({
+        "id": "first", "channel_id": "c1", "user_id": ME, "message": "hello",
+        "create_at": matty_store::posts::now_ms(), "update_at": 100, "pending_post_id": "me:1"
+    });
+    request("POST", "posts")
+        .respond_with(made(first.clone()))
+        .up_to_n_times(1)
+        .mount(&server)
+        .await;
+    answer_lost(&server).await;
+    on(&server, "POST", "posts")
+        .answer(made(json!({
+            "id": "second", "channel_id": "c1", "user_id": ME, "message": "hello",
+            "create_at": matty_store::posts::now_ms() + 1, "update_at": 100,
+            "pending_post_id": "me:2"
+        })))
+        .await;
+    let mut listed = first;
+    listed["pending_post_id"] = "".into();
+    since_answers(&server, &[listed]).await;
+    let (sync, changes) = connected(&server).await;
+    sync.send(send());
+    sync.send(post_in("c1", "me:2", "hello"));
+    next(&changes, |c| window(c) == ["first", "second"]).await;
+    assert_eq!(post_requests(&server).await, 3);
+}
+
 /// Two sends in one channel reach the server in the order they were
 /// written, even when the first is slow.
 #[tokio::test(flavor = "multi_thread")]
@@ -388,35 +448,14 @@ async fn sends_in_a_channel_go_one_at_a_time_in_order() {
         .await;
     let (sync, changes) = connected(&server).await;
     sync.send(send());
-    sync.send(Command::SendPost {
-        pending_post_id: "me:2".into(),
-        channel_id: "c1".into(),
-        root_id: String::new(),
-        message: "second".into(),
-        file_ids: Vec::new(),
-        local_files: Vec::new(),
-        props: Default::default(),
-        kind: String::new(),
-        priority: None,
-    });
+    sync.send(post_in("c1", "me:2", "second"));
     // While the first is on its way, the second waits.
     tokio::time::sleep(Duration::from_millis(250)).await;
     assert_eq!(post_requests(&server).await, 1);
     wait_for!(changes, ChangeSet::Outbox { sends, .. } if sends.is_empty());
-    let bodies: Vec<String> = server
-        .received_requests()
-        .await
-        .unwrap()
-        .into_iter()
-        .filter(|request| request.url.path() == "/api/v4/posts")
-        .map(|request| {
-            serde_json::from_slice::<serde_json::Value>(&request.body).unwrap()["message"]
-                .as_str()
-                .unwrap()
-                .to_owned()
-        })
-        .collect();
-    assert_eq!(bodies, ["hello", "second"]);
+    let sent = sent(&server).await;
+    let messages: Vec<&str> = sent.iter().map(|(_, message)| message.as_str()).collect();
+    assert_eq!(messages, ["hello", "second"]);
 }
 
 /// Undo send (#1489): a held post waits, can be taken back, and goes on
@@ -445,17 +484,7 @@ async fn a_held_send_waits_and_can_be_taken_back() {
         pending_post_id: "me:2".into(),
         seconds: 1,
     });
-    sync.send(Command::SendPost {
-        pending_post_id: "me:2".into(),
-        channel_id: "c1".into(),
-        root_id: String::new(),
-        message: "second".into(),
-        file_ids: Vec::new(),
-        local_files: Vec::new(),
-        props: Default::default(),
-        kind: String::new(),
-        priority: None,
-    });
+    sync.send(post_in("c1", "me:2", "second"));
     tokio::time::sleep(Duration::from_millis(300)).await;
     assert_eq!(post_requests(&server).await, 0);
     next(&changes, |c| window(c) == ["server1"]).await;
@@ -463,13 +492,7 @@ async fn a_held_send_waits_and_can_be_taken_back() {
 }
 
 async fn post_requests(server: &wiremock::MockServer) -> usize {
-    server
-        .received_requests()
-        .await
-        .unwrap()
-        .into_iter()
-        .filter(|request| request.url.path() == "/api/v4/posts")
-        .count()
+    sent(server).await.len()
 }
 
 #[tokio::test(flavor = "multi_thread")]
@@ -489,15 +512,8 @@ async fn a_posts_properties_reach_the_server() {
         priority: None,
     });
     wait_for!(changes, ChangeSet::Outbox { sends, .. } if sends.is_empty());
-    let request = server
-        .received_requests()
-        .await
-        .unwrap()
-        .into_iter()
-        .find(|request| request.url.path() == "/api/v4/posts")
-        .unwrap();
-    let body: serde_json::Value = serde_json::from_slice(&request.body).unwrap();
-    assert_eq!(body["props"]["remove_link_preview"], "true");
+    let bodies = common::sent(&server, "POST", "/api/v4/posts").await;
+    assert_eq!(bodies[0]["props"]["remove_link_preview"], "true");
 }
 
 /// Signing out drops what is still queued, so a later sign in to the same
@@ -591,4 +607,49 @@ fn send_with(id: &str, local_files: Vec<std::path::PathBuf>) -> Command {
         kind: String::new(),
         priority: None,
     }
+}
+
+/// While the database cannot take a message, it waits and is stored and sent
+/// once it can: the composer it came from is already empty.
+#[tokio::test(flavor = "multi_thread")]
+async fn a_send_the_database_could_not_store_is_tried_again() {
+    let server = server().await;
+    on(&server, "POST", "posts").answer(created()).await;
+    let dir = tempfile::tempdir().unwrap();
+    let path = dir.path().join("account.sqlite");
+    let other = Store::open(&path).unwrap();
+    let (sync, changes) = spawned_over(Store::open(&path).unwrap(), &server);
+    wait_for!(
+        changes,
+        ChangeSet::Connection(matty_sync::Connection::Loaded)
+    );
+    other
+        .conn()
+        .execute_batch(
+            "CREATE TRIGGER full BEFORE INSERT ON outbox
+             BEGIN SELECT RAISE(ABORT, 'disk full'); END",
+        )
+        .unwrap();
+    // Without an id, as the composer often sends.
+    sync.send(post_in("c1", "", "hello"));
+    tokio::time::sleep(Duration::from_millis(300)).await;
+    other.conn().execute_batch("DROP TRIGGER full").unwrap();
+    wait_for!(changes, ChangeSet::Outbox { sends, .. } if !sends.is_empty());
+    let posted = async || common::times_asked(&server, "/api/v4/posts").await == 1;
+    assert!(common::until(posted).await);
+}
+
+/// Sends without an id of their own that are asked for at the same moment
+/// all go.
+#[tokio::test(flavor = "multi_thread")]
+async fn sends_in_the_same_millisecond_are_all_sent() {
+    let server = server().await;
+    on(&server, "POST", "posts")
+        .answer(Echo(Duration::ZERO))
+        .await;
+    let (sync, _changes) = connected(&server).await;
+    for i in 0..20 {
+        sync.send(post_in("c1", "", &format!("message {i}")));
+    }
+    assert!(common::until(async || sent(&server).await.len() == 20).await);
 }

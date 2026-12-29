@@ -1,6 +1,6 @@
 //! Sign out deletes the account's cache (#160).
 
-use matty_store::{Store, database_file_name, forget};
+use matty_store::{Store, account_key, forget};
 
 fn files_under(dir: &std::path::Path) -> Vec<std::path::PathBuf> {
     let mut found = Vec::new();
@@ -23,7 +23,7 @@ fn forgetting_an_account_leaves_nothing_that_names_the_user() {
     let database = root
         .path()
         .join("accounts")
-        .join(database_file_name(&server, user_id));
+        .join(account_key(&server, user_id));
     std::fs::create_dir_all(database.parent().unwrap()).unwrap();
     let media = root.path().join("media").join("account");
     std::fs::create_dir_all(&media).unwrap();

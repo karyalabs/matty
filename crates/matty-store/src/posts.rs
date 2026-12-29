@@ -7,6 +7,7 @@
 use std::collections::{HashMap, HashSet};
 
 use matty_api::models::{Draft, FileInfo, Post, PostMetadata, Reaction, UserThread};
+use matty_model::threads::ThreadSummary;
 use rusqlite::{Connection, OptionalExtension as _, Row, params};
 
 use crate::{Result, json};
@@ -20,16 +21,24 @@ pub fn now_ms() -> i64 {
         })
 }
 
-/// Marks a channel's cached posts as just viewed, so eviction trims it last.
-pub fn touch_channel(conn: &Connection, channel_id: &str) -> Result<()> {
-    conn.prepare_cached("UPDATE posts SET touched_at = ?2 WHERE channel_id = ?1")?
-        .execute(params![channel_id, now_ms()])?;
-    Ok(())
-}
-
 fn from_json<T: serde::de::DeserializeOwned + Default>(text: &str) -> T {
     serde_json::from_str(text).unwrap_or_default()
 }
+
+/// Marks a channel as just viewed, so eviction trims its history last. Its
+/// newest post carries the time for the channel.
+pub fn touch_channel(conn: &Connection, channel_id: &str) -> Result<()> {
+    conn.prepare_cached(
+        "UPDATE posts SET touched_at = ?2 WHERE id =
+             (SELECT id FROM posts WHERE channel_id = ?1 ORDER BY create_at DESC LIMIT 1)",
+    )?
+    .execute(params![channel_id, now_ms()])?;
+    Ok(())
+}
+
+/// How far this computer's clock may be ahead of the server's for a fetched
+/// post to still be the send that waits here with the same text.
+pub const CLOCK_AHEAD_MS: i64 = 5 * 60 * 1000;
 
 /// Inserts or updates posts in one go, with their reactions and files.
 ///
@@ -38,10 +47,10 @@ fn from_json<T: serde::de::DeserializeOwned + Default>(text: &str) -> T {
 /// WebSocket `posted` event arrives first, so a send never shows twice. A
 /// server post without one, as a channel fetch returns it, takes the place of
 /// the oldest optimistic row it matches: same channel, author, thread and
-/// text.
+/// text, and not written before it.
 /// Reactions and files are taken from `metadata` and replace what was stored
-/// for the post. Each channel's `since` cursor moves to the newest server
-/// time seen. Call inside a transaction for batches.
+/// for the post. The channel's `since` cursor stays where it is: see
+/// [`note_seen`]. Call inside a transaction for batches.
 pub fn insert_posts(conn: &Connection, posts: &[Post]) -> Result<()> {
     // State the partial index predicate explicitly. The caller only binds nonempty ids.
     let mut drop_pending = conn.prepare_cached(
@@ -67,7 +76,18 @@ pub fn insert_posts(conn: &Connection, posts: &[Post]) -> Result<()> {
              last_reply_at = MAX(last_reply_at, excluded.last_reply_at),
              participants = CASE WHEN excluded.participants = '[]' THEN participants
                  ELSE excluded.participants END,
-             is_following = COALESCE(excluded.is_following, is_following)",
+             is_following = COALESCE(excluded.is_following, is_following)
+         -- An older answer that arrives late does not undo an edit or a
+         -- delete. One not sent yet has this computer's time, not the server's.
+         -- The server does not always say when it deleted a post, so one at
+         -- the same version does not bring it back.
+         WHERE excluded.update_at > MAX(posts.update_at, posts.delete_at)
+             OR (excluded.update_at = MAX(posts.update_at, posts.delete_at)
+                 AND (posts.delete_at = 0 OR excluded.delete_at != 0))
+             -- A restored post keeps the time it was deleted as its version. A
+             -- copy from before the delete is older than that.
+             OR excluded.update_at = posts.delete_at
+             OR posts.id = posts.pending_post_id",
     )?;
     let now = now_ms();
     let mut clear_reactions = conn.prepare_cached("DELETE FROM reactions WHERE post_id = ?1")?;
@@ -75,7 +95,8 @@ pub fn insert_posts(conn: &Connection, posts: &[Post]) -> Result<()> {
     let mut optimistic = conn.prepare_cached(
         "SELECT id FROM posts
          WHERE id = pending_post_id AND channel_id = ?1 AND user_id = ?2 AND root_id = ?3
-             AND message = ?4 AND NOT EXISTS (SELECT 1 FROM posts WHERE id = ?5)
+             AND message = ?4 AND create_at <= ?6
+             AND NOT EXISTS (SELECT 1 FROM posts WHERE id = ?5)
          ORDER BY create_at, rowid LIMIT 1",
     )?;
     for post in posts {
@@ -87,7 +108,8 @@ pub fn insert_posts(conn: &Connection, posts: &[Post]) -> Result<()> {
                         post.user_id,
                         post.root_id,
                         post.message,
-                        post.id
+                        post.id,
+                        post.create_at.saturating_add(CLOCK_AHEAD_MS)
                     ],
                     |row| row.get::<_, String>(0),
                 )
@@ -105,7 +127,7 @@ pub fn insert_posts(conn: &Connection, posts: &[Post]) -> Result<()> {
             files: Vec::new(),
             ..post.metadata.clone()
         };
-        upsert.execute(params![
+        let stored = upsert.execute(params![
             post.id,
             post.channel_id,
             post.user_id,
@@ -127,22 +149,14 @@ pub fn insert_posts(conn: &Connection, posts: &[Post]) -> Result<()> {
             post.is_following,
             post.remote_id
         ])?;
+        if stored == 0 {
+            continue;
+        }
         clear_reactions.execute([&post.id])?;
         clear_files.execute([&post.id])?;
-        // An optimistic row's times are the local clock's; cursors only
-        // take the server's.
-        if post.id != pending {
-            note_seen(conn, post)?;
-        }
         if post.delete_at == 0 {
             for reaction in &post.metadata.reactions {
-                add_reaction(
-                    conn,
-                    &Reaction {
-                        post_id: post.id.clone(),
-                        ..reaction.clone()
-                    },
-                )?;
+                add_reaction(conn, reaction)?;
             }
             upsert_files(conn, &post.metadata.files)?;
         }
@@ -170,12 +184,38 @@ pub fn replace_pending(conn: &Connection, pending_post_id: &str, post: &Post) ->
             "DELETE FROM reactions WHERE post_id = ?1",
             [pending_post_id],
         )?;
+        // Its time was this computer's, which can be ahead of the server's.
         conn.execute(
-            "UPDATE posts SET id = ?2 WHERE id = ?1",
+            "UPDATE posts SET id = ?2, update_at = 0 WHERE id = ?1",
             params![pending_post_id, post.id],
         )?;
     }
     insert_posts(conn, &[post])
+}
+
+/// The server's post for the send `pending_post_id`, when a fetch brought it
+/// before the send's own answer.
+pub fn sent_as(conn: &Connection, pending_post_id: &str) -> Result<Option<Post>> {
+    let id: Option<String> = conn
+        .prepare_cached(
+            "SELECT id FROM posts WHERE pending_post_id != '' AND pending_post_id = ?1
+             AND id != pending_post_id AND delete_at = 0",
+        )?
+        .query_row([pending_post_id], |row| row.get(0))
+        .optional()?;
+    id.map_or(Ok(None), |id| post(conn, &id))
+}
+
+/// The server's posts in a channel that are known to be other sends of this
+/// computer.
+pub fn other_sends(conn: &Connection, channel_id: &str, since: i64) -> Result<Vec<String>> {
+    conn.prepare_cached(
+        "SELECT id FROM posts WHERE channel_id = ?1 AND create_at >= ?2
+         AND pending_post_id != '' AND id != pending_post_id",
+    )?
+    .query_map(params![channel_id, since], |row| row.get(0))?
+    .collect::<rusqlite::Result<_>>()
+    .map_err(Into::into)
 }
 
 /// Marks a deleted root's cached replies and its thread deleted too, as the
@@ -208,13 +248,6 @@ pub fn mark_replies_deleted(conn: &Connection, root_id: &str, delete_at: i64) ->
 /// Marks a post deleted (`post_deleted`), clearing its text, reactions and
 /// files. It stays so a `since` catch-up does not bring it back.
 pub fn mark_deleted(conn: &Connection, post_id: &str, delete_at: i64) -> Result<()> {
-    if let Some(channel_id) = conn
-        .prepare_cached("SELECT channel_id FROM posts WHERE id = ?1")?
-        .query_row([post_id], |row| row.get::<_, String>(0))
-        .optional()?
-    {
-        advance_since(conn, &channel_since_key(&channel_id), delete_at)?;
-    }
     conn.execute(
         "UPDATE posts SET delete_at = ?2, message = '', props = '{}', metadata = '{}'
          WHERE id = ?1",
@@ -448,6 +481,39 @@ pub fn posts_by_ids(conn: &Connection, ids: &[&str]) -> Result<Vec<Post>> {
     posts_where(conn, "id IN (SELECT value FROM json_each(?1))", &json(&ids))
 }
 
+/// The newest live cached reply in each of the threads `root_ids`, in no
+/// particular order.
+pub fn newest_replies(conn: &Connection, root_ids: &[&str]) -> Result<Vec<Post>> {
+    if root_ids.is_empty() {
+        return Ok(Vec::new());
+    }
+    let newest = "id IN (SELECT (SELECT id FROM posts
+                                 WHERE root_id = value AND delete_at = 0
+                                 ORDER BY create_at DESC, id DESC LIMIT 1)
+                         FROM json_each(?1))";
+    posts_where(conn, newest, &json(&root_ids))
+}
+
+/// The newest live cached message in each of `channel_ids`, in no
+/// particular order; with `roots_only`, replies do not count.
+pub fn newest_in_channels(
+    conn: &Connection,
+    channel_ids: &[&str],
+    roots_only: bool,
+) -> Result<Vec<Post>> {
+    if channel_ids.is_empty() {
+        return Ok(Vec::new());
+    }
+    let roots = if roots_only { "AND root_id = ''" } else { "" };
+    let newest = format!(
+        "id IN (SELECT (SELECT id FROM posts
+                        WHERE channel_id = value AND delete_at = 0 {roots}
+                        ORDER BY create_at DESC, id DESC LIMIT 1)
+                FROM json_each(?1))"
+    );
+    posts_where(conn, &newest, &json(&channel_ids))
+}
+
 /// Cached posts that meet `condition`, SQL that `?1` belongs to, with
 /// reactions and files.
 fn posts_where(conn: &Connection, condition: &str, arg: &str) -> Result<Vec<Post>> {
@@ -511,8 +577,6 @@ pub fn window_index(
              ORDER BY create_at {order}, id {order} LIMIT ?2
          ) WHERE create_at > ?5 ORDER BY create_at, id"
     ))?;
-    // Only the newest posts have a floor.
-    let floor = floor.filter(|_| window == Window::Latest);
     let floor = floor.unwrap_or(i64::MIN);
     let timestamps = statement
         .query_map(
@@ -544,43 +608,33 @@ pub fn pinned(conn: &Connection, channel_id: &str) -> Result<Vec<Post>> {
     posts_where(conn, pinned, channel_id)
 }
 
-/// Live cached posts in `team_id`'s channels and in direct and group
-/// messages whose text holds any of `terms` as a whole word, ignoring case,
-/// newest first: Recent mentions offline. A term may start with `@`, which
-/// must then be there too.
-pub fn mentioning(
-    conn: &Connection,
-    team_id: &str,
-    terms: &[&str],
-    limit: usize,
-) -> Result<Vec<Post>> {
-    let terms: Vec<String> = terms
-        .iter()
-        .map(|term| term.trim().to_lowercase())
-        .filter(|term| !term.trim_start_matches('@').is_empty())
-        .collect();
-    if terms.is_empty() {
-        return Ok(Vec::new());
-    }
-    find(conn, Some(team_id), 0, limit, |_, _, message| {
-        let text = message.to_lowercase();
-        terms.iter().any(|term| mentions(&text, term))
-    })
+/// What [`find`] knows of a post before it is loaded whole.
+pub struct Scanned<'a> {
+    /// The channel it is in.
+    pub channel_id: &'a str,
+    /// Who wrote it.
+    pub user_id: &'a str,
+    /// Its text.
+    pub message: &'a str,
+    /// The server's post type: empty for what someone wrote.
+    pub kind: &'a str,
+    /// When it was posted.
+    pub create_at: i64,
 }
 
 /// Live cached posts in `team_id`'s channels and in direct and group
 /// messages (all teams for `None`), newest first. Skip the first `skip`
-/// results for which `matches(channel_id, user_id, message)` holds.
+/// results for which `matches` holds.
 pub fn find(
     conn: &Connection,
     team_id: Option<&str>,
     skip: usize,
     limit: usize,
-    mut matches: impl FnMut(&str, &str, &str) -> bool,
+    mut matches: impl FnMut(&Scanned<'_>) -> bool,
 ) -> Result<Vec<Post>> {
     // Keep JSON and other metadata out of the sort. Only decode the requested page.
     let mut statement = conn.prepare_cached(
-        "SELECT rowid, channel_id, user_id, message FROM posts
+        "SELECT rowid, channel_id, user_id, message, kind, create_at FROM posts
          WHERE delete_at = 0 AND +channel_id IN
              (SELECT id FROM channels WHERE ?1 IS NULL OR team_id = ?1 OR team_id = '')
          ORDER BY create_at DESC",
@@ -591,10 +645,14 @@ pub fn find(
     let mut found = Vec::new();
     let mut skipped = 0;
     let rows = statement.query_map([team_id], |row| {
-        let channel = row.get_ref(1)?.as_str()?;
-        let author = row.get_ref(2)?.as_str()?;
-        let message = row.get_ref(3)?.as_str()?;
-        Ok(matches(channel, author, message).then_some(row.get::<_, i64>(0)?))
+        let post = Scanned {
+            channel_id: row.get_ref(1)?.as_str()?,
+            user_id: row.get_ref(2)?.as_str()?,
+            message: row.get_ref(3)?.as_str()?,
+            kind: row.get_ref(4)?.as_str()?,
+            create_at: row.get(5)?,
+        };
+        Ok(matches(&post).then_some(row.get::<_, i64>(0)?))
     })?;
     for row in rows {
         let Some(id) = row? else { continue };
@@ -609,26 +667,6 @@ pub fn find(
     }
     attach(conn, &mut found)?;
     Ok(found)
-}
-
-/// Whether lowercased `text` holds `term` with no word character either
-/// side of it.
-fn mentions(text: &str, term: &str) -> bool {
-    let word = |c: char| c.is_alphanumeric() || c == '_' || c == '-' || c == '.';
-    text.match_indices(term).any(|(at, _)| {
-        let before = text[..at].chars().next_back();
-        let after = text[at + term.len()..].chars().next();
-        // "@ada." ends a sentence; "@ada.lovelace" is someone else.
-        let after_word = after.is_some_and(|c| {
-            word(c)
-                && !(c == '.'
-                    && text[at + term.len() + 1..]
-                        .chars()
-                        .next()
-                        .is_none_or(|n| !word(n)))
-        });
-        !before.is_some_and(|c| word(c) || (c == '@' && !term.starts_with('@'))) && !after_word
-    })
 }
 
 /// Records a reaction (`reaction_added`); repeating it changes nothing.
@@ -722,6 +760,26 @@ fn file_from_row(row: &Row<'_>) -> rusqlite::Result<FileInfo> {
     })
 }
 
+/// The files of a channel's stored posts, newest first, with who posted them.
+pub fn channel_files(conn: &Connection, channel_id: &str) -> Result<Vec<FileInfo>> {
+    let mut statement = conn.prepare_cached(&format!(
+        "SELECT {FILE_COLUMNS}, (SELECT user_id FROM posts WHERE posts.id = files.post_id)
+         FROM files
+         WHERE delete_at = 0 AND post_id IN
+             (SELECT id FROM posts WHERE channel_id = ?1 AND delete_at = 0)
+         ORDER BY create_at DESC, id"
+    ))?;
+    let files = statement
+        .query_map([channel_id], |row| {
+            Ok(FileInfo {
+                user_id: row.get(12)?,
+                ..file_from_row(row)?
+            })
+        })?
+        .collect::<rusqlite::Result<_>>()?;
+    Ok(files)
+}
+
 /// Inserts or replaces file metadata.
 pub fn upsert_files(conn: &Connection, files: &[FileInfo]) -> Result<()> {
     let mut statement = conn.prepare_cached(&format!(
@@ -745,18 +803,6 @@ pub fn upsert_files(conn: &Connection, files: &[FileInfo]) -> Result<()> {
         ])?;
     }
     Ok(())
-}
-
-/// A post's files, in upload order.
-pub fn files_for_post(conn: &Connection, post_id: &str) -> Result<Vec<FileInfo>> {
-    let mut statement = conn.prepare_cached(&format!(
-        "SELECT {FILE_COLUMNS} FROM files WHERE post_id = ?1 AND delete_at = 0
-         ORDER BY create_at, id"
-    ))?;
-    let files = statement
-        .query_map([post_id], file_from_row)?
-        .collect::<rusqlite::Result<_>>()?;
-    Ok(files)
 }
 
 /// Saves a draft for a channel (`root_id` empty) or a thread. An empty draft
@@ -825,27 +871,6 @@ pub fn delete_draft(conn: &Connection, channel_id: &str, root_id: &str) -> Resul
     conn.prepare_cached("DELETE FROM drafts WHERE channel_id = ?1 AND root_id = ?2")?
         .execute([channel_id, root_id])?;
     Ok(())
-}
-
-/// A followed thread as the Threads view lists it.
-#[derive(Clone, Debug, PartialEq, Eq)]
-pub struct ThreadSummary {
-    /// The root post's id.
-    pub id: String,
-    /// The root post's channel.
-    pub channel_id: String,
-    /// Replies in the thread.
-    pub reply_count: i64,
-    /// When the last reply arrived.
-    pub last_reply_at: i64,
-    /// When the user last read it.
-    pub last_viewed_at: i64,
-    /// Replies since then.
-    pub unread_replies: i64,
-    /// Mentions of the user in them.
-    pub unread_mentions: i64,
-    /// Ids of people who replied.
-    pub participants: Vec<String>,
 }
 
 /// Inserts or replaces followed threads from `users/{id}/teams/{team}/threads`
@@ -973,6 +998,9 @@ pub fn mark_channel_threads_read(
 pub fn set_following(conn: &Connection, thread_id: &str, following: bool) -> Result<()> {
     conn.prepare_cached("UPDATE threads SET is_following = ?2 WHERE id = ?1")?
         .execute(params![thread_id, following])?;
+    // Nobody has replied to it yet, so it has no thread.
+    conn.prepare_cached("UPDATE posts SET is_following = ?2 WHERE id = ?1")?
+        .execute(params![thread_id, following])?;
     Ok(())
 }
 
@@ -1053,8 +1081,17 @@ pub fn channel_since_key(channel_id: &str) -> String {
     format!("posts_since:{channel_id}")
 }
 
-/// The key for the WebSocket resume state.
-pub const WS_RESUME_KEY: &str = "ws_resume";
+/// Every channel with a `since` cursor, and where that is.
+pub fn channel_cursors(conn: &Connection) -> Result<Vec<(String, i64)>> {
+    let mut statement = conn.prepare_cached(
+        "SELECT substr(key, length('posts_since:') + 1), CAST(value AS INTEGER)
+         FROM sync_cursors WHERE key >= 'posts_since:' AND key < 'posts_since;'",
+    )?;
+    let cursors = statement
+        .query_map([], |row| Ok((row.get(0)?, row.get(1)?)))?
+        .collect::<rusqlite::Result<_>>()?;
+    Ok(cursors)
+}
 
 /// A sync cursor's value.
 pub fn cursor(conn: &Connection, key: &str) -> Result<Option<String>> {
@@ -1144,11 +1181,14 @@ pub fn thread_team(conn: &Connection, thread_id: &str) -> Result<Option<String>>
 }
 
 /// Drops a channel's cached posts, with their reactions and files, before a
-/// fresh page replaces them. Posts still waiting in the outbox stay.
+/// fresh page replaces them. Posts still waiting in the outbox stay, and so
+/// do the first messages of followed threads: the Threads list leaves out a
+/// thread without one.
 pub fn clear_channel(conn: &Connection, channel_id: &str) -> Result<usize> {
     let removed = conn
         .prepare_cached(
             "DELETE FROM posts WHERE channel_id = ?1
+               AND id NOT IN (SELECT id FROM threads WHERE is_following = 1)
                AND id NOT IN (SELECT pending_post_id FROM outbox)",
         )?
         .execute([channel_id])?;
@@ -1160,23 +1200,16 @@ pub fn clear_channel(conn: &Connection, channel_id: &str) -> Result<usize> {
     Ok(removed)
 }
 
-/// Channels with cached posts, most recent post first.
-pub fn cached_channels(conn: &Connection) -> Result<Vec<String>> {
-    let mut statement = conn.prepare_cached(
-        "SELECT channel_id FROM posts GROUP BY channel_id ORDER BY MAX(create_at) DESC",
-    )?;
-    let channels = statement
-        .query_map([], |row| row.get(0))?
-        .collect::<rusqlite::Result<_>>()?;
-    Ok(channels)
-}
-
 /// The key for a team's thread-list `since` cursor.
 pub fn threads_since_key(team_id: &str) -> String {
     format!("threads_since:{team_id}")
 }
 
-/// Moves a channel's `since` cursor to the newest server time on `post`.
+/// Moves a channel's `since` cursor to the newest server time on `post`,
+/// for one that came as news: from a live event or a catch-up's answer,
+/// which nothing older is still missing behind. A page of posts says
+/// nothing of what else was edited or deleted, so storing one leaves the
+/// cursor alone.
 pub fn note_seen(conn: &Connection, post: &Post) -> Result<()> {
     let at = post
         .update_at
@@ -1205,19 +1238,4 @@ pub fn newest_create_at(conn: &Connection, channel_id: &str) -> Result<i64> {
     Ok(conn
         .prepare_cached("SELECT COALESCE(MAX(create_at), 0) FROM posts WHERE channel_id = ?1")?
         .query_row([channel_id], |row| row.get(0))?)
-}
-
-#[cfg(test)]
-mod mention_tests {
-    use super::mentions;
-
-    #[test]
-    fn a_mention_is_a_whole_word() {
-        assert!(mentions("hey @ada, look", "@ada"));
-        assert!(mentions("thanks @ada.", "@ada"));
-        assert!(mentions("ada: the deploy is done", "ada"));
-        assert!(!mentions("hey @ada.lovelace", "@ada"));
-        assert!(!mentions("hey @adam", "@ada"));
-        assert!(!mentions("canada", "ada"));
-    }
 }

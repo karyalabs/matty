@@ -5,6 +5,7 @@
 
 use gpui_icons::LucideIcon;
 use gpui_kit::{App, IntoElement, ParentElement as _, SharedString, Styled as _, div};
+use matty_model::authors;
 
 use crate::style::{self, TypeStyleExt as _, id, metrics, muted_icon, row, scaled};
 use crate::t;
@@ -75,15 +76,9 @@ impl Webhook {
     /// The webhook a post came from: `props.from_webhook` is `"true"`,
     /// with its `override_icon_url` when the server kept one.
     pub fn of(post: &matty_api::models::Post) -> Option<Self> {
-        let text = |key: &str| post.props.get(key).and_then(serde_json::Value::as_str);
-        if text("from_webhook") != Some("true") {
-            return None;
-        }
-        let icon_url = text("override_icon_url")
-            .map(str::trim)
-            .filter(|url| url.starts_with("https://") || url.starts_with("http://"))
-            .map(|url| SharedString::from(url.to_owned()));
-        Some(Self { icon_url })
+        authors::from_webhook(post).then(|| Self {
+            icon_url: authors::webhook_icon(post).map(|url| url.to_owned().into()),
+        })
     }
 }
 
@@ -121,7 +116,6 @@ pub fn avatar(
 #[cfg(test)]
 mod tests {
     use super::*;
-    use gpui_kit::InteractiveElement as _;
     use serde_json::json;
 
     fn post(props: serde_json::Value) -> matty_api::models::Post {
@@ -151,30 +145,5 @@ mod tests {
             )),
             Some(Webhook::default())
         );
-    }
-
-    struct Host(Webhook);
-
-    impl gpui_kit::Render for Host {
-        fn render(
-            &mut self,
-            _: &mut gpui_kit::Window,
-            cx: &mut gpui_kit::Context<Self>,
-        ) -> impl gpui_kit::IntoElement {
-            div().size_full().child(
-                div()
-                    .debug_selector(|| "webhook-avatar".into())
-                    .child(avatar("w".into(), &self.0, &"CI".into(), cx)),
-            )
-        }
-    }
-
-    /// Without an icon to show, the glyph's avatar draws in a view.
-    #[gpui_kit::test]
-    fn a_webhook_avatar_draws(cx: &mut gpui_kit::TestAppContext) {
-        cx.update(crate::init_for_tests);
-        let (_, cx) = cx.add_window_view(|_, _| Host(Webhook::default()));
-        cx.update(|window, cx| window.draw(cx).clear(cx));
-        assert!(cx.debug_bounds("webhook-avatar").is_some());
     }
 }

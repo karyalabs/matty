@@ -10,7 +10,7 @@ use gpui_kit::{
 };
 
 use crate::fields::TextEntity as _;
-use crate::style::{closes, col, outline, primary};
+use crate::style::{actions_row, cancel, col, primary};
 use crate::t;
 use crate::ui::{
     dialog::DialogHandle,
@@ -54,11 +54,10 @@ fn missing(reason: Option<&str>, comment: &str, comment_required: bool) -> Missi
 pub struct FlagView {
     reason: Entity<SelectState>,
     comment: Entity<TextareaState>,
-    handle: DialogHandle,
+    pub(crate) handle: DialogHandle,
     target: Option<FlagTarget>,
     comment_required: bool,
-    /// Shown once the user tried to send without them.
-    missing: Missing,
+    /// The user tried to send, so what is [`missing`] shows.
     tried: bool,
     _subscriptions: [gpui_kit::Subscription; 2],
 }
@@ -73,31 +72,23 @@ impl FlagView {
                 .placeholder(t!("flag-comment-placeholder"))
                 .rows(4)
         });
-        let subscription = cx.subscribe(&reason, |this, _, SelectEvent::Change(_), cx| {
-            this.check(cx)
-        });
+        let subscription = cx.subscribe(&reason, |_, _, SelectEvent::Change(_), cx| cx.notify());
         Self {
             reason,
             comment: comment.clone(),
             handle: DialogHandle::new(false),
             target: None,
             comment_required: false,
-            missing: Missing::default(),
             tried: false,
             _subscriptions: [
                 subscription,
                 cx.subscribe(&comment, |this, _, event: &InputEvent, cx| {
                     if matches!(event, InputEvent::Change) && this.tried {
-                        this.check(cx);
+                        cx.notify();
                     }
                 }),
             ],
         }
-    }
-
-    /// The dialog's open state, for the window's `dialog` wrapper.
-    pub fn handle(&self) -> &DialogHandle {
-        &self.handle
     }
 
     /// Opens the dialog for `target`, with the server's reasons and no
@@ -111,7 +102,6 @@ impl FlagView {
     ) {
         self.target = Some(target);
         self.comment_required = config.reporter_comment_required;
-        self.missing = Missing::default();
         self.tried = false;
         self.reason.update(cx, |reason, cx| {
             reason.set_items(
@@ -128,17 +118,18 @@ impl FlagView {
         cx.notify();
     }
 
-    fn check(&mut self, cx: &mut Context<Self>) {
-        let reason = self.reason.read(cx).value().map(|value| value.to_string());
-        let comment = self.comment.read(cx).value().to_string();
-        self.missing = missing(reason.as_deref(), &comment, self.comment_required);
-        cx.notify();
+    fn missing(&self, cx: &gpui_kit::App) -> Missing {
+        missing(
+            self.reason.read(cx).value().map(|value| value.as_ref()),
+            self.comment.read(cx).value().as_ref(),
+            self.comment_required,
+        )
     }
 
     fn send(&mut self, window: &mut Window, cx: &mut Context<Self>) {
         self.tried = true;
-        self.check(cx);
-        if self.missing != Missing::default() {
+        cx.notify();
+        if self.missing(cx) != Missing::default() {
             return;
         }
         let Some(target) = self.target.take() else {
@@ -164,7 +155,7 @@ impl Render for FlagView {
     fn render(&mut self, _window: &mut Window, cx: &mut Context<Self>) -> impl IntoElement {
         let theme = UiTheme::read(cx).clone();
         let shown = if self.tried {
-            self.missing
+            self.missing(cx)
         } else {
             Missing::default()
         };
@@ -224,14 +215,9 @@ impl Render for FlagView {
             .child(reason)
             .child(comment)
             .child(
-                div()
-                    .flex()
-                    .justify_end()
-                    .gap(theme.space(2.))
+                actions_row(&theme)
                     .pt(theme.space(1.))
-                    .child(
-                        outline("flag.cancel", t!("forward-cancel")).on_click(closes(&self.handle)),
-                    )
+                    .child(cancel("flag.cancel", t!("forward-cancel"), &self.handle))
                     .child(
                         primary("flag.send", t!("flag-send"))
                             .on_click(cx.listener(|this, _, window, cx| this.send(window, cx))),

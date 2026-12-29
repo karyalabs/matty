@@ -1,0 +1,13 @@
+<!-- Menus | The same menu from a right-click and from its button
+
+Lists what can be done to one thing. The right-click menu and the ⋯ button always open the same list.
+
+- Rows are 28px with a 14px icon, a label and the shortcut at the right end.
+- The most used actions come first. Rare ones go under More. A destructive one is last, after a line, in `destructive`.
+- An ellipsis means the item opens something else first: "Forward…".
+- A menu never does anything that cannot be undone. Delete opens a dialog.
+-->
+<div class="row top">
+  <div class="menu"><span class="item on">{{icon:message-square-reply}}Reply in thread<kbd>R</kbd></span><span class="item">{{icon:face-slightly-smiling-plus}}Add reaction…</span><span class="item">{{icon:forward}}Forward…<kbd>F</kbd></span><span class="item">{{icon:bookmark}}Save<kbd>S</kbd></span><span class="item">{{icon:clock}}Remind me<em>{{icon:chevron-right}}</em></span><hr><span class="item">{{icon:link}}Copy link<kbd>L</kbd></span><hr><span class="item err">{{icon:trash}}Delete…<kbd>Delete</kbd></span></div>
+  <div class="menu"><span class="label quiet pad">Status</span><span class="item">{{icon:circle-check}}Online<em>{{icon:check}}</em></span><span class="item">{{icon:clock}}Away</span><span class="item on">{{icon:circle-minus}}Do not disturb<em>{{icon:chevron-right}}</em></span></div>
+</div>

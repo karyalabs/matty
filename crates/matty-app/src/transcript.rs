@@ -7,7 +7,12 @@ use std::collections::HashMap;
 use gpui_kit::SharedString;
 use jiff::Timestamp;
 use jiff::tz::TimeZone;
+pub use matty_api::models::display_name_as;
 use matty_api::models::{Post as ApiPost, User};
+use matty_model::acknowledgements::not_acknowledged;
+use matty_model::authors::{self, AUTO_REPLY, AiGenerated, webhook_name};
+pub(crate) use matty_model::messages::within_group;
+use matty_model::system::{Activity, People, activity_text, system_text};
 use matty_notify::MentionKeys;
 
 use crate::attachments::PostFile;
@@ -16,12 +21,6 @@ use crate::channel::{
 };
 use crate::settings::NameFormat;
 use crate::sidebar::ChannelRow;
-
-/// A burn-on-read post's type.
-const BURN_ON_READ: &str = "burn_on_read";
-
-/// Posts by one person within this many milliseconds share a header.
-pub(crate) const GROUP_MS: i64 = 5 * 60 * 1000;
 
 /// Who is looking, and where.
 pub struct Viewer<'a> {
@@ -72,25 +71,6 @@ pub fn display_name(user: &User) -> String {
     display_name_as(user, NameFormat::default())
 }
 
-/// `user`'s name in `format`, as the web app's "Teammate name display":
-/// a name that is not set falls back to the full name, then the username.
-pub fn display_name_as(user: &User, format: NameFormat) -> String {
-    let full = format!("{} {}", user.first_name.trim(), user.last_name.trim());
-    let nickname = match format {
-        NameFormat::NicknameFullName => user.nickname.trim(),
-        NameFormat::Username | NameFormat::FullName => "",
-    };
-    let full = match format {
-        NameFormat::Username => "",
-        NameFormat::NicknameFullName | NameFormat::FullName => full.trim(),
-    };
-    [nickname, full]
-        .into_iter()
-        .find(|name| !name.is_empty())
-        .unwrap_or(&user.username)
-        .to_string()
-}
-
 /// The channel view's model for `row`, from sync's posts (oldest first).
 /// `roots` are cached roots of replies in `posts` that `posts` leaves out,
 /// for the line above a reply when collapsed reply threads are off.
@@ -103,6 +83,11 @@ pub fn channel_model(
     roots: &[ApiPost],
 ) -> ChannelModel {
     let today = viewer.today();
+    let people = People {
+        me: viewer.user_id,
+        users,
+        name: &|user| viewer.name(user),
+    };
     let mut rows: Vec<Post> = Vec::new();
     let mut run = MessageRun::default();
     // Joins and leaves since the last other row, combined into one row.
@@ -129,10 +114,10 @@ pub fn channel_model(
         }
         let stamp = when(post.create_at, viewer.zone, today);
         let day = stamp.1.clone();
-        if !viewer.join_leave && Verb::of(&post.kind).is_some() && !involves(post, viewer.user_id) {
+        if !viewer.join_leave && matty_model::joins::is_others(post, viewer.user_id) {
             continue;
         }
-        if let Some(entry) = Activity::of(post, users, viewer) {
+        if let Some(entry) = Activity::of(post, &people) {
             let last = rows.last_mut().filter(|last| {
                 matches!(last.kind, PostKind::System { activity: true, .. })
                     && last.day == day
@@ -164,11 +149,11 @@ pub fn channel_model(
         if ephemeral && post.message.trim().is_empty() && post.attachments().is_empty() {
             continue;
         }
-        if is_system(&post.kind) && !ephemeral {
+        if is_system(&post.kind) && !is_regular(&post.kind) && !ephemeral {
             // A system row breaks the run of one author's posts.
             run = MessageRun::default();
             thread = None;
-            if let Some(text) = system_text(post, users, viewer) {
+            if let Some(text) = system_text(post, &people) {
                 let change = matches!(
                     post.kind.as_str(),
                     "system_header_change" | "system_purpose_change" | "system_displayname_change"
@@ -260,10 +245,6 @@ fn reply_summary(
     }
 }
 
-pub(crate) fn within_group(previous: i64, current: i64) -> bool {
-    current >= previous && current.abs_diff(previous) <= GROUP_MS as u64
-}
-
 #[derive(Default)]
 struct MessageRun<'a>(Option<(&'a str, i64, SharedString)>);
 
@@ -302,35 +283,13 @@ pub(crate) fn thread_replies(
         .collect()
 }
 
-/// The name a webhook or a slash command's integration posts under
-/// (`override_username`), as the server keeps it only where it allows
-/// integrations to choose one.
-fn webhook_name(post: &ApiPost) -> Option<&str> {
-    let text = |key: &str| post.props.get(key).and_then(serde_json::Value::as_str);
-    (text("from_webhook") == Some("true"))
-        .then(|| text("override_username"))
-        .flatten()
-        .map(str::trim)
-        .filter(|name| !name.is_empty())
-}
-
-/// The AI-generated mark's tooltip for `post`, when an AI agent wrote it
-/// (`ai_generated_by`): plain "AI-generated" when the agent posted it
-/// itself, else who posted it for the agent, as Mattermost 11 says.
+/// The AI-generated mark's tooltip for `post`, when an AI agent wrote it.
 fn ai_generated(post: &ApiPost) -> Option<SharedString> {
-    let text = |key: &str| {
-        post.props
-            .get(key)
-            .and_then(serde_json::Value::as_str)
-            .map(str::trim)
-            .filter(|text| !text.is_empty())
-    };
-    let by = text("ai_generated_by")?;
-    Some(match text("ai_generated_by_username") {
-        Some(username) if by != post.user_id => {
+    Some(match authors::ai_generated(post)? {
+        AiGenerated::ByAgent => crate::t!("post-ai-generated"),
+        AiGenerated::PostedBy(username) => {
             crate::t!("post-ai-generated-by", username = username.to_string())
         }
-        _ => crate::t!("post-ai-generated"),
     })
 }
 
@@ -377,17 +336,7 @@ fn display_post(
         (_, Some(name)) => name.to_owned(),
         (_, None) => viewer.name_of(&post.user_id, users),
     };
-    let burn = (post.kind == BURN_ON_READ).then(|| {
-        if post.user_id == viewer.user_id {
-            Burn::Mine
-        } else if post.metadata.expire_at > 0 {
-            Burn::Revealed {
-                expire_at: post.metadata.expire_at,
-            }
-        } else {
-            Burn::Concealed
-        }
-    });
+    let burn = Burn::of(post, viewer.user_id);
     let kind = if is_regular(&post.kind) || ephemeral || burn.is_some() {
         PostKind::Regular
     } else if is_system(&post.kind) {
@@ -404,9 +353,16 @@ fn display_post(
         PostKind::Unsupported(post.kind.clone().into())
     };
     let body = match kind {
-        PostKind::System { .. } => system_text(post, users, viewer)
-            .unwrap_or_else(|| post.message.clone())
-            .into(),
+        PostKind::System { .. } => system_text(
+            post,
+            &People {
+                me: viewer.user_id,
+                users,
+                name: &|user| viewer.name(user),
+            },
+        )
+        .unwrap_or_else(|| post.message.clone())
+        .into(),
         _ if ephemeral => match add_to_channel_offer(post) {
             Some(offer) => format!("{}\n\n{offer}", post.message).into(),
             None => post.message.clone().into(),
@@ -422,9 +378,9 @@ fn display_post(
             .filter(|_| !from_system && webhook_name(post).is_none())
             .and_then(crate::custom_status::StatusLine::of),
         webhook: crate::webhooks::Webhook::of(post),
-        tag: if post.kind == "system_auto_responder" {
+        tag: if post.kind == AUTO_REPLY {
             Some(crate::profile::AuthorTag::AutoReply)
-        } else if webhook_name(post).is_some() {
+        } else if authors::from_webhook(post) {
             Some(crate::profile::AuthorTag::Bot)
         } else if from_system {
             None
@@ -449,7 +405,8 @@ fn display_post(
         channel_mentions: crate::links::ChannelMentions::of(post),
         own_mentions: crate::links::OwnMentions::of(mention),
         edited: post.edit_at != 0,
-        mine: post.user_id == viewer.user_id && !ephemeral,
+        // The server lets nobody edit an automatic reply.
+        mine: post.user_id == viewer.user_id && !ephemeral && post.kind != AUTO_REPLY,
         saved: viewer.saved.contains(&post.id),
         pinned: post.is_pinned,
         // Sync's optimistic copy of a send keeps the client's id until
@@ -489,7 +446,10 @@ fn display_post(
         })
         .map(|mut shown| {
             if shown.requested_ack && post.user_id == viewer.user_id {
-                shown.waiting = not_acknowledged(post, &shown, users, viewer);
+                shown.waiting = not_acknowledged(post, users.values())
+                    .into_iter()
+                    .map(|user| viewer.name(user).into())
+                    .collect();
             }
             shown
         }),
@@ -497,42 +457,10 @@ fn display_post(
     }
 }
 
-/// Who the viewer's own post mentions by name and has not acknowledged it
-/// (#1756): people loaded here, not the viewer, bots or deactivated
-/// people. Group and channel-wide mentions name no one.
-fn not_acknowledged(
-    post: &ApiPost,
-    shown: &crate::priority::Shown,
-    users: &HashMap<String, User>,
-    viewer: &Viewer<'_>,
-) -> Vec<SharedString> {
-    let names = crate::priority::mentioned_usernames(&post.message);
-    if names.is_empty() {
-        return Vec::new();
-    }
-    let mut waiting: Vec<(usize, SharedString)> = users
-        .values()
-        .filter(|user| {
-            user.id != viewer.user_id
-                && !user.is_bot
-                && user.delete_at == 0
-                && !shown.acks.iter().any(|ack| ack.user_id == user.id.as_str())
-        })
-        .filter_map(|user| {
-            let at = names
-                .iter()
-                .position(|name| *name == user.username.to_lowercase())?;
-            Some((at, viewer.name(user).into()))
-        })
-        .collect();
-    waiting.sort_by_key(|(at, _)| *at);
-    waiting.into_iter().map(|(_, name)| name).collect()
-}
-
 /// Post types drawn as ordinary messages: a normal post, a webhook's
-/// attachments, and `/me`.
+/// attachments, `/me`, and an automatic reply.
 fn is_regular(kind: &str) -> bool {
-    matches!(kind, "" | "slack_attachment" | "me")
+    matches!(kind, "" | "slack_attachment" | "me" | AUTO_REPLY)
 }
 
 fn has_content(post: &ApiPost) -> bool {
@@ -566,218 +494,6 @@ fn system_post(
         date,
         body: text.into(),
         ..Default::default()
-    }
-}
-
-/// Whether a join or leave is the viewer's own: they joined or left, or
-/// someone added or removed them, or they added or removed someone.
-fn involves(post: &ApiPost, user_id: &str) -> bool {
-    post.user_id == user_id
-        || ["addedUserId", "removedUserId", "userId"]
-            .iter()
-            .any(|key| prop(post, key) == user_id)
-}
-
-/// A string prop, or empty.
-fn prop<'a>(post: &'a ApiPost, key: &str) -> &'a str {
-    post.props
-        .get(key)
-        .and_then(|value| value.as_str())
-        .unwrap_or_default()
-}
-
-/// How a system message names someone: "You" for the viewer, then their
-/// display name, then the username the post carries, then "Someone".
-fn person(id: &str, username: &str, users: &HashMap<String, User>, viewer: &Viewer<'_>) -> String {
-    if !id.is_empty() && id == viewer.user_id {
-        return "You".into();
-    }
-    if username.is_empty() || users.contains_key(id) {
-        viewer.name_of(id, users)
-    } else {
-        format!("@{username}")
-    }
-}
-
-/// What a join, leave, add or remove did, worded as the web app does.
-#[derive(Clone, Copy, Debug, PartialEq, Eq)]
-enum Verb {
-    JoinChannel,
-    JoinChannelAsGuest,
-    LeaveChannel,
-    AddToChannel,
-    AddGuestToChannel,
-    RemoveFromChannel,
-    JoinTeam,
-    LeaveTeam,
-    AddToTeam,
-    RemoveFromTeam,
-}
-
-impl Verb {
-    fn of(kind: &str) -> Option<Self> {
-        Some(match kind {
-            "system_join_channel" => Self::JoinChannel,
-            "system_guest_join_channel" => Self::JoinChannelAsGuest,
-            "system_leave_channel" => Self::LeaveChannel,
-            "system_add_to_channel" => Self::AddToChannel,
-            "system_add_guest_to_chan" => Self::AddGuestToChannel,
-            "system_remove_from_channel" => Self::RemoveFromChannel,
-            "system_join_team" => Self::JoinTeam,
-            "system_leave_team" => Self::LeaveTeam,
-            "system_add_to_team" => Self::AddToTeam,
-            "system_remove_from_team" => Self::RemoveFromTeam,
-            _ => return None,
-        })
-    }
-
-    /// The predicate after `names`, without the actor of an add. As in
-    /// the web app, an add takes "were" for you or three or more people
-    /// ("You were added", "Ada and Sam added"), a removal "was" for one
-    /// other person.
-    fn words(self, names: &[String]) -> &'static str {
-        let you = matches!(names, [only] if only == "You");
-        let were = you || names.len() > 1;
-        let were_added = you || names.len() > 2;
-        match self {
-            Self::JoinChannel => "joined the channel",
-            Self::JoinChannelAsGuest => "joined the channel as a guest",
-            Self::LeaveChannel => "left the channel",
-            Self::AddToChannel if were_added => "were added to the channel by",
-            Self::AddToChannel => "added to the channel by",
-            Self::AddGuestToChannel if were_added => "were added to the channel as a guest by",
-            Self::AddGuestToChannel => "added to the channel as a guest by",
-            Self::RemoveFromChannel if were => "were removed from the channel",
-            Self::RemoveFromChannel => "was removed from the channel",
-            Self::JoinTeam => "joined the team",
-            Self::LeaveTeam => "left the team",
-            Self::AddToTeam if were_added => "were added to the team by",
-            Self::AddToTeam => "added to the team by",
-            Self::RemoveFromTeam if were => "were removed from the team",
-            Self::RemoveFromTeam => "was removed from the team",
-        }
-    }
-}
-
-/// One join, leave, add or remove: who it happened to and, for an add,
-/// who did it.
-#[derive(Clone, Debug, PartialEq, Eq)]
-struct Activity {
-    verb: Verb,
-    who: String,
-    by: Option<String>,
-}
-
-impl Activity {
-    fn of(post: &ApiPost, users: &HashMap<String, User>, viewer: &Viewer<'_>) -> Option<Self> {
-        let verb = Verb::of(&post.kind)?;
-        let name = |id_key: &str, name_key: &str, fallback_id: &str| {
-            let id = Some(prop(post, id_key))
-                .filter(|id| !id.is_empty())
-                .unwrap_or(fallback_id);
-            person(id, prop(post, name_key), users, viewer)
-        };
-        let actor = || person(&post.user_id, prop(post, "username"), users, viewer);
-        Some(match verb {
-            Verb::AddToChannel | Verb::AddGuestToChannel | Verb::AddToTeam => Self {
-                verb,
-                who: name("addedUserId", "addedUsername", ""),
-                by: Some(actor()),
-            },
-            Verb::RemoveFromChannel | Verb::RemoveFromTeam => Self {
-                verb,
-                who: name("removedUserId", "removedUsername", &post.user_id),
-                by: None,
-            },
-            _ => Self {
-                verb,
-                who: actor(),
-                by: None,
-            },
-        })
-    }
-}
-
-/// "Ada", "Ada and Sam", "Ada, Sam and Lena", "Ada, Sam and 3 others".
-fn name_list(names: &[String]) -> String {
-    match names {
-        [] => String::new(),
-        [one] => one.clone(),
-        [first, second] => format!("{first} and {second}"),
-        [first, second, third] => format!("{first}, {second} and {third}"),
-        [first, second, rest @ ..] => format!("{first}, {second} and {} others", rest.len()),
-    }
-}
-
-/// One sentence per kind of change, in the order they first happened, a
-/// line each: "Ada, Sam and 3 others joined the channel.\nLena left the
-/// channel."
-fn activity_text(entries: &[Activity]) -> String {
-    let mut groups: Vec<(Verb, Option<&str>, Vec<String>)> = Vec::new();
-    for entry in entries {
-        let by = entry.by.as_deref();
-        let group = match groups
-            .iter_mut()
-            .position(|(verb, actor, _)| *verb == entry.verb && *actor == by)
-        {
-            Some(index) => &mut groups[index],
-            None => {
-                groups.push((entry.verb, by, Vec::new()));
-                groups.last_mut().expect("just pushed")
-            }
-        };
-        if !group.2.contains(&entry.who) {
-            group.2.push(entry.who.clone());
-        }
-    }
-    groups
-        .iter()
-        .map(|(verb, by, names)| {
-            let words = verb.words(names);
-            match by {
-                Some(by) => format!("{} {words} {by}.", name_list(names)),
-                None => format!("{} {words}.", name_list(names)),
-            }
-        })
-        .collect::<Vec<_>>()
-        .join("\n")
-}
-
-/// The sentence for a system post other than a join or leave, in the web
-/// app's wording; the server's own text for types Matty does not word
-/// itself. `None` when there is nothing to say.
-fn system_text(
-    post: &ApiPost,
-    users: &HashMap<String, User>,
-    viewer: &Viewer<'_>,
-) -> Option<String> {
-    if let Some(activity) = Activity::of(post, users, viewer) {
-        return Some(activity_text(&[activity]));
-    }
-    let actor = || person(&post.user_id, prop(post, "username"), users, viewer);
-    let server_text = || Some(post.message.trim().to_string()).filter(|text| !text.is_empty());
-    let change = |what: &str, old: &str, new: &str| {
-        let (old, new) = (prop(post, old).trim(), prop(post, new).trim());
-        match (old.is_empty(), new.is_empty()) {
-            (true, true) => server_text(),
-            (false, true) => Some(format!(
-                "{} removed the channel {what} (was: {old})",
-                actor()
-            )),
-            (true, false) => Some(format!("{} updated the channel {what} to: {new}", actor())),
-            (false, false) => Some(format!(
-                "{} updated the channel {what} from: {old} to: {new}",
-                actor()
-            )),
-        }
-    };
-    match post.kind.as_str() {
-        "system_header_change" => change("header", "old_header", "new_header"),
-        "system_purpose_change" => change("purpose", "old_purpose", "new_purpose"),
-        "system_displayname_change" => change("display name", "old_displayname", "new_displayname"),
-        "system_channel_deleted" => Some(format!("{} archived the channel", actor())),
-        "system_channel_restored" => Some(format!("{} unarchived the channel", actor())),
-        _ => server_text(),
     }
 }
 
@@ -821,7 +537,7 @@ fn follow_message(post: &ApiPost, viewer: &Viewer<'_>, ephemeral: bool) -> Optio
 /// A followed thread as the Threads view lists it (#124): its root post,
 /// and a summary of its replies from the server's thread record.
 pub fn thread_row(
-    thread: &matty_sync::ThreadSummary,
+    thread: &matty_model::threads::ThreadSummary,
     root: &ApiPost,
     channel_name: SharedString,
     users: &HashMap<String, User>,
@@ -845,7 +561,6 @@ pub fn thread_row(
     let participants = people.iter().map(|user| viewer.name(user).into()).collect();
     let participant_ids = people.iter().map(|user| user.id.clone().into()).collect();
     crate::threads::ThreadRow {
-        channel_id: root.channel_id.clone().into(),
         thread: crate::right_pane::ThreadModel {
             channel_id: root.channel_id.clone().into(),
             channel_name,
@@ -926,7 +641,7 @@ fn reactions(
             None => chips.push((
                 reaction.emoji_name.clone(),
                 PostReaction {
-                    emoji: emoji(&reaction.emoji_name).into(),
+                    emoji: crate::emoji::glyph_or_code(&reaction.emoji_name),
                     count: 1,
                     mine: reaction.user_id == me,
                     users: name.into_iter().collect(),
@@ -944,13 +659,6 @@ pub fn emoji_name(emoji: &str) -> String {
     crate::emoji::name_of(emoji)
         .map(str::to_owned)
         .unwrap_or_else(|| emoji.trim_matches(':').to_string())
-}
-
-/// The glyph for a Mattermost emoji name, or `:name:` for custom emoji.
-fn emoji(name: &str) -> String {
-    crate::emoji::lookup(name)
-        .map(str::to_owned)
-        .unwrap_or_else(|| format!(":{name}:"))
 }
 
 /// The sizes the server measured for a post's images (`metadata.images`),
@@ -974,34 +682,6 @@ fn image_sizes(post: &ApiPost) -> Vec<(SharedString, u32, u32)> {
 mod tests {
     use super::*;
 
-    #[test]
-    fn adds_and_removals_read_as_the_web_app_words_them() {
-        let entry = |verb, who: &str, by: Option<&str>| Activity {
-            verb,
-            who: who.to_owned(),
-            by: by.map(str::to_owned),
-        };
-        let add = |who: &[&str]| {
-            activity_text(
-                &who.iter()
-                    .map(|who| entry(Verb::AddToChannel, who, Some("Ada")))
-                    .collect::<Vec<_>>(),
-            )
-        };
-        assert_eq!(add(&["You"]), "You were added to the channel by Ada.");
-        assert_eq!(add(&["Sam"]), "Sam added to the channel by Ada.");
-        assert_eq!(
-            add(&["Sam", "Lena"]),
-            "Sam and Lena added to the channel by Ada."
-        );
-        assert_eq!(
-            add(&["Sam", "Lena", "Zed"]),
-            "Sam, Lena and Zed were added to the channel by Ada."
-        );
-        let removed = |who: &str| activity_text(&[entry(Verb::RemoveFromTeam, who, None)]);
-        assert_eq!(removed("You"), "You were removed from the team.");
-        assert_eq!(removed("Sam"), "Sam was removed from the team.");
-    }
     use crate::sidebar::ChannelKind;
     use matty_api::models::Reaction;
 
@@ -1049,9 +729,19 @@ mod tests {
     fn thread_groups_follow_visible_neighbors_and_restart_after_a_gap() {
         let posts = [
             post("a", "sam", NOON, "One"),
-            post("b", "sam", NOON + GROUP_MS, "Two"),
-            post("c", "sam", NOON + 2 * GROUP_MS + 1, "Three"),
-            post("d", "ada", NOON + 2 * GROUP_MS + 2, "Four"),
+            post("b", "sam", NOON + matty_model::messages::GROUP_MS, "Two"),
+            post(
+                "c",
+                "sam",
+                NOON + 2 * matty_model::messages::GROUP_MS + 1,
+                "Three",
+            ),
+            post(
+                "d",
+                "ada",
+                NOON + 2 * matty_model::messages::GROUP_MS + 2,
+                "Four",
+            ),
         ];
         let replies = thread_replies(&posts, &people(), &viewer(&TimeZone::UTC));
         assert_eq!(
@@ -1135,6 +825,31 @@ mod tests {
                 None
             ]
         );
+    }
+
+    /// An out-of-office reply is a message from whoever is away; the user's
+    /// own is not theirs to edit, as the server refuses that.
+    #[test]
+    fn an_automatic_reply_is_a_message_from_its_sender() {
+        let mut away = post("p1", "ghost", NOON, "away until Monday");
+        away.kind = "system_auto_responder".into();
+        let mut mine = post("p2", "me", NOON + 1, "back soon");
+        mine.kind = "system_auto_responder".into();
+        let model = town(
+            &[away, mine, post("p3", "me", NOON + 2, "hi")],
+            &HashMap::new(),
+        );
+        let [away, mine, after] = &model.posts[..] else {
+            panic!("{:?}", model.posts);
+        };
+        assert_eq!(away.kind, PostKind::Regular);
+        assert_eq!(
+            (away.author.as_ref(), away.author_id.as_ref()),
+            ("Someone", "ghost")
+        );
+        assert_eq!(away.tag, Some(crate::profile::AuthorTag::AutoReply));
+        assert!(!mine.mine && after.mine);
+        assert!(!after.continues, "the tag is the reply's alone");
     }
 
     #[test]
@@ -1283,13 +998,13 @@ mod tests {
         let row = ChannelRow::new("c1", "town", ChannelKind::Public);
         let hidden = Viewer {
             join_leave: false,
-            guest_tags: true,
             ..viewer(&zone)
         };
         let model = channel_model(&row, Some(&posts), &users, &hidden, None, &[]);
         let ids: Vec<_> = model.posts.iter().map(|post| post.id.to_string()).collect();
         assert_eq!(ids, ["s2"]);
-        assert_eq!(model.posts.len(), 1, "{:?}", model.posts[0].body);
+        let body = &model.posts[0].body;
+        assert!(body.contains("You were added to the channel by"), "{body}");
     }
 
     #[test]
@@ -1345,20 +1060,6 @@ mod tests {
         // The row sits where the first change happened.
         assert_eq!(model.posts[0].id, "j0");
         assert_eq!(model.posts[0].time, 12 * 60);
-    }
-
-    #[test]
-    fn name_lists_shorten_past_three() {
-        let names = |n: usize| -> Vec<String> {
-            ["A", "B", "C", "D", "E"][..n]
-                .iter()
-                .map(|name| name.to_string())
-                .collect()
-        };
-        assert_eq!(name_list(&names(1)), "A");
-        assert_eq!(name_list(&names(2)), "A and B");
-        assert_eq!(name_list(&names(3)), "A, B and C");
-        assert_eq!(name_list(&names(5)), "A, B and 3 others");
     }
 
     #[test]
@@ -1589,7 +1290,7 @@ mod tests {
     #[test]
     fn a_thread_row_leads_with_the_roots_author() {
         let zone = TimeZone::UTC;
-        let thread = matty_sync::ThreadSummary {
+        let thread = matty_model::threads::ThreadSummary {
             id: "root".into(),
             channel_id: "c1".into(),
             reply_count: 3,
@@ -1734,6 +1435,16 @@ mod tests {
             Some("https://ci.example.com/bot.png")
         );
         assert_eq!(model.posts[3].webhook, None);
+    }
+
+    /// One that chose no name shows its creator's, and is no person either.
+    #[test]
+    fn a_webhook_without_a_name_is_marked_too() {
+        let mut hooked = post("hook", "ada", NOON, "Deploy finished");
+        hooked.props.insert("from_webhook".into(), "true".into());
+        let model = town(&[hooked], &people());
+        assert_eq!(model.posts[0].author.as_ref(), "Ada");
+        assert_eq!(model.posts[0].tag, Some(crate::profile::AuthorTag::Bot));
     }
 
     #[test]

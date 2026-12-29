@@ -11,5 +11,19 @@ site/.wrangler/
 
 # Recreated from the pinned upstream and patches/gpui.
 /vendor/gpui/
+# Written by scripts/macos-bundle --associated-host from the .in template.
+packaging/macos/entitlements.plist
 # Recreated from crates.io and patches/gpui-base.
 /vendor/gpui-base/
+/vendor/cosmic-text/
+/vendor/fontdb/
+# Recreated from crates.io and patches/syntect.
+/vendor/syntect/
+# Recreated from crates.io and patches/onig_sys.
+/vendor/onig_sys/
+# Recreated from crates.io and patches/wgpu-hal.
+/vendor/wgpu-hal/
+# Recreated from crates.io and patches/zbus.
+/vendor/zbus/
+# Unpacked from its release, see scripts/prepare-gpui.py.
+/vendor/blood-pdf/

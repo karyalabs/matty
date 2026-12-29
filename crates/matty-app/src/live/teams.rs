@@ -6,7 +6,8 @@
 use std::sync::Arc;
 
 use gpui_kit::SharedString;
-use matty_sync::{ChangeSet, Command, CommandError, SidebarSection};
+use matty_model::sidebar::SidebarSection;
+use matty_sync::{ChangeSet, Command};
 
 use super::{Live, Update};
 use crate::sidebar::ChannelRow;
@@ -35,15 +36,9 @@ impl Live {
             ChangeSet::TeamJoined { team_id } => {
                 update.team_joined = Some(team_id.clone().into());
             }
-            ChangeSet::Failed(
-                CommandError::Server {
-                    action: "browse teams",
-                    ..
-                }
-                | CommandError::Offline {
-                    action: "browse teams",
-                },
-            ) => update.joinable = Some(JoinableTeams::Unavailable),
+            ChangeSet::Failed(failure) if failure.action() == Some("browse teams") => {
+                update.joinable = Some(JoinableTeams::Unavailable)
+            }
             _ => return false,
         }
         true
@@ -119,7 +114,7 @@ impl Live {
             .map(|team| crate::switcher::TeamChannels {
                 id: team.id.clone().into(),
                 name: team.display_name.clone().into(),
-                rows: self.switcher_rows(&team.id),
+                rows: self.team_rows(&team.id),
             })
             .collect()
     }
@@ -128,7 +123,7 @@ impl Live {
     /// when its sidebar has changed since last time (#793). Channel rows
     /// read nothing but the sections, so these are the same while those
     /// are.
-    fn switcher_rows(&self, team_id: &str) -> Arc<[ChannelRow]> {
+    pub fn team_rows(&self, team_id: &str) -> Arc<[ChannelRow]> {
         let Some(sections) = self.sections.get(team_id) else {
             return Arc::from([]);
         };
@@ -161,6 +156,11 @@ impl Live {
         self.view.ready = Some(channel_id);
     }
 
+    /// Whether one of the teams' sidebars has the category `id`.
+    pub fn has_category(&self, id: &str) -> bool {
+        self.sidebar_sections().any(|section| section.id == id)
+    }
+
     /// Whether the user is on `team_id`.
     pub fn on_team(&self, team_id: &str) -> bool {
         self.teams.iter().any(|team| team.id == team_id)
@@ -178,18 +178,19 @@ impl Live {
                 } else {
                     team.wide_mentions
                 };
-                let rail = crate::teams::Team::new(team.id.clone(), team.display_name.clone())
-                    .icon(team.icon)
-                    .mentions(usize::try_from(team.mentions - wide).unwrap_or_default())
-                    .manage(self.may_manage_team(&team.id))
-                    .integrations(self.may_manage_integrations(&team.id))
-                    .rights(self.team_rights(&team.id))
-                    .console(self.system_console())
-                    .primary(
-                        self.primary_team
-                            .as_deref()
-                            .map(|primary| primary == team.name),
-                    );
+                let rail = crate::teams::Team {
+                    manage: self.may_manage_team(&team.id),
+                    integrations: self.may_manage_integrations(&team.id),
+                    rights: self.team_rights(&team.id),
+                    console: self.system_console(),
+                    primary: self
+                        .primary_team
+                        .as_deref()
+                        .map(|primary| primary == team.name),
+                    ..crate::teams::Team::new(team.id.clone(), team.display_name.clone())
+                        .icon(team.icon)
+                        .mentions(usize::try_from(team.mentions - wide).unwrap_or_default())
+                };
                 if team.has_unreads {
                     rail.unread()
                 } else {
@@ -304,8 +305,10 @@ mod tests {
             team_id: team.into(),
             threads: Arc::from(vec![]),
             roots: Arc::from(vec![]),
+            newest: Arc::from(vec![]),
             more: false,
             failed: false,
+            answered: true,
         };
         assert_eq!(live.apply(&list("t1")).threads, None);
         assert!(live.apply(&list("t2")).threads.is_some());

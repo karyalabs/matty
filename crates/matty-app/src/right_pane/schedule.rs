@@ -9,8 +9,8 @@ use crate::surface::PostHost as _;
 
 impl RightPaneView {
     /// Schedules the reply the composer holds for `at` (ms) and clears it,
-    /// as replying does. Blank text or files still uploading stay in the
-    /// composer.
+    /// as replying does. Blank or too long text, or files still uploading,
+    /// stay in the composer.
     pub(super) fn schedule_reply(&mut self, at: i64, window: &mut Window, cx: &mut Context<Self>) {
         let Some(RightPaneContent::Thread(thread)) = self.content.as_ref() else {
             return;
@@ -21,7 +21,7 @@ impl RightPaneView {
         }
         let text = self.composer.read(cx).value(cx);
         let body: SharedString = text.trim().to_string().into();
-        if body.is_empty() {
+        if body.is_empty() || body.chars().count() > self.max_post_size() {
             return;
         }
         let Some(files) = self.take_files(true, cx) else {
@@ -66,15 +66,10 @@ mod tests {
                 pane.set_content(Some(RightPaneContent::Thread(std::rc::Rc::new(thread))), cx)
             })
         });
-        let events = Rc::new(RefCell::new(Vec::new()));
-        cx.update(|_, cx| {
-            let events = events.clone();
-            cx.subscribe(&view, move |_, event: &RightPaneEvent, _| {
-                if matches!(event, RightPaneEvent::Schedule { .. }) {
-                    events.borrow_mut().push(event.clone());
-                }
+        let events = cx.update(|_, cx| {
+            crate::surface::heard(&view, cx, |event| {
+                matches!(event, RightPaneEvent::Schedule { .. }).then(|| event.clone())
             })
-            .detach();
         });
         cx.run_until_parked();
         (view, cx, events)

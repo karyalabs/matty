@@ -26,6 +26,14 @@ login-address-hint = Enter your server address or paste a Mattermost channel or 
 login-signed-out = You were signed out of { $server }. Sign in to continue.
 login-address = Server address
 login-continue = Continue
+# A shared secret some companies ask for in front of their server, before anyone signs in.
+login-secret = Authentication secret
+login-secret-hint = Your server's administrator gives it out.
+login-secret-show = Use an authentication secret
+login-secret-needed = This server needs an authentication secret.
+login-secret-refused = The server didn't accept this authentication secret. Check it with your server's administrator.
+# In a browser, which can't send the secret.
+login-secret-web = This server needs an authentication secret, which a browser can't send. Use the Matty desktop app instead.
 login-no-server = No server yet?
 login-try-demo = Try the demo
 login-connect-to = Connect to { $server }

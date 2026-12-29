@@ -6,7 +6,7 @@
 use crate::window_host::WindowHost as _;
 use gpui_kit::{Context, SharedString, Window};
 
-use super::{ConnectionState, MainWindow};
+use super::MainWindow;
 use crate::switcher::{Elsewhere, Pick, RECENT, SwitcherEvent, TeamChannels};
 use crate::ui::toast::Notice;
 
@@ -73,7 +73,7 @@ impl MainWindow {
             .iter()
             .filter_map(|thread| {
                 let name = match &self.live {
-                    Some(live) => live.row(&thread.channel)?.name,
+                    Some(live) => live.row_on_any_team(&thread.channel).0?.name,
                     None => SharedString::default(),
                 };
                 (!thread.excerpt.is_empty()).then(|| crate::switcher::RecentThread {
@@ -95,9 +95,6 @@ impl MainWindow {
     /// Direct messages closed this session that are still closed, the
     /// latest first (#1736).
     fn reopenable(&self, cx: &Context<Self>) -> Vec<(SharedString, SharedString)> {
-        if self.recently_closed.is_empty() {
-            return Vec::new();
-        }
         let model = self.sidebar.read(cx).model();
         let open: std::collections::HashSet<&SharedString> =
             model.rows().filter_map(|row| row.person.as_ref()).collect();
@@ -124,8 +121,7 @@ impl MainWindow {
             let name = row.own_name().clone();
             self.recently_closed.push((user.clone(), name));
         }
-        let extra = self.recently_closed.len().saturating_sub(CLOSED_KEPT);
-        self.recently_closed.drain(..extra);
+        crate::settings::keep_newest(&mut self.recently_closed, CLOSED_KEPT);
     }
 
     /// The copy of a message just sent, for "Send here and to…" (#1737):
@@ -160,7 +156,7 @@ impl MainWindow {
         let Some(live) = &self.live else {
             return;
         };
-        if self.connection == ConnectionState::Offline || live.is_offline() {
+        if self.connection.is_offline() || live.is_offline() {
             self.push_error(crate::t!("switcher-send-offline").to_string(), cx);
             return;
         }
@@ -243,7 +239,7 @@ impl MainWindow {
         match pick {
             Pick::Forward(post) => self.ask_forward(post, channel, None, window, cx),
             Pick::MoveThread { post, .. } => self.ask_move_thread(post, channel, window, cx),
-            Pick::MoveMine { post, .. } => self.move_mine(post, channel, cx),
+            Pick::MoveMine { post, .. } => self.repost_mine(post, channel, None, cx),
             Pick::MoveDraft(from) => self.move_draft(from, channel, window, cx),
             Pick::AddTo(user) => self.add_to_channel(&user, &channel, cx),
             Pick::AlsoSend(from) => {
@@ -269,6 +265,9 @@ impl MainWindow {
         channel: &SharedString,
         cx: &mut Context<Self>,
     ) {
+        if self.refused_offline("add members", cx) {
+            return;
+        }
         self.send(matty_sync::Request::AddMembers {
             channel_id: channel.to_string(),
             user_ids: vec![user.user_id.to_string()],
@@ -277,12 +276,10 @@ impl MainWindow {
             .sidebar
             .read(cx)
             .model()
-            .rows()
-            .find(|row| &row.id == channel)
-            .map(|row| row.name.clone())
-            .unwrap_or_else(|| "the channel".into());
+            .row(channel)
+            .map_or_else(|| "the channel".into(), |row| row.name.clone());
         self.show_notice(
-            format!("add-to.{}.{channel}", user.user_id),
+            "add-to-channel",
             crate::ui::toast::Notice::new(format!("Added {} to #{name}", user.display_name))
                 .timeout(std::time::Duration::from_secs(4)),
             cx,

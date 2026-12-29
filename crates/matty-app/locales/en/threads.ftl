@@ -1,6 +1,7 @@
 ## Threads view (threads.rs)
 
 threads-title = Threads
+threads-resize = Resize thread list
 threads-filter = Show
 threads-filter-all = All
 threads-unread-count = { $count ->
@@ -41,6 +42,8 @@ threads-unfollow-quiet = Unfollow them
 threads-unfollowed-undo = Undo
 threads-more-failed = Couldn't load more threads.
 threads-retry = Retry
+threads-loading = Loading threads
+threads-loading-text = Loading threads…
 threads-loading-more = Loading more threads
 threads-loading-more-text = Loading more threads…
 threads-in-channel = in { $channel }

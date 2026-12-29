@@ -23,10 +23,7 @@ fn one_row_is_selected_and_panels_never_select_one(cx: &mut gpui_kit::TestAppCon
     // Mentions is a panel: from Threads it goes back to the channel, which
     // alone is selected again. (The Threads header has no room for the
     // button; its shortcut does the same.)
-    cx.update(|window, cx| {
-        window.dispatch_action(Box::new(matty_app::actions::RecentMentions), cx)
-    });
-    cx.run_until_parked();
+    cx.dispatch_action(matty_app::actions::RecentMentions);
     assert_eq!(cx.open_rows(), ["general"]);
 
     // The header button toggles the panel and still selects no row.
@@ -142,8 +139,7 @@ fn a_middle_click_pops_a_thread_out(cx: &mut gpui_kit::TestAppContext) {
         center = find(&mut cx);
     }
     let center = center.unwrap_or_else(|| panic!("{:?}", cx.labels()));
-    let closes =
-        |cx: &mut VisualTestContext| cx.labels().iter().filter(|label| *label == "Close").count();
+    let closes = |cx: &mut VisualTestContext| cx.all("Close").len();
     let panes = closes(&mut cx);
     cx.simulate_mouse_move(center, None, Modifiers::none());
     cx.simulate_mouse_up(center, MouseButton::Middle, Modifiers::none());
@@ -188,10 +184,9 @@ fn close_read_conversations_keeps_the_unread_ones(cx: &mut gpui_kit::TestAppCont
 /// line at the end of the channel names the same place.
 #[gpui_kit::test]
 fn next_unread_finishes_this_team_first(cx: &mut gpui_kit::TestAppContext) {
-    let mut cx = common::main_window(cx, "1");
+    let (_, mut cx) = common::active_view(cx, "1");
     let cx = &mut cx;
     cx.simulate_resize(gpui_kit::size(gpui_kit::px(1400.), gpui_kit::px(900.)));
-    cx.update(|window, _| window.activate_window());
     // Threads stays unread (opening it reads nothing), and still the walk
     // moves on to Design Guild after it.
     for place in [
@@ -219,11 +214,9 @@ fn next_unread_finishes_this_team_first(cx: &mut gpui_kit::TestAppContext) {
 /// After Next unread is clicked, a space is text and not another press.
 #[gpui_kit::test]
 fn typing_after_next_unread_goes_to_the_message_box(cx: &mut gpui_kit::TestAppContext) {
-    let mut cx = common::main_window(cx, "1");
+    let (_, mut cx) = common::active_view(cx, "1");
     let cx = &mut cx;
     cx.simulate_resize(gpui_kit::size(gpui_kit::px(1400.), gpui_kit::px(900.)));
-    cx.update(|window, _| window.activate_window());
-    cx.run_until_parked();
     cx.click_starting("Next unread: town-square");
     assert_eq!(cx.open_rows(), ["town-square"]);
     cx.press("h i space t");
@@ -236,7 +229,6 @@ fn typing_after_next_unread_goes_to_the_message_box(cx: &mut gpui_kit::TestAppCo
 fn recent_mentions_is_not_a_backlog(cx: &mut gpui_kit::TestAppContext) {
     let mut cx = common::main_window(cx, "1");
     let cx = &mut cx;
-    cx.run_until_parked();
     cx.click_starting("Recent mentions");
     let tabs = |cx: &mut VisualTestContext| {
         cx.labels()

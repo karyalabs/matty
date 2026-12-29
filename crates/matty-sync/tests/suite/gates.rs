@@ -4,9 +4,10 @@
 use std::time::Duration;
 
 use crate::common::{
-    ME, asked, connect, connected, made, next, on, requested, server_with_config, spawned, until,
-    wait_for,
+    ME, asked, connected, made, next, on, requested, server_with_config, spawned, spawned_over,
+    until, wait_for,
 };
+use matty_store::Store;
 use matty_sync::{ChangeSet, Command};
 use serde_json::json;
 
@@ -14,12 +15,7 @@ use serde_json::json;
 async fn custom_emoji_are_not_listed_when_the_server_has_them_off() {
     let server = server_with_config(json!({"EnableCustomEmoji": "false"})).await;
     let (_sync, _changes) = connected(&server).await;
-    assert!(
-        !requested(&server)
-            .await
-            .iter()
-            .any(|p| p == "/api/v4/emoji")
-    );
+    assert!(!asked(&server, "/api/v4/emoji").await);
 }
 
 #[tokio::test(flavor = "multi_thread")]
@@ -27,12 +23,7 @@ async fn custom_emoji_are_listed_when_the_server_has_them_on() {
     let server = server_with_config(json!({"EnableCustomEmoji": "true"})).await;
     // The list comes before the load reports it is done.
     let (_sync, _changes) = connected(&server).await;
-    assert!(
-        requested(&server)
-            .await
-            .iter()
-            .any(|p| p == "/api/v4/emoji")
-    );
+    assert!(asked(&server, "/api/v4/emoji").await);
 }
 
 fn save_draft() -> Command {
@@ -115,23 +106,9 @@ async fn typing_wins_over_a_draft_from_a_faster_clock() {
     sync.send(save_draft());
     let mut last = None;
     for _ in 0..2 {
-        last = Some(
-            next(&changes, |c| {
-                matches!(
-                    c,
-                    ChangeSet::Draft {
-                        saved_here: true,
-                        ..
-                    }
-                )
-            })
-            .await,
-        );
+        last = wait_for!(changes, ChangeSet::Draft { saved_here: true, draft, .. } => draft);
     }
-    let Some(ChangeSet::Draft { draft, .. }) = last else {
-        unreachable!()
-    };
-    assert_eq!(draft.unwrap().message, "half a thought");
+    assert_eq!(last.unwrap().message, "half a thought");
 }
 
 /// A draft with files survives a relaunch: the next run publishes it from
@@ -141,13 +118,8 @@ async fn a_saved_draft_and_its_files_come_back_after_a_relaunch() {
     let dir = tempfile::tempdir().unwrap();
     let on_disk = dir.path().join("account.sqlite");
     let server = server_with_config(json!({"AllowSyncedDrafts": "false"})).await;
-    let connect = |sync: &matty_sync::SyncHandle| {
-        sync.send(connect(&server));
-    };
     {
-        let sync = matty_sync::spawn(matty_store::Store::open(&on_disk).unwrap()).unwrap();
-        let changes = sync.subscribe();
-        connect(&sync);
+        let (sync, changes) = spawned_over(Store::open(&on_disk).unwrap(), &server);
         sync.send(Command::SaveDraft {
             channel_id: "c1".into(),
             root_id: String::new(),
@@ -158,9 +130,7 @@ async fn a_saved_draft_and_its_files_come_back_after_a_relaunch() {
         drop(sync);
         tokio::time::sleep(Duration::from_millis(300)).await;
     }
-    let sync = matty_sync::spawn(matty_store::Store::open(&on_disk).unwrap()).unwrap();
-    let changes = sync.subscribe();
-    connect(&sync);
+    let (sync, changes) = spawned_over(Store::open(&on_disk).unwrap(), &server);
     let draft = wait_for!(changes, ChangeSet::Draft { draft, .. } => draft);
     let draft = draft.unwrap();
     assert_eq!(draft.message, "half a thought");
@@ -173,14 +143,7 @@ async fn a_saved_draft_and_its_files_come_back_after_a_relaunch() {
         message: String::new(),
         file_ids: Vec::new(),
     });
-    let ChangeSet::Draft { draft, .. } = next(&changes, |c| {
-        matches!(c, ChangeSet::Draft { draft: None, .. })
-    })
-    .await
-    else {
-        unreachable!()
-    };
-    assert!(draft.is_none());
+    wait_for!(changes, ChangeSet::Draft { draft: None, .. });
 }
 
 /// A Professional license, laid over the unlicensed fixture.

@@ -21,7 +21,9 @@ use jiff::civil::Weekday;
 use jiff::tz::TimeZone;
 use jiff::{Timestamp, Zoned};
 use matty_api::models::ScheduledPost;
+use matty_model::scheduled::NotPosted;
 
+use crate::channel::outgoing::{hint, hint_link};
 use crate::fields::TextEntity as _;
 use crate::priority::{Choice, Features};
 use crate::settings::ClockFormat;
@@ -99,20 +101,15 @@ pub fn presets(now: &Zoned, clock: ClockFormat) -> Vec<Preset> {
     let now_ms = now.timestamp().as_millisecond();
     const FIVE_MINUTES: i64 = 5 * 60 * 1000;
     let hour = (now_ms + 60 * 60 * 1000 + FIVE_MINUTES - 1) / FIVE_MINUTES * FIVE_MINUTES;
-    if let Some((day, _, time)) = when(hour, now, clock) {
-        presets.push(Preset {
-            id: "hour",
-            label: if day == "today" {
-                t!("schedule-preset-hour", time = time)
-            } else {
-                t!(
-                    "schedule-preset-hour",
-                    time = when_label(hour, now, clock).to_string()
-                )
-            },
-            at: hour,
-        });
-    }
+    let time = match when(hour, now, clock) {
+        Some(("today", _, time)) => time,
+        _ => when_label(hour, now, clock).to_string(),
+    };
+    presets.push(Preset {
+        id: "hour",
+        label: t!("schedule-preset-hour", time = time),
+        at: hour,
+    });
     for (id, minutes) in [("today-13", 13 * 60), ("today-17", 17 * 60)] {
         // An hour from now may already say it.
         if let Some(at) = at(today, minutes)
@@ -192,13 +189,14 @@ pub(crate) fn when(
     } else if Some(at.date()) == today.tomorrow().ok() {
         ("tomorrow", String::new())
     } else {
-        ("other", clock::long_date(at.date(), true, false))
+        let other_year = at.year() != now.year();
+        ("other", clock::long_date(at.date(), true, other_year))
     };
     Some((day, date, time))
 }
 
 /// How a scheduled time reads: "Today at 14:30", "Tomorrow at 09:00" or
-/// "Friday, November 6 at 14:30".
+/// "Friday, November 6 at 14:30", with the year when it is another one.
 pub fn when_label(at_ms: i64, now: &Zoned, clock: ClockFormat) -> SharedString {
     when(at_ms, now, clock)
         .map(|(day, date, time)| t!("schedule-when", day = day, date = date, time = time))
@@ -210,6 +208,14 @@ pub fn when_label(at_ms: i64, now: &Zoned, clock: ClockFormat) -> SharedString {
 pub fn reminder_label(at_ms: i64, now: &Zoned, clock: ClockFormat) -> SharedString {
     when(at_ms, now, clock)
         .map(|(day, date, time)| t!("notice-reminder-at", day = day, date = date, time = time))
+        .unwrap_or_default()
+}
+
+/// The notice after scheduling a message: "Message scheduled for tomorrow
+/// at 09:00".
+pub fn scheduled_label(at_ms: i64, now: &Zoned, clock: ClockFormat) -> SharedString {
+    when(at_ms, now, clock)
+        .map(|(day, date, time)| t!("notice-scheduled-at", day = day, date = date, time = time))
         .unwrap_or_default()
 }
 
@@ -293,7 +299,6 @@ pub fn composer_button(
     let theme = UiTheme::read(cx);
     Some(
         style::tipped(
-            id!("{id}.tip"),
             t!("schedule-message"),
             ghost_icon(id, t!("schedule-message"))
                 .disabled(!enabled)
@@ -335,29 +340,15 @@ pub fn composer_hint(
     };
     let theme = UiTheme::read(cx);
     Some(
-        style::row(theme, 1.5)
-            .pb(theme.space(1.5))
-            .muted(theme)
-            .child(muted_icon(
-                LucideIcon::CalendarClock,
-                metrics::ICON_TINY,
-                theme,
-            ))
-            .child(text)
+        hint(LucideIcon::CalendarClock, text, theme)
             .child(
-                div()
-                    .id(id)
-                    .text_color(theme.colors.link())
-                    .cursor_pointer()
-                    .hover(|link| link.underline())
-                    .child(t!("scheduled-see-all"))
+                hint_link(id, t!("scheduled-see-all"), theme)
                     .on_click(move |_, window, cx| on_see_all(window, cx)),
             )
             .into_any_element(),
     )
 }
 
-/// What the schedule dialog decided.
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub enum ScheduleDialogEvent {
     /// Schedule for `at` (ms since the epoch), with the message changed to
@@ -398,6 +389,8 @@ pub struct ScheduleDialog {
     when: Entity<crate::ui::date_time_picker::DateTimeState>,
     /// The message, when editing a scheduled one.
     message: Option<Entity<TextareaState>>,
+    /// The message edited has files, so its text may be empty.
+    has_files: bool,
     /// Picks a reminder's time instead (#1021).
     reminder: bool,
     /// "Repeat": once, or weekly for a few weeks (#1784); only where a
@@ -410,7 +403,7 @@ impl EventEmitter<ScheduleDialogEvent> for ScheduleDialog {}
 
 impl ScheduleDialog {
     pub fn new(_window: &mut Window, cx: &mut Context<Self>) -> Self {
-        let when = crate::when::state(cx);
+        let when = cx.new(crate::ui::date_time_picker::DateTimeState::new);
         Self {
             handle: DialogHandle::new(false),
             _subscriptions: vec![cx.subscribe(
@@ -419,6 +412,7 @@ impl ScheduleDialog {
             )],
             when,
             message: None,
+            has_files: false,
             reminder: false,
             repeat: None,
         }
@@ -445,6 +439,10 @@ impl ScheduleDialog {
             state
         }));
         self
+    }
+
+    pub fn is_open(&self) -> bool {
+        self.handle.is_open()
     }
 
     /// The weeks "Repeat" asks for; 1 without it or while editing.
@@ -485,6 +483,7 @@ impl ScheduleDialog {
                 repeat.set_value(Some("1".into()), window, cx)
             });
         }
+        self.has_files = false;
         self.message = message.map(|text| {
             cx.new(|cx| {
                 TextareaState::new(window, cx)
@@ -509,7 +508,7 @@ impl ScheduleDialog {
             .message
             .as_ref()
             .map(|state| SharedString::from(state.typed(cx)));
-        if message.as_ref().is_some_and(|text| text.is_empty()) {
+        if message.as_ref().is_some_and(|text| text.is_empty()) && !self.has_files {
             return;
         }
         self.handle.close(window, cx);
@@ -613,16 +612,16 @@ enum Confirm {
 
 /// Why the server could not post it, in the web app's words.
 fn failure(code: &str) -> SharedString {
-    match code {
-        "channel_archived" => t!("scheduled-error-archived"),
-        "channel_not_found" => t!("scheduled-error-removed"),
-        "user_missing" | "user_deleted" => t!("scheduled-error-user-deleted"),
-        "no_channel_permission" => t!("scheduled-error-permission"),
-        "no_channel_member" => t!("scheduled-error-not-member"),
-        "thread_deleted" => t!("scheduled-error-thread-deleted"),
-        "unable_to_send" => t!("scheduled-error-unable"),
-        "invalid_post" => t!("scheduled-error-invalid"),
-        _ => t!("scheduled-failed"),
+    match NotPosted::of(code).unwrap_or(NotPosted::Unknown) {
+        NotPosted::ChannelArchived => t!("scheduled-error-archived"),
+        NotPosted::ChannelRemoved => t!("scheduled-error-removed"),
+        NotPosted::UserDeleted => t!("scheduled-error-user-deleted"),
+        NotPosted::NoPermission => t!("scheduled-error-permission"),
+        NotPosted::NotMember => t!("scheduled-error-not-member"),
+        NotPosted::ThreadDeleted => t!("scheduled-error-thread-deleted"),
+        NotPosted::UnableToSend => t!("scheduled-error-unable"),
+        NotPosted::Invalid => t!("scheduled-error-invalid"),
+        NotPosted::Unknown => t!("scheduled-failed"),
     }
 }
 
@@ -689,8 +688,10 @@ impl ScheduledView {
         self.editing = Some(post.clone());
         let message = post.message.clone();
         let at = post.scheduled_at;
+        let has_files = !post.file_ids.is_empty();
         self.dialog.update(cx, |dialog, cx| {
-            dialog.open(Some(at), Some(message), window, cx)
+            dialog.open(Some(at), Some(message), window, cx);
+            dialog.has_files = has_files;
         });
     }
 
@@ -809,7 +810,6 @@ impl ScheduledView {
         let options = row.clone();
         let label = t!("scheduled-options");
         let menu = style::tipped(
-            id!("scheduled.{index}.options.tip"),
             label.clone(),
             ghost_icon(id!("scheduled.{index}.options"), label)
                 .child(muted_icon(LucideIcon::Ellipsis, metrics::ICON, &theme))
@@ -826,16 +826,11 @@ impl ScheduledView {
             } // i18n-ignore: separator
             details.push_str(&t!("scheduled-files", count = row.post.file_ids.len()));
         }
-        let preview = self
-            .previews
-            .get(index)
-            .map(SharedString::as_ref)
-            .unwrap_or("");
         crate::drafts::MessageRow {
             destination: &row.place,
             direct: row.direct,
             thread: !row.post.root_id.is_empty(),
-            preview,
+            preview: &self.previews[index],
             when: if failed {
                 failure(&row.post.error_code)
             } else {
@@ -1054,6 +1049,10 @@ mod tests {
             "Monday, November 9 at 09:00"
         );
         assert_eq!(
+            when_label(at("2024-11-06T14:30:00+00:00[UTC]"), &now, clock),
+            "Wednesday, November 6, 2024 at 14:30"
+        );
+        assert_eq!(
             send_label(at("2026-11-05T09:00:00+00:00[UTC]"), &now, clock),
             "Send tomorrow at 09:00"
         );
@@ -1061,5 +1060,38 @@ mod tests {
             send_label(at("2026-11-09T09:00:00+00:00[UTC]"), &now, clock),
             "Send on Monday, November 9 at 09:00"
         );
+        assert_eq!(
+            scheduled_label(at("2026-11-09T09:00:00+00:00[UTC]"), &now, clock),
+            "Message scheduled for Monday, November 9 at 09:00"
+        );
+    }
+
+    /// A scheduled message with only files, from another app, still moves to
+    /// another time.
+    #[gpui_kit::test]
+    fn a_scheduled_message_with_only_files_can_be_moved(cx: &mut gpui_kit::TestAppContext) {
+        cx.update(crate::init_for_tests);
+        let (view, cx) = cx.add_window_view(ScheduledView::new);
+        let saved = cx.update(|_, cx| {
+            crate::surface::heard(&view, cx, |event: &ScheduledEvent| match event {
+                ScheduledEvent::Save(post) => Some(post.file_ids.clone()),
+                _ => None,
+            })
+        });
+        for (files, expected) in [(vec![], 0), (vec!["f1".to_string()], 1)] {
+            let post = ScheduledPost {
+                id: "s1".into(),
+                scheduled_at: 4_000_000_000_000,
+                file_ids: files,
+                ..Default::default()
+            };
+            view.update_in(cx, |view, window, cx| {
+                view.edit(&post, window, cx);
+                view.dialog
+                    .update(cx, |dialog, cx| dialog.confirm(window, cx));
+            });
+            cx.run_until_parked();
+            assert_eq!(saved.borrow().len(), expected);
+        }
     }
 }

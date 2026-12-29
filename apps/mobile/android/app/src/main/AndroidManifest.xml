@@ -1,9 +1,12 @@
 <manifest xmlns:android="http://schemas.android.com/apk/res/android">
     <uses-permission android:name="android.permission.INTERNET"/>
+    <uses-permission android:name="android.permission.USE_BIOMETRIC"/>
+    <uses-permission android:name="android.permission.POST_NOTIFICATIONS"/>
     <application
         android:label="Matty"
         android:name="${applicationName}"
-        android:icon="@mipmap/ic_launcher">
+        android:icon="@mipmap/ic_launcher"
+        android:allowBackup="false">
         <activity
             android:name=".MainActivity"
             android:exported="true"
@@ -25,7 +28,81 @@
                 <action android:name="android.intent.action.MAIN"/>
                 <category android:name="android.intent.category.LAUNCHER"/>
             </intent-filter>
+            <!-- Links to messages, channels, people and invites. Never all of
+                 mattermost://, whose /login/desktop brings a sign-in back. -->
+            <intent-filter>
+                <action android:name="android.intent.action.VIEW"/>
+                <category android:name="android.intent.category.DEFAULT"/>
+                <category android:name="android.intent.category.BROWSABLE"/>
+                <data android:scheme="matty"/>
+            </intent-filter>
+            <intent-filter>
+                <action android:name="android.intent.action.VIEW"/>
+                <category android:name="android.intent.category.DEFAULT"/>
+                <category android:name="android.intent.category.BROWSABLE"/>
+                <data android:scheme="mattermost"/>
+                <data android:host="*"/>
+                <data android:pathPattern="/.*/pl/.*"/>
+                <data android:pathPattern="/.*/channels/.*"/>
+                <data android:pathPattern="/.*/messages/.*"/>
+                <data android:pathPattern="/signup_user_complete/.*"/>
+                <!-- The same on a server that is not at the top of its host. -->
+                <data android:pathPattern="/.*/.*/pl/.*"/>
+                <data android:pathPattern="/.*/.*/channels/.*"/>
+                <data android:pathPattern="/.*/.*/messages/.*"/>
+                <data android:pathPattern="/.*/signup_user_complete/.*"/>
+            </intent-filter>
         </activity>
+        <!-- Where a server's sign-in page ends, in browsers that do not hand
+             the address straight back (lib/sign_in.dart). -->
+        <activity
+            android:name="com.linusu.flutter_web_auth_2.CallbackActivity"
+            android:exported="true"
+            android:taskAffinity="">
+            <intent-filter>
+                <action android:name="android.intent.action.VIEW"/>
+                <category android:name="android.intent.category.DEFAULT"/>
+                <category android:name="android.intent.category.BROWSABLE"/>
+                <data android:scheme="mattermost"/>
+                <data android:host="*"/>
+                <data android:path="/login/desktop"/>
+                <data android:pathPattern="/.*/login/desktop"/>
+            </intent-filter>
+        </activity>
+        <!-- What other apps share. It goes on to MainActivity, as Android opens
+             whatever the share sheet names a second time, beside the first. -->
+        <activity
+            android:name=".ShareActivity"
+            android:exported="true"
+            android:excludeFromRecents="true"
+            android:label="Matty"
+            android:taskAffinity=""
+            android:theme="@android:style/Theme.NoDisplay">
+            <intent-filter>
+                <action android:name="android.intent.action.SEND"/>
+                <action android:name="android.intent.action.SEND_MULTIPLE"/>
+                <category android:name="android.intent.category.DEFAULT"/>
+                <data android:mimeType="*/*"/>
+            </intent-filter>
+        </activity>
+        <activity
+            android:name=".VideoActivity"
+            android:configChanges="orientation|keyboardHidden|keyboard|screenSize|smallestScreenSize|screenLayout|density|uiMode"
+            android:exported="false"
+            android:label="Video"
+            android:theme="@android:style/Theme.Black.NoTitleBar"/>
+        <!-- The buttons of a notification. -->
+        <receiver android:name=".NotificationAnswers" android:exported="false"/>
+        <!-- Lets another app read the one file the user opens in it. -->
+        <provider
+            android:name=".OpenedFiles"
+            android:authorities="${applicationId}.opened"
+            android:exported="false"
+            android:grantUriPermissions="true">
+            <meta-data
+                android:name="android.support.FILE_PROVIDER_PATHS"
+                android:resource="@xml/opened_files"/>
+        </provider>
         <!-- Don't delete the meta-data below.
              This is used by the Flutter tool to generate GeneratedPluginRegistrant.java -->
         <meta-data

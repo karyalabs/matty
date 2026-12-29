@@ -1,0 +1,129 @@
+#!/usr/bin/env python3
+"""Places every artboard on the pages of the design system document.
+
+    scripts/design-doc/canvas CANVAS_JSON [--design OUT] [--sent FOLDER] [--commit SHA]
+
+CANVAS_JSON is a fresh copy of the document's project/canvas.json, changed in
+place. --design places the artboards that `build` wrote to OUT, on the first
+pages. The desktop screens come from desktop.screens, a page for each section.
+The phone screens come from phone/phone.screens, where a name starts with its
+page: "you-servers" is on PhoneYou. The pages are those of phone.json, and those
+that one "holds": small sections share a page, since a canvas has 40 at most.
+With --design and --sent, exported.json next to CANVAS_JSON gets the hash of
+every artboard in OUT and in FOLDER, what `settle.js` or `phone/artboard` wrote.
+A live artboard with another hash was edited by hand. --commit notes there which
+Matty the whole document "matches". Everything else in the canvas, such as notes
+someone added, is kept.
+docs/design-doc.md says how to send the result.
+"""
+import argparse
+import hashlib
+import json
+import re
+from importlib.machinery import SourceFileLoader
+from importlib.util import module_from_spec, spec_from_loader
+from pathlib import Path
+
+HERE = Path(__file__).resolve().parent
+GAP, ROW_GAP = 80, 120
+MOST_PAGES, MOST_FILES = 40, 512  # what a canvas can hold
+
+loader = SourceFileLoader("capture", str(HERE / "capture"))
+capture = module_from_spec(spec_from_loader("capture", loader))
+loader.exec_module(capture)
+
+
+def rows(page, artboards, columns):
+    """Boards of one page: (file, title, width, height), laid out in rows."""
+    boards, y = {}, 0
+    for start in range(0, len(artboards), columns):
+        row, x = artboards[start : start + columns], 0
+        for file, title, width, height in row:
+            boards[file] = {"x": x, "y": y, "w": width, "h": height, "title": title, "page": page}
+            x += width + GAP
+        y += max(height for *_, height in row) + ROW_GAP
+    return boards
+
+
+def phone_screens(pages):
+    """Every phone artboard, in order: its page, file and title."""
+    slugs = {re.sub(r"(?<!^)(?=[A-Z])", "-", page.removeprefix("Phone")).lower(): page for page in pages}
+    for line in (HERE / "phone/phone.screens").read_text().splitlines():
+        if not line.strip() or line.startswith("#"):
+            continue
+        name, title, _, _, *keys = (part.strip() for part in line.split("|"))
+        page = max((slug for slug in slugs if name.startswith(slug + "-")), key=len, default=None)
+        if not page:
+            raise SystemExit(f"phone.screens: no page for {name}")
+        yield slugs[page], f"phone-{name}.dc.html", title
+        if "keyboard" in keys:
+            yield slugs[page], f"phone-{name}-keyboard.dc.html", f"{title}, keyboard open"
+
+
+def size(screen):
+    """A screen's size: that of the window its steps open, if they open one."""
+    opened = re.search(r"o:(\d+)x(\d+)", screen["steps"])
+    return tuple(map(int, opened.groups())) if opened else (screen["width"], screen["height"])
+
+
+def main():
+    parser = argparse.ArgumentParser(description=__doc__, formatter_class=argparse.RawTextHelpFormatter)
+    parser.add_argument("canvas", type=Path)
+    parser.add_argument("--design", type=Path)
+    parser.add_argument("--sent", type=Path)
+    parser.add_argument("--commit")
+    options = parser.parse_args()
+    canvas = json.loads(options.canvas.read_text())
+    desktop, phone = capture.screens(), json.loads((HERE / "phone.json").read_text())
+    design = json.loads((options.design / "design.json").read_text()) if options.design else {"pages": {}, "boards": []}
+    held = {name: s["name"] for s in phone for name in s.get("holds", [])}
+    pages = [{"id": page, "name": name} for page, name in design["pages"].items()]
+    if not options.design:
+        pages = [page for page in canvas["pages"] if any(b["page"] == page["id"] for f, b in canvas["boards"].items() if f.startswith("design-"))]
+    pages += [{"id": s["name"], "name": f"Desktop: {s['title']}"} for s in desktop]
+    pages += [{"id": s["name"], "name": f"Phone: {s['title']}"} for s in phone]
+    ours = {page["id"] for page in pages} | set(held)
+    canvas["pages"] = pages + [page for page in canvas["pages"] if page["id"] not in ours]
+    placed = {}
+    for page in design["pages"]:
+        artboards = [(b["file"], b["title"], b["width"], b["height"]) for b in design["boards"] if b["page"] == page]
+        placed.update(rows(page, artboards, 5))
+    for section in desktop:
+        artboards = [
+            (f"desktop-{screen['id']}.dc.html", screen["title"], *size(screen))
+            for screen in section["screens"]
+        ]
+        placed.update(rows(section["name"], artboards, 4))
+    listed = list(phone_screens([*(section["name"] for section in phone), *held]))
+    for section in phone:
+        here = [section["name"], *section.get("holds", [])]
+        artboards = [(file, title, 402, 874) for name in here for page, file, title in listed if page == name]
+        placed.update(rows(section["name"], artboards, 8))
+    old = canvas["boards"]
+    replaced = ("desktop-", "phone-", *["design-"] * bool(options.design))
+    # A board keeps what the canvas knows of it besides its place, such as guides.
+    boards = {file: {**old.get(file, {}), **board} for file, board in placed.items()}
+    boards.update({file: board for file, board in old.items() if not file.startswith(replaced)})
+    canvas["boards"] = boards
+    canvas["order"] = [file for file in canvas["order"] if file in boards]
+    canvas["order"] += [file for file in boards if file not in canvas["order"]]
+    options.canvas.write_text(json.dumps(canvas, indent=1, ensure_ascii=False) + "\n")
+    if options.sent or options.design:
+        exported = options.canvas.with_name("exported.json")
+        hashes = json.loads(exported.read_text()) if exported.exists() else {}
+        folders = [folder for folder in (options.sent, options.design) if folder]
+        for file in (file for folder in folders for file in folder.glob("*.dc.html")):
+            hashes[file.name] = hashlib.sha256(file.read_bytes()).hexdigest()
+        hashes = {file: hashes[file] for file in sorted(hashes) if file in boards or file == "matches"}
+        if options.commit:
+            hashes["matches"] = options.commit
+        exported.write_text(json.dumps(hashes, indent=1) + "\n")
+    print(f"{len(boards)} artboards on {len(canvas['pages'])} pages")
+    if len(canvas["pages"]) > MOST_PAGES:
+        raise SystemExit(f"A canvas has {MOST_PAGES} pages at most: let a page of phone.json hold another.")
+    if len(boards) > MOST_FILES - 45:  # the rest is the index, the tokens, the fonts and the pictures
+        raise SystemExit(f"A canvas has {MOST_FILES} files at most, pictures and fonts included.")
+
+
+if __name__ == "__main__":
+    main()

@@ -1,9 +1,6 @@
 //! The main window frame from PLAN §4.1 and DESIGN.md §4: a title bar that
-//! holds navigation and the quick switcher, then the team rail, sidebar,
-//! channel view and right pane. In M0 the rail and right pane stay hidden
-//! (the rail appears with a second team, the right pane with threads and
-//! search), the sidebar shows its loading rows and the channel view shows an
-//! empty state until sync lands.
+//! holds navigation and the quick switcher, then the sidebar, channel view
+//! and right pane.
 
 use gpui_icons::LucideIcon;
 use gpui_kit::base::{ElementExt as _, v_flex};
@@ -54,10 +51,12 @@ use crate::hidden_users::HiddenUsers;
 use crate::integrations::IntegrationsView;
 use crate::interactive_dialog::InteractiveDialogView;
 use crate::later::Later as _;
-use crate::links::JoinOffer;
-use crate::live::{AccessTokens, Arrival, ChannelUpdate, Live, RefusedIn, ResetStatus, Update};
+use crate::links::{JoinOffer, LinkedPost};
+use crate::live::{
+    AccessTokens, Arrival, ChannelUpdate, CheckFailure, Live, RefusedIn, ResetStatus, Update,
+};
 use crate::login::{
-    Answered, LoginEvent, LoginModel, LoginStep, LoginView, SignInFailure, SignInMethods,
+    Answered, ErrorAt, LoginEvent, LoginModel, LoginStep, LoginView, SignInFailure, SignInMethods,
     SsoProvider,
 };
 use crate::memos::{Memo, MemoDialog};
@@ -69,10 +68,11 @@ use crate::people_lists::{DndAllowed, OnlineWatch, Vips};
 use crate::priority::Features;
 use crate::profile::{FindMessages, UserProfile};
 use crate::profile_editor::ProfileEditor;
-use crate::right_pane::{RightPaneContent, RightPaneEvent, RightPaneView, SearchModel};
+use crate::right_pane::{ListedPost, RightPaneContent, RightPaneEvent, RightPaneView, SearchModel};
 use crate::saved_done::SavedDone;
 use crate::saved_replies::SavedReplies;
 use crate::scheduled::Scheduled;
+use crate::secrets::{Saved, Session};
 use crate::security::SecurityView;
 use crate::self_note::{SelfNote, SelfNoteEvent};
 use crate::server_links::PendingPage;
@@ -123,7 +123,7 @@ use crate::{
 };
 use jiff::{Span, Timestamp};
 use layout::Layout;
-use matty_api::models::{Group, Preference};
+use matty_api::models::{Group, Preference, User};
 use matty_notify::{AppState, Badge, KeywordList, Notification, Persistent, Why};
 use matty_sync::{
     ChangeSet, Command, CommandError, DownloadState, GroupChange, LinkAnswer, LinkQuery, Request,
@@ -131,7 +131,7 @@ use matty_sync::{
 use web_time::Instant;
 
 /// Channel info loads the member list as it opens up to this many members.
-const MEMBERS_AT_OPEN: usize = 200;
+pub(crate) const MEMBERS_AT_OPEN: usize = 200;
 
 /// The longest a switch keeps the previous channel on screen while sync
 /// sends the new one's posts ([`PendingOpen`]), before it shows the new
@@ -173,6 +173,9 @@ const LOG_LEVELS: [(LogLevel, &str, &str); 5] = [
 pub enum ConnectionState {
     #[default]
     Online,
+    /// A proxy in front of the server wants its authentication secret, or a
+    /// newer one than Matty has.
+    NeedsSecret,
     /// Trying again on its own; `attempt` counts from 1.
     Reconnecting { attempt: u32 },
     /// Gave up until asked; cached content stays usable.
@@ -180,13 +183,20 @@ pub enum ConnectionState {
     /// The server answers, but the account has not loaded from it; sync
     /// tries again on its own.
     LoadFailed,
+    /// The credential store has not handed out the session yet, perhaps
+    /// because it asks for its password first.
+    Locked,
     /// The web demo's sample workspace: no server, nothing leaves the page.
     Demo,
 }
 
-/// An announcement's words for the banner, with where its links are: the
-/// banner is one line in the server's colors, so it keeps Markdown's links
-/// and drops the rest of the markup.
+impl ConnectionState {
+    /// Whether what needs the server is refused, not tried.
+    pub(crate) fn is_offline(&self) -> bool {
+        matches!(self, Self::Offline | Self::Locked | Self::NeedsSecret)
+    }
+}
+
 /// The main window's toasts, for an Undo offered from code that has no
 /// window of its own, such as a menu row (#2145).
 struct UndoToasts(WeakEntity<ToastState>);
@@ -213,7 +223,6 @@ pub(crate) fn offer_undo(
         return;
     };
     toasts.update(cx, |toasts, cx| {
-        toasts.dismiss(&SharedString::from(id), cx);
         toasts.push(
             id,
             Notice::new(text)
@@ -224,6 +233,22 @@ pub(crate) fn offer_undo(
     });
 }
 
+/// Says `text` in the main window: something failed that was asked for by
+/// code with no window of its own.
+#[cfg(not(any(target_family = "wasm", target_os = "ios")))]
+pub(crate) fn say_error(text: SharedString, cx: &mut App) {
+    let toasts = cx.try_global::<UndoToasts>();
+    if let Some(toasts) = toasts.and_then(|toasts| toasts.0.upgrade()) {
+        toasts.update(cx, |toasts, cx| {
+            let notice = Notice::new(text.clone()).timeout(Duration::from_secs(8));
+            toasts.push(format!("error.{text}"), notice, cx);
+        });
+    }
+}
+
+/// An announcement's words for the banner, with where its links are: the
+/// banner is one line in the server's colors, so it keeps Markdown's links
+/// and drops the rest of the markup.
 pub(crate) fn announcement_text(text: &str) -> (String, Vec<(std::ops::Range<usize>, String)>) {
     static LINK: LazyLock<regex::Regex> = LazyLock::new(|| {
         regex::Regex::new(r"\[([^\]]+)\]\(([^)\s]+)\)|<?(https?://[^\s>]+[^\s>.,;:!?)])>?")
@@ -270,7 +295,9 @@ const BANNER_SHOWN_AT_LEAST: Duration = Duration::from_secs(1);
 fn banner_grace(state: &ConnectionState) -> Duration {
     match state {
         ConnectionState::Online | ConnectionState::Demo => Duration::ZERO,
-        ConnectionState::Offline => OFFLINE_GRACE,
+        ConnectionState::Offline | ConnectionState::Locked | ConnectionState::NeedsSecret => {
+            OFFLINE_GRACE
+        }
         ConnectionState::Reconnecting { .. } | ConnectionState::LoadFailed => RECONNECTING_GRACE,
     }
 }
@@ -293,6 +320,8 @@ fn banner_text(state: &ConnectionState) -> Option<(SharedString, bool)> {
             true,
         ),
         ConnectionState::LoadFailed => (t!("offline-load-failed"), true),
+        ConnectionState::Locked => (t!("offline-locked"), false),
+        ConnectionState::NeedsSecret => (t!("offline-needs-secret"), true),
         ConnectionState::Demo if cfg!(target_family = "wasm") => (
             "This is a demo workspace with sample data. Nothing you do here leaves your browser."
                 .into(),
@@ -312,13 +341,6 @@ fn host(url: &str) -> String {
     url.split_once("://")
         .map_or(url, |(_, rest)| rest)
         .to_string()
-}
-
-fn event_url(event: &LoginEvent) -> String {
-    match event {
-        LoginEvent::CheckServer(url) => url.clone(),
-        _ => String::new(),
-    }
 }
 
 /// How long the open channel waits after a post before it checks whether
@@ -386,10 +408,14 @@ mod background;
 #[cfg(not(target_family = "wasm"))]
 mod calls;
 pub(crate) use background::start_early;
+#[cfg(test)]
+mod dialog_focus_tests;
 mod drafts;
 mod font_menus;
 mod host;
 mod layout;
+#[cfg(test)]
+mod link_tests;
 mod open_items;
 mod other_servers;
 mod outbox;
@@ -404,10 +430,14 @@ mod redraw_tests;
 mod servers;
 pub(crate) mod settings_pages;
 mod settings_view;
+#[cfg(test)]
+mod sharing_tests;
 mod slash;
 pub(crate) mod sounds;
 mod split;
 mod sso;
+#[cfg(test)]
+mod state_tests;
 mod style_editor;
 mod style_library;
 mod style_preview;
@@ -420,8 +450,12 @@ mod terms;
 #[cfg(test)]
 mod thread_unread_tests;
 mod triage;
+#[cfg(test)]
+mod upload_tests;
+#[cfg(test)]
+mod urgent_words_tests;
 #[cfg(target_os = "windows")]
-mod window_geometry;
+pub(crate) mod window_geometry;
 
 /// The user's message on its way to another channel or thread (#1794,
 /// #1895), deleted once its copy is sent.
@@ -467,7 +501,7 @@ pub struct MainWindow {
     /// The title bar avatar and its menu: presence, status, sign out.
     account: Entity<AccountView>,
     focus: FocusHandle,
-    /// The channel the sidebar selected; the channel view follows it in M1.
+    /// The channel the sidebar selected; the channel view follows it.
     selected_channel: Option<SharedString>,
     /// The title the window last got, for the taskbar, the Window menu and
     /// window switchers.
@@ -499,6 +533,8 @@ pub struct MainWindow {
     highlight_keywords: Entity<InputState>,
     /// Preferences' field for a new muted word (#1493).
     muted_words: Entity<InputState>,
+    /// Preferences' field for a new urgent word (#2047).
+    urgent_words: Entity<InputState>,
     /// The field that adds an issue-key link rule (#1507).
     link_rules: Entity<InputState>,
     category_rules: Entity<InputState>,
@@ -509,6 +545,8 @@ pub struct MainWindow {
     /// Settings' "My meeting link" field (#1739).
     meeting_link: Entity<InputState>,
     issue_link: Entity<InputState>,
+    /// The two links above as last saved.
+    saved_links: [String; 2],
     /// The server takes `highlight_keys`: it is licensed (#192).
     highlight_keys: bool,
     /// Preferences' interface and code font menus (#706).
@@ -520,6 +558,8 @@ pub struct MainWindow {
     notify_props: Option<HashMap<String, String>>,
     /// The server was told this device's time zone this session (#1016).
     zone_checked: bool,
+    /// The shown server's account came from the server, not only the cache.
+    account_loaded: bool,
     /// A test notification was asked for this session.
     test_notification_sent: bool,
     /// Whether the user may choose collapsed reply threads, and whether
@@ -560,7 +600,10 @@ pub struct MainWindow {
     joining: Option<SharedString>,
     /// "Leave {team}?" from a team tab's menu, for the team in `leaving`.
     leave_team_dialog: DialogHandle,
-    leaving: Rc<RefCell<Option<(SharedString, SharedString)>>>,
+    /// The shown server's authentication secret, from the banner.
+    secret_dialog: DialogHandle,
+    secret_field: settings_view::NameField,
+    leaving: Option<(SharedString, SharedString)>,
     new_message: Entity<NewMessageView>,
     create_channel: Entity<CreateChannelView>,
     /// Name, rename and delete dialogs for sidebar categories (#208).
@@ -580,7 +623,7 @@ pub struct MainWindow {
     /// Where the user last was in each team they left, by its sidebar id,
     /// to go back there when they switch back (#89).
     team_places: HashMap<SharedString, SharedString>,
-    /// Holds threads, search results and the other right-pane views (M1).
+    /// Holds threads, search results and the other right-pane views.
     right_pane_open: bool,
     /// Threads opened in the right pane, newest first, as (channel, root),
     /// for Reopen closed thread (#1632).
@@ -668,6 +711,8 @@ pub struct MainWindow {
     /// The file whose public link this window asked for, to copy when it
     /// comes; another window's ask leaves the clipboard alone.
     asked_public_link: Option<SharedString>,
+    /// The panes waiting on a PDF this window fetches for its viewer.
+    pdf_waiters: Vec<crate::window_host::PdfWaiter>,
     /// Channels opened in order, for Back and Forward; `history_at` is the
     /// one shown now.
     history: Vec<SharedString>,
@@ -731,9 +776,6 @@ pub struct MainWindow {
     /// The open channel waiting for the user to reach its newest message
     /// before it is read (#1897).
     reading_down: Option<SharedString>,
-    /// The channel whose member list was asked for as a mention was
-    /// typed (#1853), so it is asked once.
-    members_asked: Option<SharedString>,
     /// The channel Alt+Shift+Up/Down last reached: while it is open,
     /// Escape reads it and moves on to the next unread (#223).
     triaging: Option<SharedString>,
@@ -745,8 +787,12 @@ pub struct MainWindow {
     triage_on_load: Option<Step>,
     /// The server the sign-in card checked, for its next step.
     login_server: Option<String>,
+    /// The authentication secret that server let Matty through with.
+    login_secret: Option<String>,
     /// The browser sign-in the card waits on (#75).
     sso: Option<sso::PendingSso>,
+    /// The sign-in the server is answering; dropping it cancels.
+    signing_in: Option<Task<()>>,
     /// Split view's second pane and which pane has focus (#222).
     split: split::Split,
     /// Guards the sidebar observer so hover/scroll notifies skip TalkedAt and next_unread.
@@ -755,10 +801,18 @@ pub struct MainWindow {
     picture_refresh: Option<Task<()>>,
     /// The link sync is finding, with the permalink's post (#85, #103).
     link_asked: Option<(LinkQuery, Option<SharedString>)>,
+    /// The people a group-message link named while sync looks for the
+    /// conversation by name; a new one opens with them when the server has
+    /// none (#2458).
+    group_link: Option<Vec<String>>,
     /// The team whose public channels `~` asked for (Browse's list).
     others_asked: Option<SharedString>,
     /// A link to a server being added, opened once signed in (#206).
     pending_page: Option<PendingPage>,
+    /// A link that came before the server's teams were known, as one
+    /// does at a cold launch, with `go_to_link`'s `external`: it opens
+    /// once they are, as it would have (#2458).
+    pending_link: Option<(String, bool)>,
     /// The web build's address named a channel at load or on Back: it
     /// opens once the server's teams are known.
     web_path: Option<String>,
@@ -791,9 +845,8 @@ pub struct MainWindow {
     /// "Close read conversations" asks first (#1560): these rows.
     close_read_dialog: DialogHandle,
     closing_read: Vec<SharedString>,
-    /// A saved message's note and done mark, to put back once Undo on
-    /// "Removed from saved" has it saved again (#1572).
-    resaving: Option<(String, Option<String>, bool)>,
+    /// Set by Undo on "Removed from saved" (#1572).
+    resaving: Option<Resaving>,
     /// Drafts the Drafts view deleted, for its Undo (#1570), until the
     /// toast goes.
     deleted_drafts: Vec<(DraftKey, crate::composer_draft::Kept)>,
@@ -806,7 +859,7 @@ pub struct MainWindow {
     reset_dialog: DialogHandle,
     reset_from: crate::sidebar::Presence,
     reset_quiet: bool,
-    burning: Rc<RefCell<Option<(SharedString, bool)>>>,
+    burning: Option<(SharedString, bool)>,
     /// "Move thread to …?", for the post and the channel the switcher
     /// picked, with that channel's name and whether access changes.
     move_thread_dialog: DialogHandle,
@@ -815,16 +868,27 @@ pub struct MainWindow {
     /// The server requires multi-factor authentication, which the user
     /// has not turned on yet (#1284).
     mfa_setup: bool,
-    moving: Rc<RefCell<Option<MoveThread>>>,
-    /// The user's own messages being moved (#1794): the copy's pending
-    /// id, the original, and where it went.
+    moving: Option<MoveThread>,
     /// Moves waiting for their copy to send: the copy's pending id, the
     /// original, its new channel, and the thread it went into (#1895).
     moving_mine: Vec<MovingMine>,
     link_join_offer: Option<JoinOffer>,
     /// A permalink's post to show once its channel, just joined, opens.
-    link_jump: Option<(SharedString, SharedString)>,
+    link_jump: Option<(SharedString, LinkedPost)>,
     sidebar_shown: bool,
+}
+
+/// Whether notifications quote what was written: never while the screen is
+/// shared.
+fn shows_text(cx: &App) -> bool {
+    settings::get(cx).notification_text && !user_notes::sharing(cx)
+}
+
+/// How long until what is due at `next` (ms) is looked at: at most 20
+/// seconds, since a sleeping computer stops timers but not the clock, and
+/// at least one, since something held back stays due.
+fn look_again(next: i64) -> Duration {
+    Duration::from_millis((next - channel::now_ms()).clamp(1_000, 20_000) as u64)
 }
 
 impl MainWindow {
@@ -846,29 +910,16 @@ impl MainWindow {
                 this.notifier
                     .set_sound_style(store.read(cx).get().sound_style());
                 let settings = store.read(cx).get();
-                let names = settings.name_format;
-                let ask_images = settings.load_remote_images == RemoteImages::Ask;
-                let words = settings.channel_keywords.clone();
-                let image_sites = settings.image_sites.clone();
-                let dms_unset = settings.visible_dms_unset;
-                let count_wide = settings.badge_muted_channel_wide;
                 if let Some(live) = this.live.as_mut() {
-                    let updates = [
-                        live.set_names(names),
-                        live.set_date_style(clock::date_style()),
-                        live.set_dm_limit_unset(dms_unset),
-                        live.set_count_muted_wide(count_wide),
-                        live.set_channel_words(&words),
-                        live.set_ask_remote_images(ask_images, &image_sites),
-                    ];
-                    for update in updates {
+                    for update in live.follow_settings(settings) {
                         this.apply_update(update, window, cx);
                     }
                 } else if preview::enabled() {
                     let images = cx.global::<crate::remote_images::RemoteImages>();
-                    images.set_ask_first(ask_images);
-                    images.set_trusted(&image_sites);
+                    images.set_ask_first(settings.load_remote_images == RemoteImages::Ask);
+                    images.set_trusted(&settings.image_sites);
                 }
+                this.refill_links(window, cx);
                 cx.notify();
             },
         )
@@ -891,6 +942,13 @@ impl MainWindow {
         cx.observe_window_activation(window, |this, window, cx| {
             if window.is_window_active() {
                 this.view_if_seen(window, cx);
+                // Back from System Settings or the Finder, the Links page
+                // reads the default browser and the installed ones again
+                // (#2458).
+                if crate::browser::matty_takes_web_links() {
+                    crate::browser::refresh();
+                    cx.notify();
+                }
             }
         })
         .detach();
@@ -900,8 +958,14 @@ impl MainWindow {
         // nothing focused, and then no MainWindow shortcut (Cmd+, and the
         // rest) reaches the window until a click on a field. The window
         // takes focus back instead, as Zed's workspace does.
+        // In a dialog, whatever is left around it takes it, so Escape and Tab
+        // still reach the dialog: a button may go with its row, removed or
+        // scrolled out of sight.
         cx.on_focus_lost(window, |this: &mut Self, window, cx| {
-            window.focus(&this.focus, cx);
+            let around = window.focus_lost_restore_target(cx);
+            let around = around.filter(|_| this.dialog_open(cx));
+            let target = around.unwrap_or_else(|| this.focus.clone());
+            crate::dialog_layer::focus_lost(&target, window, cx);
         })
         .detach();
         #[cfg(target_family = "wasm")]
@@ -1071,7 +1135,23 @@ impl MainWindow {
         )
         .detach();
         let group_editor = cx.new(|cx| GroupEditorView::new(window, cx));
-        Self::relay(&group_editor, cx);
+        cx.subscribe_in(
+            &group_editor,
+            window,
+            |this, editor, request: &Request, window, cx| {
+                // Offline, the editor opens again with what was changed.
+                let action = match request {
+                    Request::ChangeGroup(GroupChange::Create { .. }) => "create a group", // i18n-ignore
+                    _ => "change a group", // i18n-ignore
+                };
+                if this.refused_offline(action, cx) {
+                    let handle = editor.read(cx).handle.clone();
+                    return handle.open(window, cx);
+                }
+                this.send(request.clone());
+            },
+        )
+        .detach();
         let integrations = cx.new(|cx| IntegrationsView::new(window, cx));
         Self::relay(&integrations, cx);
         let new_message = cx.new(|cx| NewMessageView::new(window, cx));
@@ -1132,7 +1212,7 @@ impl MainWindow {
                 AccountEvent::SetPresence(presence, dnd_end) => {
                     this.change_status(
                         || Request::SetStatus {
-                            status: live::status(*presence).into(),
+                            status: presence.server_name().into(),
                             dnd_end_time: *dnd_end,
                         },
                         cx,
@@ -1269,7 +1349,8 @@ impl MainWindow {
                         let link = this
                             .live
                             .as_ref()
-                            .and_then(|live| live.permalink(channel, root));
+                            .and_then(|live| live.permalink(channel, root))
+                            .map(|link| settings::get(cx).copied_links.form(link));
                         return this.copy_found_link(link, cx);
                     }
                     _ => {}
@@ -1307,6 +1388,7 @@ impl MainWindow {
                             if *unread {
                                 live.read_thread(root);
                             }
+                            this.set_thread_typing(&[], cx);
                             if let Some(thread) = kept {
                                 threads.update(cx, |view, cx| view.set_thread(thread, cx));
                             }
@@ -1411,6 +1493,11 @@ impl MainWindow {
             Self::add_muted_words,
             true,
         );
+        let urgent_words = field(
+            t!("prefs-urgent-words-placeholder"),
+            Self::add_urgent_words,
+            true,
+        );
         let link_rules = field(
             t!("prefs-link-rules-placeholder"),
             Self::add_link_rule,
@@ -1445,8 +1532,8 @@ impl MainWindow {
             let settings = settings::get(cx);
             (settings.meeting_link.clone(), settings.issue_link.clone())
         };
-        meeting_link.set_text(meeting, window, cx);
-        issue_link.set_text(issue, window, cx);
+        meeting_link.set_text(meeting.clone(), window, cx);
+        issue_link.set_text(issue.clone(), window, cx);
         // `MATTY_PREVIEW=expires`: the shown session expires a while after
         // launch, to see what each screen does then.
         if let Some(after) = preview::expires_after() {
@@ -1506,12 +1593,14 @@ impl MainWindow {
             keywords,
             highlight_keywords,
             muted_words,
+            urgent_words,
             link_rules,
             category_rules,
             mention_lists,
             auto_reply,
             meeting_link,
             issue_link,
+            saved_links: [meeting, issue],
             highlight_keys: preview::enabled(),
             ui_font,
             code_font,
@@ -1530,6 +1619,7 @@ impl MainWindow {
             shown_notifications: app_badge::ShownNotifications::default(),
             notify_props: preview_props,
             zone_checked: false,
+            account_loaded: false,
             test_notification_sent: false,
             expired_behind_card: false,
             collapsed_threads: preview::enabled().then_some((true, true)),
@@ -1550,6 +1640,8 @@ impl MainWindow {
             group_editor,
             joining: None,
             leave_team_dialog: DialogHandle::new(false),
+            secret_dialog: DialogHandle::new(false),
+            secret_field: settings_view::NameField::masked(),
             leaving: Default::default(),
             new_message,
             create_channel,
@@ -1599,6 +1691,7 @@ impl MainWindow {
             announcement: None,
             announcement_closed: None,
             asked_public_link: None,
+            pdf_waiters: Vec::new(),
             queued: preview::queued(),
             outbox: Vec::new(),
             outbox_menu: cx.new(|cx| MenuState::new([], cx).compact().consume_dismissing_press()),
@@ -1611,8 +1704,11 @@ impl MainWindow {
             _idle_task: (!cx.has_global::<TestWindow>())
                 .then(|| Self::watch_idle(presence.clone(), cx)),
             presence: presence.clone(),
-            _keys_seen: cx
-                .intercept_keystrokes(move |_, _, cx| Self::input_seen(&weak_self, &presence, cx)),
+            _keys_seen: cx.intercept_keystrokes(move |event, window, cx| {
+                Self::input_seen(&weak_self, &presence, cx);
+                let _ =
+                    weak_self.update(cx, |this, cx| this.end_go_to(&event.keystroke, window, cx));
+            }),
             paused: Tally::default(),
             quiet_dnd: (false, None),
             dnd_answered: Default::default(),
@@ -1632,13 +1728,14 @@ impl MainWindow {
             _persistent_task: None,
             kept_unread: None,
             reading_down: None,
-            members_asked: None,
             triaging: None,
             triage_walk: Vec::new(),
             triage_on_load: None,
             link_asked: None,
+            group_link: None,
             others_asked: None,
             pending_page: None,
+            pending_link: None,
             #[cfg(target_family = "wasm")]
             web_path: crate::web_route::initial(),
             #[cfg(not(target_family = "wasm"))]
@@ -1670,7 +1767,9 @@ impl MainWindow {
             link_join_offer: None,
             link_jump: None,
             login_server: None,
+            login_secret: None,
             sso: None,
+            signing_in: None,
             sidebar_shown: false,
             split: split::Split::new(window, cx),
             last_sidebar_version: u64::MAX,
@@ -1788,11 +1887,11 @@ impl MainWindow {
                     .update(cx, |sidebar, cx| sidebar.mark_read(&id, cx));
                 self.offer_undo_read(id, undo, cx);
             }
-            SidebarEvent::MarkUnread(id) => self.mark_channel_unread(id.clone(), cx),
+            SidebarEvent::MarkUnread(id) => self.mark_channel_unread(id.clone(), 0, cx),
             SidebarEvent::SetFavorite { id, favorite } => {
                 self.set_favorite(id.clone(), *favorite, cx)
             }
-            SidebarEvent::SetMuted { id, muted } => self.set_muted(id.clone(), *muted, cx),
+            SidebarEvent::Unmute(id) => self.set_muted(id.clone(), false, cx),
             SidebarEvent::MuteFor { id, choice } => self.mute_for(id.clone(), *choice, cx),
             SidebarEvent::Leave(id) => self.leave_channel(id.clone(), window, cx),
             SidebarEvent::PopOut(id) => self.pop_out_channel(id.clone(), cx),
@@ -1833,7 +1932,7 @@ impl MainWindow {
                 self.categories
                     .update(cx, |dialogs, cx| dialogs.delete(id, name, window, cx));
             }
-            SidebarEvent::MuteCategory { id, muted } => self.mute_category(id, *muted, None, cx),
+            SidebarEvent::UnmuteCategory(id) => self.mute_category(id, false, None, cx),
             SidebarEvent::MuteCategoryFor { id, choice } => {
                 let until = choice.until(&clock::now());
                 self.mute_category(id, true, until, cx);
@@ -1925,7 +2024,7 @@ impl MainWindow {
         };
         self.login = None;
         self.show_demo_banner(cx);
-        self.run_live(&account, Ok(Live::start_with(sync, &account)), window, cx);
+        self.run_live(&account, Live::start_with(sync, &account), window, cx);
         self.send(Command::ShowCache);
     }
 
@@ -1967,11 +2066,7 @@ impl MainWindow {
 
     /// The shown server's data key, or empty.
     fn shown_server(&self, cx: &App) -> String {
-        settings::get(cx)
-            .account
-            .as_ref()
-            .map(|account| account.data_key())
-            .unwrap_or_default()
+        self.account_key(cx).unwrap_or_default()
     }
 
     /// Whether a held message may still be unread: another server's, or a
@@ -1983,7 +2078,7 @@ impl MainWindow {
         } else if held.in_thread {
             sidebar.model().unread_threads > 0
         } else {
-            !sidebar.has_row(&held.channel_id) || sidebar.is_unread(&held.channel_id)
+            sidebar.model().row(&held.channel_id).is_none() || sidebar.is_unread(&held.channel_id)
         }
     }
 
@@ -2023,12 +2118,11 @@ impl MainWindow {
         self.notifier.show(&Notification {
             title: title.to_string(),
             body,
-            image: None,
             channel_id,
             post_id,
             root_id,
             mention: true,
-            sound: None,
+            ..Notification::default()
         });
     }
 
@@ -2092,30 +2186,15 @@ impl MainWindow {
     fn run_live(
         &mut self,
         account: &SavedAccount,
-        started: std::io::Result<(Live, async_channel::Receiver<ChangeSet>)>,
+        started: (Live, async_channel::Receiver<ChangeSet>),
         window: &mut Window,
         cx: &mut Context<Self>,
     ) {
-        let (live, changes) = match started {
-            Ok(started) => started,
-            Err(error) => {
-                tracing::error!(%error, "could not start sync");
-                return;
-            }
-        };
+        let (mut live, changes) = started;
         live.share_pictures(cx);
-        cx.set_global(live.remote_images());
-        let mut live = live;
         // Nothing is on screen yet, so the update has nothing to show.
         self.recall_places(&account.data_key(), &mut live, cx);
-        let _ = live.set_names(settings::get(cx).name_format);
-        let _ = live.set_dm_limit_unset(settings::get(cx).visible_dms_unset);
-        let _ = live.set_count_muted_wide(settings::get(cx).badge_muted_channel_wide);
-        let _ = live.set_channel_words(&settings::get(cx).channel_keywords);
-        let _ = live.set_ask_remote_images(
-            settings::get(cx).load_remote_images == RemoteImages::Ask,
-            &settings::get(cx).image_sites,
-        );
+        let _ = live.follow_settings(settings::get(cx));
         // Another account's timed mutes are not this one's.
         cx.set_global(MuteExpiries::default());
         self.mute_timer = None;
@@ -2159,6 +2238,25 @@ impl MainWindow {
         cx.set_global(SavedDone::new(save.clone()));
         cx.set_global(crate::thread_snooze::ThreadSnooze::new(save.clone()));
         held_deletes::install(send, cx);
+        // A link in a profile field goes the way of a link in a message,
+        // from a card in a pop-out too (#2458).
+        let link_view = cx.weak_entity();
+        let main_handle = window.window_handle();
+        cx.set_global(crate::profile::OpenLink(Some(Rc::new(
+            move |link: SharedString, cx: &mut App| {
+                let link_view = link_view.clone();
+                cx.defer(move |cx| {
+                    main_handle
+                        .update(cx, |_, window, cx| {
+                            window.activate_window();
+                            link_view
+                                .update(cx, |this, cx| this.open_link(link, window, cx))
+                                .ok();
+                        })
+                        .ok();
+                });
+            },
+        ))));
         let editor_view = cx.weak_entity();
         let main_handle = window.window_handle();
         cx.set_global(UserNotes::new(
@@ -2209,6 +2307,7 @@ impl MainWindow {
         self.mfa_setup = false;
         gifs::reset(cx);
         self.zone_checked = false;
+        self.account_loaded = false;
         self.cache_limit_sent = None;
         self.send_cache_limit(cx);
         self.account.update(cx, |view, cx| {
@@ -2232,8 +2331,7 @@ impl MainWindow {
         });
         self._live_task = Some(cx.spawn_in(window, async move |this, cx| {
             while let Ok(first) = changes.recv().await {
-                let mut batch = Vec::with_capacity(1);
-                batch.push(first);
+                let mut batch = vec![first];
                 while batch.len() < 64
                     && let Ok(next) = changes.try_recv()
                 {
@@ -2439,11 +2537,7 @@ impl MainWindow {
         }
         settings::change(cx, |s| {
             s.category_ruled.extend(filed);
-            let over = s
-                .category_ruled
-                .len()
-                .saturating_sub(crate::settings::CATEGORY_RULED_MAX);
-            s.category_ruled.drain(..over);
+            settings::keep_newest(&mut s.category_ruled, settings::CATEGORY_RULED_MAX);
         });
     }
 
@@ -2458,22 +2552,9 @@ impl MainWindow {
         comment: &str,
         cx: &mut Context<Self>,
     ) {
-        let channel_post = self
-            .channel
-            .read(cx)
-            .model()
-            .and_then(|model| model.posts.iter().find(|post| post.id.as_ref() == post_id))
-            .cloned();
-        let post = channel_post.or_else(|| match self.right_pane.read(cx).content() {
-            Some(RightPaneContent::Thread(thread)) => std::iter::once(&thread.root)
-                .chain(thread.replies.iter())
-                .find(|post| post.id.as_ref() == post_id)
-                .cloned(),
-            _ => None,
-        });
-        let quote = post.map(|post| {
+        let quote = self.post_on_screen(post_id, cx).map(|post| {
             let link = self.permalink(post_id);
-            QuoteCopy::new(&post, cx).text(link.as_deref())
+            QuoteCopy::new(post, cx).text(link.as_deref())
         });
         let watch = self.watches.get(server);
         let (Some(quote), Some(watch)) = (quote, watch) else {
@@ -2500,6 +2581,34 @@ impl MainWindow {
             })
             .unwrap_or_else(|| "the other server".to_string());
         self.toast("forward", format!("Forwarded to {name}"), 4, cx);
+    }
+
+    /// The post `id` as the window shows it: in either channel pane, the
+    /// right pane's thread or listing, or the Threads view's thread.
+    fn post_on_screen<'a>(&'a self, id: &str, cx: &'a App) -> Option<&'a channel::Post> {
+        let second = self.split.pane.as_ref();
+        let channels = std::iter::once(&self.channel)
+            .chain(second.and_then(|pane| pane.read(cx).channel_view()))
+            .filter_map(|view| view.read(cx).shown_post(id));
+        let panes = self.thread_panes(cx).map(|pane| pane.read(cx));
+        let mut listed = panes
+            .iter()
+            .filter_map(|pane| pane.content())
+            .flat_map(|content| match content {
+                RightPaneContent::Search(model) => model.results.as_slice(),
+                content => ListedPost::of(content),
+            })
+            .map(|listed| &listed.post);
+        let threads = panes.iter().filter_map(|pane| pane.shown_post(id));
+        channels
+            .chain(threads)
+            .next()
+            .or_else(|| listed.find(|post| post.id == id))
+    }
+
+    /// The panes a thread shows in: the right pane's and the Threads view's.
+    fn thread_panes<'a>(&'a self, cx: &'a App) -> [&'a Entity<RightPaneView>; 2] {
+        [&self.right_pane, self.threads.read(cx).detail()]
     }
 
     /// The channel's real name, as others know it, for the dialogs that
@@ -2544,39 +2653,32 @@ impl MainWindow {
     /// only lets go back into the same one, since nobody else could open
     /// the quoted card.
     fn start_forward(&mut self, post: SharedString, window: &mut Window, cx: &mut Context<Self>) {
-        self.start_forward_with(post, Vec::new(), window, cx);
-    }
-
-    /// Forwards the messages picked in Select messages (#1783), oldest
-    /// first, to one place with one comment.
-    pub(super) fn start_forward_many(
-        &mut self,
-        posts: &[SharedString],
-        window: &mut Window,
-        cx: &mut Context<Self>,
-    ) {
-        if let Some((first, more)) = posts.split_first() {
-            self.start_forward_with(first.clone(), more.to_vec(), window, cx);
-        }
-    }
-
-    fn start_forward_with(
-        &mut self,
-        post: SharedString,
-        more: Vec<SharedString>,
-        window: &mut Window,
-        cx: &mut Context<Self>,
-    ) {
-        self.forward_more = more;
         let channel = self
             .live
             .as_ref()
             .and_then(|live| live.post_channel(&post))
             .map(SharedString::from);
-        let sidebar = self.sidebar.read(cx).model();
+        self.start_forward_from(channel, &[post], window, cx);
+    }
+
+    /// Forwards `posts` of `channel`, oldest first, to one place with one
+    /// comment: one message, or those picked in Select messages (#1783).
+    fn start_forward_from(
+        &mut self,
+        channel: Option<SharedString>,
+        posts: &[SharedString],
+        window: &mut Window,
+        cx: &mut Context<Self>,
+    ) {
+        let Some((post, more)) = posts.split_first() else {
+            return;
+        };
+        let post = post.clone();
+        self.forward_more = more.to_vec();
+        // A search finds other teams' messages too.
         let row = channel
             .as_ref()
-            .and_then(|channel| sidebar.row(channel).cloned());
+            .and_then(|channel| self.live.as_ref()?.row_on_any_team(channel).0);
         if let (Some(channel), Some(row)) = (channel, row) {
             let note = match row.kind {
                 crate::sidebar::ChannelKind::Public => None,
@@ -2671,7 +2773,7 @@ impl MainWindow {
         let Some(live) = &self.live else {
             return;
         };
-        if self.connection == ConnectionState::Offline || live.is_offline() {
+        if self.connection.is_offline() || live.is_offline() {
             self.self_note.update(cx, |note, cx| {
                 note.hold(crate::self_note::Held::Offline, cx)
             });
@@ -2727,8 +2829,6 @@ impl MainWindow {
         self.toast("flag", t!("flag-sent"), 4, cx);
     }
 
-    /// Moves `post`'s thread: the switcher picks where, among the shown
-    /// team's channels and conversations other than its own.
     /// Opens the switcher to pick where the user's own message goes
     /// (#1794).
     pub(super) fn start_move_mine(
@@ -2753,18 +2853,6 @@ impl MainWindow {
         Some(self.live.as_ref()?.post_channel(post)?.into())
     }
 
-    /// Posts the user's message `post` in `channel`; the original goes
-    /// once the server has the copy, so a failed send loses nothing
-    /// (#1794).
-    pub(super) fn move_mine(
-        &mut self,
-        post: SharedString,
-        channel: SharedString,
-        cx: &mut Context<Self>,
-    ) {
-        self.repost_mine(post, channel, None, cx);
-    }
-
     /// Reposts the user's message `post` as a reply in the thread `root`
     /// of its own channel, then deletes the original (#1895).
     fn move_into_thread(&mut self, post: SharedString, root: SharedString, cx: &mut Context<Self>) {
@@ -2774,6 +2862,9 @@ impl MainWindow {
         self.repost_mine(post, channel, Some(root), cx);
     }
 
+    /// Posts the user's message `post` in `channel`, or in its thread
+    /// `root`; the original goes once the server has the copy, so a failed
+    /// send loses nothing (#1794).
     fn repost_mine(
         &mut self,
         post: SharedString,
@@ -2784,7 +2875,7 @@ impl MainWindow {
         let Some(live) = &self.live else {
             return;
         };
-        if self.connection == ConnectionState::Offline || live.is_offline() {
+        if self.connection.is_offline() || live.is_offline() {
             self.push_error(t!("switcher-send-offline").to_string(), cx);
             return;
         }
@@ -2847,6 +2938,8 @@ impl MainWindow {
         );
     }
 
+    /// Moves `post`'s thread: the switcher picks where, among the shown
+    /// team's channels and conversations other than its own.
     fn start_move_thread(
         &mut self,
         post: SharedString,
@@ -2886,7 +2979,7 @@ impl MainWindow {
             !matches!(kind, Some(crate::sidebar::ChannelKind::Public))
         };
         let access_changes = private(kind(&to)) || from.is_none_or(|from| private(kind(&from)));
-        *self.moving.borrow_mut() = Some(MoveThread {
+        self.moving = Some(MoveThread {
             name: self.channel_name(&to, cx),
             post,
             to,
@@ -2934,7 +3027,7 @@ impl MainWindow {
                 None => self.push_error(t!("burn-reveal-offline").to_string(), cx),
             },
             BurnRequest::Now { post, mine } => {
-                *self.burning.borrow_mut() = Some((post.clone(), *mine));
+                self.burning = Some((post.clone(), *mine));
                 let handle = self.burn_dialog.clone();
                 window.on_next_frame(move |window, cx| handle.open(window, cx));
                 cx.notify();
@@ -2948,12 +3041,7 @@ impl MainWindow {
     }
 
     fn burn_dialog(&self, window: &mut Window, cx: &mut Context<Self>) -> impl IntoElement {
-        let mine = self
-            .burning
-            .borrow()
-            .as_ref()
-            .is_some_and(|(_, mine)| *mine);
-        let burning = self.burning.clone();
+        let mine = self.burning.as_ref().is_some_and(|(_, mine)| *mine);
         Confirm {
             id: "burn".into(),
             host: Some("burn.dialog".into()),
@@ -2969,7 +3057,7 @@ impl MainWindow {
             ..Default::default()
         }
         .ask(&self.burn_dialog, window, cx, move |this, _, cx| {
-            if let Some((post, _)) = burning.borrow_mut().take() {
+            if let Some((post, _)) = this.burning.take() {
                 match &this.live {
                     Some(live) => live.send(Request::BurnPost {
                         post_id: post.to_string(),
@@ -2983,7 +3071,6 @@ impl MainWindow {
     fn move_thread_dialog(&self, window: &mut Window, cx: &mut Context<Self>) -> impl IntoElement {
         let (name, access_changes) = self
             .moving
-            .borrow()
             .as_ref()
             .map(|moving| (moving.name.to_string(), moving.access_changes))
             .unwrap_or_default();
@@ -2991,7 +3078,6 @@ impl MainWindow {
         if access_changes {
             detail = format!("{detail} {}", t!("move-thread-access"));
         }
-        let moving = self.moving.clone();
         Confirm {
             id: "move-thread".into(),
             host: Some("move-thread.dialog".into()),
@@ -3003,33 +3089,22 @@ impl MainWindow {
             ..Default::default()
         }
         .ask(&self.move_thread_dialog, window, cx, move |this, _, cx| {
-            if let Some(moving) = moving.borrow_mut().take() {
+            if let Some(moving) = this.moving.take() {
                 this.move_thread(moving, cx);
             }
         })
     }
 
-    /// Puts back the unread mark that "Mark as read" took (#1539).
-    fn undo_read(&mut self, id: SharedString, since: i64, cx: &mut Context<Self>) {
+    /// Marks a channel unread, here and on the server: from its first
+    /// message after `since`, to undo "Mark as read" (#1539), or at 0 from
+    /// its newest.
+    fn mark_channel_unread(&mut self, id: SharedString, since: i64, cx: &mut Context<Self>) {
         if self.refused_offline("mark unread", cx) {
             return;
         }
         self.send(Command::MarkChannelUnread {
             channel_id: id.to_string(),
             after_ms: since,
-        });
-        self.show_unread(id, cx);
-    }
-
-    /// Marks a channel unread from its newest message, here and on the
-    /// server.
-    fn mark_channel_unread(&mut self, id: SharedString, cx: &mut Context<Self>) {
-        if self.refused_offline("mark unread", cx) {
-            return;
-        }
-        self.send(Command::MarkChannelUnread {
-            channel_id: id.to_string(),
-            after_ms: 0,
         });
         self.show_unread(id, cx);
     }
@@ -3044,8 +3119,6 @@ impl MainWindow {
         }
     }
 
-    /// Palette commands for Matty itself (#1626): "Messages waiting for a
-    /// reply" while any of this account's are.
     /// Keeps a shown notification for Recent notifications (#1635).
     fn remember_notification(&mut self, notification: &Notification) {
         recent_notifications::remember(
@@ -3084,6 +3157,10 @@ impl MainWindow {
         self.outbox.clear();
         about::forget_server(cx);
         self.refresh_about(cx);
+        if UserGroups::available(cx) {
+            cx.remove_global::<UserGroups>();
+            self.account.update(cx, |view, cx| view.refresh_items(cx));
+        }
     }
 
     /// An open About Matty lists the servers signed in now.
@@ -3190,7 +3267,7 @@ impl MainWindow {
         }
         let mut commands = self.account.read(cx).commands().to_vec();
         commands.extend_from_slice(self.teams_model.read(cx).commands());
-        commands.extend(settings_pages::Section::ALL.iter().map(|&section| {
+        commands.extend(settings_pages::Section::shown().map(|section| {
             let label = t!("palette-settings-page", page = section.label().to_string());
             Self::command(cx, section.id(), label, move |this, window, cx| {
                 this.open_settings(section, window, cx)
@@ -3199,6 +3276,8 @@ impl MainWindow {
         commands
     }
 
+    /// Palette commands for Matty itself (#1626): "Messages waiting for a
+    /// reply" while any of this account's are.
     fn account_commands(
         &self,
         cx: &mut Context<Self>,
@@ -3366,8 +3445,6 @@ impl MainWindow {
         }
     }
 
-    /// Puts a post on the clipboard as a quote with its source (#1530).
-    /// Without a link (offline, say) the quote still names who and when.
     /// Starts a new message in `channel` quoting a thread reply, so a
     /// side topic moves out of the thread (#1731). Nothing is sent.
     fn continue_in_channel(
@@ -3389,11 +3466,12 @@ impl MainWindow {
     /// A category's public channels as a Markdown list of links (#1743),
     /// to post for a new colleague. Offline, the names alone.
     fn copy_channel_list(&mut self, rows: &[(SharedString, SharedString)], cx: &mut Context<Self>) {
+        let form = settings::get(cx).copied_links;
         let lines: Vec<String> = rows
             .iter()
             .map(
                 |(id, name)| match self.live.as_ref().and_then(|live| live.channel_link(id)) {
-                    Some(link) => format!("- {}", channel::titled_link(name, &link)),
+                    Some(link) => format!("- {}", channel::titled_link(name, &form.form(link))),
                     None => format!("- {name}"),
                 },
             )
@@ -3506,6 +3584,8 @@ impl MainWindow {
         };
         let update = live.apply_seeing(change, seen.as_deref());
         crate::offline::take_back(change, &self.toasts, cx);
+        self.channel
+            .update(cx, |view, cx| view.date_refused(change, cx));
         self.apply_update(update, window, cx);
         self.answered(change, window, cx);
         self.slash_change(change, window, cx);
@@ -3513,6 +3593,19 @@ impl MainWindow {
 
     /// Hands a dialog the answer it asked for: what [`Live`] has no use for.
     fn answered(&mut self, change: &ChangeSet, window: &mut Window, cx: &mut Context<Self>) {
+        // Refused, whether offline or by the server: it can be asked again.
+        if let ChangeSet::Failed(failure) = change {
+            match failure.action() {
+                Some("send a test notification") => self.test_notification_sent = false,
+                Some("answer the terms of service") => {
+                    if let Some(terms) = &mut self.terms {
+                        terms.busy = false;
+                    }
+                }
+                _ => {}
+            }
+            cx.notify();
+        }
         match change {
             ChangeSet::Gifs {
                 query,
@@ -3565,9 +3658,7 @@ impl MainWindow {
             // Left on another device: as in the web app, the channel you were
             // in closes, with no notice, since you did it yourself.
             ChangeSet::LeftChannel { channel_id } => {
-                if self.selected_channel.as_deref() == Some(channel_id.as_str()) {
-                    self.drop_channel(channel_id.clone().into(), window, cx);
-                }
+                self.channel_gone(channel_id.clone().into(), window, cx);
             }
             ChangeSet::Scheduled(posts) => self.scheduled_changed(posts.clone(), cx),
             ChangeSet::LinkResolved { query, answer } => {
@@ -3578,11 +3669,25 @@ impl MainWindow {
                     cx.refresh_windows();
                 }
             }
-            ChangeSet::Failed(CommandError::Server { action, error, .. }) => {
+            ChangeSet::Failed(
+                CommandError::Server {
+                    action: "create channel",
+                    ..
+                }
+                | CommandError::Offline {
+                    action: "create channel",
+                },
+            ) => self.pending_like = None,
+            ChangeSet::Failed(
+                failed @ (CommandError::Server { action, .. } | CommandError::Offline { action }),
+            ) => {
                 let Some(asked) = RefusedIn::of(action) else {
                     return;
                 };
-                let error = SharedString::from(error.clone());
+                let error = match failed {
+                    CommandError::Server { error, .. } => SharedString::from(error.clone()),
+                    _ => t!("offline-dialog"),
+                };
                 if asked == RefusedIn::Integrations {
                     return self
                         .integrations
@@ -3659,12 +3764,7 @@ impl MainWindow {
             self.account.update(cx, |view, cx| view.refresh_items(cx));
         }
         if let Some((group_id, people, total)) = update.group_members.take() {
-            let me = self
-                .live
-                .as_ref()
-                .and_then(|live| live.me_user())
-                .map(|user| user.id.clone())
-                .unwrap_or_default();
+            let me = self.live.as_ref().map_or("", |live| live.my_id());
             let people: Vec<TeamPerson> = people
                 .into_iter()
                 .map(|profile| TeamPerson {
@@ -3697,9 +3797,7 @@ impl MainWindow {
         }
         if let Some((id, channel, remover)) = update.removed_from.take() {
             // As in the web app, the channel you were in closes.
-            if self.selected_channel.as_ref() == Some(&id) {
-                self.drop_channel(id, window, cx);
-            }
+            self.channel_gone(id, window, cx);
             self.show_notice(
                 "removed-from-channel",
                 Notice::new(t!("removed-title", channel = channel.to_string()))
@@ -3746,19 +3844,17 @@ impl MainWindow {
             self.channel.update(cx, |channel, cx| {
                 channel.set_suggested(term.clone(), people.clone(), cx)
             });
-            // The Threads view's thread has a reply composer of its own.
-            let detail = self.threads.read(cx).detail().clone();
-            detail.update(cx, |pane, cx| {
-                pane.set_suggested(term.clone(), people.clone(), cx)
-            });
+            for pane in self.thread_panes(cx).map(Entity::clone) {
+                pane.update(cx, |pane, cx| {
+                    pane.set_suggested(term.clone(), people.clone(), cx)
+                });
+            }
             self.new_message
-                .update(cx, |view, cx| view.add_found(people.clone(), cx));
-            self.right_pane
-                .update(cx, |pane, cx| pane.set_suggested(term, people, cx));
+                .update(cx, |view, cx| view.add_found(people, cx));
         }
-        if let Some(post) = update.date_jump.take() {
+        if let Some((date, post)) = update.date_jump.take() {
             self.channel
-                .update(cx, |view, cx| view.date_found(post, window, cx));
+                .update(cx, |view, cx| view.date_found(&date, post, window, cx));
         }
         if let Some(teams) = update.convert_teams.take() {
             let current = self
@@ -3802,15 +3898,15 @@ impl MainWindow {
                     user_notes::set(&key, "", cx);
                 }
             }
-            // Saved again by Undo: its note and done mark come back.
+            // Saved again by Undo: its note, date and done mark come back.
             if self
                 .resaving
                 .as_ref()
-                .is_some_and(|(post, _, _)| saved.contains(post))
-                && let Some((post, note, done)) = self.resaving.take()
+                .is_some_and(|again| saved.contains(&again.post))
+                && let Some(Resaving { post, notes, done }) = self.resaving.take()
             {
-                if let Some(note) = note {
-                    user_notes::set(&user_notes::saved_key(&post), &note, cx);
+                for (key, note) in notes {
+                    user_notes::set(&key, &note, cx);
                 }
                 if done {
                     saved_done::set(&[post], true, cx);
@@ -3858,19 +3954,15 @@ impl MainWindow {
             // they are: presence and unread events repeat a lot (#787).
             if changed {
                 self.file_by_rules(&model.categories, cx);
-                self.finish_like(&model.categories);
-                let targets = model
-                    .categories
-                    .iter()
-                    .map(|category| crate::channel::MoveTarget {
-                        id: category.id.clone(),
-                        name: category.name.clone(),
-                        kind: category.kind,
-                        channels: category.rows.iter().map(|row| row.id.clone()).collect(),
-                    })
-                    .collect();
-                self.channel
-                    .update(cx, |channel, cx| channel.set_categories(targets, cx));
+                self.time_next_unmute(cx);
+                let targets = crate::channel::move_targets(&model.categories);
+                let favorite = self
+                    .shown_channel(cx)
+                    .is_some_and(|id| model.is_favorite(&id));
+                self.channel.update(cx, |channel, cx| {
+                    channel.set_categories(targets, cx);
+                    channel.set_favorite(favorite, cx);
+                });
                 self.switcher
                     .update(cx, |switcher, cx| switcher.set_model(&model, cx));
                 // Drafts names their channels from the sidebar, and counts
@@ -3878,10 +3970,9 @@ impl MainWindow {
                 self.refresh_drafts(cx);
                 // `~` completes from the sidebar's channels in both composers.
                 let directory: Arc<[_]> = model.rows().cloned().collect();
-                self.right_pane
-                    .update(cx, |pane, _| pane.set_directory(directory.clone()));
-                let detail = self.threads.read(cx).detail().clone();
-                detail.update(cx, |pane, _| pane.set_directory(directory.clone()));
+                for pane in self.thread_panes(cx).map(Entity::clone) {
+                    pane.update(cx, |pane, _| pane.set_directory(directory.clone()));
+                }
                 self.channel
                     .update(cx, |channel, _| channel.set_directory(directory));
             }
@@ -3897,6 +3988,7 @@ impl MainWindow {
             self.continue_triage(window, cx);
             self.open_first_channel(window, cx);
             self.open_pending_page(window, cx);
+            self.open_pending_link(window, cx);
         }
         match update.channel.take() {
             Some(ChannelUpdate::Replace(model)) => {
@@ -3983,13 +4075,9 @@ impl MainWindow {
             }
         }
         if let Some((id, image)) = update.full_image.take() {
-            self.right_pane
-                .update(cx, |pane, cx| pane.set_full_image(&id, image.clone(), cx));
-            self.threads
-                .read(cx)
-                .detail()
-                .clone()
-                .update(cx, |pane, cx| pane.set_full_image(&id, image.clone(), cx));
+            for pane in self.thread_panes(cx).map(Entity::clone) {
+                pane.update(cx, |pane, cx| pane.set_full_image(&id, image.clone(), cx));
+            }
             self.channel
                 .update(cx, |view, cx| view.set_full_image(&id, image, cx));
         }
@@ -3999,32 +4087,27 @@ impl MainWindow {
         if let Some(bytes) = update.max_file_size.take() {
             self.channel
                 .update(cx, |view, _| view.set_max_file_size(bytes));
-            self.right_pane
-                .update(cx, |view, _| view.set_max_file_size(bytes));
+            for pane in self.thread_panes(cx).map(Entity::clone) {
+                pane.update(cx, |pane, _| pane.set_max_file_size(bytes));
+            }
         }
+        let mut someone_typing = false;
         if let Some(names) = update.typing.take().filter(|_| !pending) {
-            let someone = !names.is_empty();
+            someone_typing |= !names.is_empty();
             self.channel
                 .update(cx, |view, cx| view.set_typing(names, cx));
-            if someone {
-                self.expire_typing_later(cx);
-            }
         }
         if let Some(typing) = update.channel_typing.take() {
-            let someone = !typing.is_empty();
+            someone_typing |= !typing.is_empty();
             self.sidebar
                 .update(cx, |sidebar, cx| sidebar.set_typing(typing, cx));
-            if someone {
-                self.expire_typing_later(cx);
-            }
         }
         if let Some(names) = update.thread_typing.take() {
-            let someone = !names.is_empty();
-            self.right_pane
-                .update(cx, |pane, cx| pane.set_typing(names, cx));
-            if someone {
-                self.expire_typing_later(cx);
-            }
+            someone_typing |= !names.is_empty();
+            self.set_thread_typing(&names, cx);
+        }
+        if someone_typing {
+            self.expire_typing_later(cx);
         }
         if let Some(queued) = update.queued.take() {
             self.queued = queued;
@@ -4101,6 +4184,12 @@ impl MainWindow {
                     .update(cx, |pane, cx| pane.set_thread(thread, cx));
             }
         }
+        if let Some(root) = update.thread_failed.take()
+            && !self.threads_open
+        {
+            self.right_pane
+                .update(cx, |pane, cx| pane.thread_failed(root, cx));
+        }
         if let Some(model) = update.threads.take() {
             let (unread, mentions) = (model.unread(), model.mentions());
             let my_id: SharedString = self
@@ -4108,8 +4197,11 @@ impl MainWindow {
                 .as_ref()
                 .map(|live| live.my_id().to_string().into())
                 .unwrap_or_default();
+            let team = self.live.as_ref().and_then(|live| live.team());
+            let team = team.unwrap_or_default().to_owned();
             self.threads.update(cx, |view, cx| {
                 view.set_my_id(my_id);
+                view.set_team(team);
                 view.set_model(model, cx)
             });
             self.sidebar.update(cx, |sidebar, cx| {
@@ -4120,13 +4212,9 @@ impl MainWindow {
             });
         }
         if let Some((url, card)) = update.link_preview.take() {
-            self.threads
-                .read(cx)
-                .detail()
-                .clone()
-                .update(cx, |view, cx| view.set_link_preview(&url, card.clone(), cx));
-            self.right_pane
-                .update(cx, |view, cx| view.set_link_preview(&url, card.clone(), cx));
+            for pane in self.thread_panes(cx).map(Entity::clone) {
+                pane.update(cx, |pane, cx| pane.set_link_preview(&url, card.clone(), cx));
+            }
             self.channel
                 .update(cx, |view, cx| view.set_link_preview(&url, card, cx));
         }
@@ -4192,6 +4280,7 @@ impl MainWindow {
             None => {}
         }
         if let Some(loading) = update.account_loading.take() {
+            self.account_loaded |= !loading;
             self.account
                 .update(cx, |account, cx| account.set_loading(loading, cx));
         }
@@ -4206,6 +4295,7 @@ impl MainWindow {
             );
         }
         if let Some(id) = update.ready {
+            self.finish_like(&id);
             self.open_channel(id, window, cx);
             self.finish_link_jump(window, cx);
         }
@@ -4241,6 +4331,7 @@ impl MainWindow {
             cx.set_global(SavedDone::default());
             thread_snooze::clear(cx);
             cx.set_global(FindMessages::default());
+            cx.set_global(crate::profile::OpenLink::default());
             self.mute_timer = None;
             cx.set_global(Nudges::default());
             self.nudge_timer = None;
@@ -4273,21 +4364,21 @@ impl MainWindow {
             let name = SharedString::from(name);
             self.channel
                 .update(cx, |view, _| view.set_my_name(name.clone()));
-            let detail = self.threads.read(cx).detail().clone();
-            for pane in [self.right_pane.clone(), detail] {
+            for pane in self.thread_panes(cx).map(Entity::clone) {
                 pane.update(cx, |pane, _| pane.set_my_name(name.clone()));
             }
         }
         self.send_device_zone();
     }
 
-    /// Tells the server this device's time zone once the user is known,
-    /// unless they picked one by hand, as the official clients do (#1016):
-    /// others see the user's local time from it.
+    /// Tells the server this device's time zone once the account has loaded
+    /// and the user is known, unless they picked one by hand, as the
+    /// official clients do (#1016): others see the user's local time from it.
     fn send_device_zone(&mut self) {
         // The demo has no server to tell, and one that waits for the user to
-        // set up multi-factor authentication refuses. Either would toast.
-        if self.zone_checked || self.mfa_setup || crate::demo() {
+        // set up multi-factor authentication refuses. With only the cache,
+        // sync refuses for it. Each would toast.
+        if self.zone_checked || !self.account_loaded || self.mfa_setup || crate::demo() {
             return;
         }
         let Some(live) = &self.live else {
@@ -4338,10 +4429,24 @@ impl MainWindow {
                 if let Some(page) = PendingPage::pasted(&typed, url) {
                     this.pending_page = Some(page);
                 }
+                this.login_server = Some(url.clone());
                 let url = url.clone();
+                // Signing in again needs the secret saved for the server.
+                let saved = match view.read(cx).secret(cx) {
+                    Some(typed) => Saved::Now(Some(typed)),
+                    None => (settings::get(cx).servers.iter())
+                        .find(|account| account.server == url)
+                        .map_or(Saved::Now(None), secrets::load_preauth),
+                };
                 let view = view.downgrade();
-                cx.spawn_in(window, async move |_, cx| {
-                    let checked = live::check_server(url.clone()).await;
+                cx.spawn_in(window, async move |this, cx| {
+                    let secret = saved.wait().await;
+                    let checked = live::check_server(url.clone(), secret.clone()).await;
+                    let _ = this.update(cx, |this, _| {
+                        if this.login_server.as_ref() == Some(&url) {
+                            this.login_secret = secret.filter(|_| checked.is_ok());
+                        }
+                    });
                     let _ = view.update_in(cx, |view, window, cx| {
                         let mut model = view.model().clone();
                         model.busy = false;
@@ -4357,15 +4462,24 @@ impl MainWindow {
                                 });
                                 model.error = None;
                             }
-                            Err(error) => model.error = Some(error.into()),
+                            Err(CheckFailure::Secret(error)) => {
+                                model.error = Some(error);
+                                model.error_at = if cfg!(target_family = "wasm") {
+                                    ErrorAt::Form
+                                } else {
+                                    ErrorAt::Secret
+                                };
+                            }
+                            Err(CheckFailure::Message(error)) => model.error = Some(error.into()),
                         }
                         view.set_model(model, window, cx);
                     });
                 })
                 .detach();
-                this.login_server = Some(event_url(event));
             }
             LoginEvent::ChangeServer => {
+                this.signing_in = None;
+                model.busy = false;
                 model.step = LoginStep::Server;
                 model.notice = None;
                 this.login_server = None;
@@ -4377,12 +4491,17 @@ impl MainWindow {
             }
             LoginEvent::SignIn(sign_in) => {
                 model.busy = true;
-                let signing_in = live::sign_in(server.clone(), sign_in.clone());
+                let signing_in =
+                    live::sign_in(server.clone(), this.login_secret.clone(), sign_in.clone());
                 this.finish_sign_in(server, signing_in, view, window, cx);
             }
             LoginEvent::Token(token) => {
                 model.busy = true;
-                let signing_in = live::sign_in_with_token(server.clone(), token.clone());
+                let signing_in = live::sign_in_with_token(
+                    server.clone(),
+                    this.login_secret.clone(),
+                    token.clone(),
+                );
                 this.finish_sign_in(server, signing_in, view, window, cx);
             }
             LoginEvent::Sso(provider) => {
@@ -4422,13 +4541,20 @@ impl MainWindow {
         cx: &mut Context<Self>,
     ) {
         let view = view.downgrade();
-        cx.spawn_in(window, async move |this, cx| {
+        self.signing_in = Some(cx.spawn_in(window, async move |this, cx| {
             let signed_in = signing_in.await;
             let _ = this.update_in(cx, |this, window, cx| match signed_in {
                 Ok(session) => {
                     let account = live::saved_account(&server, &session.user);
+                    this.watches.unlocked(&account.data_key());
                     if let Some(token) = session.client.token_value() {
-                        secrets::save(&account, token);
+                        secrets::save(
+                            &account,
+                            Session {
+                                token: token.to_owned(),
+                                preauth: this.login_secret.take(),
+                            },
+                        );
                     }
                     settings::change(cx, |s| s.sign_in_server(account.clone()));
                     this.start_live(&account, window, cx);
@@ -4450,8 +4576,7 @@ impl MainWindow {
                     });
                 }
             });
-        })
-        .detach();
+        }));
     }
 
     /// The preview's card validates locally: a good URL moves to the
@@ -4463,6 +4588,7 @@ impl MainWindow {
         cx: &mut Context<Self>,
     ) {
         let mut model = view.read(cx).model().clone();
+        model.error = None;
         match event {
             LoginEvent::CheckServer(url) => {
                 model.step = LoginStep::Methods(Answered {
@@ -4474,11 +4600,9 @@ impl MainWindow {
                         ..SignInMethods::default()
                     },
                 });
-                model.error = None;
             }
             LoginEvent::ChangeServer => {
                 model.step = LoginStep::Server;
-                model.error = None;
             }
             // The preview asks for a code once, to show the MFA step.
             LoginEvent::SignIn(sign_in) if sign_in.mfa_token.is_none() => {
@@ -4488,7 +4612,6 @@ impl MainWindow {
             // links and the token offer at once (#489).
             LoginEvent::Sso(provider) => {
                 model.step = model.step.to_browser(*provider);
-                model.error = None;
                 return view.update(cx, |view, cx| {
                     view.set_model(model, window, cx);
                     view.set_scheme_owner(Some("Mattermost".into()), cx); // i18n-ignore: product name
@@ -4500,11 +4623,9 @@ impl MainWindow {
             }
             LoginEvent::CancelSso => {
                 model.step = model.step.back_to_methods();
-                model.error = None;
             }
             LoginEvent::UseToken => {
                 model.step = model.step.back_to_methods();
-                model.error = None;
                 return view.update(cx, |view, cx| {
                     view.set_model(model, window, cx);
                     view.show_token(window, cx);
@@ -4554,27 +4675,25 @@ impl MainWindow {
             } else {
                 clicked.post_id.into()
             };
-            self.jump_in_channel(root.clone(), window, cx);
-            self.open_thread(root.clone(), cx);
-            self.right_pane
-                .update(cx, |pane, cx| pane.jump_to(root, post, cx));
+            let root = Some(root);
+            self.jump_to_linked(LinkedPost { id: post, root }, window, cx);
         } else if !clicked.post_id.is_empty() {
             self.jump_in_channel(clicked.post_id.into(), window, cx);
         }
     }
 
-    /// Shows `id` in the channel view and marks it in the sidebar. Until
-    /// sync lands only the preview fixtures have content.
+    /// Shows `id` in the channel view and marks it in the sidebar.
     fn open_channel(&mut self, id: SharedString, window: &mut Window, cx: &mut Context<Self>) {
         if self.selected_channel.as_ref() != Some(&id) {
             self.history.truncate(self.history_at + 1);
-            self.history.push(id.clone());
+            if self.history.last() != Some(&id) {
+                self.history.push(id.clone());
+            }
             self.history_at = self.history.len() - 1;
         }
         self.show_channel(id, window, cx);
     }
 
-    /// Shows `id` without touching the history: Back and Forward use it.
     /// Shows the unsent messages in place of the channel.
     fn show_drafts(&mut self, cx: &mut Context<Self>) {
         self.drafts_open = true;
@@ -4650,6 +4769,7 @@ impl MainWindow {
         )
     }
 
+    /// Shows `id` without touching the history: Back and Forward use it.
     fn show_channel(&mut self, id: SharedString, window: &mut Window, cx: &mut Context<Self>) {
         // A notification, link, draft or Back may name another team's channel.
         self.show_team_of(&id, window, cx);
@@ -4765,7 +4885,7 @@ impl MainWindow {
         let Some(live) = self.live.as_mut() else {
             return;
         };
-        let hidden = !self.sidebar.read(cx).has_row(&row.id);
+        let hidden = self.sidebar.read(cx).model().row(&row.id).is_none();
         let model = live.open(row);
         let sidebar = hidden.then(|| live.sidebar());
         let shown = self.channel.read(cx).model();
@@ -4782,8 +4902,11 @@ impl MainWindow {
             });
         } else {
             self.pending_open = None;
-            self.channel
-                .update(cx, |view, cx| view.set_model(Some(model), window, cx));
+            self.channel.update(cx, |view, cx| {
+                view.set_model(Some(model), window, cx);
+                // Loading starts afresh, also in the channel already shown.
+                view.set_load_failed(false, cx);
+            });
         }
         if let Some(sidebar) = sidebar {
             self.apply_update(sidebar, window, cx);
@@ -4799,7 +4922,7 @@ impl MainWindow {
         let Some(model) = self
             .live
             .as_ref()
-            .and_then(Live::open_model)
+            .and_then(Live::channel_model)
             .filter(|model| model.id == pending.id)
         else {
             return;
@@ -4847,9 +4970,7 @@ impl MainWindow {
                 private,
                 like,
             } => {
-                if let Some(like) = like.clone() {
-                    self.pending_like = Some((url.clone(), like));
-                }
+                self.pending_like = like.clone().map(|like| (url.clone(), like));
                 self.create_channel(
                     name.clone(),
                     url.clone(),
@@ -4916,14 +5037,10 @@ impl MainWindow {
         window: &mut Window,
         cx: &mut Context<Self>,
     ) {
-        let me = self
-            .live
-            .as_ref()
-            .and_then(|live| live.me_user())
-            .map(|user| user.id.clone());
+        let me = self.live.as_ref().map(|live| live.my_id());
         let others: Vec<&UserProfile> = people
             .iter()
-            .filter(|person| me.as_deref() != Some(person.user_id.as_ref()))
+            .filter(|person| me != Some(person.user_id.as_ref()))
             .collect();
         match others.as_slice() {
             [] => return,
@@ -5024,10 +5141,8 @@ impl MainWindow {
             .update(cx, |sidebar, cx| sidebar.set_model(model, cx));
     }
 
-    /// Leaves `id`: sync owns the server side; the row goes and the first
-    /// remaining public channel opens.
-    /// Moves `id` into or out of Favorites in the sidebar and on the open
-    /// channel's header star. Sync owes the server-side category move.
+    /// Moves `id` into or out of Favorites, here and on the server, with
+    /// the open channel's header star.
     fn set_favorite(&mut self, id: SharedString, favorite: bool, cx: &mut Context<Self>) {
         self.send(Command::SetFavorite {
             channel_id: id.to_string(),
@@ -5063,7 +5178,6 @@ impl MainWindow {
         }
     }
 
-    /// Mutes `id` for a while, or until unmuted.
     fn mute_for(&mut self, id: SharedString, choice: MuteFor, cx: &mut Context<Self>) {
         self.set_muted(id.clone(), true, cx);
         if let Some(until) = choice.until(&clock::now()) {
@@ -5089,12 +5203,7 @@ impl MainWindow {
         let known = settings::get(cx).category_mute_end(&id);
         if known.is_some() || until.is_some() {
             settings::change(cx, |settings| {
-                settings
-                    .category_mutes
-                    .retain(|(category, _)| *category != id);
-                if let Some(until) = until.filter(|_| muted) {
-                    settings.category_mutes.push((id.clone(), until));
-                }
+                settings::choose(&mut settings.category_mutes, &id, until.filter(|_| muted));
             });
             self.time_next_unmute(cx);
         }
@@ -5147,14 +5256,22 @@ impl MainWindow {
         }
     }
 
+    /// The categories muted for a while on the shown server, and when that
+    /// ends. Another server's wait until it is shown: only it can unmute
+    /// them.
+    fn category_mutes_here(&self, cx: &App) -> Vec<(String, i64)> {
+        let mutes = settings::get(cx).category_mutes.iter();
+        mutes
+            .filter(|(id, _)| self.live.as_ref().is_some_and(|live| live.has_category(id)))
+            .cloned()
+            .collect()
+    }
+
     /// Waits for the first timed mute to end, then unmutes every channel
     /// whose mute has ended.
     fn time_next_unmute(&mut self, cx: &mut Context<Self>) {
-        let categories: Vec<i64> = settings::get(cx)
-            .category_mutes
-            .iter()
-            .map(|(_, until)| *until)
-            .collect();
+        let categories = self.category_mutes_here(cx);
+        let categories = categories.iter().map(|(_, until)| *until);
         let Some(first) = cx
             .try_global::<MuteExpiries>()
             .into_iter()
@@ -5184,14 +5301,10 @@ impl MainWindow {
             for id in ended {
                 this.set_muted(id, false, cx);
             }
-            let categories: Vec<SharedString> = settings::get(cx)
-                .category_mutes
-                .iter()
-                .filter(|(_, until)| *until <= now)
-                .map(|(id, _)| id.clone().into())
-                .collect();
-            for id in categories {
-                this.mute_category(&id, false, None, cx);
+            for (id, until) in this.category_mutes_here(cx) {
+                if until <= now {
+                    this.mute_category(&id.into(), false, None, cx);
+                }
             }
             this.time_next_unmute(cx);
         }));
@@ -5206,15 +5319,11 @@ impl MainWindow {
         self.send(Command::CloseDirect {
             channel_id: id.to_string(),
         });
+        self.forget_visits(&id);
         let mut model = self.sidebar.read(cx).model().clone();
-        let closed: Vec<ChannelRow> = model
-            .rows()
-            .filter(|row| row.id == id)
-            .take(1)
-            .cloned()
-            .collect();
+        let closed = model.remove(&id);
         self.remember_closed(&closed);
-        if let Some(user) = closed.first().and_then(|row| row.person.clone()) {
+        if let Some(user) = closed.and_then(|row| row.person) {
             self.offer(
                 "close-direct",
                 t!("notice-conversation-closed"),
@@ -5224,7 +5333,6 @@ impl MainWindow {
                 move |this, window, cx| this.open_direct(user.clone(), window, cx),
             );
         }
-        model.remove(&id);
         let next = model
             .rows()
             .find(|row| matches!(row.kind, crate::sidebar::ChannelKind::Public))
@@ -5243,7 +5351,7 @@ impl MainWindow {
     fn leave_channel(&mut self, id: SharedString, window: &mut Window, cx: &mut Context<Self>) {
         // A note on a channel left behind would only linger (#1526).
         let note_key = user_notes::channel_key(&id);
-        let note = user_notes::note(&note_key, cx);
+        let note = user_notes::stored(&note_key, cx);
         user_notes::set(&note_key, "", cx);
         self.send(Request::LeaveChannel {
             channel_id: id.to_string(),
@@ -5304,11 +5412,39 @@ impl MainWindow {
         self.drop_channel(id, window, cx);
     }
 
+    /// The user is out of `id`, but not by a click here: whichever pane
+    /// shows it closes or moves on.
+    fn channel_gone(&mut self, id: SharedString, window: &mut Window, cx: &mut Context<Self>) {
+        if self.selected_channel.as_ref() == Some(&id) {
+            self.drop_channel(id, window, cx);
+        } else {
+            self.forget_visits(&id);
+            self.close_split_showing(&id, window, cx);
+        }
+    }
+
+    /// Takes `id` out of Back and Forward, as the user left or closed it.
+    fn forget_visits(&mut self, id: &SharedString) {
+        let mut at = 0;
+        let mut kept: Vec<SharedString> = Vec::new();
+        for (index, visited) in std::mem::take(&mut self.history).into_iter().enumerate() {
+            if visited != *id && kept.last() != Some(&visited) {
+                kept.push(visited);
+            }
+            if index == self.history_at {
+                at = kept.len().saturating_sub(1);
+            }
+        }
+        self.history = kept;
+        self.history_at = at;
+    }
+
     /// Takes a channel the user left or archived off the sidebar and opens
     /// the first public channel instead.
     fn drop_channel(&mut self, id: SharedString, window: &mut Window, cx: &mut Context<Self>) {
         // A held switch first shows the channel it switches to.
         self.end_pending_open(window, cx);
+        self.forget_visits(&id);
         let mut model = self.sidebar.read(cx).model().clone();
         for category in model.categories.iter_mut() {
             category.rows.retain(|row| row.id != id);
@@ -5342,7 +5478,6 @@ impl MainWindow {
         self.preview_history.remove(&id);
     }
 
-    /// Appends `row` to the sidebar category `category_id`.
     fn add_row(&mut self, category_id: &str, row: ChannelRow, cx: &mut Context<Self>) {
         let mut model = self.sidebar.read(cx).model().clone();
         if let Some(category) = model.categories.iter_mut().find(|c| c.id == category_id) {
@@ -5352,7 +5487,6 @@ impl MainWindow {
             .update(cx, |sidebar, cx| sidebar.set_model(model, cx));
     }
 
-    /// Opens the Browse channels dialog (PLAN §3 M1).
     /// Opens the New message people picker, asking sync for the team's
     /// people first when connected.
     fn new_message(&mut self, window: &mut Window, cx: &mut Context<Self>) {
@@ -5367,12 +5501,10 @@ impl MainWindow {
             .update(cx, |view, cx| view.open(window, cx));
     }
 
-    /// Opens the Create channel dialog.
     /// What the shown team's roles let the user do (#1282).
     pub(crate) fn team_rights(&self, cx: &App) -> crate::teams::TeamRights {
         let rail = self.teams_model.read(cx);
-        rail.current()
-            .and_then(|current| rail.teams().iter().find(|team| &team.id == current))
+        rail.current_team()
             .map(|team| team.rights)
             .unwrap_or_default()
     }
@@ -5411,26 +5543,25 @@ impl MainWindow {
         });
     }
 
-    /// Once the channel made like another has its sidebar row, it gets
-    /// that channel's header and category (#1688).
-    fn finish_like(&mut self, categories: &[Category]) {
-        let Some((handle, _)) = &self.pending_like else {
-            return;
-        };
-        let Some(id) = categories
-            .iter()
-            .flat_map(|category| &category.rows)
-            .find(|row| row.handle.as_ref() == Some(handle))
-            .map(|row| row.id.to_string())
-        else {
-            return;
-        };
-        let Some((_, like)) = self.pending_like.take() else {
-            return;
-        };
+    /// Once `id`, the channel made like another, has its sidebar row, it
+    /// gets that channel's header and category (#1688).
+    fn finish_like(&mut self, id: &str) {
         let Some(live) = &self.live else {
             return;
         };
+        // A person's username can read the same as a channel's address.
+        let row = live
+            .row_on_any_team(id)
+            .0
+            .filter(|row| !row.kind.is_direct());
+        let handle = row.and_then(|row| row.handle);
+        let Some((_, like)) = self
+            .pending_like
+            .take_if(|(made, _)| handle.as_ref() == Some(made))
+        else {
+            return;
+        };
+        let id = id.to_owned();
         if let Some(header) = like.header {
             live.send(Request::PatchChannel {
                 channel_id: id.clone(),
@@ -5517,25 +5648,30 @@ impl MainWindow {
     }
 
     fn go_history(&mut self, delta: isize, window: &mut Window, cx: &mut Context<Self>) {
-        let Some(at) = self.history_at.checked_add_signed(delta) else {
-            return;
-        };
-        let Some(id) = self.history.get(at).cloned() else {
-            return;
-        };
-        self.history_at = at;
-        self.show_channel(id, window, cx);
+        let mut at = self.history_at;
+        loop {
+            let Some(next) = at.checked_add_signed(delta) else {
+                return;
+            };
+            let Some(id) = self.history.get(next).cloned() else {
+                return;
+            };
+            at = next;
+            // One gone since, as when it was closed on another device, has
+            // nothing to show.
+            let opens = self.live.as_ref().is_none_or(|live| {
+                live.row_on_any_team(&id).0.is_some() || live.row_to_open(&id).is_some()
+            });
+            if opens {
+                self.history_at = at;
+                return self.show_channel(id, window, cx);
+            }
+        }
     }
 
     /// Alt+Up/Down and Alt+Shift+Up/Down from PLAN §4.4.
-    fn step_channel(
-        &mut self,
-        step: Step,
-        unread_only: bool,
-        window: &mut Window,
-        cx: &mut Context<Self>,
-    ) {
-        let next = self.sidebar.read(cx).shown().neighbor(step, unread_only);
+    fn step_channel(&mut self, step: Step, window: &mut Window, cx: &mut Context<Self>) {
+        let next = self.sidebar.read(cx).shown().neighbor(step);
         if let Some(id) = next {
             self.open_channel(id, window, cx);
         }
@@ -5563,7 +5699,7 @@ impl MainWindow {
         let channel_known = self
             .live
             .as_ref()
-            .is_none_or(|live| live.row(&channel).is_some());
+            .is_none_or(|live| live.row_on_any_team(&channel).0.is_some());
         if !channel_known {
             // A channel left since: drop it and try the next.
             self.recent_threads
@@ -5586,7 +5722,7 @@ impl MainWindow {
         if self
             .live
             .as_ref()
-            .is_some_and(|live| live.row(&channel).is_none())
+            .is_some_and(|live| live.row_on_any_team(&channel).0.is_none())
         {
             self.recent_threads
                 .retain(|thread| thread.channel != channel);
@@ -5595,6 +5731,8 @@ impl MainWindow {
         if self.selected_channel.as_ref() != Some(&channel) {
             self.open_channel(channel, window, cx);
         }
+        // The thread opens in the channel on screen, so a held switch ends.
+        self.end_pending_open(window, cx);
         self.open_thread(root, cx);
     }
 
@@ -5605,6 +5743,18 @@ impl MainWindow {
     fn jump_in_channel(&mut self, post: SharedString, window: &mut Window, cx: &mut Context<Self>) {
         self.end_pending_open(window, cx);
         self.channel.update(cx, |view, cx| view.jump_to(post, cx));
+    }
+
+    /// [`Self::jump_in_channel`], with a reply's thread opened at it.
+    fn jump_to_linked(&mut self, post: LinkedPost, window: &mut Window, cx: &mut Context<Self>) {
+        let LinkedPost { id, root } = post;
+        let Some(root) = root else {
+            return self.jump_in_channel(id, window, cx);
+        };
+        self.jump_in_channel(root.clone(), window, cx);
+        self.open_thread(root.clone(), cx);
+        self.right_pane
+            .update(cx, |pane, cx| pane.jump_to(root, id, cx));
     }
 
     /// The channel the channel view shows, whose messages and composer are
@@ -5618,8 +5768,7 @@ impl MainWindow {
             .or_else(|| self.selected_channel.clone())
     }
 
-    /// Opens the thread under `post_id` in the right pane. Until sync lands
-    /// only the preview fixtures have threads.
+    /// Opens the thread under `post_id` in the right pane.
     fn open_thread(&mut self, post_id: SharedString, cx: &mut Context<Self>) {
         self.thread_left_unread = None;
         let Some(channel_id) = self.shown_channel(cx) else {
@@ -5796,40 +5945,31 @@ impl MainWindow {
         cx.notify();
     }
 
-    /// Runs a message search in the right pane. Until sync owns it, the
-    /// preview answers from its fixtures and a live session shows the
-    /// searching state.
+    /// Runs a message search in the right pane.
     fn search(&mut self, query: SharedString, window: &mut Window, cx: &mut Context<Self>) {
         self.prepare_channel_panel(cx);
         if !query.trim().is_empty() {
             settings::change(cx, |settings| settings.remember_search(&query));
         }
-        // With the network gone, search does not run: the pane says it
-        // needs the server. With no server at all (`matty --offline`, the
-        // web demo) the cache answers it.
-        let offline = self.connection == ConnectionState::Offline && !crate::offline();
+        // With the network gone it runs too: the messages on this computer
+        // answer it.
         if let Some(live) = self.live.as_mut()
             && !query.is_empty()
-            && !offline
         {
             live.search(&query);
         }
         let preview = preview::enabled();
         let model = SearchModel {
-            files: Vec::new(),
-            more: false,
-            loading_more: false,
-            results: if preview && !offline && !query.is_empty() {
+            results: if preview && !query.is_empty() {
                 preview::search(&query)
             } else {
                 vec![]
             },
-            searching: !preview && !offline && !query.is_empty(),
+            searching: !preview && !query.is_empty(),
+            this_computer: preview && self.connection == ConnectionState::Offline,
             all_teams: self.live.as_ref().and_then(|live| live.search_scope()),
             query,
-            muted: Default::default(),
-            channel_names: Default::default(),
-            channel_handles: Default::default(),
+            ..Default::default()
         };
         let hints = self
             .live
@@ -6052,7 +6192,12 @@ impl MainWindow {
 
     /// Lists the open channel's files in the right pane (#208).
     fn show_channel_files(&mut self, cx: &mut Context<Self>) {
-        let Some(channel) = self.channel.read(cx).model().cloned() else {
+        self.show_files_of(&self.channel.clone(), cx);
+    }
+
+    /// Lists the files of the channel `view` shows.
+    fn show_files_of(&mut self, view: &Entity<ChannelView>, cx: &mut Context<Self>) {
+        let Some(channel) = view.read(cx).model().cloned() else {
             return;
         };
         let files = preview::enabled().then(|| preview::channel_files(&channel));
@@ -6258,11 +6403,25 @@ impl MainWindow {
         cx.notify();
     }
 
-    fn close_thread_detail(&mut self, cx: &mut Context<Self>) {
+    fn close_thread_detail(&mut self, window: &mut Window, cx: &mut Context<Self>) {
         self.threads
-            .update(cx, |threads, cx| threads.clear_selection(cx));
+            .update(cx, |threads, cx| threads.close_detail(window, cx));
         self.leave_thread();
         cx.notify();
+    }
+
+    fn right_pane_focused(&self, window: &Window, cx: &App) -> bool {
+        gpui_kit::Focusable::focus_handle(self.right_pane.read(cx), cx).contains_focused(window, cx)
+    }
+
+    /// The right pane closes with focus in it: the keys go back to the
+    /// channel beside it, not nowhere.
+    fn focus_beside_right_pane(&mut self, window: &mut Window, cx: &mut Context<Self>) {
+        if self.second_focused() {
+            return self.focus_composer_in_pane(window, cx);
+        }
+        self.channel
+            .update(cx, |channel, cx| channel.take_focus_back(window, cx));
     }
 
     /// Expand in the right pane's header, or Cmd/Ctrl+Shift+.: the open
@@ -6288,17 +6447,6 @@ impl MainWindow {
         window: &mut Window,
         cx: &mut Context<Self>,
     ) {
-        // Only where focus rests on the window, a pane or a button of
-        // theirs: a text field, a menu, a dialog, a selected message and
-        // the sidebar's list have keys of their own.
-        const RESTING: [&str; 6] = [
-            actions::MAIN_WINDOW,
-            actions::SPLIT_PANE,
-            "SelectionRoot", // i18n-ignore: a key context
-            actions::CHANNEL_VIEW,
-            actions::RIGHT_PANE,
-            "Composer", // i18n-ignore: a key context
-        ];
         let modifiers = event.keystroke.modifiers;
         let Some(text) = event
             .keystroke
@@ -6312,12 +6460,32 @@ impl MainWindow {
         if modifiers.control || modifiers.platform || modifiers.function {
             return;
         }
+        if self.type_text(text, window, cx) {
+            cx.stop_propagation();
+        }
+    }
+
+    /// Types `text` as [`Self::type_to_composer`] does and puts the caret
+    /// after it, or returns false where focus rests on something else or
+    /// there is nowhere to type.
+    fn type_text(&mut self, text: String, window: &mut Window, cx: &mut Context<Self>) -> bool {
+        // Only where focus rests on the window, a pane or a button of
+        // theirs: a text field, a menu, a dialog, a selected message and
+        // the sidebar's list have keys of their own.
+        const RESTING: [&str; 6] = [
+            actions::MAIN_WINDOW,
+            actions::SPLIT_PANE,
+            "SelectionRoot", // i18n-ignore: a key context
+            actions::CHANNEL_VIEW,
+            actions::RIGHT_PANE,
+            "Composer", // i18n-ignore: a key context
+        ];
         let stack = window.context_stack();
         let resting = stack.iter().all(|context| {
             RESTING.iter().any(|name| context.contains(name)) && !context.contains("Input")
         });
         if !resting {
-            return;
+            return false;
         }
         // In a thread's pane the reply box is the one in reach.
         let in_thread = stack
@@ -6330,19 +6498,18 @@ impl MainWindow {
         if in_thread {
             self.right_pane
                 .update(cx, |pane, cx| pane.type_reply(text, window, cx));
-            cx.stop_propagation();
-            return;
+            return true;
         }
         // With split view's second pane focused, its own composer (#906).
         if self.second_focused() {
             let channel = self
                 .shown_split()
                 .and_then(|pane| pane.read(cx).channel_view().cloned());
-            if let Some(channel) = channel.filter(|channel| channel.read(cx).can_type()) {
-                channel.update(cx, |channel, cx| channel.insert_text(text, window, cx));
-                cx.stop_propagation();
-            }
-            return;
+            let Some(channel) = channel.filter(|channel| channel.read(cx).can_type()) else {
+                return false;
+            };
+            channel.update(cx, |channel, cx| channel.insert_text(text, window, cx));
+            return true;
         }
         let composer_shown = self.login.is_none()
             && !self.threads_open
@@ -6350,11 +6517,60 @@ impl MainWindow {
             && !self.right_pane_expanded()
             && self.split.main_focused();
         if !composer_shown || !self.channel.read(cx).can_type() {
-            return;
+            return false;
         }
         self.channel
             .update(cx, |channel, cx| channel.insert_text(text, window, cx));
-        cx.stop_propagation();
+        true
+    }
+
+    /// The window's own key context, which says while the go-to keys are
+    /// off (#2136): then G is held back nowhere.
+    fn key_context(&self, cx: &App) -> gpui_kit::KeyContext {
+        let mut context = gpui_kit::KeyContext::default();
+        context.add(actions::MAIN_WINDOW);
+        if !settings::get(cx).go_to_keys || self.login.is_some() {
+            context.add(actions::GO_TO_OFF);
+        }
+        context
+    }
+
+    /// With the go-to keys on, a G waits for the letter that says where. A
+    /// key that says nowhere means it was typing: both go where
+    /// [`Self::type_to_composer`] puts them, together, since GPUI would let
+    /// go of the G first and lose this key as focus moves. Backspace and
+    /// Escape take the G back. A shortcut runs as ever, after the G.
+    fn end_go_to(
+        &mut self,
+        keystroke: &gpui_kit::Keystroke,
+        window: &mut Window,
+        cx: &mut Context<Self>,
+    ) {
+        let modifiers = keystroke.modifiers;
+        if modifiers.control || modifiers.platform || modifiers.function {
+            return;
+        }
+        let Some(mut text) =
+            window
+                .pending_input()
+                .and_then(|pending| match pending.keystrokes() {
+                    [waiting] if waiting.key == "g" => waiting.key_char.clone(),
+                    _ => None,
+                })
+        else {
+            return;
+        };
+        if actions::ends_go_to(keystroke) {
+            return;
+        }
+        match keystroke.key_char.as_deref() {
+            _ if matches!(keystroke.key.as_str(), "backspace" | "escape") => text.clear(),
+            Some(typed) if !typed.chars().any(char::is_control) => text.push_str(typed),
+            _ => {}
+        }
+        if self.type_text(text, window, cx) {
+            cx.stop_propagation();
+        }
     }
 
     /// The sidebar is pinned and hasn't stepped aside for the right pane.
@@ -6457,7 +6673,10 @@ impl MainWindow {
             maximized,
             fullscreen: false,
         };
-        settings::change(cx, |s| s.window = Some(geometry));
+        // Only the next launch reads it. A window being dragged or resized sends
+        // one for each step, and `change` would set the theme and redraw every
+        // window each time.
+        settings::note(cx, |s| s.window = Some(geometry));
     }
 
     /// Names the window after what it shows, as the desktop app's title
@@ -6653,12 +6872,7 @@ impl MainWindow {
             .as_ref()
             .and_then(|selected| sidebar.row(selected).map(|row| row.name.clone()));
         let rail = self.teams_model.read(cx);
-        let team = rail.current().and_then(|current| {
-            rail.teams()
-                .iter()
-                .find(|team| team.id == *current)
-                .map(|team| team.name.clone())
-        });
+        let team = rail.current_team().map(|team| team.name.clone());
         let badge = self.badge.unwrap_or_default();
         let title = crate::badge::page_title(badge, channel.as_deref(), team.as_deref());
         let Some(document) = web_sys::window().and_then(|window| window.document()) else {
@@ -6755,7 +6969,7 @@ impl MainWindow {
             }
         }
         if let Some(account) = &account {
-            secrets::delete(account);
+            secrets::forget(account);
         }
         // Signing out forgets the server along with its cache (#206).
         settings::change(cx, |s| {
@@ -6822,6 +7036,12 @@ impl MainWindow {
         if let Some(account) = &account {
             secrets::delete(account);
         }
+        self.sign_in_again(window, cx);
+    }
+
+    /// Asks to sign in to the shown server again, in the window's place.
+    fn sign_in_again(&mut self, window: &mut Window, cx: &mut Context<Self>) {
+        let account = settings::get(cx).account.clone();
         self.live = None;
         self.forget_server_about(cx);
         cx.set_global(MuteExpiries::default());
@@ -6835,11 +7055,11 @@ impl MainWindow {
         cx.set_global(SavedDone::default());
         thread_snooze::clear(cx);
         cx.set_global(FindMessages::default());
+        cx.set_global(crate::profile::OpenLink::default());
         self.mute_timer = None;
         // Another account's messages are not this one's to wait on.
         cx.set_global(Nudges::default());
         self.nudge_timer = None;
-        settings::change(cx, |s| s.nudges.clear());
         self.terms = None;
         self.mfa_setup = false;
         self._live_task = None;
@@ -6870,6 +7090,13 @@ impl MainWindow {
         }
     }
 
+    /// Who is typing in the open thread, wherever it shows.
+    fn set_thread_typing(&mut self, names: &[SharedString], cx: &mut Context<Self>) {
+        for pane in self.thread_panes(cx).map(Entity::clone) {
+            pane.update(cx, |pane, cx| pane.set_typing(names.to_vec(), cx));
+        }
+    }
+
     /// Replaces the connection state; sync calls this as it goes.
     pub fn set_connection(&mut self, state: ConnectionState, cx: &mut Context<Self>) {
         if self.connection != state {
@@ -6878,15 +7105,17 @@ impl MainWindow {
             }
             self.connection = state;
             let away = self.connection != ConnectionState::Online;
-            let offline = self.connection == ConnectionState::Offline;
+            let offline = self.connection.is_offline();
             self.channel.update(cx, |view, cx| {
                 view.set_away(away, cx);
                 view.set_offline(offline);
             });
-            self.right_pane.update(cx, |view, cx| {
-                view.set_away(away, cx);
-                view.set_offline(offline, cx);
-            });
+            for pane in self.thread_panes(cx).map(Entity::clone) {
+                pane.update(cx, |pane, cx| {
+                    pane.set_away(away, cx);
+                    pane.set_offline(offline, cx);
+                });
+            }
             self.update_banner(cx);
             cx.notify();
         }
@@ -7008,7 +7237,7 @@ impl MainWindow {
     }
 
     /// Whether screen sharing mode is holding notifications (#1813).
-    fn sharing_holds(&self, cx: &App) -> bool {
+    pub(super) fn sharing_holds(&self, cx: &App) -> bool {
         user_notes::sharing(cx) && settings::get(cx).sharing_quiet
     }
 
@@ -7233,18 +7462,34 @@ impl MainWindow {
                         .child("Connect your server"),
                 )
             })
-            .when(offline, |row| {
+            .when(matches!(state, ConnectionState::NeedsSecret), |row| {
                 row.child(
-                    Button::new("banner.retry")
+                    Button::new("banner.secret")
                         .variant(ButtonVariant::Ghost)
                         .size(ButtonSize::Xs)
                         .flex_shrink_0()
-                        .aria_label("Retry now")
                         .text_color(theme.colors.destructive)
-                        .on_click(cx.listener(|this, _, _, cx| this.retry_connection(cx)))
-                        .child("Retry now"),
+                        .on_click(cx.listener(|this, _, window, cx| {
+                            this.secret_dialog.open(window, cx);
+                        }))
+                        .label(t!("offline-enter-secret")),
                 )
-            });
+            })
+            .when(
+                offline && !matches!(state, ConnectionState::NeedsSecret),
+                |row| {
+                    row.child(
+                        Button::new("banner.retry")
+                            .variant(ButtonVariant::Ghost)
+                            .size(ButtonSize::Xs)
+                            .flex_shrink_0()
+                            .aria_label("Retry now")
+                            .text_color(theme.colors.destructive)
+                            .on_click(cx.listener(|this, _, _, cx| this.retry_connection(cx)))
+                            .child("Retry now"),
+                    )
+                },
+            );
         // While the strip animates, keep the toggle clear until the
         // bottom of the traffic lights is above the navigation row.
         if height >= (metrics::TITLE_BAR_HEIGHT + 16.) / 2. {
@@ -7291,9 +7536,7 @@ impl MainWindow {
             self.channel
                 .update(cx, |view, cx| view.wait_for_newest(false, cx));
         }
-        self.view_channels(std::slice::from_ref(&id));
-        self.sidebar
-            .update(cx, |sidebar, cx| sidebar.mark_read(&id, cx));
+        self.mark_pane_read(&id, cx);
         self.offer_undo_read(id, undo, cx);
         true
     }
@@ -7334,7 +7577,7 @@ impl MainWindow {
         let Some(since) = since else {
             return;
         };
-        if self.connection == ConnectionState::Offline {
+        if self.connection.is_offline() {
             return;
         }
         let name = self.channel_name(&id, cx);
@@ -7344,19 +7587,24 @@ impl MainWindow {
             t!("undo-read-undo"),
             6,
             cx,
-            move |this, _, cx| this.undo_read(id.clone(), since, cx),
+            move |this, _, cx| this.mark_channel_unread(id.clone(), since, cx),
         );
     }
 
     /// "Removed from saved · Undo" and "Unpinned · Undo" (#1572), when the
-    /// row leaves the list it was taken out of. A saved message's note and
-    /// done mark go with it, so Undo keeps them to put back.
+    /// row leaves the list it was taken out of. A saved message's note, date
+    /// and done mark go with it, so Undo keeps them to put back.
     fn offer_undo_listing(&mut self, post: SharedString, listing: Listing, cx: &mut Context<Self>) {
         let kept = (listing == Listing::Saved).then(|| {
-            (
-                user_notes::note(&user_notes::saved_key(&post), cx),
-                saved_done::done(&post, cx),
-            )
+            let keys = [user_notes::saved_key(&post), user_notes::due_key(&post)];
+            let notes: Vec<_> = keys
+                .into_iter()
+                .filter_map(|key| {
+                    let note = user_notes::stored(&key, cx)?;
+                    Some((key, note))
+                })
+                .collect();
+            (notes, saved_done::done(&post, cx))
         });
         let removed = match listing {
             Listing::Saved => t!("pane-unsaved"),
@@ -7375,13 +7623,17 @@ impl MainWindow {
                 match listing {
                     Listing::Saved => {
                         live.set_saved(&post, true);
-                        if let Some((note, done)) = kept.clone() {
-                            this.resaving = Some((post.to_string(), note, done));
+                        if let Some((notes, done)) = kept.clone() {
+                            this.resaving = Some(Resaving {
+                                post: post.to_string(),
+                                notes,
+                                done,
+                            });
                             // A save the server refused leaves nothing to
                             // wait for.
                             let post = post.clone();
                             cx.after(Duration::from_secs(30), move |this, _| {
-                                this.resaving.take_if(|(id, ..)| *id == *post);
+                                this.resaving.take_if(|again| again.post == *post);
                             })
                             .detach();
                         }
@@ -7419,9 +7671,7 @@ impl MainWindow {
         );
     }
 
-    /// Shift+Escape (#147): views every unread channel in the team on the
-    /// server and clears the sidebar's unread marks.
-    /// Shift+Esc: asks first, as the official client does, unless the
+    /// Shift+Esc (#147): asks first, as the official client does, unless the
     /// user said not to.
     fn ask_mark_all_read(&mut self, window: &mut Window, cx: &mut Context<Self>) {
         if !settings::get(cx).ask_mark_all_read {
@@ -7460,7 +7710,7 @@ impl MainWindow {
             cx,
             move |this, _, cx| {
                 for (id, since) in points.take() {
-                    this.undo_read(id, since, cx);
+                    this.mark_channel_unread(id, since, cx);
                 }
             },
         );
@@ -7468,7 +7718,7 @@ impl MainWindow {
 
     /// Reads every channel, direct message and followed thread of the team.
     fn mark_all_read(&mut self, cx: &mut Context<Self>) {
-        let unread = self.sidebar.read(cx).unread_ids();
+        let unread = self.sidebar.read(cx).model().unread_ids();
         self.view_channels(&unread);
         self.sidebar
             .update(cx, |sidebar, cx| sidebar.mark_all_read(cx));
@@ -7586,6 +7836,7 @@ impl MainWindow {
         self.remember_closed(&closed);
         for id in &ids {
             model.remove(id);
+            self.forget_visits(id);
         }
         self.sidebar
             .update(cx, |sidebar, cx| sidebar.set_model(model, cx));
@@ -7660,9 +7911,6 @@ impl MainWindow {
         })
     }
 
-    /// Views the open channel when it shows unread posts the user can see:
-    /// the window has focus, nothing covers the channel, and the list is at
-    /// its newest post. Otherwise the unread mark and the pill stay.
     /// What decides whether the user sees the open channel `id`.
     fn seen(&self, id: &SharedString, window: &Window, cx: &App) -> Seen {
         Seen {
@@ -7729,6 +7977,9 @@ impl MainWindow {
         }
     }
 
+    /// Views the open channel when it shows unread posts the user can see:
+    /// the window has focus, nothing covers the channel, and the list is at
+    /// its newest post. Otherwise the unread mark and the pill stay.
     fn view_if_seen(&mut self, window: &mut Window, cx: &mut Context<Self>) {
         self.see_thread(window, cx);
         let Some(id) = self.selected_channel.clone() else {
@@ -7741,9 +7992,7 @@ impl MainWindow {
                 self.channel
                     .update(cx, |view, cx| view.wait_for_newest(false, cx));
             }
-            self.view_channels(std::slice::from_ref(&id));
-            self.sidebar
-                .update(cx, |sidebar, cx| sidebar.mark_read(&id, cx));
+            self.mark_pane_read(&id, cx);
         }
         self.view_split_if_seen(window, cx);
     }
@@ -7765,8 +8014,6 @@ impl MainWindow {
         }
     }
 
-    /// Shows a notification for a post that just arrived, unless the
-    /// policy says the user already sees it or does not want it.
     /// What the windows show, for the notification rules: the focused
     /// window's channel and thread, a split's, and a focused pop-out's
     /// own (#222).
@@ -7781,12 +8028,13 @@ impl MainWindow {
         let app = AppState {
             dnd: self.holding_notifications(cx),
             dnd_allowed: DndAllowed::people(cx),
+            urgent_words: settings::get(cx).urgent_words.clone(),
             focused: window.is_window_active(),
             visible_channel: (!self.threads_open && !self.drafts_open)
                 .then(|| self.shown_channel(cx).map(|id| id.to_string()))
                 .flatten(),
             visible_thread,
-            show_preview: settings::get(cx).notification_text && !user_notes::sharing(cx),
+            show_preview: shows_text(cx),
             quiet_bots: settings::get(cx).quiet_bots,
             keywords_ignored: settings::get(cx).keywords_ignored.clone(),
             channel_keywords: settings::get(cx).channel_keywords.clone(),
@@ -7797,6 +8045,8 @@ impl MainWindow {
         popout::seen_by_focused(app, cx)
     }
 
+    /// Shows a notification for a post that just arrived, unless the
+    /// policy says the user already sees it or does not want it.
     fn notify(&mut self, arrival: &Arrival, window: &mut Window, cx: &mut Context<Self>) {
         // Someone answered: stop waiting for a reply (#1525), before any
         // reason not to notify, since a muted reply is still a reply.
@@ -7836,11 +8086,11 @@ impl MainWindow {
         // like a waited-on message, though it's a system note.
         let header = arrival.header_change
             && arrival.event.author_id != arrival.me
-            && channel::watches_header(&arrival.event.channel_id, cx);
+            && crate::settings::get(cx).watches_header(&arrival.event.channel_id);
         // Someone joining a channel the user watches for that (#2036).
         let joined = arrival.joined
             && arrival.event.author_id != arrival.me
-            && channel::watches_joins(&arrival.event.channel_id, cx);
+            && crate::settings::get(cx).watches_joins(&arrival.event.channel_id);
         let next = next || header || joined;
         // Every message from a VIP notifies, unless the channel is muted
         // (#1496).
@@ -7852,11 +8102,8 @@ impl MainWindow {
         } else {
             arrival
         };
-        let server = settings::get(cx)
-            .account
-            .as_ref()
-            .map(|account| account.data_key());
-        if let Some(held) = paused_summary::held(arrival, &app, &server.unwrap_or_default()) {
+        let server = self.shown_server(cx);
+        if let Some(held) = paused_summary::held(arrival, &app, &server) {
             self.paused.hold(held);
         }
         // What decided, for the post's "Why did this notify me?" (#1875):
@@ -7875,79 +8122,21 @@ impl MainWindow {
         };
         quieted(reason, cx);
         if let Some(mut notification) = arrival.decide(app) {
-            // A team the user muted for themself (#1855): only mentions.
-            if !notification.mention
-                && !next
-                && !arrival.team_id.is_empty()
-                && settings::get(cx).muted_teams.contains(&arrival.team_id)
-            {
-                quieted(Reason::MutedTeam, cx);
-                return;
-            }
-            // For a while only one channel notifies (#1898).
-            if settings::get(cx)
-                .notify_only_from(channel::now_ms())
-                .is_some_and(|only| only != notification.channel_id)
-            {
-                quieted(Reason::NotifyOnly, cx);
-                self.remember_notification(&notification);
-                return;
-            }
-            if self.long_idle {
-                let server = self.shown_server(cx);
+            let held = self.quieted_here(arrival, &notification, vip, next, cx);
+            if self.long_idle && !matches!(held, Some(Reason::MutedTeam | Reason::NotifyOnly)) {
                 self.away
                     .hold(paused_summary::shown(arrival, &notification, &server));
             }
-            // A busy channel the user spaced out stays quiet for a while
-            // after it notifies; a mention or a VIP still comes through,
-            // and Recent notifications still lists what arrived (#1711).
-            let spaced = !notification.mention
-                && !vip
-                && !next
-                && settings::get(cx)
-                    .notify_spaced
-                    .contains(&notification.channel_id);
-            // A muted thread's replies stay quiet; a mention still comes
-            // through (#1720).
-            let muted_thread = !notification.mention
-                && !notification.root_id.is_empty()
-                && settings::get(cx)
-                    .muted_threads
-                    .contains(&notification.root_id);
-            if muted_thread {
-                quieted(Reason::MutedThread, cx);
-                self.remember_notification(&notification);
-                return;
-            }
-            // A person quieted in channels (#1740): their channel posts
-            // stay quiet; a mention of the user still comes through.
-            let quiet = !notification.mention
-                && !next
-                && matches!(
-                    arrival.event.channel_kind,
-                    matty_notify::ChannelKind::Public | matty_notify::ChannelKind::Private
-                )
-                && profile::quiet(&arrival.event.author_id, cx);
-            if quiet {
-                quieted(Reason::QuietPerson, cx);
-                self.remember_notification(&notification);
-                return;
-            }
-            if spaced {
-                let now = Timestamp::now().as_millisecond();
-                let last = self.last_notified.get(&notification.channel_id).copied();
-                if recent_notifications::too_soon(last, now) {
-                    quieted(Reason::Spaced, cx);
+            if let Some(reason) = held {
+                quieted(reason, cx);
+                if reason != Reason::MutedTeam {
                     self.remember_notification(&notification);
-                    return;
                 }
-                self.last_notified
-                    .insert(notification.channel_id.clone(), now);
+                return;
             }
             // Nothing pops up over a shared screen (#1813); the summary
             // counts it when sharing ends.
             if self.sharing_holds(cx) {
-                let server = self.shown_server(cx);
                 self.paused
                     .hold(paused_summary::shown(arrival, &notification, &server));
                 quieted(Reason::Sharing, cx);
@@ -7975,6 +8164,70 @@ impl MainWindow {
             }
             self.repeat_if_persistent(arrival, notification, window, cx);
         }
+    }
+
+    /// Why what the user set on this computer keeps `notification` quiet,
+    /// on whichever server: a `vip`'s message, or the `next` one they
+    /// waited on, passes some of it. A channel spaced out notifies from
+    /// now on only after a while.
+    fn quieted_here(
+        &mut self,
+        arrival: &Arrival,
+        notification: &Notification,
+        vip: bool,
+        next: bool,
+        cx: &App,
+    ) -> Option<Reason> {
+        let settings = settings::get(cx);
+        let mention = notification.mention;
+        // A team the user muted for themself (#1855): only mentions.
+        if !mention
+            && !next
+            && !arrival.team_id.is_empty()
+            && settings.muted_teams.contains(&arrival.team_id)
+        {
+            return Some(Reason::MutedTeam);
+        }
+        // For a while only one channel notifies (#1898).
+        if settings
+            .notify_only_from(channel::now_ms())
+            .is_some_and(|only| only != notification.channel_id)
+        {
+            return Some(Reason::NotifyOnly);
+        }
+        // A muted thread's replies stay quiet; a mention still comes
+        // through (#1720).
+        if !mention
+            && !notification.root_id.is_empty()
+            && settings.muted_threads.contains(&notification.root_id)
+        {
+            return Some(Reason::MutedThread);
+        }
+        // A person quieted in channels (#1740): their channel posts
+        // stay quiet; a mention of the user still comes through.
+        if !mention
+            && !next
+            && matches!(
+                arrival.event.channel_kind,
+                matty_notify::ChannelKind::Public | matty_notify::ChannelKind::Private
+            )
+            && profile::quiet(&arrival.event.author_id, cx)
+        {
+            return Some(Reason::QuietPerson);
+        }
+        // A busy channel the user spaced out stays quiet for a while
+        // after it notifies; a mention or a VIP still comes through,
+        // and Recent notifications still lists what arrived (#1711).
+        if !mention && !vip && !next && settings.notify_spaced.contains(&notification.channel_id) {
+            let now = Timestamp::now().as_millisecond();
+            let last = self.last_notified.get(&notification.channel_id).copied();
+            if recent_notifications::too_soon(last, now) {
+                return Some(Reason::Spaced);
+            }
+            self.last_notified
+                .insert(notification.channel_id.clone(), now);
+        }
+        None
     }
 
     /// Lets the post menus arm nudges (#1525), and looks for ones that
@@ -8081,19 +8334,13 @@ impl MainWindow {
         }
         let days = (today - since_day).get_days().max(1);
         settings::change(cx, |settings| settings.dnd_told_on = told);
-        let account_view = self.account.downgrade();
-        self.show_notice(
+        self.offer(
             "dnd-still-on",
-            Notice::new(t!("notice-dnd-still-on", days = days))
-                .action(t!("notice-dnd-turn-off"), move |_, cx| {
-                    account_view
-                        .update(cx, |view, cx| {
-                            view.set_presence(crate::sidebar::Presence::Online, None, cx)
-                        })
-                        .ok();
-                })
-                .timeout(Duration::from_secs(60)),
+            t!("notice-dnd-still-on", days = days),
+            t!("notice-dnd-turn-off"),
+            60,
             cx,
+            |this, _, cx| this.go_online(cx),
         );
     }
 
@@ -8155,7 +8402,7 @@ impl MainWindow {
         }
         let today = clock::now().date();
         let told = today.to_string();
-        if settings::get(cx).due_told_on == told || self.holding_notifications(cx) {
+        if settings::get(cx).due_told_on == told || self.holds_back(cx) {
             return;
         }
         let due: Vec<String> = user_notes::due_on(today, cx)
@@ -8189,8 +8436,7 @@ impl MainWindow {
             self.memo_timer = None;
             return;
         };
-        let wait = (next - channel::now_ms()).clamp(0, 20_000) as u64;
-        self.memo_timer = Some(cx.after(Duration::from_millis(wait), move |this, cx| {
+        self.memo_timer = Some(cx.after(look_again(next), move |this, cx| {
             this.fire_memos(cx);
             this.time_memos(cx);
         }));
@@ -8241,7 +8487,8 @@ impl MainWindow {
     }
 
     /// Shows the reminders whose time came (#1700). While notifications
-    /// wait, so do these, rather than being lost.
+    /// wait or the screen is shared, so do these, rather than being lost:
+    /// screen sharing mode would hide their text, which is all they hold.
     fn fire_memos(&mut self, cx: &mut Context<Self>) {
         let now = channel::now_ms();
         let due: Vec<Memo> = settings::get(cx)
@@ -8250,7 +8497,7 @@ impl MainWindow {
             .filter(|memo| memo.due_ms <= now)
             .cloned()
             .collect();
-        if due.is_empty() || self.holding_notifications(cx) {
+        if due.is_empty() || self.holding_notifications(cx) || user_notes::sharing(cx) {
             return;
         }
         // A repeating one comes back at its next time (#1741).
@@ -8271,7 +8518,7 @@ impl MainWindow {
                 memos::add(&mut s.memos, memo);
             }
         });
-        let show_text = settings::get(cx).notification_text;
+        let show_text = shows_text(cx);
         for (index, memo) in due.into_iter().enumerate() {
             let title = t!("memo-due-title");
             let notification = Notification {
@@ -8372,12 +8619,23 @@ impl MainWindow {
             self.nudge_timer = None;
             return;
         };
-        let wait = (next - channel::now_ms()).clamp(0, 20_000) as u64;
-        self.nudge_timer = Some(cx.after(Duration::from_millis(wait), move |this, cx| {
+        self.nudge_timer = Some(cx.after(look_again(next), move |this, cx| {
             this.fire_nudges(cx);
             this.send_due_held(cx);
             this.time_nudges(cx);
         }));
+    }
+
+    /// Adds a reply reminder and times it, or says there is no room for
+    /// more. Returns whether it waits.
+    fn keep_nudge(&mut self, nudge: Nudge, cx: &mut Context<Self>) -> bool {
+        let mut kept = false;
+        settings::change(cx, |s| kept = nudges::add(&mut s.nudges, nudge));
+        if !kept {
+            self.push_error(t!("nudge-full", max = nudges::MAX).to_string(), cx);
+        }
+        self.time_nudges(cx);
+        kept
     }
 
     /// Waits for a reply to the post `request` names (#1525).
@@ -8417,8 +8675,9 @@ impl MainWindow {
             due_ms: request.due_ms,
             awaited: live.mentioned_people(&request.body),
         };
-        settings::change(cx, |s| nudges::add(&mut s.nudges, nudge));
-        self.time_nudges(cx);
+        if !self.keep_nudge(nudge, cx) {
+            return;
+        }
         let clock = settings::get(cx).clock;
         let when = scheduled::when_label(request.due_ms, &clock::now(), clock);
         self.toast(
@@ -8449,8 +8708,6 @@ impl MainWindow {
         }
     }
 
-    /// Says which of the user's messages still have no reply, once they
-    /// come due (#1525). While notifications wait, so do these.
     /// Sends the messages held for a time that has come (#1890).
     fn send_due_held(&mut self, cx: &mut Context<Self>) {
         let now = channel::now_ms();
@@ -8463,6 +8720,8 @@ impl MainWindow {
         );
     }
 
+    /// Says which of the user's messages still have no reply, once they
+    /// come due (#1525). While notifications wait, so do these.
     fn fire_nudges(&mut self, cx: &mut Context<Self>) {
         let now = channel::now_ms();
         let Some(account) = self.account_key(cx) else {
@@ -8475,7 +8734,7 @@ impl MainWindow {
             .filter(|nudge| is_due(nudge))
             .cloned()
             .collect();
-        if due.is_empty() || self.live.is_none() || self.holding_notifications(cx) {
+        if due.is_empty() || self.live.is_none() || self.holds_back(cx) {
             return;
         }
         settings::change(cx, |s| s.nudges.retain(|nudge| !is_due(nudge)));
@@ -8502,7 +8761,7 @@ impl MainWindow {
             } else {
                 nudge.thread.clone()
             };
-            let body = if settings::get(cx).notification_text {
+            let body = if shows_text(cx) {
                 nudge.excerpt.clone()
             } else {
                 String::new()
@@ -8538,8 +8797,9 @@ impl MainWindow {
         nudge.due_ms = crate::nudges::After::TomorrowMorning.due_ms(&now);
         nudge.armed_ms = now.timestamp().as_millisecond();
         let when = scheduled::when_label(nudge.due_ms, &now, ClockFormat::current(cx));
-        settings::change(cx, |s| nudges::add(&mut s.nudges, nudge));
-        self.time_nudges(cx);
+        if !self.keep_nudge(nudge, cx) {
+            return;
+        }
         self.toast(
             "nudge-again",
             t!("nudge-set", when = when.to_string()),
@@ -8738,6 +8998,12 @@ impl MainWindow {
             })
     }
 
+    /// Whether what Matty reminds of by itself waits: notifications are
+    /// held, or the screen is shared (#1813).
+    pub(super) fn holds_back(&self, cx: &App) -> bool {
+        self.holding_notifications(cx) || self.sharing_holds(cx)
+    }
+
     /// "Ada reacted 🎉 to your message" (#1495), unless the user turned
     /// it off, the channel is muted, notifications are held, the person is
     /// hidden, or the post is in view.
@@ -8772,11 +9038,9 @@ impl MainWindow {
             .as_ref()
             .map(|name| name.to_string())
             .unwrap_or_else(|| t!("reacted-someone").to_string());
-        let emoji = crate::emoji::glyph(&reacted.emoji)
-            .map(|glyph| glyph.to_string())
-            .unwrap_or_else(|| format!(":{}:", reacted.emoji));
+        let emoji = crate::emoji::glyph_or_code(&reacted.emoji).to_string();
         let excerpt = excerpt(&reacted.message);
-        let excerpt = if excerpt.is_empty() || !settings::get(cx).notification_text {
+        let excerpt = if excerpt.is_empty() || !shows_text(cx) {
             t!("reacted-your-message").to_string()
         } else {
             excerpt
@@ -8804,7 +9068,11 @@ impl MainWindow {
             root_id: reacted.root_id.clone(),
             ..Notification::default()
         };
-        self.notifier.show(&notification);
+        // Said once and never again, so it is not held while sharing: it
+        // waits in Recent notifications.
+        if !self.sharing_holds(cx) {
+            self.notifier.show(&notification);
+        }
         self.remember_notification(&notification);
     }
 
@@ -8831,7 +9099,12 @@ impl MainWindow {
         }
         let taken = send_online::take_held(go, cx);
         for held in &taken {
-            self.send_text(&held.channel_id, &held.message);
+            let priority = held.priority.clone();
+            self.send(send_online::send_with(
+                &held.channel_id,
+                &held.message,
+                priority,
+            ));
         }
         // Send now in the open channel needs no notice: the messages show.
         let Some(first) = taken.first() else {
@@ -8854,17 +9127,12 @@ impl MainWindow {
         self.toast("held-sent", text, 6, cx);
     }
 
-    /// Sends plain `text` to `channel_id`, as the composer would.
-    fn send_text(&self, channel_id: &str, text: &str) {
-        self.send(send_online::send_command(channel_id, text));
-    }
-
     /// `user_id` is online: if the user asked to hear about it, says so
     /// and forgets the ask (#1487). Clicking it opens the direct message,
     /// when there is one. While notifications wait, so does this: the
     /// minute's status poll brings it back.
     fn say_online(&mut self, user_id: &str, cx: &mut Context<Self>) {
-        if !OnlineWatch::has(user_id, cx) || self.holding_notifications(cx) {
+        if !OnlineWatch::has(user_id, cx) || self.holds_back(cx) {
             return;
         }
         let Some(profile) = self
@@ -8887,10 +9155,7 @@ impl MainWindow {
                 .direct_channel(user_id, cx)
                 .map(|id| id.to_string())
                 .unwrap_or_default(),
-            post_id: String::new(),
-            root_id: String::new(),
-            mention: false,
-            sound: None,
+            ..Notification::default()
         };
         self.notifier.show(&notification);
     }
@@ -8899,8 +9164,6 @@ impl MainWindow {
         self.account.read(cx).account().username.to_string()
     }
 
-    /// The user confirmed a category dialog: sync saves it, and the
-    /// sidebar follows the server's answer.
     /// The account menu and the saved account follow the user's name.
     fn renamed(&mut self, display_name: String, username: String, cx: &mut Context<Self>) {
         self.right_pane.update(cx, |pane, cx| {
@@ -9002,19 +9265,16 @@ impl MainWindow {
 
     /// Opens "Custom emoji" (#209) for the signed-in user.
     fn manage_emoji(&mut self, window: &mut Window, cx: &mut Context<Self>) {
-        let (me, admin) = match self.live.as_ref().and_then(|live| live.me_user()) {
-            Some(user) => (
-                user.id.clone(),
-                user.roles
-                    .split_whitespace()
-                    .any(|role| role == "system_admin"),
-            ),
+        let (me, admin) = match self.live.as_ref() {
+            Some(live) => (live.my_id().to_string(), live.is_system_admin()),
             None => (self.account.read(cx).account().user_id.to_string(), false),
         };
         self.emoji_manager
             .update(cx, |manager, cx| manager.open(me, admin, window, cx));
     }
 
+    /// The user confirmed a category dialog: sync saves it, and the
+    /// sidebar follows the server's answer.
     fn category_changed(&mut self, event: &crate::categories::CategoryEvent) {
         use crate::categories::CategoryEvent;
         let Some(live) = &self.live else {
@@ -9096,8 +9356,21 @@ impl MainWindow {
         external: bool,
         window: &mut Window,
         cx: &mut Context<Self>,
-    ) {
+    ) -> LinkOutcome {
+        use crate::deeplink::DeepLink;
         use crate::links::LinkTarget;
+        // Before the server's teams are known nothing can be placed, and
+        // the engine refuses a write while the session is still opening:
+        // the link waits, as one does at a cold launch (#2458).
+        if self
+            .live
+            .as_ref()
+            .is_some_and(|live| live.team_names().is_empty())
+        {
+            tracing::info!(link = %crate::deeplink::redacted(url), "a link waits for the server's teams");
+            self.pending_link = Some((url.to_owned(), external));
+            return LinkOutcome::Waiting;
+        }
         let (server, teams, team) = if let Some(live) = &self.live {
             (
                 Some(live.server().to_owned()),
@@ -9117,14 +9390,37 @@ impl MainWindow {
         let names: Vec<&str> = teams.iter().map(|(_, name)| name.as_str()).collect();
         match links::route(url, server.as_deref(), &names) {
             LinkTarget::External(url) if external => {
-                if !self.open_on_other_server(&url, window, cx) {
-                    cx.open_url(&url)
+                if self.open_on_other_server(&url, window, cx) {
+                    return LinkOutcome::Here;
+                }
+                // A `mattermost://` page is Matty's own to open.
+                if let Some(DeepLink::Page { host, path }) = DeepLink::parse(&url) {
+                    // The link may have been clicked in a pop-out.
+                    window.activate_window();
+                    self.open_page(&host, &path, window, cx);
+                    return LinkOutcome::Here;
+                }
+                // A web address goes to the browser chosen under Settings >
+                // Links when Matty is the default one; anything else asks
+                // first, and goes on through the same door.
+                match links::opens_directly(&url) {
+                    true => crate::browser::open(&url, cx),
+                    false => self.ask_to_open(url, window, cx),
+                }
+                LinkOutcome::Elsewhere
+            }
+            // A page Matty cannot show, handed over by the system: on to the
+            // browser in router mode, where Matty is the default one and
+            // nothing else would open it; a plain build never gets one.
+            LinkTarget::External(url) => {
+                if crate::browser::matty_takes_web_links() {
+                    crate::browser::open(&url, cx);
+                    LinkOutcome::Elsewhere
+                } else {
+                    LinkOutcome::Dropped("a page Matty cannot show")
                 }
             }
-            LinkTarget::External(url) => {
-                tracing::info!(link = %crate::deeplink::redacted(&url), "ignored a link Matty cannot show");
-            }
-            LinkTarget::Nothing => {}
+            LinkTarget::Nothing => LinkOutcome::Nothing,
             // Only from a message, never from a link the OS hands over.
             LinkTarget::AddToChannel {
                 channel_id,
@@ -9134,28 +9430,199 @@ impl MainWindow {
                     channel_id,
                     user_ids,
                 });
+                LinkOutcome::Here
             }
-            LinkTarget::AddToChannel { .. } => {}
-            LinkTarget::Hashtag(tag) => self.search(format!("#{tag}").into(), window, cx),
-            LinkTarget::User(username) => self.open_user(username, window, cx),
+            LinkTarget::AddToChannel { .. } => LinkOutcome::Nothing,
+            LinkTarget::Hashtag(tag) => {
+                self.search(format!("#{tag}").into(), window, cx);
+                LinkOutcome::Here
+            }
+            LinkTarget::User(username) => {
+                self.open_user(username, window, cx);
+                LinkOutcome::Here
+            }
             LinkTarget::Channel { team: named, name } => {
                 let team_id = match named {
                     Some(named) => teams
                         .iter()
                         .find(|(_, team)| team.eq_ignore_ascii_case(&named))
                         .map(|(id, _)| id.clone()),
-                    None => team,
+                    None => team.clone(),
                 };
-                if let Some(team_id) = team_id {
-                    let query = LinkQuery::Channel { team_id, name };
-                    self.resolve_link(query, None, window, cx);
+                match team_id {
+                    Some(team_id) => {
+                        let query = LinkQuery::Channel { team_id, name };
+                        self.resolve_link(query, None, window, cx);
+                        LinkOutcome::Here
+                    }
+                    None => LinkOutcome::Dropped("a team you are not on"),
                 }
             }
             LinkTarget::Permalink { post_id, .. } => {
                 let post = Some(post_id.as_str().into());
                 self.resolve_link(LinkQuery::Post { post_id }, post, window, cx);
+                LinkOutcome::Here
+            }
+            LinkTarget::GroupMessage { team: named, users } => {
+                self.open_group_message(&named, &users, &teams, team.as_deref(), window, cx)
+            }
+            // The server's own page: the team on screen, at home.
+            LinkTarget::ServerHome => match team
+                .clone()
+                .or_else(|| teams.first().map(|(id, _)| id.clone()))
+            {
+                Some(team_id) => {
+                    self.switch_team(team_id.into(), window, cx);
+                    LinkOutcome::Here
+                }
+                None => LinkOutcome::Dropped("no team on screen"),
+            },
+            LinkTarget::Home { team: named } => {
+                self.open_team_page(&named, &teams, team.as_deref(), false, window, cx)
+            }
+            LinkTarget::Threads { team: named } => {
+                self.open_team_page(&named, &teams, team.as_deref(), true, window, cx)
             }
         }
+    }
+
+    /// Asks before the system opens `url`, which is neither a web page nor
+    /// an address to write to or call: a file or another app's link can
+    /// run something.
+    fn ask_to_open(&self, url: String, window: &mut Window, cx: &mut Context<Self>) {
+        // The link may have been clicked in a pop-out.
+        window.activate_window();
+        let shown = url.clone();
+        let open = Self::pressed(cx, move |_, _, cx| crate::browser::open(&url, cx));
+        self.show_notice(
+            "open-in-app",
+            Notice::new(t!("link-app-title"))
+                .description(t!("link-app-detail", url = shown))
+                .action(t!("link-check-open"), open)
+                .cancel(t!("link-check-back"))
+                .timeout(Duration::from_secs(30)),
+            cx,
+        );
+    }
+
+    /// A link to a group message (`{team}/messages/ana__ben`), in the
+    /// web app's order (#2458): the group message loaded for that team,
+    /// else the server's channel of that name, else a new group message
+    /// with those people. A name Matty cannot find earns a notice, never
+    /// the browser.
+    fn open_group_message(
+        &mut self,
+        named: &str,
+        users: &[String],
+        teams: &[(String, String)],
+        current: Option<&str>,
+        window: &mut Window,
+        cx: &mut Context<Self>,
+    ) -> LinkOutcome {
+        let team_id = teams
+            .iter()
+            .find(|(_, name)| name.eq_ignore_ascii_case(named))
+            .map(|(id, _)| id.clone())
+            .or_else(|| current.map(str::to_owned));
+        let Some(team_id) = team_id else {
+            self.push_error("That group message is on a team you're not on.", cx);
+            return LinkOutcome::Dropped("a team you are not on");
+        };
+        let Some(live) = &self.live else {
+            return self.open_group_message_offline(users, window, cx);
+        };
+        let name = users.join("__");
+        if let Some(id) = live.group_message_named(&name) {
+            self.open_channel(id.into(), window, cx);
+            return LinkOutcome::Here;
+        }
+        // The server's channel of that name; a new group message with
+        // those people follows when there is none.
+        let query = matty_sync::LinkQuery::Channel { team_id, name };
+        self.resolve_link(query, None, window, cx);
+        self.group_link = Some(users.to_vec());
+        LinkOutcome::Here
+    }
+
+    /// The third step for a group-message link: a new group message with
+    /// the people it named, among those loaded.
+    fn new_group_message(&mut self, users: &[String], cx: &mut Context<Self>) {
+        let Some(live) = &self.live else {
+            return;
+        };
+        match live.people_named(users) {
+            Ok(user_ids) => live.send(Request::OpenDirect { user_ids }),
+            Err(username) => {
+                tracing::warn!(username = %username, "a link opened nothing: no such person");
+                self.push_error(
+                    format!("Matty can't find @{username} on this server, so it can't open that group message."),
+                    cx,
+                );
+            }
+        }
+    }
+
+    /// Signed out or in the preview, a group-message link opens the
+    /// preview's group message when it knows everyone the link named, and
+    /// says who it does not know otherwise.
+    fn open_group_message_offline(
+        &mut self,
+        users: &[String],
+        window: &mut Window,
+        cx: &mut Context<Self>,
+    ) -> LinkOutcome {
+        let profiles = crate::preview::profiles();
+        let unknown = users.iter().find(|user| {
+            !profiles
+                .iter()
+                .any(|profile| profile.username.eq_ignore_ascii_case(user))
+        });
+        match unknown {
+            None if crate::preview::enabled() => {
+                self.open_channel(crate::preview::GROUP_MESSAGE.into(), window, cx);
+                LinkOutcome::Here
+            }
+            None => {
+                self.push_error("Sign in to open that group message.", cx);
+                LinkOutcome::Dropped("signed out")
+            }
+            Some(username) => {
+                self.push_error(
+                    format!("Matty can't find @{username} on this server, so it can't open that group message."),
+                    cx,
+                );
+                LinkOutcome::Dropped("a person Matty cannot find")
+            }
+        }
+    }
+
+    /// A team's page from a link: the team on screen, then its threads
+    /// when the link asked for them. A team the user is not in opens the
+    /// one on screen.
+    fn open_team_page(
+        &mut self,
+        named: &str,
+        teams: &[(String, String)],
+        current: Option<&str>,
+        threads: bool,
+        window: &mut Window,
+        cx: &mut Context<Self>,
+    ) -> LinkOutcome {
+        let team_id = teams
+            .iter()
+            .find(|(_, name)| name.eq_ignore_ascii_case(named))
+            .map(|(id, _)| id.clone())
+            .or_else(|| current.map(str::to_owned));
+        let Some(team_id) = team_id else {
+            return LinkOutcome::Dropped("a team you are not on");
+        };
+        // As choosing the team in its rail: where the user last was in
+        // it, or its default channel.
+        self.switch_team(team_id.into(), window, cx);
+        if threads {
+            self.show_threads(cx);
+        }
+        LinkOutcome::Here
     }
 
     /// A user group's people, in the members dialog (#1057).
@@ -9212,27 +9679,22 @@ impl MainWindow {
     fn open_permalink(
         &mut self,
         channel: SharedString,
-        post: SharedString,
+        post: impl Into<LinkedPost>,
         window: &mut Window,
         cx: &mut Context<Self>,
     ) {
+        let post = post.into();
         let member = self
             .live
             .as_ref()
             .is_none_or(|live| live.team_of(&channel).is_some());
         if member {
-            // Opening the channel it is already in reloads it: keep the
-            // place first, for Back (#1506).
-            if self.shown_channel(cx).as_ref() == Some(&channel) {
-                self.channel.update(cx, |view, cx| view.mark_jump_start(cx));
-            }
-            self.open_channel(channel, window, cx);
-            self.jump_in_channel(post, window, cx);
+            self.open_at(channel, Some(post), window, cx);
         } else {
             let query = LinkQuery::Post {
-                post_id: post.to_string(),
+                post_id: post.id.to_string(),
             };
-            self.resolve_link(query, Some(post), window, cx);
+            self.resolve_link(query, Some(post.id), window, cx);
         }
     }
 
@@ -9244,6 +9706,8 @@ impl MainWindow {
         window: &mut Window,
         cx: &mut Context<Self>,
     ) {
+        // An earlier group-message link's people are not this link's.
+        self.group_link = None;
         if let Some(live) = &self.live {
             self.link_asked = Some((query.clone(), post));
             live.send(Command::ResolveLink { query });
@@ -9259,6 +9723,7 @@ impl MainWindow {
         window: &mut Window,
         cx: &mut Context<Self>,
     ) {
+        let post = post.map(LinkedPost::from);
         let rows: Vec<ChannelRow> = self.sidebar.read(cx).model().rows().cloned().collect();
         let found = match &query {
             LinkQuery::Post { post_id } => rows
@@ -9302,16 +9767,32 @@ impl MainWindow {
         let Some((_, post)) = self.link_asked.take_if(|(asked, _)| *asked == query) else {
             return;
         };
+        let group = self.group_link.take();
         let Some(live) = &self.live else {
             return;
         };
+        // With collapsed reply threads the channel shows no replies.
+        let root = match &answer {
+            Some(LinkAnswer::Post { root_id, .. })
+                if !root_id.is_empty() && live.threads_collapsed() =>
+            {
+                Some(root_id.clone().into())
+            }
+            _ => None,
+        };
+        let post = post.map(|id| LinkedPost { id, root });
         match answer {
-            None => self.link_not_found(&query, cx),
+            // No channel of that name on the server: a group-message link
+            // opens a new group message with its people instead.
+            None => match group {
+                Some(users) => self.new_group_message(&users, cx),
+                None => self.link_not_found(&query, cx),
+            },
             Some(LinkAnswer::User(user)) => {
-                let profile = live.user_profile(&user);
+                let profile = live.profile(&user);
                 self.message(&profile, window, cx);
             }
-            Some(LinkAnswer::Channel(channel)) => {
+            Some(LinkAnswer::Channel(channel) | LinkAnswer::Post { channel, .. }) => {
                 use crate::links::Opening;
                 // Opening it shows its team first (#89).
                 // An archived channel a search found opens to read (#965).
@@ -9344,6 +9825,7 @@ impl MainWindow {
     }
 
     fn link_not_found(&mut self, query: &LinkQuery, cx: &mut Context<Self>) {
+        tracing::warn!(query = ?query, "a link opened nothing: not found");
         self.push_error(
             match query {
                 LinkQuery::Post { .. } => {
@@ -9360,16 +9842,18 @@ impl MainWindow {
     fn open_at(
         &mut self,
         id: SharedString,
-        post: Option<SharedString>,
+        post: Option<LinkedPost>,
         window: &mut Window,
         cx: &mut Context<Self>,
     ) {
+        // Opening the channel it is already in reloads it: keep the place
+        // first, for Back (#1506).
         if post.is_some() && self.shown_channel(cx).as_ref() == Some(&id) {
             self.channel.update(cx, |view, cx| view.mark_jump_start(cx));
         }
         self.open_channel(id, window, cx);
         if let Some(post) = post {
-            self.jump_in_channel(post, window, cx);
+            self.jump_to_linked(post, window, cx);
         }
     }
 
@@ -9377,7 +9861,7 @@ impl MainWindow {
         &mut self,
         channel_id: SharedString,
         name: SharedString,
-        post: Option<SharedString>,
+        post: Option<LinkedPost>,
         window: &mut Window,
         cx: &mut Context<Self>,
     ) {
@@ -9408,21 +9892,16 @@ impl MainWindow {
             .link_jump
             .take_if(|(channel, _)| selected.as_ref() == Some(channel))
         {
-            self.jump_in_channel(post, window, cx);
+            self.jump_to_linked(post, window, cx);
         }
     }
 
     fn link_join_dialog(&self, window: &mut Window, cx: &mut Context<Self>) -> impl IntoElement {
-        let view = cx.entity().downgrade();
-        links::join_dialog(
+        links::join_dialog(self.link_join_offer.as_ref()).ask(
             &self.link_join,
-            self.link_join_offer.as_ref(),
-            move |window, cx| {
-                view.update(cx, |this, cx| this.join_from_link(window, cx))
-                    .ok();
-            },
             window,
             cx,
+            Self::join_from_link,
         )
     }
 
@@ -9430,11 +9909,9 @@ impl MainWindow {
     fn leave_team_dialog(&self, window: &mut Window, cx: &mut Context<Self>) -> impl IntoElement {
         let name = self
             .leaving
-            .borrow()
             .as_ref()
             .map(|(_, name)| name.to_string())
             .unwrap_or_default();
-        let leaving = self.leaving.clone();
         Confirm {
             id: "leave-team".into(),
             host: Some("leave-team.dialog".into()),
@@ -9450,7 +9927,7 @@ impl MainWindow {
             window,
             cx,
             move |this, window, cx| {
-                if let Some((team, _)) = leaving.borrow_mut().take() {
+                if let Some((team, _)) = this.leaving.take() {
                     this.leave_team(team, window, cx);
                 }
             },
@@ -9466,7 +9943,7 @@ impl MainWindow {
                 [$(ViewDialog {
                     id: $id,
                     label: || $label.into(),
-                    handle: self.$view.read(cx).handle().clone(),
+                    handle: self.$view.read(cx).handle.clone(),
                     view: self.$view.clone().into(),
                     width: $width,
                 }),+]
@@ -9565,6 +10042,7 @@ impl MainWindow {
     fn any_dialog_open(&self, cx: &App) -> bool {
         let confirms = [
             &self.leave_team_dialog,
+            &self.secret_dialog,
             &self.link_join,
             &self.burn_dialog,
             &self.mark_all_dialog,
@@ -9575,7 +10053,12 @@ impl MainWindow {
         self.view_dialogs(cx)
             .iter()
             .any(|dialog| dialog.handle.is_open())
-            || self.messaging_help.read(cx).handle().is_open()
+            || self.messaging_help.read(cx).handle.is_open()
+            || self.categories.read(cx).is_open()
+            || self.profile_editor.read(cx).is_open()
+            || self.security.read(cx).is_open()
+            || self.emoji_manager.read(cx).is_open()
+            || self.crash_prompt.read(cx).is_open()
             || confirms.into_iter().any(DialogHandle::is_open)
     }
 
@@ -9589,6 +10072,7 @@ impl MainWindow {
                 cx,
             ))
             .child(self.leave_team_dialog(window, cx))
+            .child(self.banner_secret_dialog(window, cx))
             .child(self.categories.clone())
             .child(self.profile_editor.clone())
             .child(self.security.clone())
@@ -9720,7 +10204,7 @@ impl Render for MainWindow {
             palette.element(window, cx).into_any_element()
         });
         let root = div()
-            .key_context(actions::MAIN_WINDOW)
+            .key_context(self.key_context(cx))
             .track_focus(&self.focus)
             .map(|root| Self::on_server_actions(root, cx))
             .map(|root| Self::on_team_actions(root, cx))
@@ -9813,10 +10297,10 @@ impl Render for MainWindow {
                 cx.listener(|this, _, window, cx| this.go_history(1, window, cx)),
             )
             .on_action(cx.listener(|this, _: &PreviousChannel, window, cx| {
-                this.step_channel(Step::Previous, false, window, cx)
+                this.step_channel(Step::Previous, window, cx)
             }))
             .on_action(cx.listener(|this, _: &NextChannel, window, cx| {
-                this.step_channel(Step::Next, false, window, cx)
+                this.step_channel(Step::Next, window, cx)
             }))
             .on_action(cx.listener(|this, _: &PreviousUnreadChannel, window, cx| {
                 this.step_unread(Step::Previous, window, cx)
@@ -9864,11 +10348,14 @@ impl Render for MainWindow {
                 this.palette
                     .update(cx, |palette, cx| palette.open(first, groups, window, cx))
             }))
-            .on_action(cx.listener(|this, _: &ToggleRightPane, _, cx| {
+            .on_action(cx.listener(|this, _: &ToggleRightPane, window, cx| {
                 this.focus_saved = None;
                 if this.threads_open {
-                    this.close_thread_detail(cx);
+                    this.close_thread_detail(window, cx);
                 } else {
+                    if this.right_pane_open && this.right_pane_focused(window, cx) {
+                        this.focus_beside_right_pane(window, cx);
+                    }
                     this.right_pane_open = !this.right_pane_open;
                     cx.notify();
                 }
@@ -9904,6 +10391,11 @@ impl Render for MainWindow {
             .on_action(cx.listener(|this, _: &RecentMentions, _, cx| this.show_mentions(cx)))
             .on_action(cx.listener(|this, _: &AllUnreads, _, cx| this.show_unreads(cx)))
             .on_action(cx.listener(|this, _: &SavedMessages, _, cx| this.show_saved(cx)))
+            .on_action(cx.listener(|this, _: &actions::GoToThreads, _, cx| this.show_threads(cx)))
+            .on_action(cx.listener(|this, _: &actions::GoToDrafts, _, cx| this.show_drafts(cx)))
+            .on_action(cx.listener(|this, _: &actions::GoToMentions, _, cx| this.show_mentions(cx)))
+            .on_action(cx.listener(|this, _: &actions::GoToSaved, _, cx| this.show_saved(cx)))
+            .on_action(cx.listener(|this, _: &actions::GoToUnreads, _, cx| this.show_unreads(cx)))
             .on_action(
                 cx.listener(|this, _: &crate::actions::NoteToSelf, window, cx| {
                     if let Some(live) = &this.live {
@@ -10054,9 +10546,10 @@ impl Render for MainWindow {
 /// what it does natively, and these panes were about a fifth of a scroll
 /// frame. Theme and zoom changes refresh the window (`apply_theme`). The
 /// split's second pane, Threads and Drafts are drawn this way too, so a
-/// keystroke or scroll in one pane does not rebuild the others (#672). The
-/// channel pane goes through [`channel_pane`]. Each pane keeps a text
-/// selection to itself ([`crate::selection_scope`]).
+/// keystroke or scroll in one pane does not rebuild the others (#672).
+/// Drawing the channel every frame instead (#819) made about twice as many
+/// keys take over 100 ms to show on the web on a Mac (#818). Each pane
+/// keeps a text selection to itself ([`crate::selection_scope`]).
 pub(crate) fn cached_pane<V: Render>(view: &Entity<V>) -> AnyElement {
     selection_scope::pane(
         view,
@@ -10089,14 +10582,6 @@ fn toasts_below_header(
                 .ok();
         });
     }
-}
-
-/// The channel view, cached like the other panes. Its messages are also a
-/// cached view of their own ([`crate::channel::Transcript`]). Drawing the
-/// pane every frame instead (#819) made typing on the web stall more often
-/// on a Mac: about twice as many keys took over 100 ms to show (#818).
-pub(crate) fn channel_pane(view: &Entity<ChannelView>) -> AnyElement {
-    cached_pane(view)
 }
 
 /// Opens or closes `handle` to match `wanted`, remembering in `shown`
@@ -10182,6 +10667,14 @@ fn fallback_folder() -> PathBuf {
     std::env::temp_dir()
 }
 
+/// What to put back once the message `post` is saved again: its note and
+/// do-by date, under their [`user_notes`] keys, and its done mark.
+struct Resaving {
+    post: String,
+    notes: Vec<(String, String)>,
+    done: bool,
+}
+
 /// The list an Undo toast puts a message back on (#1572).
 #[derive(Clone, Copy, PartialEq, Eq)]
 enum Listing {
@@ -10189,19 +10682,21 @@ enum Listing {
     Pinned,
 }
 
-/// What "Search in this channel" types for a channel of `kind` with the
-/// URL name (or, for a direct message, the username) `handle`.
-/// "@ada @grace" for the people in `ids` who can be mentioned: not the
-/// user, a bot or someone deactivated; at most 20, below the size that
-/// asks before notifying many people. `None` when nobody is left.
-pub(crate) fn thread_mentions(live: &Live, ids: &[SharedString]) -> Option<(String, bool)> {
-    const MAX: usize = 20;
-    let me = live.me_user().map(|me| me.id.clone()).unwrap_or_default();
-    let names: Vec<String> = ids
-        .iter()
-        .filter(|id| id.as_ref() != me)
+/// The people in `ids` who can be mentioned: not the user, a bot or
+/// someone deactivated.
+fn others<'a>(live: &'a Live, ids: &'a [SharedString]) -> impl Iterator<Item = &'a User> {
+    ids.iter()
+        .filter(|id| id.as_ref() != live.my_id())
         .filter_map(|id| live.user(id))
         .filter(|user| !user.is_bot && user.delete_at == 0)
+}
+
+/// "@ada @grace" for the people in `ids` who can be mentioned; at most 20,
+/// below the size that asks before notifying many people. `None` when
+/// nobody is left.
+pub(crate) fn thread_mentions(live: &Live, ids: &[SharedString]) -> Option<(String, bool)> {
+    const MAX: usize = 20;
+    let names: Vec<String> = others(live, ids)
         .map(|user| format!("@{}", user.username))
         .collect();
     let cut = names.len() > MAX;
@@ -10212,14 +10707,8 @@ pub(crate) fn thread_mentions(live: &Live, ids: &[SharedString]) -> Option<(Stri
 /// bots and deactivated people, at most a list's worth, and whether
 /// some were left out for room.
 pub(crate) fn list_people(live: &Live, ids: &[SharedString]) -> (Vec<String>, bool) {
-    let me = live.me_user().map(|me| me.id.clone()).unwrap_or_default();
     let mut names: Vec<String> = Vec::new();
-    for user in ids
-        .iter()
-        .filter(|id| id.as_ref() != me)
-        .filter_map(|id| live.user(id))
-        .filter(|user| !user.is_bot && user.delete_at == 0)
-    {
+    for user in others(live, ids) {
         let name = user.username.to_lowercase();
         if !names.contains(&name) {
             names.push(name);
@@ -10234,15 +10723,9 @@ pub(crate) fn list_people(live: &Live, ids: &[SharedString]) -> (Vec<String>, bo
 /// (#1719), without the user, bots and deactivated people, and how many
 /// people's addresses the server kept back.
 pub(crate) fn thread_emails(live: &Live, ids: &[SharedString]) -> (Vec<String>, usize) {
-    let me = live.me_user().map(|me| me.id.clone()).unwrap_or_default();
     let mut addresses = Vec::new();
     let mut hidden = 0;
-    for user in ids
-        .iter()
-        .filter(|id| id.as_ref() != me)
-        .filter_map(|id| live.user(id))
-        .filter(|user| !user.is_bot && user.delete_at == 0)
-    {
+    for user in others(live, ids) {
         if user.email.trim().is_empty() {
             hidden += 1;
         } else if !addresses.contains(&user.email) {
@@ -10299,6 +10782,8 @@ pub(crate) fn mentions_query(live: &Live, channel: &SharedString) -> Option<Stri
 /// The most channels "Search in this category" names (#1759).
 const CATEGORY_SEARCH_MAX: usize = 20;
 
+/// What "Search in this channel" types for a channel of `kind` with the
+/// URL name (or, for a direct message, the username) `handle`.
 fn search_scope(kind: crate::sidebar::ChannelKind, handle: SharedString) -> Option<String> {
     use crate::sidebar::ChannelKind;
     match kind {
@@ -10450,14 +10935,6 @@ mod banner_tests {
     }
 
     #[gpui_kit::test]
-    fn offline_shows_after_a_shorter_grace(cx: &mut gpui_kit::TestAppContext) {
-        let (main, cx) = window(cx);
-        set(&main, ConnectionState::Offline, cx);
-        frames(&main, cx, 1400, false, "offline, within its grace");
-        frames(&main, cx, 200, true, "offline, past its grace");
-    }
-
-    #[gpui_kit::test]
     fn offline_after_a_while_reconnecting_shows_at_once(cx: &mut gpui_kit::TestAppContext) {
         let (main, cx) = window(cx);
         set(&main, RECONNECTING, cx);
@@ -10534,6 +11011,39 @@ mod banner_tests {
         cx.executor().advance_clock(Duration::from_millis(1000));
         cx.run_until_parked();
         frames(&main, cx, 500, false, "closed");
+    }
+}
+
+/// What became of a link the window opened (#2458).
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+enum LinkOutcome {
+    /// Something opened here, or sync is finding it.
+    Here,
+    /// It waits for the server's teams.
+    Waiting,
+    /// Another app opens it, and said so.
+    Elsewhere,
+    /// Nothing to open, as expected: a mention, an emoji.
+    Nothing,
+    /// Matty could not open what the link named, and why.
+    Dropped(&'static str),
+}
+
+/// The one line for a link the system or the server handed over, written
+/// once the window knows what became of it; `on` names a saved server.
+fn link_line(url: &str, outcome: LinkOutcome, on: &str) {
+    match outcome {
+        LinkOutcome::Here => tracing::info!(
+            link = %crate::deeplink::redacted(url),
+            "opening a link in Matty{}",
+            on
+        ),
+        LinkOutcome::Dropped(why) => tracing::warn!(
+            link = %crate::deeplink::redacted(url),
+            why,
+            "a link opened nothing"
+        ),
+        LinkOutcome::Waiting | LinkOutcome::Elsewhere | LinkOutcome::Nothing => {}
     }
 }
 
@@ -10726,53 +11236,19 @@ mod tests {
             unread: true,
             kept_unread: false,
         };
+        let hidden = |change: fn(&mut Seen)| {
+            let mut now = seen;
+            change(&mut now);
+            !now.views()
+        };
         assert!(seen.views(), "focused and at the newest post");
+        assert!(hidden(|seen| seen.focused = false), "unfocused");
+        assert!(hidden(|seen| seen.at_newest = false), "scrolled up");
+        assert!(hidden(|seen| seen.covered = true), "a drawer covers it");
+        assert!(hidden(|seen| seen.channel_shown = false), "Threads is open");
+        assert!(hidden(|seen| seen.unread = false), "nothing to view");
         assert!(
-            !Seen {
-                focused: false,
-                ..seen
-            }
-            .views(),
-            "unfocused"
-        );
-        assert!(
-            !Seen {
-                at_newest: false,
-                ..seen
-            }
-            .views(),
-            "scrolled up"
-        );
-        assert!(
-            !Seen {
-                covered: true,
-                ..seen
-            }
-            .views(),
-            "a drawer covers it"
-        );
-        assert!(
-            !Seen {
-                channel_shown: false,
-                ..seen
-            }
-            .views(),
-            "Threads is open"
-        );
-        assert!(
-            !Seen {
-                unread: false,
-                ..seen
-            }
-            .views(),
-            "nothing to view"
-        );
-        assert!(
-            !Seen {
-                kept_unread: true,
-                ..seen
-            }
-            .views(),
+            hidden(|seen| seen.kept_unread = true),
             "marked unread and not left since"
         );
     }

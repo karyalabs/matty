@@ -266,8 +266,6 @@ pub struct AccessToken {
     pub id: String,
     /// The secret itself: only in the answer that created it.
     pub token: String,
-    /// Whose it is.
-    pub user_id: String,
     /// What it is for, in the owner's words.
     pub description: String,
     /// Off tokens stay listed but sign nothing in.

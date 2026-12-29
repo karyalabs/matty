@@ -25,19 +25,20 @@ use serde_json::{Value, json};
 use tokio::{io::DuplexStream, sync::mpsc, time::Instant};
 use tokio_tungstenite::{WebSocketStream, tungstenite::Message};
 
-type Server = WebSocketStream<DuplexStream>;
+pub(super) type Server = WebSocketStream<DuplexStream>;
 /// When each dial happened, what it asked to resume, and its query string.
 type Dials = Arc<Mutex<Vec<(Instant, Option<Resume>, String)>>>;
 type Script = Box<dyn FnOnce(Server) -> Pin<Box<dyn Future<Output = ()> + Send>> + Send>;
 
 /// One scripted connection: accept it as `connection_id` and run `script`,
-/// or refuse it with `error`.
+/// refuse it with `error`, or fail after the time given.
 enum Plan {
     Accept {
         connection_id: &'static str,
         script: Script,
     },
     Refuse(ApiError),
+    Hang(Duration),
 }
 
 fn accept<F, Fut>(connection_id: &'static str, script: F) -> Plan
@@ -72,14 +73,8 @@ impl Dialer for ScriptedDialer {
         let plan = self.plans.lock().unwrap().pop_front();
         let dials = self.dials.clone();
         Box::pin(async move {
-            let Some(plan) = plan else {
-                // Out of plans: refuse forever.
-                dials
-                    .lock()
-                    .unwrap()
-                    .push((Instant::now(), resume, String::new()));
-                return Err(ApiError::Network("no more plans".into()));
-            };
+            // Out of plans: refuse forever.
+            let plan = plan.unwrap_or(Plan::Refuse(ApiError::Network("no more plans".into())));
             let (connection_id, script) = match plan {
                 Plan::Refuse(error) => {
                     dials
@@ -87,6 +82,12 @@ impl Dialer for ScriptedDialer {
                         .unwrap()
                         .push((Instant::now(), resume, String::new()));
                     return Err(error);
+                }
+                Plan::Hang(time) => {
+                    let dial = (Instant::now(), resume, String::new());
+                    dials.lock().unwrap().push(dial);
+                    tokio::time::sleep(time).await;
+                    return Err(ApiError::Timeout);
                 }
                 Plan::Accept {
                     connection_id,
@@ -143,7 +144,7 @@ impl Jitter for Max {
     }
 }
 
-async fn next_json(socket: &mut Server) -> Option<Value> {
+pub(super) async fn next_json(socket: &mut Server) -> Option<Value> {
     loop {
         match socket.next().await? {
             Ok(Message::Text(text)) => return Some(serde_json::from_str(text.as_str()).unwrap()),
@@ -153,7 +154,7 @@ async fn next_json(socket: &mut Server) -> Option<Value> {
     }
 }
 
-async fn send(socket: &mut Server, value: Value) {
+pub(super) async fn send(socket: &mut Server, value: Value) {
     socket.send(Message::text(value.to_string())).await.unwrap();
 }
 
@@ -369,6 +370,30 @@ async fn reconnect_now_skips_the_wait_and_replaces_a_live_connection() {
     );
 }
 
+/// The app asks for the secret then, and a proxy that lets Matty through
+/// again needs nothing from anyone.
+#[tokio::test(start_paused = true)]
+async fn a_refused_preauth_secret_is_said_and_tried_again() {
+    let refused = || Plan::Refuse(ApiError::PreauthRequired);
+    let dialer = ScriptedDialer::new(vec![
+        refused(),
+        refused(),
+        accept("conn-a", |mut socket| async move {
+            while next_json(&mut socket).await.is_some() {}
+        }),
+    ]);
+    let (_client, mut signals) = WsClient::start(dialer.clone(), Backoff::default(), Max);
+    let seen = collect(&mut signals, |s| {
+        matches!(
+            s.last(),
+            Some(WsSignal::State(ConnectionState::Connected { .. }))
+        )
+    })
+    .await;
+    let said = WsSignal::State(ConnectionState::PreauthRequired);
+    assert_eq!(seen.iter().filter(|signal| **signal == said).count(), 2);
+}
+
 #[tokio::test(start_paused = true)]
 async fn a_burst_of_reconnect_requests_dials_once() {
     let down = || Plan::Refuse(ApiError::Network("down".into()));
@@ -395,6 +420,139 @@ async fn a_burst_of_reconnect_requests_dials_once() {
     collect(&mut signals, attempt(5)).await;
     assert_eq!(Instant::now() - before, Duration::from_secs(8));
     assert_eq!(dialer.dials.lock().unwrap().len(), 5);
+}
+
+/// When each dial came, in seconds since `start`.
+fn dialed(dialer: &ScriptedDialer, start: Instant) -> Vec<f64> {
+    let dials = dialer.dials.lock().unwrap();
+    let at = |at: &Instant| (at.duration_since(start).as_secs_f64() * 10.0).round() / 10.0;
+    dials.iter().map(|(dial, ..)| at(dial)).collect()
+}
+
+/// Dials in vain until the backoff waits its longest, 30 s, and leaves
+/// `client` just after a dial failed.
+async fn long_down(dialer: &ScriptedDialer) -> (WsClient, mpsc::UnboundedReceiver<WsSignal>) {
+    let (client, signals) = WsClient::start(dialer.clone(), Backoff::default(), Max);
+    // 1 + 2 + 4 + 8 + 16 s, and the first of the 30 s.
+    tokio::time::sleep(Duration::from_millis(31_100)).await;
+    assert_eq!(dialer.dials.lock().unwrap().len(), 6);
+    dialer.dials.lock().unwrap().clear();
+    (client, signals)
+}
+
+#[tokio::test(start_paused = true)]
+async fn a_dial_the_user_wants_does_not_wait_out_the_backoff() {
+    let down = || Plan::Refuse(ApiError::Network("down".into()));
+    let mut plans: Vec<Plan> = (0..6).map(|_| down()).collect();
+    plans.push(accept("conn-a", |mut socket| async move {
+        while next_json(&mut socket).await.is_some() {}
+    }));
+    let dialer = ScriptedDialer::new(plans);
+    let (client, mut signals) = long_down(&dialer).await;
+    tokio::time::sleep(Duration::from_secs(10)).await;
+    let start = Instant::now();
+    client.wanted();
+    collect(&mut signals, |s| connected(s) == 1).await;
+    assert_eq!(dialed(&dialer, start), [0.0]);
+
+    // A connection that is up is left alone, however often it is wanted.
+    for _ in 0..100 {
+        client.wanted();
+        tokio::time::sleep(Duration::from_millis(100)).await;
+    }
+    assert_eq!(dialed(&dialer, start), [0.0]);
+    assert!(client.connection().is_some());
+    assert!(signals.try_recv().is_err(), "nothing changed");
+}
+
+#[tokio::test(start_paused = true)]
+async fn a_down_server_is_not_dialed_faster_for_a_busy_user() {
+    let dialer = ScriptedDialer::new(vec![]);
+    let (client, _signals) = long_down(&dialer).await;
+    let start = Instant::now();
+    // Holding the key that goes to the next channel.
+    for _ in 0..600 {
+        client.wanted();
+        tokio::time::sleep(Duration::from_millis(100)).await;
+    }
+    let dials = dialed(&dialer, start);
+    assert!((28..=31).contains(&dials.len()), "{dials:?}");
+    assert!(dials.windows(2).all(|dials| dials[1] - dials[0] > 1.8));
+    assert!(dials[0] > 1.8, "the last dial had just failed: {dials:?}");
+
+    // Then the user stops, and only the backoff goes on.
+    dialer.dials.lock().unwrap().clear();
+    let start = Instant::now();
+    tokio::time::sleep(Duration::from_secs(120)).await;
+    let dials = dialed(&dialer, start);
+    assert!((4..=5).contains(&dials.len()), "{dials:?}");
+}
+
+/// Wanting the server never makes the next dial later than it would have
+/// been.
+#[tokio::test(start_paused = true)]
+async fn a_wanted_dial_that_fails_leaves_the_backoff_as_it_was() {
+    let dialer = ScriptedDialer::new(vec![]);
+    let start = Instant::now();
+    let (client, _signals) = WsClient::start(dialer.clone(), Backoff::default(), Max);
+    // The backoff dials at 0, 1, 3, 7, 15, 31 and 61 s.
+    for (at, count) in [(12, 3), (36, 1)] {
+        tokio::time::sleep_until(start + Duration::from_secs(at)).await;
+        for _ in 0..count {
+            client.wanted();
+        }
+    }
+    tokio::time::sleep_until(start + Duration::from_secs(62)).await;
+    assert_eq!(
+        dialed(&dialer, start),
+        [0.0, 1.0, 3.0, 7.0, 12.0, 15.0, 31.0, 36.0, 61.0]
+    );
+}
+
+#[tokio::test(start_paused = true)]
+async fn a_dial_wanted_during_one_that_fails_follows_it() {
+    let hangs = || Plan::Hang(Duration::from_secs(15));
+    let mut plans: Vec<Plan> = (0..6)
+        .map(|_| Plan::Refuse(ApiError::Network("down".into())))
+        .collect();
+    plans.extend([hangs(), hangs()]);
+    let dialer = ScriptedDialer::new(plans);
+    let (client, _signals) = long_down(&dialer).await;
+    let start = Instant::now();
+    // The backoff dials at 29.9 s, and that hangs for 15 s.
+    tokio::time::sleep(Duration::from_secs(35)).await;
+    client.wanted();
+    tokio::time::sleep(Duration::from_secs(40)).await;
+    let dials = dialed(&dialer, start);
+    assert_eq!(dials[..2], [29.9, 46.9]);
+}
+
+#[tokio::test(start_paused = true)]
+async fn a_network_that_answers_nothing_is_said_after_five_seconds() {
+    let hangs = || Plan::Hang(Duration::from_secs(15));
+    let dialer = ScriptedDialer::new(vec![
+        accept("a", |_socket| async {}),
+        hangs(),
+        accept("a", |mut socket| async move {
+            while next_json(&mut socket).await.is_some() {}
+        }),
+    ]);
+    let start = Instant::now();
+    let (_client, mut signals) = WsClient::start(dialer, Backoff::default(), Max);
+    let mut said = Vec::new();
+    while said.len() < 6 {
+        if let WsSignal::State(state) = signals.recv().await.unwrap() {
+            said.push((start.elapsed().as_secs(), state));
+        }
+    }
+    let silent = |at| (at, ConnectionState::Silent);
+    assert!(matches!(
+        said[2].1,
+        ConnectionState::Reconnecting { attempt: 1, .. }
+    ));
+    // Dialed again after a second. The hung dial is over 15 seconds later.
+    assert_eq!(said[3..5], [silent(6), silent(16)]);
+    assert!(matches!(said[5].1, ConnectionState::Connected { .. }));
 }
 
 #[tokio::test(start_paused = true)]
@@ -437,20 +595,18 @@ async fn requests_go_to_the_current_connection_and_stop_ends_it() {
     let (client, mut signals) = WsClient::start(dialer, Backoff::default(), Max);
     collect(&mut signals, |s| connected(s) == 1).await;
     let reply = client
+        .connection()
+        .unwrap()
         .send("user_typing", json!({"channel_id": "c1"}))
         .await
         .unwrap();
     assert!(reply.is_ok());
     client.stop();
-    let seen = collect(&mut signals, |s| {
+    collect(&mut signals, |s| {
         s.contains(&WsSignal::State(ConnectionState::Stopped))
     })
     .await;
-    assert_eq!(
-        seen.last(),
-        Some(&WsSignal::State(ConnectionState::Stopped))
-    );
-    assert!(client.send("user_typing", json!({})).await.is_err());
+    assert!(client.connection().is_none());
 }
 
 proptest! {

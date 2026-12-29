@@ -13,7 +13,8 @@ use super::{PostActionOption, null_as_default};
 #[derive(Clone, Debug, Default, PartialEq, Deserialize, Serialize)]
 #[serde(default)]
 pub struct OpenDialogRequest {
-    /// The trigger the integration answered with.
+    /// That of the button press or slash command it answers, which the
+    /// server told whoever sent it.
     pub trigger_id: String,
     /// The integration's URL; the server posts the submission there.
     pub url: String,
@@ -32,8 +33,6 @@ pub struct Dialog {
     pub title: String,
     /// Markdown shown above the fields.
     pub introduction_text: String,
-    /// A picture beside the title.
-    pub icon_url: String,
     /// The fields, in order.
     #[serde(deserialize_with = "null_as_default")]
     pub elements: Vec<DialogElement>,

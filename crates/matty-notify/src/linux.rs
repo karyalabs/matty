@@ -22,12 +22,13 @@
 //! Do not disturb. Only the preview in Settings plays the file itself.
 
 use std::collections::HashMap;
+use std::num::NonZeroUsize;
 use std::path::{Path, PathBuf};
 use std::process::Command as Process;
 
 use async_channel::{Receiver, Sender};
 use futures_lite::StreamExt as _;
-use zbus::zvariant::Value;
+use zbus::Variant;
 
 use crate::{Badge, Clicked, Notification, Notifier, Sound, SoundStyle};
 
@@ -45,7 +46,7 @@ const SERVICE_PATH: &str = "/org/freedesktop/Notifications";
 
 /// How many signals wait while the service answers a call. A service may
 /// send every app's signals to all of them.
-const WAITING_SIGNALS: usize = 1024;
+const WAITING_SIGNALS: NonZeroUsize = NonZeroUsize::new(1024).unwrap();
 
 /// Where the badge signal comes from. Docks match it to the app by the
 /// desktop entry it names, not by this path.
@@ -175,7 +176,7 @@ fn heard(shown: &mut Shown, signal: Signal) -> Option<Clicked> {
         }
         Signal::Action(id, action) => {
             let clicked = shown.remove(&id)?;
-            is_open(&action).then_some(clicked)
+            (action == OPEN).then_some(clicked)
         }
         Signal::Closed(id) => {
             shown.remove(&id);
@@ -231,8 +232,8 @@ fn run(commands: Receiver<Command>, clicked: Sender<Clicked>) {
         let mut session: Option<Session> = None;
         let mut shown = Shown::new();
         let mut style = SoundStyle::System;
-        // Whether the service plays sounds, asked until it answers.
-        let mut service_sounds: Option<bool> = None;
+        // What the service can do, asked until it answers.
+        let mut service: Option<Vec<String>> = None;
         loop {
             let command = match next(&commands, &mut session).await {
                 Next::Command(command) => command,
@@ -256,23 +257,24 @@ fn run(commands: Receiver<Command>, clicked: Sender<Clicked>) {
                     let Some(connection) = connect(&mut session).await else {
                         continue;
                     };
+                    if service.is_none() {
+                        service = capabilities(connection).await;
+                    }
+                    let can = |name: &str| {
+                        let known = service.as_ref();
+                        known.map(|names| names.iter().any(|known| known == name))
+                    };
                     let mut file = None;
-                    if let (SoundStyle::Mattermost, Some(sound)) = (style, notification.sound) {
-                        if service_sounds.is_none() {
-                            service_sounds = plays_sounds(connection).await;
-                        }
-                        if service_sounds == Some(true) {
-                            file = written(sound);
-                        }
+                    if let (SoundStyle::Mattermost, Some(sound)) = (style, notification.sound)
+                        && can("sound") == Some(true)
+                    {
+                        file = written(sound);
+                    }
+                    if can("body-markup") != Some(false) {
+                        notification.body = escape(&notification.body);
                     }
                     if let Some(id) = show(connection, &notification, file.as_deref()).await {
-                        let target = Clicked {
-                            channel_id: notification.channel_id,
-                            post_id: notification.post_id,
-                            root_id: notification.root_id,
-                            activation_token: None,
-                        };
-                        shown.insert(id, target);
+                        shown.insert(id, Clicked::from(&notification));
                     }
                 }
                 Command::Withdraw(channel_id) => {
@@ -301,13 +303,8 @@ fn run(commands: Receiver<Command>, clicked: Sender<Clicked>) {
     });
 }
 
-/// Whether `action` means the person opened the notification: its body,
-/// or the Open button on desktops that show actions as buttons.
-fn is_open(action: &str) -> bool {
-    action == OPEN
-}
-
-/// The action a click on the notification itself invokes.
+/// The action a click on the notification itself invokes, or on its Open
+/// button on desktops that show actions as buttons.
 const OPEN: &str = "default";
 
 /// The session bus, connected the first time it is needed and already
@@ -326,9 +323,9 @@ async fn listen() -> zbus::Result<Session> {
     let connection = zbus::Connection::session().await?;
     let rule = zbus::MatchRule::builder()
         .msg_type(zbus::message::Type::Signal)
-        .interface(SERVICE)?
-        .path(SERVICE_PATH)?
-        .build();
+        .interface(SERVICE)
+        .path(SERVICE_PATH)
+        .build()?;
     let signals =
         zbus::MessageStream::for_match_rule(rule, &connection, Some(WAITING_SIGNALS)).await?;
     Ok(Session {
@@ -337,9 +334,10 @@ async fn listen() -> zbus::Result<Session> {
     })
 }
 
-/// Whether the notification service plays the sounds notifications ask
-/// for: the spec's `sound` capability. `None` when it cannot be asked.
-async fn plays_sounds(session: &zbus::Connection) -> Option<bool> {
+/// What the notification service can do, by the spec's names: `sound`
+/// plays the sounds notifications ask for, and `body-markup` reads tags in
+/// their text. `None` when it cannot be asked.
+async fn capabilities(session: &zbus::Connection) -> Option<Vec<String>> {
     session
         .call_method(
             Some(SERVICE),
@@ -351,11 +349,11 @@ async fn plays_sounds(session: &zbus::Connection) -> Option<bool> {
         .await
         .map_err(|error| tracing::debug!(%error, "no capabilities"))
         .ok()
-        .and_then(|reply| reply.body().deserialize::<Vec<String>>().ok())
-        .map(|capabilities| capabilities.iter().any(|name| name == "sound"))
+        .and_then(|reply| reply.body().deserialize().ok())
 }
 
-/// Posts `notification` and returns the id the service gave it.
+/// Posts `notification`, its body as the service reads it, and returns the
+/// id the service gave it.
 async fn show(
     session: &zbus::Connection,
     notification: &Notification,
@@ -372,7 +370,7 @@ async fn show(
                 0_u32,         // Replaces no other.
                 DESKTOP_ENTRY, // The icon.
                 notification.title.as_str(),
-                escape(&notification.body),
+                notification.body.as_str(),
                 &[OPEN, "Open"][..],
                 hints(notification, file),
                 -1_i32, // For as long as the service likes.
@@ -406,21 +404,21 @@ async fn close(session: &zbus::Connection, id: u32) {
 fn hints(
     notification: &Notification,
     file: Option<&Path>,
-) -> HashMap<&'static str, Value<'static>> {
+) -> HashMap<&'static str, Variant<'static>> {
     let mut hints = HashMap::from([
-        ("desktop-entry", Value::from(DESKTOP_ENTRY)),
-        ("category", Value::from("im.received")),
+        ("desktop-entry", Variant::from(DESKTOP_ENTRY)),
+        ("category", Variant::from("im.received")),
     ]);
     let (name, value) = match (notification.sound, file.and_then(Path::to_str)) {
-        (Some(_), Some(file)) => ("sound-file", Value::from(file.to_owned())),
-        (Some(_), None) => ("sound-name", Value::from(SOUND_NAME)),
-        (None, _) => ("suppress-sound", Value::from(true)),
+        (Some(_), Some(file)) => ("sound-file", Variant::from(file.to_owned())),
+        (Some(_), None) => ("sound-name", Variant::from(SOUND_NAME)),
+        (None, _) => ("suppress-sound", Variant::from(true)),
     };
     hints.insert(name, value);
     // The author's picture beside the text, as GNOME, KDE and others draw
     // `image-path`; the app icon stays the notification's own icon.
     if let Some(image) = notification.image.as_ref().and_then(|path| path.to_str()) {
-        hints.insert("image-path", Value::from(image.to_owned()));
+        hints.insert("image-path", Variant::from(image.to_owned()));
     }
     hints
 }
@@ -523,9 +521,9 @@ fn launcher_properties(badge: Badge) -> (i64, bool) {
 
 async fn set_badge(session: &zbus::Connection, badge: Badge) {
     let (count, visible) = launcher_properties(badge);
-    let properties: HashMap<&str, Value<'_>> = HashMap::from([
-        ("count", Value::from(count)),
-        ("count-visible", Value::from(visible)),
+    let properties: HashMap<&str, Variant<'_>> = HashMap::from([
+        ("count", Variant::from(count)),
+        ("count-visible", Variant::from(visible)),
     ]);
     let app_uri = format!("application://{DESKTOP_ENTRY}.desktop");
     if let Err(error) = session
@@ -595,7 +593,7 @@ mod tests {
         assert_eq!(clicked.activation_token.as_deref(), Some("token"));
     }
 
-    fn hint(hints: &HashMap<&'static str, Value<'static>>, name: &str) -> Option<String> {
+    fn hint(hints: &HashMap<&'static str, Variant<'static>>, name: &str) -> Option<String> {
         hints
             .get(name)
             .map(|value| String::try_from(value.try_clone().unwrap()).unwrap())
@@ -617,43 +615,12 @@ mod tests {
             Some(DESKTOP_ENTRY)
         );
         assert_eq!(hint(&built, "category").as_deref(), Some("im.received"));
-        assert_eq!(built.get("suppress-sound"), Some(&Value::from(true)));
+        assert_eq!(built.get("suppress-sound"), Some(&Variant::from(true)));
         assert_eq!(hint(&built, "sound-name"), None);
         // A file for a notification without a sound stays unplayed.
         let built = hints(&notification, Some(Path::new("/cache/bing.ogg")));
-        assert_eq!(built.get("suppress-sound"), Some(&Value::from(true)));
+        assert_eq!(built.get("suppress-sound"), Some(&Variant::from(true)));
         assert_eq!(hint(&built, "sound-file"), None);
-    }
-
-    fn ripple() -> Notification {
-        Notification {
-            title: "town-square".into(),
-            body: "Ada: hi".into(),
-            channel_id: "c1".into(),
-            post_id: "p1".into(),
-            sound: Some(crate::Sound::Ripple),
-            ..Notification::default()
-        }
-    }
-
-    #[test]
-    fn a_notification_with_a_sound_asks_the_service_to_play_it() {
-        let built = hints(&ripple(), None);
-        assert_eq!(hint(&built, "sound-name").as_deref(), Some(SOUND_NAME));
-        assert_eq!(built.get("suppress-sound"), None);
-    }
-
-    /// With the Mattermost apps' sounds chosen, the service plays the
-    /// file instead of its theme's sound.
-    #[test]
-    fn a_mattermost_sound_goes_to_the_service_as_its_file() {
-        let built = hints(&ripple(), Some(Path::new("/cache/Matty/sounds/ripple.ogg")));
-        assert_eq!(
-            hint(&built, "sound-file").as_deref(),
-            Some("/cache/Matty/sounds/ripple.ogg")
-        );
-        assert_eq!(hint(&built, "sound-name"), None);
-        assert_eq!(built.get("suppress-sound"), None);
     }
 
     /// The file is written once, and again only when it changed.

@@ -1,22 +1,12 @@
 //! A mouse wheel over a code block scrolls the transcript, and the block
 //! never moves sideways unless its code is wider than it is.
 
-use crate::common;
+use crate::common::{self, Drive};
 use gpui_kit::{Bounds, Pixels, VisualTestContext};
-
-fn open(cx: &mut gpui_kit::TestAppContext, preview: &str) -> VisualTestContext {
-    let cx = common::main_window(cx, preview);
-    cx.run_until_parked();
-    cx
-}
 
 /// The copy button in the corner of the preview's code block.
 fn copy_button(cx: &mut VisualTestContext) -> Bounds<Pixels> {
-    cx.update(|window, cx| window.draw(cx).clear(cx));
-    cx.update(|window, _| {
-        use gpui_kit::test::TestQueryExt as _;
-        window.find_by_label("Copy code").bounds()
-    })
+    cx.bounds("Copy code")
 }
 
 fn wheel(cx: &mut VisualTestContext, at: gpui_kit::Point<Pixels>, x: f32, y: f32) {
@@ -30,7 +20,7 @@ fn wheel(cx: &mut VisualTestContext, at: gpui_kit::Point<Pixels>, x: f32, y: f32
 
 #[gpui_kit::test]
 fn wheel_over_a_short_code_block_scrolls_the_transcript(cx: &mut gpui_kit::TestAppContext) {
-    let mut cx = open(cx, "activity");
+    let mut cx = common::main_window(cx, "activity");
     // The channel opens with the code block in view.
     let button = copy_button(&mut cx);
     // Inside the block, left of its corner.
@@ -63,7 +53,7 @@ fn wheel_over_a_short_code_block_scrolls_the_transcript(cx: &mut gpui_kit::TestA
 #[gpui_kit::test]
 fn wheel_past_the_end_over_a_code_block_leaves_it_in_place(cx: &mut gpui_kit::TestAppContext) {
     // #general ends a couple of messages after its code block.
-    let mut cx = open(cx, "1");
+    let mut cx = common::main_window(cx, "1");
     let transcript = cx.update(|window, _| {
         let size = window.viewport_size();
         gpui_kit::point(size.width * 0.6, size.height * 0.5)

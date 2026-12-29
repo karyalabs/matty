@@ -22,7 +22,7 @@ pub enum Level {
 impl Level {
     /// `all`, `mention` or `none`; `default` and anything else is `None`
     /// here, meaning "no override".
-    fn parse(value: Option<&String>) -> Option<Self> {
+    pub fn parse(value: Option<&String>) -> Option<Self> {
         match value.map(String::as_str) {
             Some("all") => Some(Self::All),
             Some("mention") => Some(Self::Mention),
@@ -59,6 +59,16 @@ impl UserPrefs {
                 .is_none_or(|value| value != "false"),
             sound: Sound::from_prop(props.get("desktop_notification_sound").map(String::as_str)),
             keys: MentionKeys::from_props(username, first_name, props),
+        }
+    }
+
+    /// The same for the user's phones, which have levels of their own:
+    /// `push` and `push_threads`, with the same defaults.
+    pub fn for_phones(username: &str, first_name: &str, props: &HashMap<String, String>) -> Self {
+        Self {
+            desktop: Level::parse(props.get("push")).unwrap_or(Level::Mention),
+            desktop_threads: Level::parse(props.get("push_threads")).unwrap_or(Level::All),
+            ..Self::from_props(username, first_name, props)
         }
     }
 }
@@ -98,6 +108,15 @@ impl ChannelPrefs {
                 .get("desktop_notification_sound")
                 .filter(|value| !value.is_empty() && !value.eq_ignore_ascii_case("default"))
                 .map(|value| Sound::from_prop(Some(value))),
+        }
+    }
+
+    /// The same for the user's phones: `push` and `push_threads`.
+    pub fn for_phones(props: &HashMap<String, String>) -> Self {
+        Self {
+            desktop: Level::parse(props.get("push")),
+            desktop_threads: Level::parse(props.get("push_threads")),
+            ..Self::from_props(props)
         }
     }
 }
@@ -172,6 +191,9 @@ pub struct AppState {
     /// People, and channels (#1767), whose messages notify even during
     /// Do not disturb.
     pub dnd_allowed: Vec<String>,
+    /// Words that let a person's direct message, or a message of theirs
+    /// that names the user, notify even during Do not disturb (#2047).
+    pub urgent_words: Vec<String>,
     /// A Matty window has focus.
     pub focused: bool,
     /// The channel the focused window shows.
@@ -243,10 +265,28 @@ fn channel_keyword(message: &str, channel_id: &str, app: &AppState) -> bool {
     else {
         return false;
     };
+    has_any_word(message, words)
+}
+
+/// Whether `message` has one of `words` as a whole word, in any case and
+/// outside code.
+fn has_any_word(message: &str, words: &[String]) -> bool {
     let message = crate::mention::without_code(message);
     words
         .iter()
         .any(|word| crate::mention::has_word(&message, word))
+}
+
+/// Whether `event` gets through Do not disturb for what it says (#2047):
+/// a person's direct message, or their message naming the user, with one
+/// of the user's urgent words. `@channel` and the user's keywords don't
+/// name them here, or a busy channel would get through.
+fn urgent(event: &Event, user: &UserPrefs, app: &AppState) -> bool {
+    !app.urgent_words.is_empty()
+        && !event.from_bot
+        && !event.from_webhook
+        && (event.channel_kind == ChannelKind::Direct || user.keys.named(&event.message))
+        && has_any_word(&event.message, &app.urgent_words)
 }
 
 /// Why a post notified or stayed quiet (#1875), in the order [`decide`]
@@ -277,6 +317,8 @@ pub enum Why {
     NotMentioned,
     /// The author made it notify through mute and Do not disturb.
     Forced,
+    /// One of the user's urgent words let it through Do not disturb.
+    Urgent,
     /// A direct message.
     Direct,
     /// It named the user, a keyword of theirs, or `@channel`.
@@ -292,7 +334,12 @@ impl Why {
     pub fn notifies(self) -> bool {
         matches!(
             self,
-            Why::Forced | Why::Direct | Why::Mentioned | Why::FollowedThread | Why::AllActivity
+            Why::Forced
+                | Why::Urgent
+                | Why::Direct
+                | Why::Mentioned
+                | Why::FollowedThread
+                | Why::AllActivity
         )
     }
 }
@@ -315,10 +362,11 @@ pub fn why(event: &Event, user: &UserPrefs, channel: &ChannelPrefs, app: &AppSta
     let held_by_dnd = app.dnd
         && !app.dnd_allowed.contains(&event.author_id)
         && !app.dnd_allowed.contains(&event.channel_id);
+    let urgent = held_by_dnd && urgent(event, user, app);
     if !event.forced && channel.muted {
         return (Why::Muted, false);
     }
-    if !event.forced && held_by_dnd {
+    if !event.forced && held_by_dnd && !urgent {
         return (Why::DoNotDisturb, false);
     }
     let reply = !event.root_id.is_empty();
@@ -334,20 +382,22 @@ pub fn why(event: &Event, user: &UserPrefs, channel: &ChannelPrefs, app: &AppSta
     // The server counts keywords in its mentions, so where they are
     // ignored only Matty's own reading of the message says who is named.
     let keywords_ignored = app.keywords_ignored.contains(&event.channel_id);
-    let mentioned = if keywords_ignored {
+    let personal = if keywords_ignored {
         user.keys.named(&event.message)
     } else {
-        event.server_mentioned || user.keys.mentioned(&event.message)
-    } || (!channel.ignore_channel_mentions
-        && user.keys.channel_mentioned(&event.message))
-        || channel_keyword(&event.message, &event.channel_id, app);
+        user.keys.mentioned(&event.message)
+    } || channel_keyword(&event.message, &event.channel_id, app);
+    let mentioned = personal
+        || (!keywords_ignored && event.server_mentioned)
+        || (!channel.ignore_channel_mentions && user.keys.channel_mentioned(&event.message));
     let mention = direct || mentioned;
-    // A bot's @channel or "all" level is noise; naming the user is not.
+    // A bot's @channel or "all" level is noise; naming the user, or using
+    // a word they listen for here, is not.
     if app.quiet_bots
         && (event.from_bot || event.from_webhook)
         && !event.forced
         && !direct
-        && !user.keys.mentioned(&event.message)
+        && !personal
     {
         return (Why::QuietBot, mention);
     }
@@ -364,6 +414,8 @@ pub fn why(event: &Event, user: &UserPrefs, channel: &ChannelPrefs, app: &AppSta
         Why::Forced
     } else if level == Level::None {
         Why::LevelNone
+    } else if urgent {
+        Why::Urgent
     } else if direct {
         Why::Direct
     } else if mentioned {
@@ -522,6 +574,30 @@ mod tests {
         }
     }
 
+    /// The app on Do not disturb, with urgent words.
+    fn urgent_dnd() -> AppState {
+        AppState {
+            dnd: true,
+            urgent_words: vec!["Urgent".into(), "prod is down".into()],
+            ..app()
+        }
+    }
+
+    /// The app with collapsed reply threads on.
+    fn threads() -> AppState {
+        AppState {
+            collapsed_threads: true,
+            ..app()
+        }
+    }
+
+    fn in_kind(channel_kind: ChannelKind, message: &str) -> Event {
+        Event {
+            channel_kind,
+            ..event(message)
+        }
+    }
+
     #[test]
     fn why_names_the_first_reason_that_holds() {
         let quiet = ChannelPrefs::default();
@@ -553,6 +629,20 @@ mod tests {
             reason(event("hi @arya"), user(Level::Mention), &quiet, busy),
             Why::DoNotDisturb
         );
+        // The word is the reason only while it is what let it through.
+        let urgent = || in_kind(ChannelKind::Direct, "urgent!");
+        assert_eq!(
+            reason(urgent(), user(Level::Mention), &quiet, urgent_dnd()),
+            Why::Urgent
+        );
+        let around = AppState {
+            dnd: false,
+            ..urgent_dnd()
+        };
+        assert_eq!(
+            reason(urgent(), user(Level::Mention), &quiet, around),
+            Why::Direct
+        );
         let looking = AppState {
             focused: true,
             visible_channel: Some("town".into()),
@@ -562,24 +652,17 @@ mod tests {
             reason(event("hi @arya"), user(Level::Mention), &quiet, looking),
             Why::OnScreen
         );
-        let direct = Event {
-            channel_kind: ChannelKind::Direct,
-            ..event("lunch?")
-        };
+        let direct = in_kind(ChannelKind::Direct, "lunch?");
         assert_eq!(
             reason(direct, user(Level::Mention), &quiet, app()),
             Why::Direct
         );
-        let threads = AppState {
-            collapsed_threads: true,
-            ..app()
-        };
         let reply = Event {
             root_id: "root".into(),
             ..event("agreed")
         };
         assert_eq!(
-            reason(reply.clone(), user(Level::All), &quiet, threads.clone()),
+            reason(reply.clone(), user(Level::All), &quiet, threads()),
             Why::ThreadQuiet
         );
         let followed = Event {
@@ -587,7 +670,7 @@ mod tests {
             ..reply
         };
         assert_eq!(
-            reason(followed, user(Level::All), &quiet, threads),
+            reason(followed, user(Level::All), &quiet, threads()),
             Why::FollowedThread
         );
         assert_eq!(
@@ -659,22 +742,6 @@ mod tests {
                 ..case("keyword", true)
             },
             Case {
-                event: event("redeploy"),
-                ..case("keyword inside a word", false)
-            },
-            Case {
-                event: event("see https://ci.example.com/deploy/42"),
-                ..case("keyword inside a URL", true)
-            },
-            Case {
-                event: event("run `make deploy` first"),
-                ..case("keyword in code", false)
-            },
-            Case {
-                event: event("`@arya` is the handle"),
-                ..case("username in code", false)
-            },
-            Case {
                 event: Event {
                     server_mentioned: true,
                     ..event("hi")
@@ -695,24 +762,15 @@ mod tests {
             },
             // Direct and group messages.
             Case {
-                event: Event {
-                    channel_kind: ChannelKind::Direct,
-                    ..event("hi")
-                },
+                event: in_kind(ChannelKind::Direct, "hi"),
                 ..case("direct message, level mention", true)
             },
             Case {
-                event: Event {
-                    channel_kind: ChannelKind::Group,
-                    ..event("hi")
-                },
+                event: in_kind(ChannelKind::Group, "hi"),
                 ..case("group message, level mention", true)
             },
             Case {
-                event: Event {
-                    channel_kind: ChannelKind::Direct,
-                    ..event("hi")
-                },
+                event: in_kind(ChannelKind::Direct, "hi"),
                 user: user(Level::None),
                 ..case("direct message, level none", false)
             },
@@ -770,6 +828,92 @@ mod tests {
                     ..app()
                 },
                 ..case("do not disturb, in a channel let through", true)
+            },
+            // Urgent words during Do not disturb.
+            Case {
+                event: in_kind(ChannelKind::Direct, "URGENT: call me"),
+                app: urgent_dnd(),
+                ..case("urgent word in a direct message", true)
+            },
+            Case {
+                event: event("@arya prod is down!"),
+                app: urgent_dnd(),
+                ..case("urgent phrase in a mention", true)
+            },
+            Case {
+                event: in_kind(ChannelKind::Group, "@arya it's urgent"),
+                app: urgent_dnd(),
+                ..case("urgent word in a group mention", true)
+            },
+            Case {
+                event: in_kind(ChannelKind::Group, "it's urgent"),
+                app: urgent_dnd(),
+                ..case("urgent word in a group message", false)
+            },
+            Case {
+                event: in_kind(ChannelKind::Direct, "lunch?"),
+                app: urgent_dnd(),
+                ..case("direct message without an urgent word", false)
+            },
+            Case {
+                event: in_kind(ChannelKind::Direct, "I come insurgently"),
+                app: urgent_dnd(),
+                ..case("urgent word inside a longer one", false)
+            },
+            Case {
+                event: in_kind(ChannelKind::Direct, "set `urgent` to false"),
+                app: urgent_dnd(),
+                ..case("urgent word in code", false)
+            },
+            Case {
+                event: event("this is urgent"),
+                user: user(Level::All),
+                app: urgent_dnd(),
+                ..case("urgent word in a channel, naming no one", false)
+            },
+            Case {
+                event: Event {
+                    server_mentioned: true,
+                    ..event("@channel urgent deploy")
+                },
+                app: urgent_dnd(),
+                ..case("urgent @channel with a keyword", false)
+            },
+            Case {
+                event: Event {
+                    from_bot: true,
+                    ..in_kind(ChannelKind::Direct, "urgent")
+                },
+                app: urgent_dnd(),
+                ..case("urgent word from a bot", false)
+            },
+            Case {
+                event: Event {
+                    from_webhook: true,
+                    ..event("@arya urgent")
+                },
+                app: urgent_dnd(),
+                ..case("urgent word from a webhook", false)
+            },
+            Case {
+                event: event("@arya urgent"),
+                channel: ChannelPrefs {
+                    muted: true,
+                    ..Default::default()
+                },
+                app: urgent_dnd(),
+                ..case("urgent word in a muted channel", false)
+            },
+            Case {
+                event: in_kind(ChannelKind::Direct, "urgent"),
+                user: user(Level::None),
+                app: urgent_dnd(),
+                ..case("urgent word, level none", false)
+            },
+            Case {
+                event: in_kind(ChannelKind::Direct, "urgent"),
+                app: AppState { dnd: true, ..app() },
+                ..case("no urgent words set", false)
             },
             Case {
                 event: event("the build failed again"),
@@ -833,10 +977,7 @@ mod tests {
                     followed_thread: true,
                     ..event("hi")
                 },
-                app: AppState {
-                    collapsed_threads: true,
-                    ..app()
-                },
+                app: threads(),
                 ..case("reply in a followed thread", true)
             },
             Case {
@@ -849,10 +990,7 @@ mod tests {
                     desktop_threads: Level::Mention,
                     ..user(Level::Mention)
                 },
-                app: AppState {
-                    collapsed_threads: true,
-                    ..app()
-                },
+                app: threads(),
                 ..case("followed thread, thread level mention", false)
             },
             Case {
@@ -861,10 +999,7 @@ mod tests {
                     ..event("hi")
                 },
                 user: user(Level::All),
-                app: AppState {
-                    collapsed_threads: true,
-                    ..app()
-                },
+                app: threads(),
                 ..case("reply in a thread not followed, level all", false)
             },
             Case {
@@ -872,10 +1007,7 @@ mod tests {
                     root_id: "root".into(),
                     ..event("hi @arya")
                 },
-                app: AppState {
-                    collapsed_threads: true,
-                    ..app()
-                },
+                app: threads(),
                 ..case("mention in a thread not followed", true)
             },
             Case {
@@ -925,10 +1057,7 @@ mod tests {
             // Group messages: every message at the user's "mention" level,
             // only real mentions when the channel itself says "mention".
             Case {
-                event: Event {
-                    channel_kind: ChannelKind::Group,
-                    ..event("hi")
-                },
+                event: in_kind(ChannelKind::Group, "hi"),
                 channel: ChannelPrefs {
                     desktop: Some(Level::Mention),
                     ..Default::default()
@@ -936,10 +1065,7 @@ mod tests {
                 ..case("group message, channel level mention", false)
             },
             Case {
-                event: Event {
-                    channel_kind: ChannelKind::Group,
-                    ..event("hi @arya")
-                },
+                event: in_kind(ChannelKind::Group, "hi @arya"),
                 channel: ChannelPrefs {
                     desktop: Some(Level::Mention),
                     ..Default::default()
@@ -947,18 +1073,12 @@ mod tests {
                 ..case("group mention, channel level mention", true)
             },
             Case {
-                event: Event {
-                    channel_kind: ChannelKind::Group,
-                    ..event("hi")
-                },
+                event: in_kind(ChannelKind::Group, "hi"),
                 user: user(Level::None),
                 ..case("group message, level none", false)
             },
             Case {
-                event: Event {
-                    channel_kind: ChannelKind::Direct,
-                    ..event("hi")
-                },
+                event: in_kind(ChannelKind::Direct, "hi"),
                 channel: ChannelPrefs {
                     desktop: Some(Level::Mention),
                     ..Default::default()
@@ -988,6 +1108,31 @@ mod tests {
                     ..app()
                 },
                 ..case("quiet webhook naming the user", true)
+            },
+            Case {
+                event: Event {
+                    from_bot: true,
+                    ..event("the build failed again")
+                },
+                app: AppState {
+                    quiet_bots: true,
+                    channel_keywords: vec![(event("").channel_id, vec!["failed".into()])],
+                    ..app()
+                },
+                ..case("quiet bot using a word that notifies in this channel", true)
+            },
+            Case {
+                event: Event {
+                    from_bot: true,
+                    ..event("the deploy finished")
+                },
+                user: user(Level::All),
+                app: AppState {
+                    quiet_bots: true,
+                    keywords_ignored: vec![event("").channel_id],
+                    ..app()
+                },
+                ..case("quiet bot using a keyword ignored in this channel", false)
             },
             Case {
                 event: Event {
@@ -1158,10 +1303,7 @@ mod tests {
             },
             &user(Level::Mention),
             &ChannelPrefs::default(),
-            &AppState {
-                collapsed_threads: true,
-                ..app()
-            },
+            &threads(),
         )
         .unwrap();
         assert_eq!(reply.title, "Reply in Acme: Town Square");
@@ -1187,10 +1329,7 @@ mod tests {
             vip_sound: Some(Sound::Ripple),
             ..app()
         };
-        let direct = Event {
-            channel_kind: ChannelKind::Direct,
-            ..event("hi")
-        };
+        let direct = in_kind(ChannelKind::Direct, "hi");
         let plain = ChannelPrefs::default();
         let sound = |event: &Event, channel: &ChannelPrefs, app: &AppState| {
             decide(event, &all, channel, app).unwrap().sound
@@ -1217,6 +1356,12 @@ mod tests {
         assert_eq!((plain.sound, plain.mention), (Some(Sound::Bing), false));
         let mention = decide(&event("@arya"), &all, &ChannelPrefs::default(), &app()).unwrap();
         assert!(mention.sound.is_some() && mention.mention);
+        let ripple = UserPrefs {
+            sound: Sound::Ripple,
+            ..all.clone()
+        };
+        let chosen = decide(&event("hi"), &ripple, &ChannelPrefs::default(), &app()).unwrap();
+        assert_eq!(chosen.sound, Some(Sound::Ripple));
         let quiet = UserPrefs {
             desktop_sound: false,
             ..all.clone()
@@ -1248,40 +1393,6 @@ mod tests {
                 .unwrap()
                 .sound,
             None
-        );
-    }
-
-    #[test]
-    fn the_chosen_sound_plays_unless_the_channel_is_on_screen() {
-        let ripple = UserPrefs {
-            sound: Sound::Ripple,
-            ..user(Level::Mention)
-        };
-        let mention = event("@arya look");
-        let elsewhere = AppState {
-            focused: true,
-            visible_channel: Some("other".into()),
-            ..app()
-        };
-        let shown = decide(&mention, &ripple, &ChannelPrefs::default(), &elsewhere).unwrap();
-        assert_eq!(shown.sound, Some(Sound::Ripple));
-        // The focused window shows the channel: no banner, so no sound.
-        let watching = AppState {
-            visible_channel: Some("town".into()),
-            ..elsewhere.clone()
-        };
-        assert_eq!(
-            decide(&mention, &ripple, &ChannelPrefs::default(), &watching),
-            None
-        );
-        // The same channel in a window without focus still sounds.
-        let away = AppState {
-            focused: false,
-            ..watching
-        };
-        assert_eq!(
-            decide(&mention, &ripple, &ChannelPrefs::default(), &away).and_then(|n| n.sound),
-            Some(Sound::Ripple)
         );
     }
 

@@ -332,3 +332,26 @@ async fn send_now_posts_the_scheduled_message_with_its_priority() {
     // request, or the test can end first and fail the DELETE mock.
     assert!(until(async || asked(&server, "/api/v4/posts/schedule/s1").await).await);
 }
+
+/// One team whose scheduled messages do not load leaves the others' listed.
+#[tokio::test(flavor = "multi_thread")]
+async fn one_team_failing_keeps_the_other_teams_scheduled_messages() {
+    let server = common::server_licensed(json!({"ScheduledPosts": "true"})).await;
+    on(&server, "GET", "users/me/teams")
+        .instead(json!([
+            {"id": "t1", "name": "one", "display_name": "One", "type": "O"},
+            {"id": "t2", "name": "two", "display_name": "Two", "type": "O"}
+        ]))
+        .await;
+    on(&server, "GET", "posts/scheduled/team/t1")
+        .answer(json!({"t1": [{
+            "id": "s1", "channel_id": "c1", "user_id": ME, "message": "standup notes",
+            "scheduled_at": 1_800_000_000_000_i64
+        }]}))
+        .await;
+    on(&server, "GET", "posts/scheduled/team/t2")
+        .answer(wiremock::ResponseTemplate::new(500))
+        .await;
+    let (_sync, changes) = common::spawned(&server);
+    next(&changes, |c| listed(c) == Some(vec!["s1".to_owned()])).await;
+}

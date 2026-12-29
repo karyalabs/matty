@@ -2,14 +2,16 @@
 
 use std::sync::Arc;
 
+use bytes::Bytes;
 use matty_api::ServerCapabilities;
 use matty_api::models::{
-    Channel, ChannelMember, ChannelStats, Draft, Post, Preference, Status, User,
+    Channel, ChannelMember, ChannelStats, Draft, FileInfo, Post, Preference, Status, User,
 };
 use matty_api::ws::ConnectionState;
+use matty_model::integrations::Integrations;
+use matty_model::sidebar::{SidebarChannel, SidebarSection, TeamWithUnreads};
+use matty_model::threads::ThreadSummary;
 use matty_store::outbox::Outgoing;
-use matty_store::posts::ThreadSummary;
-use matty_store::sidebar::{SidebarSection, TeamWithUnreads};
 
 /// Posts kept in an open channel's snapshot.
 pub const POSTS_WINDOW: usize = 200;
@@ -24,6 +26,20 @@ pub enum ChangeSet {
         team_id: String,
         /// The sidebar as it now stands.
         sections: Arc<[SidebarSection]>,
+    },
+    /// The newest cached message of each direct and group channel in a
+    /// sidebar just sent, or of one whose posts just came, after
+    /// [`Command::ShowPreviews`](crate::Command::ShowPreviews). Channels
+    /// with nothing cached are left out.
+    Previews(Arc<[Post]>),
+    /// The direct and group conversations the user closed, which a sidebar
+    /// about to be sent leaves out, for naming where a message is. Sent
+    /// after [`Command::ShowPreviews`](crate::Command::ShowPreviews).
+    Closed {
+        /// The team.
+        team_id: String,
+        /// Its closed conversations.
+        channels: Arc<[SidebarChannel]>,
     },
     /// A post in `channel_id` was pinned (`delta` 1) or unpinned or
     /// deleted while pinned (-1), for the header's pinned count (#1904).
@@ -62,8 +78,19 @@ pub enum ChangeSet {
         /// [`Command::LoadOlderReplies`](crate::Command::LoadOlderReplies)
         /// pages them in (#122).
         older: bool,
-        /// The last older page failed.
+        /// The last older page failed, or with no `posts`, the first one.
         failed: bool,
+    },
+    /// A thread the user is about to open
+    /// ([`Command::PrepareThread`](crate::Command::PrepareThread)), as
+    /// [`ChangeSet::Thread`] would bring it.
+    ThreadReady {
+        /// The root post's id.
+        root_id: String,
+        /// The root, then its newest replies.
+        posts: Arc<[Post]>,
+        /// Older replies are on the server and not in `posts`.
+        older: bool,
     },
     /// A team's followed threads changed: the Threads view's list.
     ThreadList {
@@ -73,12 +100,18 @@ pub enum ChangeSet {
         threads: Arc<[ThreadSummary]>,
         /// The threads' root posts, where cached, for their excerpts.
         roots: Arc<[Post]>,
+        /// The newest reply in each, where cached. A newer one may only be
+        /// on the server: compare with the thread's `last_reply_at`.
+        newest: Arc<[Post]>,
         /// The server follows more threads than `threads` lists;
         /// [`Command::LoadMoreThreads`](crate::Command::LoadMoreThreads)
         /// pages them in (#122).
         more: bool,
         /// The last page failed.
         failed: bool,
+        /// The server has answered for this list since the connection came
+        /// up; until then it is what this computer had.
+        answered: bool,
     },
     /// A draft changed on this or another device; `None` when deleted.
     Draft {
@@ -136,6 +169,9 @@ pub enum ChangeSet {
         post_id: String,
         /// The button or menu.
         action_id: String,
+        /// That of the [`ChangeSet::OpenDialog`] the integration may answer
+        /// with, before or after this.
+        trigger_id: String,
     },
     /// What the server suggests for a slash command being typed: the answer
     /// to [`Request::SuggestCommands`](crate::Request::SuggestCommands),
@@ -174,6 +210,8 @@ pub enum ChangeSet {
     /// failure to reach it comes as [`ChangeSet::Failed`] with the action
     /// `submit dialog`.
     DialogSubmitted {
+        /// The number the form was sent with.
+        number: u64,
         /// The dialog's callback id.
         callback_id: String,
         /// Whether this was the cancellation.
@@ -272,6 +310,17 @@ pub enum ChangeSet {
         /// The page failed; asking again retries it.
         failed: bool,
     },
+    /// The post a [`Command::LoadAround`](crate::Command::LoadAround) asked
+    /// for is a reply, so it is in its thread. Comes ahead of the channel's
+    /// posts.
+    InThread {
+        /// The channel.
+        channel_id: String,
+        /// The post asked for.
+        post_id: String,
+        /// The thread's first post.
+        root_id: String,
+    },
     /// An upload moved on.
     Upload {
         /// The caller's id for it.
@@ -304,7 +353,7 @@ pub enum ChangeSet {
         /// Which rendition.
         size: ImageSize,
         /// The encoded image.
-        bytes: Arc<[u8]>,
+        bytes: Bytes,
         /// Its MIME type, such as `image/jpeg`.
         content_type: String,
     },
@@ -333,9 +382,15 @@ pub enum ChangeSet {
         /// The URL asked for.
         url: String,
         /// The encoded image.
-        bytes: Arc<[u8]>,
+        bytes: Bytes,
         /// Its MIME type, such as `image/png`.
         content_type: String,
+    },
+    /// An outside image that could not be had: the other answer to
+    /// [`Command::LoadRemoteImage`](crate::Command::LoadRemoteImage).
+    RemoteImageMissing {
+        /// The URL asked for.
+        url: String,
     },
     /// A profile picture, custom emoji image or team icon: the answer to
     /// [`Command::LoadPicture`](crate::Command::LoadPicture), with no
@@ -348,7 +403,7 @@ pub enum ChangeSet {
         /// The version the picture is for.
         version: i64,
         /// The encoded image and its MIME type.
-        image: Option<(Arc<[u8]>, String)>,
+        image: Option<(Bytes, String)>,
     },
     /// The server's custom emoji, by name, from the cache and again after
     /// each load. Their images come through
@@ -370,6 +425,10 @@ pub enum ChangeSet {
         /// Its public link.
         link: String,
     },
+    /// What files are, the answer to
+    /// [`Request::FileInfos`](crate::Request::FileInfos). Those the server no
+    /// longer has are missing.
+    FileInfos(Arc<[FileInfo]>),
     /// A team's incoming webhooks and custom slash commands (#1071), the
     /// answer to [`Request::Integrations`](crate::Request::Integrations)
     /// and [`Request::ChangeIntegration`](crate::Request::ChangeIntegration).
@@ -384,10 +443,16 @@ pub enum ChangeSet {
         /// How many it has in all.
         total: i64,
     },
-    /// Search results, best first: the answer to
-    /// [`Command::Search`](crate::Command::Search). Their authors come
-    /// ahead in [`ChangeSet::Users`].
+    /// Search results, newest first: the answer to
+    /// [`Command::Search`](crate::Command::Search). Authors in the cache come
+    /// ahead in [`ChangeSet::Users`], and the others follow in another. A
+    /// first page this computer has matches for comes twice: see
+    /// [`Answered`].
     Search {
+        /// The search they answer, as the command gave it.
+        id: u64,
+        /// Who answered.
+        by: Answered,
         /// What was searched for.
         terms: String,
         /// Which page of results, from 0.
@@ -397,14 +462,22 @@ pub enum ChangeSet {
         /// A full page came back, so another may follow.
         more: bool,
         /// The files that matched, on the first page only (#207).
-        files: Arc<[matty_api::models::FileInfo]>,
+        files: Arc<[FileInfo]>,
         /// The archived channels among the results' channels: the sidebar
         /// no longer lists them, so this names them.
         archived: Arc<[matty_api::models::Channel]>,
     },
+    /// The server did not answer a search. The matches sent ahead as
+    /// [`Answered::CacheFirst`], if any, are all there is.
+    SearchFailed {
+        /// The search, as the command gave it.
+        id: u64,
+        /// Why.
+        error: CommandError,
+    },
     /// A channel's newest posts, oldest first: the answer to
-    /// [`Command::Peek`](crate::Command::Peek). Their authors come ahead in
-    /// [`ChangeSet::Users`].
+    /// [`Command::Peek`](crate::Command::Peek). Authors in the cache come
+    /// ahead in [`ChangeSet::Users`], and the others follow in another.
     Peeked {
         /// The channel.
         channel_id: String,
@@ -412,8 +485,9 @@ pub enum ChangeSet {
         posts: Arc<[Post]>,
     },
     /// A listing of posts outside their channel: the answer to
-    /// [`Command::LoadListing`](crate::Command::LoadListing). Their authors
-    /// come ahead in [`ChangeSet::Users`].
+    /// [`Command::LoadListing`](crate::Command::LoadListing). Authors in the
+    /// cache come ahead in [`ChangeSet::Users`], and the others follow in
+    /// another.
     Listing {
         /// Which listing.
         listing: Listing,
@@ -513,7 +587,8 @@ pub enum ChangeSet {
     AccessTokens {
         /// The token just made, with its secret.
         created: Option<Arc<matty_api::AccessToken>>,
-        /// All of the user's tokens, without secrets.
+        /// All of the user's tokens, without secrets; only the one just made
+        /// when the list did not load after it.
         tokens: Arc<[matty_api::AccessToken]>,
     },
     /// The team's people who are not in a channel, for Add members: the
@@ -575,7 +650,7 @@ pub enum ChangeSet {
         /// The channel.
         channel_id: String,
         /// Its files.
-        files: Arc<[matty_api::models::FileInfo]>,
+        files: Arc<[FileInfo]>,
     },
     /// A channel's people, admins first, and which of them are its admins:
     /// the answer to [`Request::ChannelMembers`](crate::Request::ChannelMembers)
@@ -608,6 +683,9 @@ pub enum ChangeSet {
     ChannelReady {
         /// The channel.
         channel_id: String,
+        /// The `user_ids` of the [`Request::OpenDirect`](crate::Request::OpenDirect)
+        /// this answers, else empty.
+        people: Vec<String>,
     },
     /// Someone started typing.
     Typing {
@@ -620,8 +698,6 @@ pub enum ChangeSet {
     },
     /// The connection to the server, or the load over it, changed.
     Connection(Connection),
-    /// The user's preferences changed.
-    Preferences,
     /// The user's `display_settings`, `advanced_settings` and `theme`
     /// preferences, at sign-in and whenever they change, for Preferences to
     /// mirror: message display and name format (#156), send on Ctrl+Enter
@@ -640,10 +716,14 @@ pub enum ChangeSet {
     /// [`Request::SuggestPeople`](crate::Request::SuggestPeople), channel
     /// members first. Empty when no one does or the server could not say.
     Suggested {
+        /// The channel it was asked for.
+        channel_id: Option<String>,
         /// What was asked.
         term: String,
         /// The matches.
         users: Arc<[User]>,
+        /// How many of them, from the first, are in that channel.
+        members: usize,
     },
     /// What a link in a message points at: the answer to
     /// [`Command::ResolveLink`](crate::Command::ResolveLink). `None` when
@@ -651,7 +731,7 @@ pub enum ChangeSet {
     LinkResolved {
         /// What was asked.
         query: LinkQuery,
-        /// The channel (for a post, the post's channel) or the user.
+        /// The channel, the post's place, or the user.
         answer: Option<LinkAnswer>,
     },
     /// A channel's bookmarks changed, or were read from the cache when it
@@ -682,6 +762,8 @@ pub enum ChangeSet {
     /// [`AppCommand::Lookup`](crate::AppCommand::Lookup) (#226). Empty when
     /// the App found none or the lookup failed.
     AppLookup {
+        /// The number it was asked with.
+        number: u64,
         /// The form's dialog, by its callback id.
         callback_id: String,
         /// The field.
@@ -691,32 +773,6 @@ pub enum ChangeSet {
         /// The options, in the App's order.
         options: Vec<matty_api::models::AppSelectOption>,
     },
-}
-
-/// A team's integrations as the server sent them.
-#[derive(Clone, Debug, Default, PartialEq)]
-pub struct Integrations {
-    /// The team.
-    pub team_id: String,
-    /// Its incoming webhooks, oldest first.
-    pub hooks: Arc<[matty_api::models::IncomingWebhook]>,
-    /// Its custom slash commands, oldest first.
-    pub commands: Arc<[matty_api::models::CustomCommand]>,
-    /// Its outgoing webhooks, oldest first (#1073).
-    pub outgoing: Arc<[matty_api::models::OutgoingWebhook]>,
-    /// The bot accounts the user may see, disabled ones too (#1075).
-    pub bots: Arc<[matty_api::models::Bot]>,
-    /// The OAuth 2.0 applications the user may manage.
-    pub apps: Arc<[matty_api::models::OAuthApp]>,
-    /// The team's outgoing OAuth connections.
-    pub connections: Arc<[matty_api::models::OutgoingOAuthConnection]>,
-    /// The id of the webhook or command just made, so its URL or
-    /// token can be shown.
-    pub created: Option<String>,
-    /// A bot token just made, shown once (#1075).
-    pub secret: Option<String>,
-    /// The connection just checked works (#1317).
-    pub validated: bool,
 }
 
 /// Something a link names that the app cannot find on its own (#85, #103).
@@ -747,6 +803,14 @@ pub enum LinkQuery {
 pub enum LinkAnswer {
     /// The channel, whether or not the user is a member.
     Channel(Arc<Channel>),
+    /// Where a post is.
+    Post {
+        /// Its channel, whether or not the user is a member.
+        channel: Arc<Channel>,
+        /// The first message of the thread it replies in; empty for a post
+        /// that is not a reply.
+        root_id: String,
+    },
     /// The person.
     User(Arc<User>),
 }
@@ -777,6 +841,43 @@ pub struct Arrived {
     pub collapsed_threads: bool,
 }
 
+impl Arrived {
+    /// What decides whether it notifies the user with the id `me`.
+    pub fn event(&self, me: &str) -> matty_notify::Event {
+        use matty_model::notices::{self, has};
+        use matty_notify::ChannelKind;
+        let post = &self.post;
+        matty_notify::Event {
+            post_id: post.id.clone(),
+            channel_id: post.channel_id.clone(),
+            root_id: post.root_id.clone(),
+            author_id: post.user_id.clone(),
+            author_name: self.sender_name.trim_start_matches('@').to_owned(),
+            author_label: self.sender_name.clone(),
+            team_name: self.team_display_name.clone(),
+            channel_name: self.channel_display_name.clone(),
+            channel_kind: match self.channel_type.as_str() {
+                "P" => ChannelKind::Private,
+                "D" => ChannelKind::Direct,
+                "G" => ChannelKind::Group,
+                _ => ChannelKind::Public,
+            },
+            message: post.message.clone(),
+            preview: notices::preview(&post.message, post.file_ids.len()),
+            system: post.kind.starts_with("system_") && !notices::says_added(post, me),
+            from_webhook: matty_model::authors::from_webhook(post),
+            from_bot: has(post, "from_bot"),
+            silent: post
+                .props
+                .get("silent_notification")
+                .is_some_and(|value| value.as_bool() == Some(true)),
+            forced: has(post, "force_notification"),
+            server_mentioned: self.mentioned,
+            followed_thread: self.followed,
+        }
+    }
+}
+
 /// A reaction someone else added to one of the user's posts.
 #[derive(Clone, Debug, PartialEq)]
 pub struct Reacted {
@@ -803,7 +904,7 @@ pub enum Connection {
     TeamFailed {
         /// The team.
         team_id: String,
-        /// What went wrong, for the log and a retry banner.
+        /// What went wrong, for the log.
         error: String,
     },
     /// The account could not load at all; sync tries again by itself.
@@ -828,8 +929,9 @@ pub enum Connection {
         /// What went wrong.
         error: String,
     },
-    /// The posts of a channel that was
-    /// [`ChannelFailed`](Self::ChannelFailed) loaded after all.
+    /// An open channel's posts loaded, perhaps after
+    /// [`ChannelFailed`](Self::ChannelFailed). It follows them, so a channel
+    /// that has none by now is empty.
     ChannelLoaded {
         /// The channel.
         channel_id: String,
@@ -923,7 +1025,8 @@ pub enum CommandError {
     Server {
         /// What was asked, such as `edit`.
         action: &'static str,
-        /// The post, channel or user it was about.
+        /// The post, channel or user it was about; for `add members`, the
+        /// people who were not added, comma-separated.
         target: String,
         /// Why, in words for the user (`ApiError::user_reason`).
         error: String,
@@ -938,6 +1041,20 @@ impl CommandError {
             Self::Offline { action } | Self::Server { action, .. } => Some(action),
         }
     }
+}
+
+/// Who answered a search.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum Answered {
+    /// The server, or the demo's sample workspace: this is everything.
+    Server,
+    /// This computer, with no server to ask. More may match there.
+    Cache,
+    /// This computer, ahead of the server: its answer follows as another
+    /// [`ChangeSet::Search`] to put in this one's place, or as a
+    /// [`ChangeSet::SearchFailed`]. Only sent when
+    /// asked for, and when something here matches.
+    CacheFirst,
 }
 
 /// A list of posts the right pane shows outside their channel.
@@ -955,8 +1072,13 @@ pub enum Listing {
     Mentions {
         /// The team.
         team_id: String,
-        /// The mention keys, space separated, such as `@ada ada deploy`.
+        /// The mention keys, space separated, such as `@ada ada deploy`; one
+        /// of several words is in double quotes.
         terms: String,
+        /// Which [`LISTING_PAGE`](crate::LISTING_PAGE) of them, from 0 for
+        /// the newest. A later page that cannot be had fails rather than
+        /// come short from the cache.
+        page: u32,
     },
     /// The earlier versions of one of the user's posts (#963), newest
     /// first, after the post as it is now.
@@ -972,4 +1094,11 @@ pub enum Listing {
         /// Whether collapsed reply threads are on, so replies stay out.
         collapsed_threads: bool,
     },
+}
+
+impl Listing {
+    /// Whether it goes on from what an earlier page has.
+    pub(crate) fn is_later_page(&self) -> bool {
+        matches!(self, Self::Mentions { page: 1.., .. })
+    }
 }

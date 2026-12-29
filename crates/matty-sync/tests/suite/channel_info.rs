@@ -63,8 +63,7 @@ async fn channel_settings_reach_the_server_and_come_back() {
     .await;
     on(&server, "GET", format!("channels/c1/members/{ME}"))
         .answer(json!({
-            "channel_id": "c1", "user_id": ME,
-            "notify_props": {"mark_unread": "all", "desktop": "mention"}
+            "channel_id": "c1", "user_id": ME, "notify_props": {"mark_unread": "all"}
         }))
         .await;
     // Opening a channel the cache doesn't have fetches it (#965), at any
@@ -94,6 +93,12 @@ async fn channel_settings_reach_the_server_and_come_back() {
     });
     wait_for!(changes, ChangeSet::Channel { channel, .. } if channel.header == "Ship it");
 
+    on(&server, "GET", format!("channels/c1/members/{ME}"))
+        .instead(json!({
+            "channel_id": "c1", "user_id": ME,
+            "notify_props": {"mark_unread": "all", "desktop": "mention"}
+        }))
+        .await;
     sync.send(Request::SetChannelNotifications {
         channel_id: "c1".into(),
         props: std::collections::HashMap::from([("desktop".into(), "mention".into())]),

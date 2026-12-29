@@ -26,6 +26,7 @@ import json
 import pathlib
 import subprocess
 import sys
+import urllib.parse
 
 REPO = "karyalabs/matty"
 API_VERSION = "2026-03-10"
@@ -142,7 +143,8 @@ def main() -> None:
 
     head = gh(f"repos/{args.repo}/pulls/{args.pr}")["head"]["sha"]
     art = gh(
-        "-X", "PUT", f"repos/{args.repo}/pulls/{args.pr}/artifacts/{args.name}",
+        "-X", "PUT",
+        f"repos/{args.repo}/pulls/{args.pr}/artifacts/{urllib.parse.quote(args.name, safe='')}",
         body={"type": "embedded_html", "body": page, "commit_oid": head},
     )
     print(f"published artifact #{art['number']} '{art['name']}' ({len(page):,} bytes) on {head[:7]}")

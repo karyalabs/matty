@@ -3,12 +3,11 @@
 
 use gpui_kit::{App, Context, Entity, SharedString, Task, Window};
 
-use super::{
-    ConnectionState, Listing, MEMBERS_AT_OPEN, MainWindow, VIEW_DEBOUNCE, download_folder,
-};
+use super::{Listing, MainWindow, VIEW_DEBOUNCE, download_folder};
 use crate::attachments::{Downloads, FileDownload, RecentDownloads};
 use crate::channel::{ChannelEvent, ChannelView, RemindAt};
 use crate::later::Later as _;
+use crate::links::LinkedPost;
 use crate::live::{Live, TypingLeft};
 use crate::right_pane::{RightPaneContent, RightPaneEvent, RightPaneView};
 use crate::surface::{PostEvent, PostHost as _};
@@ -50,12 +49,16 @@ impl WindowHost for MainWindow {
         &mut self.asked_public_link
     }
 
+    fn pdf_waiters(&mut self) -> &mut Vec<crate::window_host::PdfWaiter> {
+        &mut self.pdf_waiters
+    }
+
     fn typing_task(&mut self) -> &mut Option<Task<()>> {
         &mut self._typing_task
     }
 
     fn refused_offline(&mut self, action: &'static str, cx: &mut Context<Self>) -> bool {
-        let offline = self.connection == ConnectionState::Offline;
+        let offline = self.connection.is_offline();
         if offline {
             self.say_offline(action, cx);
         }
@@ -133,29 +136,12 @@ impl WindowHost for MainWindow {
 
     fn open_in_browser(&mut self, post_id: &str, cx: &mut Context<Self>) {
         match self.permalink(post_id) {
-            Some(link) => cx.open_url(&link),
+            Some(link) => crate::browser::open(&link, cx),
             None => self.push_error(
                 "Couldn't open the message. Try again once you're connected.",
                 cx,
             ),
         }
-    }
-
-    fn copy_link(&mut self, post_id: &str, cx: &mut Context<Self>) {
-        let link = self.permalink(post_id);
-        let shown = self.shown_channel(cx);
-        // A private message's link, to ask before it goes elsewhere (#2035).
-        let private = self.live.as_ref().and_then(|live| {
-            let channel = live
-                .post_channel(post_id)
-                .or_else(|| shown.as_ref().map(|id| id.to_string()))?;
-            let name = live.private_channel_name(&channel)?;
-            Some((channel, name))
-        });
-        if let Some((channel, name)) = private {
-            crate::channel::remember_private_link(post_id, channel, name, cx);
-        }
-        self.copy_found_link(link, cx);
     }
 
     /// Marks the channel unread from `post` on, here and on the server.
@@ -185,22 +171,8 @@ impl WindowHost for MainWindow {
         }
     }
 
-    fn acknowledge(&mut self, post: &SharedString, acknowledged: bool, cx: &mut Context<Self>) {
-        let action = if acknowledged {
-            "acknowledge"
-        } else {
-            "remove acknowledgement"
-        };
-        if self.refused_offline(action, cx) {
-            return;
-        }
-        if acknowledged {
-            self.persistent.stop(post.as_ref());
-        }
-        self.send(matty_sync::Command::Acknowledge {
-            post_id: post.to_string(),
-            acknowledged,
-        });
+    fn acknowledged(&mut self, post: &str) {
+        self.persistent.stop(post);
     }
 
     /// Checks again a second after a post arrives in the open channel, so a
@@ -284,7 +256,8 @@ impl WindowHost for MainWindow {
         );
     }
 
-    /// The channel's tray or the thread reply's, by id.
+    /// The channel's tray or a thread reply's, by id: the right pane's, the
+    /// one in Threads, or both.
     fn set_upload_status(
         &mut self,
         id: &str,
@@ -293,7 +266,7 @@ impl WindowHost for MainWindow {
         cx: &mut Context<Self>,
     ) {
         if id.starts_with(crate::right_pane::UPLOAD_PREFIX) {
-            self.right_pane.update(cx, |view, cx| {
+            self.in_replies_with(id, window, cx, |view, window, cx| {
                 view.set_upload_status(id, status, window, cx)
             });
         } else {
@@ -305,8 +278,9 @@ impl WindowHost for MainWindow {
 
     fn set_upload_queued(&mut self, id: &str, window: &mut Window, cx: &mut Context<Self>) {
         if id.starts_with(crate::right_pane::UPLOAD_PREFIX) {
-            self.right_pane
-                .update(cx, |view, cx| view.set_upload_queued(id, window, cx));
+            self.in_replies_with(id, window, cx, |view, window, cx| {
+                view.set_upload_queued(id, window, cx)
+            });
         } else {
             self.channel
                 .update(cx, |view, cx| view.set_upload_queued(id, window, cx));
@@ -356,8 +330,7 @@ impl WindowHost for MainWindow {
                 .update(cx, |view, cx| view.set_typing(names, cx));
         }
         if let Some(names) = thread {
-            self.right_pane
-                .update(cx, |pane, cx| pane.set_typing(names, cx));
+            self.set_thread_typing(&names, cx);
         }
     }
 
@@ -371,22 +344,6 @@ impl WindowHost for MainWindow {
             return;
         };
         match event {
-            // The mistyped mention check (#1853) needs the whole member
-            // list: ask for it once as a mention is typed.
-            ChannelEvent::Post(PostEvent::SuggestPeople(_)) => {
-                if let Some(live) = &self.live
-                    && !live.members_loaded()
-                    && self.members_asked.as_ref() != Some(here)
-                    && self
-                        .channel
-                        .read(cx)
-                        .model()
-                        .is_some_and(|model| model.members <= MEMBERS_AT_OPEN)
-                {
-                    self.members_asked = Some(here.clone());
-                    live.load_members(here);
-                }
-            }
             ChannelEvent::Rename { name, .. } => self.rename_row(here, name.clone(), cx),
             // A mute chosen here replaces a timed one.
             ChannelEvent::SetNotifications { .. } => self.set_mute_end(here, None, cx),
@@ -419,6 +376,11 @@ impl WindowHost for MainWindow {
                 self.open_thread(post_id.clone(), cx);
                 self.right_pane.update(cx, |pane, cx| pane.focus_reply(cx));
             }
+            ChannelEvent::PrepareThread(root) => {
+                if let Some(live) = &self.live {
+                    live.prepare_thread(root);
+                }
+            }
             ChannelEvent::OpenThreadWindow(root) => self.pop_out_thread(root.clone(), None, cx),
             ChannelEvent::ReplyWith { root, text } => {
                 self.open_thread(root.clone(), cx);
@@ -429,16 +391,15 @@ impl WindowHost for MainWindow {
             }
             ChannelEvent::OpenPinned => self.show_pinned(cx),
             ChannelEvent::OpenFiles => self.show_channel_files(cx),
-            ChannelEvent::Post(PostEvent::OpenEditHistory(post)) => {
-                self.show_edit_history(post, cx)
-            }
             ChannelEvent::OpenInfo => self.show_channel_info(cx),
-            ChannelEvent::Post(PostEvent::OpenScheduled) => self.show_scheduled(cx),
-            ChannelEvent::Post(PostEvent::OpenDirect { user_id, .. }) => {
-                self.open_direct(user_id.clone(), window, cx)
-            }
             ChannelEvent::OpenPermalink { channel, post } => {
-                self.open_permalink(channel.clone(), post.clone(), window, cx);
+                let live = self.live.as_ref();
+                let root = live.and_then(|live| live.collapsed_root(post));
+                let post = LinkedPost {
+                    id: post.clone(),
+                    root: root.map(Into::into),
+                };
+                self.open_permalink(channel.clone(), post, window, cx);
             }
             ChannelEvent::OpenNextUnread => {
                 self.step_unread(crate::sidebar::Step::Next, window, cx);
@@ -492,15 +453,6 @@ impl WindowHost for MainWindow {
             }
             ChannelEvent::SwapPanes => self.swap_panes(window, cx),
             ChannelEvent::ClosePane => self.close_main_pane(window, cx),
-            ChannelEvent::Post(PostEvent::ReplyPrivately {
-                user_id,
-                post,
-                quote,
-            }) => self.reply_privately(user_id.clone(), post, quote, window, cx),
-            ChannelEvent::Post(PostEvent::ViewProfile(profile)) => self.view_profile(profile, cx),
-            ChannelEvent::Post(PostEvent::AddToChannel(profile)) => {
-                self.pick_channel_for(profile, window)
-            }
             ChannelEvent::Schedule {
                 text,
                 files,
@@ -549,16 +501,8 @@ impl WindowHost for MainWindow {
             ChannelEvent::Leave => self.leave_channel(here, window, cx),
             ChannelEvent::Archive => self.archive_channel(here, window, cx),
             ChannelEvent::Close => self.close_direct(here, window, cx),
-            ChannelEvent::Post(PostEvent::Slash(request)) => self.slash(request, window, cx),
-            ChannelEvent::Post(PostEvent::Forward(post)) => {
-                self.start_forward(post.clone(), window, cx)
-            }
-            ChannelEvent::ForwardMany(posts) => self.start_forward_many(posts, window, cx),
-            ChannelEvent::Post(PostEvent::MoveThread(post)) => {
-                self.start_move_thread(post.clone(), window, cx)
-            }
-            ChannelEvent::Post(PostEvent::MoveMine(post)) => {
-                self.start_move_mine(post.clone(), window, cx)
+            ChannelEvent::ForwardMany(posts) => {
+                self.start_forward_from(Some(here), posts, window, cx)
             }
             ChannelEvent::MoveIntoThread { post, root } => {
                 self.move_into_thread(post.clone(), root.clone(), cx)
@@ -572,10 +516,7 @@ impl WindowHost for MainWindow {
                 self.memo
                     .update(cx, |memo, cx| memo.open_for_channel(id, name, window, cx));
             }
-            ChannelEvent::Post(PostEvent::Flag(target)) => {
-                self.start_flag(target.clone(), window, cx)
-            }
-            ChannelEvent::Post(PostEvent::Burn(request)) => self.burn_request(request, window, cx),
+            ChannelEvent::Post(event) => self.own_post_event(event, window, cx),
             _ => crate::window_host::unanswered(),
         }
     }
@@ -590,13 +531,14 @@ impl WindowHost for MainWindow {
         cx: &mut Context<Self>,
     ) {
         match event {
-            RightPaneEvent::Post(PostEvent::OpenScheduled) => self.show_scheduled(cx),
+            RightPaneEvent::Post(event) => self.own_post_event(event, window, cx),
             RightPaneEvent::Close if pane == self.threads.read(cx).detail() => {
-                self.close_thread_detail(cx);
+                self.close_thread_detail(window, cx);
             }
             RightPaneEvent::Close => {
                 self.leave_thread();
                 self.right_pane_open = false;
+                self.focus_beside_right_pane(window, cx);
                 cx.notify();
             }
             RightPaneEvent::ToggleExpand => self.toggle_right_pane_expanded(cx),
@@ -653,28 +595,7 @@ impl WindowHost for MainWindow {
                     }
                 }
             }
-            RightPaneEvent::Post(PostEvent::Forward(post)) => {
-                self.start_forward(post.clone(), window, cx)
-            }
             RightPaneEvent::SearchDay { channel, day } => self.search_day(channel, day, window, cx),
-            RightPaneEvent::Post(PostEvent::MoveThread(post)) => {
-                self.start_move_thread(post.clone(), window, cx)
-            }
-            RightPaneEvent::Post(PostEvent::MoveMine(post)) => {
-                self.start_move_mine(post.clone(), window, cx)
-            }
-            RightPaneEvent::Post(PostEvent::Flag(target)) => {
-                self.start_flag(target.clone(), window, cx)
-            }
-            RightPaneEvent::SearchMore => {
-                if let Some(model) = self.live.as_mut().and_then(|live| live.search_more()) {
-                    self.right_pane
-                        .update(cx, |pane, cx| pane.set_search(model, window, cx));
-                }
-            }
-            RightPaneEvent::Post(PostEvent::Burn(request)) => {
-                self.burn_request(request, window, cx)
-            }
             // A channel info action names its channel. Those that open
             // something on the channel view run only while the view shows
             // that channel; a stale one does nothing.
@@ -683,17 +604,11 @@ impl WindowHost for MainWindow {
                     self.show_pinned(cx);
                 }
             }
-            RightPaneEvent::Post(PostEvent::OpenEditHistory(post)) => {
-                self.show_edit_history(post, cx)
-            }
             RightPaneEvent::RestoreVersion {
                 post,
                 text,
                 current,
             } => self.restore_version(post.clone(), text, current.clone(), cx),
-            RightPaneEvent::Post(PostEvent::AddToChannel(profile)) => {
-                self.pick_channel_for(profile, window)
-            }
             RightPaneEvent::OpenChannelFiles(id) => {
                 if self.shown_channel(cx).as_ref() == Some(id) {
                     self.show_channel_files(cx);
@@ -740,15 +655,6 @@ impl WindowHost for MainWindow {
                     view.update(cx, |view, cx| view.set_profiles(profiles, cx));
                 }
             }
-            RightPaneEvent::Post(PostEvent::OpenDirect { user_id, .. }) => {
-                self.open_direct(user_id.clone(), window, cx)
-            }
-            RightPaneEvent::Post(PostEvent::ReplyPrivately {
-                user_id,
-                post,
-                quote,
-            }) => self.reply_privately(user_id.clone(), post, quote, window, cx),
-            RightPaneEvent::Post(PostEvent::ViewProfile(profile)) => self.view_profile(profile, cx),
             RightPaneEvent::Mention(username) => {
                 let text = format!("@{username} ");
                 self.channel
@@ -772,6 +678,10 @@ impl WindowHost for MainWindow {
                 }
             }
             RightPaneEvent::Jump { channel, post } => {
+                // By key, focus goes along: the message is picked there. A
+                // click leaves it, so what is typed next is not taken for
+                // the message's keys.
+                let pick = window.last_input_was_keyboard() && pane == &self.right_pane;
                 let root = self
                     .live
                     .as_ref()
@@ -780,9 +690,11 @@ impl WindowHost for MainWindow {
                     // The channel shows roots only: go to the root and open
                     // its thread, as the web app does.
                     Some(root) => {
-                        let root: SharedString = root.into();
-                        self.open_permalink(channel.clone(), root.clone(), window, cx);
-                        self.open_thread(root, cx);
+                        let post = LinkedPost {
+                            id: post.clone(),
+                            root: Some(root.into()),
+                        };
+                        self.open_permalink(channel.clone(), post, window, cx);
                     }
                     None => {
                         // From the thread's own header: the thread stays
@@ -792,6 +704,10 @@ impl WindowHost for MainWindow {
                         self.open_permalink(channel.clone(), post.clone(), window, cx);
                         if open {
                             self.open_thread(post.clone(), cx);
+                        } else if pick {
+                            self.channel.update(cx, |channel, cx| {
+                                channel.jump_to_and_pick(post.clone(), cx)
+                            });
                         }
                     }
                 }
@@ -816,13 +732,78 @@ impl WindowHost for MainWindow {
                     live.close_thread();
                 }
             }
-            RightPaneEvent::Post(PostEvent::Slash(request)) => self.slash(request, window, cx),
             _ => crate::window_host::unanswered(),
         }
     }
 }
 
 impl MainWindow {
+    /// What a message asks for, from the channel or from a pane.
+    fn own_post_event(&mut self, event: &PostEvent, window: &mut Window, cx: &mut Context<Self>) {
+        match event {
+            PostEvent::OpenEditHistory(post) => self.show_edit_history(post, cx),
+            PostEvent::OpenScheduled => self.show_scheduled(cx),
+            PostEvent::OpenDirect { user_id, .. } => self.open_direct(user_id.clone(), window, cx),
+            PostEvent::ReplyPrivately {
+                user_id,
+                post,
+                quote,
+            } => self.reply_privately(user_id.clone(), post, quote, window, cx),
+            PostEvent::ViewProfile(profile) => self.view_profile(profile, cx),
+            PostEvent::AddToChannel(profile) => self.pick_channel_for(profile, window),
+            PostEvent::Slash(request) => self.slash(request, window, cx),
+            PostEvent::Forward(post) => self.start_forward(post.clone(), window, cx),
+            PostEvent::MoveThread(post) => self.start_move_thread(post.clone(), window, cx),
+            PostEvent::MoveMine(post) => self.start_move_mine(post.clone(), window, cx),
+            PostEvent::Flag(target) => self.start_flag(target.clone(), window, cx),
+            PostEvent::Burn(request) => self.burn_request(request, window, cx),
+            _ => crate::window_host::unanswered(),
+        }
+    }
+
+    /// Runs `act` on each thread pane whose reply or edit holds the upload
+    /// `id`: Threads and the right pane can show the same reply. The right
+    /// pane takes it when neither does, for a draft that is off screen.
+    fn in_replies_with(
+        &self,
+        id: &str,
+        window: &mut Window,
+        cx: &mut Context<Self>,
+        act: impl Fn(&mut RightPaneView, &mut Window, &mut Context<RightPaneView>),
+    ) {
+        let detail = self.threads.read(cx).detail().clone();
+        let mut panes = vec![self.right_pane.clone(), detail];
+        if self.threads_open {
+            panes.reverse();
+        }
+        panes.retain(|pane| pane.read(cx).has_upload(id));
+        if panes.is_empty() {
+            panes.push(self.right_pane.clone());
+        }
+        // A reply waiting for the file goes first; one waiting in both goes
+        // from the pane in front.
+        panes.sort_by_key(|pane| !pane.read(cx).tray.is_queued());
+        let reply = |pane: &RightPaneView, cx: &gpui_kit::App| {
+            let files = pane.tray.uploads().iter().map(|upload| upload.id.clone());
+            (pane.composer.read(cx).value(cx), files.collect::<Vec<_>>())
+        };
+        for (at, pane) in panes.iter().enumerate() {
+            let held = reply(pane.read(cx), cx);
+            pane.update(cx, |pane, cx| act(pane, window, cx));
+            if !held.1.is_empty() && pane.read(cx).tray.is_empty() {
+                // It went: the same reply elsewhere must not go again.
+                for other in &panes[at + 1..] {
+                    other.update(cx, |other, cx| {
+                        if reply(other, cx) == held {
+                            other.tray.take();
+                            other.clear_draft(window, cx);
+                        }
+                    });
+                }
+            }
+        }
+    }
+
     fn view_profile(&mut self, profile: &crate::profile::UserProfile, cx: &mut Context<Self>) {
         if let Some(live) = &self.live {
             live.want_profile_attributes(&profile.user_id);

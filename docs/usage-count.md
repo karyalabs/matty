@@ -39,7 +39,9 @@ them. The Worker adds the flags to that day's totals, so:
 - daily active installs = the day's count;
 - weekly active installs = the week's `week` flags;
 - monthly active installs = the month's `month` flags;
-- new installs = the `new` flags.
+- new installs = the `new` flags;
+- installs counted so far = the `month` flags of the first month
+  (December 2026), then the `new` flags of every day after it.
 
 Fedora counts its installed systems the same way (`countme`).
 
@@ -56,6 +58,12 @@ request, and keeps no logs. The totals are public at
 [karyalabs.dev/matty/stats](https://karyalabs.dev/matty/stats#usage), as
 `/matty/api/usage` (JSON).
 
+One day was corrected by hand: on 25 December 2026 about 124 of the 129
+counts from Linux 1.3.0 were our own test runs. We found them by time and
+address in Cloudflare's request log, which the counter itself never reads.
+The stats show 5 (3 of them new, at most), and the Durable Object keeps the
+row as it was counted in `usage_counted`.
+
 Cloudflare carries the request and handles it under
 [its own privacy policy](https://www.cloudflare.com/privacypolicy/).
 
@@ -70,6 +78,10 @@ Cloudflare carries the request and handles it under
   department can set either for everyone, for example in
   `/etc/environment` on Linux, as a system environment variable on Windows,
   or with `launchctl setenv` on macOS.
+- `MATTY_BENCH_SESSION_FILE` or `MATTY_PERF_LOG` is set, which only our own
+  test and measuring runs do. Each run often starts from a copy of a
+  signed-in home, and every copy would count as a new install. A release
+  from before this check needs `MATTY_NO_USAGE_COUNT=1` in such a run.
 - On the web, the browser asks sites not to track: it sends
   [Global Privacy Control](https://www.w3.org/TR/gpc/)
   (`navigator.globalPrivacyControl`), or the older Do Not Track

@@ -3,8 +3,9 @@
 // path to the same one there. /matty/download/<kind> sends
 // you to that file of the newest release on GitHub; the build wrote their
 // addresses into release.json. Each download adds one to a counter for that
-// day, file kind, version and whether the request looked automated. Nothing
-// about the person (address, browser, referrer) is read or kept.
+// day, file kind, version and whether the request looked automated, judged
+// from the browser's name (User-Agent). Nothing about the person (address,
+// browser, referrer) is kept.
 // /matty/api/ping is the app's anonymous usage count (UsageCounter below),
 // and /matty/api/open counts openings of the web app and the demo.
 import { DurableObject } from "cloudflare:workers";
@@ -61,6 +62,7 @@ export class UsageCounter extends DurableObject {
         day TEXT NOT NULL, page TEXT NOT NULL, automated INTEGER NOT NULL,
         count INTEGER NOT NULL DEFAULT 0,
         PRIMARY KEY (day, page, automated))`);
+      leaveOutTestRuns(this.ctx.storage.sql);
     });
   }
 
@@ -94,6 +96,23 @@ export class UsageCounter extends DurableObject {
       .exec("SELECT day, page, automated, count FROM opens ORDER BY day")
       .toArray();
   }
+}
+
+// On 2026-12-25 about 124 of the 129 counts from Linux 1.3.0 were our own
+// test runs, told apart by when and from where they came in Cloudflare's
+// request log (#2514). `new` is the most that can have been real. The row as
+// it was counted stays in `usage_counted`. Only that exact row is changed, so
+// running this again does nothing.
+function leaveOutTestRuns(sql) {
+  const row = `day = '2026-12-25' AND os = 'linux' AND version = '1.3.0' AND signed_in = 1
+    AND daily = 129 AND new = 88 AND weekly = 127 AND monthly = 127`;
+  sql.exec(`CREATE TABLE IF NOT EXISTS usage_counted (
+    day TEXT NOT NULL, os TEXT NOT NULL, version TEXT NOT NULL, signed_in INTEGER NOT NULL,
+    daily INTEGER NOT NULL, new INTEGER NOT NULL, weekly INTEGER NOT NULL, monthly INTEGER NOT NULL,
+    PRIMARY KEY (day, os, version, signed_in))`);
+  sql.exec(`INSERT OR IGNORE INTO usage_counted
+    SELECT day, os, version, signed_in, daily, new, weekly, monthly FROM usage WHERE ${row}`);
+  sql.exec(`UPDATE usage SET daily = 5, new = 3, weekly = 3, monthly = 3 WHERE ${row}`);
 }
 
 const usage = (env) => env.USAGE.get(env.USAGE.idFromName("all"));
@@ -180,8 +199,7 @@ export default {
     if (match) {
       const release = await (await env.ASSETS.fetch(new URL("/matty/release.json", url))).json();
       const kind = match[1];
-      const file = release.files[kind];
-      if (!file) return Response.redirect(new URL("/matty/#download", url), 302);
+      if (!Object.hasOwn(release.files, kind)) return Response.redirect(new URL("/matty/#download", url), 302);
       if (request.method === "GET" && url.searchParams.get("count") !== "0") {
         const automated = AUTOMATED.test(request.headers.get("User-Agent") || "bot");
         const day = new Date().toISOString().slice(0, 10);
@@ -189,7 +207,7 @@ export default {
       }
       return new Response(null, {
         status: 302,
-        headers: { Location: file.url, "Cache-Control": "no-store" },
+        headers: { Location: release.files[kind].url, "Cache-Control": "no-store" },
       });
     }
     if (url.pathname === "/matty/download" || url.pathname === "/matty/download/") {

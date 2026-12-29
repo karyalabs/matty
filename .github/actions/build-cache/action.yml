@@ -1,0 +1,64 @@
+name: Build cache on GitHub's machines
+description: >-
+  Restores the dependencies a job built last time, and saves them from master.
+  Karya's machines keep target/ instead, so it does nothing there. Run it
+  after rust-toolchain and before scripts/prepare-gpui.py.
+inputs:
+  name:
+    description: What the job builds. Jobs with the same name share a cache.
+    required: true
+  save:
+    description: Whether this job saves the cache. Only master's caches reach other branches.
+    default: ${{ github.ref == 'refs/heads/master' }}
+runs:
+  using: composite
+  steps:
+    # Cargo compares file times, and vendor/gpui is written again in every
+    # job. prepare-gpui.py gives it back the times it had when the cache was
+    # built, which it keeps here: rust-cache deletes loose files in target/.
+    - if: runner.environment == 'github-hosted'
+      shell: bash
+      env:
+        TIMES: ${{ runner.temp }}/vendor-times
+      run: |
+        echo "MATTY_VENDOR_TIMES=$TIMES" >> "$GITHUB_ENV"
+        # Without debug lines, dev builds are faster and their cache smaller.
+        echo "CARGO_PROFILE_DEV_DEBUG=0" >> "$GITHUB_ENV"
+    - if: runner.environment == 'github-hosted'
+      uses: Swatinem/rust-cache@v2
+      with:
+        shared-key: ${{ inputs.name }}
+        # New GPUI patches rebuild GPUI and all that uses it.
+        key: ${{ hashFiles('patches/**') }}
+        save-if: ${{ inputs.save }}
+    # Before it saves, rust-cache deletes what was built from this checkout.
+    # vendor/gpui is in the checkout too, and rebuilding it rebuilds every
+    # crate that uses it, so keep it here. This step comes after rust-cache,
+    # so it saves first.
+    - if: runner.environment == 'github-hosted'
+      id: gpui
+      shell: bash
+      # Only crates from crates.io have a checksum, so a new version of Matty
+      # does not change this.
+      run: |
+        crates=$(grep '^checksum' Cargo.lock | git hash-object --stdin)
+        echo "key=gpui-${{ inputs.name }}-${{ runner.os }}-${{ runner.arch }}-${{ hashFiles('patches/**', 'rust-toolchain.toml') }}-$crates" >> "$GITHUB_OUTPUT"
+        {
+          echo "paths<<END"
+          echo "${{ runner.temp }}/vendor-times"
+          for part in .fingerprint build deps; do
+            echo "target/*/$part/*gpui*"
+            echo "target/*/*/$part/*gpui*"
+          done
+          echo "END"
+        } >> "$GITHUB_OUTPUT"
+    - if: runner.environment == 'github-hosted' && inputs.save == 'true'
+      uses: actions/cache@v4
+      with:
+        path: ${{ steps.gpui.outputs.paths }}
+        key: ${{ steps.gpui.outputs.key }}
+    - if: runner.environment == 'github-hosted' && inputs.save != 'true'
+      uses: actions/cache/restore@v4
+      with:
+        path: ${{ steps.gpui.outputs.paths }}
+        key: ${{ steps.gpui.outputs.key }}

@@ -24,17 +24,16 @@ Every link in `public/` is absolute under `/matty/`.
 
 ## Downloads and privacy
 
-`/matty/download/<kind>` redirects to the corresponding file from the newest stable
-release on GitHub, or the newest published prerelease until the first stable release
-(`mac`, `mac-zip`, `windows`, `windows-zip`, `deb`, `rpm`, `appimage`,
+`/matty/download/<kind>` redirects to the corresponding file from the latest stable
+release on GitHub (`mac`, `mac-zip`, `windows`, `windows-zip`, `deb`, `rpm`, `appimage`,
 `linux-tar`, `checksums`). The build writes the addresses into
 `release.json`, so the Worker never calls GitHub at request time.
 
 By default each GET of `/matty/download/<kind>` adds one to a row in the `DownloadCounter`
 Durable Object (SQLite): day, kind, version, and whether the User-Agent
 looked automated. Nothing else about the request is read or stored.
-`/matty/api/downloads` returns the rows, and `/matty/stats` shows them next to GitHub's
-per-file counters. GitHub's counters alone overstate real use: every file of
+`/matty/api/downloads` returns the rows, and `/matty/stats#downloads` draws them, with
+the sum of GitHub's per-file counters in a line below. GitHub's counters alone overstate real use: every file of
 every release gets about one automated download soon after publishing.
 
 Open /matty/#exclude-me to skip the site counter on this browser. This sets
@@ -58,6 +57,10 @@ returns the rows, and `/matty/stats#web` shows them.
 `/matty/badge/product-hunt-light.svg` and `-dark.svg` are Product Hunt's own
 badge for the launch, fetched by the Worker and kept for five minutes, so the
 vote count stays current and browsers never contact Product Hunt.
+
+`/matty/stats` is one line chart for all three counts. The tiles pick the count,
+and the toggles pick the running total or each day, one line or one per platform
+or version, and the time range (`public/stats.js`).
 
 The 3D blocks on the landing page are shared by the Karya Labs sites and come
 from `karyalabs.dev/stage/1/stage.js` (`karyalabs/karyalabs.dev`, `src/stage/`,
@@ -87,12 +90,12 @@ colours in "More from Karya Labs" are the `field` colours in that repository's
 ## Build and run locally
 
 ```sh
-gh api --paginate 'repos/karyalabs/matty/releases?per_page=100' | jq -s 'add' > /tmp/releases.json
-node site/build.mjs --releases /tmp/releases.json [--assets ../assets]
+gh api repos/karyalabs/matty/releases/latest > /tmp/release.json
+node site/build.mjs --release /tmp/release.json [--assets ../assets]
 cd site && npx wrangler@4 dev   # http://localhost:8787/matty/
 ```
 
-Without `--releases` the build calls the GitHub API (with `GITHUB_TOKEN` when
+Without `--release` the build calls the GitHub API (with `GITHUB_TOKEN` when
 set); without `--assets` it downloads the images.
 
 ## Deploy

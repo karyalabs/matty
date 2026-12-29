@@ -4,27 +4,6 @@ The [controller](../.github/workflows/train.yml) coordinates approved snapshots
 of Matty and optionally gpuicn. The [manual release path](releasing.md)
 remains available. Use one path at a time.
 
-## What RC2 cost
-
-GitHub Actions timestamps on December 16, 2026, in UTC. Durations overlap.
-Job minutes below are elapsed execution time summed across runners, including
-self-hosted machines. They do not measure billing or model usage.
-
-| Stage | Wall time | What delayed feedback |
-| --- | ---: | --- |
-| [gpuicn release](https://github.com/karyalabs/gpuicn/actions/runs/49742041803) | 34.6 min | The canary ran cargo check. It could not detect a click on a clipped menu item. |
-| [Matty pin PR](https://github.com/karyalabs/matty/actions/runs/49745355453) | 15.4 min | Linux waited 14m06s to run 49s of work. |
-| [First queue run](https://github.com/karyalabs/matty/actions/runs/49748088395) | 24.2 min | macOS found the failure in 2m34s. The run used about 48.5 job minutes overall. |
-| [Fixed queue run](https://github.com/karyalabs/matty/actions/runs/49752157251) | 16.1 min | All three platforms passed the same group-chat test after it scrolled the menu. |
-| [Release](https://github.com/karyalabs/matty/actions/runs/49755220913) and [retry](https://github.com/karyalabs/matty/actions/runs/49759498535) | 55 min to publication | The self-hosted Mac failed signing within five minutes. The retry rebuilt Windows, Linux and web too. |
-
-### First change
-
-Exercise the existing first-minutes and new-message journeys on a gpuicn
-pin change in the PR's macOS job. The warm Mac found the RC2 failure
-while Linux was still queued. Keep the full queue matrix. Measure the
-incremental PR cost and time to first failure before extending this rule.
-
 ## Operation
 
 Deploy [gpuicn support](https://github.com/karyalabs/gpuicn/pull/286)
@@ -50,9 +29,9 @@ does not change repository settings.
    Only the repository owner's existing GitHub ID can dispatch these operations.
    An amended plan, a new UTC day, a new state revision or a moved branch
    requires another preview. Preview uses read-only credentials.
-4. The controller generates drafts and marks them ready, then requests
-   normal queue enrollment for those precise heads. No extra review is
-   inferred for other changes. The GitHub queue is authoritative.
+4. The controller generates drafts and marks them ready, then merges those
+   precise heads itself once `check` is green. No extra review is
+   inferred for other changes.
    Under normal operation no further input is needed.
 
 ## Automatic sequence
@@ -82,9 +61,9 @@ Commands and PR code never run inside the controller. It edits known text
 files through the Git data API and uses short-lived tokens. A single writer
 updates the `release-train-state` branch with non-force ref changes. The
 plan and notes are public, so never put secrets in them. A resumed plan
-must match the original owner dispatch and its digest. The queue verifies
-the plan is active and checks the generated branch's parent and tree on
-both the PR and merge group. A stale PR or a new head cannot inherit a
+must match the original owner dispatch and its digest. The `release-train`
+job in `check` verifies on the pull request that the plan is active, and
+checks the generated branch's parent and tree. A stale PR or a new head cannot inherit a
 release approval.
 
 Use GitHub Actions failure notifications. Follow the failing job link.
@@ -93,8 +72,8 @@ commit. Use **resume** with no version inputs to reconcile a missed event.
 Duplicate events look up the existing PR or tag. No scheduled watcher runs.
 Resume cannot fix a code failure or approve new code.
 
-To abandon an approval, first remove any enrolled PR from the queue, disable
-its auto-merge and stop any release run that has not published. Then use
+To abandon an approval, first disable any release PR's
+auto-merge and stop any release run that has not published. Then use
 **stop** with the active digest. It stops future transitions and leaves
 evidence intact. Never republish a crate or rewrite a public tag. If gpuicn
 already published, finish the pin separately and preview a Matty-only plan.
@@ -104,4 +83,4 @@ For a read-only smoke test run **preview**. For a local replay run
 `python3 -B scripts/ci/test_train.py`. Live App enrollment, hosting and
 signing require the deployed workflows. Check the first coordinated
 prerelease before using stable. CI summaries show runner wait, execution
-and first failure. Compare these with the RC2 baseline above.
+and first failure.

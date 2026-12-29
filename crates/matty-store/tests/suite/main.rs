@@ -9,8 +9,17 @@ mod demo;
 mod evict;
 mod forget;
 mod media;
+mod outbox;
 mod posts;
 mod schema;
 mod sidebar;
 mod upgrade;
 mod write_lock;
+
+/// How many rows `table` has.
+fn count(conn: &rusqlite::Connection, table: &str) -> i64 {
+    conn.query_row(&format!("SELECT COUNT(*) FROM {table}"), [], |row| {
+        row.get(0)
+    })
+    .unwrap()
+}

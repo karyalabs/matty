@@ -1,5 +1,6 @@
 //! What Matty loads at connect time (PLAN §6.3 "Initial load", "Users").
 
+use futures_util::future::join_all;
 use serde_json::json;
 
 use super::paged;
@@ -8,7 +9,7 @@ use crate::{
     client::decode,
     models::{
         Channel, ChannelMember, ChannelStats, Emoji, Group, GroupMembers, Preference,
-        SidebarCategories, SidebarCategory, Status, Team, TeamMember, TeamUnread, User,
+        SidebarCategories, SidebarCategory, Status, Team, TeamMember, User,
     },
 };
 
@@ -22,9 +23,6 @@ endpoints! {
     /// `GET users/me/teams/members`.
     my_team_members() -> Vec<TeamMember> = get("users/me/teams/members");
 
-    /// `GET users/{user_id}/teams/unread`: badge counts for every team.
-    team_unreads(user_id: &str) -> Vec<TeamUnread> = get("users/{user_id}/teams/unread");
-
     /// `GET users/me/teams/{team_id}/channels`, including DMs and group messages.
     my_channels(team_id: &str) -> Vec<Channel> = get("users/me/teams/{team_id}/channels");
 
@@ -32,6 +30,10 @@ endpoints! {
     /// for every channel the user is in.
     my_channel_members(user_id: &str, team_id: &str) -> Vec<ChannelMember>
         = get("users/{user_id}/teams/{team_id}/channels/members");
+
+    /// `GET users/me/channels`: the user's channels in every team, DMs and
+    /// group messages once.
+    my_channels_everywhere() -> Vec<Channel> = get("users/me/channels");
 
     /// `GET users/me/teams/{team_id}/channels/categories`.
     sidebar_categories(team_id: &str) -> SidebarCategories
@@ -116,9 +118,6 @@ endpoints! {
     /// for admins, anyone's.
     delete_emoji(emoji_id: &str) -> () = delete_ok("emoji/{emoji_id}");
 
-    /// `GET users?page=&per_page=`: one page of users.
-    users_page(page: usize) -> Vec<User> = get_query("users", &paged(page, PAGE_SIZE));
-
     /// `POST users/ids`.
     users_by_ids(ids: &[String]) -> Vec<User> = post("users/ids", ids);
 
@@ -129,9 +128,6 @@ endpoints! {
     /// channel id.
     group_channel_members(channel_ids: &[String]) -> std::collections::HashMap<String, Vec<User>>
         = post("users/group_channels", channel_ids);
-
-    /// `GET users/{user_id}`.
-    user(user_id: &str) -> User = get("users/{user_id}");
 
     /// `POST users/status/ids`.
     statuses(user_ids: &[String]) -> Vec<Status> = post("users/status/ids", user_ids);
@@ -163,25 +159,38 @@ endpoints! {
 }
 
 impl Client {
+    /// `GET users/{user_id}/channel_members`: unread state for every channel
+    /// the user is in, in every team, with DMs and group messages once.
+    /// `channels` is how many there are at least.
+    pub async fn my_channel_members_everywhere(
+        &self,
+        user_id: &str,
+        channels: usize,
+    ) -> Result<Vec<ChannelMember>> {
+        let path = format!("users/{user_id}/channel_members");
+        collect_pages(channels / PAGE_SIZE + 1, |page| {
+            self.page_of(&path, &[], page as u32, PAGE_SIZE as u32)
+        })
+        .await
+    }
+
     /// Every group `@name` can mention, with member counts, paging until
     /// the server returns a short page. Licensed servers only.
     pub async fn mentionable_groups(&self) -> Result<Vec<Group>> {
-        collect_pages(|page| self.mentionable_groups_page(page)).await
-    }
-
-    async fn mentionable_groups_page(&self, page: usize) -> Result<Vec<Group>> {
-        self.get_query(
-            "groups",
-            &[
-                ("filter_allow_reference", "true".to_owned()),
-                ("include_member_count", "true".to_owned()),
-                // Archived custom groups come too, for User groups'
-                // Archived tab (#1279); mentions skip them.
-                ("include_archived", "true".to_owned()),
-                ("page", page.to_string()),
-                ("per_page", PAGE_SIZE.to_string()),
-            ],
-        )
+        collect_pages(1, |page| {
+            self.page_of(
+                "groups",
+                &[
+                    ("filter_allow_reference", "true"),
+                    ("include_member_count", "true"),
+                    // Archived custom groups come too, for User groups'
+                    // Archived tab (#1279); mentions skip them.
+                    ("include_archived", "true"),
+                ],
+                page as u32,
+                PAGE_SIZE as u32,
+            )
+        })
         .await
     }
 
@@ -216,12 +225,7 @@ impl Client {
 
     /// Every custom emoji, paging until the server returns a short page.
     pub async fn all_emoji(&self) -> Result<Vec<Emoji>> {
-        collect_pages(|page| self.emoji_page(page)).await
-    }
-
-    /// Every user the session can see, paging until a short page.
-    pub async fn all_users(&self) -> Result<Vec<User>> {
-        collect_pages(|page| self.users_page(page)).await
+        collect_pages(1, |page| self.emoji_page(page)).await
     }
 
     /// `PUT users/{user_id}/status`. `dnd_end_time` is seconds since the
@@ -271,21 +275,36 @@ impl Client {
     }
 }
 
-/// Calls `page(0)`, `page(1)`, ... until a page comes back shorter than
-/// [`PAGE_SIZE`], and returns everything.
-async fn collect_pages<T, F, Fut>(mut page: F) -> Result<Vec<T>>
+/// The most pages [`collect_pages`] asks for at once.
+const PAGES_AT_ONCE: usize = 8;
+
+/// Returns everything on `page(0)`, `page(1)`, ... up to the first page
+/// shorter than [`PAGE_SIZE`]. `likely` is how many there probably are. Most
+/// lists are one page. A longer one is asked for one, two, four and then
+/// eight pages at a time, since each page takes a round trip and nothing says
+/// how many there are.
+async fn collect_pages<T, F, Fut>(likely: usize, mut page: F) -> Result<Vec<T>>
 where
     F: FnMut(usize) -> Fut,
     Fut: std::future::Future<Output = Result<Vec<T>>>,
 {
     let mut all = Vec::new();
-    for index in 0.. {
-        let items = page(index).await?;
-        let last = items.len() < PAGE_SIZE;
-        all.extend(items);
-        if last {
-            break;
+    let (mut next, mut count) = (0, likely.clamp(1, PAGES_AT_ONCE));
+    loop {
+        let pages = join_all((next..next + count).map(&mut page)).await;
+        for items in pages {
+            let items = items?;
+            let last = items.len() < PAGE_SIZE;
+            all.extend(items);
+            if last {
+                return Ok(all);
+            }
         }
+        next += count;
+        count = match likely.saturating_sub(next) {
+            0 => count * 2,
+            left => left,
+        }
+        .min(PAGES_AT_ONCE);
     }
-    Ok(all)
 }

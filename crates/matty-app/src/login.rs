@@ -13,7 +13,6 @@ use gpui_kit::{
 };
 
 use crate::fields::{FocusSoon as _, TextEntity as _};
-use crate::settings::RecentServer;
 use crate::style::{self, TypeStyleExt as _, col, ghost, glyph, id, muted_icon, row, scaled};
 use crate::t;
 use crate::ui::{
@@ -197,6 +196,8 @@ pub enum ErrorAt {
     Form,
     Password,
     Token,
+    /// The server's authentication secret.
+    Secret,
 }
 
 /// Everything the card draws besides what the person typed.
@@ -310,14 +311,10 @@ pub fn normalize_server_url(input: &str) -> Result<String, SharedString> {
     if trimmed.is_empty() {
         return Err(t!("login-address-empty"));
     }
-    let with_scheme = if trimmed.contains("://") {
-        trimmed.to_string()
-    } else {
-        format!("https://{trimmed}")
-    };
-    let Some((scheme, rest)) = with_scheme.split_once("://") else {
-        return Err(t!("login-address-invalid"));
-    };
+    let typed = trimmed.split_once("://");
+    let (scheme, rest) = typed.unwrap_or(("https", trimmed));
+    let scheme = scheme.to_ascii_lowercase();
+    let with_scheme = format!("{scheme}://{rest}");
     if scheme != "https" && scheme != "http" {
         return Err(t!("login-address-scheme"));
     }
@@ -325,7 +322,11 @@ pub fn normalize_server_url(input: &str) -> Result<String, SharedString> {
     let host_only = host.rsplit_once(':').map_or(host, |(h, _)| h);
     if host_only.is_empty()
         || host_only.contains(char::is_whitespace)
-        || (!host_only.contains('.') && host_only != "localhost")
+        // One word is more likely a mistake, unless it came with a scheme.
+        || (typed.is_none()
+            && !host_only.contains('.')
+            && !host_only.starts_with('[')
+            && host_only != "localhost")
     {
         return Err(t!("login-address-invalid"));
     }
@@ -340,18 +341,16 @@ pub fn normalize_server_url(input: &str) -> Result<String, SharedString> {
     Ok(base.to_string())
 }
 
-/// `chat.example.com` from `https://chat.example.com/sub`.
-fn server_host(url: &str) -> &str {
-    let rest = url.split_once("://").map_or(url, |(_, rest)| rest);
-    rest.split(['/', '?', '#']).next().unwrap_or(rest)
-}
-
 pub struct LoginView {
     model: LoginModel,
     server: Entity<InputState>,
     login_id: Entity<InputState>,
     password: Entity<InputState>,
     token: Entity<InputState>,
+    /// What a proxy in front of the server may ask for before it lets
+    /// anything through; its field shows when asked for either way.
+    secret: Entity<InputState>,
+    show_secret: bool,
     code: Entity<OtpState>,
     /// The password shows as typed (#2172).
     show_password: bool,
@@ -363,8 +362,6 @@ pub struct LoginView {
     offer_token: bool,
     /// The person picked AD/LDAP where the server offers both.
     picked_ldap: bool,
-    /// Servers whose check went through before, newest first.
-    recent: Vec<RecentServer>,
     /// The URL last sent to be checked, remembered once it goes through.
     checking: Option<String>,
     focus: FocusHandle,
@@ -386,6 +383,7 @@ impl LoginView {
         let login_id = cx.new(|cx| InputState::new(window, cx).placeholder("you@example.com"));
         let password = cx.new(|cx| InputState::new(window, cx).masked(true));
         let token = cx.new(|cx| InputState::new(window, cx).masked(true));
+        let secret = cx.new(|cx| InputState::new(window, cx).masked(true));
         let code = cx.new(|cx| OtpState::new(MFA_CODE_LEN, window, cx));
         let mut subscriptions = Vec::new();
         // The last digit submits, as the code step has nothing else to fill.
@@ -398,6 +396,7 @@ impl LoginView {
         );
         for (state, submit) in [
             (&server, Submit::Server),
+            (&secret, Submit::Server),
             (&login_id, Submit::Password),
             (&password, Submit::Password),
             (&token, Submit::Token),
@@ -413,7 +412,11 @@ impl LoginView {
             ));
         }
         // Typing a new password or token takes back its complaint (#2172).
-        for (field, at) in [(&password, ErrorAt::Password), (&token, ErrorAt::Token)] {
+        for (field, at) in [
+            (&password, ErrorAt::Password),
+            (&token, ErrorAt::Token),
+            (&secret, ErrorAt::Secret),
+        ] {
             subscriptions.push(cx.subscribe_in(
                 field,
                 window,
@@ -438,20 +441,20 @@ impl LoginView {
                 _ => {}
             },
         ));
-        let recent = crate::settings::get(cx).recent_servers.clone();
         let view = Self {
+            show_secret: model.error_at == ErrorAt::Secret,
             model,
             server,
             login_id,
             password,
             token,
+            secret,
             code,
             show_token: false,
             show_password: false,
             scheme_owner: None,
             offer_token: false,
             picked_ldap: false,
-            recent,
             checking: None,
             focus: cx.focus_handle(),
             first_provider: cx.focus_handle(),
@@ -484,7 +487,7 @@ impl LoginView {
                 model.step = LoginStep::Server;
                 model.error = None;
             } else if let LoginStep::Methods(server) = &model.step {
-                self.remember_server(&url, &server.name, cx);
+                crate::settings::change(cx, |s| s.remember_server(&url, &server.name));
             }
         }
         let step_changed = model.step != self.model.step;
@@ -495,7 +498,9 @@ impl LoginView {
             ErrorAt::Form => None,
             ErrorAt::Password => Some(self.password.clone()),
             ErrorAt::Token => Some(self.token.clone()),
+            ErrorAt::Secret => Some(self.secret.clone()),
         };
+        self.show_secret |= model.error_at == ErrorAt::Secret;
         self.model = model;
         if let Some(field) = wrong {
             window.on_next_frame(move |window, cx| {
@@ -508,10 +513,11 @@ impl LoginView {
         if step_changed && self.model.step == LoginStep::Server {
             // Keep credentials for MFA retries, never across server changes.
             // set_value also clears each field's undo history.
-            for field in [&self.login_id, &self.password, &self.token] {
+            for field in [&self.login_id, &self.password, &self.token, &self.secret] {
                 field.set_text("", window, cx);
             }
             self.picked_ldap = false;
+            self.show_secret = false;
         }
         let on_code = matches!(self.model.step, LoginStep::Mfa(_));
         if on_code && (step_changed || (self.model.error.is_some() && !self.model.busy)) {
@@ -521,6 +527,8 @@ impl LoginView {
         if step_changed {
             self.show_token = false;
             self.show_password = false;
+            self.password
+                .update(cx, |field, cx| field.set_masked(true, window, cx));
             self.scheme_owner = None;
             self.offer_token = false;
             self.focus_step(window, cx);
@@ -580,12 +588,6 @@ impl LoginView {
         }
     }
 
-    /// Puts `url` first among the recent servers, here and in settings.
-    fn remember_server(&mut self, url: &str, name: &str, cx: &mut Context<Self>) {
-        crate::settings::change(cx, |settings| settings.remember_server(url, name));
-        self.recent = crate::settings::get(cx).recent_servers.clone();
-    }
-
     /// The server step's address changed: a complaint about the old one
     /// no longer applies.
     fn server_edited(&mut self, cx: &mut Context<Self>) {
@@ -628,6 +630,11 @@ impl LoginView {
     /// The URL as typed, for the window to keep across steps.
     pub fn server_url(&self, cx: &App) -> String {
         self.server.read(cx).value().to_string()
+    }
+
+    /// The authentication secret as typed, if any was.
+    pub fn secret(&self, cx: &App) -> Option<String> {
+        Some(self.secret.typed(cx)).filter(|secret| !secret.is_empty())
     }
 
     fn submit(&mut self, submit: Submit, cx: &mut Context<Self>) {
@@ -687,13 +694,12 @@ impl LoginView {
             .size(ButtonSize::Lg)
             .w_full()
             .disabled(busy)
-            .aria_label(label.clone())
             .on_click(cx.listener(move |this, _, _, cx| this.submit(submit, cx)))
             .when(busy, |button| {
                 button
                     .child(Spinner::new(id!("{id}.spinner")).color(theme.colors.primary_foreground))
             })
-            .child(label)
+            .label(label)
     }
 
     /// The password, with Show and Hide at its end (#2172).
@@ -764,8 +770,8 @@ impl LoginView {
     /// Nothing says this person has a server: none checked before, none
     /// that just signed them out, not adding a second, and whoever hosts
     /// this copy named none.
-    fn may_need_demo(&self) -> bool {
-        self.recent.is_empty()
+    fn may_need_demo(&self, cx: &App) -> bool {
+        crate::settings::get(cx).recent_servers.is_empty()
             && self.model.notice.is_none()
             && !self.model.adding
             && crate::site::server().is_none()
@@ -777,17 +783,49 @@ impl LoginView {
             .child(Field::new("login.server", &self.server).label(t!("login-address")))
             // Keep Continue and Cancel in place for a one-line URL error.
             // Longer errors still wrap and grow with the card.
-            .child(
-                div()
-                    .min_h(theme.text(style::META.line))
-                    .children(self.error_line(cx)),
-            )
-            .child(self.primary("login.continue", t!("login-continue"), Submit::Server, cx))
-            .when(!self.recent.is_empty(), |step| {
-                step.child(self.recent_servers(cx))
+            .when(!self.show_secret, |step| {
+                step.child(
+                    div()
+                        .min_h(theme.text(style::META.line))
+                        .children(self.error_line(cx)),
+                )
             })
+            .when(self.show_secret, |step| step.children(self.error_line(cx)))
+            .when(self.show_secret, |step| {
+                step.child(
+                    self.with_error(
+                        Field::new("login.secret", &self.secret)
+                            .label(t!("login-secret"))
+                            .description(t!("login-secret-hint")),
+                        ErrorAt::Secret,
+                    ),
+                )
+            })
+            .child(self.primary("login.continue", t!("login-continue"), Submit::Server, cx))
+            // Matty asks by itself where the server says it wants one; this
+            // is for the servers that refuse without saying why.
+            .when(!self.show_secret && !cfg!(target_family = "wasm"), |step| {
+                step.child(
+                    div().flex().justify_center().child(
+                        Button::new("login.secret-toggle")
+                            .variant(ButtonVariant::Ghost)
+                            .size(ButtonSize::Sm)
+                            .text_color(theme.colors.muted_foreground)
+                            .on_click(cx.listener(|this, _, window, cx| {
+                                this.show_secret = true;
+                                this.secret.focus_soon(window, cx);
+                                cx.notify();
+                            }))
+                            .label(t!("login-secret-show")),
+                    ),
+                )
+            })
+            .when(
+                !crate::settings::get(cx).recent_servers.is_empty(),
+                |step| step.child(self.recent_servers(cx)),
+            )
             // A first look, only for someone who has no server yet.
-            .when(self.may_need_demo(), |step| {
+            .when(self.may_need_demo(cx), |step| {
                 step.child(
                     h_flex()
                         .flex_wrap()
@@ -800,7 +838,7 @@ impl LoginView {
                                 .variant(ButtonVariant::Link)
                                 .px(gpui_kit::px(0.))
                                 .label(t!("login-try-demo"))
-                                .on_click(|_, _, cx| cx.open_url(DEMO_URL)),
+                                .on_click(|_, _, cx| crate::browser::open(DEMO_URL, cx)),
                         ),
                 )
             })
@@ -811,8 +849,9 @@ impl LoginView {
     fn recent_servers(&self, cx: &mut Context<Self>) -> impl IntoElement + use<> {
         let theme = UiTheme::read(cx).clone();
         let muted = theme.colors.muted_foreground;
-        let rows = self.recent.iter().enumerate().map(|(index, server)| {
-            let host = server_host(&server.url).to_string();
+        let recent = crate::settings::get(cx).recent_servers.clone();
+        let rows = recent.iter().enumerate().map(|(index, server)| {
+            let host = crate::live::url_host(&server.url).to_string();
             let url = server.url.clone();
             Button::new(gpui_kit::ElementId::NamedInteger(
                 "login.recent".into(),
@@ -825,6 +864,10 @@ impl LoginView {
             .disabled(self.model.busy)
             .aria_label(t!("login-connect-to", server = server.name.to_string()))
             .on_click(cx.listener(move |this, _, window, cx| {
+                // A secret typed for another server stays off this one.
+                if normalize_server_url(&this.server_url(cx)).as_ref() != Ok(&url) {
+                    this.secret.set_text("", window, cx);
+                }
                 this.server.set_text(url.clone(), window, cx);
                 this.submit(Submit::Server, cx);
             }))
@@ -917,8 +960,10 @@ impl LoginView {
                                         Button::new("login.forgot-password")
                                             .variant(ButtonVariant::Link)
                                             .size(ButtonSize::Xs)
-                                            .on_click(move |_, _, cx| cx.open_url(&url))
-                                            .child(t!("login-forgot-password")),
+                                            .on_click(move |_, _, cx| {
+                                                crate::browser::open(&url, cx)
+                                            })
+                                            .label(t!("login-forgot-password")),
                                     )
                                 }),
                         ),
@@ -974,8 +1019,8 @@ impl LoginView {
                         Button::new("login.sign-up")
                             .variant(ButtonVariant::Link)
                             .size(ButtonSize::Xs)
-                            .on_click(move |_, _, cx| cx.open_url(&url))
-                            .child(t!("login-sign-up")),
+                            .on_click(move |_, _, cx| crate::browser::open(&url, cx))
+                            .label(t!("login-sign-up")),
                     ),
             );
         }
@@ -997,9 +1042,8 @@ impl LoginView {
                 t!("login-token-show-toggle")
             });
         card = card.child(
-            v_flex()
+            col(&theme, 3.)
                 .items_center()
-                .gap(theme.space(3.))
                 .pt(theme.space(1.))
                 .child(token_toggle)
                 .when(self.show_token, |col| {
@@ -1195,8 +1239,7 @@ impl LoginView {
                                     this.model.error = None;
                                     cx.emit(LoginEvent::UseToken);
                                 }))
-                                .aria_label(t!("login-use-token"))
-                                .child(t!("login-use-token")),
+                                .label(t!("login-use-token")),
                         )
                     }),
             )
@@ -1212,8 +1255,7 @@ impl LoginView {
             .size(ButtonSize::Sm)
             .disabled(self.model.busy)
             .on_click(cx.listener(|_, _, _, cx| cx.emit(LoginEvent::ClaimLinks)))
-            .aria_label(t!("login-claim-links"))
-            .child(t!("login-claim-links"));
+            .label(t!("login-claim-links"));
         let dismiss = Button::new("login.browser.keep-links")
             .variant(ButtonVariant::Ghost)
             .size(ButtonSize::Sm)
@@ -1221,8 +1263,7 @@ impl LoginView {
                 this.scheme_owner = None;
                 cx.notify();
             }))
-            .aria_label(t!("login-continue-anyway"))
-            .child(t!("login-continue-anyway"));
+            .label(t!("login-continue-anyway"));
         Some(
             Alert::new("login.browser.scheme")
                 .variant(AlertVariant::Info)
@@ -1412,6 +1453,7 @@ const DEMO_URL: &str = "https://demo.karyalabs.dev/matty/";
 #[cfg(test)]
 mod tests {
     use super::*;
+    use crate::settings::RecentServer;
 
     fn methods(password: bool, ldap: bool) -> SignInMethods {
         SignInMethods {
@@ -1686,10 +1728,7 @@ mod tests {
             self.redraw();
             self.cx.update(|window, _| {
                 use gpui_kit::test::TestQueryExt as _;
-                window
-                    .elements()
-                    .into_iter()
-                    .any(|element| element.label().is_some_and(|l| l == label))
+                !window.find_all_by_label(label).is_empty()
             })
         }
 
@@ -1697,13 +1736,7 @@ mod tests {
             self.redraw();
             let at = self.cx.update(|window, _| {
                 use gpui_kit::test::TestQueryExt as _;
-                window
-                    .elements()
-                    .into_iter()
-                    .find(|element| element.label().is_some_and(|l| l == label))
-                    .unwrap_or_else(|| panic!("nothing is labelled {label:?}"))
-                    .bounds()
-                    .center()
+                window.find_all_by_label(label)[0].bounds().center()
             });
             self.cx.simulate_click(at, gpui_kit::Modifiers::none());
             self.redraw();
@@ -1851,15 +1884,95 @@ mod tests {
             ..at_methods()
         });
         assert!(card.shows("Continue"));
-        let view = card.view.clone();
         card.cx
-            .update(|_, cx| assert!(view.read(cx).recent.is_empty()));
+            .update(|_, cx| assert!(crate::settings::get(cx).recent_servers.is_empty()));
         card.press("enter");
         assert_eq!(
             card.sent().last(),
             Some(&LoginEvent::CheckServer(
                 "https://chat.example.com/x".into()
             ))
+        );
+    }
+
+    #[gpui_kit::test]
+    fn the_password_is_hidden_again_after_the_code_step(cx: &mut gpui_kit::TestAppContext) {
+        let mut model = at_methods();
+        model.busy = false;
+        let mut card = Card::open(cx, model.clone());
+        let hidden = |card: &mut Card| {
+            let view = card.view.clone();
+            card.cx
+                .update(|_, cx| view.read(cx).password.read(cx).presentation().is_masked())
+        };
+        card.click("Show password");
+        assert!(!hidden(&mut card));
+        let LoginStep::Methods(at) = model.step.clone() else {
+            unreachable!()
+        };
+        card.set_model(LoginModel {
+            step: LoginStep::Mfa(at),
+            ..LoginModel::default()
+        });
+        card.click("Back to sign in");
+        assert!(card.shows("Show password"));
+        assert!(hidden(&mut card));
+    }
+
+    #[gpui_kit::test]
+    fn the_links_on_the_sign_in_card_are_named(cx: &mut gpui_kit::TestAppContext) {
+        let methods = SignInMethods {
+            forgot_password: Some("https://chat.example.com/reset_password".into()),
+            sign_up: Some("https://chat.example.com/signup_user_complete".into()),
+            ..methods(true, false)
+        };
+        let mut card = Card::open(
+            cx,
+            LoginModel {
+                step: LoginStep::Methods(server(methods)),
+                ..LoginModel::default()
+            },
+        );
+        assert!(card.shows(&t!("login-forgot-password")));
+        assert!(card.shows(&t!("login-sign-up")));
+    }
+
+    #[gpui_kit::test]
+    fn a_server_that_wants_a_secret_is_asked_again_with_it(cx: &mut gpui_kit::TestAppContext) {
+        let mut card = Card::open(cx, LoginModel::default());
+        card.type_text("chat.example.com");
+        assert!(!card.shows("Authentication secret"));
+        card.press("enter");
+        let check = LoginEvent::CheckServer("https://chat.example.com".into());
+        assert_eq!(card.sent(), std::slice::from_ref(&check));
+        assert_eq!(
+            card.view.read_with(&card.cx, |view, cx| view.secret(cx)),
+            None
+        );
+
+        card.set_model(LoginModel {
+            error: Some("It needs a secret.".into()),
+            error_at: ErrorAt::Secret,
+            ..LoginModel::default()
+        });
+        card.cx.update(|window, cx| window.simulate_next_frame(cx));
+        card.redraw();
+        // Its field has focus; typing takes the complaint back.
+        card.type_text("open sesame");
+        assert_eq!(card.error(), None);
+        assert_eq!(
+            card.view.read_with(&card.cx, |view, cx| view.secret(cx)),
+            Some("open sesame".into())
+        );
+        card.press("enter");
+        assert_eq!(card.sent(), [check.clone(), check]);
+
+        // Another server never gets it.
+        card.set_model(at_methods());
+        card.set_model(LoginModel::default());
+        assert_eq!(
+            card.view.read_with(&card.cx, |view, cx| view.secret(cx)),
+            None
         );
     }
 
@@ -1933,15 +2046,6 @@ mod tests {
     }
 
     #[test]
-    fn a_host_drops_the_scheme_and_path() {
-        assert_eq!(
-            server_host("https://chat.example.com/sub"),
-            "chat.example.com"
-        );
-        assert_eq!(server_host("http://localhost:8065"), "localhost:8065");
-    }
-
-    #[test]
     fn assumes_https_and_trims() {
         assert_eq!(
             normalize_server_url("  chat.example.com/ "),
@@ -1955,6 +2059,18 @@ mod tests {
             normalize_server_url("https://mm.example.com/subpath/"),
             Ok("https://mm.example.com/subpath".to_string())
         );
+    }
+
+    #[test]
+    fn a_typed_scheme_takes_any_host() {
+        for (typed, url) in [
+            ("http://mattermost:8065", "http://mattermost:8065"),
+            ("HTTPS://chat.example.com", "https://chat.example.com"),
+            ("http://[::1]:8065/", "http://[::1]:8065"),
+            ("[fd00::2]", "https://[fd00::2]"),
+        ] {
+            assert_eq!(normalize_server_url(typed), Ok(url.into()), "{typed}");
+        }
     }
 
     #[test]
@@ -1985,5 +2101,7 @@ mod tests {
         assert!(normalize_server_url("ftp://files.example.com").is_err());
         assert!(normalize_server_url("not an address").is_err());
         assert!(normalize_server_url("justaword").is_err());
+        assert!(normalize_server_url("http://").is_err());
+        assert!(normalize_server_url("http://:8065").is_err());
     }
 }

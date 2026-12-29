@@ -8,8 +8,8 @@ use gpui_kit::{
     SharedString, Styled as _, Window, div,
 };
 
-use crate::fields::{FocusSoon as _, TextEntity as _};
-use crate::style::{closes, col, outline, primary, row};
+use crate::fields::{TextEntity as _, focus_once};
+use crate::style::{actions_row, cancel, col, primary};
 use crate::t;
 use crate::ui::{
     UiTheme,
@@ -39,7 +39,7 @@ pub enum Held {
 /// The dialog's body; the window wraps it in `dialog`.
 pub struct SelfNote {
     input: Entity<InputState>,
-    handle: DialogHandle,
+    pub(crate) handle: DialogHandle,
     held: Option<Held>,
     /// The server's longest post, given on each open.
     max_chars: usize,
@@ -71,11 +71,6 @@ impl SelfNote {
             focus_input: false,
             _subscription: subscription,
         }
-    }
-
-    /// The dialog's open state, for the window's `dialog` wrapper.
-    pub fn handle(&self) -> &DialogHandle {
-        &self.handle
     }
 
     /// Opens the dialog, keeping a note that was not sent. `max_chars` is
@@ -120,9 +115,7 @@ impl SelfNote {
 impl Render for SelfNote {
     fn render(&mut self, window: &mut Window, cx: &mut Context<Self>) -> impl IntoElement {
         let theme = UiTheme::read(cx).clone();
-        if std::mem::take(&mut self.focus_input) {
-            self.input.focus_soon(window, cx);
-        }
+        focus_once(&mut self.focus_input, &self.input, window, cx);
         let empty = self.input.read(cx).value().trim().is_empty();
         let held: Option<SharedString> = self.held.map(|held| match held {
             Held::Secret => t!("self-note-secret"),
@@ -146,13 +139,12 @@ impl Render for SelfNote {
                     .child(text)
             }))
             .child(
-                row(&theme, 2.)
-                    .justify_end()
-                    .pt(theme.space(2.))
-                    .child(
-                        outline("self-note.cancel", t!("self-note-cancel"))
-                            .on_click(closes(&self.handle)),
-                    )
+                actions_row(&theme)
+                    .child(cancel(
+                        "self-note.cancel",
+                        t!("self-note-cancel"),
+                        &self.handle,
+                    ))
                     .child(
                         primary(
                             "self-note.send",

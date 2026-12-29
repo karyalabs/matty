@@ -4,7 +4,8 @@
 #
 #   Assets.car    the macOS 26 icon: the system draws its tile and glass,
 #                 and its dark, clear and tinted looks
-#   AppIcon.icns  actool's fallback for macOS 13 to 15
+#   AppIcon.icns  actool's fallback for macOS 13 to 15, which
+#                 scripts/macos-bundle replaces with the committed one
 #
 #   scripts/macos-icon DIR
 #
@@ -14,8 +15,9 @@ set -euo pipefail
 out="${1:?usage: scripts/macos-icon DIR}"
 root="$(cd "$(dirname "$0")/.." && pwd)"
 mkdir -p "$out"
-partial="$(mktemp -t matty-icon).plist"
-trap 'rm -f "$partial"' EXIT
+temp="$(mktemp -d)"
+trap 'rm -rf "$temp"' EXIT
+partial="$temp/icon.plist"
 
 compile() {
 	xcrun actool "$root/packaging/macos/AppIcon.icon" \

@@ -75,6 +75,34 @@ impl MentionKeys {
         }
     }
 
+    /// The search terms for the user's recent mentions: `@username`, the
+    /// first name, keywords and groups, leaving out `@channel`, `@all` and
+    /// `@here` as the webapp does. One of several words is quoted, to be
+    /// found as a phrase.
+    pub fn search_terms(&self) -> String {
+        std::iter::once(format!("@{}", self.username))
+            .chain(self.first_name.clone())
+            .chain(self.keywords.iter().cloned())
+            .chain(self.groups.iter().map(|group| format!("@{group}")))
+            .map(|term| match term.trim().contains(char::is_whitespace) {
+                true => format!("\"{}\"", term.trim().replace('"', "")),
+                false => term,
+            })
+            .collect::<Vec<_>>()
+            .join(" ")
+    }
+
+    /// The words a message highlights for the user: their first name when it
+    /// mentions them, their keywords and highlight-only keywords. `@name`
+    /// keywords are mentions, which show as such.
+    pub fn marks(&self) -> impl Iterator<Item = &String> {
+        self.first_name
+            .iter()
+            .chain(&self.keywords)
+            .chain(&self.highlight)
+            .filter(|word| !word.starts_with('@') && !word.trim().is_empty())
+    }
+
     /// Whether `message` mentions the user directly or by a keyword.
     pub fn mentioned(&self, message: &str) -> bool {
         self.mentioned_impl(message, true)
@@ -139,19 +167,40 @@ fn is_username(username: &str, key: &str) -> bool {
             .eq_ignore_ascii_case(username)
 }
 
+/// What one list of `notify_props` holds, username entries included.
+fn entries(props: &HashMap<String, String>, list: KeywordList) -> impl Iterator<Item = &str> {
+    let keys = props.get(list.prop()).into_iter();
+    keys.flat_map(|keys| keys.split(','))
+        .map(str::trim)
+        .filter(|key| !key.is_empty())
+}
+
 /// The user's own keywords in one list of `notify_props`, as Preferences
 /// shows them: without the username entries Mattermost keeps there.
 pub fn keywords(username: &str, props: &HashMap<String, String>, list: KeywordList) -> Vec<String> {
-    props
-        .get(list.prop())
-        .map(|keys| {
-            keys.split(',')
-                .map(str::trim)
-                .filter(|key| !key.is_empty() && !is_username(username, key))
-                .map(str::to_owned)
-                .collect()
-        })
-        .unwrap_or_default()
+    entries(props, list)
+        .filter(|key| !is_username(username, key))
+        .map(str::to_owned)
+        .collect()
+}
+
+/// The words in what was typed, separated by commas, once each: blanks and
+/// repeats in any case are left out.
+pub fn typed_words(typed: &str) -> Vec<String> {
+    let mut words = Vec::new();
+    add_words(&mut words, typed);
+    words
+}
+
+/// Adds the words `typed` holds, separated by commas, to `words`; blanks
+/// and repeats in any case are left out.
+pub fn add_words(words: &mut Vec<String>, typed: &str) {
+    for word in typed.split(',').map(str::trim) {
+        let same = |kept: &String| kept.to_lowercase() == word.to_lowercase();
+        if !word.is_empty() && !words.iter().any(same) {
+            words.push(word.to_owned());
+        }
+    }
 }
 
 /// `props` with the keywords typed in Preferences added to `list`. Typing
@@ -192,16 +241,7 @@ fn edit_list(
     list: KeywordList,
     edit: impl FnOnce(&mut Vec<String>),
 ) -> HashMap<String, String> {
-    let mut keys: Vec<String> = props
-        .get(list.prop())
-        .map(|keys| {
-            keys.split(',')
-                .map(str::trim)
-                .filter(|key| !key.is_empty())
-                .map(str::to_owned)
-                .collect()
-        })
-        .unwrap_or_default();
+    let mut keys: Vec<String> = entries(props, list).map(str::to_owned).collect();
     edit(&mut keys);
     let mut props = props.clone();
     props.insert(list.prop().into(), keys.join(","));
@@ -214,21 +254,11 @@ pub fn without_code(message: &str) -> std::borrow::Cow<'_, str> {
     if !message.contains(['`', '~']) {
         return message.into();
     }
-    // Fenced blocks: from a line opening with ``` or ~~~ to the line that
-    // closes it, or to the end.
     let mut kept = String::with_capacity(message.len());
-    let mut fence: Option<char> = None;
+    let mut fences = matty_markdown::Fences::new();
     for line in message.split_inclusive('\n') {
-        let trimmed = line.trim();
-        match fence {
-            Some(mark) => {
-                if trimmed.len() >= 3 && trimmed.chars().all(|c| c == mark) {
-                    fence = None;
-                }
-            }
-            None if trimmed.starts_with("```") => fence = Some('`'),
-            None if trimmed.starts_with("~~~") => fence = Some('~'),
-            None => kept.push_str(line),
+        if !fences.code_line(line) {
+            kept.push_str(line);
         }
     }
     // Code spans: a run of backticks, at least one character, and the
@@ -269,9 +299,6 @@ fn word_char(c: char) -> bool {
 /// is also split at `.`, `-` and `:`, so `deploy-bot` and
 /// `ci.example.com/deploy` have `deploy`, but `@arya.jha` is someone else.
 pub fn has_word(message: &str, key: &str) -> bool {
-    if key.is_empty() {
-        return false;
-    }
     let haystack = message.to_lowercase();
     has_word_lower(&haystack, key, false)
 }
@@ -280,27 +307,10 @@ fn has_word_lower(haystack: &str, key: &str, with_at: bool) -> bool {
     if key.is_empty() {
         return false;
     }
-    let needle: std::borrow::Cow<'_, str> = if with_at {
-        let mut s = String::with_capacity(key.len() + 1);
-        s.push('@');
-        if key.is_ascii() {
-            s.push_str(key);
-            s.make_ascii_lowercase();
-        } else {
-            s.extend(key.chars().flat_map(char::to_lowercase));
-        }
-        std::borrow::Cow::Owned(s)
-    } else if key.is_ascii() {
-        if key.bytes().any(|b| b.is_ascii_uppercase()) {
-            std::borrow::Cow::Owned(key.to_ascii_lowercase())
-        } else {
-            std::borrow::Cow::Borrowed(key)
-        }
-    } else {
-        std::borrow::Cow::Owned(key.to_lowercase())
-    };
+    let key = key.to_lowercase();
+    let needle = if with_at { format!("@{key}") } else { key };
     let at_key = needle.starts_with('@');
-    haystack.match_indices(needle.as_ref()).any(|(at, _)| {
+    haystack.match_indices(needle.as_str()).any(|(at, _)| {
         let head = &haystack[..at];
         let before = head.chars().next_back();
         // `mail@arya` is no mention, and `@arya` is not the keyword `arya`.
@@ -328,11 +338,36 @@ fn has_word_lower(haystack: &str, key: &str, with_at: bool) -> bool {
 mod tests {
     use super::*;
 
+    #[test]
+    fn typed_words_are_kept_once() {
+        assert_eq!(
+            typed_words(" failed, , Outage,FAILED"),
+            ["failed", "Outage"]
+        );
+        assert!(typed_words(" , ").is_empty());
+    }
+
     fn props(pairs: &[(&str, &str)]) -> HashMap<String, String> {
         pairs
             .iter()
             .map(|(k, v)| ((*k).to_owned(), (*v).to_owned()))
             .collect()
+    }
+
+    #[test]
+    fn mention_searches_take_groups_but_leave_out_channel_wide_mentions() {
+        let keys = MentionKeys {
+            username: "ada".into(),
+            first_name: Some("Ada".into()),
+            channel_wide: true,
+            keywords: vec!["deploy".into(), "release train".into()],
+            groups: vec!["developers".into()],
+            ..Default::default()
+        };
+        assert_eq!(
+            keys.search_terms(),
+            "@ada Ada deploy \"release train\" @developers"
+        );
     }
 
     #[test]
@@ -459,6 +494,12 @@ mod tests {
         // An unclosed backtick is text.
         assert!(keys.mentioned("a ` then deploy"));
         assert!(keys.mentioned("`deploy"));
+        // One-line code in three backticks opens no block, and a block
+        // holds the shorter fences inside it.
+        assert!(keys.mentioned("```ls``` @arya look"));
+        assert!(keys.mentioned("```ls```\nthen deploy"));
+        assert!(!keys.mentioned("````\n```\nls\n```\ndeploy\n````"));
+        assert!(keys.mentioned("````\n```\nls\n````\nthen deploy"));
     }
 
     #[test]

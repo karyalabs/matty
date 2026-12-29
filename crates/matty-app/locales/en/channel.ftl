@@ -8,11 +8,12 @@ chan-reaction-others = { $count ->
         [one] { $count } other
        *[other] { $count } others
     }
-chan-reaction-nobody = Nobody
 chan-list-and = { $rest } and { $last }
 chan-list-separator = {", "}
 chan-reacted-with = { $who } reacted with { $emoji }
 chan-react-with = React with { $emoji }
+chan-react-not-allowed = You can't react to messages here.
+chan-react-not-newest = Jump to the newest messages first, then react to the latest one.
 chan-reaction-click-add = (click to add)
 chan-reaction-click-remove = (click to remove)
 
@@ -55,6 +56,8 @@ chan-open-in-browser = Open in browser
 chan-edit = Edit
 chan-discard-menu = Discard…
 chan-edit-hint = Enter to save · Escape to cancel
+chan-edit-too-long = Your edit is longer than this server allows. Use { $max } characters or fewer.
+chan-edit-uploading = Your files haven't all uploaded yet. Wait for them, or remove them, then save.
 chan-edit-mention-note = Edits don't send notifications, so an @mention here won't notify anyone.
 chan-cancel = Cancel
 chan-save-edit = Save
@@ -191,6 +194,7 @@ nudge-marker-due = Reminds you now if no one has replied
 nudge-cancel = Cancel reply reminder
 nudge-cancelled = Reply reminder cancelled
 nudge-failed = Couldn't set a reply reminder here. Try from the channel.
+nudge-full = Couldn't set the reply reminder: { $max } are already waiting. Cancel one first.
 nudge-set = Reply reminder set for { $when }.
 nudge-title = No reply yet in { $channel }
 nudge-title-unsure = Your message in { $channel } may still need a reply
@@ -273,7 +277,6 @@ chan-retry = Retry
 # Above the message box when several messages didn't send (#1882).
 chan-not-sent-count = { $count } messages not sent
 chan-retry-all = Retry all
-chan-start-of = This is the start of { $name }.
 chan-start-of-public = This is the start of { $name }. Any team member can join and read this channel.
 chan-start-of-private = This is the start of { $name }. Only invited members can see this private channel.
 chan-start-of-off-topic = This is the start of { $name }, a channel for non-work-related conversations.
@@ -408,7 +411,7 @@ chan-show-formatting = Show formatting
 chan-hide-formatting = Hide formatting
 chan-preview = Preview
 chan-send = Send
-# Under the composer, at its right end: opens the messaging help.
+# Shown over the channel while files are dragged onto it.
 chan-drop = Files go into the message you are writing.
 chan-typing-one = { $name } is typing…
 chan-typing-two = { $first } and { $second } are typing…
@@ -559,6 +562,7 @@ mute-for-tomorrow = Until tomorrow
 mute-for-ever = Until I unmute it
 mute-until-today = until { $time }
 mute-until-tomorrow = until tomorrow, { $time }
+mute-until-date = until { $date }, { $time }
 
 ## Find in channel (Cmd/Ctrl+Alt+F)
 chan-find-placeholder = Find in this channel
@@ -830,6 +834,7 @@ why-level-none = Desktop notifications are off, for this channel or for you.
 why-thread-quiet = Replies notify only when they mention you or are in a thread you follow with thread notifications on.
 why-not-mentioned = Notifications here are for mentions only, and this didn’t mention you.
 why-forced = Its author made it notify everyone, even through mute and Do not disturb.
+why-urgent = It came through Do not disturb or quiet hours because it has one of your urgent words.
 why-direct = It was a direct message.
 why-mentioned = It mentioned you, @channel or one of your keywords.
 why-followed-thread = It was a reply in a thread you follow.

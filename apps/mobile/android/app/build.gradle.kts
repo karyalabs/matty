@@ -15,25 +15,28 @@ android {
     }
 
     defaultConfig {
-        // TODO: Specify your own unique Application ID (https://developer.android.com/studio/build/application-id.html).
         applicationId = "dev.karyalabs.matty"
-        // You can update the following values to match your application needs.
-        // For more information, see: https://flutter.dev/to/review-gradle-config.
         minSdk = flutter.minSdkVersion
         targetSdk = flutter.targetSdkVersion
-        // Uses the version code from pubspec.yaml. When using split APKs, 1000 * ABI_VERSION
-        // is added automatically by Flutter. (https://developer.android.com/studio/build/configure-apk-splits#configure-APK-versions)
-        // You can force using the value of versionCode by specifying the `-P force-version-code-ignoring-abi=true`
-        // flag during build.
         versionCode = flutter.versionCode
         versionName = flutter.versionName
     }
 
+    // The key Google Play knows us by (docs/mobile-release.md). Without it a
+    // release is signed for development, which runs on a phone and Play refuses.
+    val uploadKey = providers.environmentVariable("MATTY_UPLOAD_KEYSTORE").orNull
+    if (uploadKey != null) {
+        signingConfigs.create("upload") {
+            storeFile = file(uploadKey)
+            keyAlias = "upload"
+            storePassword = providers.environmentVariable("MATTY_UPLOAD_PASSWORD").get()
+            keyPassword = storePassword
+        }
+    }
+
     buildTypes {
         release {
-            // TODO: Add your own signing config for the release build.
-            // Signing with the debug keys for now, so `flutter run --release` works.
-            signingConfig = signingConfigs.getByName("debug")
+            signingConfig = signingConfigs.getByName(if (uploadKey != null) "upload" else "debug")
         }
     }
 }
@@ -46,4 +49,16 @@ kotlin {
 
 flutter {
     source = "../.."
+}
+
+// Both halves of the certificate check have to be of one version.
+val verifier =
+    providers.fileContents(layout.projectDirectory.file("../../../../Cargo.lock")).asText.map {
+        val name = "rustls-platform-verifier-android"
+        Regex("name = \"$name\"\nversion = \"(.+)\"").find(it)?.groupValues?.get(1)
+            ?: error("$name is not in Cargo.lock")
+    }
+
+dependencies {
+    implementation("org.rustls:rustls-platform-verifier:${verifier.get()}")
 }

@@ -122,18 +122,6 @@ endpoints! {
     autocomplete_commands(team_id: &str) -> Vec<SlashCommand>
         = get_list("teams/{team_id}/commands/autocomplete");
 
-    /// `GET commands?team_id=&custom_only=`: the team's commands; with
-    /// `custom_only` off the server's own come too. Integrations' commands
-    /// need the permission to manage them.
-    list_commands(team_id: &str, custom_only: bool) -> Vec<SlashCommand>
-        = query_list(
-            "commands",
-            &[
-                ("team_id", team_id.to_owned()),
-                ("custom_only", custom_only.to_string()),
-            ]
-        );
-
     /// `POST commands/execute`: runs a slash command. An unknown command
     /// or one the integration refused is an [`ApiError::Server`](crate::ApiError::Server) with the
     /// server's words.
@@ -232,12 +220,10 @@ impl Client {
         if !root_id.is_empty() {
             query.push(("root_id", root_id.to_owned()));
         }
-        let suggestions: Option<Vec<CommandSuggestion>> = self
-            .get_query(
-                &format!("teams/{team_id}/commands/autocomplete_suggestions"),
-                &query,
-            )
-            .await?;
-        Ok(suggestions.unwrap_or_default())
+        self.query_list(
+            &format!("teams/{team_id}/commands/autocomplete_suggestions"),
+            &query,
+        )
+        .await
     }
 }

@@ -65,34 +65,32 @@ pub fn word_diff(old: &str, new: &str) -> Option<Vec<(Change, String)>> {
     for token in &old[..prefix] {
         push(Change::Same, token);
     }
-    if !old_mid.is_empty() || !new_mid.is_empty() {
-        // Longest common subsequence lengths of every pair of suffixes in the differing middle.
-        let width = new_mid.len() + 1;
-        let mut common = vec![0u32; (old_mid.len() + 1) * width];
-        for i in (0..old_mid.len()).rev() {
-            for j in (0..new_mid.len()).rev() {
-                common[i * width + j] = if old_mid[i] == new_mid[j] {
-                    common[(i + 1) * width + j + 1] + 1
-                } else {
-                    common[(i + 1) * width + j].max(common[i * width + j + 1])
-                };
-            }
-        }
-        let (mut i, mut j) = (0, 0);
-        while i < old_mid.len() || j < new_mid.len() {
-            if i < old_mid.len() && j < new_mid.len() && old_mid[i] == new_mid[j] {
-                push(Change::Same, old_mid[i]);
-                i += 1;
-                j += 1;
-            } else if j == new_mid.len()
-                || (i < old_mid.len() && common[(i + 1) * width + j] >= common[i * width + j + 1])
-            {
-                push(Change::Removed, old_mid[i]);
-                i += 1;
+    // Longest common subsequence lengths of every pair of suffixes in the differing middle.
+    let width = new_mid.len() + 1;
+    let mut common = vec![0u32; (old_mid.len() + 1) * width];
+    for i in (0..old_mid.len()).rev() {
+        for j in (0..new_mid.len()).rev() {
+            common[i * width + j] = if old_mid[i] == new_mid[j] {
+                common[(i + 1) * width + j + 1] + 1
             } else {
-                push(Change::Added, new_mid[j]);
-                j += 1;
-            }
+                common[(i + 1) * width + j].max(common[i * width + j + 1])
+            };
+        }
+    }
+    let (mut i, mut j) = (0, 0);
+    while i < old_mid.len() || j < new_mid.len() {
+        if i < old_mid.len() && j < new_mid.len() && old_mid[i] == new_mid[j] {
+            push(Change::Same, old_mid[i]);
+            i += 1;
+            j += 1;
+        } else if j == new_mid.len()
+            || (i < old_mid.len() && common[(i + 1) * width + j] >= common[i * width + j + 1])
+        {
+            push(Change::Removed, old_mid[i]);
+            i += 1;
+        } else {
+            push(Change::Added, new_mid[j]);
+            j += 1;
         }
     }
     for token in &old[old.len() - suffix..] {

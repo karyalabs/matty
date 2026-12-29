@@ -5,15 +5,16 @@ use gpui_icons::LucideIcon;
 use gpui_kit::base::{h_flex, v_flex};
 use gpui_kit::{
     App, AppContext as _, Context, Entity, EventEmitter, Focusable as _, InteractiveElement as _,
-    IntoElement, ParentElement as _, Render, SharedString, StatefulInteractiveElement as _,
+    IntoElement, ParentElement as _, Pixels, Render, SharedString, StatefulInteractiveElement as _,
     Styled as _, Window, div, prelude::FluentBuilder as _,
 };
 
-use crate::fields::{FocusSoon as _, TextEntity as _, toggle};
+use crate::fields::{TextEntity as _, focus_once, save_on_enter, toggle};
 use crate::profile::UserProfile;
+use crate::right_pane::list_for;
 use crate::style::{
-    self, Palette, TypeStyleExt as _, actions_row, cancel, col, ghost, glyph, id, link_sm, metrics,
-    muted_icon, one_line, outline, outline_sm, primary, scaled,
+    self, TypeStyleExt as _, actions_row, cancel, col, ghost, glyph, id, link_sm, metrics,
+    muted_icon, one_line, outline, outline_sm, primary, primary_sm, scaled,
 };
 use crate::t;
 use crate::ui::{
@@ -131,14 +132,9 @@ fn last_opened(at: i64, now: &jiff::Zoned) -> SharedString {
     else {
         return t!("browse-never-opened");
     };
-    let format = if then.year() == now.year() {
-        "%B %-d"
-    } else {
-        "%B %-d, %Y"
-    };
     t!(
         "browse-last-opened",
-        date = then.strftime(format).to_string()
+        date = crate::clock::long_date(then.date(), false, then.year() != now.year())
     )
 }
 
@@ -232,12 +228,11 @@ pub struct BrowseView {
     ticked: Vec<SharedString>,
     /// Leave was pressed: the footer asks once for the whole batch.
     confirm_leave: bool,
-    handle: DialogHandle,
+    pub(crate) handle: DialogHandle,
     focus_search: bool,
     sort: BrowseSort,
     sort_select: Entity<SelectState>,
-    list: gpui_kit::ListState,
-    list_key: (String, BrowseKind, bool, BrowseSort),
+    list: KeptList<(String, BrowseKind, bool, BrowseSort)>,
     _subscription: gpui_kit::Subscription,
     _sort_subscription: gpui_kit::Subscription,
 }
@@ -281,13 +276,7 @@ impl BrowseView {
             focus_search: false,
             sort: BrowseSort::default(),
             sort_select,
-            list: gpui_kit::ListState::new(0, gpui_kit::ListAlignment::Top, gpui_kit::px(500.)),
-            list_key: (
-                String::new(),
-                BrowseKind::default(),
-                false,
-                BrowseSort::default(),
-            ),
+            list: kept_list(),
             _subscription: subscription,
             _sort_subscription: sort_subscription,
         }
@@ -299,13 +288,12 @@ impl BrowseView {
         cx.notify();
     }
 
-    pub fn handle(&self) -> &DialogHandle {
-        &self.handle
-    }
-
     pub fn set_channels(&mut self, channels: Vec<DirectoryChannel>, cx: &mut Context<Self>) {
         self.channels = channels;
-        self.ticked = self.ticked_shown(cx);
+        // Ticks a search hides stay.
+        let now = crate::clock::now().timestamp().as_millisecond();
+        let listed = |id: &SharedString| self.channels.iter().any(|c| c.id == *id && stale(c, now));
+        self.ticked.retain(listed);
         cx.notify();
     }
 
@@ -428,23 +416,25 @@ impl BrowseView {
             (false, true) => LucideIcon::Lock,
             (false, false) => LucideIcon::Hash,
         };
-        let button =
-            if joined {
-                outline_sm(id!("browse.{id}.view"), t!("browse-view"))
-                    .w(theme.space(16.))
-                    .on_click(cx.listener(move |this, _, window, cx| {
-                        this.open_channel(button_id.clone(), window, cx)
-                    }))
-            } else {
-                Button::new(id!("browse.{id}.join"))
-                    .variant(ButtonVariant::Default)
-                    .size(ButtonSize::Sm)
-                    .label(t!("browse-join"))
-                    .w(theme.space(16.))
-                    .on_click(cx.listener(move |this, _, window, cx| {
-                        this.join(button_id.clone(), window, cx)
-                    }))
-            };
+        let button = if joined {
+            outline_sm(id!("browse.{id}.view"), t!("browse-view"))
+                .w(theme.space(16.))
+                .on_click(cx.listener(move |this, _, window, cx| {
+                    // The row's own click does the same.
+                    cx.stop_propagation();
+                    this.open_channel(button_id.clone(), window, cx)
+                }))
+        } else {
+            Button::new(id!("browse.{id}.join"))
+                .variant(ButtonVariant::Default)
+                .size(ButtonSize::Sm)
+                .label(t!("browse-join"))
+                .w(theme.space(16.))
+                .on_click(cx.listener(move |this, _, window, cx| {
+                    cx.stop_propagation();
+                    this.join(button_id.clone(), window, cx)
+                }))
+        };
         style::row(&theme, 3.)
             .id(id!("browse.{id}"))
             .role(gpui_kit::Role::Button)
@@ -578,7 +568,7 @@ impl BrowseView {
                 cx.notify();
             })
         };
-        let (text, other, leave) = if self.confirm_leave {
+        let (text, other, leave) = if self.confirm_leave && !none {
             (
                 div()
                     .fill_w()
@@ -622,72 +612,97 @@ fn directory_virtual_list(
     empty: impl FnOnce() -> SharedString,
     window: &Window,
     theme: &UiTheme,
-    render_item: impl Fn(usize, &mut Window, &mut gpui_kit::App) -> gpui_kit::AnyElement + 'static,
+    row: impl Fn(usize, &mut Window, &mut App) -> Option<gpui_kit::AnyElement> + 'static,
 ) -> gpui_kit::Stateful<gpui_kit::Div> {
     let max_h = (window.viewport_size().height * 0.5).min(scaled(theme, metrics::ROW_HEIGHT * 12.));
     if is_empty {
-        return v_flex().id(id).max_h(max_h).child(
-            div()
-                .w_full()
-                .py(theme.space(6.))
-                .text_center()
-                .text(style::UI, theme.colors.muted_foreground, theme)
-                .child(empty()),
-        );
+        return v_flex()
+            .id(id)
+            .max_h(max_h)
+            .child(style::empty_list(empty(), theme));
     }
     // As the unvirtualized list was: rows reach into the dialog's padding
     // (their hover fills it, clipped at the list's edge) and stand apart.
-    let (count, gap) = (state.item_count(), theme.space(0.5));
-    div().id(id).overflow_hidden().child(
+    short_list(id, state, max_h, theme.space(0.5), row).mx(theme.space(-2.))
+}
+
+/// A dialog's list, as tall as its rows, `gap` apart, and at most `max_h`. It
+/// builds only the rows in sight, however many there are.
+pub(crate) fn short_list(
+    id: &'static str,
+    state: &gpui_kit::ListState,
+    max_h: Pixels,
+    gap: Pixels,
+    row: impl Fn(usize, &mut Window, &mut App) -> Option<gpui_kit::AnyElement> + 'static,
+) -> gpui_kit::Stateful<gpui_kit::Div> {
+    let list = state.clone();
+    // A row that scrolls away takes its focused control along: the list has
+    // focus then, and Tab goes on from here.
+    div().id(id).focusable().overflow_hidden().child(
         gpui_kit::list(state.clone(), move |ix, window, cx| {
+            let focus = window
+                .use_keyed_state((id, ix), cx, |_, cx| cx.focus_handle())
+                .read(cx)
+                .clone();
+            if window.last_input_was_keyboard() && focus.contains_focused(window, cx) {
+                let list = list.clone();
+                window.defer(cx, move |window, _| reveal_around(&list, ix, window));
+            }
             div()
-                .when(ix + 1 < count, |row| row.pb(gap))
-                .child(render_item(ix, window, cx))
+                .track_focus(&focus)
+                .when(ix > 0, |item| item.pt(gap))
+                .children(row(ix, window, cx))
                 .into_any_element()
         })
         .with_sizing_behavior(gpui_kit::ListSizingBehavior::Infer)
-        .max_h(max_h)
-        .mx(theme.space(-2.)),
+        .max_h(max_h),
     )
 }
 
-/// A dialog's list of `rows`, eight of them in sight.
-fn short_list(
-    id: &'static str,
-    state: &gpui_kit::ListState,
-    theme: &UiTheme,
-    row: impl Fn(usize, &mut Window, &mut App) -> Option<gpui_kit::AnyElement> + 'static,
-) -> gpui_kit::Stateful<gpui_kit::Div> {
-    let row_gap = theme.space(0.5);
-    div().id(id).child(
-        gpui_kit::list(state.clone(), move |ix, window, cx| {
-            let row = row(ix, window, cx).map(|row| div().pb(row_gap).child(row));
-            row.unwrap_or_else(div).into_any_element()
-        })
-        .with_sizing_behavior(gpui_kit::ListSizingBehavior::Infer)
-        .max_h(scaled(theme, metrics::ROW_HEIGHT * 8.)),
-    )
+/// How tall each of `count` rows is in a [`short_list`] of at most `max_h`:
+/// `height`, or their share of `max_h` where they don't all fit. Taken as the
+/// least a row is, a long list's rows are as tall as what they hold.
+pub(crate) fn row_height(height: Pixels, count: usize, max_h: Pixels, gap: Pixels) -> Pixels {
+    let share = (max_h + gap) / count.max(1) as f32 - gap;
+    share.clamp(Pixels::ZERO, height)
 }
 
-/// Fits `list` to `count` rows; from the top when what it shows (`key`)
-/// is another list than before (`shown`).
-fn fit_list<K: PartialEq>(list: &gpui_kit::ListState, shown: &mut K, key: K, count: usize) {
-    if *shown == key {
-        return crate::right_pane::fit_list(list, count);
+/// Scrolls until row `ix`, where the keyboard is, and the rows beside it are
+/// in sight. Only those are built, so without them Tab and Shift+Tab would
+/// leave the list instead of going on to the next row.
+fn reveal_around(list: &gpui_kit::ListState, ix: usize, window: &mut Window) {
+    let last = list.item_count().saturating_sub(1);
+    for ix in [ix.saturating_sub(1), (ix + 1).min(last)] {
+        let view = list.viewport_bounds();
+        let in_sight = list
+            .bounds_for_item(ix)
+            .is_some_and(|row| row.top() >= view.top() && row.bottom() <= view.bottom());
+        if !in_sight {
+            list.scroll_to_reveal_item(ix);
+            window.refresh();
+        }
     }
-    *shown = key;
-    list.reset(count);
 }
 
-/// Whether a search for `query` (lowercased) finds `person`.
+/// A list and what it shows, for [`list_for`].
+pub(crate) type KeptList<K> = std::cell::RefCell<(K, gpui_kit::ListState)>;
+
+pub(crate) fn kept_list<K: Default>() -> KeptList<K> {
+    let list = gpui_kit::ListState::new(0, gpui_kit::ListAlignment::Top, gpui_kit::px(500.));
+    (K::default(), list).into()
+}
+
+/// Whether a search for `query` (lowercased) finds `person`, by name or by
+/// `@username`.
 fn finds_person(query: &str, person: &UserProfile) -> bool {
+    let query = query.trim_start_matches('@');
     person.display_name.to_lowercase().contains(query)
         || person.username.to_lowercase().contains(query)
 }
 
 /// The tick box of a row that itself takes clicks: one on the box must not
 /// reach the row, or the box toggles twice.
-fn tick_cell(id: impl Into<gpui_kit::ElementId>, tick: Checkbox) -> impl IntoElement {
+pub(crate) fn tick_cell(id: impl Into<gpui_kit::ElementId>, tick: Checkbox) -> impl IntoElement {
     div()
         .id(id)
         .on_click(|_, _, cx| cx.stop_propagation())
@@ -705,9 +720,7 @@ fn names(person: &UserProfile, theme: &UiTheme) -> [gpui_kit::Div; 2] {
 impl Render for BrowseView {
     fn render(&mut self, window: &mut Window, cx: &mut Context<Self>) -> impl IntoElement {
         let theme = UiTheme::read(cx).clone();
-        if std::mem::take(&mut self.focus_search) {
-            self.search.focus_soon(window, cx);
-        }
+        focus_once(&mut self.focus_search, &self.search, window, cx);
         let query = self.search.read(cx).value().trim().to_lowercase();
         let archived_shown = !crate::priority::Features::read(cx).no_archived_channels;
         let kind = match self.kind {
@@ -738,7 +751,7 @@ impl Render for BrowseView {
             std::rc::Rc::new(matching.iter().map(|channel| (*channel).clone()).collect());
         let matching_empty = matching_rows.is_empty();
         let key = (query.clone(), kind, hide_joined, self.sort);
-        fit_list(&self.list, &mut self.list_key, key, matching_rows.len());
+        let list = list_for(&self.list, key, matching_rows.len());
         let listed = self
             .channels
             .iter()
@@ -884,7 +897,7 @@ impl Render for BrowseView {
             )
             .child(directory_virtual_list(
                 "browse.list",
-                &self.list,
+                &list,
                 matching_empty,
                 || {
                     if !query.is_empty() {
@@ -899,16 +912,11 @@ impl Render for BrowseView {
                 &theme,
                 {
                     let rows = std::rc::Rc::clone(&matching_rows);
-                    let row_gap = theme.space(0.5);
                     let row_now = now.clone();
                     cx.processor(move |this, index: usize, _, cx| {
-                        let Some(channel) = rows.get(index) else {
-                            return div().into_any_element();
-                        };
-                        div()
-                            .pb(row_gap)
-                            .child(this.row(channel, picking.then_some(&row_now), compact, cx))
-                            .into_any_element()
+                        let row =
+                            this.row(rows.get(index)?, picking.then_some(&row_now), compact, cx);
+                        Some(row.into_any_element())
                     })
                 },
             ))
@@ -932,9 +940,8 @@ pub struct NewMessageView {
     /// The people ticked for a group message, in the order picked.
     selected: Vec<UserProfile>,
     search: Entity<InputState>,
-    list: gpui_kit::ListState,
-    list_key: String,
-    handle: DialogHandle,
+    list: KeptList<String>,
+    pub(crate) handle: DialogHandle,
     focus_search: bool,
     _subscription: gpui_kit::Subscription,
 }
@@ -966,16 +973,11 @@ impl NewMessageView {
             profiles: Vec::new(),
             selected: Vec::new(),
             search,
-            list: gpui_kit::ListState::new(0, gpui_kit::ListAlignment::Top, gpui_kit::px(500.)),
-            list_key: String::new(),
+            list: kept_list(),
             handle: DialogHandle::new(false),
             focus_search: false,
             _subscription: subscription,
         }
-    }
-
-    pub fn handle(&self) -> &DialogHandle {
-        &self.handle
     }
 
     pub fn set_profiles(&mut self, profiles: Vec<UserProfile>, cx: &mut Context<Self>) {
@@ -1063,16 +1065,11 @@ impl NewMessageView {
     }
 
     fn toggle(&mut self, profile: UserProfile, cx: &mut Context<Self>) {
-        match self
-            .selected
-            .iter()
-            .position(|person| person.user_id == profile.user_id)
-        {
-            Some(index) => {
-                self.selected.remove(index);
-            }
-            None if !self.is_full() => self.selected.push(profile),
-            None => {}
+        if self.is_selected(&profile.user_id) {
+            self.selected
+                .retain(|person| person.user_id != profile.user_id);
+        } else if !self.is_full() {
+            self.selected.push(profile);
         }
         cx.notify();
     }
@@ -1117,7 +1114,6 @@ impl NewMessageView {
         cx: &mut Context<Self>,
     ) -> impl IntoElement + use<> {
         let theme = UiTheme::read(cx).clone();
-        let dot = crate::profile::presence_color(profile, &theme, &Palette::read(cx));
         let username = profile.username.clone();
         let chosen = profile.clone();
         let ticked = profile.clone();
@@ -1146,28 +1142,18 @@ impl NewMessageView {
                     ))
                     .on_change(cx.listener(move |this, _, _, cx| this.toggle(ticked.clone(), cx))),
             ))
-            .child(
-                div()
-                    .relative()
-                    .flex_shrink_0()
-                    .child(crate::avatars::small(
-                        id!("new-message.{username}.avatar"),
-                        &profile.display_name,
-                        &profile.user_id,
-                        cx,
-                    ))
-                    .child(
-                        div()
-                            .absolute()
-                            .bottom(gpui_kit::px(-1.))
-                            .right(gpui_kit::px(-1.))
-                            .size(gpui_kit::px(9.))
-                            .rounded_full()
-                            .bg(dot)
-                            .border_2()
-                            .border_color(theme.colors.popover),
-                    ),
-            )
+            .child(style::with_presence(
+                crate::avatars::small(
+                    id!("new-message.{username}.avatar"),
+                    &profile.display_name,
+                    &profile.user_id,
+                    cx,
+                ),
+                24.,
+                style::shown_presence(profile.presence, profile.tag),
+                theme.colors.popover,
+                cx,
+            ))
             .child(
                 v_flex()
                     .fill_w()
@@ -1213,13 +1199,11 @@ impl NewMessageView {
 impl Render for NewMessageView {
     fn render(&mut self, window: &mut Window, cx: &mut Context<Self>) -> impl IntoElement {
         let theme = UiTheme::read(cx).clone();
-        if std::mem::take(&mut self.focus_search) {
-            self.search.focus_soon(window, cx);
-        }
+        focus_once(&mut self.focus_search, &self.search, window, cx);
         let query = self.search.read(cx).value().trim().to_lowercase();
         let compact = window.viewport_size().width < scaled(&theme, 420. * theme.text_scale);
         let matched: std::rc::Rc<Vec<UserProfile>> = std::rc::Rc::new(self.matches(cx));
-        fit_list(&self.list, &mut self.list_key, query.clone(), matched.len());
+        let list = list_for(&self.list, query.clone(), matched.len());
         let count = self.selected.len();
         let note = if count == 0 {
             t!("new-message-description")
@@ -1240,23 +1224,15 @@ impl Render for NewMessageView {
             .child(Input::new(&self.search).aria_label(t!("directory-search-people")))
             .child(directory_virtual_list(
                 "new-message.list",
-                &self.list,
+                &list,
                 matched.is_empty(),
                 || t!("directory-nobody-matches", query = query.to_string()),
                 window,
                 &theme,
-                {
-                    let row_gap = theme.space(0.5);
-                    cx.processor(move |this, index: usize, _, cx| {
-                        let Some(profile) = matched.get(index) else {
-                            return div().into_any_element();
-                        };
-                        div()
-                            .pb(row_gap)
-                            .child(this.row(profile, compact, cx))
-                            .into_any_element()
-                    })
-                },
+                cx.processor(move |this, index: usize, _, cx| {
+                    let row = this.row(matched.get(index)?, compact, cx);
+                    Some(row.into_any_element())
+                }),
             ))
             .child(
                 style::row(&theme, 2.)
@@ -1275,26 +1251,6 @@ impl Render for NewMessageView {
                     }),
             )
     }
-}
-
-/// Mattermost's channel name rules: 2 to 64 lowercase letters, digits,
-/// dashes or underscores, derived from the display name.
-pub fn channel_handle(name: &str) -> String {
-    let mut handle = String::new();
-    for c in name.trim().chars() {
-        let c = c.to_ascii_lowercase();
-        if c.is_ascii_alphanumeric() || c == '_' {
-            handle.push(c);
-        } else if (c == ' ' || c == '-') && !handle.ends_with('-') && !handle.is_empty() {
-            handle.push('-');
-        }
-    }
-    while handle.contains("__") {
-        handle = handle.replace("__", "_");
-    }
-    let mut handle = handle.trim_matches(['-', '_']).to_owned();
-    handle.truncate(64);
-    handle.trim_end_matches(['-', '_']).to_owned()
 }
 
 /// What "New channel like this" (#1688) carries over that the dialog
@@ -1326,7 +1282,7 @@ pub struct CreateChannelView {
     private: bool,
     /// Which kinds the team's roles let the user make (#1282).
     rights: crate::teams::TeamRights,
-    handle: DialogHandle,
+    pub(crate) handle: DialogHandle,
     focus_name: bool,
     _subscriptions: Vec<gpui_kit::Subscription>,
 }
@@ -1335,7 +1291,9 @@ impl EventEmitter<DirectoryEvent> for CreateChannelView {}
 
 impl CreateChannelView {
     pub fn new(window: &mut Window, cx: &mut Context<Self>) -> Self {
-        let name = cx.new(|cx| InputState::new(window, cx).placeholder("e.g. design-reviews"));
+        let name = cx.new(|cx| {
+            InputState::new(window, cx).placeholder(t!("create-channel-name-placeholder"))
+        });
         let purpose = cx.new(|cx| {
             InputState::new(window, cx).placeholder(t!("create-channel-purpose-placeholder"))
         });
@@ -1358,10 +1316,6 @@ impl CreateChannelView {
             focus_name: false,
             _subscriptions: subscriptions,
         }
-    }
-
-    pub fn handle(&self) -> &DialogHandle {
-        &self.handle
     }
 
     /// Opens the dialog empty; `prefix` is the address up to the handle,
@@ -1418,7 +1372,7 @@ impl CreateChannelView {
         if self.editing_url {
             self.url.typed(cx)
         } else {
-            channel_handle(&self.name.read(cx).value())
+            matty_api::channel_handle(&self.name.read(cx).value())
         }
     }
 
@@ -1508,9 +1462,7 @@ impl CreateChannelView {
 impl Render for CreateChannelView {
     fn render(&mut self, window: &mut Window, cx: &mut Context<Self>) -> impl IntoElement {
         let theme = UiTheme::read(cx).clone();
-        if std::mem::take(&mut self.focus_name) {
-            self.name.focus_soon(window, cx);
-        }
+        focus_once(&mut self.focus_name, &self.name, window, cx);
         let address = self.address(&theme, cx);
         let can_create = self.can_create(cx);
         col(&theme, 4.)
@@ -1588,7 +1540,6 @@ impl Render for CreateChannelView {
     }
 }
 
-/// What the Add members dialog decided.
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub enum AddMembersEvent {
     /// Add these people (by user id) to the channel the dialog was opened for.
@@ -1632,7 +1583,6 @@ struct TeamInvite {
     channels: Vec<GuestChannel>,
     /// Inviting guests rather than members.
     as_guest: bool,
-    /// The channels ticked for the guests.
     guest_channels: Vec<SharedString>,
     /// A message for the guests' email, once "Set a custom message" is
     /// picked.
@@ -1661,7 +1611,7 @@ pub struct AddMembersView {
     loading: bool,
     selected: Vec<SharedString>,
     search: Entity<InputState>,
-    handle: DialogHandle,
+    pub(crate) handle: DialogHandle,
     focus_search: bool,
     /// Set while the dialog invites people to a team instead.
     team: Option<TeamInvite>,
@@ -1670,26 +1620,12 @@ pub struct AddMembersView {
     /// The channel's membership follows linked groups, so only their
     /// members can be added (#958).
     group_synced: bool,
-    list: gpui_kit::ListState,
-    list_key: (String, bool),
+    list: KeptList<(String, bool)>,
     _subscription: gpui_kit::Subscription,
     _emails_subscription: Option<gpui_kit::Subscription>,
 }
 
 impl EventEmitter<AddMembersEvent> for AddMembersView {}
-
-/// The addresses in a comma or space separated list that look like email
-/// addresses.
-fn email_list(text: &str) -> Vec<String> {
-    text.split(|c: char| c == ',' || c == ';' || c.is_whitespace())
-        .map(str::trim)
-        .filter(|part| {
-            part.split_once('@')
-                .is_some_and(|(user, host)| !user.is_empty() && host.contains('.'))
-        })
-        .map(str::to_owned)
-        .collect()
-}
 
 /// A pasted list of people such as `@ada, @grace bob` (#1862): the ids of
 /// the `profiles` it names, in the list's order, and the names nobody
@@ -1752,8 +1688,7 @@ impl AddMembersView {
             team: None,
             group_pending: None,
             group_synced: false,
-            list: gpui_kit::ListState::new(0, gpui_kit::ListAlignment::Top, gpui_kit::px(500.)),
-            list_key: (String::new(), false),
+            list: kept_list(),
             _subscription: subscription,
             _emails_subscription: None,
         }
@@ -1929,11 +1864,6 @@ impl AddMembersView {
             .unwrap_or_default()
     }
 
-    /// The dialog's open state, for the window's `dialog` wrapper.
-    pub fn handle(&self) -> &DialogHandle {
-        &self.handle
-    }
-
     /// Opens the dialog for `channel` with `profiles` to choose from:
     /// people not yet in it, or `None` while the server finds them.
     pub fn open(
@@ -1951,7 +1881,11 @@ impl AddMembersView {
         self.profiles = profiles.unwrap_or_default();
         self.selected.clear();
         self.group_pending = None;
-        self.search.set_text("", window, cx);
+        self.search.update(cx, |search, cx| {
+            search.set_value("", window, cx);
+            // Inviting guests searched for channels.
+            search.set_placeholder(t!("directory-search-people"), window, cx);
+        });
         self.handle.open(window, cx);
         self.focus_search = true;
         cx.notify();
@@ -2109,14 +2043,7 @@ impl AddMembersView {
                     .centered()
                     .child(muted_icon(LucideIcon::Users, 14., &theme)),
             )
-            .child(
-                div()
-                    .flex_shrink_0()
-                    .max_w(scaled(&theme, 180.))
-                    .truncate()
-                    .text(style::UI, theme.colors.foreground, &theme)
-                    .child(group.display_name.clone()),
-            )
+            .child(style::kept_name(group.display_name.clone(), 180., &theme))
             .child(one_line(format!("@{}", group.name)).muted(&theme))
             .child(div().flex_1())
             .child(div().flex_shrink_0().muted(&theme).child(if pending {
@@ -2293,9 +2220,7 @@ impl AddMembersView {
 impl Render for AddMembersView {
     fn render(&mut self, window: &mut Window, cx: &mut Context<Self>) -> impl IntoElement {
         let theme = UiTheme::read(cx).clone();
-        if std::mem::take(&mut self.focus_search) {
-            self.search.focus_soon(window, cx);
-        }
+        focus_once(&mut self.focus_search, &self.search, window, cx);
         let query = self.search.read(cx).value().trim().to_lowercase();
         // A channel's Add members offers the user groups too (#1069).
         let group_query = query.trim_start_matches('@');
@@ -2342,7 +2267,7 @@ impl Render for AddMembersView {
         }
         let entries = std::rc::Rc::new(entries);
         let key = (query.clone(), as_guest);
-        fit_list(&self.list, &mut self.list_key, key, entries.len());
+        let list = list_for(&self.list, key, entries.len());
         let emails = self.typed_emails(cx).len();
         let guest_channels = team.as_ref().map_or(0, |team| team.guest_channels.len());
         let count = if as_guest { 0 } else { self.selected.len() };
@@ -2394,12 +2319,8 @@ impl Render for AddMembersView {
                     .id("add-members.list")
                     .max_h(scaled(&theme, metrics::ROW_HEIGHT * 8.))
                     .child(
-                        div()
-                            .w_full()
-                            .py(theme.space(6.))
-                            .text_center()
-                            .text(style::UI, theme.colors.muted_foreground, &theme)
-                            .child(match (query.is_empty(), &team, self.group_synced) {
+                        style::empty_list(
+                            match (query.is_empty(), &team, self.group_synced) {
                                 _ if self.loading => t!("add-members-loading"),
                                 (true, ..) if as_guest => t!("invite-guest-no-channels"),
                                 (false, ..) if as_guest => {
@@ -2412,26 +2333,28 @@ impl Render for AddMembersView {
                                 (false, ..) => {
                                     t!("directory-nobody-matches", query = query.to_string())
                                 }
-                            })
-                            .when(
-                                !self.loading && !query.is_empty() && team.is_none(),
-                                |empty| {
-                                    empty.child(
-                                        div().flex().justify_center().child(
-                                            link_sm(
-                                                "add-members.invite-to-team",
-                                                t!("add-members-invite-to-team"),
-                                            )
-                                            .on_click(
-                                                cx.listener(|this, _, window, cx| {
-                                                    this.handle.close(window, cx);
-                                                    cx.emit(AddMembersEvent::InviteToTeamInstead);
-                                                }),
-                                            ),
+                            },
+                            &theme,
+                        )
+                        .when(
+                            !self.loading && !query.is_empty() && team.is_none(),
+                            |empty| {
+                                empty.child(
+                                    div().flex().justify_center().child(
+                                        link_sm(
+                                            "add-members.invite-to-team",
+                                            t!("add-members-invite-to-team"),
+                                        )
+                                        .on_click(
+                                            cx.listener(|this, _, window, cx| {
+                                                this.handle.close(window, cx);
+                                                cx.emit(AddMembersEvent::InviteToTeamInstead);
+                                            }),
                                         ),
-                                    )
-                                },
-                            ),
+                                    ),
+                                )
+                            },
+                        ),
                     )
             } else {
                 let row = cx.processor(move |this, index: usize, _, cx| {
@@ -2447,7 +2370,13 @@ impl Render for AddMembersView {
                         }
                     })
                 });
-                short_list("add-members.list", &self.list, &theme, row)
+                short_list(
+                    "add-members.list",
+                    &list,
+                    scaled(&theme, metrics::ROW_HEIGHT * 8.),
+                    theme.space(0.5),
+                    row,
+                )
             })
             .when_some(
                 team.as_ref().and_then(|team| team.emails.clone()),
@@ -2510,8 +2439,8 @@ impl Render for AddMembersView {
     }
 }
 
-// The tests sit at the end so the check for hard-coded strings reads the
-// whole file above them.
+pub use matty_model::invites::{InviteLink, email_list, invite_link};
+
 /// A team the user may join (#745).
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub struct JoinableTeam {
@@ -2547,60 +2476,6 @@ pub enum JoinTeamEvent {
     },
 }
 
-/// A team's URL name for `display_name`, as the web app makes it:
-/// lowercase letters, digits and dashes, starting with a letter, at most
-/// 64 characters.
-pub fn team_handle(display_name: &str) -> String {
-    let mut handle = String::new();
-    for c in display_name.trim().chars() {
-        let c = c.to_ascii_lowercase();
-        if c.is_ascii_lowercase() || (c.is_ascii_digit() && !handle.is_empty()) {
-            handle.push(c);
-        } else if !handle.is_empty() && !handle.ends_with('-') {
-            handle.push('-');
-        }
-    }
-    handle.truncate(64);
-    handle.trim_end_matches('-').to_owned()
-}
-
-/// What an invite link the user pasted names.
-#[derive(Clone, Debug, PartialEq, Eq)]
-pub enum InviteLink {
-    /// An invite for this server: its `id`.
-    Invite(String),
-    /// A link to another server, by host.
-    OtherServer(String),
-    /// Not an invite link.
-    Invalid,
-}
-
-/// Reads a pasted invite link, such as
-/// `https://chat.example.com/signup_user_complete/?id=…`, against the
-/// shown server's address. A bare invite id is taken as it is.
-pub fn invite_link(text: &str, server: &str) -> InviteLink {
-    let text = text.trim();
-    let bare = |id: &str| !id.is_empty() && id.chars().all(|c| c.is_ascii_alphanumeric());
-    if bare(text) {
-        return InviteLink::Invite(text.to_owned());
-    }
-    let Ok(link) = url::Url::parse(text) else {
-        return InviteLink::Invalid;
-    };
-    let id = link.query_pairs().find(|(key, _)| key == "id");
-    let Some((_, id)) = id.filter(|(_, id)| bare(id)) else {
-        return InviteLink::Invalid;
-    };
-    let host = link.host_str().unwrap_or_default();
-    let server = url::Url::parse(server).ok();
-    match server.as_ref().and_then(url::Url::host_str) {
-        Some(server) if !host.eq_ignore_ascii_case(server) => {
-            InviteLink::OtherServer(host.to_owned())
-        }
-        _ => InviteLink::Invite(id.into_owned()),
-    }
-}
-
 /// The Join a team dialog body (#745): the server's open teams with
 /// search and Join, then a field for an invite link. The window wraps it
 /// in `dialog`.
@@ -2608,15 +2483,15 @@ pub struct JoinTeamView {
     teams: JoinableTeams,
     server_name: SharedString,
     server_url: SharedString,
+    site_url: Option<SharedString>,
     search: Entity<InputState>,
     invite: Entity<InputState>,
     /// Why the pasted link cannot join, until it changes.
     invite_error: Option<SharedString>,
     /// A new team's name (#971).
     create: Entity<InputState>,
-    list: gpui_kit::ListState,
-    list_key: String,
-    handle: DialogHandle,
+    list: KeptList<String>,
+    pub(crate) handle: DialogHandle,
     focus_search: bool,
     _subscriptions: Vec<gpui_kit::Subscription>,
 }
@@ -2632,17 +2507,7 @@ impl JoinTeamView {
             cx.new(|cx| InputState::new(window, cx).placeholder(t!("teams-create-placeholder")));
         let subscriptions = vec![
             cx.subscribe(&search, |_, _, _: &InputEvent, cx| cx.notify()),
-            cx.subscribe_in(
-                &create,
-                window,
-                |this, _, event: &InputEvent, window, cx| {
-                    if matches!(event, InputEvent::PressEnter { .. }) {
-                        this.create_team(window, cx);
-                    } else {
-                        cx.notify();
-                    }
-                },
-            ),
+            save_on_enter(&create, Self::create_team, window, cx),
             cx.subscribe_in(
                 &invite,
                 window,
@@ -2659,21 +2524,16 @@ impl JoinTeamView {
             teams: JoinableTeams::Loading,
             server_name: SharedString::default(),
             server_url: SharedString::default(),
+            site_url: None,
             search,
             invite,
             invite_error: None,
             create,
-            list: gpui_kit::ListState::new(0, gpui_kit::ListAlignment::Top, gpui_kit::px(500.)),
-            list_key: String::new(),
+            list: kept_list(),
             handle: DialogHandle::new(false),
             focus_search: false,
             _subscriptions: subscriptions,
         }
-    }
-
-    /// The dialog's open state, for the window's `dialog` wrapper.
-    pub fn handle(&self) -> &DialogHandle {
-        &self.handle
     }
 
     pub fn teams(&self) -> &JoinableTeams {
@@ -2691,11 +2551,13 @@ impl JoinTeamView {
         &mut self,
         server_name: impl Into<SharedString>,
         server_url: impl Into<SharedString>,
+        site_url: Option<SharedString>,
         window: &mut Window,
         cx: &mut Context<Self>,
     ) {
         self.server_name = server_name.into();
         self.server_url = server_url.into();
+        self.site_url = site_url;
         self.teams = JoinableTeams::Loading;
         self.invite_error = None;
         self.search.set_text("", window, cx);
@@ -2715,7 +2577,7 @@ impl JoinTeamView {
     /// enough for the server.
     fn new_team(&self, cx: &App) -> Option<(SharedString, String)> {
         let display_name = self.create.read(cx).value().trim().to_owned();
-        let name = team_handle(&display_name);
+        let name = matty_model::teams::team_handle(&display_name);
         (name.len() >= 2).then(|| (display_name.into(), name))
     }
 
@@ -2732,7 +2594,8 @@ impl JoinTeamView {
         if text.trim().is_empty() {
             return;
         }
-        self.invite_error = Some(match invite_link(&text, &self.server_url) {
+        let site_url = self.site_url.as_deref();
+        self.invite_error = Some(match invite_link(&text, &self.server_url, site_url) {
             InviteLink::Invite(id) => {
                 self.handle.close(window, cx);
                 return cx.emit(JoinTeamEvent::Invite(id.into()));
@@ -2832,10 +2695,7 @@ impl JoinTeamView {
                     })),
             )
             .child(
-                Button::new(id!("join-team.{id}.join"))
-                    .variant(ButtonVariant::Default)
-                    .size(ButtonSize::Sm)
-                    .label(t!("teams-join-button"))
+                primary_sm(id!("join-team.{id}.join"), t!("teams-join-button"))
                     .aria_label(t!("teams-join-team", team = team.name.to_string()))
                     .w(theme.space(16.))
                     .on_click(cx.listener(move |this, _, window, cx| {
@@ -2889,7 +2749,7 @@ impl Render for JoinTeamView {
                 JoinableTeams::Loaded(_) => t!("teams-join-no-match", query = query.clone()),
             })
         });
-        fit_list(&self.list, &mut self.list_key, query, shown_teams.len());
+        let list = list_for(&self.list, query, shown_teams.len());
         // Focus goes to a field that draws: the search only shows with
         // teams to search, so with none it is the invite link. Focusing the
         // hidden search left focus outside the dialog, where neither Escape
@@ -2930,7 +2790,13 @@ impl Render for JoinTeamView {
                     let team = shown_teams.get(index)?;
                     Some(this.row(team, cx).into_any_element())
                 });
-                short_list("join-team.list", &self.list, &theme, row)
+                short_list(
+                    "join-team.list",
+                    &list,
+                    scaled(&theme, metrics::ROW_HEIGHT * 8.),
+                    theme.space(0.5),
+                    row,
+                )
             })
             .child(
                 Self::section(
@@ -3043,24 +2909,7 @@ mod tests {
         assert_eq!(BrowseKind::of_id(BrowseKind::Stale.id()), BrowseKind::Stale);
     }
 
-    #[test]
-    fn email_invites_take_only_addresses() {
-        assert_eq!(
-            super::email_list("ada@example.com, sam@example.org;bad, @x.y lena@host"),
-            ["ada@example.com", "sam@example.org"]
-        );
-    }
-
-    use super::channel_handle;
-    use crate::t;
-
-    #[test]
-    fn team_urls_start_with_a_letter() {
-        use super::team_handle;
-        assert_eq!(team_handle("Design Guild"), "design-guild");
-        assert_eq!(team_handle("  2026 Offsite!  "), "offsite");
-        assert_eq!(team_handle("R&D_team"), "r-d-team");
-    }
+    use matty_api::channel_handle;
 
     #[test]
     fn handles_follow_mattermost_rules() {
@@ -3074,6 +2923,7 @@ mod tests {
 
     #[test]
     fn the_add_button_counts_who_it_adds() {
+        use crate::t;
         assert_eq!(t!("add-members-add", count = 0), "Add");
         assert_eq!(t!("add-members-add", count = 1), "Add 1 person");
         assert_eq!(t!("add-members-add", count = 3), "Add 3 people");
@@ -3081,32 +2931,90 @@ mod tests {
     }
 
     #[test]
-    fn invite_links_name_their_invite_on_this_server() {
-        use super::{InviteLink, invite_link};
-        let server = "https://chat.example.com";
-        assert_eq!(
-            invite_link(
-                "https://chat.example.com/signup_user_complete/?id=abc123XYZ",
-                server
-            ),
-            InviteLink::Invite("abc123XYZ".into())
-        );
-        assert_eq!(
-            invite_link("  abc123  ", server),
-            InviteLink::Invite("abc123".into()),
-            "a bare invite id works too"
-        );
-        assert_eq!(
-            invite_link(
-                "https://other.example.org/signup_user_complete/?id=abc",
-                server
-            ),
-            InviteLink::OtherServer("other.example.org".into())
-        );
-        assert_eq!(
-            invite_link("https://chat.example.com/town-square", server),
-            InviteLink::Invalid
-        );
-        assert_eq!(invite_link("not a link", server), InviteLink::Invalid);
+    fn a_person_is_found_with_or_without_the_at_sign() {
+        let ada = crate::profile::UserProfile {
+            username: "ada".into(),
+            display_name: "Ada Lovelace".into(),
+            ..Default::default()
+        };
+        assert!(super::finds_person("ada", &ada));
+        assert!(super::finds_person("@ada", &ada));
+        assert!(!super::finds_person("@grace", &ada));
+    }
+
+    fn browse(
+        channels: Vec<super::DirectoryChannel>,
+        cx: &mut gpui_kit::TestAppContext,
+    ) -> (
+        gpui_kit::Entity<super::BrowseView>,
+        &mut gpui_kit::VisualTestContext,
+    ) {
+        cx.update(crate::init_for_tests);
+        let (view, cx) =
+            cx.add_window_view(|window, cx| super::BrowseView::new("Team", window, cx));
+        view.update(cx, |view, cx| view.set_channels(channels, cx));
+        (view, cx)
+    }
+
+    fn unopened(id: &'static str) -> super::DirectoryChannel {
+        super::DirectoryChannel {
+            id: id.into(),
+            name: id.into(),
+            handle: id.into(),
+            joined: true,
+            last_viewed_at: Some(1),
+            ..Default::default()
+        }
+    }
+
+    /// What is ticked stays ticked when the list refreshes under a search
+    /// that hides it.
+    #[gpui_kit::test]
+    fn a_refresh_keeps_the_ticks_a_search_hides(cx: &mut gpui_kit::TestAppContext) {
+        use crate::fields::TextEntity as _;
+        let channels = || vec![unopened("art"), unopened("books")];
+        let (view, cx) = browse(channels(), cx);
+        view.update_in(cx, |view, window, cx| {
+            view.tick("art".into(), true, cx);
+            view.search.set_text("books", window, cx);
+            view.set_channels(channels(), cx);
+            assert!(view.ticked_shown(cx).is_empty());
+            view.search.set_text("", window, cx);
+            assert_eq!(view.ticked_shown(cx), ["art"]);
+            // One that is gone is not kept.
+            view.set_channels(vec![unopened("books")], cx);
+            assert!(view.ticked.is_empty());
+        });
+    }
+
+    #[gpui_kit::test]
+    fn join_and_view_act_once(cx: &mut gpui_kit::TestAppContext) {
+        use gpui_kit::test::TestQueryExt as _;
+        let new = super::DirectoryChannel {
+            joined: false,
+            ..unopened("art")
+        };
+        let (view, cx) = browse(vec![new], cx);
+        let asked = std::rc::Rc::new(std::cell::RefCell::new(0));
+        cx.update(|_, cx| {
+            let asked = asked.clone();
+            cx.subscribe(&view, move |_, _: &super::DirectoryEvent, _| {
+                *asked.borrow_mut() += 1;
+            })
+            .detach();
+        });
+        cx.run_until_parked();
+        cx.update(|window, cx| window.draw(cx).clear(cx));
+        let button = cx.update(|window, _| {
+            window
+                .elements()
+                .into_iter()
+                .find(|control| control.label() == Some("Join"))
+                .expect("a Join button")
+                .bounds()
+        });
+        cx.simulate_click(button.center(), Default::default());
+        cx.run_until_parked();
+        assert_eq!(*asked.borrow(), 1);
     }
 }

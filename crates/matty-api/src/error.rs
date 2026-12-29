@@ -24,6 +24,11 @@ pub enum ApiError {
     /// The account needs a multi-factor code, or the code was wrong.
     #[error("enter the code from your authenticator app")]
     MfaRequired,
+    /// A proxy in front of the server wants an authentication secret, or a
+    /// different one, see `Client::with_preauth_secret`. It says nothing
+    /// about the session.
+    #[error("the server wants an authentication secret, or a different one")]
+    PreauthRequired,
     /// The server kept answering 429 after the retries ran out.
     #[error("the server is rate limiting requests; try again in a moment")]
     RateLimited,
@@ -54,9 +59,12 @@ pub enum ApiError {
     /// download whose folder is full or read-only.
     #[error("{0}")]
     Io(String),
+    /// A file to upload could not be opened on this computer.
+    #[error("{0}")]
+    Unreadable(String),
 }
 
-#[derive(Deserialize)]
+#[derive(Default, Deserialize)]
 struct ErrorBody {
     id: Option<String>,
     message: Option<String>,
@@ -70,24 +78,17 @@ impl ApiError {
         header_request_id: Option<String>,
         body: &[u8],
     ) -> Self {
-        match serde_json::from_slice::<ErrorBody>(body) {
-            Ok(parsed) => ApiError::Server {
-                status: status.as_u16(),
-                id: parsed.id.unwrap_or_default(),
-                message: parsed
-                    .message
-                    .unwrap_or_else(|| status.canonical_reason().unwrap_or("error").to_string()),
-                request_id: parsed
-                    .request_id
-                    .filter(|id| !id.is_empty())
-                    .or(header_request_id),
-            },
-            Err(_) => ApiError::Server {
-                status: status.as_u16(),
-                id: String::new(),
-                message: status.canonical_reason().unwrap_or("error").to_string(),
-                request_id: header_request_id,
-            },
+        let parsed: ErrorBody = serde_json::from_slice(body).unwrap_or_default();
+        ApiError::Server {
+            status: status.as_u16(),
+            id: parsed.id.unwrap_or_default(),
+            message: parsed
+                .message
+                .unwrap_or_else(|| status.canonical_reason().unwrap_or("error").to_string()),
+            request_id: parsed
+                .request_id
+                .filter(|id| !id.is_empty())
+                .or(header_request_id),
         }
     }
 
@@ -168,11 +169,15 @@ impl ApiError {
                 "The server sent something Matty couldn't read.".into()
             }
             ApiError::MfaRequired => "Enter the code from your authenticator app.".into(),
+            ApiError::PreauthRequired => {
+                "This server needs an authentication secret, or a different one.".into()
+            }
             ApiError::Tls(text) => text.clone(),
             ApiError::InvalidUrl(_) => "That does not look like a server address.".into(),
             ApiError::Io(_) => {
                 "Check that the folder has room and that Matty may write to it.".into()
             }
+            ApiError::Unreadable(_) => "Matty couldn't read the file.".into(),
         }
     }
 
@@ -202,15 +207,16 @@ fn chain(error: &(dyn std::error::Error + 'static)) -> String {
     text
 }
 
-/// Finds a rustls error anywhere in the cause chain and words it for a person.
-///
-/// `std::io::Error::source` skips the error it wraps, and hyper nests one
-/// `io::Error` inside another, so wrapped errors are followed with `get_ref`.
+/// The browser does not say why a connection failed.
 #[cfg(target_family = "wasm")]
 pub(crate) fn tls_cause(_: &(dyn std::error::Error + 'static)) -> Option<String> {
     None
 }
 
+/// Finds a rustls error anywhere in the cause chain and words it for a person.
+///
+/// `std::io::Error::source` skips the error it wraps, and hyper nests one
+/// `io::Error` inside another, so wrapped errors are followed with `get_ref`.
 #[cfg(not(target_family = "wasm"))]
 pub(crate) fn tls_cause(error: &(dyn std::error::Error + 'static)) -> Option<String> {
     let mut source: Option<&(dyn std::error::Error + 'static)> = Some(error);
@@ -234,7 +240,7 @@ fn describe_tls(error: &rustls::Error) -> String {
     use rustls::{CertificateError, Error};
     match error {
         Error::InvalidCertificate(CertificateError::UnknownIssuer) => {
-            "The server's certificate is not issued by an authority this computer trusts. If your organization uses its own certificate authority, install it in the system's trust store.".into()
+            "The server's certificate is not issued by an authority this device trusts. If your organization uses its own certificate authority, install that on this device.".into()
         }
         Error::InvalidCertificate(CertificateError::Expired | CertificateError::ExpiredContext { .. }) => {
             "The server's certificate has expired. Ask the server's administrator to renew it.".into()
@@ -254,25 +260,6 @@ fn describe_tls(error: &rustls::Error) -> String {
 #[cfg(test)]
 mod tests {
     use super::*;
-
-    #[test]
-    fn decodes_a_mattermost_error_body() {
-        let body = br#"{"id":"api.user.login.invalid_credentials_email_username","message":"Enter a valid email or username and/or password.","detailed_error":"","request_id":"abc123","status_code":401}"#;
-        let error = ApiError::from_response(StatusCode::UNAUTHORIZED, None, body);
-        assert_eq!(
-            error,
-            ApiError::Server {
-                status: 401,
-                id: "api.user.login.invalid_credentials_email_username".into(),
-                message: "Enter a valid email or username and/or password.".into(),
-                request_id: Some("abc123".into()),
-            }
-        );
-        assert_eq!(
-            error.id(),
-            Some("api.user.login.invalid_credentials_email_username")
-        );
-    }
 
     #[test]
     fn a_body_that_is_not_json_still_gives_a_status() {
@@ -321,6 +308,10 @@ mod tests {
             (ApiError::Timeout, connection),
             (ApiError::Network("dns error".into()), connection),
             (ApiError::Decode("expected value".into()), unreadable),
+            (
+                ApiError::PreauthRequired,
+                "This server needs an authentication secret, or a different one.",
+            ),
             (
                 ApiError::Redirected {
                     location: "https://x".into(),

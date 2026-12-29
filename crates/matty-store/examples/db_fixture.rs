@@ -19,8 +19,8 @@ fn main() -> Result<(), Box<dyn std::error::Error>> {
         Some(version) => version.parse()?,
         None => LATEST_VERSION,
     };
-    if !(1..=LATEST_VERSION).contains(&version) {
-        return Err(format!("version must be 1 to {LATEST_VERSION}").into());
+    if !(8..=LATEST_VERSION).contains(&version) {
+        return Err(format!("version must be 8 to {LATEST_VERSION}").into());
     }
     let path = args.next().map(PathBuf::from).unwrap_or_else(|| {
         PathBuf::from(env!("CARGO_MANIFEST_DIR"))
@@ -32,7 +32,7 @@ fn main() -> Result<(), Box<dyn std::error::Error>> {
     }
     let mut store = Store::open_at_version(&path, version)?;
     let tx = store.conn_mut().transaction()?;
-    fill(&tx, version)?;
+    fill(&tx)?;
     tx.commit()?;
     // One self-contained, compact file.
     store
@@ -44,7 +44,7 @@ fn main() -> Result<(), Box<dyn std::error::Error>> {
 }
 
 /// The same small account at every version: what the upgrade test expects.
-fn fill(conn: &rusqlite::Connection, version: i64) -> Result<(), Box<dyn std::error::Error>> {
+fn fill(conn: &rusqlite::Connection) -> Result<(), Box<dyn std::error::Error>> {
     sidebar::upsert_teams(
         conn,
         &[Team {
@@ -186,33 +186,25 @@ fn fill(conn: &rusqlite::Connection, version: i64) -> Result<(), Box<dyn std::er
     )?;
     posts::set_cursor(conn, &posts::channel_since_key("town"), "50")?;
 
-    if version >= 4 {
-        conn.execute(
-            "UPDATE outbox SET local_files = '[\"/home/me/notes.txt\"]'
+    conn.execute(
+        "UPDATE outbox SET local_files = '[\"/home/me/notes.txt\"]'
              WHERE pending_post_id = 'pending1'",
-            [],
-        )?;
-    }
-    if version >= 5 {
-        conn.execute(
+        [],
+    )?;
+    conn.execute(
             "INSERT INTO channel_bookmarks (id, channel_id, sort_order, create_at, data)
              VALUES ('bm1', 'town', 0, 80, '{\"id\":\"bm1\",\"channel_id\":\"town\",\"display_name\":\"Docs\",\"type\":\"link\",\"link_url\":\"https://example.com\"}')",
             [],
         )?;
-    }
-    if version >= 6 {
-        conn.execute(
+    conn.execute(
             "UPDATE outbox SET priority = '{\"priority\":\"urgent\",\"requested_ack\":true,\"persistent_notifications\":false}'
              WHERE pending_post_id = 'pending1'",
             [],
         )?;
-    }
-    if version >= 2 {
-        conn.execute(
-            "INSERT INTO media (key, path, size, content_type, accessed_at)
+    conn.execute(
+        "INSERT INTO media (key, path, size, content_type, accessed_at)
              VALUES ('avatar/alice/1', 'avatar/x', 10, 'image/png', 1)",
-            [],
-        )?;
-    }
+        [],
+    )?;
     Ok(())
 }

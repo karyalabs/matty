@@ -1,36 +1,18 @@
 #!/usr/bin/env python3
 """Generate the benchmark corpus as a Mattermost bulk-import archive.
 
-    bench/corpus.py                    # full size, about 300,000 posts
+    bench/corpus.py                    # full size, about 490,000 posts
     bench/corpus.py --scale 0.05       # a quick one for trying the tools
     bench/corpus.py --out /tmp/corpus  # somewhere else
 
 The corpus is deterministic: the same --seed and --scale always give the same
-archive, so two benchmark runs months apart look at the same data. It writes
+content, so two benchmark runs months apart look at the same data. Only the
+dates differ: they count back from the day it is made. It writes
 `<out>/corpus.zip` (import.jsonl plus a data/ folder of images) and
-`<out>/manifest.json`, which names the channels and posts the benchmark
-scenarios open. `bench/server import` loads the archive.
+`<out>/manifest.json`, which describes it. `bench/server import` loads the
+archive.
 
-What is in it (at --scale 1):
-
-- Team `bench` with 500 users, plus teams `ops` and `labs` so the team
-  switcher has something in it. The benchmark signs in as `bench`
-  (password `Password1!`), who is in every channel listed here.
-- `firehose`: 100,000 posts over two years, the huge-history channel.
-  Mixed lengths, Markdown, code, mentions, emoji and threads.
-- `megathread`: a few ordinary threads and, last, one root with 3,000
-  replies, the large-thread scenario.
-- `emoji-storm`: 6,000 posts made mostly of emoji, each carrying 3 to 14
-  reactions, half of them custom emoji.
-- `gallery`: 2,500 posts with one to four JPEG images each, from a pool of
-  320 distinct images between 640x400 and 4000x2500.
-- `markdown-zoo`: 4,000 posts of tables, long code blocks, lists, quotes,
-  headings and math.
-- `long-reads`: 1,200 posts of 2,000 to 8,000 characters.
-- 70 public and 15 private channels with 300 to 3,000 posts each, and 40
-  quiet channels, so the sidebar is about 135 channels long.
-- 60 direct and 10 group conversations, 100 to 1,500 posts each.
-- 120 custom emoji.
+What is in it: "The corpus" in bench/README.md.
 
 Needs ffmpeg (for the images); otherwise only the Python standard library.
 """
@@ -163,9 +145,6 @@ class Gen:
         self.r = random.Random(seed)
         self.users = users
         self.channels = channels
-
-    def pick(self, seq):
-        return self.r.choice(seq)
 
     def sentence(self) -> str:
         r = self.r
@@ -428,18 +407,20 @@ def build(out: Path, scale: float, seed: int, image_count: int | None) -> None:
                     out.append({"user": u, "emoji_name": emo, "create_at": base + r.randint(1000, DAY)})
         return out
 
+    def times(start: int, end: int, n: int) -> list[int]:
+        """n different times from start to end, in order."""
+        return sorted(r.sample(range(start, max(end, start + n)), n))
+
     for name, _, _, count, kind in channels:
         if count == 0:
             manifest["channels"][name] = 0
             continue
         span = DAY * (730 if count > 20_000 else r.randint(30, 400))
-        start = now - span
-        step = span // (count + 1)
+        # The megathread's 3,000 replies need time after its last post.
+        end = now - 14 * DAY if kind == "megathread" else now
         authors = [u for u in members[name] if u != ADMIN_USER] or people
         posted = 0
-        t = start
-        for i in range(count):
-            t += max(1, int(step * r.uniform(0.2, 1.8)))
+        for i, t in enumerate(times(now - span, end, count)):
             post = {"team": TEAM, "channel": name, "user": r.choice(authors), "create_at": t}
             if kind == "emoji":
                 if r.random() < 0.35:
@@ -469,21 +450,16 @@ def build(out: Path, scale: float, seed: int, image_count: int | None) -> None:
                 post["message"] = ("**The megathread.** Everything about the benchmark goes here. "
                                    + gen.sentence())
                 n = scaled(3_000, max(scale, 0.1), 100)
-                rt = t
-                for _ in range(n):
-                    rt += r.randint(5_000, 600_000)
+                for rt in times(t + 1, now, n):
                     reply = {"user": r.choice(authors), "message": gen.message(custom), "create_at": rt}
                     if r.random() < 0.15:
                         reply["reactions"] = reactions(rt, 1, 4)
                     if r.random() < 0.01:
                         reply["attachments"] = [{"path": r.choice(images)}]
                     replies.append(reply)
-                manifest["megathread_replies"] = n
-                manifest["megathread_root_message"] = post["message"]
             elif kind in ("mixed", "megathread") and r.random() < (0.9 if kind == "megathread" else 0.08):
-                rt = t
-                for _ in range(r.choice([1, 1, 2, 3, 5, 8, 15, 40]) if kind == "mixed" else r.randint(5, 60)):
-                    rt += r.randint(10_000, 3_600_000)
+                n = r.choice([1, 1, 2, 3, 5, 8, 15, 40]) if kind == "mixed" else r.randint(5, 60)
+                for rt in times(t + 1, min(t + n * 1_800_000, now), n):
                     replies.append({"user": r.choice(authors), "message": gen.message(custom), "create_at": rt})
             if replies:
                 post["replies"] = replies
@@ -509,21 +485,17 @@ def build(out: Path, scale: float, seed: int, image_count: int | None) -> None:
     for group in gms:
         emit({"type": "direct_channel", "direct_channel": {"members": [BENCH_USER, *group]}})
     for members_ in [[BENCH_USER, o] for o in dms] + [[BENCH_USER, *g] for g in gms]:
-        t = now - DAY * r.randint(20, 300)
+        start = now - DAY * r.randint(20, 300)
         n = scaled(r.randint(100, 1500), scale, 10)
-        for _ in range(n):
-            t += r.randint(30_000, 8 * 3_600_000)
+        for t in times(start, now, n):
             post = {"channel_members": members_, "user": r.choice(members_),
-                    "message": gen.message(custom), "create_at": min(t, now)}
+                    "message": gen.message(custom), "create_at": t}
             if r.random() < 0.1:
                 post["reactions"] = reactions(t, 1, 3)
             emit({"type": "direct_post", "direct_post": post})
         total += n
-    manifest["dms"] = len(dms)
-    manifest["gms"] = len(gms)
     manifest["posts"] = total
     manifest["users"] = len(usernames)
-    manifest["custom_emoji"] = n_emoji
     manifest["images"] = len(images)
 
     stage = out / "stage"

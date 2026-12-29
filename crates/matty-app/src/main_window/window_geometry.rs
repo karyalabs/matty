@@ -9,7 +9,7 @@ use windows::Win32::{
     UI::WindowsAndMessaging::{GetClientRect, GetWindowRect, IsIconic},
 };
 
-pub(super) fn bounds_to_save(window: &Window, maximized: bool) -> Option<Bounds<Pixels>> {
+pub(crate) fn bounds_to_save(window: &Window, maximized: bool) -> Option<Bounds<Pixels>> {
     let normal = || Some(window.window_bounds().get_bounds());
     let Ok(handle) = HasWindowHandle::window_handle(window) else {
         return normal();

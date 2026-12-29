@@ -1,0 +1,7 @@
+<?xml version="1.0" encoding="utf-8"?>
+<resources>
+    <color name="splash">#FF121315</color>
+    <color name="mark_first">#FF5C76FF</color>
+    <color name="mark_second">#FFFF5C86</color>
+    <color name="mark_both">#FFFF96FF</color>
+</resources>

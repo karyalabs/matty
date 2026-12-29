@@ -210,10 +210,9 @@ mod tests {
     fn a_closed_windows_menu_leaves_no_target(cx: &mut gpui_kit::TestAppContext) {
         cx.update(crate::ui::theme::init);
         for _ in 0..3 {
-            let window = cx.add_window(|_, cx| Rows {
+            let (_, cx) = cx.add_window_view(|_, cx| Rows {
                 menu: cx.new(|cx| MenuState::new([], cx).compact().consume_dismissing_press()),
             });
-            let cx = &mut VisualTestContext::from_window(window.into(), cx);
             cx.update(|window, cx| window.draw(cx).clear(cx));
             let at = point(px(20.), px(20.));
             cx.simulate_mouse_move(at, None, Default::default());

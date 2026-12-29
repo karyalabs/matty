@@ -46,28 +46,15 @@ impl<T> MaybeSend for T {}
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub struct Elapsed;
 
-/// Spawns `future` on the current runtime. On the desktop it may run on any
+/// Spawns a future on the current runtime. On the desktop it may run on any
 /// thread; on the web it runs on the page's event loop, inside [`run_local`],
 /// because browser fetch futures are not `Send`.
 #[cfg(not(target_family = "wasm"))]
-pub fn spawn<F>(future: F) -> tokio::task::JoinHandle<F::Output>
-where
-    F: Future + Send + 'static,
-    F::Output: Send + 'static,
-{
-    tokio::spawn(future)
-}
-
-/// Spawns `future` on the page's event loop. Must be called from a task
+pub use tokio::spawn;
+/// Spawns a future on the page's event loop. Must be called from a task
 /// that [`run_local`] runs.
 #[cfg(target_family = "wasm")]
-pub fn spawn<F>(future: F) -> tokio::task::JoinHandle<F::Output>
-where
-    F: Future + 'static,
-    F::Output: 'static,
-{
-    tokio::task::spawn_local(future)
-}
+pub use tokio::task::spawn_local as spawn;
 
 /// Runs `future` to completion on the browser's event loop, with a tokio
 /// task set around it so [`spawn`] works inside. Returns at once.

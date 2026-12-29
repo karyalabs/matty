@@ -3,8 +3,6 @@
 //! over the composer. It goes when the time is up, when it is used, and
 //! when the user moves on: another edit, a message sent, another channel.
 
-use std::cell::RefCell;
-use std::rc::Rc;
 use std::time::Duration;
 
 use gpui_kit::base::TestSupportExt as _;
@@ -18,11 +16,11 @@ pub const SHOWN_FOR: Duration = Duration::from_secs(10);
 
 /// Puts the message back as the server had it before the edit; it runs
 /// once.
-type Restore = Rc<RefCell<Option<Box<dyn FnOnce(&mut App)>>>>;
+type Restore = Box<dyn FnOnce(&mut App)>;
 
 /// The edit Undo is offered for: its post, and which offer it is, so an
 /// old offer's timer leaves a newer one alone.
-#[derive(Clone, Default)]
+#[derive(Default)]
 pub struct EditUndo {
     offer: Option<(SharedString, u64, Restore)>,
     serial: u64,
@@ -33,12 +31,10 @@ impl Global for EditUndo {}
 /// Offers Undo beside `post` for [`SHOWN_FOR`], in place of any earlier
 /// offer; `restore` puts the old text back.
 pub fn offer(post: SharedString, restore: impl FnOnce(&mut App) + 'static, cx: &mut App) {
-    let mut undo = cx.try_global::<EditUndo>().cloned().unwrap_or_default();
+    let undo = cx.default_global::<EditUndo>();
     undo.serial += 1;
     let serial = undo.serial;
-    let restore: Restore = Rc::new(RefCell::new(Some(Box::new(restore))));
-    undo.offer = Some((post, serial, restore));
-    cx.set_global(undo);
+    undo.offer = Some((post, serial, Box::new(restore)));
     cx.spawn(async move |cx| {
         cx.background_executor().timer(SHOWN_FOR).await;
         cx.update(|cx| {
@@ -71,12 +67,7 @@ pub fn undo(post: &str, cx: &mut App) {
     if !offered(post, cx) {
         return;
     }
-    let restore = cx
-        .try_global::<EditUndo>()
-        .and_then(|undo| undo.offer.as_ref())
-        .and_then(|(_, _, restore)| restore.borrow_mut().take());
-    dismiss(cx);
-    if let Some(restore) = restore {
+    if let Some((_, _, restore)) = cx.default_global::<EditUndo>().offer.take() {
         restore(cx);
     }
 }
@@ -131,17 +122,15 @@ pub fn may_restore(current: Option<&Revision>, before: &Revision, saved: &Revisi
 
 /// Takes the offer away: the user moved on.
 pub fn dismiss(cx: &mut App) {
-    let Some(mut undo) = cx.try_global::<EditUndo>().cloned() else {
-        return;
-    };
-    if undo.offer.take().is_some() {
-        cx.set_global(undo);
+    if offered_post(cx).is_some() {
+        cx.default_global::<EditUndo>().offer = None;
     }
 }
 
 #[cfg(test)]
 mod tests {
     use super::*;
+    use std::rc::Rc;
 
     #[gpui_kit::test]
     fn undo_runs_once_and_only_for_the_offered_post(cx: &mut gpui_kit::TestAppContext) {

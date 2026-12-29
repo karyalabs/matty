@@ -10,7 +10,7 @@ use gpui_kit::{
 };
 
 use super::{Post, PostKind, PostStatus, editable_now};
-use crate::style::{self, TypeStyleExt as _, actions_row, col, outline, primary};
+use crate::style::{self, TypeStyleExt as _, actions_row, cancel, col, primary};
 use crate::surface::PostHost;
 use crate::t;
 use crate::ui::{
@@ -290,15 +290,11 @@ pub(crate) fn dialog<H: PostHost>(
         .child(
             actions_row(&theme)
                 .type_style(style::UI, &theme)
-                .child(
-                    outline("tick-tasks.cancel", t!("chan-cancel")).on_click(cx.listener(
-                        |this, _, window, cx| {
-                            let ticks = &mut this.ticks;
-                            ticks.ticking = None;
-                            ticks.dialog.close(window, cx);
-                        },
-                    )),
-                )
+                .child(cancel(
+                    "tick-tasks.cancel",
+                    t!("chan-cancel"),
+                    &ticks.dialog,
+                ))
                 .child(
                     primary("tick-tasks.save", t!("chan-tick-tasks-save"))
                         .on_click(cx.listener(|this, _, window, cx| save(this, window, cx))),

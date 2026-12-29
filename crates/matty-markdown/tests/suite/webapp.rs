@@ -4,7 +4,7 @@
 //! reason in `docs/markdown-deviations.md`; a listed case that starts to
 //! match fails too, so the list stays true.
 
-use std::collections::BTreeMap;
+use std::collections::BTreeSet;
 
 use matty_markdown::{parse_with, to_html};
 use serde::Deserialize;
@@ -35,15 +35,13 @@ fn flat(html: &str) -> String {
     out.trim().to_owned()
 }
 
-/// The ids listed in the deviations doc, with their reasons.
-fn deviations() -> BTreeMap<String, String> {
+/// The ids listed in the deviations doc.
+fn deviations() -> BTreeSet<String> {
     let doc = include_str!("../../../../docs/markdown-deviations.md");
     doc.lines()
         .filter_map(|line| {
-            let rest = line.strip_prefix("| `")?;
-            let (id, rest) = rest.split_once('`')?;
-            let reason = rest.trim_start_matches(" |").trim_end_matches('|').trim();
-            Some((id.to_owned(), reason.to_owned()))
+            let (id, _) = line.strip_prefix("| `")?.split_once('`')?;
+            Some(id.to_owned())
         })
         .collect()
 }
@@ -60,7 +58,7 @@ fn webapp_cases_match_or_are_listed_deviations() {
         let known = |name: &str| case.emoji.iter().any(|e| e == name);
         let got = flat(&to_html(&parse_with(&case.input, &known)));
         let expected = flat(&case.expected);
-        match (got == expected, listed.contains_key(&case.id)) {
+        match (got == expected, listed.contains(&case.id)) {
             (false, false) => unlisted.push(format!(
                 "{}\n  input:    {:?}\n  expected: {expected}\n  got:      {got}",
                 case.id, case.input
@@ -70,7 +68,7 @@ fn webapp_cases_match_or_are_listed_deviations() {
         }
     }
     let ids: Vec<&String> = fixtures.cases.iter().map(|c| &c.id).collect();
-    let unknown: Vec<&String> = listed.keys().filter(|id| !ids.contains(id)).collect();
+    let unknown: Vec<&String> = listed.iter().filter(|id| !ids.contains(id)).collect();
     assert!(
         unlisted.is_empty() && stale.is_empty() && unknown.is_empty(),
         "{} cases differ and are not in docs/markdown-deviations.md:\n{}\n\n\

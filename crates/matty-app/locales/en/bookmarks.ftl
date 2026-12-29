@@ -17,6 +17,7 @@ bookmark-emoji = Emoji
 bookmark-emoji-file-hint = Shown instead of the file's icon. Optional.
 bookmark-emoji-link-hint = Shown instead of the link's icon. Optional.
 bookmark-file-hint = The file uploads to the channel, and everyone in it sees the bookmark in the bar under the header.
+bookmark-file-unreadable = Couldn't read { $name }, so no bookmark was added.
 bookmark-hint = Everyone in the channel sees it in the bar under the header.
 bookmark-cancel = Cancel
 bookmark-save = Save

@@ -3,78 +3,21 @@
 //! and shows where it really goes, as Outlook and Slack do. A link whose
 //! text is words, or names the same site, opens as before.
 
-use gpui_kit::{App, Context, SharedString, WeakEntity, Window};
+use gpui_kit::{App, Context, SharedString, Window};
+
+pub use matty_model::links::Mismatch;
 
 use crate::confirm::Confirm;
 use crate::t;
 use crate::ui::dialog::DialogHandle;
 
-/// The site a link's text names and the one it goes to, when they differ.
-#[derive(Clone, Debug, PartialEq, Eq)]
-pub struct Mismatch {
-    pub shown: String,
-    pub real: String,
-}
-
 /// Whether the link to `url` in the Markdown `body` shows another site
 /// in its text.
 pub fn mismatch(body: &str, url: &str) -> Option<Mismatch> {
-    let real = web_host(url)?;
     matty_markdown::link_labels(&matty_markdown::parse(body))
         .into_iter()
         .filter(|(link, _)| link == url)
-        .find_map(|(_, label)| {
-            let shown = label_host(&label)?;
-            (!same_site(&shown, &real)).then(|| Mismatch {
-                shown,
-                real: real.clone(),
-            })
-        })
-}
-
-/// The host of an `http(s)` address, lowercased, without `www.`.
-fn web_host(url: &str) -> Option<String> {
-    let url = url::Url::parse(url).ok()?;
-    if !matches!(url.scheme(), "http" | "https") {
-        return None;
-    }
-    Some(bare(url.host_str()?))
-}
-
-/// The host a link's text reads as, when the text is one web address or
-/// domain such as `github.com/acme` or `https://example.org`.
-fn label_host(label: &str) -> Option<String> {
-    let label = label.trim();
-    if label.is_empty() || label.contains(char::is_whitespace) {
-        return None;
-    }
-    let rest = label
-        .strip_prefix("https://")
-        .or_else(|| label.strip_prefix("http://"))
-        .unwrap_or(label);
-    let host = rest.split(['/', '?', '#', ':']).next()?;
-    let labels: Vec<&str> = host.split('.').collect();
-    let top = labels.last()?;
-    let looks_like_domain = labels.len() >= 2
-        && labels
-            .iter()
-            .all(|part| !part.is_empty() && part.chars().all(|c| c.is_alphanumeric() || c == '-'))
-        && top.len() >= 2
-        && top.chars().all(char::is_alphabetic);
-    looks_like_domain.then(|| bare(host))
-}
-
-fn bare(host: &str) -> String {
-    let host = host.to_lowercase();
-    host.strip_prefix("www.")
-        .map(str::to_string)
-        .unwrap_or(host)
-}
-
-/// One host is the other or a subdomain of it: `docs.github.com` is
-/// `github.com`'s.
-fn same_site(a: &str, b: &str) -> bool {
-    a == b || a.ends_with(&format!(".{b}")) || b.ends_with(&format!(".{a}"))
+        .find_map(|(_, label)| matty_model::links::mismatch(&label, url))
 }
 
 /// The question, held until answered, for a view that shows messages.
@@ -114,33 +57,28 @@ impl LinkCheck {
     pub fn dialog<V: 'static>(
         &self,
         prefix: &str,
-        view: WeakEntity<V>,
         check: fn(&mut V) -> &mut LinkCheck,
         open: fn(&mut V, SharedString, &mut Context<V>),
         window: &mut Window,
-        cx: &mut App,
+        cx: &mut Context<V>,
     ) -> crate::ui::alert_dialog::AlertDialog {
         let (shown, real) = self
             .held
             .as_ref()
             .map(|(_, mismatch)| (mismatch.shown.clone(), mismatch.real.clone()))
             .unwrap_or_default();
-        let texts = Confirm {
+        Confirm {
             id: prefix.to_string().into(),
             title: t!("link-check-title"),
             detail: t!("link-check-description", shown = shown, real = real),
             cancel: t!("link-check-back"),
             action: t!("link-check-open"),
             ..Default::default()
-        };
-        texts.show(&self.handle, window, cx).on_ok(move |_, _, cx| {
-            view.update(cx, |this, cx| {
-                if let Some((url, _)) = check(this).held.take() {
-                    open(this, url, cx);
-                }
-            })
-            .ok();
-            true
+        }
+        .ask(&self.handle, window, cx, move |this, _, cx| {
+            if let Some((url, _)) = check(this).held.take() {
+                open(this, url, cx);
+            }
         })
     }
 }

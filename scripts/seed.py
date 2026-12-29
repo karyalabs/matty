@@ -29,11 +29,10 @@ import struct
 import subprocess
 import sys
 import time
-import urllib.error
-import urllib.request
-import uuid
 import zlib
 from pathlib import Path
+
+from mattermost_api import Api
 
 ROOT = Path(__file__).resolve().parent.parent
 OUTPUT = ROOT / "docker" / "seed-output.json"
@@ -104,76 +103,12 @@ SENTENCES = [
 ]
 
 
-# -- HTTP ------------------------------------------------------------------
-
-
-class Api:
-    """A tiny Mattermost REST client on urllib."""
-
-    def __init__(self, server: str, token: str | None = None):
-        self.server = server.rstrip("/")
-        self.token = token
-
-    def request(self, method: str, path: str, body=None, *, raw: bytes | None = None,
-                content_type: str | None = None, ok404: bool = False, headers=False):
-        url = f"{self.server}/api/v4{path}"
-        data = raw
-        hdrs = {}
-        if body is not None:
-            data = json.dumps(body).encode()
-            hdrs["Content-Type"] = "application/json"
-        if content_type:
-            hdrs["Content-Type"] = content_type
-        if self.token:
-            hdrs["Authorization"] = f"Bearer {self.token}"
-        req = urllib.request.Request(url, data=data, method=method, headers=hdrs)
-        for attempt in range(5):
-            try:
-                with urllib.request.urlopen(req, timeout=60) as resp:
-                    payload = resp.read()
-                    value = json.loads(payload) if payload else None
-                    return (value, resp.headers) if headers else value
-            except urllib.error.HTTPError as err:
-                if err.code == 404 and ok404:
-                    return None
-                if err.code == 429 and attempt < 4:
-                    time.sleep(1 + attempt)
-                    continue
-                detail = err.read().decode(errors="replace")
-                raise SystemExit(f"{method} {path} failed: {err.code} {detail}") from None
-        raise AssertionError("unreachable")
-
-    def get(self, path, **kw):
-        return self.request("GET", path, **kw)
-
-    def post(self, path, body=None, **kw):
-        return self.request("POST", path, body, **kw)
-
-    def put(self, path, body=None, **kw):
-        return self.request("PUT", path, body, **kw)
-
-    def multipart(self, path: str, fields: dict[str, str], files: list[tuple[str, str, bytes]]):
-        boundary = uuid.uuid4().hex
-        parts = []
-        for name, value in fields.items():
-            parts.append(f"--{boundary}\r\nContent-Disposition: form-data; name=\"{name}\"\r\n\r\n{value}\r\n".encode())
-        for name, filename, data in files:
-            parts.append(
-                f"--{boundary}\r\nContent-Disposition: form-data; name=\"{name}\"; filename=\"{filename}\"\r\n"
-                f"Content-Type: image/png\r\n\r\n".encode() + data + b"\r\n")
-        parts.append(f"--{boundary}--\r\n".encode())
-        return self.post(path, raw=b"".join(parts),
-                         content_type=f"multipart/form-data; boundary={boundary}")
-
-
 def login(server: str, username: str, password: str = PASSWORD) -> tuple[Api, dict] | None:
     api = Api(server)
     try:
-        user, hdrs = api.post("/users/login", {"login_id": username, "password": password}, headers=True)
+        return api, api.login(username, password)
     except SystemExit:
         return None
-    api.token = hdrs["Token"]
-    return api, user
 
 
 # -- Images ----------------------------------------------------------------
@@ -226,7 +161,7 @@ def ensure_user(admin: Api, username: str, first: str, last: str, index: int) ->
         "nickname": first.capitalize(), "position": random.Random(index).choice(
             ["Engineer", "Designer", "Product", "Support", ""]),
     })
-    admin.multipart(f"/users/{user['id']}/image", {}, [("image", "avatar.png", png(128, 128, index))])
+    admin.upload(f"/users/{user['id']}/image", {}, [("image", "avatar.png", png(128, 128, index), "image/png")])
     return user
 
 
@@ -250,7 +185,7 @@ def ensure_emoji(admin: Api, creator: dict, name: str, index: int) -> dict:
     if emoji:
         return emoji
     meta = json.dumps({"creator_id": creator["id"], "name": name})
-    return admin.multipart("/emoji", {"emoji": meta}, [("image", f"{name}.png", png(64, 64, 1000 + index))])
+    return admin.upload("/emoji", {"emoji": meta}, [("image", f"{name}.png", png(64, 64, 1000 + index), "image/png")])
 
 
 def ensure_category(api: Api, user: dict, team: dict, name: str, channel_ids: list[str]) -> dict:
@@ -274,7 +209,7 @@ def seeded_so_far(api: Api, channel_id: str) -> int:
 def seed_channel(sessions: dict[str, Api], members: list[dict], channel: dict,
                  count: int, rnd: random.Random, names: dict) -> dict:
     """Writes `count` posts, threads and reactions into one channel."""
-    result = {"written": 0, "threads": [], "images": [], "pinned": [], "markdown": []}
+    result = {"written": 0, "threads": [], "images": [], "pinned": []}
     admin = sessions[ADMIN]
     start = seeded_so_far(admin, channel["id"]) if count else 0
     roots: list[str] = []
@@ -297,8 +232,8 @@ def seed_channel(sessions: dict[str, Api], members: list[dict], channel: dict,
             body["root_id"] = rnd.choice(roots[-30:])
         if rnd.random() < 0.02:
             w, h = rnd.choice([(640, 480), (1200, 400), (300, 900), (64, 64)])
-            upload = api.multipart("/files", {"channel_id": channel["id"]},
-                                   [("files", f"image-{w}x{h}.png", png(w, h, n))])
+            upload = api.upload("/files", {"channel_id": channel["id"]},
+                                [("files", f"image-{w}x{h}.png", png(w, h, n), "image/png")])
             body["file_ids"] = [upload["file_infos"][0]["id"]]
         post = api.post("/posts", body)
         result["written"] += 1
@@ -309,8 +244,6 @@ def seed_channel(sessions: dict[str, Api], members: list[dict], channel: dict,
             roots.append(post["id"])
         if "file_ids" in body:
             result["images"].append(post["id"])
-        if is_markdown and n < len(MARKDOWN):
-            result["markdown"].append(post["id"])
         if rnd.random() < 0.15:
             for reactor in rnd.sample(members, k=min(len(members), rnd.randint(1, 4))):
                 emoji = rnd.choice(["+1", "heart", "tada", "eyes", "joy", rnd.choice(EMOJI)])
@@ -447,7 +380,6 @@ def main() -> None:
             "thread_roots": ids("thread_roots", r["threads"]),
             "image_posts": ids("image_posts", r["images"]),
             "pinned_posts": ids("pinned_posts", r["pinned"]),
-            "markdown_posts": ids("markdown_posts", r["markdown"]),
         }
 
     entries = [channel_entry(*p) for p in plan]
@@ -468,13 +400,11 @@ def main() -> None:
         "server": args.server,
         "password": PASSWORD,
         "admin": {"username": ADMIN, "id": admin["id"]},
-        "tester": {"username": TESTER, "id": tester["id"], "mfa": False, "auth_service": ""},
+        "tester": {"username": TESTER, "id": tester["id"]},
         "users": [{"username": u["username"], "id": u["id"]} for u in users],
         "teams": [{"name": t["name"], "id": t["id"]} for t in teams],
         "channels": entries,
         "emoji": [{"name": e["name"], "id": e["id"]} for e in emoji],
-        "saved_posts": saved,
-        "markdown_samples": MARKDOWN,
     }
     OUTPUT.write_text(json.dumps(output, indent=2) + "\n")
     print(f"wrote {OUTPUT.relative_to(ROOT)} in {time.monotonic() - started:.1f}s")

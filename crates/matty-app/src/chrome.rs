@@ -10,7 +10,7 @@ use gpui_icons::{LucideIcon, lucide};
 use gpui_kit::base::{h_flex, v_flex};
 use gpui_kit::{
     AnyElement, App, Div, InteractiveElement as _, IntoElement, ParentElement as _, SharedString,
-    Styled as _, Window, div, px,
+    StatefulInteractiveElement as _, Styled as _, Window, div, prelude::FluentBuilder as _, px,
 };
 
 use crate::actions::{self, HistoryBack, HistoryForward, ToggleSidebar};
@@ -136,7 +136,6 @@ pub(crate) fn navigation(chrome: PaneChrome, cx: &App) -> Div {
 /// row: they open their listing beside the current place and show pressed
 /// while it is open; pressed, a click closes the right pane (spec §3).
 pub fn panels(chrome: PaneChrome, separated: bool, cx: &App) -> Option<AnyElement> {
-    use gpui_kit::prelude::FluentBuilder as _;
     if !chrome.destinations {
         return None;
     }
@@ -172,11 +171,7 @@ pub fn panels(chrome: PaneChrome, separated: bool, cx: &App) -> Option<AnyElemen
                 },
                 theme,
             ));
-        style::tipped(
-            SharedString::from(format!("{id}.tooltip")),
-            actions::tooltip_text(label, label),
-            button,
-        )
+        style::tipped(actions::tooltip_text(label, label), button)
     };
     Some(
         h_flex()
@@ -217,9 +212,6 @@ pub fn panels(chrome: PaneChrome, separated: bool, cx: &App) -> Option<AnyElemen
 /// The browser keeps its own list, so Matty on the web has none.
 fn downloads(cx: &App) -> Option<AnyElement> {
     use crate::attachments::{FileDownload, RecentDownloads};
-    use crate::style::TypeStyleExt as _;
-    use gpui_kit::prelude::FluentBuilder as _;
-    use gpui_kit::{InteractiveElement as _, StatefulInteractiveElement as _};
     if cfg!(target_family = "wasm") {
         return None;
     }
@@ -239,15 +231,8 @@ fn downloads(cx: &App) -> Option<AnyElement> {
         .offset(px(6.))
         .trigger_with(move |open, _, _| {
             let theme = trigger_theme;
-            let button = div()
-                .id("chrome.downloads.button")
-                .centered()
-                .w(scaled(&theme, 28.))
-                .h(scaled(&theme, 28.))
-                .rounded(theme.radius.md)
-                .cursor_pointer()
+            let button = ghost_icon("chrome.downloads.button", tip.clone())
                 .when(open, |button| button.bg(theme.colors.accent))
-                .hover(|button| button.bg(theme.colors.accent))
                 .child(muted_icon(
                     if arriving {
                         LucideIcon::LoaderCircle
@@ -257,7 +242,7 @@ fn downloads(cx: &App) -> Option<AnyElement> {
                     metrics::ICON,
                     &theme,
                 ));
-            style::tipped("chrome.downloads.tooltip", tip.clone(), button).into_any_element()
+            style::tipped(tip.clone(), button).into_any_element()
         })
         .content(move |_, _, cx| {
             let theme = UiTheme::read(cx).clone();
@@ -327,7 +312,6 @@ fn downloads(cx: &App) -> Option<AnyElement> {
                     .children(saved.map(|path| {
                         let label = crate::t!("chrome-downloads-show", name = name.to_string());
                         style::tipped(
-                            SharedString::from(format!("chrome.downloads.{id}.show.tip")),
                             crate::t!("chrome-downloads-show-tip"),
                             ghost_icon(id!("chrome.downloads.{id}.show"), label)
                                 .on_click(move |_, _, cx| {
@@ -386,12 +370,6 @@ pub fn trailing(chrome: PaneChrome, window: &Window) -> Option<AnyElement> {
     })
 }
 
-/// Whether the header ends in window controls, so its own right padding
-/// goes and the controls sit flush with the window's edge.
-pub fn has_controls(chrome: PaneChrome, window: &Window) -> bool {
-    chrome.controls && draws_window_controls(window)
-}
-
 /// The window's frame where Matty decorates it itself (Linux under client-
 /// side decorations): the shadow, the border, and the band along each edge
 /// that resizes the window, kept clear of the content so a press there never
@@ -448,8 +426,6 @@ where
 /// Toggle sidebar; while the sidebar is hidden it carries what waits there
 /// and resting on it peeks the sidebar.
 fn toggle(chrome: PaneChrome, cx: &App) -> impl IntoElement {
-    use gpui_kit::prelude::FluentBuilder as _;
-    use gpui_kit::{InteractiveElement as _, StatefulInteractiveElement as _};
     let theme = UiTheme::read(cx);
     let ring = theme.colors.background;
     let mark = if !chrome.sidebar_hidden {
@@ -520,8 +496,34 @@ fn toggle(chrome: PaneChrome, cx: &App) -> impl IntoElement {
         .children(mark)
 }
 
-/// A 28px ghost icon button that dispatches `action`, with a tooltip
-/// naming it and its shortcut (spec §3).
+/// A 28px icon button that dispatches `action`, on the page or the sidebar.
+pub(crate) fn icon_button(
+    id: &'static str,
+    label: impl Into<SharedString>,
+    glyph: LucideIcon,
+    action: Box<dyn gpui_kit::Action>,
+    on_page: bool,
+    theme: &UiTheme,
+) -> Button {
+    let (variant, color) = if on_page {
+        (ButtonVariant::Ghost, theme.colors.muted_foreground)
+    } else {
+        (
+            ButtonVariant::Sidebar,
+            theme.colors.sidebar_muted_foreground(),
+        )
+    };
+    Button::new(id)
+        .variant(variant)
+        .size(ButtonSize::IconSm)
+        .w(scaled(theme, 28.))
+        .h(scaled(theme, 28.))
+        .aria_label(label)
+        .on_click(move |_, window, cx| window.dispatch_action(action.boxed_clone(), cx))
+        .child(style::glyph(glyph, metrics::ICON, color, theme))
+}
+
+/// An [`icon_button`] with a tooltip naming it and its shortcut (spec §3).
 fn nav_button(
     id: &'static str,
     label: &'static str,
@@ -531,33 +533,10 @@ fn nav_button(
     on_page: bool,
     cx: &App,
 ) -> impl IntoElement {
-    let theme = UiTheme::read(cx);
-    let button = Button::new(id)
-        .variant(if on_page {
-            ButtonVariant::Ghost
-        } else {
-            ButtonVariant::Sidebar
-        })
-        .size(ButtonSize::IconSm)
-        .w(scaled(theme, 28.))
-        .h(scaled(theme, 28.))
-        .aria_label(label)
-        .disabled(!enabled)
-        .on_click(move |_, window, cx| window.dispatch_action(action.boxed_clone(), cx))
-        .child(crate::style::glyph(
-            glyph,
-            metrics::ICON,
-            if on_page {
-                theme.colors.muted_foreground
-            } else {
-                theme.colors.sidebar_muted_foreground()
-            },
-            theme,
-        ));
+    let button = icon_button(id, label, glyph, action, on_page, UiTheme::read(cx));
     style::tipped(
-        SharedString::from(format!("{id}.tooltip")),
         actions::tooltip_text(label, label),
-        button,
+        button.disabled(!enabled),
     )
 }
 
@@ -609,8 +588,10 @@ fn frame_inner(
             .border_b(style::hairline())
             .border_color(theme.colors.border)
     };
+    let trailing =
+        trailing(chrome, window).map(|controls| edge(exclude_from_drag(div())).child(controls));
     let stacked = (!compact && chrome.leading && chrome.sidebar_hidden && chrome.stacked)
-        || (chrome.controls_row && has_controls(chrome, window));
+        || (chrome.controls_row && trailing.is_some());
     let leading = (chrome.leading && chrome.sidebar_hidden).then(|| {
         edge(div()).flex_shrink(1.).min_w_0().child(if compact {
             exclude_from_drag(div())
@@ -626,10 +607,8 @@ fn frame_inner(
     // A phone keeps them in the channel's menu.
     let panels = if compact && gpui_kit::is_mobile() {
         chrome.destinations.then(|| downloads(cx)).flatten()
-    } else if compact {
-        panels(chrome, false, cx)
     } else {
-        let separated = !stacked && matches!(id, "channel.header" | "pane.header");
+        let separated = !compact && !stacked && matches!(id, "channel.header" | "pane.header");
         panels(chrome, separated, cx)
     }
     .map(|group| edge(exclude_from_drag(div())).child(group));
@@ -640,8 +619,6 @@ fn frame_inner(
         .filter(|_| chrome.leading && chrome.sidebar_hidden)
         .and_then(|_| crate::calls::pill_room(cx))
         .map(|call| edge(exclude_from_drag(div())).child(call));
-    let trailing =
-        trailing(chrome, window).map(|controls| edge(exclude_from_drag(div())).child(controls));
     if leading.is_none() && panels.is_none() && trailing.is_none() && !chrome.drag {
         return header;
     }

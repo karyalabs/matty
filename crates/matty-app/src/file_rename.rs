@@ -8,13 +8,14 @@ use gpui_kit::{
     AppContext as _, Context, Entity, EventEmitter, IntoElement, ParentElement as _, Render,
     SharedString, Styled as _, Window, div, prelude::FluentBuilder as _,
 };
+use matty_model::file_text::renamed;
 
-use crate::fields::{FocusSoon as _, TextEntity as _};
+use crate::fields::{TextEntity as _, focus_once, save_on_enter};
 use crate::style::{TypeStyleExt as _, actions_row, cancel, col, outline_sm, primary, row};
 use crate::t;
 use crate::ui::{
     dialog::{DialogHandle, dialog_description, dialog_title},
-    input::{Input, InputEvent, InputState},
+    input::{Input, InputState},
     theme::UiTheme,
 };
 
@@ -32,39 +33,10 @@ pub struct FileMoved {
     pub earlier: bool,
 }
 
-/// The new name for a file called `old` when the user typed `typed`:
-/// trimmed, without path separators, always with the old extension. `None` when nothing changes or nothing is left.
-pub fn renamed(old: &str, typed: &str) -> Option<String> {
-    let typed: String = typed
-        .trim()
-        .chars()
-        .map(|c| if matches!(c, '/' | '\\') { '_' } else { c })
-        .collect();
-    let typed = typed.trim_matches('.');
-    if typed.is_empty() {
-        return None;
-    }
-    let extension = std::path::Path::new(old)
-        .extension()
-        .and_then(|extension| extension.to_str());
-    // The bytes stay what they were, so the extension does too.
-    let name = match extension {
-        Some(extension)
-            if !typed
-                .to_lowercase()
-                .ends_with(&format!(".{}", extension.to_lowercase())) =>
-        {
-            format!("{typed}.{extension}")
-        }
-        _ => typed.to_string(),
-    };
-    (name != old).then_some(name)
-}
-
 /// The rename dialog's body; its host wraps it in `dialog`.
 pub struct FileRename {
     input: Entity<InputState>,
-    handle: DialogHandle,
+    pub(crate) handle: DialogHandle,
     file: Option<(SharedString, SharedString)>,
     /// Where the file is among the tray's files, and how many there are.
     place: (usize, usize),
@@ -78,12 +50,7 @@ impl EventEmitter<FileMoved> for FileRename {}
 impl FileRename {
     pub fn new(window: &mut Window, cx: &mut Context<Self>) -> Self {
         let input = cx.new(|cx| InputState::new(window, cx));
-        let subscription =
-            cx.subscribe_in(&input, window, |this, _, event: &InputEvent, window, cx| {
-                if let InputEvent::PressEnter { .. } = event {
-                    this.save(window, cx);
-                }
-            });
+        let subscription = save_on_enter(&input, Self::save, window, cx);
         Self {
             input,
             handle: DialogHandle::new(false),
@@ -92,11 +59,6 @@ impl FileRename {
             focus_input: false,
             _subscription: subscription,
         }
-    }
-
-    /// The dialog's open state, for the host's `dialog` wrapper.
-    pub fn handle(&self) -> &DialogHandle {
-        &self.handle
     }
 
     /// Opens the dialog on the tray file `id`, now called `name`.
@@ -150,9 +112,7 @@ impl Render for FileRename {
     fn render(&mut self, window: &mut Window, cx: &mut Context<Self>) -> impl IntoElement {
         let theme = UiTheme::read(cx).clone();
         let (at, count) = self.place;
-        if std::mem::take(&mut self.focus_input) {
-            self.input.focus_soon(window, cx);
-        }
+        focus_once(&mut self.focus_input, &self.input, window, cx);
         col(&theme, 2.)
             .child(dialog_title("file-rename.title", cx).child(t!("file-rename-title")))
             .child(
@@ -193,32 +153,5 @@ impl Render for FileRename {
                             .on_click(cx.listener(|this, _, window, cx| this.save(window, cx))),
                     ),
             )
-    }
-}
-
-#[cfg(test)]
-mod tests {
-    use super::*;
-
-    #[test]
-    fn a_new_name_always_keeps_the_extension() {
-        assert_eq!(
-            renamed("image.png", " diagram "),
-            Some("diagram.png".into())
-        );
-        assert_eq!(
-            renamed("image.png", "diagram.jpg"),
-            Some("diagram.jpg.png".into())
-        );
-        assert_eq!(
-            renamed("image.png", "diagram.PNG"),
-            Some("diagram.PNG".into())
-        );
-        assert_eq!(renamed("notes", "plan"), Some("plan".into()));
-        assert_eq!(renamed("a.txt", "x/y"), Some("x_y.txt".into()));
-        assert_eq!(renamed("image.png", "image.png"), None);
-        assert_eq!(renamed("image.png", "image"), None);
-        assert_eq!(renamed("image.png", "  "), None);
-        assert_eq!(renamed("image.png", "..."), None);
     }
 }

@@ -11,37 +11,30 @@ use gpui_kit::{
     Subscription, UniformListScrollHandle, Window, div,
 };
 
-use crate::fields::{FocusSoon as _, TextEntity as _};
+use crate::fields::{FocusSoon as _, TextEntity as _, save_on_enter};
 use crate::style::{
-    self, TypeStyleExt as _, closes, col, outline, outline_sm, primary, row, scaled,
+    self, TypeStyleExt as _, actions_row, cancel, col, outline_sm, primary, row, scaled,
 };
 use crate::t;
 use crate::ui::{
     button::{Button, ButtonSize, ButtonVariant},
     dialog::{DialogHandle, dialog, dialog_description, dialog_popup, dialog_title},
     field::Field,
-    input::{InputEvent, InputState},
+    input::InputState,
     theme::UiTheme,
 };
+use matty_model::own_emoji::{self, NameProblem, PictureProblem};
 use matty_sync::Request;
-
-/// The server's limit on an emoji image.
-const MAX_BYTES: usize = 512 * 1024;
-/// The server's limit on a name.
-const MAX_NAME: usize = 64;
 
 /// Why `name` can't be a new emoji's name, or `None` when it can. `taken`
 /// says whether a custom emoji already has it.
 pub fn name_problem(name: &str, taken: impl Fn(&str) -> bool) -> Option<SharedString> {
-    if name.is_empty() {
-        return Some(t!("emoji-manager-name-empty"));
-    }
-    if name.chars().count() > MAX_NAME {
-        return Some(t!("emoji-manager-name-long", max = MAX_NAME));
-    }
-    let allowed = |c: char| c.is_ascii_lowercase() || c.is_ascii_digit() || "-_+".contains(c);
-    if !name.chars().all(allowed) {
-        return Some(t!("emoji-manager-name-characters"));
+    if let Some(problem) = own_emoji::name_problem(name) {
+        return Some(match problem {
+            NameProblem::Empty => t!("emoji-manager-name-empty"),
+            NameProblem::Long => t!("emoji-manager-name-long", max = own_emoji::MAX_NAME),
+            NameProblem::Characters => t!("emoji-manager-name-characters"),
+        });
     }
     if crate::emoji::lookup(name).is_some() || taken(name) {
         return Some(t!("emoji-manager-name-taken", name = name));
@@ -51,15 +44,10 @@ pub fn name_problem(name: &str, taken: impl Fn(&str) -> bool) -> Option<SharedSt
 
 /// Why `bytes` can't be an emoji image, or `None` when it can.
 pub fn image_problem(bytes: &[u8]) -> Option<SharedString> {
-    use gpui_kit::ImageFormat;
-    let format = crate::live::image_format(bytes, "");
-    if !matches!(
-        format,
-        Some(ImageFormat::Png | ImageFormat::Jpeg | ImageFormat::Gif)
-    ) {
-        return Some(t!("emoji-manager-image-type"));
-    }
-    (bytes.len() > MAX_BYTES).then(|| t!("emoji-manager-image-size"))
+    own_emoji::picture_problem(bytes).map(|problem| match problem {
+        PictureProblem::Kind => t!("emoji-manager-image-type"),
+        PictureProblem::Large => t!("emoji-manager-image-size"),
+    })
 }
 
 /// One custom emoji in the list.
@@ -70,7 +58,6 @@ struct Listed {
     mine: bool,
 }
 
-/// The chosen image: its bytes and file name, and the preview.
 struct Chosen {
     bytes: Vec<u8>,
     file_name: String,
@@ -98,17 +85,7 @@ impl EventEmitter<Request> for EmojiManager {}
 impl EmojiManager {
     pub fn new(window: &mut Window, cx: &mut Context<Self>) -> Self {
         let name = cx.new(|cx| InputState::new(window, cx).placeholder("party-parrot"));
-        let subscriptions =
-            vec![
-                cx.subscribe_in(
-                    &name,
-                    window,
-                    |this, _, event: &InputEvent, window, cx| match event {
-                        InputEvent::PressEnter { .. } => this.add(window, cx),
-                        _ => cx.notify(),
-                    },
-                ),
-            ];
+        let subscriptions = vec![save_on_enter(&name, Self::add, window, cx)];
         Self {
             dialog: DialogHandle::new(false),
             name,
@@ -121,6 +98,11 @@ impl EmojiManager {
             scroll: UniformListScrollHandle::new(),
             _subscriptions: subscriptions,
         }
+    }
+
+    /// Whether the dialog is open.
+    pub fn is_open(&self) -> bool {
+        self.dialog.is_open()
     }
 
     /// Opens the dialog for the user `me`; `admin` may delete any emoji.
@@ -138,10 +120,6 @@ impl EmojiManager {
         self.chosen = None;
         self.image_error = None;
         self.confirming = None;
-    }
-
-    fn typed(&self, cx: &App) -> String {
-        self.name.typed(cx)
     }
 
     fn listed(&self, cx: &App) -> Vec<Listed> {
@@ -218,19 +196,14 @@ impl EmojiManager {
             file_name,
             preview,
         });
-        if self.typed(cx).is_empty() {
-            let suggested: String = stem
-                .chars()
-                .map(|c| if c == ' ' || c == '.' { '-' } else { c })
-                .filter(|c| c.is_ascii_lowercase() || c.is_ascii_digit() || "-_+".contains(*c))
-                .take(MAX_NAME)
-                .collect();
+        if self.name.typed(cx).is_empty() {
+            let suggested = own_emoji::suggested_name(stem);
             self.name.set_text(suggested, window, cx);
         }
     }
 
     fn ready(&self, cx: &App) -> bool {
-        self.chosen.is_some() && name_problem(&self.typed(cx), Self::taken(cx)).is_none()
+        self.chosen.is_some() && name_problem(&self.name.typed(cx), Self::taken(cx)).is_none()
     }
 
     fn add(&mut self, window: &mut Window, cx: &mut Context<Self>) {
@@ -241,7 +214,7 @@ impl EmojiManager {
             return;
         };
         cx.emit(Request::AddEmoji {
-            name: self.typed(cx),
+            name: self.name.typed(cx),
             image: (chosen.bytes, chosen.file_name),
         });
         self.reset(window, cx);
@@ -260,7 +233,7 @@ impl EmojiManager {
 
     fn add_form(&self, cx: &mut Context<Self>) -> impl IntoElement + use<> {
         let theme = UiTheme::read(cx).clone();
-        let typed = self.typed(cx);
+        let typed = self.name.typed(cx);
         let problem = name_problem(&typed, Self::taken(cx));
         let invalid = !typed.is_empty() && problem.is_some();
         let hint: SharedString =
@@ -401,12 +374,11 @@ impl Render for EmojiManager {
                     .child(t!("emoji-manager-description")),
             )
             .child(col(&theme, 4.).pt(theme.space(2.)).child(form).child(list))
-            .child(
-                div().flex().justify_end().pt(theme.space(2.)).child(
-                    outline("emoji.manage.done", t!("emoji-manager-done"))
-                        .on_click(closes(&self.dialog)),
-                ),
-            );
+            .child(actions_row(&theme).child(cancel(
+                "emoji.manage.done",
+                t!("emoji-manager-done"),
+                &self.dialog,
+            )));
         let element = dialog("emoji.manage", &self.dialog, popup, window, cx);
         if self.focus_name && self.dialog.is_open() {
             self.focus_name = false;
@@ -448,7 +420,7 @@ mod tests {
             Some("Choose a PNG, JPEG or GIF image.")
         );
         let mut big = png.to_vec();
-        big.resize(MAX_BYTES + 1, 0);
+        big.resize(512 * 1024 + 1, 0);
         assert_eq!(
             image_problem(&big).as_deref(),
             Some("Choose an image of 512 KB or less.")

@@ -18,12 +18,16 @@
   drop images straight into the PR description. Do not push PR screenshots
   to `karyalabs/assets`; it keeps only images with a stable home (README,
   website, release notes).
-- How CI, releases and the other Karya Labs repositories fit together:
-  `docs/engineering-process.md`. Releases: `docs/releasing.md`.
+- Any visible change to the desktop or phone app also updates the design system
+  document in the same piece of work: the catalogue in `scripts/design-doc/`
+  and the screen's editable design in the document (`docs/design-doc.md`).
+- How CI works: `docs/CI.md`. Releases: `docs/releasing.md`.
 - Reusable UI comes from gpuicn; never build a local substitute for a gpuicn
   component in Matty. The phone app (`apps/mobile`, Flutter) has its own
   widgets; every decision over Mattermost data stays in Rust, and generated
   code is never edited (`docs/mobile.md`).
+- A rule or model that both apps need goes in `crates/matty-model`, which has
+  no GPUI, database or network. The apps only turn its answers into views.
 - A change to the main window's chrome, focus or keymap is tested the way it
   is used (pointer moved and clicked, keys pressed with focus where a user
   has it, never only by dispatching the action), and the five minute walk in

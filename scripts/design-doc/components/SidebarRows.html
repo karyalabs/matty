@@ -1,0 +1,17 @@
+<!-- SidebarRows | 28px rows; weight says unread, a grey fill says selected
+
+One place per row: a channel, a person, or Threads and Drafts.
+
+- Read is regular in `sidebar-muted-foreground`. Unread is SemiBold in `sidebar-foreground`. Muted is dimmed.
+- Exactly one row is selected. Hover is one step from the sidebar's fill and selected is two, both neutral, never the accent.
+- Mentions are a pill at the right end; unread without a mention is a dot.
+- A pencil replaces the icon while a channel holds an unsent draft.
+- Categories are 12px Medium in sentence case. A closed category still shows its unread rows.
+-->
+<div class="side">
+  <span class="cat">{{icon:chevron-down}}Channels</span>
+  <span class="srow sel">{{icon:hash}}general</span><span class="srow hov">{{icon:hash}}gpui<em>{{icon:ellipsis}}</em></span><span class="srow unread">{{icon:hash}}town-square<em><b class="dot"></b></em></span>
+  <span class="srow unread">{{icon:pencil}}design<em><b class="pill">2</b></em></span><span class="srow">{{icon:lock}}release-2026-11</span><span class="srow faint">{{icon:hash}}random</span>
+  <span class="cat">{{icon:chevron-down}}Direct messages</span>
+  <span class="srow"><b class="av xs">SO</b>Sam Okafor</span><span class="srow unread"><b class="av xs">LF</b>Lena Fischer<em><b class="pill">1</b></em></span>
+</div>

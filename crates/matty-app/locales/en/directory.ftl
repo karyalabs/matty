@@ -41,6 +41,7 @@ new-message-go = { $count ->
 
 create-channel-title = Create channel
 create-channel-name = Name
+create-channel-name-placeholder = e.g. design-reviews
 create-channel-name-hint = The channel's URL follows the name.
 create-channel-url-needed = Give it a URL of letters or numbers.
 create-channel-url = URL: { $url }

@@ -16,6 +16,7 @@ use std::sync::Arc;
 use matty_sync::{ChangeSet, Command, Request};
 
 use super::{Live, View};
+use crate::sidebar::CategoryKind;
 
 /// What a window holds open with the engine.
 #[derive(Clone, Debug, PartialEq, Eq, Hash)]
@@ -92,14 +93,17 @@ impl OpenViews {
                 | Command::WatchUsers { .. }
                 | Command::Peek { .. }
                 | Command::Prefetch { .. }
+                | Command::LoadPreview { .. }
                 | Command::KeepPost { .. }
                 | Command::ReadThread { .. }
                 | Command::Typing { .. }
                 | Command::Activity { .. }
                 | Command::SaveDraft { .. }
                 | Command::LoadImage { .. }
+                | Command::LoadImages { .. }
                 | Command::LoadPicture { .. }
                 | Command::LoadRemoteImage { .. }
+                | Command::LoadPublicImage { .. }
                 | Command::LoadLinkPreview { .. }
                 | Command::LoadListing { .. }
                 | Command::App(_)
@@ -196,6 +200,7 @@ impl Live {
             view: View {
                 // The engine follows the list for as long as a view holds it.
                 thread_list: self.view.thread_list.clone(),
+                extras: self.view.extras.fork(),
                 ..View::default()
             },
             #[cfg(test)]
@@ -228,6 +233,18 @@ impl Live {
         self.views.claim();
     }
 
+    /// Whether the user keeps `channel` in Favorites, for its header star.
+    pub fn is_favorite(&self, channel: &str) -> bool {
+        self.sidebar_sections()
+            .filter(|section| CategoryKind::from_server(&section.kind) == CategoryKind::Favorites)
+            .any(|section| section.channels.iter().any(|kept| kept.id == channel))
+    }
+
+    /// The shown team's categories, for a pop-out's Move to menu.
+    pub fn move_targets(&self) -> Vec<crate::channel::MoveTarget> {
+        crate::channel::move_targets(&self.shown_categories().unwrap_or_default())
+    }
+
     /// The shown team's channels, for `~` in a pop-out's composer.
     pub fn directory(&self) -> Arc<[crate::sidebar::ChannelRow]> {
         self.shown_categories()
@@ -235,11 +252,6 @@ impl Live {
             .into_iter()
             .flat_map(|category| category.rows)
             .collect()
-    }
-
-    /// The channel this view shows, if any.
-    pub fn open_channel_id(&self) -> Option<&str> {
-        self.view.open.as_ref().map(|row| row.id.as_ref())
     }
 }
 
@@ -255,30 +267,24 @@ impl Live {
 #[cfg(test)]
 mod tests {
     use super::super::ChannelUpdate;
-    use super::super::tests::{channel, live, section, team};
+    use super::super::tests::{change, channel, live, section, written};
     use super::*;
 
     fn post(id: &str, channel_id: &str, message: &str) -> matty_api::models::Post {
         matty_api::models::Post {
-            id: id.into(),
-            channel_id: channel_id.into(),
-            user_id: "someone".into(),
-            message: message.into(),
             create_at: 1_700_000_000_000,
-            ..Default::default()
+            ..written(id, channel_id, "someone", message)
         }
     }
 
     /// A live with team `t` and channel `c` in its sidebar.
     pub(super) fn with_sidebar() -> Live {
         let mut live = live();
-        let _ = live.apply(&ChangeSet::Sidebar {
-            team_id: "t".into(),
-            sections: Arc::from([section("s", vec![channel("c", "O", 0, 0)])]),
-        });
-        let _ = live.apply(&ChangeSet::Unreads {
-            teams: Arc::from([team("t")]),
-        });
+        let _ = live.apply(&change::sidebar(
+            "t",
+            [section("s", vec![channel("c", "O", 0, 0)])],
+        ));
+        let _ = live.apply(&change::unreads(&["t"]));
         live
     }
 
@@ -301,19 +307,13 @@ mod tests {
         let row = popped.row("c").expect("the fork knows the sidebar");
         let _ = main.open(row.clone());
         let _ = popped.open(row);
-        assert_eq!(popped.open_channel_id(), Some("c"));
+        assert!(popped.view.open.as_ref().is_some_and(|row| row.id == "c"));
 
-        let first = ChangeSet::Posts {
-            channel_id: "c".into(),
-            posts: Arc::from([post("p1", "c", "hello")]),
-        };
+        let first = change::posts("c", [post("p1", "c", "hello")]);
         assert_eq!(appended(main.apply(&first).channel), ["hello"]);
         assert_eq!(appended(popped.apply(&first).channel), ["hello"]);
 
-        let second = ChangeSet::Posts {
-            channel_id: "c".into(),
-            posts: Arc::from([post("p1", "c", "hello"), post("p2", "c", "again")]),
-        };
+        let second = change::posts("c", [post("p1", "c", "hello"), post("p2", "c", "again")]);
         assert_eq!(appended(main.apply(&second).channel), ["again"]);
         assert_eq!(appended(popped.apply(&second).channel), ["again"]);
     }
@@ -393,7 +393,7 @@ mod tests {
         let _ = main.open(row.clone());
         let _ = popped.open(row);
         popped.close_view();
-        assert_eq!(popped.open_channel_id(), None);
+        assert!(popped.view.open.is_none());
         // The main window's close is the last one, so it reaches the engine.
         assert!(main.views.allows(&Command::CloseChannel {
             channel_id: "c".into()

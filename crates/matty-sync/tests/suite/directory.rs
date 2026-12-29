@@ -1,6 +1,6 @@
 //! Browse channels, find people and create a channel (PLAN §3 M1).
 
-use crate::common::{ME, made, next, on, server, spawned, wait_for};
+use crate::common::{ME, connected, made, next, on, server, wait_for};
 use matty_sync::{ChangeSet, Command, Request};
 use serde_json::json;
 use wiremock::matchers::body_json;
@@ -39,8 +39,7 @@ async fn browse_people_and_create_answer_with_their_change_sets() {
         }))
         .await;
 
-    let (sync, changes) = spawned(&server);
-    next(&changes, |c| matches!(c, ChangeSet::Sidebar { .. })).await;
+    let (sync, changes) = connected(&server).await;
 
     sync.send(Command::Browse {
         team_id: "t1".into(),
@@ -64,12 +63,12 @@ async fn browse_people_and_create_answer_with_their_change_sets() {
         purpose: String::new(),
         private: false,
     });
-    let channel_id = wait_for!(changes, ChangeSet::ChannelReady { channel_id } => channel_id);
+    let channel_id = wait_for!(changes, ChangeSet::ChannelReady { channel_id, .. } => channel_id);
     assert_eq!(channel_id, "c9");
 }
 
 #[tokio::test(flavor = "multi_thread")]
-async fn a_search_answers_with_its_posts_and_their_authors_first() {
+async fn a_search_answers_with_its_posts_and_then_authors_not_in_the_cache() {
     let server = server().await;
     on(&server, "POST", "teams/t1/posts/search").and(wiremock::matchers::body_partial_json(json!({"terms": "lunch from:ada", "time_zone_offset": 3600}))).once(json!({
             "order": ["p2", "p1"],
@@ -85,14 +84,15 @@ async fn a_search_answers_with_its_posts_and_their_authors_first() {
         ]))
         .await;
 
-    let (sync, changes) = spawned(&server);
-    next(&changes, |c| matches!(c, ChangeSet::Sidebar { .. })).await;
+    let (sync, changes) = connected(&server).await;
     sync.send(Command::Search {
+        id: 1,
         team_id: "t1".into(),
         terms: "lunch from:ada".into(),
         time_zone_offset: 3600,
         page: 0,
         all_teams: false,
+        cached_first: true,
     });
     let (terms, posts) = wait_for!(
         changes, ChangeSet::Search { terms, posts, .. } => (terms, posts)
@@ -104,6 +104,41 @@ async fn a_search_answers_with_its_posts_and_their_authors_first() {
     );
     let users = wait_for!(changes, ChangeSet::Users(users) => users);
     assert_eq!(users[0].id, "ada");
+}
+
+/// `from:` with a first name asks the server for that person's username,
+/// which comes from the people already cached.
+#[tokio::test(flavor = "multi_thread")]
+async fn a_search_from_a_first_name_asks_for_the_username() {
+    let server = server().await;
+    on(&server, "GET", "users?active=true")
+        .answer(json!([
+            {"id": "ada", "username": "ada.lovelace", "first_name": "Ada"}
+        ]))
+        .await;
+    on(&server, "POST", "teams/t1/posts/search").and(wiremock::matchers::body_partial_json(json!({"terms": "lunch from:ada.lovelace"}))).once(json!({
+            "order": ["p1"],
+            "posts": {
+                "p1": {"id": "p1", "channel_id": "c1", "user_id": "ada", "create_at": 1, "message": "lunch?"}
+            }
+        })).await;
+
+    let (sync, changes) = connected(&server).await;
+    sync.send(Command::FindPeople {
+        team_id: "t1".into(),
+    });
+    wait_for!(changes, ChangeSet::People { users, .. } => users);
+    sync.send(Command::Search {
+        id: 1,
+        team_id: "t1".into(),
+        terms: "lunch from:Ada".into(),
+        time_zone_offset: 0,
+        page: 0,
+        all_teams: false,
+        cached_first: true,
+    });
+    let posts = wait_for!(changes, ChangeSet::Search { posts, .. } => posts);
+    assert_eq!(posts[0].id, "p1");
 }
 
 #[tokio::test(flavor = "multi_thread")]
@@ -119,17 +154,41 @@ async fn an_all_teams_search_asks_the_whole_server() {
         .once(json!({"order": [], "file_infos": {}}))
         .await;
 
-    let (sync, changes) = spawned(&server);
-    next(&changes, |c| matches!(c, ChangeSet::Sidebar { .. })).await;
+    let (sync, changes) = connected(&server).await;
     sync.send(Command::Search {
+        id: 1,
         team_id: "t1".into(),
         terms: "lunch".into(),
         time_zone_offset: 0,
         page: 0,
         all_teams: true,
+        cached_first: true,
     });
     let posts = wait_for!(changes, ChangeSet::Search { posts, .. } => posts);
     assert_eq!(posts[0].id, "p1");
+}
+
+#[tokio::test(flavor = "multi_thread")]
+async fn a_search_that_fails_says_which_it_was() {
+    let server = server().await;
+    on(&server, "POST", "posts/search")
+        .answer(wiremock::ResponseTemplate::new(400))
+        .await;
+
+    let (sync, changes) = connected(&server).await;
+    sync.send(Command::Search {
+        id: 2,
+        team_id: "t1".into(),
+        terms: "lunch".into(),
+        time_zone_offset: 0,
+        page: 2,
+        all_teams: true,
+        cached_first: false,
+    });
+    let failed = wait_for!(
+        changes, ChangeSet::SearchFailed { id, .. } => id
+    );
+    assert_eq!(failed, 2);
 }
 
 #[tokio::test(flavor = "multi_thread")]
@@ -155,8 +214,7 @@ async fn a_channel_lists_its_members_and_admins_and_changes_an_admin() {
         .once(json!({"status": "OK"}))
         .await;
 
-    let (sync, changes) = spawned(&server);
-    next(&changes, |c| matches!(c, ChangeSet::Sidebar { .. })).await;
+    let (sync, changes) = connected(&server).await;
 
     sync.send(Request::ChannelMembers {
         channel_id: "c1".into(),
@@ -187,8 +245,7 @@ async fn channel_files_search_the_channel_newest_first() {
             }
         })).await;
 
-    let (sync, changes) = spawned(&server);
-    next(&changes, |c| matches!(c, ChangeSet::Sidebar { .. })).await;
+    let (sync, changes) = connected(&server).await;
 
     sync.send(Request::ChannelFiles {
         team_id: "t1".into(),
@@ -211,8 +268,7 @@ async fn add_members_offers_the_team_people_not_in_the_channel() {
         ]))
         .await;
 
-    let (sync, changes) = spawned(&server);
-    next(&changes, |c| matches!(c, ChangeSet::Sidebar { .. })).await;
+    let (sync, changes) = connected(&server).await;
 
     sync.send(Request::NonMembers {
         team_id: "t1".into(),
@@ -244,8 +300,7 @@ async fn browse_lists_archived_channels_without_counting_their_members() {
         .answer(json!({"c1": 4}))
         .await;
 
-    let (sync, changes) = spawned(&server);
-    next(&changes, |c| matches!(c, ChangeSet::Sidebar { .. })).await;
+    let (sync, changes) = connected(&server).await;
 
     sync.send(Command::Browse {
         team_id: "t1".into(),

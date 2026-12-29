@@ -1,13 +1,13 @@
 [workspace]
-members = ["crates/*", "spikes/*"]
-exclude = ["vendor/gpui"]
+members = ["crates/*"]
+exclude = ["vendor/blood-pdf", "vendor/gpui"]
 default-members = ["crates/matty"]
 resolver = "3"
 
 [workspace.package]
 # The version of the next or current release, pre-release suffix included;
 # a release PR bumps it (docs/releasing.md).
-version = "1.2.0"
+version = "1.5.0"
 edition = "2024"
 rust-version = "1.100"
 license = "MIT"
@@ -17,12 +17,15 @@ publish = false
 # Every shared dependency version lives here. Upstream UI pins are exact and
 # move together; see docs/PINS.md before changing any of them.
 [workspace.dependencies]
-gpuicn = "=0.16.3"
+gpuicn = "=0.18.1"
 gpui-kit = { version = "=1.1.0", default-features = false, features = ["gpui-pre", "x11", "component"] }
 # Compiles matty.exe's icon and version resource (crates/matty/build.rs).
 embed-resource = "=3.0.12"
 gpui_platform = { version = "=0.3.0", features = ["font-kit"] }
 gpui-icons = "=0.11.0"
+# Shows PDF attachments. Ready-built, see docs/PINS.md. Left out: form
+# scripts and reading text in scans, which the read-only viewer has no use for.
+blood-pdf-gpui = { path = "vendor/blood-pdf/rust/gpui", default-features = false, features = ["jpeg2000", "jbig2", "brotli", "east-asian"] }
 web-time = "1.1"
 fluent-bundle = "0.16"
 unic-langid = "0.9"
@@ -39,7 +42,7 @@ thiserror = "2"
 tokio = { version = "1", features = ["rt", "time", "macros", "sync"] }
 if-watch = { version = "3.2", features = ["tokio"] }
 url = "2"
-rusqlite = { version = "0.41", features = ["bundled", "serialize"] }
+rusqlite = { version = "0.41", features = ["bundled", "hooks", "serialize"] }
 wiremock = "0.6.5"
 rcgen = "0.14"
 tokio-rustls = { version = "0.26", default-features = false, features = ["aws-lc-rs"] }
@@ -50,6 +53,7 @@ dirs = "6"
 aws-lc-rs = { version = "1.19", default-features = false, features = ["aws-lc-sys", "prebuilt-nasm"] }
 base64 = "0.22"
 semver = "1"
+icu_normalizer = { version = "2", default-features = false, features = ["compiled_data"] }
 jiff = "0.2"
 tempfile = "3"
 tracing = "0.1"
@@ -73,7 +77,7 @@ pulldown-cmark = { version = "0.13", default-features = false }
 markdown = "1"
 insta = "1"
 keyring = "4.2"
-zbus = { version = "5.19", default-features = false, features = ["async-io"] }
+zbus = { version = "6.9", default-features = false, features = ["default-rt", "proxy", "service"] }
 block2 = "0.6"
 objc2 = "0.6"
 objc2-app-kit = { version = "0.3", default-features = false, features = ["std", "NSApplication", "NSDockTile", "NSResponder", "NSSound"] }
@@ -81,6 +85,7 @@ objc2-foundation = { version = "0.3", default-features = false, features = ["std
 objc2-user-notifications = { version = "0.3", default-features = false, features = ["std", "bitflags", "block2", "UNNotification", "UNNotificationContent", "UNNotificationRequest", "UNNotificationResponse", "UNNotificationSound", "UNNotificationTrigger", "UNUserNotificationCenter"] }
 
 matty-api = { path = "crates/matty-api" }
+matty-model = { path = "crates/matty-model" }
 matty-store = { path = "crates/matty-store" }
 matty-sync = { path = "crates/matty-sync" }
 matty-markdown = { path = "crates/matty-markdown" }
@@ -114,6 +119,18 @@ gpui_sum_tree = { path = "vendor/gpui/crates/sum_tree" }
 gpui_util = { path = "vendor/gpui/crates/gpui_util" }
 # GPUI Kit's text crate with patches/gpui-base (scripts/prepare-gpui.py).
 gpui-base = { path = "vendor/gpui-base" }
+# The text library on Linux and the web with patches/cosmic-text (the same script).
+cosmic-text = { path = "vendor/cosmic-text" }
+# What finds the font files for it on Linux, with patches/fontdb (the same script).
+fontdb = { path = "vendor/fontdb" }
+# The code highlighter with patches/syntect (the same script).
+syntect = { path = "vendor/syntect" }
+# The regular expressions it runs on, with patches/onig_sys (the same script).
+onig_sys = { path = "vendor/onig_sys" }
+# What GPUI draws with on Linux and the web, with patches/wgpu-hal (the same script).
+wgpu-hal = { path = "vendor/wgpu-hal" }
+# D-Bus on Linux, version 5 only, with patches/zbus (the same script).
+zbus = { path = "vendor/zbus" }
 
 [workspace.lints.rust]
 missing_docs = "warn"
@@ -158,8 +175,18 @@ memchr = { opt-level = 1 }
 regex-automata = { opt-level = 1 }
 fluent-bundle = { opt-level = 1 }
 fluent-syntax = { opt-level = 1 }
+# Every window test decodes the pictures in the preview's messages.
+image = { opt-level = 1 }
+png = { opt-level = 1 }
+fdeflate = { opt-level = 1 }
+simd-adler32 = { opt-level = 1 }
+crc32fast = { opt-level = 1 }
+fast_image_resize = { opt-level = 1 }
 harfrust = { opt-level = 3 }
 cosmic-text = { opt-level = 3 }
+# Coloring code has a time limit, set for a release build.
+syntect = { opt-level = 1 }
+onig_sys = { opt-level = 1 }
 
 [profile.release]
 opt-level = "s"
@@ -189,6 +216,10 @@ read-fonts = { opt-level = 3 }
 gpui-base = { opt-level = 3 }
 gpui-component = { opt-level = 3 }
 gpuicn = { opt-level = 3 }
+# The largest crate by far, and the whole build waits for it: as one unit, a
+# single core optimizes it at the end of every release build. 16 units cut that
+# wait by a third on 4 cores, for a 3% larger binary.
+matty-app = { codegen-units = 16 }
 
 # The browser build (scripts/web). "s", not "z": measured on the demo, "z"
 # makes every frame about 30% slower for 15% less download (18.7 against
@@ -207,11 +238,6 @@ lto = "thin"
 gpui = { opt-level = "s" }
 gpui_sum_tree = { opt-level = "s" }
 gpui_renderer_wgpu = { opt-level = "s" }
-gpui_renderer_d3d11 = { opt-level = "s" }
-gpui_platform_macos = { opt-level = "s" }
-gpui_platform_apple = { opt-level = "s" }
-gpui_platform_linux = { opt-level = "s" }
-gpui_platform_windows = { opt-level = "s" }
 taffy = { opt-level = "s" }
 harfrust = { opt-level = "s" }
 cosmic-text = { opt-level = "s" }
@@ -224,15 +250,15 @@ gpuicn = { opt-level = "s" }
 # The largest crate, and everything waits for it: 16 units build in a third
 # of the time on 4 cores.
 matty-app = { codegen-units = 16 }
-# Matty's own crates that no frame runs through (sync, the API client,
-# the store, Markdown parsing, spelling, notification rules, updates)
+# Matty's own crates that no frame runs through (sync, the API client, the rules,
+# the store, Markdown parsing, notification rules, updates)
 # are built for size, keeping the download under Cloudflare's 25 MiB
 # file limit as features land (#1846).
 matty-sync = { opt-level = "z" }
 matty-api = { opt-level = "z" }
+matty-model = { opt-level = "z" }
 matty-store = { opt-level = "z" }
 matty-markdown = { opt-level = "z" }
-matty-spell = { opt-level = "z" }
 matty-calls = { opt-level = "z" }
 matty-notify = { opt-level = "z" }
 matty-update = { opt-level = "z" }

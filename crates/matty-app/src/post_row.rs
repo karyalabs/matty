@@ -7,7 +7,6 @@ use crate::attachments::PostFile;
 use std::rc::Rc;
 
 use gpui_icons::LucideIcon;
-use gpui_kit::base::v_flex;
 use gpui_kit::{
     AnyElement, App, Context, Entity, InteractiveElement as _, IntoElement, ParentElement as _,
     Pixels, Point, SharedString, Styled as _, WeakEntity, Window, div, prelude::FluentBuilder as _,
@@ -15,8 +14,8 @@ use gpui_kit::{
 
 use crate::burn::BurnRequest;
 use crate::channel::{
-    Post, PostKind, PostStatus, copy_prefix, message_density, pin_icon, post_editor, post_markers,
-    post_time, queued, queued_marker, quick_reaction_buttons, reaction_tooltip, save_icon,
+    Post, PostKind, PostStatus, copy_prefix, pin_icon, post_editor, post_markers, post_time,
+    queued, quick_reaction_buttons, reaction_tooltip, save_icon,
 };
 use crate::interactive::Menus;
 use crate::post_menu::{self, Act};
@@ -25,6 +24,7 @@ use crate::style::{
 };
 use crate::surface::{PostEvent, PostHost};
 use crate::t;
+use crate::ui::embed::MessageDensity;
 use crate::ui::menu::MenuItem;
 use crate::ui::{
     attachment::{Attachment, AttachmentStatus},
@@ -49,14 +49,6 @@ pub(crate) fn kept_files(
             .map(|file| file.id.to_string())
             .collect()
     })
-}
-
-/// How many of `files` an edit leaves on the post.
-pub(crate) fn left_after(files: &[PostFile], removed: &[SharedString]) -> usize {
-    files
-        .iter()
-        .filter(|file| !removed.contains(&file.id))
-        .count()
 }
 
 /// A row's inline editor: its composer, the composer's height cap, the
@@ -99,6 +91,8 @@ pub(crate) struct RowParts<'a> {
     pub author_zone: Option<&'a str>,
     /// A send still in its [`SendGrace`]: drawn as sent.
     pub settling: bool,
+    /// The spacing of the row and its cards.
+    pub density: MessageDensity,
 }
 
 /// How long a send shows as sent before it dims as pending: a server that
@@ -115,9 +109,9 @@ pub(crate) const SEND_GRACE_MS: i64 = 1_500;
 /// which changes on the way.
 pub(crate) struct SendGrace {
     /// Unsent posts made at or before this time (ms) look pending.
-    slow_through: i64,
+    pub(crate) slow_through: i64,
     /// The post time the timer waits on, and the timer.
-    waiting: Option<(i64, gpui_kit::Task<()>)>,
+    pub(crate) waiting: Option<(i64, gpui_kit::Task<()>)>,
 }
 
 impl Default for SendGrace {
@@ -135,50 +129,6 @@ impl SendGrace {
     /// The time through which unsent posts look pending, for [`settling`].
     pub(crate) fn slow_through(&self) -> i64 {
         self.slow_through
-    }
-
-    /// Times the next post still settling among `posts`; when its grace
-    /// ends, `grace` finds this on the host, which draws again and calls
-    /// `rewatch` to time the next one.
-    pub(crate) fn watch<'a, V: 'static>(
-        &mut self,
-        posts: impl IntoIterator<Item = &'a Post>,
-        cx: &mut Context<V>,
-        grace: fn(&mut V) -> &mut SendGrace,
-        rewatch: fn(&mut V, &mut Context<V>),
-    ) {
-        let next = posts
-            .into_iter()
-            .filter(|post| {
-                post.status == PostStatus::Pending && post.created_ms > self.slow_through
-            })
-            .map(|post| post.created_ms)
-            .min();
-        let Some(at) = next else {
-            self.waiting = None;
-            return;
-        };
-        if self
-            .waiting
-            .as_ref()
-            .is_some_and(|(waiting, _)| *waiting == at)
-        {
-            return;
-        }
-        let left = at + SEND_GRACE_MS - crate::channel::now_ms();
-        let wait = std::time::Duration::from_millis(u64::try_from(left).unwrap_or(0));
-        let task = cx.spawn(async move |this, cx| {
-            cx.background_executor().timer(wait).await;
-            this.update(cx, |this, cx| {
-                let grace = grace(this);
-                grace.slow_through = grace.slow_through.max(at);
-                grace.waiting = None;
-                rewatch(this, cx);
-                cx.notify();
-            })
-            .ok();
-        });
-        self.waiting = Some((at, task));
     }
 }
 
@@ -228,7 +178,6 @@ fn with<H: PostHost>(view: &WeakEntity<H>, cx: &mut App, f: impl FnOnce(&mut H, 
     view.update(cx, f).ok();
 }
 
-/// Sends `event` from the host behind `view`.
 fn send<H: PostHost>(view: &WeakEntity<H>, cx: &mut App, event: PostEvent) {
     with(view, cx, |_, cx| cx.emit(event.into()))
 }
@@ -267,7 +216,7 @@ pub(crate) fn post_message<H: PostHost>(
                 // Where the host draws no name of its own (the thread pane and
                 // listings), a bot, guest or out-of-office reply still carries
                 // its tag.
-                let status = author_status(H::PREFIX, post, cx);
+                let status = author_status(post, cx);
                 (post.tag.is_some() || status.is_some() || post.ai_generated.is_some()).then(|| {
                     style::row(&theme, 1.5)
                         .child(post.author.clone())
@@ -301,7 +250,7 @@ pub(crate) fn post_message<H: PostHost>(
         .continuation(
             parts.continuation && !queued(post, away) && waiting.is_none() && tasks.is_none(),
         )
-        .density(message_density(cx))
+        .density(parts.density)
         .highlight(parts.highlight)
         // A faint tint on the user's own messages (#1645), under any other
         // highlight; continuation rows get it too, so a run reads as one block.
@@ -352,10 +301,15 @@ pub(crate) fn post_message<H: PostHost>(
     if let Some(fold) = folded {
         return row.child(folded_body::<H>(&id, fold, cx));
     }
-    let mut row = row.child(body(view, post, parts.editor, parts.image_width, cx));
+    let look = (parts.image_width, parts.density);
+    let mut row = row.child(body(view, post, parts.editor, look, cx));
     if queued(post, away) {
         // Queued: a clock marks "Will send when back online" (#195).
-        row = row.header_child(queued_marker(&theme));
+        row = row.header_child(muted_icon(
+            LucideIcon::Clock,
+            style::metrics::ICON_TINY,
+            &theme,
+        ));
     }
     if let Some(label) = crate::priority::label(post.priority.as_ref(), cx) {
         row = row.header_child(label);
@@ -367,7 +321,7 @@ pub(crate) fn post_message<H: PostHost>(
         row = row.header_child(marker);
     }
     if let Some(due_ms) = waiting {
-        row = row.header_child(waiting_marker::<H>(&id, due_ms, &theme, cx));
+        row = row.header_child(waiting_marker(due_ms, &theme, cx));
     }
     if let Some(burn) = post.burn {
         let (burn_view, burn_id) = (view.clone(), id.clone());
@@ -394,7 +348,7 @@ pub(crate) fn post_message<H: PostHost>(
     if post.edited && !edited_in_text(post, cx) && parts.editor.is_none() {
         let (history, history_id) = (view.clone(), id.clone());
         let open_history = post.mine.then(|| {
-            Rc::new(move |_: &mut Window, cx: &mut App| {
+            std::sync::Arc::new(move |_: &mut Window, cx: &mut App| {
                 send(&history, cx, PostEvent::OpenEditHistory(history_id.clone()))
             }) as crate::channel::OpenEditHistory
         });
@@ -453,6 +407,7 @@ pub(crate) fn post_message<H: PostHost>(
                 Button::new(element_id::<H>(&id, "join-meeting"))
                     .variant(ButtonVariant::Outline)
                     .size(ButtonSize::Sm)
+                    .aria_label(crate::meetings::join_label(provider))
                     .child(
                         style::row(&theme, 1.5)
                             .child(glyph(
@@ -461,7 +416,7 @@ pub(crate) fn post_message<H: PostHost>(
                                 theme.colors.foreground,
                                 &theme,
                             ))
-                            .child(provider.join_label()),
+                            .child(crate::meetings::join_label(provider)),
                     )
                     .on_click(move |_, _, cx| {
                         let url = url.clone();
@@ -475,20 +430,27 @@ pub(crate) fn post_message<H: PostHost>(
     if let Some((menus, collapsed)) = parts.embeds.filter(|_| embeds_shown) {
         let shown = crate::embeds::shown_embeds(&post.embeds, cx);
         if !shown.is_empty() {
-            row = row.child(embeds(view, post, &shown, menus, collapsed, cx));
+            row = row.child(embeds(
+                view,
+                post,
+                &shown,
+                menus,
+                (collapsed, parts.density),
+                cx,
+            ));
         }
     }
     // While editing, the files are in the edit box, where they can go.
     if !post.files.is_empty() && parts.editor.is_none() {
         let (image_view, image_post) = (view.clone(), post.clone());
-        let file_view = view.clone();
+        let (file_view, download_view) = (view.clone(), view.clone());
         let (menu_view, menu_post) = (view.clone(), id.clone());
         let menu: Rc<crate::attachments::FileMenu> = Rc::new(move |file, at, window, cx| {
             with(&menu_view, cx, |this, cx| {
                 this.open_file_menu(menu_post.clone(), file, at, window, cx)
             })
         });
-        row = row.child(crate::attachments::post_files_with_menu(
+        row = row.child(crate::attachments::post_files(
             &format!("{}.{id}", H::PREFIX),
             &post.files,
             move |index, window, cx| {
@@ -496,8 +458,19 @@ pub(crate) fn post_message<H: PostHost>(
                     this.open_post_image(&image_post, index, window, cx)
                 })
             },
-            move |file, _, cx| with(&file_view, cx, |this, cx| this.open_post_file(file, cx)),
+            move |file, window, cx| {
+                file_view
+                    .update(cx, |this, cx| this.view_post_file(file, window, cx))
+                    .ok();
+            },
             Some(menu),
+            // A card whose click previews the file (a PDF in the viewer)
+            // keeps Download a click away.
+            Some(
+                Rc::new(move |file: SharedString, _: &mut Window, cx: &mut App| {
+                    with(&download_view, cx, |this, cx| this.save_post_file(file, cx))
+                }) as Rc<crate::attachments::FileHandler>,
+            ),
             cx,
         ));
     }
@@ -644,7 +617,7 @@ fn edit_box<H: PostHost>(
 
 /// An alarm clock on the user's own message while "Remind me if no reply"
 /// waits on it, its tip saying when (#1597).
-fn waiting_marker<H: PostHost>(id: &str, due_ms: i64, theme: &UiTheme, cx: &App) -> AnyElement {
+fn waiting_marker(due_ms: i64, theme: &UiTheme, cx: &App) -> AnyElement {
     let now = crate::clock::now();
     let tip = if due_ms <= now.timestamp().as_millisecond() {
         t!("nudge-marker-due")
@@ -655,7 +628,6 @@ fn waiting_marker<H: PostHost>(id: &str, due_ms: i64, theme: &UiTheme, cx: &App)
     };
     let muted = theme.colors.muted_foreground;
     style::tipped(
-        element_id::<H>(id, "nudge-marker"),
         tip,
         row(theme, 1.)
             .text(style::META, muted, theme)
@@ -680,7 +652,6 @@ fn edit_tool(
     theme: &UiTheme,
 ) -> AnyElement {
     style::tipped(
-        id!("{prefix}.{name}.tip"),
         label.clone(),
         ghost_icon(id!("{prefix}.{name}"), label)
             .child(muted_icon(icon, style::metrics::ICON_SMALL, theme))
@@ -695,7 +666,7 @@ fn body<H: PostHost>(
     view: &WeakEntity<H>,
     post: &Post,
     editor: Option<&EditBox>,
-    image_width: f32,
+    (image_width, density): (f32, MessageDensity),
     cx: &App,
 ) -> AnyElement {
     let id = &post.id;
@@ -706,7 +677,7 @@ fn body<H: PostHost>(
         return card;
     }
     if let PostKind::Unsupported(_) = &post.kind {
-        return unsupported_card(view, id, cx).into_any_element();
+        return unsupported_card(view, id, density, cx).into_any_element();
     }
     if post.burn == Some(crate::channel::Burn::Concealed) {
         let (view, reveal) = (view.clone(), id.clone());
@@ -715,6 +686,7 @@ fn body<H: PostHost>(
             element_id::<H>(id, "reveal"),
             &post.author,
             crate::priority::Features::read(cx).burn_on_read,
+            density,
             move |_, cx| {
                 send(
                     &view,
@@ -757,7 +729,7 @@ fn body<H: PostHost>(
             let history = view.clone();
             let history_id = id.clone();
             crate::links::EditedMark::new(post.mine.then(|| {
-                let open: crate::links::OpenHistory = std::sync::Arc::new(move |_, cx| {
+                let open: crate::channel::OpenEditHistory = std::sync::Arc::new(move |_, cx| {
                     send(&history, cx, PostEvent::OpenEditHistory(history_id.clone()))
                 });
                 open
@@ -832,17 +804,17 @@ fn edited_in_text(post: &Post, cx: &App) -> bool {
 fn unsupported_card<H: PostHost>(
     view: &WeakEntity<H>,
     id: &SharedString,
+    density: MessageDensity,
     cx: &App,
 ) -> impl IntoElement + use<H> {
     let theme = UiTheme::read(cx).clone();
     let (view, open) = (view.clone(), id.clone());
     MessageEmbed::new(element_id::<H>(id, "unsupported"))
-        .density(message_density(cx))
+        .density(density)
         .mt(theme.space(1.))
         .body(
-            v_flex()
+            style::col(&theme, 2.)
                 .items_start()
-                .gap(theme.space(2.))
                 .child(
                     div()
                         .text_color(theme.colors.muted_foreground)
@@ -867,7 +839,7 @@ fn embeds<H: PostHost>(
     post: &Post,
     shown: &[crate::embeds::Embed],
     menus: &Menus,
-    collapsed: bool,
+    (collapsed, density): (bool, MessageDensity),
     cx: &App,
 ) -> AnyElement {
     // The real id: a choice names its post by it.
@@ -888,6 +860,7 @@ fn embeds<H: PostHost>(
         &id,
         shown,
         collapsed,
+        density,
         Rc::new(move |collapsed, _, cx| {
             with(&toggle_view, cx, |this, cx| {
                 this.collapse_post_previews(toggle_id.clone(), collapsed, cx)
@@ -904,6 +877,14 @@ fn embeds<H: PostHost>(
                 this.jump_to_post(channel, post, cx)
             })
         }),
+        {
+            let link_view = view.clone();
+            move |url: &SharedString, _, cx| {
+                with(&link_view, cx, |this, cx| {
+                    this.open_post_link(url.clone(), cx)
+                })
+            }
+        },
         remove,
         (
             menus,
@@ -920,7 +901,7 @@ fn embeds<H: PostHost>(
 
 /// The author's custom status emoji, which follows their name as in
 /// Mattermost; resting on it shows the status text.
-pub(crate) fn author_status(prefix: &str, post: &Post, cx: &App) -> Option<AnyElement> {
+pub(crate) fn author_status(post: &Post, cx: &App) -> Option<AnyElement> {
     let status = post.author_status.as_ref()?;
     let theme = UiTheme::read(cx);
     let tip = if status.text.is_empty() {
@@ -930,7 +911,6 @@ pub(crate) fn author_status(prefix: &str, post: &Post, cx: &App) -> Option<AnyEl
     };
     Some(
         crate::style::tipped(
-            SharedString::from(format!("{prefix}.{}.status", post.id)),
             tip,
             crate::custom_status::emoji(&status.emoji, crate::style::scaled(theme, 14.0), cx),
         )
@@ -939,7 +919,7 @@ pub(crate) fn author_status(prefix: &str, post: &Post, cx: &App) -> Option<AnyEl
 }
 
 /// A post's hover toolbar: Dismiss for an ephemeral post; for a sent one
-/// the quick reactions, the emoji picker and the pane's `extra` actions;
+/// the quick reactions, the emoji picker and the buttons the user chose;
 /// then More.
 pub(crate) fn hover_actions<H: PostHost>(
     view: &WeakEntity<H>,
@@ -966,15 +946,14 @@ pub(crate) fn hover_actions<H: PostHost>(
     let sent = post.status == PostStatus::Sent;
     let tipped = |part: &str, label: SharedString, icon: LucideIcon, cx: &App| {
         let button = message_action(element_id::<H>(&id, part), icon, label.clone(), cx);
-        (element_id::<H>(&id, &format!("{part}.tip")), label, button)
+        (label, button)
     };
     let mut actions = message_actions(cx);
     if ephemeral {
-        let (tip, label, button) = tipped("dismiss", t!("chan-dismiss"), LucideIcon::X, cx);
+        let (label, button) = tipped("dismiss", t!("chan-dismiss"), LucideIcon::X, cx);
         let (view, dismiss) = (view.clone(), id.clone());
         actions = actions.child(style::tipped_when(
             !menu_open,
-            tip,
             label,
             button.on_click(move |_, window, cx| {
                 with(&view, cx, |this, cx| {
@@ -995,7 +974,7 @@ pub(crate) fn hover_actions<H: PostHost>(
             },
             cx,
         );
-        let (tip, label, button) = tipped(
+        let (label, button) = tipped(
             "react",
             t!("chan-add-reaction"),
             LucideIcon::FaceSlightlySmilingPlus,
@@ -1012,7 +991,6 @@ pub(crate) fn hover_actions<H: PostHost>(
                 actions.child(
                     style::tipped_when(
                         !menu_open,
-                        tip,
                         label,
                         button.on_click(move |event, _, cx| {
                             let at = pointer(event);
@@ -1026,12 +1004,11 @@ pub(crate) fn hover_actions<H: PostHost>(
             })
             .children(chosen_actions(view, post, menu_open, cx));
     }
-    let (tip, label, button) = tipped("more", t!("chan-more-actions"), LucideIcon::Ellipsis, cx);
+    let (label, button) = tipped("more", t!("chan-more-actions"), LucideIcon::Ellipsis, cx);
     let (more_view, more_post) = (view.clone(), Rc::new(post.clone()));
     actions
         .child(style::tipped_when(
             !menu_open,
-            tip,
             label,
             button
                 .opens_menu()
@@ -1060,7 +1037,6 @@ fn chosen_actions<H: PostHost>(
         let button = message_action(element_id::<H>(&id, part), icon, label.clone(), cx);
         style::tipped_when(
             !menu_open,
-            element_id::<H>(&id, &format!("{part}.tip")),
             label,
             button.on_click(move |_, window, cx| {
                 with(&view, cx, |this, cx| {
@@ -1375,66 +1351,6 @@ fn png_bytes(bytes: &[u8]) -> Option<Vec<u8>> {
     let mut png = std::io::Cursor::new(Vec::new());
     picture.write_to(&mut png, image::ImageFormat::Png).ok()?;
     Some(png.into_inner())
-}
-
-/// What one of [`LightboxMenu`]'s entries does.
-pub(crate) type MenuAction = Rc<dyn Fn(&mut App)>;
-
-/// What a right-click on a lightbox image offers, as its toolbar and the
-/// file's own menu do: Copy image, then saving it, its public link, and
-/// for a linked image its address and the page in the browser.
-pub(crate) struct LightboxMenu {
-    pub copy: Option<MenuAction>,
-    pub download: Option<MenuAction>,
-    pub public_link: Option<MenuAction>,
-    pub address: Option<SharedString>,
-}
-
-impl LightboxMenu {
-    pub(crate) fn items(self, prefix: &str) -> Vec<MenuItem> {
-        let id = |part: &str| id!("{prefix}.lightbox.{part}");
-        let mut items = Vec::new();
-        if let Some(copy) = self.copy {
-            items.push(
-                MenuItem::new(id("copy-image"), t!("chan-copy-image"))
-                    .icon(LucideIcon::Image)
-                    .on_click(move |_, _, cx| copy(cx)),
-            );
-        }
-        if let Some(address) = self.address.clone() {
-            items.push(
-                MenuItem::new(id("copy-address"), t!("chan-copy-image-address"))
-                    .icon(LucideIcon::Link)
-                    .on_click(move |_, _, cx| {
-                        cx.write_to_clipboard(gpui_kit::ClipboardItem::new_string(
-                            address.to_string(),
-                        ))
-                    }),
-            );
-        }
-        if let Some(public_link) = self.public_link {
-            items.push(
-                MenuItem::new(id("public-link"), t!("chan-copy-public-link"))
-                    .icon(LucideIcon::Link)
-                    .on_click(move |_, _, cx| public_link(cx)),
-            );
-        }
-        if let Some(download) = self.download {
-            items.push(
-                MenuItem::new(id("download"), t!("chan-download"))
-                    .icon(LucideIcon::Download)
-                    .on_click(move |_, _, cx| download(cx)),
-            );
-        }
-        if let Some(address) = self.address {
-            items.push(
-                MenuItem::new(id("open"), t!("chan-open-in-browser"))
-                    .icon(LucideIcon::ExternalLink)
-                    .on_click(move |_, _, cx| cx.open_url(&address)),
-            );
-        }
-        items
-    }
 }
 
 /// Where a press `event` was, or `None` for a key press, which has no

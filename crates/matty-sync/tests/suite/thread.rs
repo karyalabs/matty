@@ -3,37 +3,13 @@
 
 use crate::common::{self, connected, on, request, server, wait_for};
 use matty_sync::{ChangeSet, Command};
-use serde_json::json;
+use serde_json::{Value, json};
 use wiremock::ResponseTemplate;
 use wiremock::matchers::query_param_is_missing;
 
-#[tokio::test(flavor = "multi_thread")]
-async fn an_opened_thread_comes_from_the_server() {
-    let server = server().await;
-    let post = |id: &str, root: &str, at: i64, message: &str| {
-        json!({"id": id, "channel_id": "c1", "user_id": "ada", "root_id": root,
-               "create_at": at, "update_at": at, "message": message})
-    };
-    on(&server, "GET", "posts/root1/thread")
-        .once(json!({
-            "order": ["r1", "root1"],
-            "posts": {
-                "root1": post("root1", "", 100, "Plan?"),
-                "r1": post("r1", "root1", 200, "Yes"),
-            },
-        }))
-        .await;
-    let (sync, changes) = connected(&server).await;
-
-    sync.send(Command::OpenThread {
-        root_id: "root1".into(),
-    });
-    let posts = wait_for!(
-        changes, ChangeSet::Thread { posts, root_id, .. }
-            if root_id == "root1" && posts.len() == 2 => posts
-    );
-    let messages: Vec<_> = posts.iter().map(|p| p.message.as_str()).collect();
-    assert_eq!(messages, ["Plan?", "Yes"]);
+fn post(id: &str, root: &str, at: i64) -> Value {
+    json!({"id": id, "channel_id": "c1", "user_id": "ada", "root_id": root,
+           "create_at": at, "update_at": at, "message": id})
 }
 
 /// A long thread opens on its newest page and pages back (#122): the
@@ -41,10 +17,6 @@ async fn an_opened_thread_comes_from_the_server() {
 #[tokio::test(flavor = "multi_thread")]
 async fn a_long_thread_pages_back_to_its_root() {
     let server = server().await;
-    let post = |id: &str, root: &str, at: i64| {
-        json!({"id": id, "channel_id": "c1", "user_id": "ada", "root_id": root,
-               "create_at": at, "update_at": at, "message": id})
-    };
     on(&server, "GET", "posts/root1/thread?direction=up&perPage=50")
         .and(query_param_is_missing("fromPost"))
         .once(json!({
@@ -105,10 +77,6 @@ async fn a_long_thread_pages_back_to_its_root() {
 #[tokio::test(flavor = "multi_thread")]
 async fn a_failed_older_page_is_reported_and_retried() {
     let server = server().await;
-    let post = |id: &str, root: &str, at: i64| {
-        json!({"id": id, "channel_id": "c1", "user_id": "ada", "root_id": root,
-               "create_at": at, "update_at": at, "message": id})
-    };
     on(&server, "GET", "posts/root1/thread")
         .and(query_param_is_missing("fromPost"))
         .answer(json!({
@@ -138,16 +106,40 @@ async fn a_failed_older_page_is_reported_and_retried() {
     }
 }
 
+/// A thread nothing is cached of says that it did not load, and opens when
+/// asked for again.
+#[tokio::test(flavor = "multi_thread")]
+async fn a_thread_that_did_not_load_says_so() {
+    let server = server().await;
+    request("GET", "posts/root1/thread")
+        .respond_with(ResponseTemplate::new(500))
+        .up_to_n_times(1)
+        .with_priority(1)
+        .mount(&server)
+        .await;
+    on(&server, "GET", "posts/root1/thread")
+        .answer(json!({
+            "order": ["root1"], "posts": {"root1": post("root1", "", 100)}, "has_next": false,
+        }))
+        .await;
+    let (sync, changes) = connected(&server).await;
+    let open = || {
+        sync.send(Command::OpenThread {
+            root_id: "root1".into(),
+        });
+    };
+    open();
+    wait_for!(changes, ChangeSet::Thread { failed: true, posts, .. } if posts.is_empty());
+    open();
+    wait_for!(changes, ChangeSet::Thread { failed: false, posts, .. } if posts.len() == 1);
+}
+
 /// With collapsed reply threads off, a reply whose root is older than the
 /// channel's window comes with that root, for the "Commented on" line
 /// (#123).
 #[tokio::test(flavor = "multi_thread")]
 async fn replies_come_with_roots_the_window_leaves_out() {
     let server = common::server_with_config(json!({"CollapsedThreads": "default_off"})).await;
-    let post = |id: &str, root: &str, at: i64| {
-        json!({"id": id, "channel_id": "c1", "user_id": "ada", "root_id": root,
-               "create_at": at, "update_at": at, "message": id})
-    };
     let mut posts = serde_json::Map::new();
     let mut order = Vec::new();
     posts.insert("old".into(), post("old", "", 1));
@@ -179,4 +171,65 @@ async fn replies_come_with_roots_the_window_leaves_out() {
     let posts = wait_for!(changes, ChangeSet::Posts { posts, .. } => posts);
     assert!(posts.iter().all(|p| p.id != "old"));
     assert_eq!(posts.last().map(|p| p.id.as_str()), Some("reply"));
+}
+
+/// An admin turning collapsed reply threads off brings the replies the open
+/// channel was fetched without.
+#[tokio::test(flavor = "multi_thread")]
+async fn replies_come_when_the_server_turns_collapsed_threads_off() {
+    let server = common::server_with_config(json!({"CollapsedThreads": "always_on"})).await;
+    let (sync, changes) = connected(&server).await;
+    let mut config = common::recorded("config_client");
+    config["CollapsedThreads"] = json!("disabled");
+    on(&server, "GET", "config/client").instead(config).await;
+    on(&server, "GET", "channels/c1/posts")
+        .answer(json!({
+            "order": ["r1", "root1"],
+            "posts": {"root1": post("root1", "", 100), "r1": post("r1", "root1", 200)},
+        }))
+        .await;
+    sync.send(Command::Event(Box::new(
+        matty_api::ws::WsEvent::ConfigChanged(Default::default()),
+    )));
+    wait_for!(changes, ChangeSet::Posts { posts, .. } if posts.len() == 2);
+}
+
+/// A thread about to open comes with its authors, as it will when it opens;
+/// one the server doesn't answer for says nothing and opens as ever.
+#[tokio::test(flavor = "multi_thread")]
+async fn a_thread_about_to_open_comes_ahead() {
+    let server = server().await;
+    request("GET", "posts/root1/thread")
+        .respond_with(ResponseTemplate::new(500))
+        .up_to_n_times(1)
+        .with_priority(1)
+        .mount(&server)
+        .await;
+    on(&server, "GET", "posts/root1/thread")
+        .answer(json!({
+            "order": ["r2", "root1"],
+            "posts": {"root1": post("root1", "", 100), "r2": post("r2", "root1", 200)},
+            "has_next": true,
+        }))
+        .await;
+    let (sync, changes) = connected(&server).await;
+    let prepare = || Command::PrepareThread {
+        root_id: "root1".into(),
+    };
+    sync.send(prepare());
+    let refused = async || {
+        common::requested(&server)
+            .await
+            .iter()
+            .any(|path| path.ends_with("/thread"))
+    };
+    assert!(common::until(refused).await);
+    tokio::time::sleep(std::time::Duration::from_millis(100)).await;
+    sync.send(prepare());
+    let posts = wait_for!(changes, ChangeSet::ThreadReady { posts, older: true, .. } => posts);
+    assert_eq!(posts.len(), 2);
+    sync.send(Command::OpenThread {
+        root_id: "root1".into(),
+    });
+    wait_for!(changes, ChangeSet::Thread { posts, older: true, .. } if posts.len() == 2);
 }

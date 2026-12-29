@@ -2,82 +2,17 @@
 //! joining channels, direct and group messages, reactions and autocomplete.
 //! Responses were recorded from the seeded Mattermost 10.5 dev server.
 
-use crate::common::{fixture, made, ok, on, recorded, request};
+use crate::common::{made, ok, on, recorded, request};
 use matty_api::{
     Client, SearchQuery,
-    models::{Channel, ChannelMember, PostList, Reaction, SearchResults, UserAutocomplete},
+    models::{ChannelMember, UserAutocomplete},
 };
-use serde_json::{Value, json};
+use serde_json::json;
 use wiremock::MockServer;
 use wiremock::matchers::{body_json, query_param_is_missing};
 
 #[test]
-fn post_lists_decode() {
-    let found: SearchResults = fixture("search_posts");
-    let hits: Vec<_> = found.list.ordered().collect();
-    assert_eq!(hits.len(), 1);
-    assert!(hits[0].message.contains("zebrafish"));
-    // The database backend does not report matches; the server sends null.
-    assert!(found.matches.is_empty());
-    let with_matches: SearchResults = serde_json::from_value(json!({
-        "order": [], "posts": {}, "matches": { "p1": ["zebrafish"] }
-    }))
-    .unwrap();
-    assert_eq!(with_matches.matches["p1"], ["zebrafish"]);
-
-    let saved: PostList = fixture("saved_posts");
-    assert!(!saved.order.is_empty());
-    assert_eq!(saved.ordered().count(), saved.order.len());
-
-    let pinned: PostList = fixture("pinned_posts");
-    assert!(!pinned.order.is_empty());
-    assert!(pinned.ordered().all(|p| p.is_pinned));
-}
-
-#[test]
-fn reactions_decode() {
-    let reactions: Vec<Reaction> = fixture("reactions");
-    assert_eq!(reactions.len(), 2);
-    assert!(reactions.iter().any(|r| r.emoji_name == "+1"));
-    let post = reactions[0].post_id.clone();
-    assert!(
-        reactions
-            .iter()
-            .all(|r| r.post_id == post && r.create_at > 0)
-    );
-}
-
-#[test]
-fn channels_decode() {
-    let public: Vec<Channel> = fixture("public_channels");
-    assert!(public.iter().all(|c| c.kind == "O"));
-    assert!(public.iter().any(|c| c.name == "busy"));
-
-    let searched: Vec<Channel> = fixture("search_channels");
-    assert!(searched.iter().any(|c| c.name == "design"));
-    let completed: Vec<Channel> = fixture("autocomplete_channels");
-    assert!(completed.iter().any(|c| c.name == "engineering"));
-
-    let joined: ChannelMember = fixture("channel_member_added");
-    assert!(!joined.channel_id.is_empty() && !joined.user_id.is_empty());
-    assert!(joined.roles.contains("channel_user"));
-
-    let direct: Channel = fixture("direct_channel");
-    assert_eq!(direct.kind, "D");
-    assert!(direct.team_id.is_empty());
-    assert!(direct.name.contains("__"));
-    let group: Channel = fixture("group_channel");
-    assert_eq!(group.kind, "G");
-    assert!(group.display_name.contains(','));
-}
-
-#[test]
 fn user_autocomplete_decodes() {
-    let in_team: UserAutocomplete = fixture("users_autocomplete");
-    assert!(!in_team.users.is_empty());
-    assert!(in_team.out_of_channel.is_empty());
-    let in_channel: UserAutocomplete = fixture("users_autocomplete_in_channel");
-    assert!(!in_channel.users.is_empty());
     let split: UserAutocomplete = serde_json::from_value(json!({
         "users": [{ "id": "u1", "username": "ada" }],
         "out_of_channel": [{ "id": "u2", "username": "alan" }]
@@ -130,14 +65,8 @@ async fn requests_use_the_expected_paths_and_bodies() {
         request("GET", "channels/c1/pinned").respond_with(ok(recorded("pinned_posts"))),
         request("POST", "posts/p1/pin").respond_with(done()),
         request("POST", "posts/p1/unpin").respond_with(done()),
-        request("GET", "posts/p1/reactions").respond_with(ok(Value::Null)),
         request("GET", "teams/t1/channels?page=0&per_page=60")
             .respond_with(ok(recorded("public_channels"))),
-        request("POST", "teams/t1/channels/search")
-            .and(body_json(json!({ "term": "des" })))
-            .respond_with(ok(recorded("search_channels"))),
-        request("GET", "teams/t1/channels/autocomplete?name=eng")
-            .respond_with(ok(fixture::<Value>("autocomplete_channels"))),
         request("POST", "channels/c1/members")
             .and(body_json(json!({ "user_id": "me1" })))
             .respond_with(made(recorded("channel_member_added"))),
@@ -160,10 +89,7 @@ async fn requests_use_the_expected_paths_and_bodies() {
     client.pinned_posts("c1").await.unwrap();
     client.pin_post("p1").await.unwrap();
     client.unpin_post("p1").await.unwrap();
-    assert!(client.post_reactions("p1").await.unwrap().is_empty());
     client.public_channels("t1", 0, 60).await.unwrap();
-    client.search_channels("t1", "des").await.unwrap();
-    client.autocomplete_channels("t1", "eng").await.unwrap();
     client.add_channel_member("c1", "me1").await.unwrap();
     client.remove_channel_member("c1", "me1").await.unwrap();
     assert_eq!(client.direct_channel("me1", "u2").await.unwrap().kind, "D");

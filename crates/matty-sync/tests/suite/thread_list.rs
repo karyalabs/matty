@@ -2,20 +2,33 @@
 //! server, and reading or unfollowing one shows at once and reaches the
 //! server.
 
-use crate::common::{self, ME, connected, next, ok, on, refused, server, wait_for};
+use crate::common::{
+    self, ME, asked, connected, next, ok, on, refused, requested, server, until, wait_for,
+};
 use matty_sync::{ChangeSet, Command};
-use serde_json::json;
-use wiremock::Mock;
+use serde_json::{Value, json};
 use wiremock::matchers::{method, path_regex, query_param_is_missing};
+use wiremock::{Mock, MockServer};
+
+fn thread(last_reply_at: i64, last_viewed_at: i64, replies: i64, mentions: i64) -> Value {
+    let root = json!({"id": "root1", "channel_id": "c1", "user_id": "ada", "root_id": "",
+                      "create_at": 100, "update_at": 100, "message": "Plan?"});
+    json!({"id": "root1", "reply_count": 2, "last_reply_at": last_reply_at,
+           "last_viewed_at": last_viewed_at, "participants": [], "post": root,
+           "unread_replies": replies, "unread_mentions": mentions})
+}
+
+/// `server`'s thread list is `thread` alone.
+async fn listing(server: &MockServer, thread: &Value) {
+    on(server, "GET", format!("users/{ME}/teams/t1/threads"))
+        .answer(json!({"threads": [thread], "total": 1}))
+        .await;
+}
 
 #[tokio::test(flavor = "multi_thread")]
 async fn the_thread_list_loads_reads_and_unfollows() {
     let server = server().await;
-    let root = json!({"id": "root1", "channel_id": "c1", "user_id": "ada", "root_id": "",
-                      "create_at": 100, "update_at": 100, "message": "Plan?"});
-    let thread = json!({"id": "root1", "reply_count": 2, "last_reply_at": 300,
-                        "last_viewed_at": 100, "participants": [], "post": root,
-                        "unread_replies": 2, "unread_mentions": 1});
+    let thread = thread(300, 100, 2, 1);
     on(&server, "GET", format!("users/{ME}/teams/t1/threads"))
         .once(json!({
             "threads": [thread], "total": 1,
@@ -69,8 +82,13 @@ async fn the_thread_list_loads_reads_and_unfollows() {
         follow: false,
     });
     wait_for!(changes, ChangeSet::ThreadList { threads, .. } if threads.is_empty());
-    // Let the server calls land before the mocks check their counts.
-    tokio::time::sleep(std::time::Duration::from_millis(200)).await;
+    // Both calls reach the server; the mocks check there was one of each.
+    let read = async || {
+        let paths = requested(&server).await;
+        paths.iter().any(|path| path.contains("/root1/read/"))
+    };
+    assert!(until(read).await);
+    assert!(until(async || asked(&server, "/root1/following").await).await);
 }
 
 /// With this computer's clock behind the server's, a thread is still read
@@ -79,16 +97,8 @@ async fn the_thread_list_loads_reads_and_unfollows() {
 async fn a_thread_is_read_up_to_its_newest_reply_whatever_the_clock_says() {
     let server = server().await;
     let newest = 4_102_444_800_000_i64;
-    let root = json!({"id": "root1", "channel_id": "c1", "user_id": "ada", "root_id": "",
-                      "create_at": 100, "update_at": 100, "message": "Plan?"});
-    let thread = json!({"id": "root1", "reply_count": 2, "last_reply_at": newest,
-                        "last_viewed_at": 100, "participants": [], "post": root,
-                        "unread_replies": 1, "unread_mentions": 0});
-    on(&server, "GET", format!("users/{ME}/teams/t1/threads"))
-        .answer(json!({
-            "threads": [thread], "total": 1,
-        }))
-        .await;
+    let thread = thread(newest, 100, 1, 0);
+    listing(&server, &thread).await;
     let mut read = thread.clone();
     read["unread_replies"] = json!(0);
     on(
@@ -107,24 +117,15 @@ async fn a_thread_is_read_up_to_its_newest_reply_whatever_the_clock_says() {
         team_id: "t1".into(),
         root_id: "root1".into(),
     });
-    // Let the server call land before the mock checks its count.
-    tokio::time::sleep(std::time::Duration::from_millis(300)).await;
+    assert!(until(async || asked(&server, &format!("/root1/read/{newest}")).await).await);
 }
 
 /// An unfollow the server refuses puts the thread back in the list.
 #[tokio::test(flavor = "multi_thread")]
 async fn a_refused_unfollow_is_undone() {
     let server = server().await;
-    let root = json!({"id": "root1", "channel_id": "c1", "user_id": "ada", "root_id": "",
-                      "create_at": 100, "update_at": 100, "message": "Plan?"});
-    let thread = json!({"id": "root1", "reply_count": 2, "last_reply_at": 300,
-                        "last_viewed_at": 300, "participants": [], "post": root,
-                        "unread_replies": 0, "unread_mentions": 0});
-    on(&server, "GET", format!("users/{ME}/teams/t1/threads"))
-        .answer(json!({
-            "threads": [thread], "total": 1,
-        }))
-        .await;
+    let thread = thread(300, 300, 0, 0);
+    listing(&server, &thread).await;
     on(
         &server,
         "DELETE",
@@ -156,16 +157,8 @@ async fn a_refused_unfollow_is_undone() {
 #[tokio::test(flavor = "multi_thread")]
 async fn mark_as_unread_reads_up_to_before_the_newest_reply() {
     let server = server().await;
-    let root = json!({"id": "root1", "channel_id": "c1", "user_id": "ada", "root_id": "",
-                      "create_at": 100, "update_at": 100, "message": "Plan?"});
-    let thread = json!({"id": "root1", "reply_count": 2, "last_reply_at": 300,
-                        "last_viewed_at": 300, "participants": [], "post": root,
-                        "unread_replies": 0, "unread_mentions": 0});
-    on(&server, "GET", format!("users/{ME}/teams/t1/threads"))
-        .answer(json!({
-            "threads": [thread], "total": 1,
-        }))
-        .await;
+    let thread = thread(300, 300, 0, 0);
+    listing(&server, &thread).await;
     let mut unread = thread.clone();
     unread["last_viewed_at"] = json!(299);
     unread["unread_replies"] = json!(1);
@@ -190,7 +183,7 @@ async fn mark_as_unread_reads_up_to_before_the_newest_reply() {
         changes, ChangeSet::ThreadList { threads, .. }
             if threads.len() == 1 && threads[0].unread_replies == 1
     );
-    tokio::time::sleep(std::time::Duration::from_millis(200)).await;
+    assert!(until(async || asked(&server, "/root1/read/299").await).await);
 }
 
 /// The Threads list pages past the server's first page (#122): it says
@@ -213,7 +206,7 @@ async fn the_thread_list_pages_until_a_short_page() {
     on(
         &server,
         "GET",
-        format!("users/{ME}/teams/t1/threads?before=new&pageSize=25"),
+        format!("users/{ME}/teams/t1/threads?before=new&per_page=25"),
     )
     .once(json!({
         "threads": [thread("old", 100)], "total": 2,
@@ -292,4 +285,95 @@ async fn editing_then_deleting_a_root_updates_the_open_thread_list() {
     assert!(
         matches!(list().await, ChangeSet::ThreadList { threads, roots, .. } if threads.is_empty() && roots.is_empty())
     );
+}
+
+/// More followed threads changed than one answer holds: the next pages come
+/// too, so none keeps an old count.
+#[tokio::test(flavor = "multi_thread")]
+async fn every_changed_thread_comes_however_many_there_are() {
+    let changed = |range: std::ops::Range<i64>| -> Vec<Value> {
+        let thread = |i: i64| {
+            let id = format!("root{i:02}");
+            json!({"id": id, "reply_count": 1, "last_reply_at": 1000 - i, "last_viewed_at": 1,
+                   "participants": [], "unread_replies": 1, "unread_mentions": 0,
+                   "post": {"id": id, "channel_id": "c1", "user_id": "ada", "root_id": "",
+                            "create_at": 100 + i, "update_at": 100 + i, "message": id}})
+        };
+        range.map(thread).collect()
+    };
+    let server = server().await;
+    let route = format!("users/{ME}/teams/t1/threads");
+    on(&server, "GET", route.as_str())
+        .and(query_param_is_missing("before"))
+        .answer(json!({"threads": changed(0..60), "total": 61}))
+        .await;
+    on(&server, "GET", format!("{route}?before=root59&since=500"))
+        .answer(json!({"threads": changed(60..61), "total": 61}))
+        .await;
+    let store = matty_store::Store::open_in_memory().unwrap();
+    let since = matty_store::posts::threads_since_key("t1");
+    matty_store::posts::set_cursor(store.conn(), &since, "500").unwrap();
+    let (sync, changes) = common::opened_over(store, &server);
+    wait_for!(
+        changes,
+        ChangeSet::Connection(matty_sync::Connection::Loaded)
+    );
+    sync.send(Command::OpenThreadList {
+        team_id: "t1".into(),
+    });
+    wait_for!(changes, ChangeSet::ThreadList { threads, .. } if threads.len() == 61);
+}
+
+/// A list that did not load says so and loads on Retry, rather than read as
+/// following no threads.
+#[tokio::test(flavor = "multi_thread")]
+async fn a_list_that_did_not_load_offers_to_try_again() {
+    let server = server().await;
+    common::request("GET", format!("users/{ME}/teams/t1/threads"))
+        .respond_with(wiremock::ResponseTemplate::new(500))
+        .up_to_n_times(1)
+        .with_priority(1)
+        .mount(&server)
+        .await;
+    listing(&server, &thread(300, 100, 2, 1)).await;
+    let (sync, changes) = connected(&server).await;
+    sync.send(Command::OpenThreadList {
+        team_id: "t1".into(),
+    });
+    wait_for!(
+        changes,
+        ChangeSet::ThreadList {
+            more: true,
+            failed: true,
+            answered: false,
+            ..
+        }
+    );
+    sync.send(Command::LoadMoreThreads {
+        team_id: "t1".into(),
+    });
+    wait_for!(
+        changes,
+        ChangeSet::ThreadList { threads, more: false, failed: false, answered: true, .. }
+            if threads.len() == 1
+    );
+}
+
+/// What this computer had shows first and says so, until the server answers.
+#[tokio::test(flavor = "multi_thread")]
+async fn a_cached_list_says_when_the_server_has_answered() {
+    let server = server().await;
+    on(&server, "GET", format!("users/{ME}/teams/t1/threads"))
+        .answer(json!({"threads": [], "total": 0}))
+        .await;
+    let (sync, changes) = connected(&server).await;
+    sync.send(Command::OpenThreadList {
+        team_id: "t1".into(),
+    });
+    let mut answers = Vec::new();
+    while answers.last() != Some(&true) {
+        let answered = wait_for!(changes, ChangeSet::ThreadList { answered, .. } => answered);
+        answers.push(answered);
+    }
+    assert!(!answers[0]);
 }

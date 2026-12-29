@@ -63,18 +63,33 @@ pub fn source_dialog(
                     480.
                 }))
                 .overflow_y_scroll()
-                .child(crate::links::message_body(
-                    element_id("markdown"),
-                    &source,
-                    &[],
-                    |_, _, _| {},
-                    None,
-                    &Default::default(),
-                    None,
-                    &Default::default(),
-                    if wide { width - 48. } else { 480. },
-                    cx,
-                )),
+                .child(if crate::settings::get(cx).formatting {
+                    crate::links::message_body(
+                        element_id("markdown"),
+                        &source,
+                        &[],
+                        |_, _, _| {},
+                        None,
+                        &Default::default(),
+                        None,
+                        &Default::default(),
+                        if wide { width - 48. } else { 480. },
+                        cx,
+                    )
+                    .into_any_element()
+                } else {
+                    // The block and the tables are Matty's to draw, also
+                    // where messages show as typed.
+                    crate::links::markdown_body(
+                        element_id("markdown"),
+                        &source,
+                        &[],
+                        |_, _, _| {},
+                        None,
+                        cx,
+                    )
+                    .into_any_element()
+                }),
         );
     dialog(id, handle, popup, window, cx)
 }

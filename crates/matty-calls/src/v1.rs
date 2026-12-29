@@ -63,7 +63,7 @@ impl Transport for V1 {
                     return Stop::End(End::Audio);
                 }
             };
-            let (socket, messages) = match WsConnection::connect_with(&self.client, LIVENESS).await
+            let (socket, messages) = match WsConnection::resume(&self.client, LIVENESS, None).await
             {
                 Ok(opened) => opened,
                 Err(error) => return stop_for(&error),

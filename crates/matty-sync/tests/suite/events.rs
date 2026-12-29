@@ -2,17 +2,18 @@
 //! same small cache, sends events through the engine, and checks the store
 //! and the change sets.
 
-use crate::common::{ME, on, spawned_over};
+use crate::common::{ME, all, on, spawned_over, wait_for};
 use std::collections::HashMap;
 use std::path::{Path, PathBuf};
 use std::time::Duration;
 
 use matty_api::models::{
-    Channel, ChannelMember, Draft, Post, Preference, Reaction, SidebarCategories, SidebarCategory,
-    Team, User, UserThread,
+    Channel, ChannelMember, ChannelUnreadAt, Draft, Post, Preference, Reaction, SidebarCategories,
+    SidebarCategory, Team, User, UserThread,
 };
-use matty_api::ws::{PostUnread, Posted, ThreadReadChanged, WsEvent};
-use matty_store::sidebar::{self, UnreadMode};
+use matty_api::ws::{Posted, ThreadReadChanged, WsEvent};
+use matty_model::sidebar::UnreadMode;
+use matty_store::sidebar;
 use matty_store::{Store, posts};
 use matty_sync::{ChangeSet, Command};
 
@@ -29,9 +30,9 @@ fn post(id: &str, channel: &str, root: &str, user: &str, at: i64) -> Post {
     }
 }
 
-/// Team t1 with channel c1 (2 posts, read) and a DM with u2, both in one
-/// category; root post r1 in c1.
-fn cache(dir: &Path) -> PathBuf {
+/// `me`'s team t1 with channel c1 (2 posts, read) and a DM with u2, both in
+/// one category; root post r1 in c1.
+pub(crate) fn cache(dir: &Path, me: &str) -> PathBuf {
     let path = dir.join("account.sqlite");
     let store = Store::open(&path).unwrap();
     let conn = store.conn();
@@ -74,7 +75,7 @@ fn cache(dir: &Path) -> PathBuf {
     .unwrap();
     let member = |channel: &str| ChannelMember {
         channel_id: channel.into(),
-        user_id: ME.into(),
+        user_id: me.into(),
         msg_count: 2,
         msg_count_root: 2,
         ..ChannelMember::default()
@@ -97,7 +98,7 @@ fn cache(dir: &Path) -> PathBuf {
     )
     .unwrap();
     posts::insert_posts(conn, &[post("r1", "c1", "", "u2", 10)]).unwrap();
-    posts::set_cursor(conn, "me", ME).unwrap();
+    posts::set_cursor(conn, "me", me).unwrap();
     path
 }
 
@@ -105,7 +106,7 @@ fn cache(dir: &Path) -> PathBuf {
 /// returns every change set it published and the store it left.
 async fn run(commands: Vec<Command>) -> (Vec<ChangeSet>, Store, tempfile::TempDir) {
     let dir = tempfile::tempdir().unwrap();
-    let path = cache(dir.path());
+    let path = cache(dir.path(), ME);
     let sync = matty_sync::spawn(Store::open(&path).unwrap()).unwrap();
     let changes = sync.subscribe();
     for command in commands {
@@ -136,6 +137,21 @@ fn posted(post: Post, mentions: &[&str]) -> Command {
         mentions: mentions.iter().map(|m| (*m).to_owned()).collect(),
         ..Posted::default()
     })))
+}
+
+/// The event for a thread u2 started, with one reply.
+fn thread_updated(id: &str, channel: &str, unread_replies: i64, unread_mentions: i64) -> Command {
+    event(WsEvent::ThreadUpdated {
+        thread: Box::new(UserThread {
+            id: id.into(),
+            reply_count: 1,
+            last_reply_at: 30,
+            unread_replies,
+            unread_mentions,
+            post: post(id, channel, "", "u2", 10),
+            ..UserThread::default()
+        }),
+    })
 }
 
 fn open(channel: &str) -> Command {
@@ -211,13 +227,7 @@ async fn posts_from_others_arrive_for_notifications_once() {
         posted(post("mine", "c1", "", ME, 30), &[]),
     ])
     .await;
-    let arrived: Vec<_> = seen
-        .iter()
-        .filter_map(|c| match c {
-            ChangeSet::Arrived(arrived) => Some(arrived),
-            _ => None,
-        })
-        .collect();
+    let arrived = all!(seen, ChangeSet::Arrived(arrived) => arrived);
     // The duplicate and the user's own post do not arrive.
     assert_eq!(arrived.len(), 1);
     assert_eq!(arrived[0].post.id, "p2");
@@ -231,13 +241,7 @@ async fn a_webhook_posting_as_me_arrives_for_notifications() {
     hook.props
         .insert("from_webhook".into(), serde_json::json!("true"));
     let (seen, _store, _dir) = run(vec![posted(hook, &[])]).await;
-    let arrived: Vec<_> = seen
-        .iter()
-        .filter_map(|c| match c {
-            ChangeSet::Arrived(arrived) => Some(arrived.post.id.as_str()),
-            _ => None,
-        })
-        .collect();
+    let arrived = all!(seen, ChangeSet::Arrived(arrived) => arrived.post.id.as_str());
     assert_eq!(arrived, ["hook"]);
 }
 
@@ -293,13 +297,8 @@ async fn pins_move_the_pinned_count() {
         event(WsEvent::PostDeleted(Box::new(deleted))),
     ])
     .await;
-    let moves: Vec<i64> = seen
-        .iter()
-        .filter_map(|c| match c {
-            ChangeSet::PinCount { channel_id, delta } if channel_id == "c1" => Some(*delta),
-            _ => None,
-        })
-        .collect();
+    let moves =
+        all!(seen, ChangeSet::PinCount { channel_id, delta } if channel_id == "c1" => *delta);
     assert_eq!(moves, [1, -1]);
 }
 
@@ -392,13 +391,7 @@ async fn only_others_reacting_to_my_posts_notify() {
         event(WsEvent::ReactionAdded(reaction("u3", "r1"))),
     ])
     .await;
-    let reacted: Vec<_> = seen
-        .iter()
-        .filter_map(|change| match change {
-            ChangeSet::Reacted(reacted) => Some(reacted),
-            _ => None,
-        })
-        .collect();
+    let reacted = all!(seen, ChangeSet::Reacted(reacted) => reacted);
     assert_eq!(reacted.len(), 1);
     assert_eq!(reacted[0].post.id, "mine");
     assert_eq!(reacted[0].reaction.user_id, "u2");
@@ -422,14 +415,13 @@ async fn viewed_and_unread_events_move_the_read_position() {
 
     let (_, store, _dir) = run(vec![event(WsEvent::PostUnread {
         channel_id: "c1".into(),
-        unread: PostUnread {
-            post_id: "r1".into(),
+        unread: ChannelUnreadAt {
             last_viewed_at: 9,
             msg_count: 1,
             msg_count_root: 1,
             mention_count: 1,
             mention_count_root: 1,
-            ..PostUnread::default()
+            ..ChannelUnreadAt::default()
         },
     })])
     .await;
@@ -441,7 +433,7 @@ async fn channel_changes() {
     let renamed = Channel {
         display_name: "Renamed".into(),
         ..sidebar::channel(
-            Store::open(&cache(tempfile::tempdir().unwrap().path()))
+            Store::open(&cache(tempfile::tempdir().unwrap().path(), ME))
                 .unwrap()
                 .conn(),
             "c1",
@@ -550,7 +542,10 @@ async fn users_statuses_and_preferences() {
         seen.iter()
             .any(|c| matches!(c, ChangeSet::Presence(s) if s[0].status == "away"))
     );
-    assert!(seen.iter().any(|c| matches!(c, ChangeSet::Preferences)));
+    assert!(
+        seen.iter()
+            .any(|c| matches!(c, ChangeSet::AccountPreferences(_)))
+    );
     // The app hears the new picture time, to fetch the new avatar (#153).
     assert!(seen.iter().any(|c| matches!(
         c,
@@ -630,14 +625,6 @@ async fn teams_and_categories() {
 
 #[tokio::test]
 async fn threads_and_drafts() {
-    let thread = UserThread {
-        id: "r1".into(),
-        reply_count: 1,
-        last_reply_at: 30,
-        unread_replies: 1,
-        post: post("r1", "c1", "", "u2", 10),
-        ..UserThread::default()
-    };
     let draft = Draft {
         channel_id: "c1".into(),
         message: "half".into(),
@@ -648,11 +635,7 @@ async fn threads_and_drafts() {
         Command::OpenThreadList {
             team_id: "t1".into(),
         },
-        event(WsEvent::ThreadUpdated {
-            thread: Box::new(thread),
-            previous_unread_replies: 0,
-            previous_unread_mentions: 0,
-        }),
+        thread_updated("r1", "c1", 1, 0),
         event(WsEvent::ThreadReadChanged(ThreadReadChanged {
             thread_id: "r1".into(),
             timestamp: 40,
@@ -661,13 +644,8 @@ async fn threads_and_drafts() {
         event(WsEvent::DraftCreated(draft.clone())),
     ])
     .await;
-    let list = seen
-        .iter()
-        .rev()
-        .find_map(|c| match c {
-            ChangeSet::ThreadList { threads, .. } => Some(threads.clone()),
-            _ => None,
-        })
+    let list = all!(seen, ChangeSet::ThreadList { threads, .. } => threads.clone())
+        .pop()
         .unwrap();
     assert_eq!((list[0].id.as_str(), list[0].unread_replies), ("r1", 0));
     assert!(
@@ -696,24 +674,11 @@ async fn threads_and_drafts() {
 /// unread mentions, so the dock badge keeps counting them.
 #[tokio::test]
 async fn a_channel_wide_thread_read_clears_its_threads() {
-    let thread = UserThread {
-        id: "d1".into(),
-        reply_count: 1,
-        last_reply_at: 30,
-        unread_replies: 1,
-        unread_mentions: 1,
-        post: post("d1", "dm", "", "u2", 10),
-        ..UserThread::default()
-    };
     let (seen, store, _dir) = run(vec![
         Command::OpenThreadList {
             team_id: "t1".into(),
         },
-        event(WsEvent::ThreadUpdated {
-            thread: Box::new(thread),
-            previous_unread_replies: 0,
-            previous_unread_mentions: 0,
-        }),
+        thread_updated("d1", "dm", 1, 1),
         event(WsEvent::ThreadReadChanged(ThreadReadChanged {
             channel_id: "dm".into(),
             timestamp: 40,
@@ -721,13 +686,8 @@ async fn a_channel_wide_thread_read_clears_its_threads() {
         })),
     ])
     .await;
-    let list = seen
-        .iter()
-        .rev()
-        .find_map(|c| match c {
-            ChangeSet::ThreadList { threads, .. } => Some(threads.clone()),
-            _ => None,
-        })
+    let list = all!(seen, ChangeSet::ThreadList { threads, .. } => threads.clone())
+        .pop()
         .unwrap();
     assert_eq!(
         (
@@ -746,21 +706,8 @@ async fn a_channel_wide_thread_read_clears_its_threads() {
 /// team (`UpdateThreadsReadForUser`), and no time.
 #[tokio::test]
 async fn a_team_wide_thread_read_clears_the_teams_threads() {
-    let thread = UserThread {
-        id: "r1".into(),
-        reply_count: 1,
-        last_reply_at: 30,
-        unread_replies: 1,
-        unread_mentions: 1,
-        post: post("r1", "c1", "", "u2", 10),
-        ..UserThread::default()
-    };
     let (_, store, _dir) = run(vec![
-        event(WsEvent::ThreadUpdated {
-            thread: Box::new(thread),
-            previous_unread_replies: 0,
-            previous_unread_mentions: 0,
-        }),
+        thread_updated("r1", "c1", 1, 1),
         event(WsEvent::ThreadReadChanged(ThreadReadChanged {
             team_id: "t1".into(),
             ..ThreadReadChanged::default()
@@ -833,22 +780,11 @@ async fn channel_wide_mentions_in_a_muted_channel_are_told_apart() {
 
 #[tokio::test]
 async fn a_root_edit_reaches_the_threads_list() {
-    let thread = UserThread {
-        id: "r1".into(),
-        reply_count: 1,
-        last_reply_at: 30,
-        post: post("r1", "c1", "", "u2", 10),
-        ..UserThread::default()
-    };
     let (seen, _, _dir) = run(vec![
         Command::OpenThreadList {
             team_id: "t1".into(),
         },
-        event(WsEvent::ThreadUpdated {
-            thread: Box::new(thread),
-            previous_unread_replies: 0,
-            previous_unread_mentions: 0,
-        }),
+        thread_updated("r1", "c1", 0, 0),
         event(WsEvent::PostEdited(Box::new(Post {
             message: "reworded".into(),
             edit_at: 20,
@@ -856,13 +792,8 @@ async fn a_root_edit_reaches_the_threads_list() {
         }))),
     ])
     .await;
-    let roots = seen
-        .iter()
-        .rev()
-        .find_map(|c| match c {
-            ChangeSet::ThreadList { roots, .. } => Some(roots.clone()),
-            _ => None,
-        })
+    let roots = all!(seen, ChangeSet::ThreadList { roots, .. } => roots.clone())
+        .pop()
         .unwrap();
     assert_eq!(roots[0].message, "reworded");
 
@@ -871,29 +802,15 @@ async fn a_root_edit_reaches_the_threads_list() {
         Command::OpenThreadList {
             team_id: "t1".into(),
         },
-        event(WsEvent::ThreadUpdated {
-            thread: Box::new(UserThread {
-                id: "r1".into(),
-                reply_count: 1,
-                post: post("r1", "c1", "", "u2", 10),
-                ..UserThread::default()
-            }),
-            previous_unread_replies: 0,
-            previous_unread_mentions: 0,
-        }),
+        thread_updated("r1", "c1", 0, 0),
         event(WsEvent::PostDeleted(Box::new(Post {
             delete_at: 40,
             ..post("r1", "c1", "", "u2", 10)
         }))),
     ])
     .await;
-    let threads = seen
-        .iter()
-        .rev()
-        .find_map(|c| match c {
-            ChangeSet::ThreadList { threads, .. } => Some(threads.clone()),
-            _ => None,
-        })
+    let threads = all!(seen, ChangeSet::ThreadList { threads, .. } => threads.clone())
+        .pop()
         .unwrap();
     assert!(threads.is_empty(), "{threads:?}");
 }
@@ -907,13 +824,8 @@ async fn open_threads_get_their_replies() {
         posted(post("reply", "c1", "r1", "u2", 30), &[]),
     ])
     .await;
-    let thread = seen
-        .iter()
-        .rev()
-        .find_map(|c| match c {
-            ChangeSet::Thread { posts, .. } => Some(posts.clone()),
-            _ => None,
-        })
+    let thread = all!(seen, ChangeSet::Thread { posts, .. } => posts.clone())
+        .pop()
         .unwrap();
     let ids: Vec<&str> = thread.iter().map(|p| p.id.as_str()).collect();
     assert_eq!(ids, ["r1", "reply"]);
@@ -957,13 +869,7 @@ async fn ephemeral_edits_and_deletes_are_not_stored() {
         event(WsEvent::PostDeleted(ephemeral(70, 70))),
     ])
     .await;
-    let shown: Vec<(i64, i64)> = seen
-        .iter()
-        .filter_map(|c| match c {
-            ChangeSet::Ephemeral(p) => Some((p.update_at, p.delete_at)),
-            _ => None,
-        })
-        .collect();
+    let shown = all!(seen, ChangeSet::Ephemeral(p) => (p.update_at, p.delete_at));
     assert_eq!(shown, [(50, 0), (60, 0), (70, 70)]);
     assert!(posts::post(store.conn(), "eph").unwrap().is_none());
 }
@@ -972,7 +878,7 @@ async fn ephemeral_edits_and_deletes_are_not_stored() {
 #[tokio::test]
 async fn an_open_dialog_reaches_the_view() {
     let open = matty_api::models::OpenDialogRequest {
-        trigger_id: "t1".into(),
+        trigger_id: String::new(),
         url: "https://hook.example.com".into(),
         dialog: matty_api::models::Dialog {
             callback_id: "deploy".into(),
@@ -989,33 +895,21 @@ async fn an_open_dialog_reaches_the_view() {
 
 mod fetches {
     use super::*;
-    use crate::common::{fixture, get};
+    use crate::common;
     use matty_sync::Connection;
     use serde_json::json;
 
     use wiremock::MockServer;
 
-    /// A server whose account has no teams yet, and channel `new` in t9.
+    /// A server with channel `new` in t9, a team the account does not list.
     async fn server() -> MockServer {
-        let server = MockServer::start().await;
-        let mocks = [
-            get("users/me", json!({"id": ME, "username": "me"})),
-            get("config/client", fixture("config_client")),
-            get("license/client", fixture("license_client")),
-            get("users/me/preferences", json!([])),
-            get("users/me/teams", json!([])),
-            get("emoji", json!([])),
-            get(
-                "users/me/teams/t9/channels/categories",
-                json!({"categories": [{
-                    "id": "t9-channels", "team_id": "t9", "type": "channels",
-                    "display_name": "Channels", "channel_ids": ["new"]
-                }], "order": ["t9-channels"]}),
-            ),
-        ];
-        for mock in mocks {
-            mock.mount(&server).await;
-        }
+        let server = common::server().await;
+        on(&server, "GET", "users/me/teams/t9/channels/categories")
+            .answer(json!({"categories": [{
+                "id": "t9-channels", "team_id": "t9", "type": "channels",
+                "display_name": "Channels", "channel_ids": ["new"]
+            }], "order": ["t9-channels"]}))
+            .await;
         on(&server, "GET", "channels/new")
             .once(json!({
                 "id": "new", "team_id": "t9", "type": "O", "name": "new",
@@ -1037,29 +931,14 @@ mod fetches {
         let dir = tempfile::tempdir().unwrap();
         let path = dir.path().join("account.sqlite");
         let (sync, changes) = spawned_over(Store::open(&path).unwrap(), &server);
-        tokio::time::timeout(Duration::from_secs(5), async {
-            while !matches!(
-                changes.recv().await.unwrap(),
-                ChangeSet::Connection(Connection::Loaded)
-            ) {}
-        })
-        .await
-        .unwrap();
+        wait_for!(changes, ChangeSet::Connection(Connection::Loaded));
 
         sync.send(posted(post("p1", "new", "", "u2", 5), &[]));
         // The channel arrives, then its categories, then the sidebar.
-        tokio::time::timeout(Duration::from_secs(5), async {
-            loop {
-                if let ChangeSet::Sidebar { team_id, sections } = changes.recv().await.unwrap()
-                    && team_id == "t9"
-                    && sections.first().is_some_and(|s| !s.channels.is_empty())
-                {
-                    break;
-                }
-            }
-        })
-        .await
-        .unwrap();
+        wait_for!(
+            changes, ChangeSet::Sidebar { team_id, sections }
+                if team_id == "t9" && sections.first().is_some_and(|s| !s.channels.is_empty())
+        );
         drop(sync);
         tokio::time::sleep(Duration::from_millis(100)).await;
         let store = Store::open(&path).unwrap();
@@ -1133,13 +1012,8 @@ async fn scheduled_post_events_publish_the_list() {
         event(WsEvent::ScheduledPostDeleted(scheduled("s2", 100, ""))),
     ])
     .await;
-    let last = seen
-        .iter()
-        .rev()
-        .find_map(|c| match c {
-            ChangeSet::Scheduled(posts) => Some(posts.clone()),
-            _ => None,
-        })
+    let last = all!(seen, ChangeSet::Scheduled(posts) => posts.clone())
+        .pop()
         .unwrap();
     assert_eq!(last.len(), 1);
     assert_eq!(
@@ -1162,4 +1036,64 @@ async fn an_added_emoji_is_published_at_once() {
         change,
         ChangeSet::CustomEmoji(emoji) if emoji.iter().any(|one| one.name == "shipit")
     )));
+}
+
+/// An old message the cache does not hold is edited or pinned: nothing new
+/// was written, so the channel stays as read as it was.
+#[tokio::test]
+async fn an_edit_of_an_old_uncached_post_is_not_unread() {
+    let pinned = Post {
+        is_pinned: true,
+        update_at: 30,
+        ..post("old", "c1", "", "u2", 5)
+    };
+    let (_, store, _dir) = run(vec![
+        posted(post("p2", "c1", "", "u2", 20), &[]),
+        event(WsEvent::PostEdited(Box::new(pinned))),
+    ])
+    .await;
+    assert_eq!(unreads(&store, "c1", UnreadMode::AllPosts), (1, 0));
+    assert!(posts::post(store.conn(), "old").unwrap().is_none());
+}
+
+/// The answer to the user's own delete and the server's event for it are one
+/// delete.
+#[tokio::test]
+async fn a_reply_deleted_twice_counts_once() {
+    let deleted = event(WsEvent::PostDeleted(Box::new(Post {
+        delete_at: 40,
+        ..post("a1", "c1", "r1", "u2", 20)
+    })));
+    let (_, store, _dir) = run(vec![
+        posted(post("a1", "c1", "r1", "u2", 20), &[]),
+        posted(post("a2", "c1", "r1", "u2", 30), &[]),
+        deleted.clone(),
+        deleted,
+    ])
+    .await;
+    let root = posts::post(store.conn(), "r1").unwrap().unwrap();
+    assert_eq!(root.reply_count, 1);
+}
+
+/// A new channel whose membership does not load is asked for again with its
+/// next message, rather than kept without a place in the sidebar.
+#[tokio::test(flavor = "multi_thread")]
+async fn a_new_channel_whose_membership_failed_is_asked_for_again() {
+    use crate::common::{connected, request, server, times_asked, until};
+
+    let server = server().await;
+    let (sync, _changes) = connected(&server).await;
+    on(&server, "GET", "channels/c9")
+        .answer(serde_json::json!({"id": "c9", "team_id": "t1", "type": "O", "name": "c9"}))
+        .await;
+    request("GET", "channels/c9/members/me")
+        .respond_with(wiremock::ResponseTemplate::new(500))
+        .mount(&server)
+        .await;
+    for (count, id) in [(1, "n1"), (2, "n2")] {
+        sync.send(posted(post(id, "c9", "", "u2", count), &[]));
+        let asked = async || times_asked(&server, "/c9/members/me").await >= count as usize;
+        assert!(until(asked).await, "asked fewer than {count} times");
+        tokio::time::sleep(Duration::from_millis(200)).await;
+    }
 }

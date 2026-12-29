@@ -1,0 +1,230 @@
+diff --git a/crates/gpui/src/arena.rs b/crates/gpui/src/arena.rs
+index ea5968f..b22ff57 100644
+--- a/crates/gpui/src/arena.rs
++++ b/crates/gpui/src/arena.rs
+@@ -78,6 +78,10 @@ impl Chunk {
+     }
+ }
+ 
++/// How many clears in a row must not need a chunk before it is freed. About a second of
++/// frames, so scrolling never frees a chunk and allocates it again from one frame to the next.
++const CLEARS_BEFORE_SHRINK: usize = 128;
++
+ pub struct Arena {
+     chunks: Vec<Chunk>,
+     elements: Vec<ArenaElement>,
+@@ -85,6 +89,10 @@ pub struct Arena {
+     current_chunk_index: usize,
+     chunk_size: NonZeroUsize,
+     scope_depth: usize,
++    /// The most chunks and elements in use at any of the last `clears_since_shrink` clears.
++    recent_chunks: usize,
++    recent_elements: usize,
++    clears_since_shrink: usize,
+ }
+ 
+ impl Drop for Arena {
+@@ -103,6 +111,9 @@ impl Arena {
+             current_chunk_index: 0,
+             chunk_size,
+             scope_depth: 0,
++            recent_chunks: 0,
++            recent_elements: 0,
++            clears_since_shrink: 0,
+         }
+     }
+ 
+@@ -138,7 +149,13 @@ impl Arena {
+     /// deferred: the outer draw's own clear will drop both draws' allocations.
+     pub fn clear(&mut self) {
+         if self.scope_depth == 0 {
++            self.recent_chunks = self.recent_chunks.max(self.current_chunk_index + 1);
++            self.recent_elements = self.recent_elements.max(self.elements.len());
+             self.force_clear();
++            self.clears_since_shrink += 1;
++            if self.clears_since_shrink == CLEARS_BEFORE_SHRINK {
++                self.shrink_to_recent();
++            }
+         } else {
+             log::debug!(
+                 "deferring arena clear; {} enclosing scope(s) still active",
+@@ -157,6 +174,18 @@ impl Arena {
+         self.current_chunk_index = 0;
+     }
+ 
++    /// Frees what only an earlier, larger frame needed: without it, one large frame would
++    /// hold its memory for as long as the app runs.
++    fn shrink_to_recent(&mut self) {
++        self.chunks.truncate(self.recent_chunks);
++        if self.elements.capacity() / 4 > self.recent_elements {
++            self.elements.shrink_to(self.recent_elements * 2);
++        }
++        self.recent_chunks = 0;
++        self.recent_elements = 0;
++        self.clears_since_shrink = 0;
++    }
++
+     #[inline(always)]
+     pub fn alloc<T>(&mut self, f: impl FnOnce() -> T) -> ArenaBox<T> {
+         #[inline(always)]
+@@ -311,6 +340,28 @@ mod tests {
+         assert_eq!(arena.capacity(), 24);
+     }
+ 
++    #[test]
++    fn test_arena_frees_chunks_recent_clears_did_not_need() {
++        fn draw(arena: &mut Arena, values: u64) {
++            for value in 0..values {
++                arena.alloc(|| value);
++            }
++            arena.clear();
++        }
++
++        let mut arena = Arena::new(8);
++        draw(&mut arena, 10);
++        assert_eq!(arena.capacity(), 80);
++        // Frames that go on needing three chunks, though not each time, keep three.
++        for clear in 0..CLEARS_BEFORE_SHRINK * 4 {
++            draw(&mut arena, if clear % 50 == 0 { 3 } else { 1 });
++            assert!(arena.capacity() >= 24);
++        }
++        assert_eq!(arena.capacity(), 24);
++        draw(&mut arena, 5);
++        assert_eq!(arena.capacity(), 40);
++    }
++
+     #[test]
+     fn test_arena_alignment() {
+         let mut arena = Arena::new(256);
+diff --git a/crates/gpui/src/taffy.rs b/crates/gpui/src/taffy.rs
+index f38e330..919940c 100644
+--- a/crates/gpui/src/taffy.rs
++++ b/crates/gpui/src/taffy.rs
+@@ -166,10 +166,18 @@ pub struct TaffyLayoutEngine {
+     absolute_outer_origins: FxHashMap<LayoutId, Point<f32>>,
+     computed_layouts: FxHashSet<LayoutId>,
+     layout_bounds_scratch_space: Vec<LayoutId>,
++    /// The most nodes alive at the end of any of the last `frames_since_shrink` frames.
++    recent_nodes: usize,
++    frames_since_shrink: u64,
+ }
+ 
+ const RETENTION_FRAMES: u64 = 64;
+ const MAX_RETAINED_NODES: usize = 8192;
++/// Longer than `RETENTION_FRAMES`, so that the nodes kept from a large frame are gone well
++/// before a check that starts counting after it.
++const FRAMES_BEFORE_SHRINK: u64 = 128;
++/// Node storage smaller than this is never worth a frame laid out from scratch.
++const MIN_NODES_TO_SHRINK: usize = 4096;
+ 
+ /// Layout nodes requested by elements under one element ID path, in request order.
+ ///
+@@ -225,18 +233,15 @@ impl TaffyLayoutEngine {
+             absolute_outer_origins: FxHashMap::default(),
+             computed_layouts: FxHashSet::default(),
+             layout_bounds_scratch_space: Vec::new(),
++            recent_nodes: 0,
++            frames_since_shrink: 0,
+         }
+     }
+ 
+-    /// Drops every layout node kept from earlier frames, so the next frame builds its
+-    /// tree from scratch.
++    /// Drops every layout node kept from earlier frames and their storage, so the next
++    /// frame builds its tree from scratch.
+     pub(crate) fn clear_layout_cache(&mut self) {
+-        self.taffy.clear();
+-        self.contexts.clear();
+-        self.cache = LayoutCache::default();
+-        self.absolute_layout_bounds.clear();
+-        self.absolute_outer_origins.clear();
+-        self.computed_layouts.clear();
++        *self = Self::new();
+     }
+ 
+     /// Clears the layout cache when the window's scale factor changes. Taffy stores styles
+@@ -258,6 +263,12 @@ impl TaffyLayoutEngine {
+         self.taffy.total_node_count()
+     }
+ 
++    /// How many nodes there is room for. Taffy keeps its own capacity private, but the
++    /// cache holds an entry for each of its slots.
++    pub(crate) fn node_capacity(&self) -> usize {
++        self.cache.nodes.capacity()
++    }
++
+     /// Ends the frame: nodes that weren't requested during it are evicted.
+     pub fn clear(&mut self) {
+         self.cache
+@@ -265,6 +276,24 @@ impl TaffyLayoutEngine {
+         self.absolute_layout_bounds.clear();
+         self.absolute_outer_origins.clear();
+         self.computed_layouts.clear();
++        self.shrink_after_large_frames();
++    }
++
++    /// Frees node storage only an earlier, much larger frame needed. Removing a node
++    /// leaves its slot, and Taffy's trees can't shrink, so this starts a new tree at the
++    /// price of one frame laid out from scratch.
++    fn shrink_after_large_frames(&mut self) {
++        self.recent_nodes = self.recent_nodes.max(self.taffy.total_node_count());
++        self.frames_since_shrink += 1;
++        if self.frames_since_shrink < FRAMES_BEFORE_SHRINK {
++            return;
++        }
++        let capacity = self.node_capacity();
++        if capacity >= MIN_NODES_TO_SHRINK && capacity / 4 > self.recent_nodes {
++            self.clear_layout_cache();
++        }
++        self.recent_nodes = 0;
++        self.frames_since_shrink = 0;
+     }
+ 
+     pub fn request_layout(
+@@ -1684,6 +1713,30 @@ mod tests {
+         );
+     }
+ 
++    #[crate::test]
++    fn node_storage_of_a_large_frame_is_freed_once_frames_are_small(cx: &mut TestAppContext) {
++        let draw = |rows: usize| {
++            frame(move |_| {
++                div()
++                    .debug_selector(|| "list".into())
++                    .children((0..rows).map(|_| div().h(px(1.))))
++                    .into_any_element()
++            })
++        };
++        let small_frames = FRAMES_BEFORE_SHRINK as usize * 2;
++        let mut frames = vec![draw(MIN_NODES_TO_SHRINK)];
++        frames.extend((0..small_frames).map(|_| draw(1)));
++        frames.push(draw(100));
++        let capacities = assert_frames_match_uncached_with(
++            cx,
++            frames,
++            |_| {},
++            |window| window.layout_node_capacity(),
++        );
++        assert!(capacities[0] >= MIN_NODES_TO_SHRINK);
++        assert!(capacities[small_frames + 1] < MIN_NODES_TO_SHRINK / 4);
++    }
++
+     #[crate::test]
+     fn cached_sibling_layout_nodes_survive_unrequested_frames(cx: &mut TestAppContext) {
+         use std::sync::{
+diff --git a/crates/gpui/src/window.rs b/crates/gpui/src/window.rs
+index 03a60ce..d125636 100644
+--- a/crates/gpui/src/window.rs
++++ b/crates/gpui/src/window.rs
+@@ -6828,6 +6828,11 @@ impl Window {
+         self.layout_engine.as_ref().unwrap().node_count()
+     }
+ 
++    #[cfg(test)]
++    pub(crate) fn layout_node_capacity(&self) -> usize {
++        self.layout_engine.as_ref().unwrap().node_capacity()
++    }
++
+     /// Compute the layout for the given id within the given available space.
+     /// This method is called for its side effect, typically by the framework prior to painting.
+     /// After calling it, you can request the bounds of the given layout node id or any descendant.

@@ -7,8 +7,8 @@ use gpui_icons::LucideIcon;
 use gpui_kit::base::v_flex;
 use gpui_kit::{
     App, AppContext as _, Context, Entity, EventEmitter, InteractiveElement as _, IntoElement,
-    ParentElement as _, Render, SharedString, StatefulInteractiveElement as _, Styled as _, Window,
-    div, prelude::FluentBuilder as _, px,
+    ParentElement as _, Pixels, Render, SharedString, StatefulInteractiveElement as _, Styled as _,
+    Window, div, prelude::FluentBuilder as _, px,
 };
 
 use crate::channel::ReplySummary;
@@ -18,7 +18,7 @@ use crate::right_pane::{RightPaneContent, RightPaneEvent, RightPaneView, ThreadM
 use crate::settings::{ClockFormat, SettingsChanged, SettingsStore};
 use crate::style::{
     self, TypeStyleExt as _, col, ghost_sm, glyph, id, link_sm, link_xs, metrics, muted_icon,
-    one_line, outline_sm, scaled,
+    one_line, outline_sm, primary_sm, scaled,
 };
 use crate::surface::{PostEvent, PostHost as _};
 use crate::t;
@@ -29,6 +29,7 @@ use crate::ui::{
     input::{Input, InputEvent, InputState},
     input_group::{InputGroup, InputGroupAddon, InputGroupAddonAlignment, InputGroupButton},
     menu::{MenuItem, MenuState},
+    resizable::{PaneLimits, Resizable},
     spinner::Spinner,
     theme::UiTheme,
     toggle::{Toggle, ToggleSize},
@@ -38,7 +39,6 @@ use crate::ui::{
 /// One followed thread, as the list shows it.
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub struct ThreadRow {
-    pub channel_id: SharedString,
     pub thread: ThreadModel,
     pub summary: ReplySummary,
 }
@@ -63,6 +63,7 @@ pub fn is_quiet(last_at: i64, now: i64) -> bool {
 #[derive(Clone, Debug, Default, PartialEq, Eq)]
 pub struct ThreadsModel {
     pub threads: Vec<ThreadRow>,
+    /// The server has not answered yet: `threads` is what was cached.
     pub loading: bool,
     /// The server follows more threads than `threads` lists; reaching the
     /// end of the list pages them in (#122).
@@ -198,6 +199,8 @@ pub struct ThreadsView {
     no_bots: bool,
     /// The signed-in user's id, for `mine`.
     my_id: SharedString,
+    /// The team whose threads are listed.
+    team: String,
     /// The open thread, drawn by the same view as the right pane.
     detail: Entity<RightPaneView>,
     /// The thread `detail` shows. While the selected thread's replies are
@@ -217,6 +220,10 @@ pub struct ThreadsView {
     items: std::rc::Rc<Vec<ListEntry>>,
     /// `items` by identity, to tell the list which rows changed.
     listed: Vec<SharedString>,
+    /// Each listed thread's row, for Tab to stop at.
+    row_focus: std::collections::HashMap<SharedString, gpui_kit::FocusHandle>,
+    /// The row the keys are on, scrolled into view as they reach it.
+    focused_row: Option<SharedString>,
     /// A page of threads is on its way (#122).
     loading_more: bool,
     /// A row's options, from its ⋯ button or a right click (#1014).
@@ -288,6 +295,7 @@ impl ThreadsView {
             mentions: false,
             no_bots: false,
             my_id: SharedString::default(),
+            team: String::new(),
             detail,
             compact: false,
             expanded: false,
@@ -305,6 +313,8 @@ impl ThreadsView {
             },
             items: std::rc::Rc::default(),
             listed: Vec::new(),
+            row_focus: Default::default(),
+            focused_row: None,
             loading_more: false,
             row_menu: cx.new(|cx| MenuState::new([], cx).compact().consume_dismissing_press()),
             middle_down: None,
@@ -358,10 +368,13 @@ impl ThreadsView {
         self.unfollow_quiet_by_themselves(cx);
     }
 
-    /// With "Unfollow quiet threads by themselves" (#1899), once a day:
-    /// the quiet threads go, except those the user brought back before.
+    /// With "Unfollow quiet threads by themselves" (#1899), once a day in
+    /// each team: the quiet threads go, except those the user brought back
+    /// before. A cached list may not have the reply that ended the quiet, so
+    /// it waits for the server's.
     fn unfollow_quiet_by_themselves(&mut self, cx: &mut Context<Self>) {
-        if crate::offline() || self.model.threads.is_empty() {
+        let away = self.model.loading || self.detail.read(cx).is_away();
+        if away || crate::offline() || self.model.threads.is_empty() {
             return;
         }
         let today = crate::clock::now().date().to_string();
@@ -369,14 +382,16 @@ impl ThreadsView {
             let settings = crate::settings::get(cx);
             (
                 settings.auto_unfollow_quiet,
-                settings.quiet_unfollowed_on == today,
+                settings.quiet_unfollowed(&today, &self.team),
                 settings.keep_followed.clone(),
             )
         };
         if !on || done {
             return;
         }
-        crate::settings::change(cx, |settings| settings.quiet_unfollowed_on = today);
+        crate::settings::change(cx, |settings| {
+            settings.set_quiet_unfollowed(&today, &self.team)
+        });
         let quiet: Vec<SharedString> = self
             .quiet(cx)
             .into_iter()
@@ -404,6 +419,18 @@ impl ThreadsView {
     /// Arriving at Threads starts with no thread open, so nothing is read
     /// before the user picks one.
     pub fn clear_selection(&mut self, cx: &mut Context<Self>) {
+        self.select(None, cx);
+    }
+
+    /// Closes the open thread. Keys that were in it go to its row.
+    pub fn close_detail(&mut self, window: &mut Window, cx: &mut Context<Self>) {
+        let detail = gpui_kit::Focusable::focus_handle(self.detail.read(cx), cx);
+        let row = self.selected.as_ref().and_then(|id| self.row_focus.get(id));
+        if let Some(row) = row
+            && detail.contains_focused(window, cx)
+        {
+            window.focus(row, cx);
+        }
         self.select(None, cx);
     }
 
@@ -463,12 +490,6 @@ impl ThreadsView {
         self.select(Some(root.to_owned().into()), cx);
     }
 
-    /// The open thread's root, for the window to open it in sync again
-    /// when the view comes back.
-    pub fn selected(&self) -> Option<&SharedString> {
-        self.selected.as_ref()
-    }
-
     /// The pane the open thread is drawn in, for the window to handle its
     /// replies and actions as it does the right pane's.
     pub fn detail(&self) -> &Entity<RightPaneView> {
@@ -514,12 +535,6 @@ impl ThreadsView {
         }
     }
 
-    /// The thread the detail pane shows, which a held pick can leave behind
-    /// the selected one for a moment.
-    pub fn shown(&self) -> Option<&SharedString> {
-        self.shown.as_ref()
-    }
-
     /// Asks for the next page when the list's end is in reach and nothing
     /// stops it (#122). Before the list is laid out its scroll is unknown,
     /// so the check waits a frame.
@@ -529,8 +544,6 @@ impl ThreadsView {
         if !self.model.more || self.model.failed || self.loading_more || filtered {
             return;
         }
-        // Before the list is laid out its scroll is unknown, so the check
-        // waits a frame.
         if self.list.viewport_bounds().size.height <= px(0.) {
             window.request_animation_frame();
             return;
@@ -547,7 +560,7 @@ impl ThreadsView {
     /// run between the rows that stayed at the start and those that stayed
     /// at the end. Rows paged in at the end, or one unfollowed, keep the
     /// rest measured and the list where it was.
-    fn sync_list(&mut self, items: Vec<ListEntry>) {
+    fn sync_list(&mut self, items: Vec<ListEntry>, window: &Window, cx: &mut Context<Self>) {
         let keys: Vec<SharedString> = items.iter().map(ListEntry::key).collect();
         if keys != self.listed {
             let old = &self.listed;
@@ -561,11 +574,46 @@ impl ThreadsView {
             self.list
                 .splice(start..old.len() - end, keys.len() - start - end);
             self.listed = keys;
+            let mut old = std::mem::take(&mut self.row_focus);
+            self.row_focus = items
+                .iter()
+                .filter_map(|item| match item {
+                    ListEntry::Thread(_, id) => Some(id.clone()),
+                    _ => None,
+                })
+                .map(|id| {
+                    let focus = old
+                        .remove(&id)
+                        .unwrap_or_else(|| cx.focus_handle().tab_stop(true));
+                    (id, focus)
+                })
+                .collect();
         }
         self.items = std::rc::Rc::new(items);
+        let focused = self
+            .row_focus
+            .iter()
+            .find(|(_, focus)| focus.is_focused(window))
+            .map(|(id, _)| id.clone());
+        if focused != self.focused_row {
+            let place = |id: &Option<SharedString>| {
+                let id = id.as_ref()?;
+                self.listed.iter().position(|key| key == id)
+            };
+            if let Some(index) = place(&focused) {
+                // Tab only goes to a row that is drawn, so the next one the
+                // same way comes into view with this one.
+                let next = if place(&self.focused_row).is_some_and(|from| from > index) {
+                    index.saturating_sub(1)
+                } else {
+                    (index + 1).min(self.listed.len() - 1)
+                };
+                self.list.scroll_to_reveal_item(next);
+            }
+            self.focused_row = focused;
+        }
     }
 
-    /// Row `index` of the list.
     fn list_entry(&mut self, index: usize, cx: &mut Context<Self>) -> gpui_kit::AnyElement {
         let theme = UiTheme::read(cx).clone();
         let items = self.items.clone();
@@ -634,6 +682,11 @@ impl ThreadsView {
     /// Who is signed in, for Mine.
     pub fn set_my_id(&mut self, id: SharedString) {
         self.my_id = id;
+    }
+
+    /// The team whose threads are listed.
+    pub fn set_team(&mut self, id: String) {
+        self.team = id;
     }
 
     /// Shows only `channel`'s threads (#1696), or every channel's again
@@ -812,9 +865,8 @@ impl ThreadsView {
     /// The quiet note a list ends with, under `title` when it has one.
     fn end_note(name: &'static str, title: Option<SharedString>, cx: &App) -> gpui_kit::Div {
         let theme = UiTheme::read(cx).clone();
-        v_flex()
+        col(&theme, 1.)
             .items_center()
-            .gap(theme.space(1.))
             .px(theme.space(3.))
             .py(theme.space(4.))
             .text_size(theme.text(12.))
@@ -902,8 +954,12 @@ impl ThreadsView {
             return None;
         }
         let text = one_line(t!("threads-quiet-count", count = count, days = QUIET_DAYS));
-        let link = link_xs("threads.unfollow-quiet", t!("threads-unfollow-quiet"))
-            .on_click(cx.listener(|this, _, _, cx| this.unfollow_quiet(cx)));
+        let link = link_xs("threads.unfollow-quiet", t!("threads-unfollow-quiet")).on_click(
+            cx.listener(|this, _, _, cx| {
+                let quiet = this.quiet(cx);
+                this.unfollow(quiet, cx);
+            }),
+        );
         Some(Self::top_note(LucideIcon::BellMinus, text, link, cx))
     }
 
@@ -933,7 +989,10 @@ impl ThreadsView {
         if self.snooze_wake.as_ref().is_some_and(|(at, _)| *at == next) {
             return;
         }
-        let wait = std::time::Duration::from_millis((next - now_ms).max(0) as u64 + 500);
+        // At most a minute at a time: the timer stops while the computer
+        // sleeps, and drawing the list waits again if it isn't time yet.
+        let wait = (next - now_ms + 500).clamp(0, 60_000) as u64;
+        let wait = std::time::Duration::from_millis(wait);
         let task = cx.after(wait, |this, cx| {
             this.snooze_wake = None;
             cx.notify();
@@ -957,12 +1016,6 @@ impl ThreadsView {
             })
             .map(|row| row.id().clone())
             .collect()
-    }
-
-    /// Unfollows every quiet thread at once, with one Undo for them all.
-    fn unfollow_quiet(&mut self, cx: &mut Context<Self>) {
-        let quiet = self.quiet(cx);
-        self.unfollow(quiet, cx);
     }
 
     /// Takes the thread at `index` out of the list, with what was worked
@@ -1100,7 +1153,6 @@ impl ThreadsView {
                                     .aria_label(label.clone())
                                     .px(theme.space(2.5))
                                     .child(style::tipped(
-                                        "threads.filter.unread.tip",
                                         label,
                                         t!("threads-filter-unread-count", count = unread),
                                     ))
@@ -1126,7 +1178,6 @@ impl ThreadsView {
                     None => t!("threads-mark-all-read"),
                 };
                 let button = style::tipped(
-                    "threads.mark-all-read.tip",
                     label.clone(),
                     Button::new("threads.mark-all-read")
                         .variant(ButtonVariant::Ghost)
@@ -1171,14 +1222,12 @@ impl ThreadsView {
                 .find(|row| row.summary.unread())
                 .map(|row| row.id().clone());
             let open = first.map(|root| {
-                Button::new("threads.open-first-unread")
-                    .variant(ButtonVariant::Default)
-                    .size(ButtonSize::Sm)
-                    .label(t!("threads-open-first-unread"))
-                    .on_click(cx.listener(move |this, _, _, cx| {
+                primary_sm("threads.open-first-unread", t!("threads-open-first-unread")).on_click(
+                    cx.listener(move |this, _, _, cx| {
                         this.left_unread = false;
                         this.select(Some(root.clone()), cx);
-                    }))
+                    }),
+                )
             });
             let show = (!self.unread_only).then(|| {
                 outline_sm("threads.show-unread", t!("threads-show-unread")).on_click(cx.listener(
@@ -1197,9 +1246,8 @@ impl ThreadsView {
             )
             .content(
                 gpuicn::empty::EmptyContent::new().child(
-                    v_flex()
+                    col(&theme, 3.)
                         .items_center()
-                        .gap(theme.space(3.))
                         .child(
                             div()
                                 .flex()
@@ -1242,7 +1290,7 @@ impl ThreadsView {
                 .icon(icon)
                 .on_click(cx.listener(move |this, _, _, cx| this.on_row_menu(event.clone(), cx)))
         };
-        let (channel, root) = (row.channel_id.clone(), row.id().clone());
+        let (channel, root) = (row.thread.channel_id.clone(), row.id().clone());
         let place = || (channel.clone(), root.clone());
         let mut items = Vec::new();
         let (label, (channel, root)) = (t!("threads-open-in-channel"), place());
@@ -1368,13 +1416,13 @@ impl ThreadsView {
         let id_for_badge = id.clone();
         let (menu_id, context_id) = (id.clone(), id.clone());
         let (press_id, release_id) = (id.clone(), id.clone());
-        let thread_channel = row.channel_id.clone();
+        let thread_channel = row.thread.channel_id.clone();
         let initial = root.author.to_string();
         // The row's own name and color tag, as the sidebar shows them
         // (#1845).
         let channel =
-            crate::user_notes::own_name(&row.channel_id, row.thread.place(), cx).to_string();
-        let tag_dot = crate::user_notes::tag_dot(&row.channel_id, cx);
+            crate::user_notes::own_name(&row.thread.channel_id, row.thread.place(), cx).to_string();
+        let tag_dot = crate::user_notes::tag_dot(&row.thread.channel_id, cx);
         let replies = replies_label(&row.summary);
         let unread = row.summary.unread();
         let (replies_type, replies_color) = if unread {
@@ -1394,7 +1442,6 @@ impl ThreadsView {
                 .map(|(day, date, time)| {
                     t!("threads-snoozed-until", day = day, date = date, time = time)
                 });
-        let id_for_waiting = id.clone();
         let waiting = crate::nudges::due(id.as_ref(), cx).map(|due_ms| {
             if due_ms <= now.timestamp().as_millisecond() {
                 t!("nudge-marker-due")
@@ -1405,6 +1452,7 @@ impl ThreadsView {
         });
         div()
             .id(id!("threads.{id}"))
+            .when_some(self.row_focus.get(&id), |row, focus| row.track_focus(focus))
             .role(gpui_kit::Role::Button)
             .aria_label(t!(
                 "threads-row-label",
@@ -1417,6 +1465,9 @@ impl ThreadsView {
             .px(theme.space(3.))
             .py(theme.space(2.5))
             .rounded(theme.radius.md)
+            .border_1()
+            .border_color(theme.colors.border.opacity(0.))
+            .focus_visible(|row| row.border_color(theme.colors.ring))
             .flex()
             .gap(theme.space(3.))
             .cursor_pointer()
@@ -1533,11 +1584,7 @@ impl ThreadsView {
                                 div()
                                     .muted(&theme)
                                     .group_hover(ROW_GROUP, |style| style.invisible())
-                                    .child(last_reply_ago(
-                                        &row.summary,
-                                        &crate::clock::now(),
-                                        clock,
-                                    )),
+                                    .child(last_reply_ago(&row.summary, &now, clock)),
                             ),
                     )
                     .child(
@@ -1595,7 +1642,6 @@ impl ThreadsView {
                             // message shows it.
                             .children(waiting.map(|tip| {
                                 style::tipped(
-                                    id!("threads.{id_for_waiting}.waiting"),
                                     tip,
                                     style::row(&theme, 1.)
                                         .muted(&theme)
@@ -1951,19 +1997,12 @@ impl Render for ThreadsView {
                 items.push(ListEntry::End);
             }
         }
-        self.sync_list(items);
+        self.sync_list(items, window, cx);
         self.request_more(filtered, window, cx);
-        let list = div()
-            .when(self.compact, |list| list.w_full())
-            .when(!self.compact, |list| {
-                list.w(scaled(&theme, metrics::THREADS_LIST_WIDTH))
-            })
-            .flex_shrink_0()
-            .h_full()
-            .flex()
-            .flex_col()
-            .border_r(style::hairline())
-            .border_color(theme.colors.border)
+        let list = v_flex()
+            .debug_selector(|| "threads.list-pane".into())
+            .size_full()
+            .min_w_0()
             .child({
                 let header = self.header(cx);
                 let mut chrome = self.chrome;
@@ -1977,8 +2016,28 @@ impl Render for ThreadsView {
             })
             .child(self.filter_row(filtering, cx))
             .child(
-                if row_indices.is_empty() && snoozed == 0 && !(filtered && self.model.more) {
-                    self.empty(filtered, cx).into_any_element()
+                if row_indices.is_empty()
+                    && snoozed == 0
+                    && !(self.model.more && (filtered || self.model.failed || self.loading_more))
+                {
+                    if self.model.loading
+                        && !self.model.failed
+                        && self.model.threads.is_empty()
+                        && !crate::offline()
+                        && !self.detail.read(cx).is_offline()
+                    {
+                        style::more_row(&theme)
+                            .debug_selector(|| "threads.loading".into())
+                            .child(
+                                Spinner::new("threads.loading.spinner")
+                                    .label(t!("threads-loading"))
+                                    .size(px(14.)),
+                            )
+                            .child(t!("threads-loading-text"))
+                            .into_any_element()
+                    } else {
+                        self.empty(filtered, cx).into_any_element()
+                    }
                 } else {
                     div()
                         .id("threads.list")
@@ -1993,48 +2052,120 @@ impl Render for ThreadsView {
                         .into_any_element()
                 },
             );
+        let content = if self.compact {
+            list.into_any_element()
+        } else {
+            let detail = if show_detail {
+                crate::main_window::cached_pane(&self.detail)
+            } else {
+                // The picker still owns the trailing part of the window
+                // header while no thread is selected.
+                let top = div()
+                    .h(scaled(&theme, metrics::HEADER_HEIGHT))
+                    .border_b(style::hairline())
+                    .border_color(theme.colors.border);
+                v_flex()
+                    .size_full()
+                    .child(crate::chrome::frame(
+                        "threads.pick.header",
+                        detail_chrome,
+                        top,
+                        window,
+                        cx,
+                    ))
+                    .child(div().fill_h().child(self.pick_a_thread(&row_indices, cx)))
+                    .into_any_element()
+            };
+            Resizable::new(
+                "threads.split",
+                t!("threads-resize"),
+                scaled(&theme, crate::settings::get(cx).threads_list_width),
+            )
+            .first(list)
+            .second(
+                div()
+                    .debug_selector(|| "threads.detail-pane".into())
+                    .size_full()
+                    .min_w_0()
+                    .child(detail),
+            )
+            .first_limits(PaneLimits::new(
+                scaled(&theme, metrics::THREADS_LIST_MIN),
+                px(100_000.),
+            ))
+            .second_limits(PaneLimits::new(
+                scaled(&theme, crate::settings::RIGHT_PANE_MIN),
+                px(100_000.),
+            ))
+            .on_resize(cx.listener(|_, width: &Pixels, _, cx| {
+                let width = *width / scaled(UiTheme::read(cx), 1.);
+                crate::settings::change(cx, |s| s.threads_list_width = width);
+                cx.notify();
+            }))
+            .into_any_element()
+        };
         div()
             .size_full()
             .min_w_0()
             .flex()
             .bg(theme.colors.background)
-            .child(list)
+            .child(content)
             .child(crate::pointer_menu::host(
                 &self.row_menu,
                 t!("threads-options"),
             ))
-            .when(!self.compact, |row| {
-                row.child(div().fill_w().h_full().child(if show_detail {
-                    crate::main_window::cached_pane(&self.detail)
-                } else {
-                    // An empty top row over the picker, as the thread's
-                    // header would be, holds the window controls and drags
-                    // the window.
-                    let top = div()
-                        .h(scaled(&theme, metrics::HEADER_HEIGHT))
-                        .border_b(style::hairline())
-                        .border_color(theme.colors.border);
-                    v_flex()
-                        .size_full()
-                        .child(crate::chrome::frame(
-                            "threads.pick.header",
-                            detail_chrome,
-                            top,
-                            window,
-                            cx,
-                        ))
-                        .child(div().fill_h().child(self.pick_a_thread(&row_indices, cx)))
-                        .into_any_element()
-                }))
-            })
     }
 }
 
 #[cfg(test)]
 mod tests {
     use super::*;
-    use std::cell::RefCell;
-    use std::rc::Rc;
+    use crate::surface::draw;
+
+    #[gpui_kit::test]
+    fn dragging_the_threads_divider_resizes_both_panes(cx: &mut gpui_kit::TestAppContext) {
+        use gpui_kit::{Modifiers, MouseButton, point, size};
+
+        cx.update(crate::init_for_tests);
+        let model = crate::preview::threads();
+        let thread = model.threads[0].thread.clone();
+        let (view, cx) = cx.add_window_view(|window, cx| ThreadsView::new(model, "me", window, cx));
+        cx.simulate_resize(size(px(1200.), px(640.)));
+        view.update(cx, |view, cx| {
+            view.select(Some(thread.root.id.clone()), cx);
+            view.set_thread(thread, cx);
+        });
+        draw(cx);
+
+        let list = cx
+            .debug_bounds("threads.list-pane")
+            .expect("the threads list");
+        let detail = cx
+            .debug_bounds("threads.detail-pane")
+            .expect("the selected thread");
+        let divider = cx
+            .debug_bounds("resizable-handle")
+            .expect("the threads divider")
+            .center();
+        cx.simulate_mouse_move(divider, None, Modifiers::none());
+        cx.simulate_mouse_down(divider, MouseButton::Left, Modifiers::none());
+        for offset in [8., 100.] {
+            let at = point(divider.x + px(offset), divider.y);
+            cx.simulate_mouse_move(at, MouseButton::Left, Modifiers::none());
+            draw(cx);
+        }
+        cx.simulate_mouse_up(
+            point(divider.x + px(100.), divider.y),
+            MouseButton::Left,
+            Modifiers::none(),
+        );
+        draw(cx);
+        assert!(cx.debug_bounds("threads.list-pane").unwrap().size.width > list.size.width);
+        assert!(cx.debug_bounds("threads.detail-pane").unwrap().size.width < detail.size.width);
+        // Kept for the next launch.
+        let kept = cx.update(|_, cx| crate::settings::get(cx).threads_list_width);
+        assert!(kept > metrics::THREADS_LIST_WIDTH, "{kept}");
+    }
 
     #[test]
     fn a_thread_is_quiet_after_thirty_days_without_a_reply() {
@@ -2073,11 +2204,9 @@ mod tests {
         assert_eq!(ago("2026-09-01T09:00:00+00:00[UTC]"), "3 months ago");
     }
 
-    /// #122: a list that ends short of the server's threads asks for the
-    /// next page once, shows its progress, and after a failure waits for
-    /// Retry.
-    /// #1899: with the setting on, quiet read threads go once a day,
-    /// except one the user brought back before.
+    /// #1899: with the setting on, quiet read threads go once a day in each
+    /// team, except one the user brought back before, and only from a list
+    /// the server answered with.
     #[gpui_kit::test]
     fn quiet_threads_are_unfollowed_by_themselves_once_a_day(cx: &mut gpui_kit::TestAppContext) {
         cx.update(crate::init_for_tests);
@@ -2106,13 +2235,28 @@ mod tests {
                 _ => None,
             })
         });
-        cx.update(|cx| view.update(cx, |view, cx| view.set_model(model.clone(), cx)));
-        cx.run_until_parked();
-        cx.update(|cx| view.update(cx, |view, cx| view.set_model(model.clone(), cx)));
-        cx.run_until_parked();
-        let unfollowed = unfollowed.borrow();
-        assert_eq!(unfollowed.len(), 1, "once a day");
-        assert_eq!(unfollowed[0], roots[1..].to_vec());
+        let show = |team: &str, loading| {
+            let model = ThreadsModel {
+                loading,
+                ..model.clone()
+            };
+            cx.update(|cx| {
+                view.update(cx, |view, cx| {
+                    view.set_team(team.to_owned());
+                    view.set_model(model, cx);
+                })
+            });
+            cx.run_until_parked();
+        };
+        show("t1", true);
+        assert!(unfollowed.borrow().is_empty(), "the cached list waits");
+        show("t1", false);
+        show("t1", false);
+        assert_eq!(unfollowed.borrow().len(), 1, "once a day");
+        assert_eq!(unfollowed.borrow()[0], roots[1..].to_vec());
+        show("t2", false);
+        show("t1", false);
+        assert_eq!(unfollowed.borrow().len(), 2, "once in each team");
     }
 
     /// `n` threads, the preview's over and over, each its own.
@@ -2151,14 +2295,13 @@ mod tests {
     #[gpui_kit::test]
     fn a_long_list_builds_only_the_rows_on_screen(cx: &mut gpui_kit::TestAppContext) {
         cx.update(crate::init_for_tests);
-        let window =
-            cx.add_window(|window, cx| ThreadsView::new(many_threads(300), "me", window, cx));
-        let mut cx = gpui_kit::VisualTestContext::from_window(window.into(), cx);
+        let (_, cx) =
+            cx.add_window_view(|window, cx| ThreadsView::new(many_threads(300), "me", window, cx));
         for _ in 0..2 {
             cx.update(|window, cx| window.draw(cx).clear(cx));
             cx.run_until_parked();
         }
-        let drawn = drawn_rows(&mut cx);
+        let drawn = drawn_rows(cx);
         assert!(
             drawn.iter().any(|row| row == "threads.t0"),
             "the first row shows"
@@ -2183,58 +2326,48 @@ mod tests {
             row.thread.replies.clear();
         }
         let full = |id: &str| {
-            let mut thread = many_threads(3)
+            many_threads(3)
                 .threads
-                .iter()
+                .into_iter()
                 .find(|row| row.id().as_ref() == id)
                 .unwrap()
                 .thread
-                .clone();
-            thread.root.id = id.into();
-            thread
         };
-        let window = cx.add_window(|window, cx| ThreadsView::new(model, "me", window, cx));
-        let view = window.root(cx).unwrap();
-        let mut cx = gpui_kit::VisualTestContext::from_window(window.into(), cx);
+        let (view, cx) = cx.add_window_view(|window, cx| ThreadsView::new(model, "me", window, cx));
         let shown = |cx: &mut gpui_kit::VisualTestContext| {
-            cx.update(|_, cx| view.read(cx).shown().map(ToString::to_string))
+            cx.update(|_, cx| view.read(cx).shown.as_ref().map(ToString::to_string))
         };
         let pick = |id: &str, cx: &mut gpui_kit::VisualTestContext| {
             let id = SharedString::from(id.to_string());
             cx.update(|_, cx| view.update(cx, |view, cx| view.select(Some(id), cx)));
         };
 
-        pick("t0", &mut cx);
+        pick("t0", cx);
+        assert_eq!(shown(cx).as_deref(), Some("t0"), "its replies are here");
+        pick("t1", cx);
         assert_eq!(
-            shown(&mut cx).as_deref(),
-            Some("t0"),
-            "its replies are here"
-        );
-        pick("t1", &mut cx);
-        assert_eq!(
-            shown(&mut cx).as_deref(),
+            shown(cx).as_deref(),
             Some("t0"),
             "t0 stays until t1's replies come"
         );
         cx.update(|_, cx| view.update(cx, |view, cx| view.set_thread(full("t1"), cx)));
-        assert_eq!(shown(&mut cx).as_deref(), Some("t1"));
+        assert_eq!(shown(cx).as_deref(), Some("t1"));
         let replies = cx.update(|_, cx| match view.read(cx).detail().read(cx).content() {
             Some(RightPaneContent::Thread(thread)) => thread.replies.len(),
             _ => 0,
         });
         assert!(replies > 0, "t1 shows with its replies");
 
-        pick("t2", &mut cx);
-        assert_eq!(shown(&mut cx).as_deref(), Some("t1"));
+        pick("t2", cx);
+        assert_eq!(shown(cx).as_deref(), Some("t1"));
         cx.executor().advance_clock(THREAD_HOLD);
         cx.run_until_parked();
-        assert_eq!(
-            shown(&mut cx).as_deref(),
-            Some("t2"),
-            "the root alone, in time"
-        );
+        assert_eq!(shown(cx).as_deref(), Some("t2"), "the root alone, in time");
     }
 
+    /// #122: a list that ends short of the server's threads asks for the
+    /// next page once, shows its progress, and after a failure waits for
+    /// Retry.
     #[gpui_kit::test]
     fn the_end_of_the_list_asks_for_more_threads(cx: &mut gpui_kit::TestAppContext) {
         cx.update(crate::init_for_tests);
@@ -2244,43 +2377,82 @@ mod tests {
             ..crate::preview::threads()
         };
         let window =
-            cx.add_window(|window, cx| ThreadsView::new(model(true, false), "me", window, cx));
+            cx.add_window(|window, cx| ThreadsView::new(model(false, false), "me", window, cx));
         let view = window.root(cx).unwrap();
-        let events = Rc::new(RefCell::new(0));
-        cx.update(|cx| {
-            let events = events.clone();
-            cx.subscribe(&view, move |_, event: &ThreadsEvent, _| {
-                if matches!(event, ThreadsEvent::LoadMore) {
-                    *events.borrow_mut() += 1;
-                }
+        let events = cx.update(|cx| {
+            crate::surface::heard(&view, cx, |event: &ThreadsEvent| {
+                matches!(event, ThreadsEvent::LoadMore).then_some(())
             })
-            .detach();
         });
+        // More only once the test listens: the window's first frames ask.
+        cx.update(|cx| view.update(cx, |view, cx| view.set_model(model(true, false), cx)));
         let mut cx = gpui_kit::VisualTestContext::from_window(window.into(), cx);
-        let draw = |cx: &mut gpui_kit::VisualTestContext| {
-            cx.update(|window, cx| window.draw(cx).clear(cx));
-            cx.run_until_parked();
-        };
         for _ in 0..3 {
             draw(&mut cx);
         }
-        assert_eq!(*events.borrow(), 1, "asked once");
+        assert_eq!(events.borrow().len(), 1, "asked once");
         assert!(cx.debug_bounds("threads.more").is_some());
         assert!(cx.debug_bounds("threads.end").is_none(), "more are coming");
 
         cx.update(|_, cx| view.update(cx, |view, cx| view.set_model(model(true, true), cx)));
         draw(&mut cx);
-        assert_eq!(*events.borrow(), 1, "a failed page waits for Retry");
+        assert_eq!(events.borrow().len(), 1, "a failed page waits for Retry");
         let retry = cx.debug_bounds("threads.more.retry").expect("Retry shows");
         cx.simulate_click(retry.center(), Default::default());
         draw(&mut cx);
-        assert_eq!(*events.borrow(), 2);
+        assert_eq!(events.borrow().len(), 2);
 
         cx.update(|_, cx| view.update(cx, |view, cx| view.set_model(model(false, false), cx)));
         draw(&mut cx);
-        assert_eq!(*events.borrow(), 2, "every thread is listed");
+        assert_eq!(events.borrow().len(), 2, "every thread is listed");
         assert!(cx.debug_bounds("threads.more").is_none());
         assert!(cx.debug_bounds("threads.end").is_some(), "the end says so");
+    }
+
+    /// A team whose threads are not here yet says they load, not "you follow
+    /// no threads".
+    #[gpui_kit::test]
+    fn an_empty_list_says_it_loads_until_the_server_answers(cx: &mut gpui_kit::TestAppContext) {
+        cx.update(crate::init_for_tests);
+        let model = |loading| ThreadsModel {
+            loading,
+            ..ThreadsModel::default()
+        };
+        let window = cx.add_window(|window, cx| ThreadsView::new(model(true), "me", window, cx));
+        let view = window.root(cx).unwrap();
+        let mut cx = gpui_kit::VisualTestContext::from_window(window.into(), cx);
+        draw(&mut cx);
+        assert!(cx.debug_bounds("threads.loading").is_some());
+        cx.update(|_, cx| view.update(cx, |view, cx| view.set_model(model(false), cx)));
+        draw(&mut cx);
+        assert!(cx.debug_bounds("threads.loading").is_none());
+    }
+
+    /// Nothing is cached and the list did not load: Retry shows, not "you
+    /// follow no threads".
+    #[gpui_kit::test]
+    fn an_empty_list_that_did_not_load_offers_retry(cx: &mut gpui_kit::TestAppContext) {
+        cx.update(crate::init_for_tests);
+        let model = ThreadsModel {
+            threads: Vec::new(),
+            loading: false,
+            more: true,
+            failed: true,
+        };
+        let window = cx.add_window(|window, cx| ThreadsView::new(model, "me", window, cx));
+        let view = window.root(cx).unwrap();
+        let events = cx.update(|cx| {
+            crate::surface::heard(&view, cx, |event: &ThreadsEvent| {
+                matches!(event, ThreadsEvent::LoadMore).then_some(())
+            })
+        });
+        let mut cx = gpui_kit::VisualTestContext::from_window(window.into(), cx);
+        draw(&mut cx);
+        let retry = cx.debug_bounds("threads.more.retry").expect("Retry shows");
+        cx.simulate_click(retry.center(), Default::default());
+        draw(&mut cx);
+        assert_eq!(events.borrow().len(), 1);
+        assert!(cx.debug_bounds("threads.more").is_some(), "it is loading");
     }
 
     /// #1510: a filter narrows the loaded threads and waits for the user
@@ -2288,28 +2460,24 @@ mod tests {
     #[gpui_kit::test]
     fn a_filter_narrows_the_list_and_pages_only_when_asked(cx: &mut gpui_kit::TestAppContext) {
         cx.update(crate::init_for_tests);
-        let model = ThreadsModel {
-            more: true,
+        let model = |more| ThreadsModel {
+            more,
             ..crate::preview::threads()
         };
-        let window = cx.add_window(|window, cx| ThreadsView::new(model, "me", window, cx));
+        let window = cx.add_window(|window, cx| ThreadsView::new(model(false), "me", window, cx));
         let view = window.root(cx).unwrap();
-        let events = Rc::new(RefCell::new(0));
-        cx.update(|cx| {
-            let events = events.clone();
-            cx.subscribe(&view, move |_, event: &ThreadsEvent, _| {
-                if matches!(event, ThreadsEvent::LoadMore) {
-                    *events.borrow_mut() += 1;
-                }
+        let events = cx.update(|cx| {
+            crate::surface::heard(&view, cx, |event: &ThreadsEvent| {
+                matches!(event, ThreadsEvent::LoadMore).then_some(())
             })
-            .detach();
         });
         let mut cx = gpui_kit::VisualTestContext::from_window(window.into(), cx);
         cx.update(|window, cx| {
             view.update(cx, |view, cx| {
                 view.filter.update(cx, |filter, cx| {
                     filter.set_value("nothing matches this", window, cx)
-                })
+                });
+                view.set_model(model(true), cx);
             })
         });
         for _ in 0..3 {
@@ -2317,7 +2485,7 @@ mod tests {
             cx.run_until_parked();
         }
         assert_eq!(
-            *events.borrow(),
+            events.borrow().len(),
             0,
             "a filtered list does not page by itself"
         );
@@ -2327,7 +2495,7 @@ mod tests {
             .expect("Load more shows");
         cx.simulate_click(more.center(), Default::default());
         cx.run_until_parked();
-        assert_eq!(*events.borrow(), 1);
+        assert_eq!(events.borrow().len(), 1);
     }
 
     #[test]
@@ -2353,6 +2521,45 @@ mod tests {
         assert!(!matches_filter(&haystack(&concealed), "secret"));
     }
 
+    /// Tab only goes to a row that is drawn, so the list scrolls ahead of it
+    /// in a window too short for every thread, both ways.
+    #[gpui_kit::test]
+    fn tab_goes_through_threads_past_the_edge(cx: &mut gpui_kit::TestAppContext) {
+        cx.update(crate::init_for_tests);
+        let model = crate::preview::threads();
+        let (view, cx) = cx.add_window_view(|window, cx| ThreadsView::new(model, "me", window, cx));
+        draw(cx);
+        let rows = view.read_with(cx, |view, _| {
+            let rows = view.items.iter().filter_map(|item| match item {
+                ListEntry::Thread(_, id) => Some(id.clone()),
+                _ => None,
+            });
+            rows.collect::<Vec<_>>()
+        });
+        assert!(rows.len() > 3);
+        for height in (360..=600).step_by(20) {
+            cx.simulate_resize(gpui_kit::size(px(1000.), px(height as f32)));
+            draw(cx);
+            cx.update(|window, cx| {
+                let first = view.read(cx).row_focus[&rows[0]].clone();
+                window.focus(&first, cx);
+            });
+            let focused = |cx: &mut gpui_kit::VisualTestContext| {
+                draw(cx);
+                view.read_with(cx, |view, _| view.focused_row.clone())
+            };
+            assert_eq!(focused(cx).as_ref(), Some(&rows[0]));
+            for row in &rows[1..] {
+                cx.update(|window, cx| window.focus_next(cx));
+                assert_eq!(focused(cx).as_ref(), Some(row), "Tab at {height}");
+            }
+            for row in rows.iter().rev().skip(1) {
+                cx.update(|window, cx| window.focus_prev(cx));
+                assert_eq!(focused(cx).as_ref(), Some(row), "Shift+Tab at {height}");
+            }
+        }
+    }
+
     /// #124: a row counts its unread replies, not all of them, and shows
     /// its mentions as a badge.
     #[gpui_kit::test]
@@ -2372,21 +2579,12 @@ mod tests {
         assert_eq!(replies_label(&summary("p8")), "3 replies");
         assert_eq!((model.unread(), model.mentions()), (3, 1));
 
-        let window = cx.add_window(|window, cx| ThreadsView::new(model, "me", window, cx));
-        let view = window.root(cx).unwrap();
-        let mut cx = gpui_kit::VisualTestContext::from_window(window.into(), cx);
-        let draw = |cx: &mut gpui_kit::VisualTestContext| {
-            cx.update(|window, cx| window.draw(cx).clear(cx));
-            cx.run_until_parked();
-        };
-        draw(&mut cx);
+        let (view, cx) = cx.add_window_view(|window, cx| ThreadsView::new(model, "me", window, cx));
+        draw(cx);
         // Nothing opens by itself, so nothing is read on arrival
         // (docs/specs/sidebar-places-and-switching.md §1).
-        assert_eq!(
-            view.read_with(&cx, |view, _| view.selected().cloned()),
-            None
-        );
-        assert_eq!(view.read_with(&cx, |view, _| view.model().unread()), 3);
+        assert_eq!(view.read_with(cx, |view, _| view.selected.clone()), None);
+        assert_eq!(view.read_with(cx, |view, _| view.model().unread()), 3);
         assert!(cx.debug_bounds("threads.p6.mentions").is_some());
         assert!(cx.debug_bounds("threads.p5.mentions").is_none());
 
@@ -2394,10 +2592,10 @@ mod tests {
         let mut target = cx.debug_bounds("threads.p6.mentions").unwrap().center();
         target.x -= px(80.); // Stay clear of Options, which replaces the badge on hover.
         cx.simulate_click(target, Default::default());
-        draw(&mut cx);
+        draw(cx);
         assert!(cx.update(|window, cx| view.read(cx).detail.read(cx).reply_focused(window, cx)));
         assert!(cx.debug_bounds("threads.p6.mentions").is_none());
-        assert_eq!(view.read_with(&cx, |view, _| view.model().mentions()), 0);
+        assert_eq!(view.read_with(cx, |view, _| view.model().mentions()), 0);
 
         // The reply keeps the full content width once both panes cannot fit.
         cx.update(|_, cx| {
@@ -2405,7 +2603,7 @@ mod tests {
                 view.set_chrome(Default::default(), px(540.), cx)
             })
         });
-        draw(&mut cx);
+        draw(cx);
         use gpui_kit::test::TestQueryExt as _;
         cx.update(|window, _| {
             let elements = window.elements();

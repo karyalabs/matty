@@ -18,30 +18,11 @@ use crate::parse::options;
 /// source, for a view wide enough to read them (#1664). Ones inside a
 /// list or quote count too.
 pub fn wide_blocks(text: &str) -> Vec<String> {
-    let mut blocks = Vec::new();
-    let mut open: Option<usize> = None;
-    let mut depth = 0usize;
-    for (event, range) in Parser::new_ext(text, options()).into_offset_iter() {
-        match event {
-            Event::Start(Tag::Table(_) | Tag::CodeBlock(_)) => {
-                if depth == 0 {
-                    open = Some(range.start);
-                }
-                depth += 1;
-            }
-            Event::End(TagEnd::Table | TagEnd::CodeBlock) => {
-                depth = depth.saturating_sub(1);
-                if depth == 0
-                    && let Some(start) = open.take()
-                    && let Some(block) = text.get(start..range.end)
-                {
-                    blocks.push(block.trim_end().to_string());
-                }
-            }
-            _ => {}
-        }
-    }
-    blocks
+    Parser::new_ext(text, options())
+        .into_offset_iter()
+        .filter(|(event, _)| matches!(event, Event::Start(Tag::Table(_) | Tag::CodeBlock(_))))
+        .map(|(_, range)| text[range].trim_end().to_string())
+        .collect()
 }
 
 /// The code blocks of a message (#1755): each one's language, the first
@@ -113,18 +94,13 @@ fn escape(text: &str, special: &[char]) -> String {
     out
 }
 
-/// Issue keys as links (#1507): for each `(prefix, url)` rule, `PROJ-123`
-/// (the prefix, then digits, as a whole word) becomes `[PROJ-123](url)`
-/// with `{id}` in `url` the digits and `{key}` the whole key. Text in
-/// code, links, images and bare URLs stays as it is.
-pub fn link_keys_in_source(text: &str, rules: &[(&str, &str)]) -> String {
-    rewrite_once(text, None, rules, false)
-}
-
 fn has_key(text: &str, rules: &[(&str, &str)]) -> bool {
     rules.iter().any(|(prefix, _)| text.contains(prefix))
 }
 
+/// Issue keys as links (#1507): for each `(prefix, url)` rule, `PROJ-123`
+/// (the prefix, then digits, as a whole word) becomes `[PROJ-123](url)`
+/// with `{id}` in `url` the digits and `{key}` the whole key.
 fn find_key_replacements(
     run_text: &str,
     rules: &[(&str, &str)],
@@ -161,13 +137,6 @@ fn find_key_replacements(
     out
 }
 
-/// `text` with its mentions, channels and hashtags written as Markdown links
-/// to their `matty://` URLs, and the emoji `is_emoji` knows as
-/// `![:name:](emoji:name)` images, the form gpuicn's `CustomEmoji` draws.
-pub fn link_entities_in_source(text: &str, is_emoji: &dyn Fn(&str) -> bool) -> String {
-    link_entities_and_emoji_in_source(text, is_emoji, &|_| None, &|_| None)
-}
-
 fn has_entity_trigger(text: &str) -> bool {
     text.as_bytes()
         .iter()
@@ -182,6 +151,12 @@ struct Emoji<'a> {
     glyph_name: &'a dyn Fn(&str) -> Option<String>,
 }
 
+/// The mentions, channels and hashtags of a `run` as Markdown links to their
+/// `matty://` URLs, and its emoji as `![:name:](emoji:name)` images, the form
+/// gpuicn's `CustomEmoji` draws. System emoji are drawn from the font, but
+/// still as `![🤡](emoji:clown_face)` images so the application can name each
+/// on hover: the codes [`Emoji::glyph`] knows, and the glyphs typed as they
+/// are that [`Emoji::glyph_name`] names.
 fn collect_entity_and_glyph_spans(
     text: &str,
     run: &Range<usize>,
@@ -228,45 +203,24 @@ fn collect_entity_and_glyph_spans(
     spans
 }
 
-/// [`link_entities_in_source`], with system emoji drawn from the font
-/// rather than as images, but still as `![🤡](emoji:clown_face)` images so
-/// the application can name each on hover: the `:clown_face:` codes
-/// `glyph` knows (`is_emoji` must know them too), and the 🤡 glyphs typed
-/// as they are that `glyph_name` names.
-pub fn link_entities_and_emoji_in_source(
-    text: &str,
-    is_emoji: &dyn Fn(&str) -> bool,
-    glyph: &dyn Fn(&str) -> Option<String>,
-    glyph_name: &dyn Fn(&str) -> Option<String>,
-) -> String {
-    let emoji = Emoji {
-        known: is_emoji,
-        glyph,
-        glyph_name,
-    };
-    rewrite_once(text, Some(&emoji), &[], false)
-}
-
-/// `text` with every soft line break written as a hard one (two spaces
-/// before the newline). Mattermost keeps the line breaks a message was
-/// typed with, so `one\ntwo` shows on two lines, where CommonMark would
-/// join them. Code, image descriptions and everything else stay as written.
-/// The break is spaces and not a `\`: a bare URL ending a line would take a
-/// backslash into its link (a GFM autolink runs to the next space), showing
-/// it and breaking the link.
+/// Runs Mattermost's full source rewrite pipeline (`close_fences_with_trailing_text`,
+/// `image_dimensions`, optional `emoticons_as_emoji_codes`, `mattermost_strong`,
+/// then a single `pulldown_cmark` pass for entities, emoji, issue-key links, and
+/// hard line breaks / numbered-list splits).
+///
+/// Every soft line break is written as a hard one (two spaces before the
+/// newline). Mattermost keeps the line breaks a message was typed with, so
+/// `one\ntwo` shows on two lines, where CommonMark would join them. The break
+/// is spaces and not a `\`: a bare URL ending a line would take a backslash
+/// into its link (a GFM autolink runs to the next space), showing it and
+/// breaking the link.
 ///
 /// A line that starts a numbered list starts the list there, as in
 /// Mattermost, even right after a line of text and from a number other than
 /// 1 (`Steps:\n3. Open`), where CommonMark reads the line as more of the
 /// paragraph: the paragraph ends before it.
-pub fn hard_line_breaks(text: &str) -> String {
-    rewrite_once(text, None, &[], true)
-}
-
-/// Runs Mattermost's full source rewrite pipeline (`close_fences_with_trailing_text`,
-/// `image_dimensions`, optional `emoticons_as_emoji_codes`, `mattermost_strong`,
-/// then a single `pulldown_cmark` pass for entities, emoji, issue-key links, and
-/// hard line breaks / numbered-list splits).
+///
+/// Code and image descriptions keep their line breaks as written.
 pub fn rewrite_source(
     text: &str,
     emoticons: bool,
@@ -283,29 +237,18 @@ pub fn rewrite_source(
         body
     };
     let body = crate::flavor::mattermost_strong(&body);
+    let text = body.as_str();
+    let entities = !text.is_ascii() || has_entity_trigger(text);
+    let keys = has_key(text, key_rules);
+    let breaks = text.contains(['\n', '\r']);
+    if !entities && !keys && !breaks {
+        return body;
+    }
     let emoji = Emoji {
         known: is_emoji,
         glyph,
         glyph_name,
     };
-    rewrite_once(&body, Some(&emoji), key_rules, true)
-}
-
-/// Everything one parse of `text` can rewrite: its entities and emoji with
-/// `emoji`, issue keys by `key_rules`, and with `breaks` its line breaks
-/// ([`hard_line_breaks`]).
-fn rewrite_once(
-    text: &str,
-    emoji: Option<&Emoji<'_>>,
-    key_rules: &[(&str, &str)],
-    breaks: bool,
-) -> String {
-    let emoji = emoji.filter(|_| !text.is_ascii() || has_entity_trigger(text));
-    let keys = has_key(text, key_rules);
-    let breaks = breaks && text.contains(['\n', '\r']);
-    if emoji.is_none() && !keys && !breaks {
-        return text.to_owned();
-    }
     let mut scan = Scan::of(text);
     let split = breaks
         .then(|| crate::flavor::split_numbered_lines(text, &scan.numbered_lines))
@@ -314,26 +257,48 @@ fn rewrite_once(
     if split.is_some() {
         scan = Scan::of(text);
     }
-    let mut edits: Vec<(Range<usize>, String)> = Vec::new();
-    if emoji.is_some() || keys {
-        for run in &scan.runs {
-            let run_text = &text[run.clone()];
-            let urls = link_spans(run_text);
-            let mut spans = emoji.map_or_else(Vec::new, |emoji| {
-                collect_entity_and_glyph_spans(text, run, &urls, emoji)
-            });
-            if has_key(run_text, key_rules) {
-                let taken: Vec<Range<usize>> = spans.iter().map(|(span, _)| span.clone()).collect();
-                spans.extend(find_key_replacements(run_text, key_rules, &urls, &taken));
-            }
-            for (span, replacement) in spans {
-                edits.push((run.start + span.start..run.start + span.end, replacement));
-            }
+    let mut edits = Vec::new();
+    if entities || keys {
+        edits = link_edits(text, &scan, &emoji, key_rules);
+    }
+    edits.extend(scan.soft_breaks.iter().map(|&at| (at..at, "  ".to_owned())));
+    edits.sort_by_key(|(range, _)| (range.start, range.end));
+    splice(text, edits)
+}
+
+/// The links and emoji images to write into the plain text of `text`.
+fn link_edits(
+    text: &str,
+    scan: &Scan,
+    emoji: &Emoji,
+    key_rules: &[(&str, &str)],
+) -> Vec<(Range<usize>, String)> {
+    let mut edits = Vec::new();
+    for run in &scan.runs {
+        let run_text = &text[run.clone()];
+        let urls = link_spans(run_text);
+        let mut spans = collect_entity_and_glyph_spans(text, run, &urls, emoji);
+        if has_key(run_text, key_rules) {
+            let taken: Vec<Range<usize>> = spans.iter().map(|(span, _)| span.clone()).collect();
+            spans.extend(find_key_replacements(run_text, key_rules, &urls, &taken));
+        }
+        for (span, replacement) in spans {
+            edits.push((run.start + span.start..run.start + span.end, replacement));
         }
     }
-    if breaks {
-        edits.extend(scan.soft_breaks.iter().map(|&at| (at..at, "  ".to_owned())));
-    }
+    edits
+}
+
+/// `text` with its mentions, channels and hashtags written as Markdown links
+/// to their `matty://` URLs, and the emoji `is_emoji` knows as
+/// `![:name:](emoji:name)` images. Nothing else changes.
+pub fn link_entities_in_source(text: &str, is_emoji: &dyn Fn(&str) -> bool) -> String {
+    let emoji = Emoji {
+        known: is_emoji,
+        glyph: &|_| None,
+        glyph_name: &|_| None,
+    };
+    let mut edits = link_edits(text, &Scan::of(text), &emoji, &[]);
     edits.sort_by_key(|(range, _)| (range.start, range.end));
     splice(text, edits)
 }
@@ -465,7 +430,7 @@ fn escaped(text: &str) -> String {
     escape(text, &['\\', '*', '_', '[', ']', '`'])
 }
 
-/// `source` with each `~name` channel link that [`link_entities_in_source`]
+/// `source` with each `~name` channel link that [`rewrite_source`]
 /// wrote resolved against the channels `display_name` knows, as Mattermost
 /// resolves a channel mention: a known channel's link labeled `~Display
 /// Name`, and an unknown name back to the text it was written as, so "it
@@ -733,7 +698,9 @@ mod wide_tests {
 
 #[cfg(test)]
 mod key_tests {
-    use super::link_keys_in_source;
+    fn link_keys_in_source(text: &str, rules: &[(&str, &str)]) -> String {
+        super::rewrite_source(text, false, &|_| false, &|_| None, &|_| None, rules)
+    }
 
     #[test]
     fn issue_keys_link_outside_code_and_links() {
@@ -837,7 +804,8 @@ mod tests {
     }
 
     fn rewrite(text: &str) -> String {
-        link_entities_in_source(text, &|name| name == "tada")
+        let tada = |name: &str| name == "tada";
+        rewrite_source(text, false, &tada, &|_| None, &|_| None, &[])
     }
 
     #[test]
@@ -916,20 +884,16 @@ mod tests {
             _ => None,
         };
         let known = |name: &str| glyph(name).is_some() || name == "tada";
+        let rewrite = |text| rewrite_source(text, false, &known, &glyph, &glyph_name, &[]);
         assert_eq!(
-            link_entities_and_emoji_in_source(
-                "lol :clown_face: :+1_medium_skin_tone: :tada: :nope: `:clown_face:`",
-                &known,
-                &glyph,
-                &glyph_name,
-            ),
+            rewrite("lol :clown_face: :+1_medium_skin_tone: :tada: :nope: `:clown_face:`"),
             "lol ![🤡](emoji:clown_face) ![👍🏽](emoji:+1_medium_skin_tone) \
              ![:tada:](emoji:tada) :nope: `:clown_face:`"
         );
         // Typed as glyphs: the longest one known, never inside code, and
         // other scripts' letters stay as they are.
         assert_eq!(
-            link_entities_and_emoji_in_source("ок 👍🏽👍 — `🤡` 🤡 ©", &known, &glyph, &glyph_name,),
+            rewrite("ок 👍🏽👍 — `🤡` 🤡 ©"),
             "ок ![👍🏽](emoji:+1_medium_skin_tone)![👍](emoji:+1) — `🤡` ![🤡](emoji:clown_face) ©"
         );
     }
@@ -1006,56 +970,51 @@ mod tests {
         );
     }
 
+    /// The passes and edits of the rewrite, several to a text.
     #[test]
-    fn rewrite_source_matches_individual_passes() {
-        let glyph = |name: &str| match name {
-            "clown_face" => Some("🤡".to_owned()),
-            "slightly_smiling_face" => Some("🙂".to_owned()),
-            _ => None,
-        };
-        let glyph_name = |g: &str| match g {
-            "🤡" => Some("clown_face".to_owned()),
-            _ => None,
-        };
-        let is_emoji = |name: &str| glyph(name).is_some() || name == "tada";
-        let rules = [("PROJ-", "https://tracker.example/PROJ-{id}")];
-        let old_chain = |text: &str, emoticons: bool, rules: &[(&str, &str)]| {
-            let body = crate::flavor::close_fences_with_trailing_text(text);
-            let (body, _) = crate::flavor::image_dimensions(&body);
-            let body = if emoticons {
-                emoticons_as_emoji_codes(&body)
-            } else {
-                body
-            };
-            let body = crate::flavor::mattermost_strong(&body);
-            let linked = link_entities_and_emoji_in_source(&body, &is_emoji, &glyph, &glyph_name);
-            let linked = if rules.is_empty() {
-                linked
-            } else {
-                link_keys_in_source(&linked, rules)
-            };
-            super::hard_line_breaks(&linked)
-        };
-        for text in [
-            "plain text without triggers",
-            "hi @ana, see ~town-square #release :tada: :clown_face: 🤡 :)\nnext line",
-            "Fixed PROJ-12 and https://x.example/PROJ-99 and `PROJ-3` and @PROJ-1",
-            "Steps:\n3. First PROJ-4 @ana\n4. Second :tada:",
-            "> Quote @ana\n> 3. Item PROJ-7\n> more",
-            "** spaced bold ** and ![alt](https://x.test/a.png =100x50)\nnext",
-            "```\ncode @ana PROJ-8\n``` #783\nafter",
-            r"\@ana PROJ-5 :)",
-            "![two\nlines](x.png) and PROJ-6",
+    fn the_passes_work_together() {
+        let glyph = |name: &str| (name == "slightly_smiling_face").then(|| "🙂".to_owned());
+        let glyph_name = |glyph: &str| (glyph == "🤡").then(|| "clown_face".to_owned());
+        let known = |name: &str| glyph(name).is_some() || name == "tada";
+        let rules = [("PROJ-", "https://t.example/{id}")];
+        for (text, emoticons, rewritten) in [
+            (
+                "hi @ana :tada: 🤡 :)\nsee PROJ-4",
+                true,
+                "hi [@ana](matty://user/ana) ![:tada:](emoji:tada) ![🤡](emoji:clown_face) \
+                 ![🙂](emoji:slightly_smiling_face)  \nsee [PROJ-4](https://t.example/4)",
+            ),
+            (
+                "@PROJ-1 and PROJ-2 :)",
+                false,
+                "[@PROJ-1](matty://user/proj-1) and [PROJ-2](https://t.example/2) :)",
+            ),
+            (
+                "Steps:\n3. First PROJ-4 @ana\n4. Second",
+                false,
+                "Steps:\n\n3. First [PROJ-4](https://t.example/4) [@ana](matty://user/ana)\n4. Second",
+            ),
+            (
+                "> Quote\n> 3. Item PROJ-7",
+                false,
+                "> Quote\n>\n> 3. Item [PROJ-7](https://t.example/7)",
+            ),
+            (
+                "```\n@ana PROJ-8\n``` by @ana",
+                false,
+                "```\n@ana PROJ-8\n```\nby [@ana](matty://user/ana)",
+            ),
+            (
+                "** spaced ** ![a](a.png =10x5)\nnext",
+                false,
+                "**spaced** ![a](a.png)  \nnext",
+            ),
         ] {
-            for emoticons in [false, true] {
-                for key_rules in [&[][..], &rules[..]] {
-                    assert_eq!(
-                        rewrite_source(text, emoticons, &is_emoji, &glyph, &glyph_name, key_rules),
-                        old_chain(text, emoticons, key_rules),
-                        "mismatch for {text:?} emoticons={emoticons} rules={key_rules:?}"
-                    );
-                }
-            }
+            assert_eq!(
+                rewrite_source(text, emoticons, &known, &glyph, &glyph_name, &rules),
+                rewritten,
+                "{text:?}"
+            );
         }
     }
 }

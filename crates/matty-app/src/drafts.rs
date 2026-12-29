@@ -11,7 +11,7 @@ use gpui_kit::{
 };
 
 use crate::style::{
-    self, TypeStyleExt as _, ghost_icon, glyph, id, metrics, muted_icon, one_line, scaled,
+    self, TypeStyleExt as _, ghost_icon, glyph, metrics, muted_icon, one_line, scaled,
 };
 use crate::surface::sends;
 use crate::t;
@@ -62,8 +62,7 @@ pub const ASIDE_DRAFTS: usize = 50;
 /// Sets `draft` aside, newest last, keeping at most [`ASIDE_DRAFTS`].
 pub fn set_aside(aside: &mut Vec<AsideDraft>, draft: AsideDraft) {
     aside.push(draft);
-    let over = aside.len().saturating_sub(ASIDE_DRAFTS);
-    aside.drain(..over);
+    crate::settings::keep_newest(aside, ASIDE_DRAFTS);
 }
 
 /// Sets `message` aside in the settings, for `channel_id` on `account`.
@@ -121,7 +120,7 @@ pub struct DraftsModel {
 pub enum DraftsEvent {
     /// Open the channel (and thread) the draft belongs to, draft in the composer.
     Open(Draft),
-    /// Send the draft as it is; the view already removed it.
+    /// Send the draft as it is; the window drops it once it is sent.
     Send(Draft),
     /// Throw the draft away; the view already removed it.
     Delete(Draft),
@@ -129,7 +128,8 @@ pub enum DraftsEvent {
     Move(Draft),
     /// Copied the draft's Markdown to the clipboard (#1599).
     Copied,
-    /// Schedule the draft for `at` (ms); the view already removed it.
+    /// Schedule the draft for `at` (ms); the window drops it once it is
+    /// scheduled.
     Schedule { draft: Draft, at: i64 },
 }
 
@@ -287,18 +287,12 @@ impl DraftsView {
         cx.notify();
     }
 
-    fn remove(&mut self, draft: &Draft, cx: &mut Context<Self>) {
-        let mut idx = 0;
-        self.model.drafts.retain(|d| {
-            let keep = d != draft;
-            if !keep && idx < self.previews.len() {
-                self.previews.remove(idx);
-            } else {
-                idx += 1;
-            }
-            keep
-        });
-        cx.notify();
+    /// Takes the drafts `gone` picks out of the list.
+    fn take(&mut self, gone: impl Fn(&Draft) -> bool, cx: &mut Context<Self>) -> Vec<Draft> {
+        let drafts = std::mem::take(&mut self.model.drafts);
+        let (taken, drafts) = drafts.into_iter().partition(gone);
+        self.set_model(DraftsModel { drafts }, cx);
+        taken
     }
 
     fn ask(&mut self, confirm: Confirm, window: &mut Window, cx: &mut Context<Self>) {
@@ -340,26 +334,18 @@ impl DraftsView {
                 cx.emit(DraftsEvent::Send(draft));
             }
             Confirm::Delete(draft) => {
-                self.remove(&draft, cx);
+                self.take(|other| *other == draft, cx);
                 cx.emit(DraftsEvent::Delete(draft));
             }
             Confirm::DeleteAll => {
-                self.previews.clear();
-                for draft in std::mem::take(&mut self.model.drafts) {
+                for draft in self.take(|_| true, cx) {
                     cx.emit(DraftsEvent::Delete(draft));
                 }
-                cx.notify();
             }
             Confirm::DeleteOld => {
-                let (old, kept): (Vec<_>, Vec<_>) = std::mem::take(&mut self.model.drafts)
-                    .into_iter()
-                    .partition(|draft| draft.stale);
-                self.previews = kept.iter().map(|draft| preview_text(&draft.body)).collect();
-                self.model.drafts = kept;
-                for draft in old {
+                for draft in self.take(|draft| draft.stale, cx) {
                     cx.emit(DraftsEvent::Delete(draft));
                 }
-                cx.notify();
             }
         }
     }
@@ -508,7 +494,10 @@ impl DraftsView {
             // One menu per draft, and the header's for all of them.
             let target = draft.map_or_else(
                 || "drafts".to_string(),
-                |draft| format!("{}.{:?}", draft.channel_id, draft.thread_root),
+                |draft| {
+                    let (channel, root) = (&draft.channel_id, &draft.thread_root);
+                    format!("{channel}.{root:?}.{:?}", draft.aside)
+                },
             );
             crate::pointer_menu::open_at(menu, target, items, event.position(), window, cx);
         }
@@ -529,7 +518,6 @@ impl DraftsView {
         };
         let theme = UiTheme::read(cx);
         style::tipped(
-            id!("{id}.tip"),
             label.clone(),
             ghost_icon(gpui_kit::ElementId::Name(id.into()), label)
                 .child(muted_icon(LucideIcon::Ellipsis, metrics::ICON, theme))
@@ -616,7 +604,6 @@ impl DraftsView {
                         .items_center()
                         .when(count > 1 || open, |row| {
                             row.child(style::tipped(
-                                "drafts.filter.toggle.tip",
                                 label.clone(),
                                 Button::new("drafts.filter.toggle")
                                     .size(ButtonSize::IconSm)

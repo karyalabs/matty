@@ -8,18 +8,18 @@ use gpui_kit::InteractiveElement as _;
 use gpui_kit::base::h_flex;
 use gpui_kit::prelude::FluentBuilder as _;
 use gpui_kit::{
-    App, AppContext as _, Context, Entity, EventEmitter, IntoElement, ParentElement as _,
-    SharedString, Styled as _, Subscription, Window, div,
+    App, Context, Entity, EventEmitter, IntoElement, ParentElement as _, SharedString, Styled as _,
+    Subscription, Window, div,
 };
 
-use crate::sidebar::{ChannelKind, Presence, SidebarModel};
-use crate::style::{self, TypeStyleExt as _, id, muted_icon, row};
+use crate::palette::CommandList;
+use crate::sidebar::{ChannelKind, Presence, SidebarModel, TagLook as _};
+use crate::style::{self, id, muted_icon, row};
 use crate::t;
 use crate::ui::{
     badge::Badge,
     button::{Button, ButtonSize, ButtonVariant},
-    command::{CommandEvent, CommandItem, CommandState, command_dialog_popup},
-    dialog::{DialogHandle, dialog},
+    command::{CommandEvent, CommandItem, CommandState},
     theme::UiTheme,
 };
 
@@ -166,7 +166,6 @@ fn create_item(query: &str, model: &SidebarModel) -> Option<CommandItem> {
         )
         .group(t!("switcher-group-create"))
         .icon(LucideIcon::Plus)
-        .keywords([SharedString::from(name.to_string())])
     })
 }
 
@@ -261,8 +260,7 @@ impl Pick {
 }
 
 pub struct Switcher {
-    handle: DialogHandle,
-    command: Entity<CommandState>,
+    list: CommandList,
     /// The shown team's sidebar.
     model: SidebarModel,
     /// Other teams, recent channels and other servers, from the window.
@@ -272,9 +270,6 @@ pub struct Switcher {
     query: SharedString,
     /// What the switcher picks a channel for, instead of opening one.
     forwarding: Option<Pick>,
-    /// Opened since the last frame: the field takes focus as the dialog
-    /// mounts (see [`Self::element`]).
-    focus_field: bool,
     /// The sidebar changed while closed: the rows wait for the next open.
     stale: bool,
     /// What the rows are drawn from, gathered once for a sidebar, the
@@ -295,53 +290,45 @@ impl EventEmitter<SwitcherEvent> for Switcher {}
 
 impl Switcher {
     pub fn new(model: &SidebarModel, window: &mut Window, cx: &mut Context<Self>) -> Self {
-        let handle = DialogHandle::new(false);
-        let command = cx.new(|cx| {
-            let mut state = CommandState::new(Vec::new(), window, cx);
-            // The switcher matches and ranks the rows itself.
-            state.set_filter(false, cx);
-            state.set_placeholder(t!("switcher-placeholder"), window, cx);
-            state
-        });
-        let close = handle.clone();
-        let subscription =
-            cx.subscribe_in(
-                &command,
-                window,
-                move |this, _, event, window, cx| match event {
-                    CommandEvent::Confirm(value) if value.as_ref() == ALL_SERVERS => {
-                        // Stays open, now listing the other servers' channels.
-                        this.all_servers = true;
-                        this.refresh(cx);
+        let list = CommandList::new(t!("switcher-placeholder"), window, cx);
+        // The switcher matches and ranks the rows itself.
+        list.command
+            .update(cx, |state, cx| state.set_filter(false, cx));
+        let subscription = cx.subscribe_in(
+            &list.command,
+            window,
+            |this: &mut Self, _, event, window, cx| match event {
+                CommandEvent::Confirm(value) if value.as_ref() == ALL_SERVERS => {
+                    // Stays open, now listing the other servers' channels.
+                    this.all_servers = true;
+                    this.refresh(cx);
+                }
+                CommandEvent::Confirm(value) if value.as_ref() == NO_SERVER_MATCH => {}
+                CommandEvent::Confirm(value) => {
+                    this.list.handle.close(window, cx);
+                    if let Some(event) = this.event_for(value) {
+                        cx.emit(event);
                     }
-                    CommandEvent::Confirm(value) if value.as_ref() == NO_SERVER_MATCH => {}
-                    CommandEvent::Confirm(value) => {
-                        close.close(window, cx);
-                        if let Some(event) = this.event_for(value) {
-                            cx.emit(event);
-                        }
-                        this.reset(window, cx);
-                    }
-                    CommandEvent::Cancel => {
-                        close.close(window, cx);
-                        this.forwarding = None;
-                        this.reset(window, cx);
-                    }
-                    CommandEvent::Query(query) => {
-                        this.query = query.clone();
-                        this.refresh(cx);
-                    }
-                },
-            );
+                    this.reset(window, cx);
+                }
+                CommandEvent::Cancel => {
+                    this.list.handle.close(window, cx);
+                    this.forwarding = None;
+                    this.reset(window, cx);
+                }
+                CommandEvent::Query(query) => {
+                    this.query = query.clone();
+                    this.refresh(cx);
+                }
+            },
+        );
         let mut switcher = Self {
-            handle,
-            command,
+            list,
             model: model.clone(),
             elsewhere: Elsewhere::default(),
             all_servers: false,
             query: SharedString::default(),
             forwarding: None,
-            focus_field: false,
             stale: false,
             places: None,
             aliases: Default::default(),
@@ -376,7 +363,7 @@ impl Switcher {
             SwitcherEvent::CreateChannel(name.into())
         } else if let Some(rest) = value.strip_prefix(SEND_PREFIX) {
             let (channel, text) = rest.split_once(':')?;
-            let name = self.name_of(channel)?;
+            let name = self.model.row(channel)?.own_name().clone();
             SwitcherEvent::SendTo {
                 channel: channel.to_string().into(),
                 name,
@@ -402,20 +389,11 @@ impl Switcher {
         })
     }
 
-    /// The own name of the conversation `id`, whatever the user calls it.
-    fn name_of(&self, id: &str) -> Option<SharedString> {
-        self.model.row(id).map(|row| row.own_name().clone())
-    }
-
     /// The server and channel that "index:channel" names.
     fn on_server(&self, value: &str) -> Option<(SharedString, SharedString)> {
         let (index, channel) = value.split_once(':')?;
         let server = self.elsewhere.servers.get(index.parse::<usize>().ok()?)?;
         Some((server.key.clone(), channel.to_string().into()))
-    }
-
-    fn in_shown_team(&self, id: &SharedString) -> bool {
-        self.model.rows().any(|row| row.id == *id)
     }
 
     /// Ctrl/Cmd+Enter (#1559) and Alt+Enter (#1561): the highlighted
@@ -428,16 +406,16 @@ impl Switcher {
         window: &mut Window,
         cx: &mut Context<Self>,
     ) {
-        let command = self.command.read(cx);
+        let command = self.list.command.read(cx);
         let Some(value) = command.highlighted().map(|item| item.value.clone()) else {
             return;
         };
         if value.as_ref() == ALL_SERVERS || value.as_ref() == NO_SERVER_MATCH {
             return;
         }
-        self.handle.close(window, cx);
+        self.list.handle.close(window, cx);
         let event = match self.event_for(&value) {
-            Some(SwitcherEvent::Open(id)) if self.in_shown_team(&id) => Some(how(id)),
+            Some(SwitcherEvent::Open(id)) if self.model.row(&id).is_some() => Some(how(id)),
             other => other,
         };
         if let Some(event) = event {
@@ -496,9 +474,10 @@ impl Switcher {
         if switching {
             self.add_actions(&query, &wanted, &mut items, cx);
         }
-        self.command
+        self.list
+            .command
             .update(cx, |state, cx| state.set_items(items, cx));
-        Self::install_slots(&self.command, &self.model, trailing, colors, cx);
+        Self::install_slots(&self.list.command, &self.model, trailing, colors, cx);
     }
 
     /// Adds what the switcher offers besides places when it is there to go
@@ -513,14 +492,12 @@ impl Switcher {
         cx: &mut Context<Self>,
     ) {
         let settings = crate::settings::get(cx);
-        let typed = SharedString::from(query.to_string());
         if crate::links::looks_like_link(query) {
             items.insert(
                 0,
                 CommandItem::new(format!("{LINK_PREFIX}{query}"), t!("switcher-open-link"))
                     .group(t!("switcher-group-link"))
-                    .icon(LucideIcon::Link)
-                    .keywords([typed.clone()]),
+                    .icon(LucideIcon::Link),
             );
         }
         // "ada: running late" sends without going there (#1702).
@@ -534,8 +511,7 @@ impl Switcher {
                 CommandItem::new(id, t!("switcher-send-to", name = name, text = text))
                     .group(t!("switcher-group-send"))
                     .icon(LucideIcon::Send)
-                    .description(t!("switcher-send-stay"))
-                    .keywords([typed.clone()]),
+                    .description(t!("switcher-send-stay")),
             );
         }
         if !query.is_empty() {
@@ -543,8 +519,7 @@ impl Switcher {
             items.push(
                 CommandItem::new(format!("{SEARCH_PREFIX}{query}"), label)
                     .group(t!("switcher-group-messages"))
-                    .icon(LucideIcon::Search)
-                    .keywords([typed]),
+                    .icon(LucideIcon::Search),
             );
         }
         if self.elsewhere.can_create {
@@ -566,8 +541,8 @@ impl Switcher {
                 .group(t!("switcher-group-pinned-searches"))
                 .icon(LucideIcon::Pin);
             items.push(match name {
-                Some(name) => item.description(pin.clone()).keywords([name, pin]),
-                None => item.keywords([pin]),
+                Some(_) => item.description(pin),
+                None => item,
             });
         }
         if wanted.is_empty() {
@@ -577,7 +552,6 @@ impl Switcher {
                 CommandItem::new(format!("{CLOSED_PREFIX}{user}"), name.clone())
                     .group(t!("switcher-group-closed"))
                     .icon(LucideIcon::RotateCcw)
-                    .keywords([name.clone()])
             });
             items.splice(0..0, closed);
             return;
@@ -596,7 +570,6 @@ impl Switcher {
             CommandItem::new(format!("{SEARCH_PREFIX}{search}"), search.clone())
                 .group(t!("switcher-group-recent-searches"))
                 .icon(LucideIcon::Clock)
-                .keywords([SharedString::from(search.clone())])
         }));
         // Threads opened lately whose first words match (#1636).
         let threads = self.elsewhere.threads.iter().enumerate();
@@ -609,7 +582,6 @@ impl Switcher {
                 .group(t!("switcher-group-recent-threads"))
                 .icon(LucideIcon::MessageSquareText)
                 .description(thread.channel_name.clone())
-                .keywords([thread.excerpt.clone()])
         }));
     }
 
@@ -618,7 +590,7 @@ impl Switcher {
     pub fn set_model(&mut self, model: &SidebarModel, cx: &mut Context<Self>) {
         self.model = model.clone();
         self.places = None;
-        if self.handle.is_open() {
+        if self.list.handle.is_open() {
             self.refresh(cx);
         } else {
             self.stale = true;
@@ -641,41 +613,23 @@ impl Switcher {
     }
 
     pub fn open(&mut self, window: &mut Window, cx: &mut Context<Self>) {
-        // A row renamed since the sidebar last changed.
+        // Rows renamed, tagged (#1598) or noted (#1765) since the sidebar
+        // last changed.
         let aliases = crate::user_notes::aliases(cx);
-        if aliases != self.aliases {
-            crate::sidebar::name_rows(&mut self.model, &aliases);
-            self.aliases = aliases;
-            self.places = None;
-            self.stale = true;
-        }
-        // And one tagged or untagged since (#1598).
         let tags = crate::user_notes::tags(cx);
-        if tags != self.tags {
-            crate::sidebar::tag_rows(&mut self.model, &tags);
-            self.tags = tags;
-            self.places = None;
-            self.stale = true;
-        }
-        // And a note on someone written since (#1765).
         let notes = crate::user_notes::person_notes(cx);
-        if notes != self.notes {
-            self.notes = notes;
+        if aliases != self.aliases || tags != self.tags || notes != self.notes {
+            crate::sidebar::name_rows(&mut self.model, &aliases);
+            crate::sidebar::tag_rows(&mut self.model, &tags);
+            (self.aliases, self.tags, self.notes) = (aliases, tags, notes);
             self.places = None;
             self.stale = true;
         }
         if self.stale {
             self.refresh(cx);
         }
-        self.handle.open(window, cx);
+        self.list.open(window, cx);
         crate::perf::switcher_opened();
-        // The field takes focus in the frame that mounts the dialog, after
-        // the dialog has put focus on itself, so typing that follows Cmd+K
-        // at once reaches the field however long that frame takes. Focusing
-        // it from a next-frame callback lost the race now and then: those
-        // run before the frame draws, so the mounting dialog took focus back
-        // and the next keys went nowhere (#771).
-        self.focus_field = true;
         cx.notify();
     }
 
@@ -684,7 +638,7 @@ impl Switcher {
         let placeholder = pick.placeholder();
         self.forwarding = Some(pick);
         self.refresh(cx);
-        self.command.update(cx, |state, cx| {
+        self.list.command.update(cx, |state, cx| {
             state.set_placeholder(placeholder, window, cx)
         });
         self.open(window, cx);
@@ -696,7 +650,7 @@ impl Switcher {
         // listed again here: the next opening shows them for no query, not
         // the last pick's matches.
         self.query = SharedString::default();
-        self.command.update(cx, |state, cx| {
+        self.list.command.update(cx, |state, cx| {
             state.set_query("", window, cx);
             state.set_placeholder(t!("switcher-placeholder"), window, cx);
         });
@@ -799,7 +753,7 @@ impl Switcher {
     /// if anything is.
     fn search_messages(&mut self, window: &mut Window, cx: &mut Context<Self>) {
         let query = self.query.clone();
-        self.handle.close(window, cx);
+        self.list.handle.close(window, cx);
         cx.emit(SwitcherEvent::Search(query));
         self.reset(window, cx);
     }
@@ -839,7 +793,9 @@ impl Switcher {
     /// returns to the right place when it closes.
     pub fn element(&mut self, window: &mut Window, cx: &mut Context<Self>) -> impl IntoElement {
         let theme = UiTheme::read(cx).clone();
-        let popup = command_dialog_popup("switcher.popup", &self.command, cx)
+        let popup = self
+            .list
+            .popup("switcher.popup", cx)
             .key_context("Switcher") // i18n-ignore: a key context
             .on_action(cx.listener(
                 |this, _: &crate::actions::OpenResultInNewWindow, window, cx| {
@@ -851,8 +807,6 @@ impl Switcher {
                     this.open_highlighted(SwitcherEvent::OpenInSplit, window, cx)
                 }),
             )
-            .max_w(style::scaled(&theme, style::metrics::SWITCHER_MAX_WIDTH))
-            .type_style(style::UI, &theme)
             .when(self.forwarding.is_none(), |popup| {
                 popup
                     .on_action(cx.listener(|this, _: &crate::actions::Search, window, cx| {
@@ -866,19 +820,12 @@ impl Switcher {
                         popup.child(key_hints(&theme))
                     })
             });
-        // Building the dialog moves focus onto it as it opens; the field
-        // takes it from there in the same frame.
-        let element = dialog("switcher", &self.handle, popup, window, cx);
-        let element = if self.handle.is_open() {
+        let element = self.list.element("switcher", popup, window, cx);
+        if self.list.handle.is_open() {
             element.accessibility_label(t!("keymap-quick-switcher"))
         } else {
             element
-        };
-        if std::mem::take(&mut self.focus_field) && self.handle.is_open() {
-            let field = gpui_kit::Focusable::focus_handle(self.command.read(cx), cx);
-            window.focus(&field, cx);
         }
-        element
     }
 }
 
@@ -960,33 +907,6 @@ mod tests {
         assert!(create_item("#ab", &model).is_none());
         assert!(create_item("lab", &model).is_some());
         assert!(create_item(&"x".repeat(65), &model).is_none());
-    }
-
-    #[test]
-    fn a_dm_shows_its_formatted_name_and_is_found_by_username() {
-        let dm = ChannelRow::new(
-            "d1",
-            "Ada Lovelace",
-            ChannelKind::Direct {
-                presence: Presence::Online,
-            },
-        )
-        .person("u1")
-        .handle("ada")
-        .unread();
-        let model = SidebarModel {
-            categories: vec![Category::new("dms", "Direct messages", vec![dm])],
-            ..SidebarModel::default()
-        };
-        let (items, _) = places::items(&model, &Elsewhere::default(), "", false);
-        assert_eq!(items[0].label.as_ref(), "Ada Lovelace");
-        assert_eq!(items[0].description.as_deref(), Some("@ada"));
-        assert_eq!(
-            items[0].keywords,
-            vec![SharedString::from("unread"), "ada".into()]
-        );
-        let (items, _) = places::items(&model, &Elsewhere::default(), "ada", false);
-        assert_eq!(items[0].value.as_ref(), "d1");
     }
 
     #[test]

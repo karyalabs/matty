@@ -9,13 +9,9 @@ use std::rc::Rc;
 
 use gpui_kit::{App, Global};
 use matty_api::models::Preference;
+pub use matty_model::choices::{MENTION_DONE as MENTION_CATEGORY, SAVED_DONE as CATEGORY};
 
 use crate::people_lists::{Save, names_in, preference};
-
-/// The preference category that holds the marks.
-pub const CATEGORY: &str = "matty_saved_done";
-/// The category that marks mentions handled (#1638), the same way.
-pub const MENTION_CATEGORY: &str = "matty_mention_done";
 
 /// The saved messages marked done, and how the signed-in window saves a
 /// change.
@@ -36,10 +32,8 @@ impl SavedDone {
     /// Nothing marked yet; changes go through `save`.
     pub fn new(save: Save) -> Self {
         Self {
-            done: Rc::default(),
-            mentions: Rc::default(),
             save: Some(save),
-            loaded: false,
+            ..Self::default()
         }
     }
 }
@@ -64,7 +58,6 @@ pub fn loaded(cx: &App) -> bool {
         .is_some_and(|marks| marks.loaded)
 }
 
-/// Whether the saved post `post_id` is marked done.
 pub fn done(post_id: &str, cx: &App) -> bool {
     cx.try_global::<SavedDone>()
         .is_some_and(|marks| marks.done.contains(post_id))
@@ -84,24 +77,28 @@ pub fn mention_done(post_id: &str, cx: &App) -> bool {
 
 /// Marks posts done or to do, at once here and then on the server.
 pub fn set(post_ids: &[String], done: bool, cx: &mut App) {
-    set_in(CATEGORY, post_ids, done, cx);
+    set_in(|marks| &mut marks.done, CATEGORY, post_ids, done, cx);
 }
 
 /// Marks mentions handled or not (#1638), as [`set`] does saved ones.
 pub fn set_mentions(post_ids: &[String], done: bool, cx: &mut App) {
-    set_in(MENTION_CATEGORY, post_ids, done, cx);
+    set_in(
+        |marks| &mut marks.mentions,
+        MENTION_CATEGORY,
+        post_ids,
+        done,
+        cx,
+    );
 }
 
-fn set_in(category: &str, post_ids: &[String], done: bool, cx: &mut App) {
+/// Which marks a change is to.
+type Marks = fn(&mut SavedDone) -> &mut Rc<HashSet<String>>;
+
+fn set_in(kind: Marks, category: &str, post_ids: &[String], done: bool, cx: &mut App) {
     let Some(mut marks) = cx.try_global::<SavedDone>().cloned() else {
         return;
     };
-    let mentions = category == MENTION_CATEGORY;
-    let mut set = if mentions {
-        (*marks.mentions).clone()
-    } else {
-        (*marks.done).clone()
-    };
+    let set = Rc::make_mut(kind(&mut marks));
     let changed: Vec<Preference> = post_ids
         .iter()
         .filter(|id| {
@@ -115,11 +112,6 @@ fn set_in(category: &str, post_ids: &[String], done: bool, cx: &mut App) {
         .collect();
     if changed.is_empty() {
         return;
-    }
-    if mentions {
-        marks.mentions = Rc::new(set);
-    } else {
-        marks.done = Rc::new(set);
     }
     let save = marks.save.clone();
     cx.set_global(marks);

@@ -1001,10 +1001,10 @@ index ae74e8bdb9104f3e3534ff4a5af9a2adbf25ed10..1dc06c39bb49f06e56b89db8b452cddd
          cx.simulate_mouse_move(end_of(cell_a), MouseButton::Left, Modifiers::default());
 diff --git b/src/text_drag.rs b/src/text_drag.rs
 new file mode 100644
-index 0000000000000000000000000000000000000000..5b52216d3324a08d0233a3e4d894e9a3496103a6
+index 0000000000000000000000000000000000000000..f9d4e60c74d2b8cff94c2eff904419de0e244960
 --- /dev/null
 +++ b/src/text_drag.rs
-@@ -0,0 +1,407 @@
+@@ -0,0 +1,378 @@
 +//! Dragging selected text, from the window's text selection or from an input.
 +
 +use gpui::{App, Bounds, DraggedText, EntityId, Pixels, Point, Window, point, size};
@@ -1067,9 +1067,9 @@ index 0000000000000000000000000000000000000000..5b52216d3324a08d0233a3e4d894e9a3
 +    };
 +
 +    use gpui::{
-+        AppContext as _, Context, Entity, FileDropEvent, InteractiveElement as _, IntoElement,
-+        Modifiers, MouseButton, MouseDownEvent, MouseUpEvent, ParentElement as _, Render,
-+        Styled as _, TestAppContext, VisualTestContext, div, point, px,
++        AppContext as _, Context, Entity, InteractiveElement as _, IntoElement, Modifiers,
++        MouseButton, MouseDownEvent, MouseUpEvent, ParentElement as _, Render, Styled as _,
++        TestAppContext, VisualTestContext, div, point, px,
 +    };
 +
 +    use super::*;
@@ -1314,12 +1314,8 @@ index 0000000000000000000000000000000000000000..5b52216d3324a08d0233a3e4d894e9a3
 +        window.select(start, end);
 +        window.cx.update(|_, cx| crate::GlobalState::note_touch(cx));
 +        window.press(on_word, 1, Modifiers::default());
-+        window.drag_to(window_point(200., 40.));
++        window.drag_to(point(px(200.), px(40.)));
 +        assert!(!window.is_dragging());
-+    }
-+
-+    fn window_point(x: f32, y: f32) -> Point<Pixels> {
-+        point(px(x), px(y))
 +    }
 +
 +    #[gpui::test]
@@ -1343,7 +1339,7 @@ index 0000000000000000000000000000000000000000..5b52216d3324a08d0233a3e4d894e9a3
 +        window.select(point(px(1.), PLAIN.y), point(px(390.), PLAIN.y));
 +        window.press(PLAIN, 1, Modifiers::default());
 +        window.drag_to(draft);
-+        window.release(window_point(1., 110.));
++        window.release(point(px(1.), px(110.)));
 +        assert_eq!(window.draft(), "alpha betahello");
 +    }
 +
@@ -1385,31 +1381,6 @@ index 0000000000000000000000000000000000000000..5b52216d3324a08d0233a3e4d894e9a3
 +        window.release(draft);
 +        assert_eq!(window.draft(), "");
 +        assert_eq!(window.selected(), "hello the link");
-+    }
-+
-+    #[gpui::test]
-+    fn text_from_another_application_goes_to_the_character_under_it(cx: &mut TestAppContext) {
-+        let mut window = open(cx);
-+        let draft = window
-+            .view
-+            .read_with(window.cx, |view, _| view.draft.clone());
-+        window.cx.update(|window, cx| {
-+            draft.update(cx, |draft, cx| draft.set_value("one two", window, cx))
-+        });
-+        window.draw();
-+        let before_two = draft.read_with(window.cx, |draft, _| {
-+            draft.range_to_bounds(&(4..4)).unwrap().center()
-+        });
-+        window.cx.simulate_event(FileDropEvent::TextEntered {
-+            position: before_two,
-+            text: DraggedText::new("and "),
-+        });
-+        window.draw();
-+        window.cx.simulate_event(FileDropEvent::Submit {
-+            position: before_two,
-+        });
-+        window.draw();
-+        assert_eq!(window.draft(), "one and two");
 +    }
 +}
 diff --git a/src/text_selection.rs b/src/text_selection.rs

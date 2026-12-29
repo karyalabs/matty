@@ -6,7 +6,6 @@
 #![allow(clippy::unwrap_used)] // Test helpers unwrap like the tests do.
 
 mod about_signed_out;
-mod accessible_names;
 mod accessible_surfaces;
 mod app_menu;
 mod author_profile;
@@ -17,7 +16,9 @@ mod common;
 mod composer;
 mod expired_add_server;
 mod first_minutes;
+mod go_to_keys;
 mod hover_follows_pointer;
+mod keyboard_only;
 mod keymap_reach;
 mod menu_reach;
 mod new_message;

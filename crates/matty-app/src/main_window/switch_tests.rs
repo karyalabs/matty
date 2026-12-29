@@ -7,6 +7,7 @@ use matty_sync::ChangeSet;
 
 use super::MainWindow;
 use crate::live::tests::{change, channel, section, written};
+use crate::settings::{SavedAccount, Settings};
 
 /// A main window over an account's cache with team t1's `town`, read, and
 /// `general`, unread, and the queue it reads sync's change sets from, which
@@ -34,16 +35,40 @@ pub(super) fn launch_with_engine(
     async_channel::Receiver<ChangeSet>,
     &mut VisualTestContext,
 ) {
-    cx.update(crate::test_support::init);
-    let (view, cx) = cx.add_window_view(MainWindow::new);
-    let dir = tempfile::tempdir().unwrap();
-    let account = crate::settings::SavedAccount {
+    let rows = vec![channel("town", "O", 0, 0), channel("general", "O", 1, 0)];
+    let first = [
+        change::unreads(&["t1"]),
+        change::sidebar("t1", [section("c1", rows)]),
+    ];
+    launch_over(None, &first, cx)
+}
+
+pub(super) fn account() -> SavedAccount {
+    SavedAccount {
         server: "http://localhost".into(),
         user_id: "me".into(),
         username: "me".into(),
         display_name: "Me".into(),
         ..Default::default()
-    };
+    }
+}
+
+/// [`launch_with_engine`] with `settings`, and `first` as what sync first
+/// sends.
+pub(super) fn launch_over<'a>(
+    settings: Option<Settings>,
+    first: &[ChangeSet],
+    cx: &'a mut TestAppContext,
+) -> (
+    Entity<MainWindow>,
+    async_channel::Sender<ChangeSet>,
+    async_channel::Receiver<ChangeSet>,
+    &'a mut VisualTestContext,
+) {
+    cx.update(crate::test_support::init);
+    let (view, cx) = cx.add_window_view(MainWindow::new);
+    let dir = tempfile::tempdir().unwrap();
+    let account = account();
     let (sender, changes) = async_channel::unbounded();
     let path = dir.path().join("account.sqlite");
     {
@@ -52,22 +77,18 @@ pub(super) fn launch_with_engine(
     }
     let mut published = None;
     view.update_in(cx, |this, window, cx| {
+        if let Some(settings) = settings {
+            // Once the window is up: it would look for a session otherwise.
+            this.settings
+                .update(cx, |store, cx| store.update(cx, |s| *s = settings));
+        }
         // Past sign-in, so the channel and its composer are on screen.
         this.login = None;
         let (live, engine) = crate::live::Live::start(path, &account).unwrap();
         published = Some(engine);
-        this.run_live(&account, Ok((live, changes)), window, cx);
-        for change in [
-            change::unreads(&["t1"]),
-            change::sidebar(
-                "t1",
-                [section(
-                    "c1",
-                    vec![channel("town", "O", 0, 0), channel("general", "O", 1, 0)],
-                )],
-            ),
-        ] {
-            this.apply(&change, window, cx);
+        this.run_live(&account, (live, changes), window, cx);
+        for change in first {
+            this.apply(change, window, cx);
         }
     });
     // The engine may still be opening the file; let the folder outlive it.
@@ -448,4 +469,75 @@ fn a_channel_info_action_never_reaches_the_channel_switched_to(cx: &mut TestAppC
         targets.iter().all(|channel| channel == "town"),
         "{targets:?}"
     );
+}
+
+/// The line under the kept messages that says newer ones couldn't load
+/// goes when the same channel, opened again, loads.
+#[gpui_kit::test]
+fn a_channel_opened_again_drops_its_failed_load(cx: &mut TestAppContext) {
+    use matty_sync::Connection;
+    let (view, _sender, cx) = launch(cx);
+    in_town(&view, cx);
+    let history = |at_end| ChangeSet::History {
+        channel_id: "town".into(),
+        at_start: true,
+        at_end,
+        failed: false,
+    };
+    let retry = |cx: &mut VisualTestContext| {
+        cx.run_until_parked();
+        cx.debug_bounds("channel.newer.retry").is_some()
+    };
+    comes(&view, history(true), cx);
+    let failed = Connection::ChannelFailed {
+        channel_id: "town".into(),
+        error: "500".into(),
+    };
+    comes(&view, ChangeSet::Connection(failed), cx);
+    assert!(retry(cx));
+    // Back at older messages, the channel's row opens it anew.
+    comes(&view, history(false), cx);
+    switch_to(&view, "town", cx);
+    comes(&view, posts("town"), cx);
+    comes(&view, history(true), cx);
+    let loaded = Connection::ChannelLoaded {
+        channel_id: "town".into(),
+    };
+    comes(&view, ChangeSet::Connection(loaded), cx);
+    assert!(!retry(cx));
+}
+
+/// A channel picked in the quick switcher opens before sync says what the
+/// user is in it. Its composer is there from the first frame, so the caret
+/// stays in it and Shift+Up opens the last message's thread.
+#[gpui_kit::test]
+fn a_switcher_pick_keeps_the_caret_while_the_channel_loads(cx: &mut TestAppContext) {
+    let (view, _sender, cx) = launch(cx);
+    in_town(&view, cx);
+    let role = matty_api::models::Role {
+        name: "system_user".into(),
+        permissions: vec!["create_team".into()],
+    };
+    comes(&view, change::roles([role]), cx);
+    comes(&view, change::members([]), cx);
+    let me = matty_api::models::User {
+        id: "me".into(),
+        roles: "system_user".into(),
+        ..Default::default()
+    };
+    comes(&view, change::users([me]), cx);
+
+    cx.simulate_keystrokes("secondary-k");
+    cx.simulate_input("general");
+    cx.simulate_keystrokes("enter");
+    let contexts =
+        |cx: &mut VisualTestContext| cx.update(|window, _| format!("{:?}", window.context_stack()));
+    assert_eq!(shown(&view, cx), ("general".into(), 0), "still loading");
+    assert!(contexts(cx).contains("Composer"), "{}", contexts(cx));
+
+    comes(&view, posts("general"), cx);
+    cx.run_until_parked();
+    assert_eq!(shown(&view, cx), ("general".into(), 1));
+    cx.simulate_keystrokes("shift-up");
+    assert!(view.read_with(cx, |this, _| this.right_pane_open));
 }

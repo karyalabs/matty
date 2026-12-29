@@ -1,0 +1,550 @@
+diff --git a/src/lib.rs b/src/lib.rs
+index 6a788de..60b96d0 100644
+--- a/src/lib.rs
++++ b/src/lib.rs
+@@ -72,6 +72,13 @@ use alloc::{
+ pub use ttf_parser::Language;
+ pub use ttf_parser::Width as Stretch;
+ 
++#[cfg(all(
++    unix,
++    feature = "fs",
++    not(any(target_os = "macos", target_os = "android"))
++))]
++mod remembered;
++
+ use slotmap::SlotMap;
+ use tinyvec::TinyVec;
+ 
+@@ -357,6 +364,16 @@ impl Database {
+         &mut self,
+         dir: &std::path::Path,
+         seen: &mut std::collections::HashSet<std::path::PathBuf>,
++    ) {
++        self.load_fonts_dir_with(dir, seen, &mut |db, path| db.load_font_file(path));
++    }
++
++    #[cfg(feature = "fs")]
++    fn load_fonts_dir_with(
++        &mut self,
++        dir: &std::path::Path,
++        seen: &mut std::collections::HashSet<std::path::PathBuf>,
++        load: &mut dyn FnMut(&mut Self, &std::path::Path) -> Result<(), std::io::Error>,
+     ) {
+         let fonts_dir = match std::fs::read_dir(dir) {
+             Ok(dir) => dir,
+@@ -374,14 +391,14 @@ impl Database {
+                     #[rustfmt::skip] // keep extensions match as is
+                     Some("ttf") | Some("ttc") | Some("TTF") | Some("TTC") |
+                     Some("otf") | Some("otc") | Some("OTF") | Some("OTC") => {
+-                        if let Err(e) = self.load_font_file(&path) {
++                        if let Err(e) = load(self, &path) {
+                             log::warn!("Failed to load '{}' cause {}.", path.display(), e);
+                         }
+                     },
+                     _ => {}
+                 }
+             } else if file_type.is_dir() {
+-                self.load_fonts_dir_impl(&path, seen);
++                self.load_fonts_dir_with(&path, seen, load);
+             }
+         }
+     }
+@@ -475,6 +492,48 @@ impl Database {
+         }
+     }
+ 
++    // Linux: reads only the font files that changed since the last start.
++    #[cfg(all(
++        unix,
++        feature = "fs",
++        not(any(target_os = "macos", target_os = "android"))
++    ))]
++    fn load_fonts_dirs_remembered(&mut self, dirs: impl IntoIterator<Item = std::path::PathBuf>) {
++        self.load_fonts_dirs_from(dirs, remembered::Remembered::load())
++    }
++
++    #[cfg(all(
++        unix,
++        feature = "fs",
++        not(any(target_os = "macos", target_os = "android"))
++    ))]
++    fn load_fonts_dirs_from(
++        &mut self,
++        dirs: impl IntoIterator<Item = std::path::PathBuf>,
++        mut remembered: remembered::Remembered,
++    ) {
++        let mut seen = Default::default();
++        for dir in dirs {
++            self.load_fonts_dir_with(&dir, &mut seen, &mut |db, path| {
++                let file = std::fs::metadata(path)?;
++                let faces = match remembered.faces(path, &file) {
++                    Some(faces) => faces,
++                    None => {
++                        let mut read = Self::new();
++                        read.load_font_file(path)?;
++                        let faces: Vec<_> = read.faces().cloned().collect();
++                        remembered.keep(path, &file, faces.clone());
++                        faces
++                    }
++                };
++                for face in faces {
++                    db.push_face_info(face);
++                }
++                Ok(())
++            });
++        }
++        remembered.save();
++    }
+ 
+     // Linux.
+     #[cfg(all(
+@@ -483,15 +542,15 @@ impl Database {
+         not(any(target_os = "macos", target_os = "android"))
+     ))]
+     fn load_no_fontconfig(&mut self) {
+-        let mut seen = Default::default();
+-        self.load_fonts_dir_impl("/usr/share/fonts/".as_ref(), &mut seen);
+-        self.load_fonts_dir_impl("/usr/local/share/fonts/".as_ref(), &mut seen);
++        let mut dirs = vec!["/usr/share/fonts/".into(), "/usr/local/share/fonts/".into()];
+ 
+         if let Ok(ref home) = std::env::var("HOME") {
+             let home_path = std::path::Path::new(home);
+-            self.load_fonts_dir_impl(&home_path.join(".fonts"), &mut seen);
+-            self.load_fonts_dir_impl(&home_path.join(".local/share/fonts"), &mut seen);
++            dirs.push(home_path.join(".fonts"));
++            dirs.push(home_path.join(".local/share/fonts"));
+         }
++
++        self.load_fonts_dirs_remembered(dirs);
+     }
+ 
+     // Linux.
+@@ -561,7 +620,7 @@ impl Database {
+             return false;
+         }
+ 
+-        let mut seen = Default::default();
++        let mut dirs = Vec::new();
+         for dir in fontconfig.dirs {
+             let path = if dir.path.starts_with("~") {
+                 if let Ok(ref home) = home {
+@@ -572,9 +631,10 @@ impl Database {
+             } else {
+                 dir.path
+             };
+-            self.load_fonts_dir_impl(&path, &mut seen);
++            dirs.push(path);
+         }
+ 
++        self.load_fonts_dirs_remembered(dirs);
+         true
+     }
+ 
+@@ -853,6 +913,10 @@ pub struct FaceInfo {
+ 
+     /// Indicates that the font face is monospaced.
+     pub monospaced: bool,
++
++    /// The lightest and the heaviest weight of a variable font that can change
++    /// its weight.
++    pub weight_axis: Option<(f32, f32)>,
+ }
+ 
+ /// A font source.
+@@ -1051,9 +1115,27 @@ fn parse_face_info(source: Source, data: &[u8], index: u32) -> Result<FaceInfo,
+         weight,
+         stretch,
+         monospaced,
++        weight_axis: parse_weight_axis(&raw_face),
+     })
+ }
+ 
++/// The ends of the first `wght` axis in the `fvar` table.
++fn parse_weight_axis(raw_face: &ttf_parser::RawFace) -> Option<(f32, f32)> {
++    let table = raw_face.table(ttf_parser::Tag::from_bytes(b"fvar"))?;
++    let number = |at: usize| {
++        let bytes = [*table.get(at)?, *table.get(at + 1)?];
++        Some(usize::from(u16::from_be_bytes(bytes)))
++    };
++    let (start, count, size) = (number(4)?, number(8)?, number(10)?);
++    let mut axes = (0..count).filter_map(|i| table.get(start + i * size..)?.get(..20));
++    let axis = axes.find(|axis| axis.starts_with(b"wght"))?;
++    let fixed = |at: usize| {
++        let number = i32::from_be_bytes([axis[at], axis[at + 1], axis[at + 2], axis[at + 3]]);
++        (f64::from(number) / 65536.0) as f32
++    };
++    Some((fixed(4), fixed(12)))
++}
++
+ fn parse_names(raw_face: &ttf_parser::RawFace) -> Option<(Vec<(String, Language)>, String)> {
+     const NAME_TAG: ttf_parser::Tag = ttf_parser::Tag::from_bytes(b"name");
+     let name_data = raw_face.table(NAME_TAG)?;
+diff --git a/src/remembered.rs b/src/remembered.rs
+new file mode 100644
+index 0000000..50cb2a9
+--- /dev/null
++++ b/src/remembered.rs
+@@ -0,0 +1,362 @@
++//! What was in the system's font files at the last start, kept in the user's
++//! cache folder.
++//!
++//! Reading the names out of a font file takes no time once the file is in
++//! memory, but right after the computer starts every font file is a few reads
++//! from the disk. A desktop has hundreds or thousands of them, which takes an
++//! old hard disk seconds. Their names are therefore read once, and again only
++//! when a file changes. Which files there are is still read from the folders
++//! each time.
++
++use crate::{FaceInfo, Language, Source, Stretch, Style, Weight, ID};
++use std::collections::HashMap;
++use std::convert::TryInto;
++use std::fs::Metadata;
++use std::io::Write;
++use std::os::unix::ffi::OsStrExt;
++use std::os::unix::fs::MetadataExt;
++use std::path::{Path, PathBuf};
++use ttf_parser::{name::Name, PlatformId};
++
++/// Goes first in the file. Change the number with the format, or with what is
++/// read from a font.
++const FORMAT: &[u8] = b"fontdb 0.23 faces 1\n";
++
++/// What tells one state of a file from another. The time is the one that no
++/// program can set: Flatpak and Nix give all files the same modification time.
++type Stamp = (i64, i64, u64);
++
++fn stamp(file: &Metadata) -> Stamp {
++    (file.ctime(), file.ctime_nsec(), file.size())
++}
++
++struct File {
++    stamp: Stamp,
++    faces: Vec<FaceInfo>,
++    used: bool,
++}
++
++/// The font files read before, by path.
++#[derive(Default)]
++pub(crate) struct Remembered {
++    at: Option<PathBuf>,
++    files: HashMap<PathBuf, File>,
++    changed: bool,
++}
++
++impl Remembered {
++    /// What the last start left. Empty if it left nothing, or nothing whole.
++    pub(crate) fn load() -> Self {
++        let cache = std::env::var_os("XDG_CACHE_HOME")
++            .map(PathBuf::from)
++            .filter(|path| path.is_absolute())
++            .or_else(|| Some(Path::new(&std::env::var_os("HOME")?).join(".cache")));
++        match cache {
++            Some(cache) => Self::load_from(cache.join("fontdb/faces")),
++            None => Self::default(),
++        }
++    }
++
++    pub(crate) fn load_from(at: PathBuf) -> Self {
++        let files = std::fs::read(&at).ok().and_then(|bytes| read(&bytes));
++        Self {
++            at: Some(at),
++            files: files.unwrap_or_default(),
++            changed: false,
++        }
++    }
++
++    /// The faces in the font file at `path`, if it is the file read before.
++    pub(crate) fn faces(&mut self, path: &Path, file: &Metadata) -> Option<Vec<FaceInfo>> {
++        let known = self.files.get_mut(path)?;
++        if known.stamp != stamp(file) {
++            return None;
++        }
++        known.used = true;
++        Some(known.faces.clone())
++    }
++
++    /// Keeps the `faces` just read from the font file at `path`, none if it
++    /// has none that can be used.
++    pub(crate) fn keep(&mut self, path: &Path, file: &Metadata, faces: Vec<FaceInfo>) {
++        self.changed = true;
++        let file = File {
++            stamp: stamp(file),
++            faces,
++            used: true,
++        };
++        self.files.insert(path.into(), file);
++    }
++
++    /// Writes what the next start can use, if that is not what is there.
++    pub(crate) fn save(mut self) {
++        let before = self.files.len();
++        self.files.retain(|_, file| file.used);
++        if !self.changed && self.files.len() == before {
++            return;
++        }
++        if let Some(at) = &self.at {
++            if let Err(e) = write(at, &self.files) {
++                log::warn!("Failed to write '{}' cause {}.", at.display(), e);
++            }
++        }
++    }
++}
++
++/// Replaces the file in one step, so that another app starting now reads
++/// either the old one or the new one.
++fn write(at: &Path, files: &HashMap<PathBuf, File>) -> std::io::Result<()> {
++    let folder = at.parent().unwrap_or(Path::new("/"));
++    std::fs::create_dir_all(folder)?;
++    let new = at.with_extension(std::process::id().to_string());
++    let mut bytes = FORMAT.to_vec();
++    let mut languages = HashMap::new();
++    for (path, file) in files {
++        put(&mut bytes, path.as_os_str().as_bytes());
++        bytes.extend(file.stamp.0.to_le_bytes());
++        bytes.extend(file.stamp.1.to_le_bytes());
++        bytes.extend(file.stamp.2.to_le_bytes());
++        bytes.extend((file.faces.len() as u32).to_le_bytes());
++        for face in &file.faces {
++            bytes.extend(face.index.to_le_bytes());
++            bytes.extend((face.families.len() as u32).to_le_bytes());
++            for (family, language) in &face.families {
++                put(&mut bytes, family.as_bytes());
++                let id = languages
++                    .entry(language.to_string())
++                    .or_insert_with(|| id_of(*language));
++                bytes.extend(id.to_le_bytes());
++            }
++            put(&mut bytes, face.post_script_name.as_bytes());
++            bytes.push(match face.style {
++                Style::Normal => 0,
++                Style::Italic => 1,
++                Style::Oblique => 2,
++            });
++            bytes.extend(face.weight.0.to_le_bytes());
++            bytes.push(face.stretch.to_number() as u8);
++            bytes.push(face.monospaced.into());
++            let (lightest, heaviest) = face.weight_axis.unwrap_or((f32::NAN, f32::NAN));
++            bytes.extend(lightest.to_le_bytes());
++            bytes.extend(heaviest.to_le_bytes());
++        }
++    }
++    bytes.extend(sum(&bytes).to_le_bytes());
++    let written = std::fs::File::create(&new)
++        .and_then(|mut file| file.write_all(&bytes))
++        .and_then(|()| std::fs::rename(&new, at));
++    if written.is_err() {
++        let _ = std::fs::remove_file(&new);
++    }
++    written
++}
++
++/// `None` if any of it is not as [`write`] leaves it.
++fn read(bytes: &[u8]) -> Option<HashMap<PathBuf, File>> {
++    let (body, end) = bytes.split_at(bytes.len().checked_sub(8)?);
++    if end != sum(body).to_le_bytes() {
++        return None;
++    }
++    let mut rest = body.strip_prefix(FORMAT)?;
++    let rest = &mut rest;
++    let mut files = HashMap::new();
++    while !rest.is_empty() {
++        let path = PathBuf::from(std::ffi::OsStr::from_bytes(text(rest)?));
++        let stamp = (
++            i64::from_le_bytes(take(rest)?),
++            i64::from_le_bytes(take(rest)?),
++            u64::from_le_bytes(take(rest)?),
++        );
++        let mut faces = Vec::new();
++        for _ in 0..u32::from_le_bytes(take(rest)?) {
++            let index = u32::from_le_bytes(take(rest)?);
++            let mut families = Vec::new();
++            for _ in 0..u32::from_le_bytes(take(rest)?) {
++                let family = String::from_utf8(text(rest)?.to_vec()).ok()?;
++                families.push((family, language(u16::from_le_bytes(take(rest)?))));
++            }
++            faces.push(FaceInfo {
++                id: ID::dummy(),
++                source: Source::File(path.clone()),
++                index,
++                families,
++                post_script_name: String::from_utf8(text(rest)?.to_vec()).ok()?,
++                style: match take::<1>(rest)? {
++                    [0] => Style::Normal,
++                    [1] => Style::Italic,
++                    [2] => Style::Oblique,
++                    _ => return None,
++                },
++                weight: Weight(u16::from_le_bytes(take(rest)?)),
++                stretch: stretch(take::<1>(rest)?[0])?,
++                monospaced: take::<1>(rest)? == [1],
++                weight_axis: Some((
++                    f32::from_le_bytes(take(rest)?),
++                    f32::from_le_bytes(take(rest)?),
++                ))
++                .filter(|(lightest, _)| !lightest.is_nan()),
++            });
++        }
++        let file = File {
++            stamp,
++            faces,
++            used: false,
++        };
++        files.insert(path, file);
++    }
++    Some(files)
++}
++
++fn put(bytes: &mut Vec<u8>, text: &[u8]) {
++    bytes.extend((text.len() as u32).to_le_bytes());
++    bytes.extend(text);
++}
++
++fn text<'a>(rest: &mut &'a [u8]) -> Option<&'a [u8]> {
++    let len = u32::from_le_bytes(take(rest)?) as usize;
++    if len > rest.len() {
++        return None;
++    }
++    let (text, after) = rest.split_at(len);
++    *rest = after;
++    Some(text)
++}
++
++fn take<const N: usize>(rest: &mut &[u8]) -> Option<[u8; N]> {
++    let taken = rest.get(..N)?.try_into().ok()?;
++    *rest = &rest[N..];
++    Some(taken)
++}
++
++/// FNV-1a: tells a file cut short, or partly lost with the power, from a
++/// whole one.
++fn sum(bytes: &[u8]) -> u64 {
++    bytes.iter().fold(0xcbf2_9ce4_8422_2325, |sum, byte| {
++        (sum ^ u64::from(*byte)).wrapping_mul(0x0100_0000_01b3)
++    })
++}
++
++fn stretch(number: u8) -> Option<Stretch> {
++    Some(match number {
++        1 => Stretch::UltraCondensed,
++        2 => Stretch::ExtraCondensed,
++        3 => Stretch::Condensed,
++        4 => Stretch::SemiCondensed,
++        5 => Stretch::Normal,
++        6 => Stretch::SemiExpanded,
++        7 => Stretch::Expanded,
++        8 => Stretch::ExtraExpanded,
++        9 => Stretch::UltraExpanded,
++        _ => return None,
++    })
++}
++
++/// The language with this id in a font's table of names, where ttf-parser
++/// knows it.
++fn language(id: u16) -> Language {
++    Name {
++        platform_id: PlatformId::Windows,
++        encoding_id: 1,
++        language_id: id,
++        name_id: 1,
++        name: &[],
++    }
++    .language()
++}
++
++/// An id that [`language`] turns back into `wanted`.
++fn id_of(wanted: Language) -> u16 {
++    (0..=u16::MAX)
++        .find(|id| language(*id) == wanted)
++        .unwrap_or(0)
++}
++
++#[cfg(test)]
++mod tests {
++    use super::*;
++    use crate::Database;
++
++    /// A folder of its own, gone at the end.
++    struct Folder(PathBuf);
++
++    impl Folder {
++        fn new(name: &str) -> Self {
++            let path = std::env::temp_dir().join(format!("fontdb-{}-{}", name, std::process::id()));
++            let _ = std::fs::remove_dir_all(&path);
++            std::fs::create_dir_all(path.join("fonts")).unwrap();
++            Self(path)
++        }
++
++        fn scan(&self) -> Vec<String> {
++            let mut db = Database::new();
++            let remembered = Remembered::load_from(self.0.join("cache/faces"));
++            db.load_fonts_dirs_from([self.0.join("fonts")], remembered);
++            db.faces().map(|face| format!("{:?}", face)).collect()
++        }
++    }
++
++    impl Drop for Folder {
++        fn drop(&mut self) {
++            let _ = std::fs::remove_dir_all(&self.0);
++        }
++    }
++
++    const FONT: &str = "tests/fonts/Tuffy.ttf";
++
++    #[test]
++    fn remembers_faces_and_notices_changes() {
++        let folder = Folder::new("remembers");
++        let font = folder.0.join("fonts/a.ttf");
++        std::fs::copy(FONT, &font).unwrap();
++        std::fs::write(folder.0.join("fonts/broken.ttf"), "no font").unwrap();
++        let first = folder.scan();
++        assert_eq!(first.len(), 1);
++
++        // Neither has to be read again.
++        let mut remembered = Remembered::load_from(folder.0.join("cache/faces"));
++        for path in [&font, &folder.0.join("fonts/broken.ttf")] {
++            let file = std::fs::metadata(path).unwrap();
++            assert!(remembered.faces(path, &file).is_some());
++        }
++        assert_eq!(folder.scan(), first);
++
++        // Other contents, even with the same size and modification time.
++        let before = std::fs::metadata(&font).unwrap();
++        std::thread::sleep(std::time::Duration::from_millis(20));
++        std::fs::write(&font, vec![0; before.len() as usize]).unwrap();
++        let file = std::fs::File::options().write(true).open(&font).unwrap();
++        file.set_modified(before.modified().unwrap()).unwrap();
++        assert_eq!(folder.scan().len(), 0);
++
++        std::fs::copy(FONT, folder.0.join("fonts/b.ttf")).unwrap();
++        assert_eq!(folder.scan().len(), 1);
++        std::fs::remove_file(folder.0.join("fonts/b.ttf")).unwrap();
++        assert_eq!(folder.scan().len(), 0);
++    }
++
++    #[test]
++    fn a_damaged_file_is_not_used() {
++        let folder = Folder::new("damaged");
++        std::fs::copy(FONT, folder.0.join("fonts/a.ttf")).unwrap();
++        let first = folder.scan();
++        let cache = folder.0.join("cache/faces");
++        let whole = std::fs::read(&cache).unwrap();
++        assert!(read(&whole).is_some());
++        for at in 0..whole.len() {
++            assert!(read(&whole[..at]).is_none(), "cut at {}", at);
++            let mut damaged = whole.clone();
++            damaged[at] ^= 0x10;
++            assert!(read(&damaged).is_none(), "damaged at {}", at);
++        }
++        std::fs::write(&cache, &whole[..whole.len() / 2]).unwrap();
++        assert_eq!(folder.scan(), first);
++        assert_eq!(std::fs::read(&cache).unwrap(), whole);
++    }
++
++    #[test]
++    fn languages_survive() {
++        for id in 0..=u16::MAX {
++            assert_eq!(language(id_of(language(id))), language(id));
++        }
++    }
++}

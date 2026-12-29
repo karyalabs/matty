@@ -11,7 +11,7 @@ use gpui_kit::{
 };
 
 use crate::channel::{ChannelNotifications, NotifyLevel};
-use crate::fields::{FocusSoon as _, TextEntity as _};
+use crate::fields::{TextEntity as _, focus_once, save_on_enter};
 use crate::style::{
     self, TypeStyleExt as _, actions_row, cancel, col, ghost, id, metrics, one_line, primary, row,
     scaled,
@@ -137,7 +137,7 @@ pub fn url_problem(handle: &str) -> Option<SharedString> {
 pub struct ChannelEditView {
     field: ChannelField,
     input: Entity<InputState>,
-    handle: DialogHandle,
+    pub(crate) handle: DialogHandle,
     focus_input: bool,
     /// For [`ChannelField::ConvertGroup`]: the teams everyone is in as
     /// (id, name), `None` until the server says.
@@ -159,20 +159,9 @@ impl ChannelEditView {
     pub fn new(window: &mut Window, cx: &mut Context<Self>) -> Self {
         let input = cx.new(|cx| InputState::new(window, cx));
         let url = cx.new(|cx| InputState::new(window, cx));
-        let on_input = |this: &mut Self,
-                        _: &Entity<InputState>,
-                        event: &InputEvent,
-                        window: &mut Window,
-                        cx: &mut Context<Self>| {
-            if let InputEvent::PressEnter { .. } = event {
-                this.save(window, cx);
-            } else {
-                cx.notify();
-            }
-        };
         let subscriptions = [
-            cx.subscribe_in(&input, window, on_input),
-            cx.subscribe_in(&url, window, on_input),
+            save_on_enter(&input, Self::save, window, cx),
+            save_on_enter(&url, Self::save, window, cx),
         ];
         Self {
             field: ChannelField::Header,
@@ -187,10 +176,6 @@ impl ChannelEditView {
             url_locked: false,
             _subscriptions: subscriptions,
         }
-    }
-
-    pub fn handle(&self) -> &DialogHandle {
-        &self.handle
     }
 
     pub fn field(&self) -> ChannelField {
@@ -227,7 +212,7 @@ impl ChannelEditView {
         };
         self.url_prefix = Some(format!("{prefix}/").into());
         self.url_initial = handle.to_owned();
-        self.url_locked = handle == crate::sidebar::DEFAULT_CHANNEL;
+        self.url_locked = handle == matty_model::rights::DEFAULT_CHANNEL;
         self.url.set_text(handle, window, cx);
         cx.notify();
     }
@@ -273,7 +258,6 @@ impl ChannelEditView {
 
     /// The address box under the name while renaming, as Mattermost's.
     fn url_field(&self, theme: &UiTheme, cx: &App) -> Option<gpui_kit::AnyElement> {
-        use gpui_kit::IntoElement as _;
         let prefix = self.url_prefix.clone()?;
         let problem = self.changed_url(cx).and_then(|url| url_problem(&url));
         let group = InputGroup::new("channel.edit.url.group", Input::new(&self.url))
@@ -301,7 +285,6 @@ impl ChannelEditView {
     }
 
     fn team_choice(&self, cx: &mut Context<Self>) -> Option<gpui_kit::AnyElement> {
-        use gpui_kit::IntoElement as _;
         if self.field != ChannelField::ConvertGroup {
             return None;
         }
@@ -354,7 +337,6 @@ impl ChannelEditView {
     /// The header as the channel will show it, under the box, as
     /// Mattermost's Preview shows it: headers are Markdown.
     fn header_preview(&self, theme: &UiTheme, cx: &App) -> Option<gpui_kit::AnyElement> {
-        use gpui_kit::IntoElement as _;
         if self.field != ChannelField::Header {
             return None;
         }
@@ -379,7 +361,7 @@ impl ChannelEditView {
                             "channel.edit.preview.body",
                             &value,
                             &[],
-                            |url, _, cx| cx.open_url(url),
+                            |url, _, cx| crate::browser::open(url, cx),
                             None,
                             cx,
                         )),
@@ -407,9 +389,7 @@ impl ChannelEditView {
 impl Render for ChannelEditView {
     fn render(&mut self, window: &mut Window, cx: &mut Context<Self>) -> impl IntoElement {
         let theme = UiTheme::read(cx).clone();
-        if std::mem::take(&mut self.focus_input) {
-            self.input.focus_soon(window, cx);
-        }
+        focus_once(&mut self.focus_input, &self.input, window, cx);
         let field = self.field;
         let words = field.words();
         let (hint, save) = if field == ChannelField::ConvertGroup {
@@ -506,7 +486,7 @@ fn oklch_of(hex: &str) -> Option<Oklch> {
 /// The channel banner dialog (Mattermost's Channel Settings,
 /// Configuration): on or off, its text and its color, with a preview.
 pub struct BannerView {
-    handle: DialogHandle,
+    pub(crate) handle: DialogHandle,
     saved: matty_api::models::ChannelBanner,
     enabled: bool,
     text: Entity<InputState>,
@@ -531,13 +511,7 @@ impl BannerView {
         let start = oklch_of(BANNER_DEFAULT_COLOR).unwrap_or(Oklch::new(0.9, 0., 0.));
         let picker = cx.new(|cx| ColorPickerState::new(start, cx));
         let subscriptions = [
-            cx.subscribe_in(&text, window, |this, _, event: &InputEvent, window, cx| {
-                if let InputEvent::PressEnter { .. } = event {
-                    this.save(window, cx);
-                } else {
-                    cx.notify();
-                }
-            }),
+            save_on_enter(&text, Self::save, window, cx),
             cx.subscribe_in(&hex, window, |this, _, event: &InputEvent, window, cx| {
                 if let InputEvent::PressEnter { .. } = event {
                     this.save(window, cx);
@@ -583,10 +557,6 @@ impl BannerView {
             focus_text: false,
             _subscriptions: subscriptions,
         }
-    }
-
-    pub fn handle(&self) -> &DialogHandle {
-        &self.handle
     }
 
     /// Opens the dialog on the channel's saved `banner`.
@@ -686,9 +656,7 @@ fn near(a: Oklch, b: Oklch) -> bool {
 impl Render for BannerView {
     fn render(&mut self, window: &mut Window, cx: &mut Context<Self>) -> impl IntoElement {
         let theme = UiTheme::read(cx).clone();
-        if std::mem::take(&mut self.focus_text) {
-            self.text.focus_soon(window, cx);
-        }
+        focus_once(&mut self.focus_text, &self.text, window, cx);
         let len = self.text.read(cx).value().trim().chars().count();
         let mut text = Field::new("channel.banner-edit.text", &self.text)
             .label(t!("channel-banner-text-label"));
@@ -766,7 +734,6 @@ pub enum NotificationsEvent {
     },
 }
 
-/// The per-channel notification preferences dialog body.
 /// The account settings a channel's "Use my default" stands for, kept
 /// current by the main window from the user's `notify_props`.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
@@ -845,6 +812,7 @@ impl NotifyDefaults {
     }
 }
 
+/// The per-channel notification preferences dialog body.
 pub struct NotificationsView {
     channel: SharedString,
     channel_id: SharedString,
@@ -867,7 +835,7 @@ pub struct NotificationsView {
     /// "More options" is open; it opens by itself when something behind it
     /// differs from the default.
     more: bool,
-    handle: DialogHandle,
+    pub(crate) handle: DialogHandle,
     /// The sound picker, made the first time the dialog opens.
     sounds: Option<(Entity<SelectState>, gpui_kit::Subscription)>,
 }
@@ -896,10 +864,6 @@ impl NotificationsView {
             handle: DialogHandle::new(false),
             sounds: None,
         }
-    }
-
-    pub fn handle(&self) -> &DialogHandle {
-        &self.handle
     }
 
     pub fn open(
@@ -1049,20 +1013,14 @@ impl NotificationsView {
         self.handle.close(window, cx);
         let (channel_id, ignore, spaced) =
             (self.channel_id.clone(), self.keywords_ignored, self.spaced);
-        if !channel_id.is_empty() {
-            crate::settings::change(cx, |settings| {
-                settings.ignore_keywords(&channel_id, ignore);
-                settings.space_notifications(&channel_id, spaced);
-            });
-            if let Some(field) = &self.words {
-                let typed = field.read(cx).value().to_string();
-                crate::settings::change(cx, |settings| {
-                    settings.set_channel_words(&channel_id, &typed)
-                });
-            }
-            if self.through_dnd != crate::people_lists::DndAllowed::has(&channel_id, cx) {
-                crate::people_lists::DndAllowed::set(&channel_id, self.through_dnd, cx);
-            }
+        let words = self.words.as_ref().map(|field| field.read(cx).value());
+        crate::settings::change(cx, |settings| {
+            crate::settings::list(&mut settings.keywords_ignored, &channel_id, ignore);
+            crate::settings::list(&mut settings.notify_spaced, &channel_id, spaced);
+            settings.set_channel_words(&channel_id, &words.unwrap_or_default());
+        });
+        if self.through_dnd != crate::people_lists::DndAllowed::has(&channel_id, cx) {
+            crate::people_lists::DndAllowed::set(&channel_id, self.through_dnd, cx);
         }
         cx.emit(NotificationsEvent::Save {
             muted: self.muted,
@@ -1225,7 +1183,10 @@ impl NotificationsView {
             )
             .child(
                 group.on_change(cx.listener(move |this, next: &SharedString, _, cx| {
-                    write(&mut this.prefs, NotifyLevel::from_id(next));
+                    write(
+                        &mut this.prefs,
+                        NotifyLevel::of_id(next).unwrap_or_default(),
+                    );
                     cx.notify();
                 })),
             )
@@ -1347,7 +1308,11 @@ impl Render for NotificationsView {
                         t!("channel-notifications-mute-detail"),
                         self.muted,
                         false,
-                        |this, next| this.muted = next,
+                        |this, next| {
+                            this.muted = next;
+                            // The server keeps both as one setting.
+                            this.prefs.mark_unread_mentions_only &= next;
+                        },
                         cx,
                     ))
                     .when(muted, |this| {
@@ -1536,7 +1501,16 @@ mod tests {
         for (_, hex) in BANNER_SWATCHES {
             let color = oklch_of(hex).expect("a swatch parses");
             assert_eq!(crate::style::palette::css_hex(color.to_rgba()), hex);
-            assert!(near(color, color));
         }
+    }
+
+    /// The sliders return a typed color a hair off, which must not replace it.
+    #[test]
+    fn a_color_is_near_one_a_hair_off() {
+        let near = |a: &str, b: &str| near(oklch_of(a).unwrap(), oklch_of(b).unwrap());
+        assert!(near("#1c58d9", "#1d59da"));
+        assert!(near("#dddddd", "#dedddd"), "a grey has no hue to compare");
+        assert!(!near("#1c58d9", "#d24b4e"));
+        assert!(!near("#1c58d9", "#2c68e9"), "lighter");
     }
 }

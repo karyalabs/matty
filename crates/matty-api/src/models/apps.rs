@@ -1,6 +1,6 @@
 //! The Mattermost Apps framework (#226): what installed Apps add to the
-//! post menu, the channel header and slash commands (their bindings), and
-//! the calls those make. Served by the `com.mattermost.apps` plugin under
+//! post menu and the channel header (their bindings), and the calls those
+//! make. Served by the `com.mattermost.apps` plugin under
 //! `plugins/com.mattermost.apps/api/v1`.
 
 use std::collections::HashMap;
@@ -16,12 +16,10 @@ pub mod location {
     pub const POST_MENU: &str = "/post_menu";
     /// The channel header.
     pub const CHANNEL_HEADER: &str = "/channel_header";
-    /// Slash commands.
-    pub const COMMAND: &str = "/command";
 }
 
-/// One binding: a menu item, a header button, or a command, possibly with
-/// sub-bindings (a submenu, or subcommands).
+/// One binding: a menu item or a header button, possibly with sub-bindings
+/// (a submenu).
 #[derive(Clone, Debug, Default, PartialEq, Deserialize, Serialize)]
 #[serde(default)]
 pub struct AppBinding {
@@ -30,13 +28,9 @@ pub struct AppBinding {
     /// Its location: a top-level one such as `/post_menu`, or a name
     /// unique among its siblings.
     pub location: String,
-    /// An icon URL.
-    pub icon: String,
-    /// The label shown, or the command's name.
+    /// The label shown.
     pub label: String,
-    /// A command's argument hint.
-    pub hint: String,
-    /// A longer description, for a tooltip or autocomplete.
+    /// A longer description, for a tooltip.
     pub description: String,
     /// Sub-bindings.
     #[serde(deserialize_with = "null_as_default")]
@@ -83,8 +77,6 @@ pub struct AppForm {
     pub header: String,
     /// Markdown below the fields.
     pub footer: String,
-    /// An icon URL.
-    pub icon: String,
     /// The fields, in order.
     #[serde(deserialize_with = "null_as_default")]
     pub fields: Vec<AppField>,
@@ -93,8 +85,6 @@ pub struct AppForm {
     /// A call that answers with the form itself, when the form is not
     /// given whole.
     pub source: Option<AppCall>,
-    /// Whether the App hears when the user cancels.
-    pub submit_on_cancel: bool,
 }
 
 /// One field of an [`AppForm`].
@@ -197,9 +187,6 @@ pub struct AppCallRequest {
     /// A form's values by field name.
     #[serde(skip_serializing_if = "HashMap::is_empty")]
     pub values: HashMap<String, Value>,
-    /// A command's text as typed.
-    #[serde(skip_serializing_if = "String::is_empty")]
-    pub raw_command: String,
     /// For a lookup: the field whose options are wanted.
     #[serde(skip_serializing_if = "String::is_empty")]
     pub selected_field: String,

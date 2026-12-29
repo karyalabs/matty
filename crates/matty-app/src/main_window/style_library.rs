@@ -15,13 +15,14 @@ use gpui_kit::{
     div, px,
 };
 
-use super::style_editor::{StyleCard, custom_or_seed, reset_accent_picker};
+use super::style_editor::custom_or_seed;
+use super::style_preview::{self, Look};
 use crate::settings::{self, Settings, ThemeSource};
 use crate::style::share::{self, Fonts, ImportError};
-use crate::style::{self, Preset, StyleSpec, TypeStyleExt as _, col};
+use crate::style::{self, Preset, StyleSpec, TypeStyleExt as _, col, metrics};
 use crate::t;
 use crate::ui::{
-    menu::{Menu, MenuItem, MenuState},
+    menu::{MenuItem, MenuState},
     theme::UiTheme,
     toast::{Notice, ToastState},
 };
@@ -42,6 +43,11 @@ pub(super) fn say(text: SharedString, error: bool, cx: &mut App) {
     replace_toast(id, Notice::new(text), cx);
 }
 
+/// Shows `text`, which says what failed, as a toast in Settings.
+pub(super) fn say_error(text: SharedString, cx: &mut App) {
+    say(text, true, cx);
+}
+
 /// Shows `notice` in Settings, in place of the last one with its `id`
 /// rather than stacked on it.
 fn replace_toast(id: &'static str, notice: Notice, cx: &mut App) {
@@ -49,10 +55,7 @@ fn replace_toast(id: &'static str, notice: Notice, cx: &mut App) {
         .try_global::<StyleToasts>()
         .and_then(|toasts| toasts.0.upgrade())
     {
-        toasts.update(cx, |toasts, cx| {
-            toasts.dismiss(&id.into(), cx);
-            toasts.push(id, notice, cx);
-        });
+        toasts.update(cx, |toasts, cx| toasts.push(id, notice, cx));
     }
 }
 
@@ -170,7 +173,6 @@ fn use_saved(name: &str, cx: &mut App) {
         s.selected_style = Some(saved.name);
         s.theme_source = ThemeSource::Custom;
     });
-    reset_accent_picker(cx);
 }
 
 /// Saves `style` with `fonts` as a new style named after `base` and shows
@@ -204,7 +206,6 @@ fn save_new(
         s.selected_style = Some(name.clone());
         s.theme_source = ThemeSource::Custom;
     });
-    reset_accent_picker(cx);
     say(t!("prefs-styles-saved", name = name.clone()), false, cx);
     Some(name)
 }
@@ -359,8 +360,9 @@ pub(super) fn save_settings_file(cx: &mut App) {
 /// Asks where to keep `text`, writes it there and says how that went.
 fn save_text(suggested: &str, text: String, cx: &mut App) {
     let answer = cx.prompt_for_new_path(&start_folder(settings::get(cx)), Some(suggested));
+    let picked = crate::attachments::dialog_answer(answer, say_error, cx);
     cx.spawn(async move |cx| {
-        let Ok(Ok(Some(path))) = answer.await else {
+        let Some(path) = picked.await else {
             return;
         };
         let written = std::fs::write(&path, text);
@@ -409,17 +411,9 @@ pub(super) fn open_file(cx: &mut App) {
 /// Asks for a file and gives `then` its text, or `None` where that cannot
 /// be read or is over `max` bytes.
 fn open_text(prompt: SharedString, max: u64, cx: &mut App, then: fn(Option<String>, &mut App)) {
-    let answer = cx.prompt_for_paths(gpui_kit::PathPromptOptions {
-        files: true,
-        directories: false,
-        multiple: false,
-        prompt: Some(prompt),
-    });
+    let answer = super::settings_pages::pick_path(false, prompt, cx);
     cx.spawn(async move |cx| {
-        let Ok(Ok(Some(paths))) = answer.await else {
-            return;
-        };
-        let Some(path) = paths.into_iter().next() else {
+        let Some(path) = answer.await else {
             return;
         };
         let text = std::fs::metadata(&path)
@@ -437,7 +431,7 @@ pub(super) struct Card {
     pub(super) choice: Choice,
     pub(super) name: SharedString,
     pub(super) subtitle: SharedString,
-    pub(super) preview: StyleCard,
+    pub(super) preview: Look,
     /// A saved style's ⋯ menu.
     pub(super) menu: Option<Entity<MenuState>>,
 }
@@ -460,7 +454,7 @@ pub(super) fn cards(settings: &Settings, cx: &App) -> Vec<Card> {
         Choice::Mattermost,
         mattermost.name().into(),
         t!("prefs-style-mattermost"),
-        StyleCard::mattermost(&mattermost),
+        Look::mattermost(&mattermost),
     )];
     cards.extend(Preset::ALL.into_iter().map(|preset| {
         card(
@@ -468,7 +462,7 @@ pub(super) fn cards(settings: &Settings, cx: &App) -> Vec<Card> {
             Choice::Preset(preset),
             preset_name(preset),
             crate::i18n::text(&format!("prefs-theme-about-{}", preset.id()), &[]),
-            StyleCard::of(&preset.style(), mode),
+            Look::of(&preset.style(), mode),
         )
     }));
     if chosen(settings) == Choice::Unsaved {
@@ -477,16 +471,13 @@ pub(super) fn cards(settings: &Settings, cx: &App) -> Vec<Card> {
             Choice::Unsaved,
             t!("prefs-styles-default-name"),
             t!("prefs-style-unsaved"),
-            StyleCard::of(&custom_or_seed(settings), mode),
+            Look::of(&custom_or_seed(settings), mode),
         ));
     }
     for (index, saved) in settings.saved_styles.iter().enumerate() {
         let (subtitle, preview) = match saved.mattermost() {
-            Some(theme) => (
-                t!("prefs-style-saved-mattermost"),
-                StyleCard::mattermost(&theme),
-            ),
-            None => (t!("prefs-style-saved"), StyleCard::of(&saved.style, mode)),
+            Some(theme) => (t!("prefs-style-saved-mattermost"), Look::mattermost(&theme)),
+            None => (t!("prefs-style-saved"), Look::of(&saved.style, mode)),
         };
         cards.push(card(
             &format!("saved.{index}"),
@@ -511,7 +502,6 @@ pub(super) fn pick(choice: &Choice, cx: &mut App) {
         s.theme_source = source;
         s.selected_style = None;
     });
-    reset_accent_picker(cx);
 }
 
 /// The gallery: `cards` in rows of `columns`, the selected one ringed and
@@ -563,27 +553,12 @@ fn card_element(card: Card, selected: bool, theme: &UiTheme) -> AnyElement {
         card.name.clone()
     };
     let menu = card.menu.clone().map(|menu| {
-        let theme = theme.clone();
-        div().flex_none().child(
-            Menu::new(
-                &menu,
-                t!("prefs-style-options", name = card.name.to_string()),
-            )
-            .trigger(
-                lucide(LucideIcon::Ellipsis)
-                    .size(px(14.))
-                    .text_color(theme.colors.muted_foreground),
-            )
-            .trigger_style_with(move |button| {
-                crate::ui::button::style_button(
-                    button,
-                    false,
-                    crate::ui::button::ButtonVariant::Ghost,
-                    crate::ui::button::ButtonSize::IconSm,
-                    &theme,
-                )
-            }),
-        )
+        div().flex_none().child(style::options_menu(
+            &menu,
+            t!("prefs-style-options", name = card.name.to_string()),
+            metrics::ICON_SMALL,
+            theme,
+        ))
     });
     div()
         .fill_w()
@@ -610,7 +585,7 @@ fn card_element(card: Card, selected: bool, theme: &UiTheme) -> AnyElement {
                 })
                 .hover(|style| style.bg(theme.colors.accent))
                 .on_click(move |_, _, cx| pick(&choice, cx))
-                .child(card.preview.render())
+                .child(style_preview::thumbnail(&card.preview, 92.))
                 .child(
                     div()
                         .flex()

@@ -19,11 +19,12 @@ import subprocess
 import tempfile
 import threading
 import time
-import urllib.error
 import urllib.parse
 import urllib.request
 from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
 from pathlib import Path
+
+from mattermost_api import Api
 
 ROOT = Path(__file__).resolve().parent.parent
 SEED = ROOT / "docker" / "seed-output.json"
@@ -167,27 +168,13 @@ def sanitize(value, key: str = ""):
     return value
 
 
-class Session:
+class Session(Api):
     def __init__(self, server: str, login: str, password: str):
-        self.api = server.rstrip("/") + "/api/v4"
-        _, headers = self.call("POST", "users/login", {"login_id": login, "password": password},
-                               auth=False, with_headers=True)
-        self.token = headers["Token"]
+        super().__init__(server)
+        self.login(login, password)
 
-    def call(self, method: str, path: str, body=None, *, auth=True, with_headers=False, ok_error=False):
-        headers = {"Content-Type": "application/json"}
-        if auth:
-            headers["Authorization"] = f"Bearer {self.token}"
-        data = json.dumps(body).encode() if body is not None else None
-        req = urllib.request.Request(f"{self.api}/{path}", data=data, method=method, headers=headers)
-        try:
-            with urllib.request.urlopen(req, timeout=60) as resp:
-                value = json.loads(resp.read() or b"null")
-                return (value, resp.headers) if with_headers else value
-        except urllib.error.HTTPError as err:
-            if ok_error:
-                return json.loads(err.read())
-            raise SystemExit(f"{method} {path}: {err.code} {err.read().decode(errors='replace')}") from None
+    def call(self, method: str, path: str, body=None, **kw):
+        return self.request(method, f"/{path}", body, **kw)
 
 
 def main() -> None:
@@ -208,7 +195,7 @@ def main() -> None:
     design = channels[("dev", "design")]["id"]
     random_ch = channels[("dev", "random")]["id"]
 
-    config = tester.call("GET", "config/client?format=old", auth=False)
+    config = Api(server).get("/config/client?format=old")
     version = args.version or ".".join(config["Version"].split(".")[:2])
     out = ROOT / "crates" / "matty-api" / "tests" / "fixtures" / f"v{version}"
     out.mkdir(parents=True, exist_ok=True)
@@ -231,7 +218,6 @@ def main() -> None:
     get("users_me", "users/me")
     get("my_teams", "users/me/teams")
     get("my_team_members", "users/me/teams/members")
-    get("team_unreads", f"users/{me}/teams/unread")
     get("my_channels", f"users/me/teams/{team}/channels")
     get("my_channel_members", f"users/{me}/teams/{team}/channels/members")
     get("sidebar_categories", f"users/me/teams/{team}/channels/categories")
@@ -241,9 +227,6 @@ def main() -> None:
     get("channel_stats", f"channels/{design}/stats")
     save("users_by_ids", tester.call("POST", "users/ids", [me]))
     save("statuses", tester.call("POST", "users/status/ids", [me]))
-    save("login_invalid_credentials", tester.call(
-        "POST", "users/login", {"login_id": seed["tester"]["username"], "password": "wrong"},
-        auth=False, ok_error=True))
 
     # Reading posts. The tester has not viewed busy, so it is unread from the start.
     get("posts_around_unread", f"users/{me}/channels/{busy['id']}/posts/unread?limit_before=10&limit_after=10")
@@ -305,27 +288,20 @@ def main() -> None:
     get("user_threads_unread", f"users/{me}/teams/{team}/threads?unread=true")
     save("thread_read", tester.call(
         "PUT", f"users/{me}/teams/{team}/threads/{root_post['id']}/read/{int(time.time() * 1000)}", {}))
-    tester.call("DELETE", f"users/{me}/teams/{team}/threads/{root_post['id']}/following")
-    tester.call("PUT", f"users/{me}/teams/{team}/threads/{root_post['id']}/following", {})
 
     # Read state.
     save("channel_viewed", tester.call("POST", "channels/members/me/view", {
         "channel_id": busy["id"], "prev_channel_id": random_ch, "collapsed_threads_supported": True}))
     # M1 features: search, saved and pinned posts, browsing, DMs, autocomplete.
     users = {u["username"]: u["id"] for u in seed["users"]}
-    findable = tester.call("POST", "posts", {"channel_id": random_ch,
-                                             "message": "The recorder hides a zebrafish here"})
+    tester.call("POST", "posts", {"channel_id": random_ch,
+                                  "message": "The recorder hides a zebrafish here"})
     save("search_posts", tester.call("POST", f"teams/{team}/posts/search", {
         "terms": "zebrafish", "is_or_search": False, "time_zone_offset": 0, "page": 0, "per_page": 20,
         "include_deleted_channels": False}))
     get("saved_posts", f"users/{me}/posts/flagged?page=0&per_page=20")
     get("pinned_posts", f"channels/{busy['id']}/pinned")
-    tester.call("POST", f"posts/{findable['id']}/pin", {})
-    tester.call("POST", f"posts/{findable['id']}/unpin", {})
-    get("reactions", f"posts/{post['id']}/reactions")
     get("public_channels", f"teams/{team}/channels?page=0&per_page=60")
-    save("search_channels", tester.call("POST", f"teams/{team}/channels/search", {"term": "des"}))
-    get("autocomplete_channels", f"teams/{team}/channels/autocomplete?name=eng")
     empty = channels[("dev", "empty")]["id"]
     tester.call("DELETE", f"channels/{empty}/members/{me}")
     save("channel_member_added", tester.call("POST", f"channels/{empty}/members", {"user_id": me}))
@@ -363,20 +339,17 @@ def record_integrations(save, server: str, tester: Session, admin: Session, team
         ]}]}})
     post_id = post["id"]
     save("post_interactive", tester.call("GET", f"posts/{post_id}"))
-    tester.call("POST", f"posts/{post_id}/actions/region", {"selected_option": "us"})
     tester.call("POST", f"posts/{post_id}/actions/details", {})
     save("post_action", tester.call("POST", f"posts/{post_id}/actions/approve", {}))
     save("post_interactive_updated", tester.call("GET", f"posts/{post_id}"))
 
-    def submit(name: str, cancelled: bool = False):
+    def submit(name: str):
         return tester.call("POST", "actions/dialogs/submit", {
             "type": "dialog_submission", "url": f"{hook}/dialog", "callback_id": "recorder-dialog",
-            "state": "recorder-state", "channel_id": channel, "team_id": team, "cancelled": cancelled,
-            "submission": {} if cancelled else {"name": name, "agree": True, "age": 3}}, ok_error=True)
+            "state": "recorder-state", "channel_id": channel, "team_id": team, "cancelled": False,
+            "submission": {"name": name, "agree": True, "age": 3}}, ok_error=True)
     save("dialog_submit_errors", submit("bad"))
     save("dialog_submit_error", submit("fail"))
-    submit("Ada")
-    submit("", cancelled=True)
 
     # Slash commands: the server's own and an integration's.
     if not any(c["trigger"] == "recorder" for c in admin.call("GET", f"commands?team_id={team}&custom_only=true")):

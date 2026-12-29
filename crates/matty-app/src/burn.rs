@@ -169,6 +169,7 @@ pub fn concealed(
     button_id: impl Into<gpui_kit::ElementId>,
     author: &SharedString,
     duration: Option<u32>,
+    density: crate::ui::embed::MessageDensity,
     reveal: impl Fn(&mut Window, &mut App) + 'static,
     cx: &App,
 ) -> AnyElement {
@@ -180,7 +181,7 @@ pub fn concealed(
         )
     });
     MessageEmbed::new(id)
-        .density(crate::channel::message_density(cx))
+        .density(density)
         .mt(theme.space(1.))
         .body(
             row(&theme, 3.)
@@ -244,7 +245,8 @@ pub fn chip(
         .child(glyph(LucideIcon::Flame, metrics::ICON_TINY, muted, &theme))
         .children(label);
     Some(
-        style::tipped(id, SharedString::from(tip), marker)
+        style::tipped(SharedString::from(tip), marker)
+            .id(id)
             .cursor_pointer()
             .hover(move |this| this.text_color(hover))
             .on_click(move |_, window, cx| {

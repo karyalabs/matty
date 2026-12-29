@@ -5,11 +5,12 @@ use std::sync::Arc;
 
 use matty_api::models::{ExecuteCommand, SubmitDialogRequest};
 use matty_api::{ApiError, Client, NewChannel, PostPatch, PostsQuery, SearchQuery};
+use matty_model::integrations::Integrations;
 use tokio::sync::mpsc::UnboundedSender;
 
 use crate::commands::{BROWSE_PAGES, PAGE, PEOPLE_PAGES, pages};
-use crate::load::Loaded;
-use crate::{ChangeSet, Command, Integrations};
+use crate::load::{Loaded, TEAM_TRIES, retry_wait};
+use crate::{ChangeSet, Command};
 
 /// How many of a channel's files Channel files lists, newest first.
 const CHANNEL_FILES: u32 = 100;
@@ -208,7 +209,8 @@ pub enum IntegrationChange {
 }
 
 impl IntegrationChange {
-    fn action(&self) -> &'static str {
+    /// What it does, as a [`CommandError`](crate::CommandError) names it.
+    pub fn action(&self) -> &'static str {
         match self {
             Self::CreateWebhook { .. } => "create a webhook",
             Self::DeleteWebhook { .. } => "delete a webhook",
@@ -296,9 +298,8 @@ pub enum Request {
         /// The emoji, text and expiry.
         status: Option<matty_api::models::CustomStatus>,
     },
-    /// Replaces the user's notification preferences, such as
-    /// `mention_keys`, with this whole map;
-    /// [`ChangeSet::Users`](ChangeSet::Users) follows.
+    /// Replaces the user's notification preferences, such as `mention_keys`,
+    /// with this whole map; [`ChangeSet::Users`] follows.
     SetNotifyProps {
         /// Every key, changed or not: the server replaces the map.
         notify_props: std::collections::HashMap<String, String>,
@@ -324,17 +325,15 @@ pub enum Request {
         /// The image's bytes and file name, or `None` to remove it.
         picture: Option<(Vec<u8>, String)>,
     },
-    /// Adds a custom emoji called `name` from an image file's bytes and
-    /// name (#209). [`ChangeSet::CustomEmoji`](ChangeSet::CustomEmoji)
-    /// follows.
+    /// Adds a custom emoji called `name` from an image file's bytes and name
+    /// (#209). [`ChangeSet::CustomEmoji`] follows.
     AddEmoji {
         /// The shortcode, without colons.
         name: String,
         /// The image's bytes and file name.
         image: (Vec<u8>, String),
     },
-    /// Removes a custom emoji. [`ChangeSet::CustomEmoji`](ChangeSet::CustomEmoji)
-    /// follows.
+    /// Removes a custom emoji. [`ChangeSet::CustomEmoji`] follows.
     DeleteEmoji {
         /// The emoji's id.
         emoji_id: String,
@@ -346,8 +345,7 @@ pub enum Request {
         /// The other people.
         user_ids: Vec<String>,
     },
-    /// Joins a public channel;
-    /// [`ChangeSet::ChannelReady`](ChangeSet::ChannelReady) follows.
+    /// Joins a public channel; [`ChangeSet::ChannelReady`] follows.
     JoinChannel {
         /// The channel.
         channel_id: String,
@@ -379,17 +377,13 @@ pub enum Request {
         /// The channel.
         channel_id: String,
     },
-    /// Makes a public channel private (#208); the channel comes back in
-    /// [`ChangeSet::Channel`](ChangeSet::Channel).
-    ConvertToPrivate {
+    /// Makes a public channel private (#208), or a private one public; the
+    /// channel comes back in [`ChangeSet::Channel`].
+    SetChannelPrivacy {
         /// The channel.
         channel_id: String,
-    },
-    /// Makes a private channel public; the channel comes back in
-    /// [`ChangeSet::Channel`](ChangeSet::Channel).
-    ConvertToPublic {
-        /// The channel.
-        channel_id: String,
+        /// Whether it becomes private.
+        private: bool,
     },
     /// Turns a group message into a private channel in `team_id`; the
     /// channel comes back in [`ChangeSet::Channel`](ChangeSet::Channel)
@@ -404,9 +398,8 @@ pub enum Request {
         /// The name people see.
         display_name: String,
     },
-    /// Lists the server's teams open to join that the user is not in
-    /// (#745); [`ChangeSet::JoinableTeams`](ChangeSet::JoinableTeams)
-    /// answers.
+    /// Lists the server's teams open to join that the user is not in (#745);
+    /// [`ChangeSet::JoinableTeams`] answers.
     BrowseTeams,
     /// Joins an open team; once its channels are in,
     /// [`ChangeSet::TeamJoined`](ChangeSet::TeamJoined) follows.
@@ -452,8 +445,7 @@ pub enum Request {
         props: std::collections::HashMap<String, String>,
     },
     /// Finds the server's people who are not on a team, for Invite people
-    /// (#962); [`ChangeSet::TeamNonMembers`](ChangeSet::TeamNonMembers)
-    /// answers.
+    /// (#962); [`ChangeSet::TeamNonMembers`] answers.
     TeamNonMembers {
         /// The team.
         team_id: String,
@@ -466,15 +458,13 @@ pub enum Request {
         /// The team.
         team_id: String,
     },
-    /// The ids of a team's admins, for the Team Admin tag on profile
-    /// cards; [`ChangeSet::TeamAdmins`](ChangeSet::TeamAdmins)
-    /// answers.
+    /// The ids of a team's admins, for the Team Admin tag on profile cards;
+    /// [`ChangeSet::TeamAdmins`] answers.
     TeamAdmins {
         /// The team.
         team_id: String,
     },
-    /// A team's people and admins (#988);
-    /// [`ChangeSet::TeamPeople`](ChangeSet::TeamPeople) answers.
+    /// A team's people and admins (#988); [`ChangeSet::TeamPeople`] answers.
     TeamPeople {
         /// The team.
         team_id: String,
@@ -519,22 +509,19 @@ pub enum Request {
         /// The team.
         team_id: String,
     },
-    /// Sets a team's icon from an image file's bytes and name, or with
-    /// `None` removes it; the team comes back in
-    /// [`ChangeSet::TeamSettings`](ChangeSet::TeamSettings).
+    /// Sets a team's icon from an image file's bytes and name, or with `None`
+    /// removes it; the team comes back in [`ChangeSet::TeamSettings`].
     SetTeamIcon {
         /// The team.
         team_id: String,
         /// The image's bytes and file name, or `None` to remove it.
         icon: Option<(Vec<u8>, String)>,
     },
-    /// The user's signed-in sessions (#964);
-    /// [`ChangeSet::Sessions`](ChangeSet::Sessions) answers.
+    /// The user's signed-in sessions (#964); [`ChangeSet::Sessions`] answers.
     Sessions,
     /// Whether the user still has to accept the server's custom terms of
-    /// service, which an acceptance older than `re_acceptance_days` (0:
-    /// never too old) needs again; [`ChangeSet::Terms`](ChangeSet::Terms)
-    /// answers.
+    /// service, which an acceptance older than `re_acceptance_days` (0: never
+    /// too old) needs again; [`ChangeSet::Terms`] answers.
     CheckTerms {
         /// Days an acceptance lasts, from the server's config.
         re_acceptance_days: u64,
@@ -554,8 +541,7 @@ pub enum Request {
         session_id: String,
     },
     /// The OAuth 2.0 apps the user let act for them (#958);
-    /// [`ChangeSet::AuthorizedApps`](ChangeSet::AuthorizedApps)
-    /// answers.
+    /// [`ChangeSet::AuthorizedApps`] answers.
     AuthorizedApps,
     /// Takes back the user's permission for an OAuth 2.0 app; the apps
     /// come back in [`ChangeSet::AuthorizedApps`](ChangeSet::AuthorizedApps).
@@ -563,8 +549,7 @@ pub enum Request {
         /// The app's client ID.
         client_id: String,
     },
-    /// Changes the user's password (#964);
-    /// [`ChangeSet::PasswordChanged`](ChangeSet::PasswordChanged)
+    /// Changes the user's password (#964); [`ChangeSet::PasswordChanged`]
     /// answers, or a failure.
     ChangePassword {
         /// The password now.
@@ -573,33 +558,28 @@ pub enum Request {
         new: String,
     },
     /// Deactivates the user's own account, where the server allows it
-    /// (`EnableUserDeactivation`);
-    /// [`ChangeSet::Deactivated`](ChangeSet::Deactivated) answers,
-    /// or a failure.
+    /// (`EnableUserDeactivation`); [`ChangeSet::Deactivated`] answers, or a
+    /// failure.
     DeactivateAccount,
-    /// A new multi-factor secret to set up an authenticator app with
-    /// (#1049); [`ChangeSet::MfaSecret`](ChangeSet::MfaSecret)
-    /// answers.
+    /// A new multi-factor secret to set up an authenticator app with (#1049);
+    /// [`ChangeSet::MfaSecret`] answers.
     MfaSecret,
     /// Turns multi-factor authentication on with a `code` from the app, or
-    /// off (#1049); [`ChangeSet::Mfa`](ChangeSet::Mfa) answers, or
-    /// a failure.
+    /// off (#1049); [`ChangeSet::Mfa`] answers, or a failure.
     SetMfa {
         /// On or off.
         activate: bool,
         /// A code from the app; empty to turn it off.
         code: String,
     },
-    /// A user group's people (#1057);
-    /// [`ChangeSet::GroupMembers`](ChangeSet::GroupMembers) answers.
+    /// A user group's people (#1057); [`ChangeSet::GroupMembers`] answers.
     GroupMembers {
         /// The group.
         group_id: String,
     },
-    /// Makes, renames, archives or changes the people of a custom user
-    /// group (#1068). [`ChangeSet::Groups`](ChangeSet::Groups) and,
-    /// for an existing group,
-    /// [`ChangeSet::GroupMembers`](ChangeSet::GroupMembers) answer.
+    /// Makes, renames, archives or changes the people of a custom user group
+    /// (#1068). [`ChangeSet::Groups`] and, for an existing group,
+    /// [`ChangeSet::GroupMembers`] answer.
     ChangeGroup(GroupChange),
     /// A team's incoming webhooks and custom slash commands (#1071);
     /// [`ChangeSet::Integrations`](ChangeSet::Integrations) answers.
@@ -613,10 +593,20 @@ pub enum Request {
         /// The file.
         file_id: String,
     },
+    /// What files are, for a draft that has only their ids;
+    /// [`ChangeSet::FileInfos`](ChangeSet::FileInfos) answers.
+    FileInfos {
+        /// The files.
+        file_ids: Vec<String>,
+    },
     /// Makes or deletes an incoming webhook or a custom slash command
-    /// (#1071); the team's lists come back in
-    /// [`ChangeSet::Integrations`](ChangeSet::Integrations).
-    ChangeIntegration(IntegrationChange),
+    /// (#1071); the team's lists come back in [`ChangeSet::Integrations`].
+    ///
+    /// The number comes back in [`Integrations::number`], or as the target of
+    /// the error, for an app that has to tell the answers apart: a secret
+    /// shows only once, and must not be taken for another's. 0 is for one
+    /// that does not.
+    ChangeIntegration(u32, IntegrationChange),
     /// The user's personal access tokens;
     /// [`ChangeSet::AccessTokens`](ChangeSet::AccessTokens) answers.
     AccessTokens,
@@ -683,8 +673,7 @@ pub enum Request {
     /// [`ChangeSet::TeamMembers`](ChangeSet::TeamMembers) answers.
     TeamRoles,
     /// Finds the team's people who are not in a channel, for Add members
-    /// (#208); [`ChangeSet::NonMembers`](ChangeSet::NonMembers)
-    /// answers.
+    /// (#208); [`ChangeSet::NonMembers`] answers.
     NonMembers {
         /// The channel's team.
         team_id: String,
@@ -702,16 +691,14 @@ pub enum Request {
     },
     /// Loads the user's own custom profile attributes for editing, after
     /// setting `values` (by field id) when given;
-    /// [`ChangeSet::OwnProfileAttributes`](ChangeSet::OwnProfileAttributes)
-    /// answers, and [`ChangeSet::ProfileAttributes`](ChangeSet::ProfileAttributes)
-    /// for their profile.
+    /// [`ChangeSet::OwnProfileAttributes`] answers, and
+    /// [`ChangeSet::ProfileAttributes`] for their profile.
     OwnProfileAttributes {
         /// The values to set first.
         values: Option<std::collections::HashMap<String, serde_json::Value>>,
     },
     /// Asks whether people may report messages in `team_id`'s channels;
-    /// [`ChangeSet::ContentFlagging`](ChangeSet::ContentFlagging)
-    /// answers.
+    /// [`ChangeSet::ContentFlagging`] answers.
     ContentFlagging {
         /// The team.
         team_id: String,
@@ -743,14 +730,13 @@ pub enum Request {
         /// Why, in the reporter's words; may be empty.
         comment: String,
     },
-    /// Finds the teams everyone in a group message is in, where it may
-    /// become a private channel;
-    /// [`ChangeSet::CommonTeams`](ChangeSet::CommonTeams) answers.
+    /// Finds the teams everyone in a group message is in, where it may become
+    /// a private channel; [`ChangeSet::CommonTeams`] answers.
     CommonTeams {
         /// The group message.
         channel_id: String,
     },
-    /// Finds a channel's first post on the first of `dates` (`YYYY-MM-DD`,
+    /// Finds a channel's first post on the first of `days` (`YYYY-MM-DD`,
     /// in order) that has any, for Jump to date;
     /// [`ChangeSet::DateJump`](ChangeSet::DateJump) answers.
     JumpToDate {
@@ -776,15 +762,13 @@ pub enum Request {
         channel_id: String,
     },
     /// Loads a channel's people and its admins (#208);
-    /// [`ChangeSet::ChannelMembers`](ChangeSet::ChannelMembers)
-    /// answers.
+    /// [`ChangeSet::ChannelMembers`] answers.
     ChannelMembers {
         /// The channel.
         channel_id: String,
     },
     /// Makes a member a channel admin, or a plain member again (#208); the
-    /// channel's people come back in
-    /// [`ChangeSet::ChannelMembers`](ChangeSet::ChannelMembers).
+    /// channel's people come back in [`ChangeSet::ChannelMembers`].
     SetChannelAdmin {
         /// The channel.
         channel_id: String,
@@ -794,9 +778,8 @@ pub enum Request {
         admin: bool,
     },
     /// Presses an interactive message's button, or picks `selected_option`
-    /// from its menu (#211);
-    /// [`ChangeSet::PostActionDone`](ChangeSet::PostActionDone) or a
-    /// failure answers.
+    /// from its menu (#211); [`ChangeSet::PostActionDone`] or a failure
+    /// answers.
     RunPostAction {
         /// The post.
         post_id: String,
@@ -809,9 +792,11 @@ pub enum Request {
     },
     /// Sends an interactive dialog's values to its integration, or with
     /// `cancelled` set and no values, that the user closed it (#211);
-    /// [`ChangeSet::DialogSubmitted`](ChangeSet::DialogSubmitted) or
-    /// a failure answers.
+    /// [`ChangeSet::DialogSubmitted`] or a failure answers.
     SubmitDialog {
+        /// The app's own number for the form, echoed in the answer: two forms
+        /// can share a callback id.
+        number: u64,
         /// The dialog's integration URL.
         url: String,
         /// The dialog's callback id.
@@ -844,9 +829,8 @@ pub enum Request {
         /// The line so far, from its `/`.
         user_input: String,
     },
-    /// Runs a slash command on the server (#210);
-    /// [`ChangeSet::CommandRan`](ChangeSet::CommandRan) answers, or
-    /// offline a failure with the action `run command`.
+    /// Runs a slash command on the server (#210); [`ChangeSet::CommandRan`]
+    /// answers, or offline a failure with the action `run command`.
     ExecuteCommand {
         /// The channel's team; empty for a direct or group message.
         team_id: String,
@@ -911,6 +895,28 @@ impl std::fmt::Debug for Request {
 }
 
 impl Request {
+    /// What it changes that a later request can change again, as
+    /// [`Write::changes`](crate::commands::Write::changes) has it.
+    pub(crate) fn changes(&self) -> Option<String> {
+        Some(match self {
+            Self::SetStatus { .. } => "status".into(),
+            Self::SetCustomStatus { .. }
+            | Self::SetNotifyProps { .. }
+            | Self::UpdateProfile { .. }
+            | Self::SetUserProp { .. } => "user".into(),
+            Self::SetPicture { .. } => "picture".into(),
+            Self::JoinChannel { channel_id, .. }
+            | Self::LeaveChannel { channel_id, .. }
+            | Self::ArchiveChannel { channel_id, .. }
+            | Self::UnarchiveChannel { channel_id, .. }
+            | Self::PatchChannel { channel_id, .. }
+            | Self::SetChannelPrivacy { channel_id, .. }
+            | Self::SetChannelNotifications { channel_id, .. } => format!("channel {channel_id}"),
+            Self::SetPinned { post_id, .. } => format!("pin {post_id}"),
+            _ => return None,
+        })
+    }
+
     /// What the user asked, for [`CommandError::Server`](crate::CommandError::Server).
     pub(crate) fn action(&self) -> &'static str {
         match self {
@@ -935,9 +941,7 @@ impl Request {
             Self::ArchiveChannel { .. } => "archive channel",
             Self::UnarchiveChannel { .. } => "unarchive channel",
             Self::RemoveMember { .. } => "remove member",
-            Self::ConvertToPrivate { .. } | Self::ConvertToPublic { .. } => {
-                "change channel privacy"
-            }
+            Self::SetChannelPrivacy { .. } => "change channel privacy",
             Self::ConvertGroup { .. } => "convert the group message",
             Self::ChannelMembers { .. } => "load channel members",
             Self::ChannelFiles { .. } => "load channel files",
@@ -999,7 +1003,8 @@ impl Request {
             Self::ChangeGroup(_) => "change a group",
             Self::Integrations { .. } => "list integrations",
             Self::FileLink { .. } => "get a public link",
-            Self::ChangeIntegration(change) => change.action(),
+            Self::FileInfos { .. } => "load draft files",
+            Self::ChangeIntegration(_, change) => change.action(),
             Self::CreateAccessToken { .. } => "create an access token",
             Self::SetAccessTokenActive { active: true, .. } => "turn on an access token",
             Self::SetAccessTokenActive { active: false, .. } => "turn off an access token",
@@ -1029,6 +1034,7 @@ impl Request {
             | Self::UpdateProfile { .. }
             | Self::SetUserProp { .. }
             | Self::SetPicture { .. }
+            | Self::FileInfos { .. }
             | Self::Sessions
             | Self::AuthorizedApps
             | Self::CheckTerms { .. }
@@ -1070,8 +1076,7 @@ impl Request {
             | Self::NonMembers { channel_id, .. }
             | Self::CommonTeams { channel_id }
             | Self::JumpToDate { channel_id, .. }
-            | Self::ConvertToPrivate { channel_id }
-            | Self::ConvertToPublic { channel_id }
+            | Self::SetChannelPrivacy { channel_id, .. }
             | Self::ConvertGroup { channel_id, .. }
             | Self::PatchChannel { channel_id, .. }
             | Self::SetChannelNotifications { channel_id, .. }
@@ -1086,15 +1091,13 @@ impl Request {
             | Self::FileLink { file_id: id }
             | Self::RevokeSession { session_id: id }
             | Self::DeauthorizeApp { client_id: id }
-            | Self::DeleteEmoji { emoji_id: id }
-            | Self::SubmitDialog {
-                callback_id: id, ..
-            } => id.clone(),
+            | Self::DeleteEmoji { emoji_id: id } => id.clone(),
+            Self::SubmitDialog { number, .. } => number.to_string(),
             Self::AddEmoji { name, .. }
             | Self::CreateTeam { name, .. }
             | Self::CreateChannel { name, .. } => name.clone(),
             Self::ChangeGroup(change) => change.group_id().unwrap_or_default().to_owned(),
-            Self::ChangeIntegration(change) => change.team_id().to_owned(),
+            Self::ChangeIntegration(number, _) => number.to_string(),
             Self::OpenDirect { user_ids } => user_ids.join(","),
             Self::Roles { names } => names.join(","),
             Self::SuggestPeople { term, .. } => term.clone(),
@@ -1116,21 +1119,26 @@ impl Request {
             } => {
                 // Suggestions are a nicety: a failure leaves the local ones
                 // rather than an error the user did not cause.
-                let users = match client
+                let (users, members) = match client
                     .autocomplete_users(&term, team_id.as_deref(), channel_id.as_deref())
                     .await
                 {
-                    Ok(found) => found
-                        .users
-                        .into_iter()
-                        .chain(found.out_of_channel)
-                        .collect(),
+                    Ok(found) => {
+                        let members = found.users.len();
+                        let all = found.users.into_iter().chain(found.out_of_channel);
+                        (all.collect(), members)
+                    }
                     Err(error) => {
                         tracing::warn!(%error, "could not suggest people");
-                        Vec::new()
+                        (Vec::new(), 0)
                     }
                 };
-                Some(Loaded::Suggested { term, users })
+                Some(Loaded::Suggested {
+                    channel_id,
+                    term,
+                    users,
+                    members,
+                })
             }
             Self::IgnoreCall { channel_id } => {
                 // It has stopped here; the other devices ring on until they
@@ -1173,7 +1181,7 @@ impl Request {
                     None => client.clear_custom_status(user_id).await?,
                 }
                 // The user's props now hold it, and the recent statuses.
-                Some(Loaded::Users(vec![client.me().await?]))
+                reloaded(|| me(client)).await
             }
             Self::SetUserProp { key, value } => {
                 // The server replaces `props` whole, so start from its copy
@@ -1200,7 +1208,7 @@ impl Request {
                     None => client.reset_profile_image(user_id).await?,
                 }
                 // The new `last_picture_update` refetches the picture.
-                Some(Loaded::Users(vec![client.me().await?]))
+                reloaded(|| me(client)).await
             }
             Self::AddEmoji {
                 name,
@@ -1249,7 +1257,7 @@ impl Request {
                         .await?;
                 }
                 let member = client.my_channel_member(&channel.id).await?;
-                Some(Loaded::ready(channel, member))
+                Some(Loaded::ready(channel, member, user_ids))
             }
             Self::BrowseTeams => {
                 let teams = pages(BROWSE_PAGES, |page| client.teams(page, PAGE)).await?;
@@ -1274,7 +1282,7 @@ impl Request {
             Self::JoinChannel { channel_id } => {
                 let member = client.add_channel_member(&channel_id, user_id).await?;
                 let channel = client.channel(&channel_id).await?;
-                Some(Loaded::ready(channel, member))
+                Some(Loaded::ready(channel, member, Vec::new()))
             }
             Self::LeaveChannel { channel_id } => {
                 client.remove_channel_member(&channel_id, user_id).await?;
@@ -1285,7 +1293,7 @@ impl Request {
                 user_id,
             } => {
                 client.remove_channel_member(&channel_id, &user_id).await?;
-                Some(Loaded::Stats(client.channel_stats(&channel_id).await?))
+                recount(client, &channel_id).await
             }
             Self::ArchiveChannel { channel_id } => {
                 client.archive_channel(&channel_id).await?;
@@ -1296,12 +1304,11 @@ impl Request {
                 let member = client.my_channel_member(&channel_id).await.ok();
                 Some(Loaded::channel(channel, member))
             }
-            Self::ConvertToPublic { channel_id } => {
-                let channel = client.set_channel_privacy(&channel_id, false).await?;
-                Some(Loaded::channel(channel, None))
-            }
-            Self::ConvertToPrivate { channel_id } => {
-                let channel = client.set_channel_privacy(&channel_id, true).await?;
+            Self::SetChannelPrivacy {
+                channel_id,
+                private,
+            } => {
+                let channel = client.set_channel_privacy(&channel_id, private).await?;
                 Some(Loaded::channel(channel, None))
             }
             Self::ConvertGroup {
@@ -1315,7 +1322,7 @@ impl Request {
                     .await?;
                 let member = client.my_channel_member(&channel_id).await?;
                 // Ready opens it, in its new team.
-                Some(Loaded::ready(channel, member))
+                Some(Loaded::ready(channel, member, Vec::new()))
             }
             Self::ChannelFiles {
                 team_id,
@@ -1370,9 +1377,8 @@ impl Request {
             Self::ProfileAttributes { user_id } => {
                 // A server without them (before 10.5, or unlicensed)
                 // refuses; the profile then shows none, quietly.
-                let attributes = match client.profile_fields().await {
-                    Ok(fields) if !fields.is_empty() => client
-                        .profile_values(&user_id)
+                let attributes = match settled(|| client.profile_fields()).await {
+                    Ok(fields) if !fields.is_empty() => settled(|| client.profile_values(&user_id))
                         .await
                         .map(|values| matty_api::models::profile_attributes(&fields, &values))
                         .unwrap_or_default(),
@@ -1408,8 +1414,8 @@ impl Request {
             }
             Self::ContentFlagging { team_id } => {
                 // Unlicensed, or the admin left the team out: no reporting.
-                let config = match client.content_flagging_on(&team_id).await {
-                    Ok(true) => client.flag_config().await.ok().map(Arc::new),
+                let config = match settled(|| client.content_flagging_on(&team_id)).await {
+                    Ok(true) => settled(|| client.flag_config()).await.ok().map(Arc::new),
                     _ => None,
                 };
                 Some(Loaded::change(ChangeSet::ContentFlagging {
@@ -1424,8 +1430,6 @@ impl Request {
                 client.burn_post(&post_id).await?;
                 Some(Loaded::Deleted { post_id })
             }
-            // Its time ran out: the server leaves it out from now on, so
-            // the copy here goes too.
             Self::ForgetPost { post_id } => Some(Loaded::Deleted { post_id }),
             Self::FlagPost {
                 post_id,
@@ -1486,7 +1490,7 @@ impl Request {
                 client
                     .set_channel_admin(&channel_id, &user_id, admin)
                     .await?;
-                Some(channel_members(client, channel_id).await?)
+                reloaded(|| channel_members(client, channel_id.clone())).await
             }
             Self::PatchChannel { channel_id, patch } => {
                 let channel = client.patch_channel(&channel_id, &patch).await?;
@@ -1496,9 +1500,12 @@ impl Request {
                 client
                     .update_channel_notify_props(&channel_id, user_id, &props)
                     .await?;
-                let member = client.my_channel_member(&channel_id).await?;
-                let channel = client.channel(&channel_id).await?;
-                Some(Loaded::channel(channel, Some(member)))
+                reloaded(|| async {
+                    let member = client.my_channel_member(&channel_id).await?;
+                    let channel = client.channel(&channel_id).await?;
+                    Ok(Loaded::channel(channel, Some(member)))
+                })
+                .await
             }
             Self::SendTestNotification => {
                 client.send_test_notification().await?;
@@ -1519,12 +1526,13 @@ impl Request {
                 selected_option,
                 cookie,
             } => {
-                client
+                let trigger_id = client
                     .do_post_action(&post_id, &action_id, selected_option.as_deref(), &cookie)
                     .await?;
                 Some(Loaded::change(ChangeSet::PostActionDone {
                     post_id,
                     action_id,
+                    trigger_id,
                 }))
             }
             Self::SuggestCommands {
@@ -1573,6 +1581,7 @@ impl Request {
                 }))
             }
             Self::SubmitDialog {
+                number,
                 url,
                 callback_id,
                 state,
@@ -1600,11 +1609,15 @@ impl Request {
                 };
                 // A dialog showing an App's form goes back to the App (#226).
                 if crate::apps::is_app_dialog(&submit.url) {
-                    crate::apps::submit(client.clone(), submit, results.clone()).await;
-                    return Ok(None);
+                    let changes = crate::apps::submitted(client, number, &submit).await;
+                    return Ok(Some(Loaded::Changes(changes)));
                 }
-                let answer = client.submit_dialog(&submit).await?;
+                let mut answer = client.submit_dialog(&submit).await?;
+                if let Some(form) = &mut answer.form {
+                    crate::apps::keep_out(form);
+                }
                 Some(Loaded::change(ChangeSet::DialogSubmitted {
+                    number,
                     callback_id: submit.callback_id,
                     cancelled: submit.cancelled,
                     answer,
@@ -1652,11 +1665,11 @@ impl Request {
                 admin,
             } => {
                 client.set_team_admin(&team_id, &user_id, admin).await?;
-                Some(team_people(client, team_id).await?)
+                reloaded(|| team_people(client, team_id.clone())).await
             }
             Self::RemoveFromTeam { team_id, user_id } => {
                 client.remove_team_member(&team_id, &user_id).await?;
-                Some(team_people(client, team_id).await?)
+                reloaded(|| team_people(client, team_id.clone())).await
             }
             Self::TeamSettings { team_id } => {
                 Some(Loaded::TeamSettings(Box::new(client.team(&team_id).await?)))
@@ -1672,7 +1685,11 @@ impl Request {
                     None => client.remove_team_icon(&team_id).await?,
                 }
                 // The new `last_team_icon_update` refetches the icon.
-                Some(Loaded::TeamSettings(Box::new(client.team(&team_id).await?)))
+                reloaded(|| async {
+                    let team = client.team(&team_id).await?;
+                    Ok(Loaded::TeamSettings(Box::new(team)))
+                })
+                .await
             }
             Self::MoveThread {
                 post_id,
@@ -1684,17 +1701,11 @@ impl Request {
             Self::RegenerateInvite { team_id } => Some(Loaded::TeamSettings(Box::new(
                 client.regenerate_invite_id(&team_id).await?,
             ))),
-            Self::Sessions => Some(Loaded::change(ChangeSet::Sessions(
-                sessions(client, user_id).await?.into(),
-            ))),
+            Self::Sessions => Some(sessions(client, user_id).await?),
             Self::CheckTerms { re_acceptance_days } => {
                 let terms = client.terms_of_service().await?;
                 let accepted = client.user_terms_of_service(user_id).await?;
-                let now = web_time::SystemTime::now()
-                    .duration_since(web_time::UNIX_EPOCH)
-                    .map_or(0, |since| {
-                        i64::try_from(since.as_millis()).unwrap_or(i64::MAX)
-                    });
+                let now = matty_store::posts::now_ms();
                 Some(Loaded::change(ChangeSet::Terms(
                     terms_needed(&terms, accepted.as_ref(), re_acceptance_days, now)
                         .then(|| Arc::new(terms)),
@@ -1708,18 +1719,12 @@ impl Request {
             }
             Self::RevokeSession { session_id } => {
                 client.revoke_session(user_id, &session_id).await?;
-                Some(Loaded::change(ChangeSet::Sessions(
-                    sessions(client, user_id).await?.into(),
-                )))
+                reloaded(|| sessions(client, user_id)).await
             }
-            Self::AuthorizedApps => Some(Loaded::change(ChangeSet::AuthorizedApps(
-                client.authorized_oauth_apps(user_id).await?.into(),
-            ))),
+            Self::AuthorizedApps => Some(authorized_apps(client, user_id).await?),
             Self::DeauthorizeApp { client_id } => {
                 client.deauthorize_oauth_app(&client_id).await?;
-                Some(Loaded::change(ChangeSet::AuthorizedApps(
-                    client.authorized_oauth_apps(user_id).await?.into(),
-                )))
+                reloaded(|| authorized_apps(client, user_id)).await
             }
             Self::ChangePassword { current, new } => {
                 client.change_password(user_id, &current, &new).await?;
@@ -1735,7 +1740,7 @@ impl Request {
             }
             Self::SetMfa { activate, code } => {
                 client.set_mfa(user_id, activate, &code).await?;
-                Some(Loaded::Mfa(client.me().await?))
+                Some(Loaded::Mfa(settled(|| client.me()).await?))
             }
             Self::AccessTokens => Some(access_tokens(client, user_id, None).await?),
             Self::ChangeGroup(change) => {
@@ -1769,28 +1774,54 @@ impl Request {
                     }
                 }
                 // The server also says so over the WebSocket, but the
-                // dialog that asked should not wait for it.
-                let _ = results.send(crate::load::groups(client, user_id).await?);
+                // dialog that asked should not wait for it. The change is
+                // made, so a list that does not load is not its failure.
+                match crate::load::groups(client, user_id).await {
+                    Ok(groups) => drop(results.send(groups)),
+                    Err(error) => tracing::warn!(%error, "could not reload the groups"),
+                }
                 // An archived group has no people left to show.
                 if archived {
                     None
                 } else {
-                    Some(group_members(client, group_id).await?)
+                    group_members(client, group_id)
+                        .await
+                        .inspect_err(|error| tracing::warn!(%error, "could not reload a group"))
+                        .ok()
                 }
             }
             Self::Integrations { team_id } => {
-                Some(integrations(client, team_id, None, None, false).await?)
+                let team = Integrations {
+                    team_id,
+                    ..Integrations::default()
+                };
+                Some(integrations(client, team, false).await?)
             }
             Self::FileLink { file_id } => {
                 let link = client.file_link(&file_id).await?;
                 Some(Loaded::change(ChangeSet::FileLink { file_id, link }))
             }
-            Self::ChangeIntegration(change) => {
+            Self::FileInfos { file_ids } => {
+                let mut files = Vec::new();
+                for file_id in file_ids {
+                    match client.file_info(&file_id).await {
+                        Ok(file) => files.push(file),
+                        // The server deletes files nobody sends.
+                        Err(ApiError::Server { .. }) => {}
+                        Err(error) => return Err(error),
+                    }
+                }
+                Some(Loaded::change(ChangeSet::FileInfos(files.into())))
+            }
+            Self::ChangeIntegration(number, change) => {
                 let team_id = change.team_id().to_owned();
-                // A secret shows once, with the lists.
-                let mut secret = None;
-                let mut created = None;
-                let validated = matches!(change, IntegrationChange::ValidateConnection { .. });
+                // What it made shows with the lists: a secret this once.
+                let mut made = Integrations {
+                    team_id: team_id.clone(),
+                    number,
+                    validated: matches!(change, IntegrationChange::ValidateConnection { .. }),
+                    ..Integrations::default()
+                };
                 match change {
                     IntegrationChange::CreateWebhook {
                         channel_id,
@@ -1801,13 +1832,16 @@ impl Request {
                         let hook = client
                             .create_incoming_webhook(&channel_id, &display_name, &description)
                             .await?;
-                        created = Some(hook.id);
+                        made.created = Some(hook.id.clone());
+                        made.hooks = Arc::from([hook]);
                     }
                     IntegrationChange::DeleteWebhook { hook_id, .. } => {
                         client.delete_incoming_webhook(&hook_id).await?;
                     }
                     IntegrationChange::CreateCommand(command) => {
-                        created = Some(client.create_command(&command).await?.id);
+                        let command = client.create_command(&command).await?;
+                        made.created = Some(command.id.clone());
+                        made.commands = Arc::from([command]);
                     }
                     IntegrationChange::DeleteCommand { command_id, .. } => {
                         client.delete_command(&command_id).await?;
@@ -1819,7 +1853,9 @@ impl Request {
                         client.update_command(&command).await?;
                     }
                     IntegrationChange::CreateOutgoing(hook) => {
-                        created = Some(client.create_outgoing_webhook(&hook).await?.id);
+                        let hook = client.create_outgoing_webhook(&hook).await?;
+                        made.created = Some(hook.id.clone());
+                        made.outgoing = Arc::from([hook]);
                     }
                     IntegrationChange::UpdateOutgoing(hook) => {
                         client.update_outgoing_webhook(&hook).await?;
@@ -1836,7 +1872,8 @@ impl Request {
                         let bot = client
                             .create_bot(&username, &display_name, &description)
                             .await?;
-                        created = Some(bot.user_id);
+                        made.created = Some(bot.user_id.clone());
+                        made.bots = Arc::from([bot]);
                     }
                     IntegrationChange::UpdateBot { bot, .. } => {
                         client.patch_bot(&bot).await?;
@@ -1852,12 +1889,13 @@ impl Request {
                         ..
                     } => {
                         let token = client.create_access_token(&user_id, &description).await?;
-                        secret = Some(token.token);
+                        made.secret = Some(token.token);
                     }
                     IntegrationChange::CreateApp { app, .. } => {
-                        let made = client.create_oauth_app(&app).await?;
-                        secret = Some(made.client_secret);
-                        created = Some(made.id);
+                        let app = client.create_oauth_app(&app).await?;
+                        made.secret = Some(app.client_secret.clone());
+                        made.created = Some(app.id.clone());
+                        made.apps = Arc::from([app]);
                     }
                     IntegrationChange::UpdateApp { app, .. } => {
                         client.update_oauth_app(&app).await?;
@@ -1867,7 +1905,7 @@ impl Request {
                     }
                     IntegrationChange::RegenerateAppSecret { app_id, .. } => {
                         let app = client.regenerate_oauth_secret(&app_id).await?;
-                        secret = Some(app.client_secret);
+                        made.secret = Some(app.client_secret);
                     }
                     // Nothing to show once, so the list comes back.
                     IntegrationChange::CreateConnection { connection, .. } => {
@@ -1891,7 +1929,7 @@ impl Request {
                             .await?;
                     }
                 }
-                Some(integrations(client, team_id, created, secret, validated).await?)
+                Some(integrations(client, made, true).await?)
             }
             Self::GroupMembers { group_id } => Some(group_members(client, group_id).await?),
             Self::CreateAccessToken { description } => {
@@ -1900,11 +1938,13 @@ impl Request {
             }
             Self::SetAccessTokenActive { token_id, active } => {
                 client.set_access_token_active(&token_id, active).await?;
-                Some(access_tokens(client, user_id, None).await?)
+                // The dialog waits for the list.
+                Some(settled(|| access_tokens(client, user_id, None)).await?)
             }
             Self::RevokeAccessToken { token_id } => {
                 client.revoke_access_token(&token_id).await?;
-                Some(access_tokens(client, user_id, None).await?)
+                // The dialog waits for the list.
+                Some(settled(|| access_tokens(client, user_id, None)).await?)
             }
             Self::AddTeamMembers { team_id, user_ids } => {
                 let outcomes = client.add_team_members(&team_id, &user_ids).await?;
@@ -1935,10 +1975,32 @@ impl Request {
                 channel_id,
                 user_ids,
             } => {
-                for id in &user_ids {
-                    client.add_channel_member(&channel_id, id).await?;
+                // One the server refuses does not keep the others out.
+                let mut refused = None;
+                let mut left_out = Vec::new();
+                for (at, id) in user_ids.iter().enumerate() {
+                    if let Err(error) = client.add_channel_member(&channel_id, id).await {
+                        let stop = passing(&error);
+                        refused = Some(error);
+                        if stop {
+                            left_out.extend_from_slice(&user_ids[at..]);
+                            break;
+                        }
+                        left_out.push(id.clone());
+                    }
                 }
-                Some(Loaded::Stats(client.channel_stats(&channel_id).await?))
+                let stats = recount(client, &channel_id).await;
+                let Some(error) = refused else {
+                    return Ok(stats);
+                };
+                if let Some(stats) = stats {
+                    results.send(stats).ok();
+                }
+                Some(Loaded::WriteFailed {
+                    action: "add members",
+                    target: left_out.join(","),
+                    error: crate::commands::told("add members", &error),
+                })
             }
             Self::CreateChannel {
                 team_id,
@@ -1956,7 +2018,7 @@ impl Request {
                 };
                 let channel = client.create_channel(&new).await?;
                 let member = client.my_channel_member(&channel.id).await?;
-                Some(Loaded::ready(channel, member))
+                Some(Loaded::ready(channel, member, Vec::new()))
             }
         })
     }
@@ -1989,7 +2051,10 @@ async fn first_post_on(
         let Some(anchor) = found.list.ordered().min_by_key(|post| post.create_at) else {
             continue;
         };
-        let mut first = shown(anchor).then(|| (anchor.create_at, anchor.id.clone()));
+        // The oldest may be a reply the channel does not show.
+        let mut first = (found.list.ordered().filter(|post| shown(post)))
+            .min_by_key(|post| post.create_at)
+            .map(|post| (post.create_at, post.id.clone()));
         let mut before = anchor.id.clone();
         for _ in 0..DATE_JUMP_PAGES {
             let page = client
@@ -2026,8 +2091,9 @@ async fn first_post_on(
 
 /// The first message in `channel_id` ever, for "Go to the first message"
 /// (#1842). The channel's posts come newest first by page, so the last page
-/// with any holds the oldest: found by doubling the page, then halving the
-/// gap. Joins and other notices before the first message are stepped over.
+/// with any holds the oldest. Finding it asks which of several pages, far
+/// apart, have a post, all at once and for one post each, then again between
+/// the last that has one and the first that has none. Joins and other notices before the first message are stepped over.
 async fn first_post_ever(
     client: &Client,
     channel_id: &str,
@@ -2036,28 +2102,42 @@ async fn first_post_ever(
     let shown = |post: &matty_api::models::Post| {
         !post.kind.starts_with("system_") && (!collapsed_threads || post.root_id.is_empty())
     };
-    let page = |page: u32| {
-        PostsQuery {
+    let fetch = |page: u32, per_page: u32| async move {
+        let query = PostsQuery {
             page,
-            ..PostsQuery::latest(DATE_JUMP_PAGE)
+            ..PostsQuery::latest(per_page)
         }
-        .collapsed_threads(collapsed_threads)
+        .collapsed_threads(collapsed_threads);
+        client.channel_posts(channel_id, &query).await
     };
-    let mut last = client.channel_posts(channel_id, &page(0)).await?;
-    // `full` has posts; `empty`, when known, has none.
-    let (mut full, mut empty) = (0u32, None::<u32>);
-    while (last.order.len() as u32) == DATE_JUMP_PAGE {
-        let probe = match empty {
-            None => (full * 2).max(1),
-            Some(empty) if empty - full > 1 => full + (empty - full) / 2,
-            Some(_) => break,
-        };
-        let list = client.channel_posts(channel_id, &page(probe)).await?;
-        if list.order.is_empty() {
-            empty = Some(probe);
-        } else {
-            full = probe;
-            last = list;
+    let mut last = fetch(0, DATE_JUMP_PAGE).await?;
+    if last.order.len() as u32 == DATE_JUMP_PAGE {
+        // `full` has posts; `empty`, when known, has none.
+        let (mut full, mut empty) = (0u32, None::<u32>);
+        while empty.is_none_or(|empty| empty - full > 1) {
+            let probes = first_page_probes(full, empty);
+            if probes.is_empty() {
+                break;
+            }
+            // A page of one post at this place is the post that opens `page`.
+            let found = futures_util::future::try_join_all(
+                (probes.iter()).map(|page| fetch(page.saturating_mul(DATE_JUMP_PAGE), 1)),
+            )
+            .await?;
+            for (page, list) in probes.into_iter().zip(found) {
+                if list.order.is_empty() {
+                    empty = Some(page);
+                    break;
+                }
+                full = page;
+            }
+        }
+        if full > 0 {
+            let page = fetch(full, DATE_JUMP_PAGE).await?;
+            // Empty only when posts were deleted in between.
+            if !page.order.is_empty() {
+                last = page;
+            }
         }
     }
     let Some(mut oldest) = last.ordered().min_by_key(|post| post.create_at).cloned() else {
@@ -2085,6 +2165,23 @@ async fn first_post_ever(
         }
     }
     Ok(None)
+}
+
+/// The pages to look at next for a channel's last one, in rising order:
+/// eight times farther each until one is `empty`, then evenly between it and
+/// the last `full` one.
+fn first_page_probes(full: u32, empty: Option<u32>) -> Vec<u32> {
+    let Some(empty) = empty else {
+        return std::iter::successors(Some(full.saturating_mul(8).max(1)), |page| {
+            page.checked_mul(8)
+        })
+        .take(5)
+        .filter(|page| *page > full && *page <= u32::MAX / DATE_JUMP_PAGE)
+        .collect();
+    };
+    let gap = empty - full;
+    let step = gap.div_ceil(8).max(1);
+    (full..empty).step_by(step as usize).skip(1).collect()
 }
 
 /// What may come next in a slash command: the server's suggestions, or on
@@ -2132,14 +2229,12 @@ pub(crate) fn command_names(
         .filter(|command| command.trigger.to_lowercase().starts_with(&typed))
         .map(|command| matty_api::models::CommandSuggestion {
             complete: command.trigger.clone(),
-            suggestion: command.trigger.clone(),
             hint: command.auto_complete_hint.clone(),
             description: if command.auto_complete_desc.is_empty() {
                 command.description.clone()
             } else {
                 command.auto_complete_desc.clone()
             },
-            icon_data: String::new(),
         })
         .collect();
     found.sort_by(|a, b| a.complete.cmp(&b.complete));
@@ -2160,13 +2255,14 @@ pub(crate) fn on_server(base: &str, location: &str) -> String {
 /// A channel's people and which of them are its admins (#208), up to
 /// [`PEOPLE_PAGES`] pages of each.
 async fn channel_members(client: &Client, channel_id: String) -> Result<Loaded, ApiError> {
-    let users = pages(PEOPLE_PAGES, |page| {
-        client.channel_users(&channel_id, page, PAGE)
-    })
-    .await?;
-    let members = pages(PEOPLE_PAGES, |page| {
-        client.channel_members(&channel_id, page, PAGE)
-    })
+    let (users, members) = futures_util::future::try_join(
+        pages(PEOPLE_PAGES, |page| {
+            client.channel_users(&channel_id, page, PAGE)
+        }),
+        pages(PEOPLE_PAGES, |page| {
+            client.channel_members(&channel_id, page, PAGE)
+        }),
+    )
     .await?;
     let admins = members
         .into_iter()
@@ -2190,59 +2286,128 @@ fn is_channel_admin(member: &matty_api::models::ChannelMember) -> bool {
 }
 
 /// The user's sessions, most recently active first.
-async fn sessions(
-    client: &matty_api::Client,
-    user_id: &str,
-) -> Result<Vec<matty_api::models::Session>, matty_api::ApiError> {
+async fn sessions(client: &Client, user_id: &str) -> Result<Loaded, ApiError> {
     let mut sessions = client.sessions(user_id).await?;
     sessions.sort_by_key(|session| std::cmp::Reverse(session.last_activity_at));
-    Ok(sessions)
+    Ok(Loaded::change(ChangeSet::Sessions(sessions.into())))
 }
 
-/// A team's integrations. A kind the server has off, or the user may not
-/// manage, comes back empty; only when every kind fails is it an error.
+/// The apps the user let use their account.
+async fn authorized_apps(client: &Client, user_id: &str) -> Result<Loaded, ApiError> {
+    let apps = client.authorized_oauth_apps(user_id).await?;
+    Ok(Loaded::change(ChangeSet::AuthorizedApps(apps.into())))
+}
+
+/// The user, after a change to them.
+async fn me(client: &Client) -> Result<Loaded, ApiError> {
+    Ok(Loaded::Users(vec![client.me().await?]))
+}
+
+/// Whether an error may pass: the server could not be reached or had a
+/// problem, rather than saying no.
+fn passing(error: &ApiError) -> bool {
+    match error {
+        ApiError::Network(_) | ApiError::Timeout | ApiError::RateLimited => true,
+        ApiError::Server { status, .. } => *status == 429 || (*status >= 500 && *status != 501),
+        _ => false,
+    }
+}
+
+/// Asks again, a few times, while the answer is an error that may pass:
+/// for what is asked once and then kept.
+pub(crate) async fn settled<T, F>(ask: impl Fn() -> F) -> Result<T, ApiError>
+where
+    F: Future<Output = Result<T, ApiError>>,
+{
+    let mut failures = 0;
+    loop {
+        match ask().await {
+            Err(error) if passing(&error) && failures + 1 < TEAM_TRIES => {
+                tracing::debug!(%error, "asking again");
+                failures += 1;
+                matty_api::rt::sleep(retry_wait(failures)).await;
+            }
+            answer => return answer,
+        }
+    }
+}
+
+/// What the server has after a change, asked again while the error may pass.
+/// The change is made, so a list that does not load is not its failure.
+async fn reloaded<F>(load: impl Fn() -> F) -> Option<Loaded>
+where
+    F: Future<Output = Result<Loaded, ApiError>>,
+{
+    settled(load)
+        .await
+        .inspect_err(|error| tracing::warn!(%error, "could not reload after a change"))
+        .ok()
+}
+
+/// A channel's counts after its members changed. The change is made, so
+/// counts that do not load are not its failure.
+async fn recount(client: &Client, channel_id: &str) -> Option<Loaded> {
+    client
+        .channel_stats(channel_id)
+        .await
+        .inspect_err(|error| tracing::warn!(%error, "could not recount a channel"))
+        .ok()
+        .map(Loaded::Stats)
+}
+
+/// A team's integrations over what `all` holds: the team and, after a
+/// change (`changed`), what it made. A kind the server has off, or the user
+/// may not manage, comes back empty; `failed` says why another did not load.
+/// Only when every kind fails is it an error, and never after a change,
+/// which the server has made by then.
 async fn integrations(
     client: &Client,
-    team_id: String,
-    created: Option<String>,
-    secret: Option<String>,
-    validated: bool,
+    mut all: Integrations,
+    changed: bool,
 ) -> Result<Loaded, ApiError> {
     let (hooks, commands, outgoing, bots, apps, connections) = tokio::join!(
-        client.incoming_webhooks(&team_id),
-        client.custom_commands(&team_id),
-        client.outgoing_webhooks(&team_id),
+        client.incoming_webhooks(&all.team_id),
+        client.custom_commands(&all.team_id),
+        client.outgoing_webhooks(&all.team_id),
         client.bots(),
         client.oauth_apps(),
-        client.outgoing_oauth_connections(&team_id)
+        client.outgoing_oauth_connections(&all.team_id)
     );
     let hooks = match (hooks, &commands, &outgoing, &bots, &apps, &connections) {
-        (Err(error), Err(_), Err(_), Err(_), Err(_), Err(_)) => return Err(error),
-        (hooks, ..) => hooks.unwrap_or_default(),
+        (Err(error), Err(_), Err(_), Err(_), Err(_), Err(_)) if !changed => return Err(error),
+        (hooks, ..) => hooks,
     };
-    Ok(Loaded::change(ChangeSet::Integrations(Arc::new(
-        Integrations {
-            team_id,
-            hooks: hooks.into(),
-            commands: commands.unwrap_or_default().into(),
-            outgoing: outgoing.unwrap_or_default().into(),
-            bots: bots.unwrap_or_default().into(),
-            apps: apps.unwrap_or_default().into(),
-            connections: connections.unwrap_or_default().into(),
-            created,
-            secret,
-            validated,
-        },
-    ))))
+    let failed = &mut all.failed;
+    listed(&mut all.hooks, hooks, failed);
+    listed(&mut all.commands, commands, failed);
+    listed(&mut all.outgoing, outgoing, failed);
+    listed(&mut all.bots, bots, failed);
+    listed(&mut all.apps, apps, failed);
+    listed(&mut all.connections, connections, failed);
+    Ok(Loaded::change(ChangeSet::Integrations(Arc::new(all))))
+}
+
+/// Puts the list the server sent in `list`, or in `failed` why it did not.
+fn listed<T>(list: &mut Arc<[T]>, answer: Result<Vec<T>, ApiError>, failed: &mut Option<String>) {
+    match answer {
+        Ok(found) => *list = found.into(),
+        Err(error) if passing(&error) => {
+            tracing::warn!(%error, "could not list some integrations");
+            *failed = Some(error.user_reason());
+        }
+        Err(_) => {}
+    }
 }
 
 /// A team's people and which of them are its admins, for Team members
 /// (#988).
 async fn team_people(client: &Client, team_id: String) -> Result<Loaded, ApiError> {
-    let users = pages(PEOPLE_PAGES, |page| client.team_users(&team_id, page, PAGE)).await?;
-    let members = pages(PEOPLE_PAGES, |page| {
-        client.team_members(&team_id, page, PAGE)
-    })
+    let (users, members) = futures_util::future::try_join(
+        pages(PEOPLE_PAGES, |page| client.team_users(&team_id, page, PAGE)),
+        pages(PEOPLE_PAGES, |page| {
+            client.team_members(&team_id, page, PAGE)
+        }),
+    )
     .await?;
     let admins = members
         .into_iter()
@@ -2303,15 +2468,26 @@ pub(crate) fn terms_needed(
     period > 0 && now - accepted.create_at > period
 }
 
-/// The user's personal access tokens, after the one just `created`.
+/// The user's personal access tokens, after the one just `created`. That one
+/// comes back even when the list does not load: its secret shows only now.
 async fn access_tokens(
     client: &Client,
     user_id: &str,
     created: Option<matty_api::AccessToken>,
 ) -> Result<Loaded, ApiError> {
+    let tokens = match (client.access_tokens(user_id).await, &created) {
+        (Err(error), Some(created)) => {
+            tracing::warn!(%error, "could not list the access tokens");
+            vec![matty_api::AccessToken {
+                token: String::new(),
+                ..created.clone()
+            }]
+        }
+        (tokens, _) => tokens?,
+    };
     Ok(Loaded::change(ChangeSet::AccessTokens {
         created: created.map(Arc::new),
-        tokens: client.access_tokens(user_id).await?.into(),
+        tokens: tokens.into(),
     }))
 }
 

@@ -10,7 +10,7 @@
 //! the setters here write both the file and the server's preference.
 
 use crate::window_host::WindowHost as _;
-use gpui_icons::{LucideIcon, lucide};
+use gpui_icons::LucideIcon;
 use gpui_kit::base::{AlertDialog, h_flex, v_flex};
 use gpui_kit::{
     AnyElement, App, AppContext as _, ClickEvent, ClipboardItem, Context, Div, Entity, Focusable,
@@ -31,13 +31,14 @@ use crate::confirm::Confirm;
 use crate::fields::{FocusSoon as _, TextEntity as _};
 use crate::mattermost_theme::ServerThemes;
 use crate::nudges::After;
+use crate::people_lists::preference;
 use crate::priority::Features;
 use crate::quiet_hours::HOURS;
 use crate::settings::{
-    CategoryRule, ClockFormat, LinkRule, MentionList, MessageDisplay, NameFormat, RemoteImages,
-    SendKey, Settings, ThemeChoice, ThemeSource, UpdateChannel, WeekStart,
+    CategoryRule, ClockFormat, CopiedLinks, LinkRule, MentionList, MessageDisplay, NameFormat,
+    RemoteImages, SendKey, Settings, ThemeChoice, ThemeSource, UpdateChannel, WeekStart,
 };
-use crate::sidebar::{ChannelRow, ColorTag, Presence};
+use crate::sidebar::{ChannelRow, ColorTag, Presence, TagLook as _};
 use crate::style::{
     self, Preset, StyleSpec, TypeStyleExt as _, col, ghost_icon, ghost_sm, glyph, id, link_sm,
     metrics, muted_icon, outline_sm, scaled, share,
@@ -49,7 +50,7 @@ use crate::ui::{
     dialog::DialogHandle,
     input::{Input, InputEvent, InputState},
     item::{Item, ItemGroup, ItemSeparator, ItemSize, ItemVariant},
-    kbd::Kbd,
+    kbd::{Kbd, kbd_group},
     menu::{Menu, MenuItem, MenuState},
     select::{Select, SelectState},
     sidebar::{Sidebar, SidebarItem},
@@ -77,8 +78,8 @@ const SIDEBAR: &str = "sidebar_settings";
 /// rest fold.
 const OWN_CHOICES_SHOWN: usize = 4;
 
-/// The cache size limits Advanced offers, in MB.
-const CACHE_SIZES: [u32; 4] = [250, 500, 1000, 2000];
+/// The cache size limits Advanced offers, in MB, with their select values.
+const CACHE_SIZES: [(u32, &str); 4] = [(250, "250"), (500, "500"), (1000, "1000"), (2000, "2000")];
 
 /// One page of Settings, picked from the section list.
 #[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
@@ -90,6 +91,8 @@ pub(crate) enum Section {
     Appearance,
     /// Reading, writing and remote images.
     Messages,
+    /// Links from other apps, and where other links go.
+    Links,
     /// Desktop notifications and what counts as a mention.
     Notifications,
     /// Calls' sound devices and ringing.
@@ -104,35 +107,49 @@ pub(crate) enum Section {
 }
 
 impl Section {
-    /// The sections in list order; Calls where this build has them.
-    pub(crate) const ALL: &[Self] = if crate::calls::AVAILABLE {
-        &[
-            Self::General,
-            Self::Appearance,
-            Self::Messages,
-            Self::Notifications,
-            Self::Calls,
-            Self::Servers,
-            Self::Keyboard,
-            Self::Advanced,
-        ]
-    } else {
-        &[
-            Self::General,
-            Self::Appearance,
-            Self::Messages,
-            Self::Notifications,
-            Self::Servers,
-            Self::Keyboard,
-            Self::Advanced,
-        ]
-    };
+    /// The sections in list order. Links is macOS's: only there does the
+    /// system hand Matty links from other apps.
+    #[cfg(target_os = "macos")]
+    pub(crate) const ALL: [Self; 9] = [
+        Self::General,
+        Self::Appearance,
+        Self::Messages,
+        Self::Links,
+        Self::Notifications,
+        Self::Calls,
+        Self::Servers,
+        Self::Keyboard,
+        Self::Advanced,
+    ];
+    #[cfg(not(target_os = "macos"))]
+    pub(crate) const ALL: [Self; 8] = [
+        Self::General,
+        Self::Appearance,
+        Self::Messages,
+        Self::Notifications,
+        Self::Calls,
+        Self::Servers,
+        Self::Keyboard,
+        Self::Advanced,
+    ];
+
+    /// The sections this build lists. Links is left out of one that takes
+    /// no links from other apps: there is nothing to choose on it (#2458).
+    /// So is Calls on the web, which can't join them.
+    pub(crate) fn shown() -> impl Iterator<Item = Self> {
+        Self::ALL.into_iter().filter(|section| match section {
+            Self::Links => crate::browser::matty_takes_web_links(),
+            Self::Calls => crate::calls::AVAILABLE,
+            _ => true,
+        })
+    }
 
     pub(crate) fn label(self) -> SharedString {
         match self {
             Self::General => t!("prefs-section-general"),
             Self::Appearance => t!("prefs-section-appearance"),
             Self::Messages => t!("prefs-section-messages"),
+            Self::Links => t!("prefs-section-links"),
             Self::Notifications => t!("prefs-section-notifications"),
             Self::Calls => t!("prefs-section-calls"),
             Self::Servers => t!("prefs-section-servers"),
@@ -148,6 +165,12 @@ impl Section {
             Self::General => t!("prefs-summary-general"),
             Self::Appearance => t!("prefs-summary-appearance"),
             Self::Messages => t!("prefs-summary-messages"),
+            // A build that takes no links from other apps has nothing to
+            // say about where other links go (#2458).
+            Self::Links if !crate::browser::matty_takes_web_links() => {
+                t!("prefs-summary-links-cannot")
+            }
+            Self::Links => t!("prefs-summary-links"),
             Self::Notifications => t!("prefs-summary-notifications"),
             Self::Calls => t!("prefs-summary-calls"),
             Self::Servers => t!("prefs-summary-servers"),
@@ -166,6 +189,7 @@ impl Section {
             Self::General => "preferences.section.general",
             Self::Appearance => "preferences.section.appearance",
             Self::Messages => "preferences.section.messages",
+            Self::Links => "preferences.section.links",
             Self::Notifications => "preferences.section.notifications",
             Self::Calls => "preferences.section.calls",
             Self::Servers => "preferences.section.servers",
@@ -179,6 +203,7 @@ impl Section {
             Self::General => LucideIcon::SlidersHorizontal,
             Self::Appearance => LucideIcon::Palette,
             Self::Messages => LucideIcon::MessageSquare,
+            Self::Links => LucideIcon::Link,
             Self::Notifications => LucideIcon::Bell,
             Self::Calls => LucideIcon::Phone,
             Self::Servers => LucideIcon::Server,
@@ -202,7 +227,7 @@ pub(crate) fn section_list(
     let mut list = Sidebar::new("preferences.sections", t!("prefs-sections"))
         .roving_focus(true)
         .surface(true);
-    for &section in Section::ALL {
+    for section in Section::shown() {
         let on_select = on_select.clone();
         let current = section == selected && !dimmed;
         let color = if current {
@@ -229,10 +254,9 @@ pub(crate) fn section_list(
 }
 
 /// What a group says beside its label.
-#[derive(Clone, Default)]
+#[derive(Clone)]
 pub(super) enum GroupTag {
     /// Nothing.
-    #[default]
     None,
     /// "Synced with your Mattermost account": the server keeps these.
     Synced,
@@ -355,10 +379,9 @@ pub(super) struct Row {
 }
 
 /// Where a row's setting is kept, marked when its card says otherwise.
-#[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
 enum Kept {
     /// As the card says.
-    #[default]
     AsCard,
     /// On this computer, in a synced card.
     Here,
@@ -419,19 +442,15 @@ impl Row {
     }
 
     /// A shortcut, drawn as `kbd` and found by `keys`.
-    fn shortcut(mut self, keys: impl Into<SharedString>, kbd: Kbd) -> Self {
+    fn shortcut(mut self, keys: impl Into<SharedString>, kbd: impl IntoElement) -> Self {
         self.keys = keys.into();
-        self.small().control(kbd)
+        self.small = true;
+        self.control(kbd)
     }
 
     /// Greys out the select that [`Self::select`] adds next.
     fn disabled(mut self, disabled: bool) -> Self {
         self.disabled = disabled;
-        self
-    }
-
-    pub(super) fn small(mut self) -> Self {
-        self.small = true;
         self
     }
 
@@ -888,11 +907,11 @@ fn sortable_card(
         .into_any_element()
 }
 
-/// A page: its title, one sentence, then its groups 24px apart.
 /// The widest a Settings page gets: a bit more than it has in the window at
 /// its default size, so that size looks as before.
 const PAGE_MAX_WIDTH: f32 = 760.;
 
+/// A page: its title, one sentence, then its groups 24px apart.
 fn render_page(
     title: SharedString,
     summary: Option<SharedString>,
@@ -914,12 +933,7 @@ fn render_page(
                 .child(title),
         )
         .children(summary.map(|summary| div().mt(theme.space(1.)).muted(theme).child(summary)))
-        .child(
-            v_flex()
-                .mt(theme.space(6.))
-                .gap(theme.space(6.))
-                .children(groups),
-        );
+        .child(col(theme, 6.).mt(theme.space(6.)).children(groups));
     // Centred in a wide window (the web page, a maximised window) rather
     // than stretched across it.
     div().w_full().flex().justify_center().child(page)
@@ -1084,7 +1098,6 @@ fn synced_row(
     }
 }
 
-/// A switch for a local setting.
 pub(super) fn local_switch(
     id: impl Into<gpui_kit::ElementId>,
     label: SharedString,
@@ -1142,16 +1155,23 @@ pub(crate) fn mirror(preferences: &[Preference], settings: &mut Settings) {
     }
 }
 
-fn preference(category: &str, name: &str, value: &str) -> Preference {
-    Preference {
-        category: category.into(),
-        name: name.into(),
-        value: value.into(),
-        ..Preference::default()
-    }
+/// Asks for one file, or for one folder with `directories`. Says so when
+/// the system has no file picker to show.
+pub(super) fn pick_path(
+    directories: bool,
+    prompt: SharedString,
+    cx: &App,
+) -> impl Future<Output = Option<std::path::PathBuf>> + use<> {
+    let answer = cx.prompt_for_paths(gpui_kit::PathPromptOptions {
+        files: !directories,
+        directories,
+        multiple: false,
+        prompt: Some(prompt),
+    });
+    let picked = crate::attachments::dialog_answer(answer, super::style_library::say_error, cx);
+    async move { picked.await?.into_iter().next() }
 }
 
-/// The server preference for a message display.
 pub(crate) fn display_preference(display: MessageDisplay) -> Vec<Preference> {
     let value = match display {
         MessageDisplay::Standard => "clean",
@@ -1162,23 +1182,14 @@ pub(crate) fn display_preference(display: MessageDisplay) -> Vec<Preference> {
 
 /// The server preference for how often notification emails come.
 pub(crate) fn email_interval_preference(seconds: u32) -> Vec<Preference> {
-    vec![preference(
-        "notifications",
-        "email_interval",
-        &seconds.to_string(),
-    )]
+    vec![preference("notifications", "email_interval", seconds)]
 }
 
 /// The server preference for how many direct messages the sidebar shows.
 pub(crate) fn visible_dms_preference(limit: usize) -> Vec<Preference> {
-    vec![preference(
-        SIDEBAR,
-        "limit_visible_dms_gms",
-        &limit.to_string(),
-    )]
+    vec![preference(SIDEBAR, "limit_visible_dms_gms", limit)]
 }
 
-/// The server preference for a clock.
 pub(crate) fn clock_preference(clock: ClockFormat) -> Vec<Preference> {
     let value = match clock {
         ClockFormat::TwelveHour => "false",
@@ -1187,7 +1198,6 @@ pub(crate) fn clock_preference(clock: ClockFormat) -> Vec<Preference> {
     vec![preference(DISPLAY, "use_military_time", value)]
 }
 
-/// The server preference for a name format.
 pub(crate) fn name_format_preference(format: NameFormat) -> Vec<Preference> {
     let value = match format {
         NameFormat::Username => "username",
@@ -1251,7 +1261,7 @@ impl MainWindow {
         let join_leave_default = (find(preferences, ADVANCED, "join_leave").is_none())
             .then(|| !Features::read(cx).join_leave_hidden_by_default);
         let unread_section_default = (find(preferences, SIDEBAR, "show_unread_section").is_none())
-            .then(|| Features::read(cx).unread_section_by_default);
+            .then(|| Features::read(cx).unread_section_default);
         settings::change(cx, |s| {
             mirror(preferences, s);
             if let Some(default) = join_leave_default {
@@ -1270,15 +1280,13 @@ impl MainWindow {
     /// setting changes: the account keeps no choice it did not make.
     pub(super) fn adopt_server_names(&mut self, cx: &mut Context<Self>) {
         let features = Features::read(cx);
-        if !features.names_locked && self.account_chose_names {
+        if !features.teammate_name_display_locked && self.account_chose_names {
             return;
         }
         let Some(format) = features.names else {
             return;
         };
-        if settings::get(cx).name_format != format {
-            settings::change(cx, |s| s.name_format = format);
-        }
+        settings::change(cx, |s| s.name_format = format);
     }
 
     /// Keeps the account's Mattermost theme for the team on screen current
@@ -1303,9 +1311,7 @@ impl MainWindow {
         // out; writing settings reapplies the theme.
         if changed || !signed_in {
             let value = ServerThemes::current_value(cx).map(str::to_owned);
-            if value != settings::get(cx).mattermost_theme {
-                settings::change(cx, |s| s.mattermost_theme = value);
-            }
+            settings::change(cx, |s| s.mattermost_theme = value);
         }
         if changed {
             crate::apply_theme(window, cx);
@@ -1351,9 +1357,6 @@ impl MainWindow {
         let Some(props) = &self.notify_props else {
             return;
         };
-        if props.get(key).map(String::as_str) == Some(value) {
-            return;
-        }
         let mut next = props.clone();
         next.insert(key.to_owned(), value.to_owned());
         self.write_notify_props(next, cx);
@@ -1436,17 +1439,9 @@ impl MainWindow {
 
     /// Asks for a folder and saves downloads there from now on (#160).
     fn choose_download_folder(&mut self, cx: &mut Context<Self>) {
-        let answer = cx.prompt_for_paths(gpui_kit::PathPromptOptions {
-            files: false,
-            directories: true,
-            multiple: false,
-            prompt: Some(t!("prefs-download-folder-choose")),
-        });
+        let answer = pick_path(true, t!("prefs-download-folder-choose"), cx);
         cx.spawn(async move |_, cx| {
-            let Ok(Ok(Some(paths))) = answer.await else {
-                return;
-            };
-            let Some(folder) = paths.into_iter().next() else {
+            let Some(folder) = answer.await else {
                 return;
             };
             cx.update(|cx| settings::change(cx, |s| s.download_folder = Some(folder)));
@@ -1456,7 +1451,20 @@ impl MainWindow {
 }
 
 impl MainWindow {
-    /// The page for `section`, in Settings.
+    /// "Reset all local settings". What the account decides is not local:
+    /// its copy here is put back from the server's.
+    fn reset_all(&mut self, cx: &mut Context<Self>) {
+        settings::change(cx, reset_all_local);
+        let shown = self.shown_server(cx);
+        if let Some(preferences) = self
+            .watches
+            .get(&shown)
+            .map(|watch| watch.account_preferences().to_vec())
+        {
+            self.mirror_account_preferences(&preferences, cx);
+        }
+    }
+
     pub(super) fn settings_page(
         &mut self,
         section: Section,
@@ -1554,7 +1562,7 @@ impl MainWindow {
         cx: &mut Context<Self>,
     ) -> Vec<(Section, Group)> {
         let mut found = Vec::new();
-        for &section in Section::ALL {
+        for section in Section::shown() {
             let whole = section.label().to_lowercase().contains(query);
             for mut group in self.settings_groups(section, selects, window, cx) {
                 // A card that matches shows whole, with what is under it,
@@ -1584,7 +1592,7 @@ impl MainWindow {
     ) -> (usize, usize, Vec<String>) {
         let selects = &mut PageSelects::default();
         let (mut rows, mut folded, mut unfound) = (0, 0, Vec::new());
-        for &section in Section::ALL {
+        for section in Section::shown() {
             let titles: Vec<(SharedString, SharedString, bool)> = self
                 .settings_groups(section, selects, window, cx)
                 .into_iter()
@@ -1605,7 +1613,6 @@ impl MainWindow {
         (rows, folded, unfound)
     }
 
-    /// The groups of `section`, as data.
     pub(super) fn settings_groups(
         &mut self,
         section: Section,
@@ -1617,13 +1624,14 @@ impl MainWindow {
             Section::General => self.general(cx),
             Section::Appearance => self.appearance(selects, window, cx),
             Section::Messages => self.messages(selects, window, cx),
+            Section::Links => self.links(selects, window, cx),
             Section::Notifications => self.notifications(selects, window, cx),
             #[cfg(not(target_family = "wasm"))]
             Section::Calls => self.calls_page(window, cx),
             #[cfg(target_family = "wasm")]
             Section::Calls => Vec::new(),
             Section::Servers => self.servers_page(selects, cx),
-            Section::Keyboard => keyboard(),
+            Section::Keyboard => keyboard(settings::get(cx), cx),
             Section::Advanced => self.advanced(selects, cx),
         };
         for row in groups.iter_mut().flat_map(|group| &mut group.rows) {
@@ -1686,7 +1694,7 @@ impl MainWindow {
         if people {
             rows.push(self.hidden_people_row(cx));
         }
-        let posts = hidden_users::hidden_posts(cx);
+        let posts = settings::get(cx).hidden_posts.len();
         if posts > 0 {
             let label = t!("prefs-hidden-messages");
             rows.push(
@@ -1752,16 +1760,13 @@ impl MainWindow {
             .map_or((None, false), |live| live.row_on_any_team(id))
     }
 
-    /// The messages waiting for a reply (#1594): what "Remind me if no
-    /// reply" armed for the signed-in account, soonest first, each with
-    /// where, when, and a way to stop waiting. None when there are none.
+    /// The Reminders card: its settings, then the messages waiting for a
+    /// reply (#1594): what "Remind me if no reply" armed for the signed-in
+    /// account, soonest first, each with where, when, and a way to stop
+    /// waiting.
     fn reply_reminders_group(&self, cx: &mut Context<Self>) -> Group {
         let settings = settings::get(cx).clone();
-        let account = settings
-            .account
-            .as_ref()
-            .map(|account| account.data_key())
-            .unwrap_or_default();
+        let account = self.shown_server(cx);
         let now = clock::now();
         let clock = ClockFormat::current(cx);
         let theme = UiTheme::read(cx).clone();
@@ -1919,11 +1924,8 @@ impl MainWindow {
                                     excerpt = nudge.excerpt.clone()
                                 ))
                                 .on_click(cx.listener(
-                                    move |this, _, _, cx| {
-                                        let clicked = clicked.clone();
-                                        this.in_main_window(cx, move |this, window, cx| {
-                                            this.open_notification(clicked, window, cx)
-                                        })
+                                    move |this, _, window, cx| {
+                                        this.open_notification(clicked.clone(), window, cx)
                                     },
                                 )),
                             )
@@ -2051,13 +2053,15 @@ impl MainWindow {
             .cloned()
             .collect();
         if hidden_users::set_words(words, cx) {
-            let hours = settings::get(cx).muted_word_hours;
-            if hours > 0 && !added.is_empty() {
-                let end = channel::now_ms() + i64::from(hours) * 3_600_000;
+            if !added.is_empty() {
                 settings::change(cx, |s| {
+                    // An end left from an earlier time on the list goes.
                     s.muted_word_ends.retain(|(word, _)| !added.contains(word));
-                    s.muted_word_ends
-                        .extend(added.iter().map(|word| (word.clone(), end)));
+                    if s.muted_word_hours > 0 {
+                        let end = channel::now_ms() + i64::from(s.muted_word_hours) * 3_600_000;
+                        s.muted_word_ends
+                            .extend(added.iter().map(|word| (word.clone(), end)));
+                    }
                 });
             }
             self.muted_words.set_text("", window, cx);
@@ -2091,6 +2095,44 @@ impl MainWindow {
             });
             cx.notify();
         }
+    }
+
+    /// Adds what the urgent-words field holds, split at commas (#2047).
+    pub(super) fn add_urgent_words(&mut self, window: &mut Window, cx: &mut Context<Self>) {
+        let typed = self.urgent_words.read(cx).value().to_string();
+        if typed.trim().is_empty() {
+            return;
+        }
+        settings::change(cx, |s| settings::add_words(&mut s.urgent_words, &typed));
+        self.urgent_words.set_text("", window, cx);
+        cx.notify();
+    }
+
+    /// Urgent words (#2047): direct messages and mentions with one get
+    /// through Do not disturb and quiet hours.
+    fn urgent_words_row(&self, cx: &mut Context<Self>) -> Row {
+        let theme = UiTheme::read(cx).clone();
+        let label = t!("prefs-urgent-words");
+        let view = cx.entity().downgrade();
+        let words = settings::get(cx).urgent_words.clone();
+        let changed = !words.is_empty();
+        Row::new("preferences.urgent-words", label.clone())
+            .description(t!("prefs-urgent-words-detail"))
+            .stacked()
+            .control(keyword_editor(
+                "preferences.urgent-words",
+                label,
+                &self.urgent_words,
+                words,
+                move |word, cx| {
+                    settings::change(cx, |s| s.urgent_words.retain(|kept| kept != word));
+                    view.update(cx, |_, cx| cx.notify()).ok();
+                },
+                &theme,
+            ))
+            .also(t!("prefs-dnd-reply-group"))
+            .local()
+            .rare(changed)
     }
 
     /// Quiet hours (#1486): this computer's notification schedule.
@@ -2209,57 +2251,25 @@ impl MainWindow {
         use jiff::civil::Weekday;
         let theme = UiTheme::read(cx).clone();
         let first = WeekStart::current(cx).first_day();
-        let mut day = match first {
-            0 => Weekday::Sunday,
-            6 => Weekday::Saturday,
-            _ => Weekday::Monday,
-        };
+        let mut day = Weekday::from_sunday_zero_offset(first as i8).unwrap_or(Weekday::Monday);
         let mut row = div().flex().flex_wrap().gap(theme.space(1.));
         for _ in 0..7 {
-            let (id, short, long) = match day {
-                Weekday::Monday => (
-                    "preferences.quiet-hours.off.monday",
-                    t!("prefs-day-short-monday"),
-                    t!("pane-weekday-monday"),
-                ),
-                Weekday::Tuesday => (
-                    "preferences.quiet-hours.off.tuesday",
-                    t!("prefs-day-short-tuesday"),
-                    t!("pane-weekday-tuesday"),
-                ),
-                Weekday::Wednesday => (
-                    "preferences.quiet-hours.off.wednesday",
-                    t!("prefs-day-short-wednesday"),
-                    t!("pane-weekday-wednesday"),
-                ),
-                Weekday::Thursday => (
-                    "preferences.quiet-hours.off.thursday",
-                    t!("prefs-day-short-thursday"),
-                    t!("pane-weekday-thursday"),
-                ),
-                Weekday::Friday => (
-                    "preferences.quiet-hours.off.friday",
-                    t!("prefs-day-short-friday"),
-                    t!("pane-weekday-friday"),
-                ),
-                Weekday::Saturday => (
-                    "preferences.quiet-hours.off.saturday",
-                    t!("prefs-day-short-saturday"),
-                    t!("pane-weekday-saturday"),
-                ),
-                Weekday::Sunday => (
-                    "preferences.quiet-hours.off.sunday",
-                    t!("prefs-day-short-sunday"),
-                    t!("pane-weekday-sunday"),
-                ),
+            let short = match day {
+                Weekday::Monday => t!("prefs-day-short-monday"),
+                Weekday::Tuesday => t!("prefs-day-short-tuesday"),
+                Weekday::Wednesday => t!("prefs-day-short-wednesday"),
+                Weekday::Thursday => t!("prefs-day-short-thursday"),
+                Weekday::Friday => t!("prefs-day-short-friday"),
+                Weekday::Saturday => t!("prefs-day-short-saturday"),
+                Weekday::Sunday => t!("prefs-day-short-sunday"),
             };
             let this_day = day;
             row = row.child(
-                crate::ui::toggle::Toggle::new(id)
+                crate::ui::toggle::Toggle::new(id!("preferences.quiet-hours.off.{day:?}"))
                     .variant(crate::ui::toggle::ToggleVariant::Outline)
                     .size(crate::ui::toggle::ToggleSize::Sm)
                     .pressed(quiet.is_off(day))
-                    .aria_label(long)
+                    .aria_label(right_pane::weekday(day))
                     .on_change(move |&pressed, _, cx| {
                         settings::change(cx, |s| {
                             s.quiet_hours = s.quiet_hours.with_day_off(this_day, pressed)
@@ -2295,13 +2305,17 @@ impl MainWindow {
             .or_else(dirs::download_dir)
             .map(|path| SharedString::from(path.display().to_string()))
             .unwrap_or_else(|| t!("prefs-download-folder-default"));
-        let mut startup = Group::new("preferences.startup", t!("prefs-window")).row(local_row(
-            "preferences.launch-at-login",
-            t!("prefs-launch-at-login"),
-            t!("prefs-launch-at-login-detail"),
-            flag!(settings.launch_at_login),
-        ));
-        if settings.launch_at_login {
+        let mut startup = Group::new("preferences.startup", t!("prefs-window"));
+        let opens_at_login = crate::login_item::is_supported();
+        if opens_at_login {
+            startup = startup.row(local_row(
+                "preferences.launch-at-login",
+                t!("prefs-launch-at-login"),
+                t!("prefs-launch-at-login-detail"),
+                flag!(settings.launch_at_login),
+            ));
+        }
+        if opens_at_login && settings.launch_at_login {
             startup = startup.row(local_row(
                 "preferences.launch-minimized",
                 t!("prefs-launch-minimized"),
@@ -2431,9 +2445,118 @@ impl MainWindow {
                             t!("prefs-usage-what-button"),
                         )
                         .aria_label(t!("prefs-usage-what-label"))
-                        .on_click(|_, _, cx| cx.open_url(crate::usage::PRIVACY_URL)),
+                        .on_click(|_, _, cx| crate::browser::open(crate::usage::PRIVACY_URL, cx)),
                     ),
             )
+    }
+
+    /// The Links page (#2458): whether the system hands Matty links from
+    /// other apps, and where every other link goes while it does. Every
+    /// state has a row with words in it: nothing to pick is said, not left
+    /// blank.
+    pub(super) fn links(
+        &mut self,
+        _selects: &mut PageSelects,
+        _window: &mut Window,
+        cx: &mut Context<Self>,
+    ) -> Vec<Group> {
+        #[cfg(not(target_os = "macos"))]
+        let (groups, _) = (Vec::new(), cx);
+        #[cfg(target_os = "macos")]
+        let mut groups = Vec::new();
+        #[cfg(target_os = "macos")]
+        let chosen_before = settings::get(cx).links.browser.clone();
+        #[cfg(target_os = "macos")]
+        {
+            let takes = crate::browser::matty_takes_web_links();
+            let label = t!("prefs-links-outside");
+            let state = links_state(
+                takes,
+                crate::browser::matty_is_default(),
+                crate::browser::default_browser().map(|browser| browser.name),
+            );
+            let (line, can_change) = match &state {
+                LinksState::Cannot => (t!("prefs-links-outside-cannot"), false),
+                LinksState::Default => (t!("prefs-links-outside-default"), false),
+                LinksState::Other {
+                    browser: Some(browser),
+                } => (
+                    t!("prefs-links-outside-other", browser = browser.clone()),
+                    true,
+                ),
+                LinksState::Other { browser: None } => (t!("prefs-links-outside-nodefault"), true),
+            };
+            let mut row = Row::new("preferences.links.outside", t!("prefs-links-default-row"))
+                .description(line);
+            if can_change {
+                // The button is wide and the line is long, so the button
+                // goes under the copy: beside it, a row cuts its line after
+                // two narrow lines, mid-word at the narrowest page width.
+                // The row is in System Settings' Desktop & Dock pane, which
+                // has no address of its own: the pane opens, the row is at
+                // its bottom.
+                row = row.stacked().control(
+                    Button::new("preferences.links.system-settings")
+                        .variant(ButtonVariant::Outline)
+                        .size(ButtonSize::Sm)
+                        .label(t!("prefs-make-default"))
+                        .on_click(|_, _, cx| {
+                            crate::browser::open(
+                                "x-apple.systempreferences:com.apple.Desktop-Settings.extension",
+                                cx,
+                            )
+                        }),
+                );
+            }
+            groups.push(
+                Group::new("preferences.links.outside", label.clone())
+                    .note(t!("prefs-this-computer"))
+                    .row(row),
+            );
+        }
+        // The browser other links go to, whenever this build takes web
+        // links: it matters once Matty is the default one, and is chosen
+        // ahead of time.
+        #[cfg(target_os = "macos")]
+        if crate::browser::matty_takes_web_links() {
+            let options: Vec<(&'static str, SharedString)> = crate::browser::installed()
+                .iter()
+                .map(|browser| (browser.id, browser.name.clone().into()))
+                .collect();
+            let label = t!("prefs-other-links");
+            let mut group = Group::new("preferences.links.browser", label.clone())
+                .note(t!("prefs-this-computer"));
+            if options.is_empty() {
+                group = group.row(
+                    Row::new("preferences.links.browser", t!("prefs-other-links-row"))
+                        .description(t!("prefs-other-links-none")),
+                );
+            } else {
+                // The chosen browser, else the one other links go to now,
+                // else the first one found: the picker always shows one.
+                let chosen = chosen_before
+                    .filter(|id| options.iter().any(|(other, _)| other == id))
+                    .or_else(|| {
+                        crate::browser::other_links().and_then(|browser| {
+                            options
+                                .iter()
+                                .any(|(other, _)| *other == browser.id)
+                                .then(|| browser.id.to_owned())
+                        })
+                    })
+                    .unwrap_or_else(|| options[0].0.to_owned());
+                group = group.row(
+                    Row::new("preferences.links.browser", t!("prefs-other-links-row"))
+                        .description(t!("prefs-other-links-detail"))
+                        .select_named(&options, &chosen, |value, _, cx| {
+                            crate::browser::set_chosen(Some(value.to_owned()));
+                            settings::change(cx, |s| s.links.browser = Some(value.to_owned()));
+                        }),
+                );
+            }
+            groups.push(group);
+        }
+        groups
     }
 
     fn messages(
@@ -2444,7 +2567,7 @@ impl MainWindow {
     ) -> Vec<Group> {
         let theme = UiTheme::read(cx).clone();
         let settings = settings::get(cx).clone();
-        let names_locked = Features::read(cx).names_locked;
+        let names_locked = Features::read(cx).teammate_name_display_locked;
         let mut reading = Group::new("preferences.reading", t!("prefs-reading"))
             .synced()
             .row(
@@ -2724,18 +2847,15 @@ impl MainWindow {
                 flag!(settings.fold_bot_posts),
             ));
         if threads_on {
-            unread = unread.row(
-                local_row(
-                    "preferences.auto-unfollow-quiet",
-                    t!("prefs-auto-unfollow-quiet"),
-                    t!(
-                        "prefs-auto-unfollow-quiet-detail",
-                        days = crate::threads::QUIET_DAYS
-                    ),
-                    flag!(settings.auto_unfollow_quiet),
-                )
-                .fold(),
-            );
+            unread = unread.fold(local_row(
+                "preferences.auto-unfollow-quiet",
+                t!("prefs-auto-unfollow-quiet"),
+                t!(
+                    "prefs-auto-unfollow-quiet-detail",
+                    days = crate::threads::QUIET_DAYS
+                ),
+                flag!(settings.auto_unfollow_quiet),
+            ));
         }
         let toolbar = Group::new("preferences.hover-buttons", t!("prefs-hover-buttons"))
             .note(t!("prefs-this-computer"))
@@ -2990,17 +3110,34 @@ impl MainWindow {
             .account()
     }
 
-    /// What the user typed in for messages to use: their meeting link,
-    /// their lists of people, and links for issue keys.
+    /// The form of copied links, and what the user typed in for messages to
+    /// use: their meeting link, their lists of people, and links for issue
+    /// keys.
     fn links_group(&self, cx: &mut Context<Self>) -> Group {
         let settings = settings::get(cx);
-        let (issue_link, rules) = (
+        let (copied, issue_link, rules) = (
+            settings.copied_links,
             !settings.issue_link.is_empty(),
             !settings.link_rules.is_empty(),
         );
         let mut rows = self.link_rule_rows(cx).into_iter();
         Group::new("preferences.links", t!("prefs-links"))
             .note(t!("prefs-this-computer"))
+            .row(
+                Row::new("preferences.copied-links", t!("prefs-copied-links"))
+                    .description(match copied {
+                        CopiedLinks::Web => t!("prefs-copied-links-web-hint"),
+                        CopiedLinks::App => t!("prefs-copied-links-app-hint"),
+                    })
+                    .select(
+                        &[
+                            (CopiedLinks::Web, "web", t!("prefs-copied-links-web")),
+                            (CopiedLinks::App, "app", t!("prefs-copied-links-app")),
+                        ],
+                        copied,
+                        |form, _, cx| settings::change(cx, |s| s.copied_links = form),
+                    ),
+            )
             .row(self.meeting_link_row(cx))
             .rows(self.mention_list_rows(cx))
             .rows(rows.next().map(|row| row.rare(rules)))
@@ -3129,6 +3266,20 @@ impl MainWindow {
             settings::change(cx, |settings| settings.issue_link = typed);
         }
         cx.notify();
+    }
+
+    /// Shows the links as saved when something other than their fields
+    /// changed them, such as an import; a link half typed stays.
+    pub(super) fn refill_links(&mut self, window: &mut Window, cx: &mut Context<Self>) {
+        let settings = settings::get(cx);
+        let saved = [settings.meeting_link.clone(), settings.issue_link.clone()];
+        let shown = std::mem::replace(&mut self.saved_links, saved.clone());
+        let fields = [self.meeting_link.clone(), self.issue_link.clone()];
+        for ((field, saved), shown) in fields.iter().zip(saved).zip(shown) {
+            if saved != shown && field.typed(cx) != saved {
+                field.set_text(saved, window, cx);
+            }
+        }
     }
 
     /// Keeps the meeting link typed in Settings when it is a web link, or
@@ -3534,18 +3685,8 @@ impl MainWindow {
                 let Some(me) = live.me_user() else {
                     return;
                 };
-                let mut timezone = me.timezone.clone();
-                if value == "automatic" {
-                    timezone.insert("useAutomaticTimezone".into(), "true".into());
-                    if let Some(device) = profile::device_zone() {
-                        timezone.insert("automaticTimezone".into(), device);
-                    }
-                } else {
-                    timezone.insert("useAutomaticTimezone".into(), "false".into());
-                    timezone.insert("manualTimezone".into(), value.to_string());
-                }
-                timezone.entry("automaticTimezone".into()).or_default();
-                timezone.entry("manualTimezone".into()).or_default();
+                let zone = (value != "automatic").then(|| value.to_string());
+                let timezone = profile::chosen_zone(&me.timezone, zone, profile::device_zone());
                 live.send(Request::UpdateProfile {
                     patch: matty_api::ProfilePatch {
                         timezone: Some(Box::new(timezone)),
@@ -3589,6 +3730,7 @@ impl MainWindow {
         )
         .also(t!("prefs-dnd-reply-group"))
         .fold();
+        let urgent_words = self.urgent_words_row(cx);
         let Some(props) = self.notify_props.clone() else {
             let offline = Group::new("preferences.desktop", t!("prefs-what-notifies"))
                 .rows(self.browser_permission_row(cx))
@@ -3599,6 +3741,7 @@ impl MainWindow {
             let quiet = Group::new("preferences.quiet-time", t!("prefs-quiet-time"))
                 .note(t!("prefs-this-computer"))
                 .row(dnd)
+                .row(urgent_words)
                 .row(dnd_reply);
             return vec![offline, quiet];
         };
@@ -3746,12 +3889,13 @@ impl MainWindow {
             )
             .rare(local.mattermost_sounds != USUAL.mattermost_sounds)
         });
-        let first_name = self.account.read(cx).account().display_name.clone();
-        let first_name = first_name
-            .split_whitespace()
-            .next()
-            .unwrap_or("")
-            .to_owned();
+        // The account's own first name notifies, whatever name is shown.
+        let first_name = self
+            .live
+            .as_ref()
+            .and_then(|live| live.me_user())
+            .map(|user| user.first_name.trim().to_owned())
+            .unwrap_or_default();
         let first_name_title: SharedString = if first_name.is_empty() {
             t!("prefs-first-name")
         } else {
@@ -3912,6 +4056,7 @@ impl MainWindow {
             .note(t!("prefs-this-computer"))
             .row(dnd)
             .rows(self.quiet_hours_rows(selects, window, cx))
+            .row(urgent_words)
             .row(dnd_reply);
         if features.automatic_replies {
             let active = on("auto_responder_active", false);
@@ -3947,7 +4092,7 @@ impl MainWindow {
         // Phone and email: the server decides whether it sends either.
         let mut away = Group::new("preferences.push", t!("prefs-phone-email")).synced();
         let mut away_rare = Vec::new();
-        if features.push {
+        if features.push_notifications {
             away = away.row(
                 Row::new("preferences.push", t!("prefs-push-label"))
                     .select_named(
@@ -3988,7 +4133,7 @@ impl MainWindow {
                     .rare(push_status_changed(&props)),
             );
         }
-        if features.email {
+        if features.email_notifications {
             away = away.row(
                 switch_row(
                     "preferences.email",
@@ -4073,6 +4218,10 @@ impl MainWindow {
             )
             .disabled(sent)
             .on_click(cx.listener(|this, _, _, cx| {
+                let action = "send a test notification"; // i18n-ignore: an action key
+                if this.refused_offline(action, cx) {
+                    return;
+                }
                 if let Some(live) = &this.live {
                     live.send(Request::SendTestNotification);
                     this.test_notification_sent = true;
@@ -4202,15 +4351,13 @@ impl MainWindow {
                     .control(
                         outline_sm("preferences.open-logs.button", t!("prefs-open-logs"))
                             .aria_label(t!("prefs-open-logs-label"))
-                            .on_click(|_, _, cx| {
-                                if let Some(dir) = crate::logging::default_dir() {
-                                    let _ = std::fs::create_dir_all(&dir);
-                                    cx.open_with_system(&dir);
-                                }
+                            .on_click(|_, window, cx| {
+                                window.dispatch_action(Box::new(crate::menu::OpenLogs), cx)
                             }),
                     ),
             );
         let nearest = CACHE_SIZES
+            .map(|(mb, _)| mb)
             .into_iter()
             .min_by_key(|mb| mb.abs_diff(settings.cache_size_mb))
             .unwrap_or(500);
@@ -4221,7 +4368,7 @@ impl MainWindow {
                 Row::new("preferences.cache-size", t!("prefs-cache-size"))
                     .description(t!("prefs-cache-size-detail"))
                     .select(
-                        &CACHE_SIZES.map(|mb| (mb, cache_value(mb), cache_label(mb))),
+                        &CACHE_SIZES.map(|(mb, value)| (mb, value, cache_label(mb))),
                         nearest,
                         |mb, _, cx| settings::change(cx, |s| s.cache_size_mb = mb),
                     ),
@@ -4345,8 +4492,8 @@ impl MainWindow {
             t!("prefs-reset-all-confirm-detail"),
             t!("prefs-reset-all-confirm"),
         )
-        .ask(&selects.reset_all, window, cx, move |_, _, cx| {
-            settings::change(cx, reset_all_local);
+        .ask(&selects.reset_all, window, cx, move |this, _, cx| {
+            this.reset_all(cx)
         });
         let server = selects
             .server_action
@@ -4392,11 +4539,9 @@ impl MainWindow {
             t!("teams-leave-detail"),
             t!("teams-leave-confirm"),
         )
-        .ask(&selects.leave_team, window, cx, move |this, _, cx| {
+        .ask(&selects.leave_team, window, cx, move |this, window, cx| {
             if let Some((team, _)) = chosen.borrow_mut().take() {
-                this.in_main_window(cx, move |this, window, cx| {
-                    this.leave_team(team, window, cx)
-                });
+                this.leave_team(team, window, cx);
             }
         });
         let style_name = selects.style_target.borrow().clone().unwrap_or_default();
@@ -4413,7 +4558,7 @@ impl MainWindow {
             }
         });
         let target = selects.style_target.clone();
-        let rename_style = rename_dialog(
+        let rename_style = field_dialog(
             &mut selects.style_name,
             &selects.rename_style,
             style_name,
@@ -4436,14 +4581,14 @@ impl MainWindow {
         );
         // An empty name goes back to the server's own.
         let chosen = selects.server_action.clone();
-        let rename_server = rename_dialog(
+        let rename_server = field_dialog(
             &mut selects.server_name,
             &selects.rename_server,
             server.clone(),
             Confirm {
                 id: "preferences.rename-server".into(),
                 host: Some("preferences.rename-server.dialog".into()),
-                title: t!("prefs-server-rename-title", server = server),
+                title: t!("prefs-server-rename-title", server = server.clone()),
                 detail: t!("prefs-server-rename-detail"),
                 cancel: t!("prefs-cancel"),
                 action: t!("prefs-server-rename-confirm"),
@@ -4458,6 +4603,17 @@ impl MainWindow {
             window,
             cx,
         );
+        let account = (selects.server_action.get())
+            .and_then(|index| settings::get(cx).servers.get(index).cloned());
+        let server_secret = super::servers::secret_dialog(
+            &mut selects.secret_field,
+            &selects.server_secret,
+            server,
+            account,
+            "preferences.server-secret",
+            window,
+            cx,
+        );
         div()
             .child(clear)
             .child(reset)
@@ -4467,6 +4623,7 @@ impl MainWindow {
             .child(delete_style)
             .child(rename_style)
             .child(rename_server)
+            .child(server_secret)
             .into_any_element()
     }
 }
@@ -4474,7 +4631,7 @@ impl MainWindow {
 /// `confirm` with a field filled with `name` each time it opens; Enter or
 /// its action runs `save` with what the field holds.
 #[allow(clippy::too_many_arguments)]
-fn rename_dialog(
+pub(super) fn field_dialog(
     field: &mut NameField,
     handle: &DialogHandle,
     name: String,
@@ -4485,8 +4642,9 @@ fn rename_dialog(
     cx: &mut Context<MainWindow>,
 ) -> AlertDialog {
     let save = Rc::new(save);
+    let masked = field.masked;
     let (input, _) = field.input.get_or_insert_with(|| {
-        let input = cx.new(|cx| InputState::new(window, cx));
+        let input = cx.new(|cx| InputState::new(window, cx).masked(masked));
         let (save, dialog) = (save.clone(), handle.clone());
         let enter = cx.subscribe_in(&input, window, move |this, input, event, window, cx| {
             if matches!(event, InputEvent::PressEnter { .. }) {
@@ -4514,16 +4672,6 @@ fn rename_dialog(
     })
 }
 
-/// The select value for a cache limit.
-fn cache_value(mb: u32) -> &'static str {
-    match mb {
-        250 => "250",
-        1000 => "1000",
-        2000 => "2000",
-        _ => "500",
-    }
-}
-
 /// How a cache limit reads: "500 MB", "1 GB".
 fn cache_label(mb: u32) -> SharedString {
     if mb >= 1000 {
@@ -4535,13 +4683,7 @@ fn cache_label(mb: u32) -> SharedString {
 
 /// Clears the look back to Matty's defaults, keeping saved styles.
 pub(super) fn reset_appearance(settings: &mut Settings) {
-    let defaults = Settings::default();
-    settings.custom_style = None;
-    settings.selected_style = None;
-    settings.ui_font = None;
-    settings.code_font = None;
-    settings.text_scale = defaults.text_scale;
-    settings.theme_source = defaults.theme_source;
+    restore_appearance(settings, &Settings::default());
 }
 
 /// Undo for [`reset_appearance`]: the appearance `before` it.
@@ -4555,8 +4697,9 @@ fn restore_appearance(settings: &mut Settings, before: &Settings) {
 }
 
 /// Every local setting back to its default, keeping the accounts, saved
-/// styles and window places, what the user wrote or collected, which is
-/// data rather than a setting, and their answer about the usage count.
+/// styles and window places, what the user wrote, collected or set up for
+/// one channel, search or word, which is data rather than a setting, and
+/// their answer about the usage count.
 ///
 /// [`Settings::with_imported`] keeps far more to this computer, such as its
 /// folders and sounds, which a reset is there to undo.
@@ -4578,6 +4721,19 @@ pub(super) fn reset_all_local(settings: &mut Settings) {
         status_presets: kept.status_presets,
         dictionary: kept.dictionary,
         hidden_posts: kept.hidden_posts,
+        urgent_words: kept.urgent_words,
+        pinned_searches: kept.pinned_searches,
+        search_names: kept.search_names,
+        category_rules: kept.category_rules,
+        category_ruled: kept.category_ruled,
+        category_mutes: kept.category_mutes,
+        link_rules: kept.link_rules,
+        channel_keywords: kept.channel_keywords,
+        muted_word_ends: kept.muted_word_ends,
+        reply_pins: kept.reply_pins,
+        meeting_link: kept.meeting_link,
+        issue_link: kept.issue_link,
+        splits: kept.splits,
         usage_count: kept.usage_count,
         usage: kept.usage,
         unknown: kept.unknown,
@@ -4616,10 +4772,17 @@ fn skin_tones(chosen: Option<usize>, theme: &UiTheme) -> gpui_kit::Stateful<Div>
 }
 
 /// The Keyboard page: every binding, in four groups, and a selected
-/// message's keys in one of their own; read only.
-fn keyboard() -> Vec<Group> {
+/// message's keys in one of their own; read only but for the switch that
+/// turns the go-to keys on (#2136), which lists them while they are.
+fn keyboard(settings: &Settings, cx: &App) -> Vec<Group> {
     let platform = Platform::current();
     let mut navigation = Group::new("preferences.keys.navigation", t!("prefs-keys-navigation"));
+    let mut go_to = Group::new("preferences.keys.go-to", t!("prefs-keys-go-to")).row(local_row(
+        "preferences.go-to-keys",
+        t!("prefs-go-to-keys"),
+        t!("prefs-go-to-keys-detail"),
+        flag!(settings.go_to_keys),
+    ));
     let mut messages = Group::new("preferences.keys.messages", t!("prefs-keys-messages"));
     let mut teams = Group::new("preferences.keys.teams", t!("prefs-keys-teams"));
     let mut windows = Group::new("preferences.keys.window", t!("prefs-keys-window"));
@@ -4629,8 +4792,12 @@ fn keyboard() -> Vec<Group> {
             continue;
         }
         let keys = binding.keys(platform);
-        let row = Row::new(binding.label, binding.name()).shortcut(keys, Kbd::shortcut(keys));
+        // A sequence of keys (`g t`) gets a cap for each.
+        let caps = kbd_group(keys.split(' ').map(Kbd::shortcut), cx);
+        let row = Row::new(binding.label, binding.name()).shortcut(keys, caps);
         match binding.group() {
+            actions::KeyGroup::GoTo if !settings.go_to_keys => {}
+            actions::KeyGroup::GoTo => go_to = go_to.row(row),
             actions::KeyGroup::Navigation => navigation = navigation.row(row),
             actions::KeyGroup::Messages => messages = messages.row(row),
             actions::KeyGroup::TeamsAndServers => teams = teams.row(row),
@@ -4643,11 +4810,7 @@ fn keyboard() -> Vec<Group> {
         Row::new("keys.teams-1-9", t!("prefs-keys-teams-by-number"))
             .shortcut(first_team.clone(), Kbd::new(format!("{first_team}–9"))),
     );
-    let server_keys = match platform {
-        Platform::MacOs => "cmd-1",
-        Platform::Other => "ctrl-1",
-    };
-    if !actions::browser_keeps(server_keys) {
+    if !actions::browser_keeps("ctrl-1") {
         teams = teams.row(
             Row::new("keys.servers-1-9", t!("shortcuts-servers"))
                 .shortcut(first_server.clone(), Kbd::new(format!("{first_server}–9"))),
@@ -4658,7 +4821,7 @@ fn keyboard() -> Vec<Group> {
         selected = selected
             .row(Row::new(label, actions::message_key_name(label)).shortcut(key, Kbd::new(key)));
     }
-    vec![navigation, messages, selected, teams, windows]
+    vec![navigation, go_to, messages, selected, teams, windows]
 }
 
 /// A joined toggle group of `options` (value, text) with `value` chosen,
@@ -4886,11 +5049,7 @@ impl MainWindow {
                     .aria_label(text.clone())
                     .child(
                         style::row(&theme, 1.5)
-                            .child(
-                                lucide(glyph)
-                                    .size(scaled(&theme, metrics::ICON_SMALL))
-                                    .text_color(color),
-                            )
+                            .child(style::glyph(glyph, metrics::ICON_SMALL, color, &theme))
                             .child(text),
                     )
             };
@@ -4918,10 +5077,12 @@ impl MainWindow {
                 t!("prefs-theme-dark"),
             ))
             .on_change(move |next, _, cx| {
+                // Choosing the chosen one again empties the value.
                 let choice = match next.first().map(|v| v.as_ref()) {
                     Some("light") => ThemeChoice::Light,
                     Some("dark") => ThemeChoice::Dark,
-                    _ => ThemeChoice::System,
+                    Some(_) => ThemeChoice::System,
+                    None => return,
                 };
                 settings::change(cx, |s| s.theme = choice);
             });
@@ -5027,7 +5188,7 @@ impl MainWindow {
         // The accent as a hex color (#855): it shows the accent, and takes
         // a typed or pasted one, such as a brand color.
         let accent_hex = super::style_editor::accent_hex(&settings, cx);
-        if selects.accent_hex.is_none() {
+        let (hex_input, _) = selects.accent_hex.get_or_insert_with(|| {
             let input = cx.new(|cx| InputState::new(window, cx));
             let subscription = cx.subscribe_in(
                 &input,
@@ -5039,65 +5200,37 @@ impl MainWindow {
                     }
                 },
             );
-            selects.accent_hex = Some((input, subscription));
-        }
-        let hex_input = selects.accent_hex.as_ref().map(|(input, _)| input.clone());
-        if let Some(input) = &hex_input
-            && selects.accent_hex_shown.as_deref() != Some(accent_hex.as_str())
-        {
+            (input, subscription)
+        });
+        let hex_input = hex_input.clone();
+        if selects.accent_hex_shown.as_deref() != Some(accent_hex.as_str()) {
             // A color typed here stays as typed; one picked elsewhere shows.
-            if !Focusable::focus_handle(input.read(cx), cx).is_focused(window) {
-                input.set_text(accent_hex.clone(), window, cx);
+            if !Focusable::focus_handle(hex_input.read(cx), cx).is_focused(window) {
+                hex_input.set_text(accent_hex.clone(), window, cx);
             }
             selects.accent_hex_shown = Some(accent_hex);
         }
-        let accent = v_flex()
-            .w_full()
-            .gap(theme.space(4.))
-            .child(editor.accent)
-            .when_some(hex_input, |accent, input| {
-                accent.child(
-                    h_flex()
-                        .gap(theme.space(3.))
-                        .child(
-                            div()
-                                .w(scaled(&theme, 120.))
-                                .child(Input::new(&input).aria_label(t!("prefs-accent-hex"))),
-                        )
-                        .child(div().muted(&theme).child(t!("prefs-accent-hex-detail"))),
+        let accent = col(&theme, 4.).w_full().child(editor.accent).child(
+            h_flex()
+                .gap(theme.space(3.))
+                .child(
+                    div()
+                        .w(scaled(&theme, 120.))
+                        .child(Input::new(&hex_input).aria_label(t!("prefs-accent-hex"))),
                 )
-            });
+                .child(div().muted(&theme).child(t!("prefs-accent-hex-detail"))),
+        );
         let (ui_font, code_font, fonts_under) = self.font_controls(window, cx);
-        let size_value: SharedString = TEXT_SIZES
+        let sizes: Vec<Choice<f32>> = TEXT_SIZES
             .iter()
-            .min_by(|a, b| {
-                (a.1 - settings.text_scale)
-                    .abs()
-                    .total_cmp(&(b.1 - settings.text_scale).abs())
-            })
-            .map(|(name, _)| *name)
-            .unwrap_or("default")
-            .into();
-        let mut size_group = ToggleGroup::new("preferences.text-size")
-            .aria_label(t!("prefs-text-size"))
-            .segmented(true)
-            .value([size_value]);
-        for (name, scale) in TEXT_SIZES {
-            let text = format!("{}%", (scale * 100.).round());
-            size_group = size_group.item(
-                ToggleGroupItem::new(id!("preferences.text-size.{name}"), *name)
-                    .aria_label(t!("prefs-text-size-option", size = text.clone()))
-                    .child(text),
-            );
-        }
-        let size_group = size_group.on_change(move |next, _, cx| {
-            let scale = TEXT_SIZES
-                .iter()
-                .find(|(name, _)| next.first().map(|v| v.as_ref()) == Some(*name))
-                .map(|(_, scale)| *scale)
-                .unwrap_or(1.);
-            settings::change(cx, |s| s.text_scale = scale);
-        });
+            .map(|(name, scale)| (*scale, *name, format!("{}%", (scale * 100.).round()).into()))
+            .collect();
+        let off = |scale: f32| (scale - settings.text_scale).abs();
+        let text_size = sizes
+            .iter()
+            .map(|(scale, ..)| *scale)
+            .min_by(|a, b| off(*a).total_cmp(&off(*b)))
+            .unwrap_or(1.);
         let forks = super::style_library::forks(&settings);
         let readable = editor.readability.failing.is_empty();
         // A theme edited or made here can differ from the one Matty starts
@@ -5175,7 +5308,13 @@ impl MainWindow {
                 Row::new("preferences.font-interface", t!("prefs-font-interface")).control(ui_font),
             )
             .row(Row::new("preferences.font-code", t!("prefs-font-code")).control(code_font))
-            .row(Row::new("preferences.text-size", t!("prefs-text-size")).control(size_group))
+            .row(
+                Row::new("preferences.text-size", t!("prefs-text-size")).segmented(
+                    &sizes,
+                    text_size,
+                    |scale, cx| settings::change(cx, |s| s.text_scale = scale),
+                ),
+            )
             .row(
                 local_row(
                     "preferences.reduce-motion",
@@ -5302,7 +5441,6 @@ impl MainWindow {
         menu
     }
 
-    /// The Servers page: the saved servers, then Add server.
     /// Servers (spec §1.3): the saved servers, in the order the team menu
     /// and Cmd/Ctrl+1–9 use, with Switch to and a ⋯ menu to move, sign out
     /// or remove one; then the current server's teams.
@@ -5369,18 +5507,17 @@ impl MainWindow {
                     .when(!shown, |row| {
                         row.child(
                             outline_sm(id!("{id}.switch"), t!("prefs-server-switch")).on_click(
-                                cx.listener(move |this, _, _, cx| {
-                                    this.in_main_window(cx, move |this, window, cx| {
-                                        this.switch_server(index, window, cx)
-                                    })
+                                cx.listener(move |this, _, window, cx| {
+                                    this.switch_server(index, window, cx)
                                 }),
                             ),
                         )
                     })
-                    .child(options_menu(
+                    .child(style::options_menu(
                         &menu,
                         t!("prefs-server-options", server = name.to_string()),
-                        cx,
+                        metrics::ICON,
+                        UiTheme::read(cx),
                     ));
                 Row::new(id, name.clone())
                     .media(teams::server_icon(name, cx))
@@ -5398,11 +5535,7 @@ impl MainWindow {
                 })
                 .after(div().child(
                     outline_sm("preferences.add-server", t!("prefs-add-server")).on_click(
-                        cx.listener(|this, _, _, cx| {
-                            this.in_main_window(cx, |this, window, cx| {
-                                this.add_server(None, window, cx)
-                            })
-                        }),
+                        cx.listener(|this, _, window, cx| this.add_server(None, window, cx)),
                     ),
                 )),
         ];
@@ -5431,21 +5564,19 @@ impl MainWindow {
                         .when(!shown, |controls| {
                             controls.child(
                                 outline_sm(id!("{id}.switch"), t!("prefs-team-switch")).on_click(
-                                    cx.listener(move |this, _, _, cx| {
-                                        let team = team_id.clone();
-                                        this.in_main_window(cx, move |this, window, cx| {
-                                            this.switch_team(team, window, cx)
-                                        })
+                                    cx.listener(move |this, _, window, cx| {
+                                        this.switch_team(team_id.clone(), window, cx)
                                     }),
                                 ),
                             )
                         })
                         // A primary team's menu would hold nothing.
                         .when(team.leavable(), |controls| {
-                            controls.child(options_menu(
+                            controls.child(style::options_menu(
                                 &menu,
                                 t!("teams-options", team = team.name.to_string()),
-                                cx,
+                                metrics::ICON,
+                                UiTheme::read(cx),
                             ))
                         }),
                 )
@@ -5458,11 +5589,7 @@ impl MainWindow {
                 .after(div().when(may_join, |after| {
                     after.child(
                         outline_sm("preferences.join-team", t!("prefs-join-team")).on_click(
-                            cx.listener(|this, _, _, cx| {
-                                this.in_main_window(cx, |this, window, cx| {
-                                    this.join_team(window, cx)
-                                })
-                            }),
+                            cx.listener(|this, _, window, cx| this.join_team(window, cx)),
                         ),
                     )
                 })),
@@ -5552,6 +5679,19 @@ impl MainWindow {
                     rename.open(window, cx);
                 }),
         );
+        #[cfg(not(target_family = "wasm"))]
+        {
+            let secret = selects.server_secret.clone();
+            let asking = selects.server_action.clone();
+            items.push(
+                MenuItem::new("preferences.server.secret", t!("prefs-server-secret"))
+                    .icon(LucideIcon::KeyRound)
+                    .on_click(move |_, window, cx| {
+                        asking.set(Some(index));
+                        secret.open(window, cx);
+                    }),
+            );
+        }
         // Pausing one server's notifications (#1661).
         let pause = |until: Option<i64>| {
             let (main, key) = (cx.entity().downgrade(), key.to_string());
@@ -5660,22 +5800,6 @@ fn menu_of(
     }
 }
 
-/// The ⋯ button that opens `menu`.
-fn options_menu(menu: &Entity<MenuState>, label: SharedString, cx: &App) -> Menu {
-    let theme = UiTheme::read(cx).clone();
-    Menu::new(menu, label)
-        .trigger(muted_icon(LucideIcon::Ellipsis, metrics::ICON, &theme))
-        .trigger_style_with(move |button| {
-            style_button(
-                button,
-                false,
-                ButtonVariant::Ghost,
-                ButtonSize::IconSm,
-                &theme,
-            )
-        })
-}
-
 /// Says that some of a Mattermost theme's color pairs fall below WCAG AA
 /// (#214, PLAN §8): a destructive tag, then how many and the three that
 /// miss by most, with their ratios.
@@ -5704,9 +5828,8 @@ fn contrast_warning(failing: &[crate::contrast::Pair], theme: &UiTheme) -> Div {
         .to_string(),
         [] => String::new(),
     };
-    v_flex()
+    col(theme, 1.5)
         .items_start()
-        .gap(theme.space(1.5))
         .child(
             Tag::new("preferences.colors.contrast", t!("prefs-contrast-tag"))
                 .variant(TagVariant::Destructive)
@@ -5719,9 +5842,62 @@ fn contrast_warning(failing: &[crate::contrast::Pair], theme: &UiTheme) -> Div {
         )))
 }
 
+/// What the Links page says about links from other apps, from what is
+/// known (#2458): one line for each state, and the way to System Settings
+/// only where choosing Matty there changes something.
+#[cfg(any(test, target_os = "macos"))]
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub(super) enum LinksState {
+    /// This build does not take links from other apps.
+    Cannot,
+    /// Matty is the default browser.
+    Default,
+    /// Another app is, or no app is, by name.
+    Other { browser: Option<String> },
+}
+
+#[cfg(any(test, target_os = "macos"))]
+fn links_state(takes: bool, matty_default: bool, default: Option<String>) -> LinksState {
+    if !takes {
+        LinksState::Cannot
+    } else if matty_default {
+        LinksState::Default
+    } else {
+        LinksState::Other { browser: default }
+    }
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    /// #2458: the Links page has a line for every state of the system's
+    /// default browser, and sends to System Settings only while Matty is
+    /// not it.
+    #[test]
+    fn the_links_page_names_every_state_and_sends_to_settings_once() {
+        let line = |takes: bool, matty: bool, default: Option<&str>| {
+            links_state(takes, matty, default.map(str::to_owned))
+        };
+        assert_eq!(line(false, false, None), LinksState::Cannot);
+        assert_eq!(
+            line(false, true, None),
+            LinksState::Cannot,
+            "the build decides first"
+        );
+        assert_eq!(line(true, true, None), LinksState::Default);
+        assert_eq!(
+            line(true, false, Some("Safari")),
+            LinksState::Other {
+                browser: Some("Safari".to_owned())
+            }
+        );
+        assert_eq!(
+            line(true, false, None),
+            LinksState::Other { browser: None },
+            "no default browser named is a state of its own"
+        );
+    }
 
     fn server(pairs: &[(&str, &str, &str)]) -> Vec<Preference> {
         pairs
@@ -5760,14 +5936,25 @@ mod tests {
             "status_presets": [{"emoji": "coffee", "text": "Break"}],
             "dictionary": ["matty"],
             "hidden_posts": ["p1"],
+            "urgent_words": ["urgent"],
+            "pinned_searches": ["from:ada"],
+            "search_names": [["from:ada", "Ada"]],
+            "category_rules": [{"prefix": "proj-", "category": "Projects"}],
+            "category_ruled": ["c"],
+            "link_rules": [{"prefix": "PROJ", "url": "https://example.com/{key}"}],
+            "channel_keywords": [["c", ["deploy"]]],
+            "reply_pins": {"c": [1]},
+            "meeting_link": "https://example.com/room",
+            "issue_link": "https://example.com/new?title={title}",
+            "splits": [{"server": "s", "channel_id": "c", "ratio": 0.4}],
+            "category_mutes": [["cat", 1]],
+            "muted_word_ends": [["spoiler", 1]],
             "usage_count": false,
             "later_setting": 1
         }))
         .unwrap();
         let before = settings.clone();
         reset_all_local(&mut settings);
-        assert_eq!(settings.zoom, 1.);
-        assert!(!settings.tint_own);
         let expected = Settings {
             zoom: 1.,
             tint_own: false,
@@ -5783,6 +5970,8 @@ mod tests {
         assert_eq!(settings, expected);
         assert_eq!(settings.held_for_online.len(), 1);
         assert_eq!(settings.memos.len(), 1);
+        assert_eq!(settings.category_rules.len(), 1);
+        assert_eq!(settings.link_rules.len(), 1);
         assert!(!settings.usage_count);
         assert_eq!(settings.unknown["later_setting"], 1);
     }
@@ -5912,10 +6101,16 @@ mod tests {
         );
     }
 
-    #[test]
-    fn a_shortcut_is_found_by_its_key_however_it_is_written() {
+    #[gpui_kit::test]
+    fn a_shortcut_is_found_by_its_key_however_it_is_written(cx: &mut gpui_kit::TestAppContext) {
+        cx.update(crate::test_support::init);
+        let on = Settings {
+            go_to_keys: true,
+            ..Settings::default()
+        };
+        let cx = &*cx.app.borrow();
         let find = |query: &str| -> Vec<String> {
-            keyboard()
+            keyboard(&on, cx)
                 .into_iter()
                 .flat_map(|group| group.rows)
                 .filter(|row| row.matches(query))
@@ -5933,6 +6128,7 @@ mod tests {
             assert_eq!(find(&query), ["Quick switcher"], "{query}");
         }
         assert_eq!(find(&switcher.replace('-', " ")), ["Quick switcher"]);
+        assert_eq!(find("g t"), ["Go to Threads"]);
         assert!(find("shift+f10").contains(&"Open its menu".to_string()));
         assert!(find("+").len() < bindings.len(), "a sign alone is no key");
     }
@@ -5989,22 +6185,147 @@ mod tests {
         );
     }
 
+    /// A signed-in window.
+    fn signed_in(
+        cx: &mut gpui_kit::TestAppContext,
+    ) -> (
+        gpui_kit::Entity<MainWindow>,
+        &mut gpui_kit::VisualTestContext,
+    ) {
+        let (main, sender, cx) = super::super::switch_tests::launch(cx);
+        // Closed, the queue would end the window's live task.
+        std::mem::forget(sender);
+        (main, cx)
+    }
+
+    /// The dialog says what the account keeps stays as it is.
+    #[gpui_kit::test]
+    fn a_reset_leaves_what_the_account_keeps(cx: &mut gpui_kit::TestAppContext) {
+        let (main, cx) = signed_in(cx);
+        let account = settings::SavedAccount {
+            server: "http://localhost".into(),
+            user_id: "me".into(),
+            ..Default::default()
+        };
+        let kept = server(&[
+            (DISPLAY, "message_display", "compact"),
+            (ADVANCED, "send_on_ctrl_enter", "true"),
+        ]);
+        main.update(cx, |main, cx| {
+            settings::change(cx, |s| {
+                s.sign_in_server(account.clone());
+                s.tint_own = true;
+            });
+            let store = matty_store::Store::open_in_memory().unwrap();
+            main.follow(matty_sync::spawn(store).unwrap(), &account, cx);
+            let change = matty_sync::ChangeSet::AccountPreferences(kept.clone().into());
+            main.heard(&account.data_key(), &change, cx);
+            main.mirror_account_preferences(&kept, cx);
+            main.reset_all(cx);
+            let settings = settings::get(cx);
+            assert!(!settings.tint_own);
+            assert_eq!(settings.display, MessageDisplay::Compact);
+            assert_eq!(settings.send_on, SendKey::ModEnter);
+        });
+    }
+
+    /// Only the first name on the profile notifies, so the switch names it,
+    /// not the nickname.
+    #[gpui_kit::test]
+    fn the_first_name_switch_names_what_notifies(cx: &mut gpui_kit::TestAppContext) {
+        let (main, cx) = signed_in(cx);
+        let mut title = |first_name: &str| {
+            let mut me = crate::live::tests::user("me", "ada");
+            me.first_name = first_name.into();
+            me.nickname = "Countess".into();
+            me.notify_props = [("first_name".to_owned(), "true".to_owned())].into();
+            let known = matty_sync::ChangeSet::Users([me.clone()].into());
+            let me = matty_sync::ChangeSet::Me(std::sync::Arc::new(me));
+            main.update_in(cx, |main, window, cx| {
+                main.apply(&known, window, cx);
+                main.apply(&me, window, cx);
+                let selects = &mut PageSelects::default();
+                main.settings_groups(Section::Notifications, selects, window, cx)
+                    .into_iter()
+                    .flat_map(|group| group.rows)
+                    .find(|row| row.id == "preferences.first-name")
+                    .map(|row| row.title.to_string())
+            })
+        };
+        let named = title("Ada").expect("the switch shows");
+        assert!(named.contains("Ada"), "{named}");
+        assert_eq!(title("").unwrap(), t!("prefs-first-name").to_string());
+    }
+
+    /// A word muted again for good is not still on its old clock.
+    #[gpui_kit::test]
+    fn a_word_muted_for_good_stays(cx: &mut gpui_kit::TestAppContext) {
+        let (main, cx) = signed_in(cx);
+        main.update_in(cx, |main, window, cx| {
+            settings::change(cx, |s| {
+                s.muted_word_hours = 0;
+                s.muted_word_ends = vec![("spoiler".into(), 1)];
+            });
+            main.muted_words.set_text("Spoiler", window, cx);
+            main.add_muted_words(window, cx);
+            assert_eq!(hidden_users::words(cx), ["spoiler"]);
+            main.expire_muted_words(cx);
+            assert_eq!(hidden_users::words(cx), ["spoiler"]);
+        });
+    }
+
+    /// The link fields save what they hold when left, so they follow a link
+    /// that changed elsewhere, as an import does.
+    #[gpui_kit::test]
+    fn the_link_fields_follow_an_import(cx: &mut gpui_kit::TestAppContext) {
+        let (main, cx) = signed_in(cx);
+        let mut import = |meeting: &str, issue: &str| {
+            let (meeting, issue) = (meeting.to_owned(), issue.to_owned());
+            cx.update(|_, cx| {
+                settings::change(cx, |s| {
+                    s.meeting_link = meeting;
+                    s.issue_link = issue;
+                })
+            });
+            cx.run_until_parked();
+            main.read_with(cx, |main, cx| {
+                (main.meeting_link.typed(cx), main.issue_link.typed(cx))
+            })
+        };
+        let (meeting, issue) = ("https://example.com/room", "https://example.com/new");
+        assert_eq!(import(meeting, issue), (meeting.into(), issue.into()));
+        assert_eq!(import("", issue), (String::new(), issue.into()));
+    }
+
     #[test]
-    fn the_sections_are_the_specs_seven_in_order() {
-        let sections = Section::ALL.iter().filter(|s| **s != Section::Calls);
-        let labels: Vec<_> = sections.map(|s| s.label()).collect();
-        assert_eq!(
-            labels,
-            [
-                "General",
-                "Appearance",
-                "Messages",
-                "Notifications",
-                "Servers",
-                "Keyboard",
-                "Advanced"
-            ]
-        );
+    fn the_sections_are_the_specs_in_order() {
+        let labels: Vec<_> = Section::ALL.iter().map(|s| s.label()).collect();
+        #[cfg(target_os = "macos")]
+        let expected = [
+            "General",
+            "Appearance",
+            "Messages",
+            "Links",
+            "Notifications",
+            "Calls",
+            "Servers",
+            "Keyboard",
+            "Advanced",
+        ];
+        // Elsewhere the system does not hand Matty links, so there is no
+        // Links page.
+        #[cfg(not(target_os = "macos"))]
+        let expected = [
+            "General",
+            "Appearance",
+            "Messages",
+            "Notifications",
+            "Calls",
+            "Servers",
+            "Keyboard",
+            "Advanced",
+        ];
+        assert_eq!(labels, expected);
         assert_eq!(Section::default(), Section::General);
     }
 
@@ -6046,15 +6367,13 @@ mod tests {
     #[gpui_kit::test]
     fn the_keyboard_walks_the_section_list(cx: &mut gpui_kit::TestAppContext) {
         cx.update(crate::init_for_tests);
-        let window = cx.add_window(|window, cx| {
+        let (probe, cx) = cx.add_window_view(|window, cx| {
             window.activate_window();
             Probe {
                 selected: Section::General,
                 before: cx.focus_handle(),
             }
         });
-        let probe = window.root(cx).unwrap();
-        let mut cx = gpui_kit::VisualTestContext::from_window(window.into(), cx);
         cx.update(|window, cx| window.draw(cx).clear(cx));
         cx.update(|window, cx| {
             let before = probe.read(cx).before.clone();
@@ -6113,14 +6432,12 @@ mod tests {
     #[gpui_kit::test]
     fn a_keyword_tag_removes_its_keyword(cx: &mut gpui_kit::TestAppContext) {
         cx.update(crate::init_for_tests);
-        let window = cx.add_window(|window, cx| Keywords {
+        let (probe, cx) = cx.add_window_view(|window, cx| Keywords {
             input: gpui_kit::AppContext::new(cx, |cx| {
                 crate::ui::input::InputState::new(window, cx)
             }),
             keywords: vec!["Deploy".into(), "on-call".into()],
         });
-        let probe = window.root(cx).unwrap();
-        let mut cx = gpui_kit::VisualTestContext::from_window(window.into(), cx);
         cx.update(|window, cx| window.draw(cx).clear(cx));
         let deploy = cx
             .debug_bounds("preferences.keywords.deploy")

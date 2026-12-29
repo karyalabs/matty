@@ -7,8 +7,8 @@ use std::sync::Arc;
 use base64::Engine as _;
 use gpui_kit::base::v_flex;
 use gpui_kit::{
-    AppContext as _, Context, Entity, EventEmitter, InteractiveElement as _, IntoElement,
-    ParentElement as _, Render, SharedString, StatefulInteractiveElement as _, Styled as _,
+    AppContext as _, Context, Div, Entity, EventEmitter, InteractiveElement as _, IntoElement,
+    ParentElement as _, Render, Rgba, SharedString, StatefulInteractiveElement as _, Styled as _,
     Subscription, Window, div, prelude::FluentBuilder as _,
 };
 use matty_api::{
@@ -255,6 +255,11 @@ impl SecurityView {
         }
     }
 
+    /// Whether the dialog is open.
+    pub fn is_open(&self) -> bool {
+        self.dialog.is_open()
+    }
+
     /// Opens the dialog; `password` says whether the account has a
     /// Mattermost password to change rather than single sign-on, and `mfa`
     /// whether multi-factor authentication is on and whether the server
@@ -337,12 +342,7 @@ impl SecurityView {
     /// then a warning with Cancel and Deactivate.
     fn deactivate_section(&self, cx: &mut Context<Self>) -> impl IntoElement + use<> {
         let theme = UiTheme::read(cx).clone();
-        let note = |text: SharedString, color| {
-            div()
-                .text_size(theme.text(13.))
-                .text_color(color)
-                .child(text)
-        };
+        let note = |text: SharedString, color| note(text, color, &theme);
         let asking = matches!(
             self.deactivation,
             Deactivation::Confirming | Deactivation::Busy
@@ -465,7 +465,17 @@ impl SecurityView {
         tokens.busy = false;
         match result {
             Ok(answer) => {
-                tokens.list = Some(answer.tokens);
+                let mut list = answer.tokens.to_vec();
+                // The rest of the list may not have come with a new token.
+                if answer.created.is_some() {
+                    let old = tokens.list.iter().flat_map(|old| old.iter());
+                    for one in old {
+                        if !list.iter().any(|new| new.id == one.id) {
+                            list.push(one.clone());
+                        }
+                    }
+                }
+                tokens.list = Some(list.into());
                 tokens.confirm_delete = None;
                 tokens.error = None;
                 if let Some(created) = answer.created {
@@ -529,12 +539,7 @@ impl SecurityView {
     fn tokens_section(&self, tokens: &Tokens, cx: &mut Context<Self>) -> impl IntoElement + use<> {
         let theme = UiTheme::read(cx).clone();
         let muted = theme.colors.muted_foreground;
-        let note = |text: SharedString, color| {
-            div()
-                .text_size(theme.text(13.))
-                .text_color(color)
-                .child(text)
-        };
+        let note = |text: SharedString, color| note(text, color, &theme);
         let created = tokens.created.clone().map(|created| {
             let secret = created.token.clone();
             col(&theme, 2.)
@@ -799,12 +804,7 @@ impl SecurityView {
 
     fn mfa_section(&self, mfa: &Mfa, cx: &mut Context<Self>) -> impl IntoElement + use<> {
         let theme = UiTheme::read(cx).clone();
-        let note = |text: SharedString, color| {
-            div()
-                .text_size(theme.text(13.))
-                .text_color(color)
-                .child(text)
-        };
+        let note = |text: SharedString, color| note(text, color, &theme);
         let error = self
             .mfa_error
             .clone()
@@ -926,7 +926,7 @@ impl SecurityView {
                 &current,
                 &new,
                 &confirm,
-                &crate::priority::Features::read(cx).password,
+                &crate::priority::Features::read(cx).password_rules,
             )
             .is_none()
     }
@@ -942,7 +942,7 @@ impl SecurityView {
     fn password_section(&self, cx: &mut Context<Self>) -> impl IntoElement + use<> {
         let theme = UiTheme::read(cx).clone();
         let (current, new, confirm) = self.typed(cx);
-        let rules = crate::priority::Features::read(cx).password;
+        let rules = crate::priority::Features::read(cx).password_rules;
         let problem = password_problem(&current, &new, &confirm, &rules);
         let status = match (&self.result, problem) {
             (_, Some(problem)) => Some((problem, theme.colors.destructive)),
@@ -979,20 +979,18 @@ impl SecurityView {
                         Field::new("security.confirm", &self.confirm).label(t!("security-confirm")),
                     )),
             )
-            .child(
-                div()
-                    .text_size(theme.text(13.))
-                    .text_color(theme.colors.muted_foreground)
-                    .child(rules_text(&rules)),
-            )
+            .child(note(
+                rules_text(&rules),
+                theme.colors.muted_foreground,
+                &theme,
+            ))
             .child(
                 row(&theme, 3.)
-                    .child(div().fill_w().children(status.map(|(text, color)| {
+                    .child(
                         div()
-                            .text_size(theme.text(13.))
-                            .text_color(color)
-                            .child(text)
-                    })))
+                            .fill_w()
+                            .children(status.map(|(text, color)| note(text, color, &theme))),
+                    )
                     .child(
                         div().flex_none().child(
                             primary("security.change", t!("security-change"))
@@ -1010,15 +1008,14 @@ impl SecurityView {
         let theme = UiTheme::read(cx).clone();
         col(&theme, 1.)
             .child(section_heading(t!("security-sign-in"), &theme))
-            .child(
-                div()
-                    .text_size(theme.text(13.))
-                    .text_color(theme.colors.muted_foreground)
-                    .child(t!(
-                        "security-sign-in-sso",
-                        service = crate::profile_editor::service_name(&self.sign_in)
-                    )),
-            )
+            .child(note(
+                t!(
+                    "security-sign-in-sso",
+                    service = matty_api::capabilities::service_name(&self.sign_in)
+                ),
+                theme.colors.muted_foreground,
+                &theme,
+            ))
     }
 
     fn apps_section(
@@ -1027,13 +1024,7 @@ impl SecurityView {
         cx: &mut Context<Self>,
     ) -> impl IntoElement + use<> {
         let theme = UiTheme::read(cx).clone();
-        let note = |text: SharedString| {
-            div()
-                .text_size(theme.text(13.))
-                .text_color(theme.colors.muted_foreground)
-                .child(text)
-                .into_any_element()
-        };
+        let note = |text| note(text, theme.colors.muted_foreground, &theme).into_any_element();
         let rows: Vec<_> = match apps {
             None => vec![note(t!("security-loading"))],
             Some(apps) if apps.is_empty() => vec![note(t!("security-apps-none"))],
@@ -1099,11 +1090,12 @@ impl SecurityView {
         let clock = crate::settings::ClockFormat::current(cx);
         let rows: Vec<_> = match &self.sessions {
             None => vec![
-                div()
-                    .text_size(theme.text(13.))
-                    .text_color(theme.colors.muted_foreground)
-                    .child(t!("security-loading"))
-                    .into_any_element(),
+                note(
+                    t!("security-loading"),
+                    theme.colors.muted_foreground,
+                    &theme,
+                )
+                .into_any_element(),
             ],
             Some(sessions) => sessions
                 .iter()
@@ -1150,12 +1142,11 @@ impl SecurityView {
         };
         col(&theme, 1.)
             .child(section_heading(t!("security-devices"), &theme))
-            .child(
-                div()
-                    .text_size(theme.text(13.))
-                    .text_color(theme.colors.muted_foreground)
-                    .child(t!("security-devices-hint")),
-            )
+            .child(note(
+                t!("security-devices-hint"),
+                theme.colors.muted_foreground,
+                &theme,
+            ))
             .child(
                 div()
                     .id("security.sessions")
@@ -1173,33 +1164,19 @@ fn section_heading(text: SharedString, theme: &UiTheme) -> impl IntoElement + us
         .child(text)
 }
 
+fn note(text: SharedString, color: Rgba, theme: &UiTheme) -> Div {
+    div()
+        .text_size(theme.text(13.))
+        .text_color(color)
+        .child(text)
+}
+
 /// How a session's device reads: "Mac OS · Chrome", or the platform alone.
 fn device(session: &Session) -> SharedString {
-    let prop = |key: &str| {
-        session
-            .props
-            .get(key)
-            .map(|value| value.trim())
-            // The server's word for a user agent it could not read.
-            .filter(|value| !value.is_empty() && !value.starts_with("Unknown")) // i18n-ignore
-    };
-    let browser = prop("browser").map(|browser| browser.split('/').next().unwrap_or(browser));
-    let parts: Vec<&str> = [prop("os").or_else(|| prop("platform")), browser]
-        .into_iter()
-        .flatten()
-        .collect();
-    if parts.is_empty() {
-        if session
-            .props
-            .get("isMobile")
-            .is_some_and(|value| value == "true")
-        {
-            t!("security-mobile")
-        } else {
-            t!("security-unknown-device")
-        }
-    } else {
-        parts.join(" · ").into()
+    match session.device() {
+        Some(device) => device.into(),
+        None if session.is_mobile() => t!("security-mobile"),
+        None => t!("security-unknown-device"),
     }
 }
 
@@ -1265,21 +1242,16 @@ mod tests {
     #[gpui_kit::test]
     fn multi_factor_set_up_turns_on_with_a_code(cx: &mut gpui_kit::TestAppContext) {
         cx.update(crate::init_for_tests);
-        let window = cx.add_window(SecurityView::new);
-        let view = window.root(cx).unwrap();
-        let events = std::rc::Rc::new(std::cell::RefCell::new(Vec::new()));
-        cx.update(|cx| {
-            let events = events.clone();
-            cx.subscribe(&view, move |_, event: &Request, _| {
-                events.borrow_mut().push(match event {
+        let (view, cx) = cx.add_window_view(SecurityView::new);
+        let events = cx.update(|_, cx| {
+            crate::surface::heard(&view, cx, |event| {
+                Some(match event {
                     Request::MfaSecret => "secret".to_owned(),
                     Request::SetMfa { activate, code } => format!("{activate} {code}"),
                     _ => "other".to_owned(),
-                });
+                })
             })
-            .detach();
         });
-        let mut cx = gpui_kit::VisualTestContext::from_window(window.into(), cx);
         cx.update(|window, cx| {
             view.update(cx, |view, cx| {
                 view.open(true, Some((false, false)), false, window, cx);
@@ -1324,31 +1296,25 @@ mod tests {
     #[gpui_kit::test]
     fn access_tokens_create_once_and_delete_on_confirm(cx: &mut gpui_kit::TestAppContext) {
         cx.update(crate::init_for_tests);
-        let window = cx.add_window(SecurityView::new);
-        let view = window.root(cx).unwrap();
-        let events = std::rc::Rc::new(std::cell::RefCell::new(Vec::new()));
-        cx.update(|cx| {
-            let events = events.clone();
-            cx.subscribe(&view, move |_, event: &Request, _| {
-                events.borrow_mut().push(match event {
+        let (view, cx) = cx.add_window_view(SecurityView::new);
+        let events = cx.update(|_, cx| {
+            crate::surface::heard(&view, cx, |event| {
+                Some(match event {
                     Request::CreateAccessToken { description } => format!("create {description}"),
                     Request::SetAccessTokenActive { token_id, active } => {
                         format!("active {token_id} {active}")
                     }
                     Request::RevokeAccessToken { token_id } => format!("delete {token_id}"),
                     _ => "other".to_owned(),
-                });
+                })
             })
-            .detach();
         });
         let token = |id: &str, token: &str| AccessToken {
             id: id.into(),
             token: token.into(),
             description: "deploy bot".into(),
             is_active: true,
-            ..AccessToken::default()
         };
-        let mut cx = gpui_kit::VisualTestContext::from_window(window.into(), cx);
         cx.update(|window, cx| {
             view.update(cx, |view, cx| {
                 view.open(true, None, true, window, cx);
@@ -1376,6 +1342,18 @@ mod tests {
                 let tokens = view.tokens.as_ref().unwrap();
                 assert_eq!(tokens.created.as_ref().unwrap().token, "secret");
                 assert!(!tokens.creating);
+                // Only the new one came with it: the others stay listed.
+                view.set_tokens(
+                    Ok(crate::live::AccessTokens {
+                        created: Some(Arc::new(token("t2", "secret"))),
+                        tokens: Arc::from([token("t2", "")]),
+                    }),
+                    window,
+                    cx,
+                );
+                let list = view.tokens.as_ref().unwrap().list.as_ref().unwrap();
+                let ids: Vec<_> = list.iter().map(|token| token.id.as_str()).collect();
+                assert_eq!(ids, ["t2", "t1"]);
                 view.token_action(
                     Request::SetAccessTokenActive {
                         token_id: "t1".into(),

@@ -6,11 +6,20 @@ Three workflows, one required check, no merge queue and no CI labels.
 | --- | --- | --- | --- |
 | `check.yml` | every pull request | Linux fmt, clippy and the plain-Rust checks; macOS clippy, the app icon and the workspace tests; cargo-deny; a release-train PR's plan | yes: `check` is the required check |
 | `after-merge.yml` | every push to master that touches more than `site/`, `docs/` and Markdown | `check` again on the merged commit, now with the Linux workspace tests; the web build; the live tests against Mattermost 12.0 | no: a failure opens or comments on "Master is failing" |
-| `nightly.yml` | 02:23 UTC and by hand | Linux and macOS workspace tests, the macOS release build and dev bundle, the universal bundle, the Linux packages, Windows (clippy, tests, release build, tray test, installer and its smoke test), live tests on every supported Mattermost, cargo-deny | no: a failure opens or comments on "Nightly is failing" |
+| `nightly.yml` | 02:23 UTC and by hand | Linux and macOS workspace tests, the macOS release build and dev bundle, the universal bundle, the Linux packages, Windows (clippy, tests, installer and its smoke test), live tests on every supported Mattermost, cargo-deny, and `check` as a fork's pull request runs it | no: a failure opens or comments on "Nightly is failing" |
+| `security.yml` | 04:41 UTC and by hand | known security flaws in everything Matty, gpuicn and gpui-icons depend on, also Go, Dart and npm packages | no: it keeps the issue "Known security flaws in dependencies" and comments there when a flaw is new or its fix came out |
 
 `mobile.yml` runs beside them on GitHub's machines when a pull request
-touches the phone app or its bridge ([mobile.md](mobile.md)). It is not
-required, so it does not block a merge.
+touches the phone app or its bridge ([mobile.md](mobile.md)), and
+`server-plugin.yml` when it touches the server's plugin
+([notifications.md](notifications.md)). They are not required, so they do not
+block a merge.
+
+After a merge `mobile.yml` builds the Android app on Linux and the iPhone app for the
+simulator on one of GitHub's Macs. Those are often short: when none is free in
+about 15 minutes, GitHub cancels `build (iphone)`. That says nothing about the
+change; run the job again. It does not move to our own Mac, which the required
+check needs.
 
 ## From pull request to master
 
@@ -48,11 +57,14 @@ and Linux on the OVH box (`KARYA_LINUX_RUNNER`). They keep `target/` warm
 between jobs, and `check.yml` and the nightly tests build incrementally
 there (`CARGO_INCREMENTAL`). Pull requests from forks run every job on GitHub's machines,
 so outside code never runs on ours; GitHub still asks a maintainer to
-approve their runs ([review-events.md](review-events.md)).
+approve their runs ([review-events.md](review-events.md)). Those runs start
+from a build cache (`.github/actions/build-cache`). GitHub lets a pull
+request read only caches saved on master, and master runs on our machines, so
+the nightly `fork-check` job runs `check.yml` on GitHub's machines to save it.
 
-cargo-deny, the live Mattermost tests, the Windows tray test and the
-installer smoke test always run on GitHub's machines. Windows nightly builds
-use the organization Windows runner when `MATTY_WINDOWS_RUNNER` is set.
+cargo-deny, the live Mattermost tests and the nightly Windows jobs always run
+on GitHub's machines. Release dry runs build Windows on the organization
+Windows runner when `MATTY_WINDOWS_RUNNER` is set.
 
 ## Why it is shaped like this
 
@@ -67,10 +79,10 @@ everyone's wait.
 
 ## Not in CI
 
-The iPhone simulator build (#1153) runs on no workflow. Check it by hand on
-a Mac with Xcode when a change touches iOS code or bumps GPUI, GPUI Kit or
-gpuicn: `scripts/ios-sim` builds it, `scripts/ios-sim --run` opens it in a
-simulator.
+The GPUI app's iPhone simulator build (#1153) runs on no workflow. Check it
+by hand on a Mac with Xcode when a change touches iOS code or bumps GPUI,
+GPUI Kit or gpuicn: `scripts/ios-sim` builds it, `scripts/ios-sim --run` opens
+it in a simulator.
 
-The Flutter app's iPhone and Android builds run on no workflow either:
-`scripts/mobile run` on a Mac covers both.
+The phone app is built but never opened in a simulator or emulator, and never
+built for release or signed.

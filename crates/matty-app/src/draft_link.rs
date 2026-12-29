@@ -143,7 +143,12 @@ pub fn bare_link(text: &str, link: &str) -> Option<std::ops::Range<usize>> {
         let in_code = matty_markdown::Fences::open_at_end(lines)
             || line.replace("```", "").matches('`').count() % 2 == 1;
         let wrapped = before.ends_with('(') || before.ends_with('<') || before.ends_with('[');
-        if !in_code && !wrapped {
+        // A longer link that starts the same is another link.
+        let whole = text[end..]
+            .chars()
+            .take_while(|c| !c.is_whitespace())
+            .all(|c| crate::embeds::AFTER_LINK.contains(&c));
+        if !in_code && !wrapped && whole {
             return Some(start..end);
         }
     }
@@ -177,6 +182,12 @@ mod tests {
             None,
             "a ``` line inside a long fence closes nothing"
         );
+        assert_eq!(
+            bare_link("[Repo](https://github.com/a) https://github.com/a/b", url),
+            None,
+            "a longer link is another one"
+        );
+        assert_eq!(bare_link("see https://github.com/a.", url), Some(4..24));
         assert_eq!(
             bare_link("[Repo](https://github.com/a) and https://github.com/a", url),
             Some(33..53)

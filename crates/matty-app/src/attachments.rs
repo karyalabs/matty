@@ -12,7 +12,11 @@ use gpui_kit::{
     InteractiveElement as _, IntoElement as _, ParentElement as _, SharedString,
     StatefulInteractiveElement as _, Styled as _, Window, div,
 };
+use matty_model::attachments::{Refusal, admit};
 
+pub use matty_model::attachments::{DEFAULT_MAX_FILE_SIZE, MAX_FILE_COUNT, format_size};
+
+use crate::decoded_images::{self, Fit};
 use crate::style::{self, TypeStyleExt as _, col, glyph, id, muted_icon};
 use crate::t;
 pub use crate::ui::attachment::AttachmentStatus;
@@ -27,8 +31,10 @@ use crate::ui::{
 /// Pasted at 2026-12-2 09-05.png". The time keeps two pastes in one message
 /// apart.
 pub fn pasted_image_name(format: ImageFormat, now: &jiff::Zoned) -> SharedString {
-    let mime = format.mime_type();
-    let extension = mime.rsplit('/').next().unwrap_or(mime);
+    let extension = match format {
+        ImageFormat::Jpeg => "jpeg",
+        format => format.extension(),
+    };
     let when = format!(
         "{}-{}-{} {:02}-{:02}",
         now.year(),
@@ -53,12 +59,55 @@ pub enum UploadSource {
 }
 
 impl UploadSource {
-    /// The bytes to upload: read from disk for a path, else already here.
+    /// The bytes, for a small picture such as an emoji or a profile's: read
+    /// from disk for a path, else already here.
     pub fn read(self) -> std::io::Result<Vec<u8>> {
         match self {
             Self::Path(path) => std::fs::read(path),
             Self::Image(image) => Ok(image.bytes.clone()),
             Self::Picked(file) => Ok(file.bytes.clone()),
+        }
+    }
+
+    /// Whether this is a pasted picture that isn't compressed, as Windows
+    /// hands over a screenshot: 33 MB for a 4K screen.
+    fn is_bitmap(&self) -> bool {
+        matches!(self, Self::Image(image) if image.format == ImageFormat::Bmp)
+    }
+
+    /// The source to upload, with its name: a pasted bitmap becomes the PNG
+    /// it was named as, often a tenth of the size or less. Slow for a large
+    /// one, so off the UI thread. A bitmap that can't be read goes as it is.
+    pub fn compressed(self, name: String) -> (Self, String) {
+        if !self.is_bitmap() {
+            return (self, name);
+        }
+        let Self::Image(image) = &self else {
+            return (self, name);
+        };
+        match bitmap_to_png(&image.bytes) {
+            Ok(bytes) => {
+                let png = Image::from_bytes(ImageFormat::Png, bytes);
+                (Self::Image(Arc::new(png)), name)
+            }
+            Err(error) => {
+                tracing::warn!(%error, "could not compress a pasted picture");
+                let name = match name.strip_suffix(".png") {
+                    Some(stem) => format!("{stem}.bmp"),
+                    None => name,
+                };
+                (self, name)
+            }
+        }
+    }
+
+    /// What a message's upload sends: sync reads a file from disk as it goes.
+    pub fn contents(self) -> matty_api::Contents {
+        use matty_api::Contents;
+        match self {
+            Self::Path(path) => Contents::Path(path),
+            Self::Image(image) => Contents::Bytes(image.bytes.clone()),
+            Self::Picked(file) => Contents::Bytes(file.bytes.clone()),
         }
     }
 
@@ -98,6 +147,22 @@ impl UploadSource {
     }
 }
 
+/// `bitmap` as a PNG.
+fn bitmap_to_png(bitmap: &[u8]) -> image::ImageResult<Vec<u8>> {
+    use image::{DynamicImage, ImageFormat};
+    let mut picture = image::load_from_memory_with_format(bitmap, ImageFormat::Bmp)?;
+    // Some apps leave the fourth byte of each pixel at zero, which would
+    // make the whole picture see-through.
+    if let DynamicImage::ImageRgba8(pixels) = &picture
+        && pixels.pixels().all(|pixel| pixel[3] == 0)
+    {
+        picture = picture.into_rgb8().into();
+    }
+    let mut bytes = std::io::Cursor::new(Vec::new());
+    picture.write_to(&mut bytes, ImageFormat::Png)?;
+    Ok(bytes.into_inner())
+}
+
 /// The pickers that hand files over themselves: the browser's, and the
 /// system's on iOS, where GPUI has none.
 #[cfg(any(target_family = "wasm", target_os = "ios"))]
@@ -134,11 +199,34 @@ pub fn choose_files(
             multiple,
             prompt,
         });
+        let picked = dialog_answer(receiver, crate::main_window::say_error, cx);
         async move {
-            match receiver.await {
-                Ok(Ok(Some(paths))) => paths.into_iter().map(UploadSource::Path).collect(),
-                _ => Vec::new(),
+            let paths = picked.await.unwrap_or_default();
+            paths.into_iter().map(UploadSource::Path).collect()
+        }
+    }
+}
+
+/// What the system's file dialog answered: `None` when the user cancelled
+/// it, and when it could not open, which `say` then tells them.
+pub(crate) fn dialog_answer<T: 'static, E: std::fmt::Display, C, F>(
+    answer: F,
+    say: fn(SharedString, &mut App),
+    cx: &App,
+) -> impl Future<Output = Option<T>> + use<T, E, C, F>
+where
+    F: Future<Output = Result<Result<Option<T>, E>, C>> + 'static,
+{
+    let cx = cx.to_async();
+    async move {
+        match answer.await {
+            Ok(Ok(picked)) => picked,
+            Ok(Err(error)) => {
+                tracing::warn!(%error, "could not open the file dialog");
+                cx.update(|cx| say(t!("attachments-no-dialog"), cx));
+                None
             }
+            Err(_) => None,
         }
     }
 }
@@ -191,6 +279,7 @@ impl Upload {
             .unwrap_or_else(|| t!("attachments-file").to_string())
             .into();
         let size = std::fs::metadata(&path).map(|meta| meta.len()).unwrap_or(0);
+        decoded_images::file_attached(&path);
         Self {
             id: id.into(),
             name,
@@ -204,9 +293,14 @@ impl Upload {
     /// An upload for a pasted image.
     pub fn from_image(id: impl Into<SharedString>, image: Arc<Image>) -> Self {
         let size = image.bytes.len() as u64;
+        // A bitmap goes up as a PNG: `UploadSource::compressed`.
+        let format = match image.format {
+            ImageFormat::Bmp => ImageFormat::Png,
+            format => format,
+        };
         Self {
             id: id.into(),
-            name: pasted_image_name(image.format, &crate::clock::now()),
+            name: pasted_image_name(format, &crate::clock::now()),
             size,
             source: UploadSource::Image(image),
             status: AttachmentStatus::Uploading(0.),
@@ -224,7 +318,7 @@ impl Upload {
     }
 
     /// An upload for a file the browser handed over.
-    pub fn from_picked(id: impl Into<SharedString>, file: Arc<PickedFile>) -> Self {
+    fn from_picked(id: impl Into<SharedString>, file: Arc<PickedFile>) -> Self {
         Self {
             id: id.into(),
             name: file.name.clone(),
@@ -251,7 +345,7 @@ impl Upload {
 
     /// The image to show as a thumbnail, when the file is one.
     pub fn image(&self) -> Option<ImageSource> {
-        thumbnail(&self.name, &self.source)
+        picture(&self.name, &self.source, Fit::Chip)
     }
 
     /// The file for the lightbox: the whole picture for an image, and a
@@ -264,12 +358,7 @@ impl Upload {
 
     /// The whole picture when the image source is available locally.
     fn lightbox_picture(&self) -> Option<LightboxImage> {
-        use crate::decoded_images::{Fit, source};
-        let full = match &self.source {
-            UploadSource::Image(image) => source(image, Fit::Full),
-            UploadSource::Picked(file) => source(file.image.as_ref()?, Fit::Full),
-            UploadSource::Path(_) => self.image()?,
-        };
+        let full = picture(&self.name, &self.source, Fit::Full)?;
         Some(LightboxImage::new(full, self.name.clone()))
     }
 
@@ -330,6 +419,10 @@ impl Upload {
         } else {
             kind(&self.name)
         };
+        // What a bitmap weighs here says nothing about what goes up.
+        if self.source.is_bitmap() {
+            return kind.into();
+        }
         format!("{kind} · {}", format_size(self.size)).into()
     }
 
@@ -368,8 +461,8 @@ impl Upload {
 }
 
 /// Opens the file picker (the browser's on the web) and hands what was
-/// picked to `then` on `V`.
-pub fn pick_files<V: 'static>(
+/// picked to `then` on `V`. Says so when the system has none to show.
+pub(crate) fn pick_files<V: crate::surface::PostHost>(
     window: &mut Window,
     cx: &mut gpui_kit::Context<V>,
     then: fn(&mut V, Vec<UploadSource>, &mut gpui_kit::Context<V>),
@@ -392,8 +485,9 @@ pub fn pick_files<V: 'static>(
             multiple: true,
             prompt: None,
         });
+        let picked = dialog_answer(receiver, crate::main_window::say_error, cx);
         cx.spawn_in(window, async move |this, cx| {
-            if let Ok(Ok(Some(paths))) = receiver.await {
+            if let Some(paths) = picked.await {
                 let files = paths.into_iter().map(UploadSource::Path).collect();
                 this.update(cx, |this, cx| then(this, files, cx)).ok();
             }
@@ -401,12 +495,6 @@ pub fn pick_files<V: 'static>(
         .detach();
     }
 }
-
-/// Mattermost's limit on files per post.
-pub const MAX_FILE_COUNT: usize = 10;
-
-/// Mattermost's default `MaxFileSize` (100 MB), until the server says.
-pub const DEFAULT_MAX_FILE_SIZE: u64 = 104_857_600;
 
 /// What pressing Send does with the tray as it is.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
@@ -425,7 +513,6 @@ pub enum SendGate {
 pub struct UploadTray {
     prefix: &'static str,
     uploads: Vec<Upload>,
-    seq: usize,
     max_file_size: u64,
     notice: Option<SharedString>,
     queued: bool,
@@ -437,7 +524,6 @@ impl UploadTray {
         Self {
             prefix,
             uploads: Vec::new(),
-            seq: 0,
             max_file_size: DEFAULT_MAX_FILE_SIZE,
             notice: None,
             queued: false,
@@ -526,39 +612,40 @@ impl UploadTray {
     pub fn add(&mut self, sources: impl IntoIterator<Item = UploadSource>) -> Vec<Upload> {
         let files = sources
             .into_iter()
-            .map(|source| match source {
-                UploadSource::Path(path) => Upload::from_path("", path),
-                UploadSource::Image(image) => Upload::from_image("", image),
-                UploadSource::Picked(file) => Upload::from_picked("", file),
-            })
+            .map(|source| Upload::from_source("", source))
             .collect();
         self.admit(files)
     }
 
     /// [`Self::add`] for files whose name and size are known; each
-    /// accepted one gets the tray's next id.
+    /// accepted one gets an id of its own.
     pub fn admit(&mut self, files: Vec<Upload>) -> Vec<Upload> {
         let mut too_big: Vec<&Upload> = Vec::new();
         let mut too_many: Vec<&Upload> = Vec::new();
         // Empty files still go, as in the webapp, with a word about them.
         let mut empty: Vec<&Upload> = Vec::new();
         let mut accepted = Vec::new();
-        for file in &files {
-            if file.size > self.max_file_size {
-                too_big.push(file);
-            } else if self.uploads.len() >= MAX_FILE_COUNT {
-                too_many.push(file);
-            } else {
-                if file.size == 0 {
-                    empty.push(file);
+        // A bitmap's size as a PNG isn't known yet, and is far smaller.
+        let sizes = files.iter().map(|file| match file.source.is_bitmap() {
+            true => file.size.min(self.max_file_size),
+            false => file.size,
+        });
+        let verdicts = admit(sizes, self.uploads.len(), self.max_file_size);
+        for (file, verdict) in files.iter().zip(verdicts) {
+            match verdict {
+                Err(Refusal::TooBig) => too_big.push(file),
+                Err(Refusal::TooMany) => too_many.push(file),
+                Ok(()) => {
+                    if file.size == 0 {
+                        empty.push(file);
+                    }
+                    let mut upload = file.clone();
+                    upload.id = self.next_id();
+                    upload.status = AttachmentStatus::Uploading(0.);
+                    upload.queued = false;
+                    self.uploads.push(upload.clone());
+                    accepted.push(upload);
                 }
-                self.seq += 1;
-                let mut upload = file.clone();
-                upload.id = format!("{}-{}", self.prefix, self.seq).into();
-                upload.status = AttachmentStatus::Uploading(0.);
-                upload.queued = false;
-                self.uploads.push(upload.clone());
-                accepted.push(upload);
             }
         }
         let limit = format_size(self.max_file_size);
@@ -597,6 +684,15 @@ impl UploadTray {
         let notes: Vec<SharedString> = [size, count, empty].into_iter().flatten().collect();
         self.notice = (!notes.is_empty()).then(|| notes.join(" ").into());
         accepted
+    }
+
+    /// An id no other tray gives out: every window's uploads go through
+    /// one sync engine, which knows them by id.
+    fn next_id(&self) -> SharedString {
+        use std::sync::atomic::{AtomicUsize, Ordering};
+        static LAST: AtomicUsize = AtomicUsize::new(0);
+        let number = LAST.fetch_add(1, Ordering::Relaxed) + 1;
+        format!("{}-{number}", self.prefix).into()
     }
 
     /// Records sync's progress for a file. True when a waiting send is
@@ -638,9 +734,9 @@ impl UploadTray {
     /// same file (the server names a file when it is uploaded). Returns it
     /// to upload.
     pub fn rename(&mut self, id: &str, name: SharedString) -> Option<Upload> {
+        let next = self.next_id();
         let upload = self.uploads.iter_mut().find(|upload| upload.id == id)?;
-        self.seq += 1;
-        upload.id = format!("{}-{}", self.prefix, self.seq).into();
+        upload.id = next;
         upload.name = name;
         upload.status = AttachmentStatus::Uploading(0.);
         upload.queued = false;
@@ -719,49 +815,64 @@ impl UploadTray {
         if !self.queued {
             return false;
         }
-        if self
-            .uploads
-            .iter()
-            .any(|upload| upload.status == AttachmentStatus::Failed)
-        {
-            self.queued = false;
+        let gate = self.gate(true);
+        self.queued = gate == SendGate::Wait;
+        if gate == SendGate::Blocked {
             self.notice = Some(t!("attachments-upload-failed"));
-            return false;
         }
-        if self.uploads.iter().all(Upload::is_ready) {
-            self.queued = false;
-            return true;
-        }
-        false
+        gate == SendGate::Now
     }
 }
 
 /// Where a file added while offline is read from when it uploads later
 /// (#194): a picked or dropped file stays where it is, and a pasted image
-/// is written to a folder of its own under the system's temporary folder,
-/// keeping its name, as is a file picked in the browser.
-pub fn keep_for_outbox(id: &str, name: &str, source: &UploadSource) -> std::io::Result<PathBuf> {
-    let bytes = match source {
-        UploadSource::Path(path) => return Ok(path.clone()),
-        UploadSource::Image(image) => &image.bytes,
-        UploadSource::Picked(file) => &file.bytes,
-    };
-    // A browser has no folder to keep it in; std's clock and temporary
-    // folder panic there.
-    if cfg!(target_family = "wasm") {
-        return Err(std::io::ErrorKind::Unsupported.into());
+/// is written to a folder of its own in `dir`, the account's
+/// [`matty_sync::outbox_dir`], under its name, as is a file picked in the
+/// browser. The file uploads under the name it has on disk, so one the user
+/// renamed is copied there too.
+pub fn keep_for_outbox(
+    dir: Option<&Path>,
+    id: &str,
+    name: &str,
+    source: &UploadSource,
+) -> std::io::Result<PathBuf> {
+    if let UploadSource::Path(path) = source
+        && path.file_name().is_some_and(|own| own == name)
+    {
+        return Ok(path.clone());
     }
-    let stamp = web_time::SystemTime::now()
-        .duration_since(web_time::UNIX_EPOCH)
-        .map(|since| since.as_nanos())
-        .unwrap_or_default();
-    let dir = std::env::temp_dir()
-        .join("matty-outbox")
-        .join(format!("{id}-{stamp}"));
+    let (source, name) = source.clone().compressed(name.to_owned());
+    // A browser has no folder to keep it in.
+    let dir = kept_in(dir.ok_or(std::io::ErrorKind::Unsupported)?, id);
     std::fs::create_dir_all(&dir)?;
-    let path = dir.join(name);
-    std::fs::write(&path, bytes)?;
-    Ok(path)
+    let kept = dir.join(name);
+    match source {
+        UploadSource::Path(path) => std::fs::copy(path, &kept).map(drop)?,
+        UploadSource::Image(image) => std::fs::write(&kept, &image.bytes)?,
+        UploadSource::Picked(file) => std::fs::write(&kept, &file.bytes)?,
+    }
+    Ok(kept)
+}
+
+/// Deletes the copy [`keep_for_outbox`] made of the tray file `id`, if any:
+/// the file left the tray, or uploads from where it came from.
+pub fn drop_kept(dir: Option<&Path>, id: &str) {
+    if let Some(dir) = dir {
+        // Most files have no copy.
+        std::fs::remove_dir_all(kept_in(dir, id)).ok();
+    }
+}
+
+/// The folder in `dir` for the tray file `id`. Tray ids start again with
+/// each run, so the run is part of its name.
+fn kept_in(dir: &Path, id: &str) -> PathBuf {
+    static RUN: std::sync::LazyLock<u128> = std::sync::LazyLock::new(|| {
+        web_time::SystemTime::now()
+            .duration_since(web_time::UNIX_EPOCH)
+            .map(|since| since.as_nanos())
+            .unwrap_or_default()
+    });
+    dir.join(format!("{id}-{}", *RUN))
 }
 
 /// A file on a posted message (PLAN §4.6 Files).
@@ -815,7 +926,7 @@ impl PostFile {
     pub fn image(&self) -> Option<ImageSource> {
         self.preview
             .as_ref()
-            .and_then(|source| thumbnail(&self.name, source))
+            .and_then(|source| picture(&self.name, source, Fit::Tile))
     }
 
     /// How the file shows under its post: an image thumbnail, an image
@@ -824,7 +935,7 @@ impl PostFile {
         // Bytes that came but would not decode show as missing too, once
         // there is nothing else to try.
         if let Some(UploadSource::Image(image)) = &self.preview {
-            use crate::decoded_images::{Decoded, Fit, decoded};
+            use crate::decoded_images::{Decoded, decoded};
             match decoded(image, Fit::Tile) {
                 Decoded::Fine => {}
                 Decoded::FallingBack if !self.missing => {}
@@ -1058,32 +1169,23 @@ pub fn listed_file(
 }
 
 type ImageHandler = dyn Fn(usize, &mut Window, &mut App);
-type FileHandler = dyn Fn(SharedString, &mut Window, &mut App);
-
-/// A post's files under its text: image thumbnails first, then cards.
-/// `on_image` gets the index among the images, for a lightbox; `on_file`
-/// gets a card's file id, to open or download it.
-pub fn post_files(
-    prefix: &str,
-    files: &[PostFile],
-    on_image: impl Fn(usize, &mut Window, &mut App) + 'static,
-    on_file: impl Fn(SharedString, &mut Window, &mut App) + 'static,
-    cx: &App,
-) -> gpui_kit::Div {
-    post_files_with_menu(prefix, files, on_image, on_file, None, cx)
-}
+pub(crate) type FileHandler = dyn Fn(SharedString, &mut Window, &mut App);
 
 /// What a right-click on one of a post's files does: the file's id and
 /// where the pointer was.
 pub type FileMenu = dyn Fn(SharedString, gpui_kit::Point<gpui_kit::Pixels>, &mut Window, &mut App);
 
-/// [`post_files`] with `on_menu` for a right-click on a file or image.
-pub fn post_files_with_menu(
+/// A post's files under its text: image thumbnails first, then cards.
+/// `on_image` gets the index among the images, for a lightbox; `on_file`
+/// gets a card's file id, to open or download it; `on_menu` is for a
+/// right-click on either.
+pub fn post_files(
     prefix: &str,
     files: &[PostFile],
     on_image: impl Fn(usize, &mut Window, &mut App) + 'static,
     on_file: impl Fn(SharedString, &mut Window, &mut App) + 'static,
     on_menu: Option<Rc<FileMenu>>,
+    on_download: Option<Rc<FileHandler>>,
     cx: &App,
 ) -> gpui_kit::Div {
     let with_menu = |attachment: Attachment, file_id: &SharedString| match &on_menu {
@@ -1141,15 +1243,26 @@ pub fn post_files_with_menu(
             shown @ (Shown::Card | Shown::Missing) => {
                 let file_id = file.id.clone();
                 let open = on_file.clone();
-                cards.push(with_menu(
-                    file_card(id, file, matches!(shown, Shown::Missing), cx).on_click(
-                        move |_, window, cx| {
-                            cx.stop_propagation();
-                            open(file_id.clone(), window, cx)
-                        },
-                    ),
-                    &file.id,
-                ));
+                let mut card = file_card(id, file, matches!(shown, Shown::Missing), cx).on_click(
+                    move |_, window, cx| {
+                        cx.stop_propagation();
+                        open(file_id.clone(), window, cx)
+                    },
+                );
+                // A card whose click previews the file (a PDF in the
+                // viewer) keeps Download a click away.
+                if let Some(download) = on_download
+                    .clone()
+                    .filter(|_| crate::pdf_viewer::opens(&file.name, file.size))
+                {
+                    let file_id = file.id.clone();
+                    card = card.action(
+                        LucideIcon::Download,
+                        t!("chan-download"),
+                        move |_, window, cx| download(file_id.clone(), window, cx),
+                    );
+                }
+                cards.push(with_menu(card, &file.id));
             }
         }
     }
@@ -1175,7 +1288,12 @@ pub fn post_files_with_menu(
                 }
             })
         }))
-        .children((!cards.is_empty()).then(|| attachment_group(id!("{prefix}.cards"), cards, cx)))
+        .children((!cards.is_empty()).then(|| {
+            // Cards that don't fit beside each other go on the next line.
+            attachment_group(id!("{prefix}.cards"), cards, cx)
+                .flex_wrap()
+                .restrict_scroll_to_axis()
+        }))
 }
 
 /// Whether a scroll goes mostly sideways, as a swipe along an image strip.
@@ -1317,7 +1435,7 @@ pub fn sharpen_lightbox(lightbox: &Entity<LightboxState>, window: &Window, cx: &
         f32::from(drawn.width) * scale,
         f32::from(drawn.height) * scale,
     );
-    crate::decoded_images::draw_at(&image.source, width.max(height));
+    decoded_images::draw_at(&image.source, width.max(height));
     outgrows_preview(image.size.map(|size| f32::from(size.width)), width)
 }
 
@@ -1329,24 +1447,27 @@ fn outgrows_preview(natural: Option<f32>, drawn: f32) -> bool {
 
 /// Whether `MATTY_PREVIEW=drop` asks for the drop overlay, for screenshots.
 pub fn preview_drop() -> bool {
-    std::env::var("MATTY_PREVIEW").is_ok_and(|value| value == "drop")
+    crate::preview::preview_is("drop")
 }
 
-fn thumbnail(name: &str, source: &UploadSource) -> Option<ImageSource> {
+/// The picture in `source` for drawing at `fit`, when it is one.
+fn picture(name: &str, source: &UploadSource, fit: Fit) -> Option<ImageSource> {
     match source {
-        UploadSource::Image(image) => Some(crate::decoded_images::source(
-            image,
-            crate::decoded_images::Fit::Tile,
-        )),
+        UploadSource::Image(image) => Some(decoded_images::source(image, fit)),
         // A draft's file restored from the server has no path here.
         UploadSource::Path(path) if is_image(name) && !path.as_os_str().is_empty() => {
-            Some(ImageSource::from(path.clone()))
+            // SVGs are drawn by GPUI's renderer at their own size.
+            Some(if extension(name) == "svg" {
+                ImageSource::from(path.clone())
+            } else {
+                decoded_images::file_source(path, fit)
+            })
         }
         UploadSource::Path(_) => None,
         UploadSource::Picked(file) => file
             .image
             .as_ref()
-            .map(|image| crate::decoded_images::source(image, crate::decoded_images::Fit::Tile)),
+            .map(|image| decoded_images::source(image, fit)),
     }
 }
 
@@ -1354,18 +1475,10 @@ fn thumbnail(name: &str, source: &UploadSource) -> Option<ImageSource> {
 /// or an archive: its type's icon on a card. The lightbox takes pictures
 /// only, so the card is one.
 fn icon_card(icon: LucideIcon, name: SharedString, theme: &UiTheme) -> LightboxImage {
+    use crate::style::palette::css_hex as hex;
     const WIDTH: u32 = 480;
     const HEIGHT: u32 = 320;
     const ICON: u32 = 96;
-    let hex = |color: gpui_kit::Rgba| {
-        let byte = |part: f32| (part * 255.).round() as u8;
-        format!(
-            "#{:02x}{:02x}{:02x}",
-            byte(color.r),
-            byte(color.g),
-            byte(color.b)
-        )
-    };
     let svg = format!(
         r#"<svg xmlns="http://www.w3.org/2000/svg" width="{WIDTH}" height="{HEIGHT}"><rect width="{WIDTH}" height="{HEIGHT}" rx="12" fill="{}"/><g color="{}" transform="translate({} {}) scale({})">{}</g></svg>"#, // i18n-ignore: markup
         hex(theme.colors.card),
@@ -1436,37 +1549,12 @@ pub fn icon_for(name: &str) -> LucideIcon {
     }
 }
 
-/// Bytes as "312 B", "2.4 KB", "2.4 MB" or "1.2 GB"; one decimal under ten.
-pub fn format_size(bytes: u64) -> String {
-    const UNITS: [&str; 4] = ["KB", "MB", "GB", "TB"];
-    if bytes < 1024 {
-        return format!("{bytes} B");
-    }
-    let mut value = bytes as f64 / 1024.;
-    let mut unit = UNITS[0];
-    for next in &UNITS[1..] {
-        if value < 1024. {
-            break;
-        }
-        value /= 1024.;
-        unit = next;
-    }
-    if value < 10. {
-        format!("{value:.1} {unit}")
-    } else {
-        format!("{} {unit}", value.round())
-    }
-}
-
 #[cfg(test)]
 mod tests {
     use super::*;
 
-    /// #194: a file queued offline counts as ready, so Send goes now and
-    /// a waiting send is due; once it uploads it is no longer queued.
     #[test]
     fn only_a_picture_drawn_past_its_preview_needs_the_file() {
-        use super::outgrows_preview;
         assert!(outgrows_preview(Some(4000.), 2400.));
         assert!(!outgrows_preview(Some(4000.), 1900.));
         // The preview is the whole picture.
@@ -1503,6 +1591,122 @@ mod tests {
         assert!(!tray.renamable("kq3x9file"));
     }
 
+    #[gpui_kit::test]
+    fn only_a_file_dialog_that_did_not_open_says_so(cx: &mut gpui_kit::TestAppContext) {
+        #[derive(Default)]
+        struct Said(Option<SharedString>);
+        impl gpui_kit::Global for Said {}
+        let answer = |answer: Result<Option<u8>, &'static str>| {
+            cx.update(|cx| {
+                cx.set_global(Said::default());
+                let say = |text, cx: &mut App| cx.set_global(Said(Some(text)));
+                let answer = dialog_answer(async move { Ok::<_, ()>(answer) }, say, cx);
+                cx.spawn(async move |_| answer.await).detach();
+            });
+            cx.run_until_parked();
+            cx.update(|cx| cx.global::<Said>().0.clone())
+        };
+        assert_eq!(answer(Ok(Some(1))), None);
+        assert_eq!(answer(Ok(None)), None);
+        assert_eq!(answer(Err("no portal")), Some(t!("attachments-no-dialog")));
+    }
+
+    /// A large plain picture as Windows puts a screenshot on the clipboard.
+    fn bitmap(color: image::Rgb<u8>) -> Arc<Image> {
+        let mut bytes = std::io::Cursor::new(Vec::new());
+        image::RgbImage::from_pixel(640, 360, color)
+            .write_to(&mut bytes, image::ImageFormat::Bmp)
+            .unwrap();
+        Arc::new(Image::from_bytes(ImageFormat::Bmp, bytes.into_inner()))
+    }
+
+    #[test]
+    fn a_pasted_bitmap_goes_up_as_a_png() {
+        let color = image::Rgb([9, 90, 200]);
+        let pasted = bitmap(color);
+        let mut tray = UploadTray::new("tray");
+        // Smaller than the bitmap, not than what is sent.
+        tray.set_max_file_size(100_000);
+        let upload = tray.add([UploadSource::Image(pasted.clone())]).remove(0);
+        assert!(upload.name.ends_with(".png"), "{}", upload.name);
+        assert_eq!(upload.meta(), "PNG");
+
+        let (sent, name) = upload.source.compressed(upload.name.to_string());
+        assert_eq!(name, upload.name);
+        let sent = sent.read().unwrap();
+        assert!(sent.len() * 20 < pasted.bytes.len(), "{}", sent.len());
+        let sent = image::load_from_memory_with_format(&sent, image::ImageFormat::Png).unwrap();
+        let same = image::RgbImage::from_pixel(640, 360, color);
+        assert_eq!(sent.into_rgb8(), same);
+
+        // Another picture keeps its bytes and its name.
+        let photo = UploadSource::Image(png(b"png"));
+        let kept = photo.clone().compressed("a.png".into());
+        assert_eq!(kept, (photo, "a.png".into()));
+    }
+
+    #[test]
+    fn a_bitmap_without_opacity_is_not_see_through() {
+        // 2 × 1 pixels of blue, green, red and an unused byte, described by
+        // a header that calls that byte opacity.
+        let pixels = [[1, 2, 3, 0], [4, 5, 6, 0]].concat();
+        let mut bytes = b"BM".to_vec();
+        for field in [130_u32, 0, 122, 108, 2, 1] {
+            bytes.extend(field.to_le_bytes());
+        }
+        bytes.extend([1, 0, 32, 0]);
+        for field in [3_u32, 8, 0, 0, 0, 0] {
+            bytes.extend(field.to_le_bytes());
+        }
+        for mask in [0xFF_0000_u32, 0xFF00, 0xFF, 0xFF00_0000] {
+            bytes.extend(mask.to_le_bytes());
+        }
+        bytes.resize(122, 0);
+        bytes.extend(pixels);
+        let sent = bitmap_to_png(&bytes).unwrap();
+        let sent = image::load_from_memory(&sent).unwrap().into_rgba8();
+        assert_eq!(sent.into_raw(), [3, 2, 1, 255, 6, 5, 4, 255]);
+    }
+
+    #[test]
+    fn a_bitmap_that_cannot_be_read_goes_as_it_is() {
+        let broken = UploadSource::Image(Arc::new(Image::from_bytes(
+            ImageFormat::Bmp,
+            b"BM, but nothing else".to_vec(),
+        )));
+        let sent = broken.clone().compressed("shot.png".into());
+        assert_eq!(sent, (broken, "shot.bmp".into()));
+    }
+
+    #[test]
+    fn a_file_kept_offline_has_the_name_it_shows() {
+        let home = tempfile::tempdir().unwrap();
+        let outbox = home.path().join("outbox");
+        let file = home.path().join("notes.txt");
+        std::fs::write(&file, b"notes").unwrap();
+        let picked = UploadSource::Path(file.clone());
+        let keep = |id: &str, name: &str, source: &UploadSource| {
+            keep_for_outbox(Some(&outbox), id, name, source).unwrap()
+        };
+        assert_eq!(keep("tray-1", "notes.txt", &picked), file);
+        let renamed = keep("tray-2", "plan.txt", &picked);
+        assert_eq!(renamed.file_name().unwrap(), "plan.txt");
+        assert_eq!(std::fs::read(&renamed).unwrap(), b"notes");
+        let pasted = keep("tray-3", "shot.png", &UploadSource::Image(png(b"png")));
+        assert!(pasted.starts_with(&outbox));
+        let bitmap = UploadSource::Image(bitmap(image::Rgb([9, 90, 200])));
+        let kept = keep("tray-4", "shot.png", &bitmap);
+        assert_eq!(kept.file_name().unwrap(), "shot.png");
+        assert!(std::fs::read(&kept).unwrap().starts_with(b"\x89PNG"));
+        assert_eq!(std::fs::read(&pasted).unwrap(), b"png");
+
+        for id in ["tray-1", "tray-2", "tray-3"] {
+            drop_kept(Some(&outbox), id);
+        }
+        assert!(!renamed.exists() && !pasted.exists());
+        assert!(file.exists(), "the user's own file stays");
+    }
+
     #[test]
     fn a_file_moves_one_place_at_a_time() {
         let mut tray = UploadTray::new("t");
@@ -1518,29 +1722,30 @@ mod tests {
         assert_eq!(names(&tray), ["c.png", "a.png", "b.png"]);
     }
 
-    type Seen = std::rc::Rc<std::cell::Cell<Option<gpui_kit::Bounds<gpui_kit::Pixels>>>>;
-
-    /// A post's files in an 800px column, recording their laid-out bounds.
-    struct FilesView {
+    /// A post's files in a 900px column, keeping the cards clicked.
+    #[derive(Default)]
+    struct Cards {
         files: Vec<PostFile>,
-        seen: Seen,
+        opened: Rc<std::cell::RefCell<Vec<SharedString>>>,
     }
 
-    impl gpui_kit::Render for FilesView {
+    impl gpui_kit::Render for Cards {
         fn render(
             &mut self,
             _: &mut Window,
             cx: &mut gpui_kit::Context<Self>,
         ) -> impl gpui_kit::IntoElement {
-            let seen = self.seen.clone();
+            let opened = self.opened.clone();
             div()
-                .w(gpui_kit::px(800.))
-                .on_children_prepainted(move |children, _, _| seen.set(children.first().copied()))
+                .debug_selector(|| "files".into())
+                .w(gpui_kit::px(900.))
                 .child(post_files(
-                    "test",
+                    "cards",
                     &self.files,
                     |_, _, _| {},
-                    |_, _, _| {},
+                    move |file, _, _| opened.borrow_mut().push(file),
+                    None,
+                    None,
                     cx,
                 ))
         }
@@ -1551,15 +1756,14 @@ mod tests {
         files: Vec<PostFile>,
         cx: &mut gpui_kit::TestAppContext,
     ) -> gpui_kit::Size<gpui_kit::Pixels> {
-        let seen = Seen::default();
-        let recorded = seen.clone();
-        let (_, cx) = cx.add_window_view(move |_, _| FilesView {
+        let (_, cx) = cx.add_window_view(move |_, _| Cards {
             files,
-            seen: recorded,
+            ..Default::default()
         });
         cx.update(|window, _| window.refresh());
         cx.run_until_parked();
-        seen.get().expect("the files were laid out").size
+        let files = cx.debug_bounds("files");
+        files.expect("the files were laid out").size
     }
 
     #[gpui_kit::test]
@@ -1607,21 +1811,6 @@ mod tests {
         assert!(matches!(file(None, 0, 0).shown_as(), Shown::Loading));
     }
 
-    struct Cards(Vec<PostFile>);
-
-    impl gpui_kit::Render for Cards {
-        fn render(
-            &mut self,
-            _: &mut Window,
-            cx: &mut gpui_kit::Context<Self>,
-        ) -> impl gpui_kit::IntoElement {
-            div()
-                .debug_selector(|| "files".into())
-                .w(gpui_kit::px(900.))
-                .child(post_files("cards", &self.0, |_, _, _| {}, |_, _, _| {}, cx))
-        }
-    }
-
     /// A file card under a message names a file in full on hover when its
     /// name is cut off, as gpuicn's card does.
     #[gpui_kit::test]
@@ -1631,8 +1820,10 @@ mod tests {
             name: "Quarterly planning notes for the design review, final draft (2).pdf".into(),
             ..notes()
         };
-        let window = cx.add_window(|_, _| Cards(vec![file]));
-        let mut cx = gpui_kit::VisualTestContext::from_window(window.into(), cx);
+        let (_, cx) = cx.add_window_view(|_, _| Cards {
+            files: vec![file],
+            ..Default::default()
+        });
         for _ in 0..2 {
             cx.run_until_parked();
             cx.update(|window, cx| window.draw(cx).clear(cx));
@@ -1683,14 +1874,12 @@ mod tests {
         let photo = png(&bytes);
         let mut tray = UploadTray::new("t");
         tray.add([UploadSource::Image(photo.clone())]);
-        let window = cx.add_window(|_, cx| TrayView {
+        let (view, cx) = cx.add_window_view(|_, cx| TrayView {
             tray,
             lightbox: cx.new(|_| LightboxState::new([])),
             _preview: None,
         });
-        let view = window.root(cx).unwrap();
         let lightbox = view.read_with(cx, |view, _| view.lightbox.clone());
-        let mut cx = gpui_kit::VisualTestContext::from_window(window.into(), cx);
         let draw = |cx: &mut gpui_kit::VisualTestContext| {
             cx.update(|window, cx| {
                 window.refresh();
@@ -1701,20 +1890,20 @@ mod tests {
 
         // The photo is decoded already, so the lightbox draws it while its
         // size is still being read.
-        lightbox.update(&mut cx, |state, cx| {
-            let source = crate::decoded_images::source(&photo, crate::decoded_images::Fit::Full);
+        lightbox.update(cx, |state, cx| {
+            let source = decoded_images::source(&photo, Fit::Full);
             state.set_images([LightboxImage::new(source, "photo.png")], 0, cx);
         });
-        draw(&mut cx);
+        draw(cx);
         cx.run_until_parked();
-        view.update(&mut cx, |view, cx| {
+        view.update(cx, |view, cx| {
             let lightbox = view.lightbox.clone();
             view._preview = Some(view.tray.preview(0, &lightbox, |view| &view.tray, cx));
         });
-        draw(&mut cx);
+        draw(cx);
         let width =
             |state: &LightboxState| f32::from(state.drawn_size(0).expect("the photo").width);
-        let (zoomed, pan) = lightbox.update(&mut cx, |state, cx| {
+        let (zoomed, pan) = lightbox.update(cx, |state, cx| {
             let fitted = width(state);
             state.zoom_in(cx);
             state.zoom_in(cx);
@@ -1727,8 +1916,8 @@ mod tests {
 
         // Now the size lands.
         cx.run_until_parked();
-        draw(&mut cx);
-        lightbox.update(&mut cx, |state, cx| {
+        draw(cx);
+        lightbox.update(cx, |state, cx| {
             assert_eq!(
                 state.current().and_then(|image| image.size),
                 Some(size(px(2000.), px(1500.)))
@@ -1747,15 +1936,6 @@ mod tests {
         assert!(horizontal_swipe(point(px(-12.), px(3.))));
         assert!(!horizontal_swipe(point(px(2.), px(-9.))));
         assert!(!horizontal_swipe(point(px(0.), px(0.))));
-    }
-
-    #[test]
-    fn sizes_read_like_a_finder_window() {
-        assert_eq!(format_size(312), "312 B");
-        assert_eq!(format_size(2_500), "2.4 KB");
-        assert_eq!(format_size(2_516_582), "2.4 MB");
-        assert_eq!(format_size(52_428_800), "50 MB");
-        assert_eq!(format_size(1_288_490_189), "1.2 GB");
     }
 
     #[test]
@@ -1818,37 +1998,15 @@ mod tests {
         );
     }
 
-    struct CardsProbe {
-        opened: Rc<std::cell::RefCell<Vec<SharedString>>>,
-    }
-
-    impl gpui_kit::Render for CardsProbe {
-        fn render(
-            &mut self,
-            _: &mut Window,
-            cx: &mut gpui_kit::Context<Self>,
-        ) -> impl gpui_kit::IntoElement {
-            let opened = self.opened.clone();
-            div().size(gpui_kit::px(400.)).child(post_files(
-                "probe",
-                &[notes()],
-                |_, _, _| {},
-                move |file, _, _| opened.borrow_mut().push(file),
-                cx,
-            ))
-        }
-    }
-
     #[gpui_kit::test]
     fn a_file_card_asks_for_its_file_in_every_download_state(cx: &mut gpui_kit::TestAppContext) {
         use gpui_kit::{Modifiers, point, px};
         cx.update(crate::init_for_tests);
         let opened = Rc::new(std::cell::RefCell::new(Vec::new()));
-        let window = cx.add_window({
-            let opened = opened.clone();
-            move |_, _| CardsProbe { opened }
+        let (_, cx) = cx.add_window_view(|_, _| Cards {
+            files: vec![notes()],
+            opened: opened.clone(),
         });
-        let mut cx = gpui_kit::VisualTestContext::from_window(window.into(), cx);
         let states = [
             None,
             Some(FileDownload::Downloading {
@@ -1873,6 +2031,118 @@ mod tests {
         assert!(opened.borrow().iter().all(|id| id.as_ref() == "f1"));
     }
 
+    /// A PDF card and a zip card, in a view that previews files: what each
+    /// click asked for.
+    struct PreviewingProbe {
+        asked: Rc<std::cell::RefCell<Vec<String>>>,
+    }
+
+    impl gpui_kit::Render for PreviewingProbe {
+        fn render(
+            &mut self,
+            _: &mut Window,
+            cx: &mut gpui_kit::Context<Self>,
+        ) -> impl gpui_kit::IntoElement {
+            let (opened, saved) = (self.asked.clone(), self.asked.clone());
+            let zip = PostFile {
+                id: "f2".into(),
+                name: "assets.zip".into(),
+                ..notes()
+            };
+            div().size(gpui_kit::px(600.)).child(post_files(
+                "probe",
+                &[notes(), zip],
+                |_, _, _| {},
+                move |file, _, _| opened.borrow_mut().push(format!("open {file}")),
+                None,
+                Some(Rc::new(
+                    move |file: SharedString, _: &mut Window, _: &mut App| {
+                        saved.borrow_mut().push(format!("download {file}"))
+                    },
+                )),
+                cx,
+            ))
+        }
+    }
+
+    /// #2087: a PDF card, which opens in the viewer, has a Download button
+    /// of its own: a click on it downloads without opening, a click on the
+    /// rest of the card opens it. A card that just downloads has none.
+    #[gpui_kit::test]
+    fn a_pdf_card_downloads_from_its_button_and_opens_from_the_rest(
+        cx: &mut gpui_kit::TestAppContext,
+    ) {
+        use gpui_kit::{Modifiers, point, px, test::TestQueryExt as _};
+        cx.update(|cx| {
+            crate::ui::theme::init(cx);
+            crate::settings::SettingsStore::init(None, cx);
+        });
+        let asked = Rc::new(std::cell::RefCell::new(Vec::new()));
+        let window = cx.add_window({
+            let asked = asked.clone();
+            move |_, _| PreviewingProbe { asked }
+        });
+        let mut cx = gpui_kit::VisualTestContext::from_window(window.into(), cx);
+        cx.run_until_parked();
+        cx.update(|window, cx| window.draw(cx).clear(cx));
+        let buttons = cx.update(|window, _| window.find_all_by_label("Download").len());
+        assert_eq!(buttons, 1, "only the PDF card has a Download button");
+        let button = cx.update(|window, _| window.find_by_label("Download").bounds());
+        cx.simulate_click(button.center(), Modifiers::none());
+        assert_eq!(*asked.borrow(), ["download f1"], "the viewer doesn't open");
+        cx.simulate_click(point(px(40.), px(20.)), Modifiers::none());
+        assert_eq!(*asked.borrow(), ["download f1", "open f1"]);
+    }
+
+    /// Two PDF cards in a column this wide.
+    struct TwoCards(f32);
+
+    impl gpui_kit::Render for TwoCards {
+        fn render(
+            &mut self,
+            _: &mut Window,
+            cx: &mut gpui_kit::Context<Self>,
+        ) -> impl gpui_kit::IntoElement {
+            let plan = PostFile {
+                id: "f2".into(),
+                ..notes()
+            };
+            let column = div().w(gpui_kit::px(self.0)).child(post_files(
+                "two",
+                &[notes(), plan],
+                |_, _, _| {},
+                |_, _, _| {},
+                None,
+                Some(Rc::new(|_, _: &mut Window, _: &mut App| {})),
+                cx,
+            ));
+            div().flex().items_start().child(column)
+        }
+    }
+
+    #[gpui_kit::test]
+    fn file_cards_stay_inside_a_narrow_column(cx: &mut gpui_kit::TestAppContext) {
+        use gpui_kit::{px, test::TestQueryExt as _};
+        cx.update(crate::init_for_tests);
+        for (width, stacked) in [(600., false), (400., true)] {
+            let (_, cx) = cx.add_window_view(|_, _| TwoCards(width));
+            cx.update(|window, cx| window.draw(cx).clear(cx));
+            // Download is the end of each card.
+            let ends = cx.update(|window, _| window.find_all_by_label("Download"));
+            let ends: Vec<_> = ends.iter().map(|end| end.bounds()).collect();
+            assert_eq!(ends.len(), 2);
+            assert!(
+                ends.iter().all(|end| end.right() <= px(width)),
+                "{width}: {ends:?}"
+            );
+            assert_eq!(
+                ends[1].top() >= ends[0].bottom(),
+                stacked,
+                "{width}: {ends:?}"
+            );
+        }
+    }
+
     fn file(name: &str, size: u64) -> Upload {
         Upload {
             id: "".into(),
@@ -1889,6 +2159,23 @@ mod tests {
         let files = (0..count).map(|i| file(&format!("f{i}.txt"), 10)).collect();
         assert_eq!(tray.admit(files).len(), count);
         tray
+    }
+
+    /// Every upload goes through one sync engine, which knows it by its id:
+    /// two composers, or two windows, must not both have an "upload-1".
+    #[test]
+    fn files_in_two_composers_never_share_an_id() {
+        let mut trays = [UploadTray::new("upload"), UploadTray::new("upload")];
+        let ids = trays.each_mut().map(|tray| {
+            let added = tray.admit(vec![file("a.txt", 5)]).remove(0).id;
+            let renamed = tray.rename(&added, "b.txt".into()).unwrap().id;
+            assert!(tray.renamable(&renamed));
+            [added, renamed]
+        });
+        let mut all = ids.concat();
+        all.sort();
+        all.dedup();
+        assert_eq!(all.len(), 4, "{ids:?}");
     }
 
     #[test]
@@ -1914,7 +2201,6 @@ mod tests {
         let accepted = tray.admit(vec![file("demo.mov", 120 * 1024 * 1024), file("a.txt", 5)]);
         assert_eq!(accepted.len(), 1);
         assert_eq!(accepted[0].name.as_ref(), "a.txt");
-        assert_eq!(accepted[0].id.as_ref(), "upload-1");
         assert_eq!(
             tray.notice().map(|n| n.as_ref()),
             Some("demo.mov is 120 MB. Files must be under 50 MB.")
@@ -2049,17 +2335,16 @@ mod tests {
         use gpui_kit::{FileDropEvent, InputEvent as _, point, px};
         cx.update(crate::init_for_tests);
         let dropped = Rc::new(std::cell::RefCell::new(Vec::new()));
-        let window = cx.add_window({
+        let (_, cx) = cx.add_window_view({
             let dropped = dropped.clone();
             move |_, _| DropProbe { dropped }
         });
-        let mut cx = gpui_kit::VisualTestContext::from_window(window.into(), cx);
         let draw = |cx: &mut gpui_kit::VisualTestContext| {
             cx.update(|window, cx| window.draw(cx).clear(cx))
         };
         let paths = || ExternalPaths(vec![PathBuf::from("/tmp/notes.pdf")].into());
         let at = point(px(200.), px(200.));
-        draw(&mut cx);
+        draw(cx);
         assert!(
             cx.debug_bounds("drop-overlay").is_none(),
             "nothing until a drag"
@@ -2075,7 +2360,7 @@ mod tests {
                 cx,
             )
         });
-        draw(&mut cx);
+        draw(cx);
         let overlay = cx
             .debug_bounds("drop-overlay")
             .expect("shown on drag-enter");
@@ -2084,7 +2369,7 @@ mod tests {
         cx.update(|window, cx| {
             window.dispatch_event(FileDropEvent::Exited.to_platform_input(), cx)
         });
-        draw(&mut cx);
+        draw(cx);
         assert!(cx.debug_bounds("drop-overlay").is_none(), "gone on leave");
 
         // Text from another app is not for uploading: nothing here takes it.
@@ -2101,7 +2386,7 @@ mod tests {
                 .accepts_drop
         });
         assert!(!accepted);
-        draw(&mut cx);
+        draw(cx);
         assert!(
             cx.debug_bounds("drop-overlay").is_none(),
             "text shows no overlay"
@@ -2120,14 +2405,14 @@ mod tests {
                 cx,
             );
         });
-        draw(&mut cx);
+        draw(cx);
         cx.update(|window, cx| {
             window.dispatch_event(
                 FileDropEvent::Submit { position: at }.to_platform_input(),
                 cx,
             )
         });
-        draw(&mut cx);
+        draw(cx);
         assert_eq!(
             dropped.borrow().as_slice(),
             [PathBuf::from("/tmp/notes.pdf")]
@@ -2148,6 +2433,10 @@ mod tests {
         assert_eq!(
             pasted_image_name(ImageFormat::Jpeg, &now).as_ref(),
             "Image Pasted at 2026-12-2 09-05.jpeg"
+        );
+        assert_eq!(
+            pasted_image_name(ImageFormat::Svg, &now).as_ref(),
+            "Image Pasted at 2026-12-2 09-05.svg"
         );
     }
 

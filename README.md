@@ -204,27 +204,34 @@ server:
 ## Why it is fast
 
 Measured with the tools in [bench/](bench/README.md): the same scripted
-journey against the same local server holding 480,000 posts. Matty
-1.0.0-rc.7 ran on 21 December 2026 on a Mac mini (M4, 24 GB). Mattermost
-Desktop 6.3.2 ran on 9 November 2026 on a MacBook Pro (M4 Max), a faster
-machine.
+journey against the same local server holding 480,000 posts, on the same Mac
+mini (M4, 24 GB) on 27 December 2026. Matty was built from
+[da341d2c](https://github.com/karyalabs/matty/commit/da341d2c), after 1.4.0.
+Mattermost Desktop was 6.4.3.
 
 | | Matty | Mattermost Desktop |
 | --- | ---: | ---: |
-| First window paint | 133 ms | 483 ms |
-| Memory after start | 181 MB | 832 MB |
+| First window paint | 117 ms | 450 ms |
+| Memory after start | 92 MB | 540 MB |
 | Processes | 1 | 10 |
-| CPU while idle | 0.1 % | 2.9 % |
-| Switch channel (Alt+Up/Down, median) | 75 ms | 117 ms |
-| Open a thread with 3,000 replies | 100 ms | 300 ms |
-| CPU while scrolling 100,000 posts, both near 60 fps | 45 % | 110 % |
-| Memory after that scroll | 445 MB | 1,651 MB |
+| CPU while idle | 0.0 % | 3.7 % |
+| CPU while others type and change status | 1.5 % | 1.3 % |
+| Switch channel (Alt+Up/Down, median) | 50 ms | 150 ms |
+| Open a thread with 3,000 replies (median) | 67 ms | 1,400 ms |
+| CPU while scrolling 100,000 posts, both near 60 fps | 42 % | 115 % |
+| Memory after that scroll | 274 MB | 1,385 MB |
+| CPU while about 30 posts a second arrive | 12 % | 28 % |
 | Keypress to glyph (median) | 17 ms | 17 ms |
-| CPU at rest after the whole run | 0.6 % | 22.4 % |
+| CPU at rest after the whole run | 0.5 % | 1.6 % |
 
-Mattermost Desktop uses less GPU memory. These are single runs on two
-machines, and the benchmark is in the repository so you can run both apps
-on yours.
+The thread was measured later that day with build
+[0dc65309](https://github.com/karyalabs/matty/commit/0dc65309), three times in
+each app, from Shift+Up until its replies showed. Matty fetches the newest
+message's replies once a channel has been open for half a second, so they were
+already there. Pressed before that, it also took 67 ms.
+
+The other rows show the first of two runs, and the second agreed. The benchmark
+is in the repository so you can run both apps on yours.
 
 What happens to a message you send with no connection?
 [Building a native Mattermost client in Rust with GPUI](https://aryak.dev/blog/matty-native-mattermost-rust-gpui/)
@@ -318,8 +325,8 @@ work here, including screenshots for visible changes. Then:
 - [docs/DESIGN.md](docs/DESIGN.md): the visual design and its rules.
 - [docs/dev-server.md](docs/dev-server.md): a local Mattermost server in
   Docker for development and integration tests.
-- [docs/engineering-process.md](docs/engineering-process.md): how CI,
-  releases and the Karya Labs repositories fit together.
+- [docs/CI.md](docs/CI.md) and [docs/releasing.md](docs/releasing.md): how
+  CI and releases work.
 
 The workspace is split into crates under `crates/`:
 
@@ -340,8 +347,9 @@ The workspace is split into crates under `crates/`:
 | `matty-mobile` | The bridge between the core and the phone app. |
 
 `matty-api`, `matty-sync`, `matty-store` and `matty-markdown` don't depend
-on GPUI. The phone app is an early skeleton in Flutter, in `apps/mobile`
-([docs/mobile.md](docs/mobile.md)).
+on GPUI. The phone app is in Flutter, in `apps/mobile`
+([docs/mobile.md](docs/mobile.md)), and `server-plugin` lets a Mattermost
+server notify it ([docs/notifications.md](docs/notifications.md)).
 
 ## Star History
 

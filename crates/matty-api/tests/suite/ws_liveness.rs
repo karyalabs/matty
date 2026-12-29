@@ -3,16 +3,14 @@
 
 use std::time::Duration;
 
-use futures_util::{SinkExt, StreamExt};
 use matty_api::{
     Client,
     ws::{DisconnectReason, WsConfig, WsConnection, WsMessage},
 };
-use serde_json::{Value, json};
-use tokio::{io::DuplexStream, sync::mpsc, time::Instant};
-use tokio_tungstenite::{WebSocketStream, tungstenite::Message};
+use serde_json::json;
+use tokio::{sync::mpsc, time::Instant};
 
-type Server = WebSocketStream<DuplexStream>;
+use super::ws_reconnect::{Server, next_json, send};
 
 /// Accepts the challenge and sends `hello`.
 async fn handshake(socket: &mut Server) {
@@ -24,20 +22,6 @@ async fn handshake(socket: &mut Server) {
         json!({"event": "hello", "data": {"connection_id": "c", "server_version": "10.5.0"}, "seq": 0}),
     )
     .await;
-}
-
-async fn next_json(socket: &mut Server) -> Option<Value> {
-    loop {
-        match socket.next().await? {
-            Ok(Message::Text(text)) => return Some(serde_json::from_str(text.as_str()).unwrap()),
-            Ok(Message::Close(_)) | Err(_) => return None,
-            Ok(_) => {}
-        }
-    }
-}
-
-async fn send(socket: &mut Server, value: Value) {
-    socket.send(Message::text(value.to_string())).await.unwrap();
 }
 
 /// Connects a client over a pipe to a server running `script`.
@@ -161,6 +145,34 @@ async fn interval_and_timeout_are_configurable() {
     let elapsed = Instant::now() - start;
     assert!(
         elapsed.abs_diff(Duration::from_secs(7)) < Duration::from_millis(100),
+        "{elapsed:?}"
+    );
+}
+
+#[tokio::test(start_paused = true)]
+async fn a_check_finds_a_dead_connection_sooner() {
+    let (connection, mut events) = connect(WsConfig::default(), |mut socket| async move {
+        // Answers one check, then nothing.
+        let request = next_json(&mut socket).await.unwrap();
+        assert_eq!(request["action"], "ping");
+        send(
+            &mut socket,
+            json!({"status": "OK", "seq_reply": request["seq"]}),
+        )
+        .await;
+        while next_json(&mut socket).await.is_some() {}
+    })
+    .await;
+    let within = Duration::from_secs(8);
+    connection.check(within);
+    tokio::time::sleep(Duration::from_secs(10)).await;
+    assert!(events.try_recv().is_err(), "an answered check ended it");
+    let start = Instant::now();
+    connection.check(within);
+    assert_eq!(disconnected(&mut events).await, DisconnectReason::Timeout);
+    let elapsed = Instant::now() - start;
+    assert!(
+        elapsed.abs_diff(within) < Duration::from_millis(100),
         "{elapsed:?}"
     );
 }

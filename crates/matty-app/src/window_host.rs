@@ -105,20 +105,22 @@ pub(crate) fn show_files(
     });
 }
 
-/// Fills the search `pane` shows, while it still shows that one.
+/// Fills the search `pane` shows or goes Back to, while it is still that one.
 pub(crate) fn show_search(
     pane: &Entity<RightPaneView>,
     model: crate::right_pane::SearchModel,
     window: &mut Window,
     cx: &mut App,
 ) {
-    pane.update(cx, |pane, cx| {
-        if matches!(pane.content(), Some(RightPaneContent::Search(shown)) if shown.query == model.query)
-        {
-            pane.set_search(model, window, cx);
-        }
-    });
+    pane.update(cx, |pane, cx| pane.answer_search(model, window, cx));
 }
+
+/// A pane waiting on a PDF's bytes: the file, and what hands them over
+/// (`None` when they can't be had).
+pub(crate) type PdfWaiter = (
+    SharedString,
+    Box<dyn FnOnce(Option<Arc<[u8]>>, &mut Window, &mut App)>,
+);
 
 /// A window with its own sync, toasts, and a channel or thread.
 pub(crate) trait WindowHost: Sized + 'static {
@@ -134,6 +136,8 @@ pub(crate) trait WindowHost: Sized + 'static {
     fn fallback_channel(&self) -> Option<SharedString>;
     /// The file whose public link this window asked for.
     fn asked_public_link(&mut self) -> &mut Option<SharedString>;
+    /// The panes waiting on a PDF this window fetches for its viewer.
+    fn pdf_waiters(&mut self) -> &mut Vec<PdfWaiter>;
 
     /// Offline, refuses an action that needs the server and says so; `true`
     /// when refused (#163).
@@ -186,13 +190,7 @@ pub(crate) trait WindowHost: Sized + 'static {
     fn set_download(&mut self, file_id: SharedString, state: FileDownload, cx: &mut Context<Self>);
 
     /// "Reply and send to the channel" (#2029), once the reply went.
-    fn also_reply_to(
-        &mut self,
-        _name: &SharedString,
-        _reply: &Outgoing<'_>,
-        _cx: &mut Context<Self>,
-    ) {
-    }
+    fn also_reply_to(&mut self, name: &SharedString, reply: &Outgoing<'_>, cx: &mut Context<Self>);
 
     /// What only this window does on an event every window answers, before
     /// that answer.
@@ -223,6 +221,13 @@ pub(crate) trait WindowHost: Sized + 'static {
     fn send(&self, command: impl Into<Command>) {
         if let Some(live) = self.live() {
             live.send(command);
+        }
+    }
+
+    /// Calls `ask` with sync; without a session there is nobody to ask.
+    fn with_live(&self, ask: impl FnOnce(&Live)) {
+        if let Some(live) = self.live() {
+            ask(live);
         }
     }
 
@@ -293,9 +298,29 @@ pub(crate) trait WindowHost: Sized + 'static {
         })
     }
 
+    /// A post's permalink on its way to the clipboard. A private message's
+    /// is remembered, to ask before it goes elsewhere (#2035). The link has
+    /// the form the user picked (#2446).
+    fn link_to_copy(&self, post_id: &str, cx: &mut Context<Self>) -> Option<String> {
+        let link = settings::get(cx)
+            .copied_links
+            .form(self.permalink(post_id)?);
+        let private = self.live().and_then(|live| {
+            let channel = live
+                .post_channel(post_id)
+                .or_else(|| self.fallback_channel().map(|id| id.to_string()))?;
+            let name = live.private_channel_name(&channel)?;
+            Some((channel, name))
+        });
+        if let Some((channel, name)) = private {
+            channel::remember_private_link(post_id, channel, name, cx);
+        }
+        Some(link)
+    }
+
     /// Puts a post's permalink on the clipboard and says so (#133).
     fn copy_link(&mut self, post_id: &str, cx: &mut Context<Self>) {
-        let link = self.permalink(post_id);
+        let link = self.link_to_copy(post_id, cx);
         self.copy_found_link(link, cx);
     }
 
@@ -303,7 +328,7 @@ pub(crate) trait WindowHost: Sized + 'static {
     /// by its first line.
     fn copy_titled_link(&mut self, post_id: &str, text: &str, cx: &mut Context<Self>) {
         let link = self
-            .permalink(post_id)
+            .link_to_copy(post_id, cx)
             .map(|link| channel::titled_link(text, &link));
         self.copy_found_link(link, cx);
     }
@@ -314,7 +339,7 @@ pub(crate) trait WindowHost: Sized + 'static {
         let lines: Option<Vec<String>> = links
             .iter()
             .map(|(post, text)| {
-                self.permalink(post)
+                self.link_to_copy(post, cx)
                     .map(|link| channel::titled_link(text, &link))
             })
             .collect();
@@ -325,7 +350,7 @@ pub(crate) trait WindowHost: Sized + 'static {
     }
 
     fn copy_checklist(&mut self, items: &[crate::channel::ChecklistItem], cx: &mut Context<Self>) {
-        match channel::checklist(items, |post| self.permalink(post)) {
+        match channel::checklist(items, |post| self.link_to_copy(post, cx)) {
             Some(text) => self.copy(text, t!("notice-checklist-copied"), cx),
             None => self.say_link_failed(cx),
         }
@@ -334,7 +359,7 @@ pub(crate) trait WindowHost: Sized + 'static {
     /// Puts a post on the clipboard as a quote with its source (#1530).
     /// Without a link (offline, say) the quote still names who and when.
     fn copy_quote(&mut self, quote: &crate::channel::QuoteCopy, cx: &mut Context<Self>) {
-        let link = self.permalink(&quote.post);
+        let link = self.link_to_copy(&quote.post, cx);
         self.copy(quote.text(link.as_deref()), t!("notice-quote-copied"), cx);
     }
 
@@ -346,14 +371,15 @@ pub(crate) trait WindowHost: Sized + 'static {
             .or_else(|| {
                 let server = PREVIEW_SERVER;
                 preview::enabled().then(|| format!("{server}/matty/channels/{channel_id}"))
-            });
+            })
+            .map(|link| settings::get(cx).copied_links.form(link));
         self.copy_found_link(link, cx);
     }
 
     /// Opens a post Matty cannot draw in the web app (#104).
     fn open_in_browser(&mut self, post_id: &str, cx: &mut Context<Self>) {
         if let Some(link) = self.permalink(post_id) {
-            cx.open_url(&link);
+            crate::browser::open(&link, cx);
         }
     }
 
@@ -362,7 +388,7 @@ pub(crate) trait WindowHost: Sized + 'static {
         let template = settings::get(cx).issue_link.clone();
         let link = self.permalink(post_id).unwrap_or_default();
         if let Some(url) = crate::issue_link::new_issue_url(&template, text, &link) {
-            cx.open_url(&url);
+            crate::browser::open(&url, cx);
         }
     }
 
@@ -383,6 +409,9 @@ pub(crate) trait WindowHost: Sized + 'static {
         self.say("reminder", crate::popout::reminder_notice(at, cx), cx);
     }
 
+    /// An acknowledgement of `post` is on its way.
+    fn acknowledged(&mut self, _post: &str) {}
+
     /// The user acknowledged a post, or took it back; sync shows it.
     fn acknowledge(&mut self, post: &SharedString, acknowledged: bool, cx: &mut Context<Self>) {
         let action = if acknowledged {
@@ -391,6 +420,9 @@ pub(crate) trait WindowHost: Sized + 'static {
             "remove acknowledgement" // i18n-ignore: an action key
         };
         if !self.refused_offline(action, cx) {
+            if acknowledged {
+                self.acknowledged(post);
+            }
             self.send(Command::Acknowledge {
                 post_id: post.to_string(),
                 acknowledged,
@@ -441,9 +473,42 @@ pub(crate) trait WindowHost: Sized + 'static {
         });
     }
 
-    /// Saves a post's file to the download folder.
+    /// Fetches a PDF for `view`'s viewer through sync's authenticated file
+    /// path (as the lightbox's full-size images come), and hands it to
+    /// `view` when it comes. The preview hands over its fixture.
+    fn load_pdf<V: PostHost>(
+        &mut self,
+        view: &Entity<V>,
+        file_id: &SharedString,
+        window: &mut Window,
+        cx: &mut Context<Self>,
+    ) {
+        let waiting = view.downgrade();
+        let file = file_id.clone();
+        let give = move |bytes: Option<Arc<[u8]>>, window: &mut Window, cx: &mut App| {
+            waiting
+                .update(cx, |view, cx| view.set_pdf(&file, bytes, window, cx))
+                .ok();
+        };
+        match self.live_mut() {
+            Some(live) => {
+                live.load_pdf(file_id);
+                self.pdf_waiters().push((file_id.clone(), Box::new(give)));
+            }
+            None => give(crate::preview::pdf(file_id), window, cx),
+        }
+    }
+
+    /// Saves a post's file to the download folder, or opens it when it is
+    /// there already.
     fn download_file(&mut self, file_id: &SharedString, cx: &mut Context<Self>) {
-        self.start_download(file_id, cx);
+        match Downloads::get(cx, file_id) {
+            Some(FileDownload::Saved(path)) if path.exists() => {
+                let path = path.clone();
+                main_window::open_download(&path, cx);
+            }
+            _ => self.start_download(file_id, cx),
+        }
     }
 
     /// Asks sync for a file, unless it is on its way already (#151).
@@ -480,10 +545,21 @@ pub(crate) trait WindowHost: Sized + 'static {
         }
     }
 
-    fn cancel_upload(&mut self, id: &SharedString) {
+    fn cancel_upload(&mut self, id: &SharedString, cx: &mut Context<Self>) {
+        let outbox = self.outbox_dir(cx);
         if let Some(live) = self.live_mut() {
+            // A file that went with its post is sync's.
+            if live.upload_job(id).is_some() {
+                crate::attachments::drop_kept(outbox.as_deref(), id);
+            }
             live.cancel_upload(id);
         }
+    }
+
+    /// Where this account's copies of files added while offline are.
+    fn outbox_dir(&self, cx: &App) -> Option<std::path::PathBuf> {
+        let database = matty_sync::database_path_for_key(&self.account_key(cx)?)?;
+        Some(matty_sync::outbox_dir(&database))
     }
 
     fn retry_upload(&mut self, id: &SharedString, window: &mut Window, cx: &mut Context<Self>) {
@@ -492,8 +568,8 @@ pub(crate) trait WindowHost: Sized + 'static {
         }
     }
 
-    /// Reads a tray file off the UI thread and hands its bytes to sync,
-    /// which reports progress back through [`Live`].
+    /// Hands a tray file to sync, which reports progress back through
+    /// [`Live`].
     fn start_upload(
         &mut self,
         id: SharedString,
@@ -501,6 +577,7 @@ pub(crate) trait WindowHost: Sized + 'static {
         window: &mut Window,
         cx: &mut Context<Self>,
     ) {
+        let outbox = self.outbox_dir(cx);
         let Some(live) = self.live_mut() else {
             return;
         };
@@ -508,40 +585,75 @@ pub(crate) trait WindowHost: Sized + 'static {
         if live.is_offline() {
             // Offline: the file waits here and goes with its post through
             // the outbox, or uploads when the connection is back (#194).
-            match crate::attachments::keep_for_outbox(&id, &job.name, &job.source) {
-                Ok(path) => {
-                    live.queue_upload(&id, path);
-                    self.set_upload_queued(&id, window, cx);
-                }
-                Err(error) => {
-                    tracing::warn!(%error, "could not keep a file to upload later");
-                    self.set_upload_status(&id, AttachmentStatus::Failed, window, cx);
-                }
-            }
+            // Keeping it can copy the whole file, so not on this thread.
+            cx.spawn_in(window, async move |this, cx| {
+                let (dir, file, copied) = (outbox.clone(), id.clone(), job.clone());
+                let kept = cx
+                    .background_executor()
+                    .spawn(async move {
+                        crate::attachments::keep_for_outbox(
+                            dir.as_deref(),
+                            &file,
+                            &copied.name,
+                            &copied.source,
+                        )
+                    })
+                    .await;
+                this.update_in(cx, |this, window, cx| {
+                    let live = this.live_mut();
+                    let Some((live, now)) =
+                        live.and_then(|live| live.upload_job(&id).map(|now| (live, now)))
+                    else {
+                        // Removed from the tray while it was being copied.
+                        crate::attachments::drop_kept(outbox.as_deref(), &id);
+                        return;
+                    };
+                    // Renamed meanwhile: that name is being kept too.
+                    if now.name != job.name {
+                        return;
+                    }
+                    if !live.is_offline() {
+                        this.start_upload(id, job, window, cx);
+                        return;
+                    }
+                    match kept {
+                        Ok(path) => {
+                            live.queue_upload(&id, path);
+                            this.set_upload_queued(&id, window, cx);
+                        }
+                        Err(error) => {
+                            tracing::warn!(%error, "could not keep a file to upload later");
+                            this.set_upload_status(&id, AttachmentStatus::Failed, window, cx);
+                        }
+                    }
+                })
+                .ok();
+            })
+            .detach();
             return;
         }
-        cx.spawn_in(window, async move |this, cx| {
-            let bytes = cx
+        crate::attachments::drop_kept(outbox.as_deref(), &id);
+        cx.spawn(async move |this, cx| {
+            // A pasted picture's bytes are copied, and a bitmap compressed,
+            // so off the UI thread.
+            let (contents, file_name) = cx
                 .background_executor()
-                .spawn(async move { job.source.read() })
+                .spawn(async move {
+                    let (source, name) = job.source.compressed(job.name);
+                    (source.contents(), name)
+                })
                 .await;
-            this.update_in(cx, |this, window, cx| {
-                // Removed from the tray while it was being read.
+            this.update(cx, |this, _| {
+                // Removed from the tray meanwhile.
                 let Some(live) = this.live().filter(|live| live.upload_job(&id).is_some()) else {
                     return;
                 };
-                match bytes {
-                    Ok(bytes) => live.send(Command::Upload {
-                        upload_id: id.to_string(),
-                        channel_id: job.channel_id,
-                        file_name: job.name,
-                        bytes,
-                    }),
-                    Err(error) => {
-                        tracing::warn!(%error, "could not read a file to upload");
-                        this.set_upload_status(&id, AttachmentStatus::Failed, window, cx);
-                    }
-                }
+                live.send(Command::Upload {
+                    upload_id: id.to_string(),
+                    channel_id: job.channel_id,
+                    file_name,
+                    contents,
+                });
             })
             .ok();
         })
@@ -586,6 +698,36 @@ pub(crate) trait WindowHost: Sized + 'static {
         self.text_kept(cx);
     }
 
+    /// Keeps `text` until `at`, and once more each of the next weeks, `weeks`
+    /// in all (#1784).
+    fn keep_until(
+        &mut self,
+        view: &Entity<ChannelView>,
+        text: &SharedString,
+        (at, weeks): (i64, u8),
+        priority: &Option<matty_api::models::PostPriority>,
+        window: &mut Window,
+        cx: &mut Context<Self>,
+    ) {
+        // Nowhere to keep them puts the text back, once.
+        let weeks = if self.account_key(cx).is_some() {
+            weeks
+        } else {
+            1
+        };
+        if send_online::full(usize::from(weeks), cx) {
+            view.update(cx, |view, cx| {
+                view.put_back_held(text, priority.as_ref(), window, cx)
+            });
+            let notice = t!("notice-too-many-held", max = send_online::MAX);
+            return self.say("kept-text", notice, cx);
+        }
+        for time in crate::scheduled::weekly(at, weeks) {
+            let how = Keep::Until(time, priority.clone());
+            self.keep_text(view, text, how, window, cx);
+        }
+    }
+
     /// Asks for `url`'s preview while composing; `show` takes the demo
     /// data's, which has no server to ask.
     fn preview_link(
@@ -602,6 +744,18 @@ pub(crate) trait WindowHost: Sized + 'static {
             Some(_) => {}
             None if preview::enabled() => show(preview::link_card(url), cx),
             None => {}
+        }
+    }
+
+    /// The mistyped mention check (#1853) needs the whole member list:
+    /// asks for it once as a mention is typed in `view`.
+    fn ask_members<V: PostHost>(&self, view: &Entity<V>, cx: &mut Context<Self>) {
+        let place = view.read(cx).place_ids();
+        if place != view.read(cx).members_asked
+            && let (Some((channel, _)), Some(live)) = (&place, self.live())
+            && live.ask_member_names(channel)
+        {
+            view.update(cx, |view, _| view.members_asked = place);
         }
     }
 
@@ -710,6 +864,20 @@ pub(crate) trait WindowHost: Sized + 'static {
     /// What the last change means for the uploads, copies and links this
     /// window asked for, and what the server refused it.
     fn apply_answers(&mut self, update: &mut Update, window: &mut Window, cx: &mut Context<Self>) {
+        if let Some((channel, names)) = update.member_names.take() {
+            cx.default_global::<channel::MemberNames>()
+                .0
+                .insert(channel, names);
+        }
+        for (file, bytes) in std::mem::take(&mut update.pdfs) {
+            let (now, later) = std::mem::take(self.pdf_waiters())
+                .into_iter()
+                .partition::<Vec<_>, _>(|(waits_for, _)| *waits_for == file);
+            *self.pdf_waiters() = later;
+            for (_, give) in now {
+                give(bytes.clone(), window, cx);
+            }
+        }
         if let Some(image) = update.copy_image.take() {
             self.copy_image(&image, cx);
         }
@@ -738,8 +906,12 @@ pub(crate) trait WindowHost: Sized + 'static {
             *self.asked_public_link() = None;
             self.copy_found_link(Some(link), cx);
         }
-        if let Some(url) = update.navigate.take() {
-            self.open_link(url, window, cx);
+        if let Some((url, external)) = update.navigate.take() {
+            if external && crate::links::opens_directly(&url) {
+                crate::browser::open(&url, cx);
+            } else {
+                self.open_link(url, window, cx);
+            }
         }
     }
 
@@ -770,18 +942,17 @@ pub(crate) trait WindowHost: Sized + 'static {
             PostEvent::Acknowledge { post, acknowledged } => {
                 self.acknowledge(post, *acknowledged, cx)
             }
-            PostEvent::SuggestPeople(term) => self.suggest_people(term, channel),
-            PostEvent::App(ask) => {
-                if let Some(live) = self.live() {
-                    live.run_app(ask);
-                }
+            PostEvent::SuggestPeople(term) => {
+                self.ask_members(view, cx);
+                self.suggest_people(term, channel)
             }
+            PostEvent::App(ask) => self.with_live(|live| live.run_app(ask)),
             PostEvent::ProfileShown(user_id) => {
-                if let Some(live) = self.live() {
-                    live.want_profile_attributes(user_id);
-                }
+                self.with_live(|live| live.want_profile_attributes(user_id))
             }
             PostEvent::OpenFile(id) => self.download_file(id, cx),
+            PostEvent::SaveFile(id) => self.save_file(id, cx),
+            PostEvent::ViewPdf(id) => self.load_pdf(view, id, window, cx),
             PostEvent::CopyPublicLink(id) => self.copy_public_link(id, cx),
             PostEvent::CopyImage { file, preview } => {
                 self.copy_file_image(file, preview.clone(), cx)
@@ -816,7 +987,7 @@ pub(crate) trait WindowHost: Sized + 'static {
                     self.start_upload(id.clone(), job, window, cx);
                 }
             }
-            PostEvent::CancelUpload(id) => self.cancel_upload(id),
+            PostEvent::CancelUpload(id) => self.cancel_upload(id, cx),
             PostEvent::RetryUpload(id) => self.retry_upload(id, window, cx),
             PostEvent::Retry(post) => self.retry(post),
             PostEvent::SaveEdit {
@@ -827,8 +998,6 @@ pub(crate) trait WindowHost: Sized + 'static {
             } => self.save_edit(post, text, file_ids.clone(), uploads, cx),
             PostEvent::Delete(post) => self.delete(post, cx),
             PostEvent::Discard(post) => self.discard(post, cx),
-            // Before #620 this fell through: a reaction from the thread pane
-            // never reached the server.
             PostEvent::ToggleReaction { post, emoji } => self.react(post, emoji),
             PostEvent::RemoveLinkPreview(post) => self.remove_link_preview(post),
             PostEvent::PostAction(choice) => {
@@ -872,12 +1041,15 @@ pub(crate) trait WindowHost: Sized + 'static {
                     self.own_channel_event(view, event, window, cx);
                 }
             }
-            ChannelEvent::HoldForOnline(text) => {
-                self.keep_text(view, text, Keep::Online, window, cx)
+            ChannelEvent::HoldForOnline { text, priority } => {
+                self.keep_text(view, text, Keep::Online(priority.clone()), window, cx)
             }
-            ChannelEvent::HoldUntil { text, at } => {
-                self.keep_text(view, text, Keep::Until(*at), window, cx)
-            }
+            ChannelEvent::HoldUntil {
+                text,
+                at,
+                priority,
+                weeks,
+            } => self.keep_until(view, text, (*at, *weeks), priority, window, cx),
             ChannelEvent::SetDraftAside(text) => {
                 self.keep_text(view, text, Keep::Aside, window, cx)
             }
@@ -994,11 +1166,7 @@ pub(crate) trait WindowHost: Sized + 'static {
             ChannelEvent::NearBottom => {
                 self.send_for(&here, |channel_id| Command::LoadNewer { channel_id })
             }
-            ChannelEvent::LoadAgain => {
-                if let Some(live) = self.live() {
-                    live.load_again();
-                }
-            }
+            ChannelEvent::LoadAgain => self.with_live(|live| live.load_again()),
             ChannelEvent::JumpMissing(post) => {
                 self.send_for(&here, |channel_id| Command::LoadAround {
                     channel_id,
@@ -1027,10 +1195,16 @@ pub(crate) trait WindowHost: Sized + 'static {
                 self.send_for(&here, |channel_id| Request::UnarchiveChannel { channel_id })
             }
             ChannelEvent::ConvertToPrivate => {
-                self.send_for(&here, |channel_id| Request::ConvertToPrivate { channel_id })
+                self.send_for(&here, |channel_id| Request::SetChannelPrivacy {
+                    channel_id,
+                    private: true,
+                })
             }
             ChannelEvent::ConvertToPublic => {
-                self.send_for(&here, |channel_id| Request::ConvertToPublic { channel_id })
+                self.send_for(&here, |channel_id| Request::SetChannelPrivacy {
+                    channel_id,
+                    private: false,
+                })
             }
             ChannelEvent::FindCommonTeams => {
                 self.send_for(&here, |channel_id| Request::CommonTeams { channel_id })
@@ -1039,15 +1213,11 @@ pub(crate) trait WindowHost: Sized + 'static {
                 self.send_for(&here, |channel_id| Request::ConvertGroup {
                     channel_id,
                     team_id: team_id.to_string(),
-                    name: crate::directory::channel_handle(name),
+                    name: matty_api::channel_handle(name),
                     display_name: name.to_string(),
                 })
             }
-            ChannelEvent::Bookmark(ask) => {
-                if let Some(live) = self.live() {
-                    live.bookmark(ask);
-                }
-            }
+            ChannelEvent::Bookmark(ask) => self.with_live(|live| live.bookmark(ask)),
             // Checked again after a moment: a channel can show its end for
             // a frame before it scrolls to its New messages line.
             ChannelEvent::ReachedNewest => self.view_later(window, cx),
@@ -1070,11 +1240,10 @@ pub(crate) trait WindowHost: Sized + 'static {
                 }
             }
             ChannelEvent::ToggleFollow { post, following } => {
-                if let Some(live) = self.live() {
-                    live.follow_thread(post, *following);
-                }
+                self.with_live(|live| live.follow_thread(post, *following))
             }
             ChannelEvent::OpenThread(_)
+            | ChannelEvent::PrepareThread(_)
             | ChannelEvent::OpenThreadWindow(_)
             | ChannelEvent::ReplyWith { .. }
             | ChannelEvent::OpenPinned
@@ -1190,11 +1359,7 @@ pub(crate) trait WindowHost: Sized + 'static {
             }
             RightPaneEvent::CopyChecklist(items) => self.copy_checklist(items, cx),
             RightPaneEvent::CopyChannelLink(id) => self.copy_channel_link(id, cx),
-            RightPaneEvent::ReadThread(root) => {
-                if let Some(live) = self.live() {
-                    live.read_thread(root);
-                }
-            }
+            RightPaneEvent::ReadThread(root) => self.with_live(|live| live.read_thread(root)),
             RightPaneEvent::SuggestAuthors(term) => self.suggest_people(term, None),
             RightPaneEvent::Unarchive(id) => self.send(Request::UnarchiveChannel {
                 channel_id: id.to_string(),
@@ -1203,15 +1368,9 @@ pub(crate) trait WindowHost: Sized + 'static {
                 channel_id,
                 user_id,
                 admin,
-            } => {
-                if let Some(live) = self.live() {
-                    live.set_channel_admin(channel_id, user_id, *admin);
-                }
-            }
+            } => self.with_live(|live| live.set_channel_admin(channel_id, user_id, *admin)),
             RightPaneEvent::LoadMembers(channel_id) => {
-                if let Some(live) = self.live() {
-                    live.load_members(channel_id);
-                }
+                self.with_live(|live| live.load_members(channel_id))
             }
             RightPaneEvent::Reply {
                 root,
@@ -1238,21 +1397,32 @@ pub(crate) trait WindowHost: Sized + 'static {
                     }
                 }
             }
-            RightPaneEvent::ToggleFollow { root, following } => {
-                if let Some(live) = self.live() {
-                    live.follow_thread(root, *following);
+            RightPaneEvent::Typing(root) => {
+                if let Some(channel_id) = thread_channel
+                    && settings::get(cx).send_typing
+                {
+                    self.send(Command::Typing {
+                        channel_id,
+                        parent_id: root.to_string(),
+                    });
                 }
             }
+            RightPaneEvent::ToggleFollow { root, following } => {
+                self.with_live(|live| live.follow_thread(root, *following))
+            }
             RightPaneEvent::LoadOlderReplies(root) => {
-                if let Some(live) = self.live() {
-                    live.load_older_replies(root);
+                self.with_live(|live| live.load_older_replies(root))
+            }
+            RightPaneEvent::RetryThread(root) => self.with_live(|live| live.retry_thread(root)),
+            RightPaneEvent::SearchMore => {
+                if let Some(model) = self.live_mut().and_then(Live::search_more) {
+                    pane.update(cx, |pane, cx| pane.set_search(model, window, cx));
                 }
             }
             RightPaneEvent::Close
             | RightPaneEvent::ToggleExpand
             | RightPaneEvent::Search(_)
             | RightPaneEvent::SearchMine
-            | RightPaneEvent::SearchMore
             | RightPaneEvent::SearchScope { .. }
             | RightPaneEvent::SearchDay { .. }
             | RightPaneEvent::SaveMentionList { .. }

@@ -41,12 +41,7 @@ impl Toasts {
 impl Notifier for Toasts {
     fn show(&self, notification: &Notification) {
         let clicked = self.clicked.clone();
-        let target = Clicked {
-            channel_id: notification.channel_id.clone(),
-            post_id: notification.post_id.clone(),
-            root_id: notification.root_id.clone(),
-            activation_token: None,
-        };
+        let target = Clicked::from(notification);
         let title = notification.title.clone();
         let body = notification.body.clone();
         let image = notification.image.clone();

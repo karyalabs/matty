@@ -154,11 +154,6 @@ pub fn text(id: &str, args: &[(&str, FluentValue<'_>)]) -> SharedString {
     })
 }
 
-/// A value for [`t!`](crate::t)'s named arguments.
-pub fn arg<'a>(value: impl Into<FluentValue<'a>>) -> FluentValue<'a> {
-    value.into()
-}
-
 /// `text` in the pseudo-locale: accented letters, a third longer, in
 /// brackets, so clipping and untranslated text both show.
 pub fn pseudo(text: &str) -> String {
@@ -196,7 +191,7 @@ macro_rules! t {
         $crate::i18n::text($id, &[])
     };
     ($id:literal, $($name:ident = $value:expr),+ $(,)?) => {
-        $crate::i18n::text($id, &[$((stringify!($name), $crate::i18n::arg($value))),+])
+        $crate::i18n::text($id, &[$((stringify!($name), ::std::convert::Into::into($value))),+])
     };
 }
 

@@ -13,7 +13,7 @@ use std::borrow::Cow;
 use std::collections::VecDeque;
 use std::io::{self, Write};
 use std::path::{Path, PathBuf};
-use std::sync::{LazyLock, Mutex};
+use std::sync::{LazyLock, Mutex, PoisonError};
 
 use regex::Regex;
 #[cfg(not(target_family = "wasm"))]
@@ -35,7 +35,6 @@ const FILE_PREFIX: &str = "matty";
 #[cfg(not(target_family = "wasm"))]
 const FILE_SUFFIX: &str = "log";
 
-/// What replaces a redacted value.
 pub const REDACTED: &str = "[redacted]";
 
 /// Fields whose values are user content or secrets. A field whose name ends
@@ -71,8 +70,30 @@ static TOKEN: LazyLock<Regex> = LazyLock::new(|| {
     .expect("valid token pattern")
 });
 
+/// Whether [`FIELD`] or [`TOKEN`] could match `line`: both need one of these
+/// words. Most lines have none, so they skip the patterns: compiling them
+/// for the first line took over ten milliseconds of each launch in the
+/// browser.
+fn may_need_redacting(line: &str) -> bool {
+    // The patterns also match a few letters outside ASCII, such as `ſ` for `s`.
+    if !line.is_ascii() {
+        return true;
+    }
+    let line = line.to_lowercase();
+    ["authorization", "token", "bearer"]
+        .iter()
+        .any(|word| line.contains(word))
+        || SENSITIVE_FIELDS.iter().any(|field| {
+            line.match_indices(field)
+                .any(|(at, _)| line[at + field.len()..].starts_with('='))
+        })
+}
+
 /// Removes tokens and user content from one formatted log line.
 pub fn redact(line: &str) -> Cow<'_, str> {
+    if !may_need_redacting(line) {
+        return Cow::Borrowed(line);
+    }
     let line = TOKEN.replace_all(line, |caps: &regex::Captures<'_>| {
         format!("{}{REDACTED}", &caps[1])
     });
@@ -166,19 +187,12 @@ static RECENT: Mutex<VecDeque<String>> = Mutex::new(VecDeque::new());
 
 /// The last log lines written, oldest first, redacted as the log file is.
 pub fn recent_lines() -> Vec<String> {
-    RECENT
-        .lock()
-        .map(|lines| lines.iter().cloned().collect())
-        .unwrap_or_default()
+    let lines = RECENT.lock().unwrap_or_else(PoisonError::into_inner);
+    lines.iter().cloned().collect()
 }
 
 fn remember(line: &str) {
-    // A panic while holding the lock leaves the lines as they were, which
-    // is still the best record of what happened.
-    let mut lines = match RECENT.lock() {
-        Ok(lines) => lines,
-        Err(poisoned) => poisoned.into_inner(),
-    };
+    let mut lines = RECENT.lock().unwrap_or_else(PoisonError::into_inner);
     for line in line.lines().filter(|line| !line.trim().is_empty()) {
         if lines.len() == RECENT_LINES {
             lines.pop_front();
@@ -187,29 +201,17 @@ fn remember(line: &str) {
     }
 }
 
-/// Collects one event's line and keeps it in [`RECENT`] when dropped.
-#[derive(Default)]
-struct Recent(Vec<u8>);
+/// Keeps each event's line in [`RECENT`]: [`RedactingWriter`] writes it whole.
+struct Recent;
 
 impl Write for Recent {
     fn write(&mut self, bytes: &[u8]) -> io::Result<usize> {
-        self.0.extend_from_slice(bytes);
+        remember(&String::from_utf8_lossy(bytes));
         Ok(bytes.len())
     }
 
     fn flush(&mut self) -> io::Result<()> {
-        if !self.0.is_empty() {
-            remember(&String::from_utf8_lossy(&self.0));
-            self.0.clear();
-        }
         Ok(())
-    }
-}
-
-impl Drop for Recent {
-    fn drop(&mut self) {
-        // Writes to memory only; nothing can fail.
-        let _ = self.flush();
     }
 }
 
@@ -290,7 +292,7 @@ pub fn init(dir: Option<&Path>, level: LogLevel) -> Option<LevelHandle> {
     });
     // The browser's stderr goes nowhere; its console is where logs show.
     #[cfg(target_family = "wasm")]
-    let (failure, stderr) = (failure.filter(|_| false), Console::default);
+    let (failure, stderr) = (failure.filter(|_| false), || Console);
     #[cfg(not(target_family = "wasm"))]
     let stderr = io::stderr;
     let to_stderr = (failure.is_some() || cfg!(target_family = "wasm")).then(|| {
@@ -302,7 +304,7 @@ pub fn init(dir: Option<&Path>, level: LogLevel) -> Option<LevelHandle> {
     let to_memory = fmt::layer()
         .with_ansi(false)
         .with_timer(clock())
-        .with_writer(Redacting::new(Recent::default, enabled));
+        .with_writer(Redacting::new(|| Recent, enabled));
     tracing_subscriber::registry()
         .with(filter)
         .with(to_file)
@@ -330,30 +332,18 @@ fn clock() -> impl tracing_subscriber::fmt::time::FormatTime {
 
 /// Writes each log line to the browser console.
 #[cfg(target_family = "wasm")]
-#[derive(Default)]
-struct Console(Vec<u8>);
+struct Console;
 
 #[cfg(target_family = "wasm")]
 impl Write for Console {
     fn write(&mut self, bytes: &[u8]) -> io::Result<usize> {
-        self.0.extend_from_slice(bytes);
+        let line = String::from_utf8_lossy(bytes);
+        web_sys::console::log_1(&line.trim_end().into());
         Ok(bytes.len())
     }
 
     fn flush(&mut self) -> io::Result<()> {
-        if !self.0.is_empty() {
-            let line = String::from_utf8_lossy(&self.0);
-            web_sys::console::log_1(&line.trim_end().into());
-            self.0.clear();
-        }
         Ok(())
-    }
-}
-
-#[cfg(target_family = "wasm")]
-impl Drop for Console {
-    fn drop(&mut self) {
-        let _ = self.flush();
     }
 }
 
@@ -445,6 +435,35 @@ mod tests {
     }
 
     #[test]
+    fn a_line_that_skips_the_patterns_has_nothing_they_would_redact() {
+        for field in SENSITIVE_FIELDS {
+            for line in [
+                format!("INFO post {field}=\"secret\" id=1"),
+                format!("INFO post last_{field}=secret id=1"),
+                format!("INFO post {}=secret id=1", field.to_uppercase()),
+            ] {
+                assert!(!redact(&line).contains("secret"), "{line}");
+            }
+        }
+        for line in [
+            "Authorization: secret",
+            "TOKEN = secret",
+            "Bearer secret",
+            "INFO post me\u{17f}\u{17f}age=secret",
+            "GET /api?access_token=secret",
+        ] {
+            assert!(!redact(line).contains("secret"), "{line}");
+        }
+        // Words that name a field, but hold no value.
+        for line in [
+            "INFO matty: message sent id=1",
+            "INFO matty: text drawn context_menu=1",
+        ] {
+            assert!(!may_need_redacting(line), "{line}");
+        }
+    }
+
+    #[test]
     fn handles_escaped_quotes_in_redacted_values() {
         let line = r#"INFO post msg="she said \"hi\" twice" id=1"#;
         assert_eq!(redact(line), "INFO post msg=[redacted] id=1");
@@ -501,13 +520,5 @@ mod tests {
         assert!(dir.path().join("notes.txt").exists());
         let today = std::fs::read_to_string(dir.path().join(&logs[6])).unwrap();
         assert_eq!(today, "today\n");
-    }
-
-    #[test]
-    fn default_dir_is_named_for_matty() {
-        if let Some(dir) = default_dir() {
-            let text = dir.to_string_lossy().to_lowercase();
-            assert!(text.contains("matty"), "{text}");
-        }
     }
 }

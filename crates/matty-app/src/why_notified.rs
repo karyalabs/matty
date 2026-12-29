@@ -3,7 +3,6 @@
 //! in a sentence. Only posts that arrived while Matty ran have one.
 
 use std::collections::VecDeque;
-use std::rc::Rc;
 
 use gpui_kit::{App, Global, SharedString};
 use matty_notify::Why;
@@ -76,6 +75,7 @@ impl Reason {
                 Why::ThreadQuiet => t!("why-thread-quiet"),
                 Why::NotMentioned => t!("why-not-mentioned"),
                 Why::Forced => t!("why-forced"),
+                Why::Urgent => t!("why-urgent"),
                 Why::Direct => t!("why-direct"),
                 Why::Mentioned => t!("why-mentioned"),
                 Why::FollowedThread => t!("why-followed-thread"),
@@ -97,23 +97,19 @@ impl Reason {
 }
 
 /// The reasons of the posts that arrived this session, newest last.
-#[derive(Clone, Default)]
-pub struct WhyNotified(Rc<VecDeque<(SharedString, Reason)>>);
+#[derive(Default)]
+pub struct WhyNotified(VecDeque<(SharedString, Reason)>);
 
 impl Global for WhyNotified {}
 
 /// Keeps why `post_id` notified or not; a later reason for it wins.
 pub fn record(post_id: &str, reason: Reason, cx: &mut App) {
-    let mut reasons = cx
-        .try_global::<WhyNotified>()
-        .map(|kept| (*kept.0).clone())
-        .unwrap_or_default();
+    let reasons = &mut cx.default_global::<WhyNotified>().0;
     reasons.retain(|(id, _)| id.as_ref() != post_id);
     if reasons.len() >= KEPT {
         reasons.pop_front();
     }
     reasons.push_back((SharedString::from(post_id.to_string()), reason));
-    cx.set_global(WhyNotified(Rc::new(reasons)));
 }
 
 /// Why `post_id` notified or not, if it arrived this session.
@@ -136,6 +132,7 @@ mod tests {
         assert!(Reason::NextMessage.notified());
         assert!(Reason::HeaderChange.notified());
         assert!(Reason::Rules(Why::Mentioned).notified());
+        assert!(Reason::Rules(Why::Urgent).notified());
         assert!(!Reason::Rules(Why::Muted).notified());
         assert!(!Reason::Spaced.notified());
         assert!(!Reason::Hidden.notified());

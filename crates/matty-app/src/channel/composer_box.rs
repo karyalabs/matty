@@ -28,9 +28,9 @@ use gpui_kit::{
 use crate::menu_commands;
 use crate::style::{self, TypeStyleExt as _, metrics, muted_icon, scaled};
 use crate::t;
-use crate::ui::button::{ButtonSize, ButtonVariant, style_button};
+use crate::ui::button::{ButtonSize, ButtonVariant};
 use crate::ui::composer::{Composer, ComposerState};
-use crate::ui::menu::{Menu, MenuEvent, MenuItem, MenuState};
+use crate::ui::menu::{MenuEvent, MenuItem, MenuState};
 use crate::ui::theme::UiTheme;
 
 /// Builds a tool's button in the bar, or `None` while it does not apply.
@@ -123,9 +123,11 @@ pub(crate) fn preview_tool(previewing: bool) -> Tool {
 pub(crate) fn help_tool() -> Tool {
     Tool::in_menu(Section::Help, |_| {
         Some(
-            menu_commands::act("composer.help", t!("help-label"), |_, window, cx| {
-                window.dispatch_action(Box::new(crate::messaging_help::ShowMessagingHelp), cx)
-            })
+            menu_commands::dispatch(
+                "composer.help",
+                t!("help-label"),
+                crate::messaging_help::ShowMessagingHelp,
+            )
             .icon(LucideIcon::CircleQuestionMark),
         )
     })
@@ -209,6 +211,17 @@ pub(crate) fn toggle_format_bar(cx: &mut App) {
         shown: hidden,
     });
     crate::settings::change(cx, |settings| settings.hide_formatting = !hidden);
+}
+
+/// Whether the bar is still sliding in or out, which changes the height of
+/// the box in every frame.
+pub(crate) fn sliding(cx: &App) -> bool {
+    cx.try_global::<Toggled>().is_some_and(|toggled| {
+        cx.background_executor()
+            .now()
+            .saturating_duration_since(toggled.at)
+            < SLIDE
+    })
 }
 
 /// How far the slide to the current layout has come, from 0 to 1. It asks
@@ -395,7 +408,6 @@ impl RenderOnce for ComposerBox {
             t!("chan-show-formatting")
         };
         let toggle = style::tipped(
-            SharedString::from(format!("{}.formatting.tip", self.id)),
             crate::actions::tooltip_text(&toggle_label, "Formatting bar"), // i18n-ignore: keymap action name
             crate::ui::button::Button::new(SharedString::from(format!("{}.formatting", self.id)))
                 .variant(ButtonVariant::Ghost)
@@ -428,7 +440,6 @@ impl RenderOnce for ComposerBox {
             .filter(|_| !crate::priority::Features::read(cx).no_attachments)
             .map(|attach| {
                 style::tipped(
-                    SharedString::from(format!("{}.attach.tip", self.id)),
                     crate::actions::tooltip_text(&t!("chan-attach"), "Upload files"), // i18n-ignore: keymap action name
                     super::format_bar::tool(
                         "composer.attach",
@@ -822,23 +833,11 @@ fn more_formatting(
         more.menu.clone()
     });
     let label = t!("format-more");
-    let button_theme = theme.clone();
     // The tooltip steps aside while the menu shows.
     style::tipped_when(
         !menu.read(cx).is_open(),
-        SharedString::from(format!("{id}.format.more.tip")),
         label.clone(),
-        Menu::new(&menu, label)
-            .trigger(muted_icon(LucideIcon::Ellipsis, metrics::ICON_SMALL, theme))
-            .trigger_style_with(move |button| {
-                style_button(
-                    button,
-                    false,
-                    ButtonVariant::Ghost,
-                    ButtonSize::IconSm,
-                    &button_theme,
-                )
-            }),
+        style::options_menu(&menu, label, metrics::ICON_SMALL, theme),
     )
 }
 
@@ -847,13 +846,14 @@ mod tests {
     use super::{Spacing, fitting};
     use gpui_kit::px;
 
+    const SPACING: Spacing = Spacing {
+        tool: px(28.),
+        gap: px(2.),
+        divider: px(5.),
+    };
+
     #[test]
     fn the_bar_folds_its_highest_ranks_first_and_keeps_their_order() {
-        let spacing = Spacing {
-            tool: px(28.),
-            gap: px(2.),
-            divider: px(5.),
-        };
         // Two groups: (0, 1) and (4, 2, 3) by rank.
         let tools = [
             (0, Some(0)),
@@ -863,37 +863,32 @@ mod tests {
             (1, Some(3)),
         ];
         // 5 tools, 4 gaps, a divider and its gap: 140 + 8 + 5 + 2.
-        assert_eq!(fitting(&tools, px(155.), spacing), vec![true; 5]);
+        assert_eq!(fitting(&tools, px(155.), SPACING), vec![true; 5]);
         // Short of that, "More" and its divider take room too: rank 4
         // alone would leave 162 px, so ranks 3 and 4 fold.
         assert_eq!(
-            fitting(&tools, px(150.), spacing),
+            fitting(&tools, px(150.), SPACING),
             vec![true, true, false, true, false]
         );
         // Bold and italic, a divider, then "More": 84 + 5 + 6.
         assert_eq!(
-            fitting(&tools, px(95.), spacing),
+            fitting(&tools, px(95.), SPACING),
             vec![true, true, false, false, false]
         );
-        assert_eq!(fitting(&tools, px(20.), spacing), vec![false; 5]);
+        assert_eq!(fitting(&tools, px(20.), SPACING), vec![false; 5]);
     }
 
     #[test]
     fn a_tool_kept_in_more_never_takes_room_in_the_bar() {
-        let spacing = Spacing {
-            tool: px(28.),
-            gap: px(2.),
-            divider: px(5.),
-        };
         let tools = [(0, Some(0)), (0, None), (1, Some(1))];
         assert_eq!(
-            fitting(&tools, px(1000.), spacing),
+            fitting(&tools, px(1000.), SPACING),
             vec![true, false, true],
             "however wide the bar is"
         );
         // Two tools and "More", two dividers, four gaps: 84 + 10 + 8. One
         // pixel less and the higher rank joins the hidden one.
-        assert_eq!(fitting(&tools, px(102.), spacing), vec![true, false, true]);
-        assert_eq!(fitting(&tools, px(101.), spacing), vec![true, false, false]);
+        assert_eq!(fitting(&tools, px(102.), SPACING), vec![true, false, true]);
+        assert_eq!(fitting(&tools, px(101.), SPACING), vec![true, false, false]);
     }
 }

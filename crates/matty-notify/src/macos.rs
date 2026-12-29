@@ -16,7 +16,6 @@
 
 use std::cell::RefCell;
 use std::collections::HashMap;
-use std::sync::Mutex;
 use std::sync::atomic::{AtomicBool, Ordering};
 
 use block2::{DynBlock, RcBlock};
@@ -109,7 +108,7 @@ impl Delegate {
 pub struct Center {
     /// What is on screen per channel, to take it away when the channel is
     /// read.
-    shown: Mutex<HashMap<String, Vec<String>>>,
+    shown: RefCell<HashMap<String, Vec<String>>>,
     /// The center holds its delegate weakly; this keeps it alive.
     _delegate: Retained<Delegate>,
 }
@@ -143,7 +142,7 @@ impl Center {
             &answered,
         );
         Some(Self {
-            shown: Mutex::new(HashMap::new()),
+            shown: RefCell::new(HashMap::new()),
             _delegate: delegate,
         })
     }
@@ -172,20 +171,14 @@ impl Notifier for Center {
         UNUserNotificationCenter::currentNotificationCenter()
             .addNotificationRequest_withCompletionHandler(&request, Some(&added));
         self.shown
-            .lock()
-            .unwrap_or_else(|poisoned| poisoned.into_inner())
+            .borrow_mut()
             .entry(notification.channel_id.clone())
             .or_default()
             .push(id);
     }
 
     fn withdraw(&self, channel_id: &str) {
-        let Some(ids) = self
-            .shown
-            .lock()
-            .unwrap_or_else(|poisoned| poisoned.into_inner())
-            .remove(channel_id)
-        else {
+        let Some(ids) = self.shown.borrow_mut().remove(channel_id) else {
             return;
         };
         let ids: Vec<_> = ids.iter().map(|id| NSString::from_str(id)).collect();

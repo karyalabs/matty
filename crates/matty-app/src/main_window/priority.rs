@@ -27,8 +27,8 @@ impl MainWindow {
         self.persistent.start(
             notification,
             jiff::Timestamp::now().as_millisecond(),
-            features.interval_minutes,
-            features.max_count,
+            features.persistent_interval_minutes,
+            features.persistent_max_count,
         );
         if self._persistent_task.is_none() {
             self._persistent_task = Some(cx.spawn_in(window, async move |this, cx| {
@@ -55,10 +55,14 @@ impl MainWindow {
         if let Some(channel) = shown {
             self.persistent.stop_channel(&channel);
         }
+        // Not over a shared screen (#1813): they go on once it ends.
+        if self.sharing_holds(cx) {
+            return true;
+        }
         let due = self.persistent.due(jiff::Timestamp::now().as_millisecond());
         for notification in due {
             let sidebar = self.sidebar.read(cx);
-            let read = sidebar.has_row(&notification.channel_id)
+            let read = sidebar.model().row(&notification.channel_id).is_some()
                 && !sidebar.is_unread(&notification.channel_id);
             if read {
                 self.persistent.stop_channel(&notification.channel_id);
@@ -140,7 +144,10 @@ impl MainWindow {
     ) -> bool {
         if matches!(
             self.connection,
-            super::ConnectionState::Offline | super::ConnectionState::Reconnecting { .. }
+            super::ConnectionState::Offline
+                | super::ConnectionState::Locked
+                | super::ConnectionState::NeedsSecret
+                | super::ConnectionState::Reconnecting { .. }
         ) || self.live.as_ref().is_some_and(|live| live.is_offline())
         {
             self.say_offline(action, cx);
@@ -162,15 +169,14 @@ impl MainWindow {
             return;
         };
         live.schedule(&channel_id, &root_id, (text, files, at), priority);
-        let when = crate::scheduled::when_label(
+        let text = crate::scheduled::scheduled_label(
             at,
             &crate::clock::now(),
             crate::settings::ClockFormat::current(cx),
         );
         self.show_notice(
             "scheduled",
-            crate::ui::toast::Notice::new(format!("Message scheduled for {}", when.to_lowercase()))
-                .timeout(std::time::Duration::from_secs(4)),
+            crate::ui::toast::Notice::new(text).timeout(std::time::Duration::from_secs(4)),
             cx,
         );
     }

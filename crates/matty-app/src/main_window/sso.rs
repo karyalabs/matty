@@ -52,23 +52,29 @@ impl MainWindow {
         };
         match parsed {
             // On the server shown, another saved one, or one to add (#206).
-            DeepLink::Page { host, path } => self.open_page(&host, &path, window, cx),
-            DeepLink::Entity(url) => self.go_to_link(&url, false, window, cx),
+            DeepLink::Page { host, path } => {
+                let outcome = self.open_page(&host, &path, window, cx);
+                super::link_line(link, outcome, "");
+            }
+            DeepLink::WebPage { host, path, url } => {
+                self.open_web_page(&host, &path, &url, window, cx)
+            }
+            DeepLink::Entity(url) => {
+                let outcome = self.go_to_link(&url, false, window, cx);
+                super::link_line(&url, outcome, "");
+            }
             DeepLink::SsoCallback {
                 client_token,
                 server_token,
             } => {
-                let expected = self.sso.as_ref().map(|p| p.client_token.as_str());
-                let (Some(view), true) = (self.login.clone(), expected == Some(&*client_token))
-                else {
+                let waiting = self.sso.is_some();
+                let pending = self.sso.take_if(|p| p.client_token == client_token);
+                let (Some(view), Some(pending)) = (self.login.clone(), pending) else {
                     tracing::info!(
                         link = %deeplink::redacted(link),
-                        waiting = expected.is_some(),
+                        waiting,
                         "ignored an SSO hand-off that does not match the sign-in in progress"
                     );
-                    return;
-                };
-                let Some(pending) = self.sso.take() else {
                     return;
                 };
                 tracing::info!("finishing SSO sign-in");
@@ -78,8 +84,11 @@ impl MainWindow {
                     model.error = None;
                     view.set_model(model, window, cx);
                 });
-                let signing_in =
-                    crate::live::sign_in_with_desktop_token(pending.server.clone(), server_token);
+                let signing_in = crate::live::sign_in_with_desktop_token(
+                    pending.server.clone(),
+                    self.login_secret.clone(),
+                    server_token,
+                );
                 self.finish_sign_in(pending.server, signing_in, &view, window, cx);
             }
         }
@@ -96,7 +105,10 @@ impl MainWindow {
         cx: &mut Context<Self>,
     ) {
         let client_token = deeplink::new_client_token();
-        cx.open_url(&deeplink::sso_login_url(&server, provider, &client_token));
+        crate::browser::open(
+            &deeplink::sso_login_url(&server, provider, &client_token),
+            cx,
+        );
         tracing::info!(provider = provider.label(), "opened the browser for SSO");
         let view = view.downgrade();
         self.check_scheme_owner(view.clone(), 1, Duration::ZERO, window, cx);
@@ -149,10 +161,7 @@ impl MainWindow {
             for _ in 0..checks {
                 cx.background_executor().timer(every).await;
                 let owner = cx.background_spawn(async { url_handler::owner() }).await;
-                let other = match owner {
-                    url_handler::Owner::Other(app) => Some(SharedString::from(app)),
-                    url_handler::Owner::Matty | url_handler::Owner::Nobody => None,
-                };
+                let other = owner.map(SharedString::from);
                 let done = other.is_none();
                 let waiting = this
                     .update(cx, |this, cx| {

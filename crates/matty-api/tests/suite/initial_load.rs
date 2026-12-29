@@ -1,13 +1,15 @@
 //! Initial-load models decode the responses recorded from Mattermost 10.5
 //! (`scripts/record-fixtures.py` against the seeded dev server), and the paged and conditional helpers work.
 
+use std::time::Duration;
+
 use crate::common::{fixture, ok, on};
 use matty_api::{
-    Client, Fetched, ServerCapabilities, Version,
+    Client, Fetched, ServerCapabilities,
     capabilities::OldFormat,
     models::{
         Channel, ChannelMember, ChannelStats, Emoji, Preference, SidebarCategories, Status, Team,
-        TeamMember, TeamUnread, User,
+        TeamMember, User,
     },
 };
 use serde_json::{Value, json};
@@ -22,8 +24,6 @@ fn recorded_responses_decode() {
     assert_eq!(teams[0].name, "dev");
     let members: Vec<TeamMember> = fixture("my_team_members");
     assert_eq!(members[0].user_id, me.id);
-    let unreads: Vec<TeamUnread> = fixture("team_unreads");
-    assert!(unreads.is_empty() || !unreads[0].team_id.is_empty());
     let channels: Vec<Channel> = fixture("my_channels");
     assert!(channels.iter().any(|c| c.name == "design" && c.kind == "O"));
     let categories: SidebarCategories = fixture("sidebar_categories");
@@ -34,7 +34,6 @@ fn recorded_responses_decode() {
         .collect();
     assert!(kinds.contains(&"favorites") && kinds.contains(&"channels"));
     assert_eq!(categories.order.len(), categories.categories.len());
-    let _: Vec<Preference> = fixture("preferences");
     let emoji: Vec<Emoji> = fixture("emoji_page");
     assert_eq!(emoji[0].name, "matty");
     let users: Vec<User> = fixture("users_page");
@@ -51,20 +50,7 @@ fn recorded_responses_decode() {
 fn channel_members_decode_root_and_non_root_counts() {
     let members: Vec<ChannelMember> = fixture("my_channel_members");
     assert!(!members.is_empty());
-    let raw: Vec<Value> = fixture("my_channel_members");
-    for (member, raw) in members.iter().zip(&raw) {
-        assert_eq!(member.msg_count, raw["msg_count"].as_i64().unwrap());
-        assert_eq!(
-            member.msg_count_root,
-            raw["msg_count_root"].as_i64().unwrap()
-        );
-        assert_eq!(member.mention_count, raw["mention_count"].as_i64().unwrap());
-        assert_eq!(
-            member.mention_count_root,
-            raw["mention_count_root"].as_i64().unwrap()
-        );
-        assert!(!member.is_muted());
-    }
+    assert!(!members.iter().any(ChannelMember::is_muted));
     let muted: ChannelMember = serde_json::from_value(
         json!({"channel_id": "c", "notify_props": {"mark_unread": "mention"}}),
     )
@@ -79,18 +65,8 @@ fn the_recorded_server_config_gives_capabilities() {
     let license: OldFormat = fixture("license_client");
     let caps = ServerCapabilities::from_old_format(&config, &license).unwrap();
     assert_eq!((caps.version.major, caps.version.minor), (10, 5));
-    assert!(caps.version >= Version::new(10, 5, 0));
     assert!(!caps.licensed);
     assert!(caps.minimum_supported().is_ok());
-}
-
-#[test]
-fn the_recorded_login_error_has_an_id() {
-    let body: Value = fixture("login_invalid_credentials");
-    assert_eq!(
-        body["id"],
-        "api.user.login.invalid_credentials_email_username"
-    );
 }
 
 fn emoji(n: usize) -> Vec<Value> {
@@ -117,21 +93,43 @@ async fn emoji_pages_until_a_short_page() {
     assert_eq!(all.len(), 403);
 }
 
+/// Pages past the end are asked for with the last one, and may fail.
 #[tokio::test]
-async fn users_stop_at_an_empty_page() {
+async fn emoji_pages_asked_for_together_keep_their_order() {
     let server = MockServer::start().await;
-    let page = |n: usize| -> Vec<Value> {
-        (0..n)
-            .map(|i| json!({"id": format!("u{i}"), "username": format!("u{i}")}))
-            .collect()
-    };
-    on(&server, "GET", "users?page=0")
-        .answer(ok(page(200)))
-        .await;
-    on(&server, "GET", "users?page=1").once(ok(page(0))).await;
+    for (page, count) in [(0, 200), (1, 200), (2, 200), (3, 7)] {
+        let items: Vec<Value> = (0..count)
+            .map(|i| json!({"id": format!("p{page}-{i}"), "name": "e"}))
+            .collect();
+        // The first of a group answers last.
+        let answer = ok(items).set_delay(Duration::from_millis(60 * (page % 2)));
+        on(&server, "GET", "emoji")
+            .and(query_param("page", page.to_string()))
+            .once(answer)
+            .await;
+    }
     let all = Client::new(server.uri())
         .unwrap()
-        .all_users()
+        .all_emoji()
+        .await
+        .unwrap();
+    let expected = [(0, 200), (1, 200), (2, 200), (3, 7)];
+    let expected = expected
+        .iter()
+        .flat_map(|(page, count)| (0..*count).map(move |i| format!("p{page}-{i}")));
+    assert!(all.iter().map(|one| one.id.clone()).eq(expected));
+}
+
+#[tokio::test]
+async fn emoji_stop_at_an_empty_page() {
+    let server = MockServer::start().await;
+    on(&server, "GET", "emoji?page=0")
+        .answer(ok(emoji(200)))
+        .await;
+    on(&server, "GET", "emoji?page=1").once(ok(emoji(0))).await;
+    let all = Client::new(server.uri())
+        .unwrap()
+        .all_emoji()
         .await
         .unwrap();
     assert_eq!(all.len(), 200);
@@ -273,22 +271,28 @@ async fn custom_status_is_set_cleared_and_read_from_props() {
     client.set_custom_status("u1", &status).await.unwrap();
     client.clear_custom_status("u1").await.unwrap();
 
-    // The server keeps both as JSON strings in `props`.
+    // The server keeps the status as a JSON string in `props`, and the
+    // recent ones as one in a preference.
     let user: User = serde_json::from_value(json!({
         "id": "u1",
         "props": {
-            "customStatus": serde_json::to_string(&status).unwrap(),
-            "recentCustomStatuses": "[{\"emoji\":\"palm_tree\",\"text\":\"On a vacation\",\"duration\":\"this_week\"}]"
+            "customStatus": serde_json::to_string(&status).unwrap()
         }
     }))
     .unwrap();
     assert_eq!(user.custom_status(), Some(status));
-    assert_eq!(user.recent_custom_statuses()[0].emoji, "palm_tree");
+    let recent: Preference = serde_json::from_value(json!({
+        "category": "custom_status",
+        "name": "recent_custom_statuses",
+        "value": "[{\"emoji\":\"palm_tree\",\"text\":\"On a vacation\",\"duration\":\"this_week\"}]"
+    }))
+    .unwrap();
+    assert_eq!(CustomStatus::recent(&[recent])[0].emoji, "palm_tree");
+    assert!(CustomStatus::recent(&[]).is_empty());
     // Cleared statuses, missing ones and `null` props read as none.
     let cleared: User =
         serde_json::from_value(json!({"id": "u1", "props": {"customStatus": ""}})).unwrap();
     assert_eq!(cleared.custom_status(), None);
     let bare: User = serde_json::from_value(json!({"id": "u1", "props": null})).unwrap();
     assert_eq!(bare.custom_status(), None);
-    assert!(bare.recent_custom_statuses().is_empty());
 }

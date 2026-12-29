@@ -11,9 +11,9 @@
 //! Pictures are keyed by user id and `last_picture_update`: when a user
 //! changes theirs (the `user_updated` event carries the new time), the next
 //! ask fetches the new one while the old one stays up. The bytes become an
-//! [`Image`] here without decoding; GPUI decodes it on its background
-//! executor the first time it is drawn, so no picture is fetched or decoded
-//! on the main thread.
+//! [`Image`] here without decoding; [`crate::decoded_images`] decodes it on
+//! the background executor the first time it is drawn, so no picture is
+//! fetched or decoded on the main thread.
 
 use std::cell::RefCell;
 use std::collections::HashMap;
@@ -22,6 +22,7 @@ use std::sync::Arc;
 
 use gpui_kit::{App, ElementId, Global, Image, SharedString};
 
+use crate::decoded_images::{self, Fit};
 use crate::style::id;
 use crate::ui::avatar::{Avatar, AvatarSize};
 use crate::ui::avatar_group::AvatarGroup;
@@ -211,11 +212,6 @@ impl Pictures {
             }
         }
     }
-
-    /// Puts a picture up directly, for the preview fixtures.
-    pub fn insert(&self, id: &str, image: Arc<Image>) {
-        self.landed(id, 0, Some(image));
-    }
 }
 
 /// The user's picture from the app's [`Avatars`], if one is up.
@@ -225,7 +221,8 @@ pub fn image(user_id: &str, cx: &App) -> Option<Arc<Image>> {
 
 /// The user's picture as a file, for a notification on the platforms that
 /// show one beside the text: Linux and Windows read it from a path. It is
-/// written once per picture under the cache folder, and `None` until the
+/// written once per picture in the account's media folder, which goes on
+/// sign out, and `None` until the
 /// picture is up or when it is a format those platforms do not draw.
 #[cfg(any(target_os = "linux", target_os = "windows"))]
 pub fn notification_file(user_id: &str, cx: &App) -> Option<std::path::PathBuf> {
@@ -241,7 +238,8 @@ pub fn notification_file(user_id: &str, cx: &App) -> Option<std::path::PathBuf> 
     if user_id.is_empty() || !user_id.chars().all(|c| c.is_ascii_alphanumeric()) {
         return None;
     }
-    let dir = dirs::cache_dir()?.join("Matty").join("notifications"); // i18n-ignore: a folder
+    let account = crate::settings::get(cx).account.as_ref()?;
+    let dir = crate::live::media_dir(account)?.join("notifications"); // i18n-ignore: a folder
     let path = dir.join(format!("{user_id}-{}.{extension}", picture.id));
     if !path.exists() {
         std::fs::create_dir_all(&dir)
@@ -272,7 +270,15 @@ pub fn small(id: impl Into<ElementId>, name: &SharedString, user_id: &str, cx: &
 /// its initials.
 pub fn with_picture(avatar: Avatar, user_id: &str, cx: &App) -> Avatar {
     match image(user_id, cx) {
-        Some(picture) => avatar.image(picture),
+        Some(picture) => avatar.image(decoded_images::source(&picture, Fit::Icon)),
+        None => avatar,
+    }
+}
+
+/// [`with_picture`] for a face drawn larger than those in lists.
+pub fn with_large_picture(avatar: Avatar, user_id: &str, cx: &App) -> Avatar {
+    match image(user_id, cx) {
+        Some(picture) => avatar.image(decoded_images::source(&picture, Fit::Tile)),
         None => avatar,
     }
 }
@@ -319,10 +325,7 @@ mod tests {
     }
 
     fn png() -> Arc<Image> {
-        Arc::new(Image::from_bytes(
-            gpui_kit::ImageFormat::Png,
-            b"\x89PNG\r\n\x1a\n".to_vec(),
-        ))
+        crate::attachments::png(b"\x89PNG\r\n\x1a\n")
     }
 
     #[test]
@@ -365,10 +368,7 @@ mod tests {
         assert_eq!(asked.borrow().last(), Some(&("u1".to_owned(), Some(20))));
         assert!(Arc::ptr_eq(&avatars.image("u1").unwrap(), &old));
         assert_eq!(asked.borrow().len(), 2, "not asked twice");
-        let new = Arc::new(Image::from_bytes(
-            gpui_kit::ImageFormat::Png,
-            b"\x89PNG\r\n\x1a\nnew".to_vec(),
-        ));
+        let new = crate::attachments::png(b"\x89PNG\r\n\x1a\nnew");
         assert!(avatars.landed("u1", 20, Some(new.clone())));
         assert!(Arc::ptr_eq(&avatars.image("u1").unwrap(), &new));
         // A late answer for the old version does not win.
@@ -422,7 +422,7 @@ mod tests {
     #[test]
     fn without_sync_nothing_is_asked() {
         let avatars = Avatars::default();
-        avatars.insert("u1", png());
+        avatars.landed("u1", 0, Some(png()));
         assert!(avatars.image("u1").is_some());
         assert!(avatars.image("u2").is_none());
         assert!(avatars.image("").is_none());

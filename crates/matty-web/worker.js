@@ -7,7 +7,12 @@
 // - Requests that match no file in dist/. The old address, matty.jha.sh,
 //   showed the demo, so every path there goes to the demo's home; its own
 //   files moved under /matty/, so nothing there still matches.
-const TYPES = { wasm: "application/wasm", js: "text/javascript; charset=utf-8", ttf: "font/ttf" };
+const TYPES = {
+  wasm: "application/wasm",
+  js: "text/javascript; charset=utf-8",
+  ttf: "font/ttf",
+  patch: "application/octet-stream",
+};
 
 export default {
   async fetch(request, env) {
@@ -15,7 +20,7 @@ export default {
     if (url.hostname === "matty.jha.sh") {
       return Response.redirect(`https://demo.karyalabs.dev/matty/${url.search}`, 301);
     }
-    const type = TYPES[url.pathname.match(/\/matty-web[^/]*\.(wasm|js|ttf)$/)?.[1]];
+    const type = TYPES[url.pathname.match(/\/matty-web[^/]*\.(wasm|js|ttf|patch)$/)?.[1]];
     if (type) {
       return (await packed(request, env, url, type)) ?? env.ASSETS.fetch(request);
     }

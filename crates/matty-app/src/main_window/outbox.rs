@@ -99,7 +99,7 @@ impl MainWindow {
             .count()
     }
 
-    /// The conversation's name as the sidebar shows it, or "the channel".
+    /// The conversation's name as the sidebar shows it, or "A conversation".
     fn outbox_place(&self, channel: &str, cx: &App) -> SharedString {
         self.sidebar
             .read(cx)
@@ -117,7 +117,8 @@ impl MainWindow {
     ) {
         let channel: SharedString = send.channel_id.clone().into();
         if send.root_id.is_empty() {
-            self.open_permalink(channel, send.pending_post_id.clone().into(), window, cx);
+            let post = SharedString::from(send.pending_post_id.clone());
+            self.open_permalink(channel, post, window, cx);
         } else {
             let root: SharedString = send.root_id.clone().into();
             if thread_gone(send) {
@@ -296,24 +297,20 @@ impl MainWindow {
             let mut actions = Vec::new();
             if !(editable && thread_gone(send)) {
                 actions.push(
-                    item("jump", t!("outbox-jump"), LucideIcon::CornerDownRight).on_click(on(
-                        |this, send, window, cx| this.outbox_jump(send, window, cx),
-                    )),
+                    item("jump", t!("outbox-jump"), LucideIcon::CornerDownRight)
+                        .on_click(on(Self::outbox_jump)),
                 );
             }
             if editable {
                 actions.push(
-                    item("edit", t!("outbox-edit"), LucideIcon::Pencil).on_click(on(
-                        |this, send, window, cx| this.outbox_edit(send, window, cx),
-                    )),
+                    item("edit", t!("outbox-edit"), LucideIcon::Pencil)
+                        .on_click(on(Self::outbox_edit)),
                 );
             }
             actions.push(
                 item("discard", t!("outbox-discard"), LucideIcon::Trash2)
                     .destructive()
-                    .on_click(on(|this, send, window, cx| {
-                        this.outbox_discard(send, window, cx)
-                    })),
+                    .on_click(on(Self::outbox_discard)),
             );
             items.push(
                 MenuItem::submenu(
@@ -441,24 +438,14 @@ mod tests {
         }
 
         fn drew(&mut self, label: &str) -> bool {
-            self.cx.update(|window, _| {
-                window
-                    .elements()
-                    .iter()
-                    .any(|element| element.label() == Some(label))
-            })
+            self.cx
+                .update(|window, _| !window.find_all_by_label(label).is_empty())
         }
 
         fn click(&mut self, label: &str) {
-            let at = self.cx.update(|window, _| {
-                window
-                    .elements()
-                    .into_iter()
-                    .find(|element| element.label() == Some(label))
-                    .unwrap_or_else(|| panic!("{label} did not draw"))
-                    .bounds()
-                    .center()
-            });
+            let at = self
+                .cx
+                .update(|window, _| window.find_all_by_label(label)[0].bounds().center());
             self.cx.simulate_mouse_move(at, None, Modifiers::none());
             self.cx.simulate_click(at, Modifiers::none());
             self.settle();

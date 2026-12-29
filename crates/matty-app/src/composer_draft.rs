@@ -8,6 +8,7 @@ use std::time::Duration;
 use gpui_kit::{App, Entity, Global, SharedString, Window};
 
 use crate::attachments::{AttachmentStatus, Upload, UploadTray};
+use crate::channel::now_ms;
 use crate::fields::TextEntity as _;
 use crate::ui::composer::ComposerState;
 
@@ -55,6 +56,14 @@ pub struct Kept {
 impl Kept {
     fn is_empty(&self) -> bool {
         self.text.trim().is_empty() && self.uploads.is_empty()
+    }
+
+    /// Tray ids of every file, uploads still running included.
+    pub fn upload_ids(&self) -> Vec<SharedString> {
+        self.uploads
+            .iter()
+            .map(|upload| upload.id.clone())
+            .collect()
     }
 
     /// Tray ids of the files already on the server.
@@ -226,7 +235,7 @@ impl ComposerDraft {
             let kept = Kept {
                 text: composer.read(cx).value(cx),
                 uploads: tray.take(),
-                update_at: DraftBook::get(cx, &old).map_or_else(now, |kept| kept.update_at),
+                update_at: DraftBook::get(cx, &old).map_or_else(now_ms, |kept| kept.update_at),
             };
             DraftBook::put(old, kept, cx);
         } else {
@@ -258,7 +267,7 @@ impl ComposerDraft {
         let kept = Kept {
             text: text.clone(),
             uploads: tray.uploads().to_vec(),
-            update_at: now(),
+            update_at: now_ms(),
         };
         DraftBook::put(key.clone(), kept, cx);
         self.saved_text = text.clone();
@@ -327,8 +336,4 @@ impl ComposerDraft {
             composer.set_text(kept.text, window, cx);
         }
     }
-}
-
-fn now() -> i64 {
-    jiff::Timestamp::now().as_millisecond()
 }

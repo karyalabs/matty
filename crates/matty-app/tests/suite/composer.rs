@@ -3,7 +3,7 @@
 //! bar folding what does not fit into "More formatting options" in the
 //! frame the box narrows, the reply box alike, and Help under both.
 
-use crate::common::{self, Drive, primary};
+use crate::common::{self, Drive, click};
 use std::time::Duration;
 
 use gpui_kit::test::ElementSnapshot;
@@ -16,16 +16,10 @@ fn open(cx: &mut TestAppContext, width: f32) -> VisualTestContext {
 }
 
 fn open_main(cx: &mut TestAppContext, width: f32) -> (AnyView, VisualTestContext) {
-    let (main, mut cx) = common::main_view(cx, "1");
-    cx.update(|window, _| window.activate_window());
+    let (main, mut cx) = common::active_view(cx, "1");
     cx.simulate_resize(size(px(width), px(800.)));
     cx.settle();
     (main, cx)
-}
-
-fn click(cx: &mut VisualTestContext, label: &str) {
-    let at = cx.bounds(label).center();
-    cx.click_at(at);
 }
 
 /// The channel's message box.
@@ -67,7 +61,7 @@ fn the_formatting_bar_sits_under_the_text_and_aa_or_its_keys_hide_it(cx: &mut Te
         (text.top() - frame.top(), frame.bottom() - send.bottom())
     };
     let shown = insets(&mut cx);
-    cx.press_and_settle(&primary("alt-t"));
+    cx.press_and_settle("secondary-alt-t");
     assert!(cx.find("Bold").is_none(), "the key hid the bar");
     let hidden = insets(&mut cx);
     assert!(
@@ -119,7 +113,7 @@ fn the_formatting_bar_sits_under_the_text_and_aa_or_its_keys_hide_it(cx: &mut Te
         two.size.height > one.size.height + px(10.),
         "the box grew a line: {two:?} from {one:?}"
     );
-    cx.simulate_keystrokes(&primary("a"));
+    cx.simulate_keystrokes("secondary-a");
     cx.press_and_settle("backspace");
 
     // A line too long for the room left of the buttons takes the row.
@@ -129,7 +123,7 @@ fn the_formatting_bar_sits_under_the_text_and_aa_or_its_keys_hide_it(cx: &mut Te
     assert!(send.top() >= text.bottom() - px(1.), "Send moved under it");
 
     // Back to a short line, the text shares the row again.
-    cx.simulate_keystrokes(&primary("a"));
+    cx.simulate_keystrokes("secondary-a");
     cx.write_and_settle("short");
     let text = cx.bounds("Message");
     let send = cx.bounds("Send");
@@ -151,7 +145,7 @@ fn hiding_the_bar_slides_the_text_down_with_the_box(cx: &mut TestAppContext) {
         (frame, text - frame)
     };
     let (from, inset) = top(&mut cx);
-    cx.press(&primary("alt-t"));
+    cx.press("secondary-alt-t");
     cx.update(|window, cx| window.draw(cx).clear(cx));
     let (start, _) = top(&mut cx);
     cx.executor().advance_clock(Duration::from_millis(60));
@@ -218,7 +212,6 @@ fn a_wide_bar_keeps_the_rest_under_more(cx: &mut TestAppContext) {
     for label in rest {
         assert!(cx.find(label).is_none(), "{label} is not in the bar");
     }
-    assert!(cx.find("Mention someone").is_none());
     click(&mut cx, "More formatting options");
     let places: Vec<(f32, f32)> = rest
         .iter()
@@ -284,7 +277,7 @@ fn each_folded_tool_runs_from_the_menu_on_the_selected_text(cx: &mut TestAppCont
         ),
     ] {
         click(cx, "Message");
-        cx.simulate_keystrokes(&primary("a"));
+        cx.simulate_keystrokes("secondary-a");
         cx.simulate_input("the plan");
         cx.simulate_keystrokes("shift-left shift-left shift-left shift-left");
         assert!(cx.find(path[0]).is_none(), "{path:?} is not in the bar");
@@ -294,7 +287,7 @@ fn each_folded_tool_runs_from_the_menu_on_the_selected_text(cx: &mut TestAppCont
         assert!(cx.debug_bounds("menu-popup-0").is_none());
     }
 
-    cx.simulate_keystrokes(&primary("a"));
+    cx.simulate_keystrokes("secondary-a");
     cx.simulate_keystrokes("backspace");
     pick(cx, &["Table"]);
     assert!(cx.message().starts_with("| Column"), "{}", cx.message());
@@ -304,7 +297,7 @@ fn each_folded_tool_runs_from_the_menu_on_the_selected_text(cx: &mut TestAppCont
     pick(cx, &["Remove this row"]);
     assert_eq!(cx.message().lines().count() + 1, rows);
 
-    cx.simulate_keystrokes(&primary("a"));
+    cx.simulate_keystrokes("secondary-a");
     cx.simulate_input("on plan");
     cx.simulate_keystrokes("shift-left shift-left shift-left shift-left");
     pick(cx, &["Insert a date"]);
@@ -331,14 +324,11 @@ fn the_message_box_menu_works_by_keyboard(cx: &mut TestAppContext) {
     let mut cx = open(cx, 640.);
     let cx = &mut cx;
     let menu = |cx: &mut VisualTestContext| cx.debug_bounds("menu-popup-0").is_some();
-    let press = |cx: &mut VisualTestContext, keys: &str| {
-        cx.press_and_settle(keys);
-    };
     // From the text, back to the button.
     let to_button = |cx: &mut VisualTestContext| {
         click(cx, "Message");
         assert!((0..12).any(|_| {
-            press(cx, "tab");
+            cx.press_and_settle("tab");
             cx.find("More formatting options")
                 .and_then(|more| more.focused())
                 == Some(true)
@@ -346,15 +336,15 @@ fn the_message_box_menu_works_by_keyboard(cx: &mut TestAppContext) {
     };
     // In an empty box Up edits the last message, but not from the menu.
     to_button(cx);
-    press(cx, "down");
+    cx.press_and_settle("down");
     assert!(menu(cx));
-    press(cx, "up");
+    cx.press_and_settle("up");
     assert!(menu(cx), "Up moves in the menu");
     assert!(
         cx.debug_bounds("post.edit.box").is_none(),
         "and edits nothing"
     );
-    press(cx, "escape");
+    cx.press_and_settle("escape");
     assert!(!menu(cx));
     assert_eq!(
         cx.find("More formatting options")
@@ -364,20 +354,20 @@ fn the_message_box_menu_works_by_keyboard(cx: &mut TestAppContext) {
 
     click(cx, "Message");
     cx.simulate_input("plan");
-    press(cx, &primary("a"));
+    cx.press_and_settle("secondary-a");
     to_button(cx);
-    press(cx, "down");
-    press(cx, "c h e c k");
-    press(cx, "enter");
+    cx.press_and_settle("down");
+    cx.press_and_settle("c h e c k");
+    cx.press_and_settle("enter");
     assert_eq!(cx.message(), "- [ ] plan");
     assert!(cx.in_text_field());
 
     // The key an item shows runs it once and closes the menu.
-    press(cx, &primary("a"));
+    cx.press_and_settle("secondary-a");
     cx.simulate_input("plan");
-    press(cx, &primary("a"));
+    cx.press_and_settle("secondary-a");
     click(cx, "More formatting options");
-    press(cx, &primary("alt-shift-c"));
+    cx.press_and_settle("secondary-alt-shift-c");
     assert_eq!(cx.message(), "```\nplan\n```");
     assert!(!menu(cx));
     assert!(cx.in_text_field());
@@ -415,7 +405,7 @@ fn the_reply_box_and_an_edit_box_have_the_menu(cx: &mut TestAppContext) {
     let at = cx.debug_bounds("post.edit.box").unwrap();
     // The text, over the bar.
     cx.click_at(at.origin + gpui_kit::point(px(60.), px(20.)));
-    cx.simulate_keystrokes(&primary("a"));
+    cx.simulate_keystrokes("secondary-a");
     cx.simulate_input("the plan");
     cx.simulate_keystrokes("shift-left shift-left shift-left shift-left");
     choose(cx, true, "Code block");
@@ -473,7 +463,7 @@ fn with_the_bar_off_the_palette_has_its_tools(cx: &mut TestAppContext) {
         }
         cx.press_and_settle("escape");
         // The same from a reply.
-        cx.simulate_keystrokes(&primary("a"));
+        cx.simulate_keystrokes("secondary-a");
         cx.simulate_keystrokes("backspace");
         cx.press_and_settle("shift-up");
         cx.simulate_input("On my way");
@@ -530,8 +520,7 @@ fn the_reply_box_has_the_bar_and_help_opens_the_messaging_help(cx: &mut TestAppC
     cx.press_and_settle("shift-up");
     assert_eq!(cx.all("Hide formatting").len(), 2, "both boxes have Aa");
     // The thread pane is narrower: its bar folds, its buttons stay.
-    let reply_more = cx.all("More formatting options");
-    assert!(!reply_more.is_empty());
+    assert_eq!(cx.all("More formatting options").len(), 2);
 
     cx.press_and_settle("escape");
     // Help is the last thing in More.
@@ -563,7 +552,7 @@ fn short_lines_in_the_narrow_reply_box_stay_beside_its_buttons(cx: &mut TestAppC
         (text.top() - frame.top(), frame.bottom() - send.bottom())
     };
     let shown = insets(&mut cx);
-    cx.press_and_settle(&primary("alt-t"));
+    cx.press_and_settle("secondary-alt-t");
     let hidden = insets(&mut cx);
     assert!(
         (shown.0 - hidden.0).abs() <= px(0.5) && (shown.1 - hidden.1).abs() <= px(0.5),
@@ -648,14 +637,13 @@ fn a_message_edits_in_the_composers_box(cx: &mut TestAppContext) {
             && inner.top() >= outer.top()
             && inner.bottom() <= outer.bottom()
     };
+    let within = |cx: &mut VisualTestContext, label: &str, frame: Bounds<Pixels>| {
+        let mut drawn = cx.all(label).into_iter().map(|element| element.bounds());
+        drawn.find(|at| inside(frame, *at)).expect(label)
+    };
 
     let frame = edit(&mut cx);
-    let save = cx
-        .all("Save")
-        .into_iter()
-        .map(|save| save.bounds())
-        .find(|save| inside(frame, *save))
-        .expect("Save is inside the edit box");
+    let save = within(&mut cx, "Save", frame);
     assert!(
         cx.all("Cancel")
             .iter()
@@ -667,14 +655,10 @@ fn a_message_edits_in_the_composers_box(cx: &mut TestAppContext) {
 
     // Aa, by its key with the caret in the edit, hides the bar here as in
     // the composer.
-    let text = cx
-        .all("Message")
-        .into_iter()
-        .find(|text| inside(frame, text.bounds()))
-        .expect("the edit box's text");
-    cx.click_at(text.bounds().center());
+    let text = within(&mut cx, "Message", frame);
+    cx.click_at(text.center());
     assert!(cx.in_text_field());
-    cx.press_and_settle(&primary("alt-t"));
+    cx.press_and_settle("secondary-alt-t");
     assert_eq!(bars(&mut cx), 0);
     let frame = editing(&mut cx).expect("still editing");
     assert!(
@@ -688,13 +672,9 @@ fn a_message_edits_in_the_composers_box(cx: &mut TestAppContext) {
 
     // Enter saves, closing the box.
     let frame = editing(&mut cx).unwrap();
-    let text = cx
-        .all("Message")
-        .into_iter()
-        .find(|text| inside(frame, text.bounds()))
-        .expect("the edit box's text");
-    cx.click_at(text.bounds().center());
-    cx.simulate_keystrokes(&primary("end"));
+    let text = within(&mut cx, "Message", frame);
+    cx.click_at(text.center());
+    cx.simulate_keystrokes("secondary-end");
     cx.simulate_input(" Updated.");
     cx.press_and_settle("enter");
     assert!(editing(&mut cx).is_none(), "Enter saved");
@@ -706,20 +686,12 @@ fn a_message_edits_in_the_composers_box(cx: &mut TestAppContext) {
 
     // So do the buttons.
     let frame = edit(&mut cx);
-    let cancel = cx
-        .all("Cancel")
-        .into_iter()
-        .find(|cancel| inside(frame, cancel.bounds()))
-        .unwrap();
-    cx.click_at(cancel.bounds().center());
+    let cancel = within(&mut cx, "Cancel", frame);
+    cx.click_at(cancel.center());
     assert!(editing(&mut cx).is_none(), "Cancel cancelled");
     let frame = edit(&mut cx);
-    let save = cx
-        .all("Save")
-        .into_iter()
-        .find(|save| inside(frame, save.bounds()))
-        .unwrap();
-    cx.click_at(save.bounds().center());
+    let save = within(&mut cx, "Save", frame);
+    cx.click_at(save.center());
     assert!(editing(&mut cx).is_none(), "Save saved");
 }
 

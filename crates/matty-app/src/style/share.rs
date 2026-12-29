@@ -29,11 +29,12 @@
 use serde::{Deserialize, Serialize};
 
 use super::{
-    MONO, Radius, SANS, StyleSpec,
+    MONO, Radius, SANS, StyleSpec, dark_accent,
     palette::{Contrast, Sidebar, StyleColors},
 };
-use crate::mattermost_theme::{self, Theme};
-use crate::ui::color_picker::Oklch;
+use crate::contrast::{over, ratio};
+use crate::mattermost_theme::{self, BLACK, Theme, WHITE};
+use crate::ui::color_picker::{MAX_CHROMA, Oklch};
 use crate::ui::theme::ThemeMode;
 
 /// The format version [`export`] writes. [`import`] refuses later ones.
@@ -284,22 +285,18 @@ pub fn from_mattermost(theme: &Theme) -> StyleSpec {
         }
     };
     let lightness = accent.lightness.clamp(0., 1.);
-    let dark_of = |light: f32| {
-        if accent.chroma <= 0.05 {
-            (1.17 - light).clamp(0.6, 0.93)
-        } else {
-            light.clamp(0.57, 0.80)
-        }
-    };
     let (accent_light, accent_dark) = match theme.mode() {
-        ThemeMode::Light => (lightness.clamp(0.05, 0.98), dark_of(lightness)),
+        ThemeMode::Light => (
+            lightness.clamp(0.05, 0.98),
+            dark_accent(lightness, accent.chroma),
+        ),
         ThemeMode::Dark => (lightness.clamp(0.3, 0.68), lightness.clamp(0.5, 0.93)),
     };
     // A sidebar that is dark beside a light channel view, as in Denim, is
     // what people recognise the theme by: in its button's hue it is an
     // accent sidebar, else a dark one.
-    let sidebar_is_dark =
-        contrast_ratio(m.sidebar_bg, WHITE) >= contrast_ratio(m.sidebar_bg, BLACK);
+    let sidebar_bg = over(m.sidebar_bg, WHITE);
+    let sidebar_is_dark = ratio(sidebar_bg, WHITE) >= ratio(sidebar_bg, BLACK);
     let sidebar_kind = if theme.mode() == ThemeMode::Light && sidebar_is_dark {
         if sidebar.chroma >= 0.03 {
             Sidebar::Accent
@@ -325,26 +322,6 @@ pub fn from_mattermost(theme: &Theme) -> StyleSpec {
         radius: Radius::Soft,
     }
 }
-
-const WHITE: gpui_kit::Rgba = gpui_kit::Rgba {
-    r: 1.,
-    g: 1.,
-    b: 1.,
-    a: 1.,
-};
-const BLACK: gpui_kit::Rgba = gpui_kit::Rgba {
-    r: 0.,
-    g: 0.,
-    b: 0.,
-    a: 1.,
-};
-
-fn contrast_ratio(a: gpui_kit::Rgba, b: gpui_kit::Rgba) -> f32 {
-    crate::contrast::ratio(crate::contrast::over(a, WHITE), b)
-}
-
-/// The highest chroma a style keeps; past it most hues leave sRGB.
-const MAX_CHROMA: f32 = crate::ui::color_picker::MAX_CHROMA;
 
 /// `colors` with every number finite and in its range, or `None` when one
 /// is not a number at all.
@@ -421,7 +398,8 @@ pub fn save(saved: &mut Vec<SavedStyle>, mut style: SavedStyle) -> bool {
 }
 
 /// A name for a new style that no saved style has yet: `base`, else
-/// `base 2`, `base 3` and so on.
+/// `base 2`, `base 3` and so on, with `base` cut short where the number
+/// would not fit in [`NAME_MAX`].
 pub fn unused_name(saved: &[SavedStyle], base: &str) -> String {
     let taken = |name: &str| {
         saved
@@ -432,7 +410,11 @@ pub fn unused_name(saved: &[SavedStyle], base: &str) -> String {
         return base.to_owned();
     }
     (2..)
-        .map(|n| format!("{base} {n}"))
+        .map(|n| {
+            let number = format!(" {n}");
+            let kept: String = base.chars().take(NAME_MAX - number.len()).collect();
+            format!("{}{number}", kept.trim_end())
+        })
         .find(|name| !taken(name))
         .expect("some number is free")
 }
@@ -610,7 +592,7 @@ mod tests {
         let style = import(text).unwrap().style;
         for mode in [ThemeMode::Light, ThemeMode::Dark] {
             let tokens = palette::tokens(&style.colors, mode);
-            assert!(!tokens.adjusted.is_empty());
+            assert!(tokens.adjusted);
             let fg = tokens.get("primary-foreground").unwrap();
             let bg = tokens.get("primary").unwrap();
             assert!(crate::contrast::ratio(fg, bg) >= 4.5, "{mode:?}");
@@ -674,6 +656,23 @@ mod tests {
         assert_eq!(unused_name(&saved, "Style"), "Style");
         assert_eq!(unused_name(&saved, "Style 1"), "Style 1 2");
         assert_eq!(unused_name(&saved, "work"), "work 2");
+    }
+
+    #[test]
+    fn a_copy_of_a_long_named_style_replaces_nothing() {
+        for length in [35, 38, 39, NAME_MAX] {
+            let base = "x".repeat(length);
+            let mut saved = vec![named(&base, Preset::Graphite.style())];
+            for copies in 1..=10 {
+                let name = unused_name(&saved, &base);
+                assert!(save(&mut saved, named(&name, Preset::Porcelain.style())));
+                assert_eq!(saved.len(), copies + 1, "{length}");
+                assert_eq!(
+                    saved[copies].name, name,
+                    "stored under the name it was given"
+                );
+            }
+        }
     }
 
     #[test]

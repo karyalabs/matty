@@ -6,6 +6,7 @@ use crate::window_host::WindowHost as _;
 use gpui_kit::{Context, Entity, Focusable as _, SharedString, Window};
 
 use super::MainWindow;
+use crate::links::LinkedPost;
 use crate::popout::{Ask, Request, Requests, Target};
 use crate::right_pane::{RightPaneContent, RightPaneView};
 
@@ -52,19 +53,22 @@ impl MainWindow {
             },
             other => Target::Listing(other),
         };
-        // The listing leaves the right pane once its window opened, and only
-        // if the pane still shows it (#2166).
+        let shows = move |content: &RightPaneContent| content.popped_listing() == Some(listing);
+        self.move_out(target, shows, cx);
+    }
+
+    /// Opens `target` in a window of its own. The right pane closes once it
+    /// opened, and only if the pane still `shows` it (#2166).
+    fn move_out(
+        &mut self,
+        target: Target,
+        shows: impl FnOnce(&RightPaneContent) -> bool + 'static,
+        cx: &mut Context<Self>,
+    ) {
         let main = cx.entity().downgrade();
         crate::popout::open_then(self.live.as_ref(), target, cx, move |cx| {
             main.update(cx, |this, cx| {
-                let shows = this.right_pane_open
-                    && this
-                        .right_pane
-                        .read(cx)
-                        .content()
-                        .and_then(RightPaneContent::popped_listing)
-                        == Some(listing);
-                if shows {
+                if this.right_pane_open && this.right_pane.read(cx).content().is_some_and(shows) {
                     this.leave_thread();
                     this.right_pane_open = false;
                     cx.notify();
@@ -95,32 +99,16 @@ impl MainWindow {
             return;
         };
         let from_pane = *pane == self.right_pane;
-        let main = cx.entity().downgrade();
         let moved = root.clone();
         let target = Target::Thread {
             root: root.clone(),
             channel,
         };
-        // The thread leaves the right pane once its window opened, and only
-        // if the pane still shows it (#2166).
-        crate::popout::open_then(self.live.as_ref(), target, cx, move |cx| {
-            if !from_pane {
-                return;
-            }
-            main.update(cx, |this, cx| {
-                let shows = this.right_pane_open
-                    && matches!(
-                        this.right_pane.read(cx).content(),
-                        Some(RightPaneContent::Thread(thread)) if thread.root.id == moved
-                    );
-                if shows {
-                    this.leave_thread();
-                    this.right_pane_open = false;
-                    cx.notify();
-                }
-            })
-            .ok();
-        });
+        let shows = move |content: &RightPaneContent| {
+            from_pane
+                && matches!(content, RightPaneContent::Thread(thread) if thread.root.id == moved)
+        };
+        self.move_out(target, shows, cx);
     }
 
     /// Cmd/Ctrl+Shift+O: what has focus. The thread, search results or
@@ -199,11 +187,12 @@ impl MainWindow {
     /// window.
     pub(super) fn answer_ask(&mut self, ask: Ask, window: &mut Window, cx: &mut Context<Self>) {
         match ask {
-            Ask::Show { channel, post } => {
-                self.open_channel(channel, window, cx);
-                if let Some(post) = post {
-                    self.jump_in_channel(post, window, cx);
-                }
+            Ask::Show {
+                channel,
+                post,
+                root,
+            } => {
+                self.open_permalink(channel, LinkedPost { id: post, root }, window, cx);
             }
             Ask::OpenLink(url) => self.open_link(url, window, cx),
             Ask::OpenDirect(user_id) => self.open_direct(user_id, window, cx),
@@ -220,16 +209,12 @@ impl MainWindow {
                 self.show_channel_files(cx);
             }
             Ask::Forward { channel, post } => {
-                self.open_channel(channel, window, cx);
-                let switcher = self.switcher.clone();
-                window.on_next_frame(move |window, cx| {
-                    let pick = crate::switcher::Pick::Forward(post);
-                    switcher.update(cx, |switcher, cx| switcher.open_to(pick, window, cx));
-                });
+                self.open_channel(channel.clone(), window, cx);
+                self.start_forward_from(Some(channel), &[post], window, cx);
             }
             Ask::ForwardMany { channel, posts } => {
-                self.open_channel(channel, window, cx);
-                self.start_forward_many(&posts, window, cx);
+                self.open_channel(channel.clone(), window, cx);
+                self.start_forward_from(Some(channel), &posts, window, cx);
             }
             Ask::Offline(action) => self.say_offline(action, cx),
             Ask::Slash(request) => self.slash(&request, window, cx),

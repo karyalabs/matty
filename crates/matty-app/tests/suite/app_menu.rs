@@ -10,15 +10,12 @@ use crate::common::{self, Drive};
 use std::cell::Cell;
 use std::rc::Rc;
 
-use gpui_kit::{MouseButton, VisualTestContext};
+use gpui_kit::VisualTestContext;
 
 /// Opens the account menu and rests the pointer on its Help.
 fn open_account_help(cx: &mut VisualTestContext) {
     // The footer's account button, below any message author of that name.
-    let accounts = cx.all("Arya, online");
-    let places = accounts.iter().map(|account| account.bounds().center());
-    let account = places.max_by(|a, b| a.y.partial_cmp(&b.y).unwrap());
-    cx.mouse(account.expect("the account button"), MouseButton::Left);
+    cx.click_last("Arya, online");
     let help = cx.center("Help");
     cx.rest_at(help);
 }

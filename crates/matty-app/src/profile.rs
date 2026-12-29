@@ -20,7 +20,6 @@ use crate::style::{
     self, Palette, TypeStyleExt as _, col, ghost_icon, glyph, id, metrics, muted_icon, one_line,
     row, scaled,
 };
-use crate::ui::tooltip;
 use crate::ui::{
     avatar::{Avatar, AvatarSize},
     button::{Button, ButtonSize, ButtonVariant},
@@ -135,31 +134,21 @@ impl AuthorTag {
 /// The small BOT or GUEST tag after a name.
 pub fn author_tag(tag: AuthorTag, cx: &App) -> AnyElement {
     if tag == AuthorTag::Remote {
-        use crate::ui::tooltip::AnchoredTooltip as _;
-        let theme = UiTheme::read(cx);
-        return div()
-            .id("author.remote")
-            .flex_shrink_0()
-            .flex()
-            .child(muted_icon(LucideIcon::Blend, metrics::ICON_SMALL, theme))
-            .anchored_tooltip(move |_, cx| tooltip::text_tooltip(tag.label(), cx))
-            .into_any_element();
+        return mark(LucideIcon::Blend, tag.label(), cx);
     }
     tag_chip(tag.label(), cx).into_any_element()
+}
+
+/// A small icon after a name that says `tip` when hovered.
+fn mark(icon: LucideIcon, tip: SharedString, cx: &App) -> AnyElement {
+    let icon = muted_icon(icon, metrics::ICON_SMALL, UiTheme::read(cx));
+    style::tipped(tip, icon).into_any_element()
 }
 
 /// The mark after the name on a post an AI agent wrote, with `tooltip`
 /// saying so, as Mattermost's sparkle does.
 pub fn ai_mark(tooltip: SharedString, cx: &App) -> AnyElement {
-    use crate::ui::tooltip::AnchoredTooltip as _;
-    let theme = UiTheme::read(cx);
-    div()
-        .id("author.ai-generated")
-        .flex_shrink_0()
-        .flex()
-        .child(muted_icon(LucideIcon::Sparkles, metrics::ICON_SMALL, theme))
-        .anchored_tooltip(move |_, cx| tooltip::text_tooltip(tooltip.clone(), cx))
-        .into_any_element()
+    mark(LucideIcon::Sparkles, tooltip, cx)
 }
 
 /// The mark beside a person's name when the user keeps a private note
@@ -167,23 +156,9 @@ pub fn ai_mark(tooltip: SharedString, cx: &App) -> AnyElement {
 /// note, and while sharing the screen, which [`crate::user_notes::note`]
 /// already hides.
 pub fn note_mark(user_id: &str, cx: &App) -> Option<AnyElement> {
-    use crate::ui::tooltip::AnchoredTooltip as _;
     let note = user_notes::note(user_id, cx).filter(|note| !note.trim().is_empty())?;
-    let theme = UiTheme::read(cx);
     let tip = t!("profile-note-mark", note = note);
-    Some(
-        div()
-            .id("author.note")
-            .flex_shrink_0()
-            .flex()
-            .child(muted_icon(
-                LucideIcon::StickyNote,
-                metrics::ICON_SMALL,
-                theme,
-            ))
-            .anchored_tooltip(move |_, cx| tooltip::text_tooltip(tip.clone(), cx))
-            .into_any_element(),
-    )
+    Some(mark(LucideIcon::StickyNote, tip, cx))
 }
 
 fn tag_chip(label: SharedString, cx: &App) -> Div {
@@ -216,12 +191,8 @@ pub fn their_clock(
     at: Timestamp,
     clock: ClockFormat,
 ) -> Option<String> {
-    let zone = TimeZone::get(zone).ok()?;
-    if zone.to_offset(at) == viewer.to_offset(at) {
-        return None;
-    }
-    let there = at.to_zoned(zone);
-    Some(clock.format(there.hour() as u16 * 60 + there.minute() as u16))
+    let (minutes, _) = clock_elsewhere(zone, viewer, at)?;
+    Some(clock.format(minutes))
 }
 
 /// How far `zone`'s clock runs from the viewer's, as Mattermost's profile
@@ -307,35 +278,6 @@ pub fn channel_clock_summary(
     (times.into_iter().map(|(_, time)| time).collect(), overlap)
 }
 
-/// `people`'s clocks at `at`, people grouped by their zone's offset (so
-/// Berlin and Paris are one), most people first. Bots and people with no
-/// zone are left out.
-pub fn local_times(people: &[UserProfile], at: Timestamp) -> Vec<LocalTime> {
-    let mut by_offset: HashMap<i32, LocalTime> = HashMap::new();
-    for (zone_name, people_count) in count_zones(people) {
-        let Ok(zone) = TimeZone::get(zone_name) else {
-            continue;
-        };
-        let offset = zone.to_offset(at).seconds();
-        by_offset
-            .entry(offset)
-            .and_modify(|time| time.people += people_count)
-            .or_insert_with(|| {
-                let there = at.to_zoned(zone);
-                LocalTime {
-                    minutes: there.hour() as u16 * 60 + there.minute() as u16,
-                    people: people_count,
-                    late: channel::late_hour(there.hour()),
-                }
-            });
-    }
-    let mut times: Vec<(i32, LocalTime)> = by_offset.into_iter().collect();
-    times.sort_by(|(a_offset, a), (b_offset, b)| {
-        b.people.cmp(&a.people).then(a_offset.cmp(b_offset))
-    });
-    times.into_iter().map(|(_, time)| time).collect()
-}
-
 /// The longest stretch when everyone is at work (#1803), taking work as
 /// 09:00 to 17:00 on their own clock, as start and end minutes on the
 /// viewer's. Offsets are in minutes; it counts quarter hours around the
@@ -392,70 +334,23 @@ pub fn clock_elsewhere(zone: &str, viewer: &TimeZone, at: Timestamp) -> Option<(
     ))
 }
 
-/// The zone this device is set to, by its IANA name.
-pub fn device_zone() -> Option<String> {
-    TimeZone::system().iana_name().map(str::to_owned)
-}
+pub use matty_model::presence::{automatic_zone_update, chosen_zone, device_zone};
 
 /// Every zone a user may pick, by IANA name, sorted.
 pub fn zones() -> &'static [&'static str] {
     static ZONES: OnceLock<Vec<&'static str>> = OnceLock::new();
     ZONES.get_or_init(|| {
-        let mut zones: Vec<&'static str> = jiff::tz::db()
-            .available()
-            .map(|name| &*Box::leak(name.as_str().to_owned().into_boxed_str()))
-            .filter(|name| name.contains('/') && !name.starts_with("Etc/")) // i18n-ignore: a zone prefix
-            .collect();
-        zones.sort_unstable();
-        zones.dedup();
-        zones
+        matty_model::presence::zones()
+            .into_iter()
+            .map(|name| &*Box::leak(name.into_boxed_str()))
+            .collect()
     })
-}
-
-/// The `timezone` props that tell the server the device's zone, as the
-/// official clients send at start (#1016): `None` when the user picked a
-/// zone by hand or the server already has this one.
-pub fn automatic_zone_update(
-    props: &HashMap<String, String>,
-    device: &str,
-) -> Option<HashMap<String, String>> {
-    let automatic = props.get("useAutomaticTimezone").map(String::as_str);
-    if automatic == Some("false") || device.is_empty() {
-        return None;
-    }
-    if automatic == Some("true")
-        && props.get("automaticTimezone").map(String::as_str) == Some(device)
-    {
-        return None;
-    }
-    let mut next = props.clone();
-    next.insert("useAutomaticTimezone".into(), "true".into());
-    next.insert("automaticTimezone".into(), device.into());
-    next.entry("manualTimezone".into()).or_default();
-    Some(next)
 }
 
 /// The zone a user's `timezone` props name: the automatic one when they
 /// chose it, else the manual one; `None` when neither is set.
 pub fn time_zone(props: &HashMap<String, String>) -> Option<SharedString> {
-    let automatic = props
-        .get("useAutomaticTimezone")
-        .is_some_and(|v| v == "true");
-    let key = if automatic {
-        "automaticTimezone"
-    } else {
-        "manualTimezone"
-    };
-    props
-        .get(key)
-        .filter(|zone| !zone.is_empty())
-        .map(|zone| SharedString::from(zone.clone()))
-}
-
-impl UserProfile {
-    pub fn presence_label(&self) -> SharedString {
-        crate::account::presence_label(self.presence)
-    }
+    matty_model::presence::time_zone(props).map(|zone| SharedString::from(zone.to_owned()))
 }
 
 /// "Last online 5 min ago", "… 3 hr ago", "… yesterday" or "… on
@@ -477,14 +372,9 @@ pub fn last_online(at: i64, now: &jiff::Zoned) -> Option<SharedString> {
         let then = Timestamp::from_millisecond(at)
             .ok()?
             .to_zoned(now.time_zone().clone());
-        let format = if then.year() == now.year() {
-            "%B %-d"
-        } else {
-            "%B %-d, %Y"
-        };
         Some(t!(
             "profile-last-online-date",
-            date = then.strftime(format).to_string()
+            date = clock::long_date(then.date(), false, then.year() != now.year())
         ))
     }
 }
@@ -501,9 +391,8 @@ pub struct ProfileActions {
     /// Mention, or on the user's own card Edit profile, which callers do
     /// by closing the card and dispatching [`EditProfile`].
     pub on_mention: ProfileAction,
-    /// "View profile", which opens the profile in the right pane; `None`
-    /// where the profile is already the pane.
-    pub on_view: Option<ProfileAction>,
+    /// "View profile", which opens the profile in the right pane.
+    pub on_view: ProfileAction,
     /// "Add to channel", which picks one of the team's channels for the
     /// person to join (#212); `None` for the user's own card.
     pub on_add_to_channel: Option<ProfileAction>,
@@ -531,6 +420,31 @@ pub type Find = Rc<dyn Fn(SharedString, Option<SharedString>, &mut App)>;
 pub struct FindMessages(pub Option<Find>);
 
 impl Global for FindMessages {}
+
+/// How the signed-in window opens a link from a profile field, the way it
+/// opens a link in a message; `None` while signed out, when a link goes to
+/// the browser (#2458).
+#[derive(Default)]
+pub struct OpenLink(pub Option<OpenLinkHandler>);
+
+impl gpui_kit::Global for OpenLink {}
+
+/// Opens a link from a profile field.
+pub type OpenLinkHandler = Rc<dyn Fn(SharedString, &mut App)>;
+
+/// Opens a link a profile field holds: a phone number and an e-mail
+/// address always go to the system, a page goes through the window's link
+/// seam when there is one, and to the browser otherwise.
+fn open_field_link(link: SharedString, cx: &mut gpui_kit::App) {
+    let page = !link.starts_with("mailto:") && !link.starts_with("tel:");
+    let seam = page
+        .then(|| cx.try_global::<OpenLink>().and_then(|seam| seam.0.clone()))
+        .flatten();
+    match seam {
+        Some(open) => open(link, cx),
+        None => crate::browser::open(&link, cx),
+    }
+}
 
 /// When the user's direct message with each person last had a message,
 /// by their user id (#1860), from the sidebar; the profile card says it.
@@ -567,6 +481,25 @@ pub fn find_query(username: &str, channel: Option<&str>) -> String {
     }
 }
 
+/// A small button with an icon before its label.
+fn icon_button(
+    id: ElementId,
+    variant: ButtonVariant,
+    icon: LucideIcon,
+    label: SharedString,
+    theme: &UiTheme,
+) -> Button {
+    let color = match variant {
+        ButtonVariant::Default => theme.colors.primary_foreground,
+        _ => theme.colors.foreground,
+    };
+    Button::new(id)
+        .variant(variant)
+        .size(ButtonSize::Sm)
+        .child(glyph(icon, metrics::ICON, color, theme))
+        .label(label)
+}
+
 /// "Find their messages" (#1528): a quiet button that searches for what
 /// the person wrote, in the card's channel when it has one.
 fn find_messages(
@@ -580,28 +513,21 @@ fn find_messages(
         return None;
     }
     let find = cx.try_global::<FindMessages>()?.0.clone()?;
-    let theme = UiTheme::read(cx).clone();
     let username = profile.username.clone();
-    Some(
-        Button::new(id!("profile.{id}.find"))
-            .variant(ButtonVariant::Ghost)
-            .size(ButtonSize::Sm)
-            .aria_label(t!("profile-find-messages"))
-            .child(glyph(
-                LucideIcon::Search,
-                metrics::ICON,
-                theme.colors.foreground,
-                &theme,
-            ))
-            .child(t!("profile-find-messages"))
-            .on_click(move |_, window, cx| {
-                let channel = channel.as_ref().and_then(|channel| channel(cx));
-                if let Some(on_close) = &on_close {
-                    on_close(window, cx);
-                }
-                find(username.clone(), channel, cx)
-            }),
-    )
+    let button = icon_button(
+        id!("profile.{id}.find"),
+        ButtonVariant::Ghost,
+        LucideIcon::Search,
+        t!("profile-find-messages"),
+        UiTheme::read(cx),
+    );
+    Some(button.on_click(move |_, window, cx| {
+        let channel = channel.as_ref().and_then(|channel| channel(cx));
+        if let Some(on_close) = &on_close {
+            on_close(window, cx);
+        }
+        find(username.clone(), channel, cx)
+    }))
 }
 
 gpui_kit::actions!(
@@ -616,22 +542,17 @@ gpui_kit::actions!(
 
 /// "Add to channel" as a quiet button, on the card and the pane (#212).
 fn add_to_channel(id: &SharedString, on_add: ProfileAction, cx: &App) -> Button {
-    let theme = UiTheme::read(cx).clone();
-    Button::new(id!("profile.{id}.add-to-channel"))
-        .variant(ButtonVariant::Ghost)
-        .size(ButtonSize::Sm)
-        .aria_label(t!("profile-add-to-channel"))
-        .child(glyph(
-            LucideIcon::UserPlus,
-            metrics::ICON,
-            theme.colors.foreground,
-            &theme,
-        ))
-        .child(t!("profile-add-to-channel"))
-        .on_click(move |_, window, cx| on_add(window, cx))
+    icon_button(
+        id!("profile.{id}.add-to-channel"),
+        ButtonVariant::Ghost,
+        LucideIcon::UserPlus,
+        t!("profile-add-to-channel"),
+        UiTheme::read(cx),
+    )
+    .on_click(move |_, window, cx| on_add(window, cx))
 }
 
-pub(crate) fn presence_color(profile: &UserProfile, theme: &UiTheme, palette: &Palette) -> Rgba {
+fn presence_color(profile: &UserProfile, theme: &UiTheme, palette: &Palette) -> Rgba {
     match profile.presence {
         Presence::Online => palette.online,
         Presence::Away => palette.away,
@@ -669,7 +590,6 @@ fn copy_button(
     };
     let key = id.clone();
     style::tipped(
-        SharedString::from(format!("{id}.tip")),
         tip,
         ghost_icon(ElementId::Name(id), label)
             .on_click(move |_, window, cx| {
@@ -784,20 +704,18 @@ fn identity(
 fn details(profile: &UserProfile, on_set_status: Option<ProfileAction>, cx: &App) -> Div {
     let theme = UiTheme::read(cx).clone();
     let dot = presence_color(profile, &theme, &Palette::read(cx));
-    let detail = |glyph: AnyElement, text: String| {
+    let slot = |glyph: AnyElement| {
+        div()
+            .w(scaled(&theme, metrics::ICON_SMALL))
+            .flex()
+            .justify_center()
+            .child(glyph)
+    };
+    let foreground = theme.colors.foreground;
+    let detail = |glyph: AnyElement, text: String, color: Rgba| {
         row(&theme, 2.)
-            .child(
-                div()
-                    .w(scaled(&theme, metrics::ICON_SMALL))
-                    .flex()
-                    .justify_center()
-                    .child(glyph),
-            )
-            .child(
-                div()
-                    .text(style::UI, theme.colors.foreground, &theme)
-                    .child(text),
-            )
+            .child(slot(glyph))
+            .child(div().text(style::UI, color, &theme).child(text))
     };
     col(&theme, 1.5)
         .child(
@@ -807,7 +725,8 @@ fn details(profile: &UserProfile, on_set_status: Option<ProfileAction>, cx: &App
                     .rounded_full()
                     .bg(dot)
                     .into_any_element(),
-                profile.presence_label().to_string(),
+                crate::account::presence_label(profile.presence).to_string(),
+                foreground,
             )
             .children(
                 profile
@@ -824,17 +743,14 @@ fn details(profile: &UserProfile, on_set_status: Option<ProfileAction>, cx: &App
         .children(profile.status.as_ref().map(|status| {
             let until = status.until_label(&clock::now(), ClockFormat::current(cx));
             row(&theme, 2.)
-                .child(
-                    div()
-                        .w(scaled(&theme, metrics::ICON_SMALL))
-                        .flex()
-                        .justify_center()
-                        .child(crate::custom_status::emoji(
-                            &status.emoji,
-                            scaled(&theme, metrics::ICON_SMALL),
-                            cx,
-                        )),
-                )
+                .child(slot(
+                    crate::custom_status::emoji(
+                        &status.emoji,
+                        scaled(&theme, metrics::ICON_SMALL),
+                        cx,
+                    )
+                    .into_any_element(),
+                ))
                 .child(
                     div()
                         .min_w_0()
@@ -861,25 +777,16 @@ fn details(profile: &UserProfile, on_set_status: Option<ProfileAction>, cx: &App
                         .aria_label(t!("profile-set-status"))
                         .cursor_pointer()
                         .on_click(move |_, window, cx| on_set_status(window, cx))
-                        .child(
-                            row(&theme, 2.)
-                                .child(
-                                    div()
-                                        .w(scaled(&theme, metrics::ICON_SMALL))
-                                        .flex()
-                                        .justify_center()
-                                        .child(style::muted_icon(
-                                            LucideIcon::FaceSlightlySmilingPlus,
-                                            metrics::ICON_SMALL,
-                                            &theme,
-                                        )),
-                                )
-                                .child(
-                                    div()
-                                        .text(style::UI, theme.colors.primary, &theme)
-                                        .child(t!("profile-set-status")),
-                                ),
-                        ),
+                        .child(detail(
+                            style::muted_icon(
+                                LucideIcon::FaceSlightlySmilingPlus,
+                                metrics::ICON_SMALL,
+                                &theme,
+                            )
+                            .into_any_element(),
+                            t!("profile-set-status").to_string(),
+                            theme.colors.primary,
+                        )),
                 )
             },
         )
@@ -894,11 +801,14 @@ fn details(profile: &UserProfile, on_set_status: Option<ProfileAction>, cx: &App
                         .role(Role::Link)
                         .aria_label(t!("profile-email-send", email = email.to_string()))
                         .cursor_pointer()
-                        .on_click(move |_, _, cx| cx.open_url(&format!("mailto:{address}")))
+                        .on_click(move |_, _, cx| {
+                            crate::browser::open(&format!("mailto:{address}"), cx)
+                        })
                         .child(detail(
                             style::muted_icon(LucideIcon::Mail, metrics::ICON_SMALL, &theme)
                                 .into_any_element(),
                             email.to_string(),
+                            foreground,
                         )),
                 )
                 .child(copy_button(
@@ -928,6 +838,7 @@ fn details(profile: &UserProfile, on_set_status: Option<ProfileAction>, cx: &App
                         style::muted_icon(LucideIcon::Clock, metrics::ICON_SMALL, &theme)
                             .into_any_element(),
                         time.to_string(),
+                        foreground,
                     )
                 }),
         )
@@ -940,6 +851,7 @@ fn details(profile: &UserProfile, on_set_status: Option<ProfileAction>, cx: &App
                         style::muted_icon(LucideIcon::MessagesSquare, metrics::ICON_SMALL, &theme)
                             .into_any_element(),
                         line.to_string(),
+                        foreground,
                     )
                 }),
         )
@@ -955,76 +867,32 @@ fn buttons(
     cx: &App,
 ) -> Div {
     let theme = UiTheme::read(cx).clone();
-    if own {
-        return div()
-            .flex()
-            .gap(theme.space(2.))
-            .pt(theme.space(1.))
-            .child(
-                Button::new(id!("profile.{id}.edit"))
-                    .variant(ButtonVariant::Default)
-                    .size(ButtonSize::Sm)
-                    .aria_label(t!("profile-edit-title"))
-                    .flex_1()
-                    .child(glyph(
-                        LucideIcon::Pencil,
-                        metrics::ICON,
-                        theme.colors.primary_foreground,
-                        &theme,
-                    ))
-                    .child(t!("profile-edit-title"))
-                    .on_click(move |_, window, cx| on_mention(window, cx)),
-            )
-            .child(
-                Button::new(id!("profile.{id}.message"))
-                    .variant(ButtonVariant::Outline)
-                    .size(ButtonSize::Sm)
-                    .aria_label(t!("profile-message-yourself"))
-                    .flex_1()
-                    .child(glyph(
-                        LucideIcon::MessageSquare,
-                        metrics::ICON,
-                        theme.colors.foreground,
-                        &theme,
-                    ))
-                    .child(t!("profile-message"))
-                    .on_click(move |_, window, cx| on_message(window, cx)),
-            );
-    }
+    let button = |name: &str, variant, icon, label, action: ProfileAction| {
+        icon_button(id!("profile.{id}.{name}"), variant, icon, label, &theme)
+            .flex_1()
+            .on_click(move |_, window, cx| action(window, cx))
+    };
+    let (main, other) = (ButtonVariant::Default, ButtonVariant::Outline);
+    let (message, icon) = (t!("profile-message"), LucideIcon::MessageSquare);
+    let pair = if own {
+        let edit = t!("profile-edit-title");
+        [
+            button("edit", main, LucideIcon::Pencil, edit, on_mention),
+            button("message", other, icon, message, on_message)
+                .aria_label(t!("profile-message-yourself")),
+        ]
+    } else {
+        let mention = t!("profile-mention");
+        [
+            button("message", main, icon, message, on_message),
+            button("mention", other, LucideIcon::AtSign, mention, on_mention),
+        ]
+    };
     div()
         .flex()
         .gap(theme.space(2.))
         .pt(theme.space(1.))
-        .child(
-            Button::new(id!("profile.{id}.message"))
-                .variant(ButtonVariant::Default)
-                .size(ButtonSize::Sm)
-                .aria_label(t!("profile-message"))
-                .flex_1()
-                .child(glyph(
-                    LucideIcon::MessageSquare,
-                    metrics::ICON,
-                    theme.colors.primary_foreground,
-                    &theme,
-                ))
-                .child(t!("profile-message"))
-                .on_click(move |_, window, cx| on_message(window, cx)),
-        )
-        .child(
-            Button::new(id!("profile.{id}.mention"))
-                .variant(ButtonVariant::Outline)
-                .size(ButtonSize::Sm)
-                .aria_label(t!("profile-mention"))
-                .flex_1()
-                .child(glyph(
-                    LucideIcon::AtSign,
-                    metrics::ICON,
-                    theme.colors.foreground,
-                    &theme,
-                ))
-                .child(t!("profile-mention"))
-                .on_click(move |_, window, cx| on_mention(window, cx)),
-        )
+        .children(pair)
 }
 
 /// A switch about this person, with its icon and label, as the profile
@@ -1192,10 +1060,7 @@ pub fn person_choices(user_id: &str, cx: &App) -> Vec<PersonChoice> {
             set_quiet(id, false, cx)
         }));
     }
-    if hidden_users::people(cx)
-        .iter()
-        .any(|other| other == user_id)
-    {
+    if hidden_users::hidden(user_id, cx) {
         choices.push(choice(t!("prefs-people-hidden"), |id, cx| {
             hidden_users::set(id, false, cx)
         }));
@@ -1223,12 +1088,8 @@ fn set_quiet(user_id: &str, on: bool, cx: &mut App) {
     if on && Vips::has(user_id, cx) {
         Vips::set(user_id, false, cx);
     }
-    let id = user_id.to_string();
     settings::change(cx, |settings| {
-        settings.quiet_people.retain(|other| *other != id);
-        if on {
-            settings.quiet_people.push(id);
-        }
+        settings::list(&mut settings.quiet_people, user_id, on);
     });
 }
 
@@ -1368,7 +1229,7 @@ pub fn profile_card(
     .children(attributes(id, profile, cx))
     .child(buttons(id, profile.own, on_message, on_mention, cx))
     .when(
-        !profile.own && !profile.user_id.is_empty() && user_notes::editable(cx),
+        !profile.own && !profile.user_id.is_empty() && user_notes::offered(cx),
         |card| card.child(note_row(id, profile, close(), cx)),
     )
     .when(
@@ -1397,26 +1258,21 @@ pub fn profile_card(
     .when(!profile.own, |card| {
         card.children(mention_lists_row(id, &profile.username, cx))
     })
-    .when(
-        on_view.is_some() || on_add_to_channel.is_some() || find.is_some(),
-        |card| {
-            card.child(
-                div()
-                    .flex()
-                    .flex_wrap()
-                    .gap(theme.space(2.))
-                    .children(on_view.map(|on_view| {
-                        Button::new(id!("profile.{id}.view"))
-                            .variant(ButtonVariant::Ghost)
-                            .size(ButtonSize::Sm)
-                            .aria_label(t!("profile-view"))
-                            .child(t!("profile-view"))
-                            .on_click(move |_, window, cx| on_view(window, cx))
-                    }))
-                    .children(on_add_to_channel.map(|on_add| add_to_channel(id, on_add, cx)))
-                    .children(find),
+    .child(
+        div()
+            .flex()
+            .flex_wrap()
+            .gap(theme.space(2.))
+            .child(
+                Button::new(id!("profile.{id}.view"))
+                    .variant(ButtonVariant::Ghost)
+                    .size(ButtonSize::Sm)
+                    .aria_label(t!("profile-view"))
+                    .child(t!("profile-view"))
+                    .on_click(move |_, window, cx| on_view(window, cx)),
             )
-        },
+            .children(on_add_to_channel.map(|on_add| add_to_channel(id, on_add, cx)))
+            .children(find),
     )
 }
 
@@ -1437,8 +1293,9 @@ fn attributes(id: &SharedString, profile: &UserProfile, cx: &App) -> Option<Div>
                 ProfileValueKind::Text => None,
                 ProfileValueKind::Phone => Some(format!("tel:{}", attribute.value)),
                 ProfileValueKind::Email => Some(format!("mailto:{}", attribute.value)),
+                // Shown as text unless it is a web page.
                 ProfileValueKind::Url if attribute.value.contains("://") => {
-                    Some(attribute.value.clone())
+                    crate::links::opens_directly(&attribute.value).then(|| attribute.value.clone())
                 }
                 ProfileValueKind::Url => Some(format!("https://{}", attribute.value)),
             };
@@ -1465,7 +1322,7 @@ fn attributes(id: &SharedString, profile: &UserProfile, cx: &App) -> Option<Div>
                 .when_some(link, |row, link| {
                     row.role(Role::Link)
                         .cursor_pointer()
-                        .on_click(move |_, _, cx| cx.open_url(&link))
+                        .on_click(move |_, _, cx| open_field_link(link.clone().into(), cx))
                 })
         })),
     )
@@ -1545,7 +1402,30 @@ pub fn profile_pane(
 #[cfg(test)]
 mod tests {
     use super::*;
-    use std::collections::HashMap;
+
+    /// #2458: a page in a profile field goes through the window's link
+    /// seam, which opens a page of the server in Matty and sends a website
+    /// to the browser.
+    #[gpui_kit::test]
+    fn a_page_in_a_profile_field_takes_the_windows_seam(cx: &mut gpui_kit::TestAppContext) {
+        let seen = std::rc::Rc::new(std::cell::RefCell::new(Vec::<String>::new()));
+        let into = seen.clone();
+        cx.update(|cx| {
+            crate::test_support::init(cx);
+            cx.set_global(OpenLink(Some(std::rc::Rc::new(
+                move |link: SharedString, _| into.borrow_mut().push(link.to_string()),
+            ))));
+            open_field_link("https://chat.example.com/matty/pl/p2".into(), cx);
+            open_field_link("https://example.com/a/page".into(), cx);
+        });
+        assert_eq!(
+            *seen.borrow(),
+            [
+                "https://chat.example.com/matty/pl/p2",
+                "https://example.com/a/page"
+            ]
+        );
+    }
 
     #[test]
     fn a_members_clock_shows_only_where_it_differs() {
@@ -1600,7 +1480,7 @@ mod tests {
         // Kolkata.
         let at: jiff::Timestamp = "2026-12-09T12:00:00Z".parse().unwrap_or_default();
         assert_eq!(
-            local_times(&people, at),
+            channel_clock_summary(&people, at, &TimeZone::UTC).0,
             vec![
                 LocalTime {
                     minutes: 13 * 60,
@@ -1719,11 +1599,15 @@ mod tests {
             label(400 * 24 * 60).as_deref(),
             Some("Last online October 19, 2025")
         );
+        crate::clock::set_date_style(crate::clock::DateStyle::DayFirst);
+        assert_eq!(
+            label(3 * 24 * 60).as_deref(),
+            Some("Last online 20 November")
+        );
     }
 
     #[test]
     fn their_clock_shows_only_a_different_time() {
-        use crate::settings::ClockFormat;
         let at: jiff::Timestamp = "2026-07-01T09:05:00Z".parse().unwrap();
         let viewer = jiff::tz::TimeZone::get("Europe/London").unwrap();
         assert_eq!(
@@ -1743,7 +1627,6 @@ mod tests {
 
     #[test]
     fn local_time_follows_the_clock_setting() {
-        use crate::settings::ClockFormat;
         let time = local_time("UTC", ClockFormat::TwentyFourHour).unwrap();
         assert_eq!(time.len(), 5, "{time}");
         let time = local_time("UTC", ClockFormat::TwelveHour).unwrap();

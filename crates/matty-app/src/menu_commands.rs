@@ -6,7 +6,7 @@
 use std::cell::RefCell;
 use std::rc::Rc;
 
-use gpui_kit::{App, ClickEvent, ElementId, SharedString, Window};
+use gpui_kit::{Action, App, ClickEvent, ElementId, SharedString, Window};
 
 use crate::channel::ChannelCommand;
 use crate::t;
@@ -48,6 +48,17 @@ pub fn act(
 ) -> MenuItem {
     let label = label.into();
     build(id.into(), label.clone(), label, Rc::new(run))
+}
+
+/// An item that dispatches `action`.
+pub fn dispatch(
+    id: impl Into<SharedString>,
+    label: impl Into<SharedString>,
+    action: impl Action,
+) -> MenuItem {
+    act(id, label, move |_, window, cx| {
+        window.dispatch_action(action.boxed_clone(), cx)
+    })
 }
 
 /// A choice in the submenu `menu`, listed with it: "Remind me: Tomorrow".

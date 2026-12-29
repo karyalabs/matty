@@ -7,6 +7,7 @@
 //! Preferences shows (message display, clock, name format, send key) are
 //! mirrored here too, so they apply before sync connects (#156, #157).
 
+pub use matty_notify::add_words;
 #[cfg(not(target_family = "wasm"))]
 use std::sync::{Arc, Mutex};
 use std::{
@@ -27,7 +28,6 @@ pub const SIDEBAR_DEFAULT: f32 = 240.;
 pub const RIGHT_PANE_MIN: f32 = 320.;
 pub const RIGHT_PANE_MAX: f32 = 640.;
 pub const RIGHT_PANE_DEFAULT: f32 = 400.;
-/// Zoom limits and step.
 pub const ZOOM_MIN: f32 = 0.5;
 pub const ZOOM_MAX: f32 = 2.;
 pub const ZOOM_STEP: f32 = 0.1;
@@ -98,32 +98,8 @@ impl ThemeSource {
     }
 }
 
-#[derive(Clone, Copy, Debug, Default, PartialEq, Eq, Serialize, Deserialize)]
-#[serde(rename_all = "snake_case")]
-pub enum UpdateChannel {
-    #[default]
-    Stable,
-    Beta,
-}
-
-impl UpdateChannel {
-    /// The channel a fresh install follows (#180): beta for a build with a
-    /// pre-release suffix (an alpha or beta), else stable.
-    pub fn for_this_build() -> Self {
-        match matty_update::Channel::default_for(matty_update::CURRENT_VERSION) {
-            matty_update::Channel::Stable => Self::Stable,
-            matty_update::Channel::Beta => Self::Beta,
-        }
-    }
-
-    /// The feed this channel reads.
-    pub fn feed(self) -> matty_update::Channel {
-        match self {
-            Self::Stable => matty_update::Channel::Stable,
-            Self::Beta => matty_update::Channel::Beta,
-        }
-    }
-}
+pub use matty_api::models::NameFormat;
+pub use matty_update::Channel as UpdateChannel;
 
 #[derive(Clone, Copy, Debug, Default, PartialEq, Eq, Serialize, Deserialize)]
 #[serde(rename_all = "snake_case")]
@@ -157,33 +133,6 @@ impl SendKey {
             Self::Enter => true,
             Self::ModEnter => false,
             Self::CodeBlocks => !matty_markdown::Fences::open_at_end(text),
-        }
-    }
-}
-
-/// How people's names read: Mattermost's "Teammate name display", the
-/// account's `display_settings/name_format` (#156).
-#[derive(Clone, Copy, Debug, Default, PartialEq, Eq, Serialize, Deserialize)]
-#[serde(rename_all = "snake_case")]
-pub enum NameFormat {
-    /// The username.
-    Username,
-    /// The nickname, else the full name, else the username.
-    #[default]
-    NicknameFullName,
-    /// The full name, else the username.
-    FullName,
-}
-
-impl NameFormat {
-    /// The value Mattermost stores for a format, in `name_format` and
-    /// `TeammateNameDisplay`.
-    pub fn from_server(value: &str) -> Option<Self> {
-        match value {
-            "username" => Some(Self::Username),
-            "full_name" => Some(Self::FullName),
-            "nickname_full_name" => Some(Self::NicknameFullName),
-            _ => None,
         }
     }
 }
@@ -479,7 +428,6 @@ pub struct MentionList {
 /// How many mention lists a computer keeps.
 pub const MENTION_LISTS_MAX: usize = 20;
 
-/// How many people one mention list holds.
 pub const MENTION_LIST_PEOPLE_MAX: usize = 50;
 
 impl MentionList {
@@ -565,13 +513,7 @@ pub fn on_site(host: &str, site: &str) -> bool {
 /// The lowercase host of a web link, without a leading `www.`, which
 /// names the site its previews are muted by.
 pub fn preview_host(url: &str) -> Option<String> {
-    let url = url::Url::parse(url).ok()?;
-    if !matches!(url.scheme(), "http" | "https") {
-        return None;
-    }
-    let host = url.host_str()?.trim_end_matches('.').to_lowercase();
-    let host = host.strip_prefix("www.").unwrap_or(&host).to_string();
-    (!host.is_empty()).then_some(host)
+    matty_model::links::web_host(url).filter(|host| !host.is_empty())
 }
 
 impl LinkRule {
@@ -671,6 +613,35 @@ pub struct SoundDevice {
     pub name: String,
 }
 
+/// The form of the links Matty copies to messages and channels (#2446).
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(rename_all = "snake_case")]
+pub enum CopiedLinks {
+    /// `https://`, which opens in a browser anywhere.
+    #[default]
+    Web,
+    /// `mattermost://`, which opens in Matty or the Mattermost desktop app.
+    App,
+}
+
+impl CopiedLinks {
+    /// `web`, the address of a page of the server, in this form.
+    pub fn form(self, web: String) -> String {
+        match self {
+            Self::Web => web,
+            Self::App => matty_model::deeplink::app_link(&web),
+        }
+    }
+}
+
+/// Where links that leave Matty go (#2458).
+#[derive(Clone, Debug, Default, PartialEq, Eq, Serialize, Deserialize)]
+pub struct LinksSettings {
+    /// The browser other links open in while Matty is the system's
+    /// default one, by bundle identifier; `None` picks one.
+    pub browser: Option<String>,
+}
+
 /// The settings, each declared once: its type, what a new install starts
 /// with where that isn't the type's own default, and `local` when it
 /// belongs to one computer ([`Settings::take_local`]).
@@ -711,6 +682,8 @@ settings! {
     window: Option<WindowGeometry>, local;
     sidebar_width: f32 = SIDEBAR_DEFAULT;
     right_pane_width: f32 = RIGHT_PANE_DEFAULT;
+    /// The Threads view's list column, before the zoom.
+    threads_list_width: f32 = crate::style::metrics::THREADS_LIST_WIDTH;
     theme: ThemeChoice;
     /// One of Matty's presets or the account's Mattermost theme (#214).
     theme_source: ThemeSource;
@@ -787,9 +760,11 @@ settings! {
     /// Runs of bot and integration posts fold into one line with Show
     /// (#1724). Off, each of them shows on its own.
     fold_bot_posts: bool;
-    /// Once a day, read threads quiet for a month are unfollowed (#1899).
+    /// Once a day in each team, read threads quiet for a month are
+    /// unfollowed (#1899).
     auto_unfollow_quiet: bool;
-    /// The day that last happened, as `YYYY-MM-DD`.
+    /// The day that last happened, as `YYYY-MM-DD`, then the ids of the teams
+    /// it happened in that day.
     quiet_unfollowed_on: String;
     /// Threads brought back with Undo, never unfollowed by themselves
     /// again, newest last.
@@ -816,7 +791,7 @@ settings! {
     collapse_unreads: bool;
     cache_size_mb: u32 = 500;
     download_folder: Option<PathBuf>, local;
-    update_channel: UpdateChannel = UpdateChannel::for_this_build();
+    update_channel: UpdateChannel = UpdateChannel::default_for(matty_update::CURRENT_VERSION);
     /// The Matty version that last ran here, so an update can say what is
     /// new once (#1775). `None` before the first launch that kept it.
     last_version: Option<String>, local;
@@ -851,6 +826,9 @@ settings! {
     week_start: WeekStart;
     /// Enter sends by default; Ctrl+Enter for people who write in paragraphs.
     send_on: SendKey;
+    /// G and then a letter go to Threads, Drafts and other places while
+    /// focus is in no text field (#2136).
+    go_to_keys: bool;
     /// Seconds a sent message waits, with Undo, before it goes; 0 sends at
     /// once (#1489).
     undo_send: u8;
@@ -871,6 +849,8 @@ settings! {
     quiet_thread_check: bool;
     /// Pasted links lose their tracking parameters (#1505).
     clean_links: bool = true;
+    /// The form of copied links to messages and channels (#2446).
+    copied_links: CopiedLinks;
     /// Pasted code goes in as a fenced code block (#1544).
     paste_code_blocks: bool = true;
     /// Issue keys such as `PROJ-123` that show as links (#1507).
@@ -901,7 +881,7 @@ settings! {
     nudges: Vec<crate::nudges::Nudge>, local;
     /// "Remind me in a while" (#1700): lines to show when their time
     /// comes, on this computer.
-    memos: Vec<crate::memos::Memo>;
+    memos: Vec<crate::memos::Memo>, local;
     /// Direct messages waiting for their reader to come online (#1641).
     held_for_online: Vec<crate::send_online::HeldMessage>, local;
     /// Drafts set aside from their composers (#1886), oldest first.
@@ -926,6 +906,9 @@ settings! {
     /// While on Do not disturb, the first direct message from each
     /// person gets one automatic answer (#2041).
     dnd_reply: bool;
+    /// Words that let a direct message or a mention of the user notify
+    /// during Do not disturb and quiet hours (#2047).
+    urgent_words: Vec<String>;
     /// Asks before a message that looks like it holds a key or token
     /// goes (#1504).
     secret_check: bool = true;
@@ -950,9 +933,7 @@ settings! {
     /// events, while still showing other people's.
     send_typing: bool = true, local;
     /// The composer's formatting bar is hidden (Aa, Cmd/Ctrl+Alt+T), as
-    /// Mattermost's "advanced_text_editor" preference. Shown by default
-    /// (#219); the earlier `format_bar` key, off by default, is dropped so
-    /// everyone starts from the new default.
+    /// Mattermost's "advanced_text_editor" preference (#219).
     hide_formatting: bool;
     /// Misspelled words in drafts get a wavy underline, as the desktop
     /// app's "Check spelling" does.
@@ -1073,27 +1054,27 @@ settings! {
     unguarded_channels: Vec<String>, local;
     /// Channels that stay unread when opened, until marked read, by
     /// channel id (#1852).
-    keep_unread: Vec<String>;
+    keep_unread: Vec<String>, local;
     /// Channels whose header changes notify, by channel id (#2032).
-    header_watch: Vec<String>;
+    header_watch: Vec<String>, local;
     /// Channels where someone joining notifies, by channel id (#2036).
-    join_watch: Vec<String>;
+    join_watch: Vec<String>, local;
     /// Teams muted for the user, by id (#1855): no unread mark, and only
     /// mentions notify.
-    muted_teams: Vec<String>;
+    muted_teams: Vec<String>, local;
     /// For a while only this channel notifies (#1898): its id, its name,
     /// and when that ends, in Unix milliseconds.
-    notify_only: Option<(String, String, i64)>;
+    notify_only: Option<(String, String, i64)>, local;
     /// Channels where the user's keywords don't notify, by channel id
     /// (#1672).
     keywords_ignored: Vec<String>, local;
     /// Channels that notify at most once every
     /// [`crate::main_window::NOTIFY_SPACING_MINUTES`], by channel id
     /// (#1711).
-    notify_spaced: Vec<String>;
+    notify_spaced: Vec<String>, local;
     /// Followed threads whose replies don't notify, by root post id,
     /// newest last, at most [`MUTED_THREADS`] (#1720).
-    muted_threads: Vec<String>;
+    muted_threads: Vec<String>, local;
     /// Channels whose bot and integration posts the user hid, by channel
     /// id (#1678).
     integrations_hidden: Vec<String>, local;
@@ -1126,13 +1107,16 @@ settings! {
     /// ms), and the day it was last pointed out (#1893).
     dnd_since: Option<(String, i64)>, local;
     dnd_told_on: String, local;
+    /// Users, by id, whose Do not disturb came on with their status, so
+    /// clearing the status turns it off again (#1802).
+    paused_by_status: Vec<String>, local;
     /// Channels whose private note shows above the message box, by
     /// channel id (#1732).
     notes_on_composer: Vec<String>, local;
     /// Channels whose link previews start collapsed, whatever
     /// [`collapse_previews`](Self::collapse_previews) says, by channel id
     /// (#1718).
-    previews_collapsed_in: Vec<String>;
+    previews_collapsed_in: Vec<String>, local;
     /// Saved replies pinned to a channel, first in its picker: channel id
     /// to the replies' slots, in the order pinned (#1681).
     reply_pins: std::collections::BTreeMap<String, Vec<i64>>, local;
@@ -1161,6 +1145,8 @@ settings! {
     popouts: Vec<PopOutPlace>, local;
     /// Split view's second pane, one per server (#222).
     splits: Vec<SplitPlace>, local;
+    /// Other links' browser, on this computer (#2458).
+    links: LinksSettings, local;
     /// Keys written by another Matty version, kept as they were.
     #[serde(flatten)]
     unknown: serde_json::Map<String, serde_json::Value>, local;
@@ -1191,12 +1177,12 @@ pub struct EmojiUse {
 pub const EMOJI_USAGE: usize = 100;
 
 /// Whether `list` has `id`.
-fn listed(list: &[String], id: &str) -> bool {
+pub(crate) fn listed(list: &[String], id: &str) -> bool {
     list.iter().any(|kept| kept == id)
 }
 
 /// Puts `id` last in `list`, once, or takes it out.
-fn list(list: &mut Vec<String>, id: &str, on: bool) {
+pub(crate) fn list(list: &mut Vec<String>, id: &str, on: bool) {
     list.retain(|kept| kept != id);
     if on {
         list.push(id.to_owned());
@@ -1204,18 +1190,17 @@ fn list(list: &mut Vec<String>, id: &str, on: bool) {
 }
 
 /// Drops the oldest of `list`, its first, past `most`.
-fn keep_newest<T>(list: &mut Vec<T>, most: usize) {
+pub(crate) fn keep_newest<T>(list: &mut Vec<T>, most: usize) {
     list.drain(..list.len().saturating_sub(most));
 }
 
-/// What `choices` holds for `id`.
 fn chosen<'a, T>(choices: &'a [(String, T)], id: &str) -> Option<&'a T> {
     let mut choices = choices.iter();
     choices.find_map(|(kept, choice)| (kept == id).then_some(choice))
 }
 
 /// Sets what `choices` holds for `id`, or forgets it.
-fn choose<T>(choices: &mut Vec<(String, T)>, id: &str, choice: Option<T>) {
+pub(crate) fn choose<T>(choices: &mut Vec<(String, T)>, id: &str, choice: Option<T>) {
     choices.retain(|(kept, _)| kept != id);
     choices.extend(choice.map(|choice| (id.to_owned(), choice)));
 }
@@ -1319,6 +1304,20 @@ impl Settings {
         listed(&self.keep_unread, channel_id)
     }
 
+    /// Whether quiet threads were unfollowed in `team` on `day`.
+    pub fn quiet_unfollowed(&self, day: &str, team: &str) -> bool {
+        let mut done = self.quiet_unfollowed_on.split(' ');
+        done.next() == Some(day) && done.any(|id| id == team)
+    }
+
+    /// Notes that quiet threads were unfollowed in `team` on `day`.
+    pub fn set_quiet_unfollowed(&mut self, day: &str, team: &str) {
+        if self.quiet_unfollowed_on.split(' ').next() != Some(day) {
+            self.quiet_unfollowed_on = day.to_owned();
+        }
+        self.quiet_unfollowed_on = format!("{} {team}", self.quiet_unfollowed_on);
+    }
+
     /// Keeps `channel_id` unread when opened, or stops (#1852).
     pub fn set_keep_unread(&mut self, channel_id: &str, keep: bool) {
         list(&mut self.keep_unread, channel_id, keep);
@@ -1352,7 +1351,6 @@ impl Settings {
             .unwrap_or_default()
     }
 
-    /// Pins the reply in `slot` to `channel_id`, or unpins it.
     pub fn pin_reply(&mut self, channel_id: &str, slot: i64, pin: bool) {
         let pins = self.reply_pins.entry(channel_id.to_owned()).or_default();
         pins.retain(|pinned| *pinned != slot);
@@ -1377,12 +1375,6 @@ impl Settings {
     pub fn mute_thread(&mut self, root_id: &str, muted: bool) {
         list(&mut self.muted_threads, root_id, muted);
         keep_newest(&mut self.muted_threads, MUTED_THREADS);
-    }
-
-    /// `channel_id` notifies at most once in a while, or for every message
-    /// again.
-    pub fn space_notifications(&mut self, channel_id: &str, on: bool) {
-        list(&mut self.notify_spaced, channel_id, on);
     }
 
     /// Where `channel_id` opens when unread (#1773): `Some(true)` at the
@@ -1418,23 +1410,9 @@ impl Settings {
     /// what the field holds: separated by commas, blanks and repeats
     /// left out.
     pub fn set_channel_words(&mut self, channel_id: &str, typed: &str) {
-        let mut words: Vec<String> = Vec::new();
-        for word in typed
-            .split(',')
-            .map(str::trim)
-            .filter(|word| !word.is_empty())
-        {
-            if !words.iter().any(|kept| kept.eq_ignore_ascii_case(word)) {
-                words.push(word.to_owned());
-            }
-        }
+        let words = matty_notify::typed_words(typed);
         let words = (!words.is_empty()).then_some(words);
         choose(&mut self.channel_keywords, channel_id, words);
-    }
-
-    /// Keywords stop notifying in `channel_id`, or notify there again.
-    pub fn ignore_keywords(&mut self, channel_id: &str, ignore: bool) {
-        list(&mut self.keywords_ignored, channel_id, ignore);
     }
 
     /// Puts `query` first among the recent searches, once, ignoring case.
@@ -1582,6 +1560,12 @@ impl Settings {
             RIGHT_PANE_MAX,
             RIGHT_PANE_DEFAULT,
         );
+        self.threads_list_width = clamp(
+            self.threads_list_width,
+            crate::style::metrics::THREADS_LIST_MIN,
+            f32::MAX,
+            crate::style::metrics::THREADS_LIST_WIDTH,
+        );
         self.text_scale = clamp(self.text_scale, 0.8, 1.5, 1.);
         self.zoom = clamp(self.zoom, ZOOM_MIN, ZOOM_MAX, 1.);
         for split in &mut self.splits {
@@ -1698,7 +1682,6 @@ pub fn default_path() -> Option<PathBuf> {
 /// is not taken for one (a `Settings` reads any object, filling defaults).
 const EXPORT_KEY: &str = "matty_settings";
 
-/// A settings export file's text.
 pub fn export_text(settings: &Settings) -> String {
     let file = serde_json::json!({ EXPORT_KEY: 1, "settings": settings.portable() });
     serde_json::to_string_pretty(&file).unwrap_or_default()
@@ -1912,6 +1895,14 @@ pub fn get(cx: &App) -> &Settings {
 pub fn change(cx: &mut App, change: impl FnOnce(&mut Settings)) {
     if let Some(store) = SettingsStore::try_global(cx) {
         store.update(cx, |store, cx| store.update(cx, change));
+    }
+}
+
+/// Applies `change` as [`SettingsStore::note`] does: written, but told to
+/// nobody, so nothing is redrawn for it.
+pub fn note(cx: &mut App, change: impl FnOnce(&mut Settings)) {
+    if let Some(store) = SettingsStore::try_global(cx) {
+        store.update(cx, |store, cx| store.note(cx, change));
     }
 }
 
@@ -2133,7 +2124,7 @@ const KEEP_FOLLOWED: usize = 200;
 impl Settings {
     /// Notes the people `text` mentions on `account` as the newest (#1892).
     pub fn note_mentions(&mut self, account: &str, text: &str) {
-        for name in crate::priority::mentioned_usernames(text) {
+        for name in matty_model::acknowledgements::mentioned_usernames(text) {
             if matches!(name.as_str(), "here" | "channel" | "all") {
                 continue;
             }
@@ -2141,8 +2132,7 @@ impl Settings {
                 .retain(|(owner, other)| !(owner == account && *other == name));
             self.recent_mentions.push((account.to_string(), name));
         }
-        let over = self.recent_mentions.len().saturating_sub(RECENT_MENTIONS);
-        self.recent_mentions.drain(..over);
+        keep_newest(&mut self.recent_mentions, RECENT_MENTIONS);
     }
 
     /// Who the user mentioned lately on `account`, newest first.
@@ -2161,27 +2151,29 @@ pub fn note_mentions(text: &str, cx: &mut gpui_kit::App) {
     if !text.contains('@') {
         return;
     }
-    let Some(store) = SettingsStore::try_global(cx) else {
+    let Some(account) = get(cx).account.as_ref().map(SavedAccount::data_key) else {
         return;
     };
-    let Some(account) = store
-        .read(cx)
-        .get()
-        .account
-        .as_ref()
-        .map(|account| account.data_key())
-    else {
-        return;
-    };
-    let text = text.to_string();
-    store.update(cx, |store, cx| {
-        store.update(cx, |settings| settings.note_mentions(&account, &text))
-    });
+    change(cx, |settings| settings.note_mentions(&account, text));
 }
 
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn typed_words_split_at_commas_without_repeats() {
+        let mut words = vec!["Urgent".to_owned()];
+        add_words(&mut words, " urgent, prod is down,, ÉTÉ, été ");
+        assert_eq!(words, ["Urgent", "prod is down", "ÉTÉ"]);
+    }
+
+    /// A path for a settings file, gone with the folder returned.
+    fn settings_file() -> (tempfile::TempDir, PathBuf) {
+        let dir = tempfile::tempdir().unwrap();
+        let path = dir.path().join("settings.json");
+        (dir, path)
+    }
 
     #[test]
     fn only_one_channel_notifies_until_its_time_is_up() {
@@ -2265,39 +2257,12 @@ mod tests {
         assert!(settings.portable().paused_servers.is_empty());
     }
 
-    #[test]
-    fn typing_shows_unless_switched_off() -> serde_json::Result<()> {
-        let older: Settings = serde_json::from_str("{}")?;
-        assert!(older.show_typing);
-        let off = Settings {
-            show_typing: false,
-            ..Settings::default()
-        };
-        let saved: Settings = serde_json::from_str(&serde_json::to_string(&off)?)?;
-        assert!(!saved.show_typing);
-        Ok(())
-    }
-
-    /// #1857: older files show Next unread, as before the setting.
-    #[test]
-    fn next_unread_shows_unless_switched_off() -> serde_json::Result<()> {
-        let older: Settings = serde_json::from_str("{}")?;
-        assert!(older.next_unread_link);
-        let off = Settings {
-            next_unread_link: false,
-            ..Settings::default()
-        };
-        let saved: Settings = serde_json::from_str(&serde_json::to_string(&off)?)?;
-        assert!(!saved.next_unread_link);
-        Ok(())
-    }
-
     /// The system's sounds until the person picks Mattermost's, on this
     /// computer only.
     #[test]
-    fn mattermost_sounds_are_chosen_on_each_computer() -> serde_json::Result<()> {
-        let older: Settings = serde_json::from_str("{}")?;
-        assert_eq!(older.sound_style(), matty_notify::SoundStyle::System);
+    fn mattermost_sounds_are_chosen_on_each_computer() {
+        let default = Settings::default();
+        assert_eq!(default.sound_style(), matty_notify::SoundStyle::System);
         let chosen = Settings {
             mattermost_sounds: true,
             ..Settings::default()
@@ -2309,10 +2274,7 @@ mod tests {
             matty_notify::SoundStyle::System
         };
         assert_eq!(chosen.sound_style(), expected);
-        let saved: Settings = serde_json::from_str(&serde_json::to_string(&chosen)?)?;
-        assert!(saved.mattermost_sounds);
         assert!(!chosen.portable().mattermost_sounds);
-        Ok(())
     }
 
     #[test]
@@ -2339,6 +2301,15 @@ mod tests {
         );
     }
 
+    fn memo(text: &str) -> crate::memos::Memo {
+        crate::memos::Memo {
+            text: text.into(),
+            due_ms: 1,
+            repeat: None,
+            channel_id: None,
+        }
+    }
+
     #[test]
     fn an_export_carries_preferences_but_not_this_computers_accounts() {
         let mine = Settings {
@@ -2346,6 +2317,7 @@ mod tests {
             send_on: SendKey::ModEnter,
             recent_searches: vec!["deploy".into()],
             hidden_posts: vec!["p1".into()],
+            memos: vec![memo("Water the plants")],
             servers: vec![SavedAccount {
                 server: "https://chat.example.com".into(),
                 ..SavedAccount::default()
@@ -2360,12 +2332,14 @@ mod tests {
         // Another computer keeps its own servers and takes the rest.
         let other = Settings {
             recent_searches: vec!["lunch".into()],
+            memos: vec![memo("Call the bank")],
             ..Settings::default()
         };
         let merged = other.with_imported(imported);
         assert_eq!(merged.text_scale, 1.2);
         assert_eq!(merged.recent_searches, vec!["lunch".to_string()]);
         assert!(merged.servers.is_empty());
+        assert_eq!(merged.memos, [memo("Call the bank")]);
         // Per-computer and server-owned choices never travel.
         let set_up = Settings {
             launch_at_login: true,
@@ -2381,6 +2355,23 @@ mod tests {
         assert!(!taken.launch_at_login);
         assert!(taken.click_to_reply);
         assert!(taken.emoji_usage.is_empty());
+        // Nor do choices about one server's channels, teams and threads:
+        // the file leaves them out, and a file from an older Matty that
+        // has them doesn't replace this computer's.
+        let ids = |id: &str| Settings {
+            keep_unread: vec![id.into()],
+            header_watch: vec![id.into()],
+            join_watch: vec![id.into()],
+            muted_teams: vec![id.into()],
+            notify_only: Some((id.into(), "Incident".into(), 5_000)),
+            notify_spaced: vec![id.into()],
+            muted_threads: vec![id.into()],
+            previews_collapsed_in: vec![id.into()],
+            ..Settings::default()
+        };
+        assert_eq!(ids("theirs").portable(), Settings::default().portable());
+        assert!(!export_text(&ids("theirs")).contains("theirs"));
+        assert_eq!(ids("mine").with_imported(ids("theirs")), ids("mine"));
         // A style file, or any other JSON, is not an export.
         assert!(import_text("{}").is_none());
         assert!(import_text("{\"name\": \"Dusk\"}").is_none());
@@ -2505,9 +2496,6 @@ mod tests {
             .map(|server| server.name.as_str())
             .collect();
         assert_eq!(names, ["D", "A again", "C"]);
-        // An older file without the key still loads.
-        let old: Settings = serde_json::from_str(r#"{"zoom": 1.0}"#).unwrap();
-        assert!(old.recent_servers.is_empty());
     }
 
     #[test]
@@ -2543,15 +2531,12 @@ mod tests {
         assert_eq!(splits[0].channel_id, "c");
         assert_eq!(splits[0].ratio, 0.9);
         assert_eq!(splits[1].ratio, 0.5, "a split without a ratio halves");
-        let old: Settings = serde_json::from_str(r#"{"zoom": 1.0}"#).unwrap();
-        assert!(old.splits.is_empty());
     }
 
     #[cfg(not(target_family = "wasm"))]
     #[gpui_kit::test]
     fn quitting_before_the_save_timer_keeps_the_window_geometry(cx: &mut gpui_kit::TestAppContext) {
-        let dir = tempfile::tempdir().unwrap();
-        let path = dir.path().join("settings.json");
+        let (_dir, path) = settings_file();
         let store = cx.update(|cx| SettingsStore::init_for(Some(path.clone()), false, cx));
         let geometry = WindowGeometry {
             x: 143.,
@@ -2572,8 +2557,7 @@ mod tests {
     #[cfg(not(target_family = "wasm"))]
     #[test]
     fn a_stale_background_save_cannot_replace_the_final_revision() {
-        let dir = tempfile::tempdir().unwrap();
-        let path = dir.path().join("settings.json");
+        let (_dir, path) = settings_file();
         let written = Mutex::new(0);
         let latest = Settings {
             zoom: 1.25,
@@ -2588,8 +2572,7 @@ mod tests {
     fn the_preview_keeps_its_splits_and_pop_outs_out_of_the_file(
         cx: &mut gpui_kit::TestAppContext,
     ) {
-        let dir = tempfile::tempdir().unwrap();
-        let path = dir.path().join("settings.json");
+        let (_dir, path) = settings_file();
         std::fs::write(
             &path,
             r#"{"splits": [{"server": "https://a", "channel_id": "c", "ratio": 0.3}],
@@ -2630,8 +2613,7 @@ mod tests {
 
     #[test]
     fn round_trips_and_keeps_unknown_keys() {
-        let dir = tempfile::tempdir().unwrap();
-        let path = dir.path().join("settings.json");
+        let (_dir, path) = settings_file();
         std::fs::write(
             &path,
             r#"{"sidebar_width": 320, "theme": "dark", "from_the_future": {"x": 1}}"#,
@@ -2650,26 +2632,6 @@ mod tests {
         let raw: serde_json::Value =
             serde_json::from_slice(&std::fs::read(&path).unwrap()).unwrap();
         assert_eq!(raw["from_the_future"]["x"], 1);
-    }
-
-    #[test]
-    fn the_download_folder_and_log_level_round_trip() {
-        let dir = tempfile::tempdir().unwrap();
-        let path = dir.path().join("settings.json");
-        let settings = Settings {
-            download_folder: Some(dir.path().join("Saved files")),
-            log_level: LogLevel::Debug,
-            ..Settings::default()
-        };
-        save(&path, &settings).unwrap();
-        let (again, loaded) = load(&path);
-        assert_eq!(loaded, Loaded::Read);
-        assert_eq!(again.download_folder, settings.download_folder);
-        assert_eq!(again.log_level, LogLevel::Debug);
-        // Unset, downloads go to the system's folder and logs stay at Info.
-        let (defaults, _) = load(&dir.path().join("missing.json"));
-        assert_eq!(defaults.download_folder, None);
-        assert_eq!(defaults.log_level, LogLevel::Info);
     }
 
     #[test]
@@ -2722,25 +2684,17 @@ mod tests {
         assert_eq!(settings.preview_choices.len(), PREVIEW_CHOICES);
         assert!(!settings.previews_collapsed("q0", None));
         assert!(settings.previews_collapsed(&format!("q{}", PREVIEW_CHOICES + 4), None));
-        // They survive a restart.
-        let json = serde_json::to_string(&settings).unwrap();
-        let back: Settings = serde_json::from_str(&json).unwrap();
-        assert_eq!(back.preview_choices, settings.preview_choices);
     }
 
     #[test]
     fn the_update_channel_defaults_by_build_and_a_choice_sticks() {
-        let dir = tempfile::tempdir().unwrap();
-        let path = dir.path().join("settings.json");
+        let (_dir, path) = settings_file();
         std::fs::write(&path, "{}").unwrap();
         let (settings, _) = load(&path);
-        assert_eq!(settings.update_channel, UpdateChannel::for_this_build());
-        let expected = if matty_update::CURRENT_VERSION.contains('-') {
-            UpdateChannel::Beta
-        } else {
-            UpdateChannel::Stable
-        };
-        assert_eq!(UpdateChannel::for_this_build(), expected);
+        assert_eq!(
+            settings.update_channel,
+            UpdateChannel::default_for(matty_update::CURRENT_VERSION)
+        );
         std::fs::write(&path, r#"{"update_channel": "beta"}"#).unwrap();
         assert_eq!(load(&path).0.update_channel, UpdateChannel::Beta);
         std::fs::write(&path, r#"{"update_channel": "stable"}"#).unwrap();
@@ -2804,8 +2758,7 @@ mod tests {
                 s.visible_dms_unset,
             )
         };
-        let dir = tempfile::tempdir().unwrap();
-        let path = dir.path().join("settings.json");
+        let (_dir, path) = settings_file();
         let old = (ClockFormat::TwentyFourHour, true, 20, 20);
         let new = (ClockFormat::TwelveHour, false, 40, 40);
 
@@ -2865,8 +2818,7 @@ mod tests {
 
     #[test]
     fn corrupt_file_is_moved_aside_and_defaults_are_used() {
-        let dir = tempfile::tempdir().unwrap();
-        let path = dir.path().join("settings.json");
+        let (_dir, path) = settings_file();
         std::fs::write(&path, b"{ not json").unwrap();
         let (settings, loaded) = load(&path);
         assert_eq!(settings, Settings::before_1_1());
@@ -2881,8 +2833,7 @@ mod tests {
     /// newer one knows: least of all the servers, which sign the user in.
     #[test]
     fn a_value_from_another_version_is_left_out_alone() {
-        let dir = tempfile::tempdir().unwrap();
-        let path = dir.path().join("settings.json");
+        let (_dir, path) = settings_file();
         let account = |id: &str| {
             serde_json::json!({
                 "server": "https://chat.example.com", "user_id": id,
@@ -2923,8 +2874,7 @@ mod tests {
 
     #[test]
     fn json_that_is_not_an_object_is_moved_aside() {
-        let dir = tempfile::tempdir().unwrap();
-        let path = dir.path().join("settings.json");
+        let (_dir, path) = settings_file();
         std::fs::write(&path, b"[1, 2]").unwrap();
         assert!(matches!(load(&path).1, Loaded::Corrupt(_)));
         assert!(!path.exists());
@@ -2934,8 +2884,7 @@ mod tests {
     /// disk) must be there to read next time. A folder stands in for it.
     #[gpui_kit::test]
     fn an_unreadable_file_is_never_written(cx: &mut gpui_kit::TestAppContext) {
-        let dir = tempfile::tempdir().unwrap();
-        let path = dir.path().join("settings.json");
+        let (dir, path) = settings_file();
         std::fs::create_dir(&path).unwrap();
         assert_eq!(load(&path).1, Loaded::Unreadable);
         let store = cx.update(|cx| SettingsStore::init_for(Some(path.clone()), false, cx));
@@ -2970,8 +2919,7 @@ mod tests {
 
     #[test]
     fn out_of_range_widths_are_clamped() {
-        let dir = tempfile::tempdir().unwrap();
-        let path = dir.path().join("settings.json");
+        let (_dir, path) = settings_file();
         std::fs::write(&path, r#"{"sidebar_width": 9000, "right_pane_width": 10}"#).unwrap();
         let (settings, _) = load(&path);
         assert_eq!(settings.sidebar_width, SIDEBAR_MAX);

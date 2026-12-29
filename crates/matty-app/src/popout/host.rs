@@ -12,7 +12,6 @@ use crate::channel::{ChannelEvent, ChannelView};
 use crate::later::Later as _;
 use crate::live::{Live, TypingLeft};
 use crate::right_pane::{RightPaneContent, RightPaneEvent, RightPaneView};
-use crate::send_online::Keep;
 use crate::surface::{PostEvent, PostHost as _};
 use crate::t;
 use crate::ui::toast::ToastState;
@@ -51,6 +50,10 @@ impl WindowHost for PopOutView {
 
     fn asked_public_link(&mut self) -> &mut Option<SharedString> {
         &mut self.asked_public_link
+    }
+
+    fn pdf_waiters(&mut self) -> &mut Vec<crate::window_host::PdfWaiter> {
+        &mut self.pdf_waiters
     }
 
     fn typing_task(&mut self) -> &mut Option<Task<()>> {
@@ -203,6 +206,22 @@ impl WindowHost for PopOutView {
         }
     }
 
+    fn heed_channel_event(
+        &mut self,
+        channel: Option<&SharedString>,
+        event: &ChannelEvent,
+        cx: &mut Context<Self>,
+    ) {
+        // A mute chosen here replaces a timed one, as in the main window.
+        if let (Some(channel), ChannelEvent::SetNotifications { .. }) = (channel, event)
+            && let Some(cleared) = crate::timed_mute::clear(channel, cx)
+        {
+            self.send(matty_sync::Command::SetPreferences {
+                preferences: vec![cleared],
+            });
+        }
+    }
+
     fn own_channel_event(
         &mut self,
         view: &Entity<ChannelView>,
@@ -255,23 +274,15 @@ impl WindowHost for PopOutView {
                 text,
                 files,
                 at,
+                priority,
                 weeks,
-                ..
             } if self.live.as_ref().is_some_and(Live::cannot_schedule) => {
                 // Files can't wait on this computer.
                 if !files.is_empty() {
                     view.update(cx, |view, cx| view.put_back(text, window, cx));
                     return self.say("kept-text", t!("notice-text-not-kept"), cx);
                 }
-                // Nowhere to keep them puts the text back, once.
-                let weeks = if self.account_key(cx).is_some() {
-                    *weeks
-                } else {
-                    1
-                };
-                for time in crate::scheduled::weekly(*at, weeks) {
-                    self.keep_text(view, text, Keep::Until(time), window, cx);
-                }
+                self.keep_until(view, text, (*at, *weeks), priority, window, cx);
             }
             ChannelEvent::Schedule {
                 text,
@@ -295,12 +306,15 @@ impl WindowHost for PopOutView {
                         prev_channel_id: String::new(),
                     });
                 }
-                self.kept_unread = false;
+                self.kept_unread = self.keeps_unread(cx);
             }
-            ChannelEvent::ToggleFavorite(favorite) => self.send(matty_sync::Command::SetFavorite {
-                channel_id: channel.to_string(),
-                favorite: *favorite,
-            }),
+            ChannelEvent::ToggleFavorite(favorite) => {
+                self.send(matty_sync::Command::SetFavorite {
+                    channel_id: channel.to_string(),
+                    favorite: *favorite,
+                });
+                view.update(cx, |view, cx| view.set_favorite(*favorite, cx));
+            }
             ChannelEvent::Close => self.send(matty_sync::Command::CloseDirect {
                 channel_id: channel.to_string(),
             }),
@@ -308,7 +322,12 @@ impl WindowHost for PopOutView {
                 if let Some(live) = &self.live {
                     let here = |held: &crate::send_online::HeldMessage| held.channel_id == *channel;
                     for held in crate::send_online::take_held(here, cx) {
-                        live.send(crate::send_online::send_command(&channel, &held.message));
+                        let priority = held.priority.clone();
+                        live.send(crate::send_online::send_with(
+                            &channel,
+                            &held.message,
+                            priority,
+                        ));
                     }
                 }
             }
@@ -318,13 +337,18 @@ impl WindowHost for PopOutView {
             ChannelEvent::Post(PostEvent::OpenDirect { user_id, .. }) => {
                 self.ask(Ask::OpenDirect(user_id.clone()), cx)
             }
-            ChannelEvent::OpenPermalink { channel, post } => self.ask(
-                Ask::Show {
-                    channel: channel.clone(),
-                    post: Some(post.clone()),
-                },
-                cx,
-            ),
+            ChannelEvent::OpenPermalink { channel, post } => {
+                let live = self.live.as_ref();
+                let root = live.and_then(|live| live.collapsed_root(post));
+                self.ask(
+                    Ask::Show {
+                        channel: channel.clone(),
+                        post: post.clone(),
+                        root: root.map(Into::into),
+                    },
+                    cx,
+                )
+            }
             ChannelEvent::Post(PostEvent::Forward(post)) => self.ask(
                 Ask::Forward {
                     channel,
@@ -412,11 +436,6 @@ impl WindowHost for PopOutView {
                 }
                 self.search(pane, query, window, cx);
             }
-            RightPaneEvent::SearchMore => {
-                if let Some(model) = self.live.as_mut().and_then(Live::search_more) {
-                    pane.update(cx, |pane, cx| pane.set_search(model, window, cx));
-                }
-            }
             RightPaneEvent::Close => self.close(window, cx),
             RightPaneEvent::Post(PostEvent::Slash(request)) => self.slash(request, cx),
             RightPaneEvent::SetSaved { post, saved } => {
@@ -445,13 +464,18 @@ impl WindowHost for PopOutView {
                 let post = post.clone();
                 self.ask(Ask::Forward { channel, post }, cx)
             }
-            RightPaneEvent::Jump { channel, post } => self.ask(
-                Ask::Show {
-                    channel: channel.clone(),
-                    post: Some(post.clone()),
-                },
-                cx,
-            ),
+            RightPaneEvent::Jump { channel, post } => {
+                let live = self.live.as_ref();
+                let root = live.and_then(|live| live.collapsed_root(post));
+                self.ask(
+                    Ask::Show {
+                        channel: channel.clone(),
+                        post: post.clone(),
+                        root: root.map(Into::into),
+                    },
+                    cx,
+                )
+            }
             RightPaneEvent::Post(PostEvent::ReplyPrivately { .. })
             | RightPaneEvent::Post(PostEvent::ViewProfile(_))
             | RightPaneEvent::SearchDay { .. }

@@ -141,6 +141,17 @@ impl Clicked {
     }
 }
 
+impl From<&Notification> for Clicked {
+    fn from(notification: &Notification) -> Self {
+        Self {
+            channel_id: notification.channel_id.clone(),
+            post_id: notification.post_id.clone(),
+            root_id: notification.root_id.clone(),
+            activation_token: None,
+        }
+    }
+}
+
 /// This platform's backend. Clicks on its notifications arrive on
 /// `clicked`.
 pub fn platform(clicked: async_channel::Sender<Clicked>) -> Box<dyn Notifier> {
@@ -214,11 +225,7 @@ mod tests {
             channel_id: "c1".into(),
             post_id: "reply".into(),
             root_id: "root".into(),
-            title: "town".into(),
-            body: "Ada: on it".into(),
-            image: None,
-            mention: false,
-            sound: None,
+            ..Notification::default()
         };
         assert_eq!(Clicked::identifier_of(&notification), id);
     }

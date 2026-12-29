@@ -7,18 +7,17 @@ use gpui_kit::{
 };
 
 use crate::confirm::Confirm;
-use crate::fields::{FocusSoon as _, TextEntity as _};
+use crate::fields::{FocusSoon as _, TextEntity as _, save_on_enter};
 use crate::style::{actions_row, closes, outline, primary};
 use crate::t;
 use crate::ui::{
     dialog::{DialogHandle, dialog, dialog_popup, dialog_title},
     field::Field,
-    input::{InputEvent, InputState},
+    input::InputState,
     theme::UiTheme,
 };
 
-/// Mattermost's limit on a category name.
-pub const MAX_NAME: usize = 22;
+pub use matty_model::sections::MAX_NAME;
 
 /// What the user confirmed.
 #[derive(Clone, Debug, PartialEq, Eq)]
@@ -61,16 +60,7 @@ impl CategoryDialogs {
     pub fn new(window: &mut Window, cx: &mut Context<Self>) -> Self {
         let input =
             cx.new(|cx| InputState::new(window, cx).placeholder(t!("category-name-placeholder")));
-        let subscriptions =
-            vec![
-                cx.subscribe_in(&input, window, |this, _, event: &InputEvent, window, cx| {
-                    match event {
-                        InputEvent::PressEnter { .. } => this.save(window, cx),
-                        // The Create button follows whether the name is usable.
-                        _ => cx.notify(),
-                    }
-                }),
-            ];
+        let subscriptions = vec![save_on_enter(&input, Self::save, window, cx)];
         Self {
             name: DialogHandle::new(false),
             input,
@@ -80,6 +70,11 @@ impl CategoryDialogs {
             focus_input: false,
             _subscriptions: subscriptions,
         }
+    }
+
+    /// Whether either dialog is open.
+    pub fn is_open(&self) -> bool {
+        self.name.is_open() || self.delete.is_open()
     }
 
     /// "Create new category", from the sidebar's plus menu or a row's

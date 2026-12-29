@@ -144,6 +144,71 @@ async fn a_download_that_does_not_match_is_deleted() {
     assert_eq!(std::fs::read_dir(dir.path()).unwrap().count(), 0);
 }
 
+/// What an update put off with "Later" left in its folder, and how many
+/// downloads the next start then needs.
+async fn downloads_with(kept: impl FnOnce(&std::path::Path)) -> (usize, tempfile::TempDir) {
+    let feed = Feed::start().await;
+    let manifest = feed.manifest("0.2.0");
+    feed.release("0.2.0", false, &manifest, &manifest).await;
+    Mock::given(path("/download/Matty.zip"))
+        .respond_with(ResponseTemplate::new(200).set_body_bytes(ARCHIVE))
+        .mount(&feed.server)
+        .await;
+    let dir = tempfile::tempdir().unwrap();
+    kept(dir.path());
+    let updater = feed.updater("0.1.0");
+    let update = updater.check(Channel::Stable).await.unwrap().unwrap();
+    let file = updater.download(&update, dir.path()).await.unwrap();
+    assert_eq!(std::fs::read(file).unwrap(), ARCHIVE);
+    let requests = feed.server.received_requests().await.unwrap();
+    let downloads = requests
+        .iter()
+        .filter(|request| request.url.path() == "/download/Matty.zip")
+        .count();
+    (downloads, dir)
+}
+
+#[tokio::test]
+async fn an_update_put_off_is_downloaded_once() {
+    let (downloads, dir) = downloads_with(|_| ()).await;
+    assert_eq!(downloads, 1, "a first download");
+    let kept = std::fs::read(dir.path().join("Matty-0.2.0.zip")).unwrap();
+    let (downloads, _dir) =
+        downloads_with(|dir| std::fs::write(dir.join("Matty-0.2.0.zip"), kept).unwrap()).await;
+    assert_eq!(downloads, 0, "the next start has it");
+}
+
+#[tokio::test]
+async fn a_kept_update_that_is_not_the_signed_one_is_downloaded_again() {
+    let mut tampered = ARCHIVE.to_vec();
+    tampered[10] ^= 1;
+    let longer = [ARCHIVE, b"more"].concat();
+    for (what, name, bytes) in [
+        ("one bit changed", "Matty-0.2.0.zip", tampered.as_slice()),
+        ("cut short", "Matty-0.2.0.zip", &ARCHIVE[..10]),
+        ("empty", "Matty-0.2.0.zip", b""),
+        ("longer", "Matty-0.2.0.zip", &longer),
+        ("half written", "Matty-0.2.0.zip.part", &ARCHIVE[..10]),
+        ("whole but not checked", "Matty-0.2.0.zip.part", ARCHIVE),
+        ("another version", "Matty-0.1.9.zip", ARCHIVE),
+    ] {
+        let (downloads, dir) =
+            downloads_with(|dir| std::fs::write(dir.join(name), bytes).unwrap()).await;
+        assert_eq!(downloads, 1, "{what}");
+        assert!(!dir.path().join("Matty-0.2.0.zip.part").exists(), "{what}");
+    }
+}
+
+#[cfg(unix)]
+#[tokio::test]
+async fn other_users_cannot_reach_a_kept_update() {
+    use std::os::unix::fs::PermissionsExt as _;
+    let open = std::fs::Permissions::from_mode(0o777);
+    let (_, dir) = downloads_with(|dir| std::fs::set_permissions(dir, open).unwrap()).await;
+    let mode = std::fs::metadata(dir.path()).unwrap().permissions().mode();
+    assert_eq!(mode & 0o777, 0o700);
+}
+
 #[tokio::test]
 async fn stable_update_behind_a_full_page_of_prereleases() {
     let feed = Feed::start().await;

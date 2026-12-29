@@ -121,7 +121,7 @@ handle_path /matty/* {
     header Cross-Origin-Embedder-Policy require-corp
     header Cache-Control no-cache
     file_server {
-        precompressed gzip
+        precompressed br gzip
     }
 }
 handle {
@@ -131,9 +131,15 @@ handle {
 
 **3. Open `https://chat.example.com/matty/`** and sign in.
 
-`gzip_static` and `precompressed` send the compressed copies that come with
-the release, about 10 MB on a first visit instead of 27 MB. If nginx says it
-doesn't know `gzip_static`, leave that line out.
+Each large file in the release has two compressed copies beside it: Brotli
+(`.br`), about 7 MB for a first visit, and gzip (`.gz`), about 10 MB. Without
+them a first visit is 27 MB. `precompressed` sends whichever the browser
+takes, and `gzip_static` sends the gzip one. If nginx says it doesn't know
+`gzip_static`, leave that line out.
+
+For the Brotli copies, nginx needs a module. On Debian and Ubuntu, install
+`libnginx-mod-http-brotli-static`, and add `brotli_static on;` under
+`gzip_static on;`. The Docker image already sends them.
 
 Any folder name works in place of `matty`. The name can't be the same as a
 Mattermost team's, since a team's channels live at `/<team name>/`.
@@ -204,6 +210,10 @@ about them reaches the machine that serves Matty's files.
   username and AD/LDAP passwords work, with multi-factor codes. For
   the others, people can sign in with a personal access token, if you turn
   those on in Mattermost.
+- **An [authentication secret](https://docs.mattermost.com/deployment-guide/server/pre-authentication-secrets)
+  shuts the browser out**: a proxy that asks for one in front of Mattermost
+  refuses every web page, because a browser can't send it on the live
+  connection. The desktop apps can.
 - The desktop apps don't need any of this: they connect to your server
   directly.
 - [What differs from the desktop](web.md#what-differs-from-the-desktop)
@@ -218,6 +228,7 @@ about them reaches the machine that serves Matty's files.
 | "Can't reach chat.example.com" at sign-in | At its own address: the two Mattermost settings, spelled exactly like the address in the browser, with `https://` and no slash at the end. Next to Mattermost: `MATTY_SERVER` must be the same address as the page's. |
 | Mattermost's own page, or a 404, at `/matty/` | The proxy still sends the folder to Mattermost. Reload its configuration, and check that the `location` is in the right `server` block. |
 | "Matty can't draw in this browser" | The browser has no WebGL 2: turn on hardware acceleration in its settings. |
+| "The browser's graphics stopped working" | The browser's graphics process crashed and Matty couldn't start drawing again. Reload the page with the browser's own reload button. Chrome keeps graphics from a page after two crashes in two minutes, until it is reloaded that way. |
 | Matty asks for a server address | `config.json` isn't there or isn't valid JSON. Open `https://chat.example.com/matty/config.json` to see what is served. |
 
 Still stuck? [Open an issue](https://github.com/karyalabs/matty/issues/new/choose)

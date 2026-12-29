@@ -4,10 +4,15 @@
 //! Every download returns the bytes with their content type, and, like every
 //! request, never follows a redirect to another host.
 
-use std::sync::Arc;
+use std::{path::PathBuf, sync::Arc};
 
-use futures_util::stream;
-use reqwest::multipart::{Form, Part};
+use bytes::Bytes;
+#[cfg(not(target_family = "wasm"))]
+use futures_util::{StreamExt as _, TryStreamExt as _, stream};
+use reqwest::{
+    Method,
+    multipart::{Form, Part},
+};
 use serde::{Deserialize, Serialize};
 
 use url::Url;
@@ -15,6 +20,7 @@ use url::Url;
 use crate::{ApiError, Client, Fetched, Result, client::decode, models::FileInfo};
 
 /// Bytes handed to the connection between progress reports.
+#[cfg(not(target_family = "wasm"))]
 const CHUNK: usize = 64 * 1024;
 
 /// A file to upload into a channel.
@@ -22,12 +28,81 @@ const CHUNK: usize = 64 * 1024;
 pub struct Upload {
     /// The channel the file will be posted in.
     pub channel_id: String,
-    /// Matty's id for this upload, echoed back in [`Uploaded::client_ids`].
+    /// Matty's id for this upload.
     pub client_id: String,
     /// The file name the server stores and shows.
     pub file_name: String,
     /// The file's contents.
-    pub bytes: Vec<u8>,
+    pub contents: Contents,
+}
+
+/// What an [`Upload`] sends.
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub enum Contents {
+    /// Bytes that are in memory anyway, such as a pasted picture.
+    Bytes(Vec<u8>),
+    /// A file on disk, read a piece at a time as the server takes it.
+    Path(PathBuf),
+}
+
+#[cfg(not(target_family = "wasm"))]
+impl Contents {
+    /// The length, and the pieces that add up to it.
+    async fn open(self) -> Result<(u64, stream::BoxStream<'static, std::io::Result<Bytes>>)> {
+        use tokio::io::AsyncReadExt as _;
+        match self {
+            Self::Bytes(bytes) => Ok(in_memory(bytes)),
+            Self::Path(path) => {
+                let unreadable = |error: std::io::Error| ApiError::Unreadable(error.to_string());
+                let mut file = tokio::fs::File::open(path).await.map_err(unreadable)?;
+                let about = file.metadata().await.map_err(unreadable)?;
+                if !about.is_file() {
+                    return Err(ApiError::Unreadable("not a file".into()));
+                }
+                let length = about.len();
+                if length == 0 {
+                    // Some network folders say 0 for a file whose length they
+                    // don't know, so only reading it tells.
+                    let mut bytes = Vec::new();
+                    file.read_to_end(&mut bytes).await.map_err(unreadable)?;
+                    return Ok(in_memory(bytes));
+                }
+                Ok((length, pieces(file, length).boxed()))
+            }
+        }
+    }
+}
+
+/// What [`Contents::open`] gives for `bytes`.
+#[cfg(not(target_family = "wasm"))]
+fn in_memory(bytes: Vec<u8>) -> (u64, stream::BoxStream<'static, std::io::Result<Bytes>>) {
+    let bytes = Bytes::from(bytes);
+    let length = bytes.len();
+    let pieces = (0..length)
+        .step_by(CHUNK)
+        .map(move |start| Ok(bytes.slice(start..(start + CHUNK).min(length))));
+    (length as u64, stream::iter(pieces).boxed())
+}
+
+/// The first `length` bytes of `file`: the server is told the length before
+/// the first piece, so a file that grows meanwhile is cut there, and one
+/// that shrinks fails the upload.
+#[cfg(not(target_family = "wasm"))]
+fn pieces(
+    file: tokio::fs::File,
+    length: u64,
+) -> impl stream::Stream<Item = std::io::Result<Bytes>> {
+    use tokio::io::AsyncReadExt as _;
+    stream::try_unfold(file.take(length), |mut file| async move {
+        if file.limit() == 0 {
+            return Ok(None);
+        }
+        let mut piece = bytes::BytesMut::with_capacity(CHUNK);
+        if file.read_buf(&mut piece).await? == 0 {
+            return Err(std::io::ErrorKind::UnexpectedEof.into());
+        }
+        Ok(Some((piece.freeze(), file)))
+    })
 }
 
 /// The answer to `POST files`.
@@ -37,9 +112,6 @@ pub struct Uploaded {
     /// The stored files; their ids go in the post's `file_ids`.
     #[serde(deserialize_with = "crate::models::null_as_default")]
     pub file_infos: Vec<FileInfo>,
-    /// The client ids sent, in the same order.
-    #[serde(deserialize_with = "crate::models::null_as_default")]
-    pub client_ids: Vec<String>,
 }
 
 /// Reports upload progress: bytes of the file sent so far, and the total.
@@ -58,8 +130,16 @@ endpoints! {
     upload_file(upload: Upload, progress: Progress) -> Uploaded
         = upload_to("files", upload, progress);
 
-    /// `GET files/{file_id}`: the file itself.
-    file(file_id: &str, etag: Option<&str>) -> Fetched = get_bytes("files/{file_id}", etag);
+    /// `GET files/{file_id}`: the file itself, in memory, up to
+    /// [`crate::client::MAX_FETCHED_FILE`] bytes whatever size the server
+    /// sends or says.
+    file(file_id: &str, etag: Option<&str>) -> Fetched
+        = get_bytes_capped("files/{file_id}", &[], etag, crate::client::MAX_FETCHED_FILE);
+
+    /// `GET files/{file_id}` in memory whatever its size, for the browser,
+    /// which saves files from memory: nothing the user asks to save is
+    /// refused for being large.
+    whole_file(file_id: &str) -> Fetched = get_bytes("files/{file_id}", None);
 
     /// `GET files/{file_id}/thumbnail`: a small JPEG of an image.
     file_thumbnail(file_id: &str, etag: Option<&str>) -> Fetched
@@ -68,9 +148,6 @@ endpoints! {
     /// `GET files/{file_id}/preview`: an image scaled for the timeline.
     file_preview(file_id: &str, etag: Option<&str>) -> Fetched
         = get_bytes("files/{file_id}/preview", etag);
-
-    /// `GET files/{file_id}/info`.
-    file_info(file_id: &str) -> FileInfo = get("files/{file_id}/info");
 
     /// `GET emoji/{emoji_id}/image`: a custom emoji's image.
     emoji_image(emoji_id: &str, etag: Option<&str>) -> Fetched
@@ -107,29 +184,32 @@ impl Client {
     }
 
     async fn upload_to(&self, path: &str, upload: Upload, progress: Progress) -> Result<Uploaded> {
-        let total = upload.bytes.len() as u64;
-        let bytes = bytes::Bytes::from(upload.bytes);
-        let mut sent = 0u64;
-        progress(0, total);
-        let chunks = stream::iter((0..bytes.len()).step_by(CHUNK).map(move |start| {
-            let chunk = bytes.slice(start..(start + CHUNK).min(bytes.len()));
-            sent += chunk.len() as u64;
-            progress(sent, total);
-            Ok::<_, std::io::Error>(chunk)
-        }));
         #[cfg(not(target_family = "wasm"))]
-        let file = Part::stream_with_length(reqwest::Body::wrap_stream(chunks), total)
-            .file_name(upload.file_name);
+        let file = {
+            let (total, pieces) = upload.contents.open().await?;
+            let mut sent = 0u64;
+            progress(0, total);
+            let pieces = pieces.inspect_ok(move |piece| {
+                sent += piece.len() as u64;
+                progress(sent, total);
+            });
+            Part::stream_with_length(reqwest::Body::wrap_stream(pieces), total)
+        };
         // fetch() takes the whole body at once; progress jumps to done.
         #[cfg(target_family = "wasm")]
         let file = {
-            let mut chunks = chunks;
-            let mut all = Vec::with_capacity(total as usize);
-            while let Some(Ok(chunk)) = futures_util::StreamExt::next(&mut chunks).await {
-                all.extend_from_slice(&chunk);
-            }
-            Part::bytes(all).file_name(upload.file_name)
+            let bytes = match upload.contents {
+                Contents::Bytes(bytes) => bytes,
+                Contents::Path(path) => {
+                    std::fs::read(path).map_err(|error| ApiError::Unreadable(error.to_string()))?
+                }
+            };
+            let total = bytes.len() as u64;
+            progress(0, total);
+            progress(total, total);
+            Part::bytes(bytes)
         };
+        let file = file.file_name(upload.file_name);
         // The server reads fields in order: the channel must come first.
         let form = Form::new()
             .text("channel_id", upload.channel_id)
@@ -161,6 +241,12 @@ impl Client {
         Ok(received)
     }
 
+    /// `GET files/{file_id}/info`: a file's name, size and shape. The user has
+    /// to have uploaded it, or be able to read the message it is in.
+    pub async fn file_info(&self, file_id: &str) -> Result<FileInfo> {
+        self.get(&format!("files/{file_id}/info")).await
+    }
+
     /// `GET files/{file_id}/link`: a public link, when the server allows them.
     pub async fn file_link(&self, file_id: &str) -> Result<String> {
         self.get::<PublicLink>(&format!("files/{file_id}/link"))
@@ -168,30 +254,52 @@ impl Client {
             .map(|public| public.link)
     }
 
-    /// Where an image a message shows from outside the server is fetched
-    /// from (#159), as the webapp's `getImageSrc` decides: through the
-    /// server's image proxy, `api/v4/image?url=`, when `proxy` is on and
-    /// the image is not on this server; the image's own URL otherwise.
-    /// Only `http` and `https` images are taken.
-    pub fn remote_image_url(&self, url: &str, proxy: bool) -> Result<Url> {
-        let (parsed, proxied) = self.remote_image_route(url, proxy)?;
-        if !proxied {
-            return Ok(parsed);
-        }
-        let mut through = self.api_url("image")?;
-        through.query_pairs_mut().append_pair("url", url);
-        Ok(through)
+    /// An image a message shows from outside the server (#159), from where
+    /// the webapp's `getImageSrc` takes it: [`Client::proxied_image`] when
+    /// `proxy` is on and the image is not on this server, its own URL with
+    /// [`Client::outside_image`] otherwise. One the server's API holds, such
+    /// as a file, is asked for with the session, as a browser would. Only
+    /// `http` and `https` images are taken.
+    pub async fn remote_image(&self, url: &str, proxy: bool) -> Result<Fetched> {
+        self.image_at(url, proxy, false).await
     }
 
-    /// An image from outside the server, from where
-    /// [`Client::remote_image_url`] says: [`Client::proxied_image`] with
-    /// the session, or [`Client::outside_image`] without it.
-    pub async fn remote_image(&self, url: &str, proxy: bool) -> Result<Fetched> {
-        if self.remote_image_route(url, proxy)?.1 {
+    /// The same for an image that shows without being asked for, such as a
+    /// webhook's icon: without the proxy, only [`Client::public_image`].
+    pub async fn remote_public_image(&self, url: &str, proxy: bool) -> Result<Fetched> {
+        self.image_at(url, proxy, true).await
+    }
+
+    async fn image_at(&self, url: &str, proxy: bool, public_only: bool) -> Result<Fetched> {
+        let (parsed, proxied) = self.remote_image_route(url, proxy)?;
+        if let Some(path) = self.held_image(&parsed)? {
+            let response = self.send_with(Method::GET, path, &[], None, &[]).await?;
+            return crate::client::image_body(response).await;
+        }
+        if proxied {
             self.proxied_image(url).await
+        } else if public_only {
+            self.public_image(url).await
         } else {
             self.outside_image(url).await
         }
+    }
+
+    /// The API path of `url` when it is one of this server's own that holds
+    /// images. Only these: any other text joined to the API's address could
+    /// make an address elsewhere.
+    fn held_image<'a>(&self, url: &'a Url) -> Result<Option<&'a str>> {
+        let api = self.api_url("")?;
+        Ok(url.as_str().strip_prefix(api.as_str()).filter(|path| {
+            let path = path.split('?').next().unwrap_or(path);
+            let parts: Vec<&str> = path.split('/').collect();
+            matches!(
+                parts[..],
+                ["files", _]
+                    | ["files", _, "thumbnail" | "preview"]
+                    | ["users" | "teams" | "emoji", _, "image"]
+            )
+        }))
     }
 
     /// `url` parsed, and whether it goes through the proxy.
@@ -200,7 +308,7 @@ impl Client {
         if !matches!(parsed.scheme(), "http" | "https") {
             return Err(ApiError::InvalidUrl(format!("not a web link: {url}")));
         }
-        let on_server = parsed.as_str().starts_with(self.base_url().as_str());
+        let on_server = self.is_on_server(&parsed);
         Ok((parsed, proxy && !on_server))
     }
 }
@@ -213,44 +321,23 @@ mod tests {
         Client::new("https://chat.example.com/team-chat").unwrap()
     }
 
-    #[test]
-    fn with_the_proxy_on_an_outside_image_goes_through_the_server() {
-        let url = client()
-            .remote_image_url("https://cdn.example.org/a b.png?size=2&x=y", true)
-            .unwrap();
-        assert_eq!(
-            url.as_str(),
-            "https://chat.example.com/team-chat/api/v4/image?\
-             url=https%3A%2F%2Fcdn.example.org%2Fa+b.png%3Fsize%3D2%26x%3Dy"
-        );
-        let back: Vec<_> = url.query_pairs().collect();
-        assert_eq!(back[0].1, "https://cdn.example.org/a b.png?size=2&x=y");
+    fn proxied(url: &str, proxy: bool) -> bool {
+        client().remote_image_route(url, proxy).unwrap().1
     }
 
     #[test]
-    fn with_the_proxy_off_an_outside_image_loads_directly() {
-        let url = client()
-            .remote_image_url("http://cdn.example.org/a.png", false)
-            .unwrap();
-        assert_eq!(url.as_str(), "http://cdn.example.org/a.png");
-    }
-
-    #[test]
-    fn an_image_on_the_server_never_goes_through_the_proxy() {
-        let on_server = "https://chat.example.com/team-chat/static/logo.png";
-        for proxy in [true, false] {
-            let url = client().remote_image_url(on_server, proxy).unwrap();
-            assert_eq!(url.as_str(), on_server);
+    fn an_outside_image_goes_through_the_server_when_its_proxy_is_on() {
+        for url in [
+            "https://cdn.example.org/a b.png?size=2&x=y",
+            // The same host under another path is not this server.
+            "https://chat.example.com/other/logo.png",
+        ] {
+            assert!(proxied(url, true), "{url}");
+            assert!(!proxied(url, false), "{url}");
         }
-        // The same host under another path is not this server.
-        let beside = "https://chat.example.com/other/logo.png";
-        assert!(
-            client()
-                .remote_image_url(beside, true)
-                .unwrap()
-                .path()
-                .ends_with("/api/v4/image")
-        );
+        let on_server = "https://chat.example.com/team-chat/static/logo.png";
+        assert!(!proxied(on_server, true));
+        assert!(!proxied(on_server, false));
     }
 
     #[test]
@@ -262,11 +349,9 @@ mod tests {
             "nope",
         ] {
             for proxy in [true, false] {
+                let refused = client().remote_image_route(url, proxy);
                 assert!(
-                    matches!(
-                        client().remote_image_url(url, proxy),
-                        Err(ApiError::InvalidUrl(_))
-                    ),
+                    matches!(refused, Err(ApiError::InvalidUrl(_))),
                     "{url} {proxy}"
                 );
             }

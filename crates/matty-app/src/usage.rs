@@ -8,9 +8,11 @@
 //! Nothing is sent until an hour after the person was told: on the
 //! welcome card for a new install, in the release notes for one that
 //! updates into counting ([`told`]). Nothing ever goes out from a debug
-//! build, a preview, the web demo or `matty --offline`. `MATTY_NO_USAGE_COUNT` or `DO_NOT_TRACK` in the
-//! environment, or a browser that asks sites not to track, turn it off and
-//! grey out the setting ([`blocked_by`]).
+//! build, a preview, the web demo or `matty --offline`.
+//! `MATTY_NO_USAGE_COUNT` or `DO_NOT_TRACK` in the environment, the
+//! variables only our test runs set (`usage::TEST_VARS`), or a browser that
+//! asks sites not to track, turn it off and grey out the setting
+//! ([`blocked_by`]).
 
 use std::time::Duration;
 
@@ -85,8 +87,9 @@ pub(crate) fn start(cx: &mut App) {
         loop {
             let mut wait = RECHECK;
             // The web demo can open after launch, so this is asked each time.
-            let ping = cx.update(|cx| build_counts().then(|| due(store.read(cx).get(), now())));
-            if let Some((now, ping)) = ping.flatten() {
+            let now = now();
+            let ping = cx.update(|cx| build_counts().then(|| due(store.read(cx).get(), now)));
+            if let Some(ping) = ping.flatten() {
                 let sent =
                     matty_sync::io::run(async move { usage::send(usage::PING_URL, &ping).await })
                         .recv()
@@ -112,22 +115,19 @@ pub(crate) fn start(cx: &mut App) {
 /// The count to send at `now`, if one is due and allowed: the setting is
 /// on, nothing outside Matty turns it off ([`blocked_by`]), and the notice showed at
 /// least `usage::GRACE` ago.
-fn due(settings: &Settings, now: u64) -> Option<(u64, Ping)> {
+fn due(settings: &Settings, now: u64) -> Option<Ping> {
     if !settings.usage_count || blocked_by().is_some() {
         return None;
     }
     let (new, week, month) = settings.usage.due(now)?;
-    Some((
-        now,
-        Ping {
-            version: crate::VERSION.to_owned(),
-            os: usage::os(),
-            signed_in: !settings.servers.is_empty(),
-            new,
-            week,
-            month,
-        },
-    ))
+    Some(Ping {
+        version: crate::VERSION.to_owned(),
+        os: usage::os(),
+        signed_in: !settings.servers.is_empty(),
+        new,
+        week,
+        month,
+    })
 }
 
 /// Notes that the person has been told about the count, which starts the

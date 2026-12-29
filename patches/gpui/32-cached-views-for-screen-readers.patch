@@ -1,0 +1,59 @@
+diff --git a/crates/gpui/src/view.rs b/crates/gpui/src/view.rs
+index 12b316b36729162a5a138d17cd001cfd3314bda7..21726abc2b0ff0e9034842566740ee826ea1dc0c 100644
+--- a/crates/gpui/src/view.rs
++++ b/crates/gpui/src/view.rs
+@@ -575,6 +575,9 @@ fn prepaint_view(
+                     && element_state.cache_key.opacity.to_bits() == opacity.to_bits()
+                     && !window.dirty_views.contains(&entity_id)
+                     && !window.refreshing
++                    // The tree a screen reader is given is built by drawing: a view that kept its
++                    // last frame would be missing from it.
++                    && !window.a11y.is_active()
+                     && let Some(rendered_range) = element_state.rendered_range(window)
+                 {
+                     let prepaint_start = window.prepaint_index();
+diff --git a/crates/gpui/src/window.rs b/crates/gpui/src/window.rs
+index 66f306ad520d6aa62eed00a91128b65c30754dfd..26eb715971a837ebb59aeb77ff691cea6b12cd03 100644
+--- a/crates/gpui/src/window.rs
++++ b/crates/gpui/src/window.rs
+@@ -14030,6 +14030,40 @@ mod tests {
+         assert!(inner_after_refresh > inner_when_nested);
+     }
+ 
++    #[gpui::test]
++    fn cached_views_stay_in_the_accessibility_tree(cx: &mut TestAppContext) {
++        struct Labeled(&'static str);
++        impl Render for Labeled {
++            fn render(&mut self, _: &mut Window, _: &mut Context<Self>) -> impl IntoElement {
++                div()
++                    .id(self.0)
++                    .role(accesskit::Role::Button)
++                    .aria_label(self.0)
++                    .size(px(20.))
++            }
++        }
++        struct Labels([Entity<Labeled>; 2]);
++        impl Render for Labels {
++            fn render(&mut self, _: &mut Window, _: &mut Context<Self>) -> impl IntoElement {
++                div().size_full().children(self.0.iter().map(|label| {
++                    let style = StyleRefinement::default().size(px(20.));
++                    label.clone().cached(style)
++                }))
++            }
++        }
++        let (root, cx) = cx.add_window_view(|_, cx| {
++            Labels(["first", "second"].map(|label| cx.new(|_| Labeled(label))))
++        });
++        cx.simulate_accessibility_activation();
++        let first = root.read_with(cx, |root, _| root.0[0].clone());
++        for _ in 0..3 {
++            first.update(cx, |_, cx| cx.notify());
++            cx.run_until_parked();
++            let tree = cx.update(|window, _| window.debug_a11y_tree_json().unwrap());
++            assert!(tree.contains("first") && tree.contains("second"), "{tree}");
++        }
++    }
++
+     #[gpui::test]
+     fn nested_view_caching_keeps_a_view_whose_ancestor_was_reused(cx: &mut TestAppContext) {
+         let (root, cx) = redraw_scope_window(cx);

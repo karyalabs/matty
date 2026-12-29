@@ -1,6 +1,7 @@
-//! The account menu behind the title bar avatar (PLAN §3 M1 "Presence and
-//! typing": set own status; §4.5: signing out confirms). Presence, a custom
-//! status, Preferences, Add a server and Sign out, nothing else.
+//! The account menu in the sidebar's footer (PLAN §3 M1 "Presence and
+//! typing": set own status; §4.5: signing out confirms): presence, a custom
+//! status, the user's profile, security, custom emoji and user groups,
+//! Preferences, Add a server, Help and Sign out.
 
 use gpui_kit::base::TestSupportExt as _;
 use gpui_kit::base::{h_flex, v_flex};
@@ -10,6 +11,7 @@ use gpui_kit::{
     StatefulInteractiveElement as _, Styled as _, Subscription, Window, div,
     prelude::FluentBuilder as _, px,
 };
+use matty_model::custom_status::DEFAULT_EMOJI;
 
 use gpui_icons::LucideIcon;
 
@@ -81,10 +83,6 @@ pub enum AccountEvent {
     SignOut,
 }
 
-/// The emoji a status starts with until the user picks one, as in
-/// Mattermost.
-const DEFAULT_EMOJI: &str = "speech_balloon";
-
 const PRESENCES: [(Presence, &str); 4] = [
     (Presence::Online, "online"),
     (Presence::Away, "away"),
@@ -141,6 +139,9 @@ pub struct AccountView {
     status_input: Entity<InputState>,
     /// The emoji the status dialog will set, and its picker.
     status_emoji: SharedString,
+    /// The emoji is a status without any text: it was picked here, or the
+    /// status in the dialog has none.
+    emoji_alone: bool,
     status_picker: Entity<EmojiPickerState>,
     status_picker_open: bool,
     /// When the status clears.
@@ -158,9 +159,6 @@ pub struct AccountView {
     focus_status_input: bool,
     /// The dialog's "Pause notifications" tick (#1802).
     status_pauses: bool,
-    /// Do not disturb was turned on with the status, so clearing the
-    /// status turns it off again.
-    paused_by_status: bool,
     /// This build updates itself, so Help offers Check for updates.
     updates_itself: bool,
     _subscriptions: Vec<Subscription>,
@@ -173,7 +171,7 @@ impl AccountView {
         let menu = cx.new(|cx| MenuState::new([], cx).compact().consume_dismissing_press());
         let status_input =
             cx.new(|cx| InputState::new(window, cx).placeholder(t!("status-placeholder")));
-        let status_picker = cx.new(|cx| EmojiPickerState::new(emoji::categories(), window, cx));
+        let status_picker = cx.new(|cx| emoji::new_picker(window, cx));
         let status_duration = cx.new(|cx| {
             SelectState::new(
                 Duration::ALL
@@ -182,8 +180,8 @@ impl AccountView {
                 cx,
             )
         });
-        let custom_end = when::state(cx);
-        let status_end = when::state(cx);
+        let custom_end = cx.new(DateTimeState::new);
+        let status_end = cx.new(DateTimeState::new);
         let subscriptions = vec![
             // The picker shows while "Choose date and time" is picked.
             cx.observe(&status_duration, |_, _, cx| cx.notify()),
@@ -204,6 +202,7 @@ impl AccountView {
                     EmojiPickerEvent::Pick(name) => {
                         emoji::record_pick(name, cx);
                         this.status_emoji = name.clone();
+                        this.emoji_alone = true;
                         this.close_status_picker(window, cx);
                     }
                     EmojiPickerEvent::Cancel => this.close_status_picker(window, cx),
@@ -223,6 +222,7 @@ impl AccountView {
             status: DialogHandle::new(false),
             status_input,
             status_emoji: DEFAULT_EMOJI.into(),
+            emoji_alone: false,
             status_picker,
             status_picker_open: false,
             status_duration,
@@ -233,7 +233,6 @@ impl AccountView {
             status_end,
             focus_status_input: false,
             status_pauses: false,
-            paused_by_status: false,
             updates_itself: false,
             _subscriptions: subscriptions,
         };
@@ -283,14 +282,13 @@ impl AccountView {
         dnd_end: Option<i64>,
         cx: &mut Context<Self>,
     ) {
+        if presence != Presence::Dnd {
+            self.set_paused_by_status(false, cx);
+        }
         let mut account = self.account.clone();
         account.dnd_end = server_dnd_end(&account, presence, dnd_end);
         account.presence = presence;
-        if self.account != account {
-            self.account = account;
-            self.refresh_items(cx);
-            cx.notify();
-        }
+        self.set_account(account, cx);
     }
 
     /// Sets a presence, as the status menu does, and asks sync to save it.
@@ -300,6 +298,7 @@ impl AccountView {
         dnd_end: Option<i64>,
         cx: &mut Context<Self>,
     ) {
+        self.set_paused_by_status(false, cx);
         let dnd_end = dnd_end.filter(|_| presence == Presence::Dnd);
         if self.account.presence != presence || self.account.dnd_end != dnd_end {
             self.account.presence = presence;
@@ -308,6 +307,37 @@ impl AccountView {
             cx.emit(AccountEvent::SetPresence(presence, dnd_end));
             cx.notify();
         }
+    }
+
+    /// Whether Do not disturb was turned on with the status that still
+    /// shows, so clearing the status turns it off again.
+    fn paused_by_status(&self, cx: &App) -> bool {
+        let now = Timestamp::now().as_second();
+        let status = self.account.status.as_ref();
+        self.account.presence == Presence::Dnd
+            && status.is_some_and(|status| status.until.is_none_or(|until| until > now))
+            && settings::get(cx)
+                .paused_by_status
+                .iter()
+                .any(|user| user == self.account.user_id.as_ref())
+    }
+
+    /// Keeps whether the status turned Do not disturb on, for the other
+    /// servers too when the status goes to all of them.
+    fn set_paused_by_status(&self, paused: bool, cx: &mut App) {
+        if !paused && settings::get(cx).paused_by_status.is_empty() {
+            return;
+        }
+        let shown = self.account.user_id.to_string();
+        settings::change(cx, move |s| {
+            let mut users = vec![shown];
+            if s.status_everywhere {
+                users.extend(s.servers.iter().map(|server| server.user_id.clone()));
+            }
+            for user in &users {
+                settings::list(&mut s.paused_by_status, user, paused);
+            }
+        });
     }
 
     fn set_dnd(&mut self, duration: DndDuration, cx: &mut Context<Self>) {
@@ -360,16 +390,14 @@ impl AccountView {
     }
 
     fn set_status(&mut self, status: Option<CustomStatus>, cx: &mut Context<Self>) {
+        let paused = self.paused_by_status(cx);
         self.account.status = status
             .as_ref()
             .and_then(|status| StatusLine::from_server(status, Timestamp::now()));
         self.refresh_items(cx);
         cx.emit(AccountEvent::SetStatus(status));
         // A status that paused notifications lets them back when it goes.
-        if self.account.status.is_none()
-            && std::mem::take(&mut self.paused_by_status)
-            && self.account.presence == Presence::Dnd
-        {
+        if self.account.status.is_none() && paused {
             self.set_presence(Presence::Online, None, cx);
         }
         cx.notify();
@@ -391,6 +419,7 @@ impl AccountView {
             ),
         };
         self.fill_status(emoji, text, duration, window, cx);
+        self.emoji_alone &= self.account.status.is_some();
         let now = clock::now();
         let at = until
             .filter(|_| duration == Duration::DateAndTime)
@@ -403,7 +432,7 @@ impl AccountView {
             ClockFormat::current(cx),
             cx,
         );
-        self.status_pauses = self.paused_by_status && self.account.presence == Presence::Dnd;
+        self.status_pauses = self.paused_by_status(cx);
         self.status.open(window, cx);
         self.focus_status_input = true;
         cx.notify();
@@ -420,10 +449,18 @@ impl AccountView {
         cx: &mut Context<Self>,
     ) {
         self.status_emoji = emoji;
+        self.emoji_alone = text.is_empty();
         self.status_input.set_text(text, window, cx);
         self.status_duration.update(cx, |select, cx| {
             select.set_value(Some(duration.server_name().into()), window, cx)
         });
+    }
+
+    fn picked_duration(&self, cx: &App) -> Duration {
+        let picked = self.status_duration.read(cx).value();
+        picked
+            .map(|name| Duration::from_server(name))
+            .unwrap_or_default()
     }
 
     /// Keeps the status in the dialog's fields as a preset (#1834). A picked
@@ -433,16 +470,7 @@ impl AccountView {
         if text.is_empty() {
             return;
         }
-        let duration = match self
-            .status_duration
-            .read(cx)
-            .value()
-            .map(|name| Duration::from_server(name))
-            .unwrap_or_default()
-        {
-            Duration::DateAndTime => Duration::Today,
-            duration => duration,
-        };
+        let duration = self.picked_duration(cx).reusable();
         let preset = StatusPreset {
             emoji: self.status_emoji.to_string(),
             text,
@@ -473,18 +501,15 @@ impl AccountView {
             return;
         }
         let text = self.status_input.typed(cx);
-        let duration = self
-            .status_duration
-            .read(cx)
-            .value()
-            .map(|name| Duration::from_server(name))
-            .unwrap_or_default();
+        let duration = self.picked_duration(cx);
         let now = clock::now();
         let picked = when::picked(&self.status_end, &now, cx);
-        if duration == Duration::DateAndTime && picked.is_none() && !text.is_empty() {
+        let sets = !text.is_empty() || self.emoji_alone;
+        if duration == Duration::DateAndTime && picked.is_none() && sets {
             return;
         }
-        let status = (!text.is_empty())
+        let paused = self.paused_by_status(cx);
+        let status = sets
             .then(|| custom_status::to_server(&self.status_emoji, &text, duration, picked, &now));
         // An emptied field clears the status, as Clear does.
         let pauses = self.status_pauses && status.is_some();
@@ -494,11 +519,9 @@ impl AccountView {
         // Do not disturb for as long as the status lasts (#1802).
         if pauses {
             let until = self.account.status.as_ref().and_then(|status| status.until);
-            self.paused_by_status = true;
             self.set_presence(Presence::Dnd, until, cx);
-        } else if std::mem::take(&mut self.paused_by_status)
-            && self.account.presence == Presence::Dnd
-        {
+            self.set_paused_by_status(true, cx);
+        } else if paused {
             self.set_presence(Presence::Online, None, cx);
         }
         self.status.close(window, cx);
@@ -515,21 +538,22 @@ impl AccountView {
             "account.who",
             format!("{} · @{}", account.display_name, account.username),
         )];
+        let emits = |id: &'static str, label: SharedString, event: AccountEvent, icon| {
+            let view = view.clone();
+            menu_commands::act(id, label, move |_, _, cx| {
+                view.update(cx, |_, cx| cx.emit(event.clone())).ok();
+            })
+            .icon(icon)
+        };
         // Only the server sets Out of office, from the automatic reply, so
         // the way back is to turn the reply off, as in Mattermost.
         if account.presence == Presence::OutOfOffice {
-            let view = view.clone();
-            items.push(
-                menu_commands::act(
-                    "account.auto-reply-off",
-                    t!("account-auto-reply-off"),
-                    move |_, _, cx| {
-                        view.update(cx, |_, cx| cx.emit(AccountEvent::TurnOffAutoReply))
-                            .ok();
-                    },
-                )
-                .icon(LucideIcon::MessageSquareOff),
-            );
+            items.push(emits(
+                "account.auto-reply-off",
+                t!("account-auto-reply-off"),
+                AccountEvent::TurnOffAutoReply,
+                LucideIcon::MessageSquareOff,
+            ));
             items.push(MenuItem::separator());
         }
         for (presence, name) in PRESENCES {
@@ -573,66 +597,36 @@ impl AccountView {
             );
             items.push(MenuItem::separator());
         }
-        let profile_view = view.clone();
-        items.push(
-            menu_commands::act(
-                "account.profile",
-                t!("account-edit-profile"),
-                move |_, _, cx| {
-                    profile_view
-                        .update(cx, |_, cx| cx.emit(AccountEvent::EditProfile))
-                        .ok();
-                },
-            )
-            .icon(LucideIcon::User),
-        );
-        let security_view = view.clone();
-        items.push(
-            menu_commands::act(
-                "account.security",
-                t!("account-security"),
-                move |_, _, cx| {
-                    security_view
-                        .update(cx, |_, cx| cx.emit(AccountEvent::Security))
-                        .ok();
-                },
-            )
-            .icon(LucideIcon::Lock),
-        );
-        let emoji_view = view.clone();
-        items.push(
-            menu_commands::act(
-                "account.emoji",
-                t!("account-custom-emoji"),
-                move |_, _, cx| {
-                    emoji_view
-                        .update(cx, |_, cx| cx.emit(AccountEvent::CustomEmoji))
-                        .ok();
-                },
-            )
-            .icon(LucideIcon::FaceSlightlySmilingPlus),
-        );
+        items.push(emits(
+            "account.profile",
+            t!("account-edit-profile"),
+            AccountEvent::EditProfile,
+            LucideIcon::User,
+        ));
+        items.push(emits(
+            "account.security",
+            t!("account-security"),
+            AccountEvent::Security,
+            LucideIcon::Lock,
+        ));
+        items.push(emits(
+            "account.emoji",
+            t!("account-custom-emoji"),
+            AccountEvent::CustomEmoji,
+            LucideIcon::FaceSlightlySmilingPlus,
+        ));
         if crate::user_groups::UserGroups::available(cx) {
-            let groups_view = view.clone();
-            items.push(
-                menu_commands::act(
-                    "account.user-groups",
-                    t!("account-user-groups"),
-                    move |_, _, cx| {
-                        groups_view
-                            .update(cx, |_, cx| cx.emit(AccountEvent::UserGroups))
-                            .ok();
-                    },
-                )
-                .icon(LucideIcon::Users),
-            );
+            items.push(emits(
+                "account.user-groups",
+                t!("account-user-groups"),
+                AccountEvent::UserGroups,
+                LucideIcon::Users,
+            ));
         }
-        let settings = menu_commands::act(
+        let settings = menu_commands::dispatch(
             "account.preferences",
             t!("account-preferences"),
-            |_, window, cx| {
-                window.dispatch_action(Box::new(OpenSettings), cx);
-            },
+            OpenSettings,
         )
         .icon(LucideIcon::Settings);
         let keys = crate::actions::keys_for("Settings"); // i18n-ignore: a keymap row's label
@@ -642,17 +636,9 @@ impl AccountView {
         });
         items.push(MenuItem::separator());
         items.push(
-            menu_commands::act(
-                "account.add-server",
-                t!("account-add-server"),
-                |_, window, cx| {
-                    window.dispatch_action(Box::new(AddServer), cx);
-                },
-            )
-            .icon(LucideIcon::ServerPlus),
+            menu_commands::dispatch("account.add-server", t!("account-add-server"), AddServer)
+                .icon(LucideIcon::ServerPlus),
         );
-        // Help left the sidebar footer for this menu
-        // (docs/specs/sidebar-places-and-switching.md §5).
         items.push(help_item(self.updates_itself, cx));
         let sign_out = self.sign_out.clone();
         items.push(
@@ -685,7 +671,7 @@ impl AccountView {
                 menu_commands::act_in(
                     label,
                     format!("account.dnd.{name}"),
-                    duration.label(),
+                    crate::i18n::text(&format!("dnd-{name}"), &[]),
                     cx.listener(move |this, _, _, cx| this.set_dnd(duration, cx)),
                 )
             })
@@ -764,8 +750,7 @@ impl AccountView {
     /// The sidebar footer's account button (spec §2.6): the avatar with
     /// its presence dot, the name, and under it the custom status, its
     /// emoji before its text as the web app shows it, or the presence
-    /// word. An emoji set alone is the status; before this it left the
-    /// footer on the presence word.
+    /// word. An emoji set alone is the status.
     fn trigger(&self, cx: &App) -> impl IntoElement + use<> {
         let theme = UiTheme::read(cx).clone();
         let initial = self.account.display_name.to_string();
@@ -862,21 +847,9 @@ impl AccountView {
             }))
             .content(move |_, window, cx| {
                 picker.update(cx, |picker, cx| picker.open(window, cx));
-                let theme = UiTheme::read(cx);
-                div()
-                    .rounded(theme.radius.xl)
-                    .border_1()
-                    .border_color(theme.colors.foreground.opacity(0.1))
-                    .bg(theme.colors.popover)
-                    .shadow(theme.shadows.md.to_vec())
-                    .overflow_hidden()
-                    .child(EmojiPicker::new(&picker).bordered(false))
+                crate::channel::emoji_popup(EmojiPicker::new(&picker).bordered(false), cx)
             });
-        let picks_date = self
-            .status_duration
-            .read(cx)
-            .value()
-            .is_some_and(|name| Duration::from_server(name) == Duration::DateAndTime);
+        let picks_date = self.picked_duration(cx) == Duration::DateAndTime;
         let picked_end = when::picked(&self.status_end, &clock::now(), cx);
         // With nothing typed, the recent statuses and Mattermost's
         // suggestions offer a one-click start.
@@ -888,10 +861,7 @@ impl AccountView {
             // A recent picked date has passed or means nothing now; it
             // comes back as Today, as a start.
             .map(|status| {
-                let duration = match status.duration {
-                    Duration::DateAndTime => Duration::Today,
-                    duration => duration,
-                };
+                let duration = status.duration.reusable();
                 (status.emoji.clone(), status.text.clone(), duration)
             })
             .collect();
@@ -908,6 +878,7 @@ impl AccountView {
         }
         let offer = |index: usize,
                      (emoji, text, duration): (SharedString, SharedString, Duration),
+                     pauses: Option<bool>,
                      cx: &mut Context<Self>| {
             let theme = UiTheme::read(cx).clone();
             let label = t!(
@@ -935,6 +906,7 @@ impl AccountView {
             )
             .on_click(cx.listener(move |this, _, window, cx| {
                 this.fill_status(fill_emoji.clone(), fill_text.clone(), duration, window, cx);
+                this.status_pauses = pauses.unwrap_or(this.status_pauses);
                 let focus = this.status_input.read(cx).focus_handle(cx);
                 window.focus(&focus, cx);
                 cx.notify();
@@ -957,20 +929,14 @@ impl AccountView {
                     SharedString::from(preset.text.clone()),
                     duration,
                 );
-                let pauses = preset.pauses;
+                let pauses = Some(preset.pauses);
                 let text = preset.text.clone();
                 suggestions = suggestions.child(
                     style::row(&theme, 1.)
                         .child(
                             div()
                                 .fill_w()
-                                .on_any_mouse_down(cx.listener(
-                                    move |this, _: &gpui_kit::MouseDownEvent, _, cx| {
-                                        this.status_pauses = pauses;
-                                        cx.notify();
-                                    },
-                                ))
-                                .child(offer(PRESET_OFFSET + index, item, cx)),
+                                .child(offer(PRESET_OFFSET + index, item, pauses, cx)),
                         )
                         .child(
                             ghost_icon(
@@ -1002,7 +968,7 @@ impl AccountView {
                 if index == recent_count {
                     suggestions = suggestions.child(heading(t!("status-suggestions")));
                 }
-                suggestions = suggestions.child(offer(index, item, cx));
+                suggestions = suggestions.child(offer(index, item, None, cx));
             }
         }
         let typed = self.status_input.typed(cx);
@@ -1136,8 +1102,6 @@ impl AccountView {
     }
 }
 
-impl AccountView {}
-
 /// "Sign out of chat.example.com?", naming the signed-in server, or
 /// "Sign out of Matty?" when there is none on file.
 fn sign_out_title(cx: &App) -> SharedString {
@@ -1206,9 +1170,121 @@ fn update_status_presets(cx: &mut App, change: impl FnOnce(&mut Vec<StatusPreset
     settings::change(cx, |settings| change(&mut settings.status_presets));
 }
 
+/// The help pages the signed-in server links to (#1105).
+#[derive(Clone, Default)]
+pub struct ServerHelp(pub matty_api::HelpLinks);
+
+impl gpui_kit::Global for ServerHelp {}
+
+/// Help: messaging help, the keyboard shortcuts, and where the server's
+/// admin set them, its own help, problem report, terms and privacy pages,
+/// as the official client's Help menu offers them. The macOS menu bar has
+/// the logs folder and Check for updates; Linux and Windows draw no menu
+/// bar, so they are here. The browser has neither.
+fn help_item(updates_itself: bool, cx: &App) -> MenuItem {
+    let links = cx
+        .try_global::<ServerHelp>()
+        .map(|help| help.0.clone())
+        .unwrap_or_default();
+    let any_link = links.any();
+    let mut items = vec![
+        menu_commands::dispatch(
+            "account.help.messaging",
+            t!("help-label"),
+            crate::messaging_help::ShowMessagingHelp,
+        )
+        .icon(LucideIcon::BookOpen),
+        menu_commands::dispatch(
+            "account.help.shortcuts",
+            t!("account-help-shortcuts"),
+            crate::actions::ShowShortcuts,
+        )
+        .icon(LucideIcon::Keyboard),
+        menu_commands::dispatch(
+            "account.help.welcome",
+            t!("account-help-welcome"),
+            crate::welcome::ShowWelcome,
+        )
+        .icon(LucideIcon::Sparkles),
+        menu_commands::act(
+            "account.help.guide",
+            t!("account-help-guide"),
+            |_, _, cx| {
+                crate::browser::open(crate::welcome::GUIDE_URL, cx);
+            },
+        )
+        .icon(LucideIcon::ExternalLink),
+        menu_commands::dispatch(
+            "account.help.report-matty",
+            t!("account-help-report-matty"),
+            crate::menu::ReportProblem,
+        )
+        .icon(LucideIcon::Bug),
+    ];
+    if !cfg!(any(target_os = "macos", target_family = "wasm")) {
+        items.push(
+            menu_commands::dispatch(
+                "account.help.logs",
+                t!("menu-open-logs"),
+                crate::menu::OpenLogs,
+            )
+            .icon(LucideIcon::FolderOpen),
+        );
+        if updates_itself {
+            items.push(
+                menu_commands::dispatch(
+                    "account.help.check-updates",
+                    t!("menu-check-updates"),
+                    crate::menu::CheckForUpdates,
+                )
+                .icon(LucideIcon::RefreshCw),
+            );
+        }
+    }
+    if any_link {
+        items.push(MenuItem::separator());
+    }
+    for (id, label, link) in [
+        (
+            "account.help.resources",
+            t!("account-help-resources"),
+            links.help,
+        ),
+        (
+            "account.help.report",
+            t!("account-help-report"),
+            links.report_problem,
+        ),
+        ("account.help.terms", t!("account-help-terms"), links.terms),
+        (
+            "account.help.privacy",
+            t!("account-help-privacy"),
+            links.privacy,
+        ),
+    ] {
+        if let Some(link) = link {
+            items.push(
+                menu_commands::act(id, label, move |_, _, cx| crate::browser::open(&link, cx))
+                    .icon(LucideIcon::ExternalLink),
+            );
+        }
+    }
+    // About Matty covers this build and every server, so it needs no
+    // server to have answered first.
+    items.push(MenuItem::separator());
+    items.push(menu_commands::dispatch(
+        "account.help.about",
+        t!("about-menu"),
+        crate::about::ShowAbout,
+    ));
+    MenuItem::submenu("account.help", t!("account-help-menu"), items)
+        .icon(LucideIcon::CircleQuestionMark)
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
+    use crate::surface::draw;
 
     /// A menu item's click runs inside the menu's own update; choosing a
     /// presence from it must not panic (#613).
@@ -1231,8 +1307,158 @@ mod tests {
         }
     }
 
-    /// A status set with its emoji alone left the footer on the presence
-    /// word: the footer drew the text only. The emoji leads the line now.
+    type View = Entity<AccountView>;
+    type Cx = gpui_kit::VisualTestContext;
+
+    fn view_of(account: Account, cx: &mut gpui_kit::TestAppContext) -> (View, &mut Cx) {
+        cx.update(crate::init_for_tests);
+        cx.add_window_view(|window, cx| AccountView::new(account, window, cx))
+    }
+
+    /// Runs `act` with the status dialog open, then presses Done.
+    fn set_a_status(
+        view: &View,
+        cx: &mut Cx,
+        act: impl FnOnce(&mut AccountView, &mut Window, &mut Context<AccountView>),
+    ) {
+        cx.update(|window, cx| {
+            view.update(cx, |this, cx| {
+                this.open_status(window, cx);
+                act(this, window, cx);
+            });
+        });
+        // An emoji picked lands before Done does.
+        cx.run_until_parked();
+        cx.update(|window, cx| view.update(cx, |this, cx| this.save_status(window, cx)));
+        cx.run_until_parked();
+    }
+
+    fn lunch(this: &mut AccountView, window: &mut Window, cx: &mut Context<AccountView>) {
+        this.status_input.set_text("Lunch", window, cx);
+    }
+
+    fn presence(view: &View, cx: &mut Cx) -> Presence {
+        cx.update(|_, cx| view.read(cx).account.presence)
+    }
+
+    #[gpui_kit::test]
+    fn clearing_a_status_ends_its_pause_after_a_restart(cx: &mut gpui_kit::TestAppContext) {
+        let (view, cx) = view_of(shown(Presence::Online, None), cx);
+        set_a_status(&view, cx, |this, window, cx| {
+            lunch(this, window, cx);
+            this.status_pauses = true;
+        });
+        assert_eq!(presence(&view, cx), Presence::Dnd);
+        let restarted = cx.update(|window, cx| {
+            let account = view.read(cx).account.clone();
+            cx.new(|cx| AccountView::new(account, window, cx))
+        });
+        cx.update(|_, cx| restarted.update(cx, |this, cx| this.set_status(None, cx)));
+        assert_eq!(presence(&restarted, cx), Presence::Online);
+    }
+
+    #[gpui_kit::test]
+    fn a_later_do_not_disturb_is_not_the_old_statuss(cx: &mut gpui_kit::TestAppContext) {
+        let (view, cx) = view_of(shown(Presence::Online, None), cx);
+        set_a_status(&view, cx, |this, window, cx| {
+            lunch(this, window, cx);
+            this.status_pauses = true;
+        });
+        // The status and its pause ran out, and the user picks Do not
+        // disturb from the menu.
+        cx.update(|_, cx| {
+            view.update(cx, |this, cx| {
+                this.set_server_status(None, Vec::new(), cx);
+                this.set_server_presence(Presence::Online, None, cx);
+                this.set_presence(Presence::Dnd, None, cx);
+            })
+        });
+        set_a_status(&view, cx, |this, window, cx| {
+            assert!(!this.status_pauses);
+            lunch(this, window, cx);
+        });
+        assert_eq!(presence(&view, cx), Presence::Dnd);
+        cx.update(|_, cx| view.update(cx, |this, cx| this.set_status(None, cx)));
+        assert_eq!(presence(&view, cx), Presence::Dnd);
+    }
+
+    #[gpui_kit::test]
+    fn an_emoji_alone_is_a_status(cx: &mut gpui_kit::TestAppContext) {
+        let (view, cx) = view_of(shown(Presence::Online, None), cx);
+        let status = |cx: &mut Cx| {
+            cx.update(|_, cx| {
+                let status = view.read(cx).account.status.as_ref()?;
+                Some((status.emoji.to_string(), status.text.to_string()))
+            })
+        };
+        // Nothing picked or typed sets nothing.
+        set_a_status(&view, cx, |_, _, _| {});
+        assert_eq!(status(cx), None);
+        set_a_status(&view, cx, |this, _, cx| {
+            this.status_picker.update(cx, |_, cx| {
+                cx.emit(EmojiPickerEvent::Pick("tada".into()));
+            });
+        });
+        assert_eq!(status(cx), Some(("tada".into(), String::new())));
+        // Opened again, Done keeps it.
+        set_a_status(&view, cx, |_, _, _| {});
+        assert_eq!(status(cx), Some(("tada".into(), String::new())));
+        // Emptying a status that had text clears it.
+        set_a_status(&view, cx, lunch);
+        assert_eq!(status(cx), Some(("tada".into(), "Lunch".into())));
+        set_a_status(&view, cx, |this, window, cx| {
+            this.status_input.set_text("", window, cx);
+        });
+        assert_eq!(status(cx), None);
+    }
+
+    #[gpui_kit::test]
+    fn a_preset_picked_with_the_keyboard_pauses_too(cx: &mut gpui_kit::TestAppContext) {
+        use gpui_kit::test::TestQueryExt as _;
+        let (view, cx) = view_of(shown(Presence::Online, None), cx);
+        cx.update(|window, cx| {
+            update_status_presets(cx, |presets| {
+                presets.push(StatusPreset {
+                    emoji: "tada".into(),
+                    text: "Focus time".into(),
+                    duration: "today".into(),
+                    pauses: true,
+                });
+            });
+            view.update(cx, |this, cx| this.open_status(window, cx));
+        });
+        draw(cx);
+        let on_preset = |cx: &mut Cx| {
+            cx.update(|window, _| {
+                window.elements().iter().any(|element| {
+                    element.focused() == Some(true)
+                        && element
+                            .label()
+                            .is_some_and(|label| label.starts_with("Focus time"))
+                })
+            })
+        };
+        for _ in 0..40 {
+            if on_preset(cx) {
+                break;
+            }
+            cx.simulate_keystrokes("tab");
+            draw(cx);
+        }
+        assert!(on_preset(cx));
+        // A button clicks when the key comes up.
+        cx.simulate_keystrokes("enter");
+        cx.simulate_event(gpui_kit::KeyUpEvent {
+            keystroke: gpui_kit::Keystroke::parse("enter").unwrap(),
+        });
+        cx.update(|_, cx| {
+            let this = view.read(cx);
+            assert_eq!(this.status_input.typed(cx), "Focus time");
+            assert!(this.status_pauses);
+        });
+    }
+
+    /// The emoji leads the line, also when the status has no text.
     #[gpui_kit::test]
     fn the_footer_shows_the_status_emoji(cx: &mut gpui_kit::TestAppContext) {
         cx.update(crate::init_for_tests);
@@ -1242,17 +1468,11 @@ mod tests {
             until: None,
             duration: Duration::DontClear,
         };
-        let window = cx.add_window(|window, cx| {
+        let (view, cx) = cx.add_window_view(|window, cx| {
             let mut account = shown(Presence::Online, None);
             account.status = Some(status("anonymous", ""));
             AccountView::new(account, window, cx)
         });
-        let view = window.root(cx).unwrap();
-        let mut cx = gpui_kit::VisualTestContext::from_window(window.into(), cx);
-        let draw = |cx: &mut gpui_kit::VisualTestContext| {
-            cx.run_until_parked();
-            cx.update(|window, cx| window.draw(cx).clear(cx));
-        };
         // What the footer's line reads as, by its element's path.
         let line = |cx: &mut gpui_kit::VisualTestContext| {
             use gpui_kit::test::TestQueryExt as _;
@@ -1267,14 +1487,9 @@ mod tests {
                     .and_then(|element| element.label().map(str::to_owned))
             })
         };
-        draw(&mut cx);
+        draw(cx);
         // A custom emoji reads as its name until its image lands.
-        assert_eq!(line(&mut cx).as_deref(), Some(":anonymous:"));
-        assert_ne!(
-            line(&mut cx).as_deref(),
-            Some(presence_label(Presence::Online).as_ref()),
-            "no presence word under a status"
-        );
+        assert_eq!(line(cx).as_deref(), Some(":anonymous:"));
         let set = |cx: &mut gpui_kit::VisualTestContext, status: Option<StatusLine>| {
             cx.update(|_, cx| {
                 view.update(cx, |this, cx| {
@@ -1284,16 +1499,10 @@ mod tests {
             });
             draw(cx);
         };
-        set(&mut cx, Some(status("calendar", "Till Friday")));
-        assert_eq!(
-            line(&mut cx),
-            Some(status("calendar", "Till Friday").label())
-        );
-        set(&mut cx, None);
-        assert_eq!(
-            line(&mut cx),
-            Some(presence_label(Presence::Online).to_string())
-        );
+        set(cx, Some(status("calendar", "Till Friday")));
+        assert_eq!(line(cx), Some(status("calendar", "Till Friday").label()));
+        set(cx, None);
+        assert_eq!(line(cx), Some(presence_label(Presence::Online).to_string()));
     }
 
     fn shown(presence: Presence, dnd_end: Option<i64>) -> Account {
@@ -1326,128 +1535,4 @@ mod tests {
         let account = shown(Presence::Away, None);
         assert_eq!(server_dnd_end(&account, Presence::Dnd, None), None);
     }
-}
-
-/// The help pages the signed-in server links to (#1105).
-#[derive(Clone, Default)]
-pub struct ServerHelp(pub matty_api::HelpLinks);
-
-impl gpui_kit::Global for ServerHelp {}
-
-/// Help: messaging help, the keyboard shortcuts, and where the server's
-/// admin set them, its own help, problem report, terms and privacy pages,
-/// as the official client's Help menu offers them. The macOS menu bar has
-/// the logs folder and Check for updates; Linux and Windows draw no menu
-/// bar, so they are here. The browser has neither.
-fn help_item(updates_itself: bool, cx: &App) -> MenuItem {
-    let shortcuts = |id: &'static str, label: SharedString| {
-        menu_commands::act(id, label, |_, window, cx| {
-            window.dispatch_action(Box::new(crate::actions::ShowShortcuts), cx);
-        })
-        .icon(LucideIcon::Keyboard)
-    };
-    let links = cx
-        .try_global::<ServerHelp>()
-        .map(|help| help.0.clone())
-        .unwrap_or_default();
-    let any_link = links.any();
-    let mut items = vec![
-        menu_commands::act(
-            "account.help.messaging",
-            t!("help-label"),
-            |_, window, cx| {
-                window.dispatch_action(Box::new(crate::messaging_help::ShowMessagingHelp), cx);
-            },
-        )
-        .icon(LucideIcon::BookOpen),
-        shortcuts("account.help.shortcuts", t!("account-help-shortcuts")),
-        menu_commands::act(
-            "account.help.welcome",
-            t!("account-help-welcome"),
-            |_, window, cx| {
-                window.dispatch_action(Box::new(crate::welcome::ShowWelcome), cx);
-            },
-        )
-        .icon(LucideIcon::Sparkles),
-        menu_commands::act(
-            "account.help.guide",
-            t!("account-help-guide"),
-            |_, _, cx| {
-                cx.open_url(crate::welcome::GUIDE_URL);
-            },
-        )
-        .icon(LucideIcon::ExternalLink),
-        menu_commands::act(
-            "account.help.report-matty",
-            t!("account-help-report-matty"),
-            |_, window, cx| {
-                window.dispatch_action(Box::new(crate::menu::ReportProblem), cx);
-            },
-        )
-        .icon(LucideIcon::Bug),
-    ];
-    if !cfg!(any(target_os = "macos", target_family = "wasm")) {
-        items.push(
-            menu_commands::act(
-                "account.help.logs",
-                t!("menu-open-logs"),
-                |_, window, cx| {
-                    window.dispatch_action(Box::new(crate::menu::OpenLogs), cx);
-                },
-            )
-            .icon(LucideIcon::FolderOpen),
-        );
-        if updates_itself {
-            items.push(
-                menu_commands::act(
-                    "account.help.check-updates",
-                    t!("menu-check-updates"),
-                    |_, window, cx| {
-                        window.dispatch_action(Box::new(crate::menu::CheckForUpdates), cx);
-                    },
-                )
-                .icon(LucideIcon::RefreshCw),
-            );
-        }
-    }
-    if any_link {
-        items.push(MenuItem::separator());
-    }
-    for (id, label, link) in [
-        (
-            "account.help.resources",
-            t!("account-help-resources"),
-            links.help,
-        ),
-        (
-            "account.help.report",
-            t!("account-help-report"),
-            links.report_problem,
-        ),
-        ("account.help.terms", t!("account-help-terms"), links.terms),
-        (
-            "account.help.privacy",
-            t!("account-help-privacy"),
-            links.privacy,
-        ),
-    ] {
-        if let Some(link) = link {
-            items.push(
-                menu_commands::act(id, label, move |_, _, cx| cx.open_url(&link))
-                    .icon(LucideIcon::ExternalLink),
-            );
-        }
-    }
-    // About Matty covers this build and every server, so it needs no
-    // server to have answered first.
-    items.push(MenuItem::separator());
-    items.push(menu_commands::act(
-        "account.help.about",
-        t!("about-menu"),
-        |_, window, cx| {
-            window.dispatch_action(Box::new(crate::about::ShowAbout), cx);
-        },
-    ));
-    MenuItem::submenu("account.help", t!("account-help-menu"), items)
-        .icon(LucideIcon::CircleQuestionMark)
 }
