@@ -668,7 +668,7 @@ def walk_notifications():
     # Android has closed Matty meanwhile.
     sh("cmd statusbar collapse")
     say(direct, "Lunch?")
-    sh(f"am kill {APP}")
+    sh(f"su 0 kill -9 $(pidof {APP})")
     time.sleep(1)
     print("running:", sh(f"pidof {APP}"))
     expect("Lunch?", shade("shade-closed"))
