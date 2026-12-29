@@ -186,4 +186,7 @@ an iPad too, at the size of a phone. Its own layout for the iPad can come later 
 but an app that was once offered for the iPad
 [has to keep running there](https://developer.apple.com/library/archive/qa/qa1623/_index.html).
 
-They show the demo's made-up workspace, never a real one, and are not kept in this repository.
+They show the demo's made-up workspace, never a real one, and are not kept in this repository. To
+make them again, run the Mobile workflow with the box for pictures ticked, unpack its two artifacts
+into `shots/iphone` and `shots/android`, and run `scripts/store-pictures frame shots pictures`. What
+each picture says is at the top of that script.

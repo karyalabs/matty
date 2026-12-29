@@ -20,6 +20,10 @@ on:
         description: Make the builds for the app stores instead (docs/mobile-release.md). Uploads nothing to them
         type: boolean
         default: false
+      pictures:
+        description: Take the screens for the stores' pictures instead (scripts/store-pictures)
+        type: boolean
+        default: false
 
 permissions:
   contents: read
@@ -71,7 +75,7 @@ jobs:
   # required check, and it stays off our own Mac, which the required one needs.
   build:
     name: build (${{ matrix.app }})
-    if: github.event_name != 'pull_request' && !inputs.release
+    if: github.event_name != 'pull_request' && !inputs.release && !inputs.pictures
     runs-on: ${{ matrix.machine }}
     timeout-minutes: 40
     strategy:
@@ -168,3 +172,47 @@ jobs:
       - name: Remove the keys
         if: always()
         run: rm -f "$RUNNER_TEMP/upload.p12" "$RUNNER_TEMP/store.p8"
+
+  # The screens that the pictures in the stores show, from the demo workspace.
+  pictures:
+    name: pictures (${{ matrix.app }})
+    if: inputs.pictures
+    runs-on: ${{ matrix.machine }}
+    timeout-minutes: 60
+    strategy:
+      fail-fast: false
+      matrix:
+        include:
+          - app: android
+            machine: ubuntu-latest
+          - app: iphone
+            machine: macos-26
+    steps:
+      - uses: actions/checkout@v4
+      - *flutter
+      - *ndk
+      - name: Emulator
+        if: matrix.app == 'android'
+        run: |
+          sudo chmod 666 /dev/kvm
+          export PATH="$ANDROID_HOME/cmdline-tools/latest/bin:$ANDROID_HOME/platform-tools:$PATH"
+          image="system-images;android-36;google_apis;x86_64"
+          sdkmanager "$image" emulator platform-tools >/dev/null
+          echo no | avdmanager create avd --name pictures --package "$image"
+          nohup "$ANDROID_HOME/emulator/emulator" -avd pictures -skin 1080x2160 -dpi-device 420 \
+            -memory 4096 -no-window -no-audio -no-boot-anim -no-snapshot -gpu swiftshader_indirect >"$RUNNER_TEMP/emulator.log" 2>&1 &
+          timeout 600 adb wait-for-device shell 'while [ "$(getprop sys.boot_completed)" != 1 ]; do sleep 2; done'
+          echo "$ANDROID_HOME/platform-tools" >>"$GITHUB_PATH"
+      - name: Simulator
+        if: matrix.app == 'iphone'
+        run: |
+          xcrun simctl boot "iPhone 17 Pro Max"
+          xcrun simctl bootstatus "iPhone 17 Pro Max"
+      - run: scripts/mobile prepare
+      - run: scripts/store-pictures take ${{ matrix.app }} "$RUNNER_TEMP/shots"
+      - uses: actions/upload-artifact@v4
+        if: always()
+        with:
+          name: shots-${{ matrix.app }}
+          path: ${{ runner.temp }}/shots
+          retention-days: 14
