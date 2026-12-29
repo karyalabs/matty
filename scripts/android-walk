@@ -2,6 +2,7 @@
 """Goes through the phone app on an Android emulator, as a user would.
 
     scripts/android-walk OUT [walk ...]      every walk, or only those named
+    scripts/android-walk --part 1/3 OUT      the first of every three of them
 
 It wants one emulator that adb sees, with the app on it, and the development
 server with its test data (scripts/dev-server up, scripts/seed.py). OUT gets a
@@ -23,6 +24,10 @@ from pathlib import Path
 from mattermost_api import Api
 
 APP = "dev.karyalabs.matty"
+PART, PARTS = 1, 1
+if sys.argv[1:2] == ["--part"]:
+    PART, PARTS = map(int, sys.argv[2].split("/"))
+    del sys.argv[1:3]
 OUT = Path(sys.argv[1] if len(sys.argv) > 1 else "walk")
 
 
@@ -403,6 +408,125 @@ def walk_away():
         sh("input keyevent KEYCODE_DEL")
 
 
+def rows():
+    """The rows of the screen in front that open something."""
+    _, h = size()
+    return [n for n in screen() if n.taps and n.says and n.right - n.left > size()[0] * 0.6
+            and h * 0.1 < n.top and n.bottom < h * 0.9]
+
+
+def every_row(name, skip="^$", deep=0):
+    """Opens each row of a screen, takes its picture and comes back by Back."""
+    seen, still = set(), 0
+    while still < 2:
+        fresh = [n for n in rows() if n.says not in seen and not re.search(skip, n.says)]
+        for node in fresh:
+            seen.add(node.says)
+            now = find(node.says, wait=1)
+            if now is None:
+                continue
+            before = {n.says for n in rows()}
+            tap(now)
+            short = re.sub(r"\W+", "-", node.says.lower())[:24].strip("-")
+            shot(f"{name}-{short}")
+            if deep:
+                every_row(f"{name}-{short}", skip, deep - 1)
+            if before != {n.says for n in rows()} or APP not in in_front()[0]:
+                back()
+            if APP not in in_front()[0]:
+                print("row", node.says, "left the app for", in_front())
+                launch()
+        still = 0 if fresh else still + 1
+        swipe(0.5, 0.75, 0.5, 0.35)
+
+
+# Rows that change something for good, or that leave.
+KEEP = re.compile("sign out|leave|archive|delete|remove|deactivate|mute|favorite|hide|close", re.I)
+
+
+def walk_you():
+    tap(re.compile("^You"))
+    every_row("you", KEEP, deep=1)
+
+
+def walk_details():
+    tap(re.compile("^Town Square", re.I))
+    tap("Channel details")
+    shot("details")
+    every_row("details", KEEP)
+    back()
+
+
+def walk_message():
+    """The menu of someone else's message, and all that it opens."""
+    api, _ = as_user("admin")
+    api.post("/posts", {"channel_id": channel(api, "random")["id"], "message": "Lunch at noon?"})
+    tap(re.compile("^Random", re.I))
+    hold("Lunch at noon?", last=True)
+    shot("menu")
+    swipe(0.5, 0.7, 0.5, 0.3)
+    shot("menu-lower")
+    back()
+    hold("Lunch at noon?", last=True)
+    tap("More emoji")
+    shot("emoji")
+    for node in screen():
+        if node.kind == "EditText":
+            tap(node)
+            write("tada")
+            shot("emoji-search")
+            break
+    home()
+    tap(re.compile("^Random", re.I))
+    hold("Lunch at noon?", last=True)
+    tap("Forward")
+    shot("forward")
+    home()
+    tap(re.compile("^Random", re.I))
+    hold("Lunch at noon?", last=True)
+    tap("Reply in thread")
+    shot("thread")
+    tap(need(re.compile("^Reply", re.I), kind="EditText"))
+    write("Yes")
+    shot("thread-writing")
+    tap("Send")
+    shot("thread-sent")
+    back()
+    back()
+    shot("thread-left")
+
+
+def walk_search():
+    tap(re.compile("^Search", re.I))
+    shot("search")
+    write("lunch")
+    key("ENTER")
+    shot("search-results", wait=2)
+    back()
+    shot("search-back")
+
+
+def walk_lists():
+    for what in "Threads", "Drafts", "Unread":
+        if find(what, wait=1):
+            tap(what)
+            shot(f"list-{what.lower()}")
+            home()
+    tap("New message")
+    shot("new-message")
+    home()
+    tap("Add")
+    shot("add")
+    for what in "Browse channels", "Create channel", "Invite people":
+        if not find(what, wait=1):
+            home()
+            tap("Add")
+        if find(what, wait=1):
+            tap(what)
+            shot(what.replace(" ", "-").lower())
+            home()
+
+
 def walk_looks():
     """Every tab and a channel in the dark, on its side and with large text."""
 
@@ -444,12 +568,13 @@ def main():
     for name in named:
         if name not in walks:
             sys.exit(f"There is no walk {name}. There are: {', '.join(walks)}")
+    # Nothing works before signing in.
+    mine = [name for name in walks if name != "sign_in" and (not named or name in named)]
+    mine = ["sign_in", *mine[PART - 1 :: PARTS]]
     adb("logcat", "-c")
     failed = []
-    for name, walk in walks.items():
-        # Nothing works before signing in.
-        if named and name not in named and name != "sign_in":
-            continue
+    for name in mine:
+        walk = walks[name]
         print(f"== {name}", flush=True)
         try:
             if name != "sign_in":

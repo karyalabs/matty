@@ -258,7 +258,7 @@ jobs:
   walk:
     needs: walk-app
     if: ${{ !cancelled() && !failure() && inputs.phones != '' }}
-    name: walk (${{ matrix.phone.name }})
+    name: walk (${{ matrix.phone.name }}, ${{ matrix.part }})
     runs-on: ubuntu-latest
     timeout-minutes: 40
     permissions:
@@ -274,6 +274,8 @@ jobs:
           - { name: older, android: 30, kind: google_apis, screen: 1080x1920, density: 420 }
           - { name: oldest, android: 24, kind: google_apis, screen: 720x1280, density: 320 }
           - { name: tablet, android: 35, kind: google_apis, screen: 2560x1600, density: 320 }
+        # Each phone's walks are shared out, to have them sooner.
+        part: [1, 2, 3]
     env:
       WANTED: ${{ inputs.phones == 'all' || contains(format(' {0} ', inputs.phones), format(' {0} ', matrix.phone.name)) }}
       WALKS: ${{ inputs.walks }}
@@ -331,11 +333,11 @@ jobs:
           adb install app-release.apk
       - name: Walk
         if: env.WANTED == 'true'
-        run: scripts/android-walk walk $WALKS
+        run: scripts/android-walk --part ${{ matrix.part }}/3 walk $WALKS
       - if: always() && env.WANTED == 'true'
         uses: actions/upload-artifact@v4
         with:
-          name: walk-${{ matrix.phone.name }}
+          name: walk-${{ matrix.phone.name }}-${{ matrix.part }}
           path: |
             walk
             emulator.log
