@@ -66,11 +66,13 @@ class _ThreadsScreenState extends State<ThreadsScreen> {
           const Divider(),
           Expanded(
             child: rows.isEmpty && more == null
-                ? EmptyNote(
-                    _unread
-                        ? 'You have read all your threads.'
-                        : 'Threads you follow will be listed here.',
-                  )
+                ? core.loading
+                      ? const Center(child: CircularProgressIndicator.adaptive())
+                      : EmptyPull(
+                          _unread
+                              ? 'You have read all your threads.'
+                              : 'Threads you follow will be listed here.',
+                        )
                 : ActivityList(rows, key: ValueKey(_unread), more: more, threads: true),
           ),
         ],
@@ -96,7 +98,7 @@ class const SavedScreen({super.key}) extends StatefulWidget {
   State<SavedScreen> createState() => _SavedScreenState();
 }
 
-class _SavedScreenState extends State<SavedScreen> {
+class _SavedScreenState extends State<SavedScreen> with Waits {
   bool _done = false;
 
   Future<void> _pickDue(ActivityRow row) async {
@@ -168,11 +170,15 @@ class _SavedScreenState extends State<SavedScreen> {
           const Divider(),
           Expanded(
             child: switch (rows) {
-              _ when saved == null => const Center(child: CircularProgressIndicator.adaptive()),
-              [] when _done => const EmptyNote(
+              _ when saved == null => waiting(),
+              [] when _done => const EmptyPull(
                 'Hold a saved message and mark it as done to move it here.',
+                ask: rust.loadSaved,
               ),
-              [] => const EmptyNote('Hold a message and choose Save to find it here later.'),
+              [] => const EmptyPull(
+                'Hold a message and choose Save to find it here later.',
+                ask: rust.loadSaved,
+              ),
               _ => PullToCatchUp(
                 ask: rust.loadSaved,
                 child: ListView.separated(
@@ -214,21 +220,28 @@ class const PinnedScreen(final ChannelRow channel, {super.key}) extends Stateful
 }
 
 class _PinnedScreenState extends State<PinnedScreen> with Waits {
+  Future<void> _ask() => rust.loadPinned(channelId: widget.channel.id);
+
   @override
   Widget build(BuildContext context) => Screen(
     appBar: AppBar(titleSpacing: 0, title: const Text('Pinned messages'), bottom: const BarLine()),
     body: switch (Core.of(context).pinned[widget.channel.id]) {
       null => waiting(),
-      [] => const EmptyNote(
+      [] => EmptyPull(
         'Hold a message and choose Pin to channel to keep it here for everyone.',
+        ask: _ask,
       ),
-      final rows => ListView.separated(
-        padding: rowsPadding(context),
-        itemCount: rows.length,
-        separatorBuilder: (_, _) => const Divider(),
-        itemBuilder: (context, index) => ActivityTile(
-          rows[index],
-          onHold: () => showFoundMenu(context, rows[index], unpins: true),
+      final rows => PullToCatchUp(
+        ask: _ask,
+        child: ListView.separated(
+          physics: const AlwaysScrollableScrollPhysics(),
+          padding: rowsPadding(context),
+          itemCount: rows.length,
+          separatorBuilder: (_, _) => const Divider(),
+          itemBuilder: (context, index) => ActivityTile(
+            rows[index],
+            onHold: () => showFoundMenu(context, rows[index], unpins: true),
+          ),
         ),
       ),
     },
@@ -865,23 +878,26 @@ class const _Drafts() extends StatelessWidget {
   Widget build(BuildContext context) {
     final rows = Core.of(context).drafts;
     if (rows.isEmpty) {
-      return const EmptyNote('No drafts.');
+      return const EmptyPull('No drafts.');
     }
-    return ListView.separated(
-      padding: rowsPadding(context),
-      itemCount: rows.length,
-      separatorBuilder: (_, _) => const Divider(),
-      itemBuilder: (context, index) {
-        final DraftRow(:channel, :rootId, :text, :files, :at) = rows[index];
-        return UnsentTile(
-          place: rootId.isEmpty ? channel.name : 'Thread in ${channel.name}',
-          at: Moment(at).short(context),
-          text: text,
-          files: files,
-          onTap: () => openConversation(context, channel, rootId: rootId),
-          onLongPress: () => _showDraftActions(context, rows[index]),
-        );
-      },
+    return PullToCatchUp(
+      child: ListView.separated(
+        physics: const AlwaysScrollableScrollPhysics(),
+        padding: rowsPadding(context),
+        itemCount: rows.length,
+        separatorBuilder: (_, _) => const Divider(),
+        itemBuilder: (context, index) {
+          final DraftRow(:channel, :rootId, :text, :files, :at) = rows[index];
+          return UnsentTile(
+            place: rootId.isEmpty ? channel.name : 'Thread in ${channel.name}',
+            at: Moment(at).short(context),
+            text: text,
+            files: files,
+            onTap: () => openConversation(context, channel, rootId: rootId),
+            onLongPress: () => _showDraftActions(context, rows[index]),
+          );
+        },
+      ),
     );
   }
 }
@@ -1211,25 +1227,29 @@ class _NewMessageScreenState extends State<NewMessageScreen> with Waits {
             },
           ),
           if (_chosen.isNotEmpty)
-            SizedBox(
-              height: 44,
-              child: ListView(
-                scrollDirection: .horizontal,
-                padding: const .symmetric(horizontal: 16),
-                children: [
-                  for (final person in all ?? const <PersonRow>[])
-                    if (_chosen.contains(person.id))
-                      Padding(
-                        padding: const .only(right: 8),
-                        child: InputChip(
-                          materialTapTargetSize: .shrinkWrap,
-                          label: Text(person.name),
-                          deleteIcon: const Icon(LucideIcons.x, size: 20),
-                          onDeleted: () => _choose(person.id),
-                          deleteButtonTooltipMessage: 'Remove ${person.name}',
-                        ),
-                      ),
-                ],
+            // At least 44, and more when the phone shows text larger.
+            ConstrainedBox(
+              constraints: const BoxConstraints(minHeight: 44),
+              child: Align(
+                alignment: .centerLeft,
+                child: SingleChildScrollView(
+                  scrollDirection: .horizontal,
+                  padding: const .symmetric(horizontal: 16),
+                  child: Row(
+                    spacing: 8,
+                    children: [
+                      for (final person in all ?? const <PersonRow>[])
+                        if (_chosen.contains(person.id))
+                          InputChip(
+                            materialTapTargetSize: .shrinkWrap,
+                            label: Text(person.name),
+                            deleteIcon: const Icon(LucideIcons.x, size: 20),
+                            onDeleted: () => _choose(person.id),
+                            deleteButtonTooltipMessage: 'Remove ${person.name}',
+                          ),
+                    ],
+                  ),
+                ),
               ),
             ),
           Expanded(
@@ -1245,22 +1265,8 @@ class _NewMessageScreenState extends State<NewMessageScreen> with Waits {
                       final id = people[index].id;
                       return PersonTile(
                         people[index],
+                        chosen: _chosen.contains(id),
                         onTap: () => _choose(id),
-                        end: Padding(
-                          padding: const .all(12),
-                          child: _chosen.contains(id)
-                              ? Icon(
-                                  LucideIcons.circleCheck,
-                                  size: 24,
-                                  color: ColorScheme.of(context).primary,
-                                  semanticLabel: 'Chosen',
-                                )
-                              : Icon(
-                                  LucideIcons.circle,
-                                  size: 24,
-                                  color: ColorScheme.of(context).outline,
-                                ),
-                        ),
                       );
                     },
                   ),

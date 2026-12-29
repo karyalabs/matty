@@ -29,7 +29,7 @@ class const ServersScreen({super.key}) extends StatelessWidget {
     if (account == core.accounts.current) return signOut(context);
     final sure = await confirm(
       context,
-      title: 'Sign out of ${account.info.host}?',
+      title: 'Sign out of ${account.exactName}?',
       text: 'Drafts and messages that were not sent are deleted from this phone.',
       action: 'Sign out',
     );
@@ -144,7 +144,7 @@ class _NameScreenState extends State<_NameScreen> {
       actions: [BarButton('Save', onPressed: _save)],
     ),
     body: ListView(
-      padding: const .all(16),
+      padding: pagePadding(context),
       children: [
         LabeledField(
           label: 'Your name for it',

@@ -32,6 +32,8 @@ pub struct ServerInfo {
     pub url: String,
     /// The address as people write it, without `https://`.
     pub host: String,
+    /// What an account on it has as its `AccountInfo::address`.
+    pub address: String,
     /// It takes the name and password of its own accounts.
     pub password: bool,
     /// It takes those of the company's directory (AD/LDAP).
@@ -243,7 +245,12 @@ pub fn open_account(
         changes.add(event).is_ok()
     });
     if opened.is_ok() {
-        session::with_session(|session| session.know_channel_words(channel_words));
+        // Only this account: another one may have opened in its place meanwhile.
+        if let Some(info) = crate::account::info(&account) {
+            session::act_on(&info.key, |session| {
+                session.know_channel_words(channel_words)
+            });
+        }
     } else {
         let _ = events.add(CoreEvent::SignedOut { expired: true });
     }

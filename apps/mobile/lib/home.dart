@@ -550,12 +550,8 @@ class const ChannelTile(final ChannelRow row, {super.key}) extends StatelessWidg
         row,
         child: HomeRow(
           icon: switch (row.kind) {
-            // As on the desktop and in Mattermost.
             _ when drafted => LucideIcons.pencil,
-            .public => LucideIcons.hash,
-            .private => LucideIcons.lock,
-            .group => LucideIcons.users,
-            .direct => LucideIcons.userRound,
+            final kind => channelIcon(kind),
           },
           picture: switch (row.userId) {
             final userId? when !drafted => PresenceAvatar(
@@ -619,7 +615,7 @@ class _MessagesTabState extends State<MessagesTab> {
                 ? const Center(child: CircularProgressIndicator.adaptive())
                 : rows.isEmpty && others.isEmpty
                 ? _filter.isEmpty
-                      ? const EmptyNote('No messages yet.')
+                      ? const EmptyPull('No messages yet.')
                       : core.people == null
                       ? const SizedBox.shrink()
                       : const EmptyNote('Nobody has that name.')
@@ -816,10 +812,7 @@ class const _MfaNeeded() extends StatelessWidget {
           'This server requires multi-factor authentication. Set it up to see your teams and '
           'messages.',
         ),
-        FilledButton(
-          onPressed: () => _push(context, const MfaScreen()),
-          child: const Text('Set up'),
-        ),
+        FilledButton(onPressed: () => openMfa(context), child: const Text('Set up')),
       ],
     ),
   );

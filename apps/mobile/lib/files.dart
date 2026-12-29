@@ -12,6 +12,7 @@ import 'package:share_plus/share_plus.dart';
 import 'package:url_launcher/url_launcher.dart';
 
 import 'accounts.dart';
+import 'audio.dart';
 import 'conversation.dart';
 import 'core.dart';
 import 'dates.dart';
@@ -456,7 +457,7 @@ String fileSize(int bytes) => switch (bytes) {
 IconData fileIcon(String name) => switch (name.split('.').last.toLowerCase()) {
   'jpg' || 'jpeg' || 'png' || 'gif' || 'webp' || 'heic' || 'svg' => LucideIcons.fileImage,
   'mp4' || 'mov' || 'webm' || 'mkv' => LucideIcons.fileVideoCamera,
-  'mp3' || 'm4a' || 'wav' || 'ogg' || 'flac' => LucideIcons.fileHeadphone,
+  _ when isAudio(name) => LucideIcons.fileHeadphone,
   'csv' || 'xls' || 'xlsx' || 'numbers' => LucideIcons.fileSpreadsheet,
   'zip' || 'gz' || 'tar' || '7z' || 'rar' => LucideIcons.fileArchive,
   _ => LucideIcons.fileText,
@@ -727,14 +728,16 @@ class const FileCard(
                     ],
                   ),
                 ),
-                if (state case Transfer_Moving(:final progress))
-                  _Progress(progress, label: 'Downloading')
-                else if (leaves)
-                  // As high as the words beside it.
-                  SizedBox(
-                    width: 24,
-                    height: 36,
-                    child: OverflowBox(
+                // As high as the words beside it, and there whatever is in it:
+                // the name does not wrap anew when a download starts.
+                SizedBox(
+                  width: 24,
+                  height: 36,
+                  child: switch (state) {
+                    Transfer_Moving(:final progress) => Center(
+                      child: _Progress(progress, label: 'Downloading'),
+                    ),
+                    _ when leaves => OverflowBox(
                       maxWidth: 44,
                       maxHeight: 44,
                       child: IconButton(
@@ -747,7 +750,9 @@ class const FileCard(
                         icon: Icon(LucideIcons.ellipsis, size: 20, color: colors.onSurfaceVariant),
                       ),
                     ),
-                  ),
+                    _ => null,
+                  },
+                ),
               ],
             ),
           ),

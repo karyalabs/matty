@@ -204,7 +204,7 @@ Future<void> showFoundMenu(BuildContext context, ActivityRow row, {bool unpins =
       'Copy link',
       () {
         Clipboard.setData(ClipboardData(text: rust.linkTo(postId: row.postId)));
-        ScaffoldMessenger.of(context).showSnackBar(const SnackBar(content: Text('Link copied')));
+        say(context, 'Link copied');
       },
     ),
     if (row.rootId.isNotEmpty)
@@ -299,7 +299,9 @@ class _ActivityTabState extends State<ActivityTab> {
           const Divider(),
           Expanded(
             child: rows.isEmpty && more == null
-                ? EmptyNote(filter.none)
+                ? core.loading
+                      ? const Center(child: CircularProgressIndicator.adaptive())
+                      : EmptyPull(filter.none)
                 : ActivityList(
                     rows,
                     // Each filter starts at its own top.

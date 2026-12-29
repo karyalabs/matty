@@ -1,4 +1,3 @@
-import 'package:lucide_icons_flutter/lucide_icons.dart';
 import 'package:material_ui/material_ui.dart';
 
 import 'channels.dart';
@@ -23,9 +22,7 @@ Future<void> forwardMessage(BuildContext context, String postId) async {
     ForwardPlace_Unknown() => null,
   };
   if (screen == null) {
-    ScaffoldMessenger.of(
-      context,
-    ).showSnackBar(const SnackBar(content: Text('Open the message in its channel to forward it.')));
+    say(context, 'Open the message in its channel to forward it.');
     return;
   }
   await Navigator.push(context, MaterialPageRoute<void>(builder: (_) => screen));
@@ -215,14 +212,7 @@ class const _PlaceTile(final ChannelRow channel, {required final VoidCallback on
       minTileHeight: 60,
       leading: userId != null
           ? PresenceAvatar(userId: userId, name: name, presence: presence, size: 40)
-          : SizedBox.square(
-              dimension: 40,
-              child: Icon(switch (kind) {
-                .private => LucideIcons.lock,
-                .group => LucideIcons.users,
-                _ => LucideIcons.hash,
-              }, size: 20),
-            ),
+          : SizedBox.square(dimension: 40, child: Icon(channelIcon(kind), size: 20)),
       title: Text(name, style: TextTheme.of(context).bodyLarge),
       onTap: onTap,
     );
@@ -268,8 +258,7 @@ class _ForwardScreenState extends State<ForwardScreen> with ForAccount {
       channelId: channel.id,
       comment: _comment.text,
     );
-    ScaffoldMessenger.of(context)
-        .showSnackBar(SnackBar(content: Text('Forwarded to ${widget.name}')));
+    say(context, 'Forwarded to ${widget.name}');
     Navigator.pop(context, true);
   }
 

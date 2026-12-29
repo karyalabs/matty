@@ -196,6 +196,14 @@ class const Note(final String text, {super.key}) extends StatelessWidget {
   );
 }
 
+/// A note above the rows of a screen, about all of them. With the 8 that a row
+/// has inside, as much is below it as above.
+class const RowsNote(final String text, {super.key}) extends StatelessWidget {
+  @override
+  Widget build(BuildContext context) =>
+      Padding(padding: const .fromLTRB(16, 16, 16, 8), child: Note(text));
+}
+
 /// What is wrong, in red.
 class const Problem(final String message, {super.key}) extends StatelessWidget {
   @override
@@ -287,4 +295,51 @@ class const ShownOnce(final String about, {super.key, required final Map<String,
   /// A name in the middle of a sentence.
   String _inside(String name) =>
       name.startsWith(RegExp('[A-Z]{2}')) ? name : name[0].toLowerCase() + name.substring(1);
+}
+
+/// Words in rows, each with a way to remove it, and a box below to add one.
+class const WordRows(
+  final List<String> words, {
+  super.key,
+  required final TextEditingController controller,
+
+  /// What the box is called, and what its button does.
+  required final String label,
+  required final String add,
+  final String? problem,
+  required final VoidCallback onAdd,
+  required final ValueChanged<String> onRemove,
+}) extends StatelessWidget {
+  @override
+  Widget build(BuildContext context) => Column(
+    crossAxisAlignment: .stretch,
+    children: [
+      for (final word in words)
+        ListTile(
+          minTileHeight: 52,
+          contentPadding: const .only(left: 16, right: 4),
+          title: Text(word),
+          trailing: IconButton(
+            tooltip: 'Remove $word',
+            onPressed: () => onRemove(word),
+            icon: const Icon(LucideIcons.x, size: 20),
+          ),
+        ),
+      Padding(
+        padding: const .fromLTRB(16, 16, 16, 0),
+        child: LabeledField(
+          label: label,
+          controller: controller,
+          action: .done,
+          problem: problem,
+          onSubmitted: onAdd,
+          end: IconButton(
+            tooltip: add,
+            onPressed: onAdd,
+            icon: const Icon(LucideIcons.plus, size: 20),
+          ),
+        ),
+      ),
+    ],
+  );
 }
