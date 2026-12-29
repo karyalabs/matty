@@ -54,6 +54,40 @@ jobs:
       - name: Unit tests of the call engine
         if: matrix.what == 'with calls'
         run: cargo test --locked -p matty-calls
+      - name: List the sound devices
+        if: matrix.what == 'with calls'
+        run: cargo run --release --locked -p matty-calls --example join -- --devices
+      # The call bar and a ringing call as this system draws them, with sample
+      # people. Runners have a screen, but not always one an app can use.
+      - name: Pictures of a call
+        if: matrix.what == 'with calls' && runner.os != 'Linux'
+        continue-on-error: true
+        env:
+          MATTY_NO_USAGE_COUNT: "1"
+        run: |
+          mkdir -p pictures
+          bin=target/release/matty
+          [[ ! -f "$bin.exe" ]] || bin="$bin.exe"
+          for view in call call-ring call-share; do
+            MATTY_PREVIEW=$view "$bin" >"pictures/$view.log" 2>&1 &
+            app=$!
+            sleep 15
+            if [[ "$RUNNER_OS" == macOS ]]; then
+              screencapture -x "pictures/$view.png"
+            else
+              VIEW=$view powershell -Command 'Add-Type -AssemblyName System.Windows.Forms,System.Drawing; $b=[Windows.Forms.Screen]::PrimaryScreen.Bounds; $i=New-Object Drawing.Bitmap $b.Width,$b.Height; [Drawing.Graphics]::FromImage($i).CopyFromScreen(0,0,0,0,$i.Size); $i.Save("$pwd/pictures/$env:VIEW.png")'
+            fi
+            kill -0 "$app" && echo "$view: still runs"
+            kill "$app" || true
+            sleep 2
+          done
+      - uses: actions/upload-artifact@v4
+        if: matrix.what == 'with calls' && runner.os != 'Linux'
+        with:
+          name: pictures-${{ runner.os }}
+          path: pictures
+          if-no-files-found: ignore
+          retention-days: 14
       - name: Bundle
         if: matrix.what == 'with calls'
         run: |
