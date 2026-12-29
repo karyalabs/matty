@@ -15,9 +15,11 @@ import 'lists.dart';
 import 'message.dart';
 import 'parts.dart';
 import 'servers.dart';
+import 'sign_in.dart';
 import 'src/rust/api/account.dart';
 import 'src/rust/api/actions.dart' as rust;
 import 'src/rust/api/rows.dart';
+import 'teams.dart';
 
 /// Whether [url] is an address to use elsewhere, and not a name in Matty.
 bool canCopy(String url) => url.startsWith(RegExp('(https?|mailto|tel):', caseSensitive: false));
@@ -100,6 +102,19 @@ Future<void> followLink(
         ).onError<PlatformException>((_, _) => false);
         if (!opened) core.failures.add('Your phone has no app that opens this link.');
       }
+    case LinkStep_Team(:final teamId, :final threads):
+      final core = Core.read(context);
+      final navigator = Navigator.of(context)..popUntil((route) => route.isFirst);
+      if (teamId != core.teamId) core.showTeam(teamId);
+      core.showTab(0);
+      if (threads) {
+        await navigator.push(MaterialPageRoute<void>(builder: (_) => const ThreadsScreen()));
+      }
+    case LinkStep_Invite():
+      await Navigator.push(
+        context,
+        MaterialPageRoute<void>(builder: (_) => JoinByLinkScreen(link: url)),
+      );
     case LinkStep_Search(:final terms):
       await Navigator.push(context, MaterialPageRoute<void>(builder: (_) => SearchScreen(terms)));
     case LinkStep_Group(:final group):
@@ -119,7 +134,8 @@ Future<void> followLink(
 }
 
 /// Follows a link another app opened. Anyone can have made it, so it only goes
-/// to a message, a channel or a person the user can see anyway.
+/// to what the user can see anyway, or asks before it adds a server or joins a
+/// team.
 Future<void> followFromOutside(NavigatorState navigator, String link) async {
   final core = Core.read(navigator.context);
   await core.until(() => core.stage != .starting, const Duration(seconds: 15));
@@ -129,8 +145,12 @@ Future<void> followFromOutside(NavigatorState navigator, String link) async {
   switch (arrive(link: link, accounts: [for (final other in accounts) other.account])) {
     case Arrival_Nothing():
       break;
-    case Arrival_Elsewhere():
-      core.failures.add('That link is for a server you are not signed in to.');
+    case Arrival_Elsewhere(:final address):
+      await navigator.push(
+        MaterialPageRoute<void>(
+          builder: (_) => ServerScreen(address: address, adding: core.accounts.all.isNotEmpty),
+        ),
+      );
     case Arrival_Inside(:final account, :final url):
       // The screen to sign in to it again is there already.
       if (core.stage == .signedOut && accounts[account] == current) return;
@@ -276,7 +296,7 @@ class const LinkPreview(final Preview preview, {super.key}) extends StatelessWid
                 Expanded(
                   child: Column(
                     crossAxisAlignment: .start,
-                    spacing: 2,
+                    spacing: 4,
                     children: [
                       if (page.site.isNotEmpty)
                         Text(
@@ -328,7 +348,7 @@ class const LinkPreview(final Preview preview, {super.key}) extends StatelessWid
         padding: const .all(12),
         child: Column(
           crossAxisAlignment: .start,
-          spacing: 2,
+          spacing: 4,
           children: [
             Row(
               spacing: 8,

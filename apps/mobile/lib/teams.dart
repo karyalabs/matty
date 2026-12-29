@@ -16,6 +16,7 @@ import 'parts.dart';
 import 'servers.dart';
 import 'sign_in.dart';
 import 'src/rust/api/rows.dart';
+import 'theme.dart';
 import 'src/rust/api/teams.dart' as rust;
 
 /// How long a list may take before its screen opens without it.
@@ -172,7 +173,7 @@ class const _More(final bool mentions, {final bool left = false, required final 
             backgroundColor: mentions ? colors.error : colors.primary,
             child: Icon(
               left ? LucideIcons.chevronLeft : LucideIcons.chevronRight,
-              size: 20,
+              size: 16,
               color: colors.onSurfaceVariant,
             ),
           ),
@@ -208,9 +209,9 @@ class const _TeamTab(
         behavior: .opaque,
         onTap: onTap,
         child: Padding(
-          padding: const .symmetric(vertical: 4),
+          padding: const .symmetric(vertical: aroundPill),
           child: Container(
-            constraints: const BoxConstraints(minHeight: 36),
+            constraints: const BoxConstraints(minHeight: 32),
             padding: const .symmetric(horizontal: _padding),
             decoration: ShapeDecoration(
               color: behind,
@@ -475,10 +476,10 @@ class _JoinTeamScreenState extends State<JoinTeamScreen> with Waits, _JoinsTeams
                       : 'No team has that name.',
                 ),
               ),
-              _ => ListView.separated(
+              _ => ListView.builder(
                 keyboardDismissBehavior: .onDrag,
+                padding: rowsPadding(context),
                 itemCount: rows.length,
-                separatorBuilder: (_, _) => const Divider(),
                 itemBuilder: (context, index) => _JoinableTile(
                   rows[index],
                   joining: !failed && _joining == rows[index].id,
@@ -517,13 +518,13 @@ class const _JoinableTile(
 }
 
 /// Joins the team of an invite link.
-class const JoinByLinkScreen({super.key}) extends StatefulWidget {
+class const JoinByLinkScreen({super.key, final String? link}) extends StatefulWidget {
   @override
   State<JoinByLinkScreen> createState() => _JoinByLinkScreenState();
 }
 
 class _JoinByLinkScreenState extends State<JoinByLinkScreen> with Waits, _JoinsTeams {
-  final _link = TextEditingController();
+  late final _link = TextEditingController(text: widget.link);
   String? _problem;
   bool _joining = false;
 
@@ -548,7 +549,7 @@ class _JoinByLinkScreenState extends State<JoinByLinkScreen> with Waits, _JoinsT
   Widget build(BuildContext context) => Screen(
     appBar: AppBar(titleSpacing: 0, title: const Text('Join with a link'), bottom: const BarLine()),
     body: ListView(
-      padding: const .all(16),
+      padding: pagePadding(context),
       children: [
         LabeledField(
           label: 'Invite link',
@@ -556,9 +557,9 @@ class _JoinByLinkScreenState extends State<JoinByLinkScreen> with Waits, _JoinsT
           hint: 'Paste an invite link',
           keyboard: .url,
           action: .go,
-          autofocus: true,
+          autofocus: widget.link == null,
           problem: _problem,
-          note: 'Someone in the team can copy it for you.',
+          note: widget.link == null ? 'Someone in the team can copy it for you.' : null,
           onChanged: (_) => setState(() => _problem = null),
           onSubmitted: _join,
         ),
@@ -605,7 +606,7 @@ class _CreateTeamScreenState extends State<CreateTeamScreen> with Waits, _JoinsT
   Widget build(BuildContext context) => Screen(
     appBar: AppBar(titleSpacing: 0, title: const Text('Create a team'), bottom: const BarLine()),
     body: ListView(
-      padding: const .all(16),
+      padding: pagePadding(context),
       children: [
         LabeledField(
           label: 'Team name',
@@ -754,7 +755,7 @@ class _TeamSettingsScreenState extends State<TeamSettingsScreen> with Waits, For
               listenable: Listenable.merge([_name, _about]),
               builder: (context, _) => ListView(
                 keyboardDismissBehavior: .onDrag,
-                padding: const .symmetric(vertical: 16),
+                padding: rowsPadding(context, top: 16),
                 children: [
                   Padding(
                     padding: const .symmetric(horizontal: 16),
@@ -1098,7 +1099,7 @@ class _InviteByEmailScreenState extends State<InviteByEmailScreen> with Waits, F
     ),
     body: ListView(
       keyboardDismissBehavior: .onDrag,
-      padding: const .all(16),
+      padding: pagePadding(context),
       children: [
         LabeledField(
           label: 'Email addresses',
@@ -1182,6 +1183,7 @@ class _GuestChannelsScreenState extends State<_GuestChannelsScreen> {
                   )
                 : ListView.builder(
                     keyboardDismissBehavior: .onDrag,
+                    padding: rowsPadding(context),
                     itemCount: rows.length,
                     itemBuilder: (context, index) {
                       final ChannelRow(:id, :name, :kind) = rows[index];
