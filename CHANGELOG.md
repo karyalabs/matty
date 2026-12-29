@@ -13,6 +13,7 @@ Fixed, Removed.
 
 - In a browser, a start that fails, as when the download is cut short, is tried once more by itself. If that fails too, the page says so with a **Reload** button, where it showed the browser's error and nothing to press. It also leaves the kept files of other pages on the same host alone.
 - In a browser, a file larger than the server takes is refused at once by its name and size. Matty read all of it into memory first, 300 MB for a 300 MB file, and a file of a few gigabytes was dropped without a word.
+- In Firefox, a screenshot or file pasted with **Ctrl+V**, or dropped on the page, is attached. Nothing happened there: Firefox takes the files back as soon as the paste or drop is over, and Matty looked a moment too late.
 
 ## [1.6.0] - 2026-12-30
 
