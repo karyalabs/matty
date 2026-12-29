@@ -43,9 +43,9 @@ class MainActivity : FlutterActivity() {
         guard?.left(false)
     }
 
-    @Deprecated("Older Androids ask for the screen lock, and where to save, this way.")
+    @Deprecated("Android 10 and older ask for the screen lock this way.")
     override fun onActivityResult(request: Int, result: Int, data: Intent?) {
-        if (guard?.returned(request, result, data) == true) return
+        if (guard?.returned(request, result) == true) return
         @Suppress("DEPRECATION")
         super.onActivityResult(request, result, data)
     }

@@ -1,5 +1,6 @@
 import 'dart:async';
 
+import 'package:cupertino_ui/cupertino_ui.dart' show CupertinoDatePicker, CupertinoDatePickerMode;
 import 'package:flutter/foundation.dart' show listEquals;
 import 'package:lucide_icons_flutter/lucide_icons.dart';
 import 'package:material_ui/material_ui.dart' hide Form, FormField;
@@ -709,6 +710,20 @@ mixin FillsIn<T extends StatefulWidget> on State<T> {
     var at = start ?? (withTime ? today.add(const Duration(hours: 9)) : today);
     if (first != null && at.isBefore(first)) at = first;
     if (end != null && at.isAfter(end)) at = end;
-    return pickDate(context, title: title, withTime: withTime, start: at, first: first, last: end);
+    return openSheet(
+      context,
+      (context) => PickerSheet(
+        title: title,
+        picker: CupertinoDatePicker(
+          mode: withTime ? CupertinoDatePickerMode.dateAndTime : CupertinoDatePickerMode.date,
+          initialDateTime: at,
+          minimumDate: first,
+          maximumDate: end,
+          use24hFormat: MediaQuery.alwaysUse24HourFormatOf(context),
+          onDateTimeChanged: (value) => at = value,
+        ),
+        onDone: () => Navigator.pop(context, at),
+      ),
+    );
   }
 }
