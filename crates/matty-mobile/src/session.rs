@@ -1683,6 +1683,14 @@ struct Drawn {
 /// More texts than this under one id are from edits.
 const MOST_TEXTS: usize = 100;
 
+/// A list of messages as the app has it.
+struct SentPosts {
+    number: u32,
+    rows: Vec<PostRow>,
+    /// What else was said with it.
+    about: (bool, bool),
+}
+
 struct State {
     /// Texts by the message they are in, or the channel. Emptied when what
     /// their words mean changes; see [`text::Known`].
@@ -1837,9 +1845,9 @@ struct State {
     /// The last of each list the app was sent, by its kind and what it is of.
     /// Those of channels and threads leave when they close.
     sent: HashMap<(Discriminant<CoreEvent>, String), CoreEvent>,
-    /// The messages the app has of each open channel and thread, with the number
-    /// of that list and what else was said with it, and how many lists it got.
-    sent_posts: HashMap<String, (u32, Vec<PostRow>, (bool, bool))>,
+    /// The messages the app has of each open channel and thread, and how many
+    /// lists of them it got.
+    sent_posts: HashMap<String, SentPosts>,
     lists_sent: u32,
     emoji_asked: HashMap<String, i64>,
     /// The version of each picture that did not come, to ask again.
@@ -3462,8 +3470,8 @@ impl State {
         about: (bool, bool),
     ) -> Option<PostChanges> {
         let (base, before) = match self.sent_posts.get(id) {
-            Some((_, before, said)) if *before == rows && *said == about => return None,
-            Some((base, before, _)) => (*base, &before[..]),
+            Some(sent) if sent.rows == rows && sent.about == about => return None,
+            Some(sent) => (sent.number, &sent.rows[..]),
             None => (0, &[][..]),
         };
         let places: HashMap<&str, usize> = before
@@ -3484,7 +3492,12 @@ impl State {
             .collect();
         self.lists_sent += 1;
         let number = self.lists_sent;
-        self.sent_posts.insert(id.to_owned(), (number, rows, about));
+        let sent = SentPosts {
+            number,
+            rows,
+            about,
+        };
+        self.sent_posts.insert(id.to_owned(), sent);
         Some(PostChanges {
             number,
             base,
