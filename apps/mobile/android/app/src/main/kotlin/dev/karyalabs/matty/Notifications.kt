@@ -204,18 +204,19 @@ class NotificationAnswers : BroadcastReceiver() {
             if (!isOver) pending.finish()
             isOver = true
         }
+        val shown = Shown(context)
+        if (!text.isNullOrEmpty()) shown.answered(about, text)
         if (Notifications.hear(finish)) {
             // Android gives it ten seconds.
             Handler(Looper.getMainLooper()).postDelayed(finish, 8_000)
             return
         }
-        val shown = Shown(context)
         shown.remove { Shown.agree(about, it) }
         if (!text.isNullOrEmpty()) {
             val words = mapOf("title" to "Open Matty to send your reply", "body" to text)
             shown.show(words, about + mapOf("reply" to ""))
         }
-        finish()
+        Handler(Looper.getMainLooper()).postDelayed(finish, 2 * Shown.ANSWERED)
     }
 }
 
@@ -321,9 +322,40 @@ class Shown(private val context: Context) {
         PendingIntent.FLAG_UPDATE_CURRENT or flag,
     )
 
+    /**
+     * Shows the user's answer in the notification it was written in, and takes
+     * that away a moment later. Android keeps one that goes at once, for good.
+     */
+    fun answered(about: Map<String, String>, text: String) {
+        for (active in system().activeNotifications) {
+            val its = active.notification.extras.getBundle(MATTY) ?: continue
+            val style =
+                MessagingStyle.extractMessagingStyleFromNotification(active.notification)
+            if (style == null || !agree(about, words(its))) continue
+            style.addMessage(text, System.currentTimeMillis(), null as Person?)
+            val again = NotificationCompat.Builder(context, active.notification)
+                .setStyle(style)
+                .setSilent(true)
+                .build()
+            try {
+                manager.notify(active.tag, active.id, again)
+            } catch (_: SecurityException) {
+                continue
+            }
+            leaving += active.tag
+            Handler(Looper.getMainLooper()).postDelayed({
+                leaving -= active.tag
+                // Unless someone wrote meanwhile.
+                val count = before(active.tag).messages.size
+                if (count == style.messages.size) manager.cancel(active.tag, active.id)
+            }, ANSWERED)
+        }
+    }
+
     /** Takes off the phone those that [isOver] picks. */
     fun remove(isOver: (Map<String, String>) -> Boolean) {
         for (active in system().activeNotifications) {
+            if (active.tag in leaving) continue
             val about = active.notification.extras.getBundle(MATTY) ?: continue
             if (isOver(words(about))) manager.cancel(active.tag, active.id)
         }
@@ -335,9 +367,13 @@ class Shown(private val context: Context) {
         /** What a notification is about. */
         val KEYS = listOf("account", "channel", "root", "post", "reply")
         const val REPLY = "dev.karyalabs.matty.REPLY"
+        const val ANSWERED = 1_500L
         private const val READ = "dev.karyalabs.matty.READ"
         private const val MATTY = "matty"
         private const val MESSAGES = "messages"
+
+        /** Those that [answered] takes away. */
+        private val leaving = mutableSetOf<String>()
 
         private fun bundle(about: Map<String, String>) =
             Bundle().apply { about.forEach { (key, word) -> putString(key, word) } }
