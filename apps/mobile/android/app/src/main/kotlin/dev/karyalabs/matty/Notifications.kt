@@ -251,7 +251,7 @@ class Shown(private val context: Context) {
         if (isMessage) {
             val isDirect = word("author").isEmpty()
             val author = Person.Builder()
-                .setName(word(if (isDirect) "title" else "author"))
+                .setName(word(if (isDirect) "title" else "author").removePrefix("@"))
                 .build()
             notification
                 .setStyle(

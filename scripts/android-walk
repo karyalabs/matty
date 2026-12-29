@@ -406,7 +406,16 @@ def walk_share_in():
 def shade(name, wait=2):
     """What the phone's notifications say, with a picture of them."""
     sh("cmd statusbar expand-notifications")
-    nodes = shot(name, wait=wait)
+    time.sleep(wait)
+    # A folded one says only what is newest. Android's own are under "Silent".
+    for _ in range(6):
+        nodes = screen()
+        end = min((n.top for n in nodes if n.says == "Silent"), default=size()[1])
+        folded = [n for n in nodes if n.says == "Expand" and n.bottom < end]
+        if not folded:
+            break
+        tap(folded[0])
+    nodes = shot(name)
     return " | ".join(n.says for n in nodes if n.says)
 
 
@@ -417,6 +426,8 @@ def expect(what, said, there=True):
 
 def walk_notifications():
     """Someone writes while the user is elsewhere, who answers from there."""
+    # Newer phones hold back several in a short time, and say so.
+    sh("settings put system notification_cooldown_enabled 0")
     api, me = as_user("admin")
     tester = api.get("/users/username/tester")["id"]
     direct = api.post("/channels/direct", [me["id"], tester])["id"]
