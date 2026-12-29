@@ -546,6 +546,9 @@ fn parse(frame: &Message) -> Option<Incoming> {
     }
 }
 
+/// How long the server has to answer that the socket closes.
+const SHUT: Duration = Duration::from_millis(500);
+
 async fn run(
     mut socket: impl Socket,
     mut commands: mpsc::UnboundedReceiver<Command>,
@@ -633,8 +636,12 @@ async fn run(
                     deadline = Some(deadline.map_or(soon, |before| before.min(soon)));
                 }
                 Some(Command::Close) | None => {
-                    // Sends a close frame and waits for the socket to shut.
+                    // Sends a close frame, and reads until the server shuts
+                    // the socket: shut with its answers unread, the last
+                    // requests can be lost on the way (a call's "leave").
                     let _ = socket.close().await;
+                    let shut = async { while let Some(Ok(_)) = socket.next().await {} };
+                    let _ = crate::rt::timeout(SHUT, shut).await;
                     break DisconnectReason::ClientClosed;
                 }
             },
