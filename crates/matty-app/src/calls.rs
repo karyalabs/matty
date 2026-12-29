@@ -3,10 +3,8 @@
 //! them. The call itself runs in `matty-calls`, on its own thread and with
 //! its own connection, so it outlives a switch to another server.
 //!
-//! [`Calls`] exists only in a build that can join calls (the `calls`
-//! feature), in the preview and in tests. Without it every function here
-//! gives nothing, and a call's post opens in the browser as any plugin's
-//! post does; the web build has `calls_web.rs` instead.
+//! The web build has `calls_web.rs` instead, where a call's post opens in
+//! the browser as any plugin's post does.
 
 use std::cell::Cell;
 use std::collections::{BTreeMap, HashMap, HashSet};
@@ -39,7 +37,7 @@ use crate::ui::{
 };
 
 /// This build joins calls.
-pub const AVAILABLE: bool = matty_calls::AVAILABLE;
+pub const AVAILABLE: bool = true;
 
 /// How long a call rings.
 const RING: Duration = Duration::from_secs(30);
@@ -223,6 +221,19 @@ pub(crate) fn install(cx: &mut App) -> Entity<Calls> {
             }
         })
         .detach();
+        if let Some(settings) = settings::SettingsStore::try_global(cx) {
+            let mut before = settings::get(cx).call_muted_notice;
+            cx.observe(&settings, move |this: &mut Calls, _, cx| {
+                let wanted = settings::get(cx).call_muted_notice;
+                let handle = this.active.as_ref().and_then(|a| a.handle.as_ref());
+                if std::mem::replace(&mut before, wanted) != wanted
+                    && let Some(handle) = handle
+                {
+                    handle.set_notice_talking(wanted);
+                }
+            })
+            .detach();
+        }
         Calls {
             servers: BTreeMap::new(),
             shown: String::new(),
@@ -660,6 +671,7 @@ impl Calls {
             return self.preview_join(place, name, cx);
         }
         let muted = settings::get(cx).call_start_muted;
+        let notice_talking = settings::get(cx).call_muted_notice;
         let sync = self
             .servers
             .get(&place.server)
@@ -678,6 +690,7 @@ impl Calls {
                     call_id,
                     thread_id: String::new(),
                     muted,
+                    notice_talking,
                     audio,
                 });
                 this.update(cx, |this, _| {

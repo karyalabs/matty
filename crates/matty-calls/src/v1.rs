@@ -45,6 +45,8 @@ pub(crate) struct V1 {
     pub(crate) ice_servers: Vec<CallsIceServer>,
     pub(crate) factory: std::rc::Rc<dyn MediaFactory>,
     pub(crate) muted: bool,
+    /// Notice talking while muted.
+    pub(crate) listening: bool,
     pub(crate) audio: Audio,
     pub(crate) timing: Timing,
 }
@@ -221,6 +223,7 @@ impl Running {
     fn listens(&self) -> bool {
         self.media_up
             && self.joining.muted
+            && self.joining.listening
             && self.microphone
             && self.listen_from.is_none_or(|from| from <= Instant::now())
     }
@@ -293,6 +296,13 @@ impl Running {
                     self.say_muted();
                 }
             }
+            Ask::Listen(listening) => {
+                self.joining.listening = listening;
+                self.speech.pause();
+                if let Some(media) = &self.media {
+                    media.set_listening(listening);
+                }
+            }
             Ask::Audio(audio) => {
                 let opened = self.opened.as_ref().map(|(media, _)| media);
                 if let Some(media) = self.media.as_ref().or(opened) {
@@ -355,6 +365,7 @@ impl Running {
     async fn offer(&mut self) -> Option<Stop> {
         let (media, events) = self.opened.take()?;
         media.set_muted(self.joining.muted);
+        media.set_listening(self.joining.listening);
         let offer = media.offer().await;
         self.media = Some(media);
         self.media_events = Some(events);
@@ -384,7 +395,7 @@ impl Running {
         };
         let done = match signal {
             Signal::Answer(sdp) => media.accept(sdp).await,
-            Signal::Offer(sdp) => match media.answer(signal::keep_ice_role(&sdp)).await {
+            Signal::Offer(sdp) => match media.answer(sdp).await {
                 Ok(answer) => return self.describe("answer", &answer),
                 Err(error) => Err(error),
             },

@@ -84,8 +84,7 @@ pub enum End {
     Unreachable,
     /// The connection dropped and did not come back in time.
     Lost,
-    /// The server runs a Calls version this build has no transport for, or
-    /// this build has no media engine.
+    /// The server runs a Calls version this build has no transport for.
     Unsupported,
     /// No audio device could be opened, or the media engine failed.
     Audio,

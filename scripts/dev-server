@@ -24,7 +24,7 @@ port="${MATTY_MM_PORT:-8065}"
 if [ -n "${MATTY_CALLS:-}" ]; then
     compose+=(-f "$root/docker/compose.calls.yml")
     if [ -z "${MATTY_CALLS_HOST:-}" ]; then
-        MATTY_CALLS_HOST="$(ip -4 route get 1.1.1.1 2>/dev/null | sed -n 's/.* src \([0-9.]*\).*/\1/p')"
+        MATTY_CALLS_HOST="$(ip -4 route get 1.1.1.1 2>/dev/null | sed -n 's/.* src \([0-9.]*\).*/\1/p' || true)"
         [ -n "$MATTY_CALLS_HOST" ] || MATTY_CALLS_HOST="$(ipconfig getifaddr en0 2>/dev/null || true)"
         export MATTY_CALLS_HOST="${MATTY_CALLS_HOST:-127.0.0.1}"
     fi

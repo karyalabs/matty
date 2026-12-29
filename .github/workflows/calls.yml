@@ -1,0 +1,75 @@
+# Release builds with and without voice calls on every desktop, for their
+# size and build time, and an app to try (docs/calls.md). For the prototype's
+# pull request only: remove it before calls are merged.
+name: Voice calls builds
+
+on:
+  pull_request:
+    paths:
+      - crates/matty-calls/**
+      - .github/workflows/calls.yml
+
+concurrency:
+  group: calls-${{ github.event.pull_request.number }}
+  cancel-in-progress: true
+
+permissions:
+  contents: read
+
+env:
+  CARGO_INCREMENTAL: "0"
+
+jobs:
+  build:
+    name: ${{ matrix.what }} (${{ matrix.os }})
+    strategy:
+      fail-fast: false
+      matrix:
+        os: [ubuntu-24.04, macos-15, windows-latest]
+        what: [with calls, without calls]
+    runs-on: ${{ matrix.os }}
+    timeout-minutes: 90
+    defaults:
+      run:
+        shell: bash
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          persist-credentials: false
+          ref: ${{ matrix.what == 'without calls' && github.event.pull_request.base.sha || '' }}
+      - uses: karyalabs/.github/actions/gpui-deps@v1
+        with:
+          extra: libasound2-dev
+      - uses: karyalabs/.github/actions/rust-toolchain@v1
+      - run: python scripts/prepare-gpui.py || python3 scripts/prepare-gpui.py
+      - name: Build
+        run: |
+          start=$SECONDS
+          cargo build --release --locked -p matty ${{ matrix.os == 'macos-15' && '--features runtime_shaders' || '' }}
+          bin=target/release/matty
+          [[ ! -f "$bin.exe" ]] || bin="$bin.exe"
+          "$bin" --version
+          size=$(wc -c <"$bin")
+          echo "${{ matrix.os }}, ${{ matrix.what }}: $size bytes, $((SECONDS - start)) s" | tee -a "$GITHUB_STEP_SUMMARY"
+      - name: Unit tests of the call engine
+        if: matrix.what == 'with calls'
+        run: cargo test --locked -p matty-calls
+      - name: Bundle
+        if: matrix.what == 'with calls'
+        run: |
+          mkdir -p out
+          case "$RUNNER_OS" in
+          macOS)
+            scripts/macos-bundle --name "Matty Calls" --id dev.arya.matty.calls --bin target/release/matty --out out
+            (cd out && ditto -c -k --keepParent "Matty Calls.app" matty-calls-macos-arm64.zip && rm -rf "Matty Calls.app")
+            ;;
+          Windows) cp target/release/matty.exe out/ ;;
+          *) cp target/release/matty out/ ;;
+          esac
+      - uses: actions/upload-artifact@v4
+        if: matrix.what == 'with calls'
+        with:
+          name: matty-calls-${{ runner.os }}
+          path: out
+          if-no-files-found: error
+          retention-days: 14

@@ -35,6 +35,10 @@ pub struct Options {
     pub thread_id: String,
     /// Join with the microphone off.
     pub muted: bool,
+    /// Say when the user talks while muted, see [`Update::TalkingMuted`]. It
+    /// keeps the microphone open while they are; without it, muting closes
+    /// it.
+    pub notice_talking: bool,
     /// The devices.
     pub audio: Audio,
 }
@@ -61,6 +65,11 @@ impl CallHandle {
     /// Switches the microphone.
     pub fn set_muted(&self, muted: bool) {
         let _ = self.asks.send(Ask::Mute(muted));
+    }
+
+    /// Turns [`Options::notice_talking`] on or off.
+    pub fn set_notice_talking(&self, on: bool) {
+        let _ = self.asks.send(Ask::Listen(on));
     }
 
     /// Moves the call to other devices.
@@ -120,7 +129,7 @@ pub fn start(options: Options) -> (CallHandle, async_channel::Receiver<Update>) 
 /// other waits.
 pub(crate) fn start_with(
     options: Options,
-    engine: impl FnOnce() -> Option<Box<dyn MediaFactory>> + Send + 'static,
+    engine: impl FnOnce() -> Box<dyn MediaFactory> + Send + 'static,
     timing: Timing,
 ) -> (CallHandle, async_channel::Receiver<Update>) {
     let (asks, asked) = unbounded_channel();
@@ -135,14 +144,9 @@ pub(crate) fn start_with(
                 .build()
             {
                 Ok(runtime) => runtime.block_on(async {
-                    match engine() {
-                        Some(engine) => {
-                            Session::new(options, engine.into(), timing, updates.clone())
-                                .run(asked)
-                                .await
-                        }
-                        None => End::Unsupported,
-                    }
+                    Session::new(options, engine().into(), timing, updates.clone())
+                        .run(asked)
+                        .await
                 }),
                 Err(error) => {
                     tracing::warn!(%error, "could not start the call's runtime");
@@ -245,6 +249,7 @@ impl Session {
                 self.roster.set_muted(*muted);
                 self.tell();
             }
+            Ask::Listen(on) => self.options.notice_talking = *on,
             Ask::Audio(audio) => self.options.audio = audio.clone(),
             Ask::Leave => return true,
         }
@@ -285,6 +290,7 @@ impl Session {
             ice_servers,
             factory: self.engine.clone(),
             muted: self.options.muted,
+            listening: self.options.notice_talking,
             audio: self.options.audio.clone(),
             timing: self.timing,
         });

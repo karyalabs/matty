@@ -85,7 +85,8 @@ if [[ "$web_urls" == 1 ]]; then
 	browser_lines=$'\t<key>DefaultBrowserPromptItem</key>\n\t<false/>'
 fi
 
-entitlements=""
+# The hardened runtime keeps the microphone from an app without this one.
+entitlements="$root/packaging/macos/app.entitlements.plist"
 if [[ -n "$associated" ]]; then
 	# A host, as chat.example.com: letters, digits, dots and dashes only.
 	[[ "$associated" =~ ^[A-Za-z0-9.-]+$ ]] || {

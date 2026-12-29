@@ -2,7 +2,7 @@
 //! the engine without the app (docs/calls.md):
 //!
 //! ```text
-//! cargo run -p matty-calls --features webrtc --example join -- \
+//! cargo run -p matty-calls --example join -- \
 //!     --login ada --channel <channel id> --seconds 30
 //! ```
 //!
@@ -76,6 +76,7 @@ async fn main() {
         call_id: None,
         thread_id: String::new(),
         muted: false,
+        notice_talking: true,
         audio: Audio::Synthetic,
     });
     let printing = async {

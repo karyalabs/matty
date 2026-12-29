@@ -5,15 +5,13 @@ the call and who talks, and be rung in direct and group messages. No video,
 recording or host controls. Seeing or sharing a screen happens in the
 browser: the call bar says who shares and opens the call there.
 
-**Off by default.** A build has calls only with the `calls` feature, because
-the media engine's library carries an open licensing question (below):
+The desktop app has them on macOS, Windows and Linux. The web build never has:
+`calls_web.rs` stands in.
 
-```sh
-CC=clang CXX=clang++ cargo run -p matty --features calls
-```
-
-Without the feature nothing here runs or shows, and a call's post reads as
-any plugin's does. The web build never has calls: `calls_web.rs` stands in.
+What a server needs: the Calls plugin, version 1, which comes with every
+Mattermost release up to 12.2, turned on for everyone (in its test mode only
+admins can start a call). Without a license Mattermost allows calls in direct
+messages only.
 
 ## Parts
 
@@ -35,35 +33,50 @@ WebSocket and media engine, all gone when it ends. With no call there is no
 audio thread, socket or timer; following the calls costs three requests per
 connection and otherwise reads events the app's WebSocket gets anyway.
 
-## Building the engine
+## The engine
 
-`matty-calls`' `webrtc` feature uses LiveKit's `libwebrtc` crate (Apache-2.0)
-around Google's WebRTC (BSD-3-Clause).
+`media.rs` says what a call asks of its media, and `media/` does it in Rust
+alone, so a build downloads no prebuilt library:
 
-- The build script downloads a prebuilt library of 85 to 260 MB from
-  LiveKit's GitHub releases.
-- On Linux it needs clang 21 or newer (`CC=clang CXX=clang++`).
-- On Windows it needs the Windows 11 SDK 10.0.26100, a Visual Studio 2022
-  toolset newer than 14.43, and the static C runtime
-  (`RUSTFLAGS=-Ctarget-feature=+crt-static`), as LiveKit builds it. Not yet
-  tried: with older ones Matty's code compiles and the last link fails.
-- **FFmpeg.** WebRTC's prebuilt library contains parts of FFmpeg, which is
-  LGPL-2.1. Linking it statically into an MIT binary obliges whoever
-  distributes that binary to let people relink it with their own FFmpeg.
-  Whether to ship that way, or to build a WebRTC without FFmpeg (audio does
-  not use it), is undecided.
-- A macOS release with calls also needs the
-  `com.apple.security.device.audio-input` entitlement in
-  `scripts/macos-bundle`, since releases use the hardened runtime.
+| Part | With | What |
+| --- | --- | --- |
+| `peer.rs` | [str0m] | WebRTC: ICE, DTLS, SRTP, the data channel. |
+| `voices.rs` | [neteq], [ropus] | Each voice: late and lost packets evened out, then Opus decoded. |
+| `sound.rs` | [sonora], [ropus] | The microphone: echo and noise taken out, level evened, Opus encoded. |
+| `devices.rs` | [cpal] | The devices, and following them as they come, go and change. |
+| `engine.rs` | | The sockets, and the threads the others run on. |
+
+NetEq and Sonora are ports of WebRTC's own code. All are under MIT, Apache or
+BSD licenses.
+
+- **Linux.** Building needs ALSA's development files (`libasound2-dev`;
+  `scripts/ci/alsa-dev` fetches them in CI), and the app needs
+  `libasound.so.2`, which desktops have. Sound goes to PulseAudio, or
+  PipeWire in its place, and to ALSA where there is neither.
+- **macOS.** Releases use the hardened runtime, so the app needs the
+  `com.apple.security.device.audio-input` entitlement
+  (`packaging/macos/app.entitlements.plist`), and the text of its permission
+  question is in `Info.plist.in`.
+
+**Networks.** Sound goes over UDP to the port the server names (8443 unless
+changed). Where that has not connected after two seconds, Matty also tries TCP
+to the same port. TURN servers are not used yet, so a network that blocks the
+port altogether has no calls.
+
+[str0m]: https://crates.io/crates/str0m
+[ropus]: https://crates.io/crates/ropus
+[neteq]: https://crates.io/crates/neteq
+[sonora]: https://crates.io/crates/sonora
+[cpal]: https://crates.io/crates/cpal
 
 ## Trying it
 
 `MATTY_CALLS=1 scripts/dev-server up` sets up a server with calls
 (`docs/dev-server.md`). Then, without touching a sound device:
 
-- `cargo run -p matty-calls --features webrtc --example join -- --channel <id>`
+- `cargo run -p matty-calls --example join -- --channel <id>`
   joins a call with a test tone, and prints what happens. `--cut 10` takes
-  the server away for a few seconds.
+  the server away for a few seconds, and `--devices` lists the devices.
 - `MATTY_CALLS_AUDIO=synthetic` makes Matty itself send the tone and play
   nothing.
 - `MATTY_PREVIEW=call`, `call-share`, `call-offer` and `call-ring` show the
@@ -79,23 +92,22 @@ the test tone comes and goes for that reason.
 
 ## Talking while muted
 
-Muting disables the track: libwebrtc goes on capturing and sends silence, or
-nothing. So while the user is muted, `speech.rs` can look five times a second
-at how loud the microphone is, from the connection's own statistics, and say
-when they seem to talk. It reads loudness only. No audio is kept, none leaves
-libwebrtc, and none is sent, which
-`a_muted_voice_is_measured_here_and_never_sent` checks between two real
+Muted, nothing is encoded or sent. The microphone stays open though, so that
+`speech.rs` can look five times a second at how loud it is and say when the
+user seems to talk. It reads loudness only. No audio is kept and none is sent,
+which `a_muted_voice_is_measured_here_and_never_sent` checks between two real
 connections.
 
 - About half a second of sound counts, 10 dB over the room and louder than
   -40 dBFS. A click or a cough is too short.
 - Nothing counts while someone else is heard, whose voice may come back from
   the speakers, or just after a key is pressed in Matty.
-- It is said at most every 30 seconds, and Settings can turn it off.
+- It is said at most every 30 seconds.
 - Loudness cannot tell a voice from steady typing in another app.
 
-The microphone stays open while muted, so the system's own microphone light
-stays on, and unmuting is instant.
+The system's own microphone light stays on while muted for this. Settings can
+turn it off (`Options::notice_talking`), and then muting closes the
+microphone.
 
 ## The protocol (Calls 1.x)
 
@@ -130,11 +142,6 @@ word, so Matty waits for the answer to a `ping` before it counts as back.
 When that fails, Matty joins the call again as a new session, and gives up
 after a minute.
 
-**ICE.** libwebrtc (m150) changes its ICE role when it answers the server's
-first offer, and Calls before 1.11.6 then ignores its checks, which drops the
-call five seconds later. `signal::keep_ice_role` marks those offers
-`ice-lite`, which keeps the role. Upstream WebRTC has fixed it.
-
 **Screen sharing.** `user_screen_on` and `user_screen_off` name the
 connection that shares, and the call's state has it as
 `screen_sharing_session_id`. The web app joins by itself when a channel's
@@ -145,3 +152,12 @@ nobody hears everything twice; it stops waiting after two minutes.
 **Who hears what.** Everyone in a channel gets `call_start`, `user_joined`
 and `user_left`; only people in the call get mute, voice and screen events. When the
 last person leaves there is no `call_end`: a call with nobody in it is over.
+
+## Not there yet
+
+- TURN servers, and Calls 2, which moves the media to a LiveKit server and
+  speaks another protocol. No Mattermost release comes with it so far.
+- Seeing a shared screen in Matty, reactions, raised hands, host controls,
+  recordings and captions.
+- Tried by ear on real machines: echo with open speakers, Bluetooth headsets
+  and long calls.

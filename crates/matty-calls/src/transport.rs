@@ -14,6 +14,8 @@ use crate::{
 pub(crate) enum Ask {
     /// Switch the microphone.
     Mute(bool),
+    /// Notice talking while muted, or no longer.
+    Listen(bool),
     /// Move to other devices.
     Audio(Audio),
     /// Leave the call and finish.

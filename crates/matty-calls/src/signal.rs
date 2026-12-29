@@ -109,31 +109,8 @@ pub(crate) fn ice(candidate: &Candidate) -> Value {
     }).to_string() })
 }
 
-/// Marks a server offer `a=ice-lite`, so libwebrtc keeps the ICE role it
-/// has.
-///
-/// Matty offers first, which makes it the controlling side. When the server
-/// offers a change, libwebrtc m150 takes the controlled role with its
-/// answer, although RFC 8445 §6.1.1 keeps the role for the connection's
-/// life. Both sides are then controlled; Calls before 1.11.6 ignores the
-/// checks that follow, and the call drops about five seconds later. Facing
-/// an ICE-lite offer, libwebrtc's rule is to be controlling, which is what
-/// it was. Nothing changes on the wire. Upstream WebRTC has fixed the flip;
-/// drop this once LiveKit's build has the fix.
-pub(crate) fn keep_ice_role(offer: &str) -> String {
-    if offer.lines().any(|line| line.trim_end() == "a=ice-lite") {
-        return offer.to_owned();
-    }
-    // A session-level attribute: before the first media section.
-    match offer.find("\nm=") {
-        Some(at) => format!("{}a=ice-lite\r\n{}", &offer[..=at], &offer[at + 1..]),
-        None => format!("{offer}a=ice-lite\r\n"),
-    }
-}
-
 /// The DataChannel Calls uses for pings, and for signalling where the server
 /// has that on.
-#[cfg_attr(not(feature = "webrtc"), allow(dead_code))]
 pub(crate) const DATA_CHANNEL: &str = "calls-dc";
 
 #[cfg(test)]
@@ -179,17 +156,5 @@ mod tests {
         }
         assert_eq!(read("not json"), None);
         assert_eq!(read(r#"{"type":"pranswer","sdp":"v=0"}"#), None);
-    }
-
-    #[test]
-    fn a_server_offer_is_marked_lite_once_before_its_media() {
-        let offer =
-            "v=0\r\no=- 1 2 IN IP4 0.0.0.0\r\nm=audio 9 UDP/TLS/RTP/SAVPF 111\r\na=mid:0\r\n";
-        let marked = keep_ice_role(offer);
-        assert_eq!(
-            marked,
-            "v=0\r\no=- 1 2 IN IP4 0.0.0.0\r\na=ice-lite\r\nm=audio 9 UDP/TLS/RTP/SAVPF 111\r\na=mid:0\r\n"
-        );
-        assert_eq!(keep_ice_role(&marked), marked);
     }
 }

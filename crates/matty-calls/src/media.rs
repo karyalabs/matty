@@ -1,5 +1,10 @@
 //! One WebRTC peer connection with the user's voice on it, and the audio
 //! devices.
+//!
+//! All Rust, with no C++ library. `engine` ties it together; `peer` is the
+//! connection (str0m), `sound` takes out echo and noise (sonora) and encodes
+//! (ropus), `voices` evens out what the others send (neteq), and `devices`
+//! records and plays (cpal). The crypto is aws-lc-rs, which Matty has anyway.
 
 use std::fmt;
 
@@ -9,8 +14,18 @@ use tokio::sync::mpsc::UnboundedReceiver;
 
 use crate::{call::Microphone, signal::Candidate, speech::Loudness};
 
-#[cfg(feature = "webrtc")]
-mod webrtc;
+mod devices;
+mod engine;
+mod peer;
+mod sound;
+mod voices;
+
+/// Samples per second everywhere but at the devices: what Opus runs at.
+const RATE: u32 = 48_000;
+/// Samples in the 10 ms that the echo canceller and jitter buffer work on.
+const FRAME: usize = RATE as usize / 100;
+/// Samples in one packet, 20 ms.
+const PACKET: usize = FRAME * 2;
 
 /// Where a call's audio comes from and goes.
 #[derive(Clone, Debug, Default, PartialEq, Eq)]
@@ -54,17 +69,12 @@ pub struct Devices {
 pub enum DeviceError {
     /// The system's audio could not be reached.
     Unavailable,
-    /// This build has no media engine.
-    Unsupported,
 }
 
 /// Lists the audio devices. It blocks for as long as the system takes, so
 /// call it away from the UI, and it opens none of them.
 pub fn devices() -> Result<Devices, DeviceError> {
-    #[cfg(feature = "webrtc")]
-    return webrtc::devices();
-    #[cfg(not(feature = "webrtc"))]
-    Err(DeviceError::Unsupported)
+    devices::devices()
 }
 
 /// What went wrong in the media engine.
@@ -80,7 +90,6 @@ impl fmt::Display for MediaError {
 impl std::error::Error for MediaError {}
 
 /// What a peer connection says while it runs.
-#[cfg_attr(not(feature = "webrtc"), allow(dead_code))]
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub(crate) enum MediaEvent {
     /// An ICE candidate for the server.
@@ -107,12 +116,16 @@ pub(crate) trait Media {
     fn add_candidate(&self, candidate: Candidate) -> LocalBoxFuture<'_, Result<(), MediaError>>;
     /// Switches the microphone. Muted, no audio of the user's is sent.
     fn set_muted(&self, muted: bool);
+    /// Whether to hear the microphone also while muted, for
+    /// [`Media::loudness`]. Off, it is closed while muted.
+    fn set_listening(&self, listening: bool);
     /// Moves to other devices.
     fn set_audio(&self, audio: &Audio);
     /// Called every few seconds in a call: keeps the data channel alive and
     /// looks at whether the microphone works.
     fn tend(&self) -> LocalBoxFuture<'_, ()>;
-    /// How loud the call was so far, the microphone also while muted.
+    /// How loud the call was so far, the microphone also while muted
+    /// if [`Media::set_listening`] is on.
     fn loudness(&self) -> LocalBoxFuture<'_, Option<Loudness>>;
 }
 
@@ -127,10 +140,7 @@ pub(crate) trait MediaFactory: Send {
     ) -> Result<(Box<dyn Media>, UnboundedReceiver<MediaEvent>), MediaError>;
 }
 
-/// The media engine this build has.
-pub(crate) fn engine() -> Option<Box<dyn MediaFactory>> {
-    #[cfg(feature = "webrtc")]
-    return Some(Box::new(webrtc::Engine));
-    #[cfg(not(feature = "webrtc"))]
-    None
+/// The media engine.
+pub(crate) fn engine() -> Box<dyn MediaFactory> {
+    Box::new(engine::Engine)
 }

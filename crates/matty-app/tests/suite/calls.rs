@@ -99,16 +99,15 @@ fn without_the_sidebar_the_call_is_in_the_header(cx: &mut TestAppContext) {
     assert!(!drawn(cx, PILL));
 }
 
-#[cfg(feature = "calls")]
 #[gpui_kit::test]
 fn the_keys_work_while_writing(cx: &mut TestAppContext) {
     let cx = &mut open(cx, "call");
     click(cx, "Message");
-    cx.press_and_settle(&common::primary("shift-space"));
+    cx.press_and_settle("secondary-shift-space");
     assert!(cx.has("Mute"));
     click(cx, "Leave");
     click(cx, "Message");
-    cx.press_and_settle(&common::primary("alt-s"));
+    cx.press_and_settle("secondary-alt-s");
     assert!(drawn(cx, BAR));
 }
 
@@ -227,13 +226,11 @@ fn the_card_is_at_the_top_in_the_middle_below_the_header(cx: &mut TestAppContext
 }
 
 /// The button of the notice about talking while muted, with its keys.
-#[cfg(feature = "calls")]
 fn unmute(cx: &mut VisualTestContext) -> Option<String> {
     let mut labels = cx.labels().into_iter();
     labels.find(|label| label.starts_with("Unmute  "))
 }
 
-#[cfg(feature = "calls")]
 #[gpui_kit::test]
 fn the_notice_unmutes(cx: &mut TestAppContext) {
     let cx = &mut open(cx, "call-notice");
@@ -247,7 +244,6 @@ fn the_notice_unmutes(cx: &mut TestAppContext) {
     assert!(gone(cx, |cx| unmute(cx).is_some()));
 }
 
-#[cfg(feature = "calls")]
 #[gpui_kit::test]
 fn unmuting_elsewhere_takes_the_notice_away(cx: &mut TestAppContext) {
     let cx = &mut open(cx, "call-notice");

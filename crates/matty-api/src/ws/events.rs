@@ -11,9 +11,9 @@ use super::RawEvent;
 use crate::{
     capabilities::OldFormat,
     models::{
-        BookmarkUpdate, CallEvent, Channel, ChannelBookmark, ChannelMember, ChannelUnreadAt, Draft, Emoji,
-        Post, PostAcknowledgement, Preference, Reaction, ScheduledPost, SidebarCategory, Team,
-        User, UserThread,
+        BookmarkUpdate, CallEvent, Channel, ChannelBookmark, ChannelMember, ChannelUnreadAt, Draft,
+        Emoji, Post, PostAcknowledgement, Preference, Reaction, ScheduledPost, SidebarCategory,
+        Team, User, UserThread,
     },
 };
 

@@ -16,7 +16,7 @@
 //! - `transport`: how one connection to a call works. Calls 1.x is `v1`;
 //!   Calls 2.x (LiveKit) will be another.
 //! - `media`: one WebRTC peer connection with the microphone and speakers,
-//!   by libwebrtc with the `webrtc` feature and by a fake in tests.
+//!   all in Rust, and a fake in tests.
 //!
 //! `speech` tells whether a muted user talks, for the app to say so.
 //!
@@ -38,6 +38,3 @@ mod v1;
 pub use call::{Call, End, Microphone, Participant, Phase};
 pub use media::{Audio, Device, DeviceError, Devices, devices};
 pub use session::{CallHandle, Options, Update, start};
-
-/// This build can join calls: it has the `webrtc` feature.
-pub const AVAILABLE: bool = cfg!(feature = "webrtc");

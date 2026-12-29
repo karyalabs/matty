@@ -137,11 +137,10 @@ impl Section {
     /// no links from other apps: there is nothing to choose on it (#2458).
     /// So is Calls on the web, which can't join them.
     pub(crate) fn shown() -> impl Iterator<Item = Self> {
-        Self::ALL.into_iter().filter(|section| match section {
-            Self::Links => crate::browser::matty_takes_web_links(),
-            Self::Calls => crate::calls::AVAILABLE,
-            _ => true,
-        })
+        Self::ALL
+            .into_iter()
+            .filter(|section| *section != Self::Links || crate::browser::matty_takes_web_links())
+            .filter(|section| *section != Self::Calls || crate::calls::AVAILABLE)
     }
 
     pub(crate) fn label(self) -> SharedString {

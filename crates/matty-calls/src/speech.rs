@@ -1,8 +1,8 @@
 //! Whether a muted user is talking, from how loud their microphone is. Only
 //! loudness is looked at, on this computer: no sound is kept or sent.
 //!
-//! libwebrtc counts the peak of every tenth of a second, and lets it fall by
-//! 12 dB a tenth. So a click lasts for up to three looks, the last ones much
+//! The engine counts as WebRTC's statistics do: the peak of every tenth of a
+//! second, which falls by 12 dB a tenth. So a click lasts for up to three looks, the last ones much
 //! fainter, and typing sounds as long as a sentence: loudness alone cannot
 //! tell them apart, and the app leaves out what it hears as keys are pressed.
 
@@ -32,11 +32,11 @@ const ROOM_RISES: f64 = 1.1;
 /// learns of a new one.
 const SILENCE: f64 = 1e-8;
 
-/// Sound so far in a connection, as libwebrtc counts it: a power times the
-/// seconds it lasted.
+/// Sound so far in a connection, as WebRTC's statistics count it: a power
+/// times the seconds it lasted.
 #[derive(Clone, Copy, Debug, Default, PartialEq)]
 pub(crate) struct Loudness {
-    /// The user's microphone, muted or not.
+    /// The user's microphone, also while they are muted.
     pub(crate) microphone: f64,
     /// How long the microphone has been listened to, in seconds.
     pub(crate) seconds: f64,
@@ -127,7 +127,7 @@ mod tests {
 
     const ROOM: [f64; 5] = [-48.3, -48.0, -48.7, -47.6, -48.2];
 
-    // What libwebrtc made of sounds played into a null microphone.
+    // What WebRTC's own library made of sounds played into a null microphone.
     const VOICE: [f64; 5] = [-24.9, -18.9, -25.0, -18.9, -29.1];
     const QUIET_VOICE: [f64; 6] = [-38.0, -30.9, -34.6, -31.0, -34.6, -31.2];
     const CLICKS: [f64; 12] = [

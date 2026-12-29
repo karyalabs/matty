@@ -11,29 +11,36 @@ publish.workspace = true
 [lints]
 workspace = true
 
-[features]
-# Google's libwebrtc through LiveKit's crates: what records, sends, receives
-# and plays the audio. Off, everything else here still builds and is tested,
-# and `AVAILABLE` is false. It downloads a prebuilt library of 85 to 260 MB,
-# needs clang 21 or newer on Linux, and that library contains FFmpeg
-# (LGPL-2.1); see docs/calls.md.
-webrtc = ["dep:libwebrtc"]
-
 [dependencies]
 matty-api.workspace = true
 async-channel.workspace = true
+# Session descriptions go over the WebSocket compressed.
 flate2 = "1.1"
 futures-util.workspace = true
 serde_json.workspace = true
-tokio.workspace = true
+tokio = { workspace = true, features = ["io-util", "net", "rt", "sync", "time"] }
 tracing.workspace = true
-libwebrtc = { version = "=0.5.2", optional = true }
+
+# The media, all Rust (docs/calls.md). The microphone and the speakers:
+cpal = "0.18"
+# The jitter buffer: puts packets in order and hides lost ones. Decodes Opus
+# with ropus.
+neteq = { version = "1.0.4", default-features = false, features = ["ropus"] }
+# Opus, without a C library. The version neteq takes.
+ropus = "0.12"
+# Carries samples in and out of the sound callbacks, which may not lock.
+rtrb = "0.3"
+# Echo cancellation, noise suppression and automatic gain.
+sonora = "0.3"
+# WebRTC's transport: ICE, DTLS, SRTP and RTP, with the crypto rustls has.
+str0m = { version = "0.26", default-features = false, features = ["aws-lc-rs"] }
+
+# PipeWire's and PulseAudio's devices under the names the system shows; ALSA
+# where neither runs.
+[target.'cfg(any(target_os = "linux", target_os = "freebsd"))'.dependencies]
+cpal = { version = "0.18", features = ["pulseaudio"] }
 
 [dev-dependencies]
 tokio = { workspace = true, features = ["macros", "net", "rt", "sync", "test-util", "time"] }
 tokio-tungstenite.workspace = true
 tracing-subscriber.workspace = true
-
-[[example]]
-name = "join"
-required-features = ["webrtc"]

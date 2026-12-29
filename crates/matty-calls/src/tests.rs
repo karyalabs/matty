@@ -124,6 +124,9 @@ impl Media for FakePeer {
     fn set_muted(&self, muted: bool) {
         self.0.note(format!("muted {muted}"));
     }
+    fn set_listening(&self, listening: bool) {
+        self.0.note(format!("listening {listening}"));
+    }
     fn set_audio(&self, _audio: &Audio) {
         self.0.note("audio");
     }
@@ -205,11 +208,11 @@ impl Server {
             call_id: call_id.map(Into::into),
             thread_id: String::new(),
             muted: true,
+            notice_talking: true,
             audio: Audio::Synthetic,
         };
         let media = media.clone();
-        let (handle, updates) =
-            start_with(options, move || Some(Box::new(media) as Box<_>), quick());
+        let (handle, updates) = start_with(options, move || Box::new(media) as Box<_>, quick());
         (handle, Updates(updates))
     }
 }
@@ -433,8 +436,9 @@ async fn a_call_is_joined_talked_in_and_left() {
         [
             "open 1",
             "muted true",
+            "listening true",
             "accept their answer",
-            "answer v=0|a=ice-lite|m=audio|",
+            "answer v=0|m=audio|",
             "muted false",
             "audio",
             "closed"

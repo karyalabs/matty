@@ -187,6 +187,17 @@ cosmic-text = { opt-level = 3 }
 # Coloring code has a time limit, set for a release build.
 syntect = { opt-level = 1 }
 onig_sys = { opt-level = 1 }
+# A call's sound has 10 ms for each 10 ms.
+neteq = { opt-level = 2 }
+pulseaudio = { opt-level = 2 }
+ropus = { opt-level = 2 }
+sonora = { opt-level = 2 }
+sonora-aec3 = { opt-level = 2 }
+sonora-agc2 = { opt-level = 2 }
+sonora-common-audio = { opt-level = 2 }
+sonora-fft = { opt-level = 2 }
+sonora-ns = { opt-level = 2 }
+sonora-simd = { opt-level = 2 }
 
 [profile.release]
 opt-level = "s"
