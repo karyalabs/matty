@@ -299,6 +299,8 @@ class _GroupEditScreenState extends State<GroupEditScreen> {
           fullName: '',
           position: '',
           admin: false,
+          guest: false,
+          serverAdmin: false,
         ),
       for (final person in others ?? const <PersonRow>[])
         if (!known.contains(person.id)) person,
