@@ -34,6 +34,17 @@ pub struct Notice {
     pub reply_to: String,
 }
 
+/// The addresses of a server's own pages, where its admin set them.
+#[derive(Clone, Debug, Default, PartialEq)]
+pub struct ServerPages {
+    /// Where to get help.
+    pub help: Option<String>,
+    /// Its terms of use.
+    pub terms: Option<String>,
+    /// Its privacy policy.
+    pub privacy: Option<String>,
+}
+
 /// Something changed on screen. Each event replaces what the last one of its
 /// kind said.
 #[derive(Clone, Debug, PartialEq)]
@@ -595,6 +606,8 @@ pub struct Me {
     /// What their server runs, such as "Mattermost 10.5.0, Team Edition".
     /// Empty until it says.
     pub server_version: String,
+    /// The pages its admin has for the people on it.
+    pub server_pages: ServerPages,
     /// They chose a picture, so it can be removed.
     pub has_picture: bool,
     /// Whether others see them as here, when known.
