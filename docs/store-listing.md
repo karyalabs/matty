@@ -177,9 +177,13 @@ it is for work; that also keeps it out of Google's rules for families. Advertisi
 | Store | What | Size |
 | --- | --- | --- |
 | Apple | iPhone, 1 to 10 | 1320 × 2868 |
-| Apple | iPad, 1 to 10, because the app runs on it | 2064 × 2752 |
 | Google | Phone, 2 to 8 | 1080 × 1920 or larger, 9:16 |
 | Google | Icon | 512 × 512 |
 | Google | Feature graphic | 1024 × 500 |
+
+The app is for the iPhone only at first (`TARGETED_DEVICE_FAMILY` in the Xcode project). It opens on
+an iPad too, at the size of a phone. Its own layout for the iPad can come later with its own pictures,
+but an app that was once offered for the iPad
+[has to keep running there](https://developer.apple.com/library/archive/qa/qa1623/_index.html).
 
 They show the demo's made-up workspace, never a real one, and are not kept in this repository.

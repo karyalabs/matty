@@ -83,6 +83,8 @@ Admin.
   Apple wants it beside each library it is about, so `scripts/mobile release iphone` copies it
   into the bundle that Flutter makes for the Rust library. An archive made in Xcode lacks that
   copy.
+- **The iPhone only.** The app is not offered for the iPad yet; [store-listing.md](store-listing.md#pictures)
+  says why.
 - **Android versions.** Google Play takes updates that target Android 16 (API level 36), which
   Flutter sets. Raise Flutter when Google raises that, each August.
 - **16 KB pages.** Every 64-bit library has to be aligned to them. NDK 28 does that.
