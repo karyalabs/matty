@@ -154,6 +154,18 @@ img {{ width: {screen}px; border-radius: {round}px; outline: {edge}px solid {rim
   box-shadow: 0 {drop}px {blur}px rgba(20, 24, 60, .22) }}
 </style><h1>{says}</h1><img src="data:image/png;base64,{shot}">"""
 
+# Google Play's own two: the icon, which it rounds itself, and the banner on top.
+ICON = """<!doctype html><style>* {{ margin: 0 }} body {{ background: linear-gradient(#fff, #ededf0) }}
+img {{ display: block; width: 390px; margin: 61px }}</style><img src="data:image/svg+xml;base64,{mark}">"""
+
+BANNER = """<!doctype html><meta charset="utf-8"><style>
+@font-face {{ font-family: Plex; font-weight: 600; src: url(data:font/woff2;base64,{font}) }}
+* {{ margin: 0 }}
+body {{ height: 500px; display: flex; align-items: center; justify-content: center; gap: 44px;
+  background: linear-gradient(#e6eaff, #ffe9ef); color: #1b1c2b; font: 600 104px/1 Plex; letter-spacing: -.04em }}
+img {{ width: 216px }} p {{ font-size: 34px; letter-spacing: -.02em; margin-top: 20px; opacity: .75 }}
+</style><img src="data:image/svg+xml;base64,{mark}"><div>Matty<p>Fast chat on your own server</p></div>"""
+
 RENDER = """
 const {chromium} = require('playwright');
 (async () => {
@@ -162,8 +174,8 @@ const {chromium} = require('playwright');
     const page = await browser.newPage({viewport: {width: job.w, height: job.h}});
     await page.setContent(job.html);
     await page.evaluate(() => document.fonts.ready);
-    // JPEG has no alpha channel, which neither store takes.
-    await page.screenshot({path: job.out, type: 'jpeg', quality: 95});
+    // JPEG has no alpha channel, which the stores refuse in pictures.
+    await page.screenshot({path: job.out, ...(job.out.endsWith('jpg') && {type: 'jpeg', quality: 95})});
     await page.close();
   }
   await browser.close();
@@ -196,6 +208,14 @@ def frame(shots, out):
             jobs.append({"w": w, "h": h, "html": html, "out": str(out / f"{kind}-{at}-{name}.jpg")})
     if not jobs:
         sys.exit(f"no pictures in {shots}/iphone or {shots}/android")
+    drawn = {
+        "font": base64.b64encode(font).decode(),
+        "mark": base64.b64encode((ROOT / "packaging/icons/matty-mark.svg").read_bytes()).decode(),
+    }
+    jobs += [
+        {"w": 512, "h": 512, "html": ICON.format(**drawn), "out": str(out / "android-icon.png")},
+        {"w": 1024, "h": 500, "html": BANNER.format(**drawn), "out": str(out / "android-banner.jpg")},
+    ]
     run("node", "-e", RENDER, input=json.dumps(jobs).encode(), env=os.environ)
     print(f"{len(jobs)} pictures in {out}")
 
