@@ -1,3 +1,4 @@
+import 'dart:convert';
 import 'dart:io';
 
 import 'package:file_selector/file_selector.dart' hide openFile;
@@ -10,6 +11,7 @@ import 'package:material_ui/material_ui.dart' hide Card;
 import 'package:share_plus/share_plus.dart';
 import 'package:url_launcher/url_launcher.dart';
 
+import 'accounts.dart';
 import 'conversation.dart';
 import 'core.dart';
 import 'dates.dart';
@@ -75,7 +77,9 @@ Future<void> attachFiles(
     return;
   }
   if (source == .burn) return core.burn(channelId, true);
-  final picked = source == .priority ? null : await _pick(core, source, many: true);
+  final picked = source == .priority
+      ? null
+      : await Unpicked.during(core, channelId, rootId, () => _pick(core, source, many: true));
   if (picked != null && picked.isEmpty) return;
   // It is for the server it was picked for.
   if (core.workspace != workspace) return core.moved('Attach it again.');
@@ -87,6 +91,54 @@ Future<void> attachFiles(
       (path: file.path, name: file.name, size: _bytes(file.path), named: named),
   ]);
   if (note != null) core.failures.add(note);
+}
+
+/// Android may close Matty while its camera or photos are open, and hands over
+/// what was picked when Matty starts again. This remembers for what message.
+abstract final class Unpicked {
+  static Future<File> get _note async => File('${(await appFolders()).$2.path}/picking');
+
+  static Future<T> during<T>(
+    MattyCore core,
+    String channelId,
+    String rootId,
+    Future<T> Function() pick,
+  ) async {
+    if (!_isAndroid) return pick();
+    final note = await _note;
+    try {
+      await note.writeAsString(jsonEncode([core.accounts.open, channelId, rootId]));
+    } on FileSystemException {
+      // Without room on the phone, only this is lost.
+    }
+    try {
+      return await pick();
+    } finally {
+      if (note.existsSync()) note.deleteSync();
+    }
+  }
+
+  /// Puts what was picked with the message, once its account is open.
+  static Future<void> takeBack(MattyCore core) async {
+    if (!_isAndroid) return;
+    final note = await _note;
+    if (!note.existsSync()) return;
+    final [account, channelId, rootId] = [
+      ...(jsonDecode(note.readAsStringSync()) as List<Object?>).cast<String?>(),
+    ];
+    note.deleteSync();
+    final LostDataResponse(:files) = await ImagePicker().retrieveLostData();
+    if (files == null || files.isEmpty) return;
+    await core.until(() => core.loaded, const Duration(seconds: 30));
+    if (!core.loaded || core.accounts.open != account) return;
+    // Files of a draft stay with it only once they were asked for.
+    core.attached(channelId!, rootId!);
+    final problem = addFiles(core, channelId, rootId, [
+      for (final file in files)
+        (path: file.path, name: file.name, size: _bytes(file.path), named: isNamed(file.name)),
+    ]);
+    core.failures.add(problem ?? 'What you picked is with the message you were writing.');
+  }
 }
 
 /// Adds as many of [files] to the message being written as the server takes,
