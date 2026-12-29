@@ -68,13 +68,14 @@ use crate::api::integrations::{Choice, ChoiceSource, Filled, FormProblem};
 use crate::api::rows::{
     AccessToken, Acknowledgements, ActivityKind, ActivityRow, AdminNote, AuthorizedApp, AutoReply,
     BannerSettings, Bookmark, Bookmarks, Burn, Card, CardField, ChannelAbout, ChannelKind,
-    ChannelNotify, ChannelRow, ClearAfter, CoreEvent, Device, Display, DisplayChange, DraftFile,
-    DraftRow, EmojiChoice, FileKind, FileRow, FlagForm, ForwardHome, ForwardPlace, FoundFile,
-    GifChoice, ImageTile, LinkPlace, LinkStep, Me, Meeting, Mfa, Moves, MyNotify, MyNotifyChange,
-    NotifyChange, NotifyLevel, NotifyWhen, OpenChannel, OwnEmoji, PasswordProblem, PasswordRules,
-    PersonRow, PostChanges, PostRow, Presence, Preview, Priority, Profile, ProfileLocks,
-    ProfileProblems, ReactionChip, Replier, ReplyTo, RichBlock, ScheduledRow, SendPriority,
-    StatusLine, StatusOffer, TeamTab, Transfer, Version, Webhook, ZoneChoice,
+    ChannelNotify, ChannelRow, ChannelSection, ClearAfter, CoreEvent, Device, Display,
+    DisplayChange, DraftFile, DraftRow, EmojiChoice, FileKind, FileRow, FlagForm, ForwardHome,
+    ForwardPlace, FoundFile, GifChoice, ImageTile, LinkPlace, LinkStep, Me, Meeting, Mfa, Moves,
+    MyNotify, MyNotifyChange, NotifyChange, NotifyLevel, NotifyWhen, OpenChannel, OwnEmoji,
+    PasswordProblem, PasswordRules, PersonRow, PostChanges, PostRow, Presence, Preview, Priority,
+    Profile, ProfileLocks, ProfileProblems, ReactionChip, Replier, ReplyTo, RichBlock,
+    ScheduledRow, SendPriority, StatusLine, StatusOffer, TeamTab, Transfer, Version, Webhook,
+    ZoneChoice,
 };
 use crate::display::{self, Settings};
 use crate::interactive::{self, Answer, Interactive};
@@ -99,6 +100,9 @@ pub const DEMO_KEY: &str = "demo";
 
 /// "Everything is read": no message is newer.
 const ALL_READ: i64 = i64::MAX;
+
+/// Stands in for a thread's first message that the server no longer has.
+const ROOT_GONE: &str = "Part of this thread has been deleted due to a data retention policy.";
 
 static SESSION: Mutex<Option<Arc<Session>>> = Mutex::new(None);
 
@@ -444,6 +448,7 @@ fn open(
             files_asked: HashSet::new(),
             previews_asked: HashSet::new(),
             failed: HashMap::new(),
+            unsent_files: HashMap::new(),
             edit_limit: None,
             most_reactions: u64::MAX,
             max_file_size: matty_model::attachments::DEFAULT_MAX_FILE_SIZE,
@@ -452,6 +457,7 @@ fn open(
             sent: HashMap::new(),
             sent_posts: HashMap::new(),
             lists_sent: 0,
+            times_told: HashMap::new(),
             emoji_asked: HashMap::new(),
             lost_pictures: HashMap::new(),
             synced_profile: SyncedProfile::default(),
@@ -1849,6 +1855,8 @@ struct State {
     /// lists of them it got.
     sent_posts: HashMap<String, SentPosts>,
     lists_sent: u32,
+    /// The time of the last message in each channel, as the app has it.
+    times_told: HashMap<String, i64>,
     emoji_asked: HashMap<String, i64>,
     /// The version of each picture that did not come, to ask again.
     lost_pictures: HashMap<(Picture, String), i64>,
@@ -1884,6 +1892,8 @@ struct State {
     member_names: HashMap<String, Option<Vec<String>>>,
     /// Why messages were not sent, by channel and the message's id.
     failed: HashMap<String, HashMap<String, String>>,
+    /// The files of messages that are not sent, by the same.
+    unsent_files: HashMap<String, HashMap<String, Vec<String>>>,
     /// How long after sending a message its text can change, in milliseconds.
     edit_limit: Option<i64>,
     /// How many different emoji a message can have, none where the server
@@ -3117,6 +3127,12 @@ impl State {
                         Some((send.pending_post_id.clone(), send.last_error.clone()?))
                     });
                     self.failed.insert(channel_id.clone(), failed.collect());
+                    let with_files = sends.iter().filter(|send| !send.file_ids.is_empty());
+                    let files: HashMap<_, _> = with_files
+                        .map(|send| (send.pending_post_id.clone(), send.file_ids.clone()))
+                        .collect();
+                    self.know_files(files.values().flatten());
+                    self.unsent_files.insert(channel_id.clone(), files);
                     let here = |posts: &Arc<[Post]>| {
                         posts.first().is_some_and(|p| p.channel_id == channel_id)
                     };
@@ -3200,6 +3216,8 @@ impl State {
                     self.uploaded
                         .extend(files.iter().map(|file| (file.id.clone(), file.clone())));
                     drafts = true;
+                    channels.extend(self.posts.keys().cloned());
+                    threads.extend(self.threads.keys().cloned());
                 }
                 ChangeSet::Download { file_id, state } => events.push(CoreEvent::Download {
                     file_id,
@@ -3293,6 +3311,7 @@ impl State {
             threads = self.threads.keys().cloned().collect();
         }
         if home {
+            events.push(self.me());
             events.push(self.home());
         }
         if home || drafts {
@@ -3438,7 +3457,8 @@ impl State {
     /// costs a phone a frame, whatever changed in it.
     fn is_news(&mut self, event: &CoreEvent) -> bool {
         let of = match event {
-            CoreEvent::Home { .. }
+            CoreEvent::Me { .. }
+            | CoreEvent::Home { .. }
             | CoreEvent::Connection { .. }
             | CoreEvent::Drafts { .. }
             | CoreEvent::Activity { .. } => "",
@@ -3721,9 +3741,19 @@ impl State {
         }
     }
 
-    fn home(&mut self) -> CoreEvent {
+    fn me(&mut self) -> CoreEvent {
         let me = self.me.id.clone();
         self.ask_avatar(&me);
+        CoreEvent::Me {
+            me: Box::new(Me {
+                presence: self.presence(&me),
+                ..self.me.clone()
+            }),
+            rights: self.team_rights(),
+        }
+    }
+
+    fn home(&mut self) -> CoreEvent {
         let listed = self.listed_sections();
         let mut direct: Vec<&SidebarChannel> = listed
             .iter()
@@ -3736,16 +3766,12 @@ impl State {
         if self.me.display.group_unreads {
             display::group_unreads(&mut sections);
         }
+        self.keep_times(&mut sections);
         CoreEvent::Home {
-            me: Box::new(Me {
-                presence: self.presence(&self.me.id),
-                ..self.me.clone()
-            }),
             teams: self.teams.clone(),
             team_id: self.team.clone(),
             sections,
             messages,
-            rights: self.team_rights(),
         }
     }
 
@@ -3857,7 +3883,7 @@ impl State {
                 channel: self.channel_row(&channel),
                 root_id,
                 text: draft.message.clone(),
-                files: self.unsent_files(&draft.file_ids),
+                files: self.draft_files(&draft.file_ids),
                 at: draft.update_at,
             });
         }
@@ -3879,7 +3905,7 @@ impl State {
                 channel,
                 root_id: post.root_id.clone(),
                 text: post.message.clone(),
-                files: self.unsent_files(&post.file_ids),
+                files: self.draft_files(&post.file_ids),
                 priority: self.shown_marks(post.metadata.priority.as_ref()),
                 at: post.scheduled_at,
                 problem: not_posted(&post.error_code).map(str::to_owned),
@@ -3888,11 +3914,10 @@ impl State {
         CoreEvent::Scheduled { rows }
     }
 
-    /// The files of a message that is not sent yet. The server is asked for
-    /// those the phone does not know.
-    fn unsent_files(&mut self, ids: &[String]) -> Vec<DraftFile> {
+    /// Asks the server for the files that the phone does not know.
+    fn know_files<'a>(&mut self, ids: impl IntoIterator<Item = &'a String>) {
         let unknown: Vec<String> = ids
-            .iter()
+            .into_iter()
             .filter(|id| !self.uploaded.contains_key(*id))
             .filter(|id| self.files_asked.insert((*id).clone()))
             .cloned()
@@ -3900,6 +3925,11 @@ impl State {
         if !unknown.is_empty() {
             self.sync.send(Request::FileInfos { file_ids: unknown });
         }
+    }
+
+    /// The files of a draft or of what is sent later.
+    fn draft_files(&mut self, ids: &[String]) -> Vec<DraftFile> {
+        self.know_files(ids);
         let files = ids.iter().map(|id| self.uploaded_file(id));
         files
             .map(|file| DraftFile {
@@ -4663,6 +4693,25 @@ impl State {
         }
     }
 
+    /// Leaves the time of the last message in a channel as the app has it, for up
+    /// to a minute. It only sorts the places to forward to, and would otherwise
+    /// send and draw every list again for each message on the server.
+    fn keep_times(&mut self, sections: &mut [ChannelSection]) {
+        for row in sections
+            .iter_mut()
+            .flat_map(|section| &mut section.channels)
+        {
+            if matches!(row.kind, ChannelKind::Direct | ChannelKind::Group) {
+                continue;
+            }
+            let told = self.times_told.entry(row.id.clone()).or_default();
+            if !(0..60_000).contains(&(row.last_post_at - *told)) {
+                *told = row.last_post_at;
+            }
+            row.last_post_at = *told;
+        }
+    }
+
     fn channel_row(&mut self, channel: &SidebarChannel) -> ChannelRow {
         if let Some(user_id) = &channel.dm_user_id {
             self.ask_avatar(user_id);
@@ -4785,7 +4834,10 @@ impl State {
             if self.is_burned(post) {
                 continue;
             }
-            self.ask_avatar(&post.user_id);
+            let gone = post.kind == Post::ROOT_GONE;
+            if !gone {
+                self.ask_avatar(&post.user_id);
+            }
             let (new_replies, reply_mentions) = self
                 .followed
                 .threads
@@ -4807,10 +4859,15 @@ impl State {
                 name: &name,
             };
             let entry = Activity::of(post, &plain).filter(|_| system);
-            let said = system.then(|| system_text(post, &plain)).flatten();
+            let said = match system {
+                true if gone => Some(ROOT_GONE.to_owned()),
+                true => system_text(post, &plain),
+                false => None,
+            };
             // A name can have Markdown in it, which is no link or format here.
             let drawn = match (&entry, &said) {
                 (Some(_), Some(said)) => Some(escape_inline(said)),
+                (None, Some(said)) if gone => Some(said.clone()),
                 (None, Some(_)) => system_text(
                     post,
                     &People {
@@ -4923,11 +4980,12 @@ impl State {
                     && !private
                     && (mine && !auto_reply && (may_delete || unsent)
                         || may_delete_others && can_pin),
-                can_react: can_react && !private,
+                can_react: can_react && !private && !gone,
                 can_react_anew: can_react
                     && !private
+                    && !gone
                     && (reactions.len() as u64) < self.most_reactions,
-                can_pin: can_pin && !private,
+                can_pin: can_pin && !private && !gone,
                 can_remove_preview: own_words && matches!(preview, Some(Preview::Page { .. })),
                 can_flag: !system
                     && !private
@@ -5101,10 +5159,12 @@ impl State {
         if !post.metadata.files.is_empty() {
             return post.metadata.files.clone();
         }
-        post.file_ids
-            .iter()
-            .map(|id| self.uploaded_file(id))
-            .collect()
+        let unsent = || self.unsent_files.get(&post.channel_id)?.get(&post.id);
+        let ids = match post.file_ids.as_slice() {
+            [] => unsent().map_or(&[][..], Vec::as_slice),
+            ids => ids,
+        };
+        ids.iter().map(|id| self.uploaded_file(id)).collect()
     }
 
     /// A file of which only the id is known otherwise.
