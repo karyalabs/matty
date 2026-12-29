@@ -179,12 +179,17 @@ class const _Screens(
 class _ScreensState extends State<_Screens> {
   late final _transitions = Transitions(widget.core);
 
+  /// A route hides what was drawn before it from a screen reader, which would
+  /// be the other side as well.
   @override
-  Widget build(BuildContext context) => ClipRect(
-    child: Navigator(
-      key: widget.navigator,
-      observers: [_transitions],
-      onGenerateRoute: (_) => MaterialPageRoute<void>(builder: (_) => widget.first),
+  Widget build(BuildContext context) => Semantics(
+    container: true,
+    child: ClipRect(
+      child: Navigator(
+        key: widget.navigator,
+        observers: [_transitions],
+        onGenerateRoute: (_) => MaterialPageRoute<void>(builder: (_) => widget.first),
+      ),
     ),
   );
 }
