@@ -203,10 +203,12 @@ jobs:
           image="system-images;android-36;google_apis;x86_64"
           sdkmanager "$image" emulator platform-tools >/dev/null
           echo no | avdmanager create avd --name pictures --package "$image"
-          nohup "$ANDROID_HOME/emulator/emulator" -avd pictures -skin 1080x2160 -dpi-device 420 \
+          nohup "$ANDROID_HOME/emulator/emulator" -avd pictures -skin 1080x2160 \
             -memory 4096 -no-window -no-audio -no-boot-anim -no-snapshot -gpu swiftshader_indirect >"$RUNNER_TEMP/emulator.log" 2>&1 &
           timeout 300 adb wait-for-device shell 'while [ "$(getprop sys.boot_completed)" != 1 ]; do sleep 2; done' ||
             { tail -50 "$RUNNER_TEMP/emulator.log"; exit 1; }
+          # A phone's text size: without this the screen is as roomy as a tablet's.
+          adb shell wm density 420
           echo "$ANDROID_HOME/platform-tools" >>"$GITHUB_PATH"
       - name: Simulator
         if: matrix.app == 'iphone'
