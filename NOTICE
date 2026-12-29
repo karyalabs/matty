@@ -172,3 +172,5 @@ vendor/blood-pdf, compiled into the desktop app (the PDF viewer)
 
   - color profiles from https://github.com/saucecontrol/Compact-ICC-Profiles,
     through hayro-interpret and hayro-jpeg2000, under CC0 1.0.
+  - the glyph numbers of Calibri, from pdf.js
+    (https://github.com/mozilla/pdf.js), by Mozilla, under Apache-2.0.

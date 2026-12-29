@@ -25,7 +25,7 @@ gpui_platform = { version = "=0.3.0", features = ["font-kit"] }
 gpui-icons = "=0.11.0"
 # Shows PDF attachments, see docs/PINS.md. Left out: form
 # scripts and reading text in scans, which the read-only viewer has no use for.
-blood-pdf-gpui = { path = "vendor/blood-pdf/rust/gpui", default-features = false, features = ["jpeg2000", "jbig2", "brotli", "east-asian"] }
+blood-pdf-gpui = { path = "vendor/blood-pdf/rust/gpui", default-features = false, features = ["rust-engine", "jpeg2000", "jbig2", "brotli", "east-asian"] }
 web-time = "1.1"
 fluent-bundle = "0.16"
 unic-langid = "0.9"
