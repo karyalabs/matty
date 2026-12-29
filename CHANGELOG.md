@@ -9,6 +9,10 @@ Fixed, Removed.
 
 ## [Unreleased]
 
+## [1.6.0] - 2026-12-30
+
+A link in a message can no longer add people to a channel, and a link to a reply opens its thread. Matty notices a network that stopped answering much sooner, so messages and files no longer hang on one, and you can copy links as `mattermost://` app links.
+
 ### Added
 
 - **Settings › Messages › Copy links as** can make the links you copy `mattermost://` links, which open in Matty or the Mattermost desktop app instead of the browser. It covers links to messages, threads and channels, and the copies that hold one, such as **Copy as quote**. Web link stays the default. A `mattermost://` address typed in a message is now a link too, as in the Mattermost web app.
@@ -19,6 +23,7 @@ Fixed, Removed.
 - In a browser, a connection that died without a word, as after the laptop slept or moved to another network, is found out within about 7 seconds of the tab being shown again or the browser saying the network changed. New messages could wait for most of a minute.
 - In a browser, what opens a window of its own is no longer offered, since a tab has none and it did nothing: the thread's **Open in new window** button, the same in the message, Threads and sidebar menus, and its shortcuts. A middle click on a channel and Ctrl+Enter in the quick switcher open the channel in split view there.
 - In a browser, the quick switcher's hint for Enter shows the word, where it drew an empty box.
+- In a browser, two tabs of Matty no longer undo each other's settings. A theme, zoom or any other setting changed in one tab shows in the other at once, where the other tab's next save put the old value back. Signing out or in in one tab does the same in the others, where an open tab could bring a signed-out account back.
 - In a browser, signing in to a server that accepts the page but doesn't let it read the session says what the server's admin has to change. It said the server sent something Matty couldn't read. An `http://` address typed on an https page says to use the `https://` one.
 - In a browser, saving a file that takes more than half a minute to arrive no longer fails.
 - In a browser, **Ctrl+V** (**Cmd+V** on a Mac) pastes a screenshot or copied picture into the message as an attachment, where it did nothing. Pasting text no longer makes the browser ask for permission to read the clipboard, or show a Paste button first in Firefox, and a web address pasted over selected words links them as in the desktop app. **Paste as plain text** (Ctrl+Shift+V) and Shift+Insert work there too.
@@ -34,6 +39,7 @@ Fixed, Removed.
 - When your computer leaves a network while another one is up already, such as when you unplug a cable, new messages come again within seconds. It could take a minute.
 - Before Matty has reached the server, a channel no longer says that it starts at the oldest message kept on this device.
 - After you move to another network, a message that was on its way goes again within about 10 seconds, where it could wait for 30.
+- On Windows, the buttons at the top of the image viewer (zoom, Close and the others) take clicks. Only Escape closed the viewer. Thanks to @crea7or.
 
 ## [1.5.0] - 2026-12-27
 
@@ -1626,7 +1632,8 @@ karyalabs organization.
 The beta 3 review fixes (#612). Earlier betas: see the
 [GitHub releases](https://github.com/karyalabs/matty/releases).
 
-[Unreleased]: https://github.com/karyalabs/matty/compare/v1.5.0...HEAD
+[Unreleased]: https://github.com/karyalabs/matty/compare/v1.6.0...HEAD
+[1.6.0]: https://github.com/karyalabs/matty/releases/tag/v1.6.0
 [1.5.0]: https://github.com/karyalabs/matty/releases/tag/v1.5.0
 [1.4.0]: https://github.com/karyalabs/matty/releases/tag/v1.4.0
 [1.3.2]: https://github.com/karyalabs/matty/releases/tag/v1.3.2
