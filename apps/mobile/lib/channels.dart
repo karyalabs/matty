@@ -142,10 +142,10 @@ class _BrowseScreenState extends State<BrowseScreen> with Waits {
                         .archived => 'No archived channels.',
                       },
               ),
-              _ => ListView.separated(
+              _ => ListView.builder(
                 keyboardDismissBehavior: .onDrag,
+                padding: rowsPadding(context),
                 itemCount: rows.length,
-                separatorBuilder: (_, _) => const Divider(),
                 itemBuilder: (context, index) => _OpenChannelTile(
                   rows[index],
                   joining: !failed && _joining == rows[index].channel.id,
@@ -203,7 +203,7 @@ class const _OpenChannelTile(
                           about,
                           maxLines: 2,
                           overflow: .ellipsis,
-                          style: text.bodySmall!.copyWith(color: colors.onSurfaceVariant),
+                          style: text.bodyMedium!.copyWith(color: colors.onSurfaceVariant),
                         ),
                     ],
                   ),
@@ -296,7 +296,7 @@ class _CreateChannelScreenState extends State<CreateChannelScreen> with ForAccou
     ),
     body: ListView(
       keyboardDismissBehavior: .onDrag,
-      padding: const .symmetric(vertical: 16),
+      padding: rowsPadding(context, top: 16),
       children: [
         Padding(
           padding: const .symmetric(horizontal: 16),
@@ -315,22 +315,26 @@ class _CreateChannelScreenState extends State<CreateChannelScreen> with ForAccou
           ),
         ),
         const SizedBox(height: 8),
-        SwitchListTile.adaptive(
+        SwitchRow(
+          'Private channel',
+          about: _private
+              ? 'Only people who are invited can join.'
+              : 'Off, so anyone in the team can join.',
           value: _private,
           // Someone who may make only one kind sees which.
           onChanged: _rights.createPublic && _rights.createPrivate
               ? (value) => setState(() => _private = value)
               : null,
-          title: const Text('Private channel'),
-          subtitle: Text(
-            _private
-                ? 'Only people who are invited can join.'
-                : 'Off, so anyone in the team can join.',
-          ),
         ),
       ],
     ),
   );
+}
+
+/// Closes every screen about [channel], once the user is no longer in it.
+void _close(BuildContext context, ChannelRow channel) {
+  Core.read(context).pane?.leave(channel);
+  Navigator.popUntil(context, (route) => route.isFirst);
 }
 
 /// Leaves a channel, once the user is sure.
@@ -345,7 +349,7 @@ Future<void> leaveChannel(BuildContext context, ChannelRow channel) async {
   );
   if (!sure || !context.mounted) return;
   unawaited(rust.leaveChannel(channelId: channel.id));
-  Navigator.popUntil(context, (route) => route.isFirst);
+  _close(context, channel);
 }
 
 /// Copies the address of a channel.
@@ -381,7 +385,7 @@ class const ChannelDetails(final ChannelRow channel, {super.key}) extends Statel
     );
     if (!sure || !context.mounted) return;
     unawaited(rust.archiveChannel(channelId: channel.id));
-    Navigator.popUntil(context, (route) => route.isFirst);
+    _close(context, channel);
   }
 
   Future<void> _convert(BuildContext context, ChannelRow channel) async {
@@ -426,11 +430,18 @@ class const ChannelDetails(final ChannelRow channel, {super.key}) extends Statel
         ],
       ),
       body: ListView(
-        padding: const .only(top: 16, bottom: 24),
+        padding: rowsPadding(context, top: 16),
         children: [
           if (person != null) PersonHead(person) else _ChannelHead(row, archived: archived),
           if (about != null && about.header.isNotEmpty)
-            Padding(padding: const .fromLTRB(16, 12, 16, 0), child: Blocks(about.headerBlocks)),
+            Copied(
+              'Header',
+              about.header,
+              child: Padding(
+                padding: const .fromLTRB(16, 12, 16, 0),
+                child: Blocks(about.headerBlocks),
+              ),
+            ),
           ActionBoxes([
             if (!archived) ...[
               (
@@ -526,7 +537,7 @@ class const ChannelDetails(final ChannelRow channel, {super.key}) extends Statel
                 MaterialPageRoute<void>(builder: (_) => BookmarksScreen(row.id)),
               ),
             ),
-          const Divider(height: 24),
+          const Divider(),
           _More(
             icon: LucideIcons.calendar,
             title: 'Jump to date',
@@ -575,14 +586,14 @@ class const ChannelDetails(final ChannelRow channel, {super.key}) extends Statel
               title: 'Convert to private channel',
               onTap: () => _convertGroup(context, row),
             ),
-          const Divider(height: 24),
+          const Divider(),
           if (row.kind case .direct || .group)
             SheetAction(
               LucideIcons.x,
               'Close conversation',
               onTap: () {
                 rust.closeConversation(channelId: row.id);
-                Navigator.popUntil(context, (route) => route.isFirst);
+                _close(context, row);
               },
             ),
           if (row.canLeave && !archived)
@@ -633,13 +644,17 @@ class const _ChannelHead(final ChannelRow row, {required final bool archived})
         crossAxisAlignment: .start,
         spacing: 4,
         children: [
-          Text(row.realName, style: text.headlineSmall!.copyWith(fontWeight: .w600)),
+          Text(row.realName, style: text.titleLarge),
           Text(channelKind(row, archived: archived), style: quiet),
           if (row.name != row.realName) Text('You call it ${row.name}', style: quiet),
           if (row.purpose.isNotEmpty)
-            Padding(
-              padding: const .only(top: 4),
-              child: Text(row.purpose, style: text.bodyLarge),
+            Copied(
+              'Purpose',
+              row.purpose,
+              child: Padding(
+                padding: const .only(top: 4),
+                child: Text(row.purpose, style: text.bodyLarge),
+              ),
             ),
         ],
       ),
@@ -666,13 +681,9 @@ class const PersonHead(final PersonRow person, {super.key}) extends StatelessWid
         children: [
           Padding(
             padding: const .only(bottom: 8),
-            child: PresenceAvatar(userId: id, name: name, presence: presence, size: 80),
+            child: PresenceAvatar(userId: id, name: name, presence: presence, size: 96),
           ),
-          Text(
-            name,
-            textAlign: .center,
-            style: text.headlineSmall!.copyWith(fontWeight: .w600),
-          ),
+          Text(name, textAlign: .center, style: text.titleLarge),
           if (PersonTags.has(person))
             Padding(padding: const .symmetric(vertical: 4), child: PersonTags(person)),
           Text(
@@ -718,8 +729,7 @@ class const _More({
     final colors = ColorScheme.of(context);
     final text = TextTheme.of(context);
     return ListTile(
-      // As tall as a setting, which has two lines too.
-      minTileHeight: about == null ? 52 : 72,
+      minTileHeight: about == null ? 52 : 60,
       leading: Icon(icon, size: 20),
       title: Text(title, style: text.bodyLarge),
       subtitle: about == null ? null : Text(about!),
@@ -728,8 +738,8 @@ class const _More({
         spacing: 8,
         children: [
           if (count > 0)
-            Text('$count', style: text.bodySmall!.copyWith(color: colors.onSurfaceVariant)),
-          Icon(LucideIcons.chevronRight, size: 18, color: colors.onSurfaceVariant),
+            Text('$count', style: text.bodyMedium!.copyWith(color: colors.onSurfaceVariant)),
+          Icon(LucideIcons.chevronRight, size: 16, color: colors.onSurfaceVariant),
         ],
       ),
       onTap: onTap,
@@ -818,7 +828,7 @@ class _EditChannelScreenState extends State<EditChannelScreen> with ForAccount {
     ),
     body: ListView(
       keyboardDismissBehavior: .onDrag,
-      padding: const .all(16),
+      padding: pagePadding(context),
       children: [
         LabeledField(label: 'Name', controller: _name, words: true, action: .next),
         const SizedBox(height: 16),
@@ -962,7 +972,7 @@ class _ConvertGroupScreenState extends State<ConvertGroupScreen> with ForAccount
     ),
     body: ListView(
       keyboardDismissBehavior: .onDrag,
-      padding: const .all(16),
+      padding: pagePadding(context),
       children: [
         const Text(
           "Everyone here and the whole history move to a new private channel. It can't be turned "
@@ -1098,6 +1108,7 @@ class _EditBannerScreenState extends State<EditBannerScreen> with ForAccount {
         ),
         body: ListView(
           keyboardDismissBehavior: .onDrag,
+          padding: rowsPadding(context),
           children: [
             Setting(
               title: 'Show a banner',
@@ -1119,7 +1130,7 @@ class _EditBannerScreenState extends State<EditBannerScreen> with ForAccount {
               child: Text('Color', style: TextTheme.of(context).labelLarge),
             ),
             Padding(
-              padding: const .symmetric(horizontal: 12),
+              padding: const .symmetric(horizontal: 8),
               child: Wrap(
                 children: [
                   for (final (name, color) in [
@@ -1343,6 +1354,7 @@ class const PeopleList(
             [] => EmptyNote(filter.isEmpty ? nobody : 'Nobody has that name.'),
             _ => ListView.builder(
               keyboardDismissBehavior: .onDrag,
+              padding: rowsPadding(context),
               itemCount: rows.length,
               itemBuilder: (context, index) => row(rows[index]),
             ),
@@ -1448,7 +1460,7 @@ class const PersonTile(
         trailing: switch (chosen) {
           null when admin => Text(
             'Admin',
-            style: TextTheme.of(context).bodySmall!.copyWith(color: colors.onSurfaceVariant),
+            style: TextTheme.of(context).bodyMedium!.copyWith(color: colors.onSurfaceVariant),
           ),
           null => end,
           true => Icon(LucideIcons.circleCheck, size: 24, color: colors.primary),

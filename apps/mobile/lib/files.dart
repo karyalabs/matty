@@ -25,6 +25,7 @@ import 'src/rust/api/actions.dart' as rust;
 import 'src/rust/api/attachments.dart';
 import 'src/rust/api/burn.dart' show burnsAfter;
 import 'src/rust/api/rows.dart';
+import 'theme.dart';
 
 /// What can go with a message.
 enum const Extra(final String label, final IconData icon) {
@@ -107,6 +108,14 @@ String? addFiles(MattyCore core, String channelId, String rootId, List<NewAttach
     if (taken[index]) core.attach(channelId, rootId, path: files[index].path, name: name);
   }
   return note;
+}
+
+/// Adds a picture that was pasted.
+void addPasted(MattyCore core, String channelId, String rootId, String path) {
+  final note = addFiles(core, channelId, rootId, [
+    (path: path, name: path.split('/').last, size: _bytes(path), named: false),
+  ]);
+  if (note != null) core.failures.add(note);
 }
 
 /// Whether a photo's name is one it was given, not one a phone made up.
@@ -304,7 +313,7 @@ Future<void> _copyPublicLink(BuildContext context, String id) async {
 }
 
 /// `2.4 MB`.
-String _size(int bytes) => switch (bytes) {
+String fileSize(int bytes) => switch (bytes) {
   < 1000 => '$bytes bytes',
   < 1000 * 1000 => '${(bytes / 1000).round()} KB',
   < 1000 * 1000 * 1000 => '${(bytes / (1000 * 1000)).toStringAsFixed(1)} MB',
@@ -340,9 +349,9 @@ class const _Progress(final double value, {final String? label}) extends Statele
 class const AttachedFiles(
   final List<Attachment> files, {
   super.key,
-  required final ValueChanged<Attachment> onRetry,
+  final ValueChanged<Attachment>? onRetry,
   required final ValueChanged<Attachment> onDetach,
-  required final void Function(Attachment file, String name) onRename,
+  final void Function(Attachment file, String name)? onRename,
 }) extends StatelessWidget {
   @override
   Widget build(BuildContext context) => Align(
@@ -350,7 +359,7 @@ class const AttachedFiles(
     heightFactor: 1,
     child: SingleChildScrollView(
       scrollDirection: .horizontal,
-      padding: const .fromLTRB(10, 0, 10, 8),
+      padding: const .fromLTRB(besideButton, 0, besideButton, 8),
       child: Row(
         crossAxisAlignment: .start,
         spacing: 8,
@@ -371,7 +380,7 @@ class const AttachedFiles(
       child: InkWell(
         customBorder: _box,
         onTap: switch (failed) {
-          null when file.path.isEmpty => null,
+          null when file.path.isEmpty || onRename == null => null,
           null => () async {
             final name = await Navigator.push(
               context,
@@ -380,9 +389,9 @@ class const AttachedFiles(
                 builder: (_) => _RenameScreen(file.name),
               ),
             );
-            if (name != null) onRename(file, name);
+            if (name != null) onRename!(file, name);
           },
-          _ => () => onRetry(file),
+          _ => () => onRetry?.call(file),
         },
         child: Ink(
           width: 240,
@@ -395,7 +404,7 @@ class const AttachedFiles(
                   dimension: 40,
                   child: file.isPicture
                       ? ClipRSuperellipse(
-                          borderRadius: const .all(.circular(6)),
+                          borderRadius: const .all(.circular(8)),
                           child: switch (file.image) {
                             null => Image.file(
                               File(file.path),
@@ -454,7 +463,7 @@ class const AttachedFiles(
               IconButton(
                 tooltip: 'Remove ${file.name}',
                 onPressed: () => onDetach(file),
-                icon: Icon(LucideIcons.x, size: 18, color: colors.onSurfaceVariant),
+                icon: Icon(LucideIcons.x, size: 20, color: colors.onSurfaceVariant),
               ),
             ],
           ),
@@ -506,7 +515,7 @@ class _RenameScreenState extends State<_RenameScreen> {
           actions: [BarButton('Save', onPressed: fits ? _save : null)],
         ),
         body: ListView(
-          padding: const .all(16),
+          padding: pagePadding(context),
           children: [
             LabeledField(
               label: 'Name',
@@ -553,7 +562,7 @@ class const AttachedFile(final FileRow file, {super.key}) extends StatelessWidge
                       Text(file.name, maxLines: 2, overflow: .ellipsis, style: text.labelLarge),
                       if (file.size > 0)
                         Text(
-                          _size(file.size),
+                          fileSize(file.size),
                           style: text.bodySmall!.copyWith(color: colors.onSurfaceVariant),
                         ),
                     ],
@@ -674,6 +683,7 @@ class _FileListState extends State<FileList> {
               ? EmptyNote(widget.files.isEmpty ? widget.none : 'No files match.')
               : ListView.builder(
                   keyboardDismissBehavior: .onDrag,
+                  padding: rowsPadding(context),
                   itemCount: shown.length,
                   itemBuilder: (context, index) => _FileTile(
                     shown[index],
@@ -729,7 +739,7 @@ class const _FileTile(
       child: InkWell(
         onTap: onTap,
         child: Padding(
-          padding: const .fromLTRB(16, 12, 4, 12),
+          padding: const .fromLTRB(16, 8, 4, 8),
           child: Row(
             children: [
               ClipRSuperellipse(
@@ -763,7 +773,7 @@ class const _FileTile(
                           TextSpan(
                             text:
                                 '${file.author}$where · ${Moment(file.at).short(context)}'
-                                ' · ${_size(file.size)}',
+                                ' · ${fileSize(file.size)}',
                           ),
                         ],
                       ),
@@ -882,7 +892,7 @@ class const _ImageTile(final ImageTile image, {required final VoidCallback onTap
       child: GestureDetector(
         onTap: onTap,
         child: ClipRSuperellipse(
-          borderRadius: const .all(.circular(12)),
+          borderRadius: const .all(.circular(10)),
           child: ColoredBox(
             color: colors.surfaceContainer,
             child: bytes == null
@@ -919,8 +929,7 @@ Future<void> openImages(
   List<ImageTile> images, {
   int first = 0,
   List<String> by = const [],
-}) => Navigator.push(
-  context,
+}) => Navigator.of(context, rootNavigator: true).push(
   PageRouteBuilder<void>(
     // What is under it shows while the picture is pulled away.
     opaque: false,
@@ -1042,17 +1051,26 @@ class _ImageScreenState extends State<ImageScreen> {
                 onPressed: () => launchUrl(.parse(image.fileId), mode: .externalApplication),
                 icon: const Icon(LucideIcons.externalLink),
               )
-            else if (core.sharesFiles)
-              Builder(
-                builder: (context) => IconButton(
-                  tooltip: 'Share or save',
+            else ...[
+              if (core.linksFiles)
+                IconButton(
+                  tooltip: 'Copy public link',
                   color: Colors.white,
-                  onPressed: () => _share(context, image.fileId, image.name),
-                  icon: core.downloads[image.fileId] is Transfer_Moving
-                      ? const _Progress(0, label: 'Downloading')
-                      : const Icon(LucideIcons.share),
+                  onPressed: () => _copyPublicLink(context, image.fileId),
+                  icon: const Icon(LucideIcons.link),
                 ),
-              ),
+              if (core.sharesFiles)
+                Builder(
+                  builder: (context) => IconButton(
+                    tooltip: 'Share or save',
+                    color: Colors.white,
+                    onPressed: () => _share(context, image.fileId, image.name),
+                    icon: core.downloads[image.fileId] is Transfer_Moving
+                        ? const _Progress(0, label: 'Downloading')
+                        : const Icon(LucideIcons.share),
+                  ),
+                ),
+            ],
           ],
         ),
         body: GestureDetector(

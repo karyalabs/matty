@@ -70,9 +70,9 @@ class const Message(
       Text(time, style: quiet),
       if (post.burn != null && post.burn is! Burn_Concealed) BurnMark(post),
       if (post.saved)
-        Icon(LucideIcons.bookmark, size: 14, color: colors.primary, semanticLabel: 'Saved'),
+        Icon(LucideIcons.bookmark, size: 16, color: colors.primary, semanticLabel: 'Saved'),
       if (post.pinned)
-        Icon(LucideIcons.pin, size: 14, color: colors.onSurfaceVariant, semanticLabel: 'Pinned'),
+        Icon(LucideIcons.pin, size: 16, color: colors.onSurfaceVariant, semanticLabel: 'Pinned'),
     ];
     final sent = !post.sending && post.failed == null && !post.private;
     void menu() =>
@@ -94,9 +94,14 @@ class const Message(
             children: [
               if (post.system)
                 // Nobody wrote it, so nobody's picture is next to it.
-                Padding(
-                  padding: const .symmetric(horizontal: 9, vertical: 2),
-                  child: Icon(LucideIcons.info, size: 18, color: colors.onSurfaceVariant),
+                SizedBox(
+                  width: 40,
+                  child: LineIcon(
+                    LucideIcons.info,
+                    size: 20,
+                    style: text.bodyLarge!,
+                    color: colors.onSurfaceVariant,
+                  ),
                 )
               else if (showsAuthor)
                 _author(
@@ -104,7 +109,7 @@ class const Message(
                   Avatar(userId: post.userId, name: post.author, webhook: post.webhook),
                 )
               else
-                const SizedBox(width: 36),
+                const SizedBox(width: 40),
               Expanded(
                 child: Column(
                   crossAxisAlignment: .start,
@@ -184,7 +189,7 @@ class const Message(
                         Row(
                           spacing: 8,
                           children: [
-                            Icon(LucideIcons.sparkles, size: 14, color: colors.onSurfaceVariant),
+                            Icon(LucideIcons.sparkles, size: 16, color: colors.onSurfaceVariant),
                             Expanded(
                               child: Text(
                                 by.isEmpty ? 'AI-generated' : 'AI-generated, posted by @$by',
@@ -195,6 +200,7 @@ class const Message(
                         ),
                       DefaultTextStyle.merge(
                         style: onlyEmoji(post.blocks)
+                            // Off the scale: emoji alone are a message's picture.
                             ? text.bodyLarge!.copyWith(fontSize: 36, height: 1.25)
                             : text.bodyLarge!.copyWith(
                                 color: post.system ? colors.onSurfaceVariant : null,
@@ -221,7 +227,7 @@ class const Message(
                           padding: const .only(top: 4),
                           child: OutlinedButton.icon(
                             onPressed: () => followLink(context, url, disguise: null),
-                            icon: const Icon(LucideIcons.video, size: 18),
+                            icon: const Icon(LucideIcons.video, size: 20),
                             label: Text('Join $service meeting'),
                           ),
                         ),
@@ -350,7 +356,7 @@ class const _Replies(final PostRow post, {required final VoidCallback onTap})
           customBorder: shape,
           onTap: onTap,
           child: Container(
-            constraints: const BoxConstraints(minHeight: 40),
+            constraints: const BoxConstraints(minHeight: 44),
             padding: const .symmetric(horizontal: 12, vertical: 8),
             decoration: ShapeDecoration(
               shape: shape.copyWith(side: BorderSide(color: colors.outlineVariant)),
@@ -404,6 +410,7 @@ class const _Faces(final List<Replier> people, {required final int more}) extend
           child: Text(
             '+${more > 99 ? 99 : more}',
             textScaler: .noScaling,
+            // Off the scale: it has to fit in a picture 24 wide.
             style: TextStyle(fontSize: 10, fontWeight: .w600, color: colors.onSurfaceVariant),
           ),
         ),
@@ -610,21 +617,25 @@ class const Blocks(final List<RichBlock> blocks, {super.key}) extends StatelessW
           child: SpanText(spans),
         ),
       ),
-      RichBlock_Code(:final code, :final language) => GestureDetector(
-        onTap: () => Navigator.push(
-          context,
-          MaterialPageRoute<void>(builder: (_) => WholeCode(code, language: language)),
-        ),
-        child: Container(
-          width: .infinity,
-          decoration: ShapeDecoration(
-            color: colors.surfaceContainer,
-            shape: const RoundedSuperellipseBorder(borderRadius: .all(.circular(10))),
+      RichBlock_Code(:final code, :final language) => Copied(
+        'Code',
+        code,
+        child: GestureDetector(
+          onTap: () => Navigator.push(
+            context,
+            MaterialPageRoute<void>(builder: (_) => WholeCode(code, language: language)),
           ),
-          child: SingleChildScrollView(
-            scrollDirection: .horizontal,
-            padding: const .all(12),
-            child: CodeText(code, language: language),
+          child: Container(
+            width: .infinity,
+            decoration: ShapeDecoration(
+              color: colors.surfaceContainer,
+              shape: const RoundedSuperellipseBorder(borderRadius: .all(.circular(10))),
+            ),
+            child: SingleChildScrollView(
+              scrollDirection: .horizontal,
+              padding: const .all(12),
+              child: CodeText(code, language: language),
+            ),
           ),
         ),
       ),
@@ -652,7 +663,7 @@ class const Blocks(final List<RichBlock> blocks, {super.key}) extends StatelessW
           ],
         ),
       ),
-      RichBlock_Table(:final rows) => SingleChildScrollView(
+      RichBlock_Table(:final rows, :final sides) => SingleChildScrollView(
         scrollDirection: .horizontal,
         child: Table(
           // Long words in a cell break instead of taking the table away.
@@ -662,12 +673,18 @@ class const Blocks(final List<RichBlock> blocks, {super.key}) extends StatelessW
             for (final (index, row) in rows.indexed)
               TableRow(
                 children: [
-                  for (final cell in row)
+                  for (final (column, cell) in row.indexed)
                     Padding(
                       padding: const .symmetric(horizontal: 12, vertical: 8),
-                      child: Text(
-                        cell,
-                        style: TextStyle(fontSize: 15, fontWeight: index == 0 ? .w600 : null),
+                      child: DefaultTextStyle.merge(
+                        style: TextTheme.of(context).bodyMedium!
+                            .copyWith(fontWeight: index == 0 ? .w600 : null),
+                        textAlign: switch (sides.elementAtOrNull(column)) {
+                          .center => .center,
+                          .end => .end,
+                          _ => .start,
+                        },
+                        child: SpanText(cell),
                       ),
                     ),
                 ],
@@ -816,7 +833,7 @@ class const _Box(final IconData icon, final String label) extends StatelessWidge
       alignment: .middle,
       child: Icon(
         icon,
-        size: 17,
+        size: 16,
         color: ColorScheme.of(context).onSurfaceVariant,
         semanticLabel: label,
       ),
@@ -920,6 +937,7 @@ class _SpanTextState extends State<SpanText> {
                   },
                 ),
                 style: (span.code ? mono : const TextStyle()).copyWith(
+                  // Off the scale: letters of one width look larger than the others.
                   fontSize: span.code ? 14 : null,
                   fontWeight: span.bold ? .w700 : (span.mention ? .w600 : null),
                   fontStyle: span.italic ? .italic : null,

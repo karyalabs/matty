@@ -1,6 +1,5 @@
 import 'dart:async';
 
-import 'package:flutter/services.dart';
 import 'package:lucide_icons_flutter/lucide_icons.dart';
 import 'package:material_ui/material_ui.dart';
 
@@ -13,6 +12,7 @@ import 'parts.dart';
 import 'priority.dart';
 import 'src/rust/api/actions.dart' as rust;
 import 'src/rust/api/rows.dart';
+import 'theme.dart';
 
 /// Asks when a new message is sent, and whether again in the weeks after. Gives
 /// each time.
@@ -84,7 +84,7 @@ class _SendTimesSheetState extends State<_SendTimesSheet> {
             Text(_name(_weeks), style: text.bodyMedium!.copyWith(color: colors.onSurfaceVariant)),
           ],
         ),
-        trailing: Icon(LucideIcons.chevronRight, size: 18, color: colors.onSurfaceVariant),
+        trailing: Icon(LucideIcons.chevronRight, size: 16, color: colors.onSurfaceVariant),
         onTap: _repeat,
       ),
     ]);
@@ -161,7 +161,7 @@ class const ScheduledLine(final List<ScheduledRow> rows, {super.key, required fi
                       .copyWith(color: failed > 0 ? colors.error : colors.onSurfaceVariant),
                 ),
               ),
-              Icon(LucideIcons.chevronRight, size: 18, color: colors.onSurfaceVariant),
+              Icon(LucideIcons.chevronRight, size: 16, color: colors.onSurfaceVariant),
             ],
           ),
         ),
@@ -182,6 +182,7 @@ class const ScheduledList({super.key}) extends StatelessWidget {
     }
     final colors = ColorScheme.of(context);
     return ListView.separated(
+      padding: rowsPadding(context),
       itemCount: rows.length,
       separatorBuilder: (_, _) => const Divider(),
       itemBuilder: (context, index) {
@@ -279,14 +280,7 @@ Future<void> _showActions(BuildContext context, ScheduledRow row) {
           () => openConversation(screen, channel, rootId: row.rootId),
         ),
       ],
-      (
-        LucideIcons.copy,
-        'Copy text',
-        () {
-          Clipboard.setData(ClipboardData(text: row.text));
-          ScaffoldMessenger.of(screen).showSnackBar(const SnackBar(content: Text('Text copied')));
-        },
-      ),
+      copyAction(screen, 'Text', row.text),
     ],
     last: (
       'Delete',
@@ -377,6 +371,7 @@ class _EditScheduledScreenState extends State<EditScheduledScreen> with ForAccou
           ),
           body: ListView(
             keyboardDismissBehavior: .onDrag,
+            padding: rowsPadding(context),
             children: [
               Padding(
                 padding: const .fromLTRB(16, 16, 16, 8),
@@ -388,7 +383,7 @@ class _EditScheduledScreenState extends State<EditScheduledScreen> with ForAccou
                   textCapitalization: .sentences,
                   decoration: const InputDecoration(
                     hintText: 'Message',
-                    contentPadding: .symmetric(horizontal: 12, vertical: 11),
+                    contentPadding: .symmetric(horizontal: 12, vertical: fieldInset),
                     border: OutlineInputBorder(
                       borderRadius: .all(.circular(10)),
                       borderSide: .none,

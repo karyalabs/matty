@@ -88,6 +88,9 @@ abstract class RustLibApiImplPlatform extends BaseApiImpl<RustLibWire> {
   AuthorizedApp dco_decode_authorized_app(dynamic raw);
 
   @protected
+  AutoReply dco_decode_auto_reply(dynamic raw);
+
+  @protected
   BannerSettings dco_decode_banner_settings(dynamic raw);
 
   @protected
@@ -110,6 +113,9 @@ abstract class RustLibApiImplPlatform extends BaseApiImpl<RustLibWire> {
 
   @protected
   AdminNote dco_decode_box_autoadd_admin_note(dynamic raw);
+
+  @protected
+  AutoReply dco_decode_box_autoadd_auto_reply(dynamic raw);
 
   @protected
   BannerSettings dco_decode_box_autoadd_banner_settings(dynamic raw);
@@ -331,6 +337,9 @@ abstract class RustLibApiImplPlatform extends BaseApiImpl<RustLibWire> {
   ColorTag dco_decode_color_tag(dynamic raw);
 
   @protected
+  ColumnSide dco_decode_column_side(dynamic raw);
+
+  @protected
   CommandRow dco_decode_command_row(dynamic raw);
 
   @protected
@@ -514,6 +523,9 @@ abstract class RustLibApiImplPlatform extends BaseApiImpl<RustLibWire> {
   List<ColorTag> dco_decode_list_color_tag(dynamic raw);
 
   @protected
+  List<ColumnSide> dco_decode_list_column_side(dynamic raw);
+
+  @protected
   List<CommandRow> dco_decode_list_command_row(dynamic raw);
 
   @protected
@@ -571,7 +583,10 @@ abstract class RustLibApiImplPlatform extends BaseApiImpl<RustLibWire> {
   List<JoinableTeam> dco_decode_list_joinable_team(dynamic raw);
 
   @protected
-  List<List<String>> dco_decode_list_list_String(dynamic raw);
+  List<List<List<Span>>> dco_decode_list_list_list_span(dynamic raw);
+
+  @protected
+  List<List<Span>> dco_decode_list_list_span(dynamic raw);
 
   @protected
   List<NewFile> dco_decode_list_new_file(dynamic raw);
@@ -706,6 +721,9 @@ abstract class RustLibApiImplPlatform extends BaseApiImpl<RustLibWire> {
 
   @protected
   AdminNote? dco_decode_opt_box_autoadd_admin_note(dynamic raw);
+
+  @protected
+  AutoReply? dco_decode_opt_box_autoadd_auto_reply(dynamic raw);
 
   @protected
   BannerSettings? dco_decode_opt_box_autoadd_banner_settings(dynamic raw);
@@ -984,6 +1002,9 @@ abstract class RustLibApiImplPlatform extends BaseApiImpl<RustLibWire> {
   WrittenPicture dco_decode_written_picture(dynamic raw);
 
   @protected
+  ZoneChoice dco_decode_zone_choice(dynamic raw);
+
+  @protected
   AnyhowException sse_decode_AnyhowException(SseDeserializer deserializer);
 
   @protected
@@ -1038,6 +1059,9 @@ abstract class RustLibApiImplPlatform extends BaseApiImpl<RustLibWire> {
   AuthorizedApp sse_decode_authorized_app(SseDeserializer deserializer);
 
   @protected
+  AutoReply sse_decode_auto_reply(SseDeserializer deserializer);
+
+  @protected
   BannerSettings sse_decode_banner_settings(SseDeserializer deserializer);
 
   @protected
@@ -1062,6 +1086,9 @@ abstract class RustLibApiImplPlatform extends BaseApiImpl<RustLibWire> {
 
   @protected
   AdminNote sse_decode_box_autoadd_admin_note(SseDeserializer deserializer);
+
+  @protected
+  AutoReply sse_decode_box_autoadd_auto_reply(SseDeserializer deserializer);
 
   @protected
   BannerSettings sse_decode_box_autoadd_banner_settings(
@@ -1303,6 +1330,9 @@ abstract class RustLibApiImplPlatform extends BaseApiImpl<RustLibWire> {
   ColorTag sse_decode_color_tag(SseDeserializer deserializer);
 
   @protected
+  ColumnSide sse_decode_column_side(SseDeserializer deserializer);
+
+  @protected
   CommandRow sse_decode_command_row(SseDeserializer deserializer);
 
   @protected
@@ -1492,6 +1522,9 @@ abstract class RustLibApiImplPlatform extends BaseApiImpl<RustLibWire> {
   List<ColorTag> sse_decode_list_color_tag(SseDeserializer deserializer);
 
   @protected
+  List<ColumnSide> sse_decode_list_column_side(SseDeserializer deserializer);
+
+  @protected
   List<CommandRow> sse_decode_list_command_row(SseDeserializer deserializer);
 
   @protected
@@ -1557,7 +1590,12 @@ abstract class RustLibApiImplPlatform extends BaseApiImpl<RustLibWire> {
   );
 
   @protected
-  List<List<String>> sse_decode_list_list_String(SseDeserializer deserializer);
+  List<List<List<Span>>> sse_decode_list_list_list_span(
+    SseDeserializer deserializer,
+  );
+
+  @protected
+  List<List<Span>> sse_decode_list_list_span(SseDeserializer deserializer);
 
   @protected
   List<NewFile> sse_decode_list_new_file(SseDeserializer deserializer);
@@ -1706,6 +1744,11 @@ abstract class RustLibApiImplPlatform extends BaseApiImpl<RustLibWire> {
 
   @protected
   AdminNote? sse_decode_opt_box_autoadd_admin_note(
+    SseDeserializer deserializer,
+  );
+
+  @protected
+  AutoReply? sse_decode_opt_box_autoadd_auto_reply(
     SseDeserializer deserializer,
   );
 
@@ -2020,6 +2063,9 @@ abstract class RustLibApiImplPlatform extends BaseApiImpl<RustLibWire> {
   WrittenPicture sse_decode_written_picture(SseDeserializer deserializer);
 
   @protected
+  ZoneChoice sse_decode_zone_choice(SseDeserializer deserializer);
+
+  @protected
   void sse_encode_AnyhowException(
     AnyhowException self,
     SseSerializer serializer,
@@ -2083,6 +2129,9 @@ abstract class RustLibApiImplPlatform extends BaseApiImpl<RustLibWire> {
   void sse_encode_authorized_app(AuthorizedApp self, SseSerializer serializer);
 
   @protected
+  void sse_encode_auto_reply(AutoReply self, SseSerializer serializer);
+
+  @protected
   void sse_encode_banner_settings(
     BannerSettings self,
     SseSerializer serializer,
@@ -2118,6 +2167,12 @@ abstract class RustLibApiImplPlatform extends BaseApiImpl<RustLibWire> {
   @protected
   void sse_encode_box_autoadd_admin_note(
     AdminNote self,
+    SseSerializer serializer,
+  );
+
+  @protected
+  void sse_encode_box_autoadd_auto_reply(
+    AutoReply self,
     SseSerializer serializer,
   );
 
@@ -2440,6 +2495,9 @@ abstract class RustLibApiImplPlatform extends BaseApiImpl<RustLibWire> {
   void sse_encode_color_tag(ColorTag self, SseSerializer serializer);
 
   @protected
+  void sse_encode_column_side(ColumnSide self, SseSerializer serializer);
+
+  @protected
   void sse_encode_command_row(CommandRow self, SseSerializer serializer);
 
   @protected
@@ -2662,6 +2720,12 @@ abstract class RustLibApiImplPlatform extends BaseApiImpl<RustLibWire> {
   void sse_encode_list_color_tag(List<ColorTag> self, SseSerializer serializer);
 
   @protected
+  void sse_encode_list_column_side(
+    List<ColumnSide> self,
+    SseSerializer serializer,
+  );
+
+  @protected
   void sse_encode_list_command_row(
     List<CommandRow> self,
     SseSerializer serializer,
@@ -2758,8 +2822,14 @@ abstract class RustLibApiImplPlatform extends BaseApiImpl<RustLibWire> {
   );
 
   @protected
-  void sse_encode_list_list_String(
-    List<List<String>> self,
+  void sse_encode_list_list_list_span(
+    List<List<List<Span>>> self,
+    SseSerializer serializer,
+  );
+
+  @protected
+  void sse_encode_list_list_span(
+    List<List<Span>> self,
     SseSerializer serializer,
   );
 
@@ -2949,6 +3019,12 @@ abstract class RustLibApiImplPlatform extends BaseApiImpl<RustLibWire> {
   @protected
   void sse_encode_opt_box_autoadd_admin_note(
     AdminNote? self,
+    SseSerializer serializer,
+  );
+
+  @protected
+  void sse_encode_opt_box_autoadd_auto_reply(
+    AutoReply? self,
     SseSerializer serializer,
   );
 
@@ -3341,6 +3417,9 @@ abstract class RustLibApiImplPlatform extends BaseApiImpl<RustLibWire> {
     WrittenPicture self,
     SseSerializer serializer,
   );
+
+  @protected
+  void sse_encode_zone_choice(ZoneChoice self, SseSerializer serializer);
 }
 
 // Section: wire_class

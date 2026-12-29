@@ -1,6 +1,7 @@
 import 'dart:async';
 import 'dart:math';
 
+import 'package:flutter/foundation.dart' show listEquals;
 import 'package:flutter/rendering.dart'
     show
         CustomSemanticsAction,
@@ -26,6 +27,7 @@ import 'later.dart';
 import 'links.dart';
 import 'message.dart';
 import 'parts.dart';
+import 'pasting.dart';
 import 'priority.dart';
 import 'replies.dart';
 import 'src/rust/api/actions.dart' as rust;
@@ -34,6 +36,7 @@ import 'src/rust/api/commands.dart' show isCommand;
 import 'src/rust/api/rows.dart';
 import 'src/rust/api/suggestions.dart' show Correction, Question, askBeforeSending;
 import 'suggestions.dart';
+import 'theme.dart';
 import 'transitions.dart';
 import 'writing.dart';
 
@@ -59,6 +62,13 @@ Future<void> openConversation(
 }) async {
   final core = Core.read(context);
   if (core.opening) return;
+  // From the lists on a tablet it opens beside them.
+  final beside = core.pane?.navigator == Navigator.of(context) ? null : core.pane;
+  final place = (channel: channel.id, root: rootId);
+  if (beside != null && showing.isEmpty && beside.has(place)) {
+    _closeOver(context, replace);
+    return beside.back();
+  }
   core.opening = true;
   // Reading a channel can move the row that was tapped to another section, so
   // what goes on is up to the screen, not the row.
@@ -172,11 +182,28 @@ Future<void> openConversation(
   if (!goesOn() || !(await ready?.call() ?? true) || !goesOn() || !context.mounted) {
     return _close(core, channel, rootId);
   }
-  final route = BuiltFirstRoute(
-    builder: (_) =>
-        Conversation(channel: channel, rootId: rootId, showing: showing, replying: replying),
+  Conversation builder(BuildContext _) => Conversation(
+    channel: channel,
+    rootId: rootId,
+    showing: showing,
+    replying: replying,
+    beside: beside != null,
   );
+  if (beside?.navigator != null) {
+    _closeOver(context, replace);
+    return beside!.show(place, builder);
+  }
+  final route = BuiltFirstRoute(builder: builder);
   unawaited(replace ? Navigator.pushReplacement(context, route) : Navigator.push(context, route));
+}
+
+/// Closes what covers the side where a conversation is about to show, and with
+/// [replace] the screen it was picked on.
+void _closeOver(BuildContext context, bool replace) {
+  final own = Navigator.of(context);
+  final root = Navigator.of(context, rootNavigator: true);
+  if (replace && own != root) own.pop();
+  root.popUntil((route) => route.isFirst);
 }
 
 /// Only a thread's first message is on the phone, and there is more to come.
@@ -223,6 +250,9 @@ class const Conversation({
 
   /// It opens ready to write in.
   final bool replying = false,
+
+  /// It is next to the list it was opened from, with no way back to show.
+  final bool beside = false,
 }) extends StatefulWidget {
   @override
   State<Conversation> createState() => _ConversationState();
@@ -292,6 +322,9 @@ class _ConversationState extends State<Conversation> with ForAccount {
 
   /// The message whose text is being changed, as it was before.
   PostRow? _editing;
+
+  /// What goes with it, less what the user has taken off.
+  List<Attachment> _keeps = const [];
 
   /// The new text is on its way to the server.
   bool _saving = false;
@@ -441,7 +474,10 @@ class _ConversationState extends State<Conversation> with ForAccount {
     _placeScheduled(posts);
     if (_editing case final old?) {
       final now = posts.where((post) => post.id == old.id).firstOrNull;
-      if (now == null || _saving && now.source != old.source) _stopEditing();
+      if (now == null ||
+          _saving && (now.source != old.source || !listEquals(_files(now), _files(old)))) {
+        _stopEditing();
+      }
     }
   }
 
@@ -493,6 +529,24 @@ class _ConversationState extends State<Conversation> with ForAccount {
     );
   }
 
+  /// The ids of the files that go with [post].
+  static List<String> _files(PostRow post) => [
+    for (final image in post.images) image.fileId,
+    for (final file in post.files) file.id,
+  ];
+
+  void _edit(PostRow post) => setState(() {
+    _stopEditing();
+    _editing = post;
+    _keeps = [
+      for (final image in post.images)
+        Attachment(id: image.fileId, path: '', name: image.name, image: image)
+          ..state = .done(result: image.fileId),
+      for (final file in post.files)
+        Attachment(id: file.id, path: '', name: file.name)..state = .done(result: file.id),
+    ];
+  });
+
   /// Another box takes the place of the one there is.
   void _stopEditing() {
     _suggestions.close();
@@ -504,11 +558,18 @@ class _ConversationState extends State<Conversation> with ForAccount {
   bool _saveEdit(String text) {
     if (!mayGo('Edit it again.')) return false;
     final post = _editing!;
-    if (text.trim() == post.source.trim()) {
+    final kept = {for (final file in _keeps) file.id};
+    final removed = [..._files(post).where((id) => !kept.contains(id))];
+    if (text.trim() == post.source.trim() && removed.isEmpty) {
       setState(_stopEditing);
       return false;
     }
-    final sent = rust.editMessage(account: account, postId: post.id, message: text);
+    final sent = rust.editMessage(
+      account: account,
+      postId: post.id,
+      message: text,
+      removed: removed,
+    );
     if (sent) setState(() => _saving = true);
     return false;
   }
@@ -876,11 +937,12 @@ class _ConversationState extends State<Conversation> with ForAccount {
     final typing = core.typingIn(channel.id, widget.rootId);
     final posts = _posts ?? const <PostRow>[];
     final deleted = _isThread && _shown && posts.isEmpty;
-    final writes = !archived && (about?.canPost ?? true) && !deleted;
+    final writes =
+        !archived && !(about?.deactivated ?? false) && (about?.canPost ?? true) && !deleted;
     final center = _center == null ? -1 : posts.indexWhere((post) => post.id == _center);
     return Screen(
       appBar: AppBar(
-        titleSpacing: 0,
+        titleSpacing: widget.beside ? null : 0,
         // The name opens the details too, as in other chat apps.
         title: GestureDetector(
           behavior: .opaque,
@@ -1023,7 +1085,7 @@ class _ConversationState extends State<Conversation> with ForAccount {
                               child: Container(
                                 width: .infinity,
                                 color: ColorScheme.of(context).surface,
-                                padding: const .fromLTRB(16, 0, 16, 2),
+                                padding: const .fromLTRB(16, 0, 16, 4),
                                 child: Text(
                                   typing,
                                   maxLines: 1,
@@ -1061,6 +1123,8 @@ class _ConversationState extends State<Conversation> with ForAccount {
           ),
           if (archived)
             ArchivedNote(channel)
+          else if (about?.deactivated ?? false)
+            const DeactivatedNote()
           else if (!(about?.canPost ?? true))
             const ReadOnlyNote()
           else if (writes)
@@ -1074,6 +1138,9 @@ class _ConversationState extends State<Conversation> with ForAccount {
                 onChanged: _suggestions.typed,
                 onSend: _saveEdit,
                 onCancelEdit: () => setState(_stopEditing),
+                files: _keeps,
+                onDetach: (file) =>
+                    setState(() => _keeps = [..._keeps.where((kept) => kept != file)]),
                 busy: _saving,
               )
             else
@@ -1109,6 +1176,9 @@ class _ConversationState extends State<Conversation> with ForAccount {
                     );
                   }
                 },
+                onPicture: (core.me?.takesFiles ?? true)
+                    ? (path) => addPasted(core, channel.id, widget.rootId, path)
+                    : null,
                 onRetry: (file) => core.upload(channel.id, file),
                 onDetach: (file) => core.detach(channel.id, widget.rootId, file),
                 onRename: (file, name) => core.rename(channel.id, widget.rootId, file, name),
@@ -1257,10 +1327,7 @@ class _ConversationState extends State<Conversation> with ForAccount {
       showsAuthor: showsAuthor,
       onOpenThread: _isThread ? null : open,
       onReply: _isThread ? null : () => open(replying: true),
-      onEdit: () => setState(() {
-        _stopEditing();
-        _editing = post;
-      }),
+      onEdit: () => _edit(post),
       onDelete: () => _delete(post),
     );
     final row = _Tall(
@@ -1334,14 +1401,14 @@ class const ConversationStart(final ChannelRow channel, {super.key}) extends Sta
         spacing: 8,
         children: [
           if (userId != null)
-            PresenceAvatar(userId: userId, name: name, presence: channel.presence, size: 64)
+            PresenceAvatar(userId: userId, name: name, presence: channel.presence, size: 56)
           else
             Container(
               width: 56,
               height: 56,
               decoration: BoxDecoration(
                 color: colors.surfaceContainer,
-                borderRadius: .circular(12),
+                borderRadius: .circular(10),
               ),
               child: Icon(
                 switch (kind) {
@@ -1349,11 +1416,11 @@ class const ConversationStart(final ChannelRow channel, {super.key}) extends Sta
                   .group => LucideIcons.users,
                   _ => LucideIcons.hash,
                 },
-                size: 26,
+                size: 24,
                 color: colors.onSurfaceVariant,
               ),
             ),
-          Text(name, style: text.headlineSmall!.copyWith(fontWeight: .w600)),
+          Text(name, style: text.titleLarge),
           Text(switch (kind) {
             .direct when channel.isMe =>
               'This is your own space. Keep notes, links and files here. Only you see them.',
@@ -1368,7 +1435,7 @@ class const ConversationStart(final ChannelRow channel, {super.key}) extends Sta
           if ((kind == .public || kind == .private) && (about?.canAdd ?? false))
             OutlinedButton.icon(
               onPressed: () => openAddPeople(context, channel),
-              icon: const Icon(LucideIcons.userPlus, size: 18),
+              icon: const Icon(LucideIcons.userPlus, size: 20),
               label: const Text('Add people'),
             ),
         ],
@@ -1406,6 +1473,17 @@ class const ReadOnlyNote({super.key}) extends StatelessWidget {
   Widget build(BuildContext context) => const _NoWriting([
     EmptyNote(
       'This channel is read-only. Only members with permission can post here.',
+      padding: .all(16),
+    ),
+  ]);
+}
+
+/// In place of the box to write in, with someone who left the server.
+class const DeactivatedNote({super.key}) extends StatelessWidget {
+  @override
+  Widget build(BuildContext context) => const _NoWriting([
+    EmptyNote(
+      "This person's account is deactivated. New messages can't be sent.",
       padding: .all(16),
     ),
   ]);
@@ -1482,6 +1560,9 @@ class const Composer({
   final ValueChanged<Attachment>? onDetach,
   final void Function(Attachment file, String name)? onRename,
 
+  /// Takes a picture that was pasted, by where it is on the phone.
+  final ValueChanged<String>? onPicture,
+
   /// Set while it changes a message that was sent already.
   final VoidCallback? onCancelEdit,
 
@@ -1522,7 +1603,7 @@ class const _SendButton({
                     child: CircularProgressIndicator.adaptive(semanticsLabel: 'Sending'),
                   )
                 : CircleAvatar(
-                    radius: 17,
+                    radius: 16,
                     backgroundColor: onSend == null ? colors.surfaceContainer : colors.primary,
                     foregroundColor: onSend == null ? colors.onSurfaceVariant : colors.onPrimary,
                     child: Icon(saves ? LucideIcons.check : LucideIcons.arrowUp, size: 20),
@@ -1545,7 +1626,7 @@ class const LengthCounter({super.key, required final int length, required final 
     return Align(
       alignment: .centerRight,
       child: Padding(
-        padding: const .only(right: 10, bottom: 4),
+        padding: const .fromLTRB(16, 0, 16, 4),
         child: Semantics(
           liveRegion: over,
           child: Text(
@@ -1576,6 +1657,9 @@ class _ComposerState extends State<Composer> {
   /// The formats show in place of the other tools.
   bool _formatting = false;
 
+  /// The user has copied a picture.
+  bool _copied = false;
+
   /// The draft that was put in the box, and what was last to become the draft
   /// while that has not happened yet.
   late String _loaded;
@@ -1589,8 +1673,19 @@ class _ComposerState extends State<Composer> {
   void initState() {
     super.initState();
     _loaded = widget.draft ?? '';
-    _app = AppLifecycleListener(onHide: _leave);
+    _app = AppLifecycleListener(onHide: _leave, onResume: _lookForPicture);
     _leaving = Core.read(context).leaving.stream.listen((_) => _leave());
+  }
+
+  Future<void> _lookForPicture() async {
+    if (!_inside || widget.onPicture == null) return;
+    final copied = await hasCopiedPicture();
+    if (mounted) setState(() => _copied = copied);
+  }
+
+  Future<void> _paste(Future<String?> picture) async {
+    final path = await picture;
+    if (path != null && mounted) widget.onPicture?.call(path);
   }
 
   bool get _untouched => _left == null && _text.text == _loaded;
@@ -1632,6 +1727,10 @@ class _ComposerState extends State<Composer> {
 
   void _send() {
     if (widget.onSend(_text.text)) _text.clear();
+  }
+
+  void _sendIfReady() {
+    if (!widget.busy && _ready(_text.text)) _send();
   }
 
   void write(String text) => _text.value = TextEditingValue(
@@ -1686,20 +1785,15 @@ class _ComposerState extends State<Composer> {
     child: SafeArea(
       top: false,
       child: Padding(
-        padding: .fromLTRB(widget.onAttach == null ? 16 : 6, 8, 6, 8),
+        // Off the scale: a button's icon is 16 from the side.
+        padding: .fromLTRB(6, 8, 4, 8),
         child: Column(
           children: [
             ?widget.tag,
-            if (widget.files.isNotEmpty)
-              AttachedFiles(
-                widget.files,
-                onRetry: widget.onRetry!,
-                onDetach: widget.onDetach!,
-                onRename: widget.onRename!,
-              ),
             if (widget.onCancelEdit case final cancel?)
               Row(
                 children: [
+                  const SizedBox(width: besideButton),
                   Expanded(child: Text('Edit message', style: TextTheme.of(context).labelLarge)),
                   IconButton(
                     tooltip: 'Cancel',
@@ -1712,6 +1806,13 @@ class _ComposerState extends State<Composer> {
                   ),
                 ],
               ),
+            if (widget.files.isNotEmpty)
+              AttachedFiles(
+                widget.files,
+                onRetry: widget.onRetry,
+                onDetach: widget.onDetach!,
+                onRename: widget.onRename,
+              ),
             ValueListenableBuilder(
               valueListenable: _text,
               builder: (context, value, _) =>
@@ -1719,7 +1820,7 @@ class _ComposerState extends State<Composer> {
             ),
             if (widget.problem case final problem?)
               Container(
-                padding: const .fromLTRB(10, 2, 10, 8),
+                padding: const .fromLTRB(besideButton, 0, besideButton, 8),
                 // The server can say a lot, and the box has to stay on screen.
                 constraints: const BoxConstraints(maxHeight: 96),
                 child: Align(
@@ -1736,7 +1837,9 @@ class _ComposerState extends State<Composer> {
                     tooltip: 'Add to message',
                     onPressed: () => attach(null),
                     icon: const Icon(LucideIcons.plus),
-                  ),
+                  )
+                else
+                  const SizedBox(width: besideButton),
                 Expanded(
                   child: Focus(
                     canRequestFocus: false,
@@ -1747,22 +1850,42 @@ class _ComposerState extends State<Composer> {
                         if (!inside) _formatting = false;
                       });
                       widget.onChanged?.call(inside ? _text : null);
+                      unawaited(_lookForPicture());
                     },
-                    child: TextField(
-                      controller: _text,
-                      focusNode: _focus,
-                      onChanged: (text) {
-                        if (text.isNotEmpty) widget.onTyping?.call();
+                    child: CallbackShortcuts(
+                      // With a keyboard of its own, as on the desktop.
+                      bindings: {
+                        const SingleActivator(.enter, meta: true): _sendIfReady,
+                        const SingleActivator(.enter, control: true): _sendIfReady,
                       },
-                      minLines: 1,
-                      maxLines: 6,
-                      autofocus: widget.autofocus || widget.onCancelEdit != null,
-                      // Only while a changed message is saved: this closes the keyboard.
-                      readOnly: widget.busy && widget.onCancelEdit != null,
-                      textCapitalization: .sentences,
-                      enableInlinePrediction: true,
-                      contextMenuBuilder: formatMenu,
-                      decoration: InputDecoration(hintText: widget.hint, hintMaxLines: 1),
+                      child: TextField(
+                        controller: _text,
+                        focusNode: _focus,
+                        onChanged: (text) {
+                          if (text.isNotEmpty) widget.onTyping?.call();
+                        },
+                        minLines: 1,
+                        maxLines: 6,
+                        autofocus: widget.autofocus || widget.onCancelEdit != null,
+                        // Only while a changed message is saved: this closes the keyboard.
+                        readOnly: widget.busy && widget.onCancelEdit != null,
+                        textCapitalization: .sentences,
+                        enableInlinePrediction: true,
+                        contentInsertionConfiguration: widget.onPicture == null
+                            ? null
+                            : ContentInsertionConfiguration(
+                                onContentInserted: (content) =>
+                                    unawaited(_paste(keyboardPicture(content))),
+                              ),
+                        contextMenuBuilder: (context, box) => formatMenu(
+                          context,
+                          box,
+                          onPicture: _copied && widget.onPicture != null
+                              ? () => unawaited(_paste(copiedPicture()))
+                              : null,
+                        ),
+                        decoration: InputDecoration(hintText: widget.hint, hintMaxLines: 1),
+                      ),
                     ),
                   ),
                 ),
@@ -1801,7 +1924,7 @@ class _ComposerState extends State<Composer> {
   Widget _tools(BuildContext context) {
     final quiet = IconButton.styleFrom(foregroundColor: ColorScheme.of(context).onSurfaceVariant);
     Widget tool(String label, IconData icon, VoidCallback? onPressed) =>
-        IconButton(tooltip: label, style: quiet, onPressed: onPressed, icon: Icon(icon, size: 22));
+        IconButton(tooltip: label, style: quiet, onPressed: onPressed, icon: Icon(icon, size: 20));
     final attach = widget.onAttach;
     final files = Core.of(context).me?.takesFiles ?? true;
     return Container(

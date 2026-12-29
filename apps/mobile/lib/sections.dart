@@ -90,7 +90,14 @@ Future<void> showChannelMenu(BuildContext context, ChannelRow row) {
       else if (row.kind case .public || .private)
         (LucideIcons.eyeOff, 'Hide from Home', () => _hide(context, row)),
       if (row.kind case .direct || .group)
-        (LucideIcons.x, 'Close conversation', () => rust.closeConversation(channelId: row.id)),
+        (
+          LucideIcons.x,
+          'Close conversation',
+          () {
+            rust.closeConversation(channelId: row.id);
+            Core.read(context).pane?.leave(row);
+          },
+        ),
     ],
     last: row.canLeave ? ('Leave channel', () => leaveChannel(context, row)) : null,
     lastIcon: LucideIcons.logOut,
@@ -107,7 +114,7 @@ Future<void> _tag(BuildContext context, ChannelRow row) async {
     chosen: row.tag?.name ?? '',
     // Its name is beside it.
     leading: (name) => ExcludeSemantics(
-      child: TagDot(tags.where((tag) => tag.name == name).firstOrNull, size: 14),
+      child: TagDot(tags.where((tag) => tag.name == name).firstOrNull, size: 16),
     ),
   );
   if (name != null) choices.tagChannel(channelId: row.id, tag: name);
@@ -239,7 +246,7 @@ class _SectionNameScreenState extends State<SectionNameScreen> {
         ],
       ),
       body: ListView(
-        padding: const .all(16),
+        padding: pagePadding(context),
         children: [
           LabeledField(
             label: 'Name',

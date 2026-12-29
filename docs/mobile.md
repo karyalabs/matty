@@ -22,13 +22,21 @@ look like the chat apps people already know, and need no learning.
   fit text at twice the size.
 - Text is 28 for a tab's title, 20 for the team, 17 for a channel's title, 16
   for messages and rows, 14 for headers and counts, and 13 for times. Boxes to
-  type in are 44 high, bars 52, the tab bar 54, a row
-  of filters 32 as on the iPhone (with a 44 high tap area) and icons 20 or 24.
-  Use these before adding a new size.
-- Space is 4, 8, 12, 16, 24 or 32. A screen and a sheet keep 16 from their
-  sides, and 24 when there is only something to fill in, in their middle. What
-  a row says begins at 52 after an icon and at 68 after a picture.
+  type in are 44 high, bars 52, the tab bar 54, and a pill or a row of filters
+  is seen 32 high with 44 to tap.
+- Everything has one scale, written out above `mattyTheme` in
+  `lib/theme.dart`: space, the heights of rows, icons, pictures and corners.
+  `scripts/mobile-sizes.py` rejects any other size, unless a comment there
+  starts with `Off the scale:` and gives the reason.
+- A list or a page ends with `rowsPadding` or `pagePadding`, which keep it
+  clear of the home indicator. A line of small text with an icon is a
+  `LineIcon`, a heading over rows a `ListHeading` and a switch a `SwitchRow` or
+  a `Setting`, so that each is spaced once, in `lib/parts.dart`.
 - Icons come from Lucide (`LucideIcons`), not Material's `Icons`.
+- On a tablet the lists stay on the left, as wide as a phone, and conversations
+  open on the right (`lib/split.dart`). Each side has its own `Navigator`, so a
+  screen opens on the side it was opened from and needs nothing special. Only
+  what should cover both, such as a picture or signing in, uses the root one.
 
 ## Run it
 
@@ -270,7 +278,7 @@ Rules:
 
 | Works | Not there yet |
 | --- | --- |
-| Signing in with a password (the server's own or AD/LDAP), a code, the server's own page or a token; staying signed in; more than one server, with what is unread on each; what the server announces to everyone, and its terms of service; signing out; [what the admin asks of phones](#what-the-server-asks-of-phones): unlocking the app, no screenshots, no downloads and more | Microsoft Intune and phone management |
+| Signing in with a password (the server's own or AD/LDAP), a code, the server's own page or a token; staying signed in; more than one server, under the user's own names for them, with what is unread on each; what the server announces to everyone, and its terms of service; signing out; [what the admin asks of phones](#what-the-server-asks-of-phones): unlocking the app, no screenshots, no downloads and more | Microsoft Intune and phone management |
 | The user's status, with their recent ones and any time to clear it at; availability, picture, name, username, email, job title and what an admin added to profiles, which also shows for others; light or dark; changing the password; the devices they are signed in on, and signing them out; deactivating the account; multi-factor authentication and personal access tokens; the apps they let act for them; what notifies them, and their keywords; how names, times, messages and unread channels show, on all their devices; the app's and the server's version, licenses and reporting a problem | |
 | Teams, sections, channels, direct messages, with unread and mention counts; opening a channel at its first unread message; opening on the team used last; favorites, muting for a while or for good, and what a channel notifies the phone about; words marked in one channel's messages; sections made, renamed, sorted, muted, closed, moved and deleted on every device, and channels moved between them; joining a team that is open or with an invite link, making one, its name, icon, what it is for, who can join and its invite link, leaving one, who is in it, its admins, adding and inviting people, or guests to a few channels, and marking all of it read; user groups, who is in them, making and changing them | Notifying for the words of one channel: only the server sends notifications to phones |
 | Browsing, joining, creating, renaming, archiving and leaving channels, reading archived ones and bringing them back, making one private or public, turning a group message into a private channel, their purpose, header, pinned messages, banner, bookmarks and the user's own links; who is in one, adding and removing people, choosing its admins; only what the user's roles allow | |
@@ -281,7 +289,7 @@ Rules:
 | Activity: mentions of the user, by name, group or their own keywords, and followed threads with their newest reply; putting either away until later, marking a mention as done, pinning a thread to the top or marking it unread | |
 | Private notes about people, channels and saved messages; saved messages marked as done or given a day to be done by; saved replies, made, changed, pinned to a channel and added to a message; own names and color tags for channels; hiding a channel from Home | Hiding notes while the screen is shared |
 | Profile pictures, custom emoji; attaching photos and files within the server's limits, also from other apps' share sheets, opening, sharing and saving them; cards from integrations with their buttons, menus and forms, and what they answer only the user; managing a team's webhooks, slash commands, bot accounts, OAuth apps and outgoing OAuth connections | |
-| GIFs, where the server has its picker on; previews of links and quoted messages; joining a meeting from its link; links to people, channels, hashtags and messages open in the app, also on another server the user has, and from other apps; pictures written into a message; taking a preview off the user's own message | |
+| GIFs, where the server has its picker on; previews of links and quoted messages; joining a meeting from its link; links to people, channels, hashtags, messages, teams, their threads and invites open in the app, also on another server the user has, and from other apps, which offer to add a server that is not there yet; pictures written into a message; taking a preview off the user's own message | |
 | Notifications on an iPhone while the app runs, and while it is closed once the server has [Matty's plugin](notifications.md) | Android; translations |
 
 ## The demo
@@ -317,7 +325,8 @@ says what is in it. Look before and after adding a package or a file.
 
 `Check` runs the Rust side's lints with every other crate's. On a pull request
 that touches the app or its bridge, the `Mobile` workflow runs `scripts/mobile
-check`: the generated code is up to date, formatting and `flutter analyze`.
+check`: the generated code is up to date, formatting, sizes and `flutter
+analyze`.
 
 The phone app has no tests of its own for now (Arya's decision, 25 December
 2026). They come back together once the app is in good shape, so do not add any
@@ -330,7 +339,8 @@ Mac. Run the same commands to see on your computer what CI sees. They make
 debug builds, the iPhone's for the simulator: that compiles all the code and
 every plugin quickly and needs no signing. They do not open the app, and do
 not cover what only a release does, such as shrinking the Android app or
-signing.
+signing. The builds for the app stores do
+([mobile-release.md](mobile-release.md)).
 
 ## Licenses
 

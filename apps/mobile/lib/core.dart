@@ -17,6 +17,7 @@ import 'src/rust/api/integrations.dart' as rust;
 import 'src/rust/api/you.dart' as rust;
 import 'src/rust/api/rows.dart';
 import 'src/rust/api/teams.dart' show JoinableTeam, TeamAbout;
+import 'split.dart';
 
 /// What the app is showing.
 enum Stage {
@@ -338,6 +339,9 @@ class MattyCore extends ChangeNotifier {
   /// The sign-in screens still cover the account they opened.
   bool entering = false;
 
+  /// Where conversations open on a tablet, beside the lists.
+  Pane? pane;
+
   /// How many screens show each channel or thread, by its id.
   final screens = <String, int>{};
 
@@ -632,6 +636,14 @@ class MattyCore extends ChangeNotifier {
     rust.showTeam(teamId: id);
     accounts.current?.team = id;
     unawaited(accounts.save());
+  }
+
+  /// Has the user call a server [name] on this phone, or what everyone does
+  /// when that is empty.
+  void nameServer(SavedAccount account, String name) {
+    account.label = name;
+    unawaited(accounts.save());
+    notifyListeners();
   }
 
   /// Keeps what the user searched for, to offer it again. A pinned search has
@@ -1275,6 +1287,18 @@ class MattyCore extends ChangeNotifier {
     return failed && !ready();
   }
 
+  /// Waits until [done], or until the server refuses what was sent to it, and
+  /// says so when it does not answer. False when it did not happen.
+  Future<bool> answered(bool Function() done, Duration patience) async {
+    final before = workspace;
+    final failed = await refused(done, patience);
+    if (done()) return true;
+    if (!failed && workspace == before && !_disposed) {
+      failures.add('The server did not answer. Try again.');
+    }
+    return false;
+  }
+
   /// Has [until] check again.
   void look() => notifyListeners();
 
@@ -1564,6 +1588,9 @@ class MattyCore extends ChangeNotifier {
 
   /// Where files the user opened are, by file id.
   final downloads = <String, Transfer>{};
+
+  /// The files are gone from the phone, so the next tap fetches them again.
+  void forgetDownloads() => downloads.removeWhere((_, state) => state is Transfer_Done);
 
   /// Who asked for each last.
   final _downloadFor = <String, Object>{};
