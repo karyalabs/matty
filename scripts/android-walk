@@ -184,6 +184,11 @@ def row(name):
     return need(said)
 
 
+def box():
+    """The box to write in. Older phones don't list what it says when empty."""
+    return need(re.compile(""), kind="EditText", last=True)
+
+
 def launch(*more):
     sh(f"am start -W -n {APP}/.MainActivity " + " ".join(more))
 
@@ -255,8 +260,7 @@ def walk_channel():
     home()
     tap(row("Town Square"))
     shot("channel")
-    box = need(re.compile("^Message ", re.I), kind="EditText")
-    tap(box)
+    tap(box())
     shot("channel-keyboard")
     write("Hello from Android")
     shot("channel-written")
@@ -373,7 +377,7 @@ def walk_attach():
 
 def walk_dates():
     tap(row("Off-Topic"))
-    tap(need(re.compile("^Message ", re.I), kind="EditText"))
+    tap(box())
     write("Remember this")
     tap("Send")
     back()
@@ -414,7 +418,7 @@ def walk_links():
 def walk_away():
     """Android ends the app while it is away, and it comes back."""
     tap(row("Off-Topic"))
-    tap(need(re.compile("^Message ", re.I), kind="EditText"))
+    tap(box())
     write("A draft to keep")
     key("HOME")
     time.sleep(2)
@@ -423,8 +427,7 @@ def walk_away():
     shot("came-back-new", wait=4)
     tap(row("Off-Topic"))
     shot("draft-kept")
-    box = need(re.compile("draft to keep"), kind="EditText")
-    tap(box)
+    tap(box())
     key("MOVE_END")
     for _ in range(16):
         sh("input keyevent KEYCODE_DEL")
@@ -508,7 +511,7 @@ def walk_message():
     hold("Lunch at noon?", last=True)
     tap("Reply in thread")
     shot("thread")
-    tap(need(re.compile("^Reply", re.I), kind="EditText"))
+    tap(box())
     write("Yes")
     shot("thread-writing")
     tap("Send")
@@ -534,6 +537,7 @@ def walk_lists():
             tap(what)
             shot(f"list-{what.lower()}")
             home()
+    tab("Messages")
     tap("New message")
     shot("new-message")
     home()
@@ -559,7 +563,7 @@ def walk_looks():
         tab("Home")
         tap(row("Markdown"))
         shot(f"{name}-channel", wait=2)
-        tap(need(re.compile("^Message ", re.I), kind="EditText"))
+        tap(box())
         shot(f"{name}-writing")
         back()
         home()
