@@ -13,6 +13,14 @@ Fixed, Removed.
 
 - In a browser, a start that fails, as when the download is cut short, is tried once more by itself. If that fails too, the page says so with a **Reload** button, where it showed the browser's error and nothing to press. It also leaves the kept files of other pages on the same host alone.
 - In a browser, a file larger than the server takes is refused at once by its name and size. Matty read all of it into memory first, 300 MB for a 300 MB file, and a file of a few gigabytes was dropped without a word.
+- On Linux with X11, typing Chinese, Japanese, Korean and other languages through an input method (Fcitx, IBus) works. The connection to it broke before the first key, so only plain letters came through. It also works when the input method starts after Matty, or restarts.
+- On Linux, a file copied in the file manager pastes into a message as an attachment, where its path was typed instead.
+- On Linux with X11, pasting from a program that has stopped answering holds Matty up for about 4 seconds at most, once. It used to freeze until that program answered.
+- On Linux, accents typed with a dead key follow your language where it is set by `LC_ALL` or `LC_CTYPE`: ' then c gives ç in Brazilian Portuguese.
+- On Linux, with **Keep running when closed** on, closing the window takes it off the screen and the taskbar, and the tray icon brings it back where it was. It was only minimized, which tiling desktops such as Sway ignore. The icon also comes back when the desktop's panel restarts or starts after Matty, and **Settings** says so when your desktop shows no tray icons.
+- On Linux, browser sign-in and `mattermost://` links find their way back to Matty when it runs from the AppImage or the tarball.
+- On a Linux desktop without a password store, Matty says after you sign in that it can't stay signed in, and what to install. It asked again at every launch without a reason.
+- The .rpm asks for glibc 2.39, which Matty needs, so a system that is too old refuses it at install and not at the first launch.
 
 ## [1.6.0] - 2026-12-30
 

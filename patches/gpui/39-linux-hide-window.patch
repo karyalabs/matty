@@ -1,0 +1,504 @@
+diff --git a/crates/gpui/src/platform.rs b/crates/gpui/src/platform.rs
+index ce4f2e21e032ac17502a70c22c2449f8d2b42954..b1e9088d9c5c86a8c825ece13f868e039c54be9f 100644
+--- a/crates/gpui/src/platform.rs
++++ b/crates/gpui/src/platform.rs
+@@ -1349,6 +1349,11 @@ pub trait PlatformWindow: HasWindowHandle + HasDisplayHandle {
+     fn set_title(&mut self, title: &str);
+     fn set_background_appearance(&self, background_appearance: WindowBackgroundAppearance);
+     fn minimize(&self);
++    /// Takes the window off the screen and out of the taskbar without closing it, until it is
++    /// activated. Returns whether it did.
++    fn hide(&self) -> bool {
++        false
++    }
+     fn zoom(&self);
+     fn toggle_fullscreen(&self);
+     fn is_fullscreen(&self) -> bool;
+diff --git a/crates/gpui/src/window.rs b/crates/gpui/src/window.rs
+index 26eb715971a837ebb59aeb77ff691cea6b12cd03..a8ee6079f92ea2d162fe0c82995af329ce7adcc5 100644
+--- a/crates/gpui/src/window.rs
++++ b/crates/gpui/src/window.rs
+@@ -8695,6 +8695,13 @@ impl Window {
+         self.platform_window.minimize();
+     }
+ 
++    /// Takes the window off the screen and out of the taskbar without closing it. Activating it
++    /// brings it back. Returns `false` where that isn't possible, and leaves the window as it is.
++    /// Only on Linux; a window that depends on another, or has one depending on it, stays.
++    pub fn hide_window(&self) -> bool {
++        self.platform_window.hide()
++    }
++
+     /// Toggle full screen status on the current window at the platform level.
+     pub fn toggle_fullscreen(&self) {
+         self.platform_window.toggle_fullscreen();
+diff --git a/crates/gpui_platform_linux/src/linux/wayland/window.rs b/crates/gpui_platform_linux/src/linux/wayland/window.rs
+index 3c283658ecce05c73ab1cec4ceb881c84ca65635..150e4bd0ea589fe06f6836580cb1719ae0e88a6f 100644
+--- a/crates/gpui_platform_linux/src/linux/wayland/window.rs
++++ b/crates/gpui_platform_linux/src/linux/wayland/window.rs
+@@ -114,6 +114,13 @@ pub struct WaylandWindowState {
+     children: FxHashMap<ObjectId, bool>,
+     pub surface: wl_surface::WlSurface,
+     app_id: Option<String>,
++    title: Option<String>,
++    min_size: Option<Size<Pixels>>,
++    /// Whether the window was taken off the screen. Its role objects are gone then, and nothing
++    /// may be attached to its surface.
++    hidden: bool,
++    /// The token to activate the window with once it is on the screen again.
++    activation_token: Option<String>,
+     appearance: WindowAppearance,
+     kde_blur: Option<org_kde_kwin_blur::OrgKdeKwinBlur>,
+     background_effects: Option<ext_background_effect_surface_v1::ExtBackgroundEffectSurfaceV1>,
+@@ -316,6 +323,26 @@ pub struct WaylandXdgSurfaceState {
+     dialog: Option<XdgDialogV1>,
+ }
+ 
++impl WaylandXdgSurfaceState {
++    /// Makes `surface` a window of its own.
++    fn toplevel(surface: &wl_surface::WlSurface, globals: &Globals) -> Self {
++        let xdg_surface = globals
++            .wm_base
++            .get_xdg_surface(surface, &globals.qh, surface.id());
++        let toplevel = xdg_surface.get_toplevel(&globals.qh, surface.id());
++        let decoration = globals
++            .decoration_manager
++            .as_ref()
++            .map(|manager| manager.get_toplevel_decoration(&toplevel, &globals.qh, surface.id()));
++        Self {
++            xdg_surface,
++            toplevel,
++            decoration,
++            dialog: None,
++        }
++    }
++}
++
+ pub struct WaylandLayerSurfaceState {
+     layer_surface: zwlr_layer_surface_v1::ZwlrLayerSurfaceV1,
+     anchor: Anchor,
+@@ -599,9 +626,13 @@ impl WaylandWindowState {
+             WgpuRenderer::new(gpu_context, &raw_window, config, compositor_gpu)?
+         };
+ 
++        let title = options
++            .titlebar
++            .and_then(|titlebar| titlebar.title)
++            .map(|title| title.to_string());
+         if let WaylandSurfaceState::Xdg(ref xdg_state) = surface_state {
+-            if let Some(title) = options.titlebar.and_then(|titlebar| titlebar.title) {
+-                xdg_state.toplevel.set_title(title.to_string());
++            if let Some(title) = &title {
++                xdg_state.toplevel.set_title(title.clone());
+             }
+ 
+             if let Some(app_id) = options.app_id.as_ref() {
+@@ -622,6 +653,10 @@ impl WaylandWindowState {
+             children: FxHashMap::default(),
+             surface,
+             app_id: options.app_id,
++            title,
++            min_size: options.window_min_size,
++            hidden: false,
++            activation_token: None,
+             kde_blur: None,
+             background_effects: None,
+             viewport,
+@@ -839,6 +874,46 @@ impl Drop for WaylandWindow {
+ }
+ 
+ impl WaylandWindow {
++    /// Puts a hidden window back on the screen, as it was. Returns whether it was hidden.
++    fn show_if_hidden(&self, activation_token: Option<&str>) -> bool {
++        let mut state = self.borrow_mut();
++        let state = &mut *state;
++        if !state.hidden {
++            return false;
++        }
++        let xdg_state = WaylandXdgSurfaceState::toplevel(&state.surface, &state.globals);
++        let toplevel = &xdg_state.toplevel;
++        if let Some(size) = state.min_size {
++            toplevel.set_min_size(f32::from(size.width) as i32, f32::from(size.height) as i32);
++        }
++        if let Some(renderer) = &state.renderer {
++            let max_texture_size = renderer.max_texture_size() as i32;
++            toplevel.set_max_size(max_texture_size, max_texture_size);
++        }
++        if let Some(title) = &state.title {
++            toplevel.set_title(title.clone());
++        }
++        if let Some(app_id) = &state.app_id {
++            toplevel.set_app_id(app_id.clone());
++        }
++        if state.maximized {
++            toplevel.set_maximized();
++        }
++        if state.fullscreen {
++            toplevel.set_fullscreen(None);
++        }
++        if let Some(decoration) = &xdg_state.decoration {
++            decoration.set_mode(state.decorations.to_xdg());
++        }
++        state.surface_state = WaylandSurfaceState::Xdg(xdg_state);
++        state.hidden = false;
++        state.redraw_requested = true;
++        state.activation_token = activation_token.map(str::to_owned);
++        // The compositor answers with the first configure, which draws the window.
++        state.surface.commit();
++        true
++    }
++
+     fn borrow(&self) -> Ref<'_, WaylandWindowState> {
+         self.0.state.borrow()
+     }
+@@ -954,6 +1029,9 @@ impl WaylandWindowStatePtr {
+     }
+ 
+     pub fn frame(&self, signal_at: Option<Instant>, signal_source: FrameRequestSource) {
++        if self.state.borrow().hidden {
++            return;
++        }
+         self.frame_loop.set(FrameLoop::Ticking);
+         let mut state = self.state.borrow_mut();
+         state.resize_throttle = false;
+@@ -982,6 +1060,11 @@ impl WaylandWindowStatePtr {
+ 
+     fn complete_frame(&self) {
+         let mut state = self.state.borrow_mut();
++        // The frame's own work may have hidden the window.
++        if state.hidden {
++            self.frame_loop.set(FrameLoop::Unconfigured);
++            return;
++        }
+ 
+         let frame_loop = self.frame_loop.get();
+         if frame_loop == FrameLoop::AwaitingCallback {
+@@ -1924,6 +2007,9 @@ impl PlatformWindow for WaylandWindow {
+     }
+ 
+     fn activate(&self) {
++        if self.show_if_hidden(None) {
++            return;
++        }
+         let state = self.borrow();
+         if let (Some(activation), Some(app_id)) = (&state.globals.activation, state.app_id.clone())
+         {
+@@ -1946,6 +2032,9 @@ impl PlatformWindow for WaylandWindow {
+     }
+ 
+     fn activate_with_token(&self, activation_token: String) {
++        if self.show_if_hidden(Some(&activation_token)) {
++            return;
++        }
+         let state = self.borrow();
+         if let Some(activation) = &state.globals.activation {
+             activation.activate(activation_token, &state.surface);
+@@ -1967,9 +2056,13 @@ impl PlatformWindow for WaylandWindow {
+     }
+ 
+     fn set_title(&mut self, title: &str) {
+-        if let Some(toplevel) = self.borrow().surface_state.toplevel() {
++        let mut state = self.borrow_mut();
++        if let Some(toplevel) = state.surface_state.toplevel()
++            && !state.hidden
++        {
+             toplevel.set_title(title.to_string());
+         }
++        state.title = Some(title.to_string());
+     }
+ 
+     fn set_app_id(&mut self, app_id: &str) {
+@@ -2010,6 +2103,45 @@ impl PlatformWindow for WaylandWindow {
+         }
+     }
+ 
++    fn hide(&self) -> bool {
++        let mut state = self.borrow_mut();
++        if state.hidden {
++            return true;
++        }
++        // What depends on the window, or the window on, would be left without its parent.
++        if state.parent.is_some()
++            || !state.children.is_empty()
++            || state.surface_state.toplevel().is_none()
++        {
++            return false;
++        }
++        state.hidden = true;
++        self.0.frame_loop.set(FrameLoop::Unconfigured);
++
++        // The protocol has no request for this: a window without a role is on no screen. The
++        // same order as in `drop`, but the surface stays.
++        if let Some(decoration) = state.surface_state.decoration() {
++            decoration.destroy();
++        }
++        state.surface_state.destroy();
++        state.surface.attach(None, 0, 0);
++        state.surface.commit();
++
++        state.pending_frame_callback = None;
++        state.in_progress_configure = None;
++        state.in_progress_window_controls = None;
++        state.presentation = PresentationState::Unpresented;
++        state.visibility = WindowVisibility::Hidden;
++        // This runs in the window's own update, which the callback needs for itself.
++        let this = self.0.clone();
++        state
++            .globals
++            .executor
++            .spawn(async move { this.report_visibility(WindowVisibility::Hidden) })
++            .detach();
++        true
++    }
++
+     fn zoom(&self) {
+         let state = self.borrow();
+         if let Some(toplevel) = state.surface_state.toplevel() {
+@@ -2090,6 +2222,9 @@ impl PlatformWindow for WaylandWindow {
+     fn draw(&self, scene: &Scene) {
+         let mut state = self.borrow_mut();
+         let state = &mut *state;
++        if state.hidden {
++            return;
++        }
+         let Some(renderer) = &mut state.renderer else {
+             return;
+         };
+@@ -2125,6 +2260,12 @@ impl PlatformWindow for WaylandWindow {
+         if renderer.draw(scene) {
+             state.presentation = PresentationState::Presented;
+             self.0.frame_loop.set(FrameLoop::AwaitingCallback);
++            // A window can take the focus only once it is on the screen.
++            if let Some(token) = state.activation_token.take()
++                && let Some(activation) = &state.globals.activation
++            {
++                activation.activate(token, &state.surface);
++            }
+         } else {
+             state.presentation = state.presentation.failed();
+             self.0.frame_loop.set(FrameLoop::PresentationFailed);
+diff --git a/crates/gpui_platform_linux/src/linux/x11/window.rs b/crates/gpui_platform_linux/src/linux/x11/window.rs
+index b21c8c36d6561d339d2f12606aacb7a7d0b90683..8057202b35765f0608984d0d90a4a0cd62d1a2b4 100644
+--- a/crates/gpui_platform_linux/src/linux/x11/window.rs
++++ b/crates/gpui_platform_linux/src/linux/x11/window.rs
+@@ -47,6 +47,7 @@ x11rb::atom_manager! {
+         XdndAware,
+         XdndStatus,
+         XIM_SERVERS,
++        _NET_MOVERESIZE_WINDOW,
+         XdndEnter,
+         XdndLeave,
+         XdndPosition,
+@@ -300,6 +301,16 @@ pub struct X11WindowState {
+     pub handle: AnyWindowHandle,
+     last_insets: [u32; 4],
+     accesskit_adapter: Option<accesskit_unix::Adapter>,
++    /// How to put the window back while `hide` has it off the screen.
++    withdrawn: Option<Withdrawn>,
++}
++
++/// What the window manager forgets about a window that is taken off the screen.
++struct Withdrawn {
++    /// The corner of the window's content, on the root window.
++    origin: Option<(i16, i16)>,
++    maximized: bool,
++    fullscreen: bool,
+ }
+ 
+ impl X11WindowState {
+@@ -936,6 +947,7 @@ impl X11WindowState {
+                 last_insets: [0, 0, 0, 0],
+                 edge_constraints: None,
+                 accesskit_adapter: None,
++                withdrawn: None,
+                 counter_id: sync_request_counter,
+                 last_sync_counter: None,
+             })
+@@ -1048,6 +1060,93 @@ impl X11Window {
+         Ok(Self(ptr))
+     }
+ 
++    /// Brings the window forward because of input at `time`.
++    fn activate_at(&self, time: xproto::Timestamp) {
++        self.show_if_hidden();
++        let message = xproto::ClientMessageEvent::new(
++            32,
++            self.0.x_window,
++            self.0.state.borrow().atoms._NET_ACTIVE_WINDOW,
++            [1, time, 0, 0, 0],
++        );
++        self.0
++            .xcb
++            .send_event(
++                false,
++                self.0.state.borrow().x_root_window,
++                xproto::EventMask::SUBSTRUCTURE_REDIRECT | xproto::EventMask::SUBSTRUCTURE_NOTIFY,
++                message,
++            )
++            .log_err();
++        xcb_flush(&self.0.xcb);
++    }
++
++    /// Puts a window `hide` took off the screen back where it was.
++    fn show_if_hidden(&self) {
++        let mut state = self.0.state.borrow_mut();
++        let Some(withdrawn) = state.withdrawn.take() else {
++            return;
++        };
++        let atoms = &state.atoms;
++        let mut wm_state = Vec::new();
++        if withdrawn.maximized {
++            wm_state.extend([
++                atoms._NET_WM_STATE_MAXIMIZED_VERT,
++                atoms._NET_WM_STATE_MAXIMIZED_HORZ,
++            ]);
++        }
++        if withdrawn.fullscreen {
++            wm_state.push(atoms._NET_WM_STATE_FULLSCREEN);
++        }
++        check_reply(
++            || "X11 ChangeProperty for _NET_WM_STATE failed.",
++            self.0.xcb.change_property32(
++                xproto::PropMode::REPLACE,
++                self.0.x_window,
++                atoms._NET_WM_STATE,
++                xproto::AtomEnum::ATOM,
++                &wm_state,
++            ),
++        )
++        .log_err();
++        check_reply(
++            || "X11 MapWindow failed.",
++            self.0.xcb.map_window(self.0.x_window),
++        )
++        .log_err();
++        let Some((x, y)) = withdrawn.origin.filter(|_| wm_state.is_empty()) else {
++            return;
++        };
++        // The window manager may place it anew. Static gravity: this is where the content goes,
++        // whatever frame it gets. The two bits say that only x and y are set, the last one that
++        // an application asks.
++        const STATIC_GRAVITY: u32 = 10;
++        const X_AND_Y: u32 = 0b11 << 8;
++        const FROM_APPLICATION: u32 = 1 << 12;
++        let message = ClientMessageEvent::new(
++            32,
++            self.0.x_window,
++            atoms._NET_MOVERESIZE_WINDOW,
++            [
++                STATIC_GRAVITY | X_AND_Y | FROM_APPLICATION,
++                i32::from(x) as u32,
++                i32::from(y) as u32,
++                0,
++                0,
++            ],
++        );
++        check_reply(
++            || "X11 SendEvent to move a window failed.",
++            self.0.xcb.send_event(
++                false,
++                state.x_root_window,
++                xproto::EventMask::SUBSTRUCTURE_REDIRECT | xproto::EventMask::SUBSTRUCTURE_NOTIFY,
++                message,
++            ),
++        )
++        .log_err();
++    }
++
+     fn set_wm_hints<C: Display + Send + Sync + 'static, F: FnOnce() -> C>(
+         &self,
+         failure_context: F,
+@@ -1650,23 +1749,16 @@ impl PlatformWindow for X11Window {
+     }
+ 
+     fn activate(&self) {
+-        let data = [1, xproto::Time::CURRENT_TIME.into(), 0, 0, 0];
+-        let message = xproto::ClientMessageEvent::new(
+-            32,
+-            self.0.x_window,
+-            self.0.state.borrow().atoms._NET_ACTIVE_WINDOW,
+-            data,
+-        );
+-        self.0
+-            .xcb
+-            .send_event(
+-                false,
+-                self.0.state.borrow().x_root_window,
+-                xproto::EventMask::SUBSTRUCTURE_REDIRECT | xproto::EventMask::SUBSTRUCTURE_NOTIFY,
+-                message,
+-            )
+-            .log_err();
+-        xcb_flush(&self.0.xcb);
++        self.activate_at(xproto::Time::CURRENT_TIME.into());
++    }
++
++    fn activate_with_token(&self, activation_token: String) {
++        // On X11 the token is a startup id, which ends in the time of the click behind it. Window
++        // managers compare that with the last input elsewhere before they give the focus away.
++        let time = activation_token
++            .rsplit_once("_TIME")
++            .and_then(|(_, time)| time.parse().ok());
++        self.activate_at(time.unwrap_or(xproto::Time::CURRENT_TIME.into()));
+     }
+ 
+     fn request_attention(&self) {
+@@ -1772,6 +1864,59 @@ impl PlatformWindow for X11Window {
+             .unwrap_or_default()
+     }
+ 
++    fn hide(&self) -> bool {
++        let mut state = self.0.state.borrow_mut();
++        if state.withdrawn.is_some() {
++            return true;
++        }
++        // What depends on the window, or the window on, would be left without its parent.
++        if state.parent.is_some() || !state.children.is_empty() {
++            return false;
++        }
++        let origin = get_reply(
++            || "X11 TranslateCoordinates failed.",
++            self.0
++                .xcb
++                .translate_coordinates(self.0.x_window, state.x_root_window, 0, 0),
++        )
++        .log_err()
++        .map(|reply| (reply.dst_x, reply.dst_y));
++        // ICCCM 4.1.4: unmap the window, and tell the window manager in case it was minimized.
++        let event = xproto::UnmapNotifyEvent {
++            response_type: xproto::UNMAP_NOTIFY_EVENT,
++            sequence: 0,
++            event: state.x_root_window,
++            window: self.0.x_window,
++            from_configure: false,
++        };
++        let unmapped = check_reply(
++            || "X11 UnmapWindow failed.",
++            self.0.xcb.unmap_window(self.0.x_window),
++        )
++        .and_then(|()| {
++            check_reply(
++                || "X11 SendEvent to withdraw a window failed.",
++                self.0.xcb.send_event(
++                    false,
++                    state.x_root_window,
++                    xproto::EventMask::SUBSTRUCTURE_REDIRECT
++                        | xproto::EventMask::SUBSTRUCTURE_NOTIFY,
++                    event,
++                ),
++            )
++        })
++        .log_err()
++        .is_some();
++        if unmapped {
++            state.withdrawn = Some(Withdrawn {
++                origin,
++                maximized: state.maximized_vertical && state.maximized_horizontal,
++                fullscreen: state.fullscreen,
++            });
++        }
++        unmapped
++    }
++
+     fn minimize(&self) {
+         let state = self.0.state.borrow();
+         const WINDOW_ICONIC_STATE: u32 = 3;

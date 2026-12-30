@@ -54,6 +54,7 @@ settings-version-beta = Matty { $version } (Beta)
 prefs-window = Startup and window
 prefs-close-to-tray = Keep running when closed
 prefs-close-to-tray-detail = Closing the window leaves Matty in the tray.
+prefs-close-to-tray-none = Your desktop shows no tray icons, so closing the window still quits Matty.
 prefs-launch-at-login = Open at login
 prefs-launch-at-login-detail = Start Matty when you sign in.
 prefs-launch-minimized = Start minimized

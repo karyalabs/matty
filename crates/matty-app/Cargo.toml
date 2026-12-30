@@ -78,6 +78,7 @@ rustix.workspace = true
 keyring.workspace = true
 
 [target.'cfg(target_os = "linux")'.dependencies]
+futures-lite.workspace = true
 # The tray icon for "Keep running when closed" (#634).
 zbus.workspace = true
 # The Secret Service, for the session token.

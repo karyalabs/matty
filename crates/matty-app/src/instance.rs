@@ -27,7 +27,33 @@ pub fn forward(link: Option<&str>) -> bool {
     if crate::preview::enabled() {
         return false;
     }
-    socket_path().is_some_and(|path| imp::forward(&path, link.unwrap_or("")))
+    let Some(path) = socket_path() else {
+        return false;
+    };
+    #[cfg(target_os = "linux")]
+    if let Some(token) = ["XDG_ACTIVATION_TOKEN", "DESKTOP_STARTUP_ID"]
+        .into_iter()
+        .find_map(|name| std::env::var(name).ok().filter(|token| !token.is_empty()))
+    {
+        imp::forward(&path, &format!("{TOKEN}{token}"));
+    }
+    imp::forward(&path, link.unwrap_or(""))
+}
+
+/// Starts the message that goes ahead of a link with the activation token
+/// the desktop gave the later launch. Without the token, Wayland leaves the
+/// window in the background.
+const TOKEN: &str = "activation-token:";
+
+static ACTIVATION_TOKEN: std::sync::Mutex<Option<String>> = std::sync::Mutex::new(None);
+
+/// The activation token that came with the last link, for the window it
+/// brings forward.
+pub(crate) fn take_activation_token() -> Option<String> {
+    ACTIVATION_TOKEN
+        .lock()
+        .unwrap_or_else(std::sync::PoisonError::into_inner)
+        .take()
 }
 
 /// Takes later launches' links, sending each to `links`; an empty one
@@ -47,6 +73,12 @@ const MAX_LINK: usize = 8 * 1024;
 
 fn deliver(links: &async_channel::Sender<String>, link: &str) -> bool {
     let link = link.trim();
+    if let Some(token) = link.strip_prefix(TOKEN) {
+        *ACTIVATION_TOKEN
+            .lock()
+            .unwrap_or_else(std::sync::PoisonError::into_inner) = Some(token.to_owned());
+        return true;
+    }
     if !link.is_empty() {
         tracing::info!(
             link = %crate::deeplink::redacted(link),

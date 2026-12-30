@@ -62,13 +62,14 @@ you sign out.
 
 ```sh
 sudo apt install ./matty_<version>_amd64.deb     # Debian, Ubuntu
-sudo dnf install ./matty-<version>-1.x86_64.rpm  # Fedora, RHEL
+sudo dnf install ./matty-<version>-1.x86_64.rpm  # Fedora, RHEL 10
 chmod +x Matty-<version>-x86_64.AppImage && ./Matty-<version>-x86_64.AppImage
 ```
 
-The packages need glibc 2.39 or later (Ubuntu 24.04, Debian 13 and newer).
+The packages need glibc 2.39 or later (Ubuntu 24.04, Debian 13, Fedora 40,
+RHEL 10 and newer).
 To update, install the newer package. Tokens are kept by the Secret Service
-(GNOME Keyring, KWallet).
+(GNOME Keyring, KWallet); without one, Matty asks you to sign in at each launch.
 
 **Arch Linux.** `paru -S matty-bin` or `yay -S matty-bin`. The package
 repackages the release tarball, checks it against `SHA256SUMS` and is

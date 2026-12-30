@@ -2295,10 +2295,17 @@ impl MainWindow {
         // macOS keeps Matty in the dock when its window closes, so only
         // Linux and Windows have a tray to keep it in.
         if !cfg!(target_os = "macos") {
+            // GNOME, for one, has no tray without an extension.
+            let no_tray =
+                cfg!(target_os = "linux") && settings.close_to_tray && !crate::tray_up(cx);
             startup = startup.row(local_row(
                 "preferences.close-to-tray",
                 t!("prefs-close-to-tray"),
-                t!("prefs-close-to-tray-detail"),
+                if no_tray {
+                    t!("prefs-close-to-tray-none")
+                } else {
+                    t!("prefs-close-to-tray-detail")
+                },
                 flag!(settings.close_to_tray),
             ));
         }

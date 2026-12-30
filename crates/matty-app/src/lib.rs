@@ -282,7 +282,7 @@ pub fn run_with_links(links: Vec<String>) {
     // main window back (#614).
     app.on_reopen(|cx| {
         if cx.has_global::<MainHandle>() {
-            show_main_window(cx, |_, _, _| {});
+            show_main_window(None, cx, |_, _, _| {});
         }
     });
     app.run(move |cx: &mut App| {
@@ -514,8 +514,10 @@ static WINDOW_OPENING: std::sync::atomic::AtomicBool = std::sync::atomic::Atomic
 /// Brings the main window forward, opening a new one if the user closed
 /// it, and runs `then` in it: at once in a window that is up, otherwise
 /// before the new one's first frame, so nothing is dropped on the way and
-/// nothing is drawn that the link is about to replace.
+/// nothing is drawn that the link is about to replace. `activation_token`
+/// is what the desktop gave whoever asked for the window, if anything.
 pub(crate) fn show_main_window(
+    activation_token: Option<String>,
     cx: &mut App,
     then: impl FnOnce(
         &mut main_window::MainWindow,
@@ -544,11 +546,15 @@ pub(crate) fn show_main_window(
     else {
         return;
     };
+    #[cfg(target_os = "linux")]
+    if cx.has_global::<InTray>() {
+        cx.remove_global::<InTray>();
+    }
     cx.activate(true);
     let _ = handle.update(cx, |_, window, cx| {
         #[cfg(target_os = "windows")]
         tray_window::show_if_hidden(window);
-        window.activate_window();
+        window.activate_window_with_token(activation_token);
         let _ = view.update(cx, |main, cx| then(main, window, cx));
     });
 }
@@ -637,9 +643,12 @@ fn follow_links(links: async_channel::Receiver<String>, cx: &mut App) {
         while let Ok(link) = links.recv().await {
             cx.update(|cx| match hand_over(&link, cx) {
                 HandOver::Forward => browser::open(&link, cx),
-                HandOver::Show => show_main_window(cx, move |main, window, cx| {
-                    main.open_deep_link(&link, window, cx)
-                }),
+                HandOver::Show => {
+                    let token = instance::take_activation_token();
+                    show_main_window(token, cx, move |main, window, cx| {
+                        main.open_deep_link(&link, window, cx)
+                    })
+                }
                 HandOver::Ignore => {}
             });
         }
@@ -704,6 +713,7 @@ pub mod test_support {
         cx.set_global(crate::Shown {
             up: true,
             tray: None,
+            _follow: None,
             badge: matty_notify::Badge::Clear,
             detail: String::new(),
         });
@@ -842,6 +852,9 @@ fn follow_log_level(settings: &Entity<SettingsStore>, logs: logging::LevelHandle
 /// this copy of Matty.
 #[cfg(not(target_family = "wasm"))]
 fn follow_launch_at_login(settings: &Entity<SettingsStore>, cx: &mut App) {
+    #[cfg(target_os = "linux")]
+    cx.background_spawn(async { url_handler::follow_move() })
+        .detach();
     let mut applied = settings.read(cx).get().launch_at_login;
     if applied {
         cx.background_spawn(async { login_item::apply(true) })
@@ -864,6 +877,8 @@ struct Shown {
     /// Whether an icon is up: the tray's, or a test's stand-in.
     up: bool,
     tray: Option<std::rc::Rc<tray::Tray>>,
+    /// Keeps the icon in the tray while panels come and go.
+    _follow: Option<gpui_kit::Task<()>>,
     /// The badge the icon shows, for an icon that comes up later.
     badge: matty_notify::Badge,
     /// The tooltip's lines on what makes up the badge.
@@ -887,6 +902,7 @@ pub(crate) fn badge_tray(badge: matty_notify::Badge, detail: String, cx: &mut Ap
             cx.set_global(Shown {
                 up: false,
                 tray: None,
+                _follow: None,
                 badge,
                 detail,
             });
@@ -909,7 +925,7 @@ pub(crate) fn badge_tray(badge: matty_notify::Badge, detail: String, cx: &mut Ap
     not(any(target_os = "linux", target_os = "windows")),
     allow(unused_variables)
 )]
-fn tray_up(cx: &App) -> bool {
+pub(crate) fn tray_up(cx: &App) -> bool {
     #[cfg(any(target_os = "linux", target_os = "windows"))]
     return cx.try_global::<Shown>().is_some_and(|shown| shown.up);
     #[cfg(not(any(target_os = "linux", target_os = "windows")))]
@@ -946,9 +962,83 @@ pub(crate) fn keep_running_on_close(window: &mut Window, cx: &mut App) -> bool {
     if tray_window::hide(window) {
         return true;
     }
-    // On Linux GPUI can minimize the window but cannot hide it.
-    window.minimize_window();
+    if window.hide_window() {
+        #[cfg(target_os = "linux")]
+        cx.set_global(InTray);
+    } else {
+        window.minimize_window();
+    }
     true
+}
+
+/// A panel started to show the tray icon, or stopped.
+#[cfg(any(target_os = "linux", target_os = "windows"))]
+fn tray_changed(tray: &std::rc::Rc<tray::Tray>, up: bool, cx: &mut App) {
+    let shown = cx.global_mut::<Shown>();
+    // Word from an icon the switch took away since.
+    if !(shown.tray.as_ref()).is_some_and(|current| std::rc::Rc::ptr_eq(current, tray)) {
+        return;
+    }
+    shown.up = up;
+    cx.set_quit_mode(if up {
+        gpui_kit::QuitMode::Explicit
+    } else {
+        gpui_kit::QuitMode::Default
+    });
+    #[cfg(target_os = "linux")]
+    if !up {
+        wait_for_panel(cx);
+    }
+}
+
+/// Brings a hidden window back when no panel shows the icon again soon.
+#[cfg(target_os = "linux")]
+fn wait_for_panel(cx: &mut App) {
+    // Nothing on the screen leads back to a hidden window now. A panel that
+    // only restarts is back within seconds.
+    let Some(tray) = cx.global::<Shown>().tray.clone() else {
+        return;
+    };
+    cx.spawn(async move |cx| {
+        let mut locked = false;
+        loop {
+            cx.background_executor().timer(PANEL_RESTART).await;
+            if cx.update(|cx| tray_up(cx)) {
+                return;
+            }
+            // Behind a locked screen the panel is only away until it is
+            // unlocked, and then gets its time to come back.
+            let was_locked = std::mem::replace(&mut locked, tray.screen_locked().await);
+            if !locked && !was_locked {
+                break;
+            }
+        }
+        cx.update(|cx| {
+            if !tray_up(cx) {
+                leave_tray(cx);
+            }
+        });
+    })
+    .detach();
+}
+
+/// How long a hidden window waits for a panel that went away.
+#[cfg(target_os = "linux")]
+const PANEL_RESTART: std::time::Duration = std::time::Duration::from_secs(10);
+
+/// The main window is hidden, with only the tray icon left of it.
+#[cfg(target_os = "linux")]
+struct InTray;
+
+#[cfg(target_os = "linux")]
+impl gpui_kit::Global for InTray {}
+
+/// Brings the main window back if it is only in the tray.
+#[cfg(target_os = "linux")]
+fn leave_tray(cx: &mut App) {
+    if cx.has_global::<InTray>() {
+        show_main_window(None, cx, |_, _, _| {});
+    }
 }
 
 /// Keeps the tray icon (#634) in step with the "Keep running when closed"
@@ -958,12 +1048,18 @@ pub(crate) fn keep_running_on_close(window: &mut Window, cx: &mut App) -> bool {
 fn follow_close_to_tray(settings: &Entity<SettingsStore>, cx: &mut App) {
     let (events, picked) = async_channel::unbounded();
     cx.spawn(async move |cx| {
-        while let Ok(event) = picked.recv().await {
+        while let Ok(tray::Picked {
+            event,
+            activation_token,
+        }) = picked.recv().await
+        {
             cx.update(|cx| match event {
-                tray::TrayEvent::Open => show_main_window(cx, |_, _, _| {}),
-                tray::TrayEvent::Settings => show_main_window(cx, |_, window, cx| {
-                    window.dispatch_action(Box::new(actions::OpenSettings), cx)
-                }),
+                tray::TrayEvent::Open => show_main_window(activation_token, cx, |_, _, _| {}),
+                tray::TrayEvent::Settings => {
+                    show_main_window(activation_token, cx, |_, window, cx| {
+                        window.dispatch_action(Box::new(actions::OpenSettings), cx)
+                    })
+                }
                 tray::TrayEvent::Quit => cx.quit(),
             });
         }
@@ -978,6 +1074,8 @@ fn follow_close_to_tray(settings: &Entity<SettingsStore>, cx: &mut App) {
                 .unwrap_or_default();
             // Don't leave the main window hidden when its tray icon goes:
             // nothing would bring it back.
+            #[cfg(target_os = "linux")]
+            leave_tray(cx);
             #[cfg(target_os = "windows")]
             if let Some(handle) = cx.try_global::<MainHandle>().map(|main| main.window) {
                 let _ = handle.update(cx, |_, window, _| tray_window::show_if_hidden(window));
@@ -985,6 +1083,7 @@ fn follow_close_to_tray(settings: &Entity<SettingsStore>, cx: &mut App) {
             cx.set_global(Shown {
                 up: false,
                 tray: None,
+                _follow: None,
                 badge,
                 detail,
             });
@@ -994,32 +1093,43 @@ fn follow_close_to_tray(settings: &Entity<SettingsStore>, cx: &mut App) {
         let events = events.clone();
         let settings = SettingsStore::global(cx);
         cx.spawn(async move |cx| {
-            let shown = tray::show(events).await;
+            let tray = match tray::show(events).await {
+                Ok(tray) => std::rc::Rc::new(tray),
+                Err(error) => {
+                    tracing::warn!(%error, "no tray icon; closing quits");
+                    return;
+                }
+            };
+            let (up, changes) = async_channel::unbounded();
+            let follow = cx.spawn({
+                let tray = tray.clone();
+                async move |_| tray.follow(up).await
+            });
+            let this = tray.clone();
             cx.update(|cx| {
                 // The switch may have gone off while the icon came up.
                 if !settings.read(cx).get().close_to_tray {
                     return;
                 }
-                match shown {
-                    Ok(tray) => {
-                        let tray = std::rc::Rc::new(tray);
-                        let (badge, detail) = cx
-                            .try_global::<Shown>()
-                            .map(|shown| (shown.badge, shown.detail.clone()))
-                            .unwrap_or_default();
-                        cx.set_global(Shown {
-                            up: true,
-                            tray: Some(tray.clone()),
-                            badge,
-                            detail: detail.clone(),
-                        });
-                        cx.spawn(async move |_| tray.set_badge(badge, detail).await)
-                            .detach();
-                        cx.set_quit_mode(gpui_kit::QuitMode::Explicit);
-                    }
-                    Err(error) => tracing::warn!(%error, "no tray icon; closing quits"),
-                }
+                let (badge, detail) = cx
+                    .try_global::<Shown>()
+                    .map(|shown| (shown.badge, shown.detail.clone()))
+                    .unwrap_or_default();
+                cx.set_global(Shown {
+                    up: false,
+                    tray: Some(tray),
+                    _follow: Some(follow),
+                    badge,
+                    detail: detail.clone(),
+                });
+                let tray = this.clone();
+                cx.spawn(async move |_| tray.set_badge(badge, detail).await)
+                    .detach();
             });
+            // Ends when the switch goes off, which drops `follow`.
+            while let Ok(up) = changes.recv().await {
+                cx.update(|cx| tray_changed(&this, up, cx));
+            }
         })
         .detach();
     };
