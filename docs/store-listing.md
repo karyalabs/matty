@@ -177,7 +177,7 @@ servers do count:
 | Photos, videos, files and docs | Collected, optional, for app functionality |
 | Search history in the app | Collected, optional, for app functionality |
 | Is any of it shared? | No. The user sends it, and expects it to go there |
-| Device or other IDs | Not collected, until a build has Firebase turned on (`android/app/push.properties`). From that build on: collected, required, for app functionality. It is the installation ID and token that Firebase gives the app on a phone ([what Firebase collects](https://firebase.google.com/docs/android/play-data-disclosure): Cloud Messaging and Installations) |
+| Device or other IDs | Collected, required, for app functionality (Firebase is on since `android/app/push.properties` was filled in). It is the installation ID and token that Firebase gives the app on a phone ([what Firebase collects](https://firebase.google.com/docs/android/play-data-disclosure): Cloud Messaging and Installations) |
 | Location, contacts, finances, health, browsing, crash logs, advertising | Not collected |
 
 **Content rating.** Category: social and communication. People can talk to each other and exchange
