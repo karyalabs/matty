@@ -57,6 +57,16 @@ once on GitHub's macos-15 runner with the same commit and signing steps.
 Linux, Windows and web keep their original builds. Other errors stop
 the Mac job. No retry switches a signed build to ad hoc signing.
 
+A version is published only from its own release commit, the one that
+set the version in `Cargo.toml` (`scripts/ci/release-plan`). While a release
+is still building, or after its run failed, a later push to master that
+touches `Cargo.toml` releases nothing, and it can't cancel the release's run:
+runs that may publish wait only for runs of the same commit. To finish a
+release whose run failed, use **Re-run failed jobs** on that run. A manual
+run with "Publish the release" is refused on any other commit; if the
+release commit can no longer be published, bump the version in a new
+release PR.
+
 Before publishing, Release checks the latest `after-merge.yml` run on
 master for the exact release SHA and the `check` job in its current
 attempt. Both must have completed successfully. If After merge is still
@@ -69,9 +79,10 @@ train's own commit always does, since it bumps `Cargo.toml`.
 A web-only run of a master commit deploys the browser build After merge
 made of that commit, waiting for it if it is still building, and builds
 its own only when there is none.
-If code needs fixing, merge the fix and run **Release** on master with
-**Publish the release** checked. The manual hosted desktop option still
-routes both Mac and Windows builds to GitHub.
+If code needs fixing, merge the fix and bump the version in a new release
+PR: a manual run with **Publish the release** checked works only while the
+release commit is still master's newest. The manual hosted desktop option
+still routes both Mac and Windows builds to GitHub.
 
 Release checks the exact filenames, nonzero sizes and checksums for each
 successful desktop build. Pre-releases may omit a failed Linux or Windows
