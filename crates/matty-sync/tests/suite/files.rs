@@ -659,9 +659,10 @@ async fn only_a_pages_pictures_wait_for_each_other() {
     for (file, size) in opened {
         sync.send(load(file, size));
         sync.send(load(file, size));
-        let (id, of) =
-            wait_for!(changes, ChangeSet::Image { file_id, size, .. } => (file_id, size));
-        assert_eq!((id.as_str(), of), (file, size));
+        // Not the second answer for the one before, asked for twice too.
+        let of =
+            wait_for!(changes, ChangeSet::Image { file_id, size, .. } if file_id == file => size);
+        assert_eq!(of, size);
     }
     for (picture, id) in [(Picture::Avatar, "ada"), (Picture::Emoji, "e1")] {
         sync.send(Command::LoadPicture {
