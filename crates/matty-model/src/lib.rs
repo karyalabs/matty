@@ -31,6 +31,7 @@ pub mod messages;
 pub mod notices;
 pub mod outgoing;
 pub mod own_emoji;
+pub mod people;
 pub mod presence;
 pub mod previews;
 pub mod replies;

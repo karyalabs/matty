@@ -20,6 +20,12 @@ switcher-search = Search messages
 switcher-create-channel = Create channel “{ $name }”
 switcher-group-create = New channel
 switcher-group-matches = Channels and people
+# People on the server without a conversation with the user yet.
+switcher-group-people = Other people
+# In that group while the server is asked.
+switcher-looking = Looking for people…
+# Why someone is listed whose names shown don't have what was typed.
+switcher-nickname = Nickname: { $name }
 switcher-group-unread = Unread
 switcher-group-recent = Recent
 switcher-group-servers = Other servers

@@ -341,7 +341,13 @@ machine falls back to Plex, and Settings says so.
   - **Jump row**: a 30px field look-alike ("Search or jump…", ⌘K) that
     opens the quick switcher, and the unread filter toggle. There is no
     second search button: the empty switcher has "Search messages" under
-    its list and a typed one "Search messages for …" in it. The filter
+    its list and a typed one "Search messages for …" in it. Typing a name
+    also asks the server, 200 ms after the last key: people without a
+    conversation are listed under "Other people", below the channels and
+    people that match. The switcher's top is a third of the way down the
+    window and stays there while the list grows and shrinks, so an answer
+    never moves the highlighted row. With nothing else to list, "Looking
+    for people…" holds the place for at most a second. The filter
     carries a 6px dot while it would show a mention or an unread direct
     message; pressed, it is `sidebar-accent`, a state and not a call to
     act.

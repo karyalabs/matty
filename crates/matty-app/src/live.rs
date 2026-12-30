@@ -685,6 +685,9 @@ pub struct Update {
     pub people: Option<Vec<UserProfile>>,
     /// Who the server says matches a typed `@name`, channel members first.
     pub suggested: Option<(String, Vec<UserProfile>)>,
+    /// Who the server says has a name typed outside a channel, whom the
+    /// user can write to.
+    pub found_people: Option<(String, Vec<crate::switcher::FoundPerson>)>,
     /// A channel to switch to: the one the user joined, created or
     /// started, now in the sidebar.
     pub ready: Option<SharedString>,
@@ -4746,7 +4749,17 @@ impl Live {
                     update.upload = Some((upload_id.as_str().into(), status));
                 }
             }
-            ChangeSet::Suggested { term, users, .. } => {
+            ChangeSet::Suggested {
+                channel_id,
+                term,
+                users,
+                ..
+            } => {
+                if channel_id.is_none() {
+                    let people = matty_model::people::to_write_to(users, &self.me.0);
+                    let people = people.map(|user| self.found_person(user)).collect();
+                    update.found_people = Some((term.clone(), people));
+                }
                 update.suggested = Some((term.clone(), self.active_profiles(users)));
             }
             ChangeSet::Draft {
@@ -5859,6 +5872,48 @@ impl Live {
         categories
     }
 
+    /// The direct message with the person `user_id` on any team, whether or
+    /// not the sidebar has room for it.
+    pub fn direct_with(&self, user_id: &str) -> Option<SharedString> {
+        let mut channels = self.channels();
+        let channel =
+            channels.find(|one| one.kind == "D" && one.dm_user_id.as_deref() == Some(user_id))?;
+        Some(channel.id.clone().into())
+    }
+
+    /// The shown team's conversations that are not in `listed`: those past
+    /// the number the sidebar shows. A deactivated person's stays out.
+    pub fn unlisted_conversations(&self, listed: &HashSet<&str>) -> Vec<ChannelRow> {
+        let team = self.team.as_deref().unwrap_or_default();
+        self.channels_of(team)
+            .filter(|channel| matches!(channel.kind.as_str(), "D" | "G"))
+            .filter(|channel| !listed.contains(channel.id.as_str()))
+            .map(|channel| self.channel_row(channel))
+            .filter(|row| !row.deactivated)
+            .collect()
+    }
+
+    /// `user` as the switcher lists someone with no conversation yet.
+    fn found_person(&self, user: &User) -> crate::switcher::FoundPerson {
+        self.avatars.learn(&user.id, user.last_picture_update);
+        let presence = self.presence_of(&user.id).unwrap_or(Presence::Offline);
+        let name = transcript::display_name_as(user, self.names);
+        let mut row = ChannelRow::new(user.id.clone(), name, ChannelKind::Direct { presence })
+            .person(user.id.clone())
+            .handle(user.username.clone());
+        self.describe_person(&mut row, user);
+        let full_name = format!("{} {}", user.first_name, user.last_name);
+        crate::switcher::FoundPerson::new(row, &full_name, &user.nickname)
+    }
+
+    /// The tag and job title of a direct message's person.
+    fn describe_person(&self, row: &mut ChannelRow, person: &User) {
+        row.tag = AuthorTag::shown(person, self.guest_tags);
+        row.position = Some(person.position.trim())
+            .filter(|position| !position.is_empty())
+            .map(|position| position.to_owned().into());
+    }
+
     fn channel_row(&self, channel: &SidebarChannel) -> ChannelRow {
         let kind = match channel.kind.as_str() {
             "P" => ChannelKind::Private,
@@ -5886,12 +5941,10 @@ impl Live {
             if let Some(status) = person.and_then(StatusLine::of) {
                 row = row.status(status);
             }
-            row.tag = person.and_then(|person| AuthorTag::shown(person, self.guest_tags));
             row.deactivated = person.is_some_and(|person| person.delete_at != 0);
-            row.position = person
-                .map(|person| person.position.trim())
-                .filter(|position| !position.is_empty())
-                .map(|position| position.to_owned().into());
+            if let Some(person) = person {
+                self.describe_person(&mut row, person);
+            }
         }
         if let Some(person) = &channel.dm_user {
             row = row.handle(person.username.clone());
