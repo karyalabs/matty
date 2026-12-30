@@ -646,7 +646,10 @@ fn follow_links(links: async_channel::Receiver<String>, cx: &mut App) {
             cx.update(|cx| match hand_over(&link, cx) {
                 HandOver::Forward => browser::open(&link, cx),
                 HandOver::Show => {
+                    #[cfg(not(target_family = "wasm"))]
                     let token = instance::take_activation_token();
+                    #[cfg(target_family = "wasm")]
+                    let token = None;
                     show_main_window(token, cx, move |main, window, cx| {
                         main.open_deep_link(&link, window, cx)
                     })
