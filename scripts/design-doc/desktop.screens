@@ -65,7 +65,7 @@ sb-dnd | Do not disturb times | 1 | | c:60,776; h:92,411; s:.6
 [DesktopFind | Find and go | Everything Matty can do is one of two lists: places in the quick switcher, commands in the palette.]
 find-switcher | Quick switcher | 1 | | k:ctrl+k
 find-switcher-typed | Quick switcher, typed | 1 | | k:ctrl+k; t:de
-find-switcher-person | Quick switcher, someone new | 1 | | k:ctrl+k; t:jonas; s:.6
+find-switcher-person | Quick switcher, someone new | 1 | | k:ctrl+k; t:mei; s:.6
 find-palette | Command palette | 1 | | k:ctrl+shift+p
 find-browse | Browse channels | 1 | | k:ctrl+shift+j
 find-newmessage | New message | 1 | | k:ctrl+shift+k

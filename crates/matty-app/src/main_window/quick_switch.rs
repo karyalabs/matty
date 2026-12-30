@@ -160,7 +160,7 @@ impl MainWindow {
     /// the caret in its box: now, or once the server has made it.
     fn message_picked(&mut self, user: SharedString, window: &mut Window, cx: &mut Context<Self>) {
         if self.live.is_none() {
-            let mut people = crate::preview::profiles().into_iter();
+            let mut people = crate::preview::others().into_iter();
             if let Some(person) = people.find(|person| person.user_id == user) {
                 self.message(&person, window, cx);
                 self.focus_composer_in_pane(window, cx);
