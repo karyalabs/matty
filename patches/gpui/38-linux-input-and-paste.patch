@@ -1,0 +1,674 @@
+diff --git a/crates/gpui_platform_linux/src/linux/external_drag.rs b/crates/gpui_platform_linux/src/linux/external_drag.rs
+index 9a0f70f02d6118f9a832f89797c38f94707acb53..e0da835d7a5ab4c57ca630af25112dc77d8bce22 100644
+--- a/crates/gpui_platform_linux/src/linux/external_drag.rs
++++ b/crates/gpui_platform_linux/src/linux/external_drag.rs
+@@ -1,6 +1,6 @@
+-//! Reads what another application drags over a window, the same way for X11 and Wayland.
++//! Reads what another application drags over a window or copies, the same way for X11 and Wayland.
+ 
+-use gpui::{DraggedText, ExternalPaths};
++use gpui::{ClipboardEntry, ClipboardItem, ClipboardString, DraggedText, ExternalPaths};
+ use gpui_util::ResultExt as _;
+ use http_client::Url;
+ use smallvec::SmallVec;
+@@ -64,6 +64,25 @@ fn web_address(address: &str) -> Option<&str> {
+     matches!(url.scheme(), "http" | "https").then_some(address)
+ }
+ 
++/// The files in the `text/uri-list` a file manager puts on the clipboard, with their paths as text
++/// for a field that takes only that. `None` when it lists no files.
++pub(crate) fn copied_files(uri_list: &[u8]) -> Option<ClipboardItem> {
++    let Some(ExternalDragContent::Files(files)) = DragFormat::UriList.decode(uri_list) else {
++        return None;
++    };
++    let paths: Vec<_> = files
++        .paths()
++        .iter()
++        .map(|path| path.display().to_string())
++        .collect();
++    Some(ClipboardItem {
++        entries: vec![
++            ClipboardEntry::ExternalPaths(files),
++            ClipboardEntry::String(ClipboardString::new(paths.join("\n"))),
++        ],
++    })
++}
++
+ fn decode_uri_list(list: &str) -> Option<ExternalDragContent> {
+     let entries = || {
+         list.lines()
+@@ -120,6 +139,20 @@ mod tests {
+         assert_eq!(decode(""), None);
+     }
+ 
++    #[test]
++    fn copied_files_come_with_their_paths_as_text() {
++        let item = copied_files(b"file:///tmp/a%20b\r\nfile:///tmp/c\r\n").unwrap();
++        let ClipboardEntry::ExternalPaths(files) = &item.entries()[0] else {
++            panic!("no files in {item:?}");
++        };
++        assert_eq!(
++            files.paths(),
++            [PathBuf::from("/tmp/a b"), PathBuf::from("/tmp/c")]
++        );
++        assert_eq!(item.text().as_deref(), Some("/tmp/a b\n/tmp/c"));
++        assert_eq!(copied_files(b"https://example.com/\r\n"), None);
++    }
++
+     #[test]
+     fn a_mozilla_link_is_its_address_without_the_title() {
+         let bytes: Vec<u8> = "https://example.com/é\nThe title"
+diff --git a/crates/gpui_platform_linux/src/linux/platform.rs b/crates/gpui_platform_linux/src/linux/platform.rs
+index 4906a15b9558dfd2bc5edf86450f106b9d32755c..d509831cd6bb82304311b086a9835fb3316f72de 100644
+--- a/crates/gpui_platform_linux/src/linux/platform.rs
++++ b/crates/gpui_platform_linux/src/linux/platform.rs
+@@ -1304,11 +1304,13 @@ fn validate_xkb_context(context: xkb::Context) -> anyhow::Result<xkb::Context> {
+ 
+ #[cfg(any(feature = "wayland", feature = "x11"))]
+ pub(super) fn get_xkb_compose_state(cx: &xkb::Context) -> Option<xkb::compose::State> {
+-    let mut locales = Vec::default();
+-    if let Some(locale) = env::var_os("LC_CTYPE") {
+-        locales.push(locale);
+-    }
+-    locales.push(OsString::from("C"));
++    // The first one that is set counts, as in setlocale(3). Most desktops set only `LANG`.
++    let locales = ["LC_ALL", "LC_CTYPE", "LANG"]
++        .into_iter()
++        .filter_map(env::var_os)
++        .find(|locale| !locale.is_empty())
++        .into_iter()
++        .chain([OsString::from("C")]);
+     let mut state: Option<xkb::compose::State> = None;
+     for locale in locales {
+         if let Ok(table) =
+diff --git a/crates/gpui_platform_linux/src/linux/wayland/client.rs b/crates/gpui_platform_linux/src/linux/wayland/client.rs
+index e4cef3df8ca375cc364d5b8befd50003bd02b5a7..e0a87bc9b677d179be1d8c8cbc5636e0995e6f41 100644
+--- a/crates/gpui_platform_linux/src/linux/wayland/client.rs
++++ b/crates/gpui_platform_linux/src/linux/wayland/client.rs
+@@ -3107,8 +3107,17 @@ impl Dispatch<wl_data_device::WlDataDevice, ()> for WaylandClientStatePtr {
+             wl_data_device::Event::DataOffer { id: data_offer } => {
+                 state.data_offers.push(DataOffer::new(data_offer));
+                 if state.data_offers.len() > 2 {
+-                    // At most we store a clipboard offer and a drag and drop offer.
+-                    state.data_offers.remove(0).inner.destroy();
++                    // At most we store a clipboard offer and a drag and drop offer. Each drag
++                    // brings an offer, and the clipboard's has to outlive them all.
++                    let oldest = state
++                        .data_offers
++                        .iter()
++                        .position(|offer| {
++                            !state.clipboard.is_current_offer(&offer.inner)
++                                && state.drag.data_offer.as_ref() != Some(&offer.inner)
++                        })
++                        .unwrap_or(0);
++                    state.data_offers.remove(oldest).inner.destroy();
+                 }
+             }
+             wl_data_device::Event::Selection { id: data_offer } => {
+diff --git a/crates/gpui_platform_linux/src/linux/wayland/clipboard.rs b/crates/gpui_platform_linux/src/linux/wayland/clipboard.rs
+index 41bf72d30a067535d0cde5eb3b803ada7815770f..dfa5c9b77405076a389e368a412b9738078c0814 100644
+--- a/crates/gpui_platform_linux/src/linux/wayland/clipboard.rs
++++ b/crates/gpui_platform_linux/src/linux/wayland/clipboard.rs
+@@ -2,6 +2,7 @@ use std::{
+     fs::File,
+     io::{ErrorKind, Write},
+     os::fd::{AsRawFd, BorrowedFd, OwnedFd},
++    time::{Duration, Instant},
+ };
+ 
+ use calloop::{LoopHandle, PostAction};
+@@ -10,9 +11,13 @@ use strum::IntoEnumIterator;
+ use wayland_client::{Connection, protocol::wl_data_offer::WlDataOffer};
+ use wayland_protocols::wp::primary_selection::zv1::client::zwp_primary_selection_offer_v1::ZwpPrimarySelectionOfferV1;
+ 
++use crate::linux::external_drag::copied_files;
+ use crate::linux::platform::{PIPE_READ_TIMEOUT, read_fd_with_timeout};
+ use gpui::{ClipboardEntry, ClipboardItem, Image, ImageFormat, hash};
+ 
++/// How long an application that didn't answer isn't asked again.
++const HUNG_OWNER_DURATION: Duration = Duration::from_secs(10);
++
+ /// Text mime types that we'll offer to other programs.
+ pub(crate) const TEXT_MIME_TYPES: [&str; 3] =
+     ["text/plain;charset=utf-8", "UTF8_STRING", "text/plain"];
+@@ -33,6 +38,8 @@ pub(crate) struct Clipboard {
+     // External clipboard
+     cached_read: Option<ClipboardItem>,
+     current_offer: Option<DataOffer<WlDataOffer>>,
++    /// When the application behind `current_offer` last didn't answer.
++    unanswered: Option<Instant>,
+     cached_primary_read: Option<ClipboardItem>,
+     current_primary_offer: Option<DataOffer<ZwpPrimarySelectionOfferV1>>,
+ }
+@@ -99,6 +106,14 @@ impl<T: ReceiveData> DataOffer<T> {
+         }
+     }
+ 
++    /// What a file manager copied. It offers the paths as text too, so this comes first.
++    fn read_files(&self, connection: &Connection) -> Option<ClipboardItem> {
++        if !self.has_mime_type(FILE_LIST_MIME_TYPE) {
++            return None;
++        }
++        copied_files(&self.read_bytes(connection, FILE_LIST_MIME_TYPE)?)
++    }
++
+     fn read_text(&self, connection: &Connection) -> Option<ClipboardItem> {
+         let mime_type = self.mime_types.iter().find(|&mime_type| {
+             ALLOWED_TEXT_MIME_TYPES
+@@ -151,6 +166,7 @@ impl Clipboard {
+ 
+             cached_read: None,
+             current_offer: None,
++            unanswered: None,
+             cached_primary_read: None,
+             current_primary_offer: None,
+         }
+@@ -166,9 +182,17 @@ impl Clipboard {
+ 
+     pub fn set_offer(&mut self, data_offer: Option<DataOffer<WlDataOffer>>) {
+         self.cached_read = None;
++        self.unanswered = None;
+         self.current_offer = data_offer;
+     }
+ 
++    /// Whether a paste would read `data_offer`.
++    pub fn is_current_offer(&self, data_offer: &WlDataOffer) -> bool {
++        self.current_offer
++            .as_ref()
++            .is_some_and(|current| current.inner == *data_offer)
++    }
++
+     pub fn set_primary_offer(&mut self, data_offer: Option<DataOffer<ZwpPrimarySelectionOfferV1>>) {
+         self.cached_primary_read = None;
+         self.current_primary_offer = data_offer;
+@@ -231,9 +255,27 @@ impl Clipboard {
+             return self.contents.clone();
+         }
+ 
+-        let item = offer
+-            .read_text(&self.connection)
+-            .or_else(|| offer.read_image(&self.connection))?;
++        // The window stands still while it waits for the other application, and one paste reads
++        // the clipboard several times.
++        if self
++            .unanswered
++            .is_some_and(|since| since.elapsed() < HUNG_OWNER_DURATION)
++        {
++            return None;
++        }
++        let started = Instant::now();
++        let mut read = offer.read_files(&self.connection);
++        for next in [DataOffer::read_text, DataOffer::read_image] {
++            if read.is_none() && started.elapsed() < PIPE_READ_TIMEOUT {
++                read = next(offer, &self.connection);
++            }
++        }
++        let Some(item) = read else {
++            if started.elapsed() >= PIPE_READ_TIMEOUT {
++                self.unanswered = Some(Instant::now());
++            }
++            return None;
++        };
+ 
+         self.cached_read = Some(item.clone());
+         Some(item)
+@@ -250,7 +292,8 @@ impl Clipboard {
+         }
+ 
+         let item = offer
+-            .read_text(&self.connection)
++            .read_files(&self.connection)
++            .or_else(|| offer.read_text(&self.connection))
+             .or_else(|| offer.read_image(&self.connection))?;
+ 
+         self.cached_primary_read = Some(item.clone());
+diff --git a/crates/gpui_platform_linux/src/linux/x11/client.rs b/crates/gpui_platform_linux/src/linux/x11/client.rs
+index 6aa8be1ce2e1c4599ad966c69feec86329e9d277..4480df536494800adb23736b016390e24b753dca 100644
+--- a/crates/gpui_platform_linux/src/linux/x11/client.rs
++++ b/crates/gpui_platform_linux/src/linux/x11/client.rs
+@@ -333,7 +333,7 @@ impl X11ClientStatePtr {
+             return;
+         };
+         let mut state = client.0.borrow_mut();
+-        if state.composing || state.ximc.is_none() {
++        if state.composing || !state.has_xim_context() {
+             return;
+         }
+ 
+@@ -544,6 +544,17 @@ impl X11Connection {
+ 
+         let xcb_connection = Rc::new(xcb_connection);
+ 
++        // The root window's properties say when an input method starts, which can be after this.
++        let root = xcb_connection.setup().roots[x_root_index].root;
++        check_reply(
++            || "Failed to watch the root window for input methods",
++            xcb_connection.change_window_attributes(
++                root,
++                &xproto::ChangeWindowAttributesAux::new().event_mask(EventMask::PROPERTY_CHANGE),
++            ),
++        )
++        .log_err();
++
+         let ximc = X11rbClient::init(Rc::clone(&xcb_connection), x_root_index, None).ok();
+         let xim_handler = if ximc.is_some() {
+             Some(XimHandler::new())
+@@ -824,12 +835,18 @@ impl X11Client {
+ 
+             for event in events.into_iter() {
+                 let mut state = self.0.borrow_mut();
+-                if !state.has_xim() {
++                if !state.has_xim() && !state.is_input_method_change(&event) {
+                     drop(state);
+                     self.handle_event(event);
+                     continue;
+                 }
+ 
++                if state.is_input_method_change(&event) {
++                    // One that restarted is under the same name, but no longer the one we know.
++                    state.connect_xim();
++                    continue;
++                }
++
+                 let Some((mut ximc, mut xim_handler)) = state.take_xim() else {
+                     continue;
+                 };
+@@ -840,9 +857,15 @@ impl X11Client {
+                 let xim_callback_event = xim_handler.last_callback_event.take();
+ 
+                 let mut state = self.0.borrow_mut();
++                let xim_ready = !xim_connected && xim_handler.connected;
+                 state.restore_xim(ximc, xim_handler);
+                 drop(state);
+ 
++                // The first context knows neither the window nor where its caret is.
++                if xim_ready {
++                    self.enable_ime();
++                }
++
+                 if let Some(event) = xim_callback_event {
+                     self.handle_xim_callback_event(event);
+                 }
+@@ -866,6 +889,11 @@ impl X11Client {
+                         log::error!("XIMClientError: {}", err);
+                         let mut state = self.0.borrow_mut();
+                         state.take_xim();
++                        // It may be back already. One that never got as far as working isn't
++                        // tried again until it says it started.
++                        if xim_connected {
++                            state.connect_xim();
++                        }
+                         drop(state);
+                         self.handle_event(event);
+                     }
+@@ -898,6 +926,11 @@ impl X11Client {
+             return;
+         }
+ 
++        // The handler makes the first one, once the input method has answered `open`.
++        if !state.has_xim_context() {
++            return;
++        }
++
+         let Some((mut ximc, xim_handler)) = state.take_xim() else {
+             return;
+         };
+@@ -939,6 +972,9 @@ impl X11Client {
+     pub fn reset_ime(&self) {
+         let mut state = self.0.borrow_mut();
+         state.composing = false;
++        if !state.has_xim_context() {
++            return;
++        }
+         if let Some(mut ximc) = state.ximc.take() {
+             if let Some(xim_handler) = state.xim_handler.as_ref() {
+                 ximc.reset_ic(xim_handler.im_id, xim_handler.ic_id).ok();
+@@ -1174,7 +1210,9 @@ impl X11Client {
+                     handler.window = event.event;
+                 }
+                 drop(state);
+-                self.enable_ime();
++                if event.mode != xproto::NotifyMode::UNGRAB {
++                    self.enable_ime();
++                }
+             }
+             Event::FocusOut(event) => {
+                 let window = self.get_window(event.event)?;
+@@ -1183,11 +1221,16 @@ impl X11Client {
+                 // Set last scroll values to `None` so that a large delta isn't created if scrolling is done outside the window (the valuator is global)
+                 reset_all_pointer_device_scroll_positions(&mut state.pointer_device_states);
+                 state.keyboard_focused_window = None;
++                state.restore_cursor_after_hide();
++                // A shortcut of the desktop, such as a volume key, takes the focus for as long as
++                // it is held. What is being composed stays through that.
++                if event.mode == xproto::NotifyMode::GRAB {
++                    return Some(());
++                }
+                 if let Some(compose_state) = state.compose_state.as_mut() {
+                     compose_state.reset();
+                 }
+                 state.pre_edit_text.take();
+-                state.restore_cursor_after_hide();
+                 drop(state);
+                 self.reset_ime();
+                 window.handle_ime_delete();
+@@ -2060,6 +2103,35 @@ impl X11Client {
+ }
+ 
+ impl X11ClientState {
++    /// Whether an input method started, which it says by touching this property of the root window.
++    fn is_input_method_change(&self, event: &Event) -> bool {
++        matches!(event, Event::PropertyNotify(event) if event.atom == self.atoms.XIM_SERVERS)
++    }
++
++    /// Connects to the running input method, in place of the one before. Without one, the
++    /// connection stays as it is.
++    fn connect_xim(&mut self) {
++        let connection = Rc::clone(&self.xcb_connection);
++        if let Ok(ximc) = X11rbClient::init(connection, self.x_root_index, None) {
++            let mut handler = XimHandler::new();
++            handler.window = self.keyboard_focused_window.unwrap_or_default();
++            self.restore_xim(ximc, handler);
++            // What was being composed went with the input method that had it.
++            self.composing = false;
++            self.pre_edit_text = None;
++        }
++    }
++
++    /// Whether the input method made a context. Asking it to change one before that is an error,
++    /// which ends the connection.
++    fn has_xim_context(&self) -> bool {
++        self.ximc.is_some()
++            && self
++                .xim_handler
++                .as_ref()
++                .is_some_and(|handler| handler.connected)
++    }
++
+     fn has_xim(&self) -> bool {
+         self.ximc.is_some() && self.xim_handler.is_some()
+     }
+diff --git a/crates/gpui_platform_linux/src/linux/x11/clipboard.rs b/crates/gpui_platform_linux/src/linux/x11/clipboard.rs
+index 9e57cf5aba1729b9fad025c01024538c221d11d0..da49b83e4b2e7fddbe234876a75c75f974714859 100644
+--- a/crates/gpui_platform_linux/src/linux/x11/clipboard.rs
++++ b/crates/gpui_platform_linux/src/linux/x11/clipboard.rs
+@@ -47,6 +47,7 @@ use x11rb::{
+     wrapper::ConnectionExt as _,
+ };
+ 
++use crate::linux::external_drag::copied_files;
+ use gpui::{ClipboardItem, Image, ImageFormat, hash};
+ use gpui_util::collections::FxHashMap;
+ use strum::IntoEnumIterator;
+@@ -79,7 +80,7 @@ x11rb::atom_manager! {
+         TEXT_MIME_UNKNOWN: b"text/plain",
+ 
+         // HTML: b"text/html",
+-        // URI_LIST: b"text/uri-list",
++        URI_LIST: b"text/uri-list",
+ 
+         PNG__MIME: ImageFormat::mime_type(ImageFormat::Png ).as_bytes(),
+         JPEG_MIME: ImageFormat::mime_type(ImageFormat::Jpeg).as_bytes(),
+@@ -103,7 +104,12 @@ thread_local! {
+ // Some clipboard items, like images, may take a very long time to produce a
+ // `SelectionNotify`. Multiple seconds long.
+ const LONG_TIMEOUT_DUR: Duration = Duration::from_millis(4000);
+-const SHORT_TIMEOUT_DUR: Duration = Duration::from_millis(10);
++// How long the owner may take for each piece of a large item. A busy one needs more than a moment.
++const NEXT_PIECE_TIMEOUT_DUR: Duration = Duration::from_millis(1000);
++
++// How long an application that didn't answer isn't asked again. The window stands still while it
++// waits, and one paste reads the clipboard several times.
++const HUNG_OWNER_DUR: Duration = Duration::from_secs(10);
+ 
+ #[derive(Debug, PartialEq, Eq)]
+ enum ManagerHandoverState {
+@@ -131,6 +137,8 @@ struct Inner {
+     /// requests coming to us.
+     server: XContext,
+     atoms: Atoms,
++    /// The window of the application that last didn't answer, and when that was.
++    hung_owner: Mutex<Option<(u32, Instant)>>,
+ 
+     clipboard: Selection,
+     primary: Selection,
+@@ -222,6 +230,7 @@ impl Inner {
+             display: display.to_owned(),
+             server,
+             atoms,
++            hung_owner: Mutex::new(None),
+             clipboard: Selection::default(),
+             primary: Selection::default(),
+             secondary: Selection::default(),
+@@ -287,8 +296,9 @@ impl Inner {
+     /// The first format from `formats`, which the clipboard owner supports will be the
+     /// format of the return value.
+     fn read(&self, formats: &[Atom], selection: ClipboardKind) -> Result<ClipboardData> {
++        let owner = self.owner(selection)?;
+         // if we are the current owner, we can get the current clipboard ourselves
+-        if self.is_owner(selection)? {
++        if owner == self.server.win_id {
+             let data = self.selection_of(selection).data.read();
+             if let Some(data_list) = &*data {
+                 for data in data_list {
+@@ -301,10 +311,28 @@ impl Inner {
+             }
+             return Err(Error::ContentNotAvailable);
+         }
++        if self
++            .hung_owner
++            .lock()
++            .is_some_and(|(hung, since)| hung == owner && since.elapsed() < HUNG_OWNER_DUR)
++        {
++            return Err(Error::TimedOut);
++        }
++        let result = self.read_from_other(formats, selection);
++        if matches!(result, Err(Error::TimedOut)) {
++            *self.hung_owner.lock() = Some((owner, Instant::now()));
++        }
++        result
++    }
++
++    /// `read` from another application.
++    fn read_from_other(&self, formats: &[Atom], selection: ClipboardKind) -> Result<ClipboardData> {
+         let reader = XContext::new(&self.display)?;
+ 
+         let highest_precedence_format =
+             match self.read_single(&reader, selection, self.atoms.TARGETS) {
++                // Whoever doesn't answer this won't answer for each format either.
++                Err(Error::TimedOut) => return Err(Error::TimedOut),
+                 Err(err) => {
+                     log::trace!("Clipboard TARGETS query failed with {err:?}");
+                     None
+@@ -312,9 +340,13 @@ impl Inner {
+                 Ok(ClipboardData { bytes, format }) => {
+                     if format == self.atoms.ATOM {
+                         let available_formats = Self::parse_formats(&bytes);
+-                        formats
++                        let format = formats
+                             .iter()
+-                            .find(|format| available_formats.contains(format))
++                            .find(|format| available_formats.contains(format));
++                        if format.is_none() {
++                            return Err(Error::ContentNotAvailable);
++                        }
++                        format
+                     } else {
+                         log::trace!(
+                             "Unexpected clipboard TARGETS format {}",
+@@ -433,7 +465,7 @@ impl Inner {
+                             // This means we received an indication that an the
+                             // data is going to be sent INCRementally. Let's
+                             // reset our timeout.
+-                            timeout_end += SHORT_TIMEOUT_DUR;
++                            timeout_end = Instant::now() + NEXT_PIECE_TIMEOUT_DUR;
+                         }
+                         ReadSelNotifyResult::EventNotRecognized => (),
+                     }
+@@ -464,7 +496,7 @@ impl Inner {
+             }
+         }
+         log::info!("Time-out hit while reading the clipboard.");
+-        Err(Error::ContentNotAvailable)
++        Err(Error::TimedOut)
+     }
+ 
+     fn atom_of(&self, selection: ClipboardKind) -> Atom {
+@@ -493,16 +525,19 @@ impl Inner {
+     }
+ 
+     fn is_owner(&self, selection: ClipboardKind) -> Result<bool> {
+-        let current = self
++        Ok(self.owner(selection)? == self.server.win_id)
++    }
++
++    /// The window that holds `selection`.
++    fn owner(&self, selection: ClipboardKind) -> Result<u32> {
++        Ok(self
+             .server
+             .conn
+             .get_selection_owner(self.atom_of(selection))
+             .map_err(into_unknown)?
+             .reply()
+             .map_err(into_unknown)?
+-            .owner;
+-
+-        Ok(current == self.server.win_id)
++            .owner)
+     }
+ 
+     fn query_atom_name(&self, atom: x11rb::protocol::xproto::Atom) -> Result<String> {
+@@ -663,7 +698,7 @@ impl Inner {
+         incr_data.extend(reply.value);
+ 
+         // Let's reset our timeout, since we received a valid chunk.
+-        *timeout_end = Instant::now() + SHORT_TIMEOUT_DUR;
++        *timeout_end = Instant::now() + NEXT_PIECE_TIMEOUT_DUR;
+ 
+         // Not yet complete
+         Ok(false)
+@@ -717,9 +752,16 @@ impl Inner {
+             success = true;
+         } else {
+             log::trace!("Handling request for (probably) the clipboard contents.");
++            // `TARGETS` offers text under these names as well.
++            let format = if [self.atoms.UTF8_MIME_0, self.atoms.UTF8_MIME_1].contains(&event.target)
++            {
++                self.atoms.UTF8_STRING
++            } else {
++                event.target
++            };
+             let data = self.selection_of(selection).data.read();
+             if let Some(data_list) = &*data {
+-                success = match data_list.iter().find(|d| d.format == event.target) {
++                success = match data_list.iter().find(|d| d.format == format) {
+                     Some(data) => {
+                         self.server
+                             .conn
+@@ -889,9 +931,11 @@ fn serve_requests(context: Arc<Inner>) -> Result<(), Box<dyn std::error::Error>>
+                     context.atom_name(event.target),
+                 );
+                 // Someone is requesting the clipboard content from us.
+-                context
+-                    .handle_selection_request(event)
+-                    .map_err(into_unknown)?;
++                // One that fails, such as for a picture larger than the X server takes, must
++                // not end the thread, and with it copying.
++                if let Err(error) = context.handle_selection_request(event) {
++                    log::error!("Failed to hand over the clipboard's contents: {error}");
++                }
+ 
+                 // if we are in the progress of saving to the clipboard manager
+                 // make sure we save that we have finished writing
+@@ -1038,13 +1082,21 @@ impl Clipboard {
+             self.inner.atoms.TEXT_MIME_UNKNOWN,
+         ];
+ 
+-        // image formats first, as they are more specific, and read will return the first
+-        // format that the contents can be converted to
+-        let mut format_atoms = Vec::with_capacity(image_entries.len() + text_format_atoms.len());
+-        format_atoms.extend(image_entries.iter().map(|(atom, _)| *atom));
++        // Text first, as on Wayland: a spreadsheet offers its cells as a picture too, while a
++        // copied picture comes without text. `read` returns the first format on offer.
++        // A file manager offers the paths as text too, so its list of files comes before both.
++        let mut format_atoms = vec![self.inner.atoms.URI_LIST];
+         format_atoms.extend_from_slice(text_format_atoms);
++        format_atoms.extend(image_entries.iter().map(|(atom, _)| *atom));
+ 
+-        let result = self.inner.read(&format_atoms, selection)?;
++        let mut result = self.inner.read(&format_atoms, selection)?;
++        if result.format == self.inner.atoms.URI_LIST {
++            if let Some(files) = copied_files(&result.bytes) {
++                return Ok(files);
++            }
++            // Links, such as one dragged out of a browser: their text is what to paste.
++            result = self.inner.read(&format_atoms[1..], selection)?;
++        }
+ 
+         log::trace!(
+             "read clipboard as format {:?}",
+@@ -1237,6 +1289,9 @@ pub enum Error {
+     /// converted to the appropriate format.
+     ConversionFailure,
+ 
++    /// The owner of the clipboard, another application, didn't answer in time.
++    TimedOut,
++
+     /// Any error that doesn't fit the other error types.
+     ///
+     /// The `description` field is only meant to help the developer and should not be relied on as a
+@@ -1250,6 +1305,7 @@ impl std::fmt::Display for Error {
+ 			Error::ContentNotAvailable => f.write_str("The clipboard contents were not available in the requested format or the clipboard is empty."),
+ 			Error::ClipboardOccupied => f.write_str("The native clipboard is not accessible due to being held by an other party."),
+ 			Error::ConversionFailure => f.write_str("The image or the text that was about the be transferred to/from the clipboard could not be converted to the appropriate format."),
++			Error::TimedOut => f.write_str("The application that owns the clipboard did not answer in time."),
+ 			Error::Unknown { description } => f.write_fmt(format_args!("Unknown error while interacting with the clipboard: {description}")),
+ 		}
+     }
+@@ -1273,6 +1329,7 @@ impl std::fmt::Debug for Error {
+             ContentNotAvailable,
+             ClipboardOccupied,
+             ConversionFailure,
++            TimedOut,
+             Unknown { .. }
+         );
+         f.write_fmt(format_args!("{name} - \"{self}\""))
+diff --git a/crates/gpui_platform_linux/src/linux/x11/window.rs b/crates/gpui_platform_linux/src/linux/x11/window.rs
+index b5c4ff44503dca7736f8f99c97ee76d85d13a118..b21c8c36d6561d339d2f12606aacb7a7d0b90683 100644
+--- a/crates/gpui_platform_linux/src/linux/x11/window.rs
++++ b/crates/gpui_platform_linux/src/linux/x11/window.rs
+@@ -46,6 +46,7 @@ x11rb::atom_manager! {
+         XA_ATOM,
+         XdndAware,
+         XdndStatus,
++        XIM_SERVERS,
+         XdndEnter,
+         XdndLeave,
+         XdndPosition,
+diff --git a/crates/gpui_platform_linux/src/linux/x11/xim_handler.rs b/crates/gpui_platform_linux/src/linux/x11/xim_handler.rs
+index 82b7c96312b3b0bdc95b42fd8acbd7b93acbfb06..2e17118f5cb2de92119124dbe5355bcdbac6001c 100644
+--- a/crates/gpui_platform_linux/src/linux/x11/xim_handler.rs
++++ b/crates/gpui_platform_linux/src/linux/x11/xim_handler.rs
+@@ -57,13 +57,19 @@ impl<C: Client<XEvent = xproto::KeyPressEvent>> ClientHandler<C> for XimHandler
+ 
+     fn handle_create_ic(
+         &mut self,
+-        _client: &mut C,
+-        _input_method_id: u16,
++        client: &mut C,
++        input_method_id: u16,
+         input_context_id: u16,
+     ) -> Result<(), ClientError> {
++        // Each focus of a window makes a new context. The old one stays until its successor is
++        // there, so that no key is sent to neither.
++        let previous = self.connected.then_some(self.ic_id);
+         self.connected = true;
+         self.ic_id = input_context_id;
+-        Ok(())
++        match previous.filter(|previous| *previous != input_context_id) {
++            Some(previous) => client.destroy_ic(input_method_id, previous),
++            None => Ok(()),
++        }
+     }
+ 
+     fn handle_commit(

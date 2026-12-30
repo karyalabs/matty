@@ -89,6 +89,30 @@ pub fn release(cx: &mut VisualTestContext, at: Point<Pixels>, count: usize) {
     cx.run_until_parked();
 }
 
+/// `label` without what a sidebar row says of its unread messages: "help-desk"
+/// for "help-desk, 1 mention".
+fn unnoted(label: &str) -> String {
+    let (name, open) = match label.strip_suffix(", current destination") {
+        Some(name) => (name, ", current destination"),
+        None => (label, ""),
+    };
+    let name = match name.rsplit_once(", ") {
+        Some((name, note))
+            if note == "unread"
+                || note
+                    .trim_end_matches(" mentions")
+                    .trim_end_matches(" mention")
+                    .trim_end_matches(" unread")
+                    .bytes()
+                    .all(|byte| byte.is_ascii_digit()) =>
+        {
+            name
+        }
+        _ => name,
+    };
+    format!("{name}{open}")
+}
+
 /// The window used as a person does: what it shows, by accessible name, and
 /// the pointer and the keys on it.
 pub trait Drive {
@@ -114,10 +138,16 @@ pub trait Drive {
         self.find(label).is_some()
     }
 
-    /// What is labelled `label`, in the order of [`Self::seen`].
+    /// What is labelled `label`, in the order of [`Self::seen`], or else the
+    /// sidebar row of that name with unread messages.
     fn all(&mut self, label: &str) -> Vec<ElementSnapshot> {
         let mut seen = self.seen();
-        seen.retain(|element| element.label() == Some(label));
+        let exact = seen.iter().any(|element| element.label() == Some(label));
+        seen.retain(|element| {
+            element
+                .label()
+                .is_some_and(|drawn| drawn == label || !exact && unnoted(drawn) == label)
+        });
         seen
     }
 
@@ -138,7 +168,10 @@ pub trait Drive {
 
     #[track_caller]
     fn bounds(&mut self, label: &str) -> Bounds<Pixels> {
-        self.place_of(label, |drawn| drawn == label)
+        match self.find(label) {
+            Some(element) => element.bounds(),
+            None => self.place_of(label, |drawn| drawn == label),
+        }
     }
 
     #[track_caller]
@@ -207,8 +240,9 @@ pub trait Drive {
         let labels = self.labels();
         let open = labels
             .iter()
-            .filter_map(|label| label.strip_suffix(", current destination"));
-        open.map(str::to_owned).collect()
+            .map(|label| unnoted(label))
+            .filter_map(|label| Some(label.strip_suffix(", current destination")?.to_owned()));
+        open.collect()
     }
 
     fn open_row(&mut self) -> String {

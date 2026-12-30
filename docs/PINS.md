@@ -8,10 +8,10 @@ silently**: a pin change is its own pull request that updates this table.
 | Dependency | Pin | Source of truth | Checked |
 | --- | --- | --- | --- |
 | Rust toolchain | 1.101.0 (`rust-toolchain.toml`; MSRV 1.100) | gpuicn `release-pins.toml` `[rust]` | 2026-12-25, Claude for Arya |
-| gpuicn | `=0.18.2` (tag `v0.18.2`), crate mode, `syntect` on native | crates.io `gpuicn` | 2026-12-29, release automation |
+| gpuicn | `=0.18.3` (tag `v0.18.3`), crate mode, `syntect` on native | crates.io `gpuicn` | 2026-12-30, release automation |
 | GPUI Kit | `gpui-kit =1.1.0` (`69b14e8`), features `gpui-pre` (Kit's name for "use GPUI"; it pulls the official crates), `x11` and `component` | gpuicn `release-pins.toml` `[gpui_kit]` | 2026-12-21, Claude for Arya |
 | GPUI runtime | `gpui_platform =0.3.0` (official GPUI, zed-industries/gpui tag `v0.3.0`, `531fd5d`) | gpuicn `release-pins.toml` `[gpui]` | 2026-12-16, Claude for Arya |
-| GPUI patches | Upstream v0.3.0 with Matty’s thirty-seven local patches | [Pinned commit, order and expected tree](../patches/gpui/series.json) | 2026-12-29, Claude for Arya |
+| GPUI patches | Upstream v0.3.0 with Matty’s thirty-nine local patches | [Pinned commit, order and expected tree](../patches/gpui/series.json) | 2026-12-29, Claude for Arya |
 | GPUI Kit patches | `gpui-base` 1.1.0 from crates.io with Matty's local patches (no break right after a link's `https://`, #2151; dragging text into and out of a selection; a box saying that its text may be moved; text drawn for the first time redraws the whole window to learn the selection order only while a selection runs across texts; a wrapped line's row widths read from the glyphs at its wraps; opening or closing a dialog redraws only the view it is in; a scrollbar fades without the view around it being drawn again) | [patches/gpui-base](../patches/gpui-base) and the checksum in `scripts/prepare-gpui.py` | 2026-12-25, Claude for Arya |
 | gpui-icons | `=0.11.0` (Lucide 1.89.0) | gpuicn `release-pins.toml` `[gpui_icons]` | 2026-12-16, Claude for Arya |
 | IBM Plex Sans and Mono fonts | Google Fonts static instances (Plex Sans v23, Plex Mono v20; Mono Medium given the typographic family name "IBM Plex Mono" so it joins its family), `crates/matty-app/assets/fonts` | Google Fonts API, OFL | 2026-11-07, Claude for Arya |
@@ -170,6 +170,16 @@ The thirty-second draws every view again while a screen reader is on. What a
 screen reader is told about the window is built by drawing it, so a view that
 kept its last frame was missing from it: in Matty, the sidebar and the
 messages.
+The thirty-eighth makes typing and pasting dependable on Linux. On X11, GPUI
+asked the input method to make changes before it had answered, which ended the
+connection for good, so Chinese, Japanese and Korean typing never started; it
+now waits, and connects again when the input method starts late or restarts.
+Compose sequences follow `LC_ALL` and `LC_CTYPE`, not only `LANG`. Files
+copied in a file manager paste as files. A program that owns the clipboard and
+hangs is waited for once, for a few seconds, and not for as long as it hangs.
+The thirty-ninth adds `Window::hide_window`, which takes a window off the
+screen and the taskbar on X11 and Wayland and keeps its view; activating it
+brings it back where it was.
 Cargo points all 19 GPUI
 packages at the same workspace because sibling crates use path dependencies.
 Mixing sources would give the same GPUI types separate identities. gpuicn

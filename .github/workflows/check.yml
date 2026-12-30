@@ -130,6 +130,7 @@ jobs:
       - run: python3 scripts/prepare-gpui.py
       - uses: ./.github/actions/cargo-deny
       - run: python3 -B scripts/ci/test_train.py
+      - run: python3 -B scripts/ci/test_release_plan.py
 
   # A release-train PR (docs/releasing.md) may only carry the one generated
   # commit the active plan approved, on the plan's base. No checkout and no

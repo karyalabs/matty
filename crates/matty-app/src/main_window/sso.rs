@@ -104,6 +104,9 @@ impl MainWindow {
         window: &mut Window,
         cx: &mut Context<Self>,
     ) {
+        #[cfg(target_os = "linux")]
+        cx.background_spawn(async { url_handler::take_free() })
+            .detach();
         let client_token = deeplink::new_client_token();
         crate::browser::open(
             &deeplink::sso_login_url(&server, provider, &client_token),

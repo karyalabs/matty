@@ -4539,13 +4539,17 @@ impl MainWindow {
                     let account = live::saved_account(&server, &session.user);
                     this.watches.unlocked(&account.data_key());
                     if let Some(token) = session.client.token_value() {
-                        secrets::save(
+                        let kept = secrets::save(
                             &account,
                             Session {
                                 token: token.to_owned(),
                                 preauth: this.login_secret.take(),
                             },
                         );
+                        #[cfg(target_os = "linux")]
+                        Self::warn_unless_kept(kept, cx);
+                        #[cfg(not(target_os = "linux"))]
+                        let _ = kept;
                     }
                     settings::change(cx, |s| s.sign_in_server(account.clone()));
                     this.start_live(&account, window, cx);
@@ -4568,6 +4572,20 @@ impl MainWindow {
                 }
             });
         }));
+    }
+
+    /// Says that the next launch asks to sign in again, when this desktop
+    /// has no password store to keep the session in.
+    #[cfg(target_os = "linux")]
+    fn warn_unless_kept(kept: secrets::Saved<bool>, cx: &mut Context<Self>) {
+        cx.spawn(async move |this, cx| {
+            if kept.wait().await == Some(false) {
+                let _ = this.update(cx, |this, cx| {
+                    this.toast("no-password-store", t!("login-not-kept"), 20, cx)
+                });
+            }
+        })
+        .detach();
     }
 
     /// The preview's card validates locally: a good URL moves to the

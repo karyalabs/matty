@@ -77,6 +77,45 @@ pub use platform::owner;
 /// user. Errors are logged; the card checks again afterwards.
 pub use platform::claim;
 
+/// Makes Matty the handler of links nothing opens yet, before a sign-in
+/// that comes back as one. A Matty no package installed, such as the
+/// AppImage, first gets a desktop entry of its own.
+#[cfg(target_os = "linux")]
+pub use platform::take_free;
+
+/// Points that desktop entry at this copy of Matty, if it has one.
+#[cfg(target_os = "linux")]
+pub use platform::follow_move;
+
+/// The desktop entry that hands links to `exec`, for a copy of Matty no
+/// package installed one for. The apps menu doesn't show it.
+#[cfg(target_os = "linux")]
+fn links_entry(exec: &str) -> String {
+    format!(
+        "[Desktop Entry]\nType=Application\nName=Matty\nComment=Opens links for a Matty that runs without a package\nExec={exec} %u\nIcon=dev.arya.matty\nTerminal=false\nNoDisplay=true\nMimeType=x-scheme-handler/matty;x-scheme-handler/{SCHEME};\nStartupWMClass=dev.arya.matty\n{OURS}\n"
+    )
+}
+
+/// Marks an entry Matty wrote, so it never changes one the person made.
+#[cfg(target_os = "linux")]
+const OURS: &str = "X-Matty-Links=true";
+
+#[cfg(target_os = "linux")]
+fn is_ours(entry: &str) -> bool {
+    entry.lines().any(|line| line == OURS)
+}
+
+/// Whether `own` is to be written, next to the entry in the user's folder
+/// and whether a package installed one. Matty's own entry is written again
+/// when this copy moved, as a new AppImage has a new name.
+#[cfg(target_os = "linux")]
+fn needs_entry(users: Option<&str>, packaged: bool, own: &str) -> bool {
+    match users {
+        Some(entry) => is_ours(entry) && entry != own,
+        None => !packaged,
+    }
+}
+
 #[cfg(target_os = "macos")]
 mod platform {
     use objc2_app_kit::NSWorkspace;
@@ -122,36 +161,122 @@ mod platform {
 
 #[cfg(target_os = "linux")]
 mod platform {
+    use std::path::{Path, PathBuf};
     use std::process::Command;
 
-    use super::{SCHEME, decide};
+    use super::{SCHEME, decide, is_ours, links_entry, needs_entry};
 
     /// The desktop file `packaging/linux` installs.
     const DESKTOP_ID: &str = "dev.arya.matty.desktop";
 
-    fn mime() -> String {
-        format!("x-scheme-handler/{SCHEME}")
+    fn mime(scheme: &str) -> String {
+        format!("x-scheme-handler/{scheme}")
     }
 
-    pub fn owner() -> Option<String> {
-        let handler = Command::new("xdg-mime")
-            .args(["query", "default", &mime()])
+    /// The desktop file that opens `scheme` links, if any does.
+    fn handler(scheme: &str) -> Option<String> {
+        Command::new("xdg-mime")
+            .args(["query", "default", &mime(scheme)])
             .output()
             .ok()
             .filter(|out| out.status.success())
-            .map(|out| String::from_utf8_lossy(&out.stdout).into_owned());
-        decide(handler.as_deref(), &[DESKTOP_ID])
+            .map(|out| String::from_utf8_lossy(&out.stdout).trim().to_owned())
+            .filter(|handler| !handler.is_empty())
+    }
+
+    pub fn owner() -> Option<String> {
+        decide(handler(SCHEME).as_deref(), &[DESKTOP_ID])
+    }
+
+    fn users_entry() -> Option<PathBuf> {
+        Some(dirs::data_dir()?.join("applications").join(DESKTOP_ID))
+    }
+
+    fn packaged() -> bool {
+        std::env::var("XDG_DATA_DIRS")
+            .ok()
+            .filter(|dirs| !dirs.is_empty())
+            .unwrap_or_else(|| "/usr/local/share:/usr/share".to_owned())
+            .split(':')
+            .any(|dir| {
+                Path::new(dir)
+                    .join("applications")
+                    .join(DESKTOP_ID)
+                    .exists()
+            })
+    }
+
+    /// Writes this copy's entry where Matty has none, as for an AppImage.
+    fn install() -> std::io::Result<()> {
+        // A debug build must not take links from the Matty in use.
+        if cfg!(debug_assertions) || !crate::login_item::is_supported() {
+            return Ok(());
+        }
+        let Some(path) = users_entry() else {
+            return Ok(());
+        };
+        let own = links_entry(&crate::login_item::this_exec()?);
+        let packaged = packaged();
+        let users = match std::fs::read_to_string(&path) {
+            Ok(entry) => Some(entry),
+            Err(error) if error.kind() == std::io::ErrorKind::NotFound => None,
+            Err(error) => return Err(error),
+        };
+        if packaged && users.as_deref().is_some_and(is_ours) {
+            // A package brought an entry since, which this one would hide.
+            std::fs::remove_file(&path)?;
+        } else if needs_entry(users.as_deref(), packaged, &own) {
+            if let Some(folder) = path.parent() {
+                std::fs::create_dir_all(folder)?;
+            }
+            std::fs::write(&path, own)?;
+            tracing::info!(path = %path.display(), "added a desktop entry for links");
+        }
+        Ok(())
+    }
+
+    fn installed() {
+        if let Err(error) = install() {
+            tracing::warn!(%error, "could not add a desktop entry for links");
+        }
+    }
+
+    pub fn follow_move() {
+        if users_entry().is_some_and(|path| path.exists()) {
+            installed();
+        }
+    }
+
+    pub fn take_free() {
+        if cfg!(debug_assertions) {
+            return;
+        }
+        // Asked before the entry is there: xdg-mime finds it by itself, but
+        // GNOME goes by what is set.
+        let free: Vec<_> = [SCHEME, "matty"]
+            .into_iter()
+            .filter(|scheme| handler(scheme).is_none())
+            .collect();
+        installed();
+        for scheme in free {
+            set(scheme);
+        }
     }
 
     pub fn claim() {
+        installed();
+        set(SCHEME);
+    }
+
+    fn set(scheme: &str) {
         match Command::new("xdg-mime")
-            .args(["default", DESKTOP_ID, &mime()])
+            .args(["default", DESKTOP_ID, &mime(scheme)])
             .status()
         {
-            Ok(status) if status.success() => tracing::info!("Matty now opens {SCHEME}:// links"),
+            Ok(status) if status.success() => tracing::info!("Matty now opens {scheme}:// links"),
             other => tracing::warn!(
                 ?other,
-                "xdg-mime did not make Matty the {SCHEME}:// handler"
+                "xdg-mime did not make Matty the {scheme}:// handler"
             ),
         }
     }
@@ -307,5 +432,23 @@ mod tests {
             decide(Some("/Applications/Mattermost.app"), &[""]),
             Some("Mattermost".into())
         );
+    }
+
+    #[cfg(target_os = "linux")]
+    #[test]
+    fn only_a_matty_without_a_package_writes_its_own_entry() {
+        let own = links_entry("/apps/Matty-2.AppImage");
+        assert!(own.contains("Exec=/apps/Matty-2.AppImage %u\n"));
+        assert!(needs_entry(None, false, &own));
+        assert!(!needs_entry(None, true, &own));
+        // Its own is kept up to date; one the person wrote is left alone.
+        assert!(!needs_entry(Some(&own), false, &own));
+        let older = links_entry("/apps/Matty-1.AppImage");
+        assert!(needs_entry(Some(&older), false, &own));
+        assert!(!needs_entry(
+            Some("[Desktop Entry]\nExec=matty %u\n"),
+            false,
+            &own
+        ));
     }
 }

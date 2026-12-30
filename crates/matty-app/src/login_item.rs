@@ -60,6 +60,16 @@ pub fn linux_exec(flatpak_id: Option<&str>, appimage: Option<&str>, exe: &Path) 
     desktop_quote(&path)
 }
 
+/// [`linux_exec`] of the copy that runs now.
+#[cfg(target_os = "linux")]
+pub fn this_exec() -> std::io::Result<String> {
+    Ok(linux_exec(
+        std::env::var("FLATPAK_ID").ok().as_deref(),
+        std::env::var("APPIMAGE").ok().as_deref(),
+        &std::env::current_exe()?,
+    ))
+}
+
 /// Whether Matty can register itself here. A Flatpak cannot: the desktop
 /// does not read the autostart folder inside its sandbox.
 pub fn is_supported() -> bool {
@@ -144,7 +154,7 @@ mod platform {
 mod platform {
     use std::io;
 
-    use super::{LABEL, autostart_entry, linux_exec};
+    use super::{LABEL, autostart_entry, this_exec};
 
     pub fn apply(enabled: bool) -> io::Result<()> {
         let dir = dirs::config_dir()
@@ -157,12 +167,7 @@ mod platform {
                 other => other,
             };
         }
-        let exe = std::env::current_exe()?;
-        let exec = linux_exec(
-            std::env::var("FLATPAK_ID").ok().as_deref(),
-            std::env::var("APPIMAGE").ok().as_deref(),
-            &exe,
-        );
+        let exec = this_exec()?;
         std::fs::create_dir_all(&dir)?;
         std::fs::write(&entry, autostart_entry(&exec))
     }
