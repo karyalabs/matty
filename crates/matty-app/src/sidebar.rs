@@ -309,6 +309,17 @@ impl ChannelRow {
         self.muted = true;
         self
     }
+
+    /// What a screen reader says for the count, the dot or the bold name.
+    fn unread_note(&self) -> Option<SharedString> {
+        if self.mentions > 0 {
+            Some(t!("sidebar-peek-mentions", count = self.mentions))
+        } else if self.unread && !self.muted {
+            Some(t!("sidebar-peek-unread"))
+        } else {
+            None
+        }
+    }
 }
 
 /// A server-side category (Favorites, Channels, Direct messages, custom).
@@ -2880,6 +2891,9 @@ impl SidebarView {
                     cx.notify();
                 }),
             );
+        if let Some(note) = row.unread_note() {
+            item = item.accessible_note(note);
+        }
         if !strong && !selected {
             item = item.text_color(theme.colors.sidebar_muted_foreground());
         }
@@ -3129,6 +3143,11 @@ impl SidebarView {
                         .text_color(theme.colors.sidebar_badge_foreground()),
                 ),
             };
+            if let EntryCount::Count(count) | EntryCount::Mentions(count) = count
+                && id != THREADS_ID
+            {
+                item = item.accessible_note(count.to_string());
+            }
             if let Some(badge) = badge {
                 let chip = div()
                     .debug_selector(move || format!("{id}.count"))
@@ -3215,7 +3234,15 @@ impl SidebarView {
                 .count()
         };
         let trigger = collapsible_trigger(element_id("sidebar.category", &category.id), open, cx)
-            .aria_label(category.name.clone())
+            .aria_label(if unread > 0 {
+                t!(
+                    "sidebar-section-label",
+                    name = category.name.to_string(),
+                    count = unread
+                )
+            } else {
+                category.name.clone()
+            })
             .w_full()
             .h(theme.space(6.))
             .px(theme.space(2.))
