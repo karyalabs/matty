@@ -41,6 +41,7 @@ Fixed, Removed.
 - A link to a channel you are in no longer asks you to join it now and then. It happened when the link was followed while Matty was still loading your channels, most often in a browser opened at a channel's address.
 - The quick switcher (**Ctrl+K**, **Cmd+K** on a Mac) finds everybody on the server, not only people you already have a conversation with. Type a name, username or nickname and pick someone under **Other people**, and their direct message opens with the caret in the message box. It also finds your older direct messages that the sidebar has no room for.
 - The quick switcher no longer jumps back to its first row when something changes in the sidebar while you move through the list.
+- A long line about a change to a channel, such as a new header, wraps, where it was cut off at the right edge.
 
 ## [1.6.0] - 2026-12-30
 

@@ -8348,6 +8348,11 @@ impl ChannelView {
         let lines = post.body.lines().map(str::trim);
         let lines: Vec<&str> = lines.filter(|line| !line.is_empty()).collect();
         let icon = system_icon(&lines);
+        let person = gpui_kit::HighlightStyle {
+            color: Some(theme.colors.foreground.into()),
+            font_weight: Some(gpui_kit::FontWeight::MEDIUM),
+            ..Default::default()
+        };
         Message::new(id!("post.{}", post.id))
             .continuation(true)
             .timestamp(time.clone())
@@ -8382,23 +8387,24 @@ impl ChannelView {
                         v_flex()
                             .fill_w()
                             .children(lines.into_iter().enumerate().map(|(at, line)| {
-                                let mut text = div().text_color(theme.colors.muted_foreground);
                                 let spans = if at > 0 && icon == LucideIcon::Pencil {
                                     vec![(line.to_owned(), false)]
                                 } else {
                                     system_spans(line)
                                 };
-                                for (span, people) in spans {
-                                    text = text.child(if people {
-                                        div()
-                                            .text_color(theme.colors.foreground)
-                                            .font_weight(gpui_kit::FontWeight::MEDIUM)
-                                            .child(span)
-                                    } else {
-                                        div().child(span)
-                                    });
+                                // One text, so that a long line wraps.
+                                let mut text = String::new();
+                                let mut people = Vec::new();
+                                for (span, is_people) in spans {
+                                    let from = text.len();
+                                    text.push_str(&span);
+                                    if is_people {
+                                        people.push((from..text.len(), person));
+                                    }
                                 }
-                                text.flex().flex_wrap()
+                                div()
+                                    .text_color(theme.colors.muted_foreground)
+                                    .child(gpui_kit::StyledText::new(text).with_highlights(people))
                             })),
                     ),
             )
