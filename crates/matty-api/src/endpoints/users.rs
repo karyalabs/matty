@@ -192,8 +192,33 @@ impl Client {
 
     /// Signs in with a personal access token: `with_token` plus `users/me`.
     pub async fn login_personal_access_token(&self, token: &str) -> Result<SignedIn> {
+        // What stands for the browser's own session is not a token anyone
+        // may type.
+        if crate::browser_session::user_of(token).is_some() {
+            return Err(ApiError::Server {
+                status: 401,
+                id: crate::client::SESSION_EXPIRED.into(),
+                message: "That is not an access token.".into(),
+                request_id: None,
+            });
+        }
         let client = self.with_token(token);
         let user = client.me().await?;
+        Ok(SignedIn { client, user })
+    }
+
+    /// Signs in on the session the browser already has at this page's
+    /// address ([`crate::browser_session`]), as whoever it is for. Fails as
+    /// an ended session when there is none.
+    #[cfg(target_family = "wasm")]
+    pub async fn login_browser_session(&self) -> Result<SignedIn> {
+        let over = crate::client::browser_session_over;
+        let user_id = crate::browser_session::user_here().ok_or_else(over)?;
+        let client = self.with_token(crate::browser_session::token(&user_id));
+        let user = client.me().await?;
+        if user.id != user_id {
+            return Err(over());
+        }
         Ok(SignedIn { client, user })
     }
 

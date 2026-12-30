@@ -455,6 +455,44 @@ impl Client {
         result
     }
 
+    /// `request`, to `url`, signed with this client's session. `changes`
+    /// is whether the request can change anything (any method but `GET`).
+    ///
+    /// A token goes in the `Authorization` header, and the browser's
+    /// cookies stay off the request. The browser's own session
+    /// ([`crate::browser_session`]) is the other way round: the browser adds
+    /// its cookie to a request to this page's address and to no other, and
+    /// the anti-forgery token goes with the requests the server wants it
+    /// on, those that change something, and only to the server. If that
+    /// session is gone or is someone else's now, nothing is sent and the
+    /// session counts as over.
+    fn signed(
+        &self,
+        request: reqwest::RequestBuilder,
+        url: &Url,
+        changes: bool,
+    ) -> Result<reqwest::RequestBuilder> {
+        let Some(token) = &self.token else {
+            return Ok(without_cookies(request));
+        };
+        #[cfg(target_family = "wasm")]
+        if let Some(user) = crate::browser_session::user_of(&token.0) {
+            let Some(csrf) = crate::browser_session::csrf_for(user, &self.base) else {
+                if let Some(hook) = &self.expired {
+                    hook();
+                }
+                return Err(browser_session_over());
+            };
+            let request = request.fetch_credentials_same_origin();
+            if changes && url.origin() == self.base.origin() {
+                return Ok(request.header("X-CSRF-Token", csrf));
+            }
+            return Ok(request);
+        }
+        let _ = (url, changes);
+        Ok(without_cookies(request).bearer_auth(&token.0))
+    }
+
     /// The server's base URL, always ending in `/`.
     pub fn base_url(&self) -> &Url {
         &self.base
@@ -828,7 +866,11 @@ impl Client {
         let mut moved = false;
         loop {
             let pool = current.borrow_and_update().clone();
-            let request = without_cookies(pool.http.request(method.clone(), url.clone()));
+            let request = self.signed(
+                pool.http.request(method.clone(), url.clone()),
+                &url,
+                method != Method::GET,
+            )?;
             let mut request = self
                 .preauthorized(request)
                 .header(header::ACCEPT, "application/json")
@@ -839,9 +881,6 @@ impl Client {
             #[cfg(target_family = "wasm")]
             {
                 request = request.timeout(TIMEOUT);
-            }
-            if let Some(token) = &self.token {
-                request = request.bearer_auth(&token.0);
             }
             for (name, value) in extra_headers {
                 request = request.header(name, value);
@@ -940,13 +979,12 @@ impl Client {
     }
 
     async fn send_once(&self, request: reqwest::RequestBuilder) -> Result<reqwest::Response> {
-        let mut request = self
-            .preauthorized(without_cookies(request))
+        // Uploads change something; the downloads sent this way only carry
+        // a token nobody needs.
+        let request = self
+            .preauthorized(self.signed(request, &self.base, true)?)
             .header("X-Requested-With", "XMLHttpRequest")
             .timeout(UPLOAD_TIMEOUT);
-        if let Some(token) = &self.token {
-            request = request.bearer_auth(&token.0);
-        }
         let response = request.send().await.map_err(ApiError::from_transport)?;
         if response.status() == StatusCode::TOO_MANY_REQUESTS {
             return Err(ApiError::RateLimited);
@@ -1024,6 +1062,18 @@ fn without_cookies(request: reqwest::RequestBuilder) -> reqwest::RequestBuilder 
     #[cfg(target_family = "wasm")]
     let request = request.fetch_credentials_omit();
     request
+}
+
+/// What a request gets instead of an answer when the browser's own
+/// session ([`crate::browser_session`]) is no longer there to run on.
+#[cfg(target_family = "wasm")]
+pub(crate) fn browser_session_over() -> ApiError {
+    ApiError::Server {
+        status: 401,
+        id: SESSION_EXPIRED.into(),
+        message: "The browser's session ended.".into(),
+        request_id: None,
+    }
 }
 
 fn backoff(attempt: u32, headers: &header::HeaderMap) -> Duration {
