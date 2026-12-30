@@ -148,6 +148,8 @@ pub mod user_groups;
 pub mod user_notes;
 pub mod watch;
 #[cfg(target_family = "wasm")]
+mod web_clipboard;
+#[cfg(target_family = "wasm")]
 pub mod web_files;
 mod web_keys;
 #[cfg_attr(not(target_family = "wasm"), allow(dead_code))]

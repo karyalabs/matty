@@ -1,7 +1,9 @@
 //! Links in messages find their channel or person from the cache, else the
 //! server (#85, #103).
 
-use crate::common::{connected, get, on, refused, server, wait_for};
+use crate::common::{
+    connected, get, on, refused, requested, server, server_slow_channels, spawned, wait_for,
+};
 use matty_sync::{ChangeSet, Command, LinkAnswer, LinkQuery};
 use serde_json::json;
 
@@ -33,6 +35,33 @@ async fn a_cached_channel_answers_without_the_server() {
     )
     .await;
     assert!(matches!(answer, Some(LinkAnswer::Channel(channel)) if channel.id == "c1"));
+}
+
+/// At a launch with no cache, as in a browser, the app asks about the
+/// channel its address names as soon as it knows the teams. The server
+/// would name the channel without saying the user is in it, and the app
+/// would offer to join it (#2691).
+#[tokio::test(flavor = "multi_thread")]
+async fn a_link_waits_for_the_channels_still_loading() {
+    let server = server_slow_channels(std::time::Duration::from_millis(800)).await;
+    let (sync, changes) = spawned(&server);
+    // The teams are known, their channels not yet.
+    wait_for!(changes, ChangeSet::Unreads { teams } if !teams.is_empty());
+    let answer = resolve(
+        &sync,
+        &changes,
+        LinkQuery::Channel {
+            team_id: "t1".into(),
+            name: "c1".into(),
+        },
+    )
+    .await;
+    assert!(matches!(answer, Some(LinkAnswer::Channel(channel)) if channel.id == "c1"));
+    let asked = requested(&server).await;
+    assert!(
+        !asked.iter().any(|path| path.contains("/channels/name/")),
+        "answered from the channels that came: {asked:?}"
+    );
 }
 
 #[tokio::test(flavor = "multi_thread")]

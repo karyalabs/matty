@@ -57,6 +57,20 @@ pub async fn server_slow_account(delay: Duration) -> MockServer {
     account_on(server, json!({})).await
 }
 
+/// [`server`], whose team answers with its channels only after `delay`.
+pub async fn server_slow_channels(delay: Duration) -> MockServer {
+    let server = MockServer::start().await;
+    // Mounted first, so it answers before the quick one.
+    request("GET", "users/me/teams/t1/channels")
+        .respond_with(
+            ok(json!([{"id": "c1", "team_id": "t1", "type": "O", "name": "c1", "display_name": "C1"}]))
+                .set_delay(delay),
+        )
+        .mount(&server)
+        .await;
+    account_on(server, json!({})).await
+}
+
 async fn account_on(server: MockServer, overrides: Value) -> MockServer {
     let mut config: Value = fixture("config_client");
     for (key, value) in overrides.as_object().unwrap() {

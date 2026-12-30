@@ -11,6 +11,7 @@ Fixed, Removed.
 
 ### Fixed
 
+- In a browser, two tabs of Matty no longer undo each other's settings. A theme, zoom or any other setting changed in one tab shows in the other at once, where the other tab's next save put the old value back. Signing out or in in one tab does the same in the others, where an open tab could bring a signed-out account back.
 - In a browser, a start that fails, as when the download is cut short, is tried once more by itself. If that fails too, the page says so with a **Reload** button, where it showed the browser's error and nothing to press. It also leaves the kept files of other pages on the same host alone.
 - In a browser, a file larger than the server takes is refused at once by its name and size. Matty read all of it into memory first, 300 MB for a 300 MB file, and a file of a few gigabytes was dropped without a word.
 - On Linux with X11, typing Chinese, Japanese, Korean and other languages through an input method (Fcitx, IBus) works. The connection to it broke before the first key, so only plain letters came through. It also works when the input method starts after Matty, or restarts.
@@ -31,6 +32,9 @@ Fixed, Removed.
 - The menu of a right-clicked sidebar category takes the arrow keys, Enter and Escape.
 - Escape closes the calendar of **Jump to date**, **Insert a date** and **Search between two dates**.
 - Keywords you set for one channel also notify on a server that isn't the one on screen.
+- In Firefox, a screenshot or file pasted with **Ctrl+V**, or dropped on the page, is attached. Nothing happened there: Firefox takes the files back as soon as the paste or drop is over, and Matty looked a moment too late.
+- In a browser, **Copy image** puts the picture on the clipboard. It left the clipboard as it was.
+- A link to a channel you are in no longer asks you to join it now and then. It happened when the link was followed while Matty was still loading your channels, most often in a browser opened at a channel's address.
 
 ## [1.6.0] - 2026-12-30
 
@@ -46,7 +50,6 @@ A link in a message can no longer add people to a channel, and a link to a reply
 - In a browser, a connection that died without a word, as after the laptop slept or moved to another network, is found out within about 7 seconds of the tab being shown again or the browser saying the network changed. New messages could wait for most of a minute.
 - In a browser, what opens a window of its own is no longer offered, since a tab has none and it did nothing: the thread's **Open in new window** button, the same in the message, Threads and sidebar menus, and its shortcuts. A middle click on a channel and Ctrl+Enter in the quick switcher open the channel in split view there.
 - In a browser, the quick switcher's hint for Enter shows the word, where it drew an empty box.
-- In a browser, two tabs of Matty no longer undo each other's settings. A theme, zoom or any other setting changed in one tab shows in the other at once, where the other tab's next save put the old value back. Signing out or in in one tab does the same in the others, where an open tab could bring a signed-out account back.
 - In a browser, signing in to a server that accepts the page but doesn't let it read the session says what the server's admin has to change. It said the server sent something Matty couldn't read. An `http://` address typed on an https page says to use the `https://` one.
 - In a browser, saving a file that takes more than half a minute to arrive no longer fails.
 - In a browser, **Ctrl+V** (**Cmd+V** on a Mac) pastes a screenshot or copied picture into the message as an attachment, where it did nothing. Pasting text no longer makes the browser ask for permission to read the clipboard, or show a Paste button first in Firefox, and a web address pasted over selected words links them as in the desktop app. **Paste as plain text** (Ctrl+Shift+V) and Shift+Insert work there too.
