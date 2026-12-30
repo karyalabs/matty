@@ -273,6 +273,12 @@ Rules:
 - **Decisions stay in Rust.** If Dart needs an `if` about Mattermost data (is
   this unread, what is this person called, may they delete this), it wants a
   field on a row instead.
+- **What finds a name is Rust's too.** A list asks `named` or `channelsFound`
+  (`lib/channels.dart`) for the rows that fit what was typed. Rust knows all of
+  a person's names, also those the row does not show.
+- **What opens is what was checked.** A link someone wrote opens with
+  `openOutside` (`lib/links.dart`), which has Rust's reading of it. Dart reads
+  some addresses as another site, or as none.
 - **What the user writes names its account.** Another can open while a screen
   closes, so a function that sends text or files takes the account's key and
   goes through `session::act_on`, which refuses when another is open. The

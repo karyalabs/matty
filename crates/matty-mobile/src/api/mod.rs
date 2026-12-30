@@ -14,6 +14,7 @@ pub mod choices;
 pub mod code;
 pub mod commands;
 pub mod details;
+pub mod finding;
 pub mod groups;
 pub mod hooks;
 pub mod integrations;

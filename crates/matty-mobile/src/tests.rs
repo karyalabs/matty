@@ -12,6 +12,7 @@ use matty_markdown::ImageDimensions;
 use matty_notify::MentionKeys;
 use matty_sync::{ChangeSet, Command, Connection, Picture};
 
+use crate::api::finding::{self, ChannelNames};
 use crate::api::rows::{
     ActivityKind, ActivityRow, ChannelKind, ChannelRow, ClearAfter, CoreEvent, LinkPlace, LinkStep,
     Me, PostRow, Presence, Profile, RichBlock, Span, Transfer, WrittenPicture,
@@ -878,6 +879,18 @@ fn links_lead_to_people_channels_and_messages() {
         step("shortcuts://run"),
         LinkStep::Outside { ask: true }
     ));
+    // Browsers read these as other sites than their text suggests, and some
+    // readers find none in them.
+    let address = |url: &str| actions::address_of(url.into());
+    assert_eq!(
+        address(r"https://a.example\@b.example"),
+        "https://a.example/@b.example"
+    );
+    assert_eq!(
+        address("https://münchen.example/ä"),
+        "https://xn--mnchen-3ya.example/%C3%A4"
+    );
+    assert_eq!(text::openable("https://a.example%5C.b.example"), None);
     assert!(matches!(step("matty://hashtag/launch"),
         LinkStep::Search { terms } if terms == "#launch"));
     assert!(matches!(step("matty://special/here"), LinkStep::Nothing));
@@ -971,11 +984,59 @@ fn the_user_changes_their_status_and_name() {
     );
 }
 
+mod broken;
 mod commands;
 mod reports;
 mod signing_in;
 
 /// Reading Markdown is most of the work of drawing a message.
+#[test]
+fn people_are_found_by_every_name_they_have() {
+    let app = App::open();
+    app.settle();
+    let session = session::session();
+    let ada = User {
+        id: "ada".into(),
+        username: "lovelace".into(),
+        nickname: "Countess".into(),
+        first_name: "Augusta".into(),
+        last_name: "King".into(),
+        ..User::default()
+    };
+    session.apply(ChangeSet::Users(vec![ada].into()));
+    let rank = |typed: &str| {
+        let found = finding::people_named(typed.into());
+        found
+            .into_iter()
+            .find(|person| person.id == "ada")
+            .map(|person| person.rank)
+    };
+    assert_eq!(rank("@Lovelace"), Some(0));
+    for typed in ["countess", "august", "king "] {
+        assert!(rank(typed).is_some(), "{typed}");
+    }
+    // The demo shows nicknames, so their first name says less.
+    assert!(rank("love") < rank("august"));
+    assert_eq!(rank("ada"), None);
+
+    let channel = |name: &str, purpose: &str, user_id: Option<&str>, group| ChannelNames {
+        name: name.into(),
+        real_name: name.into(),
+        purpose: purpose.into(),
+        user_id: user_id.map(Into::into),
+        group,
+    };
+    let channels = vec![
+        channel("Crafts", "Where the countess knits", None, false),
+        channel("Bea, Countess", "", None, true),
+        channel("lovelace", "", Some("ada"), false),
+        channel("Random", "", None, false),
+    ];
+    let found = finding::channels_named("Countess".into(), channels);
+    let order: Vec<_> = found.iter().map(|found| found.at).collect();
+    assert_eq!(order, [2, 1, 0]);
+}
+
 #[test]
 fn a_message_is_read_once() {
     let app = App::open();

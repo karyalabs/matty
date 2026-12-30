@@ -9,7 +9,6 @@ import 'package:image_picker/image_picker.dart';
 import 'package:lucide_icons_flutter/lucide_icons.dart';
 import 'package:material_ui/material_ui.dart' hide Card;
 import 'package:share_plus/share_plus.dart';
-import 'package:url_launcher/url_launcher.dart';
 
 import 'accounts.dart';
 import 'audio.dart';
@@ -1227,7 +1226,7 @@ class _ImageScreenState extends State<ImageScreen> {
               IconButton(
                 tooltip: 'Open in browser',
                 color: Colors.white,
-                onPressed: () => launchUrl(.parse(image.fileId), mode: .externalApplication),
+                onPressed: () => openOutside(image.fileId),
                 icon: const Icon(LucideIcons.externalLink),
               )
             else ...[

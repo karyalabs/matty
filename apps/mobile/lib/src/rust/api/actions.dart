@@ -699,6 +699,11 @@ List<EmojiChoice> emojiChoices() =>
 LinkStep followLink({required String url}) =>
     RustLib.instance.api.crateApiActionsFollowLink(url: url);
 
+/// `url` as the phone should open it. Rust read it to say where it goes, and
+/// another reader could make another site of the same text, or none.
+String addressOf({required String url}) =>
+    RustLib.instance.api.crateApiActionsAddressOf(url: url);
+
 /// Looks for GIFs, or for the popular ones without a `query`, from `offset` on.
 /// They arrive as `CoreEvent::Gifs`.
 Future<void> searchGifs({required String query, required int offset}) => RustLib
