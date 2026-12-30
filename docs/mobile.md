@@ -398,8 +398,8 @@ fail it.
 - **Notifications.** Mattermost's hosted push service only serves the official
   apps, so for those while Matty is closed a server needs [Matty's
   plugin](notifications.md). For the apps from the stores the plugin sends
-  through Karya Labs' [push relay](../push-relay/README.md), which is written
-  and tried but not running: that takes a key from Apple and a project at
-  Google.
+  through Karya Labs' [push relay](../push-relay/README.md), which runs
+  at `push.karyalabs.dev`. Still to do: a notification to a real phone from a
+  testing build.
 - **The GPUI phone layout** (`scripts/ios-sim`, `packaging/ios`) goes away once
   this app replaces it.

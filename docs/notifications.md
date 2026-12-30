@@ -17,10 +17,11 @@ those who work on Matty.
 
 **Where it stands.** What the app notifies by itself works without any of the
 steps below. The plugin, the push service and the way between them are tried
-with Mattermost 9.0 and 12.0 and stand-ins for Apple and Google. Nothing has
-gone through Apple or Google themselves yet, nor to a real phone: Matty is not
-in the stores yet, and **Karya Labs' push service is not running yet**. Until it
-is, only an app you built yourself gets notifications while it is closed.
+with Mattermost 9.0 and 12.0 and stand-ins for Apple and Google. Karya Labs' push
+service runs since 30 December 2026 at `push.karyalabs.dev`, and Apple and
+Google both accept its keys. No notification has reached a real phone through
+it yet: Matty is not in the stores yet, so only a testing build or an app you
+built yourself can receive one.
 
 ## The app from the stores
 

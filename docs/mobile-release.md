@@ -81,8 +81,9 @@ Admin.
 ## Once: notifications while the app is closed
 
 The stores' app gets them through a relay that Karya Labs runs, with a key from Apple and
-a Firebase project at Google. [push-relay/README.md](../push-relay/README.md) has the steps.
-Until then both apps notify only while they run, and nothing else about a release changes.
+a Firebase project at Google. The relay runs since 30 December 2026 and the Firebase values are in the repository;
+[push-relay/README.md](../push-relay/README.md) has the steps that were taken and what to do
+when a key changes.
 The Android app has to be built after the Firebase values are in
 `apps/mobile/android/app/push.properties`.
 
