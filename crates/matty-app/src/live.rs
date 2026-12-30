@@ -6235,6 +6235,16 @@ pub async fn sign_in_with_desktop_token(
     signed_in(&address, SignInWith::Browser, answer.recv().await.ok())
 }
 
+/// Finishes single sign-on in a browser, on the session the server left
+/// in this tab's cookies (`web_sso`).
+#[cfg(target_family = "wasm")]
+pub async fn sign_in_with_browser_session(url: String) -> Result<SignedIn, SignInFailure> {
+    let address = url.clone();
+    let answer =
+        matty_sync::io::run(async move { client_for(&url, None)?.login_browser_session().await });
+    signed_in(&address, SignInWith::Browser, answer.recv().await.ok())
+}
+
 /// A team's followed threads and their cached root posts, as sync sent
 /// them, then whether more are on the server and whether the last page of
 /// them failed (#122), and whether the server has answered since the

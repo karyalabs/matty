@@ -9,6 +9,10 @@ Fixed, Removed.
 
 ## [Unreleased]
 
+### Added
+
+- Single sign-on works in a browser when Matty is hosted at your Mattermost server's own address: **Continue with GitLab**, Google, Office 365, OpenID or SAML takes the tab to the sign-in page and brings it back signed in. Matty then shares the browser's session with Mattermost's own web app there, so signing out of one signs out the other. On any other address it is as before ([self-hosting](docs/self-hosting.md#good-to-know)).
+
 ### Fixed
 
 - In a browser, two tabs of Matty no longer undo each other's settings. A theme, zoom or any other setting changed in one tab shows in the other at once, where the other tab's next save put the old value back. Signing out or in in one tab does the same in the others, where an open tab could bring a signed-out account back.

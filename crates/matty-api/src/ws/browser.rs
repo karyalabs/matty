@@ -18,9 +18,18 @@ use super::Socket;
 use crate::ApiError;
 
 /// Opens `url` and resolves once the browser says the socket is open.
-/// `token` is the session the socket is for.
-pub(super) async fn open(url: &url::Url, token: &str) -> Result<impl Socket, ApiError> {
-    let _cookie = SessionCookie::set(url, token);
+/// `token` is the session the socket is for, or `None` for the browser's
+/// own session, whose cookie the browser sends by itself.
+pub(super) async fn open(url: &url::Url, token: Option<&str>) -> Result<impl Socket, ApiError> {
+    // One socket at a time opens to this page's own host: while one is
+    // opening, its cookie is there for any other socket to be sent with,
+    // and that socket would carry the wrong session's events.
+    let _turn = if to_this_host(url) {
+        Some(OPENING.lock().await)
+    } else {
+        None
+    };
+    let _cookie = token.and_then(|token| SessionCookie::set(url, token));
     let mut socket =
         WebSocket::open(url.as_str()).map_err(|error| ApiError::InvalidUrl(error.to_string()))?;
     // `poll_ready` waits for the open event, or fails if it never comes.
@@ -31,6 +40,15 @@ pub(super) async fn open(url: &url::Url, token: &str) -> Result<impl Socket, Api
         .sink_map_err(io_error)
         .with_flat_map(|frame: Message| stream::iter(outgoing(frame).map(Ok)))
         .map(incoming))
+}
+
+/// Held while a socket to this page's own host opens.
+static OPENING: tokio::sync::Mutex<()> = tokio::sync::Mutex::const_new(());
+
+/// Whether `url` is on this page's own host, where the browser's cookies go.
+fn to_this_host(url: &url::Url) -> bool {
+    let here = web_sys::window().and_then(|window| window.location().hostname().ok());
+    here.is_some() && url.host_str() == here.as_deref()
 }
 
 /// Matty's session as a cookie for the WebSocket's path alone, while the
@@ -51,8 +69,7 @@ struct SessionCookie {
 impl SessionCookie {
     /// Sets the cookie, when the socket goes to this page's own host.
     fn set(url: &url::Url, token: &str) -> Option<Self> {
-        let here = web_sys::window()?.location().hostname().ok()?;
-        if url.host_str() != Some(here.as_str()) {
+        if !to_this_host(url) {
             return None;
         }
         let cookie = Self {
