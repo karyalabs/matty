@@ -928,6 +928,12 @@ pub(crate) struct Engine {
     /// The preferences of closed conversations opened before the account has
     /// loaded, which show them again. The server does not have them yet.
     shown_early: Vec<Preference>,
+    /// This session has tried every team for its channels
+    /// ([`Loaded::Done`]), or failed to load the account.
+    load_done: bool,
+    /// Links asked about while the teams' channels were still loading
+    /// ([`Self::release_links`]).
+    held_links: Vec<crate::LinkQuery>,
     /// Authors already sent in [`ChangeSet::Users`], and those asked of
     /// the server, so neither repeats.
     sent_users: BTreeSet<String>,
@@ -1047,6 +1053,8 @@ impl Engine {
             resync_waits: false,
             changed_preferences: BTreeSet::new(),
             shown_early: Vec::new(),
+            load_done: false,
+            held_links: Vec::new(),
             sent_users: BTreeSet::new(),
             asked_users: BTreeSet::new(),
             sent_channels: BTreeMap::new(),
@@ -1290,6 +1298,7 @@ impl Engine {
                     });
                     self.early_stats.clear();
                     self.images.free_places();
+                    self.load_done = false;
                     self.session = Some(Session {
                         client,
                         user_id: String::new(),
@@ -2060,10 +2069,18 @@ impl Engine {
                     }
                 }
                 Command::ResolveLink { query } => match cached_link(&tx, &query)? {
-                    Some(answer) => dirty.direct.push(ChangeSet::LinkResolved {
-                        query,
-                        answer: Some(answer),
-                    }),
+                    Some(answer) => link_answer(&self.loaded, query, answer),
+                    // The server's answer names a channel, not whether the
+                    // user is in it: the app reads that off the sidebar.
+                    // While a team's channels are still on their way, as at
+                    // launch with no cache, a channel the user is in would
+                    // read as one to join. The link waits for them.
+                    None if !matches!(query, crate::LinkQuery::User { .. })
+                        && self.session.is_some()
+                        && !self.load_done =>
+                    {
+                        self.held_links.push(query);
+                    }
                     None => writes.push(Write::Resolve(query)),
                 },
                 Command::Browse { team_id } => {
@@ -3359,6 +3376,19 @@ impl Engine {
         );
     }
 
+    /// Answers the links that waited for the teams' channels: from the
+    /// cache where it has them now, else by asking the server.
+    fn release_links(&mut self, dirty: &mut Dirty) -> Result<(), StoreError> {
+        self.load_done = true;
+        for query in std::mem::take(&mut self.held_links) {
+            match cached_link(self.store.conn(), &query)? {
+                Some(answer) => link_answer(&self.loaded, query, answer),
+                None => self.write(Write::Resolve(query), dirty),
+            }
+        }
+        Ok(())
+    }
+
     /// Calls the server for a command; the result comes back as a
     /// [`Loaded`] and is applied like the matching event.
     fn write(&mut self, write: Write, dirty: &mut Dirty) {
@@ -3969,6 +3999,8 @@ impl Engine {
             }
             Loaded::Failed(error) => {
                 tracing::warn!(%error, "the account did not load");
+                // A link must not wait for a load that may never come.
+                self.release_links(dirty)?;
                 if let Some(session) = &mut self.session {
                     session.load_failures = session.load_failures.saturating_add(1);
                     session.load_waiting = true;
@@ -4029,6 +4061,7 @@ impl Engine {
             }
             Loaded::StatusesPoll { .. } => {}
             Loaded::Done => {
+                self.release_links(dirty)?;
                 // The server answered the whole load, so what waits from an
                 // earlier run goes now, even before the socket is up (#194).
                 for channel_id in queue::channels(self.store.conn())? {
@@ -6219,6 +6252,22 @@ pub(crate) fn collapsed_threads(mode: CollapsedThreads, preferences: &[Preferenc
         CollapsedThreads::DefaultOn => chosen.unwrap_or(true),
         CollapsedThreads::DefaultOff => chosen.unwrap_or(false),
     }
+}
+
+/// Sends a link's answer from the cache by way of `loaded`, so that it is
+/// published after what is being written now. The app reads off its
+/// sidebar whether the user is in the channel the answer names, and a
+/// sidebar published in the same round goes out after the answer: a
+/// channel that came with it would read as one to join.
+fn link_answer(
+    loaded: &mpsc::UnboundedSender<Loaded>,
+    query: crate::LinkQuery,
+    answer: crate::LinkAnswer,
+) {
+    let _ = loaded.send(Loaded::change(ChangeSet::LinkResolved {
+        query,
+        answer: Some(answer),
+    }));
 }
 
 /// What the cache already knows about a link's target; `None` sends the
