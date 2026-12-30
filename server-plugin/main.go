@@ -287,6 +287,8 @@ func (p *Plugin) deliver(ctx context.Context, job job) {
 		p.API.LogError("Matty could not read a user's phones", "error", err.Error())
 		return
 	}
+	// Made once, for the first phone that may have it.
+	whole, filled := note, false
 	var over []device
 	for _, device := range devices {
 		if ctx.Err() != nil {
@@ -302,8 +304,14 @@ func (p *Plugin) deliver(ctx context.Context, job job) {
 		case direct:
 			err = ways.apple.send(ctx, note.plain(device))
 		case relayed:
+			if job.push.IsIdLoaded && !filled {
+				if whole, err = note.whole(p.API, job.push); err != nil {
+					p.API.LogWarn("Matty could not read a message for its notification", "error", err.Error())
+				}
+				filled = true
+			}
 			var sealed sealed
-			if sealed, err = note.seal(device); err == nil {
+			if sealed, err = whole.seal(device); err == nil {
 				err = ways.relay.send(ctx, sealed)
 			}
 		default:

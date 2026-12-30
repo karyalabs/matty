@@ -317,3 +317,65 @@ func TestThePhonesOpenIt(t *testing.T) {
 	text, _ := json.Marshal(theirs)
 	same(t, ours, string(text))
 }
+
+// A server can keep the words out of its notifications and let the official
+// app fetch them. The plugin puts them into what it seals, and nowhere else.
+func TestAServerThatSendsOnlyIDs(t *testing.T) {
+	p, api, apple, relay := withRelay(t)
+	full := model.ShowFullName
+	api.config = &model.Config{}
+	api.config.TeamSettings.TeammateNameDisplay = &full
+	api.people = map[string]*model.User{bea: {Id: bea, Username: "bea", FirstName: "Bea", LastName: "Okoro"}}
+	api.channels = map[string]*model.Channel{
+		"hiring": {Id: "hiring", Type: model.ChannelTypeOpen, DisplayName: "Hiring"},
+		"direct": {Id: "direct", Type: model.ChannelTypeDirect},
+	}
+	api.posts = map[string]*model.Post{
+		"post":  {Id: "post", ChannelId: "hiring", UserId: bea, Message: "## Shall **we** [call](https://example.com) `them`? :tada:"},
+		"file":  {Id: "file", ChannelId: "hiring", UserId: bea, FileIds: []string{"f"}},
+		"alone": {Id: "alone", ChannelId: "direct", UserId: bea, Message: "> Lunch?"},
+	}
+	keep(t, p, "phone", device{Platform: platformApple, App: "app", Key: phoneKey, Token: one, Account: "own"})
+	keep(t, p, "tablet", device{Platform: platformApple, App: "dev.karyalabs.matty", Key: phoneKey, Token: two, Account: "store"})
+
+	// As Mattermost makes it: its own sentence, no channel's name, and the
+	// reader as the sender.
+	only := func(post, channel string) *model.PushNotification {
+		return &model.PushNotification{
+			Type: model.PushTypeMessage, IsIdLoaded: true, Message: "You've received a new message.",
+			ChannelId: channel, PostId: post, SenderId: ada, Badge: 1,
+		}
+	}
+	words := func() map[string]any {
+		t.Helper()
+		var words map[string]any
+		if err := json.Unmarshal([]byte(open(t, relay.next(t).Data, phoneKey)), &words); err != nil {
+			t.Fatal(err)
+		}
+		return words
+	}
+	p.NotificationWillBePushed(only("post", "hiring"), ada)
+	if w := words(); w["title"] != "Hiring" || w["body"] != "Bea Okoro: Shall we call them? 🎉" {
+		t.Fatal(w)
+	}
+	// Apple is told no more than the server's admin chose.
+	straight := next(t, apple)
+	same(t, straight.body["aps"].(map[string]any)["alert"], `{"body": "You've received a new message."}`)
+
+	p.NotificationWillBePushed(only("file", "hiring"), ada)
+	if w := words(); w["body"] != "Bea Okoro attached a file" {
+		t.Fatal(w)
+	}
+	next(t, apple)
+	p.NotificationWillBePushed(only("alone", "direct"), ada)
+	if w := words(); w["title"] != "Bea Okoro" || w["body"] != "Lunch?" {
+		t.Fatal(w)
+	}
+	next(t, apple)
+
+	// A message that is gone by now still notifies, with the server's words.
+	p.NotificationWillBePushed(only("gone", "hiring"), ada)
+	if w := words(); w["body"] != "You've received a new message." || w["title"] != "" {
+		t.Fatal(w)
+	}
+}

@@ -4,7 +4,7 @@
   "description": "Sends notifications to the Matty app on iPhones and Android phones. The official Mattermost apps keep getting theirs.",
   "homepage_url": "https://github.com/karyalabs/matty",
   "support_url": "https://github.com/karyalabs/matty/issues",
-  "version": "0.2.0",
+  "version": "0.2.1",
   "min_server_version": "9.0.0",
   "server": {
     "executables": {

@@ -236,6 +236,15 @@ own notifications as before.
   Apple with their text, as those of the official apps do. Site Configuration >
   Notifications > Push Notification Contents can leave the messages out. Those
   for the stores' app are sealed, as [above](#what-the-push-service-sees).
+- **A server that sends only IDs.** With Push Notification Contents set to
+  "Full message content fetched from the server on receipt" (`id_loaded`,
+  which needs a license or a fork that allows it), the server's notification
+  has no channel and no text, and the official app fetches both. The plugin
+  reads them from the server itself and puts them into what it seals, so the
+  stores' app shows the whole message and nobody on the way can read it. With
+  a key of your own, Apple still gets only the server's sentence, as you chose.
+  The other choices, which name only the sender or the channel, are passed on
+  as the server words them.
 - **Updating.** Build the new version and upload it as in step 4. The settings
   and everybody's phones stay.
 - **Changing the key.** Create a new one, save it in step 5, check the status,
