@@ -1,7 +1,7 @@
 //! PDF attachments shown inside Matty: a click on a PDF's card opens it over
 //! the window, as an image opens in the lightbox, with its pages to scroll
 //! through, zoom, search, links to follow, text to copy, and its pages and
-//! outline in a list. Blood PDF (`vendor/blood-pdf`) reads and draws the
+//! outline in a list. Karya PDF (`vendor/karya-pdf`) reads and draws the
 //! file; the bar and boxes around it are Matty's.
 //!
 //! Its form fields can be filled in and the result saved as a copy; nothing

@@ -1,6 +1,6 @@
 [workspace]
 members = ["crates/*"]
-exclude = ["vendor/blood-pdf", "vendor/gpui"]
+exclude = ["vendor/karya-pdf", "vendor/gpui"]
 default-members = ["crates/matty"]
 resolver = "3"
 
@@ -25,7 +25,7 @@ gpui_platform = { version = "=0.3.0", features = ["font-kit"] }
 gpui-icons = "=0.11.0"
 # Shows PDF attachments, see docs/PINS.md. Left out: form
 # scripts and reading text in scans, which the read-only viewer has no use for.
-blood-pdf-gpui = { path = "vendor/blood-pdf/rust/gpui", default-features = false, features = ["rust-engine", "jpeg2000", "jbig2", "brotli", "east-asian"] }
+karya-pdf-gpui = { path = "vendor/karya-pdf/rust/gpui", default-features = false, features = ["rust-engine", "jpeg2000", "jbig2", "brotli", "east-asian"] }
 web-time = "1.1"
 fluent-bundle = "0.16"
 unic-langid = "0.9"
@@ -185,7 +185,7 @@ cosmic-text = { opt-level = 3 }
 syntect = { opt-level = 1 }
 onig_sys = { opt-level = 1 }
 # Pages of a PDF, which the viewer gives up on after 10 seconds.
-blood-pdf-native = { opt-level = 1 }
+karya-pdf-native = { opt-level = 1 }
 hayro-interpret = { opt-level = 1 }
 hayro-syntax = { opt-level = 1 }
 hayro-font = { opt-level = 1 }
@@ -227,7 +227,7 @@ gpui-base = { opt-level = 3 }
 gpui-component = { opt-level = 3 }
 gpuicn = { opt-level = 3 }
 # What draws a PDF's pages.
-blood-pdf-native = { opt-level = 3 }
+karya-pdf-native = { opt-level = 3 }
 hayro-interpret = { opt-level = 3 }
 hayro-syntax = { opt-level = 3 }
 hayro-font = { opt-level = 3 }

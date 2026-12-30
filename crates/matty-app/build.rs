@@ -16,7 +16,7 @@ fn main() {
 }
 
 /// Sets `pdf` where PDFs open in Matty, the targets that depend on
-/// `blood-pdf-gpui` in Cargo.toml.
+/// `karya-pdf-gpui` in Cargo.toml.
 fn pdf_viewer() {
     println!("cargo:rustc-check-cfg=cfg(pdf)");
     let target = |part: &str| std::env::var(format!("CARGO_CFG_TARGET_{part}")).unwrap_or_default();

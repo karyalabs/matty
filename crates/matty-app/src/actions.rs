@@ -1127,7 +1127,7 @@ fn server_bindings() -> [Binding; 9] {
 /// focus.
 #[cfg(pdf)]
 fn pdf_bindings() -> Vec<KeyBinding> {
-    use blood_pdf_gpui::actions::*;
+    use karya_pdf_gpui::actions::*;
     /// The pages, not the boxes over them, which take letters.
     const PAGES: Option<&str> = Some("PdfPages");
     let command = |mac, other| match Platform::current() {
@@ -1325,7 +1325,7 @@ pub fn bind(cx: &mut App) {
     }
     cx.bind_keys(keymap);
     #[cfg(pdf)]
-    cx.bind_keys(blood_pdf_gpui::text_keys());
+    cx.bind_keys(karya_pdf_gpui::text_keys());
     #[cfg(pdf)]
     cx.bind_keys(pdf_bindings());
 

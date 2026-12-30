@@ -25,3 +25,4 @@ packaging/macos/entitlements.plist
 /vendor/wgpu-hal/
 # Unpacked from its release, see scripts/prepare-gpui.py.
 /vendor/blood-pdf/
+/vendor/karya-pdf/
