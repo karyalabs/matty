@@ -4,9 +4,12 @@ import (
 	"cmp"
 	"crypto/sha256"
 	"encoding/hex"
+	"regexp"
+	"strings"
 
 	"github.com/kyokomi/emoji/v2"
 	"github.com/mattermost/mattermost/server/public/model"
+	"github.com/mattermost/mattermost/server/public/plugin"
 )
 
 func init() {
@@ -75,6 +78,85 @@ func read(push *model.PushNotification) (note, bool) {
 		return n, false
 	}
 	return n, true
+}
+
+// whole is the note with the channel's name and the message's words, for a
+// server that keeps both out of its notifications
+// (EmailSettings.PushNotificationContents is "id_loaded") and lets the
+// official app fetch them. Only a sealed note may carry them: nobody on the
+// way reads it. On the way straight to Apple the note stays as the server
+// made it, since the admin chose that Apple learns nothing.
+func (n note) whole(api plugin.API, push *model.PushNotification) (note, error) {
+	post, err := api.GetPost(push.PostId)
+	if err != nil {
+		return n, err
+	}
+	channel, err := api.GetChannel(post.ChannelId)
+	if err != nil {
+		return n, err
+	}
+	sender, err := api.GetUser(post.UserId)
+	if err != nil {
+		return n, err
+	}
+	format, overrides := model.ShowUsername, false
+	if config := api.GetConfig(); config != nil {
+		format = cmp.Or(deref(config.TeamSettings.TeammateNameDisplay), format)
+		overrides = deref(config.ServiceSettings.EnablePostUsernameOverride)
+	}
+	name := sender.GetDisplayName(format)
+	if as, ok := post.GetProp(model.PostPropsOverrideUsername).(string); ok && as != "" && overrides {
+		name = as
+	}
+	direct := channel.Type == model.ChannelTypeDirect
+	text := model.ClearMentionTags(unmarked(post.Message))
+	for _, attachment := range post.Attachments() {
+		if attachment.Fallback != "" {
+			text += "\n" + attachment.Fallback
+		}
+	}
+	text = strings.TrimSpace(text)
+	switch {
+	case text == "" && direct:
+		text = "Attached a file"
+	case text == "":
+		text = name + " attached a file"
+	case !direct:
+		text = name + ": " + text
+	}
+	n.title = cut(channel.DisplayName, 100)
+	if direct {
+		n.title = cut(name, 100)
+	}
+	n.body = cut(emoji.Sprint(text), 500)
+	return n, nil
+}
+
+func deref[T any](value *T) T {
+	if value == nil {
+		var none T
+		return none
+	}
+	return *value
+}
+
+var (
+	fences = regexp.MustCompile("(?m)^\\s*(```|~~~).*$\\n?")
+	// An image or a link, down to its words.
+	links = regexp.MustCompile(`!?\[([^\]]*)\]\([^)\s]*(?:\s+"[^"]*")?\)`)
+	// What opens a heading or a quote.
+	opens = regexp.MustCompile(`(?m)^\s{0,3}(?:#{1,6}\s+|>\s?)`)
+	marks = regexp.MustCompile("\\*\\*|__|~~|`")
+)
+
+// unmarked is a message without the commonest Markdown, close to what the
+// server puts in its own notifications. It does not parse: what it misses
+// shows as it was written.
+func unmarked(text string) string {
+	text = fences.ReplaceAllString(text, "")
+	text = links.ReplaceAllString(text, "$1")
+	text = opens.ReplaceAllString(text, "")
+	return marks.ReplaceAllString(text, "")
 }
 
 // id is the same for a message however often it is sent to a phone. Two

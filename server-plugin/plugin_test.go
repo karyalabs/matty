@@ -39,6 +39,10 @@ type server struct {
 	stored   map[string][]byte
 	sessions map[string]*model.Session
 	admin    string
+	posts    map[string]*model.Post
+	channels map[string]*model.Channel
+	people   map[string]*model.User
+	config   *model.Config
 	warnings []string
 	// Runs before a change is stored, as if someone else was faster.
 	meanwhile func()
@@ -87,6 +91,29 @@ func (s *server) GetSession(id string) (*model.Session, *model.AppError) {
 	}
 	return nil, model.NewAppError("GetSession", "none", nil, "", http.StatusBadRequest)
 }
+
+func (s *server) GetPost(id string) (*model.Post, *model.AppError) {
+	if post := s.posts[id]; post != nil {
+		return post, nil
+	}
+	return nil, model.NewAppError("GetPost", "none", nil, "", http.StatusNotFound)
+}
+
+func (s *server) GetChannel(id string) (*model.Channel, *model.AppError) {
+	if channel := s.channels[id]; channel != nil {
+		return channel, nil
+	}
+	return nil, model.NewAppError("GetChannel", "none", nil, "", http.StatusNotFound)
+}
+
+func (s *server) GetUser(id string) (*model.User, *model.AppError) {
+	if user := s.people[id]; user != nil {
+		return user, nil
+	}
+	return nil, model.NewAppError("GetUser", "none", nil, "", http.StatusNotFound)
+}
+
+func (s *server) GetConfig() *model.Config { return s.config }
 
 func (s *server) end(session string) {
 	s.mu.Lock()
