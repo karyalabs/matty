@@ -34,7 +34,7 @@ void main() {
       'account': key,
     });
     expect(server.askedAbout, {'platform': 'apple', 'app': 'dev.karyalabs.matty'});
-    expect(phone.asked('key'), {'account': key});
+    expect(phone.asked('key'), {'account': key, 'server': startsWith('http'), 'secret': ''});
     expect(phone.asked('badge'), {'count': core.waiting});
 
     // The icon counts a mention, and not @all in a muted channel.

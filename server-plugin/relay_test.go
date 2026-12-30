@@ -379,3 +379,101 @@ func TestAServerThatSendsOnlyIDs(t *testing.T) {
 		t.Fatal(w)
 	}
 }
+
+// With "Send only IDs" nothing of a message goes through the relay, and the
+// phone fetches it with the ticket that came sealed.
+func TestOnlyIDsThroughTheRelay(t *testing.T) {
+	p, api, apple, relay := withRelay(t)
+	api.settings.IDOnly = true
+	if err := p.OnConfigurationChange(); err != nil {
+		t.Fatal(err)
+	}
+	p.relay = newRelay(relay.URL + "/")
+	if err := p.relay.try(t.Context()); err != nil {
+		t.Fatal(err)
+	}
+	contents := model.FullNotification
+	api.config = &model.Config{}
+	api.config.EmailSettings.PushNotificationContents = &contents
+	api.people = map[string]*model.User{bea: {Id: bea, Username: "bea"}}
+	api.channels = map[string]*model.Channel{"hiring": {Id: "hiring", Type: model.ChannelTypeOpen, DisplayName: "Hiring"}}
+	api.posts = map[string]*model.Post{"post": {Id: "post", ChannelId: "hiring", UserId: bea, Message: "Shall we call them?"}}
+	keep(t, p, "tablet", device{Platform: platformAndroid, App: "dev.karyalabs.matty", Key: phoneKey, Token: androidToken, Account: "store"})
+
+	p.NotificationWillBePushed(message("@bea: Shall we call them?"), ada)
+	var came map[string]any
+	if err := json.Unmarshal([]byte(open(t, relay.next(t).Data, phoneKey)), &came); err != nil {
+		t.Fatal(err)
+	}
+	ticket, _ := came["fetch"].(string)
+	delete(came, "fetch")
+	same(t, came, `{
+		"v": 1, "type": "message", "account": "store", "channel": "hiring", "root": "root",
+		"post": "post", "reply": "root", "sound": true, "badge": 3
+	}`)
+	if len(apple.arrived) > 0 {
+		t.Fatal(<-apple.arrived)
+	}
+
+	// Not signed in, as the part of the app that runs while it is closed.
+	fetch := func(ticket string) (int, map[string]any) {
+		t.Helper()
+		status, said := call(p, "", "", "GET", "/api/v1/note?t="+ticket, "")
+		var answer struct{ Data string }
+		if err := json.Unmarshal([]byte(said), &answer); err != nil {
+			t.Fatal(said)
+		}
+		if answer.Data == "" {
+			return status, nil
+		}
+		var words map[string]any
+		if err := json.Unmarshal([]byte(open(t, answer.Data, phoneKey)), &words); err != nil {
+			t.Fatal(err)
+		}
+		return status, words
+	}
+	status, words := fetch(ticket)
+	if status != http.StatusOK || words["title"] != "Hiring" || words["body"] != "bea: Shall we call them?" || words["account"] != "store" {
+		t.Fatal(status, words)
+	}
+	// As much as the server's own setting lets its notifications say.
+	contents = model.GenericNoChannelNotification
+	if _, words = fetch(ticket); words["title"] != "" || words["body"] != "bea posted a message" {
+		t.Fatal(words)
+	}
+	contents = model.GenericNotification
+	if _, words = fetch(ticket); words["title"] != "Hiring" || words["body"] != "bea posted a message" {
+		t.Fatal(words)
+	}
+
+	// A ticket is for that message on that phone, for a while.
+	parts := strings.Split(ticket, ".")
+	other := strings.Join([]string{parts[0], parts[1], "other", parts[3], parts[4]}, ".")
+	late := strings.Join([]string{parts[0], parts[1], parts[2], "99999999999", parts[4]}, ".")
+	for _, bad := range []string{"", "a.b.c.d.e", other, late, ticket + "A", strings.Repeat("a", 400)} {
+		if status, words := fetch(bad); status != http.StatusNotFound || words != nil {
+			t.Fatal(bad, status, words)
+		}
+	}
+	secret, _ := p.secret()
+	said := strings.Join([]string{parts[0], parts[1], parts[2], "1"}, ".")
+	if status, _ := fetch(said + "." + signed(secret, said)); status != http.StatusNotFound {
+		t.Fatal("an old ticket still works")
+	}
+	// Not for someone who left the channel, nor for a message that is gone.
+	api.left = []string{ada + " hiring"}
+	if status, _ := fetch(ticket); status != http.StatusNotFound {
+		t.Fatal("someone who left still reads")
+	}
+	api.left = nil
+	delete(api.posts, "post")
+	if status, _ := fetch(ticket); status != http.StatusNotFound {
+		t.Fatal("a deleted message is still read")
+	}
+	api.posts["post"] = &model.Post{Id: "post", ChannelId: "hiring", UserId: bea, Message: "Again"}
+	// Nor after signing out.
+	api.end("tablet")
+	if status, _ := fetch(ticket); status != http.StatusNotFound {
+		t.Fatal("someone who signed out still reads")
+	}
+}

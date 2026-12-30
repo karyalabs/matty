@@ -74,9 +74,13 @@ func (n note) seal(to device) (sealed, error) {
 	if n.kind == noteMessage {
 		words["post"], words["reply"], words["sound"] = n.post, n.reply, n.sound
 		words["title"] = n.title
+		if n.fetch != "" {
+			delete(words, "title")
+			words["fetch"] = n.fetch
+		}
 	}
 	for body := n.body; ; body = cut(body, max(len([]rune(body))/2, 1)) {
-		if n.kind == noteMessage {
+		if n.kind == noteMessage && n.fetch == "" {
 			words["body"] = body
 		}
 		var text bytes.Buffer

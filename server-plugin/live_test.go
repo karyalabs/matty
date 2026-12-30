@@ -245,4 +245,51 @@ func TestLive(t *testing.T) {
 		t.Fatal("sent to a phone that was signed out: ", got)
 	case <-time.After(3 * time.Second):
 	}
+
+	// With only IDs through the relay, the phone fetches the words from the
+	// server, without being signed in.
+	tablet.json(t, "PUT", "/api/v4/config/patch", object{
+		"PluginSettings": object{"Plugins": object{"dev.karyalabs.matty": object{
+			"applekey": text, "applekeyid": "KEY", "appleteamid": "TEAM", "appid": "com.example.matty",
+			"relayurl": "http://host.docker.internal:8098", "idonly": true,
+		}}},
+	}, nil)
+	until(tablet, status{Ready: true})
+	post = say(other.ID, "@ada Only for you")
+	var words object
+	for range 2 {
+		if a := next(t, fake); a.token == three {
+			words = sealedIn(a)
+		}
+	}
+	ticket, _ := words["fetch"].(string)
+	delete(words, "fetch")
+	same(t, words, `{
+		"v": 1, "type": "message", "account": "store", "channel": "`+other.ID+`", "root": "",
+		"post": "`+post.ID+`", "reply": "`+post.ID+`", "sound": true, "badge": 2
+	}`)
+	fetch := func(ticket string) (int, string) {
+		t.Helper()
+		response, err := http.Get(os.Getenv("MATTY_LIVE_SERVER") + plugin + "note?t=" + ticket)
+		if err != nil {
+			t.Fatal(err)
+		}
+		defer response.Body.Close()
+		var answer struct{ Data string }
+		_ = json.NewDecoder(response.Body).Decode(&answer)
+		return response.StatusCode, answer.Data
+	}
+	code, data := fetch(ticket)
+	if code != http.StatusOK {
+		t.Fatal(code)
+	}
+	if err := json.Unmarshal([]byte(open(t, data, phoneKey)), &words); err != nil {
+		t.Fatal(err)
+	}
+	if words["title"] != "Off-Topic" || words["body"] != "cyd: @ada Only for you" {
+		t.Fatal(words)
+	}
+	if code, _ := fetch(ticket + "A"); code != http.StatusNotFound {
+		t.Fatal(code)
+	}
 }

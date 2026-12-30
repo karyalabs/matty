@@ -55,6 +55,63 @@ enum PushKeys {
   }
 }
 
+/// Where each account's server is, for the Notify extension to fetch a
+/// notification's words from it when the server sends only which message it
+/// is. `secret` is what a proxy in front of the server asks for, or empty. It
+/// is the server's and not the user's: nothing here signs anyone in.
+struct PushServer: Codable {
+  var url: String
+  var secret: String
+
+  private static var place: URL? {
+    let id = Bundle.main.bundleIdentifier ?? ""
+    let app = id.hasSuffix(".notify") ? String(id.dropLast(7)) : id
+    return FileManager.default
+      .containerURL(forSecurityApplicationGroupIdentifier: "group." + app)?
+      .appendingPathComponent("push-servers.json")
+  }
+
+  static func all() -> [String: PushServer] {
+    guard let place, let data = try? Data(contentsOf: place) else { return [:] }
+    return (try? JSONDecoder().decode([String: PushServer].self, from: data)) ?? [:]
+  }
+
+  static func keep(_ server: PushServer, for account: String) {
+    var servers = all()
+    if let old = servers[account], old.url == server.url, old.secret == server.secret { return }
+    servers[account] = server
+    save(servers)
+  }
+
+  /// Forgets the servers of everyone else.
+  static func keep(_ accounts: Set<String>) {
+    let servers = all()
+    let kept = servers.filter { accounts.contains($0.key) }
+    if kept.count < servers.count { save(kept) }
+  }
+
+  private static func save(_ servers: [String: PushServer]) {
+    guard var place, let data = try? JSONEncoder().encode(servers) else { return }
+    try? data.write(to: place, options: [.atomic, .completeFileProtectionUntilFirstUserAuthentication])
+    var values = URLResourceValues()
+    values.isExcludedFromBackup = true
+    try? place.setResourceValues(values)
+  }
+
+  /// Where to fetch what a ticket is for. Null for an address that is none.
+  func request(for ticket: String) -> URLRequest? {
+    var address = url
+    while address.hasSuffix("/") { address.removeLast() }
+    guard var parts = URLComponents(string: address + "/plugins/dev.karyalabs.matty/api/v1/note")
+    else { return nil }
+    parts.queryItems = [URLQueryItem(name: "t", value: ticket)]
+    guard let url = parts.url else { return nil }
+    var request = URLRequest(url: url, cachePolicy: .reloadIgnoringLocalAndRemoteCacheData, timeoutInterval: 10)
+    if !secret.isEmpty { request.setValue(secret, forHTTPHeaderField: "X-Mattermost-Preauth-Secret") }
+    return request
+  }
+}
+
 /// What a server sent through the push relay, which cannot read it.
 /// docs/notifications.md describes it.
 struct Sealed: Decodable {
@@ -69,6 +126,9 @@ struct Sealed: Decodable {
   var body: String?
   var sound: Bool?
   var badge: Int?
+  /// Instead of the title and the body, when the server keeps those to itself:
+  /// what the phone shows the server to fetch them.
+  var fetch: String?
 
   /// What a notification holds in `matty`, as those the app makes itself.
   var about: [String: String] {
@@ -83,6 +143,16 @@ struct Sealed: Decodable {
   static func open(_ userInfo: [AnyHashable: Any]) -> Sealed? {
     guard let data = userInfo["m"] as? String, let keys = try? PushKeys.all() else { return nil }
     return Self.open(data, with: keys)
+  }
+
+  /// What the account's server answered to a ticket: the same, sealed with
+  /// the same key, and this time with the words.
+  static func open(fetched: Data, for account: String) -> Sealed? {
+    struct Answer: Decodable { var data: String }
+    guard let answer = try? JSONDecoder().decode(Answer.self, from: fetched),
+      let key = (try? PushKeys.all())?[account]
+    else { return nil }
+    return open(answer.data, with: [account: key])
   }
 
   /// It does not say whose it is, so each account's key is tried. It is for

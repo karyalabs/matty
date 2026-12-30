@@ -176,7 +176,14 @@ class Notifications(final MattyCore _core, final GlobalKey<NavigatorState> _navi
     if (phone != null && app != null) {
       // The server seals with it what goes through a relay. Each account has
       // its own, so no server can read what another sends.
-      final key = await _channel.invokeMethod<String>('key', {'account': account.key});
+      // The phone also keeps where the server is, and what a proxy before it
+      // asks for: a server can have it fetch what a notification says.
+      final address = account.info.address;
+      final key = await _channel.invokeMethod<String>('key', {
+        'account': account.key,
+        'server': address.startsWith('http://') ? address : 'https://$address',
+        'secret': account.info.secret,
+      });
       if (left()) return;
       final here = account_api.PushPhone(
         platform: app.platform,
