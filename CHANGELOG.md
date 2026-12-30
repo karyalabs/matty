@@ -9,9 +9,18 @@ Fixed, Removed.
 
 ## [Unreleased]
 
+## [1.7.0] - 2026-12-30
+
+Find anybody on the server with Ctrl+K or Cmd+K, and see which messages you missed in the channel you left open. On Linux, typing through an input method, pasting files and the tray icon work as they should, and single sign-on works in the browser when Matty is hosted next to your Mattermost server.
+
 ### Added
 
-- Single sign-on works in a browser when Matty is hosted at your Mattermost server's own address: **Continue with GitLab**, Google, Office 365, OpenID or SAML takes the tab to the sign-in page and brings it back signed in. Matty then shares the browser's session with Mattermost's own web app there, so signing out of one signs out the other. On any other address it is as before ([self-hosting](docs/self-hosting.md#good-to-know)).
+- In the quick switcher (**Ctrl+K**, **Cmd+K** on a Mac) you can find everybody on the server, not only people you already have a conversation with. Type a name, username or nickname and pick someone under **Other people**, and their direct message opens with the caret in the message box. It also finds your older direct messages that the sidebar has no room for. Thanks to @francislavoie.
+- Single sign-on (GitLab, Google, Office 365, OpenID, SAML) works in a browser when Matty is hosted at your Mattermost server's own address. The server's sign-in page opens in another tab, and Matty is signed in once you are done there. Matty then shares the browser's session with Mattermost's own web app, so signing out of one signs out the other. On any other address it is as before ([self-hosting](https://github.com/karyalabs/matty/blob/master/docs/self-hosting.md#good-to-know)). This is new and has only been tried in Chromium with a test sign-in service, so please report it if yours doesn't work.
+
+### Changed
+
+- PDFs are drawn by a new engine, written in Rust and built together with Matty. They should look the same as before.
 
 ### Fixed
 
@@ -39,8 +48,8 @@ Fixed, Removed.
 - In Firefox, a screenshot or file pasted with **Ctrl+V**, or dropped on the page, is attached. Nothing happened there: Firefox takes the files back as soon as the paste or drop is over, and Matty looked a moment too late.
 - In a browser, **Copy image** puts the picture on the clipboard. It left the clipboard as it was.
 - A link to a channel you are in no longer asks you to join it now and then. It happened when the link was followed while Matty was still loading your channels, most often in a browser opened at a channel's address.
-- The quick switcher (**Ctrl+K**, **Cmd+K** on a Mac) finds everybody on the server, not only people you already have a conversation with. Type a name, username or nickname and pick someone under **Other people**, and their direct message opens with the caret in the message box. It also finds your older direct messages that the sidebar has no room for.
-- The quick switcher no longer jumps back to its first row when something changes in the sidebar while you move through the list.
+- The quick switcher no longer jumps back to its first row when something changes in the sidebar while you move through the list. Thanks to @francislavoie.
+- On Linux, another program could cut Matty's screen reader support off, or make Matty use up memory, with one unusual D-Bus message (RUSTSEC-2026-0740).
 - A long line about a change to a channel, such as a new header, wraps, where it was cut off at the right edge.
 
 ## [1.6.0] - 2026-12-30
@@ -1665,7 +1674,8 @@ karyalabs organization.
 The beta 3 review fixes (#612). Earlier betas: see the
 [GitHub releases](https://github.com/karyalabs/matty/releases).
 
-[Unreleased]: https://github.com/karyalabs/matty/compare/v1.6.0...HEAD
+[Unreleased]: https://github.com/karyalabs/matty/compare/v1.7.0...HEAD
+[1.7.0]: https://github.com/karyalabs/matty/releases/tag/v1.7.0
 [1.6.0]: https://github.com/karyalabs/matty/releases/tag/v1.6.0
 [1.5.0]: https://github.com/karyalabs/matty/releases/tag/v1.5.0
 [1.4.0]: https://github.com/karyalabs/matty/releases/tag/v1.4.0
