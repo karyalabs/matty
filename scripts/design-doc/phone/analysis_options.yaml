@@ -1,0 +1,5 @@
+# export.dart only resolves inside apps/mobile/lib, where `take` copies it for
+# one build. From here its imports lead nowhere.
+analyzer:
+  exclude:
+    - export.dart
