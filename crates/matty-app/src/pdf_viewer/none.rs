@@ -1,4 +1,4 @@
-//! The viewer where Blood PDF isn't built: nothing opens in it.
+//! The viewer where Karya PDF isn't built: nothing opens in it.
 
 use std::sync::Arc;
 

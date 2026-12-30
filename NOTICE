@@ -49,8 +49,8 @@ crates/matty-notify/assets/sounds/*.ogg, *.wav
   "Mattermost Desktop. © 2016-2017 Mattermost, Inc. All Rights Reserved.
   See LICENSE.txt for license information."
 
-vendor/blood-pdf, compiled into the desktop app (the PDF viewer)
-  Blood PDF (https://github.com/karyalabs/blood-pdf), unpacked by
+vendor/karya-pdf, compiled into the desktop app (the PDF viewer)
+  Karya PDF (https://github.com/karyalabs/karya-pdf), unpacked by
   scripts/prepare-gpui.py. Copyright (c) 2026 Aryakumar Jha, MIT
   license.
   Its engine includes:

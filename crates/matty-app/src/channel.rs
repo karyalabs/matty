@@ -14020,7 +14020,7 @@ mod tests {
         cx.simulate_new_path_selection(|_| Some(copy.clone()));
         settle_pdf(cx);
         assert!(!state(cx).edited);
-        let saved = blood_pdf_gpui::blood_pdf::Document::open(std::fs::read(&copy).unwrap());
+        let saved = karya_pdf_gpui::karya_pdf::Document::open(std::fs::read(&copy).unwrap());
         let fields = saved.unwrap().fields(0).unwrap();
         assert!(fields.iter().any(|field| field.value == "Grace"));
 

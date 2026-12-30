@@ -200,13 +200,13 @@ seconds a frame. A row now reads its ends from the glyphs the line wraps at,
 as painting and the selection highlight do. Unwrapped right-to-left text on
 Linux also gets its real width: it was as wide as its first letter.
 
-It also unpacks [Blood PDF](https://github.com/karyalabs/blood-pdf), which
-shows PDF attachments, in ignored `vendor/blood-pdf`. A release there holds
+It also unpacks [Karya PDF](https://github.com/karyalabs/karya-pdf), which
+shows PDF attachments, in ignored `vendor/karya-pdf`. A release there holds
 the source of its Rust crates and of the hayro-interpret they change; the
 other crates of its engine come from crates.io, as `Cargo.lock` says. The
-script keeps the release's version and SHA-256 in `BLOOD_PDF`;
+script keeps the release's version and SHA-256 in `KARYA_PDF`;
 `packaging/linux/flathub/prepare.py` reads them from there. To take a newer
-one, change `rust/Cargo.toml`'s version in blood-pdf, which publishes it, copy
+one, change `rust/Cargo.toml`'s version in karya-pdf, which publishes it, copy
 the checksum from that release's notes, and let `cargo check` update
 `Cargo.lock`. It builds on the same GPUI version as Matty, and
 `[patch.crates-io]` gives it Matty's copy.

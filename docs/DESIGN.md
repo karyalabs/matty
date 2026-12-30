@@ -583,12 +583,12 @@ machine falls back to Plex, and Settings says so.
   time" as the caption, zoom, arrows and ←/→, an Open (download) action
   before Close, and Escape returning focus. A PDF's card opens it over the
   window the same way (`pdf_viewer.rs`), with a Download button of its own
-  on the card: the lightbox's bar and dark around Blood PDF's pages, which
+  on the card: the lightbox's bar and dark around Karya PDF's pages, which
   open at the window's width or 125%, whichever is less, with Find, zoom
   and a list of the pages and the outline. Its form fields can
   be filled in, and Save a copy asks where to put the result; closing asks
   first while something isn't saved. Print, or Cmd/Ctrl+P, asks for the
-  printer in a box of Blood PDF's (not on Windows yet). One that can't show says why and offers Download. The
+  printer in a box of Karya PDF's (not on Windows yet). One that can't show says why and offers Download. The
   thread pane and the Saved,
   Pinned, Mentions and Search listings show the same chips and lightbox.
 - **Editing in place** (PLAN §4.3 edit): Edit in a post's menu, or Up in

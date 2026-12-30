@@ -1,7 +1,7 @@
 #!/usr/bin/env python3
 """Materialize Matty's pinned GPUI in one shallow fetch, and the crates.io
 crates Matty patches (gpui-base, cosmic-text, fontdb, syntect, onig_sys and
-wgpu-hal), and unpack Blood PDF, which shows PDFs. Warm runs work
+wgpu-hal), and unpack Karya PDF, which shows PDFs. Warm runs work
 offline."""
 import hashlib
 import io
@@ -44,12 +44,12 @@ CRATES = {
         "31.0.1": "97ba5a341557bbb85a670e1f710ea500d069013d4add5b23eea7548a3755e2db",
     },
 }
-# Blood PDF's Rust crates, as source, with the crate they change
+# Karya PDF's Rust crates, as source, with the crate they change
 # (hayro-interpret). Cargo.toml depends on them by path.
-BLOOD_PDF = {
-    "version": "0.0.7",
-    "url": "https://github.com/karyalabs/blood-pdf/releases/download/rust-v0.0.7/blood-pdf-rust-0.0.7.tar.xz",
-    "sha256": "b8e06fe09be3cdc052bb7a6c497951ff21b6c649ea1420b626018f1baff25023",
+KARYA_PDF = {
+    "version": "0.0.8",
+    "url": "https://github.com/karyalabs/blood-pdf/releases/download/rust-v0.0.8/karya-pdf-rust-0.0.8.tar.xz",
+    "sha256": "8ef43824c28e68afb6a20f19b73afef1ed64449d65546ec3e83d0dbe20db678b",
 }
 
 
@@ -128,27 +128,27 @@ def extract(data, folder):
             archive.extractall(folder)
 
 
-def prepare_blood_pdf():
-    """Unpack Blood PDF as pinned above, unless it is there already."""
-    target = ROOT / "vendor/blood-pdf"
+def prepare_karya_pdf():
+    """Unpack Karya PDF as pinned above, unless it is there already."""
+    target = ROOT / "vendor/karya-pdf"
     stamp_file = target / ".matty-stamp"
-    version, stamp = BLOOD_PDF["version"], BLOOD_PDF["sha256"]
+    version, stamp = KARYA_PDF["version"], KARYA_PDF["sha256"]
     if not (stamp_file.exists() and stamp_file.read_text() == stamp):
-        data = urllib.request.urlopen(BLOOD_PDF["url"]).read()
+        data = urllib.request.urlopen(KARYA_PDF["url"]).read()
         if hashlib.sha256(data).hexdigest() != stamp:
-            raise SystemExit(f"Blood PDF {version} does not match its pinned checksum")
+            raise SystemExit(f"Karya PDF {version} does not match its pinned checksum")
         with tempfile.TemporaryDirectory(dir=target.parent) as tmp:
             extract(data, tmp)
-            source = Path(tmp) / f"blood-pdf-{version}"
+            source = Path(tmp) / f"karya-pdf-{version}"
             # It has a style of its own, and `cargo fmt --all` goes into path
             # dependencies.
             (source / "rustfmt.toml").write_text("disable_all_formatting = true\n")
             (source / ".matty-stamp").write_text(stamp)
             if target.exists():
                 shutil.rmtree(target)
-            keep_times(source, "blood-pdf", stamp)
+            keep_times(source, "karya-pdf", stamp)
             source.rename(target)
-    print("Blood PDF", version)
+    print("Karya PDF", version)
 
 
 def prepare_crate(name, checksums):
@@ -200,4 +200,4 @@ if __name__ == "__main__":
     prepare()
     for name, checksums in CRATES.items():
         prepare_crate(name, checksums)
-    prepare_blood_pdf()
+    prepare_karya_pdf()

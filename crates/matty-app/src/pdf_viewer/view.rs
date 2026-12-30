@@ -1,11 +1,8 @@
-//! The viewer itself, over Blood PDF's view for GPUI.
+//! The viewer itself, over Karya PDF's view for GPUI.
 
 use std::sync::Arc;
 use std::time::Duration;
 
-use blood_pdf_gpui::actions::Print;
-use blood_pdf_gpui::blood_pdf::Request;
-use blood_pdf_gpui::{Fit, PdfEvent, PdfSidebar, PdfTheme, PdfView, PdfWords, PrintWords};
 use gpui_icons::LucideIcon;
 use gpui_kit::{
     AnyElement, App, AppContext as _, Context, ElementId, Entity, EventEmitter, FocusHandle,
@@ -13,6 +10,9 @@ use gpui_kit::{
     Role, SharedString, StatefulInteractiveElement as _, Styled as _, Subscription, Task, Window,
     div, hsla, prelude::FluentBuilder as _, rgb, transparent_black, white,
 };
+use karya_pdf_gpui::actions::Print;
+use karya_pdf_gpui::karya_pdf::Request;
+use karya_pdf_gpui::{Fit, PdfEvent, PdfSidebar, PdfTheme, PdfView, PdfWords, PrintWords};
 
 use crate::actions::{FocusSearch, HistoryBack, HistoryForward, ResetZoom, ZoomIn, ZoomOut};
 use crate::confirm::Confirm;
@@ -39,7 +39,7 @@ const BUDGET: Duration = Duration::from_secs(10);
 /// larger than it was made to be read. The lightbox's strips open so too.
 const OPEN_ZOOM: f64 = 1.25;
 
-/// Blood PDF prints through `lp`, which Windows doesn't have.
+/// Karya PDF prints through `lp`, which Windows doesn't have.
 const CAN_PRINT: bool = cfg!(not(windows));
 
 /// How long a message at the bottom stays.

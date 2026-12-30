@@ -989,36 +989,6 @@ dependencies = [
 ]
 
 [[package]]
-name = "blood-pdf"
-version = "0.0.7"
-dependencies = [
- "blood-pdf-native",
- "harfrust 0.12.0",
-]
-
-[[package]]
-name = "blood-pdf-gpui"
-version = "0.0.7"
-dependencies = [
- "blood-pdf",
- "futures-channel",
- "gpui",
- "image",
- "unicode-segmentation",
-]
-
-[[package]]
-name = "blood-pdf-native"
-version = "0.0.0"
-dependencies = [
- "hayro-font",
- "hayro-interpret",
- "hayro-syntax",
- "miniz_oxide 0.8.9",
- "rustc-hash 2.1.3",
-]
-
-[[package]]
 name = "borsh"
 version = "1.8.1"
 source = "registry+https://github.com/rust-lang/crates.io-index"
@@ -4865,6 +4835,36 @@ dependencies = [
 ]
 
 [[package]]
+name = "karya-pdf"
+version = "0.0.8"
+dependencies = [
+ "harfrust 0.12.0",
+ "karya-pdf-native",
+]
+
+[[package]]
+name = "karya-pdf-gpui"
+version = "0.0.8"
+dependencies = [
+ "futures-channel",
+ "gpui",
+ "image",
+ "karya-pdf",
+ "unicode-segmentation",
+]
+
+[[package]]
+name = "karya-pdf-native"
+version = "0.0.0"
+dependencies = [
+ "hayro-font",
+ "hayro-interpret",
+ "hayro-syntax",
+ "miniz_oxide 0.8.9",
+ "rustc-hash 2.1.3",
+]
+
+[[package]]
 name = "keyboard-types"
 version = "0.8.3"
 source = "registry+https://github.com/rust-lang/crates.io-index"
@@ -5265,7 +5265,6 @@ dependencies = [
  "async-channel",
  "base64 0.22.1",
  "block2 0.6.2",
- "blood-pdf-gpui",
  "dirs 6.0.0",
  "fast_image_resize",
  "fluent-bundle",
@@ -5279,6 +5278,7 @@ dependencies = [
  "image",
  "jiff 0.2.39",
  "js-sys",
+ "karya-pdf-gpui",
  "keyring",
  "keyring-core",
  "matty-api",
