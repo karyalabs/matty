@@ -12,6 +12,7 @@ use std::sync::Arc;
 
 use gpui_icons::LucideIcon;
 use gpui_kit::SharedString;
+use matty_model::finding::{Fit, fit};
 
 use crate::sidebar::{ChannelKind, ChannelRow, SidebarModel, TagLook as _};
 use crate::t;
@@ -616,21 +617,17 @@ fn literal(query: &str, place: &Place) -> bool {
 /// starts with it, 2 when it holds it, 3 when it holds its letters in
 /// order, as the palette's own filter allows; `None` when it does not.
 pub(super) fn matches(query: &str, text: &str) -> Option<u8> {
-    let word_start = text
-        .split(|c: char| !c.is_alphanumeric())
-        .any(|word| word.starts_with(query));
-    if text == query {
-        Some(0)
-    } else if text.starts_with(query) || word_start {
-        Some(1)
-    } else if text.contains(query) {
-        Some(2)
-    } else {
-        let mut chars = text.chars();
-        query
-            .chars()
-            .all(|wanted| chars.any(|c| c == wanted))
-            .then_some(3)
+    match fit(query, text) {
+        Some(Fit::Whole) => Some(0),
+        Some(Fit::Start | Fit::Word) => Some(1),
+        Some(Fit::Inside) => Some(2),
+        None => {
+            let mut chars = text.chars();
+            query
+                .chars()
+                .all(|wanted| chars.any(|c| c == wanted))
+                .then_some(3)
+        }
     }
 }
 

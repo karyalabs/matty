@@ -814,6 +814,13 @@ pub fn follow_link(url: String) -> LinkStep {
     session().follow_link(url)
 }
 
+/// `url` as the phone should open it. Rust read it to say where it goes, and
+/// another reader could make another site of the same text, or none.
+#[frb(sync)]
+pub fn address_of(url: String) -> String {
+    crate::text::address(&url)
+}
+
 /// Looks for GIFs, or for the popular ones without a `query`, from `offset` on.
 /// They arrive as `CoreEvent::Gifs`.
 pub fn search_gifs(query: String, offset: u32) {

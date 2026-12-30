@@ -74,6 +74,25 @@ void main() {
     await stop(tester);
   });
 
+  testWidgets('people are found by names their rows do not show', (tester) async {
+    await begin(tester);
+    server.nicknames['cyd'] = 'Comet';
+    await enter(tester, 'Town Square');
+    // Their row says cyd.
+    server.prefer('display_settings', 'name_format', 'username');
+    await waitFor(tester, () => core.messages.any((row) => row.name == 'cyd'));
+    await openSearch(tester);
+    for (final name in ['comet', 'Moreau', '@cyd']) {
+      await tester.enterText(find.byType(TextField), name);
+      await waitFor(tester, () => shows('cyd'));
+      expect(find.text('People'), findsOneWidget, reason: name);
+    }
+    await tester.enterText(find.byType(TextField), 'nobody');
+    await tester.pumpAndSettle();
+    expect(find.text('cyd'), findsNothing);
+    await stop(tester);
+  });
+
   testWidgets('files are listed for a channel, found by name and lead to their message', (
     tester,
   ) async {

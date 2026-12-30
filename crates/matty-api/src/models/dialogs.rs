@@ -7,7 +7,7 @@ use std::collections::HashMap;
 use serde::{Deserialize, Serialize};
 use serde_json::Value;
 
-use super::{PostActionOption, null_as_default};
+use super::{PostActionOption, null_as_default, text_or_default};
 
 /// What the `open_dialog` event carries: the dialog and where it goes.
 #[derive(Clone, Debug, Default, PartialEq, Deserialize, Serialize)]
@@ -100,18 +100,6 @@ pub struct DialogElement {
     /// See [`min_date`](Self::min_date): the latest day.
     #[serde(deserialize_with = "text_or_default")]
     pub max_date: String,
-}
-
-/// A `default` the integration may send as a string, a number or a bool.
-fn text_or_default<'de, D>(deserializer: D) -> Result<String, D::Error>
-where
-    D: serde::Deserializer<'de>,
-{
-    Ok(match Option::<Value>::deserialize(deserializer)? {
-        None | Some(Value::Null) => String::new(),
-        Some(Value::String(text)) => text,
-        Some(other) => other.to_string(),
-    })
 }
 
 /// `POST actions/dialogs/submit`'s body.

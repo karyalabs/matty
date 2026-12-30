@@ -19,6 +19,7 @@ pub mod emoji;
 pub mod ephemeral;
 pub mod file_kinds;
 pub mod file_text;
+pub mod finding;
 pub mod forward;
 pub mod groups;
 pub mod integrations;

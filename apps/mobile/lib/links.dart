@@ -24,6 +24,14 @@ import 'teams.dart';
 /// Whether [url] is an address to use elsewhere, and not a name in Matty.
 bool canCopy(String url) => url.startsWith(RegExp('(https?|mailto|tel):', caseSensitive: false));
 
+/// Opens an address someone wrote outside Matty, exactly where Rust said it goes.
+/// Whether something did open it.
+Future<bool> openOutside(String url) async {
+  final uri = Uri.tryParse(rust.addressOf(url: url));
+  return uri != null &&
+      await launchUrl(uri, mode: .externalApplication).onError<PlatformException>((_, _) => false);
+}
+
 /// What can be done with a link in a message.
 Future<void> showLinkMenu(BuildContext context, String url, {required Disguise? disguise}) {
   final screen = lasting(context);
@@ -88,12 +96,8 @@ Future<void> followLink(
         );
         if (!sure) return;
       }
-      if (Uri.tryParse(url) case final uri?) {
-        final opened = await launchUrl(
-          uri,
-          mode: .externalApplication,
-        ).onError<PlatformException>((_, _) => false);
-        if (!opened) core.failures.add('Your phone has no app that opens this link.');
+      if (!await openOutside(url)) {
+        core.failures.add('Your phone has no app that opens this link.');
       }
     case LinkStep_Team(:final teamId, :final threads):
       final core = Core.read(context);
