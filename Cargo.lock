@@ -3877,9 +3877,9 @@ dependencies = [
 
 [[package]]
 name = "gpuicn"
-version = "0.18.2"
+version = "0.18.3"
 source = "registry+https://github.com/rust-lang/crates.io-index"
-checksum = "7e454da1c132884ff47b210bdfc1bf3fc43282e4211054e64d3420dd1c023165"
+checksum = "e182b70f0a2c7dfc5d9ac5e40cc1db1dd6974c0b113407ccdd60fccdabfd1d52"
 dependencies = [
  "gpui-icons",
  "gpui-kit",
@@ -5269,6 +5269,7 @@ dependencies = [
  "dirs 6.0.0",
  "fast_image_resize",
  "fluent-bundle",
+ "futures-lite",
  "getrandom 0.3.4",
  "gpui-icons",
  "gpui-kit",

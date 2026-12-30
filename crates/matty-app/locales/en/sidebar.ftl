@@ -68,6 +68,8 @@ sidebar-muted-mentions = Mentions in muted channels
 taskbar-unread-messages = Unread messages
 # Section headers: the count a collapsed section shows, and its buttons.
 sidebar-section-unread = · { $count } unread
+# The same for a screen reader: a folded category's name, then its unread channels.
+sidebar-section-label = { $name }, { $count } unread
 sidebar-section-options = { $name } options
 sidebar-section-add = { $action } in { $name }
 sidebar-show-unread-only = Show unread only
