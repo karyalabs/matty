@@ -10,8 +10,10 @@ the plugin asks of it.
 It is one Cloudflare Worker, `worker.js`, without a database, without logs and
 without anything to install.
 
-**It is not running yet.** Putting it live takes the accounts and keys below,
-which only the owner of Karya Labs has. Nothing in this repository deploys it.
+**It runs since 30 December 2026** at `https://push.karyalabs.dev`, with keys
+for Apple and Google. The steps below are how it was put live, and how to do it
+again: they take accounts and keys that only the owner of Karya Labs has, and
+nothing in this repository deploys it.
 
 ## Trying it
 
@@ -93,9 +95,7 @@ curl -i https://push.karyalabs.dev/v1/send -d '{"platform":"apple","token":"'$(p
 ```
 
 Then install the plugin on a server, sign in with a TestFlight or Play testing
-build, and have someone mention you while Matty is closed. After that, change
-the two places that say it is not running: the top of `docs/notifications.md`
-and the line about notifications in `docs/store-listing.md`.
+build, and have someone mention you while Matty is closed. That last step has not been done yet.
 
 ### Later
 

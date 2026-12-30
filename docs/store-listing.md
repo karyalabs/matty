@@ -63,20 +63,14 @@ YOURS
 
 GOOD TO KNOW
 • You need an account on a Mattermost server. No server yet? Try the demo from the first screen.
-• Matty notifies you while it is running. It can't yet while your phone has it closed.
+• Matty notifies you while it is closed too, once your server's administrator has added Matty's small plugin. Your server seals each notification so that only your phone can read it.
 
 Matty is made by Karya Labs. It is an independent app, not made or endorsed by Mattermost, Inc. Mattermost is a trademark of Mattermost, Inc.
 ```
 
-Change the line about notifications once Karya Labs' push relay runs
-([push-relay/README.md](../push-relay/README.md)): until then no server's plugin can reach
-the stores' apps. Then it reads:
-
-```text
-• Matty notifies you while it is closed too, once your server's administrator has added Matty's small plugin. Your server seals each notification so that only your phone can read it.
-```
-
-and under Permissions in the notes for the reviewers: "Notifications: messages and mentions."
+The line about notifications holds since Karya Labs' push relay runs
+([push-relay/README.md](../push-relay/README.md)). Before the listing is submitted, see one
+notification arrive on a real iPhone and a real Android phone while Matty is closed.
 
 **Promotional text, Apple** (170):
 
@@ -126,7 +120,7 @@ ACCOUNTS
 An account is made by the server's administrator, or on the server's own web page. You > Security > Deactivate account closes it, where the server allows it.
 
 PERMISSIONS
-Camera and photos: to attach pictures and videos. Microphone, on the iPhone: the sound of those videos. Local network: many servers are on an office network. Face ID: only when the server's administrator asks for it. Notifications: messages and mentions, while the app runs.
+Camera and photos: to attach pictures and videos. Microphone, on the iPhone: the sound of those videos. Local network: many servers are on an office network. Face ID: only when the server's administrator asks for it. Notifications: messages and mentions.
 
 Matty is open source: https://github.com/karyalabs/matty
 Mattermost is a trademark of Mattermost, Inc. Matty is independent of it.
