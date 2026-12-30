@@ -39,14 +39,18 @@ Cloud Messaging is free.
    [Keys](https://developer.apple.com/account/resources/authkeys/list) and press
    the add button (+).
 2. Name it "Matty push", select Apple Push Notifications service, press
-   Configure, choose **Sandbox & Production**, and restrict it to the one topic
-   `dev.karyalabs.matty` (Topic Specific). The App ID has to exist first:
+   Configure, and choose **Team Scoped (All Topics)** with **Sandbox &
+   Production**. Apple offers Topic Specific only with one environment. A key
+   for the one topic `dev.karyalabs.matty` and Production is narrower, and
+   reaches the App Store's and TestFlight's builds but not one run from Xcode.
+   The App ID has to exist first:
    [mobile-release.md](../docs/mobile-release.md#once-apple).
 3. Download the `.p8` file. Apple lets you do that once. Write down the key ID,
    and the team ID from Membership details.
 
-Whoever has this file can send notifications to everybody's Matty. It goes into
-Cloudflare in step 3 and nowhere else.
+Whoever has this file can send notifications to everybody's Matty, and with a
+team scoped key to the team's other apps. It goes into Cloudflare in step 3
+and nowhere else.
 
 ### 2. A project at Google
 
