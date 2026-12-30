@@ -1257,6 +1257,7 @@ impl PopOutView {
         let seen = matches!(change, ChangeSet::ThreadList { .. })
             .then(|| self.seen_thread(window, cx))
             .flatten();
+        let in_sight = matches!(change, ChangeSet::Arrived(_)) && self.channel_in_sight(window, cx);
         let Some(live) = self.live.as_mut() else {
             return;
         };
@@ -1269,7 +1270,7 @@ impl PopOutView {
                 dialog.apply(change, here, sources, window, cx)
             });
         }
-        let update = live.apply_seeing(change, seen.as_deref());
+        let update = live.apply_seeing(change, seen.as_deref(), in_sight);
         crate::offline::take_back(change, &self.toasts, cx);
         if let Some(view) = self.channel_view().cloned() {
             view.update(cx, |view, cx| view.date_refused(change, cx));
@@ -1415,6 +1416,9 @@ impl PopOutView {
             if let Some(channel) = update.channel.take() {
                 crate::window_host::update_posts(view, channel, window, cx);
             }
+            if let Some(line) = update.new_line.take() {
+                view.move_new_line(&line, cx);
+            }
             if let Some((at_start, at_end, failed)) = update.history {
                 view.set_history(at_start, at_end, failed, cx);
             }
@@ -1461,11 +1465,22 @@ impl PopOutView {
         });
     }
 
+    /// The channel's newest messages are in front of the user.
+    fn channel_in_sight(&self, window: &Window, cx: &App) -> bool {
+        window.is_window_active() && !self.any_dialog_open(cx) && self.at_newest(cx)
+    }
+
     /// Views the channel on the server when this window has focus and
     /// shows its newest post, so a channel only counts as read while the
     /// user can see it (#145). In split view the main window decides,
     /// since only it knows which pane has focus.
     fn view_if_seen(&mut self, window: &mut Window, cx: &mut Context<Self>) {
+        if !self.kept_unread
+            && self.channel_in_sight(window, cx)
+            && let Some(live) = self.live.as_mut()
+        {
+            live.saw_newest();
+        }
         if self.host == Host::Split {
             return cx.emit(PaneEvent::CheckSeen);
         }

@@ -3541,6 +3541,7 @@ impl MainWindow {
                 dialog.apply(change, here, sources, window, cx)
             });
         }
+        self.take_back_deleted(change);
         if let ChangeSet::Wrote { channel_id } = change {
             self.answer_direct(channel_id);
         }
@@ -3564,10 +3565,11 @@ impl MainWindow {
         let seen = matches!(change, ChangeSet::ThreadList { .. })
             .then(|| self.seen_thread(window, cx))
             .flatten();
+        let in_sight = matches!(change, ChangeSet::Arrived(_)) && self.channel_in_sight(window, cx);
         let Some(live) = self.live.as_mut() else {
             return;
         };
-        let update = live.apply_seeing(change, seen.as_deref());
+        let update = live.apply_seeing(change, seen.as_deref(), in_sight);
         crate::offline::take_back(change, &self.toasts, cx);
         self.channel
             .update(cx, |view, cx| view.date_refused(change, cx));
@@ -4005,6 +4007,10 @@ impl MainWindow {
                 .channel
                 .update(cx, |view, cx| update_posts(view, patch, window, cx)),
             None => {}
+        }
+        if let Some(line) = update.new_line.take() {
+            self.channel
+                .update(cx, |view, cx| view.move_new_line(&line, cx));
         }
         // While a switch waits for the new channel's posts, the previous
         // channel stays on screen: what sync says of the new one waits for
@@ -4820,9 +4826,8 @@ impl MainWindow {
                 sidebar.select(Some(id.clone()), cx)
             }
         });
-        if previous.as_ref() != Some(&id) {
-            self.channel
-                .update(cx, |view, cx| view.wait_for_newest(wait, cx));
+        if wait {
+            self.channel.update(cx, |view, cx| view.wait_for_newest(cx));
         }
         // The open channel's row clicked again keeps the transcript as it
         // is, as in Mattermost, and a switch held for its posts goes on.
@@ -7512,10 +7517,7 @@ impl MainWindow {
         // stays unread again.
         let keep = settings::get(cx).keeps_unread(&id);
         self.kept_unread = keep.then(|| id.clone());
-        if self.reading_down.take().is_some() {
-            self.channel
-                .update(cx, |view, cx| view.wait_for_newest(false, cx));
-        }
+        self.reading_down = None;
         self.mark_pane_read(&id, cx);
         self.offer_undo_read(id, undo, cx);
         true
@@ -7904,6 +7906,17 @@ impl MainWindow {
         }
     }
 
+    /// The main pane's newest messages are in front of the user: also while
+    /// split view's other pane has the focus, unlike for [`Self::seen`].
+    fn channel_in_sight(&self, window: &Window, cx: &App) -> bool {
+        window.is_window_active()
+            && !self.threads_open
+            && !self.drafts_open
+            && !self.right_pane_expanded()
+            && !self.transcript_covered(cx)
+            && self.channel.read(cx).at_newest(cx)
+    }
+
     /// A drawer or a dialog that blocks the window sits over the
     /// transcripts, so a post arriving now isn't read yet (#2164).
     fn transcript_covered(&self, cx: &App) -> bool {
@@ -7966,12 +7979,14 @@ impl MainWindow {
             return;
         };
         let seen = self.seen(&id, window, cx);
+        if !seen.kept_unread
+            && self.channel_in_sight(window, cx)
+            && let Some(live) = self.live.as_mut()
+        {
+            live.saw_newest();
+        }
         if seen.views() {
-            if self.reading_down.as_ref() == Some(&id) {
-                self.reading_down = None;
-                self.channel
-                    .update(cx, |view, cx| view.wait_for_newest(false, cx));
-            }
+            self.reading_down.take_if(|reading| *reading == id);
             self.mark_pane_read(&id, cx);
         }
         self.view_split_if_seen(window, cx);

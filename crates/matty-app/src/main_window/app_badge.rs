@@ -196,6 +196,23 @@ impl MainWindow {
         }
     }
 
+    /// A message deleted, on any server, takes its notification with it, its
+    /// repeats and its place in Recent notifications and the summaries.
+    pub(super) fn take_back_deleted(&mut self, change: &matty_sync::ChangeSet) {
+        let matty_sync::ChangeSet::PostChanged(post) = change else {
+            return;
+        };
+        if post.delete_at == 0 {
+            return;
+        }
+        self.persistent.stop(&post.id);
+        self.paused.gone(&post.id);
+        self.away.gone(&post.id);
+        self.recent_notified
+            .retain(|recent| recent.post_id != post.id);
+        self.notifier.withdraw_post(&post.id);
+    }
+
     /// Clears the app icon's badge as Matty quits, so the dock does not
     /// keep a count for an app that is gone.
     pub(super) fn clear_badge_on_quit(

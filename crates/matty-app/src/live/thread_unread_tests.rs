@@ -98,7 +98,7 @@ fn replies_that_come_while_away_get_the_new_messages_line() {
     // The user's own reply never starts the new ones.
     replies.extend([("mine", "me", 30), ("r3", "ada", 40)]);
     assert_eq!(line(live.apply(&thread(&replies)).thread), None);
-    let away = live.apply_seeing(&list(&[("root", 25, 1, 0)]), None);
+    let away = live.apply_seeing(&list(&[("root", 25, 1, 0)]), None, false);
     assert_eq!(line(away.thread).as_deref(), Some("r3"));
     assert_eq!(away.threads.unwrap().unread(), 1);
     assert_eq!(reads(&live), 0);
@@ -106,20 +106,20 @@ fn replies_that_come_while_away_get_the_new_messages_line() {
     // More of them: the line keeps its place.
     replies.push(("r4", "ada", 50));
     live.apply(&thread(&replies));
-    let more = live.apply_seeing(&list(&[("root", 25, 2, 0)]), None);
+    let more = live.apply_seeing(&list(&[("root", 25, 2, 0)]), None, false);
     assert_eq!(more.thread, None, "nothing moved");
 
     // Back at the window: read, with the line where it was.
     let back = live.see_thread("root");
     assert_eq!(back.threads.unwrap().unread(), 0);
     assert_eq!(reads(&live), 1);
-    live.apply_seeing(&list(&[("root", 60, 0, 0)]), Some("root"));
+    live.apply_seeing(&list(&[("root", 60, 0, 0)]), Some("root"), false);
     replies.push(("r5", "ada", 70));
     assert_eq!(
         line(live.apply(&thread(&replies)).thread).as_deref(),
         Some("r3")
     );
-    let seen = live.apply_seeing(&list(&[("root", 60, 1, 0)]), Some("root"));
+    let seen = live.apply_seeing(&list(&[("root", 60, 1, 0)]), Some("root"), false);
     assert_eq!(seen.thread, None, "read as it came, under the old line");
     assert_eq!(seen.threads.unwrap().unread(), 0);
     assert_eq!(reads(&live), 2);
@@ -127,7 +127,7 @@ fn replies_that_come_while_away_get_the_new_messages_line() {
     // Away again: the line moves down to what is new now.
     replies.push(("r6", "ada", 90));
     live.apply(&thread(&replies));
-    let away = live.apply_seeing(&list(&[("root", 80, 1, 0)]), None);
+    let away = live.apply_seeing(&list(&[("root", 80, 1, 0)]), None, false);
     assert_eq!(line(away.thread).as_deref(), Some("r6"));
 }
 
@@ -140,7 +140,7 @@ fn a_reply_that_comes_on_screen_gets_no_line() {
     let mut replies = SEEN.to_vec();
     replies.push(("r3", "ada", 40));
     live.apply(&thread(&replies));
-    let seen = live.apply_seeing(&list(&[("root", 25, 1, 0)]), Some("root"));
+    let seen = live.apply_seeing(&list(&[("root", 25, 1, 0)]), Some("root"), false);
     assert_eq!(seen.thread, None);
     assert_eq!(line(live.apply(&thread(&replies)).thread), None);
 }
@@ -152,7 +152,7 @@ fn the_line_comes_with_a_list_that_comes_late() {
     let mut live = on_team();
     live.open_thread("root");
     assert_eq!(line(live.apply(&thread(&SEEN)).thread), None);
-    let listed = live.apply_seeing(&list(&[("root", 15, 1, 0)]), Some("root"));
+    let listed = live.apply_seeing(&list(&[("root", 15, 1, 0)]), Some("root"), false);
     assert_eq!(line(listed.thread).as_deref(), Some("r2"));
     assert_eq!(reads(&live), 1);
 }

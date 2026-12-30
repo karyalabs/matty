@@ -144,6 +144,13 @@ impl World {
         })
         .await;
         for user in &users {
+            // The server counts the mention a moment after it posts the
+            // message: viewed before that, the channel turns unread again.
+            eventually("the mention of who was added", || async {
+                let member = user.client.my_channel_member(&channel.id).await;
+                member.unwrap().mention_count > 0
+            })
+            .await;
             eventually("the channel to be read", || async {
                 user.client.view_channel(&channel.id, "").await.unwrap();
                 let member = user.client.my_channel_member(&channel.id).await;

@@ -13,6 +13,9 @@ pub trait Notifier {
     fn show(&self, notification: &Notification);
     /// Removes the notifications for `channel_id`, as the user is reading it.
     fn withdraw(&self, channel_id: &str);
+    /// Removes the notification for `post_id`, deleted since. Where the
+    /// platform can't take one back, it stays.
+    fn withdraw_post(&self, _post_id: &str) {}
     /// Shows `badge` on the app icon: the dock on macOS (#141).
     fn set_badge(&self, badge: Badge);
     /// Plays notification sounds in `style` from now on. Where the

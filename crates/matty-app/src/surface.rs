@@ -730,26 +730,7 @@ impl Surface {
                 {
                     return true;
                 }
-                let sources: Vec<UploadSource> = item
-                    .entries()
-                    .iter()
-                    .flat_map(|entry| match entry {
-                        // In a browser the page's own listener takes pasted
-                        // files, pictures too, with their names
-                        // (`web_files`).
-                        ClipboardEntry::Image(_) if cfg!(target_family = "wasm") => vec![],
-                        ClipboardEntry::Image(image) => {
-                            vec![UploadSource::Image(Arc::new(image.clone()))]
-                        }
-                        ClipboardEntry::ExternalPaths(paths) => paths
-                            .paths()
-                            .iter()
-                            .cloned()
-                            .map(UploadSource::Path)
-                            .collect(),
-                        ClipboardEntry::String(_) => vec![],
-                    })
-                    .collect();
+                let sources = pasted_files(item);
                 if sources.is_empty() {
                     return false;
                 }
@@ -1960,11 +1941,21 @@ pub(crate) trait PostHost:
             .map_or_else(|| body.clone(), |(_, typed)| typed);
         let view = cx.weak_entity();
         let people = view.clone();
+        let pasting = view.clone();
         let composer = edit_composer(
             typed,
             move |window, cx| {
                 view.update(cx, |this, cx| this.cancel_edit(window, cx))
                     .ok();
+            },
+            // Files on the clipboard join the message's, as its paperclip
+            // adds them; text pastes as usual.
+            move |item, _, cx| {
+                let files = pasted_files(item);
+                !files.is_empty()
+                    && pasting
+                        .update(cx, |this, cx| this.paste_in_edit(files, cx))
+                        .unwrap_or(false)
             },
             window,
             cx,
@@ -2126,6 +2117,19 @@ pub(crate) trait PostHost:
         crate::attachments::pick_files(window, cx, |this: &mut Self, files, cx| {
             this.add_edit_sources(files, cx)
         });
+    }
+
+    /// Adds pasted files to the post being edited, where its paperclip
+    /// could; whether it did.
+    fn paste_in_edit(&mut self, files: Vec<UploadSource>, cx: &mut Context<Self>) -> bool {
+        let takes = self.editing.as_ref().is_some_and(|editing| {
+            self.shown_post(&editing.post)
+                .is_some_and(|post| post.status == PostStatus::Sent)
+        }) && !crate::priority::Features::read(cx).no_attachments;
+        if takes {
+            self.add_edit_sources(files, cx);
+        }
+        takes
     }
 
     fn add_edit_sources(&mut self, sources: Vec<UploadSource>, cx: &mut Context<Self>) {
@@ -3935,6 +3939,25 @@ pub(crate) trait PostHost:
             cx,
         )
     }
+}
+
+/// The files and pictures on the clipboard. In a browser the page's own
+/// listener takes pasted files, pictures too, with their names (`web_files`).
+fn pasted_files(item: &ClipboardItem) -> Vec<UploadSource> {
+    item.entries()
+        .iter()
+        .flat_map(|entry| match entry {
+            ClipboardEntry::Image(_) if cfg!(target_family = "wasm") => vec![],
+            ClipboardEntry::Image(image) => vec![UploadSource::Image(Arc::new(image.clone()))],
+            ClipboardEntry::ExternalPaths(paths) => paths
+                .paths()
+                .iter()
+                .cloned()
+                .map(UploadSource::Path)
+                .collect(),
+            ClipboardEntry::String(_) => vec![],
+        })
+        .collect()
 }
 
 /// Who posted `post` and when, under its images in the lightbox.
