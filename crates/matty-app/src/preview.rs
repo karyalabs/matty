@@ -2281,6 +2281,44 @@ pub fn share_pictures(cx: &mut gpui_kit::App) {
     cx.set_global(icons);
 }
 
+/// Everyone else on the preview's server: [`profiles`], and someone without a
+/// conversation with the user.
+pub fn others() -> Vec<UserProfile> {
+    let mut others = profiles();
+    others.retain(|person| person.username != "arya");
+    others.push(UserProfile {
+        user_id: "u-mei".into(),
+        username: "mei".into(),
+        display_name: "Mei Tanaka".into(),
+        position: Some("Office manager".into()),
+        presence: Presence::Online,
+        ..Default::default()
+    });
+    others
+}
+
+/// Those of [`others`] whose name holds `name`, as the server finds people
+/// for the switcher.
+pub fn people_named(name: &str) -> Vec<crate::switcher::FoundPerson> {
+    let found = others().into_iter().map(|person| {
+        let presence = person.presence;
+        let row = ChannelRow::new(
+            "",
+            person.display_name.clone(),
+            ChannelKind::Direct { presence },
+        )
+        .person(person.user_id.clone())
+        .handle(person.username.clone());
+        let row = ChannelRow {
+            position: person.position.clone(),
+            tag: person.tag,
+            ..row
+        };
+        crate::switcher::FoundPerson::new(row, &person.display_name, "")
+    });
+    found.filter(|person| person.rank(name).is_some()).collect()
+}
+
 /// Everyone who posts in the fixtures, for the profile card.
 pub fn profiles() -> Vec<UserProfile> {
     let profile = |username: &str,

@@ -35,6 +35,8 @@ Fixed, Removed.
 - In Firefox, a screenshot or file pasted with **Ctrl+V**, or dropped on the page, is attached. Nothing happened there: Firefox takes the files back as soon as the paste or drop is over, and Matty looked a moment too late.
 - In a browser, **Copy image** puts the picture on the clipboard. It left the clipboard as it was.
 - A link to a channel you are in no longer asks you to join it now and then. It happened when the link was followed while Matty was still loading your channels, most often in a browser opened at a channel's address.
+- The quick switcher (**Ctrl+K**, **Cmd+K** on a Mac) finds everybody on the server, not only people you already have a conversation with. Type a name, username or nickname and pick someone under **Other people**, and their direct message opens with the caret in the message box. It also finds your older direct messages that the sidebar has no room for.
+- The quick switcher no longer jumps back to its first row when something changes in the sidebar while you move through the list.
 
 ## [1.6.0] - 2026-12-30
 
