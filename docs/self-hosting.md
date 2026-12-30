@@ -205,11 +205,27 @@ about them reaches the machine that serves Matty's files.
 
 ## Good to know
 
-- **Single sign-on doesn't work in the browser yet**: GitLab, Google,
-  Office 365, OpenID and SAML hand the sign-in to a desktop app. Email,
-  username and AD/LDAP passwords work, with multi-factor codes. For
-  the others, people can sign in with a personal access token, if you turn
-  those on in Mattermost.
+- **Single sign-on works next to Mattermost, and not on a host of its
+  own**: when Matty is at your Mattermost server's own address, as in
+  [Next to Mattermost](#next-to-mattermost), GitLab, Google, Office 365,
+  OpenID and SAML work. The tab goes to your sign-in page and comes back
+  signed in. Mattermost only sends people back to an address that starts
+  with its **Site URL** (System Console > Environment > Web Server), so
+  that must be the address people open. Three things differ from a password
+  sign-in:
+  - Matty runs on the same session as Mattermost's own web app in that
+    browser. Signing out of either signs out both.
+  - If someone else signs in to Mattermost in that browser, Matty stops and
+    asks to sign in again, rather than show one person's messages to
+    another.
+  - Matty and Mattermost must share the address down to the port.
+    `https://chat.example.com/matty/` works for `https://chat.example.com`;
+    `https://matty.example.com` does not.
+
+  On a host of its own, single sign-on still hands the sign-in to a desktop
+  app. Email, username and AD/LDAP passwords work everywhere, with
+  multi-factor codes, and so do personal access tokens, if you turn those
+  on in Mattermost.
 - **An [authentication secret](https://docs.mattermost.com/deployment-guide/server/pre-authentication-secrets)
   shuts the browser out**: a proxy that asks for one in front of Mattermost
   refuses every web page, because a browser can't send it on the live

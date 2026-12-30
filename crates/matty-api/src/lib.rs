@@ -9,6 +9,7 @@
 
 #[cfg(not(target_family = "wasm"))]
 mod aside;
+pub mod browser_session;
 pub mod capabilities;
 mod client;
 mod endpoints;

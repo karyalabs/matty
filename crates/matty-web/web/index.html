@@ -213,11 +213,22 @@
             ...(channel ? [`channels/${channel}`, `channels/${channel}/members/me`] : []),
           ];
           const api = new URL("api/v4/", account.server.replace(/\/*$/, "/"));
+          // Signed in by single sign-on at the server's own address, there
+          // is no token: the session is the browser's own, for the user
+          // named here, and its cookie signs the requests
+          // (browser_session.rs). Only while it is still that user's.
+          const OWN = "browser-session:";
+          const own = token.startsWith(OWN);
+          if (own) {
+            const user = document.cookie.split("; ").includes(`MMUSERID=${token.slice(OWN.length)}`);
+            if (!user || api.origin !== location.origin) return;
+          }
           const headers = {
             Accept: "application/json",
-            Authorization: `Bearer ${token}`,
+            ...(own ? {} : { Authorization: `Bearer ${token}` }),
             "X-Requested-With": "XMLHttpRequest",
           };
+          const credentials = own ? "same-origin" : "omit";
           const ask = window.fetch;
           const LIMIT = 15000;
           const early = new Map(paths.map((path) => {
@@ -226,7 +237,7 @@
             // the app is already reading.
             const stop = new AbortController();
             const timer = setTimeout(() => stop.abort(), LIMIT);
-            const answer = ask(href, { headers, credentials: "omit", signal: stop.signal })
+            const answer = ask(href, { headers, credentials, signal: stop.signal })
               .finally(() => clearTimeout(timer))
               .catch(() => null);
             return [href, answer];
@@ -237,7 +248,7 @@
             const answer =
               request instanceof Request &&
               request.method === "GET" &&
-              request.headers.get("Authorization") === headers.Authorization &&
+              request.headers.get("Authorization") === (headers.Authorization ?? null) &&
               early.get(request.url);
             if (!answer) return ask(request, options);
             early.delete(request.url);
