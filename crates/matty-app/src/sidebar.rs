@@ -908,7 +908,23 @@ pub struct SidebarView {
     /// Channels where someone is typing a message, each with who; their
     /// rows show it, as Discord's and Telegram's lists do.
     typing: std::collections::HashMap<SharedString, Vec<SharedString>>,
+    /// The categories the user just folded or opened, by id.
+    folds: std::collections::HashMap<SharedString, Fold>,
 }
+
+/// A category the user folded or opened, while the server may still say
+/// otherwise.
+struct Fold {
+    collapsed: bool,
+    at: web_time::Instant,
+    /// A model came that has it so.
+    saved: bool,
+}
+
+/// How long a fold holds against the server's models: each category folded
+/// at once is saved by a request of its own, whose answer has the ones
+/// still to be saved as they were.
+const FOLD_SETTLES: std::time::Duration = std::time::Duration::from_secs(5);
 
 impl EventEmitter<SidebarEvent> for SidebarView {}
 
@@ -1065,6 +1081,7 @@ impl SidebarView {
             floating: false,
             navigation: Default::default(),
             typing: Default::default(),
+            folds: Default::default(),
         }
     }
 
@@ -1943,15 +1960,19 @@ impl SidebarView {
         }
     }
 
-    /// Replaces the model, keeping the user's collapsed categories. Says
+    /// Replaces the model, keeping the categories the user just folded or
+    /// opened as they are until the server has them that way too. Says
     /// whether anything changed; a model that draws the same does not
     /// redraw (#787).
     pub fn set_model(&mut self, mut model: SidebarModel, cx: &mut Context<Self>) -> bool {
         name_rows(&mut model, &crate::user_notes::aliases(cx));
         tag_rows(&mut model, &crate::user_notes::tags(cx));
+        self.folds
+            .retain(|_, fold| !fold.saved || fold.at.elapsed() < FOLD_SETTLES);
         for category in &mut model.categories {
-            if let Some(old) = self.model.categories.iter().find(|c| c.id == category.id) {
-                category.collapsed = old.collapsed;
+            if let Some(fold) = self.folds.get_mut(&category.id) {
+                fold.saved |= category.collapsed == fold.collapsed;
+                category.collapsed = fold.collapsed;
             }
         }
         if model == self.model {
@@ -2047,12 +2068,36 @@ impl SidebarView {
         if let Some(category) = self
             .model
             .categories
-            .iter_mut()
+            .iter()
             .find(|c| &c.id == id && c.kind != CategoryKind::Unreads)
         {
-            category.collapsed = !category.collapsed;
-            self.changed(cx);
+            let collapsed = !category.collapsed;
+            self.fold(std::slice::from_ref(id), collapsed, cx);
         }
+    }
+
+    /// Folds or opens the categories `ids`, here and on the server, as in
+    /// the web app.
+    fn fold(&mut self, ids: &[SharedString], collapsed: bool, cx: &mut Context<Self>) {
+        for category in &mut self.model.categories {
+            if category.collapsed == collapsed || !ids.contains(&category.id) {
+                continue;
+            }
+            category.collapsed = collapsed;
+            self.folds.insert(
+                category.id.clone(),
+                Fold {
+                    collapsed,
+                    at: web_time::Instant::now(),
+                    saved: false,
+                },
+            );
+            cx.emit(SidebarEvent::Sync(Command::CollapseCategory {
+                category_id: category.id.to_string(),
+                collapsed,
+            }));
+        }
+        self.changed(cx);
     }
 
     /// Folds every category, or opens them all when `id` was folded: an
@@ -2063,12 +2108,14 @@ impl SidebarView {
             return;
         };
         let collapse = !clicked.collapsed;
-        for category in &mut self.model.categories {
-            if category.kind != CategoryKind::Unreads {
-                category.collapsed = collapse;
-            }
-        }
-        self.changed(cx);
+        let all: Vec<SharedString> = self
+            .model
+            .categories
+            .iter()
+            .filter(|category| category.kind != CategoryKind::Unreads)
+            .map(|category| category.id.clone())
+            .collect();
+        self.fold(&all, collapse, cx);
     }
 
     /// The server button (docs/specs/sidebar-places-and-switching.md §6),
@@ -3192,6 +3239,9 @@ impl SidebarView {
             .on_mouse_down(
                 gpui_kit::MouseButton::Right,
                 cx.listener(move |this, event: &gpui_kit::MouseDownEvent, window, cx| {
+                    // The header under it would take the focus the menu just
+                    // got, and with it the keys.
+                    window.prevent_default();
                     this.open_category_menu(&menu_id, event.position, window, cx)
                 }),
             )
@@ -4823,7 +4873,8 @@ mod tests {
         assert_eq!(model.threads_count(), EntryCount::None);
     }
 
-    /// A new model from the server keeps the categories the user folded.
+    /// A new model from the server keeps the categories the user folded
+    /// until it has them so too; from then on it says which are.
     #[gpui_kit::test]
     fn set_model_keeps_collapse(cx: &mut gpui_kit::TestAppContext) {
         cx.update(|cx| {
@@ -4836,14 +4887,35 @@ mod tests {
             model.categories.push(Category::new("c", "C", vec![row]));
             model
         };
-        let mut folded = model(0);
-        folded.categories[0].collapsed = true;
-        let view = cx.new(|cx| SidebarView::new("Matty", folded, cx));
+        let view = cx.new(|cx| SidebarView::new("Matty", model(0), cx));
+        let mut events = cx.events(&view);
+        let folded = |mentions| {
+            let mut model = model(mentions);
+            model.categories[0].collapsed = true;
+            model
+        };
         view.update(cx, |view, cx| {
+            view.toggle_category(&"c".into(), cx);
             assert!(view.set_model(model(3), cx), "a mention came");
             assert_eq!(view.model.categories[0].rows[0].mentions, 3);
             assert!(view.model.categories[0].collapsed);
+            // Saved, though an answer from before it may still come.
+            view.set_model(folded(3), cx);
+            view.set_model(model(3), cx);
+            assert!(view.model.categories[0].collapsed);
+            view.folds.get_mut("c").unwrap().at -= FOLD_SETTLES;
+            // Opened on another device.
+            view.set_model(model(3), cx);
+            assert!(!view.model.categories[0].collapsed);
         });
+        let saved = std::iter::from_fn(|| events.try_recv().ok()).find_map(|event| match event {
+            SidebarEvent::Sync(Command::CollapseCategory {
+                category_id,
+                collapsed,
+            }) => Some((category_id, collapsed)),
+            _ => None,
+        });
+        assert_eq!(saved, Some(("c".to_owned(), true)));
     }
 
     fn shown_in_a_view(

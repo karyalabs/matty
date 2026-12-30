@@ -331,6 +331,7 @@ impl MainWindow {
             show_preview: super::shows_text(cx),
             quiet_bots: settings::get(cx).quiet_bots,
             keywords_ignored: settings::get(cx).keywords_ignored.clone(),
+            channel_keywords: settings::get(cx).channel_keywords.clone(),
             ..AppState::default()
         };
         let app = AppState {
@@ -475,6 +476,11 @@ impl MainWindow {
     }
 
     pub(super) fn heard(&mut self, data_key: &str, change: &ChangeSet, cx: &mut Context<Self>) {
+        // The shown server's go as the window hears of them, after what it
+        // showed.
+        if !self.is_shown(data_key, cx) {
+            self.take_back_deleted(change);
+        }
         let Some(watch) = self.watches.get_mut(data_key) else {
             return;
         };

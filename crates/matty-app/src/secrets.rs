@@ -98,13 +98,9 @@ impl Asker {
         let stuck = Arc::new(AtomicBool::new(false));
         std::thread::Builder::new()
             .name("matty-secrets".into())
-            .spawn({
-                let stuck = stuck.clone();
-                move || {
-                    for job in asked {
-                        job();
-                        stuck.store(false, Ordering::Relaxed);
-                    }
+            .spawn(move || {
+                for job in asked {
+                    job();
                 }
             })
             .inspect_err(|error| tracing::error!(%error, "could not start the secrets thread"))
@@ -121,8 +117,12 @@ impl Asker {
     ) -> Result<R, async_channel::Receiver<R>> {
         let (now, soon) = std::sync::mpsc::channel();
         let (later, answer) = async_channel::bounded(1);
+        let stuck = self.stuck.clone();
         let job = Box::new(move || {
             let result = job();
+            // Before the answer, so that whoever asks next on having it finds
+            // the store free.
+            stuck.store(false, Ordering::Relaxed);
             let _ = later.try_send(result.clone());
             let _ = now.send(result);
         });
@@ -401,9 +401,6 @@ mod tests {
         assert_eq!(first.unwrap_err().recv_blocking(), Ok(2));
         assert_eq!(second.unwrap_err().recv_blocking(), Ok(3));
         // Unlocked, it is waited for again.
-        while asker.stuck.load(Ordering::Relaxed) {
-            std::thread::yield_now();
-        }
         assert_eq!(asker.ask(LONG, || 4).unwrap(), 4);
     }
 }

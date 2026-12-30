@@ -181,13 +181,22 @@ async fn post_thread_and_read_state_round_trip() {
         .await
         .unwrap();
 
-    client.view_channel(&channel_id, "").await.unwrap();
-    let unread = client
-        .set_post_unread(&me.id, &root.id, false)
-        .await
-        .unwrap();
-    assert_eq!(unread.channel_id, channel_id);
-    assert!(unread.last_viewed_at < root.create_at);
+    // Another test may view this channel, as the same user, between the
+    // server marking the post unread and saying how it stands now.
+    let mut marked = false;
+    for _ in 0..5 {
+        client.view_channel(&channel_id, "").await.unwrap();
+        let unread = client
+            .set_post_unread(&me.id, &root.id, false)
+            .await
+            .unwrap();
+        assert_eq!(unread.channel_id, channel_id);
+        marked = unread.last_viewed_at < root.create_at;
+        if marked {
+            break;
+        }
+    }
+    assert!(marked, "the channel stayed read");
     client.view_channel(&channel_id, "").await.unwrap();
 
     client.delete_post(&reply.id).await.unwrap();
@@ -457,7 +466,7 @@ async fn websocket_resumes_after_reconnect() {
 
 #[tokio::test]
 async fn websocket_connection_resumes() {
-    let Some((client, _)) = sign_in_tester().await else {
+    let Some((client, me)) = sign_in_tester().await else {
         return;
     };
     let (connection, mut events) = WsConnection::connect(&client).await.unwrap();
@@ -482,6 +491,11 @@ async fn websocket_connection_resumes() {
         .await
         .unwrap();
     resumed.user_typing("", "").await.ok();
+    // The server says nothing of its own here to a user who was online
+    // elsewhere all along.
+    let (_, channel_id) = team_and_channel(&client).await;
+    let post = NewPost::new(&channel_id, "resumed", pending_id(&me.id));
+    let post = client.create_post(&post).await.unwrap();
     let mut seqs = Vec::new();
     while let Ok(Some(message)) =
         tokio::time::timeout(std::time::Duration::from_millis(1500), events.recv()).await
@@ -492,8 +506,8 @@ async fn websocket_connection_resumes() {
             WsMessage::Disconnected { reason } => panic!("{reason:?}"),
         }
     }
-    // The server sends status_change events on reconnecting; they continue
-    // the old numbering.
+    client.delete_post(&post.id).await.unwrap();
+    // They continue the old numbering.
     assert!(!seqs.is_empty(), "events on the resumed stream");
     assert_eq!(seqs[0], next, "{seqs:?}");
 }
