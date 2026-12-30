@@ -9,6 +9,10 @@ Fixed, Removed.
 
 ## [Unreleased]
 
+### Fixed
+
+- A bot's message card shows even when the bot left a text field empty or sent a number there. The whole card was missing before.
+
 ## [1.7.0] - 2026-12-30
 
 Find anybody on the server with Ctrl+K or Cmd+K, and see which messages you missed in the channel you left open. On Linux, typing through an input method, pasting files and the tray icon work as they should, and single sign-on works in the browser when Matty is hosted next to your Mattermost server.
