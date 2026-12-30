@@ -43,6 +43,8 @@ type server struct {
 	channels map[string]*model.Channel
 	people   map[string]*model.User
 	config   *model.Config
+	// Who left which channel, as "user channel".
+	left     []string
 	warnings []string
 	// Runs before a change is stored, as if someone else was faster.
 	meanwhile func()
@@ -114,6 +116,10 @@ func (s *server) GetUser(id string) (*model.User, *model.AppError) {
 }
 
 func (s *server) GetConfig() *model.Config { return s.config }
+
+func (s *server) HasPermissionToChannel(user, channel string, _ *model.Permission) bool {
+	return !slices.Contains(s.left, user+" "+channel)
+}
 
 func (s *server) end(session string) {
 	s.mu.Lock()

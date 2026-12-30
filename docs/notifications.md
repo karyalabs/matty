@@ -59,6 +59,33 @@ is made to know as little as possible:
 To send nothing through it, tick "Turn off Karya Labs' push service" in the
 plugin's settings. The apps from the stores then notify only while they run.
 
+### Sending only IDs
+
+If not even sealed text may leave your server, tick "Send only IDs through the
+push service" in the plugin's settings. A notification for the stores' app
+then says only which message it is about, still sealed. The phone fetches the
+channel's name and the text from your server and shows them. Which is better
+depends on what you need:
+
+| | Sealed text (as it comes) | Only IDs |
+| --- | --- | --- |
+| Leaves your server | Text that only the phone can open | Which message, and no text |
+| A phone that cannot reach the server then, as outside your network or VPN | Shows the message | Shows "New message" |
+| How soon it shows | At once | After one request to your server |
+
+The part of the app that fetches runs while Matty is closed, and it is not
+signed in. Each notification brings a ticket instead: it is good for that one
+message on that one phone, for seven days, and no longer once the user signs
+out there or leaves the channel. The answer is sealed with the phone's key, as
+a notification is. So the worst that a stolen ticket and key open is the
+notifications that phone was sent anyway, never the account. A server behind a
+proxy that asks for an authentication secret gets that secret with the
+request: the app keeps it beside the keys for this.
+
+The phone fetches over HTTPS with the certificates the phone trusts. A server
+at an `http://` address is not fetched from, and its notifications say "New
+message".
+
 ## An app you built yourself
 
 Apple ties a key to one developer team, and it can only send to that team's
@@ -337,6 +364,18 @@ The words are JSON, with spaces after them up to the next 256 bytes:
 }
 ```
 
+- With "Send only IDs" a `message` has no `title` and no `body`, and has
+  `"fetch": "<ticket>"`. The phone asks its server, without signing in, for
+  `GET /plugins/dev.karyalabs.matty/api/v1/note?t=<ticket>`, with
+  `X-Mattermost-Preauth-Secret` when the server's proxy wants one. The answer
+  is `{"data": "…"}`: the same words with their `title` and `body`, sealed the
+  same way. Anything wrong with a ticket is a 404 that says no more. The
+  ticket is `user.phone.post.until.signature`: the user's ID, eight bytes of
+  a hash of the phone's session, the message's ID, when it ends, and an
+  HMAC-SHA256 over those with a secret that the plugin makes once and keeps in
+  its own storage on the server. What the answer says follows the server's
+  Push Notification Contents: with one of the two that leave the message out,
+  so does this.
 - `type` is `message`, `clear` (the conversation was read elsewhere; it has
   `account`, `channel`, `root` and `badge`) or `badge` (only `account` and
   `badge`). A phone ignores what it does not know.

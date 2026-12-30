@@ -39,6 +39,9 @@ type settings struct {
 	// Off is the default, as a server only tells a plugin what an admin saved.
 	RelayOff bool
 	RelayURL string
+	// Whether what goes through the relay says only which message it is, and
+	// the phone fetches the rest from this server.
+	IDOnly bool
 }
 
 // Plugin is what the Mattermost server talks to.
@@ -61,6 +64,8 @@ type Plugin struct {
 	// Why the relay sends nothing, or empty.
 	relayProblem string
 	stopAsking   context.CancelFunc
+	// What signs the tickets that phones fetch with, once it was read.
+	signs []byte
 }
 
 func main() {
@@ -226,12 +231,14 @@ type ways struct {
 	relay *relay
 	// Whether each of them works, as far as is known.
 	appleWorks, relayWorks bool
+	// Whether the relay gets only which message it is.
+	idOnly bool
 }
 
 func (p *Plugin) current() ways {
 	p.mu.Lock()
 	defer p.mu.Unlock()
-	return ways{p.apple, p.relay, p.apple != nil && p.problem == "", p.relay != nil && p.relayProblem == ""}
+	return ways{p.apple, p.relay, p.apple != nil && p.problem == "", p.relay != nil && p.relayProblem == "", p.settings.IDOnly}
 }
 
 // of picks the way for a device. An app the admin signed gets it straight
@@ -304,14 +311,26 @@ func (p *Plugin) deliver(ctx context.Context, job job) {
 		case direct:
 			err = ways.apple.send(ctx, note.plain(device))
 		case relayed:
-			if job.push.IsIdLoaded && !filled {
-				if whole, err = note.whole(p.API, job.push); err != nil {
-					p.API.LogWarn("Matty could not read a message for its notification", "error", err.Error())
+			sent := note
+			switch {
+			case note.kind != noteMessage:
+			case ways.idOnly:
+				sent.title, sent.body = "", ""
+				if sent.fetch, err = p.ticket(job.user, device, note.post); err != nil {
+					p.API.LogWarn("Matty could not let a phone fetch a message", "error", err.Error())
+					continue
 				}
-				filled = true
+			case job.push.IsIdLoaded:
+				if !filled {
+					if whole, err = note.whole(p.API, note.post, model.FullNotification); err != nil {
+						p.API.LogWarn("Matty could not read a message for its notification", "error", err.Error())
+					}
+					filled = true
+				}
+				sent = whole
 			}
 			var sealed sealed
-			if sealed, err = whole.seal(device); err == nil {
+			if sealed, err = sent.seal(device); err == nil {
 				err = ways.relay.send(ctx, sealed)
 			}
 		default:
@@ -346,8 +365,14 @@ var tokens = map[string]*regexp.Regexp{
 }
 
 // ServeHTTP answers the app, under /plugins/dev.karyalabs.matty/. The server
-// sets the user's id, after checking the session.
+// sets the user's id, after checking the session. Only fetching a message for
+// a notification needs none: it needs a ticket.
 func (p *Plugin) ServeHTTP(c *plugin.Context, w http.ResponseWriter, r *http.Request) {
+	if r.Method+" "+r.URL.Path == "GET /api/v1/note" {
+		// A phone's notification part, which is not signed in.
+		p.fetched(w, r.URL.Query().Get("t"))
+		return
+	}
 	user := r.Header.Get("Mattermost-User-Id")
 	if user == "" || c.SessionId == "" {
 		answer(w, http.StatusUnauthorized, map[string]any{"message": "Not signed in."})

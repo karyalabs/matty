@@ -42,6 +42,9 @@ type note struct {
 	sound       bool
 	// Below zero when the server does not say.
 	badge int
+	// What lets the phone fetch the title and the body, which are left out
+	// then.
+	fetch string
 }
 
 const (
@@ -80,14 +83,18 @@ func read(push *model.PushNotification) (note, bool) {
 	return n, true
 }
 
-// whole is the note with the channel's name and the message's words, for a
-// server that keeps both out of its notifications
-// (EmailSettings.PushNotificationContents is "id_loaded") and lets the
-// official app fetch them. Only a sealed note may carry them: nobody on the
-// way reads it. On the way straight to Apple the note stays as the server
-// made it, since the admin chose that Apple learns nothing.
-func (n note) whole(api plugin.API, push *model.PushNotification) (note, error) {
-	post, err := api.GetPost(push.PostId)
+// whole is the note with the channel's name and the message's words, read
+// from the server. It is for a server that keeps both out of its
+// notifications (EmailSettings.PushNotificationContents is "id_loaded") and
+// lets the official app fetch them, and for a phone that fetches them itself.
+// Only a sealed note may carry them: nobody on the way reads it. On the way
+// straight to Apple the note stays as the server made it, since the admin
+// chose that Apple learns nothing.
+//
+// contents is that setting of the server. With one of the two that leave the
+// message out, so does this.
+func (n note) whole(api plugin.API, id, contents string) (note, error) {
+	post, err := api.GetPost(id)
 	if err != nil {
 		return n, err
 	}
@@ -116,7 +123,10 @@ func (n note) whole(api plugin.API, push *model.PushNotification) (note, error) 
 		}
 	}
 	text = strings.TrimSpace(text)
+	isGeneric := contents == model.GenericNotification || contents == model.GenericNoChannelNotification
 	switch {
+	case isGeneric:
+		text = name + " posted a message"
 	case text == "" && direct:
 		text = "Attached a file"
 	case text == "":
@@ -125,10 +135,14 @@ func (n note) whole(api plugin.API, push *model.PushNotification) (note, error) 
 		text = name + ": " + text
 	}
 	n.title = cut(channel.DisplayName, 100)
-	if direct {
+	switch {
+	case direct:
 		n.title = cut(name, 100)
+	case contents == model.GenericNoChannelNotification:
+		n.title = ""
 	}
 	n.body = cut(emoji.Sprint(text), 500)
+	n.channel, n.post = post.ChannelId, post.Id
 	return n, nil
 }
 

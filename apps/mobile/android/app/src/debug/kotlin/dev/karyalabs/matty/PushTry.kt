@@ -16,6 +16,12 @@ class PushTry : BroadcastReceiver() {
             context.getSharedPreferences("push", Context.MODE_PRIVATE).edit()
                 .putString(account, intent.getStringExtra("key")).commit()
         }
-        intent.getStringExtra("m")?.let(Push(context)::take)
+        val message = intent.getStringExtra("m") ?: return
+        // As Google's service does it: off the main thread, as one may fetch.
+        val pending = goAsync()
+        Thread {
+            Push(context).take(message)
+            pending.finish()
+        }.start()
     }
 }

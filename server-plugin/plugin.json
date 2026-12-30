@@ -4,7 +4,7 @@
   "description": "Sends notifications to the Matty app on iPhones and Android phones. The official Mattermost apps keep getting theirs.",
   "homepage_url": "https://github.com/karyalabs/matty",
   "support_url": "https://github.com/karyalabs/matty/issues",
-  "version": "0.2.1",
+  "version": "0.3.0",
   "min_server_version": "9.0.0",
   "server": {
     "executables": {
@@ -45,6 +45,13 @@
         "display_name": "Turn off Karya Labs' push service",
         "type": "bool",
         "help_text": "Then only an app that the Apple key above is for gets notifications while it is closed. The service sees which phone a notification is for and when, and never what it says.",
+        "default": false
+      },
+      {
+        "key": "IDOnly",
+        "display_name": "Send only IDs through the push service",
+        "type": "bool",
+        "help_text": "Then a notification for the apps from the stores says only which message it is about, still sealed, and the phone fetches the channel's name and the text from this server before it shows them. No text leaves the server, sealed or not. A phone that cannot reach the server in time, such as one outside your network, shows \"New message\".",
         "default": false
       },
       {

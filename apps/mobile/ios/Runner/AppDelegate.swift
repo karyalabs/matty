@@ -151,7 +151,13 @@ final class Notifications: NSObject, UNUserNotificationCenterDelegate {
       answer(nil)
     case "key":
       // Null when there is no place for one, and then nothing can be sealed.
-      let key = try? PushKeys.key(for: arguments["account"] as? String ?? "")
+      let account = arguments["account"] as? String ?? ""
+      let key = try? PushKeys.key(for: account)
+      // For a server that has the phone fetch what its notifications say.
+      if key != nil, let url = arguments["server"] as? String {
+        PushServer.keep(
+          PushServer(url: url, secret: arguments["secret"] as? String ?? ""), for: account)
+      }
       answer(key)
     case "unregister":
       wanted = false
@@ -161,6 +167,7 @@ final class Notifications: NSObject, UNUserNotificationCenterDelegate {
       let here = Set(arguments["keys"] as? [String] ?? [])
       accounts = here
       try? PushKeys.keep(here)
+      PushServer.keep(here)
       remove({ !self.isHere($0) }) { answer(nil) }
     case "tapped":
       answer(tapped)

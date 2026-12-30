@@ -77,7 +77,14 @@ class Notifications(private val activity: Activity, messenger: BinaryMessenger) 
                 if (push.isSetUp) mapOf("platform" to "android", "app" to activity.packageName)
                 else null
             )
-            "key" -> answer.success((given["account"] as? String)?.let(push::key))
+            "key" -> {
+                val account = given["account"] as? String
+                val server = given["server"] as? String
+                if (account != null && server != null) {
+                    push.keepServer(account, server, given["secret"] as? String ?: "")
+                }
+                answer.success(account?.let(push::key))
+            }
             "ask" -> {
                 ask()
                 answer.success(null)
