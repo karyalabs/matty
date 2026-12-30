@@ -5,13 +5,17 @@
 
 use gpui_icons::LucideIcon;
 use gpui_kit::InteractiveElement as _;
+use gpui_kit::base::actions::{Confirm, SelectDown};
 use gpui_kit::base::h_flex;
 use gpui_kit::prelude::FluentBuilder as _;
 use gpui_kit::{
-    App, Context, Entity, EventEmitter, IntoElement, ParentElement as _, SharedString, Styled as _,
+    App, Context, EventEmitter, IntoElement, ParentElement as _, SharedString, Styled as _,
     Subscription, Window, div,
 };
 
+use matty_model::people::{Answer, Lookup, name_typed};
+
+use crate::later::Later as _;
 use crate::palette::CommandList;
 use crate::sidebar::{ChannelKind, Presence, SidebarModel, TagLook as _};
 use crate::style::{self, id, muted_icon, row};
@@ -19,12 +23,15 @@ use crate::t;
 use crate::ui::{
     badge::Badge,
     button::{Button, ButtonSize, ButtonVariant},
-    command::{CommandEvent, CommandItem, CommandState},
+    command::{CommandEvent, CommandItem},
     theme::UiTheme,
 };
 
+mod people;
 mod places;
 
+pub use people::FoundPerson;
+use people::PERSON_PREFIX;
 pub(crate) use places::RECENT;
 use places::{ALL_SERVERS, NO_SERVER_MATCH, SERVER_PREFIX, TEAM_PREFIX};
 pub use places::{Elsewhere, RecentThread, ServerChannels, TeamChannels};
@@ -70,9 +77,12 @@ pub enum SwitcherEvent {
         name: SharedString,
         text: SharedString,
     },
-    /// The user picked a direct message closed this session, by the
-    /// other person's id (#1736).
-    Reopen(SharedString),
+    /// The user picked a person by their id, whose direct message was
+    /// closed this session (#1736) or may not exist yet.
+    Message(SharedString),
+    /// The typing paused on a name: ask the server who has it.
+    /// [`Switcher::people_found`] takes the answer.
+    FindPeople(String),
     /// The user picked a recent thread (#1636).
     OpenThread {
         channel: SharedString,
@@ -270,6 +280,15 @@ impl Pick {
     }
 }
 
+/// The most lines the list shows at once, each `theme.space(8.)` high.
+const LINES: usize = 9;
+
+/// How long the typing rests before the server is asked for a name.
+const PAUSE: std::time::Duration = std::time::Duration::from_millis(200);
+/// How long a list with nothing but "Looking for people…" waits for the
+/// server.
+const PATIENCE: std::time::Duration = std::time::Duration::from_secs(1);
+
 pub struct Switcher {
     list: CommandList,
     /// The shown team's sidebar.
@@ -294,6 +313,19 @@ pub struct Switcher {
     /// The user's notes on people, which find their conversations
     /// (#1765).
     notes: std::collections::HashMap<String, SharedString>,
+    /// Asks the server for the name typed.
+    lookup: Lookup,
+    /// Who it found last.
+    people: Vec<FoundPerson>,
+    /// Only "Looking for people…" is listed: what Enter picks meanwhile.
+    held: Option<SharedString>,
+    /// The server takes long, so the list no longer waits for it.
+    waited: bool,
+    /// The rows that can be picked, in order.
+    enabled: Vec<SharedString>,
+    _pause: Option<gpui_kit::Task<()>>,
+    /// The window the switcher is in, to put the highlight back.
+    window: gpui_kit::AnyWindowHandle,
     _subscription: Subscription,
 }
 
@@ -309,19 +341,7 @@ impl Switcher {
             &list.command,
             window,
             |this: &mut Self, _, event, window, cx| match event {
-                CommandEvent::Confirm(value) if value.as_ref() == ALL_SERVERS => {
-                    // Stays open, now listing the other servers' channels.
-                    this.all_servers = true;
-                    this.refresh(cx);
-                }
-                CommandEvent::Confirm(value) if value.as_ref() == NO_SERVER_MATCH => {}
-                CommandEvent::Confirm(value) => {
-                    this.list.handle.close(window, cx);
-                    if let Some(event) = this.event_for(value) {
-                        cx.emit(event);
-                    }
-                    this.reset(window, cx);
-                }
+                CommandEvent::Confirm(value) => this.pick(value, window, cx),
                 CommandEvent::Cancel => {
                     this.list.handle.close(window, cx);
                     this.forwarding = None;
@@ -329,6 +349,7 @@ impl Switcher {
                 }
                 CommandEvent::Query(query) => {
                     this.query = query.clone();
+                    this.look(cx);
                     this.refresh(cx);
                 }
             },
@@ -345,10 +366,145 @@ impl Switcher {
             aliases: Default::default(),
             tags: Default::default(),
             notes: Default::default(),
+            lookup: Lookup::default(),
+            people: Vec::new(),
+            held: None,
+            waited: false,
+            enabled: Vec::new(),
+            _pause: None,
+            window: window.window_handle(),
             _subscription: subscription,
         };
         switcher.refresh(cx);
         switcher
+    }
+
+    /// The label of the highlighted row.
+    #[cfg(test)]
+    pub(crate) fn highlighted_for_tests(&self, cx: &App) -> Option<String> {
+        let highlighted = self.list.command.read(cx).highlighted()?;
+        Some(highlighted.label.to_string())
+    }
+
+    /// How many of the people found are online.
+    #[cfg(test)]
+    pub(crate) fn online_for_tests(&self) -> usize {
+        let online = ChannelKind::Direct {
+            presence: Presence::Online,
+        };
+        let people = self.people.iter();
+        people.filter(|person| person.row.kind == online).count()
+    }
+
+    /// The row `value` was picked: the switcher closes on it.
+    fn pick(&mut self, value: &SharedString, window: &mut Window, cx: &mut Context<Self>) {
+        if value.as_ref() == ALL_SERVERS {
+            // Stays open, now listing the other servers' channels.
+            self.all_servers = true;
+            return self.refresh_keeping(None, cx);
+        }
+        if value.as_ref() == NO_SERVER_MATCH {
+            return;
+        }
+        self.list.handle.close(window, cx);
+        if let Some(event) = self.event_for(value) {
+            cx.emit(event);
+        }
+        self.reset(window, cx);
+    }
+
+    /// Follows the typing: a name is asked of the server once it pauses.
+    fn look(&mut self, cx: &mut Context<Self>) {
+        let query = self.query.trim();
+        let looks = self.forwarding.is_none()
+            && self.elsewhere.can_find
+            && !crate::links::looks_like_link(query);
+        let name = name_typed(query).filter(|_| looks);
+        if name.is_none() {
+            self.people.clear();
+            self._pause = None;
+        }
+        if self.lookup.typed(name) {
+            self.waited = false;
+            self._pause = Some(cx.after(PAUSE, |this, cx| {
+                let name = this.lookup.ask();
+                this.find(name, cx);
+                this._pause = Some(cx.after(PATIENCE, |this, cx| {
+                    this.waited = true;
+                    if this.held.is_some() {
+                        this.relist(cx);
+                    }
+                }));
+            }));
+        }
+    }
+
+    fn find(&self, name: Option<String>, cx: &mut Context<Self>) {
+        if let Some(name) = name {
+            cx.emit(SwitcherEvent::FindPeople(name));
+        }
+    }
+
+    /// The server's answer to [`SwitcherEvent::FindPeople`]. One for a name
+    /// no longer typed changes nothing.
+    pub fn people_found(&mut self, name: &str, people: Vec<FoundPerson>, cx: &mut Context<Self>) {
+        match self.lookup.answered(name, !people.is_empty()) {
+            Answer::Shown => {
+                self._pause = None;
+                let nobody = self.people.is_empty() && people.is_empty();
+                self.people = people;
+                if !nobody || self.held.is_some() {
+                    self.relist(cx);
+                }
+            }
+            Answer::Late(next) => self.find(next, cx),
+        }
+    }
+
+    /// The people found, for the window to follow their presence.
+    pub fn people(&self) -> impl Iterator<Item = &str> {
+        self.people.iter().map(FoundPerson::id)
+    }
+
+    /// Takes the presence the people found have now.
+    pub fn set_presence(&mut self, of: impl Fn(&str) -> Option<Presence>, cx: &mut Context<Self>) {
+        let mut changed = false;
+        for person in &mut self.people {
+            if let Some(now) = of(person.id()) {
+                changed |= person.set_presence(now);
+            }
+        }
+        if changed {
+            self.relist(cx);
+        }
+    }
+
+    /// Lists the rows again because of something other than typing: the
+    /// highlighted row stays, and nothing new comes in above it.
+    fn relist(&mut self, cx: &mut Context<Self>) {
+        let command = self.list.command.read(cx);
+        let kept = command.highlighted().map(|item| item.value.clone());
+        self.refresh_keeping(kept.as_ref(), cx);
+        let Some(kept) = kept else { return };
+        // The list highlights its first row; the way down to the kept one
+        // is the reader's own, as it can't be told which to highlight.
+        let command = self.list.command.read(cx);
+        let Some(at) = self.enabled.iter().position(|value| *value == kept) else {
+            return;
+        };
+        if at == 0 || command.highlighted().is_none_or(|item| item.value == kept) {
+            return;
+        }
+        let window = self.window;
+        cx.defer(move |cx| {
+            window
+                .update(cx, |_, window, cx| {
+                    for _ in 0..at {
+                        window.dispatch_action(Box::new(SelectDown), cx);
+                    }
+                })
+                .ok();
+        });
     }
 
     /// What picking the row `value` asks of the window.
@@ -380,8 +536,11 @@ impl Switcher {
                 name,
                 text: text.to_string().into(),
             }
-        } else if let Some(user) = value.strip_prefix(CLOSED_PREFIX) {
-            SwitcherEvent::Reopen(user.to_string().into())
+        } else if let Some(user) = value
+            .strip_prefix(CLOSED_PREFIX)
+            .or_else(|| value.strip_prefix(PERSON_PREFIX))
+        {
+            SwitcherEvent::Message(user.to_string().into())
         } else if let Some(index) = value.strip_prefix(THREAD_PREFIX) {
             let thread = self.elsewhere.threads.get(index.parse::<usize>().ok()?)?;
             SwitcherEvent::OpenThread {
@@ -418,7 +577,8 @@ impl Switcher {
         cx: &mut Context<Self>,
     ) {
         let command = self.list.command.read(cx);
-        let Some(value) = command.highlighted().map(|item| item.value.clone()) else {
+        let highlighted = command.highlighted().map(|item| item.value.clone());
+        let Some(value) = highlighted.or_else(|| self.held.take()) else {
             return;
         };
         if value.as_ref() == ALL_SERVERS || value.as_ref() == NO_SERVER_MATCH {
@@ -438,6 +598,12 @@ impl Switcher {
     /// Lists the rows for the query: the channels ranked, a pasted link's
     /// "Open link" first, and "Search messages for …" last.
     fn refresh(&mut self, cx: &mut Context<Self>) {
+        self.refresh_keeping(None, cx);
+    }
+
+    /// [`Self::refresh`], with people the server found below the row `kept`,
+    /// which the reader is on.
+    fn refresh_keeping(&mut self, kept: Option<&SharedString>, cx: &mut Context<Self>) {
         self.stale = false;
         let query = self.query.trim().to_string();
         let wanted = query.to_lowercase();
@@ -454,7 +620,7 @@ impl Switcher {
         if self.places.as_ref().is_none_or(|(built, _)| *built != key) {
             let places = places::Places::new(
                 &self.model,
-                &elsewhere.teams,
+                elsewhere,
                 servers,
                 self.all_servers,
                 &self.aliases,
@@ -466,8 +632,11 @@ impl Switcher {
         let Some((_, places)) = &self.places else {
             return;
         };
-        let (mut items, trailing) =
-            places.items(self.model.selected.as_ref(), &elsewhere.recent, &query);
+        let places::Listed {
+            mut items,
+            trailing,
+            scattered,
+        } = places.items(self.model.selected.as_ref(), &elsewhere.recent, &query);
         let colors = places.colors();
         match &self.forwarding {
             Some(Pick::AddTo(_)) => only_channels(&self.model, &mut items),
@@ -482,28 +651,86 @@ impl Switcher {
             }
             _ => {}
         }
+        self.held = None;
         if switching {
-            self.add_actions(&query, &wanted, &mut items, cx);
+            // As with channels, rows that only have the letters give way to
+            // people who have the name.
+            let gives_way = scattered && kept.is_none();
+            let found = self.found(places, if gives_way { &[] } else { &items });
+            if gives_way && !found.is_empty() {
+                let matches = t!("switcher-group-matches");
+                items.retain(|item| item.group.as_ref() != Some(&matches));
+            }
+            let local = !scattered || items.iter().any(|item| item.value.starts_with(TEAM_PREFIX));
+            let below = people::place(&items);
+            let above = self.add_actions(&query, &wanted, &mut items, cx);
+            // Nothing here has the name and the server is still asked: the
+            // rest comes once it has answered, or Enter would miss the person
+            // by a moment.
+            let looking = !local && above == 0 && found.is_empty() && self.lookup.waiting();
+            if looking && kept.is_none() && !self.waited {
+                self.held = items
+                    .iter()
+                    .find(|item| !item.disabled)
+                    .map(|item| item.value.clone());
+                items = vec![people::looking()];
+            } else {
+                people::insert(found, below + above, &mut items, kept);
+            }
         }
+        self.enabled = items
+            .iter()
+            .filter(|item| !item.disabled)
+            .map(|item| item.value.clone())
+            .collect();
         self.list
             .command
             .update(cx, |state, cx| state.set_items(items, cx));
-        Self::install_slots(&self.list.command, &self.model, trailing, colors, cx);
+        self.install_slots(trailing, colors, cx);
+    }
+
+    /// The rows of the people the server found for what is typed, best
+    /// matches first, after the conversations it found by a name their own
+    /// rows don't show. Nobody in `listed` comes again.
+    fn found(&self, places: &places::Places, listed: &[CommandItem]) -> Vec<CommandItem> {
+        let Some(name) = name_typed(&self.query) else {
+            return Vec::new();
+        };
+        let answered = !self.lookup.waiting();
+        let (mut conversations, mut people) = (Vec::new(), Vec::new());
+        for person in &self.people {
+            // Until the server says who has the longer name now typed, those
+            // of the shorter one that have it too.
+            let rank = match person.rank(&name) {
+                None if !answered => continue,
+                rank => rank.unwrap_or(u8::MAX),
+            };
+            match places.conversation_with(person.id()) {
+                Some(row) if listed.iter().any(|item| item.value == row.value) => {}
+                Some(row) => conversations.push(row),
+                None => people.push((rank, person)),
+            }
+        }
+        people.sort_by_cached_key(|(rank, person)| (*rank, person.row.name.to_lowercase()));
+        let people = people.into_iter().map(|(_, person)| person.item(&name));
+        conversations.into_iter().chain(people).collect()
     }
 
     /// Adds what the switcher offers besides places when it is there to go
     /// somewhere: a link to open, a message to send, a channel to make,
     /// searches, and conversations and threads left lately. `wanted` is
-    /// `query` in lowercase.
+    /// `query` in lowercase. Returns how many went above the places.
     fn add_actions(
         &self,
         query: &str,
         wanted: &str,
         items: &mut Vec<CommandItem>,
         cx: &mut Context<Self>,
-    ) {
+    ) -> usize {
         let settings = crate::settings::get(cx);
+        let mut above = 0;
         if crate::links::looks_like_link(query) {
+            above += 1;
             items.insert(
                 0,
                 CommandItem::new(format!("{LINK_PREFIX}{query}"), t!("switcher-open-link"))
@@ -515,6 +742,7 @@ impl Switcher {
         if let Some((row, text)) = send_target(query, &self.model, |id| settings.guards(id))
             && !(settings.secret_check && crate::channel::mentions_secret(&text))
         {
+            above += 1;
             let id = format!("{SEND_PREFIX}{}:{text}", row.id);
             let name = row.real_name.as_ref().unwrap_or(&row.name).to_string();
             items.insert(
@@ -565,7 +793,7 @@ impl Switcher {
                     .icon(LucideIcon::RotateCcw)
             });
             items.splice(0..0, closed);
-            return;
+            return above;
         }
         // Recent searches the typed words find, once something is typed:
         // the empty switcher stays about channels.
@@ -594,6 +822,7 @@ impl Switcher {
                 .icon(LucideIcon::MessageSquareText)
                 .description(thread.channel_name.clone())
         }));
+        above
     }
 
     /// Takes a new sidebar snapshot. The rows are rebuilt now only while
@@ -602,7 +831,7 @@ impl Switcher {
         self.model = model.clone();
         self.places = None;
         if self.list.handle.is_open() {
-            self.refresh(cx);
+            self.relist(cx);
         } else {
             self.stale = true;
         }
@@ -616,7 +845,10 @@ impl Switcher {
         if self.elsewhere == elsewhere && !self.stale {
             return;
         }
-        if self.elsewhere.teams != elsewhere.teams || self.elsewhere.servers != elsewhere.servers {
+        if self.elsewhere.teams != elsewhere.teams
+            || self.elsewhere.servers != elsewhere.servers
+            || self.elsewhere.unlisted != elsewhere.unlisted
+        {
             self.places = None;
         }
         self.elsewhere = elsewhere;
@@ -661,6 +893,10 @@ impl Switcher {
         // listed again here: the next opening shows them for no query, not
         // the last pick's matches.
         self.query = SharedString::default();
+        self.lookup = Lookup::default();
+        self.people.clear();
+        self.held = None;
+        self._pause = None;
         self.list.command.update(cx, |state, cx| {
             state.set_query("", window, cx);
             state.set_placeholder(t!("switcher-placeholder"), window, cx);
@@ -675,16 +911,19 @@ impl Switcher {
     /// at the trailing edge, after the team a row from another names as its
     /// description.
     fn install_slots(
-        command: &Entity<CommandState>,
-        model: &SidebarModel,
+        &self,
         trailing: Vec<(SharedString, usize)>,
         colors: Vec<(SharedString, crate::sidebar::ColorTag)>,
         cx: &mut App,
     ) {
+        let (command, model) = (&self.list.command, &self.model);
+        let rows = || {
+            let found = self.people.iter().map(|person| &person.row);
+            model.rows().chain(&self.elsewhere.unlisted).chain(found)
+        };
         // Direct messages lead with the person's avatar and presence (#135),
         // unless a draft's pencil stands in for it.
-        let people: Vec<(SharedString, SharedString, Option<Presence>, SharedString)> = model
-            .rows()
+        let people: Vec<(SharedString, SharedString, Option<Presence>, SharedString)> = rows()
             .filter(|row| {
                 !model.drafted.contains(&row.id) || model.selected.as_ref() == Some(&row.id)
             })
@@ -700,8 +939,7 @@ impl Switcher {
             .collect();
         // A bot or guest's direct message is tagged, as the official
         // switcher does.
-        let tags: Vec<(SharedString, crate::profile::AuthorTag)> = model
-            .rows()
+        let tags: Vec<(SharedString, crate::profile::AuthorTag)> = rows()
             .filter_map(|row| Some((row.id.clone(), row.tag?)))
             .collect();
         command.update(cx, |state, cx| {
@@ -808,6 +1046,14 @@ impl Switcher {
             .list
             .popup("switcher.popup", cx)
             .key_context("Switcher") // i18n-ignore: a key context
+            // While only "Looking for people…" shows, Enter does what it
+            // would without it.
+            .capture_action(cx.listener(|this, _: &Confirm, window, cx| {
+                if let Some(value) = this.held.take() {
+                    this.pick(&value, window, cx);
+                    cx.stop_propagation();
+                }
+            }))
             .on_action(cx.listener(
                 |this, _: &crate::actions::OpenResultInNewWindow, window, cx| {
                     this.open_highlighted(SwitcherEvent::PopOut, window, cx)
@@ -831,7 +1077,18 @@ impl Switcher {
                         popup.child(key_hints(&theme))
                     })
             });
-        let element = self.list.element("switcher", popup, window, cx);
+        // The top stays where it is while the list grows and shrinks, a third
+        // of the way down, or higher where the window has no room for the
+        // longest list: the field, the keys, the padding and `LINES`.
+        let height = window.viewport_size().height;
+        let longest = theme.space(30.) + theme.space(8.) * LINES as f32;
+        let margin = theme.space(4.);
+        let top = (height / 3.).min(height - longest - margin).max(margin);
+        let element = self
+            .list
+            .element("switcher", popup, window, cx)
+            .items_start()
+            .pt(top);
         if self.list.handle.is_open() {
             element.accessibility_label(t!("keymap-quick-switcher"))
         } else {

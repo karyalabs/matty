@@ -441,6 +441,8 @@ mod style_library;
 mod style_preview;
 #[cfg(test)]
 mod switch_tests;
+#[cfg(test)]
+mod switcher_people_tests;
 #[cfg(target_os = "windows")]
 mod taskbar;
 mod teams;
@@ -486,6 +488,9 @@ pub struct MainWindow {
     sidebar: Entity<SidebarView>,
     channel: Entity<ChannelView>,
     switcher: Entity<Switcher>,
+    /// The person picked in the switcher whose direct message the server is
+    /// making.
+    picked_person: Option<SharedString>,
     /// The command palette (Cmd/Ctrl+Shift+P).
     palette: Entity<Palette>,
     /// Unmutes the channel whose timed mute ends first, when it does.
@@ -1560,6 +1565,7 @@ impl MainWindow {
             sidebar,
             channel,
             switcher,
+            picked_person: None,
             palette,
             mute_timer: None,
             nudge_timer: None,
@@ -3574,6 +3580,9 @@ impl MainWindow {
         self.channel
             .update(cx, |view, cx| view.date_refused(change, cx));
         self.apply_update(update, window, cx);
+        if let ChangeSet::Presence(_) = change {
+            self.show_found_presence(cx);
+        }
         self.answered(change, window, cx);
         self.slash_change(change, window, cx);
     }
@@ -3838,6 +3847,9 @@ impl MainWindow {
             }
             self.new_message
                 .update(cx, |view, cx| view.add_found(people, cx));
+        }
+        if let Some((name, people)) = update.found_people.take() {
+            self.people_found(&name, people, cx);
         }
         if let Some((date, post)) = update.date_jump.take() {
             self.channel
@@ -4287,7 +4299,9 @@ impl MainWindow {
         }
         if let Some(id) = update.ready {
             self.finish_like(&id);
-            self.open_channel(id, window, cx);
+            if !self.open_picked_person(&id, window, cx) {
+                self.open_channel(id, window, cx);
+            }
             self.finish_link_jump(window, cx);
         }
         if update.avatars {
@@ -4988,16 +5002,20 @@ impl MainWindow {
                     cx,
                 )
             }
-            DirectoryEvent::FindPeople(term) => {
-                if let Some(live) = &self.live {
-                    let within_team = Features::read(cx).dms_within_team;
-                    live.send(Request::SuggestPeople {
-                        term: term.to_string(),
-                        team_id: live.team().filter(|_| within_team).map(str::to_string),
-                        channel_id: None,
-                    });
-                }
-            }
+            DirectoryEvent::FindPeople(term) => self.ask_for_people(term, cx),
+        }
+    }
+
+    /// Asks the server who has the name `term`: on the shown team alone when
+    /// the server keeps direct messages within one.
+    fn ask_for_people(&self, term: &str, cx: &App) {
+        if let Some(live) = &self.live {
+            let within_team = Features::read(cx).dms_within_team;
+            live.send(Request::SuggestPeople {
+                term: term.to_string(),
+                team_id: live.team().filter(|_| within_team).map(str::to_string),
+                channel_id: None,
+            });
         }
     }
 
@@ -5920,6 +5938,8 @@ impl MainWindow {
                     && row.person.as_deref() == Some(user_id)
             })
             .map(|row| row.id.clone())
+            // One past the number the sidebar shows is there too.
+            .or_else(|| self.live.as_ref()?.direct_with(user_id))
     }
 
     /// The right pane moves on: sync stops keeping its thread or listing.
