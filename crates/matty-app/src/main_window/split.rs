@@ -197,7 +197,7 @@ impl MainWindow {
                     .as_ref()
                     .and_then(|pane| pane.read(cx).channel_view().cloned())
                 {
-                    view.update(cx, |view, cx| view.wait_for_newest(true, cx));
+                    view.update(cx, |view, cx| view.wait_for_newest(cx));
                 }
             } else if !keep {
                 self.view_channels(std::slice::from_ref(&id));

@@ -26,6 +26,9 @@ impl Notifier for Popped {
         self.0.borrow_mut().push(notification.clone());
     }
     fn withdraw(&self, _: &str) {}
+    fn withdraw_post(&self, post_id: &str) {
+        self.0.borrow_mut().retain(|one| one.post_id != post_id);
+    }
     fn set_badge(&self, _: Badge) {}
 }
 
@@ -192,6 +195,30 @@ fn they_all_pop_up_otherwise(cx: &mut TestAppContext) {
         shown.iter().all(|one| one.contains("secret plan")),
         "{shown:?}"
     );
+}
+
+/// A message deleted on a server not shown takes its notification back.
+#[gpui_kit::test]
+fn a_deleted_message_takes_its_notification_back(cx: &mut TestAppContext) {
+    let (view, popped, cx) = window(false, cx);
+    view.update(cx, |this, cx| {
+        let other = saved("other");
+        let store = matty_store::Store::open_in_memory().unwrap();
+        this.follow(matty_sync::spawn(store).unwrap(), &other, cx);
+        let key = other.data_key();
+        this.notify_from(&key, &arrival(), cx);
+        assert_eq!(popped.0.borrow().len(), 1);
+        let mut post = written("p2", "dm", "ada", "secret plan");
+        let changed = |post: &matty_api::models::Post| {
+            matty_sync::ChangeSet::PostChanged(std::sync::Arc::new(post.clone()))
+        };
+        this.heard(&key, &changed(&post), cx);
+        assert_eq!(popped.0.borrow().len(), 1, "an edit leaves it");
+        post.delete_at = 1;
+        this.heard(&key, &changed(&post), cx);
+        assert!(popped.take().is_empty());
+        assert!(this.recent_notified.is_empty());
+    });
 }
 
 /// Alt+Down and the unread walk step only onto rows the sidebar shows.

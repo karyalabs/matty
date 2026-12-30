@@ -13,6 +13,15 @@ Fixed, Removed.
 
 - In a browser, a start that fails, as when the download is cut short, is tried once more by itself. If that fails too, the page says so with a **Reload** button, where it showed the browser's error and nothing to press. It also leaves the kept files of other pages on the same host alone.
 - In a browser, a file larger than the server takes is refused at once by its name and size. Matty read all of it into memory first, 300 MB for a 300 MB file, and a file of a few gigabytes was dropped without a word.
+- Messages you missed in the channel that is open get the red **New messages** line, whether they came while Matty was closed, minimized or behind another window, or while the computer was asleep or offline. After Matty was closed, asleep or offline the channel also opens at the line, unless you have channels open at the newest message. They used to be marked read with nothing to show which ones were new.
+- A channel you scrolled up in is read again once you scroll back down to its newest message. It kept its unread dot until you left it or another message came.
+- A category you fold in the sidebar stays folded after a restart, and on your other devices, as in the Mattermost web app.
+- Starting a conversation with someone you haven't written to before no longer moves you to another team.
+- A picture or file pasted while you edit a message is attached to it, where it was ignored, and a web address pasted over selected words links them there too.
+- A message that is deleted takes its notification with it on macOS, Linux and in a browser.
+- The menu of a right-clicked sidebar category takes the arrow keys, Enter and Escape.
+- Escape closes the calendar of **Jump to date**, **Insert a date** and **Search between two dates**.
+- Keywords you set for one channel also notify on a server that isn't the one on screen.
 
 ## [1.6.0] - 2026-12-30
 
