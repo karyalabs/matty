@@ -129,6 +129,19 @@ impl Notifier for Browser {
         }
     }
 
+    fn withdraw_post(&self, post_id: &str) {
+        self.shown.borrow_mut().retain(|_, shown| {
+            shown.retain(|one| {
+                let stays = one.tag().as_deref() != Some(post_id);
+                if !stays {
+                    one.close();
+                }
+                stays
+            });
+            !shown.is_empty()
+        });
+    }
+
     fn set_badge(&self, badge: Badge) {
         tracing::debug!(?badge, "no badge in the browser");
     }

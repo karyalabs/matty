@@ -94,6 +94,7 @@ impl Render for SearchBetween {
     fn render(&mut self, window: &mut Window, cx: &mut Context<Self>) -> impl IntoElement {
         let theme = UiTheme::read(cx).clone();
         let view = cx.weak_entity();
+        let cancelled = view.clone();
         let step = match self.from {
             None => t!("search-between-first"),
             Some(from) => t!("search-between-last", from = from.long_label()),
@@ -101,12 +102,21 @@ impl Render for SearchBetween {
         let popup = dialog_popup("search-between.popup", t!("search-between-title"), cx)
             .child(dialog_title("search-between.title", cx).child(t!("search-between-title")))
             .child(dialog_description("search-between.description", cx).child(step))
-            .child(div().pt(theme.space(2.)).flex().justify_center().child(
-                Calendar::new(&self.calendar).on_select(move |day, window, cx| {
-                    let day = *day;
-                    view.update(cx, |this, cx| this.pick(day, window, cx)).ok();
-                }),
-            ))
+            .child(
+                div().pt(theme.space(2.)).flex().justify_center().child(
+                    Calendar::new(&self.calendar)
+                        .on_select(move |day, window, cx| {
+                            let day = *day;
+                            view.update(cx, |this, cx| this.pick(day, window, cx)).ok();
+                        })
+                        // The calendar keeps Escape to itself.
+                        .on_cancel(move |window, cx| {
+                            cancelled
+                                .update(cx, |this, cx| this.handle.close(window, cx))
+                                .ok();
+                        }),
+                ),
+            )
             .child(
                 actions_row(&theme)
                     .when_some(self.from, |row, _| {
@@ -174,10 +184,9 @@ mod tests {
             let calendar = dialog.read(cx).calendar.read(cx).focus.clone();
             assert!(calendar.is_focused(window));
         });
-        cx.update(|window, cx| {
-            dialog.update(cx, |dialog, cx| dialog.handle.close(window, cx));
-        });
+        cx.simulate_keystrokes("escape");
         settle(cx);
+        assert!(!dialog.read_with(cx, |dialog, _| dialog.handle.is_open()));
         cx.update(|window, _| assert!(field.is_focused(window)));
     }
 }
