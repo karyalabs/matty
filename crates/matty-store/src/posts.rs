@@ -622,29 +622,60 @@ pub struct Scanned<'a> {
     pub create_at: i64,
 }
 
+/// The channels and authors a [`find`] keeps to. An empty list keeps to
+/// none: every channel, or every author.
+#[derive(Clone, Copy, Debug, Default)]
+pub struct Narrow<'a> {
+    /// Only posts in these channels.
+    pub channels: &'a [&'a str],
+    /// Only posts by these people.
+    pub authors: &'a [&'a str],
+}
+
 /// Live cached posts in `team_id`'s channels and in direct and group
 /// messages (all teams for `None`), newest first. Skip the first `skip`
-/// results for which `matches` holds.
+/// results for which `matches` holds. `narrow` leaves channels and authors
+/// out before `matches` sees a post: a search in one channel reads that
+/// channel's posts, not the whole cache.
 pub fn find(
     conn: &Connection,
     team_id: Option<&str>,
+    narrow: Narrow<'_>,
     skip: usize,
     limit: usize,
     mut matches: impl FnMut(&Scanned<'_>) -> bool,
 ) -> Result<Vec<Post>> {
+    // One channel reads its own index in order. More are few enough to
+    // sort; none walks every live post, newest first.
+    let channels = match narrow.channels.len() {
+        0 => "?2 IS NOT NULL",
+        1 => "channel_id = (SELECT value FROM json_each(?2))",
+        _ => "channel_id IN (SELECT value FROM json_each(?2))",
+    };
+    // The `+` keeps SQLite on the order above: authors have no index.
+    let authors = if narrow.authors.is_empty() {
+        "?3 IS NOT NULL"
+    } else {
+        "+user_id IN (SELECT value FROM json_each(?3))"
+    };
     // Keep JSON and other metadata out of the sort. Only decode the requested page.
-    let mut statement = conn.prepare_cached(
+    let mut statement = conn.prepare_cached(&format!(
         "SELECT rowid, channel_id, user_id, message, kind, create_at FROM posts
-         WHERE delete_at = 0 AND +channel_id IN
+         WHERE delete_at = 0 AND {channels} AND {authors} AND +channel_id IN
              (SELECT id FROM channels WHERE ?1 IS NULL OR team_id = ?1 OR team_id = '')
-         ORDER BY create_at DESC",
-    )?;
+         ORDER BY create_at DESC"
+    ))?;
     let mut load = conn.prepare_cached(&format!(
         "SELECT {POST_COLUMNS} FROM posts WHERE rowid = ?1"
     ))?;
     let mut found = Vec::new();
     let mut skipped = 0;
-    let rows = statement.query_map([team_id], |row| {
+    let bound = params![
+        team_id,
+        id_list(narrow.channels.iter().copied()),
+        id_list(narrow.authors.iter().copied())
+    ];
+    let rows = statement.query_map(bound, |row| {
         let post = Scanned {
             channel_id: row.get_ref(1)?.as_str()?,
             user_id: row.get_ref(2)?.as_str()?,

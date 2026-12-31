@@ -21,6 +21,7 @@ matty-markdown.workspace = true
 matty-model.workspace = true
 matty-notify.workspace = true
 matty-store.workspace = true
+memchr = "2.8"
 regex.workspace = true
 rusqlite.workspace = true
 serde.workspace = true

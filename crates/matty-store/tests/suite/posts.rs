@@ -891,3 +891,82 @@ fn a_shared_channel_post_keeps_where_it_came_from() {
     let remote_ids: Vec<&str> = stored.iter().map(|p| p.remote_id.as_str()).collect();
     assert_eq!(remote_ids, ["r1", ""]);
 }
+
+/// A search kept to channels or authors finds what the same search finds
+/// when it checks each post itself, newest first.
+#[test]
+fn find_keeps_to_the_channels_and_authors_it_is_given() {
+    use matty_store::posts::Narrow;
+    use matty_store::sidebar;
+
+    let mut store = Store::open_in_memory().unwrap();
+    let tx = store.write().unwrap();
+    let channels = [
+        channel("a", "t", "O"),
+        channel("b", "t", "O"),
+        channel("d", "", "D"),
+    ];
+    sidebar::upsert_channels(&tx, &channels).unwrap();
+    let mut batch = Vec::new();
+    for i in 0..60i64 {
+        batch.push(Post {
+            user_id: format!("u{}", i % 4),
+            ..post(
+                &format!("p{i:02}"),
+                ["a", "b", "d", "gone"][(i % 4) as usize],
+                100 + i / 2,
+            )
+        });
+    }
+    posts::insert_posts(&tx, &batch).unwrap();
+    posts::mark_deleted(&tx, "p08", 500).unwrap();
+    tx.commit().unwrap();
+    let conn = store.conn();
+
+    let everything = |keep: &dyn Fn(&posts::Scanned<'_>) -> bool| -> Vec<String> {
+        let found = posts::find(conn, Some("t"), Narrow::default(), 0, 100, |post| {
+            keep(post)
+        });
+        found.unwrap().into_iter().map(|post| post.id).collect()
+    };
+    let narrowed = |channels: &[&str], authors: &[&str]| -> Vec<String> {
+        let narrow = Narrow { channels, authors };
+        let found = posts::find(conn, Some("t"), narrow, 0, 100, |_| true);
+        found.unwrap().into_iter().map(|post| post.id).collect()
+    };
+    for (channels, authors) in [
+        (&["a"][..], &[][..]),
+        (&["a", "d"], &[]),
+        (&[], &["u1"]),
+        (&[], &["u0", "u2"]),
+        (&["a", "b"], &["u1", "u2"]),
+        (&["d"], &["u2"]),
+        // A channel the user left has no posts to find.
+        (&["gone"], &[]),
+        (&["nowhere"], &["nobody"]),
+    ] {
+        let want = everything(&|post| {
+            (channels.is_empty() || channels.contains(&post.channel_id))
+                && (authors.is_empty() || authors.contains(&post.user_id))
+        });
+        assert_eq!(
+            narrowed(channels, authors),
+            want,
+            "{channels:?} {authors:?}"
+        );
+    }
+    // Something was there to find, and the deleted post is not among it.
+    let in_a = narrowed(&["a"], &[]);
+    assert_eq!(in_a.len(), 14);
+    assert!(!in_a.contains(&"p08".to_owned()));
+    // A page of a narrowed search starts where the one before ended.
+    let narrow = Narrow {
+        channels: &["a"],
+        authors: &[],
+    };
+    let page = posts::find(conn, Some("t"), narrow, 5, 3, |_| true).unwrap();
+    assert_eq!(
+        ids(&page),
+        in_a[5..8].iter().map(String::as_str).collect::<Vec<_>>()
+    );
+}
