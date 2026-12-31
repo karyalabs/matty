@@ -1,8 +1,9 @@
 // What other apps share with Matty.
 
+import 'dart:async';
+
 import 'package:flutter/services.dart';
 import 'package:flutter_test/flutter_test.dart';
-import 'package:material_ui/material_ui.dart';
 import 'package:matty/conversation.dart';
 import 'package:matty/sharing.dart';
 import 'package:matty/sign_in.dart';
