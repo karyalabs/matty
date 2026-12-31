@@ -11,8 +11,8 @@ silently**: a pin change is its own pull request that updates this table.
 | gpuicn | `=0.18.3` (tag `v0.18.3`), crate mode, `syntect` on native | crates.io `gpuicn` | 2026-12-30, release automation |
 | GPUI Kit | `gpui-kit =1.1.0` (`69b14e8`), features `gpui-pre` (Kit's name for "use GPUI"; it pulls the official crates), `x11` and `component` | gpuicn `release-pins.toml` `[gpui_kit]` | 2026-12-21, Claude for Arya |
 | GPUI runtime | `gpui_platform =0.3.0` (official GPUI, zed-industries/gpui tag `v0.3.0`, `531fd5d`) | gpuicn `release-pins.toml` `[gpui]` | 2026-12-16, Claude for Arya |
-| GPUI patches | Upstream v0.3.0 with Matty’s forty-six local patches | [Pinned commit, order and expected tree](../patches/gpui/series.json) | 2026-12-31, Claude for Arya |
-| GPUI Kit patches | `gpui-base` 1.1.0 from crates.io with Matty's local patches (no break right after a link's `https://`, #2151; dragging text into and out of a selection; a box saying that its text may be moved; text drawn for the first time redraws the whole window to learn the selection order only while a selection runs across texts; a wrapped line's row widths read from the glyphs at its wraps; opening or closing a dialog redraws only the view it is in; a scrollbar fades without the view around it being drawn again; the pieces of a right-to-left line, such as code between words, go from right to left) | [patches/gpui-base](../patches/gpui-base) and the checksum in `scripts/prepare-gpui.py` | 2026-12-25, Claude for Arya |
+| GPUI patches | Upstream v0.3.0 with Matty’s forty-seven local patches | [Pinned commit, order and expected tree](../patches/gpui/series.json) | 2026-12-31, Claude for Arya |
+| GPUI Kit patches | `gpui-base` 1.1.0 from crates.io with Matty's local patches (no break right after a link's `https://`, #2151; dragging text into and out of a selection; a box saying that its text may be moved; text drawn for the first time redraws the whole window to learn the selection order only while a selection runs across texts; a wrapped line's row widths read from the glyphs at its wraps; opening or closing a dialog redraws only the view it is in; a scrollbar fades without the view around it being drawn again; the pieces of a right-to-left line, such as code between words, go from right to left; tabs in such a line widen to the left) | [patches/gpui-base](../patches/gpui-base) and the checksum in `scripts/prepare-gpui.py` | 2026-12-25, Claude for Arya |
 | gpui-icons | `=0.11.0` (Lucide 1.89.0) | gpuicn `release-pins.toml` `[gpui_icons]` | 2026-12-16, Claude for Arya |
 | IBM Plex Sans and Mono fonts | Google Fonts static instances (Plex Sans v23, Plex Mono v20; Mono Medium given the typographic family name "IBM Plex Mono" so it joins its family), `crates/matty-app/assets/fonts` | Google Fonts API, OFL | 2026-11-07, Claude for Arya |
 | IBM Plex Sans Arabic font, web only | google/fonts `ofl/ibmplexsansarabic`, Regular and SemiBold, `crates/matty-web/assets/fonts` | [google/fonts](https://github.com/google/fonts/tree/main/ofl/ibmplexsansarabic), OFL | 2026-12-31, Claude for Arya |
@@ -219,6 +219,17 @@ by its text and shapes each row on its own. Colors and underlines, and the link
 under the pointer, now also find the right letters. Matty's own fix, not yet
 proposed upstream.
 
+`47-right-to-left-lines.patch` puts the punctuation and spaces at the ends of
+such a line where they belong on Windows and the Mac. DirectWrite took every
+line to read from the left unless told, so the period of a Hebrew sentence stood
+at its start; the patch tells it by the line's first letter, as Core Text and
+Cosmic Text find by themselves. Core Text puts the spaces that end the line at
+the left of zero, which moved the whole line out by as much; the patch moves it
+back. Each has a test in GPUI's own crate, which Matty's CI does not run: on a
+Mac, `cargo test -p gpui_platform_apple --features font-kit --lib text_system` in
+`vendor/gpui`, on Windows `cargo test -p gpui_platform_windows --lib direct_write`.
+Matty's own fix, not yet proposed upstream.
+
 The same script also unpacks GPUI Kit's `gpui-base` crate at the version
 Cargo.lock names, checks it against the crates.io checksum kept in the
 script, applies `patches/gpui-base/*.patch` in order and installs it in
@@ -247,6 +258,10 @@ right-to-left letter takes the same path as before. A paragraph with one is
 always laid out this way, also without code in it: GPUI's own wrapping breaks a
 line where its glyphs reach the edge from the left, and a long Hebrew message
 showed one letter on Linux and the web.
+
+`09-right-to-left-tabs.patch` widens the tabs of a Hebrew or Arabic line in a
+text box to the left, from its right edge. The words after a tab were pushed
+right, over the ones before it. Matty's own fix, not yet proposed upstream.
 
 It also unpacks [Karya PDF](https://github.com/karyalabs/karya-pdf), which
 shows PDF attachments, in ignored `vendor/karya-pdf`. A release there holds

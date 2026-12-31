@@ -28,6 +28,7 @@ Fixed, Removed.
 - Hebrew and Arabic messages with code, mentions or hashtags show their words in the right order. Long ones wrap, with or without code; before, most of the text could be missing.
 - Long Hebrew and Arabic headings, table cells and channel descriptions wrap in the right order. Links in Hebrew and Arabic text open where you click them.
 - Linux and web: a number at the start of Hebrew or Arabic text shows. It was left out before.
+- Windows: a period or question mark that ends a Hebrew or Arabic sentence stands after its last word. It stood before the first one.
 - A bot's message card shows even when the bot left a text field empty or sent a number there. The whole card was missing before.
 - Forms that integrations open keep to the days and times they ask for on Mattermost 12, which sends these in a new way that Matty did not read. A form that names a time zone shows and sends its time in that zone.
 - A form that starts with a menu of people or channels takes the keyboard as it opens. Typing and Escape did nothing before.
