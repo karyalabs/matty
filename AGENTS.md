@@ -51,7 +51,7 @@ What the change touches decides what else to run:
 | `matty-api`, `matty-sync`, `matty-store` | the live suites against a real server (skill `live-server`) |
 | window chrome, focus, keymap | the walk in [first-minutes.md](docs/journeys/first-minutes.md) (skill `run-matty`) |
 | `apps/mobile`, `crates/matty-mobile`, or a type it bridges | `scripts/mobile check` and `scripts/mobile test` (skill `phone-app`) |
-| `Cargo.lock`, `deny.toml` | `cargo deny check`; `python3 scripts/mobile-licenses.py` if a crate came or went |
+| `Cargo.lock`, `deny.toml` | `cargo deny --all-features check`; `python3 scripts/mobile-licenses.py` if a crate came or went |
 | `crates/matty-store/migrations` | a new migration and its fixture ([CONTRIBUTING.md](CONTRIBUTING.md)) |
 | `patches/` | skill `patch-gpui` |
 | `scripts/ci/train*.py`, `scripts/ci/release-plan` | `python3 -B scripts/ci/test_train.py`, `python3 -B scripts/ci/test_release_plan.py` |

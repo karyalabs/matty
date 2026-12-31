@@ -37,6 +37,8 @@ applies the series from nothing only when the folder is not there.
 
 Test GPUI itself with
 `cargo test -p gpui --features test-support --lib` in `vendor/gpui`.
+Cargo rewrites `vendor/gpui/Cargo.lock` for it, and the script then says "GPUI
+changed": `git -C vendor/gpui checkout Cargo.lock` puts it back.
 
 ## GPUI: changing an old patch
 
