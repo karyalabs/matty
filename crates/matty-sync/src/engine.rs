@@ -1200,11 +1200,17 @@ impl Engine {
         if started.elapsed() < wait {
             return;
         }
-        self.search_index_due = None;
         let began = Instant::now();
         match search_index::build(conn) {
-            Ok(()) => tracing::info!(took = ?began.elapsed(), "built the search index"),
-            Err(error) => tracing::warn!(%error, "could not build the search index"),
+            Ok(()) => {
+                self.search_index_due = None;
+                tracing::info!(took = ?began.elapsed(), "built the search index");
+            }
+            // Another window may hold the cache: once more in a while.
+            Err(error) => {
+                self.search_index_due = Some(began);
+                tracing::warn!(%error, "could not build the search index");
+            }
         }
     }
 
@@ -6271,7 +6277,7 @@ impl CachedSearch {
             for word in &words {
                 indexed_pieces(word, &mut pieces);
             }
-            search_index::rows(conn, &pieces, INDEXED_ROWS)?
+            search_index::rows(conn, &pieces, INDEXED_ROWS, MIXED_ROWS)?
         } else {
             None
         };
@@ -6317,12 +6323,19 @@ impl CachedSearch {
 /// sorting them all.
 const INDEXED_ROWS: usize = 2_000;
 
+/// The most posts a search reads because the index cannot be trusted with
+/// their words (see `search_index`). With more, as where most text is not
+/// in Latin letters, it reads the cache newest first as it did before.
+const MIXED_ROWS: usize = 20_000;
+
 /// Adds what the search index can look up of `word`, as [`Lowered::holds`]
 /// reads it: the runs of ASCII letters, digits and `_` in it that are sure
 /// to start a word in any post that holds it. The index splits words at
 /// every other ASCII character, as `holds` does. What it does with the
 /// rest of Unicode is its own business, so a run after such a character is
-/// left out, and one before it may be the start of a longer word.
+/// left out, and one before it may be the start of a longer word. Posts
+/// where such a character comes right before the word are not found
+/// through these pieces: `search_index::rows` adds them all.
 fn indexed_pieces(word: &str, pieces: &mut Vec<search_index::Piece>) {
     let phrase = word.contains(' ');
     let needle = if phrase {
@@ -6425,13 +6438,10 @@ impl<'a> Lowered<'a> {
                 false
             }
             Self::Text(text) if phrase => text.contains(needle),
-            // An accent written as its own character belongs to the
-            // letter before it: "e" + U+0301 is inside a word as "é" is.
             Self::Text(text) => text.match_indices(needle).any(|(at, _)| {
                 !text[..at]
                     .chars()
-                    .rev()
-                    .find(|c| !('\u{300}'..='\u{36f}').contains(c))
+                    .next_back()
                     .is_some_and(|c| c.is_alphanumeric() || c == '_')
             }),
         }
@@ -9259,7 +9269,9 @@ mod tests {
             }
             indexed
                 .conn()
-                .execute_batch("INSERT INTO posts_search (posts_search) VALUES ('integrity-check')")
+                .execute_batch(
+                    "INSERT INTO posts_search (posts_search, rank) VALUES ('integrity-check', 1)",
+                )
                 .unwrap();
         }
     }

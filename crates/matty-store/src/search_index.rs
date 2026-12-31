@@ -14,13 +14,24 @@ use rusqlite::{Connection, OptionalExtension as _};
 
 use crate::Result;
 
+/// Posts where a character outside ASCII comes right before an ASCII
+/// letter, digit or `_`, as in "🟢deployed" or a word in curly quotes. The
+/// index and the search do not agree on which of those characters are
+/// part of a word (the index takes any it does not know for a letter), so
+/// its word list cannot be trusted for these posts: a search reads them
+/// all. Also any post with a NUL, where `GLOB` stops reading.
+const MIXED: &str = "(message GLOB ('*[^' || char(1) || '-' || char(127) || '][0-9A-Za-z_]*')
+    OR instr(CAST(message AS BLOB), x'00') > 0)";
+
 /// `detail=none` keeps only which posts hold a word, a quarter of the size
 /// of the usual index: the caller checks phrases itself. `_` is part of a
-/// word, and private-use characters are not, as the search has them.
-const CREATE: &str = "
+/// word, as the search has it.
+fn create() -> String {
+    format!(
+        "
 CREATE VIRTUAL TABLE posts_search USING fts5(
     message, content = 'posts', content_rowid = 'rowid', detail = none,
-    tokenize = \"unicode61 remove_diacritics 0 tokenchars '_' categories 'L* N*'\"
+    tokenize = \"unicode61 remove_diacritics 0 tokenchars '_'\"
 );
 INSERT INTO posts_search (posts_search) VALUES ('rebuild');
 -- Tidy the index less eagerly than it does by itself (at 4): storing a
@@ -41,7 +52,11 @@ WHEN old.message IS NOT new.message BEGIN
     VALUES ('delete', old.rowid, old.message);
     INSERT INTO posts_search (rowid, message) VALUES (new.rowid, new.message);
 END;
-";
+-- SQLite keeps this one itself, in any Matty.
+CREATE INDEX posts_search_mixed ON posts (create_at) WHERE {MIXED};
+"
+    )
+}
 
 /// Whether the cache has the index.
 pub fn exists(conn: &Connection) -> Result<bool> {
@@ -61,8 +76,9 @@ pub fn build(conn: &Connection) -> Result<()> {
     if exists(conn)? {
         return Ok(());
     }
+    let create = create();
     conn.execute_batch(&format!(
-        "SAVEPOINT search_index; {CREATE} RELEASE search_index;"
+        "SAVEPOINT search_index; {create} RELEASE search_index;"
     ))
     .inspect_err(|_| {
         let _ = conn.execute_batch("ROLLBACK TO search_index; RELEASE search_index;");
@@ -79,12 +95,19 @@ pub struct Piece {
     pub prefix: bool,
 }
 
-/// The posts that hold every piece, as row ids in no order; `None` when
-/// the cache has no index, or when every piece is in more than `most`
-/// posts: then reading the newest posts first finds a page soon, and
-/// sooner than the index lists them. Pieces that common are not looked
-/// up, so the posts found may lack them.
-pub fn rows(conn: &Connection, pieces: &[Piece], most: usize) -> Result<Option<Vec<i64>>> {
+/// The posts that may hold every piece, as row ids in no order: those the
+/// index lists, and every post whose words it cannot be trusted with (at
+/// most `most_mixed`). `None` when the cache has no index, when there are
+/// more such posts, or when every piece is in more than `most` posts:
+/// then reading the newest posts first finds a page soon, and sooner than
+/// the index lists them. Pieces that common are not looked up, so the
+/// posts found may lack them.
+pub fn rows(
+    conn: &Connection,
+    pieces: &[Piece],
+    most: usize,
+    most_mixed: usize,
+) -> Result<Option<Vec<i64>>> {
     if pieces.is_empty() || !exists(conn)? {
         return Ok(None);
     }
@@ -110,11 +133,22 @@ pub fn rows(conn: &Connection, pieces: &[Piece], most: usize) -> Result<Option<V
     if query.is_empty() {
         return Ok(None);
     }
+    let mut mixed = conn.prepare_cached(&format!(
+        "SELECT rowid FROM posts INDEXED BY posts_search_mixed WHERE {MIXED} LIMIT ?1"
+    ))?;
+    let mut rows = mixed
+        .query_map([most_mixed as i64 + 1], |row| row.get(0))?
+        .collect::<rusqlite::Result<Vec<i64>>>()?;
+    if rows.len() > most_mixed {
+        return Ok(None);
+    }
     let mut statement =
         conn.prepare_cached("SELECT rowid FROM posts_search WHERE posts_search MATCH ?1")?;
-    let rows = statement
-        .query_map([query], |row| row.get(0))?
-        .collect::<rusqlite::Result<Vec<i64>>>()?;
+    for row in statement.query_map([query], |row| row.get(0))? {
+        rows.push(row?);
+    }
+    rows.sort_unstable();
+    rows.dedup();
     Ok(Some(rows))
 }
 

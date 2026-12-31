@@ -27,7 +27,7 @@ fn piece(text: &str) -> Piece {
 /// The ids of the posts the index has for these pieces, in order.
 fn held(store: &Store, pieces: &[&str], most: usize) -> Option<Vec<String>> {
     let pieces: Vec<Piece> = pieces.iter().map(|text| piece(text)).collect();
-    let rows = search_index::rows(store.conn(), &pieces, most).unwrap()?;
+    let rows = search_index::rows(store.conn(), &pieces, most, 100).unwrap()?;
     let mut ids: Vec<String> = rows
         .iter()
         .map(|row| {
@@ -77,8 +77,10 @@ fn the_index_follows_posts_as_they_come_change_and_go() {
     posts::mark_deleted(conn, "b", 5).unwrap();
     posts::remove_post(conn, "c").unwrap();
     assert_eq!(held(&store, &["deploy*"], 10).unwrap(), [""; 0]);
-    conn.execute_batch("INSERT INTO posts_search (posts_search) VALUES ('integrity-check')")
-        .unwrap();
+    conn.execute_batch(
+        "INSERT INTO posts_search (posts_search, rank) VALUES ('integrity-check', 1)",
+    )
+    .unwrap();
 }
 
 /// A word in many posts is not looked up: the caller reads the newest
@@ -105,6 +107,31 @@ fn a_common_word_is_left_to_the_caller() {
         Some(21)
     );
     assert_eq!(held(&store, &["deploy*", "zebra*"], 5).unwrap(), ["p03"]);
+}
+
+/// The index takes characters it does not know for letters, so a word
+/// right after one is not in its list. Such posts come with every answer,
+/// for the caller to read.
+#[test]
+fn posts_the_index_may_misread_come_with_every_answer() {
+    let store = Store::open_in_memory().unwrap();
+    let conn = store.conn();
+    posts::insert_posts(conn, &[post("a", "🟢deployed"), post("b", "plain text")]).unwrap();
+    search_index::build(conn).unwrap();
+    posts::insert_posts(
+        conn,
+        &[post("c", "“quoted”"), post("d", "caf\u{e9} deployed")],
+    )
+    .unwrap();
+    assert_eq!(held(&store, &["deployed*"], 10).unwrap(), ["a", "c", "d"]);
+    assert_eq!(held(&store, &["zebra*"], 10).unwrap(), ["a", "c"]);
+    // Too many of them to read: the caller searches as without an index.
+    let pieces = [piece("zebra*")];
+    assert_eq!(search_index::rows(conn, &pieces, 10, 1).unwrap(), None);
+    let mut edited = post("a", "deployed");
+    edited.update_at = 2;
+    posts::insert_posts(conn, &[edited]).unwrap();
+    assert_eq!(held(&store, &["zebra*"], 10).unwrap(), ["c"]);
 }
 
 /// The index is no part of the numbered schema, so a Matty from before it
