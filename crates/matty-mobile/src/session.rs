@@ -1110,15 +1110,20 @@ impl Session {
         }
         let mut state = lock(&self.state);
         // The copy of an earlier try still goes out by itself, so another one
-        // would be a second message.
+        // would be a second message, unless the server refused it.
         let mut earlier = state.moving.iter();
-        if let Some((pending, (_, to))) = earlier.find(|(_, (moved, _))| *moved == post_id) {
+        if let Some((pending_post_id, (_, to))) = earlier.find(|(_, (id, _))| *id == post_id) {
+            let pending_post_id = pending_post_id.clone();
             if *to == channel_id {
-                self.send(Command::Retry {
-                    pending_post_id: pending.clone(),
-                });
+                self.send(Command::Retry { pending_post_id });
+                return true;
             }
-            return *to == channel_id;
+            let refused = state.failed.get(to);
+            if !refused.is_some_and(|failed| failed.contains_key(&pending_post_id)) {
+                return false;
+            }
+            state.moving.remove(&pending_post_id);
+            self.send(Command::Discard { pending_post_id });
         }
         let Some(message) = state.shown_post(&post_id).map(|post| post.message.clone()) else {
             return true;
