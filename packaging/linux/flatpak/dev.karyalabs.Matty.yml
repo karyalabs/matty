@@ -1,14 +1,12 @@
 # Flatpak manifest for Matty (#216). It packages a release binary built
-# outside the sandbox, as `scripts/linux-package` does:
+# outside the sandbox, as `scripts/linux-package` does. Matty's own Flatpak
+# repository is built from it (docs/flatpak.md):
 #
-#   scripts/linux-package 0.0.1
-#   flatpak-builder --user --install --force-clean target/flatpak \
-#     packaging/linux/flatpak/dev.arya.matty.yml
+#   scripts/flatpak-repo build 0.0.1 target/release/matty
 #
-# A Flathub submission builds from source instead, with the crates
-# vendored by flatpak-cargo-generator; that manifest lives in the Flathub
-# repository once the listing is set up.
-id: dev.arya.matty
+# A Flathub submission builds from source instead and is written by hand
+# (docs/flathub.md).
+id: dev.karyalabs.Matty
 runtime: org.freedesktop.Platform
 runtime-version: "25.08"
 sdk: org.freedesktop.Sdk
@@ -39,22 +37,25 @@ finish-args:
 modules:
   - name: matty
     buildsystem: simple
+    # A release binary built elsewhere: there is nothing to split out.
+    build-options:
+      no-debuginfo: true
     build-commands:
       - install -Dm755 matty /app/bin/matty
-      - install -Dm644 dev.arya.matty.desktop /app/share/applications/dev.arya.matty.desktop
-      - install -Dm644 dev.arya.matty.svg /app/share/icons/hicolor/scalable/apps/dev.arya.matty.svg
-      - install -Dm644 dev.arya.matty.metainfo.xml /app/share/metainfo/dev.arya.matty.metainfo.xml
+      - install -Dm644 dev.karyalabs.Matty.desktop /app/share/applications/dev.karyalabs.Matty.desktop
+      - install -Dm644 dev.karyalabs.Matty.svg /app/share/icons/hicolor/scalable/apps/dev.karyalabs.Matty.svg
+      - install -Dm644 dev.karyalabs.Matty.metainfo.xml /app/share/metainfo/dev.karyalabs.Matty.metainfo.xml
       # Matty's license, and NOTICE with the licenses of what it bundles.
-      - install -Dm644 -t /app/share/licenses/dev.arya.matty LICENSE NOTICE LICENSE-Apache-2.0.txt OFL.txt
+      - install -Dm644 -t /app/share/licenses/dev.karyalabs.Matty LICENSE NOTICE LICENSE-Apache-2.0.txt OFL.txt
     sources:
       - type: file
         path: ../../../target/release/matty
       - type: file
-        path: ../dev.arya.matty.desktop
+        path: ../dev.karyalabs.Matty.desktop
       - type: file
-        path: ../dev.arya.matty.svg
+        path: ../dev.karyalabs.Matty.svg
       - type: file
-        path: ../dev.arya.matty.metainfo.xml
+        path: ../dev.karyalabs.Matty.metainfo.xml
       - type: file
         path: ../../../LICENSE
       - type: file

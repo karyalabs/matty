@@ -891,3 +891,168 @@ fn a_shared_channel_post_keeps_where_it_came_from() {
     let remote_ids: Vec<&str> = stored.iter().map(|p| p.remote_id.as_str()).collect();
     assert_eq!(remote_ids, ["r1", ""]);
 }
+
+/// A search kept to channels or authors finds what the same search finds
+/// when it checks each post itself, newest first.
+#[test]
+fn find_keeps_to_the_channels_and_authors_it_is_given() {
+    use matty_store::posts::Narrow;
+    use matty_store::sidebar;
+
+    let mut store = Store::open_in_memory().unwrap();
+    let tx = store.write().unwrap();
+    let channels = [
+        channel("a", "t", "O"),
+        channel("b", "t", "O"),
+        channel("d", "", "D"),
+    ];
+    sidebar::upsert_channels(&tx, &channels).unwrap();
+    let mut batch = Vec::new();
+    for i in 0..60i64 {
+        batch.push(Post {
+            user_id: format!("u{}", i % 4),
+            ..post(
+                &format!("p{i:02}"),
+                ["a", "b", "d", "gone"][(i % 4) as usize],
+                100 + i / 8,
+            )
+        });
+    }
+    posts::insert_posts(&tx, &batch).unwrap();
+    posts::mark_deleted(&tx, "p08", 500).unwrap();
+    tx.commit().unwrap();
+    let conn = store.conn();
+
+    let everything = |keep: &dyn Fn(&posts::Scanned<'_>) -> bool| -> Vec<String> {
+        let found = posts::find(conn, Some("t"), Narrow::default(), 0, 100, |post| {
+            keep(post)
+        });
+        found.unwrap().into_iter().map(|post| post.id).collect()
+    };
+    let narrowed = |channels: &[&str], authors: &[&str]| -> Vec<String> {
+        let narrow = Narrow { channels, authors };
+        let found = posts::find(conn, Some("t"), narrow, 0, 100, |_| true);
+        found.unwrap().into_iter().map(|post| post.id).collect()
+    };
+    for (channels, authors) in [
+        (&["a"][..], &[][..]),
+        (&["a", "d"], &[]),
+        (&[], &["u1"]),
+        (&[], &["u0", "u2"]),
+        (&["a", "b"], &["u1", "u2"]),
+        (&["d"], &["u2"]),
+        // A channel the user left has no posts to find.
+        (&["gone"], &[]),
+        (&["nowhere"], &["nobody"]),
+    ] {
+        let want = everything(&|post| {
+            (channels.is_empty() || channels.contains(&post.channel_id))
+                && (authors.is_empty() || authors.contains(&post.user_id))
+        });
+        assert_eq!(
+            narrowed(channels, authors),
+            want,
+            "{channels:?} {authors:?}"
+        );
+    }
+    // Two posts share each millisecond: narrowed or not, they come in the
+    // same order, so a page holds the same posts.
+    let all = everything(&|_| true);
+    for channels in [&["a"][..], &["a", "b"], &["a", "b", "d"]] {
+        let kept: Vec<_> = all
+            .iter()
+            .filter(|id| narrowed(channels, &[]).contains(id))
+            .collect();
+        assert_eq!(narrowed(channels, &[]).iter().collect::<Vec<_>>(), kept);
+    }
+    // Something was there to find, and the deleted post is not among it.
+    let in_a = narrowed(&["a"], &[]);
+    assert_eq!(in_a.len(), 14);
+    assert!(!in_a.contains(&"p08".to_owned()));
+    // A page of a narrowed search starts where the one before ended.
+    let narrow = Narrow {
+        channels: &["a"],
+        authors: &[],
+    };
+    let page = posts::find(conn, Some("t"), narrow, 5, 3, |_| true).unwrap();
+    assert_eq!(
+        ids(&page),
+        in_a[5..8].iter().map(String::as_str).collect::<Vec<_>>()
+    );
+}
+
+/// A thread read from one reply on is the whole thread without the replies
+/// before that one: the root stays, deleted replies stay out, and replies
+/// made in the same millisecond are told apart by id.
+#[test]
+fn a_thread_read_from_a_reply_on_is_the_end_of_the_whole_thread() {
+    let mut store = Store::open_in_memory().unwrap();
+    let tx = store.write().unwrap();
+    let mut batch = vec![Post {
+        reply_count: 40,
+        ..post("root", "c", 10)
+    }];
+    for i in 0..40i64 {
+        batch.push(Post {
+            metadata: PostMetadata {
+                reactions: vec![reaction(&format!("r{i:02}"), "u2", "+1", 1)],
+                ..PostMetadata::default()
+            },
+            ..reply(&format!("r{i:02}"), "root", 100 + i / 3)
+        });
+    }
+    batch.push(reply("other", "elsewhere", 105));
+    posts::insert_posts(&tx, &batch).unwrap();
+    posts::mark_deleted(&tx, "r30", 900).unwrap();
+    tx.commit().unwrap();
+    let conn = store.conn();
+
+    let whole = posts::thread(conn, "root").unwrap();
+    assert_eq!(whole.len(), 40);
+    for (at, id) in [
+        (0, ""),
+        (104, "r13"),
+        (104, "r14"),
+        (110, "r30"),
+        (113, "r39"),
+        (999, ""),
+    ] {
+        let want: Vec<&Post> = whole
+            .iter()
+            .filter(|post| post.id == "root" || (post.create_at, post.id.as_str()) >= (at, id))
+            .collect();
+        let since = posts::thread_since(conn, "root", at, id).unwrap();
+        assert_eq!(since.iter().collect::<Vec<_>>(), want, "from {at} {id}");
+    }
+    // Without its root cached, the replies that are.
+    posts::remove_post(conn, "root").unwrap();
+    let since = posts::thread_since(conn, "root", 112, "r36").unwrap();
+    assert_eq!(ids(&since), ["r36", "r37", "r38", "r39"]);
+}
+
+/// "More than this many" agrees with counting them all, deleted posts and
+/// replies left out as the channel view leaves them.
+#[test]
+fn has_more_than_agrees_with_the_count() {
+    let mut store = Store::open_in_memory().unwrap();
+    let tx = store.write().unwrap();
+    let mut batch: Vec<Post> = (0..9).map(|i| post(&format!("p{i}"), "c", i)).collect();
+    batch.extend((0..4).map(|i| reply(&format!("r{i}"), "p0", 20 + i)));
+    posts::insert_posts(&tx, &batch).unwrap();
+    posts::mark_deleted(&tx, "p3", 50).unwrap();
+    tx.commit().unwrap();
+    let conn = store.conn();
+    for roots_only in [false, true] {
+        let count = posts::count_after(conn, "c", i64::MIN, roots_only).unwrap();
+        assert_eq!(count, if roots_only { 8 } else { 12 });
+        for shown in 0..15 {
+            let more = posts::has_more_than(conn, "c", shown, roots_only).unwrap();
+            assert_eq!(
+                more,
+                count > shown,
+                "{shown} shown, roots only: {roots_only}"
+            );
+        }
+    }
+    assert!(!posts::has_more_than(conn, "empty", 0, false).unwrap());
+}

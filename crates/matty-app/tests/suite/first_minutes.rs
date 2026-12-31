@@ -737,6 +737,44 @@ fn dismissing_emoji_over_a_reply_footer_only_closes_the_picker(cx: &mut TestAppC
     assert!(cx.find("Expand").is_some());
 }
 
+/// A shortcut over the open emoji picker: the picker closes, what the
+/// shortcut opens has the keys, and the message box has them after.
+#[gpui_kit::test]
+fn a_shortcut_over_the_emoji_picker_closes_it(cx: &mut TestAppContext) {
+    let mut cx = open(cx);
+    for keys in [
+        "secondary-k",
+        "secondary-shift-k",
+        "secondary-/",
+        "secondary-shift-l",
+        "secondary-alt-f",
+        "shift-escape",
+    ] {
+        for tab in [false, true] {
+            click(&mut cx, "Emoji");
+            assert!(cx.find(":grinning:").is_some(), "{keys}: the picker opened");
+            if tab {
+                cx.press_and_settle("tab");
+            }
+            cx.press_and_settle(keys);
+            assert!(cx.find(":grinning:").is_none(), "{keys}: the picker closed");
+            cx.press_and_settle("escape");
+            assert!(cx.in_text_field(), "{keys}: back in the message box");
+        }
+    }
+    // The picker's own keys leave it open.
+    click(&mut cx, "Emoji");
+    cx.write_and_settle("grin");
+    cx.press_and_settle("secondary-a");
+    cx.press_and_settle("shift-left");
+    assert!(cx.find("Search emoji").is_some());
+
+    cx.press_and_settle("secondary-k");
+    cx.write_and_settle("random");
+    cx.press_and_settle("enter");
+    assert_eq!(cx.open_row(), "random", "the switcher had the keys");
+}
+
 fn right_click_at(cx: &mut VisualTestContext, at: Point<Pixels>) {
     cx.simulate_mouse_move(at, None, Modifiers::none());
     cx.simulate_mouse_down(at, MouseButton::Right, Modifiers::none());

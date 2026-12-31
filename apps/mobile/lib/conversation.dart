@@ -231,7 +231,10 @@ void _close(MattyCore core, ChannelRow channel, String rootId) {
   if (rootId.isEmpty) {
     core.channels.remove(channel.id);
     core.notLoaded.remove(channel.id);
-    rust.closeChannel(channelId: channel.id);
+    // Rust may run two calls made at once in either order.
+    rust.closeChannel(channelId: channel.id).then((_) {
+      if (core.watched.contains(channel.id)) rust.watchChannel(channelId: channel.id);
+    });
   } else {
     core.threads.remove(rootId);
     core.notLoaded.remove(rootId);
@@ -289,6 +292,9 @@ class _ConversationState extends State<Conversation> with ForAccount {
 
   /// How far up the screen that message is, from 0 to 1.
   double _anchor = .5;
+
+  /// How high the app was when this was last in sight.
+  double? _height;
 
   /// The first messages came when the screen was already there. They are laid
   /// out for one frame before they show, so none is seen to move.
@@ -479,9 +485,19 @@ class _ConversationState extends State<Conversation> with ForAccount {
       }
       _keepPlace();
     }
+    // Under another screen nothing is laid out.
+    if (ModalRoute.isCurrentOf(context) ?? true) {
+      final height = MediaQuery.heightOf(context);
+      final turned = _height != null && _height != height;
+      _height = height;
+      // What is new may fit now, with room left under it.
+      if (turned && _center != null) {
+        WidgetsBinding.instance.addPostFrameCallback((_) => _settle());
+      }
+    }
     if (_hasBookmarks == null || _center == null) {
-      final about = _isThread ? null : _core.about[widget.channel.id];
-      _hasBookmarks = about?.bookmarks.rows.isNotEmpty ?? false;
+      final about = _core.about[widget.channel.id];
+      _hasBookmarks = !_isThread && (about?.bookmarks.rows.isNotEmpty ?? false);
       _banner = about?.banner;
     }
     final posts = _posts ?? const <PostRow>[];

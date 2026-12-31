@@ -222,18 +222,37 @@ class const MainButton(
   final String label, {
   super.key,
   required final bool busy,
-  required final VoidCallback onPressed,
+  required final VoidCallback? onPressed,
 }) extends StatelessWidget {
   @override
   Widget build(BuildContext context) => FilledButton(
     onPressed: busy ? null : onPressed,
-    child: busy
-        ? SizedBox.square(
-            dimension: 20,
-            child: CircularProgressIndicator.adaptive(strokeWidth: 2, semanticsLabel: label),
-          )
-        : Text(label),
+    child: _BusyLabel(label, busy: busy),
   );
+}
+
+/// Another button among what is filled in.
+class const QuietButton(
+  final String label, {
+  super.key,
+  required final bool busy,
+  required final VoidCallback? onPressed,
+}) extends StatelessWidget {
+  @override
+  Widget build(BuildContext context) => OutlinedButton(
+    onPressed: busy ? null : onPressed,
+    child: _BusyLabel(label, busy: busy),
+  );
+}
+
+class const _BusyLabel(final String label, {required final bool busy}) extends StatelessWidget {
+  @override
+  Widget build(BuildContext context) => busy
+      ? SizedBox.square(
+          dimension: 20,
+          child: CircularProgressIndicator.adaptive(strokeWidth: 2, semanticsLabel: label),
+        )
+      : Text(label);
 }
 
 /// What the server shows only once, to copy it. The last of [values] is what

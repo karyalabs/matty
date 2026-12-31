@@ -5,6 +5,7 @@
 use std::borrow::Cow;
 use std::cell::RefCell;
 use std::cmp::Reverse;
+use std::collections::hash_map::Entry;
 use std::collections::{HashMap, HashSet};
 use std::path::{Path, PathBuf};
 use std::rc::Rc;
@@ -16,8 +17,8 @@ use web_time::Instant;
 use gpui_kit::{Image, SharedString};
 use matty_api::capabilities::CollapsedThreads;
 use matty_api::models::{
-    Channel, ChannelMember, ChannelStats, FileInfo, FlagConfig, Post as ServerPost, Preference,
-    ScheduledPost, User,
+    ActionPress, Channel, ChannelMember, ChannelStats, FileInfo, FlagConfig, Post as ServerPost,
+    Preference, ScheduledPost, User,
 };
 use matty_api::{AccessToken, ApiError, Client, ProbeError, ServerCapabilities, SignedIn};
 use matty_model::messages::{patched, permalink};
@@ -214,6 +215,11 @@ pub struct Live {
     /// Image files' thumbnails by file id, and those asked for.
     thumbnails: HashMap<String, Arc<Image>>,
     asked_thumbnails: HashSet<String>,
+    /// What the files of stored drafts are, by file id: a draft carries only
+    /// ids. `None` until the server says.
+    draft_files: HashMap<String, Option<FileInfo>>,
+    /// The server was not reached for them: asked again once it is.
+    ask_draft_files_again: bool,
     /// Image files asked for at the size a message's tile shows.
     asked_previews: HashSet<String>,
     /// Image files whose preview and file both failed to load.
@@ -552,6 +558,9 @@ pub struct Update {
     /// The open channel's "New messages" line, put above messages the user
     /// missed; its posts come with [`Self::channel`].
     pub new_line: Option<NewLine>,
+    /// Files of stored drafts whose name, size or picture came, for the
+    /// trays that show them; [`Live::draft_upload`] has them.
+    pub draft_files: Vec<String>,
     /// The open channel's new name, after someone renamed it.
     pub renamed: Option<SharedString>,
     /// The shown team's categories, to replace the sidebar's.
@@ -1290,6 +1299,8 @@ impl Live {
                 saved: Default::default(),
                 thumbnails: HashMap::new(),
                 asked_thumbnails: HashSet::new(),
+                draft_files: HashMap::new(),
+                ask_draft_files_again: false,
                 asked_previews: HashSet::new(),
                 missing_images: HashSet::new(),
                 originals: HashMap::new(),
@@ -1433,12 +1444,16 @@ impl Live {
     /// its file id, so a send or a later save finds it again.
     pub fn draft_upload(&self, file_id: &str) -> Upload {
         let mut uploaded = self.uploaded.borrow_mut();
-        let name = self
-            .view
-            .uploads
-            .iter()
-            .find(|(id, _)| uploaded.get(*id).is_some_and(|up| up == file_id))
-            .map(|(_, job)| job.name.clone())
+        let info = self.draft_files.get(file_id).and_then(Option::as_ref);
+        let name = info
+            .map(|info| info.name.clone())
+            .or_else(|| {
+                self.view
+                    .uploads
+                    .iter()
+                    .find(|(id, _)| uploaded.get(*id).is_some_and(|up| up == file_id))
+                    .map(|(_, job)| job.name.clone())
+            })
             .or_else(|| self.file_name(file_id))
             .unwrap_or_else(|| "Attachment".to_owned());
         let source = match self.thumbnails.get(file_id) {
@@ -1449,10 +1464,42 @@ impl Live {
         Upload {
             id: file_id.to_owned().into(),
             name: name.into(),
-            size: 0,
+            size: info.map_or(0, |info| u64::try_from(info.size).unwrap_or(0)),
             source,
             status: AttachmentStatus::Ready,
             queued: false,
+        }
+    }
+
+    /// Asks the server what those of a stored draft's files are that this
+    /// run has not asked about; [`Update::draft_files`] answers.
+    pub fn know_draft_files(&mut self, file_ids: impl IntoIterator<Item = String>) {
+        let mut unknown = Vec::new();
+        for file_id in file_ids {
+            if let Entry::Vacant(entry) = self.draft_files.entry(file_id.clone()) {
+                entry.insert(None);
+                unknown.push(file_id);
+            }
+        }
+        if !unknown.is_empty() {
+            self.send(Request::FileInfos { file_ids: unknown });
+        }
+    }
+
+    /// The server said what this file of a stored draft is.
+    pub fn knows_draft_file(&self, file_id: &str) -> bool {
+        matches!(self.draft_files.get(file_id), Some(Some(_)))
+    }
+
+    /// Asks again for the draft files the server could not be reached for.
+    fn ask_draft_files(&mut self) {
+        if !std::mem::take(&mut self.ask_draft_files_again) {
+            return;
+        }
+        let unknown = self.draft_files.iter().filter(|(_, info)| info.is_none());
+        let file_ids: Vec<_> = unknown.map(|(id, _)| id.clone()).collect();
+        if !file_ids.is_empty() {
+            self.send(Request::FileInfos { file_ids });
         }
     }
 
@@ -2828,8 +2875,11 @@ impl Live {
         self.send(Request::RunPostAction {
             post_id: choice.post_id.to_string(),
             action_id: choice.action_id.to_string(),
-            selected_option: choice.selected.as_ref().map(ToString::to_string),
-            cookie: choice.cookie.to_string(),
+            press: ActionPress {
+                selected_option: choice.selected.as_ref().map(ToString::to_string),
+                cookie: choice.cookie.to_string(),
+                query: None,
+            },
         });
         Update {
             channel: self.channel_update(),
@@ -4300,6 +4350,11 @@ impl Live {
             self.view.recent.clear();
             self.view.recent_threads.clear();
         }
+        // Sync refuses requests until it knows the account, which it does
+        // after the socket connects.
+        if let ChangeSet::Connection(Connection::Loaded | Connection::Resynced) = change {
+            self.ask_draft_files();
+        }
         self.forget_recent_threads(change);
         self.forget_recent(change);
         self.follow_open_name(&mut update);
@@ -4644,6 +4699,10 @@ impl Live {
                     return update;
                 }
                 self.thumbnails.insert(file_id.clone(), image);
+                // Without its name yet, the chip would lose one it has.
+                if self.knows_draft_file(file_id) {
+                    update.draft_files.push(file_id.clone());
+                }
                 self.missing_images.remove(file_id);
                 self.file_image_changed(file_id, &mut update);
             }
@@ -4908,6 +4967,25 @@ impl Live {
             }
             ChangeSet::Ephemeral(_) | ChangeSet::PostActionDone { .. } => {
                 self.apply_interactive(change, &mut update);
+            }
+            ChangeSet::FileInfos(files) => {
+                for file in files.iter() {
+                    // Another window's Matty may have asked for others.
+                    if let Some(info) = self.draft_files.get_mut(&file.id) {
+                        *info = Some(file.clone());
+                        update.draft_files.push(file.id.clone());
+                        // As large as a message's, for the lightbox.
+                        if attachments::is_image(&file.name)
+                            && self.asked_previews.insert(file.id.clone())
+                        {
+                            self.asked_thumbnails.insert(file.id.clone());
+                            self.load_image(&file.id, tile_size(&file.name));
+                        }
+                    }
+                }
+            }
+            ChangeSet::Failed(failure) if failure.action() == Some("load draft files") => {
+                self.ask_draft_files_again = true;
             }
             ChangeSet::Failed(CommandError::Offline { action }) => {
                 update.offline_refused = Some(action);
@@ -5643,6 +5721,7 @@ impl Live {
                     // another try.
                     if matches!(state, matty_api::ws::ConnectionState::Connected { .. }) {
                         self.retry_pictures();
+                        self.ask_draft_files();
                     }
                     self.socket = Some(state.clone());
                     update.connection = Some(self.connection());
@@ -6750,7 +6829,7 @@ pub(crate) mod tests {
         }
 
         /// The PNG `bytes` of a file.
-        pub(super) fn image(file_id: &str, size: ImageSize, bytes: &[u8]) -> ChangeSet {
+        pub(crate) fn image(file_id: &str, size: ImageSize, bytes: &[u8]) -> ChangeSet {
             ChangeSet::Image {
                 file_id: file_id.into(),
                 size,
@@ -10307,6 +10386,61 @@ pub(crate) mod tests {
         assert!(upload.is_ready());
         assert_eq!(live.file_ids(std::slice::from_ref(&upload.id)), ["f1"]);
         assert_eq!(live.take_files(&[upload.id]).0, ["f1"]);
+    }
+
+    /// A stored draft has only its files' ids, so the server is asked what
+    /// they are, again after a time offline.
+    #[test]
+    fn a_stored_drafts_file_gets_its_name_size_and_picture() {
+        let mut live = live();
+        let asked = |live: &Live| {
+            let mut sent = live.sent.borrow_mut();
+            sent.drain(..)
+                .filter_map(|command| match command {
+                    Command::Request(Request::FileInfos { file_ids }) => Some(file_ids),
+                    _ => None,
+                })
+                .collect::<Vec<_>>()
+        };
+        live.know_draft_files(["f1".to_owned()]);
+        live.know_draft_files(["f1".to_owned()]);
+        assert_eq!(asked(&live), [["f1"]]);
+        let unknown = live.draft_upload("f1");
+        assert!(!unknown.meta().contains("0 B"), "{}", unknown.meta());
+
+        // As at a launch: refused before the socket and before the account.
+        for answered in [
+            change::connected(),
+            ChangeSet::Connection(Connection::Loaded),
+        ] {
+            live.apply(&ChangeSet::Failed(CommandError::Offline {
+                action: "load draft files",
+            }));
+            live.apply(&answered);
+            assert_eq!(asked(&live), [["f1"]]);
+        }
+        // Its picture first: a chip that has a name keeps it.
+        let update = live.apply(&change::image("f1", ImageSize::Thumbnail, b"\x89PNG...."));
+        assert!(update.draft_files.is_empty());
+
+        let info = FileInfo {
+            id: "f1".into(),
+            name: "sunset.png".into(),
+            size: 2048,
+            ..FileInfo::default()
+        };
+        let update = live.apply(&ChangeSet::FileInfos(vec![info].into()));
+        assert_eq!(update.draft_files, ["f1"]);
+        let upload = live.draft_upload("f1");
+        assert_eq!((upload.name.as_ref(), upload.size), ("sunset.png", 2048));
+        assert!(live.asked_previews.contains("f1"));
+
+        let update = live.apply(&change::image("f1", ImageSize::Preview, b"\x89PNG...."));
+        assert_eq!(update.draft_files, ["f1"]);
+        let upload = live.draft_upload("f1");
+        assert!(matches!(upload.source, UploadSource::Image(_)));
+        live.apply(&change::connected());
+        assert!(asked(&live).is_empty());
     }
 
     /// Sync answers a composer's save a moment later, when the user may have

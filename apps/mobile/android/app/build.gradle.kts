@@ -76,6 +76,17 @@ val verifier =
             ?: error("$name is not in Cargo.lock")
     }
 
+// `scripts/mobile libraries` writes what a release holds to gradle.lockfile, for
+// the daily look for security flaws (docs/CI.md). A build neither reads nor
+// checks it. Flutter's own part goes with its version, and the last one with
+// Cargo.lock.
+if (gradle.startParameter.isWriteDependencyLocks) {
+    dependencyLocking { ignoredDependencies.addAll("io.flutter:*", "org.rustls:*") }
+    configurations.matching { it.name == "releaseRuntimeClasspath" }.configureEach {
+        resolutionStrategy.activateDependencyLocking()
+    }
+}
+
 dependencies {
     implementation("com.google.firebase:firebase-messaging:26.0.3")
     implementation("org.rustls:rustls-platform-verifier:${verifier.get()}")

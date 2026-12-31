@@ -4,8 +4,10 @@ import 'dart:async';
 
 import 'package:flutter_test/flutter_test.dart';
 import 'package:flutter/foundation.dart';
+import 'package:flutter/services.dart';
 import 'package:material_ui/material_ui.dart';
 import 'package:matty/conversation.dart';
+import 'package:matty/guard.dart';
 import 'package:matty/sign_in.dart';
 
 import 'support.dart';
@@ -72,6 +74,73 @@ void main() {
     unawaited(core.endSessions());
     await waitFor(tester, () => !core.accounts.isEnding);
     expect(server.signOuts, isPositive);
+    await stop(tester);
+    debugDefaultTargetPlatformOverride = null;
+  });
+
+  testWidgets('nothing is read behind the lock', (tester) async {
+    debugDefaultTargetPlatformOverride = .iOS;
+    var answer = 'open';
+    const lock = MethodChannel('matty/guard');
+    final messenger = tester.binding.defaultBinaryMessenger;
+    messenger.setMockMethodCallHandler(
+      lock,
+      (call) async => call.method == 'unlock' ? answer : null,
+    );
+    addTearDown(() => messenger.setMockMethodCallHandler(lock, (_) async => null));
+    addTearDown(() => Guard.now = DateTime.now);
+    final phone = Phone(tester);
+    await begin(tester);
+    server
+      ..license = 'enterprise'
+      ..config['MobileEnableBiometrics'] = 'true';
+    await enter(tester);
+    final here = {'account': core.accounts.open!, 'channel': 'design', 'root': ''};
+    await tester.tap(find.text('Design'));
+    await waitFor(tester, () => find.byType(Conversation).evaluate().isNotEmpty);
+    await waitFor(tester, () => server.read.contains('design'));
+    expect(phone.asked('showing'), here);
+
+    // Away for so long that the server wants the phone unlocked again.
+    void to(List<AppLifecycleState> states) =>
+        states.forEach(tester.binding.handleAppLifecycleStateChanged);
+    Future<void> wait() async {
+      await tester.runAsync(() => Future<void>.delayed(const Duration(milliseconds: 300)));
+      await tester.pumpAndSettle();
+    }
+
+    to([.inactive, .hidden, .paused]);
+    server.read.clear();
+    server.say('bea', 'design', 'Are you there?');
+    await wait();
+    Guard.now = () => DateTime.now().add(const Duration(minutes: 6));
+    answer = 'canceled';
+    to([.hidden, .inactive, .resumed]);
+    await wait();
+    expect(core.guard.shut, Shut.locked);
+    server.say('bea', 'design', 'Hello?');
+    await wait();
+    expect(server.read, isEmpty);
+    expect(phone.asked('showing'), isEmpty, reason: 'a message there makes a sound');
+
+    // Nor what a notification or a link leads to, which opens after the lock.
+    await phone.tap({...here, 'channel': 'hiring', 'post': 'note60'});
+    for (var times = 0; times < 5; times++) {
+      await wait();
+    }
+    expect(server.read, isEmpty);
+
+    answer = 'open';
+    await tester.tap(find.text('Unlock'));
+    await waitFor(tester, () => server.read.contains('hiring'));
+    await waitFor(tester, () => find.byType(Conversation).evaluate().isNotEmpty);
+    expect(phone.asked('showing'), {...here, 'channel': 'hiring'});
+    await tester.pageBack();
+    await tester.pumpAndSettle();
+    await tester.tap(find.text('Design'));
+    await waitFor(tester, () => server.read.contains('design'));
+    await waitFor(tester, () => find.byType(Conversation).evaluate().isNotEmpty);
+    expect(phone.asked('showing'), here);
     await stop(tester);
     debugDefaultTargetPlatformOverride = null;
   });

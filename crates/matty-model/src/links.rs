@@ -5,6 +5,7 @@
 
 use crate::deeplink::{DeepLink, page_url};
 use matty_api::models::Channel;
+use std::collections::HashMap;
 
 /// Where a clicked link goes.
 #[derive(Clone, Debug, PartialEq, Eq)]
@@ -81,6 +82,39 @@ pub fn route(url: &str, server: Option<&str>, teams: &[&str]) -> LinkTarget {
 pub fn opens_directly(url: &str) -> bool {
     url::Url::parse(url)
         .is_ok_and(|url| matches!(url.scheme(), "http" | "https" | "mailto" | "tel"))
+}
+
+/// The longest a button in a message's text adds to its integration's address,
+/// as in Mattermost's own apps.
+const LONGEST_QUERY: usize = 2048;
+
+/// A button in a message's text (Mattermost 11.10), which is a link such as
+/// `mmaction://approve?ticket=7`: the action's id, and what goes to its
+/// integration. None when it is another link or the server would refuse it.
+pub fn text_button(url: &str) -> Option<(String, HashMap<String, String>)> {
+    let rest = url.strip_prefix("mmaction://")?;
+    // Not the address's host: capitals matter.
+    let id = rest.split(['/', '?', '#']).next()?;
+    let known = |c: char| c.is_ascii_alphanumeric() || matches!(c, '_' | '-');
+    if id.is_empty() || !id.chars().all(known) {
+        return None;
+    }
+    let url = url::Url::parse(url).ok()?;
+    if url.query().is_some_and(|query| query.len() > LONGEST_QUERY) {
+        return None;
+    }
+    Some((id.to_owned(), url.query_pairs().into_owned().collect()))
+}
+
+/// Where an integration sends the user after a press: `to` is a web page, or a
+/// path on `server`.
+pub fn sent_to(to: &str, server: &str) -> Option<String> {
+    if to.starts_with('/') {
+        let here = !to.starts_with("//") && !to.starts_with("/\\");
+        return here.then(|| format!("{}{to}", server.trim_end_matches('/')));
+    }
+    let web = url::Url::parse(to).is_ok_and(|url| matches!(url.scheme(), "http" | "https"));
+    web.then(|| to.to_owned())
 }
 
 /// `matty://user/ana` and the rest of `matty-markdown`'s entity links.
@@ -733,6 +767,57 @@ mod tests {
         ] {
             let channel = channel(kind, team, delete_at);
             assert_eq!(opening(&channel, member, shown), expected, "{channel:?}");
+        }
+    }
+
+    #[test]
+    fn a_button_in_text_has_an_id_and_a_query() {
+        let button = |url: &str| {
+            text_button(url).map(|(id, query)| {
+                let mut query: Vec<_> = query.into_iter().collect();
+                query.sort();
+                (id, query)
+            })
+        };
+        let pair = |key: &str, value: &str| (key.to_owned(), value.to_owned());
+        assert_eq!(
+            button("mmaction://Approve_it?ticket=ISS-1&by=a%20b+c&ticket=ISS-2"),
+            Some((
+                "Approve_it".to_owned(),
+                vec![pair("by", "a b c"), pair("ticket", "ISS-2")]
+            ))
+        );
+        assert_eq!(button("mmaction://go"), Some(("go".to_owned(), Vec::new())));
+        for bad in [
+            "mmaction://",
+            "mmaction:go",
+            "mmaction://a.b",
+            "mmaction://a:1@b",
+            "https://go",
+            &format!("mmaction://go?a={}", "b".repeat(2048)),
+        ] {
+            assert_eq!(button(bad), None, "{bad}");
+        }
+    }
+
+    #[test]
+    fn an_integration_sends_to_the_web_or_to_a_path_here() {
+        let to = |to| sent_to(to, "https://chat.example.com/mm");
+        let here = Some("https://chat.example.com/mm/team/channels/x".to_owned());
+        assert_eq!(to("/team/channels/x"), here);
+        assert_eq!(
+            to("https://ci.example"),
+            Some("https://ci.example".to_owned())
+        );
+        for bad in [
+            "",
+            "//evil.example",
+            "/\\evil.example",
+            "javascript:x",
+            "tel:1",
+            "x/y",
+        ] {
+            assert_eq!(to(bad), None, "{bad}");
         }
     }
 }

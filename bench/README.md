@@ -53,6 +53,7 @@ and leave the machine alone for the ~12 minutes it drives the screen.
 To measure a build of your own (a branch, a trial), build it with
 `--features bench-session-file`:
 
+    python3 scripts/prepare-gpui.py
     cargo build --release -p matty --features bench-session-file
 
 and run `bench/run.py setup --apps matty --app matty=<your app>` once for the
@@ -221,3 +222,30 @@ official app is not installed there.
 Xvfb :99 -screen 0 1600x1000x24 & export DISPLAY=:99
 bench/.venv/bin/python bench/run.py --app matty=target/release/matty
 ```
+
+## The engine on a large cache
+
+The run above needs a server, two apps and a screen. `cargo bench -p
+matty-sync --bench large` needs none of them: it makes the cache of someone
+who has used Matty for months (480,000 posts in 2,300 channels, 20,000
+people, a 3,000-reply thread, about 235 MB) and times the sync engine on it,
+from the command the app sends to the change it draws: launch, switching
+channel, scrolling up, a message or a reaction arriving, a long thread,
+search, and the once-a-minute pass that keeps the cache under its size
+limit. It is the half of a slow moment that no window is needed to see, and
+it runs in two minutes on any machine. Like the rest of this folder it is
+not a CI job.
+
+```sh
+cargo bench -p matty-sync --bench large -- --json after.json
+cargo bench -p matty-sync --bench large -- --only search     # some steps
+cargo bench -p matty-sync --bench large -- --posts 48000     # a tenth
+```
+
+The cache is made once (7 s) and kept in the temporary folder, or where
+`--base FILE` says; each run works on a copy, so every run and every commit
+measures the same bytes. To compare two commits, run it on both with the
+same `--base` and compare the medians; run each three times, since a
+laptop's medians move by a tenth between runs. The engine has no server
+here, so the steps are the offline ones: online, an older page or a thread
+also waits for the network, which this does not measure.

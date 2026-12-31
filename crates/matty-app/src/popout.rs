@@ -349,12 +349,31 @@ pub(crate) fn refresh_draft(key: &DraftKey, cx: &mut App) {
     }
 }
 
-/// Whether a pop-out's composer holds `key`'s draft with something in it.
-pub(crate) fn shows_draft(key: &DraftKey, cx: &App) -> bool {
+/// Gives a stored draft's file its name, size and picture in every pop-out.
+pub(crate) fn fill_draft_file(file: &crate::attachments::Upload, cx: &mut App) {
+    for (handle, ..) in open_windows(cx) {
+        handle
+            .update(cx, |pop_out, _, cx| match &pop_out.content {
+                Content::Channel(view) => {
+                    view.update(cx, |view, cx| view.fill_draft_file(file, cx))
+                }
+                Content::Thread(pane) => pane.update(cx, |pane, cx| pane.fill_draft_file(file, cx)),
+            })
+            .ok();
+    }
+}
+
+/// Whether a pop-out's composer holds `key`'s draft with something in it
+/// that `test` is true of.
+pub(crate) fn holds_draft(
+    key: &DraftKey,
+    test: &dyn Fn(&str, &[crate::attachments::Upload]) -> bool,
+    cx: &App,
+) -> bool {
     open_windows(cx).iter().any(|(handle, ..)| {
         handle.read(cx).is_ok_and(|pop_out| match &pop_out.content {
-            Content::Channel(view) => view.read(cx).shows_draft(key, cx),
-            Content::Thread(pane) => pane.read(cx).shows_draft(key, cx),
+            Content::Channel(view) => view.read(cx).holds_draft(key, test, cx),
+            Content::Thread(pane) => pane.read(cx).holds_draft(key, test, cx),
         })
     })
 }

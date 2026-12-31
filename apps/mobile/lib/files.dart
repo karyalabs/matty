@@ -1,5 +1,6 @@
 import 'dart:convert';
 import 'dart:io';
+import 'dart:math' show max, min;
 
 import 'package:file_selector/file_selector.dart' hide openFile;
 import 'package:file_selector/file_selector.dart' as selector show openFile;
@@ -1027,8 +1028,17 @@ class const AttachedImages(final List<ImageTile> images, {super.key, final Strin
 
 /// An image, in a box of its final shape from the start so nothing moves when
 /// it loads.
-class const AttachedImage(final ImageTile image, {super.key, required final VoidCallback onTap})
-    extends StatelessWidget {
+class const AttachedImage(
+  final ImageTile image, {
+  super.key,
+  required final VoidCallback onTap,
+
+  /// The most room it takes.
+  final Size most = const Size(320, 240),
+
+  /// It is of a person.
+  final bool round = false,
+}) extends StatelessWidget {
   @override
   Widget build(BuildContext context) {
     final known = image.width > 0 && image.height > 0;
@@ -1037,12 +1047,18 @@ class const AttachedImage(final ImageTile image, {super.key, required final Void
       child: ConstrainedBox(
         // Small ones keep their own size; stretched, they blur.
         constraints: BoxConstraints(
-          maxWidth: known ? image.width.clamp(44, 320).toDouble() : 320,
-          maxHeight: known ? image.height.clamp(44, 240).toDouble() : 240,
+          maxWidth: known ? min(max(44, image.width.toDouble()), most.width) : most.width,
+          maxHeight: known ? min(max(44, image.height.toDouble()), most.height) : most.height,
         ),
         child: AspectRatio(
-          aspectRatio: known ? (image.width / image.height).clamp(.5, 4) : 4 / 3,
-          child: _ImageTile(image, onTap: onTap),
+          aspectRatio: round
+              ? 1
+              : known
+              ? (image.width / image.height).clamp(.5, 4)
+              : 4 / 3,
+          child: round
+              ? ClipOval(child: _ImageTile(image, onTap: onTap))
+              : _ImageTile(image, onTap: onTap),
         ),
       ),
     );

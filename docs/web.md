@@ -44,6 +44,7 @@ and `http://localhost:8080`, which `scripts/web serve` uses.
 
 ```sh
 scripts/web setup        # once: nightly toolchain, wasm-bindgen CLI, and on macOS Homebrew llvm + binaryen
+scripts/web check        # type-check only; pull request CI does not do this
 scripts/web serve        # release build, then http://127.0.0.1:8080/matty/app/
 scripts/web serve --dev  # faster build, ~200 MB of WebAssembly
 ```
@@ -54,6 +55,11 @@ everything by relative path, so it works under any folder. Locally it opens the 
 card. Open `http://127.0.0.1:8080/matty/app/?preview=1` for the design fixtures
 (`MATTY_PREVIEW=1` on the desktop). `?backend=webgl` skips WebGPU, which
 headless browsers need for screenshots.
+
+On Linux, install binaryen (`wasm-opt`) before a release build. Without it the
+WebAssembly is over Cloudflare's 25 MiB limit and `scripts/web serve` stops
+with "too big". Version 123 was enough when this was written (CI uses 132).
+`serve --dev` doesn't need it.
 
 Why nightly: GPUI's web platform runs work on Web Workers that share the
 app's WebAssembly memory, which needs a standard library rebuilt with

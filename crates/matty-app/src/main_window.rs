@@ -968,19 +968,14 @@ impl MainWindow {
         .detach();
         #[cfg(target_family = "wasm")]
         {
-            // Files dropped or pasted in the browser go to the reply box
-            // when it has the caret, else to the channel's.
             let incoming = crate::web_files::incoming();
             cx.spawn_in(window, async move |this, cx| {
-                while let Ok(files) = incoming.recv().await {
+                while let Ok(crate::web_files::Incoming { files, pasted }) = incoming.recv().await {
                     let added = this.update_in(cx, |this, window, cx| {
-                        if this.right_pane.read(cx).reply_focused(window, cx) {
-                            this.right_pane
-                                .update(cx, |pane, cx| pane.add_sources(files, cx));
+                        if pasted {
+                            this.take_pasted_files(files, window, cx);
                         } else {
-                            this.channel.update(cx, |channel, cx| {
-                                channel.add_sources(files, cx);
-                            });
+                            this.take_dropped_files(files, window, cx);
                         }
                     });
                     if added.is_err() {
@@ -3551,6 +3546,9 @@ impl MainWindow {
         if let ChangeSet::Wrote { channel_id } = change {
             self.answer_direct(channel_id);
         }
+        if let ChangeSet::SentElsewhere(post) = change {
+            self.draft_sent(post, window, cx);
+        }
         if let ChangeSet::Sent {
             pending_post_id, ..
         } = change
@@ -4360,6 +4358,7 @@ impl MainWindow {
                 self.expired_behind_card = true;
             }
         }
+        self.fill_draft_files(&update.draft_files, cx);
         if let Some((key, draft)) = update.draft {
             self.draft_arrived(key, draft, window, cx);
         }
