@@ -876,6 +876,67 @@ fn main() -> Result<(), Error> {
     let dir = tempfile::tempdir()?;
     let work = dir.path().join("account.sqlite");
     std::fs::copy(&base, &work)?;
+    // A cache from an older Matty gets its search index a minute after
+    // the engine starts. Here it is built first, and timed.
+    {
+        // On a copy of its own, so the run below starts from the same
+        // posts with the index as without.
+        let scratch = dir.path().join("index.sqlite");
+        std::fs::copy(&base, &scratch)?;
+        let store = Store::open(&scratch)?;
+        let size = |conn: &rusqlite::Connection| {
+            conn.query_row(
+                "SELECT page_count * page_size FROM pragma_page_count, pragma_page_size",
+                [],
+                |row| row.get::<_, i64>(0),
+            )
+        };
+        // What the index adds to storing posts, a page of 60 at a time
+        // as a channel fetch does.
+        let mut rng = Rng(7);
+        let mut stored = 0;
+        let mut store_pages = |store: &mut Store| -> Result<f64, Error> {
+            let started = Instant::now();
+            for _ in 0..100 {
+                let page: Vec<Post> = (0..60)
+                    .map(|_| {
+                        stored += 1;
+                        Post {
+                            id: format!("fresh{stored:07}"),
+                            channel_id: channel_id(7),
+                            user_id: user_id(stored % 50),
+                            create_at: EPOCH + stored as i64,
+                            update_at: EPOCH,
+                            message: message(&mut rng, stored),
+                            ..Post::default()
+                        }
+                    })
+                    .collect();
+                let tx = store.write()?;
+                posts::insert_posts(&tx, &page)?;
+                tx.commit()?;
+            }
+            Ok(started.elapsed().as_secs_f64() * 1e3 / 100.0)
+        };
+        let mut store = store;
+        let without = store_pages(&mut store)?;
+        let before = size(store.conn())?;
+        let started = Instant::now();
+        matty_store::search_index::build(store.conn())?;
+        let took = started.elapsed();
+        let after = size(store.conn())?;
+        eprintln!(
+            "search index: built in {:.0} ms, {:.1} MB on top of {:.1} MB",
+            took.as_secs_f64() * 1e3,
+            (after - before) as f64 / 1e6,
+            before as f64 / 1e6
+        );
+        let with = store_pages(&mut store)?;
+        eprintln!(
+            "storing a page of 60 posts: {without:.2} ms without the index, {with:.2} ms with it"
+        );
+        matty_store::search_index::build(Store::open(&work)?.conn())?;
+    }
     run(&work, &sizes, &mut report)?;
     report.print();
     if let Some(json) = json {

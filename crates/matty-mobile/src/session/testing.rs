@@ -3,7 +3,7 @@
 use matty_api::models::Post;
 use matty_sync::ChangeSet;
 
-use super::{Mentioned, Session, lock};
+use super::{Mentioned, NameFormat, Names, Session, lock};
 use crate::api::rows::CoreEvent;
 
 impl Session {
@@ -74,4 +74,21 @@ impl Session {
         let texts = drawn.get(&post.id);
         texts.is_some_and(|texts| texts.iter().any(|drawn| drawn.text == post.message))
     }
+}
+
+/// The account's settings are known before the server's, and for as long as
+/// there is no connection: names read as they did the last time.
+#[test]
+fn names_wait_for_what_the_server_wants() {
+    let folder = tempfile::tempdir().unwrap();
+    let kept = folder.path().join("names");
+    std::fs::write(&kept, serde_json::to_vec(&NameFormat::Username).unwrap()).unwrap();
+    let mut names = Names::kept_at(Some(kept));
+    names.account = Some(None);
+    assert!(!names.settle());
+    assert_eq!(names.format, NameFormat::Username);
+    names.server = Some(NameFormat::FullName);
+    names.told = true;
+    assert!(names.settle());
+    assert_eq!(names.format, NameFormat::FullName);
 }

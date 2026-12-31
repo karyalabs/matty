@@ -4290,6 +4290,9 @@ impl MainWindow {
                 cx,
             );
         }
+        if let Some(url) = update.goto.take() {
+            self.open_link(url, window, cx);
+        }
         if let Some(id) = update.ready {
             self.finish_like(&id);
             if !self.open_picked_person(&id, window, cx) {

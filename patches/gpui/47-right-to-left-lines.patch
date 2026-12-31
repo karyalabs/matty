@@ -1,0 +1,254 @@
+diff --git a/crates/gpui/src/text_system/line_layout.rs b/crates/gpui/src/text_system/line_layout.rs
+index b0f4299801dbefea2d51bb89bc2ccab7abb3d475..4fd2da0071df15599ba252e3bd5f52d59158c8de 100644
+--- a/crates/gpui/src/text_system/line_layout.rs
++++ b/crates/gpui/src/text_system/line_layout.rs
+@@ -537,11 +537,14 @@ fn is_right_to_left(c: char) -> bool {
+     )
+ }
+ 
+-/// Which way `text` reads by its first letter, as in the Unicode
+-/// bidirectional algorithm.
+-fn starts_right_to_left(text: &str) -> Option<bool> {
+-    let mut letters = text.chars().filter(|c| c.is_alphabetic());
+-    letters.next().map(is_right_to_left)
++/// Which way `text` reads by its first letter or direction mark, as in the
++/// Unicode bidirectional algorithm.
++pub fn starts_right_to_left(text: &str) -> Option<bool> {
++    text.chars().find_map(|c| match c {
++        '\u{200e}' => Some(false),
++        '\u{200f}' => Some(true),
++        _ => c.is_alphabetic().then(|| is_right_to_left(c)),
++    })
+ }
+ 
+ fn clip_font_runs(font_runs: &[FontRun], range: Range<usize>) -> Vec<FontRun> {
+diff --git a/crates/gpui_platform_apple/src/text_system.rs b/crates/gpui_platform_apple/src/text_system.rs
+index 6df45cc683d89481f734672d183a0e5af274531a..287bc0be9f3263c12133a3f8e4ecad341c77afdc 100644
+--- a/crates/gpui_platform_apple/src/text_system.rs
++++ b/crates/gpui_platform_apple/src/text_system.rs
+@@ -35,7 +35,7 @@ use gpui::{
+     Bounds, DevicePixels, Font, FontFallbacks, FontFeatures, FontId, FontMetrics, FontRun,
+     FontStyle, FontWeight, GlyphId, LineLayout, Pixels, PlatformTextSystem, RenderGlyphParams,
+     Result, SUBPIXEL_VARIANTS_X, ShapedGlyph, ShapedGlyphs, ShapedRun, SharedString, Size,
+-    TextRenderingMode, point, px, size, swap_rgba_pa_to_bgra,
++    TextRenderingMode, point, px, size, starts_right_to_left, swap_rgba_pa_to_bgra,
+ };
+ use gpui_util::collections::{FxHashMap, FxHashSet};
+ use objc2_core_text::{CTParagraphStyle, CTParagraphStyleSetting, CTParagraphStyleSpecifier};
+@@ -707,6 +707,15 @@ impl AppleTextSystemState {
+                 });
+             }
+         }
++        // Core Text hangs the spaces that end a right-to-left line off its left,
++        // before zero, and counts them in its width all the same.
++        if starts_right_to_left(text) == Some(true) {
++            let glyphs = runs.iter().flat_map(|run| &run.glyphs);
++            let left = glyphs.fold(px(0.), |left, glyph| left.min(glyph.position.x));
++            for run in &mut runs {
++                run.glyphs.translate(0, -left);
++            }
++        }
+         let typographic_bounds = line.get_typographic_bounds();
+         LineLayout {
+             runs,
+@@ -973,6 +982,54 @@ mod tests {
+         }
+     }
+ 
++    #[test]
++    fn test_right_to_left_lines_keep_their_punctuation() {
++        let fonts = AppleTextSystem::new();
++        let font_id = fonts.font_id(&font(".SystemUIFont")).unwrap();
++        // Each with the characters from the left to the right.
++        for (text, expected) in [
++            ("\u{5d0}\u{5d1}: ", [3, 2, 1, 0]),
++            (" \u{5d0}\u{5d1}.", [3, 2, 1, 0]),
++            ("\u{5d0}, a", [3, 2, 1, 0]),
++            ("a: \u{5d0}", [0, 1, 2, 3]),
++        ] {
++            let starts = text.char_indices().map(|(ix, _)| ix).collect::<Vec<_>>();
++            for split in [text.len(), starts[1], starts[2]] {
++                let run = |len| FontRun { font_id, len };
++                let mut runs = vec![run(split), run(text.len() - split)];
++                runs.retain(|run| run.len > 0);
++                let layout = fonts.layout_line(text, px(16.), &runs);
++                let glyphs = layout.runs.iter().flat_map(|run| &run.glyphs);
++                let glyphs = glyphs.collect::<Vec<_>>();
++                let order = glyphs
++                    .iter()
++                    .map(|glyph| starts.binary_search(&glyph.index).unwrap());
++                assert_eq!(
++                    order.collect::<Vec<_>>(),
++                    expected,
++                    "{text:?} at {split}: {layout:?}"
++                );
++                let xs = glyphs.iter().map(|glyph| f32::from(glyph.position.x));
++                let xs = xs.chain([f32::from(layout.width)]).collect::<Vec<_>>();
++                assert!(xs[0].abs() < 0.5, "{text:?} at {split}: {xs:?}");
++                assert!(
++                    xs.windows(2).all(|x| x[1] - x[0] > 1.),
++                    "{text:?} at {split}: {xs:?}"
++                );
++                // As wide as its letters are one by one.
++                let alone = text.chars().map(|c| {
++                    let c = c.to_string();
++                    f32::from(fonts.layout_line(&c, px(16.), &[run(c.len())]).width)
++                });
++                let alone = alone.sum::<f32>();
++                assert!(
++                    (xs[xs.len() - 1] - alone).abs() < 1.5,
++                    "{text:?}: {xs:?}, {alone}"
++                );
++            }
++        }
++    }
++
+     #[test]
+     fn test_tab_paragraph_styles_are_cached_by_font_and_size() {
+         let fonts = AppleTextSystem::new();
+diff --git a/crates/gpui_platform_windows/src/direct_write.rs b/crates/gpui_platform_windows/src/direct_write.rs
+index 9c55262ce920a58b6c395b9528460abd9e7a2073..a9364bd8c4e382cb57321bbf59c43f0a83814f0a 100644
+--- a/crates/gpui_platform_windows/src/direct_write.rs
++++ b/crates/gpui_platform_windows/src/direct_write.rs
+@@ -569,6 +569,8 @@ impl DirectWriteState {
+                 ..Default::default()
+             });
+         }
++        // By its first letter, as Core Text and Cosmic Text do by themselves.
++        let right_to_left = starts_right_to_left(text) == Some(true);
+         unsafe {
+             self.layout_line_scratch.clear();
+             self.layout_line_scratch.extend(text.encode_utf16());
+@@ -598,11 +600,17 @@ impl DirectWriteState {
+                 if let Some(tab_interval) = tab_interval {
+                     format.SetIncrementalTabStop(tab_interval.as_f32())?;
+                 }
++                if right_to_left {
++                    format.SetReadingDirection(DWRITE_READING_DIRECTION_RIGHT_TO_LEFT)?;
++                    format.SetWordWrapping(DWRITE_WORD_WRAPPING_NO_WRAP)?;
++                }
+ 
+                 let layout = components.factory.CreateTextLayout(
+                     text_wide,
+                     &format,
+-                    f32::INFINITY,
++                    // Such a line starts at the right edge, which has to be
++                    // somewhere. It goes on past the left one.
++                    if right_to_left { 0.0 } else { f32::INFINITY },
+                     f32::INFINITY,
+                 )?;
+                 let current_text = &text[utf8_offset..(utf8_offset + first_run.len)];
+@@ -663,7 +671,11 @@ impl DirectWriteState {
+                 runs: Vec::new(),
+                 runs_in_visual_order: true,
+                 layout: &text_layout,
+-                width: 0.0,
++                width: if right_to_left {
++                    f32::NEG_INFINITY
++                } else {
++                    0.0
++                },
+             };
+             text_layout.Draw(
+                 Some((&raw mut renderer_context).cast::<c_void>().cast_const()),
+@@ -671,8 +683,17 @@ impl DirectWriteState {
+                 0.0,
+                 0.0,
+             )?;
+-            let width = px(renderer_context.width);
+-            let runs = renderer_context.finish_runs();
++            let mut width = px(renderer_context.width);
++            let lefts = &renderer_context.text_system.run_order_scratch;
++            let left = lefts.iter().map(|(left, _)| *left).reduce(f32::min);
++            let mut runs = renderer_context.finish_runs();
++            if right_to_left {
++                let left = px(left.unwrap_or_default());
++                for run in &mut runs {
++                    run.glyphs.translate(0, -left);
++                }
++                width = (width - left).max(px(0.));
++            }
+ 
+             Ok(LineLayout {
+                 font_size,
+@@ -1922,7 +1943,8 @@ mod tests {
+     use crate::direct_write::{StringIndexConverter, glyph_utf16_start_indices};
+     use anyhow::Result;
+     use gpui::{
+-        Font, FontRun, FontWeight, PlatformTextSystem, TextRun, TextSystem, WindowTextSystem, px,
++        Font, FontRun, FontWeight, PlatformTextSystem, TextRun, TextSystem, WindowTextSystem, font,
++        px,
+     };
+     use std::sync::Arc;
+     use windows::Win32::Graphics::DirectWrite::{DWRITE_FONT_STRETCH_NORMAL, DWRITE_TEXT_METRICS};
+@@ -2383,6 +2405,55 @@ mod tests {
+         Ok(())
+     }
+ 
++    #[test]
++    fn right_to_left_lines_keep_their_punctuation() -> Result<()> {
++        let fonts = DirectWriteTextSystem::new()?;
++        let font_id = fonts.font_id(&font("Segoe UI"))?;
++        // Each with the characters from the left to the right.
++        for (text, expected) in [
++            ("\u{5d0}\u{5d1}: ", [3, 2, 1, 0]),
++            (" \u{5d0}\u{5d1}.", [3, 2, 1, 0]),
++            ("\u{5d0}, a", [3, 2, 1, 0]),
++            ("a: \u{5d0}", [0, 1, 2, 3]),
++        ] {
++            let starts = text.char_indices().map(|(ix, _)| ix).collect::<Vec<_>>();
++            for split in [text.len(), starts[1], starts[2]] {
++                let run = |len| FontRun { font_id, len };
++                let mut runs = vec![run(split), run(text.len() - split)];
++                runs.retain(|run| run.len > 0);
++                let layout = fonts.layout_line(text, px(16.), &runs);
++                let glyphs = layout.runs.iter().flat_map(|run| &run.glyphs);
++                let glyphs = glyphs.collect::<Vec<_>>();
++                let order = glyphs
++                    .iter()
++                    .map(|glyph| starts.binary_search(&glyph.index).unwrap());
++                assert_eq!(
++                    order.collect::<Vec<_>>(),
++                    expected,
++                    "{text:?} at {split}: {layout:?}"
++                );
++                let xs = glyphs.iter().map(|glyph| f32::from(glyph.position.x));
++                let xs = xs.chain([f32::from(layout.width)]).collect::<Vec<_>>();
++                assert!(xs[0].abs() < 0.5, "{text:?} at {split}: {xs:?}");
++                assert!(
++                    xs.windows(2).all(|x| x[1] - x[0] > 1.),
++                    "{text:?} at {split}: {xs:?}"
++                );
++                // As wide as its letters are one by one.
++                let alone = text.chars().map(|c| {
++                    let c = c.to_string();
++                    f32::from(fonts.layout_line(&c, px(16.), &[run(c.len())]).width)
++                });
++                let alone = alone.sum::<f32>();
++                assert!(
++                    (xs[xs.len() - 1] - alone).abs() < 1.5,
++                    "{text:?}: {xs:?}, {alone}"
++                );
++            }
++        }
++        Ok(())
++    }
++
+     #[test]
+     fn rtl_runs_are_laid_out_in_visual_order() -> Result<()> {
+         let platform_text_system = DirectWriteTextSystem::new()?;
+@@ -2395,12 +2466,12 @@ mod tests {
+             .layout_line("    ", font_size, &[FontRun { font_id, len: 4 }])
+             .width;
+         // Each case lists the logical character positions in left-to-right visual
+-        // order. Lines have a left-to-right base direction.
++        // order. Lines go the way of their first letter.
+         for (text, visual_char_order) in [
+             ("abc", vec![0, 1, 2]),
+             ("שלום", vec![3, 2, 1, 0]),
+             ("ab שלום cd", vec![0, 1, 2, 6, 5, 4, 3, 7, 8, 9]),
+-            ("שלום abc", vec![3, 2, 1, 0, 4, 5, 6, 7]),
++            ("שלום abc", vec![5, 6, 7, 4, 3, 2, 1, 0]),
+             ("aאבb", vec![0, 2, 1, 3]),
+             ("a\tאב\tb", vec![0, 1, 3, 2, 4, 5]),
+         ] {

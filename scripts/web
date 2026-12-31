@@ -117,6 +117,12 @@ build_env() {
 -C link-arg=--export=__wasm_init_tls -C link-arg=--export=__tls_size \
 -C link-arg=--export=__tls_align -C link-arg=--export=__tls_base -C link-arg=--export=__heap_base \
 -C llvm-args=-import-instr-limit=10"
+    # Unoptimized futures and views keep every value on the stack: signing in
+    # takes 1.2 MB, more than the 1 MB a browser build gets, and the page
+    # crashes without a word. A release build uses a fifth of that 1 MB.
+    if [[ "$profile" == dev ]]; then
+        CARGO_TARGET_WASM32_UNKNOWN_UNKNOWN_RUSTFLAGS+=" -C link-arg=-zstack-size=8388608"
+    fi
 }
 
 # Finds what native clippy can't see: code for the browser only, and

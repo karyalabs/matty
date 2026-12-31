@@ -186,6 +186,7 @@ integrations-oauth-connections | OAuth connections | server | tap:Example@-1; ta
 integrations-edit-oauth-connection | Edit OAuth connection | server | tap:Example@-1; tap:Integrations; tap:OAuth connections; tap:Ticket service; tap:Edit | keyboard
 
 conversations-bookmarks-bar-and-a-message-with-buttons | Bookmarks bar and a message with buttons | server | tap:Design; scroll:1500
+conversations-buttons-in-text-and-blocks | Buttons in text, and Mattermost Blocks | server | tap:Town Square; wait:1
 files-forms-and-sharing-choosing-from-a-list | Choosing from a list | server | tap:Design; tap:Assign to | keyboard
 files-forms-and-sharing-form-from-an-integration | Form from an integration | server | tap:Design; tap:Plan; wait:1 | keyboard
 files-forms-and-sharing-form-scrolled | Form, scrolled | server | tap:Design; tap:Plan; wait:1; scroll:600
@@ -214,7 +215,7 @@ lists-scheduled | Scheduled | server | tap:Drafts; part:Scheduled
 lists-hold-a-scheduled-message | Hold a scheduled message | server | tap:Drafts; part:Scheduled; holdpart:See you at noon
 lists-edit-a-scheduled-message | Edit a scheduled message | server | tap:Drafts; part:Scheduled; holdpart:See you at noon; tap:Edit | keyboard
 
-conversations-audio-file | Audio in a message | server | tap:Town Square
+conversations-audio-file | Audio in a message | server | tap:Town Square; scroll:-420
 conversations-burn-on-read-message | Burn-on-read message | server | tap:Hiring
 writing-burn-on-read-chosen | Burn-on-read chosen | server | tap:Design; tap:~Add to message; tap:Burn-on-read
 one-message-edit-history | Edit history | server | tap:Town Square; type:Lunch at noon, not at one.; tap:~Send; wait:1; hold:Lunch at noon, not at one.; tap:Edit message; type:Lunch at noon. Not at one.; tap:~Save; wait:1; tap:Edited; wait:1

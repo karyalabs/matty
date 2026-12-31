@@ -14,6 +14,8 @@ Fixed, Removed.
 - Screen readers: messages are read out as you pick them with the arrow keys, with who wrote them, when and what, and a new message is announced while its channel or thread is open. Menus, the quick switcher, @mentions and the emoji picker say what is highlighted, dialogs say their title, and buttons name the channel or message they act on. This has been tried with Orca on Linux, and not yet with VoiceOver, NVDA or Narrator, so please report what sounds wrong.
 - "2 guests" in a channel's header has a tooltip with the number of members and guests.
 - Forms that integrations open show what Mattermost 12 added: groups and grids of checkboxes, sections that fold, more than one button to send with, and buttons that open another form on top. Closing that one brings you back to the first, with what you filled in.
+- Buttons that an integration writes into the text of a message, as Mattermost 11.10 has them, are buttons. They were links that led nowhere.
+- Messages that an integration lays out with Mattermost Blocks show as it made them: columns, colored boxes, facts, pictures, menus, buttons, and parts that open and close. Matty showed only their plain text.
 
 ### Changed
 
@@ -26,12 +28,15 @@ Fixed, Removed.
 - Hebrew and Arabic messages with code, mentions or hashtags show their words in the right order. Long ones wrap, with or without code; before, most of the text could be missing.
 - Long Hebrew and Arabic headings, table cells and channel descriptions wrap in the right order. Links in Hebrew and Arabic text open where you click them.
 - Linux and web: a number at the start of Hebrew or Arabic text shows. It was left out before.
+- Windows: a period or question mark that ends a Hebrew or Arabic sentence stands after its last word. It stood before the first one.
 - A bot's message card shows even when the bot left a text field empty or sent a number there. The whole card was missing before.
 - Forms that integrations open keep to the days and times they ask for on Mattermost 12, which sends these in a new way that Matty did not read. A form that names a time zone shows and sends its time in that zone.
 - A form that starts with a menu of people or channels takes the keyboard as it opens. Typing and Escape did nothing before.
 - What you typed in an integration's form stays when one of its fields makes the form change.
+- After you press a bot's button, Matty opens the page or channel the bot sends you to. Nothing happened before.
 - Opening a channel with more than 60 unread messages shows all of them. Matty showed the first 60 only and marked the channel read.
-- What you do without a connection now reaches the server once it is back: messages and threads you read, "Mark all as read" in Threads, sidebar categories you fold, drafts you write or clear, and private notes, saved replies and settings you change. Notes, replies and settings are lost if you quit Matty before it connects again.
+- What you do without a connection now reaches the server once it is back: messages and threads you read, "Mark all as read" in Threads, sidebar categories you fold, drafts you write or clear, and private notes, saved replies and settings you change. It waits through a restart too.
+- A message is no longer sent twice when the connection was lost while it was being sent and Matty was restarted before it was back.
 - **Send now** on a scheduled message no longer sends it a second time at its planned time when the connection drops just then.
 - Your first message to someone no longer sits under "Loading older messages" for good.
 - A draft sent from another tab or device no longer stays in the message box.

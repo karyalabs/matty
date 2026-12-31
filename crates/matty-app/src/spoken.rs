@@ -31,13 +31,16 @@ fn folded(post: &Post, cx: &App) -> bool {
 
 /// What `post` says, in Markdown. What a bot or a forward says is often only
 /// in a card under the message.
-fn texts(post: &Post) -> Vec<&SharedString> {
+fn texts(post: &Post) -> Vec<SharedString> {
     let cards = post.embeds.iter().flat_map(|embed| match embed {
-        Embed::Attachment(card) => vec![&card.pretext, &card.author, &card.title, &card.text],
-        Embed::Permalink(quoted) => vec![&quoted.author, &quoted.message],
+        Embed::Attachment(card) => [&card.pretext, &card.author, &card.title, &card.text]
+            .map(Clone::clone)
+            .to_vec(),
+        Embed::Permalink(quoted) => vec![quoted.author.clone(), quoted.message.clone()],
+        Embed::Blocks(card) => card.texts(),
         Embed::Link(_) | Embed::Image(_) => Vec::new(),
     });
-    let texts = std::iter::once(&post.body).chain(cards);
+    let texts = std::iter::once(post.body.clone()).chain(cards);
     texts.filter(|text| !text.is_empty()).collect()
 }
 
@@ -48,7 +51,7 @@ fn words(post: &Post, cx: &App) -> Option<String> {
     }
     let words = texts(post)
         .into_iter()
-        .map(|text| crate::channel::plain_text(text).trim().to_owned())
+        .map(|text| crate::channel::plain_text(&text).trim().to_owned())
         .filter(|text| !text.is_empty());
     let words = words.collect::<Vec<_>>().join(", ");
     (!words.is_empty()).then_some(words)
@@ -192,7 +195,7 @@ impl News {
         let counted = posts.len() > READ_OUT;
         let said = |post: &&Post| {
             let read = !counted && !concealed(post, cx);
-            let texts = read.then(|| texts(post).into_iter().cloned().collect());
+            let texts = read.then(|| texts(post));
             (post.id.clone(), texts.unwrap_or_default())
         };
         let said: Vec<_> = posts.iter().map(said).collect();
@@ -231,7 +234,7 @@ impl News {
             said.is_empty()
                 || shown(id).is_some_and(|post| {
                     let now = texts(post);
-                    said.iter().all(|text| now.contains(&text)) && !concealed(post, cx)
+                    said.iter().all(|text| now.contains(text)) && !concealed(post, cx)
                 })
         };
         if !self.posts.iter().all(stands) {

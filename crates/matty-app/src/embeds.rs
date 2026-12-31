@@ -22,8 +22,10 @@ use matty_model::previews::{
 use serde_json::Value;
 
 use crate::attachments::PostFile;
+use crate::message_blocks::{BlocksCard, Drawing, Words};
 use crate::style::{col, id, muted_icon, row};
 use crate::t;
+use crate::text_buttons::TextButtons;
 use crate::ui::attachment::Attachment;
 use crate::ui::button::{Button, ButtonSize, ButtonVariant};
 use crate::ui::embed::{ImagePlaceholder, LinkPreview, MessageEmbed, QuotedMessage};
@@ -41,6 +43,8 @@ pub enum Embed {
     Image(EmbedImage),
     /// Another post quoted through its permalink, as a forward sends it.
     Permalink(QuotedPost),
+    /// What an integration lays the message out in, from `props.mm_blocks`.
+    Blocks(BlocksCard),
 }
 
 /// A post quoted from a permalink in the message.
@@ -138,7 +142,11 @@ pub struct EmbedImage {
 impl EmbedImage {
     /// `url` with the size the server measured, or the size the page
     /// declared; `None` without either, as the card needs one.
-    fn new(url: &str, images: &HashMap<String, PostImage>, declared: (i64, i64)) -> Option<Self> {
+    pub fn new(
+        url: &str,
+        images: &HashMap<String, PostImage>,
+        declared: (i64, i64),
+    ) -> Option<Self> {
         LinkedPicture::new(url, images, declared).map(Self::from)
     }
 }
@@ -189,13 +197,15 @@ pub struct AttachmentFieldCard {
 /// The cards for `post`. Attachments win over a link preview, and only the
 /// first link gets one, as in the web app: an Open Graph card, or the image
 /// itself when the link is to one.
+///
+/// Blocks come after the attachments, and there is no preview with them.
 pub fn from_post(post: &Post) -> Vec<Embed> {
-    let attachments = post.attachments();
-    if !attachments.is_empty() {
-        return attachments
-            .iter()
-            .map(|attachment| Embed::Attachment(attachment_card(attachment, &post.metadata.images)))
-            .collect();
+    let mut cards: Vec<Embed> = (post.attachments().iter())
+        .map(|attachment| Embed::Attachment(attachment_card(attachment, &post.metadata.images)))
+        .collect();
+    cards.extend(BlocksCard::of(post).map(Embed::Blocks));
+    if !cards.is_empty() {
+        return cards;
     }
     if let Some(quoted) = post.metadata.embeds.iter().find_map(quoted_post) {
         return vec![Embed::Permalink(quoted)];
@@ -256,7 +266,7 @@ impl Embed {
         match self {
             Self::Link(link) => link.image.as_ref(),
             Self::Attachment(attachment) => attachment.image.as_ref(),
-            Self::Permalink(_) => None,
+            Self::Permalink(_) | Self::Blocks(_) => None,
             Self::Image(image) => Some(image),
         }
     }
@@ -274,6 +284,7 @@ impl Embed {
             .into_iter()
             .flatten()
             .collect(),
+            Self::Blocks(card) => card.images.iter().collect(),
             other => other.image().into_iter().collect(),
         }
     }
@@ -291,8 +302,18 @@ impl Embed {
             .into_iter()
             .flatten()
             .collect(),
+            Self::Blocks(card) => card.images.iter_mut().collect(),
             Self::Permalink(_) => Vec::new(),
             Self::Image(image) => vec![image],
+        }
+    }
+
+    /// The pictures of it that open large.
+    pub fn viewable(&self) -> &[EmbedImage] {
+        match self {
+            Self::Image(image) => std::slice::from_ref(image),
+            Self::Blocks(card) => &card.images,
+            _ => &[],
         }
     }
 
@@ -329,7 +350,7 @@ static PENDING: LazyLock<Arc<gpui_kit::Image>> =
 
 /// A card's image and its size: the fetched image, or a blank one of the
 /// same size while it loads.
-fn shown(image: Option<&EmbedImage>) -> Option<(ImageSource, u32, u32)> {
+pub(crate) fn shown(image: Option<&EmbedImage>) -> Option<(ImageSource, u32, u32)> {
     let image = image?;
     let loaded = image.loaded.clone().unwrap_or_else(|| PENDING.clone());
     let source = crate::decoded_images::source(&loaded, crate::decoded_images::Fit::Card);
@@ -349,7 +370,7 @@ fn loaded(image: Option<&EmbedImage>) -> Option<ImageSource> {
 /// The click-to-load stand-in for `image` when the person is asked before
 /// remote images load (#159): the image's box, from the server's
 /// `metadata.images`, and its host.
-fn placeholder(image: &EmbedImage, cx: &App) -> Option<ImagePlaceholder> {
+pub(crate) fn placeholder(image: &EmbedImage, cx: &App) -> Option<ImagePlaceholder> {
     Some(crate::remote_images::placeholder(&image.url, cx)?.size(image.width, image.height))
 }
 
@@ -443,6 +464,7 @@ pub type OnJump =
 pub type Interactive<'a> = (
     &'a crate::interactive::Menus,
     crate::interactive::ActionHandler,
+    &'a Words,
 );
 
 /// Whether the user stopped previews from `embed`'s site (#1522): a
@@ -451,7 +473,7 @@ pub fn preview_muted(embed: &Embed, cx: &gpui_kit::App) -> bool {
     let url = match embed {
         Embed::Link(link) => &link.url,
         Embed::Image(image) => &image.url,
-        Embed::Attachment(_) | Embed::Permalink(_) => return false,
+        Embed::Attachment(_) | Embed::Permalink(_) | Embed::Blocks(_) => return false,
     };
     crate::settings::get(cx).preview_muted(url)
 }
@@ -479,7 +501,7 @@ pub fn post_embeds<L>(
     on_jump: OnJump,
     on_link: L,
     on_remove: Option<RemoveHandler>,
-    (menus, on_action): Interactive<'_>,
+    (menus, on_action, words): Interactive<'_>,
     cx: &App,
 ) -> impl IntoElement + use<L>
 where
@@ -534,10 +556,29 @@ where
                         cx,
                     );
                     let link: LinkHandler = Rc::new(on_link.clone());
-                    attachment_element(element_id, id, index, attachment, density, &link, cx)
-                        .actions(actions)
-                        .into_any_element()
+                    attachment_element(
+                        element_id,
+                        id,
+                        index,
+                        attachment,
+                        density,
+                        &link,
+                        &words.buttons,
+                        cx,
+                    )
+                    .actions(actions)
+                    .into_any_element()
                 }
+                Embed::Blocks(card) => Drawing {
+                    post_id: id,
+                    element_id,
+                    card,
+                    words,
+                    menus,
+                    on_action: &on_action,
+                    on_image: &on_image,
+                }
+                .draw(cx),
                 Embed::Permalink(quoted) => {
                     quoted_element(element_id, id, index, quoted, on_jump.clone(), density, cx)
                 }
@@ -717,6 +758,7 @@ fn image_element(
 
 /// The card of a message attachment. Its author and title links go
 /// through `on_link`, as a link in the message body does.
+#[allow(clippy::too_many_arguments)]
 fn attachment_element(
     element_id: gpui_kit::ElementId,
     id: &str,
@@ -724,8 +766,10 @@ fn attachment_element(
     attachment: &AttachmentCard,
     density: crate::ui::embed::MessageDensity,
     on_link: &LinkHandler,
+    buttons: &TextButtons,
     cx: &App,
 ) -> MessageEmbed {
+    let markdown = |id, text, cx| markdown(id, text, cx).plugin(buttons.clone());
     let text_id = |part: &str| id!("post.{id}.embed.{index}.{part}");
     let mut card = MessageEmbed::new(element_id).density(density);
     if !attachment.color.is_empty() {
@@ -1030,7 +1074,11 @@ mod tests {
                 Rc::new(|_, _, _, _| {}),
                 |_, _, _| {},
                 None,
-                (&crate::interactive::Menus::default(), Rc::new(|_, _, _| {})),
+                (
+                    &crate::interactive::Menus::default(),
+                    Rc::new(|_, _, _| {}),
+                    &Words::default(),
+                ),
                 cx,
             ))
         }

@@ -12,6 +12,7 @@ mod media;
 mod outbox;
 mod posts;
 mod schema;
+mod search_index;
 mod sidebar;
 mod upgrade;
 mod write_lock;

@@ -4,7 +4,8 @@
 use std::time::Duration;
 
 use crate::common::{
-    ME, connect, get, next, on, opened, saved_preferences, server_unpooled, until, wait_for,
+    ME, connect, get, next, on, opened, saved_preferences, server_unpooled, spawned_over, until,
+    wait_for,
 };
 use matty_store::demo::DemoAccount;
 use matty_sync::{Answered, ChangeSet, Command, CommandError, Listing, Request, SyncHandle};
@@ -272,8 +273,76 @@ async fn a_preference_made_without_a_network_goes_later() {
         .await;
     let client = matty_api::Client::new(server.uri()).unwrap();
     sync.send(Command::Connect { client });
-    until(async || !saved_preferences(&server).await.is_empty()).await;
+    // Windows takes two seconds to say that nothing answers at an address.
+    // When that comes after the new connection, the preference goes 15
+    // seconds later, and `until` gives up after ten.
+    let saved = async || !saved_preferences(&server).await.is_empty();
+    assert!(until(saved).await || until(saved).await, "it never goes");
     assert_eq!(saved_preferences(&server).await[0]["value"], "kept");
+}
+
+/// A server that is up again but busy has not refused what waited, and one
+/// change that it does refuse takes none of the others with it.
+#[tokio::test(flavor = "multi_thread")]
+async fn preferences_wait_for_a_busy_server_and_go_without_a_refused_one() {
+    use wiremock::{Mock, Request as Asked, ResponseTemplate, matchers};
+
+    let set = |name: &str| Command::SetPreferences {
+        preferences: vec![matty_api::models::Preference {
+            category: "advanced_settings".into(),
+            name: name.into(),
+            value: "new".into(),
+            ..Default::default()
+        }],
+    };
+    let dir = tempfile::tempdir().unwrap();
+    let path = dir.path().join("account.sqlite");
+    let waiting = || {
+        let store = matty_store::Store::open(&path).unwrap();
+        let kept = matty_store::unsent::kept_preferences(store.conn()).unwrap();
+        kept.len()
+    };
+    let saves = || format!("/api/v4/users/{ME}/preferences");
+
+    let server = cached_server().await;
+    let busy = Mock::given(matchers::method("PUT"))
+        .and(matchers::path(saves()))
+        .respond_with(ResponseTemplate::new(503))
+        .mount_as_scoped(&server)
+        .await;
+    let (sync, changes) = spawned_over(matty_store::Store::open(&path).unwrap(), &server);
+    next(&changes, |c| matches!(c, ChangeSet::AccountPreferences(_))).await;
+    sync.send(set("good"));
+    sync.send(set("bad"));
+    until(async || saved_preferences(&server).await.len() == 2).await;
+    drop(busy);
+    drop((sync, changes, server));
+    until(async || waiting() == 2).await;
+
+    let server = cached_server().await;
+    Mock::given(matchers::method("PUT"))
+        .and(matchers::path(saves()))
+        .respond_with(|asked: &Asked| {
+            let bad = String::from_utf8_lossy(&asked.body).contains("\"bad\"");
+            ResponseTemplate::new(if bad { 400 } else { 200 })
+                .set_body_json(json!({"status": "OK"}))
+        })
+        .mount(&server)
+        .await;
+    let (_sync, changes) = spawned_over(matty_store::Store::open(&path).unwrap(), &server);
+    next(
+        &changes,
+        |c| matches!(c, ChangeSet::Failed(error) if error.action() == Some("save preferences")),
+    )
+    .await;
+    until(async || waiting() == 0).await;
+    // Both at once, then each by itself.
+    let sent = saved_preferences(&server).await;
+    let sent: Vec<_> = sent
+        .iter()
+        .map(|one| one["name"].as_str().unwrap())
+        .collect();
+    assert_eq!(sent, ["bad", "good", "bad", "good"]);
 }
 
 /// The demo's snapshot, an engine over it, whose workspace it is and what

@@ -1541,6 +1541,9 @@ pub fn channel(id: &str) -> Option<ChannelModel> {
             )
         });
     }
+    if id == "general" && preview_is("blocks") {
+        posts.extend(blocks_posts());
+    }
     let direct = matches!(row.kind, ChannelKind::Direct { .. });
     // #town-square runs sync's own transcript over server posts, so it
     // shows what system and plugin posts become (#104).
@@ -1987,6 +1990,85 @@ pub fn mentions() -> Vec<ListedPost> {
             item
         })
         .collect()
+}
+
+/// `MATTY_PREVIEW=blocks`: buttons in a message's text, and a message laid
+/// out in Mattermost Blocks.
+fn blocks_posts() -> [Post; 2] {
+    let api: matty_api::models::Post = serde_json::from_value(serde_json::json!({
+        "id": "blocks",
+        "metadata": {"images": {
+            "https://example.com/latency.png": {"width": 640, "height": 400}
+        }},
+        "props": {"mm_blocks": [
+            {"type": "column_set", "columns": [
+                {"type": "column", "width": "stretch", "gap": "none", "items": [
+                    {"type": "text", "text": "**Checkout is slow in eu-central-1**"},
+                    {"type": "text", "is_subtle": true, "size": "small",
+                     "text": "Opened by @arya 12 minutes ago"}
+                ]},
+                {"type": "column", "items": [
+                    {"type": "button", "text": "Acknowledge", "action_id": "ack",
+                     "style": "primary"}
+                ]}
+            ]},
+            {"type": "container", "accent_color": "warning", "background": "gray", "gap": "small",
+             "content": [
+                {"type": "fields", "fields": [
+                    {"label": "Status", "value": "Degraded", "short": true, "tone": "warning"},
+                    {"label": "On call", "value": "Lena Fischer", "short": true},
+                    {"label": "Runbook", "value": "Checkout latency",
+                     "url": "https://example.com/runbook"}
+                ]}
+            ]},
+            {"type": "container", "flow": "horizontal", "gap": "small", "content": [
+                {"type": "static_select", "placeholder": "Severity", "action_id": "severity",
+                 "options": [{"text": "SEV 1", "value": "1"}, {"text": "SEV 2", "value": "2"}],
+                 "initial_option": "2"},
+                {"type": "button", "text": "Roll back", "action_id": "undo", "style": "danger"},
+                {"type": "button", "text": "Snooze", "action_id": "snooze"}
+            ]},
+            {"type": "collapsible",
+             "header": [{"type": "text", "text": "**Timeline** (3 events)"}],
+             "content": [
+                {"type": "text", "text": "- 09:58 p95 passes 800 ms\n- 10:01 alert fires\n- 10:03 `checkout-2` restarts"}
+            ]},
+            {"type": "collapsible", "collapsed": true,
+             "header": [{"type": "text", "text": "**Latency, last hour**"}],
+             "content": [
+                {"type": "image", "url": "https://example.com/latency.png",
+                 "alt_text": "Latency over the last hour", "size": "large"}
+            ]}
+        ]}
+    }))
+    .unwrap_or_default();
+    let mut embeds = crate::embeds::from_post(&api);
+    for image in embeds.iter_mut().flat_map(crate::embeds::Embed::images_mut) {
+        image.loaded = Some(attachments::png(include_bytes!(
+            "../assets/preview/mockup.png"
+        )));
+    }
+    [
+        post(
+            "text-buttons",
+            "Build Bot",
+            "10:12",
+            "Today",
+            "Deploy 1482 is ready for **eu-central-1**: [Approve](mmaction://approve?deploy=1482) \
+             or [Ask for changes](mmaction://changes). It takes about six minutes, and you can \
+             [follow it](https://example.com/deploys/1482) from the start.",
+        ),
+        Post {
+            embeds,
+            ..post(
+                "blocks",
+                "Incident Bot",
+                "10:14",
+                "Today",
+                "New incident in #incidents",
+            )
+        },
+    ]
 }
 
 /// The fixtures' tooltip date for a day label, as if today were

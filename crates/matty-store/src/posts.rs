@@ -651,6 +651,14 @@ pub fn pinned(conn: &Connection, channel_id: &str) -> Result<Vec<Post>> {
     posts_where(conn, pinned, channel_id)
 }
 
+/// Whether at least `many` posts are cached, without counting them all.
+pub fn at_least(conn: &Connection, many: usize) -> Result<bool> {
+    let found = conn
+        .prepare_cached("SELECT 1 FROM posts LIMIT 1 OFFSET ?1")?
+        .exists([many.saturating_sub(1) as i64])?;
+    Ok(found)
+}
+
 /// What [`find`] knows of a post before it is loaded whole.
 pub struct Scanned<'a> {
     /// The channel it is in.
@@ -673,6 +681,8 @@ pub struct Narrow<'a> {
     pub channels: &'a [&'a str],
     /// Only posts by these people.
     pub authors: &'a [&'a str],
+    /// Only these rows, as [`crate::search_index::rows`] found them.
+    pub rows: Option<&'a [i64]>,
 }
 
 /// Live cached posts in `team_id`'s channels and in direct and group
@@ -701,14 +711,23 @@ pub fn find(
     } else {
         "+user_id IN (SELECT value FROM json_each(?3))"
     };
+    // A few known rows are looked up one by one and then sorted; without
+    // them the posts are read in order.
+    let (rows, channels) = match narrow.rows {
+        Some(_) => (
+            "(SELECT value FROM json_each(?4)) AS held CROSS JOIN posts ON posts.rowid = held.value",
+            channels.replacen("channel_id", "+channel_id", 1),
+        ),
+        None => ("posts", format!("?4 IS NULL AND {channels}")),
+    };
     // Keep JSON and other metadata out of the sort. Only decode the requested page.
     let mut statement = conn.prepare_cached(&format!(
-        "SELECT rowid, channel_id, user_id, message, kind, create_at FROM posts
+        "SELECT posts.rowid, channel_id, user_id, message, kind, create_at FROM {rows}
          WHERE delete_at = 0 AND {channels} AND {authors} AND +channel_id IN
              (SELECT id FROM channels WHERE ?1 IS NULL OR team_id = ?1 OR team_id = '')
          -- Posts made in the same millisecond come in the order they were
          -- stored, whichever index is read: a page must not depend on it.
-         ORDER BY create_at DESC, rowid ASC"
+         ORDER BY create_at DESC, posts.rowid ASC"
     ))?;
     let mut load = conn.prepare_cached(&format!(
         "SELECT {POST_COLUMNS} FROM posts WHERE rowid = ?1"
@@ -718,7 +737,8 @@ pub fn find(
     let bound = params![
         team_id,
         id_list(narrow.channels.iter().copied()),
-        id_list(narrow.authors.iter().copied())
+        id_list(narrow.authors.iter().copied()),
+        narrow.rows.map(|rows| json(&rows))
     ];
     let rows = statement.query_map(bound, |row| {
         let post = Scanned {

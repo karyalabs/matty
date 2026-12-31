@@ -482,6 +482,7 @@ fn open(
             email: String::new(),
             moving: HashMap::new(),
             dropped: HashMap::new(),
+            reporting: HashSet::new(),
             offers_mfa: (false, false),
             offers_tokens: false,
             notifies_phones: false,
@@ -543,6 +544,8 @@ fn open(
         })
         .map_err(|error| error.to_string())?;
     session.send(Command::ShowPreviews);
+    // Before the messages: whom the user hides counts for those.
+    session.send(Command::ShowPreferences);
     session.send(Command::ShowCache);
     let old = if is_passed(opening) {
         Some(session.clone())
@@ -633,6 +636,18 @@ impl Session {
     /// Hands the sync engine something to do.
     pub fn send(&self, command: impl Into<Command>) {
         self.sync.send(command);
+    }
+
+    /// Reports a message to the content reviewers. While the server has not
+    /// answered an earlier report of it, that one's answer counts.
+    pub fn flag(&self, post_id: String, reason: String, comment: String) {
+        if lock(&self.state).reporting.insert(post_id.clone()) {
+            self.send(Request::FlagPost {
+                post_id,
+                reason,
+                comment,
+            });
+        }
     }
 
     pub fn show_team(&self, team_id: String) {
@@ -1940,6 +1955,8 @@ struct State {
     /// Those of [`Self::moving`] whose copy the user deleted. One that was
     /// already going out arrives all the same, and the move is done then.
     dropped: HashMap<String, (String, String)>,
+    /// The messages whose report the server has not answered yet.
+    reporting: HashSet<String>,
     team: String,
     /// The one that was open when the app was last used.
     last_team: String,
@@ -2538,6 +2555,7 @@ impl State {
                     let format = server.teammate_name_display.as_deref();
                     self.names.server = format.and_then(NameFormat::from_server);
                     self.names.locked = server.teammate_name_display_locked;
+                    self.names.told = true;
                     names |= self.names.settle();
                     self.display.server = Some(server.clone());
                     display = true;
@@ -3046,7 +3064,10 @@ impl State {
                     rows: sessions.iter().map(device).collect(),
                 }),
                 ChangeSet::PasswordChanged => events.push(CoreEvent::PasswordChanged),
-                ChangeSet::PostFlagged => events.push(CoreEvent::Reported),
+                ChangeSet::PostFlagged { post_id } => {
+                    self.reporting.remove(&post_id);
+                    events.push(CoreEvent::Reported);
+                }
                 ChangeSet::Deactivated => events.push(CoreEvent::Deactivated),
                 ChangeSet::MfaSecret(made) => events.push(CoreEvent::MfaKey {
                     link: authenticator_link(&self.me, &made.secret),
@@ -3291,6 +3312,14 @@ impl State {
                         && let Some(me) = self.users.get(&self.me.id)
                     {
                         self.notify_props.clone_from(&me.notify_props);
+                    }
+                    if error.action() == Some("report the message") {
+                        match &error {
+                            CommandError::Server { target, .. } => {
+                                self.reporting.remove(target);
+                            }
+                            _ => self.reporting.clear(),
+                        }
                     }
                     // The next "~" asks again.
                     if error.action() == Some("browse channels") {
@@ -5929,6 +5958,9 @@ struct Names {
     server: Option<NameFormat>,
     /// The server does not let people choose.
     locked: bool,
+    /// The server said what it wants. Until then names read as they did the
+    /// last time.
+    told: bool,
     /// Where the phone keeps the format, so that names do not change a moment
     /// after the app opens.
     kept: Option<PathBuf>,
@@ -5956,6 +5988,9 @@ impl Names {
         let Some(account) = self.account else {
             return false;
         };
+        if !self.told {
+            return false;
+        }
         let format = if self.locked {
             self.server.or(account)
         } else {

@@ -20,6 +20,7 @@ use matty_model::search_terms;
 use matty_model::sidebar::UnreadMode;
 use matty_store::evict::{KEEP_POSTS_PER_CHANNEL, evict_to};
 use matty_store::posts::{self, Window};
+use matty_store::search_index;
 use matty_store::sidebar;
 use matty_store::unsent::{self, KeptDraft, Read};
 use matty_store::{Store, StoreError};
@@ -65,6 +66,13 @@ const STILL_FOR: Duration = Duration::from_secs(10);
 /// still sending what the system took, and the server may be making previews,
 /// so a reconnect in that time must not fail a file that is getting there.
 const STILL_FOR_SENT: Duration = Duration::from_secs(60);
+/// How long after it starts, and how often after that, an engine looks
+/// whether the cache is large enough for a search index.
+const SEARCH_INDEX_AFTER: Duration = Duration::from_secs(60);
+/// The posts a cache holds before it gets a search index. Reading every
+/// post takes about a millisecond for each thousand, so a search of a
+/// smaller cache is quick without one.
+const SEARCH_INDEX_FROM: usize = 100_000;
 /// How long commands wait when the database could not take them.
 const STORE_AGAIN: Duration = Duration::from_secs(1);
 /// How long after lost events caused a full sync more of them cause another.
@@ -92,6 +100,9 @@ pub enum Command {
     /// sidebar from now on, for an app that shows the last message under
     /// each direct message.
     ShowPreviews,
+    /// Sends [`ChangeSet::AccountPreferences`](crate::ChangeSet::AccountPreferences)
+    /// with those the cache has, for an app that starts with no connection.
+    ShowPreferences,
     /// The channel the app will likely open once the sidebar is in: its
     /// posts are fetched as soon as the account has loaded, side by side
     /// with the teams, instead of a round trip after them. Send it after
@@ -921,6 +932,9 @@ pub(crate) struct Engine {
     /// The cache cap Settings asked for, and when eviction last ran.
     cache_cap: Option<i64>,
     evicted_at: Option<Instant>,
+    /// When this engine last looked whether the cache needs a search
+    /// index (when it started, at first); `None` once it has one.
+    search_index_due: Option<Instant>,
     open_threads: BTreeSet<String>,
     open_thread_lists: BTreeSet<String>,
     subscribers: Vec<async_channel::Sender<ChangeSet>>,
@@ -939,6 +953,9 @@ pub(crate) struct Engine {
     /// category and name, and whether each was removed. They go again with
     /// the next connection.
     unsent_preferences: BTreeMap<(String, String), (Preference, bool)>,
+    /// Whether those an earlier run kept ([`unsent::kept_preferences`]) are
+    /// among them, as after the first load.
+    preferences_restored: bool,
     /// The preferences of closed conversations opened before the account has
     /// loaded, which show them again. The server does not have them yet.
     shown_early: Vec<Preference>,
@@ -1074,6 +1091,7 @@ impl Engine {
             failed_channels: BTreeSet::new(),
             cache_cap: None,
             evicted_at: None,
+            search_index_due: Some(Instant::now()),
             open_threads: BTreeSet::new(),
             open_thread_lists: BTreeSet::new(),
             subscribers: Vec::new(),
@@ -1083,6 +1101,7 @@ impl Engine {
             resync_waits: false,
             changed_preferences: BTreeSet::new(),
             unsent_preferences: BTreeMap::new(),
+            preferences_restored: false,
             shown_early: Vec::new(),
             load_done: false,
             held_links: Vec::new(),
@@ -1187,9 +1206,74 @@ impl Engine {
         }
     }
 
+    /// Gives a large cache its search index. A small one is read whole in
+    /// less time than the index would cost it: every stored post pays for
+    /// the index. It looks a minute after the engine starts and every
+    /// minute after, so the seconds a build takes are not spent while the
+    /// app starts.
+    fn index_search(&mut self) {
+        let Some(last) = self.search_index_due else {
+            return;
+        };
+        // The browser's cache is in memory and holds what this visit
+        // loaded.
+        if cfg!(target_arch = "wasm32") {
+            self.search_index_due = None;
+            return;
+        }
+        if last.elapsed() < SEARCH_INDEX_AFTER {
+            return;
+        }
+        let conn = self.store.conn();
+        let began = Instant::now();
+        self.search_index_due = Some(began);
+        let large = match search_index::exists(conn) {
+            Ok(true) | Err(_) => {
+                self.search_index_due = None;
+                return;
+            }
+            Ok(false) => posts::at_least(conn, SEARCH_INDEX_FROM),
+        };
+        if !matches!(large, Ok(true)) {
+            return;
+        }
+        // Another window may hold the cache: then once more in a minute.
+        match search_index::build(conn) {
+            Ok(()) => {
+                self.search_index_due = None;
+                tracing::info!(took = ?began.elapsed(), "built the search index");
+            }
+            Err(error) => {
+                if !error.is_locked() {
+                    self.search_index_due = None;
+                }
+                tracing::warn!(%error, "could not build the search index");
+            }
+        }
+    }
+
+    /// Takes a damaged search index off the cache after a write failed with
+    /// `error`: every post stored goes through the index, so nothing new
+    /// would be stored while it is there. What the failed write held comes
+    /// again with a resync. It is not built again until the next start.
+    fn mend_search_index(&mut self, error: &StoreError, dirty: &mut Dirty) {
+        if !error.may_be_damage() {
+            return;
+        }
+        match search_index::remove(self.store.conn()) {
+            Ok(false) => {}
+            Ok(true) => {
+                tracing::warn!("removed the search index: a write failed under it");
+                self.search_index_due = None;
+                dirty.resync = true;
+            }
+            Err(error) => tracing::error!(%error, "could not remove the search index"),
+        }
+    }
+
     /// Keeps the cache under the cap Settings set: now when `now`, else at
     /// most once a minute. The open channels keep their history.
-    fn evict(&mut self, now: bool) {
+    fn evict(&mut self, now: bool, dirty: &mut Dirty) {
         let (Some(cap), Some(media)) = (self.cache_cap, &self.media) else {
             return;
         };
@@ -1216,7 +1300,10 @@ impl Engine {
                 "kept the cache under its limit"
             ),
             Ok(_) => {}
-            Err(error) => tracing::warn!(%error, "could not keep the cache under its limit"),
+            Err(error) => {
+                tracing::warn!(%error, "could not keep the cache under its limit");
+                self.mend_search_index(&error, dirty);
+            }
         }
     }
 
@@ -1234,6 +1321,7 @@ impl Engine {
             return;
         };
         tracing::error!(%error, "sync batch failed");
+        self.mend_search_index(&error, dirty);
         if !error.is_locked() {
             batch.clear();
         }
@@ -1410,6 +1498,12 @@ impl Engine {
                     publish_drafts(&tx, dirty)?;
                 }
                 Command::ShowPreviews => self.previews = true,
+                Command::ShowPreferences => {
+                    let kept = account_preferences(&all_preferences(&tx)?);
+                    if !kept.is_empty() {
+                        dirty.direct.push(ChangeSet::AccountPreferences(kept));
+                    }
+                }
                 Command::SignOut => {
                     // Nothing queued in this session may go out under the
                     // next, even if the cache outlives the sign out (#194).
@@ -1488,6 +1582,8 @@ impl Engine {
                         // closed shows it again: a new message had brought
                         // it back only until it is read.
                         (Some(channel), Some(me)) if is_closed(&tx, &channel, me)? => {
+                            let kept = shown(&channel, me, true);
+                            keep_preferences(&tx, self.demo, kept.as_slice(), false)?;
                             let shown = show_conversation(&tx, &channel, me, true)?;
                             dirty.all_teams = true;
                             // Before the account has loaded, the server hears
@@ -2098,14 +2194,17 @@ impl Engine {
                             name: "collapsed_reply_threads".into(),
                             value: if on { "on" } else { "off" }.into(),
                         };
-                        sidebar::upsert_preferences(&tx, std::slice::from_ref(&preference))?;
+                        let preferences = vec![preference];
+                        keep_preferences(&tx, self.demo, &preferences, false)?;
+                        sidebar::upsert_preferences(&tx, &preferences)?;
                         dirty.preferences = true;
-                        writes.push(Write::Preferences(vec![preference]));
+                        writes.push(Write::Preferences(preferences));
                     }
                 }
                 Command::SetPreferences { preferences } => {
                     if let Some(me) = &self.me {
                         let preferences = owned_by(me, preferences);
+                        keep_preferences(&tx, self.demo, &preferences, false)?;
                         sidebar::upsert_preferences(&tx, &preferences)?;
                         dirty.preferences = true;
                         writes.push(Write::Preferences(preferences));
@@ -2114,6 +2213,7 @@ impl Engine {
                 Command::DeletePreferences { preferences } => {
                     if let Some(me) = &self.me {
                         let preferences = owned_by(me, preferences);
+                        keep_preferences(&tx, self.demo, &preferences, true)?;
                         sidebar::delete_preferences(&tx, &preferences)?;
                         dirty.preferences = true;
                         writes.push(Write::DeletePreferences(preferences));
@@ -2135,8 +2235,11 @@ impl Engine {
                 Command::CloseDirect { channel_id } => {
                     if let Some(me) = &self.me
                         && let Some(channel) = sidebar::channel(&tx, &channel_id)?
-                        && let Some(preference) = show_conversation(&tx, &channel, me, false)?
+                        && let Some(preference) = shown(&channel, me, false)
                     {
+                        let closed = std::slice::from_ref(&preference);
+                        keep_preferences(&tx, self.demo, closed, false)?;
+                        sidebar::upsert_preferences(&tx, closed)?;
                         // An unread conversation shows although closed, so
                         // closing one reads it.
                         if let Some(member) = sidebar::channel_member(&tx, &channel_id, me)?
@@ -2617,7 +2720,8 @@ impl Engine {
                 Err(error) => tracing::warn!(%error, "could not clear cached media"),
             }
         }
-        self.evict(evict_now);
+        self.index_search();
+        self.evict(evict_now, dirty);
         // The user waits for the server now: a message stays queued until the
         // socket is back, and an open channel gets no news.
         if (!sends.is_empty() || !to_fetch.is_empty())
@@ -2736,8 +2840,11 @@ impl Engine {
                 return Ok(());
             }
             let since = outgoing.created_at - posts::CLOCK_AHEAD_MS;
+            // The socket can be up before the account has loaded, and only
+            // then does the session know its user.
+            let me = self.me.as_ref().unwrap_or(&session.user_id);
             Some(outbox::Earlier {
-                user_id: session.user_id.clone(),
+                user_id: me.clone(),
                 since,
                 not: posts::other_sends(conn, channel_id, since)?,
             })
@@ -3486,6 +3593,43 @@ impl Engine {
         Ok(())
     }
 
+    /// Holds what an earlier run could not tell the server, or whose answer
+    /// never came, unless another device changed it since. `preferences` is
+    /// what the server has. One changed in this run may still be on its way,
+    /// and stays as it is here.
+    fn restore_preferences(
+        &mut self,
+        me: &str,
+        preferences: &mut Vec<Preference>,
+    ) -> Result<(), StoreError> {
+        let first = !std::mem::replace(&mut self.preferences_restored, true);
+        for kept in unsent::kept_preferences(self.store.conn())? {
+            let (one, removed) = (kept.preference.clone(), kept.removed);
+            let key = (one.category.clone(), one.name.clone());
+            if self.unsent_preferences.contains_key(&key) {
+                continue;
+            }
+            let at = preferences
+                .iter()
+                .position(|theirs| theirs.category == one.category && theirs.name == one.name);
+            let theirs = at.map(|at| preferences[at].value.as_str());
+            let same = theirs == (!removed).then_some(one.value.as_str());
+            if one.user_id != me || (first && (same || !kept.is_newer_than(theirs))) {
+                unsent::forget_preference(self.store.conn(), &one, removed)?;
+            } else if first {
+                self.unsent_preferences.insert(key, (one, removed));
+            } else if kept.is_newer_than(theirs) {
+                if let Some(at) = at {
+                    preferences.remove(at);
+                }
+                if !removed {
+                    preferences.push(one);
+                }
+            }
+        }
+        Ok(())
+    }
+
     /// Keeps preferences for when the server can be reached, unless they
     /// changed again since.
     fn hold_preferences(
@@ -3498,6 +3642,8 @@ impl Engine {
             if now == (!removed).then(|| one.value.clone()) {
                 let key = (one.category.clone(), one.name.clone());
                 self.unsent_preferences.insert(key, (one, removed));
+            } else {
+                unsent::forget_preference(self.store.conn(), &one, removed)?;
             }
         }
         Ok(())
@@ -3511,8 +3657,13 @@ impl Engine {
         let mut held = std::mem::take(&mut self.unsent_preferences);
         // Another device may have changed one since.
         held.retain(|(category, name), (one, removed)| {
-            sidebar::preference(self.store.conn(), category, name)
-                .is_ok_and(|now| now == (!*removed).then(|| one.value.clone()))
+            let ours = sidebar::preference(self.store.conn(), category, name)
+                .is_ok_and(|now| now == (!*removed).then(|| one.value.clone()));
+            if !ours && let Err(error) = unsent::forget_preference(self.store.conn(), one, *removed)
+            {
+                tracing::error!(%error, "could not forget a kept preference");
+            }
+            ours
         });
         let (removed, set): (Vec<_>, Vec<_>) =
             held.into_values().partition(|(_, removed)| *removed);
@@ -3700,6 +3851,7 @@ impl Engine {
                     self.write_events(std::mem::take(&mut events), dirty);
                     if let Err(error) = self.write_loaded(other, dirty) {
                         tracing::error!(%error, "could not store loaded data");
+                        self.mend_search_index(&error, dirty);
                     }
                 }
             }
@@ -3710,6 +3862,7 @@ impl Engine {
     fn write_events(&mut self, events: Vec<WsEvent>, dirty: &mut Dirty) {
         if let Err(error) = self.apply_events(events, dirty) {
             tracing::error!(%error, "could not store server events");
+            self.mend_search_index(&error, dirty);
             if let Some(session) = &mut self.session {
                 session.catch_ups.missed();
             }
@@ -4086,6 +4239,7 @@ impl Engine {
                 mut preferences,
                 teams,
             } => {
+                self.restore_preferences(&me.id, &mut preferences)?;
                 // What is still on its way there is newer than its answer.
                 preferences.retain(|one| {
                     let key = (one.category.clone(), one.name.clone());
@@ -5313,6 +5467,19 @@ impl Engine {
                 self.send_held_deletes(dirty)?;
                 self.send_held_preferences(dirty);
             }
+            Loaded::PreferencesSent {
+                preferences,
+                removed,
+                refused,
+            } => {
+                for one in &preferences {
+                    if refused {
+                        unsent::forget_preference(self.store.conn(), one, removed)?;
+                    } else {
+                        unsent::preference_sent(self.store.conn(), one, removed)?;
+                    }
+                }
+            }
             Loaded::PreferencesUnsent {
                 preferences,
                 removed,
@@ -6360,9 +6527,28 @@ impl CachedSearch {
         if (channels.is_empty() && !within.is_empty()) || (authors.is_empty() && !from.is_empty()) {
             return Ok(Vec::new());
         }
+        // With no channel named every post would be read. The index knows
+        // the few that hold a rare word; a common one is soon found anyway.
+        let held = if channels.is_empty() {
+            let mut pieces = Vec::new();
+            for word in &words {
+                indexed_pieces(word, &mut pieces);
+            }
+            // An index that cannot be read narrows nothing.
+            search_index::rows(conn, &pieces, INDEXED_ROWS, MIXED_ROWS).unwrap_or_else(|error| {
+                tracing::warn!(%error, "could not search the index");
+                None
+            })
+        } else {
+            None
+        };
+        if held.as_ref().is_some_and(Vec::is_empty) {
+            return Ok(Vec::new());
+        }
         let narrow = posts::Narrow {
             channels: &channels,
             authors: &authors,
+            rows: held.as_deref(),
         };
         let mut lowered = String::new();
         let matches = |post: &posts::Scanned<'_>| {
@@ -6390,6 +6576,65 @@ impl CachedSearch {
         let mut found = posts::find(conn, team, narrow, skip, per_page, matches)?;
         posts::with_followed_threads(conn, &mut found)?;
         Ok(found)
+    }
+}
+
+/// The most posts a search takes from the index. More hold a common word,
+/// and reading the newest posts first finds a page of those sooner than
+/// sorting them all.
+const INDEXED_ROWS: usize = 2_000;
+
+/// The most posts a search reads because the index cannot be trusted with
+/// their words (see `search_index`). With more, as where most text is not
+/// in Latin letters, it reads the cache newest first as it did before.
+const MIXED_ROWS: usize = 20_000;
+
+/// Adds what the search index can look up of `word`, as [`Lowered::holds`]
+/// reads it: the runs of ASCII letters, digits and `_` in it that are sure
+/// to start a word in any post that holds it. The index splits words at
+/// every other ASCII character, as `holds` does. What it does with the
+/// rest of Unicode is its own business, so a run after such a character is
+/// left out, and one before it may be the start of a longer word. Posts
+/// where such a character comes right before the word are not found
+/// through these pieces: `search_index::rows` adds them all.
+fn indexed_pieces(word: &str, pieces: &mut Vec<search_index::Piece>) {
+    let phrase = word.contains(' ');
+    let needle = if phrase {
+        word
+    } else {
+        word.trim_end_matches('*')
+    };
+    // A phrase may start in the middle of a word; a word may not.
+    let mut starts_word = !phrase;
+    let mut run = String::new();
+    let mut chars = needle.chars().peekable();
+    while let Some(c) = chars.next() {
+        let in_word = c.is_ascii_alphanumeric() || c == '_';
+        if in_word {
+            run.push(c.to_ascii_lowercase());
+        }
+        let next = chars.peek();
+        let ends = !in_word || next.is_none_or(|c| !(c.is_ascii_alphanumeric() || *c == '_'));
+        if ends && !run.is_empty() {
+            let prefix = next.is_none_or(|c| !c.is_ascii());
+            // A capital dotted I is lowercased to "i" and a dot above, and
+            // the index folds it its own way: an "i" that more may follow
+            // is not looked up. Nor is a single letter, which is in most
+            // posts.
+            if prefix && run.ends_with('i') {
+                run.pop();
+            }
+            if starts_word && !(prefix && run.len() < 2) {
+                pieces.push(search_index::Piece {
+                    text: std::mem::take(&mut run),
+                    prefix,
+                });
+            }
+            run.clear();
+        }
+        if !in_word {
+            starts_word = c.is_ascii();
+        }
     }
 }
 
@@ -6619,6 +6864,18 @@ fn is_closed(conn: &Db, channel: &Channel, me: &str) -> Result<bool, StoreError>
     }
 }
 
+/// The preference that shows or closes a direct or group conversation;
+/// `None` for another channel.
+fn shown(channel: &Channel, me: &str, show: bool) -> Option<Preference> {
+    let (category, name) = sidebar::show_preference(&channel.kind, &channel.id, &channel.name, me)?;
+    Some(Preference {
+        user_id: me.to_owned(),
+        category: category.into(),
+        name,
+        value: show.to_string(),
+    })
+}
+
 /// Stores that a direct or group conversation is shown or closed, and
 /// returns the preference to save; `None` for another channel.
 fn show_conversation(
@@ -6627,19 +6884,25 @@ fn show_conversation(
     me: &str,
     show: bool,
 ) -> Result<Option<Preference>, StoreError> {
-    let Some((category, name)) =
-        sidebar::show_preference(&channel.kind, &channel.id, &channel.name, me)
-    else {
-        return Ok(None);
-    };
-    let preference = Preference {
-        user_id: me.to_owned(),
-        category: category.into(),
-        name,
-        value: show.to_string(),
-    };
-    sidebar::upsert_preferences(conn, std::slice::from_ref(&preference))?;
-    Ok(Some(preference))
+    let preference = shown(channel, me, show);
+    sidebar::upsert_preferences(conn, preference.as_slice())?;
+    Ok(preference)
+}
+
+/// Keeps changed preferences until the server has them, should Matty close
+/// before then. It runs before they are stored. The demo has no server.
+fn keep_preferences(
+    conn: &Db,
+    demo: bool,
+    preferences: &[Preference],
+    removed: bool,
+) -> Result<(), StoreError> {
+    if !demo && !commands::saved_post(preferences) {
+        for preference in preferences {
+            unsent::keep_preference(conn, preference, removed)?;
+        }
+    }
+    Ok(())
 }
 
 /// Where marking a cached reply unread leaves its thread: the team to send
@@ -7912,6 +8175,131 @@ mod tests {
         assert!(held(&engine).is_empty());
     }
 
+    /// What was changed offline goes to the server after Matty closed too,
+    /// and so does what was on its way when it did; another device's later
+    /// change wins over it.
+    #[tokio::test]
+    async fn preferences_kept_by_an_earlier_run_go_with_the_first_load() {
+        let note = |name: &str, value: &str| Preference {
+            user_id: "me".into(),
+            category: "matty_notes".into(),
+            name: name.into(),
+            value: value.into(),
+        };
+        let set = |one| Command::SetPreferences {
+            preferences: vec![one],
+        };
+        let old = || {
+            ["changed", "gone", "theirs", "arrived", "sent", "confirmed"]
+                .map(|name| note(name, "old"))
+                .to_vec()
+        };
+        let dir = tempfile::tempdir().unwrap();
+        let path = dir.path().join("account.sqlite");
+        let start = || {
+            let mut engine = Engine::new(Store::open(&path).unwrap());
+            let client = Client::new("http://localhost:8065").unwrap();
+            send(&mut engine, [Command::Connect { client }]);
+            engine
+        };
+        let values = |engine: &Engine| -> BTreeMap<String, String> {
+            let kept = all_preferences(engine.store.conn()).unwrap();
+            kept.into_iter().map(|one| (one.name, one.value)).collect()
+        };
+
+        let mut engine = start();
+        write(&mut engine, account(old()));
+        // On their way when Matty closes, and one the server answered for.
+        send(
+            &mut engine,
+            [
+                set(note("arrived", "new")),
+                set(note("sent", "new")),
+                set(note("confirmed", "new")),
+            ],
+        );
+        // An older answer does not undo them meanwhile.
+        write(&mut engine, account(old()));
+        assert_eq!(values(&engine)["sent"], "new");
+        write(
+            &mut engine,
+            Loaded::PreferencesSent {
+                preferences: vec![note("confirmed", "new")],
+                removed: false,
+                refused: false,
+            },
+        );
+        drop(engine);
+
+        // Offline: the account has not loaded.
+        let mut engine = start();
+        send(
+            &mut engine,
+            [
+                set(note("changed", "first")),
+                set(note("changed", "new")),
+                set(note("made", "new")),
+                set(note("theirs", "new")),
+                Command::DeletePreferences {
+                    preferences: vec![note("gone", "")],
+                },
+            ],
+        );
+        drop(engine);
+
+        let mut engine = start();
+        let server = vec![
+            note("changed", "old"),
+            note("gone", "old"),
+            note("theirs", "newer"),
+            note("arrived", "new"),
+            note("sent", "old"),
+            note("confirmed", "newer"),
+        ];
+        write(&mut engine, account(server));
+        let held: Vec<_> = engine
+            .unsent_preferences
+            .iter()
+            .map(|((_, name), (one, removed))| (name.as_str(), one.value.as_str(), *removed))
+            .collect();
+        assert_eq!(
+            held,
+            [
+                ("changed", "new", false),
+                ("gone", "", true),
+                ("made", "new", false),
+                ("sent", "new", false),
+            ]
+        );
+        let shown = values(&engine);
+        assert_eq!(shown["changed"], "new");
+        assert_eq!(shown["theirs"], "newer");
+        assert_eq!(shown["confirmed"], "newer");
+        assert!(!shown.contains_key("gone"));
+        // They are kept until the server answers.
+        write(&mut engine, Loaded::DeleteDue);
+        assert!(engine.unsent_preferences.is_empty());
+        let kept = |engine: &Engine| unsent::kept_preferences(engine.store.conn()).unwrap().len();
+        assert_eq!(kept(&engine), 4);
+        for (preferences, removed) in [
+            (
+                ["changed", "made", "sent"]
+                    .map(|name| note(name, "new"))
+                    .to_vec(),
+                false,
+            ),
+            (vec![note("gone", "")], true),
+        ] {
+            let sent = Loaded::PreferencesSent {
+                preferences,
+                removed,
+                refused: false,
+            };
+            write(&mut engine, sent);
+        }
+        assert_eq!(kept(&engine), 0);
+    }
+
     /// The server's copy of a message sent early goes even when the network is
     /// away just then, or it would send the message again.
     #[tokio::test]
@@ -8205,6 +8593,42 @@ mod tests {
         assert!(engine.unstored.is_empty());
         let queued = queue::for_channel(engine.store.conn(), "c1").unwrap();
         assert_eq!(queued.len(), 1);
+    }
+
+    /// A damaged search index refuses every post: it goes, what the failed
+    /// write held is fetched again, and the next posts are stored.
+    #[tokio::test]
+    async fn a_damaged_search_index_does_not_keep_posts_out() {
+        let dir = tempfile::tempdir().unwrap();
+        let path = dir.path().join("account.sqlite");
+        search_index::build(Store::open(&path).unwrap().conn()).unwrap();
+        rusqlite::Connection::open(&path)
+            .unwrap()
+            .execute("DELETE FROM posts_search_data", [])
+            .unwrap();
+        let mut engine = Engine::new(Store::open(&path).unwrap());
+        let posted = |id: &str| {
+            WsEvent::Posted(Box::new(matty_api::ws::Posted {
+                post: Post {
+                    id: id.into(),
+                    channel_id: "c1".into(),
+                    create_at: 1,
+                    message: "deploy".into(),
+                    ..Post::default()
+                },
+                ..Default::default()
+            }))
+        };
+        let mut dirty = Dirty::default();
+        engine.write_events(vec![posted("lost")], &mut dirty);
+        let conn = engine.store.conn();
+        assert!(!search_index::exists(conn).unwrap());
+        assert!(posts::post(conn, "lost").unwrap().is_none());
+        assert!(dirty.resync, "it is fetched again");
+
+        engine.write_events(vec![posted("next")], &mut dirty);
+        let stored = posts::post(engine.store.conn(), "next").unwrap();
+        assert_eq!(stored.unwrap().message, "deploy");
     }
 
     /// The store refuses a run of live events: they are fetched again.
@@ -8789,6 +9213,55 @@ mod tests {
         send.and_then(|send| send.last_error)
     }
 
+    /// The socket is often back before the account has loaded, and a message
+    /// whose answer was lost goes again then. It is known on the server by its
+    /// author, who the new session does not name yet.
+    #[tokio::test]
+    async fn a_lost_send_is_found_before_the_account_has_loaded() {
+        use wiremock::matchers::{method, path};
+        use wiremock::{Mock, MockServer, ResponseTemplate};
+
+        let server = MockServer::start().await;
+        let now = posts::now_ms();
+        let kept = serde_json::json!({
+            "id": "kept", "channel_id": "town", "user_id": "me", "message": "hello",
+            "create_at": now, "update_at": now
+        });
+        Mock::given(method("GET"))
+            .and(path("/api/v4/channels/town/posts"))
+            .respond_with(ResponseTemplate::new(200).set_body_json(serde_json::json!({
+                "order": ["kept"], "posts": {"kept": kept}
+            })))
+            .mount(&server)
+            .await;
+        let mut engine = Engine::new(Store::open_in_memory().unwrap());
+        engine.me = Some("me".into());
+        let mut inbox = engine.loaded_inbox.take().unwrap();
+        let send = Outgoing {
+            channel_id: "town".into(),
+            pending_post_id: "me:1".into(),
+            message: "hello".into(),
+            created_at: now,
+            attempts: 1,
+            ..Outgoing::default()
+        };
+        queue::push(engine.store.conn(), &send).unwrap();
+        let client = Client::new(server.uri()).unwrap();
+        self::send(&mut engine, [Command::Connect { client }]);
+        write(&mut engine, connected("session"));
+        let sent = async {
+            loop {
+                match inbox.recv().await.unwrap() {
+                    Loaded::Sent { post, .. } => return Some(post.id),
+                    Loaded::SendFailed { .. } => return None,
+                    _ => {}
+                }
+            }
+        };
+        let sent = tokio::time::timeout(Duration::from_secs(5), sent).await;
+        assert_eq!(sent.unwrap().as_deref(), Some("kept"));
+    }
+
     #[tokio::test]
     async fn a_post_the_server_keeps_failing_lets_the_next_one_go() {
         let mut engine = sending();
@@ -9224,6 +9697,241 @@ mod tests {
                     .next_back()
                     .is_some_and(|c| c.is_alphanumeric() || c == '_')
             })
+    }
+
+    /// Words and characters the search and its index could read apart:
+    /// case, `_`, punctuation inside words, accents whole and as their own
+    /// character, letters whose lowercase is longer, scripts without
+    /// spaces, private use, emoji.
+    const ATOMS: &[&str] = &[
+        "deploy",
+        "Deploy",
+        "deployment",
+        "i",
+        "I",
+        "is",
+        "k",
+        "wiki",
+        "Wİ",
+        "wi",
+        "abc",
+        "bc",
+        "foo_bar",
+        "foo",
+        "bar",
+        "c++",
+        "node.js",
+        "e.g",
+        "x-ray",
+        "http://a.io/b",
+        "1.2",
+        "é",
+        "É",
+        "e\u{301}",
+        "\u{301}",
+        "\u{340}",
+        "\u{307}",
+        "İ",
+        "\u{212a}",
+        "\u{212a}\u{212a}",
+        "kk",
+        "ß",
+        "ẞ",
+        "Σ",
+        "ς",
+        "σ",
+        "ǅ",
+        "日本語",
+        "本",
+        "ไทย",
+        "हिंदी",
+        "\u{e000}",
+        "😀",
+        "\u{1c90}",
+        "ａｂ",
+        "\u{a0}",
+        "\u{200d}",
+        "ж",
+        "Ж",
+    ];
+    const JOINS: &[&str] = &["", "", " ", " ", ".", "-", "_", "\n", "'", "/", "  "];
+
+    /// A small repeatable random number generator.
+    struct Dice(u64);
+
+    impl Dice {
+        fn roll(&mut self, sides: usize) -> usize {
+            self.0 ^= self.0 << 13;
+            self.0 ^= self.0 >> 7;
+            self.0 ^= self.0 << 17;
+            (self.0 % sides as u64) as usize
+        }
+
+        fn text(&mut self, atoms: usize) -> String {
+            let mut text = String::new();
+            for _ in 0..atoms {
+                text.push_str(ATOMS[self.roll(ATOMS.len())]);
+                text.push_str(JOINS[self.roll(JOINS.len())]);
+            }
+            text
+        }
+    }
+
+    fn found_in(store: &Store, terms: &str) -> Vec<String> {
+        let search = CachedSearch {
+            id: 1,
+            by: Answered::Cache,
+            pages: true,
+            team_id: None,
+            asked: terms.to_owned(),
+            terms: terms.to_owned(),
+            time_zone_offset: 0,
+            page: 0,
+        };
+        let posts = search.posts(store.conn()).unwrap();
+        posts.into_iter().map(|post| post.id).collect()
+    }
+
+    /// The search index only narrows a search: with it a search finds the
+    /// posts it finds by reading every one, in the same order, also after
+    /// posts were added, edited and deleted under it.
+    #[test]
+    fn a_search_finds_the_same_with_the_index_as_without() {
+        let mut dice = Dice(0x9e37_79b9_7f4a_7c15);
+        for round in 0..12 {
+            let plain = Store::open_in_memory().unwrap();
+            let indexed = Store::open_in_memory().unwrap();
+            let channel = Channel {
+                id: "c".into(),
+                ..Channel::default()
+            };
+            let mut posts: Vec<Post> = (0..250)
+                .map(|i| Post {
+                    id: format!("p{i:03}"),
+                    channel_id: "c".into(),
+                    user_id: "u".into(),
+                    create_at: 1_000 + (i / 3) as i64,
+                    update_at: 1,
+                    message: dice.text(1 + i % 6),
+                    ..Post::default()
+                })
+                .collect();
+            // The index is built over some posts, and kept for the rest.
+            let (before, after) = posts.split_at(100 + round);
+            for store in [&plain, &indexed] {
+                sidebar::upsert_channels(store.conn(), std::slice::from_ref(&channel)).unwrap();
+                posts::insert_posts(store.conn(), before).unwrap();
+            }
+            search_index::build(indexed.conn()).unwrap();
+            for store in [&plain, &indexed] {
+                posts::insert_posts(store.conn(), after).unwrap();
+            }
+            // An edit, a delete by the server, and a post that goes.
+            for (i, post) in posts.iter_mut().enumerate() {
+                match dice.roll(10) {
+                    0 => {
+                        post.message = dice.text(3);
+                        post.update_at = 2;
+                    }
+                    1 => {
+                        post.delete_at = 5;
+                        post.update_at = 5;
+                    }
+                    2 if i % 2 == 0 => {
+                        for store in [&plain, &indexed] {
+                            posts::remove_post(store.conn(), &post.id).unwrap();
+                        }
+                        continue;
+                    }
+                    _ => continue,
+                }
+                for store in [&plain, &indexed] {
+                    posts::insert_posts(store.conn(), std::slice::from_ref(post)).unwrap();
+                }
+            }
+            for _ in 0..400 {
+                let mut terms = String::new();
+                for _ in 0..1 + dice.roll(2) {
+                    let atoms = 1 + dice.roll(2);
+                    let word = dice.text(atoms);
+                    let word = word.trim();
+                    match dice.roll(8) {
+                        0 => terms.push_str(&format!("\"{word}\" ")),
+                        1 => terms.push_str(&format!("{word}* ")),
+                        2 => terms.push_str(&format!("-{word} ")),
+                        _ => terms.push_str(&format!("{word} ")),
+                    }
+                }
+                assert_eq!(
+                    found_in(&indexed, &terms),
+                    found_in(&plain, &terms),
+                    "searching {terms:?} in round {round}"
+                );
+            }
+            indexed
+                .conn()
+                .execute_batch(
+                    "INSERT INTO posts_search (posts_search, rank) VALUES ('integrity-check', 1)",
+                )
+                .unwrap();
+        }
+    }
+
+    /// A small cache gets no index. A large one gets it once the engine
+    /// has run for a minute.
+    #[test]
+    fn the_search_index_is_built_for_a_large_cache_a_minute_in() {
+        let long_ago = || Instant::now().checked_sub(SEARCH_INDEX_AFTER).unwrap();
+        let store = Store::open_in_memory().unwrap();
+        let post = |i: usize| Post {
+            id: format!("p{i}"),
+            channel_id: "c".into(),
+            ..Post::default()
+        };
+        posts::insert_posts(store.conn(), &[post(0)]).unwrap();
+        let mut engine = Engine::new(store);
+        engine.search_index_due = Some(long_ago());
+        engine.index_search();
+        assert!(!search_index::exists(engine.store.conn()).unwrap());
+        // It looks again in a minute.
+        assert!(engine.search_index_due.is_some());
+
+        let many: Vec<Post> = (1..SEARCH_INDEX_FROM).map(post).collect();
+        posts::insert_posts(engine.store.conn(), &many).unwrap();
+        engine.index_search();
+        assert!(!search_index::exists(engine.store.conn()).unwrap());
+        engine.search_index_due = Some(long_ago());
+        engine.index_search();
+        assert!(search_index::exists(engine.store.conn()).unwrap());
+        assert!(engine.search_index_due.is_none());
+    }
+
+    #[test]
+    fn the_index_is_asked_for_whole_words_it_is_sure_of() {
+        let pieces = |word: &str| {
+            let mut pieces = Vec::new();
+            indexed_pieces(word, &mut pieces);
+            let text = |piece: &search_index::Piece| {
+                format!("{}{}", piece.text, if piece.prefix { "*" } else { "" })
+            };
+            pieces.iter().map(text).collect::<Vec<_>>().join(" ")
+        };
+        assert_eq!(pieces("deploy"), "deploy*");
+        assert_eq!(pieces("deploy**"), "deploy*");
+        assert_eq!(pieces("node.js"), "node js*");
+        assert_eq!(pieces("foo_bar-x1"), "foo_bar x1*");
+        // A phrase may start inside a word, and so may what follows a
+        // character the index reads its own way.
+        assert_eq!(pieces("ship it now"), "it now*");
+        assert_eq!(pieces("caféine-ok"), "caf* ok*");
+        assert_eq!(pieces("日本語"), "");
+        // One letter narrows nothing.
+        assert_eq!(pieces("i"), "");
+        assert_eq!(pieces("i.e"), "i");
+        // "BİLGİ" is found by "bi" and by "bilg", and the index has
+        // neither under those letters.
+        assert_eq!(pieces("bi"), "");
+        assert_eq!(pieces("wiki"), "wik*");
     }
 
     proptest::proptest! {

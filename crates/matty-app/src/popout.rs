@@ -1462,6 +1462,9 @@ impl PopOutView {
             let text = t!("notice-integration-refused", error = error.to_string());
             self.say("pop-out.action-refused", text, cx);
         }
+        if let Some(url) = update.goto {
+            self.open_link(url, window, cx);
+        }
     }
 
     /// The channel view's part of an update.
