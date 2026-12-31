@@ -85,6 +85,8 @@ dialog-datetime-placeholder = Select a date and time
 dialog-multiselect-placeholder = Choose one or more
 # Under an optional single-choice field in an integration dialog, once something is picked.
 dialog-radio-clear = Clear selection
+# In an integration dialog, in place of a field of a kind this Matty is too old for.
+dialog-unknown-part = Matty can't show this part of the form.
 notice-reminder-30-minutes = Reminder set for 30 minutes from now
 notice-reminder-1-hour = Reminder set for 1 hour from now
 notice-reminder-2-hours = Reminder set for 2 hours from now

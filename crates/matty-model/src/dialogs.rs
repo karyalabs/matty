@@ -3,7 +3,7 @@
 //! themselves are the apps'.
 
 use jiff::{Span, civil::Date, tz::TimeZone};
-use matty_api::models::DialogElement;
+use matty_api::models::{Dialog, DialogElement};
 use serde_json::Value;
 
 /// A field's value as the user has it.
@@ -75,6 +75,25 @@ pub fn is_input(element: &DialogElement) -> bool {
             | "checkbox_group"
             | "checkbox_matrix"
     ) && !element.name.is_empty()
+}
+
+/// The menu whose choices are the buttons that send `dialog`, in place of the
+/// one Submit button.
+pub fn submit_buttons(dialog: &Dialog) -> Option<&DialogElement> {
+    let name = &dialog.submit_buttons;
+    inputs(&dialog.elements).into_iter().find(|element| {
+        element.name == *name && element.kind == "select" && !element.options.is_empty()
+    })
+}
+
+/// What a `checkbox_group` starts with, in the order of its options.
+pub fn group_start(element: &DialogElement) -> Vec<String> {
+    let start = default_choices(&element.default);
+    let values = element.options.iter().map(|option| &option.value);
+    values
+        .filter(|value| start.contains(value))
+        .cloned()
+        .collect()
 }
 
 /// What each row of a `checkbox_matrix` starts with, in the order of its rows:

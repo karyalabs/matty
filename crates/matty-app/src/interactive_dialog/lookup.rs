@@ -465,7 +465,7 @@ mod tests {
             after.update(cx, |state, cx| {
                 state.set_value(Some("MM-7".into()), window, cx)
             });
-            dialog.update(cx, |dialog, cx| dialog.submit(cx));
+            dialog.update(cx, |dialog, cx| dialog.submit(None, cx));
         });
         let submitted = events
             .borrow()

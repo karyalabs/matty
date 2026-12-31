@@ -760,14 +760,15 @@ pub fn sidebar_open() -> bool {
 pub fn start_thread() -> Option<SharedString> {
     matches!(
         value().as_deref(),
-        Some("thread-actions" | "dialog" | "dialog-dates" | "dialog-steps")
+        Some("thread-actions" | "dialog" | "dialog-dates" | "dialog-steps" | "dialog-sections")
     )
     .then(|| "p3b".into())
 }
 
 /// The dialog Build Bot opens from Approve under `MATTY_PREVIEW=dialog`
 /// (#211): one field of each kind. `MATTY_PREVIEW=dialog-dates` opens one
-/// with Mattermost 11's date, date-and-time and multiselect fields instead.
+/// with Mattermost 11's date, date-and-time and multiselect fields instead,
+/// and `MATTY_PREVIEW=dialog-sections` one with what Mattermost 12 added.
 pub fn dialog() -> Option<std::sync::Arc<matty_api::models::OpenDialogRequest>> {
     let dialog = match value()?.as_str() {
         "dialog-dates" => sent_dialog(json!({
@@ -800,6 +801,59 @@ pub fn dialog() -> Option<std::sync::Arc<matty_api::models::OpenDialogRequest>> 
             ],
         })),
         "dialog-steps" => release_step(1, false),
+        "dialog-sections" => sent_dialog(json!({
+            "callback_id": "on-call-1482",
+            "title": "Staff the release",
+            "submit_buttons": "then",
+            "elements": [
+                {
+                    "display_name": "Tell", "name": "tell", "type": "checkbox_group",
+                    "default": "team,support",
+                    "options": [
+                        { "text": "The team", "value": "team" },
+                        { "text": "Support", "value": "support" },
+                        { "text": "Customers", "value": "customers" },
+                    ],
+                },
+                {
+                    "display_name": "On call", "name": "on_call", "type": "collapsible",
+                    "collapsible_config": { "elements": [{
+                        "display_name": "Shifts", "name": "shifts", "type": "checkbox_matrix",
+                        "default": "ada:mon,tue;priya:wed",
+                        "help_text": "Two people a day is plenty.",
+                        "matrix_config": {
+                            "rows": [
+                                { "text": "Ada Lovelace", "value": "ada" },
+                                { "text": "Priya Nair", "value": "priya" },
+                                { "text": "Tomás Rivera", "value": "tomas" },
+                            ],
+                            "columns": [
+                                { "text": "Mon", "value": "mon" },
+                                { "text": "Tue", "value": "tue" },
+                                { "text": "Wed", "value": "wed" },
+                                { "text": "Thu", "value": "thu" },
+                                { "text": "Fri", "value": "fri" },
+                            ],
+                        },
+                    }] },
+                },
+                {
+                    "display_name": "If it goes wrong", "name": "rollback",
+                    "type": "collapsible",
+                    "collapsible_config": { "collapsed": true, "elements": [{
+                        "display_name": "Go back to", "name": "back_to", "type": "text",
+                        "default": "1479", "optional": true,
+                    }] },
+                },
+                {
+                    "name": "then", "type": "select",
+                    "options": [
+                        { "text": "Save draft", "value": "draft" },
+                        { "text": "Save and post", "value": "post" },
+                    ],
+                },
+            ],
+        })),
         "dialog" => sent_dialog(json!({
             "callback_id": "deploy-1482",
             "title": "Approve deploy 1482",

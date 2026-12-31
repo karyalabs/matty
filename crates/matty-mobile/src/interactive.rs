@@ -277,9 +277,9 @@ impl Interactive {
             introduction: blocks(&dialog.introduction_text),
             submit: or(&dialog.submit_label, "Submit"),
             fields: shown(dialog, &dialog.elements),
-            submit_choices: submit_buttons(dialog)
+            submit_choices: dialogs::submit_buttons(dialog)
                 .map_or_else(Vec::new, |element| listed(&element.options)),
-            submit_field: submit_buttons(dialog)
+            submit_field: dialogs::submit_buttons(dialog)
                 .map_or_else(String::new, |element| element.name.clone()),
         })
     }
@@ -480,7 +480,7 @@ impl Interactive {
             return Some(Answer::Done { number, then });
         }
         let dialog = &open.request.dialog;
-        let hidden = submit_buttons(dialog);
+        let hidden = dialogs::submit_buttons(dialog);
         let known = |name: &str| {
             hidden.is_none_or(|menu| menu.name != name)
                 && fields(dialog).iter().any(|field| field.name == name)
@@ -564,17 +564,9 @@ fn button<'a>(elements: &'a [DialogElement], name: &str) -> Option<&'a DialogEle
     })
 }
 
-/// The menu whose choices are the buttons that send the form.
-fn submit_buttons(dialog: &Dialog) -> Option<&DialogElement> {
-    let name = &dialog.submit_buttons;
-    fields(dialog).into_iter().find(|element| {
-        element.name == *name && element.kind == "select" && !element.options.is_empty()
-    })
-}
-
 /// What a form or a section of it shows.
 fn shown(dialog: &Dialog, elements: &[DialogElement]) -> Vec<FormField> {
-    let hidden = submit_buttons(dialog);
+    let hidden = dialogs::submit_buttons(dialog);
     elements
         .iter()
         .filter(|element| !hidden.is_some_and(|menu| std::ptr::eq(menu, *element)))
@@ -626,11 +618,7 @@ fn kind(element: &DialogElement) -> FieldKind {
             many: false,
         },
         "checkbox_group" => FieldKind::Checks {
-            list: list({
-                let start = dialogs::default_choices(&start);
-                let values = element.options.iter().map(|option| option.value.clone());
-                values.filter(|value| start.contains(value)).collect()
-            }),
+            list: list(dialogs::group_start(element)),
         },
         "checkbox_matrix" => FieldKind::Matrix {
             rows: (element.matrix_config.rows.iter())
