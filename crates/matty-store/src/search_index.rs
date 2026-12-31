@@ -63,12 +63,11 @@ CREATE INDEX posts_search_mixed ON posts (create_at) WHERE {MIXED};
     )
 }
 
-/// Whether the cache has the index and keeps it. Its triggers say so: they
-/// go first when it is removed.
+/// Whether the cache has the index.
 pub fn exists(conn: &Connection) -> Result<bool> {
     let found = conn
         .prepare_cached(
-            "SELECT 1 FROM sqlite_master WHERE type = 'trigger' AND name = 'posts_search_insert'",
+            "SELECT 1 FROM sqlite_master WHERE type = 'table' AND name = 'posts_search'",
         )?
         .query_row([], |_| Ok(()))
         .optional()?;
@@ -76,55 +75,83 @@ pub fn exists(conn: &Connection) -> Result<bool> {
 }
 
 /// Adds the index over every cached post, and the triggers that keep it.
-/// Nothing when it is there. One transaction: about three seconds for
-/// half a million posts.
+/// Nothing when it is there. One transaction, which the caller must not
+/// hold: about three seconds for half a million posts.
 pub fn build(conn: &Connection) -> Result<()> {
     if exists(conn)? {
         return Ok(());
     }
-    let create = create();
-    conn.execute_batch(&format!(
-        "SAVEPOINT search_index; {DROP} {create} RELEASE search_index;"
-    ))
-    .inspect_err(|_| {
-        let _ = conn.execute_batch("ROLLBACK TO search_index; RELEASE search_index;");
-    })?;
-    Ok(())
+    in_one(conn, &create())
 }
 
-/// Everything but the triggers. The word list goes before the index it
-/// reads.
-const DROP: &str = "
-DROP TABLE IF EXISTS posts_search_words;
-DROP TABLE IF EXISTS posts_search;
-DROP INDEX IF EXISTS posts_search_mixed;
-";
-
 /// Takes the index off the cache; `false` when it has none. For when it is
-/// damaged: its triggers fail every write of a post then. They go in a step
-/// of their own, so posts are stored again even if SQLite cannot drop the
-/// rest, which nothing reads or writes without them.
+/// damaged: every post stored goes through it, and fails then. The caller
+/// must not hold a transaction.
 pub fn remove(conn: &Connection) -> Result<bool> {
-    if !exists(conn)? {
+    if !conn.is_autocommit() {
+        // The write that failed could not even be undone cleanly.
+        let _ = conn.execute_batch("ROLLBACK");
+    }
+    let mut left =
+        conn.prepare("SELECT 1 FROM sqlite_master WHERE name LIKE 'posts~_search%' ESCAPE '~'")?;
+    if !left.exists([])? {
         return Ok(false);
     }
-    conn.execute_batch(
-        "SAVEPOINT search_index;
-         DROP TRIGGER IF EXISTS posts_search_insert;
+    drop(left);
+    // The triggers go with the rest, and the word list before the index it
+    // reads.
+    let dropped = in_one(
+        conn,
+        "DROP TRIGGER IF EXISTS posts_search_insert;
          DROP TRIGGER IF EXISTS posts_search_delete;
          DROP TRIGGER IF EXISTS posts_search_update;
-         RELEASE search_index;",
-    )
-    .inspect_err(|_| {
-        let _ = conn.execute_batch("ROLLBACK TO search_index; RELEASE search_index;");
-    })?;
-    let dropped = conn.execute_batch(&format!(
-        "SAVEPOINT search_index; {DROP} RELEASE search_index;"
-    ));
-    if dropped.is_err() {
-        let _ = conn.execute_batch("ROLLBACK TO search_index; RELEASE search_index;");
+         DROP TABLE IF EXISTS posts_search_words;
+         DROP TABLE IF EXISTS posts_search;
+         DROP INDEX IF EXISTS posts_search_mixed;",
+    );
+    match dropped {
+        Err(error) if error.may_be_damage() => forget(conn)?,
+        dropped => dropped?,
     }
     Ok(true)
+}
+
+/// Takes the index out of the database's list of tables without touching
+/// its pages: SQLite reads those to drop a table, and cannot when they are
+/// damaged. They stay in the file, unused; nothing else refers to them.
+fn forget(conn: &Connection) -> Result<()> {
+    conn.execute_batch("PRAGMA writable_schema = ON")?;
+    // Other connections read the list again when its version moves.
+    let forgotten = conn
+        .query_row("PRAGMA schema_version", [], |row| row.get::<_, i64>(0))
+        .map_err(Into::into)
+        .and_then(|version| {
+            in_one(
+                conn,
+                &format!(
+                    "DELETE FROM sqlite_master WHERE name LIKE 'posts~_search%' ESCAPE '~'
+                         OR tbl_name LIKE 'posts~_search%' ESCAPE '~';
+                     PRAGMA schema_version = {};",
+                    version + 1
+                ),
+            )
+        });
+    // Also makes this connection read the list again.
+    conn.execute_batch("PRAGMA writable_schema = RESET")?;
+    forgotten
+}
+
+/// Runs `sql` in a transaction of its own. When it fails the whole of it is
+/// undone with a plain `ROLLBACK`: releasing a savepoint writes, fails too
+/// on a damaged page, and would leave the transaction open for good.
+fn in_one(conn: &Connection, sql: &str) -> Result<()> {
+    conn.execute_batch(&format!("BEGIN IMMEDIATE; {sql} COMMIT;"))
+        .inspect_err(|_| {
+            if !conn.is_autocommit() {
+                let _ = conn.execute_batch("ROLLBACK");
+            }
+        })?;
+    Ok(())
 }
 
 /// Part of a word a post must hold for a search to find it.

@@ -167,11 +167,11 @@ fn an_older_matty_opens_an_indexed_cache_and_keeps_the_index() {
 /// again, and it can be built anew.
 #[test]
 fn a_damaged_index_comes_off_and_can_be_built_again() {
-    for (damage, builds_again) in [
-        ("UPDATE posts_search_data SET block = x'ffffffff'", true),
-        ("DELETE FROM posts_search_data", true),
+    for damage in [
+        "UPDATE posts_search_data SET block = x'ffffffff'",
+        "DELETE FROM posts_search_data",
         // SQLite cannot open this one, not even to drop it.
-        ("DELETE FROM posts_search_config", false),
+        "DELETE FROM posts_search_config",
     ] {
         let dir = tempfile::tempdir().unwrap();
         let path = dir.path().join("a.sqlite");
@@ -195,10 +195,79 @@ fn a_damaged_index_comes_off_and_can_be_built_again() {
         assert_eq!(held(&store, &["deploy*"], 10), None);
         posts::insert_posts(conn, &[post("b", "deploy later")]).unwrap();
 
-        assert_eq!(search_index::build(conn).is_ok(), builds_again, "{damage}");
-        let found = held(&store, &["deploy*"], 10);
-        assert_eq!(found.is_some(), builds_again);
-        assert!(found.is_none_or(|ids| ids == ["a", "b"]), "{damage}");
-        posts::insert_posts(conn, &[post("c", "one more")]).unwrap();
+        search_index::build(conn).unwrap();
+        let found = held(&store, &["deploy*"], 10).unwrap();
+        assert_eq!(found, ["a", "b"], "{damage}");
+    }
+}
+
+/// Pages of the index are garbage in the file, so SQLite can neither write
+/// it nor drop it. The rest of the cache still takes writes, now and after
+/// the next start, for another connection too.
+#[test]
+fn an_index_on_damaged_pages_comes_off_too() {
+    let many: Vec<Post> = (0..3_000)
+        .map(|i| {
+            let mut post = post(&format!("p{i}"), &format!("word{i} \u{1f7e2}deployed"));
+            post.create_at = i;
+            post
+        })
+        .collect();
+    for part in [
+        "posts_search_data",
+        "posts_search_idx",
+        "posts_search_docsize",
+        "posts_search_config",
+        "posts_search_mixed",
+    ] {
+        let dir = tempfile::tempdir().unwrap();
+        let path = dir.path().join("a.sqlite");
+        let (size, root) = {
+            let store = Store::open(&path).unwrap();
+            let conn = store.conn();
+            posts::insert_posts(conn, &many).unwrap();
+            search_index::build(conn).unwrap();
+            conn.query_row("PRAGMA wal_checkpoint(TRUNCATE)", [], |_| Ok(()))
+                .unwrap();
+            let size: i64 = conn
+                .query_row("PRAGMA page_size", [], |row| row.get(0))
+                .unwrap();
+            let root: i64 = conn
+                .query_row(
+                    "SELECT rootpage FROM sqlite_master WHERE name = ?1",
+                    [part],
+                    |row| row.get(0),
+                )
+                .unwrap();
+            (size, root)
+        };
+        let mut file = std::fs::read(&path).unwrap();
+        let at = ((root - 1) * size) as usize;
+        file[at..at + size as usize].fill(0);
+        std::fs::write(&path, file).unwrap();
+
+        let store = Store::open(&path).unwrap();
+        let other = Store::open(&path).unwrap();
+        let conn = store.conn();
+        let fresh = |id: &str| [post(id, "\u{1f7e2}fresh")];
+        if let Err(error) = posts::insert_posts(conn, &fresh("lost")) {
+            assert!(error.may_be_damage(), "{part}: {error:?}");
+        }
+        assert!(search_index::remove(conn).unwrap(), "{part}");
+        assert!(conn.is_autocommit(), "{part}");
+        assert!(!search_index::remove(conn).unwrap(), "{part}");
+        posts::insert_posts(conn, &fresh("here")).unwrap();
+        posts::insert_posts(other.conn(), &fresh("there")).unwrap();
+        drop((store, other));
+
+        let store = Store::open(&path).unwrap();
+        posts::insert_posts(store.conn(), &fresh("later")).unwrap();
+        search_index::build(store.conn()).unwrap();
+        let found = held(&store, &["word7"], 10);
+        // Every one of these posts is read whatever the index says.
+        assert!(found.is_none(), "{part}");
+        for id in ["here", "there", "later", "p7"] {
+            assert!(posts::post(store.conn(), id).unwrap().is_some(), "{part}");
+        }
     }
 }
