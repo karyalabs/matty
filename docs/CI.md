@@ -12,8 +12,9 @@ Three workflows, one required check, no merge queue and no CI labels.
 `mobile.yml` runs beside them on GitHub's machines when a pull request
 touches the phone app or its bridge ([mobile.md](mobile.md)), and
 `server-plugin.yml` when it touches the server's plugin
-([notifications.md](notifications.md)). They are not required, so they do not
-block a merge.
+([notifications.md](notifications.md)). `flatpak.yml` does the same when it
+touches the Linux packaging ([flatpak.md](flatpak.md)). They are not
+required, so they do not block a merge.
 
 After a merge `mobile.yml` builds the Android app on Linux and the iPhone app for the
 simulator on one of GitHub's Macs. Those are often short: when none is free in

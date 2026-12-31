@@ -28,6 +28,10 @@
   <provides>
     <binary>matty</binary>
   </provides>
+  <!-- The id up to 1.7.0, so a software center sees one app and not two. -->
+  <replaces>
+    <id>dev.arya.matty</id>
+  </replaces>
   <releases>
     <release version="0.0.1" date="2026-11-05"/>
   </releases>

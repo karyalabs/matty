@@ -1,0 +1,68 @@
+name: Flatpak
+
+# Tries Matty's own Flatpak repository (docs/flatpak.md) from end to end when
+# the packaging changes: builds it from the newest stable release's binary,
+# signs it with a key made for this run, serves it, installs it as a person
+# would and starts it. Nothing is published, and no secret is used.
+on:
+  pull_request:
+    paths:
+      - .github/workflows/flatpak.yml
+      - packaging/linux/**
+      - scripts/flatpak-repo
+      - scripts/ci/check-glibc
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+concurrency:
+  group: flatpak-${{ github.ref }}
+  cancel-in-progress: true
+
+jobs:
+  try:
+    name: build and install
+    runs-on: ubuntu-latest
+    timeout-minutes: 20
+    env:
+      MATTY_FLATPAK_URL: http://127.0.0.1:8765
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          persist-credentials: false
+      - uses: karyalabs/.github/actions/gpui-deps@v1
+        with:
+          extra: flatpak flatpak-builder ostree binutils gnupg dbus-daemon appstream desktop-file-utils
+      - name: The desktop entry and AppStream data are valid
+        run: |
+          desktop-file-validate packaging/linux/dev.karyalabs.Matty.desktop
+          appstreamcli validate --no-net --explain packaging/linux/dev.karyalabs.Matty.metainfo.xml
+      - name: Fetch the newest stable release's binary
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          mkdir -p "$RUNNER_TEMP/linux"
+          gh release download --repo "$GITHUB_REPOSITORY" --pattern 'Matty-*-linux-x86_64.tar.gz' --dir "$RUNNER_TEMP/linux"
+          tar -xzf "$RUNNER_TEMP"/linux/Matty-*.tar.gz -C "$RUNNER_TEMP/linux" usr/bin/matty
+          file="$(basename "$RUNNER_TEMP"/linux/Matty-*.tar.gz)"
+          version="${file#Matty-}"
+          echo "VERSION=${version%-linux-x86_64.tar.gz}" >>"$GITHUB_ENV"
+      - name: Build the repository
+        run: scripts/flatpak-repo build "$VERSION" "$RUNNER_TEMP/linux/usr/bin/matty"
+      - name: Sign it with a throwaway key
+        run: |
+          home="$(mktemp -d)"
+          gpg --homedir "$home" --batch --passphrase '' --quick-gen-key "Trial <trial@example.com>" ed25519 sign never
+          MATTY_FLATPAK_GPG_KEY="$(gpg --homedir "$home" --batch --armor --export-secret-keys)"
+          export MATTY_FLATPAK_GPG_KEY
+          scripts/flatpak-repo sign target/dist/flatpak/repo
+      - name: Install it from its address and start it
+        run: |
+          python3 -m http.server 8765 --bind 127.0.0.1 --directory target/dist/flatpak >"$RUNNER_TEMP/server.log" 2>&1 &
+          curl -fsS --retry 10 --retry-connrefused -o /dev/null "$MATTY_FLATPAK_URL/karyalabs.flatpakrepo"
+          scripts/flatpak-repo check target/dist/flatpak/repo
+          flatpak install --user -y --noninteractive "$MATTY_FLATPAK_URL/dev.karyalabs.Matty.flatpakref"
+          flatpak info --user dev.karyalabs.Matty
+          dbus-run-session -- flatpak run --user dev.karyalabs.Matty --version | tee "$RUNNER_TEMP/version"
+          grep -qF "$VERSION" "$RUNNER_TEMP/version"
