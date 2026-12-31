@@ -151,7 +151,7 @@ class _MattyAppState extends State<MattyApp> with WidgetsBindingObserver {
 
   /// A form opens over whatever is on screen. The next one shows in its place.
   Future<void> _openForm() async {
-    final form = _core.form;
+    final form = _core.forms.firstOrNull;
     if (form == null || _formOpen) return;
     _formOpen = true;
     await _navigator.currentState!.push(

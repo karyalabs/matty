@@ -53,6 +53,7 @@ and leave the machine alone for the ~12 minutes it drives the screen.
 To measure a build of your own (a branch, a trial), build it with
 `--features bench-session-file`:
 
+    python3 scripts/prepare-gpui.py
     cargo build --release -p matty --features bench-session-file
 
 and run `bench/run.py setup --apps matty --app matty=<your app>` once for the

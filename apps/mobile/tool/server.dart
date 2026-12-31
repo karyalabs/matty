@@ -789,7 +789,10 @@ class FakeServer._(final HttpServer _http, final bool _log) {
   final sent = <Map<String, Object?>>[];
 
   (int, Object) _press(String post, String action, Map<String, Object?> body) {
-    pressed.add([action, ?body['selected_option']].join(' '));
+    pressed.add([action, ?body['selected_option'], ?body['query']].join(' '));
+    if (body['integration_format'] == 'mm_block') {
+      return (200, {'status': 'OK', 'goto_location': '/example/channels/hiring'});
+    }
     final channel = _posts.firstWhere((other) => other['id'] == post)['channel_id']! as String;
     if (action == 'reject') {
       return (400, {'id': 'action', 'message': 'The integration is asleep.', 'status_code': 400});
@@ -916,12 +919,33 @@ class FakeServer._(final HttpServer _http, final bool _log) {
     }),
   }, '');
 
-  static Map<String, Object?> _form(int step, {bool everyone = false}) => {
+  /// The form a button in the second step opens over it.
+  void _openNote(String trigger) => _tell('open_dialog', {
+    'dialog': jsonEncode({
+      'trigger_id': trigger,
+      'url': 'https://ci.example.com/note',
+      'dialog': {
+        'callback_id': 'note',
+        'title': 'Add a note',
+        'submit_label': 'Add',
+        'elements': [
+          {'display_name': 'Note', 'name': 'note', 'type': 'text'},
+        ],
+      },
+    }),
+  }, '');
+
+  /// The notes added to a form.
+  final notes = <String>[];
+
+  Map<String, Object?> _form(int step, {bool everyone = false}) => {
     'callback_id': 'plan',
     'state': 'step $step',
     'title': step == 1 ? 'Plan the release' : 'Plan the rollout',
     'introduction_text': step == 1 ? 'Build **1842** goes out.' : '',
     'submit_label': step == 1 ? 'Next' : 'Plan it',
+    'submit_buttons': step == 1 ? '' : 'when',
+    'refresh_on_return': step == 2,
     'source_url': 'https://ci.example.com/form',
     'notify_on_cancel': true,
     'elements': step == 1
@@ -980,6 +1004,53 @@ class FakeServer._(final HttpServer _http, final bool _log) {
                 {'text': 'Everyone at once', 'value': 'all'},
               ],
             },
+            {
+              'display_name': 'Details',
+              'name': 'details',
+              'type': 'collapsible',
+              'collapsible_config': {
+                'collapsed': true,
+                'elements': [
+                  {
+                    'display_name': 'Goes to',
+                    'name': 'places',
+                    'type': 'checkbox_group',
+                    'options': [
+                      {'text': 'Web', 'value': 'web'},
+                      {'text': 'Desktop', 'value': 'desktop'},
+                      {'text': 'Phone', 'value': 'phone'},
+                    ],
+                  },
+                  {
+                    'display_name': 'On call',
+                    'name': 'on_call',
+                    'type': 'checkbox_matrix',
+                    'default': 'ada:mon',
+                    'matrix_config': {
+                      'rows': [
+                        {'text': 'Ada', 'value': 'ada'},
+                        {'text': 'Bea', 'value': 'bea'},
+                      ],
+                      'columns': [
+                        {'text': 'Mon', 'value': 'mon'},
+                        {'text': 'Tue', 'value': 'tue'},
+                      ],
+                    },
+                  },
+                  {'display_name': 'Build plan', 'name': 'plan', 'type': 'preview'},
+                  {
+                    'display_name': 'Add a note',
+                    'name': 'add',
+                    'type': 'action_button',
+                    'help_text': notes.isEmpty ? 'No notes yet.' : 'Notes: ${notes.join(', ')}.',
+                    'action_button': {
+                      'url': 'https://ci.example.com/add',
+                      'context': {'what': 'note'},
+                    },
+                  },
+                ],
+              },
+            },
             if (everyone)
               {
                 'display_name': 'I am sure',
@@ -987,6 +1058,15 @@ class FakeServer._(final HttpServer _http, final bool _log) {
                 'type': 'bool',
                 'placeholder': 'There is no way back.',
               },
+            {
+              'display_name': 'When',
+              'name': 'when',
+              'type': 'select',
+              'options': [
+                {'text': 'Plan it', 'value': 'planned'},
+                {'text': 'Plan it for later', 'value': 'later'},
+              ],
+            },
           ],
   };
 
@@ -994,6 +1074,10 @@ class FakeServer._(final HttpServer _http, final bool _log) {
     sent.add(body);
     final values = body['submission']! as Map<String, Object?>;
     if (body['cancelled'] == true) return const <String, Object?>{};
+    if (body['callback_id'] == 'note') {
+      notes.add(values['note']! as String);
+      return const <String, Object?>{};
+    }
     if (body['type'] == 'refresh') {
       return {'type': 'form', 'form': _form(2, everyone: values['rollout'] == 'all')};
     }
@@ -1004,6 +1088,13 @@ class FakeServer._(final HttpServer _http, final bool _log) {
       };
     }
     return body['state'] == 'step 1' ? {'type': 'form', 'form': _form(2)} : const {};
+  }
+
+  Object _pressed(Map<String, Object?> body) {
+    sent.add(body);
+    final trigger = 'note${sent.length}';
+    _openNote(trigger);
+    return {'trigger_id': trigger};
   }
 
   Object _clusters(Map<String, Object?> body) {
@@ -2106,6 +2197,7 @@ class FakeServer._(final HttpServer _http, final bool _log) {
       ),
       ('POST', ['commands', 'execute']) => _run(body! as Map<String, Object?>),
       ('POST', ['actions', 'dialogs', 'submit']) => (200, _submit(body! as Map<String, Object?>)),
+      ('POST', ['actions', 'dialogs', 'execute']) => (200, _pressed(body! as Map<String, Object?>)),
       ('POST', ['actions', 'dialogs', 'lookup']) => (200, _clusters(body! as Map<String, Object?>)),
       ('POST' || 'PUT' || 'DELETE', _) => (200, done),
       _ => refused(404, 'none', 'Nothing here.'),

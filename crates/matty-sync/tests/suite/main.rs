@@ -16,6 +16,7 @@ mod common;
 mod directory;
 mod events;
 mod files;
+mod folds;
 mod gates;
 mod handoff;
 mod history;

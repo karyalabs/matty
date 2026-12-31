@@ -2250,16 +2250,17 @@ impl Engine {
                     category_id,
                     collapsed,
                 } => {
-                    if let Some(mut category) = sidebar::category(&tx, &category_id)?
-                        && let Some(order) = sidebar::category_sort_order(&tx, &category_id)?
-                    {
-                        // Kept here at once, so that closing one and opening it
-                        // again does not wait for the server.
-                        category.collapsed = collapsed;
-                        sidebar::upsert_category(&tx, &category.team_id, &category, order)?;
+                    if let Some(category) = sidebar::category(&tx, &category_id)? {
+                        // Shown at once, so that closing one and opening it
+                        // again does not wait for the server. One the server
+                        // does not get goes with the next load.
+                        let fold = sidebar::fold_category(&tx, &category_id, collapsed)?;
                         dirty.teams.insert(category.team_id.clone());
                         if connected(self.session.as_ref()) {
-                            writes.push(category_write(self.me.as_deref(), category));
+                            writes.push(Write::Fold {
+                                team_id: category.team_id,
+                                fold,
+                            });
                         }
                     }
                 }
@@ -2842,10 +2843,10 @@ impl Engine {
                         Page::Older => window.first(),
                         _ => window.last(),
                     };
-                    let Some(post) = post else {
+                    if post.is_none() && (!older || history.anchor.is_some()) {
                         return;
-                    };
-                    Some(post.id.clone())
+                    }
+                    post.map(|post| post.id.clone())
                 }
                 Err(error) => {
                     tracing::error!(%error, "could not read a posts snapshot");
@@ -2888,12 +2889,15 @@ impl Engine {
                         posts: around,
                     }
                 }
-                (page, Some(edge)) => {
+                (page, edge) => {
                     let older = matches!(page, Page::Older);
-                    let query = if older {
-                        PostsQuery::before(edge, HISTORY_PAGE)
-                    } else {
-                        PostsQuery::after(edge, HISTORY_PAGE)
+                    let query = match edge {
+                        Some(edge) if older => PostsQuery::before(edge, HISTORY_PAGE),
+                        Some(edge) => PostsQuery::after(edge, HISTORY_PAGE),
+                        // No post here that the server knows, as under the
+                        // first message of a channel on its way: the newest
+                        // ones say whether that is its start.
+                        None => PostsQuery::latest(HISTORY_PAGE),
                     };
                     let posts = client
                         .channel_posts(&channel_id, &page_of(query))
@@ -2908,7 +2912,6 @@ impl Engine {
                         Loaded::Newer { channel_id, posts }
                     }
                 }
-                (_, None) => return,
             };
             let _ = results.send(message);
         });
@@ -4003,9 +4006,14 @@ impl Engine {
                     }
                     None => Vec::new(),
                 };
+                let folds = keep_folds(&tx, &categories)?;
                 tx.commit()?;
                 for read in reads {
                     self.write(read, dirty);
+                }
+                for fold in folds {
+                    let team_id = team_id.clone();
+                    self.write(Write::Fold { team_id, fold }, dirty);
                 }
                 if let Some(session) = &mut self.session {
                     let counted: Vec<String> = members
@@ -4590,8 +4598,16 @@ impl Engine {
             } => {
                 let tx = self.store.write()?;
                 sidebar::replace_categories(&tx, &team_id, &categories)?;
+                // What the server lacks is on its way, or waits for a load.
+                keep_folds(&tx, &categories)?;
                 tx.commit()?;
                 dirty.teams.insert(team_id);
+            }
+            Loaded::Folded { fold, categories } => {
+                sidebar::forget_fold(self.store.conn(), &fold)?;
+                if let Some(loaded) = categories {
+                    self.write_loaded(*loaded, dirty)?;
+                }
             }
             Loaded::Capabilities(capabilities) => {
                 let preferences = all_preferences(self.store.conn())?;
@@ -6994,6 +7010,19 @@ fn teams_of(tx: &Db, channel: &Channel) -> Result<Vec<String>, StoreError> {
         }
     }
     Ok(teams)
+}
+
+/// Puts back the folds the server may not have yet, after its categories were
+/// stored, and gives them.
+fn keep_folds(
+    conn: &Db,
+    categories: &matty_api::models::SidebarCategories,
+) -> Result<Vec<sidebar::Fold>, StoreError> {
+    let mut folds = Vec::new();
+    for category in &categories.categories {
+        folds.extend(sidebar::keep_fold(conn, &category.id)?);
+    }
+    Ok(folds)
 }
 
 /// Tells the server that the user read a channel, and the one they left.
