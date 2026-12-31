@@ -146,6 +146,41 @@ fn the_key_starts_no_call_from_under_settings(cx: &mut TestAppContext) {
     assert!(drawn(cx, BAR), "and one where the channel shows");
 }
 
+/// Adding a server shows its sign-in over everything. The call goes on, so
+/// it stays in sight, with its Leave.
+#[gpui_kit::test]
+fn a_call_stays_in_sight_on_the_sign_in_screen(cx: &mut TestAppContext) {
+    let cx = &mut open(cx, "call");
+    cx.dispatch_action(matty_app::actions::AddServer);
+    cx.settle();
+    assert!(cx.has("Server address"), "the sign-in screen");
+    cx.simulate_resize(size(px(1200.), px(800.)));
+    cx.settle();
+    assert!(drawn(cx, PILL) && cx.has("Leave"));
+    // Under the window's top bar, clear of the card in the middle.
+    let (pill, field) = (cx.debug_bounds(PILL).unwrap(), cx.bounds("Server address"));
+    assert!(
+        pill.top() >= px(40.) && pill.right() <= px(1200.),
+        "{pill:?}"
+    );
+    assert!(!pill.intersects(&field), "{pill:?} {field:?}");
+    // In a small window it is the short pill, clear of the page's left.
+    cx.simulate_resize(size(px(480.), px(400.)));
+    cx.settle();
+    let small = cx.debug_bounds(PILL).unwrap();
+    assert!(small.size.width < pill.size.width, "{small:?}");
+    assert!(
+        small.left() >= px(240.) && small.right() <= px(480.),
+        "{small:?}"
+    );
+    assert!(!small.intersects(&cx.bounds("Server address")));
+    click(cx, "Unmute");
+    assert!(cx.has("Mute"));
+    click(cx, "Leave");
+    assert!(!drawn(cx, PILL));
+    assert!(cx.has("Server address"), "and the sign-in screen stays");
+}
+
 const PEOPLE: &str = "8 people in the call: Sam Okafor, Priya Nair, Lena Fischer, \
     Noor Haddad, Mateo Rossi, Aiko Tanaka, Tom Becker and Inês Duarte";
 

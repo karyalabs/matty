@@ -10597,6 +10597,12 @@ impl Render for MainWindow {
                     .children(peek)
                     .into_any_element(),
             })
+            .children(
+                // These screens have no sidebar or header for the call.
+                (self.login.is_some() || self.mfa_setup || self.terms.is_some())
+                    .then(|| crate::calls::pill_alone(window, cx))
+                    .flatten(),
+            )
             .child(self.right_drawer(layout.panel))
             .child(self.sidebar_drawer(layout.sidebar, cx))
             .child(self.settings_dialog(window, cx))

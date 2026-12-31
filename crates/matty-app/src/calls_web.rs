@@ -51,6 +51,10 @@ pub fn pill(_: bool, _: &mut App) -> Option<AnyElement> {
     None
 }
 
+pub fn pill_alone(_: &Window, _: &mut App) -> Option<AnyElement> {
+    None
+}
+
 pub fn header_button(_: &Channel, _: bool, _: &App) -> Option<AnyElement> {
     None
 }

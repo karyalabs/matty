@@ -1795,6 +1795,38 @@ pub fn pill(compact: bool, cx: &mut App) -> Option<AnyElement> {
     Some(over(pill))
 }
 
+/// The call on a screen that has neither sidebar nor header to hold it:
+/// signing in to another server, a server's terms, setting up multi-factor
+/// authentication. The header's pill, under the window's top bar at the
+/// right, so that a call is never out of sight with its microphone open.
+/// It is the short pill in a window too narrow for the long one beside the
+/// page, and it has the page's ground, so that what scrolls under it does
+/// not show through.
+pub fn pill_alone(window: &Window, cx: &mut App) -> Option<AnyElement> {
+    let pill = cx.try_global::<GlobalCalls>()?.pill.clone();
+    if !in_call(cx) {
+        return None;
+    }
+    let compact = window.viewport_size().width < px(ALONE_IN_FULL);
+    pill.update(cx, |pill, _| pill.compact = compact);
+    let theme = UiTheme::read(cx);
+    let top = metrics::TITLE_BAR_HEIGHT + 8.;
+    Some(
+        div()
+            .absolute()
+            .top(px(top))
+            .right(px(12.))
+            .rounded(theme.radius.md)
+            .bg(theme.colors.background)
+            .occlude()
+            .child(pill)
+            .into_any_element(),
+    )
+}
+
+/// The narrowest window whose sign-in screen has room for the long pill.
+const ALONE_IN_FULL: f32 = 900.;
+
 /// Draws `bar` over its room, and gives the room its size when that changed.
 fn over(bar: Entity<Bar>) -> AnyElement {
     gpui_kit::canvas(
