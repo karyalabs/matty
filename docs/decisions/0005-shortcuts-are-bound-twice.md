@@ -1,6 +1,7 @@
 # 0005: Every window shortcut is bound twice, in several spellings
 
-**Decision.** A shortcut is one row in `actions::bindings()`. `actions::bind`
+**Decision.** A shortcut is one row in `actions::bindings()`, with a few second
+keys for the same action added in `actions::bind`, which
 turns a row for the main window into several GPUI bindings: as written, again in
 the context `MainWindow > !Nowhere`, and, for Shift with a symbol, in each
 spelling a platform reports.
@@ -25,6 +26,7 @@ typo.
   does nothing for a person.
 
 **What keeps it so.** `crates/matty-app/tests/suite/keymap_reach.rs` presses
-every row from the window, the composer, a draft, a reply and the sidebar, in
-every spelling. A key bound anywhere else escapes it.
+every row of `bindings()` from the window, the composer, a draft, a reply and the
+sidebar, in every spelling, except those its `ELSEWHERE` list explains. The second
+keys in `bind`, and a key bound anywhere else, escape it.
 [first-minutes.md](../journeys/first-minutes.md) tells what this cost.

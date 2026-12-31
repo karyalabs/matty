@@ -29,7 +29,7 @@ On macOS without Xcode's Metal toolchain, add `--features matty/runtime_shaders`
 | run it with hot reload | `scripts/dev` ([dev-loop.md](docs/dev-loop.md)) |
 | run one file of tests | `cargo test -p matty-app --test suite composer::` |
 | run the plain Rust crates' tests | `cargo test -p matty-api -p matty-model -p matty-store -p matty-sync -p matty-markdown` |
-| check what a pull request checks | the block below |
+| check most of what a pull request checks | the block below |
 
 ```sh
 cargo fmt --all -- --check
@@ -40,6 +40,8 @@ python3 -B scripts/mobile-licenses.py --check
 ```
 
 While you work, run only the test file you touch. Run the block once, at the end.
+CI runs the tests on macOS and also `cargo deny check`; the Linux tests run after
+the merge.
 
 What the change touches decides what else to run:
 
@@ -49,9 +51,10 @@ What the change touches decides what else to run:
 | `matty-api`, `matty-sync`, `matty-store` | the live suites against a real server (skill `live-server`) |
 | window chrome, focus, keymap | the walk in [first-minutes.md](docs/journeys/first-minutes.md) (skill `run-matty`) |
 | `apps/mobile`, `crates/matty-mobile`, or a type it bridges | `scripts/mobile check` and `scripts/mobile test` (skill `phone-app`) |
-| `Cargo.lock` | `cargo deny check`; `python3 scripts/mobile-licenses.py` if a crate came or went |
+| `Cargo.lock`, `deny.toml` | `cargo deny check`; `python3 scripts/mobile-licenses.py` if a crate came or went |
 | `crates/matty-store/migrations` | a new migration and its fixture ([CONTRIBUTING.md](CONTRIBUTING.md)) |
 | `patches/` | skill `patch-gpui` |
+| `scripts/ci/train*.py`, `scripts/ci/release-plan` | `python3 -B scripts/ci/test_train.py`, `python3 -B scripts/ci/test_release_plan.py` |
 
 ## Map
 
@@ -73,7 +76,7 @@ matty-model: models and rules every app shares, under all of them
   `right_pane.rs` show posts; what they share is in `surface.rs` and
   `post_row.rs`. `window_host.rs` is what the main window and pop-outs do
   alike. `preview.rs` is the made-up data, `actions.rs` the shortcuts,
-  `locales/en/*.ftl` the words, `ui/` re-exports gpuicn.
+  `../locales/en/*.ftl` the words, `ui/` re-exports gpuicn.
 - **Elsewhere:** `site/` the website, `server-plugin/` (Go) and `push-relay/`
   phone notifications, `bench/` the comparison with the official app,
   `docker/` the development server.
@@ -91,7 +94,7 @@ the part you need.
   views only show the answer. [0010](docs/decisions/0010-phone-app-is-flutter-over-rust.md)
 - **Reusable UI comes from gpuicn.** Never build a local substitute for one of
   its components. Import GPUI types through `gpui_kit`.
-- **A shortcut is a row in `actions::bindings()` and nowhere else.**
+- **A shortcut is a row in `actions::bindings()`**, never a binding made in a view.
   [0005](docs/decisions/0005-shortcuts-are-bound-twice.md)
 - **A message's picture is drawn through `decoded_images::source`**, never
   `ImageSource::Image`, which GPUI keeps in memory for good.
@@ -139,10 +142,11 @@ Some choices look like mistakes and are not. Read
 - Work is tracked as GitHub issues (milestone, epic, task). Link the task from
   every pull request, one task each, and follow
   `.github/pull_request_template.md` (skill `open-pr`).
-- A visible change needs before and after screenshots, published with
-  `scripts/pr-screenshots.py`, never committed: CI rejects new images under
-  `docs/`. It also updates the design system document in the same piece of
-  work ([design-doc.md](docs/design-doc.md)).
+- A visible change needs before and after screenshots, and a video or GIF for
+  motion, published with `scripts/pr-screenshots.py`, never committed: CI rejects
+  new images under `docs/`. On the desktop or the phone it also updates the
+  design system document and its catalogue in `scripts/design-doc/` in the same
+  piece of work ([design-doc.md](docs/design-doc.md)).
 - Test a change to chrome, focus or the keymap the way it is used: move the
   pointer and click, press keys with focus where a user has it. Dispatching
   the action proves nothing.

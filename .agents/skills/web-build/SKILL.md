@@ -28,8 +28,8 @@ scripts/web build          # release; what is deployed
   demo workspace. Add `&backend=webgl` in a headless browser: it has no WebGPU.
 - The page draws on one canvas, so Playwright finds no elements in it: use
   `page.mouse`, `page.keyboard` and screenshots.
-- `localhost:8065` (skill `live-server`) allows `127.0.0.1:8080` as an origin,
-  not other ports.
+- The development server (skill `live-server`) allows port 8080 on `127.0.0.1` and
+  `localhost` as an origin. For another, set `MATTY_MM_CORS` before `up`.
 - Playwright's `deviceScaleFactor` stretches a 1x canvas. For sharpness, start
   Chrome with `--force-device-scale-factor=2` and no viewport.
 - "Offline" in the developer tools does not cut a WebSocket.

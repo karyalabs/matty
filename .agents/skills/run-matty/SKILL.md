@@ -47,7 +47,8 @@ line before and after a change, and `--slow 2.5` if a step is missed.
 
 For a change to chrome, focus or the keymap, do every step of the table in
 `docs/journeys/first-minutes.md` with real pointer moves and keys, looking at a
-picture after each. Say in the pull request where it ran.
+picture after each, before the pull request is ready for review. Say in it where
+the walk ran.
 
 ## What Linux can't show
 

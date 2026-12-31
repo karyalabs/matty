@@ -20,10 +20,12 @@ Everything else: `docs/dev-server.md`.
 ## The live suites
 
 ```sh
-env -u MATTY_NO_USAGE_COUNT MATTY_TEST_SERVER=http://localhost:8065 \
+MATTY_TEST_SERVER=http://localhost:8065 \
   MATTY_TEST_PASSWORD='Password1!' \
   cargo test --locked -p matty-api -p matty-store -p matty-sync
 ```
+
+The phone app has one too: the same variables with `cargo test -p matty-mobile`.
 
 **Without `MATTY_TEST_SERVER` these tests return at once and count as passed.**
 A green run proves nothing about the server unless the variable was set.

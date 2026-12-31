@@ -12,9 +12,8 @@ works, with no gap in `seq`, asking again over REST seems to be wasted work.
 channel, new posts among them, that were sent more than about a second after the
 old socket closed are dropped, with no gap in `seq` and no new `hello`. A client
 that trusts the resume shows a channel with messages missing and no sign of it.
-This was read in Mattermost 10.5's source and seen against a development server.
-The comment on `ResyncRequired` in `crates/matty-api/src/ws/reconnect.rs` says
-the same.
+This was seen against a development server; the comment on `ResyncRequired` in
+`crates/matty-api/src/ws/reconnect.rs` has the details.
 
 The cursor stands still from the moment events are missed until the channel has
 caught up, so a failed request, a quit or a crash loses nothing. `since` takes

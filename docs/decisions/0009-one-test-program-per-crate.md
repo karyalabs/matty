@@ -1,6 +1,6 @@
 # 0009: One test program per crate, and optimized libraries in debug builds
 
-**Decision.** A crate's integration tests are modules of `tests/suite/main.rs`,
+**Decision.** The integration tests of a crate with more than a file of them are modules of `tests/suite/main.rs`,
 not files in `tests/`. `[profile.dev.package]` optimizes some forty libraries,
 image decoders and text shaping among them.
 
@@ -19,5 +19,5 @@ debug build that optimizes `png` looks like a leftover.
 Changing the profile table rebuilds the UI crates once everywhere.
 [dev-loop.md](../dev-loop.md) has the rest.
 
-The exceptions are programs that need a process of their own, such as
-`matty-sync/tests/integration` and `matty-api/tests/live.rs`.
+`matty-sync/tests/integration` and `matty-api/tests/live.rs` are programs of their
+own so that they can be run by themselves against a server.

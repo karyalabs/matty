@@ -9,7 +9,7 @@ Read `docs/mobile.md` first: it holds the design rules and how the bridge works.
 Flutter's version is `FLUTTER_VERSION` in `.github/workflows/mobile.yml`.
 
 ```sh
-scripts/mobile setup     # once, 5 to 15 minutes
+scripts/mobile setup     # once; minutes, more on a cold cache
 scripts/mobile bridge    # after a change in crates/matty-mobile/src/api
 scripts/mobile check     # generated code, format, sizes, analyzer
 scripts/mobile test                              # every test
