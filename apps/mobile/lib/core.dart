@@ -286,9 +286,11 @@ class MattyCore extends ChangeNotifier {
     notifyListeners();
   }
 
-  /// Opens or closes a part of a message, by an id of its own.
-  void turn(String part) {
-    if (!unfolded.remove(part)) unfolded.add(part);
+  /// The parts of messages the user opened or closed, by an id of their own.
+  final folds = <String, bool>{};
+
+  void fold(String part, {required bool open}) {
+    folds[part] = open;
     notifyListeners();
   }
 
@@ -900,6 +902,7 @@ class MattyCore extends ChangeNotifier {
     begun.clear();
     recent.clear();
     unfolded.clear();
+    folds.clear();
     _stopTimers();
     members.clear();
     about.clear();

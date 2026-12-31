@@ -3,7 +3,7 @@
 use matty_model::blocks::{self, Block};
 use matty_model::links;
 
-use crate::api::integrations::{CardAction, ChoiceList};
+use crate::api::integrations::{CardAction, ChoiceList, ChoiceSource};
 use crate::api::layout::{Part, PartColumn, PartFact, Side};
 use crate::api::rows::{ImageTile, RichBlock};
 use crate::interactive::{chosen, listed, look, source};
@@ -63,10 +63,18 @@ impl Maker<'_> {
                     name: self.words(&action.name),
                     look: look(&action.style),
                     off: action.off,
-                    menu: action.options.map(|options| ChoiceList {
-                        source: source(&action.source, ""),
-                        listed: listed(&options),
-                        start: chosen(&action.chosen),
+                    menu: action.options.map(|options| {
+                        let source = source(&action.source, "");
+                        let listed = listed(&options);
+                        let mut start = chosen(&action.chosen);
+                        if source == ChoiceSource::Listed {
+                            start.retain(|start| listed.iter().any(|one| one.value == *start));
+                        }
+                        ChoiceList {
+                            source,
+                            listed,
+                            start,
+                        }
                     }),
                     query: Some(action.query),
                     id: action.id,

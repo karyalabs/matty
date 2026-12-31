@@ -465,6 +465,22 @@ void main() {
           },
           {'type': 'something new'},
           {
+            'type': 'column_set',
+            'columns': [
+              {
+                'type': 'column',
+                'items': [
+                  {'type': 'button', 'text': 'Off', 'action_id': 'off', 'disabled': true},
+                ],
+              },
+              {
+                'type': 'column',
+                'width': 'stretch',
+                'items': [says('It takes the width that the button leaves')],
+              },
+            ],
+          },
+          {
             'type': 'collapsible',
             'collapsed': true,
             'header': [says('12 changes')],
@@ -483,7 +499,23 @@ void main() {
     await waitFor(tester, () => shows('Promote'));
     await toNewest(tester);
 
+    // Not on the message either, which would open its thread.
+    await tester.ensureVisible(find.text('Off'));
+    await tester.pumpAndSettle();
+    await tester.tap(find.text('Off'));
+    await tester.pumpAndSettle();
+    expect(shows('Thread'), isFalse);
+    final off = tester.getRect(
+      find.ancestor(of: find.text('Off'), matching: find.byType(OutlinedButton)),
+    );
+    final beside = tester.getRect(
+      find.text('It takes the width that the button leaves', findRichText: true),
+    );
+    expect(beside.left, off.right + 12);
+
     expect(shows('Faster search'), isFalse);
+    await tester.ensureVisible(find.text('12 changes'));
+    await tester.pumpAndSettle();
     await tester.tap(find.text('12 changes'));
     await tester.pumpAndSettle();
     expect(shows('Faster search'), isTrue);
@@ -492,7 +524,11 @@ void main() {
     expect(shows('Faster search'), isFalse);
 
     expect(find.text('Line 19').hitTestable(), findsNothing);
+    await tester.ensureVisible(find.text('Show more'));
+    await tester.pumpAndSettle();
     await tester.tap(find.text('Show more'));
+    await tester.pumpAndSettle();
+    await tester.ensureVisible(find.text('Line 19'));
     await tester.pumpAndSettle();
     expect(find.text('Line 19').hitTestable(), findsOneWidget);
     expect(shows('Show more'), isFalse);

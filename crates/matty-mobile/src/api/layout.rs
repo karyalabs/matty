@@ -100,7 +100,7 @@ pub struct PartColumn {
     pub parts: Vec<Part>,
     /// The space between them.
     pub gap: u32,
-    /// It takes the width that is left.
+    /// It takes the width that is left. Others take what they need.
     pub wide: bool,
 }
 

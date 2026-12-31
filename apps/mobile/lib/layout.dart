@@ -1,5 +1,7 @@
 // What an integration lays a message out in, below its text.
 
+import 'dart:math' show max;
+
 import 'package:lucide_icons_flutter/lucide_icons.dart';
 import 'package:material_ui/material_ui.dart';
 
@@ -21,7 +23,12 @@ class const Parts(
   final String at = '',
   final int gap = 0,
   final bool across = false,
+
+  /// They take the width they need, and not all there is.
+  final bool snug = false,
 }) extends StatelessWidget {
+  bool get _snug => snug || across;
+
   @override
   Widget build(BuildContext context) {
     final children = [
@@ -69,7 +76,7 @@ class const Parts(
       Part_Action(:final action) => ActionControl(action, postId: postId),
       final Part_Group group => _group(context, group, at),
       Part_Fold(:final heading, :final parts, :final closed) => _Fold(
-        heading: Parts(heading, postId: postId, at: '$at/heading'),
+        heading: Parts(heading, postId: postId, at: '$at/heading', snug: true),
         id: '$postId$at',
         closed: closed,
         child: Parts(parts, postId: postId, at: at),
@@ -78,7 +85,7 @@ class const Parts(
     };
   }
 
-  Widget _inRow(Side side, Widget child) => across
+  Widget _inRow(Side side, Widget child) => _snug
       ? child
       : Align(
           alignment: switch (side) {
@@ -92,7 +99,14 @@ class const Parts(
 
   Widget _group(BuildContext context, Part_Group group, String at) {
     final colors = ColorScheme.of(context);
-    Widget child = Parts(group.parts, postId: postId, at: at, gap: group.gap, across: group.across);
+    Widget child = Parts(
+      group.parts,
+      postId: postId,
+      at: at,
+      gap: group.gap,
+      across: group.across,
+      snug: _snug,
+    );
     if (group.most case final most?) child = _Shortened(child, most: most, id: '$postId$at');
     if (group.accent case final accent?) {
       child = DecoratedBox(
@@ -104,7 +118,7 @@ class const Parts(
     }
     if (!group.border && !group.gray) return child;
     return Container(
-      width: across ? null : .infinity,
+      width: _snug ? null : .infinity,
       padding: const .all(12),
       decoration: ShapeDecoration(
         color: group.gray ? colors.surfaceContainer : null,
@@ -121,18 +135,29 @@ class const Parts(
     builder: (context, box) {
       final children = [
         for (final (index, column) in columns.indexed)
-          Parts(column.parts, postId: postId, at: '$at/$index', gap: column.gap),
+          Parts(
+            column.parts,
+            postId: postId,
+            at: '$at/$index',
+            gap: column.gap,
+            snug: !column.wide,
+          ),
       ];
       // Narrower than that hardly a word fits next to another.
       final least = MediaQuery.textScalerOf(context).scale(96);
       if (box.maxWidth < (least + gap) * columns.length - gap) {
         return Column(crossAxisAlignment: .start, spacing: gap.toDouble(), children: children);
       }
+      final wide = columns.where((column) => column.wide).length;
+      final room = box.maxWidth - gap * (columns.length - 1) - least * wide;
+      final most = BoxConstraints(maxWidth: room / max(1, columns.length - wide));
       return Row(
         spacing: gap.toDouble(),
         children: [
           for (final (index, child) in children.indexed)
-            Flexible(fit: columns[index].wide ? .tight : .loose, child: child),
+            columns[index].wide
+                ? Expanded(child: child)
+                : ConstrainedBox(constraints: most, child: child),
         ],
       );
     },
@@ -216,8 +241,7 @@ class const _Fold({
   @override
   Widget build(BuildContext context) {
     final colors = ColorScheme.of(context);
-    final turned = Core.watch(context, #unfolded, (core) => core.unfolded.contains(id));
-    final open = closed == turned;
+    final open = Core.watch(context, #folds, (core) => core.folds[id]) ?? !closed;
     return DecoratedBox(
       decoration: ShapeDecoration(
         shape: RoundedSuperellipseBorder(
@@ -231,7 +255,7 @@ class const _Fold({
           Semantics(
             expanded: open,
             child: InkWell(
-              onTap: () => Core.read(context).turn(id),
+              onTap: () => Core.read(context).fold(id, open: !open),
               customBorder: const RoundedSuperellipseBorder(borderRadius: .all(.circular(10))),
               child: Container(
                 constraints: const BoxConstraints(minHeight: 44),
@@ -275,7 +299,7 @@ class _ShortenedState extends State<_Shortened> {
 
   @override
   Widget build(BuildContext context) {
-    if (Core.watch(context, #unfolded, (core) => core.unfolded.contains(widget.id))) {
+    if (Core.watch(context, #folds, (core) => core.folds[widget.id]) ?? false) {
       return widget.child;
     }
     Widget child = SingleChildScrollView(
@@ -313,7 +337,7 @@ class _ShortenedState extends State<_Shortened> {
               left: 0,
               bottom: 0,
               child: TextButton(
-                onPressed: () => Core.read(context).turn(widget.id),
+                onPressed: () => Core.read(context).fold(widget.id, open: true),
                 style: TextButton.styleFrom(padding: .zero),
                 child: const Text('Show more'),
               ),

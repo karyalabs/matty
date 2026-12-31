@@ -135,7 +135,7 @@ pub struct Column {
     pub parts: Vec<Block>,
     /// The space between them.
     pub gap: u32,
-    /// It takes the width that is left.
+    /// It takes the width that is left. Others take what they need.
     pub wide: bool,
 }
 
@@ -237,7 +237,7 @@ impl Reader {
                             .get("items")
                             .map_or_else(Vec::new, |items| self.all(items, depth + 1)),
                         gap: gap(column, 12),
-                        wide: text(column, "width") != "auto",
+                        wide: text(column, "width") == "stretch",
                     })
                     .filter(|column| !column.parts.is_empty())
                     .collect();
@@ -360,7 +360,7 @@ mod tests {
             {"type": "container", "content": [{"type": "text", "text": " "}]},
             {"type": "column", "items": [{"type": "text", "text": "Alone"}]},
             {"type": "column_set", "columns": [
-                {"type": "column", "width": "auto", "items": [{"type": "text", "text": "Two"}]},
+                {"type": "column", "items": [{"type": "text", "text": "Two"}]},
                 {"type": "column", "items": []}]}
         ]));
         let column = Column {

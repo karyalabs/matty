@@ -11,6 +11,7 @@ use matty_api::models::{
     Dialog, DialogElement, DialogPress, OpenDialogRequest, Post, PostAction, PostActionOption,
     SubmitDialogResponse,
 };
+use matty_model::colors;
 use matty_model::dialogs::{self, FieldValue};
 use matty_sync::{APP_DIALOG_URL, APP_LOOKUP_SOURCE, AppCommand, Command, Request};
 use serde_json::Value;
@@ -47,11 +48,11 @@ pub fn look(style: &str) -> ActionLook {
         "danger" => ActionLook::Danger,
         "good" | "success" => ActionLook::Good,
         "warning" => ActionLook::Warning,
-        style => style
-            .strip_prefix('#')
-            .filter(|hex| hex.len() == 6)
-            .and_then(|hex| u32::from_str_radix(hex, 16).ok())
-            .map_or(ActionLook::Plain, |rgb| ActionLook::Color { rgb }),
+        style => colors::parse(style).map_or(ActionLook::Plain, |[red, green, blue, _]| {
+            let part = |part: f32| (part * 255.0).round() as u32;
+            let rgb = part(red) << 16 | part(green) << 8 | part(blue);
+            ActionLook::Color { rgb }
+        }),
     }
 }
 

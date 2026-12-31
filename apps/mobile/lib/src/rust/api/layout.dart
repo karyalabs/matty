@@ -120,7 +120,7 @@ class PartColumn {
   /// The space between them.
   final int gap;
 
-  /// It takes the width that is left.
+  /// It takes the width that is left. Others take what they need.
   final bool wide;
 
   const PartColumn({

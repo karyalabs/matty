@@ -37,7 +37,7 @@ class const ActionControl(final CardAction action, {super.key, required final St
   @override
   Widget build(BuildContext context) {
     final busy = Core.of(context).acting.containsKey((postId, action.id));
-    return switch (action.menu) {
+    final control = switch (action.menu) {
       final menu? => _CardMenu(action, menu, postId: postId, busy: busy),
       null => _CardButton(
         action,
@@ -45,6 +45,8 @@ class const ActionControl(final CardAction action, {super.key, required final St
         onPressed: () => unawaited(runAction(context, postId, action.id, query: action.query)),
       ),
     };
+    // Or a tap on one that is off would be one on the message.
+    return GestureDetector(excludeFromSemantics: true, onTap: () {}, child: control);
   }
 }
 
