@@ -441,6 +441,7 @@ pub(crate) async fn run(
                 Some(Loaded::Threads {
                     team_id,
                     threads: vec![thread],
+                    asked: usize::MAX,
                     total: None,
                 })
             }
