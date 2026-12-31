@@ -760,6 +760,7 @@ fn image_element(
 
 /// The card of a message attachment. Its author and title links go
 /// through `on_link`, as a link in the message body does.
+#[allow(clippy::too_many_arguments)]
 fn attachment_element(
     element_id: gpui_kit::ElementId,
     id: &str,

@@ -21,7 +21,7 @@ pub(super) enum Part {
         parts: Vec<Part>,
     },
     /// An `action_button`, which opens another form over this one.
-    Button(DialogElement, SharedString),
+    Button(Box<DialogElement>, SharedString),
     /// Something newer than this Matty: what it is called, and its help.
     Unknown(SharedString, String),
 }
@@ -76,7 +76,7 @@ impl<'a> Laid<'a> {
                 }
                 self.fields.push((element, within.to_vec()));
             } else if element.kind == "action_button" && !element.name.is_empty() {
-                parts.push(Part::Button(element.clone(), label));
+                parts.push(Part::Button(Box::new(element.clone()), label));
             } else if !element.name.is_empty() {
                 parts.push(Part::Unknown(label, dialogs::help(element)));
             }
@@ -416,7 +416,7 @@ mod tests {
         assert!(sent.borrow().is_empty(), "the note is missing");
         dialog.read_with(&cx, |dialog, _| {
             let shown = dialog.shown.as_ref().unwrap();
-            assert_eq!(shown.open["/more"], true);
+            assert!(shown.open["/more"]);
             let focus = focus_target(shown, false, true).unwrap();
             assert_eq!(focus.element.name, "note");
         });

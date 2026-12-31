@@ -71,7 +71,7 @@ impl TextButtons {
             return div().child(label).into_any_element();
         };
         let theme = UiTheme::read(cx);
-        let waits = state.waiting.iter().any(|id| *id == link.action);
+        let waits = state.waiting.contains(&link.action);
         let choice = ActionChoice {
             post_id: post.clone(),
             action_id: link.action.clone(),
