@@ -1050,6 +1050,9 @@ pub struct NewPost {
     pub mentions_me: bool,
     /// It is an urgent-priority mention.
     pub urgent: bool,
+    /// The server leaves it out of the channel's message counts: someone
+    /// joined or left. Its time and its mention still count.
+    pub uncounted: bool,
 }
 
 /// Counts a new post in its channel, as the server does: the channel's
@@ -1063,28 +1066,29 @@ pub fn count_post(
     post: &NewPost,
 ) -> Result<bool> {
     let root = i64::from(post.is_root);
+    let counts = i64::from(!post.uncounted);
     let changed = conn
         .prepare_cached(
             "UPDATE channels SET
-                 total_msg_count = total_msg_count + 1,
-                 total_msg_count_root = total_msg_count_root + ?2,
+                 total_msg_count = total_msg_count + ?4,
+                 total_msg_count_root = total_msg_count_root + ?2 * ?4,
                  last_post_at = MAX(last_post_at, ?3),
                  last_root_post_at = CASE WHEN ?2 = 1 THEN MAX(last_root_post_at, ?3)
                                           ELSE last_root_post_at END
              WHERE id = ?1",
         )?
-        .execute(params![channel_id, root, post.create_at])?;
+        .execute(params![channel_id, root, post.create_at, counts])?;
     if changed == 0 {
         return Ok(false);
     }
     if post.by_me {
         conn.prepare_cached(
-            "UPDATE channel_members SET msg_count = msg_count + 1,
-                 msg_count_root = msg_count_root + ?3,
+            "UPDATE channel_members SET msg_count = msg_count + ?5,
+                 msg_count_root = msg_count_root + ?3 * ?5,
                  last_viewed_at = MAX(last_viewed_at, ?4)
              WHERE channel_id = ?1 AND user_id = ?2",
         )?
-        .execute(params![channel_id, user_id, root, post.create_at])?;
+        .execute(params![channel_id, user_id, root, post.create_at, counts])?;
     } else if post.mentions_me {
         conn.prepare_cached(
             "UPDATE channel_members SET mention_count = mention_count + 1,

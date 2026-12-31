@@ -62,7 +62,15 @@ async fn a_new_account_loads_its_unread_channel() {
     let shown = engine
         .sidebar(&world.channel.id, |c| c.unreads.messages == 3)
         .await;
-    assert_eq!(shown.unreads.mentions, 0);
+    // Nobody mentioned anyone. When this fails, the server's own count says
+    // whether the server or the engine is the one that is off.
+    let member = world.me.client.my_channel_member(&world.channel.id).await;
+    assert_eq!(
+        shown.unreads.mentions,
+        0,
+        "the server counts {} mentions",
+        member.unwrap().mention_count
+    );
     assert_eq!(shown.display_name, world.channel.display_name);
 }
 
@@ -144,4 +152,46 @@ async fn signing_out_revokes_the_session() {
         matches!(error, matty_api::ApiError::Server { status: 401, .. }),
         "{error}"
     );
+}
+
+/// The server counts the mention in "added to the channel" before it sends
+/// the message to whoever was added. An engine that has already fetched the
+/// new channel must not count the mention again.
+#[tokio::test(flavor = "multi_thread")]
+async fn being_added_to_a_channel_is_one_mention() {
+    let Some(world) = World::new().await else {
+        return;
+    };
+    let engine = Engine::start(&world.me).await;
+    let (url, password) = server().unwrap();
+    let admin = std::env::var("MATTY_TEST_ADMIN").unwrap_or_else(|_| "admin".into());
+    let (admin, _) = sign_in(&url, &admin, &password).await;
+    let name = format!("{}-added", world.channel.name);
+    let added: matty_api::models::Channel = admin
+        .post(
+            "channels",
+            &serde_json::json!({
+                "team_id": world.team_id, "name": name, "display_name": name, "type": "O",
+            }),
+        )
+        .await
+        .unwrap();
+    admin
+        .post::<_, serde_json::Value>(
+            &format!("channels/{}/members", added.id),
+            &serde_json::json!({"user_id": world.me.id}),
+        )
+        .await
+        .unwrap();
+    crate::world::eventually("the mention of who was added", || async {
+        let member = world.me.client.my_channel_member(&added.id).await;
+        member.is_ok_and(|member| member.mention_count == 1)
+    })
+    .await;
+    engine.sidebar(&added.id, |c| c.unreads.mentions > 0).await;
+    engine.settle(std::time::Duration::from_secs(1)).await;
+    let shown = engine.sidebar(&added.id, |_| true).await;
+    // As the server has it: a mention, and no message, since it leaves the
+    // "added to the channel" message out of the channel's counts.
+    assert_eq!((shown.unreads.messages, shown.unreads.mentions), (0, 1));
 }

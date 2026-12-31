@@ -210,6 +210,55 @@ async fn posted_stores_counts_and_publishes() {
     );
 }
 
+/// The server counts a mention and only then sends the post. A membership
+/// fetched in between has the mention, and the event must not add it again:
+/// being added to a channel showed two mentions for the one message.
+#[tokio::test]
+async fn a_mention_the_membership_already_holds_counts_once() {
+    let fetched = ChannelMember {
+        channel_id: "c1".into(),
+        user_id: ME.into(),
+        msg_count: 2,
+        msg_count_root: 2,
+        mention_count: 1,
+        mention_count_root: 1,
+        last_update_at: 25,
+        ..ChannelMember::default()
+    };
+    let (_, store, _dir) = run(vec![
+        event(WsEvent::ChannelMemberUpdated(Box::new(fetched))),
+        // Posted before the server last changed the membership: its mention
+        // is the one the membership has.
+        posted(post("p2", "c1", "", "u2", 20), &[ME]),
+        // Posted after: a new mention.
+        posted(post("p3", "c1", "", "u2", 30), &[ME]),
+    ])
+    .await;
+    assert_eq!(unreads(&store, "c1", UnreadMode::AllPosts), (2, 2));
+}
+
+/// The server leaves "joined the channel" and its like out of a channel's
+/// message counts, so the channel is not unread because of one. The mention
+/// of someone who was added still counts.
+#[tokio::test]
+async fn joins_and_leaves_are_not_unread_messages() {
+    let system = |id: &str, kind: &str, at: i64| Post {
+        kind: kind.into(),
+        ..post(id, "c1", "", "u2", at)
+    };
+    let (_, store, _dir) = run(vec![
+        posted(system("j1", "system_join_channel", 20), &[]),
+        posted(system("j2", "system_leave_channel", 30), &[]),
+        posted(system("j3", "system_add_to_channel", 40), &[ME]),
+    ])
+    .await;
+    assert_eq!(unreads(&store, "c1", UnreadMode::AllPosts), (0, 1));
+    assert_eq!(unreads(&store, "c1", UnreadMode::CollapsedThreads), (0, 1));
+    // The channel still moves up a list sorted by its newest post.
+    let channel = sidebar::channel(store.conn(), "c1").unwrap().unwrap();
+    assert_eq!(channel.last_post_at, 40);
+}
+
 #[tokio::test]
 async fn my_own_post_counts_as_read() {
     let (_, store, _dir) = run(vec![posted(post("mine", "c1", "", ME, 20), &[])]).await;

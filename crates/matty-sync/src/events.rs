@@ -520,6 +520,20 @@ fn new_post(
         posts::note_reply(conn, &post.root_id, &post.user_id, post.create_at)?;
     }
     if let Some(me) = me {
+        // The server counts a mention before it sends the post's event. A
+        // membership it changed at or after the post may hold the mention
+        // already (seen as two mentions for one "added to the channel"
+        // message, whose new channel was fetched in between), so that one
+        // is asked for again instead of added to.
+        let mentions_me = if mentions_me
+            && sidebar::channel_member(conn, &post.channel_id, me)?
+                .is_some_and(|member| member.last_update_at >= post.create_at)
+        {
+            fetches.push(Fetch::Channel(post.channel_id.clone()));
+            false
+        } else {
+            mentions_me
+        };
         let counted = sidebar::count_post(
             conn,
             &post.channel_id,
@@ -535,6 +549,7 @@ fn new_post(
                         .priority
                         .as_ref()
                         .is_some_and(matty_api::models::PostPriority::is_urgent),
+                uncounted: !matty_model::joins::counts_as_message(post),
             },
         )?;
         if !counted {
