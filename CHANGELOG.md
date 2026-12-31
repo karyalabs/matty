@@ -39,6 +39,7 @@ Fixed, Removed.
 - A message is no longer sent twice when the connection was lost while it was being sent and Matty was restarted before it was back.
 - **Send now** on a scheduled message no longer sends it a second time at its planned time when the connection drops just then.
 - Your first message to someone no longer sits under "Loading older messages" for good.
+- A message you send while the disk is full no longer disappears without a word. Matty says that it isn't saved, lets you copy it, and sends it once there is room, as long as Matty stays open.
 - A draft sent from another tab or device no longer stays in the message box.
 - A draft's pictures and files show their picture, name and size after a restart or on another device.
 - Ctrl+K (⌘K on a Mac) while the emoji picker is open goes to the quick switcher, and the picker closes.
