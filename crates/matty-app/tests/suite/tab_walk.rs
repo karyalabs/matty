@@ -308,3 +308,27 @@ fn what_opens_again_is_new_to_a_screen_reader(cx: &mut TestAppContext) {
     };
     assert_ne!(open_switcher(), open_switcher());
 }
+
+/// Read on its own, a button that opens a menu says what the menu is for.
+#[gpui_kit::test]
+fn a_menu_button_says_what_it_is_for(cx: &mut TestAppContext) {
+    let mut cx = open(cx);
+    let mut named = |action: Box<dyn Action>, start: &str| -> Vec<String> {
+        cx.update(|window, cx| window.dispatch_action(action, cx));
+        cx.settle();
+        let tree = reader::tree(&mut cx);
+        let names = tree.reached().into_iter().map(Node::label);
+        names
+            .filter(|name| name.starts_with(start))
+            .map(str::to_owned)
+            .collect()
+    };
+    let channel = named(Box::new(actions::FocusComposer), "Channel menu");
+    assert_eq!(channel, ["Channel menu, general"]);
+    let threads = named(Box::new(actions::GoToThreads), "Thread options, ");
+    let thread = "Thread options, Jonas Weber in #general";
+    assert!(threads.iter().any(|name| name == thread), "{threads:?}");
+    let drafts = named(Box::new(actions::GoToDrafts), "Draft options, ");
+    let reply = "Draft options, reply in general";
+    assert!(drafts.iter().any(|name| name == reply), "{drafts:?}");
+}

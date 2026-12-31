@@ -91,6 +91,15 @@ pub fn release(cx: &mut VisualTestContext, at: Point<Pixels>, count: usize) {
     cx.run_until_parked();
 }
 
+/// Whether a control that reads as `drawn` is the one a test calls `label`:
+/// "Channel menu" is "Channel menu, general".
+fn same(drawn: &str, label: &str) -> bool {
+    let of = |rest: &str| rest.starts_with(", ");
+    drawn == label
+        || (label.ends_with(" menu") || label.ends_with(" options"))
+            && drawn.strip_prefix(label).is_some_and(of)
+}
+
 /// `label` without what a sidebar row says of its unread messages: "help-desk"
 /// for "help-desk, 1 mention".
 fn unnoted(label: &str) -> String {
@@ -148,7 +157,7 @@ pub trait Drive {
         seen.retain(|element| {
             element
                 .label()
-                .is_some_and(|drawn| drawn == label || !exact && unnoted(drawn) == label)
+                .is_some_and(|drawn| same(drawn, label) || !exact && unnoted(drawn) == label)
         });
         seen
     }

@@ -7770,15 +7770,18 @@ impl ChannelView {
         let guests = (!gpui_kit::is_mobile() && channel.guests > 0 && !direct).then(|| {
             let total = t!("chan-members-count", count = channel.members);
             let guests = t!("chan-guest-count", count = channel.guests);
-            Button::new("channel.guests")
+            let all: SharedString = format!("{total}, {guests}").into();
+            let button = Button::new("channel.guests")
                 .variant(ButtonVariant::Ghost)
                 .size(ButtonSize::Sm)
-                .aria_label(format!("{total}, {guests}"))
+                .aria_label(all.clone())
                 .px(theme.space(1.))
                 .text(style::META, muted, &theme)
                 .child(guests)
-                .on_click(sends(ChannelEvent::OpenInfo, cx))
+                .on_click(sends(ChannelEvent::OpenInfo, cx));
+            style::tipped(all, button)
         });
+        let menu_label = t!("chan-menu-label", name = channel.name.to_string());
         h_flex()
             .flex_shrink_0()
             .min_h(scaled(&theme, metrics::HEADER_HEIGHT))
@@ -7802,7 +7805,7 @@ impl ChannelView {
                     .overflow_hidden()
                     .gap(theme.space(1.))
                     .child(
-                        Menu::new(&self.header_menu, t!("chan-menu"))
+                        Menu::new(&self.header_menu, menu_label.clone())
                             .min_w_0()
                             .trigger(
                                 style::row(&theme, 1.5)
@@ -7838,7 +7841,7 @@ impl ChannelView {
                                 move |button| {
                                     style_button(
                                         button
-                                            .aria_label(t!("chan-menu"))
+                                            .aria_label(menu_label.clone())
                                             .px(theme.space(if compact { 0. } else { 2. })),
                                         false,
                                         ButtonVariant::Ghost,
@@ -14480,9 +14483,9 @@ mod tests {
         assert_eq!(open(cx), (true, false));
         press("Channel actions", (0., 0.), MouseButton::Left, cx);
         assert_eq!(open(cx), (false, false), "the second click closes it");
-        press("Channel menu", (0., 0.), MouseButton::Left, cx);
+        press("Channel menu, general", (0., 0.), MouseButton::Left, cx);
         assert_eq!(open(cx), (false, true));
-        press("Channel menu", (0., 0.), MouseButton::Left, cx);
+        press("Channel menu, general", (0., 0.), MouseButton::Left, cx);
         assert_eq!(open(cx), (false, false), "the second click closes it");
     }
 
