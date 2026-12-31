@@ -431,10 +431,7 @@ class _StatusScreenState extends State<StatusScreen> with ForAccount {
                       hintText: 'What’s your status?',
                       counterText: '',
                       contentPadding: .symmetric(horizontal: 12, vertical: fieldInset),
-                      border: OutlineInputBorder(
-                        borderRadius: .all(.circular(10)),
-                        borderSide: .none,
-                      ),
+                      border: boxBorder,
                     ),
                   ),
                 ),

@@ -73,6 +73,8 @@ pub(crate) enum Write {
     DeleteDraft {
         channel_id: String,
         root_id: String,
+        /// When it was cleared here.
+        at: i64,
     },
     /// Reads, not writes, but likewise asked for by a view and answered
     /// once.
@@ -116,6 +118,9 @@ pub(crate) enum Write {
     /// Marks every followed thread in a team read.
     ReadAllThreads {
         team_id: String,
+        /// Those unread until now, and up to where each was read, to keep when
+        /// the server is not reached.
+        seen: Vec<(String, i64)>,
     },
     /// A new custom sidebar category (#208).
     CreateCategory {
@@ -126,6 +131,12 @@ pub(crate) enum Write {
     UpdateCategory {
         team_id: String,
         category: Box<matty_api::models::SidebarCategory>,
+    },
+    /// Folds or opens a category, leaving the rest of it as the server has
+    /// it by then.
+    Fold {
+        team_id: String,
+        fold: matty_store::sidebar::Fold,
     },
     /// A team's categories in a new order.
     CategoryOrder {
@@ -189,7 +200,7 @@ impl Write {
             Self::ReadThread { .. } => "mark thread read",
             Self::ReadAllThreads { .. } => "mark threads read",
             Self::CreateCategory { .. } => "create category",
-            Self::UpdateCategory { .. } => "change category",
+            Self::UpdateCategory { .. } | Self::Fold { .. } => "change category",
             Self::CategoryOrder { .. } => "reorder categories",
             Self::DeleteCategory { .. } => "delete category",
             Self::Follow { follow: true, .. } => "follow thread",
@@ -217,17 +228,19 @@ impl Write {
             Self::React { reaction, .. } => {
                 format!("reaction {} {}", reaction.post_id, reaction.emoji_name)
             }
-            Self::SaveDraft(draft) => format!("draft {} {}", draft.channel_id, draft.root_id),
+            Self::SaveDraft(draft) => draft_key(&draft.channel_id, &draft.root_id),
             Self::DeleteDraft {
                 channel_id,
                 root_id,
-            } => format!("draft {channel_id} {root_id}"),
+                ..
+            } => draft_key(channel_id, root_id),
             Self::Preferences(_) | Self::DeletePreferences(_) => "preferences".into(),
             Self::ReadThread { .. } | Self::ReadAllThreads { .. } | Self::Follow { .. } => {
                 "threads".into()
             }
             Self::CreateCategory { .. }
             | Self::UpdateCategory { .. }
+            | Self::Fold { .. }
             | Self::CategoryOrder { .. }
             | Self::DeleteCategory { .. } => "categories".into(),
             Self::Acknowledge { post_id, .. } => format!("acknowledgement {post_id}"),
@@ -241,6 +254,12 @@ impl Write {
             | Self::Listing(_)
             | Self::Resolve(_) => return None,
         })
+    }
+
+    /// Whether the user is not told when the server could not be reached: what
+    /// they asked for lasts, and goes with the next load.
+    pub(crate) fn waits(&self) -> bool {
+        matches!(self, Self::ReadAllThreads { seen, .. } if !seen.is_empty())
     }
 
     /// What this says the user read, up to where. It is kept for the next
@@ -259,7 +278,29 @@ impl Write {
                 seen: Some(seen),
                 ..
             } => vec![(Read::Thread, thread_id.clone(), *seen)],
+            Self::ReadAllThreads { seen, .. } => seen
+                .iter()
+                .map(|(thread_id, seen)| (Read::Thread, thread_id.clone(), *seen))
+                .collect(),
             _ => Vec::new(),
+        }
+    }
+
+    /// The draft this tells the server about: its channel, root post and when
+    /// it was changed.
+    fn draft(&self) -> Option<(String, String, i64)> {
+        match self {
+            Self::SaveDraft(draft) => Some((
+                draft.channel_id.clone(),
+                draft.root_id.clone(),
+                draft.update_at,
+            )),
+            Self::DeleteDraft {
+                channel_id,
+                root_id,
+                at,
+            } => Some((channel_id.clone(), root_id.clone(), *at)),
+            _ => None,
         }
     }
 
@@ -284,11 +325,12 @@ impl Write {
             | Self::Browse { team_id }
             | Self::People { team_id, .. }
             | Self::Search { team_id, .. }
-            | Self::ReadAllThreads { team_id } => team_id.clone(),
+            | Self::ReadAllThreads { team_id, .. } => team_id.clone(),
             Self::CreateCategory { category, .. } | Self::UpdateCategory { category, .. } => {
                 category.display_name.clone()
             }
             Self::DeleteCategory { category_id, .. } => category_id.clone(),
+            Self::Fold { fold, .. } => fold.category_id.clone(),
             Self::CategoryOrder { team_id, .. } => team_id.clone(),
             Self::ReadThread { thread_id, .. } | Self::Follow { thread_id, .. } => {
                 thread_id.clone()
@@ -313,8 +355,32 @@ impl Write {
 
 /// Whether `preferences` are one post's Save or Remove from Saved, which the
 /// user hears about, rather than a setting synced in the background.
-fn saved_post(preferences: &[matty_api::models::Preference]) -> bool {
+pub(crate) fn saved_post(preferences: &[matty_api::models::Preference]) -> bool {
     matches!(preferences, [one] if one.category == crate::engine::SAVED_CATEGORY)
+}
+
+/// What a change to preferences came to. One that did not reach the server
+/// goes again later, except Save, which the user is told about and does again.
+fn later(
+    outcome: Result<(), ApiError>,
+    preferences: Vec<matty_api::models::Preference>,
+    removed: bool,
+) -> Result<Option<Loaded>, ApiError> {
+    match outcome {
+        Err(error) if unreachable(&error) && !saved_post(&preferences) => {
+            tracing::warn!(%error, "preferences wait for the server");
+            Ok(Some(Loaded::PreferencesUnsent {
+                preferences,
+                removed,
+            }))
+        }
+        outcome => outcome.map(|()| None),
+    }
+}
+
+/// What a write to a draft changes ([`Write::changes`]).
+pub(crate) fn draft_key(channel_id: &str, root_id: &str) -> String {
+    format!("draft {channel_id} {root_id}")
 }
 
 /// The server call that keeps a draft in sync: none unless the server allows
@@ -327,6 +393,7 @@ pub(crate) fn draft_write(synced: bool, draft: Draft) -> Option<Write> {
         Write::DeleteDraft {
             channel_id: draft.channel_id,
             root_id: draft.root_id,
+            at: draft.update_at,
         }
     } else {
         Write::SaveDraft(Box::new(draft))
@@ -342,6 +409,10 @@ pub(crate) async fn run(
     let action = write.action();
     let target = write.target(&user_id);
     let reads = write.reads();
+    let draft = write.draft();
+    // When the server saved a draft, by its clock.
+    let mut saved_at = 0;
+    let waits = write.waits();
     let outcome: Result<Option<Loaded>, ApiError> = async {
         Ok(match write {
             Write::Edit {
@@ -373,7 +444,7 @@ pub(crate) async fn run(
                     total: None,
                 })
             }
-            Write::ReadAllThreads { team_id } => {
+            Write::ReadAllThreads { team_id, .. } => {
                 client.mark_all_threads_read(&user_id, &team_id).await?;
                 None
             }
@@ -547,12 +618,13 @@ pub(crate) async fn run(
                 }
             }
             Write::SaveDraft(draft) => {
-                client.save_draft(&draft).await?;
+                saved_at = client.save_draft(&draft).await?.update_at;
                 None
             }
             Write::DeleteDraft {
                 channel_id,
                 root_id,
+                ..
             } => {
                 client.delete_draft(&user_id, &channel_id, &root_id).await?;
                 None
@@ -718,6 +790,27 @@ pub(crate) async fn run(
                     .await?;
                 categories(&client, team_id).await?
             }
+            Write::Fold { team_id, fold } => {
+                match save_fold(&client, &user_id, team_id, &fold).await {
+                    Ok(categories) => Some(Loaded::Folded {
+                        fold,
+                        categories: Some(Box::new(categories)),
+                    }),
+                    // Refused for good, it is not tried again.
+                    Err(error) if refused(&error) => {
+                        let _ = results.send(Loaded::Folded {
+                            fold,
+                            categories: None,
+                        });
+                        return Err(error);
+                    }
+                    // It lasts and goes with the next load: nothing to say.
+                    Err(error) => {
+                        tracing::debug!(%error, "a fold waits for the next load");
+                        None
+                    }
+                }
+            }
             Write::CategoryOrder { team_id, order } => {
                 client.set_category_order(&team_id, &order).await?;
                 categories(&client, team_id).await?
@@ -730,12 +823,12 @@ pub(crate) async fn run(
                 categories(&client, team_id).await?
             }
             Write::Preferences(preferences) => {
-                client.save_preferences(&user_id, &preferences).await?;
-                None
+                let saved = client.save_preferences(&user_id, &preferences).await;
+                later(saved, preferences, false)?
             }
             Write::DeletePreferences(preferences) => {
-                client.delete_preferences(&user_id, &preferences).await?;
-                None
+                let removed = client.delete_preferences(&user_id, &preferences).await;
+                later(removed, preferences, true)?
             }
             Write::Listing(listing) => {
                 let found: Result<_, ApiError> = async {
@@ -818,6 +911,16 @@ pub(crate) async fn run(
         })
     }
     .await;
+    if let Some((channel_id, root_id, at)) = draft {
+        let _ = results.send(Loaded::DraftTold {
+            channel_id,
+            root_id,
+            at,
+            // One the server refuses for good is not told again either.
+            done: outcome.as_ref().err().is_none_or(refused),
+            saved_at,
+        });
+    }
     let message = match outcome {
         Ok(Some(message)) => message,
         Ok(None) => return,
@@ -826,6 +929,9 @@ pub(crate) async fn run(
             let error = told(action, &error);
             if later && !reads.is_empty() {
                 let _ = results.send(Loaded::ReadUnsent(reads));
+            }
+            if later && waits {
+                return;
             }
             Loaded::WriteFailed {
                 action,
@@ -928,6 +1034,31 @@ async fn categories(client: &Client, team_id: String) -> Result<Option<Loaded>, 
     }))
 }
 
+/// Saves a fold on top of the category as the server has it now, unless it
+/// has the fold already, and gives the team's categories with it.
+async fn save_fold(
+    client: &Client,
+    user_id: &str,
+    team_id: String,
+    fold: &matty_store::sidebar::Fold,
+) -> Result<Loaded, ApiError> {
+    let mut categories = client.sidebar_categories(&team_id).await?;
+    let mut all = categories.categories.iter_mut();
+    if let Some(category) = all.find(|category| category.id == fold.category_id)
+        && category.collapsed != fold.collapsed
+    {
+        category.collapsed = fold.collapsed;
+        user_id.clone_into(&mut category.user_id);
+        client
+            .update_categories(&team_id, std::slice::from_ref(category))
+            .await?;
+    }
+    Ok(Loaded::Categories {
+        team_id,
+        categories,
+    })
+}
+
 /// Asks the server what a link names.
 async fn resolve(client: &Client, query: &crate::LinkQuery) -> Result<crate::LinkAnswer, ApiError> {
     use crate::{LinkAnswer, LinkQuery};
@@ -1024,7 +1155,7 @@ mod tests {
         ));
         assert!(matches!(
             draft_write(true, draft("")),
-            Some(Write::DeleteDraft { channel_id, root_id }) if channel_id == "c1" && root_id == "r1"
+            Some(Write::DeleteDraft { channel_id, root_id, .. }) if channel_id == "c1" && root_id == "r1"
         ));
         let with_file = Draft {
             file_ids: vec!["f1".into()],

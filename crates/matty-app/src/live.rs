@@ -17,8 +17,8 @@ use web_time::Instant;
 use gpui_kit::{Image, SharedString};
 use matty_api::capabilities::CollapsedThreads;
 use matty_api::models::{
-    Channel, ChannelMember, ChannelStats, FileInfo, FlagConfig, Post as ServerPost, Preference,
-    ScheduledPost, User,
+    ActionPress, Channel, ChannelMember, ChannelStats, FileInfo, FlagConfig, Post as ServerPost,
+    Preference, ScheduledPost, User,
 };
 use matty_api::{AccessToken, ApiError, Client, ProbeError, ServerCapabilities, SignedIn};
 use matty_model::messages::{patched, permalink};
@@ -795,9 +795,14 @@ pub struct Arrival {
 impl Arrival {
     pub(crate) fn new(arrived: &matty_sync::Arrived, me: &str, user: &UserPrefs) -> Self {
         let post = &arrived.post;
+        let mut event = arrived.event(me);
+        let files = post.file_ids.len();
+        if files > 0 && notices::preview(&post.message, 0).is_empty() {
+            event.preview = t!("notice-sent-files", count = files).to_string();
+        }
         Self {
             me: me.to_owned(),
-            event: arrived.event(me),
+            event,
             user: user.clone(),
             channel: ChannelPrefs::from_props(&arrived.channel_props),
             collapsed_threads: arrived.collapsed_threads,
@@ -2520,7 +2525,7 @@ impl Live {
             .iter()
             .map(|(user_id, _)| {
                 self.name_of(user_id)
-                    .unwrap_or_else(|| "Someone".into())
+                    .unwrap_or_else(|| t!("author-unknown").to_string())
                     .into()
             })
             .collect()
@@ -2875,8 +2880,11 @@ impl Live {
         self.send(Request::RunPostAction {
             post_id: choice.post_id.to_string(),
             action_id: choice.action_id.to_string(),
-            selected_option: choice.selected.as_ref().map(ToString::to_string),
-            cookie: choice.cookie.to_string(),
+            press: ActionPress {
+                selected_option: choice.selected.as_ref().map(ToString::to_string),
+                cookie: choice.cookie.to_string(),
+                query: None,
+            },
         });
         Update {
             channel: self.channel_update(),
@@ -3669,7 +3677,7 @@ impl Live {
             post_id: info.post_id.clone().into(),
             author: self
                 .name_of(&info.user_id)
-                .unwrap_or_else(|| "Someone".into())
+                .unwrap_or_else(|| t!("author-unknown").to_string())
                 .into(),
             day,
         }
@@ -5094,7 +5102,7 @@ impl Live {
                                 .collect();
                             update.refused = Some(t!(
                                 "refused-add-members",
-                                names = matty_model::system::name_list(&names),
+                                names = crate::system_lines::name_list(&names),
                                 reason = error.as_str()
                             ));
                         }
@@ -6631,7 +6639,7 @@ fn sign_in_error(url: &str, with: SignInWith, error: &ApiError) -> SignInFailure
         // A Mattermost error says it in its own words, also with a 403.
         (ApiError::Server { message, .. }, Some(_)) if !message.is_empty() => message.clone(),
         (ApiError::RateLimited, _) => {
-            "Too many tries in a row. Wait a moment and try again.".into()
+            t!("login-too-many").to_string()
         }
         (ApiError::Network(_) | ApiError::Timeout, _) => {
             t!("login-unreachable", server = url_host(url)).to_string()
@@ -6642,7 +6650,7 @@ fn sign_in_error(url: &str, with: SignInWith, error: &ApiError) -> SignInFailure
         (ApiError::Decode(what), _) if what == matty_api::NO_SESSION_TOKEN => {
             session_not_shown(url, crate::site::origin().as_deref())
         }
-        (error, _) => error.user_reason(),
+        (error, _) => crate::offline::reason(&error.user_reason()).to_string(),
     };
     SignInFailure::Message(message.into())
 }

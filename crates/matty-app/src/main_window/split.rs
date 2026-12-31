@@ -807,7 +807,7 @@ impl MainWindow {
         let store = self.settings.clone();
         Resizable::new(
             "main.channel-split",
-            "Resize split view",
+            crate::t!("window-resize-split"),
             px(extent * ratio),
         )
         .first(main)
@@ -844,14 +844,30 @@ impl MainWindow {
         let theme = UiTheme::read(cx);
         let focused = self.split.focused == which;
         let (id, focus, side) = match which {
-            Pane::Main => ("split.main", &self.split.main_focus, "Left pane"),
-            Pane::Second => ("split.second", &self.split.second_focus, "Right pane"),
+            Pane::Main => (
+                "split.main",
+                &self.split.main_focus,
+                crate::t!("split-left"),
+            ),
+            Pane::Second => (
+                "split.second",
+                &self.split.second_focus,
+                crate::t!("split-right"),
+            ),
         };
         let label = match (name, focused) {
-            (Some(name), true) => format!("{side}, {name}, focused"),
-            (Some(name), false) => format!("{side}, {name}"),
-            (None, true) => format!("{side}, focused"),
-            (None, false) => side.to_string(),
+            (Some(name), true) => crate::t!(
+                "split-pane-focused",
+                side = side.to_string(),
+                name = name.to_string()
+            ),
+            (Some(name), false) => crate::t!(
+                "split-pane",
+                side = side.to_string(),
+                name = name.to_string()
+            ),
+            (None, true) => crate::t!("split-side-focused", side = side.to_string()),
+            (None, false) => side,
         };
         let line = if focused {
             theme.colors.ring

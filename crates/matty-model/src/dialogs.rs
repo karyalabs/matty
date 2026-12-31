@@ -2,6 +2,8 @@
 //! what is wrong with them, and how the integration reads them. The forms
 //! themselves are the apps'.
 
+use std::fmt;
+
 use jiff::{Span, civil::Date, tz::TimeZone};
 use matty_api::models::DialogElement;
 use serde_json::Value;
@@ -47,9 +49,118 @@ pub fn default_choices(default: &str) -> Vec<String> {
         .collect()
 }
 
-/// What is wrong with `value` for `element`, in the web app's words, or
+/// What is wrong with a field.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum Problem {
+    /// It is empty and may not be.
+    Required,
+    /// The fewest characters it takes.
+    TooShort(i64),
+    /// The most characters it takes.
+    TooLong(i64),
+    /// An email address without an `@`.
+    NotEmail,
+    /// Not a number.
+    NotNumber,
+    /// No `http://` or `https://` at its start.
+    NotLink,
+    /// Not one of the options it offers.
+    NotOption,
+}
+
+/// In English, in the web app's words.
+impl fmt::Display for Problem {
+    fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
+        match self {
+            Self::Required => f.write_str("This field is required."),
+            Self::TooShort(least) => write!(f, "Must be at least {least} characters."),
+            Self::TooLong(most) => write!(f, "Must be at most {most} characters."),
+            Self::NotEmail => f.write_str("Must be a valid email address."),
+            Self::NotNumber => f.write_str("Must be a number."),
+            Self::NotLink => f.write_str("Must be a link starting with http:// or https://."),
+            Self::NotOption => f.write_str("Choose one of the options."),
+        }
+    }
+}
+
+/// Every element of a form that holds a value, also those in its sections.
+pub fn inputs(elements: &[DialogElement]) -> Vec<&DialogElement> {
+    let mut found = Vec::new();
+    for element in elements {
+        if element.kind == "collapsible" {
+            found.extend(inputs(&element.collapsible_config.elements));
+        } else if is_input(element) {
+            found.push(element);
+        }
+    }
+    found
+}
+
+/// Whether `element` holds a value. Others only show something, or are newer
+/// than this Matty.
+pub fn is_input(element: &DialogElement) -> bool {
+    matches!(
+        element.kind.as_str(),
+        "" | "text"
+            | "textarea"
+            | "select"
+            | "bool"
+            | "radio"
+            | "date"
+            | "datetime"
+            | "checkbox_group"
+            | "checkbox_matrix"
+    ) && !element.name.is_empty()
+}
+
+/// What each row of a `checkbox_matrix` starts with, in the order of its rows:
+/// `alice:mon,tue;bob:wed`.
+pub fn matrix_start(element: &DialogElement) -> Vec<Vec<String>> {
+    let rows: Vec<(&str, &str)> = element
+        .default
+        .split(';')
+        .filter_map(|row| row.split_once(':'))
+        .map(|(row, columns)| (row.trim(), columns))
+        .collect();
+    let start = |row: &str| rows.iter().find(|(name, _)| *name == row);
+    let single = element.matrix_config.row_selection == "single";
+    let most = if single { 1 } else { usize::MAX };
+    element
+        .matrix_config
+        .rows
+        .iter()
+        .map(|row| {
+            let columns = start(&row.value).map_or_else(Vec::new, |row| default_choices(row.1));
+            let known = columns.into_iter().filter(|value| {
+                let mut columns = element.matrix_config.columns.iter();
+                columns.any(|column| column.value == *value)
+            });
+            known.take(most).collect()
+        })
+        .collect()
+}
+
+/// What is checked in a `checkbox_matrix`, as it is sent: `alice:mon,tue` for
+/// each row that has something. `checked` has the columns of each row.
+pub fn matrix_value(element: &DialogElement, checked: &[Vec<String>]) -> FieldValue {
+    let config = &element.matrix_config;
+    let columns = |checked: &Vec<String>| -> Vec<&str> {
+        let all = config.columns.iter().map(|column| column.value.as_str());
+        all.filter(|column| checked.iter().any(|checked| checked == column))
+            .collect()
+    };
+    let rows = config.rows.iter().zip(checked);
+    FieldValue::Choices(
+        rows.map(|(row, checked)| (&row.value, columns(checked)))
+            .filter(|(_, columns)| !columns.is_empty())
+            .map(|(row, columns)| format!("{row}:{}", columns.join(",")))
+            .collect(),
+    )
+}
+
+/// What is wrong with `value` for `element`, or
 /// `None` when it can go.
-pub fn problem(element: &DialogElement, value: &FieldValue) -> Option<String> {
+pub fn problem(element: &DialogElement, value: &FieldValue) -> Option<Problem> {
     let empty = match value {
         FieldValue::Text(text) => text.trim().is_empty(),
         FieldValue::Bool(checked) => !checked,
@@ -57,36 +168,30 @@ pub fn problem(element: &DialogElement, value: &FieldValue) -> Option<String> {
         FieldValue::Choices(choices) => choices.is_empty(),
     };
     if empty {
-        return (!element.optional).then(|| "This field is required.".to_owned());
+        return (!element.optional).then_some(Problem::Required);
     }
     match value {
         FieldValue::Text(text) => {
             let length = i64::try_from(text.chars().count()).unwrap_or(i64::MAX);
             if element.min_length > 0 && length < element.min_length {
-                return Some(format!(
-                    "Must be at least {} characters.",
-                    element.min_length
-                ));
+                return Some(Problem::TooShort(element.min_length));
             }
             if element.max_length > 0 && length > element.max_length {
-                return Some(format!(
-                    "Must be at most {} characters.",
-                    element.max_length
-                ));
+                return Some(Problem::TooLong(element.max_length));
             }
             let text = text.trim();
             match element.subtype.as_str() {
-                "email" if !text.contains('@') => Some("Must be a valid email address.".into()),
-                "number" if text.parse::<f64>().is_err() => Some("Must be a number.".into()),
+                "email" if !text.contains('@') => Some(Problem::NotEmail),
+                "number" if text.parse::<f64>().is_err() => Some(Problem::NotNumber),
                 "url" if !(text.starts_with("http://") || text.starts_with("https://")) => {
-                    Some("Must be a link starting with http:// or https://.".into())
+                    Some(Problem::NotLink)
                 }
                 _ => None,
             }
         }
         FieldValue::Choice(Some(choice)) if element.kind == "radio" => {
             (!element.options.iter().any(|option| option.value == *choice))
-                .then(|| "Choose one of the options.".to_owned())
+                .then_some(Problem::NotOption)
         }
         _ => None,
     }
@@ -222,7 +327,9 @@ mod tests {
             max_length: 5,
             ..element("text")
         };
-        let check = |value: &str| problem(&text, &FieldValue::Text(value.into()));
+        let check = |value: &str| {
+            problem(&text, &FieldValue::Text(value.into())).map(|problem| problem.to_string())
+        };
         assert_eq!(check("  ").as_deref(), Some("This field is required."));
         assert_eq!(
             check("ab").as_deref(),
@@ -340,6 +447,38 @@ mod tests {
         assert_eq!(read("3d"), None);
         assert_eq!(read("+99999d"), None);
         assert_eq!(read("soon"), None);
+    }
+
+    #[test]
+    fn a_form_has_sections_and_checkboxes_in_rows() {
+        let elements: Vec<DialogElement> = serde_json::from_str(
+            r#"[{"type": "text", "name": "name"},
+            {"type": "collapsible", "name": "more", "collapsible_config": {"elements": [
+                {"type": "collapsible", "name": "row", "collapsible_config": {"elements": [
+                    {"type": "checkbox_group", "name": "places"}]}},
+                {"type": "text"},
+                {"type": "preview", "name": "plan"},
+                {"type": "checkbox_matrix", "name": "free",
+                 "default": "ada:gone,tue,mon;bea:;cyd:mon",
+                 "matrix_config": {"rows": [{"text": "Ada", "value": "ada"},
+                    {"text": "Bea", "value": "bea"}, {"text": "Dan", "value": "dan"}],
+                  "columns": [{"text": "Mon", "value": "mon"},
+                    {"text": "Tue", "value": "tue"}]}}]}},
+            {"type": "collapsible", "name": "empty", "collapsible_config": null}]"#,
+        )
+        .unwrap();
+        let inputs = inputs(&elements);
+        let names: Vec<&str> = inputs.iter().map(|element| &*element.name).collect();
+        assert_eq!(names, ["name", "places", "free"]);
+
+        let mut free = inputs[2].clone();
+        let start = matrix_start(&free);
+        assert_eq!(start, [vec!["tue", "mon"], vec![], vec![]]);
+        let sent = matrix_value(&free, &start);
+        assert_eq!(sent, FieldValue::Choices(vec!["ada:mon,tue".into()]));
+        assert!(problem(&free, &matrix_value(&free, &[])).is_some());
+        free.matrix_config.row_selection = "single".into();
+        assert_eq!(matrix_start(&free)[0], ["tue"]);
     }
 
     /// As Mattermost 12.2 sends them. It drops `min_date` and its like when

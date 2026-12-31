@@ -6,7 +6,8 @@ use crate::common::{fixture, made, ok, on, recorded, refused, written};
 use matty_api::{
     Client, Direction, NewPost, PostPatch, PostsQuery, ThreadQuery, ThreadsQuery,
     models::{
-        ChannelUnreadAt, Draft, EmbedKind, Post, PostChange, PostList, UserThread, UserThreads,
+        ActionPress, ChannelUnreadAt, Draft, EmbedKind, Post, PostChange, PostList, UserThread,
+        UserThreads,
     },
 };
 use serde_json::{Value, json};
@@ -431,15 +432,44 @@ async fn post_actions_send_the_choice_and_the_cookie() {
         .await;
     let client = Client::new(server.uri()).unwrap().with_token("t");
     client
-        .do_post_action("p1", "approve", None, "sealed")
+        .do_post_action(
+            "p1",
+            "approve",
+            &ActionPress {
+                cookie: "sealed".into(),
+                ..Default::default()
+            },
+        )
         .await
         .unwrap();
     client
-        .do_post_action("p1", "region", Some("us-east-1"), "")
+        .do_post_action(
+            "p1",
+            "region",
+            &ActionPress {
+                selected_option: Some("us-east-1".into()),
+                ..Default::default()
+            },
+        )
         .await
         .unwrap();
+    // One in the text: with what its link adds, and an answer that leads on.
+    on(&server, "POST", "posts/p1/actions/ship")
+        .and(body_json(json!({
+            "integration_format": "mm_block",
+            "query": { "ticket": "7" },
+        })))
+        .once(json!({ "status": "OK", "trigger_id": "t1", "goto_location": "/a/b" }))
+        .await;
+    let press = ActionPress {
+        query: Some([("ticket".into(), "7".into())].into()),
+        ..Default::default()
+    };
+    let answer = client.do_post_action("p1", "ship", &press).await.unwrap();
+    assert_eq!(answer.trigger_id, "t1");
+    assert_eq!(answer.goto_location, "/a/b");
     let error = client
-        .do_post_action("p1", "gone", None, "")
+        .do_post_action("p1", "gone", &ActionPress::default())
         .await
         .unwrap_err();
     assert!(
@@ -559,6 +589,28 @@ async fn a_dialog_lookup_reads_its_items() {
         ..lookup
     };
     assert!(client.lookup_dialog(&none).await.unwrap().is_empty());
+}
+
+/// Mattermost 11.10: a button in a dialog opens another one over it.
+#[tokio::test]
+async fn pressing_a_dialogs_button_answers_the_next_ones_trigger() {
+    use matty_api::models::DialogPress;
+    let server = MockServer::start().await;
+    on(&server, "POST", "actions/dialogs/execute")
+        .and(body_json(json!({
+            "url": "https://hook.example.com/add", "context": {"what": "file"},
+            "channel_id": "c", "team_id": "t"
+        })))
+        .once(json!({"trigger_id": "next"}))
+        .await;
+    let client = Client::new(server.uri()).unwrap().with_token("t");
+    let press = DialogPress {
+        url: "https://hook.example.com/add".into(),
+        context: [("what".to_owned(), "file".to_owned())].into(),
+        channel_id: "c".into(),
+        team_id: "t".into(),
+    };
+    assert_eq!(client.press_dialog_button(&press).await.unwrap(), "next");
 }
 
 /// Mattermost 11: an integration may answer with the next step's form.

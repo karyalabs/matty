@@ -22,7 +22,7 @@ use crate::ui::{
     badge::Badge,
     button::{ButtonSize, ButtonVariant, style_button},
     menu::{Menu, MenuItem, MenuState},
-    theme::UiTheme,
+    theme::{UiTheme, locale::DirectionalStyled as _},
     tooltip::{AnchoredTooltip as _, text_tooltip},
 };
 
@@ -702,8 +702,8 @@ impl TeamsModel {
         let (mentions, unread) = self.other_servers();
         let elsewhere = (mentions > 0 || unread).then(|| {
             div()
-                .ml_auto()
-                .pl(theme.space(1.))
+                .at_end(&theme)
+                .padding_start(theme.direction, theme.space(1.))
                 .flex_shrink_0()
                 .children(sidebar_mark(mentions, unread, &theme))
         });
@@ -757,10 +757,11 @@ impl TeamsModel {
                         )
                         .w_full()
                         .h(scaled(&style_theme, 36.))
-                        .pl(style_theme.space(1.5))
-                        .pr(style_theme.space(2.))
+                        .padding_start(style_theme.direction, style_theme.space(1.5))
+                        .padding_end(style_theme.direction, style_theme.space(2.))
                         .min_w_0()
-                        .justify_start()
+                        .mirror_row(style_theme.direction)
+                        .justify_reading_start(&style_theme)
                         .text(
                             HEADER_NAME,
                             style_theme.colors.sidebar_foreground,
@@ -874,7 +875,7 @@ impl TeamsModel {
                         &theme,
                     )),
             )
-            .ml_auto()
+            .at_end(&theme)
             .into_any_element()
         } else {
             let (mentions, unread) = self

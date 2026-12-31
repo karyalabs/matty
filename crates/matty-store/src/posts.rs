@@ -906,6 +906,23 @@ pub fn upsert_draft(conn: &Connection, draft: &Draft) -> Result<()> {
     Ok(())
 }
 
+/// The server saved the draft of `at` with a time of its own: a change made
+/// from here on is newer than that, whatever this computer's clock says.
+pub fn draft_saved(
+    conn: &Connection,
+    channel_id: &str,
+    root_id: &str,
+    at: i64,
+    saved_at: i64,
+) -> Result<()> {
+    conn.prepare_cached(
+        "UPDATE drafts SET update_at = MAX(update_at, ?4)
+         WHERE channel_id = ?1 AND root_id = ?2 AND update_at = ?3",
+    )?
+    .execute(params![channel_id, root_id, at, saved_at])?;
+    Ok(())
+}
+
 /// The draft for a channel or thread.
 pub fn draft(conn: &Connection, channel_id: &str, root_id: &str) -> Result<Option<Draft>> {
     Ok(conn
@@ -1052,6 +1069,21 @@ pub fn mark_team_threads_read(conn: &Connection, team_id: &str, viewed_at: i64) 
     )?
     .execute(params![team_id, viewed_at])?;
     Ok(())
+}
+
+/// The threads [`mark_team_threads_read`] would mark read that are unread
+/// now, each with when its newest reply was posted.
+pub fn unread_team_threads(conn: &Connection, team_id: &str) -> Result<Vec<(String, i64)>> {
+    let unread = conn
+        .prepare_cached(
+            "SELECT id, last_reply_at FROM threads
+             WHERE (team_id = ?1 OR channel_id IN (SELECT id FROM channels WHERE team_id = ''))
+               AND is_following = 1 AND (unread_replies > 0 OR unread_mentions > 0)
+             ORDER BY id",
+        )?
+        .query_map([team_id], |row| Ok((row.get(0)?, row.get(1)?)))?
+        .collect::<rusqlite::Result<_>>()?;
+    Ok(unread)
 }
 
 /// Records that the user read every followed thread in a channel up to
