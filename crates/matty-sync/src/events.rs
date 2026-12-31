@@ -22,6 +22,8 @@ pub(crate) enum Fetch {
     /// Only the user's membership of a channel: their read position and
     /// mention count as the server has them now.
     Membership(String),
+    /// How much of a channel the user has read, as the server has it.
+    ReadCount(String),
     /// A team the user joined, with its channels and sidebar.
     Team(String),
     /// A team's sidebar categories.
@@ -55,8 +57,9 @@ fn stats_change(channel_id: String, fetches: &mut Vec<Fetch>) {
 /// only later sends the post's event; a view taken in between reads the
 /// post, and its event can arrive first. The view's event does not say
 /// which posts it read (its time is from before the view), so the first
-/// post from someone else that follows a view closely asks for the
-/// membership, which does.
+/// post from someone else that follows a view closely asks the server how
+/// much is read. Only that is taken from the answer: its mentions may be
+/// from before ones counted here since, or from before a later view.
 pub(crate) type JustViewed = std::collections::HashMap<String, web_time::Instant>;
 
 /// How long after a view's event a post's event may still be of a post from
@@ -579,8 +582,8 @@ fn new_post(
                 .is_some_and(|at| at.elapsed() < VIEW_OUTRUNS_POSTS)
         {
             // Counted as unread here all the same: a post from after the
-            // view is, and the membership only says so again.
-            let fetch = Fetch::Membership(post.channel_id.clone());
+            // view is, and the server only says so again.
+            let fetch = Fetch::ReadCount(post.channel_id.clone());
             if !fetches.contains(&fetch) {
                 fetches.push(fetch);
             }

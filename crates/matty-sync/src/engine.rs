@@ -4515,6 +4515,12 @@ impl Engine {
                 tx.commit()?;
                 dirty.thread_lists.insert(String::new());
             }
+            Loaded::ReadCount(member) => {
+                let tx = self.store.write()?;
+                sidebar::raise_read_count(&tx, &member)?;
+                events::touch_channel(&tx, &member.channel_id, dirty)?;
+                tx.commit()?;
+            }
             Loaded::Membership(member) => {
                 let tx = self.store.write()?;
                 let cached = sidebar::channel_member(&tx, &member.channel_id, &member.user_id)?;

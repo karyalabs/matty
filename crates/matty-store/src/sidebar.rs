@@ -1142,6 +1142,26 @@ pub fn mark_viewed(
     Ok(())
 }
 
+/// Takes from the server's membership how many of the channel's messages
+/// the user has read, when that is more than the store has: the server read
+/// posts the store counted as new. Never fewer, so an answer from before a
+/// later view takes nothing back, and nothing else, so mentions counted
+/// since the server answered stay.
+pub fn raise_read_count(conn: &Connection, member: &ChannelMember) -> Result<()> {
+    conn.prepare_cached(
+        "UPDATE channel_members SET msg_count = MAX(msg_count, ?3),
+             msg_count_root = MAX(msg_count_root, ?4)
+         WHERE channel_id = ?1 AND user_id = ?2",
+    )?
+    .execute(params![
+        member.channel_id,
+        member.user_id,
+        member.msg_count,
+        member.msg_count_root
+    ])?;
+    Ok(())
+}
+
 /// Sets the user's read position in a channel to what the server says, after
 /// marking a post unread.
 pub fn set_read_state(

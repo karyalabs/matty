@@ -544,13 +544,19 @@ async fn a_real_server_takes_a_message() {
     changed(&events, |me| me.status.is_none());
     // As the form does it: the profile as it is, with the name changed. An
     // empty username and email would be changes too, which the server
-    // refuses without the password.
+    // refuses without the password. Not the name an earlier run on this
+    // server left, or nothing would change.
     let profile = ME.with_borrow(|me| me.as_ref().unwrap().profile.clone());
+    let last_name = if profile.last_name == "Hopper" {
+        "Murray"
+    } else {
+        "Hopper"
+    };
     you::set_profile(
         key.clone(),
         Profile {
             first_name: "Grace".into(),
-            last_name: "Hopper".into(),
+            last_name: last_name.into(),
             ..profile
         },
         String::new(),
@@ -560,7 +566,7 @@ async fn a_real_server_takes_a_message() {
         (
             me.profile.first_name.as_str(),
             me.profile.last_name.as_str(),
-        ) == ("Grace", "Hopper")
+        ) == ("Grace", last_name)
     });
 
     account::sign_out();
