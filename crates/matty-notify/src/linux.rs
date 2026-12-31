@@ -32,9 +32,9 @@ use zbus::Variant;
 
 use crate::{Badge, Clicked, Notification, Notifier, Sound, SoundStyle};
 
-/// The desktop entry Matty installs, `packaging/linux/dev.arya.matty.desktop`,
+/// The desktop entry Matty installs, `packaging/linux/dev.karyalabs.Matty.desktop`,
 /// named for the app id the windows carry.
-pub const DESKTOP_ENTRY: &str = "dev.arya.matty";
+pub const DESKTOP_ENTRY: &str = "dev.karyalabs.Matty";
 
 /// The freedesktop sound theme's name for an incoming instant message,
 /// which GNOME, KDE and the other notification services play.
