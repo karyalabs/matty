@@ -32,9 +32,9 @@ as "Close" and "Search emoji".
 
 ## What no file here translates yet
 
-- The lines the system writes in a channel ("Ada joined the channel"). They
-  are worded in `crates/matty-model`, which the phone app shares, and
-  `channel.rs` matches those words to pick an icon.
+- The phone app. It has its own words, and its lines such as "Ada joined the
+  channel" are worded in `crates/matty-model`. On the desktop they are in
+  `system.ftl`.
 - Text from the server: error messages, plugin dialogs and role names.
 - The digits. Numbers, dates and times use 0 to 9.
 - The language can't be chosen in Settings, and Matty doesn't follow the

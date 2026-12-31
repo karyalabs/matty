@@ -51,7 +51,7 @@ start() {
 		MATTY_NO_USAGE_COUNT=1 "$bin" "$@" >"$state/log" 2>&1 &
 	echo $! >"$state/matty.pid"
 	for _ in {1..150}; do
-		if xdotool search --onlyvisible --name Matty >/dev/null 2>&1; then
+		if xdotool search --onlyvisible --class Matty >/dev/null 2>&1; then
 			sleep 2 # the first frames
 			echo "Matty is on display $DISPLAY"
 			return

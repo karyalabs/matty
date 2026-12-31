@@ -27,6 +27,12 @@ cargo test -p matty-mobile                       # the Rust side
   you changed, or run `scripts/mobile bridge` afterwards.
 - `Mobile` is not a required check, so auto-merge does not wait for it. Look at
   it yourself before saying a pull request is green.
+- A changed plugin or Gradle file needs `scripts/mobile libraries`, which writes
+  `android/app/gradle.lockfile` again. It needs the Android SDK.
+- When a merge conflicts in generated files, take either side and run
+  `scripts/mobile bridge`. Never merge them by hand.
+- Say start and end, not left and right, so that a screen can be mirrored
+  (`docs/mobile.md`).
 - A crate that came or went in `Cargo.lock` needs
   `python3 scripts/mobile-licenses.py`.
 

@@ -28,6 +28,9 @@ oldest may be fixed.
 | `deny` red with a RustSec number nobody touched | a notice published today | Update that crate. An exception in `deny.toml` needs a reason and an issue |
 | Only `web` red after a merge | desktop-only code in shared files | skill `web-build` |
 | Only Linux tests red after a merge | pull requests test on macOS only | Run that test on Linux |
+| Only Windows red in Nightly | nothing else runs the tests on Windows | Look for what differs there: the caption buttons, paths, slower disks |
+| Master doesn't compile, and each pull request was green | two merges that git joined and the compiler can't, such as the same function added twice | Fix it forward |
+| `--locked` fails after merging master into a branch | a merged `Cargo.lock` | Take master's `Cargo.lock`, move `vendor/gpui` aside, run `prepare-gpui.py`. If the branch changed a dependency, `cargo metadata --format-version 1 >/dev/null` then adds it back |
 | One live test red, different each time | a race with the server | Read the server log at the end of the job. Repeat the test 20 times locally before calling it a flake |
 | "test is not deterministic" from GPUI | a real thread behind a test window | Give the window a channel that never closes, or the preview |
 
@@ -37,5 +40,8 @@ why before closing the issue. Never skip, ignore or loosen a test to get green.
 `scripts/ci/security-notices.py` writes the security issue. A patch that fixes a
 published flaw says `Fixes: <advisory>` in its header, and the script then
 leaves that flaw out.
+
+When several pull requests merge in a row, only the newest waiting After merge
+run is kept, so a red run can come from any merge since the last finished one.
 
 Which workflow does what: `docs/CI.md`.

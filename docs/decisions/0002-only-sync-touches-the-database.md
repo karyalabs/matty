@@ -1,8 +1,9 @@
 # 0002: Only the sync thread touches the database, and every write takes the lock first
 
 **Decision.** The SQLite connection lives on the sync engine's thread. The app
-sees immutable snapshots and change sets, never a query. Every write goes
-through `Store::write()`, which begins an *immediate* transaction.
+sees immutable snapshots and change sets, never a query. A batch is written
+through `Store::write()`, which begins an *immediate* transaction. Cutting the
+cache back and building the search index begin their own.
 
 **Why it looks wrong.** Reading a small local database from the view that needs
 it would save a round trip and a model. And `rusqlite`'s ordinary

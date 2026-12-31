@@ -32,6 +32,8 @@ scripts/web build          # release; what is deployed
   `localhost` as an origin. For another, set `MATTY_MM_CORS` before `up`.
 - Playwright's `deviceScaleFactor` stretches a 1x canvas. For sharpness, start
   Chrome with `--force-device-scale-factor=2` and no viewport.
+- `node scripts/web-ime.mjs crates/matty-web/dist` types Japanese through the
+  browser's input method events. Run it after a change to keys or the composer.
 - "Offline" in the developer tools does not cut a WebSocket.
 
 ## The size limit
@@ -43,6 +45,10 @@ data out of the wasm as the fonts are, or build a crate no frame runs through
 with `opt-level = "z"` in `[profile.web.package]`. Don't lower `opt-level` for
 the rest: `docs/decisions/0007-web-build-profile.md`.
 
+What makes it jump: a second way to decode the models. Serde compiles every
+model once more for each kind of deserializer, hundreds of kilobytes.
+Decode through `matty_api::lenient` or `serde_json::from_slice`.
+
 `wasm-opt` (binaryen 132) must be on `PATH` for a real size. Without it the
 build is larger and can fail the limit that CI passes.
 
@@ -51,4 +57,5 @@ build is larger and can fail the limit that CI passes.
 Everything, sync too, runs on the page's one thread
 (`docs/decisions/0006-web-runs-on-one-thread.md`). There is no tokio timer (use
 `matty_api::rt`), no `std::time::Instant` (use `web_time`), no file system and
-no system fonts. `docs/web.md` has the rest, with deploying and updates.
+no system fonts. The cache is SQLite in the page's memory, which ends at 1 GB and
+never shrinks: it is held to 64 MB (`MEMORY_CACHE_CAP`). `docs/web.md` has the rest, with deploying and updates.

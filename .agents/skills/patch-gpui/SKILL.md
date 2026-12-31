@@ -18,7 +18,7 @@ patch has to be carried through every GPUI release.
 ```sh
 python3 scripts/prepare-gpui.py            # start from the pinned tree
 # edit vendor/gpui/..., then build and test Matty with it
-git -C vendor/gpui diff --full-index > patches/gpui/40-what-it-does.patch
+git -C vendor/gpui diff --full-index > patches/gpui/NN-what-it-does.patch    # the next number
 git -C vendor/gpui add -A
 git -C vendor/gpui write-tree              # the new "tree"
 ```
@@ -32,18 +32,24 @@ Then in the same commit:
    the number of patches in the table.
 3. `python3 scripts/prepare-gpui.py` prints the same tree and changes nothing.
 
+If another pull request took your number, renumber yours and put it last in
+`series.json`. Move `vendor/gpui` aside and run the script: the tree it calls
+unexpected is the new `tree`. Run it again, and raise the number in `docs/PINS.md`.
+
 Run it once more in a fresh clone or with `vendor/gpui` moved aside: the script
 applies the series from nothing only when the folder is not there.
 
 Test GPUI itself with
 `cargo test -p gpui --features test-support --lib` in `vendor/gpui`.
 Cargo rewrites `vendor/gpui/Cargo.lock` for it, and the script then says "GPUI
-changed": `git -C vendor/gpui checkout Cargo.lock` puts it back.
+changed": `git -C vendor/gpui checkout Cargo.lock` puts it back. Matty's CI runs
+none of the patched crates' own tests, so say which you ran. Those of the
+Windows and macOS text systems only run there (`docs/PINS.md`, patch 47).
 
 ## GPUI: changing an old patch
 
 Fold a fix into its patch only if no later one touches the same lines. Otherwise
-add a new one: rewriting patch 9 of 39 means regenerating those after it.
+add a new one: rewriting an early patch means regenerating those after it.
 
 ## The other crates
 
