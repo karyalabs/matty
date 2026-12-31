@@ -33,3 +33,34 @@
   has it, never only by dispatching the action), and the five minute walk in
   `docs/journeys/first-minutes.md` is run in the app before the pull request
   opens. A shortcut is a row in `actions::bindings()` and nowhere else.
+
+## Commands
+
+Run `python3 scripts/prepare-gpui.py` once before any Cargo command: the
+workspace patches GPUI from `vendor/`, which that script writes. The
+toolchain is pinned in `rust-toolchain.toml`. Linux needs the packages in
+`karyalabs/.github` `actions/gpui-deps`, plus `dbus-daemon`.
+
+| To | Run |
+| --- | --- |
+| format check | `cargo fmt --all -- --check` |
+| lint | `cargo clippy --workspace --all-targets --locked -- -D warnings` |
+| test | `cargo test --workspace --locked` |
+| test one area | `cargo test -p matty-app --test suite composer::` |
+| crate boundaries | `scripts/check-no-gpui.sh && scripts/check-app-no-db.sh` |
+| run the app without a server (needs a display) | `MATTY_PREVIEW=1 scripts/dev` |
+| website tests | `node --test site/*.test.mjs` |
+| push relay and server plugin (Go, Node) | `scripts/server-plugin check` |
+| phone app (needs Flutter) | `scripts/mobile setup`, then `scripts/mobile check` and `scripts/mobile test` |
+
+On macOS, add `--features matty/runtime_shaders` to Cargo clippy and test,
+as CI does. `scripts/dev-server up` starts a local Mattermost in Docker
+(`docs/dev-server.md`).
+
+## Layout
+
+`crates/` holds the Rust workspace: `matty` (the binary), `matty-app` (GPUI
+views), `matty-model`, `matty-api`, `matty-sync`, `matty-store` (SQLite),
+`matty-notify`, `matty-markdown`, `matty-update`, `matty-spell`,
+`matty-mobile` (the phone bridge), `matty-web` and `matty-demo`.
+Outside it: `apps/mobile`, `server-plugin`, `push-relay`, `site`.
