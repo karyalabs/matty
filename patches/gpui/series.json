@@ -1,7 +1,7 @@
 {
   "upstream": "https://github.com/zed-industries/gpui.git",
   "commit": "531fd5df2f7fb9c6f8406f885c5254dfa5755ba9",
-  "tree": "a6c5ab4b45016eb2556a1a75e2a52e5984752782",
+  "tree": "5f549d49b7ae677f088a5dbd697473aac67af210",
   "patches": [
     "01-apple-video.patch",
     "02-scoped-redraw.patch",

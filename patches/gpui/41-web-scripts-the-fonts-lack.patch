@@ -157,7 +157,7 @@ index c852cea..b55ea25 100644
  
      #[test]
 diff --git a/crates/gpui_platform_web/src/run_replacements.rs b/crates/gpui_platform_web/src/run_replacements.rs
-index 3f4ba60..78c5056 100644
+index 3f4ba60..49b87b3 100644
 --- a/crates/gpui_platform_web/src/run_replacements.rs
 +++ b/crates/gpui_platform_web/src/run_replacements.rs
 @@ -1,4 +1,4 @@
@@ -175,10 +175,53 @@ index 3f4ba60..78c5056 100644
              continue;
          };
          candidates.push(Candidate {
-@@ -96,6 +96,29 @@ pub(crate) fn collect_candidates(
+@@ -66,8 +66,7 @@ pub(crate) fn collect_candidates(
+         .runs
+         .iter()
+         .flat_map(|run| run.glyphs.iter())
+-        .enumerate()
+-        .peekable();
++        .enumerate();
+     while let Some((index, glyph)) = glyphs.next() {
+         let candidate_index =
+             candidates.partition_point(|candidate| candidate.source.end <= glyph.index);
+@@ -87,15 +86,59 @@ pub(crate) fn collect_candidates(
+         });
+         span.contiguous &= span.range.end == index;
+         span.range.end = index + 1;
+-        span.end_x = glyphs
+-            .peek()
+-            .map_or(layout.width, |(_, next)| next.position.x);
++        if glyph.position.y.abs() < span.position.y.abs() {
++            span.position = glyph.position;
++        }
++        let mut rest = glyphs.clone().map(|(_, next)| next).peekable();
++        if rest.peek().is_none_or(|next| next.index != glyph.index) {
++            span.end_x = base(rest).map_or(layout.width, |base| base.position.x);
++        }
+         span.missing |= glyph.id.0 == 0;
+         span.native_color &= glyph.is_emoji;
+     }
      candidates
  }
  
++/// The letter of the cluster that starts `glyphs`. Its marks, which come first
++/// in right-to-left text, sit above or below it and may start left of it.
++fn base<'a>(mut glyphs: impl Iterator<Item = &'a ShapedGlyph>) -> Option<&'a ShapedGlyph> {
++    let first = glyphs.next()?;
++    Some(
++        glyphs
++            .take_while(|glyph| glyph.index == first.index)
++            .fold(first, |base, glyph| {
++                if glyph.position.y.abs() < base.position.y.abs() {
++                    glyph
++                } else {
++                    base
++                }
++            }),
++    )
++}
++
 +/// Whether the line's glyphs come from its right end to its left, as Cosmic
 +/// lays out a line that starts with a right-to-left letter.
 +pub(crate) fn starts_at_the_right(layout: &LineLayout) -> bool {
@@ -205,7 +248,7 @@ index 3f4ba60..78c5056 100644
  pub(crate) struct Replacement {
      pub(crate) glyph_range: Range<usize>,
      pub(crate) font_id: FontId,
-@@ -282,6 +305,35 @@ mod tests {
+@@ -282,6 +325,78 @@ mod tests {
          Ok(())
      }
  
@@ -235,6 +278,49 @@ index 3f4ba60..78c5056 100644
 +        reverse(&mut layout);
 +        let indices: Vec<_> = layout.runs[0].glyphs.iter().map(|g| g.index).collect();
 +        assert_eq!(indices, [0, 2]);
++        Ok(())
++    }
++
++    #[test]
++    fn marks_do_not_move_the_letter_they_belong_to() -> Result<()> {
++        // "a לוֹם" in a font without Hebrew. A cluster's marks come before its
++        // letter, a row above or below it and, here, half a pixel to its left.
++        let text = "a לוֹם";
++        let mark = |index, x, y| ShapedGlyph {
++            position: point(px(x), px(y)),
++            ..source_glyph(index, x, 0, false)
++        };
++        let letter = |index, x| mark(index, x, 0.0);
++        let mut layout = layout(&[7]);
++        layout.width = px(43.0);
++        layout.runs[0].glyphs = ShapedGlyphs::from_vec(vec![
++            letter(0, 0.0),
++            letter(1, 9.0),
++            letter(8, 13.0),
++            mark(4, 22.5, -13.5),
++            mark(4, 23.0, 13.5),
++            letter(4, 23.0),
++            letter(2, 33.0),
++        ]);
++        let font_runs = [FontRun {
++            len: text.len(),
++            font_id: FontId(7),
++        }];
++        let candidates = collect_candidates(text, &font_runs, &layout);
++        let spans: Vec<_> = candidates
++            .iter()
++            .filter_map(|candidate| candidate.glyphs.as_ref())
++            .map(|span| (span.range.clone(), span.position, span.end_x))
++            .collect();
++        let at = |x| point(px(x), px(0.0));
++        assert_eq!(
++            spans,
++            [
++                (6..7, at(33.0), px(43.0)),
++                (3..6, at(23.0), px(33.0)),
++                (2..3, at(13.0), px(23.0)),
++            ]
++        );
 +        Ok(())
 +    }
 +
