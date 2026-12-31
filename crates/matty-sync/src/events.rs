@@ -64,7 +64,17 @@ pub(crate) fn apply(
                 return Ok(());
             }
             let mentions_me = me.is_some_and(|me| posted.mentions.iter().any(|id| id == me));
+            // Before `new_post`, which takes a send of our own off the outbox.
+            let sent_here = outbox::get(conn, &post.pending_post_id)?.is_some();
             new_post(conn, &post, me, mentions_me, dirty, fetches)?;
+            // A webhook or the server may post under the user's name too.
+            let written =
+                !matty_model::authors::from_webhook(&post) && !post.kind.starts_with("system_");
+            if me.is_some_and(|me| post.user_id == me) && written && !sent_here {
+                dirty
+                    .direct
+                    .push(ChangeSet::SentElsewhere(Arc::new(post.clone())));
+            }
             // The user's own posts do not notify, except those an incoming
             // webhook posts under their name, as in the web app.
             let from_webhook = matty_model::authors::from_webhook(&post);
@@ -243,6 +253,7 @@ pub(crate) fn apply(
                 dirty.all_teams = true;
             }
             touch_channel(conn, &channel.id, dirty)?;
+            dirty.channels.insert(channel.id);
         }
         WsEvent::ChannelDeleted {
             channel_id,
@@ -250,6 +261,7 @@ pub(crate) fn apply(
         } => {
             touch_channel(conn, &channel_id, dirty)?;
             sidebar::set_channel_deleted(conn, &channel_id, delete_at.max(1))?;
+            dirty.channels.insert(channel_id);
             // Its threads leave the lists.
             dirty.thread_lists.insert(String::new());
         }
@@ -257,6 +269,7 @@ pub(crate) fn apply(
             if me_is(&member.user_id) {
                 sidebar::upsert_channel_members(conn, std::slice::from_ref(&*member))?;
                 touch_channel(conn, &member.channel_id, dirty)?;
+                dirty.channels.insert(member.channel_id);
             }
         }
         WsEvent::UserAdded {
@@ -361,6 +374,14 @@ pub(crate) fn apply(
                 match sidebar::category_sort_order(conn, &category.id)? {
                     Some(order) => {
                         sidebar::upsert_category(conn, &category.team_id, &category, order)?;
+                        // Any change to a category names its fold too, so one
+                        // the server lacks stays. One it has is over: what
+                        // comes next is newer.
+                        if let Some(fold) = sidebar::keep_fold(conn, &category.id)?
+                            && fold.collapsed == category.collapsed
+                        {
+                            sidebar::forget_fold(conn, &fold)?;
+                        }
                         dirty.teams.insert(category.team_id);
                     }
                     None => fetches.push(Fetch::Categories(category.team_id)),

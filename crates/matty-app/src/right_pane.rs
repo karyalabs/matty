@@ -2439,6 +2439,16 @@ impl RightPaneView {
             .contains_focused(window, cx)
     }
 
+    /// Whether the caret is in a message being edited in the pane.
+    #[cfg(any(target_family = "wasm", test))]
+    pub(crate) fn editor_focused(&self, window: &Window, cx: &App) -> bool {
+        self.editing.as_ref().is_some_and(|editing| {
+            use gpui_kit::Focusable as _;
+            let focus = editing.composer.read(cx).focus_handle(cx);
+            focus.contains_focused(window, cx)
+        })
+    }
+
     /// Adds `text` to the reply box of the thread under `root` once that
     /// thread shows, after its draft is back (#1727).
     pub fn reply_with(&mut self, root: SharedString, text: String, cx: &mut Context<Self>) {

@@ -113,6 +113,7 @@ impl OpenViews {
                         | Request::SuggestPeople { .. }
                         | Request::ForgetPost { .. }
                         | Request::Roles { .. }
+                        | Request::FileInfos { .. }
                         | Request::TeamRoles
                         | Request::TeamAdmins { .. }
                         | Request::ProfileAttributes { .. }
