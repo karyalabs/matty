@@ -6,6 +6,7 @@
 use super::rows::RichBlock;
 use crate::session::{session, session_of, with_session};
 use flutter_rust_bridge::frb;
+use std::collections::HashMap;
 
 /// A button or a menu on a card.
 #[derive(Clone, Debug, PartialEq)]
@@ -312,8 +313,15 @@ pub struct FormProblem {
 }
 
 /// Presses a button on a message's card, or picks `value` from a menu there.
-pub fn run_action(post_id: String, action_id: String, value: Option<String>) {
-    with_session(|session| session.run_action(post_id, action_id, value));
+/// A button in the message's text has a `query`. False when the message is not
+/// there any more.
+pub fn run_action(
+    post_id: String,
+    action_id: String,
+    value: Option<String>,
+    query: Option<HashMap<String, String>>,
+) -> bool {
+    session().run_action(post_id, action_id, value, query)
 }
 
 /// The people or the channels a menu offers, by name.

@@ -44,6 +44,9 @@ abstract class RustLibApiImplPlatform extends BaseApiImpl<RustLibWire> {
   AnyhowException dco_decode_AnyhowException(dynamic raw);
 
   @protected
+  Map<String, String> dco_decode_Map_String_String_None(dynamic raw);
+
+  @protected
   Map<String, List<String>> dco_decode_Map_String_list_String_None(dynamic raw);
 
   @protected
@@ -279,6 +282,9 @@ abstract class RustLibApiImplPlatform extends BaseApiImpl<RustLibWire> {
 
   @protected
   Webhook dco_decode_box_autoadd_webhook(dynamic raw);
+
+  @protected
+  WordButton dco_decode_box_autoadd_word_button(dynamic raw);
 
   @protected
   Me dco_decode_box_me(dynamic raw);
@@ -748,6 +754,9 @@ abstract class RustLibApiImplPlatform extends BaseApiImpl<RustLibWire> {
   OpenChannel dco_decode_open_channel(dynamic raw);
 
   @protected
+  Map<String, String>? dco_decode_opt_Map_String_String_None(dynamic raw);
+
+  @protected
   String? dco_decode_opt_String(dynamic raw);
 
   @protected
@@ -869,6 +878,9 @@ abstract class RustLibApiImplPlatform extends BaseApiImpl<RustLibWire> {
 
   @protected
   Webhook? dco_decode_opt_box_autoadd_webhook(dynamic raw);
+
+  @protected
+  WordButton? dco_decode_opt_box_autoadd_word_button(dynamic raw);
 
   @protected
   List<String>? dco_decode_opt_list_String(dynamic raw);
@@ -1048,6 +1060,9 @@ abstract class RustLibApiImplPlatform extends BaseApiImpl<RustLibWire> {
   Webhook dco_decode_webhook(dynamic raw);
 
   @protected
+  WordButton dco_decode_word_button(dynamic raw);
+
+  @protected
   WrittenPicture dco_decode_written_picture(dynamic raw);
 
   @protected
@@ -1055,6 +1070,11 @@ abstract class RustLibApiImplPlatform extends BaseApiImpl<RustLibWire> {
 
   @protected
   AnyhowException sse_decode_AnyhowException(SseDeserializer deserializer);
+
+  @protected
+  Map<String, String> sse_decode_Map_String_String_None(
+    SseDeserializer deserializer,
+  );
 
   @protected
   Map<String, List<String>> sse_decode_Map_String_list_String_None(
@@ -1320,6 +1340,9 @@ abstract class RustLibApiImplPlatform extends BaseApiImpl<RustLibWire> {
 
   @protected
   Webhook sse_decode_box_autoadd_webhook(SseDeserializer deserializer);
+
+  @protected
+  WordButton sse_decode_box_autoadd_word_button(SseDeserializer deserializer);
 
   @protected
   Me sse_decode_box_me(SseDeserializer deserializer);
@@ -1819,6 +1842,11 @@ abstract class RustLibApiImplPlatform extends BaseApiImpl<RustLibWire> {
   OpenChannel sse_decode_open_channel(SseDeserializer deserializer);
 
   @protected
+  Map<String, String>? sse_decode_opt_Map_String_String_None(
+    SseDeserializer deserializer,
+  );
+
+  @protected
   String? sse_decode_opt_String(SseDeserializer deserializer);
 
   @protected
@@ -1976,6 +2004,11 @@ abstract class RustLibApiImplPlatform extends BaseApiImpl<RustLibWire> {
 
   @protected
   Webhook? sse_decode_opt_box_autoadd_webhook(SseDeserializer deserializer);
+
+  @protected
+  WordButton? sse_decode_opt_box_autoadd_word_button(
+    SseDeserializer deserializer,
+  );
 
   @protected
   List<String>? sse_decode_opt_list_String(SseDeserializer deserializer);
@@ -2161,6 +2194,9 @@ abstract class RustLibApiImplPlatform extends BaseApiImpl<RustLibWire> {
   Webhook sse_decode_webhook(SseDeserializer deserializer);
 
   @protected
+  WordButton sse_decode_word_button(SseDeserializer deserializer);
+
+  @protected
   WrittenPicture sse_decode_written_picture(SseDeserializer deserializer);
 
   @protected
@@ -2169,6 +2205,12 @@ abstract class RustLibApiImplPlatform extends BaseApiImpl<RustLibWire> {
   @protected
   void sse_encode_AnyhowException(
     AnyhowException self,
+    SseSerializer serializer,
+  );
+
+  @protected
+  void sse_encode_Map_String_String_None(
+    Map<String, String> self,
     SseSerializer serializer,
   );
 
@@ -2540,6 +2582,12 @@ abstract class RustLibApiImplPlatform extends BaseApiImpl<RustLibWire> {
 
   @protected
   void sse_encode_box_autoadd_webhook(Webhook self, SseSerializer serializer);
+
+  @protected
+  void sse_encode_box_autoadd_word_button(
+    WordButton self,
+    SseSerializer serializer,
+  );
 
   @protected
   void sse_encode_box_me(Me self, SseSerializer serializer);
@@ -3160,6 +3208,12 @@ abstract class RustLibApiImplPlatform extends BaseApiImpl<RustLibWire> {
   void sse_encode_open_channel(OpenChannel self, SseSerializer serializer);
 
   @protected
+  void sse_encode_opt_Map_String_String_None(
+    Map<String, String>? self,
+    SseSerializer serializer,
+  );
+
+  @protected
   void sse_encode_opt_String(String? self, SseSerializer serializer);
 
   @protected
@@ -3385,6 +3439,12 @@ abstract class RustLibApiImplPlatform extends BaseApiImpl<RustLibWire> {
   );
 
   @protected
+  void sse_encode_opt_box_autoadd_word_button(
+    WordButton? self,
+    SseSerializer serializer,
+  );
+
+  @protected
   void sse_encode_opt_list_String(List<String>? self, SseSerializer serializer);
 
   @protected
@@ -3584,6 +3644,9 @@ abstract class RustLibApiImplPlatform extends BaseApiImpl<RustLibWire> {
 
   @protected
   void sse_encode_webhook(Webhook self, SseSerializer serializer);
+
+  @protected
+  void sse_encode_word_button(WordButton self, SseSerializer serializer);
 
   @protected
   void sse_encode_written_picture(

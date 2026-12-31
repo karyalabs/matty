@@ -23,10 +23,10 @@ use std::time::{Duration, Instant};
 use matty_api::capabilities::{Announcement, Gates, SyncedProfile, service_name};
 use matty_api::giphy::Gif;
 use matty_api::models::{
-    BookmarkKind, Channel, ChannelBanner, ChannelBookmark, ChannelMember, CommandResponse,
-    CustomStatus, Draft, EmbedKind, Emoji, FileInfo, FlagConfig, MessageAttachment, NameFormat,
-    OpenDialogRequest, Post, PostEmbed, PostImage, PostPriority, ScheduledPost, Session as SignIn,
-    User, display_name_as,
+    ActionPress, BookmarkKind, Channel, ChannelBanner, ChannelBookmark, ChannelMember,
+    CommandResponse, CustomStatus, Draft, EmbedKind, Emoji, FileInfo, FlagConfig,
+    MessageAttachment, NameFormat, OpenDialogRequest, Post, PostEmbed, PostImage, PostPriority,
+    ScheduledPost, Session as SignIn, User, display_name_as,
 };
 use matty_api::ws::ConnectionState;
 use matty_api::{Client, ProfilePatch};
@@ -1463,21 +1463,33 @@ impl Session {
         LinkStep::Wait
     }
 
-    pub fn run_action(&self, post_id: String, action_id: String, value: Option<String>) {
+    pub fn run_action(
+        &self,
+        post_id: String,
+        action_id: String,
+        value: Option<String>,
+        query: Option<HashMap<String, String>>,
+    ) -> bool {
         let mut state = lock(&self.state);
         let lists = state.posts.values().chain(state.threads.values());
         let shown = lists.flat_map(|posts| posts.iter());
         let mut posts = shown.chain(&state.interactive.private);
         let Some(post) = posts.find(|post| post.id == post_id) else {
-            return;
+            return false;
         };
         let channel_id = post.channel_id.clone();
-        let cookie = post
-            .attachments()
-            .iter()
-            .flat_map(|card| &card.actions)
-            .find(|action| action.id == action_id)
-            .map_or_else(String::new, |action| action.cookie.clone());
+        let cookie = if query.is_some() {
+            // One for all of them, in a message only the user sees.
+            let cookie = post.props.get("mm_blocks_actions");
+            cookie
+                .and_then(serde_json::Value::as_str)
+                .map(str::to_owned)
+        } else {
+            let cards = post.attachments();
+            let mut actions = cards.iter().flat_map(|card| &card.actions);
+            let action = actions.find(|action| action.id == action_id);
+            action.map(|action| action.cookie.clone())
+        };
         let team = state.team_of(&channel_id);
         state
             .interactive
@@ -1485,9 +1497,13 @@ impl Session {
         self.send(Request::RunPostAction {
             post_id,
             action_id,
-            selected_option: value,
-            cookie,
+            press: ActionPress {
+                selected_option: value,
+                cookie: cookie.unwrap_or_default(),
+                query,
+            },
         });
+        true
     }
 
     pub fn choices_of(&self, source: ChoiceSource) -> Vec<Choice> {
@@ -3104,11 +3120,18 @@ impl State {
                 ChangeSet::PostActionDone {
                     post_id,
                     action_id,
-                    trigger_id,
+                    answer,
                 } => {
                     let done = self.interactive.settle(Some(&post_id), Some(&action_id));
-                    events.extend(done.into_iter().map(action_done));
-                    if let Some(form) = self.interactive.passed_on(&trigger_id, None) {
+                    let mut goes_to = links::sent_to(&answer.goto_location, &self.server);
+                    events.extend(done.into_iter().map(|(post_id, action_id)| {
+                        CoreEvent::ActionDone {
+                            post_id,
+                            action_id,
+                            goes_to: goes_to.take(),
+                        }
+                    }));
+                    if let Some(form) = self.interactive.passed_on(&answer.trigger_id, None) {
                         events.extend(self.open_form(&form));
                     }
                 }
@@ -5557,7 +5580,11 @@ fn bookmark(bookmark: &ChannelBookmark) -> Bookmark {
 
 /// What to tell the user when something they asked for did not happen.
 fn action_done((post_id, action_id): (String, String)) -> CoreEvent {
-    CoreEvent::ActionDone { post_id, action_id }
+    CoreEvent::ActionDone {
+        post_id,
+        action_id,
+        goes_to: None,
+    }
 }
 
 /// Why the server could not send a scheduled message, from its name for it,

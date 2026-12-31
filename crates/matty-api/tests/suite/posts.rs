@@ -6,7 +6,8 @@ use crate::common::{fixture, made, ok, on, recorded, refused, written};
 use matty_api::{
     Client, Direction, NewPost, PostPatch, PostsQuery, ThreadQuery, ThreadsQuery,
     models::{
-        ChannelUnreadAt, Draft, EmbedKind, Post, PostChange, PostList, UserThread, UserThreads,
+        ActionPress, ChannelUnreadAt, Draft, EmbedKind, Post, PostChange, PostList, UserThread,
+        UserThreads,
     },
 };
 use serde_json::{Value, json};
@@ -431,15 +432,44 @@ async fn post_actions_send_the_choice_and_the_cookie() {
         .await;
     let client = Client::new(server.uri()).unwrap().with_token("t");
     client
-        .do_post_action("p1", "approve", None, "sealed")
+        .do_post_action(
+            "p1",
+            "approve",
+            &ActionPress {
+                cookie: "sealed".into(),
+                ..Default::default()
+            },
+        )
         .await
         .unwrap();
     client
-        .do_post_action("p1", "region", Some("us-east-1"), "")
+        .do_post_action(
+            "p1",
+            "region",
+            &ActionPress {
+                selected_option: Some("us-east-1".into()),
+                ..Default::default()
+            },
+        )
         .await
         .unwrap();
+    // One in the text: with what its link adds, and an answer that leads on.
+    on(&server, "POST", "posts/p1/actions/ship")
+        .and(body_json(json!({
+            "integration_format": "mm_block",
+            "query": { "ticket": "7" },
+        })))
+        .once(json!({ "status": "OK", "trigger_id": "t1", "goto_location": "/a/b" }))
+        .await;
+    let press = ActionPress {
+        query: Some([("ticket".into(), "7".into())].into()),
+        ..Default::default()
+    };
+    let answer = client.do_post_action("p1", "ship", &press).await.unwrap();
+    assert_eq!(answer.trigger_id, "t1");
+    assert_eq!(answer.goto_location, "/a/b");
     let error = client
-        .do_post_action("p1", "gone", None, "")
+        .do_post_action("p1", "gone", &ActionPress::default())
         .await
         .unwrap_err();
     assert!(

@@ -14,14 +14,18 @@ part 'integrations.freezed.dart';
 // These function are ignored because they are on traits that is not defined in current crate (put an empty `#[frb]` on it to unignore): `assert_fields_are_eq`, `assert_fields_are_eq`, `assert_fields_are_eq`, `assert_fields_are_eq`, `assert_fields_are_eq`, `assert_fields_are_eq`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `eq`, `eq`, `eq`, `eq`, `eq`, `eq`, `eq`, `eq`, `eq`, `eq`, `eq`, `eq`, `eq`, `eq`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`
 
 /// Presses a button on a message's card, or picks `value` from a menu there.
-Future<void> runAction({
+/// A button in the message's text has a `query`. False when the message is not
+/// there any more.
+Future<bool> runAction({
   required String postId,
   required String actionId,
   String? value,
+  Map<String, String>? query,
 }) => RustLib.instance.api.crateApiIntegrationsRunAction(
   postId: postId,
   actionId: actionId,
   value: value,
+  query: query,
 );
 
 /// The people or the channels a menu offers, by name.

@@ -7,7 +7,8 @@ use matty_model::links::{self, Mismatch};
 use matty_notify::MentionKeys;
 
 use crate::api::rows::{
-    ColumnSide, Disguise, EmojiChoice, EmojiTone, ImageTile, RichBlock, Span, WrittenPicture,
+    ColumnSide, Disguise, EmojiChoice, EmojiTone, ImageTile, RichBlock, Span, WordButton,
+    WrittenPicture,
 };
 
 /// Every standard emoji, in the order Mattermost shows them.
@@ -341,6 +342,11 @@ impl Reader<'_> {
                         s.url = opens.then(|| url.clone());
                         self.walk(children, &s, out);
                         continue;
+                    } else if let Some((id, query)) = links::text_button(url) {
+                        let from = out.len();
+                        self.walk(children, &s, out);
+                        s.text = out.drain(from..).map(|part| part.text).collect();
+                        s.button = Some(WordButton { id, query });
                     } else {
                         s.url = openable(url);
                         let from = out.len();

@@ -6,9 +6,11 @@ import 'package:material_ui/material_ui.dart' hide Form, FormField;
 
 import 'core.dart';
 import 'form.dart';
+import 'links.dart';
 import 'message.dart';
 import 'parts.dart';
 import 'src/rust/api/integrations.dart';
+import 'src/rust/api/rows.dart' show WordButton;
 
 /// The buttons and menus at the end of an integration's card.
 class const CardActions(final List<CardAction> actions, {super.key, required final String postId})
@@ -29,17 +31,70 @@ class const CardActions(final List<CardAction> actions, {super.key, required fin
                 menu,
                 key: ValueKey(action.id),
                 postId: postId,
-                busy: core.acting.contains((postId, action.id)),
+                busy: core.acting.containsKey((postId, action.id)),
               )
             else
               _CardButton(
                 action,
                 key: ValueKey(action.id),
-                busy: core.acting.contains((postId, action.id)),
-                onPressed: () => core.runAction(postId, action.id),
+                busy: core.acting.containsKey((postId, action.id)),
+                onPressed: () => unawaited(runAction(context, postId, action.id)),
               ),
         ],
       ),
+    );
+  }
+}
+
+/// Presses a button of a message and goes where its integration then sends the
+/// user.
+Future<void> runAction(
+  BuildContext context,
+  String postId,
+  String actionId, {
+  String? value,
+  Map<String, String>? query,
+}) async {
+  final core = Core.read(context);
+  final to = await core.runAction(postId, actionId, value: value, query: query);
+  if (to != null && context.mounted) await followLink(context, to, disguise: null);
+}
+
+/// The message that what is in it belongs to, for the buttons in its text.
+class const OfMessage(final String postId, {super.key, required super.child})
+    extends InheritedWidget {
+  static String? of(BuildContext context) =>
+      context.dependOnInheritedWidgetOfExactType<OfMessage>()?.postId;
+
+  @override
+  bool updateShouldNotify(OfMessage old) => old.postId != postId;
+}
+
+/// A button in a message's text.
+class const InTextButton(
+  final String name,
+  final WordButton button, {
+  super.key,
+  required final String postId,
+}) extends StatelessWidget {
+  @override
+  Widget build(BuildContext context) {
+    final id = (postId, button.id);
+    final busy = Core.of(context).acting.containsKey(id);
+    return OutlinedButton(
+      onPressed: busy
+          ? null
+          : () => unawaited(runAction(context, postId, button.id, query: button.query)),
+      style: OutlinedButton.styleFrom(
+        // Seen 32 high and tapped 44, as the density takes 4 off both.
+        minimumSize: const .new(44, 36),
+        tapTargetSize: .padded,
+        visualDensity: const VisualDensity(vertical: -1),
+        padding: const .symmetric(horizontal: 12, vertical: 4),
+        foregroundColor: ColorScheme.of(context).primary,
+        textStyle: TextTheme.of(context).labelLarge,
+      ),
+      child: _Busy(busy, child: Text(name, maxLines: 1, overflow: .ellipsis)),
     );
   }
 }
@@ -118,7 +173,7 @@ class const _CardMenu(
       final picked = await choose(context, title: action.name, list: menu, chosen: [?chosen]);
       if (picked == null || picked.isEmpty || core.workspace != workspace) return;
       core.picked[id] = (menu.start, picked.first);
-      core.runAction(postId, action.id, picked.first.value);
+      if (context.mounted) await runAction(context, postId, action.id, value: picked.first.value);
     }
 
     return Semantics(

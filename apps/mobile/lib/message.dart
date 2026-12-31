@@ -17,6 +17,7 @@ import 'core.dart';
 import 'dates.dart';
 import 'emoji.dart';
 import 'files.dart';
+import 'integrations.dart' show InTextButton, OfMessage;
 import 'flag.dart';
 import 'forward.dart';
 import 'links.dart';
@@ -206,7 +207,7 @@ class const Message(
                             : text.bodyLarge!.copyWith(
                                 color: post.system ? colors.onSurfaceVariant : null,
                               ),
-                        child: Folded(post),
+                        child: OfMessage(post.id, child: Folded(post)),
                       ),
                       if (post.system)
                         Wrap(spacing: 8, crossAxisAlignment: .center, children: marks),
@@ -223,7 +224,8 @@ class const Message(
                       if (post.images.isNotEmpty) AttachedImages(post.images, by: post.author),
                       for (final file in post.files)
                         isAudio(file.name) ? AudioFile(file) : AttachedFile(file),
-                      for (final card in post.cards) IntegrationCard(card, post: post),
+                      for (final card in post.cards)
+                        OfMessage(post.id, child: IntegrationCard(card, post: post)),
                       if (post.meeting case Meeting(:final service, :final url))
                         Padding(
                           padding: const .only(top: 4),
@@ -935,9 +937,11 @@ class _SpanTextState extends State<SpanText> {
   Widget build(BuildContext context) {
     final colors = ColorScheme.of(context);
     final base = DefaultTextStyle.of(context).style;
+    final message = OfMessage.of(context);
+    final buttons = message != null && widget.spans.any((span) => span.button != null);
     return Text.rich(
-      // Every line the same height, with emoji or without.
-      strutStyle: .fromTextStyle(base, forceStrutHeight: true),
+      // Every line the same height, with emoji or without. Buttons are higher.
+      strutStyle: .fromTextStyle(base, forceStrutHeight: !buttons),
       maxLines: widget.maxLines,
       overflow: widget.maxLines == null ? null : .ellipsis,
       TextSpan(
@@ -952,6 +956,11 @@ class _SpanTextState extends State<SpanText> {
                   size: base.fontSize! > 20 ? base.fontSize! : 20,
                   label: span.text,
                 ),
+              )
+            else if ((span.button, message) case (final button?, final message?))
+              WidgetSpan(
+                alignment: .middle,
+                child: InTextButton(span.text, button, postId: message),
               )
             else
               TextSpan(

@@ -265,3 +265,27 @@ impl SubmitDialogResponse {
             .filter(|_| self.accepted() && self.kind == "form")
     }
 }
+
+/// A press on an interactive message's button, or a choice from its menu.
+#[derive(Clone, Debug, Default, PartialEq, Eq)]
+pub struct ActionPress {
+    /// The menu option picked; `None` for a button.
+    pub selected_option: Option<String>,
+    /// The action's [`cookie`](crate::models::PostAction::cookie), which an
+    /// ephemeral post needs. Empty leaves it out.
+    pub cookie: String,
+    /// For one that `props.mm_blocks_actions` describes (Mattermost 11.10):
+    /// what the message adds to its integration's address.
+    pub query: Option<HashMap<String, String>>,
+}
+
+/// What the server answers a press.
+#[derive(Clone, Debug, Default, PartialEq, Eq, Deserialize)]
+#[serde(default)]
+pub struct ActionPressed {
+    /// That of a dialog the integration may open.
+    pub trigger_id: String,
+    /// Where the integration sends the user: a web page, or a path on the
+    /// server.
+    pub goto_location: String,
+}

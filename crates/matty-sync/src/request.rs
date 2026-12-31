@@ -3,7 +3,7 @@
 
 use std::sync::Arc;
 
-use matty_api::models::{DialogPress, ExecuteCommand, SubmitDialogRequest};
+use matty_api::models::{ActionPress, DialogPress, ExecuteCommand, SubmitDialogRequest};
 use matty_api::{ApiError, Client, NewChannel, PostPatch, PostsQuery, SearchQuery};
 use matty_model::integrations::Integrations;
 use tokio::sync::mpsc::UnboundedSender;
@@ -785,10 +785,8 @@ pub enum Request {
         post_id: String,
         /// The button or menu.
         action_id: String,
-        /// The menu option picked; `None` for a button.
-        selected_option: Option<String>,
-        /// The action's cookie, which an ephemeral post needs.
-        cookie: String,
+        /// How.
+        press: ActionPress,
     },
     /// Sends an interactive dialog's values to its integration, or with
     /// `cancelled` set and no values, that the user closed it (#211);
@@ -1519,16 +1517,13 @@ impl Request {
             Self::RunPostAction {
                 post_id,
                 action_id,
-                selected_option,
-                cookie,
+                press,
             } => {
-                let trigger_id = client
-                    .do_post_action(&post_id, &action_id, selected_option.as_deref(), &cookie)
-                    .await?;
+                let answer = client.do_post_action(&post_id, &action_id, &press).await?;
                 Some(Loaded::change(ChangeSet::PostActionDone {
                     post_id,
                     action_id,
-                    trigger_id,
+                    answer,
                 }))
             }
             Self::SuggestCommands {

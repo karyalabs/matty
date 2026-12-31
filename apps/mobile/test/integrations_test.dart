@@ -396,6 +396,29 @@ void main() {
     expect(sent(), DateTime.utc(2027, 11, 7, 19).millisecondsSinceEpoch);
   });
 
+  testWidgets('a button in the text of a message is pressed there', (tester) async {
+    await begin(tester);
+    server.say(
+      'bea',
+      'design',
+      'Build 7 is done: [Ship *it*](mmaction://ship?ticket=7&to=eu) [Not](mmaction://n.o)',
+    );
+    await enter(tester);
+    await tester.tap(find.text('Design'));
+    await waitFor(tester, () => find.byType(InTextButton).evaluate().isNotEmpty);
+    await tester.pumpAndSettle();
+    // What the server would refuse is only text.
+    expect(tester.widget<InTextButton>(find.byType(InTextButton)).name, 'Ship it');
+
+    // Its integration then sends the user to another channel.
+    await tester.tap(find.text('Ship it'));
+    await tester.pump();
+    expect(core.acting, hasLength(1));
+    await waitFor(tester, () => server.pressed.isNotEmpty && core.acting.isEmpty);
+    expect(server.pressed, ['ship {ticket: 7, to: eu}']);
+    await waitFor(tester, () => shows('Message Hiring'));
+  });
+
   test('what was entered stays when its form comes again', () {
     FormField asks(FieldKind kind) => FormField(
       name: 'it',

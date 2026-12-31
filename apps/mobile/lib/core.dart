@@ -102,7 +102,7 @@ class MattyCore extends ChangeNotifier {
 
   /// The buttons and menus on cards that wait for the server, by message and
   /// action.
-  final acting = <(String, String)>{};
+  final acting = <(String, String), Completer<String?>>{};
 
   /// What the user picked from menus on cards, by message and action, with
   /// what the menu started with then.
@@ -855,6 +855,9 @@ class MattyCore extends ChangeNotifier {
     tokens = null;
     apps = null;
     integrations = null;
+    for (final asked in acting.values) {
+      asked.complete();
+    }
     acting.clear();
     picked.clear();
     forms = const [];
@@ -1079,7 +1082,7 @@ class MattyCore extends ChangeNotifier {
       case CoreEvent_IntegrationNotChanged():
         _changes.remove(event.number)?.complete(null);
       case CoreEvent_ActionDone():
-        acting.remove((event.postId, event.actionId));
+        acting.remove((event.postId, event.actionId))?.complete(event.goesTo);
       case CoreEvent_Form():
         final form = event.form;
         // Those below were closed as it came.
@@ -1267,11 +1270,26 @@ class MattyCore extends ChangeNotifier {
     }
   }
 
-  /// Presses a button on a message's card, or picks [value] from a menu there.
-  void runAction(String postId, String actionId, [String? value]) {
-    acting.add((postId, actionId));
+  /// Presses a button on a message's card or, with a [query], in its text, or
+  /// picks [value] from a menu there. Answers where its integration sends the
+  /// user, if it does.
+  Future<String?> runAction(
+    String postId,
+    String actionId, {
+    String? value,
+    Map<String, String>? query,
+  }) async {
+    final id = (postId, actionId);
+    if (acting[id] case final asked?) return asked.future;
+    final asked = acting[id] = Completer();
     notifyListeners();
-    rust.runAction(postId: postId, actionId: actionId, value: value);
+    if (!await rust.runAction(postId: postId, actionId: actionId, value: value, query: query) &&
+        !asked.isCompleted) {
+      acting.remove(id);
+      asked.complete();
+      notifyListeners();
+    }
+    return asked.future;
   }
 
   final _choices = StreamController<CoreEvent_FormChoices>.broadcast();

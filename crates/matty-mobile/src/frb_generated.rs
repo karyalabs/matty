@@ -7833,12 +7833,17 @@ fn wire__crate__api__integrations__run_action_impl(
             let api_post_id = <String>::sse_decode(&mut deserializer);
             let api_action_id = <String>::sse_decode(&mut deserializer);
             let api_value = <Option<String>>::sse_decode(&mut deserializer);
+            let api_query =
+                <Option<std::collections::HashMap<String, String>>>::sse_decode(&mut deserializer);
             deserializer.end();
             move |context| {
                 transform_result_sse::<_, ()>((move || {
-                    let output_ok = Ok::<_, ()>({
-                        crate::api::integrations::run_action(api_post_id, api_action_id, api_value);
-                    })?;
+                    let output_ok = Ok::<_, ()>(crate::api::integrations::run_action(
+                        api_post_id,
+                        api_action_id,
+                        api_value,
+                        api_query,
+                    ))?;
                     std::result::Result::Ok(output_ok)
                 })())
             }
@@ -10357,6 +10362,14 @@ impl SseDecode for flutter_rust_bridge::for_generated::anyhow::Error {
     }
 }
 
+impl SseDecode for std::collections::HashMap<String, String> {
+    // Codec=Sse (Serialization based), see doc to use other codecs
+    fn sse_decode(deserializer: &mut flutter_rust_bridge::for_generated::SseDeserializer) -> Self {
+        let mut inner = <Vec<(String, String)>>::sse_decode(deserializer);
+        return inner.into_iter().collect();
+    }
+}
+
 impl SseDecode for std::collections::HashMap<String, Vec<String>> {
     // Codec=Sse (Serialization based), see doc to use other codecs
     fn sse_decode(deserializer: &mut flutter_rust_bridge::for_generated::SseDeserializer) -> Self {
@@ -11332,9 +11345,11 @@ impl SseDecode for crate::api::rows::CoreEvent {
             22 => {
                 let mut var_postId = <String>::sse_decode(deserializer);
                 let mut var_actionId = <String>::sse_decode(deserializer);
+                let mut var_goesTo = <Option<String>>::sse_decode(deserializer);
                 return crate::api::rows::CoreEvent::ActionDone {
                     post_id: var_postId,
                     action_id: var_actionId,
+                    goes_to: var_goesTo,
                 };
             }
             23 => {
@@ -13749,6 +13764,19 @@ impl SseDecode for crate::api::rows::OpenChannel {
     }
 }
 
+impl SseDecode for Option<std::collections::HashMap<String, String>> {
+    // Codec=Sse (Serialization based), see doc to use other codecs
+    fn sse_decode(deserializer: &mut flutter_rust_bridge::for_generated::SseDeserializer) -> Self {
+        if (<bool>::sse_decode(deserializer)) {
+            return Some(<std::collections::HashMap<String, String>>::sse_decode(
+                deserializer,
+            ));
+        } else {
+            return None;
+        }
+    }
+}
+
 impl SseDecode for Option<String> {
     // Codec=Sse (Serialization based), see doc to use other codecs
     fn sse_decode(deserializer: &mut flutter_rust_bridge::for_generated::SseDeserializer) -> Self {
@@ -14210,6 +14238,17 @@ impl SseDecode for Option<crate::api::rows::Webhook> {
     fn sse_decode(deserializer: &mut flutter_rust_bridge::for_generated::SseDeserializer) -> Self {
         if (<bool>::sse_decode(deserializer)) {
             return Some(<crate::api::rows::Webhook>::sse_decode(deserializer));
+        } else {
+            return None;
+        }
+    }
+}
+
+impl SseDecode for Option<crate::api::rows::WordButton> {
+    // Codec=Sse (Serialization based), see doc to use other codecs
+    fn sse_decode(deserializer: &mut flutter_rust_bridge::for_generated::SseDeserializer) -> Self {
+        if (<bool>::sse_decode(deserializer)) {
+            return Some(<crate::api::rows::WordButton>::sse_decode(deserializer));
         } else {
             return None;
         }
@@ -15088,6 +15127,7 @@ impl SseDecode for crate::api::rows::Span {
         let mut var_mention = <bool>::sse_decode(deserializer);
         let mut var_mentionsMe = <bool>::sse_decode(deserializer);
         let mut var_customEmoji = <Option<String>>::sse_decode(deserializer);
+        let mut var_button = <Option<crate::api::rows::WordButton>>::sse_decode(deserializer);
         return crate::api::rows::Span {
             text: var_text,
             bold: var_bold,
@@ -15099,6 +15139,7 @@ impl SseDecode for crate::api::rows::Span {
             mention: var_mention,
             mentions_me: var_mentionsMe,
             custom_emoji: var_customEmoji,
+            button: var_button,
         };
     }
 }
@@ -15403,6 +15444,18 @@ impl SseDecode for crate::api::rows::Webhook {
         return crate::api::rows::Webhook {
             icon: var_icon,
             made_by: var_madeBy,
+        };
+    }
+}
+
+impl SseDecode for crate::api::rows::WordButton {
+    // Codec=Sse (Serialization based), see doc to use other codecs
+    fn sse_decode(deserializer: &mut flutter_rust_bridge::for_generated::SseDeserializer) -> Self {
+        let mut var_id = <String>::sse_decode(deserializer);
+        let mut var_query = <std::collections::HashMap<String, String>>::sse_decode(deserializer);
+        return crate::api::rows::WordButton {
+            id: var_id,
+            query: var_query,
         };
     }
 }
@@ -16813,10 +16866,15 @@ impl flutter_rust_bridge::IntoDart for crate::api::rows::CoreEvent {
                 place.into_into_dart().into_dart(),
             ]
             .into_dart(),
-            crate::api::rows::CoreEvent::ActionDone { post_id, action_id } => [
+            crate::api::rows::CoreEvent::ActionDone {
+                post_id,
+                action_id,
+                goes_to,
+            } => [
                 22.into_dart(),
                 post_id.into_into_dart().into_dart(),
                 action_id.into_into_dart().into_dart(),
+                goes_to.into_into_dart().into_dart(),
             ]
             .into_dart(),
             crate::api::rows::CoreEvent::Form { form } => {
@@ -19464,6 +19522,7 @@ impl flutter_rust_bridge::IntoDart for crate::api::rows::Span {
             self.mention.into_into_dart().into_dart(),
             self.mentions_me.into_into_dart().into_dart(),
             self.custom_emoji.into_into_dart().into_dart(),
+            self.button.into_into_dart().into_dart(),
         ]
         .into_dart()
     }
@@ -19820,6 +19879,24 @@ impl flutter_rust_bridge::IntoIntoDart<crate::api::rows::Webhook> for crate::api
     }
 }
 // Codec=Dco (DartCObject based), see doc to use other codecs
+impl flutter_rust_bridge::IntoDart for crate::api::rows::WordButton {
+    fn into_dart(self) -> flutter_rust_bridge::for_generated::DartAbi {
+        [
+            self.id.into_into_dart().into_dart(),
+            self.query.into_into_dart().into_dart(),
+        ]
+        .into_dart()
+    }
+}
+impl flutter_rust_bridge::for_generated::IntoDartExceptPrimitive for crate::api::rows::WordButton {}
+impl flutter_rust_bridge::IntoIntoDart<crate::api::rows::WordButton>
+    for crate::api::rows::WordButton
+{
+    fn into_into_dart(self) -> crate::api::rows::WordButton {
+        self
+    }
+}
+// Codec=Dco (DartCObject based), see doc to use other codecs
 impl flutter_rust_bridge::IntoDart for crate::api::rows::WrittenPicture {
     fn into_dart(self) -> flutter_rust_bridge::for_generated::DartAbi {
         [
@@ -19864,6 +19941,13 @@ impl SseEncode for flutter_rust_bridge::for_generated::anyhow::Error {
     // Codec=Sse (Serialization based), see doc to use other codecs
     fn sse_encode(self, serializer: &mut flutter_rust_bridge::for_generated::SseSerializer) {
         <String>::sse_encode(format!("{:?}", self), serializer);
+    }
+}
+
+impl SseEncode for std::collections::HashMap<String, String> {
+    // Codec=Sse (Serialization based), see doc to use other codecs
+    fn sse_encode(self, serializer: &mut flutter_rust_bridge::for_generated::SseSerializer) {
+        <Vec<(String, String)>>::sse_encode(self.into_iter().collect(), serializer);
     }
 }
 
@@ -20603,10 +20687,15 @@ impl SseEncode for crate::api::rows::CoreEvent {
                 <String>::sse_encode(url, serializer);
                 <crate::api::rows::LinkPlace>::sse_encode(place, serializer);
             }
-            crate::api::rows::CoreEvent::ActionDone { post_id, action_id } => {
+            crate::api::rows::CoreEvent::ActionDone {
+                post_id,
+                action_id,
+                goes_to,
+            } => {
                 <i32>::sse_encode(22, serializer);
                 <String>::sse_encode(post_id, serializer);
                 <String>::sse_encode(action_id, serializer);
+                <Option<String>>::sse_encode(goes_to, serializer);
             }
             crate::api::rows::CoreEvent::Form { form } => {
                 <i32>::sse_encode(23, serializer);
@@ -22559,6 +22648,16 @@ impl SseEncode for crate::api::rows::OpenChannel {
     }
 }
 
+impl SseEncode for Option<std::collections::HashMap<String, String>> {
+    // Codec=Sse (Serialization based), see doc to use other codecs
+    fn sse_encode(self, serializer: &mut flutter_rust_bridge::for_generated::SseSerializer) {
+        <bool>::sse_encode(self.is_some(), serializer);
+        if let Some(value) = self {
+            <std::collections::HashMap<String, String>>::sse_encode(value, serializer);
+        }
+    }
+}
+
 impl SseEncode for Option<String> {
     // Codec=Sse (Serialization based), see doc to use other codecs
     fn sse_encode(self, serializer: &mut flutter_rust_bridge::for_generated::SseSerializer) {
@@ -22965,6 +23064,16 @@ impl SseEncode for Option<crate::api::rows::Webhook> {
         <bool>::sse_encode(self.is_some(), serializer);
         if let Some(value) = self {
             <crate::api::rows::Webhook>::sse_encode(value, serializer);
+        }
+    }
+}
+
+impl SseEncode for Option<crate::api::rows::WordButton> {
+    // Codec=Sse (Serialization based), see doc to use other codecs
+    fn sse_encode(self, serializer: &mut flutter_rust_bridge::for_generated::SseSerializer) {
+        <bool>::sse_encode(self.is_some(), serializer);
+        if let Some(value) = self {
+            <crate::api::rows::WordButton>::sse_encode(value, serializer);
         }
     }
 }
@@ -23625,6 +23734,7 @@ impl SseEncode for crate::api::rows::Span {
         <bool>::sse_encode(self.mention, serializer);
         <bool>::sse_encode(self.mentions_me, serializer);
         <Option<String>>::sse_encode(self.custom_emoji, serializer);
+        <Option<crate::api::rows::WordButton>>::sse_encode(self.button, serializer);
     }
 }
 
@@ -23854,6 +23964,14 @@ impl SseEncode for crate::api::rows::Webhook {
     fn sse_encode(self, serializer: &mut flutter_rust_bridge::for_generated::SseSerializer) {
         <Option<String>>::sse_encode(self.icon, serializer);
         <String>::sse_encode(self.made_by, serializer);
+    }
+}
+
+impl SseEncode for crate::api::rows::WordButton {
+    // Codec=Sse (Serialization based), see doc to use other codecs
+    fn sse_encode(self, serializer: &mut flutter_rust_bridge::for_generated::SseSerializer) {
+        <String>::sse_encode(self.id, serializer);
+        <std::collections::HashMap<String, String>>::sse_encode(self.query, serializer);
     }
 }
 

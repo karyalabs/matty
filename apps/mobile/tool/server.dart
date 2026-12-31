@@ -776,7 +776,10 @@ class FakeServer._(final HttpServer _http, final bool _log) {
   final sent = <Map<String, Object?>>[];
 
   (int, Object) _press(String post, String action, Map<String, Object?> body) {
-    pressed.add([action, ?body['selected_option']].join(' '));
+    pressed.add([action, ?body['selected_option'], ?body['query']].join(' '));
+    if (body['integration_format'] == 'mm_block') {
+      return (200, {'status': 'OK', 'goto_location': '/example/channels/hiring'});
+    }
     final channel = _posts.firstWhere((other) => other['id'] == post)['channel_id']! as String;
     if (action == 'reject') {
       return (400, {'id': 'action', 'message': 'The integration is asleep.', 'status_code': 400});

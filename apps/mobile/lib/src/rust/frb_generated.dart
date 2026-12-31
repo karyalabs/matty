@@ -895,10 +895,11 @@ abstract class RustLibApi extends BaseApi {
 
   Future<void> crateApiBurnRevealMessage({required String postId});
 
-  Future<void> crateApiIntegrationsRunAction({
+  Future<bool> crateApiIntegrationsRunAction({
     required String postId,
     required String actionId,
     String? value,
+    Map<String, String>? query,
   });
 
   bool crateApiActionsSaveBookmark({
@@ -8032,10 +8033,11 @@ class RustLibApiImpl extends RustLibApiImplPlatform implements RustLibApi {
       const TaskConstMeta(debugName: "reveal_message", argNames: ["postId"]);
 
   @override
-  Future<void> crateApiIntegrationsRunAction({
+  Future<bool> crateApiIntegrationsRunAction({
     required String postId,
     required String actionId,
     String? value,
+    Map<String, String>? query,
   }) {
     return handler.executeNormal(
       NormalTask(
@@ -8044,6 +8046,7 @@ class RustLibApiImpl extends RustLibApiImplPlatform implements RustLibApi {
           sse_encode_String(postId, serializer);
           sse_encode_String(actionId, serializer);
           sse_encode_opt_String(value, serializer);
+          sse_encode_opt_Map_String_String_None(query, serializer);
           pdeCallFfi(
             generalizedFrbRustBinding,
             serializer,
@@ -8052,11 +8055,11 @@ class RustLibApiImpl extends RustLibApiImplPlatform implements RustLibApi {
           );
         },
         codec: SseCodec(
-          decodeSuccessData: sse_decode_unit,
+          decodeSuccessData: sse_decode_bool,
           decodeErrorData: null,
         ),
         constMeta: kCrateApiIntegrationsRunActionConstMeta,
-        argValues: [postId, actionId, value],
+        argValues: [postId, actionId, value, query],
         apiImpl: this,
       ),
     );
@@ -8065,7 +8068,7 @@ class RustLibApiImpl extends RustLibApiImplPlatform implements RustLibApi {
   TaskConstMeta get kCrateApiIntegrationsRunActionConstMeta =>
       const TaskConstMeta(
         debugName: "run_action",
-        argNames: ["postId", "actionId", "value"],
+        argNames: ["postId", "actionId", "value", "query"],
       );
 
   @override
@@ -10413,6 +10416,15 @@ class RustLibApiImpl extends RustLibApiImplPlatform implements RustLibApi {
   }
 
   @protected
+  Map<String, String> dco_decode_Map_String_String_None(dynamic raw) {
+    // Codec=Dco (DartCObject based), see doc to use other codecs
+    return Map.fromEntries(
+      dco_decode_list_record_string_string(raw)
+          .map((e) => MapEntry(e.$1, e.$2)),
+    );
+  }
+
+  @protected
   Map<String, List<String>> dco_decode_Map_String_list_String_None(
     dynamic raw,
   ) {
@@ -11028,6 +11040,12 @@ class RustLibApiImpl extends RustLibApiImplPlatform implements RustLibApi {
   }
 
   @protected
+  WordButton dco_decode_box_autoadd_word_button(dynamic raw) {
+    // Codec=Dco (DartCObject based), see doc to use other codecs
+    return dco_decode_word_button(raw);
+  }
+
+  @protected
   Me dco_decode_box_me(dynamic raw) {
     // Codec=Dco (DartCObject based), see doc to use other codecs
     return dco_decode_me(raw);
@@ -11440,6 +11458,7 @@ class RustLibApiImpl extends RustLibApiImplPlatform implements RustLibApi {
         return CoreEvent_ActionDone(
           postId: dco_decode_String(raw[1]),
           actionId: dco_decode_String(raw[2]),
+          goesTo: dco_decode_opt_String(raw[3]),
         );
       case 23:
         return CoreEvent_Form(form: dco_decode_box_autoadd_form(raw[1]));
@@ -12945,6 +12964,12 @@ class RustLibApiImpl extends RustLibApiImplPlatform implements RustLibApi {
   }
 
   @protected
+  Map<String, String>? dco_decode_opt_Map_String_String_None(dynamic raw) {
+    // Codec=Dco (DartCObject based), see doc to use other codecs
+    return raw == null ? null : dco_decode_Map_String_String_None(raw);
+  }
+
+  @protected
   String? dco_decode_opt_String(dynamic raw) {
     // Codec=Dco (DartCObject based), see doc to use other codecs
     return raw == null ? null : dco_decode_String(raw);
@@ -13188,6 +13213,12 @@ class RustLibApiImpl extends RustLibApiImplPlatform implements RustLibApi {
   Webhook? dco_decode_opt_box_autoadd_webhook(dynamic raw) {
     // Codec=Dco (DartCObject based), see doc to use other codecs
     return raw == null ? null : dco_decode_box_autoadd_webhook(raw);
+  }
+
+  @protected
+  WordButton? dco_decode_opt_box_autoadd_word_button(dynamic raw) {
+    // Codec=Dco (DartCObject based), see doc to use other codecs
+    return raw == null ? null : dco_decode_box_autoadd_word_button(raw);
   }
 
   @protected
@@ -13799,8 +13830,8 @@ class RustLibApiImpl extends RustLibApiImplPlatform implements RustLibApi {
   Span dco_decode_span(dynamic raw) {
     // Codec=Dco (DartCObject based), see doc to use other codecs
     final arr = raw as List<dynamic>;
-    if (arr.length != 10)
-      throw Exception('unexpected arr length: expect 10 but see ${arr.length}');
+    if (arr.length != 11)
+      throw Exception('unexpected arr length: expect 11 but see ${arr.length}');
     return Span(
       text: dco_decode_String(arr[0]),
       bold: dco_decode_bool(arr[1]),
@@ -13812,6 +13843,7 @@ class RustLibApiImpl extends RustLibApiImplPlatform implements RustLibApi {
       mention: dco_decode_bool(arr[7]),
       mentionsMe: dco_decode_bool(arr[8]),
       customEmoji: dco_decode_opt_String(arr[9]),
+      button: dco_decode_opt_box_autoadd_word_button(arr[10]),
     );
   }
 
@@ -14044,6 +14076,18 @@ class RustLibApiImpl extends RustLibApiImplPlatform implements RustLibApi {
   }
 
   @protected
+  WordButton dco_decode_word_button(dynamic raw) {
+    // Codec=Dco (DartCObject based), see doc to use other codecs
+    final arr = raw as List<dynamic>;
+    if (arr.length != 2)
+      throw Exception('unexpected arr length: expect 2 but see ${arr.length}');
+    return WordButton(
+      id: dco_decode_String(arr[0]),
+      query: dco_decode_Map_String_String_None(arr[1]),
+    );
+  }
+
+  @protected
   WrittenPicture dco_decode_written_picture(dynamic raw) {
     // Codec=Dco (DartCObject based), see doc to use other codecs
     final arr = raw as List<dynamic>;
@@ -14073,6 +14117,15 @@ class RustLibApiImpl extends RustLibApiImplPlatform implements RustLibApi {
     // Codec=Sse (Serialization based), see doc to use other codecs
     var inner = sse_decode_String(deserializer);
     return AnyhowException(inner);
+  }
+
+  @protected
+  Map<String, String> sse_decode_Map_String_String_None(
+    SseDeserializer deserializer,
+  ) {
+    // Codec=Sse (Serialization based), see doc to use other codecs
+    var inner = sse_decode_list_record_string_string(deserializer);
+    return Map.fromEntries(inner.map((e) => MapEntry(e.$1, e.$2)));
   }
 
   @protected
@@ -14758,6 +14811,12 @@ class RustLibApiImpl extends RustLibApiImplPlatform implements RustLibApi {
   }
 
   @protected
+  WordButton sse_decode_box_autoadd_word_button(SseDeserializer deserializer) {
+    // Codec=Sse (Serialization based), see doc to use other codecs
+    return (sse_decode_word_button(deserializer));
+  }
+
+  @protected
   Me sse_decode_box_me(SseDeserializer deserializer) {
     // Codec=Sse (Serialization based), see doc to use other codecs
     return (sse_decode_me(deserializer));
@@ -15222,7 +15281,12 @@ class RustLibApiImpl extends RustLibApiImplPlatform implements RustLibApi {
       case 22:
         var var_postId = sse_decode_String(deserializer);
         var var_actionId = sse_decode_String(deserializer);
-        return CoreEvent_ActionDone(postId: var_postId, actionId: var_actionId);
+        var var_goesTo = sse_decode_opt_String(deserializer);
+        return CoreEvent_ActionDone(
+          postId: var_postId,
+          actionId: var_actionId,
+          goesTo: var_goesTo,
+        );
       case 23:
         var var_form = sse_decode_box_autoadd_form(deserializer);
         return CoreEvent_Form(form: var_form);
@@ -17247,6 +17311,19 @@ class RustLibApiImpl extends RustLibApiImplPlatform implements RustLibApi {
   }
 
   @protected
+  Map<String, String>? sse_decode_opt_Map_String_String_None(
+    SseDeserializer deserializer,
+  ) {
+    // Codec=Sse (Serialization based), see doc to use other codecs
+
+    if (sse_decode_bool(deserializer)) {
+      return (sse_decode_Map_String_String_None(deserializer));
+    } else {
+      return null;
+    }
+  }
+
+  @protected
   String? sse_decode_opt_String(SseDeserializer deserializer) {
     // Codec=Sse (Serialization based), see doc to use other codecs
 
@@ -17728,6 +17805,19 @@ class RustLibApiImpl extends RustLibApiImplPlatform implements RustLibApi {
 
     if (sse_decode_bool(deserializer)) {
       return (sse_decode_box_autoadd_webhook(deserializer));
+    } else {
+      return null;
+    }
+  }
+
+  @protected
+  WordButton? sse_decode_opt_box_autoadd_word_button(
+    SseDeserializer deserializer,
+  ) {
+    // Codec=Sse (Serialization based), see doc to use other codecs
+
+    if (sse_decode_bool(deserializer)) {
+      return (sse_decode_box_autoadd_word_button(deserializer));
     } else {
       return null;
     }
@@ -18473,6 +18563,7 @@ class RustLibApiImpl extends RustLibApiImplPlatform implements RustLibApi {
     var var_mention = sse_decode_bool(deserializer);
     var var_mentionsMe = sse_decode_bool(deserializer);
     var var_customEmoji = sse_decode_opt_String(deserializer);
+    var var_button = sse_decode_opt_box_autoadd_word_button(deserializer);
     return Span(
       text: var_text,
       bold: var_bold,
@@ -18484,6 +18575,7 @@ class RustLibApiImpl extends RustLibApiImplPlatform implements RustLibApi {
       mention: var_mention,
       mentionsMe: var_mentionsMe,
       customEmoji: var_customEmoji,
+      button: var_button,
     );
   }
 
@@ -18727,6 +18819,14 @@ class RustLibApiImpl extends RustLibApiImplPlatform implements RustLibApi {
   }
 
   @protected
+  WordButton sse_decode_word_button(SseDeserializer deserializer) {
+    // Codec=Sse (Serialization based), see doc to use other codecs
+    var var_id = sse_decode_String(deserializer);
+    var var_query = sse_decode_Map_String_String_None(deserializer);
+    return WordButton(id: var_id, query: var_query);
+  }
+
+  @protected
   WrittenPicture sse_decode_written_picture(SseDeserializer deserializer) {
     // Codec=Sse (Serialization based), see doc to use other codecs
     var var_image = sse_decode_image_tile(deserializer);
@@ -18754,6 +18854,18 @@ class RustLibApiImpl extends RustLibApiImplPlatform implements RustLibApi {
   ) {
     // Codec=Sse (Serialization based), see doc to use other codecs
     sse_encode_String(self.message, serializer);
+  }
+
+  @protected
+  void sse_encode_Map_String_String_None(
+    Map<String, String> self,
+    SseSerializer serializer,
+  ) {
+    // Codec=Sse (Serialization based), see doc to use other codecs
+    sse_encode_list_record_string_string(
+      self.entries.map((e) => (e.key, e.value)).toList(),
+      serializer,
+    );
   }
 
   @protected
@@ -19475,6 +19587,15 @@ class RustLibApiImpl extends RustLibApiImplPlatform implements RustLibApi {
   }
 
   @protected
+  void sse_encode_box_autoadd_word_button(
+    WordButton self,
+    SseSerializer serializer,
+  ) {
+    // Codec=Sse (Serialization based), see doc to use other codecs
+    sse_encode_word_button(self, serializer);
+  }
+
+  @protected
   void sse_encode_box_me(Me self, SseSerializer serializer) {
     // Codec=Sse (Serialization based), see doc to use other codecs
     sse_encode_me(self, serializer);
@@ -19815,10 +19936,15 @@ class RustLibApiImpl extends RustLibApiImplPlatform implements RustLibApi {
         sse_encode_i_32(21, serializer);
         sse_encode_String(url, serializer);
         sse_encode_box_autoadd_link_place(place, serializer);
-      case CoreEvent_ActionDone(postId: final postId, actionId: final actionId):
+      case CoreEvent_ActionDone(
+        postId: final postId,
+        actionId: final actionId,
+        goesTo: final goesTo,
+      ):
         sse_encode_i_32(22, serializer);
         sse_encode_String(postId, serializer);
         sse_encode_String(actionId, serializer);
+        sse_encode_opt_String(goesTo, serializer);
       case CoreEvent_Form(form: final form):
         sse_encode_i_32(23, serializer);
         sse_encode_box_autoadd_form(form, serializer);
@@ -21568,6 +21694,19 @@ class RustLibApiImpl extends RustLibApiImplPlatform implements RustLibApi {
   }
 
   @protected
+  void sse_encode_opt_Map_String_String_None(
+    Map<String, String>? self,
+    SseSerializer serializer,
+  ) {
+    // Codec=Sse (Serialization based), see doc to use other codecs
+
+    sse_encode_bool(self != null, serializer);
+    if (self != null) {
+      sse_encode_Map_String_String_None(self, serializer);
+    }
+  }
+
+  @protected
   void sse_encode_opt_String(String? self, SseSerializer serializer) {
     // Codec=Sse (Serialization based), see doc to use other codecs
 
@@ -22076,6 +22215,19 @@ class RustLibApiImpl extends RustLibApiImplPlatform implements RustLibApi {
     sse_encode_bool(self != null, serializer);
     if (self != null) {
       sse_encode_box_autoadd_webhook(self, serializer);
+    }
+  }
+
+  @protected
+  void sse_encode_opt_box_autoadd_word_button(
+    WordButton? self,
+    SseSerializer serializer,
+  ) {
+    // Codec=Sse (Serialization based), see doc to use other codecs
+
+    sse_encode_bool(self != null, serializer);
+    if (self != null) {
+      sse_encode_box_autoadd_word_button(self, serializer);
     }
   }
 
@@ -22618,6 +22770,7 @@ class RustLibApiImpl extends RustLibApiImplPlatform implements RustLibApi {
     sse_encode_bool(self.mention, serializer);
     sse_encode_bool(self.mentionsMe, serializer);
     sse_encode_opt_String(self.customEmoji, serializer);
+    sse_encode_opt_box_autoadd_word_button(self.button, serializer);
   }
 
   @protected
@@ -22794,6 +22947,13 @@ class RustLibApiImpl extends RustLibApiImplPlatform implements RustLibApi {
     // Codec=Sse (Serialization based), see doc to use other codecs
     sse_encode_opt_String(self.icon, serializer);
     sse_encode_String(self.madeBy, serializer);
+  }
+
+  @protected
+  void sse_encode_word_button(WordButton self, SseSerializer serializer) {
+    // Codec=Sse (Serialization based), see doc to use other codecs
+    sse_encode_String(self.id, serializer);
+    sse_encode_Map_String_String_None(self.query, serializer);
   }
 
   @protected
