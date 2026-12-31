@@ -417,6 +417,12 @@ struct Shown {
     fields: Vec<DialogField>,
     /// What shows, in order.
     parts: Vec<Part>,
+    /// The focus of each button in it that opens another form, by its name.
+    buttons: HashMap<String, gpui_kit::FocusHandle>,
+    /// The one pressed last.
+    pressed: Option<String>,
+    /// The one whose form went over this one. It gets the focus back.
+    opener: Option<String>,
     /// Which sections are open, by their paths.
     open: HashMap<String, bool>,
     /// Problems by field name, ours or the integration's.
@@ -455,6 +461,8 @@ struct Before {
     open: HashMap<String, bool>,
     /// What was in it, when it is the same form again.
     fields: Vec<DialogField>,
+    /// Its button whose form went over it.
+    opener: Option<String>,
     /// What the user entered goes over what the integration has now.
     entered_first: bool,
 }
@@ -597,11 +605,15 @@ impl InteractiveDialogView {
             carried,
             mut open,
             fields: mut had,
+            opener,
             entered_first,
         } = before;
         let dialog = &request.dialog;
         let mut laid = parts::Laid::new(dialog, &mut open);
         let parts = laid.parts(&dialog.elements, &[]);
+        let named = std::mem::take(&mut laid.openers);
+        let openers = named.into_iter().map(|name| (name, cx.focus_handle()));
+        let openers = openers.collect();
         let buttons = dialogs::submit_buttons(dialog);
         let fields = (laid.fields.into_iter())
             .map(|(element, within)| {
@@ -631,6 +643,9 @@ impl InteractiveDialogView {
             request,
             fields,
             parts,
+            buttons: openers,
+            pressed: None,
+            opener,
             open,
             errors: HashMap::new(),
             error: None,
@@ -678,6 +693,7 @@ impl InteractiveDialogView {
                     carried: std::mem::take(&mut shown.carried),
                     open: std::mem::take(&mut shown.open),
                     fields: std::mem::take(&mut shown.fields),
+                    opener: shown.opener.take(),
                     entered_first: waited == Some(Waits::Returned),
                 };
                 let request = Arc::new(OpenDialogRequest {
@@ -935,7 +951,7 @@ impl InteractiveDialogView {
                 )
             }
             Control::Matrix(rows) => {
-                let matrix = self.matrix(index, element, rows, cx);
+                let matrix = self.matrix(index, element, &label, rows, cx);
                 frame.around(
                     Field::from_control(id("matrix-field"), matrix),
                     label,
@@ -1072,9 +1088,25 @@ impl InteractiveDialogView {
         let first = std::mem::take(&mut self.focus_first);
         let invalid = std::mem::take(&mut self.focus_invalid);
         let again = self.focus_field.take();
-        let Some(shown) = &self.shown else {
+        let Some(shown) = &mut self.shown else {
             return;
         };
+        // Back from a form that went over this one: to the button that asked
+        // for it, once that can be pressed again, unless the user moved on.
+        let dialog = self.focus.clone();
+        if shown.opener.is_some() {
+            let stayed = first || (dialog.as_ref()).is_some_and(|dialog| dialog.is_focused(window));
+            let button = if shown.waits.is_some() {
+                dialog.filter(|_| first)
+            } else {
+                let button = shown.opener.take();
+                (button.filter(|_| stayed)).and_then(|name| shown.buttons.get(&name).cloned())
+            };
+            if let Some(focus) = button {
+                window.on_next_frame(move |window, cx| window.focus(&focus, cx));
+            }
+            return;
+        }
         let again = again.and_then(|name| {
             let mut fields = shown.fields.iter();
             fields.find(|field| field.element.name == name && shown.in_sight(field))
