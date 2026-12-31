@@ -50,6 +50,7 @@ Fixed, Removed.
 - Being added to a channel while Matty is open shows one mention, not two.
 - A channel no longer shows as unread when someone only joins or leaves it.
 - Messages that arrive just as you open a channel no longer stay unread after you have seen them.
+- Web: Matty no longer stops responding after you scroll through many pictures. It kept every picture in memory until the browser had no more to give.
 
 ## [1.7.0] - 2026-12-30
 

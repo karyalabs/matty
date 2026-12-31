@@ -4343,16 +4343,18 @@ impl MainWindow {
             .unwrap_or(500);
         let clear = selects.clear_cache.clone();
         let reset_all = selects.reset_all.clone();
+        // The browser's cache is in memory, and sync keeps it small.
+        let cache_size = (!cfg!(target_family = "wasm")).then(|| {
+            Row::new("preferences.cache-size", t!("prefs-cache-size"))
+                .description(t!("prefs-cache-size-detail"))
+                .select(
+                    &CACHE_SIZES.map(|(mb, value)| (mb, value, cache_label(mb))),
+                    nearest,
+                    |mb, _, cx| settings::change(cx, |s| s.cache_size_mb = mb),
+                )
+        });
         let storage = Group::new("preferences.storage", t!("prefs-storage"))
-            .row(
-                Row::new("preferences.cache-size", t!("prefs-cache-size"))
-                    .description(t!("prefs-cache-size-detail"))
-                    .select(
-                        &CACHE_SIZES.map(|(mb, value)| (mb, value, cache_label(mb))),
-                        nearest,
-                        |mb, _, cx| settings::change(cx, |s| s.cache_size_mb = mb),
-                    ),
-            )
+            .rows(cache_size)
             .row(
                 Row::new("preferences.clear-cache", t!("prefs-clear-cache"))
                     .description(t!("prefs-clear-cache-detail"))
