@@ -1432,7 +1432,7 @@ impl Request {
                 comment,
             } => {
                 client.flag_post(&post_id, &reason, &comment).await?;
-                Some(Loaded::change(ChangeSet::PostFlagged))
+                Some(Loaded::change(ChangeSet::PostFlagged { post_id }))
             }
             Self::JumpToDate {
                 team_id,

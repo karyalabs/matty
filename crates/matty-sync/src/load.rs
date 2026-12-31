@@ -332,6 +332,12 @@ pub(crate) enum Loaded {
         target: String,
         error: Option<String>,
     },
+    /// The server took preferences, or `refused` them for good.
+    PreferencesSent {
+        preferences: Vec<Preference>,
+        removed: bool,
+        refused: bool,
+    },
     /// Preferences that could not reach the server, set or removed.
     PreferencesUnsent {
         preferences: Vec<Preference>,

@@ -577,7 +577,10 @@ pub enum ChangeSet {
     PasswordChanged,
     /// [`Request::FlagPost`](crate::Request::FlagPost) worked: the message went
     /// to the reviewers.
-    PostFlagged,
+    PostFlagged {
+        /// The message.
+        post_id: String,
+    },
     /// [`Request::DeactivateAccount`](crate::Request::DeactivateAccount)
     /// worked: the server ended this session.
     Deactivated,
