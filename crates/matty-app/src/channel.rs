@@ -8755,7 +8755,7 @@ impl ChannelView {
     }
 
     fn transcript(
-        &self,
+        &mut self,
         channel: &Rc<ChannelModel>,
         cx: &mut Context<Self>,
     ) -> impl IntoElement + use<> {
@@ -8906,6 +8906,12 @@ impl ChannelView {
         .size_full()
         .pt(theme.space(2.))
         .pb(theme.space(1.));
+        if let Some(model) = self.model.clone() {
+            let hide = self.hidden(cx);
+            let post = |id: &SharedString| model.posts.iter().rev().find(|post| post.id == *id);
+            self.news
+                .keep_if_shown(|id| post(id).filter(|post| !hide.hides(post)), cx);
+        }
         crate::spoken::messages("channel.messages", name, &self.list_focus, &self.news, list)
     }
 
@@ -13462,11 +13468,28 @@ mod tests {
         cx.update(|_, cx| view.update(cx, |view, _| view.set_in_view(true)));
         assert!(news(cx).is_empty(), "back in the channel, it is no news");
 
+        cx.deactivate_window();
+        arrives(&view, "away", 1_000, cx);
+        assert!(news(cx).is_empty(), "the user is in another app");
+        cx.update(|window, _| window.activate_window());
+        cx.run_until_parked();
+        arrives(&view, "later", 1_000, cx);
+        assert_eq!(news(cx).len(), 1);
+
         cx.update(|window, cx| {
             let random = crate::preview::channel("random").unwrap();
             view.update(cx, |view, cx| view.set_model(Some(random), window, cx));
         });
         assert!(news(cx).is_empty(), "another channel opened");
+        cx.update(|window, cx| {
+            let mut random = crate::preview::channel("random").unwrap();
+            let posts = std::mem::take(&mut random.posts);
+            view.update(cx, |view, cx| {
+                view.set_model(Some(random), window, cx);
+                view.append_posts(posts, cx);
+            });
+        });
+        assert!(news(cx).is_empty(), "the messages a channel opens with");
     }
 
     fn from(id: &str, author: &str) -> Post {
@@ -13523,6 +13546,12 @@ mod tests {
         let (tree, news) = land(&view, vec![from("plain", "ada")], cx);
         assert_eq!(news, "ada: Words of plain");
         assert!(tree.contains("1 file: plain.pdf"));
+        let old = Post {
+            day: "Monday".into(),
+            ..from("old", "ada")
+        };
+        let name = cx.update(|_, cx| crate::spoken::message(&old, cx));
+        assert!(name.starts_with("ada, Monday, "), "{name}");
 
         let own = Post {
             mine: true,
@@ -13558,6 +13587,72 @@ mod tests {
         assert_eq!(
             view.read_with(cx, |view, _| view.news.text().to_owned()),
             ""
+        );
+
+        let more = (4..8).map(|n| from(&format!("many-{n}"), "ada"));
+        let (_, news) = land(&view, more.collect(), cx);
+        assert_eq!(news, "4 new messages");
+        view.update_in(cx, |view, window, cx| {
+            view.set_model(crate::preview::channel("random"), window, cx)
+        });
+        let news = view.read_with(cx, |view, _| view.news.text().to_owned());
+        assert_eq!(news, "", "another channel opened");
+    }
+
+    /// Nothing keeps the words that an edit took out.
+    #[gpui_kit::test]
+    fn an_edited_message_is_not_kept_as_it_was(cx: &mut TestAppContext) {
+        let (view, cx) = writing_in_general(cx);
+        cx.update(|window, _| window.activate_window());
+        cx.simulate_accessibility_activation();
+        cx.run_until_parked();
+        let (_, news) = land(&view, vec![from("plain", "ada")], cx);
+        assert_eq!(news, "ada: Words of plain");
+        let landed = view.read_with(cx, |view, _| {
+            let posts = &view.model.as_ref().unwrap().posts;
+            posts
+                .iter()
+                .find(|post| post.id == "plain")
+                .unwrap()
+                .clone()
+        });
+        view.update(cx, |view, cx| {
+            view.update_post(
+                Post {
+                    body: "retracted".into(),
+                    edited: true,
+                    ..landed
+                },
+                cx,
+            )
+        });
+        cx.update(|window, cx| window.draw(cx).clear(cx));
+        let tree = cx.update(|window, _| window.debug_a11y_tree_json().unwrap());
+        assert!(tree.contains("retracted"), "the row shows the edit");
+        assert!(
+            !tree.contains("Words of plain"),
+            "the old words are still in the tree"
+        );
+    }
+
+    /// Nor those of someone the user hides after they were read out.
+    #[gpui_kit::test]
+    fn a_person_hidden_since_is_not_kept(cx: &mut TestAppContext) {
+        let (view, cx) = writing_in_general(cx);
+        cx.update(|window, _| window.activate_window());
+        cx.simulate_accessibility_activation();
+        cx.run_until_parked();
+        cx.update(|_, cx| cx.set_global(crate::hidden_users::HiddenUsers::default()));
+        let (_, news) = land(&view, vec![from("plain", "ada")], cx);
+        assert_eq!(news, "ada: Words of plain");
+        cx.update(|_, cx| crate::hidden_users::set("ada", true, cx));
+        cx.run_until_parked();
+        view.update(cx, |_, cx| cx.notify());
+        cx.update(|window, cx| window.draw(cx).clear(cx));
+        let tree = cx.update(|window, _| window.debug_a11y_tree_json().unwrap());
+        assert!(
+            !tree.contains("Words of plain"),
+            "a hidden person's words are still in the tree"
         );
     }
 
