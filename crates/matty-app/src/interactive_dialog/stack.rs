@@ -286,7 +286,7 @@ impl InteractiveDialogView {
                 }
             }));
         col(&theme, 1.5)
-            .items_start()
+            .items_reading_start(&theme)
             .child(selected(selector).child(button))
             .when(!help.is_empty(), |part| {
                 part.child(parts::note(help, &theme))

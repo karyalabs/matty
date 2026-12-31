@@ -29,7 +29,8 @@ pub use matty_model::dialogs::{FieldValue, default_choices, problem, submitted};
 use serde_json::Value;
 
 use self::parts::Part;
-use crate::style::{col, id, link_xs, outline, row};
+use crate::style::{TypeStyleExt as _, col, id, link_xs, outline, row};
+use crate::ui::theme::locale::DirectionalStyled as _;
 use crate::ui::{
     alert::{Alert, AlertVariant},
     button::Button,
@@ -974,7 +975,7 @@ impl InteractiveDialogView {
                     required,
                 );
                 v_flex()
-                    .items_start()
+                    .items_reading_start(&theme)
                     .gap_1()
                     .child(field)
                     .children(clear)
@@ -1181,7 +1182,7 @@ impl Render for InteractiveDialogView {
                     .when(wide, |popup| popup.max_w(theme.space(128.)))
                     .child(
                         dialog_header(cx)
-                            .pr(theme.space(8.))
+                            .padding_end(theme.direction, theme.space(8.))
                             .child(dialog_title("interactive-dialog.title", cx).child(title))
                             .when(!dialog.introduction_text.is_empty(), |header| {
                                 header.child(

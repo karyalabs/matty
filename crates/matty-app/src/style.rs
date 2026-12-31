@@ -506,6 +506,14 @@ pub trait TypeStyleExt: Styled + Sized {
         }
     }
 
+    /// Puts what is below each other against the edge reading starts from.
+    fn items_reading_start(self, theme: &UiTheme) -> Self {
+        match theme.direction {
+            Direction::Ltr => self.items_start(),
+            Direction::Rtl => self.items_end(),
+        }
+    }
+
     /// Puts its children in the middle, both ways.
     fn centered(self) -> Self {
         self.flex().items_center().justify_center()
