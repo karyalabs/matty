@@ -166,6 +166,9 @@ pub(crate) enum Write {
     /// Deletes a scheduled message: cancelled, or sent now.
     DeleteScheduled {
         id: String,
+        /// The message was sent early, and an earlier try to delete this copy
+        /// may have come through.
+        again: bool,
     },
     Asked(Request),
 }
@@ -243,7 +246,7 @@ impl Write {
             Self::Acknowledge { post_id, .. } => format!("acknowledgement {post_id}"),
             Self::Schedule(post) if post.id.is_empty() => return None,
             Self::Schedule(post) => format!("scheduled {}", post.id),
-            Self::DeleteScheduled { id } => format!("scheduled {id}"),
+            Self::DeleteScheduled { id, .. } => format!("scheduled {id}"),
             Self::Asked(request) => return request.changes(),
             Self::Browse { .. }
             | Self::People { .. }
@@ -334,7 +337,7 @@ impl Write {
             }
             Self::Acknowledge { post_id, .. } => post_id.clone(),
             Self::Schedule(post) => post.channel_id.clone(),
-            Self::DeleteScheduled { id } => id.clone(),
+            Self::DeleteScheduled { id, .. } => id.clone(),
             Self::Resolve(query) => match query {
                 crate::LinkQuery::Post { post_id } => post_id.clone(),
                 crate::LinkQuery::Channel { name, .. } => name.clone(),
@@ -507,8 +510,12 @@ pub(crate) async fn run(
                     Box::new(saved),
                 )))
             }
-            Write::DeleteScheduled { id } => {
-                client.delete_scheduled_post(&id).await?;
+            Write::DeleteScheduled { id, again } => {
+                if let Err(error) = client.delete_scheduled_post(&id).await
+                    && !(again && is_not_scheduled(&client, &id).await?)
+                {
+                    return Err(error);
+                }
                 Some(Loaded::Scheduled(crate::priority::ScheduledChange::Remove(
                     id,
                 )))
@@ -961,6 +968,17 @@ async fn first_after(
         .map(|post| post.id))
 }
 
+/// Whether the server no longer has the scheduled message `id`.
+async fn is_not_scheduled(client: &Client, id: &str) -> Result<bool, ApiError> {
+    for (index, team) in client.my_teams().await?.iter().enumerate() {
+        let posts = client.scheduled_posts(&team.id, index == 0).await?;
+        if posts.iter().any(|post| post.id == id) {
+            return Ok(false);
+        }
+    }
+    Ok(true)
+}
+
 /// A paged list, up to `limit` pages of [`PAGE`]. A full first page asks for
 /// the rest together, so a long list takes two round trips, not one a page.
 pub(crate) async fn pages<T, F>(limit: u32, fetch: impl Fn(u32) -> F) -> Result<Vec<T>, ApiError>
@@ -1073,6 +1091,50 @@ async fn resolve(client: &Client, query: &crate::LinkQuery) -> Result<crate::Lin
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    /// A try to delete the copy of a message sent early may come through
+    /// without an answer, and the next one is refused then. Only the list says
+    /// whether the server still sends it.
+    #[tokio::test]
+    async fn a_scheduled_copy_that_is_gone_counts_as_deleted() {
+        use serde_json::json;
+        use wiremock::{Mock, MockServer, ResponseTemplate, matchers::method, matchers::path};
+
+        for (listed, gone) in [(json!({}), true), (json!({"t1": [{"id": "s1"}]}), false)] {
+            let server = MockServer::start().await;
+            let answers = [
+                (
+                    "DELETE",
+                    "posts/schedule/s1",
+                    500,
+                    json!({"message": "No."}),
+                ),
+                ("GET", "users/me/teams", 200, json!([{"id": "t1"}])),
+                ("GET", "posts/scheduled/team/t1", 200, listed),
+            ];
+            for (verb, at, status, body) in answers {
+                Mock::given(method(verb))
+                    .and(path(format!("/api/v4/{at}")))
+                    .respond_with(ResponseTemplate::new(status).set_body_json(body))
+                    .mount(&server)
+                    .await;
+            }
+            for again in [false, true] {
+                let client = Client::new(server.uri()).unwrap().with_token("t");
+                let (results, mut loaded) = tokio::sync::mpsc::unbounded_channel();
+                let id = "s1".to_owned();
+                run(
+                    client,
+                    "me".into(),
+                    Write::DeleteScheduled { id, again },
+                    results,
+                )
+                .await;
+                let removed = matches!(loaded.recv().await, Some(Loaded::Scheduled(_)));
+                assert_eq!(removed, again && gone);
+            }
+        }
+    }
 
     fn draft(message: &str) -> Draft {
         Draft {
