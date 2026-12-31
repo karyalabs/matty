@@ -270,7 +270,7 @@ async fn a_preference_made_without_a_network_goes_later() {
     on(&server, "PUT", format!("users/{ME}/preferences"))
         .answer(json!({"status": "OK"}))
         .await;
-    let client = matty_api::Client::new(&server.uri()).unwrap();
+    let client = matty_api::Client::new(server.uri()).unwrap();
     sync.send(Command::Connect { client });
     until(async || !saved_preferences(&server).await.is_empty()).await;
     assert_eq!(saved_preferences(&server).await[0]["value"], "kept");
