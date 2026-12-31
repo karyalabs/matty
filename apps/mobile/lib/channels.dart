@@ -400,11 +400,13 @@ class _WatchedState extends State<_Watched> {
   void initState() {
     super.initState();
     _core = Core.read(context);
+    _core.watched.add(widget.channel.id);
   }
 
   @override
   void dispose() {
     final id = widget.channel.id;
+    _core.watched.remove(id);
     if (!_core.screens.containsKey(id)) {
       _core.channels.remove(id);
       rust.closeChannel(channelId: id);
@@ -1216,12 +1218,7 @@ Future<void> _addToGroup(BuildContext context, ChannelRow group) async {
     context,
     load: () => rust.loadMembers(channelId: group.id),
     ready: () => core.members.containsKey(group.id),
-    builder: (_) => NewMessageScreen(
-      chosen: {
-        for (final person in core.members[group.id] ?? const <PersonRow>[])
-          if (person.id != core.me?.id) person.id,
-      },
-    ),
+    builder: (_) => NewMessageScreen(group: group),
   );
 }
 

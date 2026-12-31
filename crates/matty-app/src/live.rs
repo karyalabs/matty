@@ -17,8 +17,8 @@ use web_time::Instant;
 use gpui_kit::{Image, SharedString};
 use matty_api::capabilities::CollapsedThreads;
 use matty_api::models::{
-    Channel, ChannelMember, ChannelStats, FileInfo, FlagConfig, Post as ServerPost, Preference,
-    ScheduledPost, User,
+    ActionPress, Channel, ChannelMember, ChannelStats, FileInfo, FlagConfig, Post as ServerPost,
+    Preference, ScheduledPost, User,
 };
 use matty_api::{AccessToken, ApiError, Client, ProbeError, ServerCapabilities, SignedIn};
 use matty_model::messages::{patched, permalink};
@@ -2880,8 +2880,11 @@ impl Live {
         self.send(Request::RunPostAction {
             post_id: choice.post_id.to_string(),
             action_id: choice.action_id.to_string(),
-            selected_option: choice.selected.as_ref().map(ToString::to_string),
-            cookie: choice.cookie.to_string(),
+            press: ActionPress {
+                selected_option: choice.selected.as_ref().map(ToString::to_string),
+                cookie: choice.cookie.to_string(),
+                query: None,
+            },
         });
         Update {
             channel: self.channel_update(),

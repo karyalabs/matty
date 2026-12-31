@@ -70,6 +70,14 @@ impl Post {
         self.delete_at != 0
     }
 
+    /// Whether the post is `message` with the files `file_ids`, as a draft
+    /// has them.
+    pub fn says(&self, message: &str, file_ids: &[String]) -> bool {
+        self.message.trim() == message.trim()
+            && self.file_ids.len() == file_ids.len()
+            && file_ids.iter().all(|id| self.file_ids.contains(id))
+    }
+
     /// Whether the post is a thread reply.
     pub fn is_reply(&self) -> bool {
         !self.root_id.is_empty()

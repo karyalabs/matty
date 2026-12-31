@@ -2,6 +2,7 @@
 //! (#130–#132).
 
 use crate::common::{ME, asked, connected, next, ok, on, refused, server, until, wait_for};
+use matty_api::models::ActionPress;
 use matty_sync::{ChangeSet, Command, Listing, Request};
 use serde_json::json;
 use wiremock::ResponseTemplate;
@@ -150,8 +151,10 @@ async fn a_post_action_reaches_the_server_and_answers() {
     sync.send(Request::RunPostAction {
         post_id: "p1".into(),
         action_id: "approve".into(),
-        selected_option: None,
-        cookie: "sealed".into(),
+        press: ActionPress {
+            cookie: "sealed".into(),
+            ..Default::default()
+        },
     });
     wait_for!(
         changes, ChangeSet::PostActionDone { post_id, action_id, .. }
@@ -160,8 +163,10 @@ async fn a_post_action_reaches_the_server_and_answers() {
     sync.send(Request::RunPostAction {
         post_id: "p1".into(),
         action_id: "region".into(),
-        selected_option: Some("eu".into()),
-        cookie: String::new(),
+        press: ActionPress {
+            selected_option: Some("eu".into()),
+            ..Default::default()
+        },
     });
     next(&changes, |c| {
         matches!(c, ChangeSet::Failed(matty_sync::CommandError::Server { action: "run action", target, .. })

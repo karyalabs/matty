@@ -9,6 +9,7 @@ import 'details.dart';
 import 'groups.dart';
 import 'hooks.dart';
 import 'integrations.dart';
+import 'layout.dart';
 
 import 'package:flutter_rust_bridge/flutter_rust_bridge_for_generated.dart';
 import 'package:freezed_annotation/freezed_annotation.dart' hide protected;

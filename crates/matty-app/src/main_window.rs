@@ -3539,6 +3539,9 @@ impl MainWindow {
         if let ChangeSet::Wrote { channel_id } = change {
             self.answer_direct(channel_id);
         }
+        if let ChangeSet::SentElsewhere(post) = change {
+            self.draft_sent(post, window, cx);
+        }
         if let ChangeSet::Sent {
             pending_post_id, ..
         } = change
