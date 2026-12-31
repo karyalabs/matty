@@ -164,7 +164,8 @@ impl Told {
 #[derive(Default)]
 pub(crate) struct News {
     text: SharedString,
-    posts: Vec<SharedString>,
+    /// Each with its words, if they were read out.
+    posts: Vec<(SharedString, Option<String>)>,
 }
 
 impl News {
@@ -182,17 +183,23 @@ impl News {
         if posts.is_empty() {
             return;
         }
-        let text = if posts.len() > READ_OUT {
+        let counted = posts.len() > READ_OUT;
+        let said: Vec<_> = posts
+            .iter()
+            .map(|post| (post.id.clone(), words(post, cx).filter(|_| !counted)))
+            .collect();
+        let text = if counted {
             t!("spoken-new-messages", count = posts.len()).to_string()
         } else {
-            let said = posts.iter().map(|post| match words(post, cx) {
-                Some(words) => t!(
-                    "spoken-new-message",
-                    author = post.author.to_string(),
-                    words = words
-                )
-                .to_string(),
-                None => t!("spoken-new-wordless", author = post.author.to_string()).to_string(),
+            let said = posts.iter().zip(&said).map(|(post, (_, words))| {
+                let author = post.author.to_string();
+                match words {
+                    Some(words) => {
+                        t!("spoken-new-message", author = author, words = words.clone())
+                    }
+                    None => t!("spoken-new-wordless", author = author),
+                }
+                .to_string()
             });
             said.collect::<Vec<_>>().join("\n")
         };
@@ -202,7 +209,23 @@ impl News {
         } else {
             text.into()
         };
-        self.posts = posts.iter().map(|post| post.id.clone()).collect();
+        self.posts = said;
+    }
+
+    /// Drops the news once a message in it no longer reads as it was read
+    /// out: it was edited, or the user hid it. `shown` finds a message that
+    /// is drawn.
+    pub(crate) fn keep_if_shown<'a>(
+        &mut self,
+        shown: impl Fn(&SharedString) -> Option<&'a Post>,
+        cx: &App,
+    ) {
+        let changed = self.posts.iter().any(|(id, said)| {
+            said.is_some() && shown(id).and_then(|post| words(post, cx)) != *said
+        });
+        if changed {
+            self.clear();
+        }
     }
 
     /// Nothing is new any more: another channel opened, or this one went
@@ -213,7 +236,7 @@ impl News {
 
     /// Drops the news if one of the messages `gone` is in it.
     pub(crate) fn forget(&mut self, gone: &[SharedString]) {
-        if self.posts.iter().any(|post| gone.contains(post)) {
+        if self.posts.iter().any(|(post, _)| gone.contains(post)) {
             self.clear();
         }
     }
@@ -221,5 +244,18 @@ impl News {
     #[cfg(test)]
     pub(crate) fn text(&self) -> &str {
         &self.text
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn a_message_is_told_once_though_others_came_since() {
+        let mut told = Told::default();
+        assert!(told.first(&"a".into()));
+        assert!(told.first(&"b".into()));
+        assert!(!told.first(&"a".into()));
     }
 }

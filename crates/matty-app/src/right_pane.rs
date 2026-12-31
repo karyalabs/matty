@@ -2907,12 +2907,14 @@ impl RightPaneView {
                     .map(|(index, _)| THREAD_HEAD + older + index)
                     .collect()
             });
-        if thread.replies.len() < shown.replies.len() {
-            self.news.clear();
-        }
-        if !opening && newer > 0 && cx.active_window().is_some() {
-            let from = thread.replies.len() - newer;
-            self.news.tell(thread.replies[from..].iter(), cx);
+        // Not `newer`: one may have gone as another came.
+        let known = |reply: &Post| shown.replies.iter().rev().any(|was| was.id == reply.id);
+        let known = thread.replies.iter().rposition(known);
+        let person = self.thread_person().map(|(id, _)| id.clone());
+        let drawn = |reply: &&Post| person.as_ref().is_none_or(|id| *id == reply.author_id);
+        if !opening && cx.active_window() == Some(self.window) {
+            let fresh = thread.replies[known.map_or(0, |at| at + 1)..].iter();
+            self.news.tell(fresh.filter(drawn), cx);
         }
         self.content = Some(RightPaneContent::Thread(Rc::new(thread)));
         if paged {
@@ -4033,7 +4035,7 @@ impl RightPaneView {
             })
     }
 
-    fn thread_transcript_body(&self, cx: &mut Context<Self>) -> gpui_kit::AnyElement {
+    fn thread_transcript_body(&mut self, cx: &mut Context<Self>) -> gpui_kit::AnyElement {
         let Some(RightPaneContent::Thread(thread)) = &self.content else {
             return div().into_any_element();
         };
@@ -4147,6 +4149,11 @@ impl RightPaneView {
                 index == 0 || reply.is_some_and(&selectable)
             })
             .map(|list| self.selecting(list, cx));
+        let thread = std::rc::Rc::clone(thread);
+        let reply = |id: &SharedString| thread.replies.iter().rev().find(|post| post.id == *id);
+        let mut news = std::mem::take(&mut self.news);
+        news.keep_if_shown(|id| reply(id).filter(|post| self.shows_reply(post)), cx);
+        self.news = news;
         crate::spoken::messages(
             "right-pane.messages",
             name,
@@ -8675,6 +8682,81 @@ mod tests {
         let picked = tree["active_descendant_focus"].as_str().unwrap();
         let name = tree["nodes"][picked]["aria"]["label"].as_str().unwrap();
         assert!(name.contains("Reply r9"), "{name}");
+    }
+
+    /// A thread narrowed to one person draws nothing for the others.
+    #[gpui_kit::test]
+    fn a_narrowed_thread_reads_out_only_the_replies_it_shows(cx: &mut TestAppContext) {
+        let (view, cx) = open(cx);
+        cx.update(|window, _| window.activate_window());
+        cx.simulate_accessibility_activation();
+        cx.run_until_parked();
+        let by = |id: &str, who: &str| Post {
+            author_id: who.to_string().into(),
+            author: who.to_string().into(),
+            ..post(id)
+        };
+        let mut model = thread(0..0, false, false);
+        model.replies = vec![by("a1", "ada"), by("a2", "ada")];
+        show(&view, model.clone(), cx);
+        view.update(cx, |pane, cx| {
+            pane.set_thread_only(Some(("ada".into(), "ada".into())), cx)
+        });
+        draw(cx);
+        model.replies.push(by("b1", "bob"));
+        show(&view, model, cx);
+        let tree = cx.update(|window, _| window.debug_a11y_tree_json().unwrap());
+        let news = view.read_with(cx, |view, _| view.news.text().to_owned());
+        assert!(
+            !tree.contains("Reply b1") && news.is_empty(),
+            "bob's reply is not drawn in a thread narrowed to ada, but is read out: {news:?}"
+        );
+    }
+
+    /// Nothing keeps the words that an edit took out.
+    #[gpui_kit::test]
+    fn an_edited_reply_is_not_kept_as_it_was(cx: &mut TestAppContext) {
+        let (view, cx) = open(cx);
+        cx.update(|window, _| window.activate_window());
+        cx.simulate_accessibility_activation();
+        cx.run_until_parked();
+        show(&view, thread(5..8, false, false), cx);
+        show(&view, thread(5..9, false, false), cx);
+        let mut edited = thread(5..9, false, false);
+        edited.replies[3].body = "retracted".into();
+        edited.replies[3].edited = true;
+        show(&view, edited, cx);
+        let tree = cx.update(|window, _| window.debug_a11y_tree_json().unwrap());
+        assert!(tree.contains("retracted"), "the row shows the edit");
+        assert!(
+            !tree.contains("Reply r8"),
+            "the old words are still in the tree"
+        );
+    }
+
+    /// What opens a thread is no news, and neither is what lands while the
+    /// user is in another app. A reply that comes as another goes is.
+    #[gpui_kit::test]
+    fn only_what_lands_in_front_of_the_user_is_news(cx: &mut TestAppContext) {
+        let (view, cx) = open(cx);
+        cx.update(|window, _| window.activate_window());
+        cx.run_until_parked();
+        let news =
+            |cx: &mut VisualTestContext| view.read_with(cx, |view, _| view.news.text().to_owned());
+        show(&view, thread(0..0, false, false), cx);
+        show(&view, thread(5..8, false, false), cx);
+        assert_eq!(news(cx), "", "the replies of a thread that opened");
+        cx.deactivate_window();
+        show(&view, thread(5..9, false, false), cx);
+        assert_eq!(news(cx), "", "the user is elsewhere");
+        cx.update(|window, _| window.activate_window());
+        cx.run_until_parked();
+        let mut swapped = thread(5..10, false, false);
+        swapped.replies.remove(1);
+        show(&view, swapped, cx);
+        assert!(news(cx).ends_with("Reply r9"), "{}", news(cx));
+        view.update(cx, |pane, cx| pane.set_content(None, cx));
+        assert_eq!(news(cx), "", "the thread closed");
     }
 
     fn focus_composer(view: &Entity<RightPaneView>, cx: &mut VisualTestContext) {
