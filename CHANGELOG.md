@@ -56,6 +56,7 @@ Fixed, Removed.
 - A picture that is far too large to show, or a very long animation, no longer freezes or closes Matty. Long animations play at a smaller size.
 - Very long messages with unusual text no longer make Matty slow while it shows them.
 - Windows: attachments with names that Windows does not allow, such as `aux.txt`, can be saved.
+- Web: Matty no longer stops responding after you scroll through many pictures. It kept every picture in memory until the browser had no more to give.
 
 ## [1.7.0] - 2026-12-30
 

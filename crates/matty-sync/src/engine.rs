@@ -66,6 +66,16 @@ const STILL_FOR: Duration = Duration::from_secs(10);
 /// still sending what the system took, and the server may be making previews,
 /// so a reconnect in that time must not fail a file that is getting there.
 const STILL_FOR_SENT: Duration = Duration::from_secs(60);
+/// How often, at most, the cache is cut back to its limit.
+const EVICT_EVERY: Duration = Duration::from_secs(60);
+/// The most a cache in memory keeps, as in the browser: its pictures would
+/// otherwise fill the page's memory, which ends at 1 GB and never shrinks.
+/// The browser has them in its own cache, so getting one again is cheap.
+const MEMORY_CACHE_CAP: i64 = 64 * 1024 * 1024;
+/// How often, at most, a cache in memory is cut back. Scrolling through
+/// pictures adds megabytes a second, and looking whether it is over costs
+/// microseconds.
+const MEMORY_EVICT_EVERY: Duration = Duration::from_secs(10);
 /// How long after it starts, and how often after that, an engine looks
 /// whether the cache is large enough for a search index.
 const SEARCH_INDEX_AFTER: Duration = Duration::from_secs(60);
@@ -513,7 +523,8 @@ pub enum Command {
     },
     /// Keeps the cache, media and history together, under `bytes`
     /// (Settings > Advanced > Cache size limit). Eviction runs now and
-    /// then at most once a minute after writes.
+    /// then at most once a minute after writes. In the browser the cache
+    /// is in memory and stays under 64 MB whatever this says.
     SetCacheLimit {
         /// The cap in bytes.
         bytes: i64,
@@ -1273,14 +1284,18 @@ impl Engine {
     }
 
     /// Keeps the cache under the cap Settings set: now when `now`, else at
-    /// most once a minute. The open channels keep their history.
+    /// most once a minute. The open channels keep their history. In the
+    /// browser the cache is in memory, not on a disk, and has a smaller cap.
     fn evict(&mut self, now: bool, dirty: &mut Dirty) {
         let (Some(cap), Some(media)) = (self.cache_cap, &self.media) else {
             return;
         };
-        let due = self
-            .evicted_at
-            .is_none_or(|at| at.elapsed() >= Duration::from_secs(60));
+        let (cap, every) = if media.dir().is_none() {
+            (cap.min(MEMORY_CACHE_CAP), MEMORY_EVICT_EVERY)
+        } else {
+            (cap, EVICT_EVERY)
+        };
+        let due = self.evicted_at.is_none_or(|at| at.elapsed() >= every);
         if !now && !due {
             return;
         }
@@ -8654,6 +8669,40 @@ mod tests {
             &engine.muted_posts,
         );
         assert_eq!(split.wide_in("c1"), 0);
+    }
+
+    /// The browser's cache is in memory: it is cut back to its own limit,
+    /// however much Settings allows a cache on a disk, oldest pictures
+    /// first. One on a disk keeps what Settings allows.
+    #[test]
+    fn a_cache_in_memory_has_its_own_limit() {
+        use matty_store::media::MediaCache;
+        let dir = tempfile::tempdir().unwrap();
+        for (media, kept) in [
+            (MediaCache::in_database(), 0..=63),
+            (MediaCache::new(dir.path()), 80..=80),
+        ] {
+            let mut engine =
+                Engine::new(Store::open_in_memory().unwrap()).with_media(Some(media.clone()));
+            engine.cache_cap = Some(500 * 1024 * 1024);
+            let picture = vec![7; 1024 * 1024];
+            for i in 0..80 {
+                let key = format!("file/{i:02}/preview");
+                media
+                    .put(engine.store.conn(), &key, &picture, "image/png")
+                    .unwrap();
+            }
+            engine.evict(false, &mut Dirty::default());
+            let conn = engine.store.conn();
+            let left = |i: usize| {
+                let key = format!("file/{i:02}/preview");
+                media.get_untouched(conn, &key).unwrap().is_some()
+            };
+            let count = (0..80).filter(|&i| left(i)).count();
+            assert!(kept.contains(&count), "{count}");
+            assert!(count > 50, "{count}");
+            assert!(left(79), "the newest stays");
+        }
     }
 
     /// Another connection holds the database: the messages to send wait,

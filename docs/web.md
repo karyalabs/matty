@@ -268,7 +268,9 @@ wheel scrolling, hovering, typing, with the main-thread time of every frame.
 - **Storage.** Settings and the session token live in the origin's
   `localStorage` (karyalabs.dev and demo.karyalabs.dev are separate
   origins, so the demo never sees a real session); the message cache is SQLite in memory, so each visit syncs
-  from the server again. Persisting the cache (SQLite on OPFS) is follow-up
+  from the server again. It stays under 64 MB (`MEMORY_CACHE_CAP` in
+  `matty-sync`): the app's memory ends at 1 GB and never shrinks, and past
+  that the page stops answering. Persisting the cache (SQLite on OPFS) is follow-up
   work.
 - **Network.** Requests are browser `fetch` calls and the WebSocket is the
   browser's. The browser does TLS with its own trust store, follows
