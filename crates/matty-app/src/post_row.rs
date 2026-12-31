@@ -1401,6 +1401,7 @@ pub(crate) fn reaction_picker(
         (true, true) => Anchor::BottomRight,
     };
     let position = point(at.x, if up { at.y - gap } else { at.y + gap });
+    picker.update(cx, |picker, cx| picker.open(window, cx));
     let popup = crate::channel::emoji_popup(
         crate::ui::emoji_picker::EmojiPicker::new(picker).bordered(false),
         cx,

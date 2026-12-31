@@ -233,10 +233,6 @@ pub struct ComposerGifs {
     search: Entity<GifSearch>,
     /// The GIFs tab is showing.
     showing: bool,
-    /// The popover was asked for and its picker has not had the focus yet,
-    /// so it takes it as it is drawn. Not after: taken with every frame, a
-    /// dialog opened over the picker could not have it.
-    opening: bool,
     /// The search's generation and how many GIFs the picker has of it.
     synced: (u64, usize),
     _subscriptions: Vec<Subscription>,
@@ -275,16 +271,9 @@ impl ComposerGifs {
             picker,
             search,
             showing: false,
-            opening: false,
             synced: (u64::MAX, 0),
             _subscriptions: subscriptions,
         }
-    }
-
-    /// The GIF search's focus.
-    pub fn focus_handle(&self, cx: &App) -> gpui_kit::FocusHandle {
-        use gpui_kit::Focusable as _;
-        self.picker.focus_handle(cx)
     }
 
     /// Whether the GIFs tab shows.
@@ -327,23 +316,7 @@ impl ComposerGifs {
     /// official client opens it.
     pub fn closed(&mut self, cx: &mut Context<Self>) {
         self.showing = false;
-        self.opening = false;
         cx.notify();
-    }
-
-    /// The popover was asked for.
-    pub fn opening(&mut self) {
-        self.opening = true;
-    }
-
-    /// The picker has the focus.
-    pub fn opened(&mut self) {
-        self.opening = false;
-    }
-
-    /// Whether the picker drawn now is to take the focus.
-    pub fn takes_focus(&self) -> bool {
-        self.opening
     }
 
     /// Focuses the GIF search when its tab shows.
