@@ -144,3 +144,16 @@ pub(crate) trait MediaFactory: Send {
 pub(crate) fn engine() -> Box<dyn MediaFactory> {
     Box::new(engine::Engine)
 }
+
+/// Says that the media failed when the thread or task holding it panics.
+/// A sound thread or connection that dies this way says nothing itself, and
+/// the call would go on, silent, as connected.
+pub(crate) struct FailsLoudly(pub(crate) tokio::sync::mpsc::UnboundedSender<MediaEvent>);
+
+impl Drop for FailsLoudly {
+    fn drop(&mut self) {
+        if std::thread::panicking() {
+            let _ = self.0.send(MediaEvent::Failed);
+        }
+    }
+}

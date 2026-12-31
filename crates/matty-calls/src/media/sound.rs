@@ -23,7 +23,7 @@ use sonora::{
 use tokio::sync::mpsc::UnboundedSender;
 
 use super::{
-    Audio, FRAME, MediaError, MediaEvent, PACKET, RATE,
+    Audio, FRAME, FailsLoudly, MediaError, MediaEvent, PACKET, RATE,
     devices::{self, Slot, Speakers, Wanted},
     voices::Voices,
 };
@@ -84,6 +84,7 @@ impl Sound {
     ) -> Result<Self, MediaError> {
         let failed = |error: std::io::Error| MediaError(error.to_string());
         let (orders, ordered) = channel();
+        let (fails, fails_too) = (events.clone(), events.clone());
         let engine = move || Engine::new(voices, heard, packets, events);
         let shared = Arc::new(Mutex::new(audio.clone()));
         let alive = Arc::new(());
@@ -92,6 +93,7 @@ impl Sound {
         if *audio == Audio::Synthetic {
             let thread = builder.spawn(move || {
                 let _ending = ending;
+                let _fails = FailsLoudly(fails);
                 engine().run_synthetic(&ordered);
             });
             return Ok(Self {
@@ -110,6 +112,7 @@ impl Sound {
             .spawn(move || {
                 // Declared first, so gone last: after the devices.
                 let _ending = ending;
+                let _fails = FailsLoudly(fails_too);
                 let _urgent = urgent();
                 let first = Wanted::find(&first);
                 let mut engine = Running::new(engine(), first.clone());
@@ -582,6 +585,25 @@ fn tone(out: &mut [f32], at: &mut u32) {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    /// A sound thread that dies says so: the call ends or joins again
+    /// rather than going on without sound.
+    #[test]
+    fn a_thread_that_panics_says_the_media_failed() {
+        let (events, mut said) = tokio::sync::mpsc::unbounded_channel();
+        let died = thread::spawn(move || {
+            let _fails = FailsLoudly(events);
+            panic!("a decoder gave up");
+        });
+        assert!(died.join().is_err());
+        assert_eq!(said.try_recv().ok(), Some(MediaEvent::Failed));
+        // One that ends as it should says nothing.
+        let (events, mut said) = tokio::sync::mpsc::unbounded_channel();
+        thread::spawn(move || drop(FailsLoudly(events)))
+            .join()
+            .unwrap();
+        assert!(said.try_recv().is_err());
+    }
 
     /// Ten looks of 10 ms make a tenth of a second, which counts from then
     /// on; the next tenths are 12 dB fainter each.

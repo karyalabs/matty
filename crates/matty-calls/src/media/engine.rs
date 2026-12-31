@@ -29,7 +29,7 @@ use tokio::{
 };
 
 use super::{
-    Audio, Media, MediaError, MediaEvent, MediaFactory,
+    Audio, FailsLoudly, Media, MediaError, MediaEvent, MediaFactory,
     peer::{Peer, Step},
     sound::{Heard, Packet, Sound},
     voices::Voices,
@@ -427,6 +427,7 @@ impl Driver {
         mut spoken: UnboundedReceiver<Packet>,
         mut arriving: UnboundedReceiver<Arrived>,
     ) {
+        let _fails = FailsLoudly(self.events.clone());
         loop {
             let wake = match self.settle() {
                 Ok(wake) => wake,
@@ -576,17 +577,20 @@ impl Driver {
                 let Ok(contents) = bytes.as_slice().try_into() else {
                     return Ok(());
                 };
-                self.heard_at = Instant::now();
-                if std::mem::take(&mut self.quiet) {
-                    let _ = self.events.send(MediaEvent::Connected);
-                }
                 let packet = Receive {
                     proto,
                     source,
                     destination,
                     contents,
                 };
-                self.peer.receive(Instant::now(), packet)
+                // Only the server's own packets say that it is there.
+                if self.peer.receive(Instant::now(), packet)? {
+                    self.heard_at = Instant::now();
+                    if std::mem::take(&mut self.quiet) {
+                        let _ = self.events.send(MediaEvent::Connected);
+                    }
+                }
+                Ok(())
             }
             Arrived::Open {
                 local,
@@ -677,5 +681,62 @@ mod tests {
         ada.0.tend().await;
         tokio::time::sleep(Duration::from_millis(100)).await;
         assert_eq!(events(&mut ada), 1, "said long before ICE does");
+    }
+
+    /// Anyone can send to a call's port. Their packets are no sign of life
+    /// from the server.
+    #[tokio::test]
+    async fn a_strangers_packets_do_not_stand_for_the_server() {
+        let mut ada = Engine.open(&[], &Audio::Synthetic).unwrap();
+        let mut ben = Engine.open(&[], &Audio::Synthetic).unwrap();
+        let offer = ada.0.offer().await.unwrap();
+        let answer = ben.0.answer(offer).await.unwrap();
+        ada.0.accept(answer).await.unwrap();
+        // Ada's ports, as she tells them.
+        let mut ports = Vec::new();
+        while let Ok(Some(event)) =
+            tokio::time::timeout(Duration::from_millis(200), ada.1.recv()).await
+        {
+            if let MediaEvent::Candidate(candidate) = event {
+                let told = Candidate::from_sdp_string(&candidate.candidate).unwrap();
+                ports.push(told.addr());
+                ben.0.add_candidate(candidate).await.unwrap();
+            }
+        }
+        assert!(!ports.is_empty());
+        relay(&mut ben, &ada).await;
+        tokio::time::sleep(Duration::from_secs(1)).await;
+        ada.0.tend().await;
+        tokio::time::sleep(Duration::from_millis(100)).await;
+        let interrupted = |peer: &mut Opened| {
+            std::iter::from_fn(|| peer.1.try_recv().ok())
+                .filter(|event| *event == MediaEvent::Interrupted)
+                .count()
+        };
+        assert_eq!(interrupted(&mut ada), 0, "connected");
+
+        drop(ben);
+        let stranger = StdUdpSocket::bind("0.0.0.0:0").unwrap();
+        // What looks like RTP, then DTLS, then nothing known.
+        let junk: [&[u8]; 3] = [
+            &[0x80, 111, 0, 1, 0, 0, 0, 0, 0, 0, 0, 9, 1, 2, 3, 4],
+            &[22, 254, 253, 0, 0, 0, 0, 0, 0, 0, 0, 0, 1, 0],
+            &[0xff; 40],
+        ];
+        for _ in 0..12 {
+            for port in &ports {
+                for packet in junk {
+                    let _ = stranger.send_to(packet, port);
+                }
+            }
+            tokio::time::sleep(Duration::from_millis(100)).await;
+        }
+        ada.0.tend().await;
+        tokio::time::sleep(Duration::from_millis(100)).await;
+        assert_eq!(
+            interrupted(&mut ada),
+            1,
+            "the server is gone, whoever else sends"
+        );
     }
 }

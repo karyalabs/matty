@@ -96,7 +96,7 @@ async fn main() {
                         .map(|person| {
                             format!(
                                 "{}{}{}{}",
-                                &person.user_id[..4],
+                                person.user_id.get(..4).unwrap_or(&person.user_id),
                                 if person.here { "(me)" } else { "" },
                                 if person.muted { " muted" } else { "" },
                                 if person.talking { " TALKING" } else { "" },

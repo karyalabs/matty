@@ -117,9 +117,14 @@ impl Peer {
         }
     }
 
-    /// Takes a packet from the network.
-    pub(super) fn receive(&mut self, now: Instant, packet: Receive) -> Result<(), RtcError> {
-        self.rtc.handle_input(Input::Receive(now, packet))
+    /// Takes a packet from the network; `false` for one that is not this
+    /// connection's, which anyone can send to an open port.
+    pub(super) fn receive(&mut self, now: Instant, packet: Receive) -> Result<bool, RtcError> {
+        let input = Input::Receive(now, packet);
+        if !self.rtc.accepts(&input) {
+            return Ok(false);
+        }
+        self.rtc.handle_input(input).map(|()| true)
     }
 
     /// Sends 20 ms of the user's voice.

@@ -146,11 +146,18 @@ pub(crate) fn start_with(
                 .enable_all()
                 .build()
             {
-                Ok(runtime) => runtime.block_on(async {
-                    Session::new(options, engine().into(), timing, updates.clone())
-                        .run(asked)
-                        .await
-                }),
+                Ok(runtime) => {
+                    let end = runtime.block_on(async {
+                        Session::new(options, engine().into(), timing, updates.clone())
+                            .run(asked)
+                            .await
+                    });
+                    // Dropping the runtime would wait for what still blocks,
+                    // like a name the network no longer answers for, and
+                    // keep the call on the user's screen until then.
+                    runtime.shutdown_background();
+                    end
+                }
                 Err(error) => {
                     tracing::warn!(%error, "could not start the call's runtime");
                     End::Audio
@@ -450,7 +457,9 @@ impl Session {
     /// Tells the app of the call when it changed.
     fn tell(&mut self) {
         let people = &self.roster.call.participants;
-        self.alone.set(people.iter().all(|person| person.here));
+        // Nobody known yet is not alone: the server has not said who is in.
+        self.alone
+            .set(!people.is_empty() && people.iter().all(|person| person.here));
         if self.told.as_ref() != Some(&self.roster.call) {
             self.told = Some(self.roster.call.clone());
             let _ = self

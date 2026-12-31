@@ -58,6 +58,8 @@ struct Fake {
     voice: Arc<Mutex<Loudness>>,
     talks: Arc<AtomicBool>,
     looks: Arc<AtomicU32>,
+    /// Leaves work behind that blocks a thread for this long.
+    blocks: Option<Duration>,
 }
 
 impl Fake {
@@ -85,6 +87,9 @@ impl MediaFactory for Fake {
             return Err(MediaError("no audio".into()));
         }
         self.note(format!("open {}", ice_servers.len()));
+        if let Some(long) = self.blocks {
+            tokio::task::spawn_blocking(move || std::thread::sleep(long));
+        }
         let (events, received) = unbounded_channel();
         *self.events.lock().unwrap() = Some(events);
         Ok((Box::new(FakePeer(self.clone())), received))
@@ -806,4 +811,44 @@ async fn someone_alone_comes_back_without_leaving() {
     let (mut socket, _) = server.socket().await;
     socket.accept("s1").await;
     updates.until(|call| call.phase == Phase::Connected).await;
+}
+
+/// The media fails before the server said who is in the call. Nobody known
+/// is not "alone": the others would see the user for ten more seconds.
+#[tokio::test]
+async fn a_call_that_fails_before_anyone_is_known_is_left() {
+    let mut server = Server::start(Rest::default()).await;
+    let media = Fake::default();
+    let (_handle, _updates) = server.join(&media, None);
+    let (mut socket, _) = server.socket().await;
+    socket.hello("s1").await;
+    socket.expect("join").await;
+    socket.calls("join", json!({"connID": "s1"})).await;
+    socket.expect("sdp").await;
+    media.says(MediaEvent::Failed);
+    assert!(asks(&mut socket, "leave").await);
+}
+
+/// Leaving takes the call off the screen at once, also while something of
+/// it still blocks a thread, as looking up a name does without a network.
+#[tokio::test]
+async fn leaving_does_not_wait_for_what_blocks() {
+    let mut server = Server::start(Rest::default()).await;
+    let media = Fake {
+        blocks: Some(Duration::from_secs(4)),
+        ..Fake::default()
+    };
+    let (handle, updates) = server.join(&media, None);
+    let (mut socket, _) = server.socket().await;
+    socket.accept("s1").await;
+    updates.until(connected).await;
+    let asked = std::time::Instant::now();
+    handle.leave();
+    socket.expect("leave").await;
+    assert_eq!(updates.end().await, End::Left);
+    assert!(
+        asked.elapsed() < Duration::from_secs(2),
+        "{:?}",
+        asked.elapsed()
+    );
 }
