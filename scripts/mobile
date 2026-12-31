@@ -8,6 +8,8 @@
 #   scripts/mobile bridge [--watch]  write the Dart code again after a change
 #                                    in crates/matty-mobile/src/api
 #   scripts/mobile check             the generated code, format, sizes and lints
+#   scripts/mobile libraries         write the list of the Android app's libraries
+#                                    again, after a change to a plugin or Gradle
 #   scripts/mobile test [arguments]  the tests (arguments go to `flutter test`)
 #   scripts/mobile build android     check that the Android app builds
 #   scripts/mobile build iphone      check that the iPhone app builds (on a Mac)
@@ -77,6 +79,15 @@ check() {
 	dart format --output=none --set-exit-if-changed lib/*.dart hook test tool
 	"$root/scripts/mobile-sizes.py"
 	flutter analyze
+}
+
+# android/app/gradle.lockfile, which scripts/ci/security-notices.py looks up.
+libraries() {
+	need_flutter
+	cd "$app"
+	flutter build apk --release --config-only
+	cd android
+	./gradlew --quiet :app:dependencies --configuration releaseRuntimeClasspath --write-locks >/dev/null
 }
 
 # Debug builds: they compile the same Dart, Rust, Kotlin, Swift and plugins as a
@@ -189,6 +200,7 @@ run)
 	;;
 bridge) bridge "$@" ;;
 check) check "$@" ;;
+libraries) libraries ;;
 test)
 	prepare
 	cd "$app"

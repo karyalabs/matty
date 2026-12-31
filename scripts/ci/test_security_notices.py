@@ -35,5 +35,32 @@ class SourceTests(unittest.TestCase):
         self.assertEqual(fixed, {("copied", "1.0.0", "RUSTSEC-2026-0001")})
 
 
+class ActionTests(unittest.TestCase):
+    def test_a_moving_tag_is_the_release_it_points_at(self):
+        listed = (
+            "aaa\trefs/tags/v4\nbbb\trefs/tags/v4^{}\nbbb\trefs/tags/v4.10.0\n"
+            "ccc\trefs/tags/v4.9.0\nddd\trefs/heads/main\n"
+        )
+        self.assertEqual(notices.release_of("v4", listed), "4.10.0")
+        self.assertEqual(notices.release_of("ccc", listed), "4.9.0")
+        self.assertIsNone(notices.release_of("main", listed))
+
+    def test_only_releases_with_the_flaw(self):
+        events = [{"introduced": "4.0.0"}, {"fixed": "4.1.3"}]
+        flaw = {"affected": [{"package": {"name": "a/b"}, "ranges": [{"type": "ECOSYSTEM", "events": events}]}]}
+        affected = [v for v in ("3.9.0", "4.0.0", "4.1.2", "4.1.3", "4.10.0", None) if notices.affects(flaw, "a/b", v)]
+        self.assertEqual(affected, ["4.0.0", "4.1.2", None])
+
+    def test_every_way_to_name_an_action(self):
+        text = """
+      - uses: actions/cache/restore@v4
+      - name: Key
+        uses: "a/b@0123abc" # v1
+      - uses: ./.github/actions/own
+      # uses: not/this@v1
+        """
+        self.assertEqual(notices.USES.findall(text), [("actions/cache", "v4"), ("a/b", "0123abc")])
+
+
 if __name__ == "__main__":
     unittest.main()

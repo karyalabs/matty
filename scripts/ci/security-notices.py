@@ -5,7 +5,8 @@ gpui-icons depend on, and comments on it only when there is something new.
     scripts/ci/security-notices.py [--dry-run] FOLDER...
 
 Each FOLDER is a checkout; every lockfile git tracks in it is looked up in the
-OSV database (Rust, Go, Dart and npm) with osv-scanner, which must be on PATH.
+OSV database (Rust, Go, Dart, npm and Android's Maven) with osv-scanner, which
+must be on PATH, and so is every GitHub action that a workflow uses.
 A flaw is "fix available" when a release that the lockfile could take has it
 fixed, and "waiting" when only a newer major version does, or none. A comment
 is written for a flaw that is new, and for one whose fix came out; a flaw that
@@ -19,12 +20,15 @@ import subprocess
 import sys
 import tempfile
 import tomllib
+import urllib.request
 from pathlib import Path
 
 TITLE = "Known security flaws in dependencies"
 AUTHOR = "github-actions[bot]"
 STATE = re.compile(r"<!-- state (\[.*\]) -->")
-LOCKFILES = ["Cargo.lock", "pubspec.lock", "go.mod", "bun.lock"]
+LOCKFILES = ["Cargo.lock", "pubspec.lock", "go.mod", "bun.lock", "gradle.lockfile"]
+USES = re.compile(r"""^\s*(?:- )?uses:\s*["']?([\w.-]+/[\w.-]+)[\w./-]*@([\w./-]+)""", re.M)
+OWNER = "karyalabs"
 FIX, WAITING, UNMAINTAINED = "fix available", "waiting", "unmaintained"
 SECTIONS = {
     FIX: "Fix available: update the lockfile",
@@ -46,10 +50,10 @@ CAN_STAY = {
 }
 
 
-def lockfiles(folder):
-    patterns = [pattern for name in LOCKFILES for pattern in (name, f"**/{name}")]
+def tracked(folder, *names):
+    """The files in the repository with one of these names, which may hold *."""
     listed = subprocess.run(
-        ["git", "-C", folder, "ls-files", "-z", "--", *(f":(glob){p}" for p in patterns)],
+        ["git", "-C", folder, "ls-files", "-z", "--", *(f":(glob)**/{name}" for name in names)],
         check=True, capture_output=True, text=True,
     ).stdout
     return [Path(folder, name).resolve() for name in listed.split("\0") if name]
@@ -57,11 +61,7 @@ def lockfiles(folder):
 
 def own_crates(folder):
     """The names of the crates whose source is in this repository."""
-    listed = subprocess.run(
-        ["git", "-C", folder, "ls-files", "-z", "--", ":(glob)**/Cargo.toml"],
-        check=True, capture_output=True, text=True,
-    ).stdout
-    manifests = [tomllib.loads(Path(folder, name).read_text()) for name in listed.split("\0") if name]
+    manifests = [tomllib.loads(file.read_text()) for file in tracked(folder, "Cargo.toml")]
     return {manifest["package"]["name"] for manifest in manifests if "package" in manifest}
 
 
@@ -105,6 +105,70 @@ def scan(files):
     if run.returncode not in (0, 1):
         sys.exit(f"osv-scanner failed ({run.returncode}):\n{run.stderr}")
     return json.loads(run.stdout).get("results") or []
+
+
+def release_of(ref, listed):
+    """The release a workflow gets with `ref`: a tag such as v4 moves with each
+    one. `listed` is what `git ls-remote` prints for the action."""
+    commits = {}
+    for line in listed.splitlines():
+        commit, name = line.split("\t")
+        # An annotated tag comes twice, the second time with its commit.
+        commits[name.removesuffix("^{}")] = commit
+    commit = commits.get(f"refs/tags/{ref}") or commits.get(f"refs/heads/{ref}") or ref
+    tags = [re.fullmatch(r"refs/tags/v?(\d+\.\d+\.\d+)", name) for name, at in commits.items() if at == commit]
+    return max((tag[1] for tag in tags if tag), key=numbers, default=None)
+
+
+def affects(flaw, name, version):
+    """Whether `flaw` is in this release of the action; yes if that is unknown."""
+    ranges = [r for a in flaw["affected"] if a["package"]["name"].lower() == name.lower() for r in a.get("ranges", [])]
+    if version is None or not ranges:
+        return True
+    now = numbers(version)
+    for r in ranges:
+        inside = False
+        for event in r["events"]:
+            if "introduced" in event and now >= numbers(event["introduced"]):
+                inside = True
+            if "fixed" in event and now >= numbers(event["fixed"]):
+                inside = False
+            if "last_affected" in event and now > numbers(event["last_affected"]):
+                inside = False
+        if inside:
+            return True
+    return False
+
+
+def scan_actions(files):
+    """What osv-scanner would say about the actions these workflows use. OSV
+    lists their flaws, but does not compare their versions."""
+    used, results = {}, []
+    for file in files:
+        used[file] = sorted({found for found in USES.findall(file.read_text()) if found[0].split("/")[0] != OWNER})
+    known, releases = {}, {}
+    for name, ref in sorted({action for actions in used.values() for action in actions}):
+        if name not in known:
+            query = json.dumps({"package": {"ecosystem": "GitHub Actions", "name": name}}).encode()
+            with urllib.request.urlopen("https://api.osv.dev/v1/query", query, timeout=60) as answer:
+                known[name] = json.load(answer).get("vulns", [])
+        if known[name]:
+            listed = subprocess.run(
+                ["git", "ls-remote", f"https://github.com/{name}"], check=True, capture_output=True, text=True
+            ).stdout
+            releases[name, ref] = release_of(ref, listed)
+    for file, actions in used.items():
+        packages = []
+        for name, ref in actions:
+            version = releases.get((name, ref))
+            found = [flaw for flaw in known[name] if affects(flaw, name, version)]
+            packages.append({
+                "package": {"name": name, "version": version or ref, "ecosystem": "GitHub Actions"},
+                "vulnerabilities": found,
+                "groups": [{"ids": [flaw["id"]]} for flaw in found],
+            })
+        results.append({"source": {"path": str(file)}, "packages": packages})
+    return results
 
 
 def numbers(version):
@@ -233,19 +297,25 @@ def main():
     parser.add_argument("--dry-run", action="store_true")
     options = parser.parse_args()
     names, patched = {}, set()
+    workflows = []
     with tempfile.TemporaryDirectory() as copies:
         for folder in options.folders:
             root = Path(folder).resolve()
-            tracked = lockfiles(folder)
-            if not tracked:
-                sys.exit(f"No lockfiles in {folder}")
+            locked, actions = tracked(folder, *LOCKFILES), tracked(folder, "*.yml", "*.yaml")
+            actions = [file for file in actions if USES.search(file.read_text())]
+            if not locked and not actions:
+                sys.exit(f"No lockfiles and no workflows in {folder}")
+            for file in actions:
+                names[str(file)] = f"{root.name}/{file.relative_to(root)}"
+            workflows += actions
             own = own_crates(folder)
-            for file in tracked:
+            for file in locked:
                 name = f"{root.name}/{file.relative_to(root)}"
                 copy, fixed = with_sources(file, own, copies)
                 names[str(copy.resolve())] = name
                 patched |= {(name, *flaw) for flaw in fixed}
-        found = flaws(scan(names), names, patched)
+        lockfiles = [file for file in names if Path(file) not in workflows]
+        found = flaws(scan(lockfiles) + scan_actions(workflows), names, patched)
     text = body(found)
     if options.dry_run:
         print(text)
