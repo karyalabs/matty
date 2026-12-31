@@ -1,8 +1,10 @@
 import 'dart:async';
+import 'dart:math' as math;
 
 import 'package:cupertino_ui/cupertino_ui.dart'
     show CupertinoDatePicker, CupertinoSlidingSegmentedControl;
 import 'package:flutter/foundation.dart' show defaultTargetPlatform;
+import 'package:flutter/rendering.dart' show RenderProxyBox;
 import 'package:flutter/services.dart';
 import 'package:lucide_icons_flutter/lucide_icons.dart';
 import 'package:material_ui/material_ui.dart';
@@ -978,15 +980,84 @@ class const SettingRow(
 
 /// A screen with its bar. On its side, a phone has its camera in the way of
 /// what is at the edge, so the screen stays clear of it, as its bar does.
-class const Screen({super.key, final PreferredSizeWidget? appBar, final Widget? body})
-    extends StatelessWidget {
+///
+/// Notices show above [foot], such as the box to write in, however tall it is.
+class const Screen({
+  super.key,
+  final PreferredSizeWidget? appBar,
+  final Widget? body,
+  final Widget? foot,
+}) extends StatefulWidget {
   @override
-  Widget build(BuildContext context) => OwnKeyboard(
-    child: Scaffold(
-      appBar: appBar,
-      body: SafeArea(top: false, bottom: false, child: body ?? const SizedBox()),
-    ),
-  );
+  State<Screen> createState() => _ScreenState();
+}
+
+class _ScreenState extends State<Screen> {
+  double _foot = 0;
+
+  @override
+  Widget build(BuildContext context) {
+    final body = widget.body ?? const SizedBox();
+    final foot = widget.foot;
+    Widget screen(Widget body) => OwnKeyboard(
+      child: Scaffold(
+        appBar: widget.appBar,
+        body: SafeArea(top: false, bottom: false, child: body),
+      ),
+    );
+    if (foot == null) return screen(body);
+    final theme = Theme.of(context);
+    final notices = theme.snackBarTheme;
+    return Theme(
+      data: theme.copyWith(
+        snackBarTheme: notices.copyWith(
+          insetPadding: notices.insetPadding!.copyWith(
+            bottom: math.max(0, _foot - MediaQuery.paddingOf(context).bottom) + 8,
+          ),
+        ),
+      ),
+      child: screen(
+        // What is on the screen is not drawn again as the foot grows.
+        Theme(
+          data: theme,
+          child: Column(
+            children: [
+              Expanded(child: body),
+              _Measured(
+                onHeight: (height) {
+                  if (mounted && height != _foot) setState(() => _foot = height);
+                },
+                child: foot,
+              ),
+            ],
+          ),
+        ),
+      ),
+    );
+  }
+}
+
+/// Tells how tall [child] is once it changed.
+class const _Measured({required final ValueChanged<double> onHeight, super.child})
+    extends SingleChildRenderObjectWidget {
+  @override
+  RenderObject createRenderObject(BuildContext context) => _RenderMeasured(onHeight);
+
+  @override
+  void updateRenderObject(BuildContext context, _RenderMeasured renderObject) =>
+      renderObject.onHeight = onHeight;
+}
+
+class _RenderMeasured(var ValueChanged<double> onHeight) extends RenderProxyBox {
+  double? _told;
+
+  @override
+  void performLayout() {
+    super.performLayout();
+    if (size.height == _told) return;
+    _told = size.height;
+    WidgetsBinding.instance.addPostFrameCallback((_) => onHeight(size.height));
+  }
 }
 
 /// Makes room for the keyboard only when a field in [child] opened it. The

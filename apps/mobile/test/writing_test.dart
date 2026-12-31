@@ -20,6 +20,23 @@ import 'support.dart';
 void main() {
   setUpAll(loadRust);
 
+  testWidgets('a notice leaves the box to write in free', (tester) async {
+    await begin(tester);
+    await enter(tester, 'Town Square');
+    await tester.tap(find.text('Town Square'));
+    await waitFor(tester, () => find.byType(Conversation).evaluate().isNotEmpty);
+    await tester.enterText(find.byType(TextField), 'One\nTwo\nThree');
+    await tester.pumpAndSettle();
+    core.failures.add('That did not work.');
+    await waitFor(tester, () => shows('That did not work.'));
+    await tester.pump(const Duration(seconds: 1));
+    final notice = tester.getRect(find.text('That did not work.'));
+    expect(notice.bottom, lessThan(tester.getRect(find.byType(Composer)).top));
+    await tester.tap(find.byTooltip('Send'));
+    await waitFor(tester, () => core.channels['town']!.last.source.startsWith('One'));
+    await stop(tester);
+  });
+
   testWidgets('a message is tried again, edited and deleted', (tester) async {
     await begin(tester);
     await enter(tester, 'Town Square');
