@@ -1081,6 +1081,7 @@ pub(crate) struct Engine {
 
 impl Engine {
     pub(crate) fn new(store: Store) -> Self {
+        matty_api::lenient::on_oddity(log_oddity);
         let (loaded, loaded_inbox) = mpsc::unbounded_channel();
         let me = posts::cursor(store.conn(), ME_KEY).ok().flatten();
         Self {
@@ -1293,9 +1294,10 @@ impl Engine {
         let open: Vec<&str> = self.open_channels.iter().map(String::as_str).collect();
         let evicted = evict_to(self.store.conn(), media, cap, &open, KEEP_POSTS_PER_CHANNEL);
         match evicted {
-            Ok(evicted) if evicted.media + evicted.posts > 0 => tracing::info!(
+            Ok(evicted) if evicted.media + evicted.posts + evicted.stuck > 0 => tracing::info!(
                 media = evicted.media,
                 posts = evicted.posts,
+                stuck = evicted.stuck,
                 bytes = evicted.bytes_after,
                 "kept the cache under its limit"
             ),
@@ -3368,14 +3370,15 @@ impl Engine {
                 per_page: THREADS_PAGE,
                 ..ThreadsQuery::default()
             };
-            let threads = client
-                .user_threads(&user_id, &team_id, &query)
-                .await
+            let page = client.user_threads(&user_id, &team_id, &query);
+            let (threads, left_out) = matty_api::lenient::counted(page).await;
+            let threads = threads
                 .inspect_err(|error| tracing::debug!(%error, "could not read more threads"))
                 .ok();
             let _ = results.send(Loaded::MoreThreads {
                 team_id,
                 threads,
+                left_out,
                 asked,
             });
         });
@@ -3601,6 +3604,7 @@ impl Engine {
         &mut self,
         me: &str,
         preferences: &mut Vec<Preference>,
+        whole: bool,
     ) -> Result<(), StoreError> {
         let first = !std::mem::replace(&mut self.preferences_restored, true);
         for kept in unsent::kept_preferences(self.store.conn())? {
@@ -3613,6 +3617,11 @@ impl Engine {
                 .iter()
                 .position(|theirs| theirs.category == one.category && theirs.name == one.name);
             let theirs = at.map(|at| preferences[at].value.as_str());
+            // One missing from an answer that left something out may be the
+            // one that did not decode: nothing is known of it, so it stays.
+            if theirs.is_none() && !whole && one.user_id == me {
+                continue;
+            }
             let same = theirs == (!removed).then_some(one.value.as_str());
             if one.user_id != me || (first && (same || !kept.is_newer_than(theirs))) {
                 unsent::forget_preference(self.store.conn(), &one, removed)?;
@@ -4237,9 +4246,11 @@ impl Engine {
                 me,
                 capabilities,
                 mut preferences,
+                preferences_whole,
                 teams,
+                teams_whole,
             } => {
-                self.restore_preferences(&me.id, &mut preferences)?;
+                self.restore_preferences(&me.id, &mut preferences, preferences_whole)?;
                 // What is still on its way there is newer than its answer.
                 preferences.retain(|one| {
                     let key = (one.category.clone(), one.name.clone());
@@ -4256,22 +4267,27 @@ impl Engine {
                 sidebar::upsert_users(&tx, std::slice::from_ref(&*me))?;
                 // Whole, so one removed on another device goes here too. One
                 // changed here may still be on its way there.
-                let kept = serde_json::json!(self.changed_preferences).to_string();
-                tx.execute(
-                    "DELETE FROM preferences WHERE category || char(10) || name
-                     NOT IN (SELECT value FROM json_each(?1))",
-                    [kept],
-                )?;
+                // Not when the server sent one that did not decode: that one
+                // was not removed anywhere.
+                if preferences_whole {
+                    let kept = serde_json::json!(self.changed_preferences).to_string();
+                    tx.execute(
+                        "DELETE FROM preferences WHERE category || char(10) || name
+                         NOT IN (SELECT value FROM json_each(?1))",
+                        [kept],
+                    )?;
+                }
                 sidebar::upsert_preferences(&tx, &preferences)?;
                 sidebar::upsert_preferences(&tx, &self.shown_early)?;
-                // Teams the user left since the last load go.
+                // Teams the user left since the last load go, when the list
+                // is whole: a team that did not decode was not left.
                 let current: BTreeSet<&str> = teams
                     .iter()
                     .filter(|team| team.delete_at == 0)
                     .map(|team| team.id.as_str())
                     .collect();
                 for cached in cached_team_ids(&tx)? {
-                    if !current.contains(cached.as_str()) {
+                    if teams_whole && !current.contains(cached.as_str()) {
                         sidebar::delete_team(&tx, &cached)?;
                     }
                 }
@@ -4335,16 +4351,18 @@ impl Engine {
                 categories,
                 users,
                 group_users,
+                whole,
             } => {
                 let tx = self.store.write()?;
                 sidebar::upsert_users(&tx, &users)?;
                 sidebar::upsert_users(&tx, &group_users)?;
                 sidebar::upsert_channels(&tx, &channels)?;
-                if let Some(me) = &self.me {
+                // A membership that did not decode is not a channel left.
+                if let Some(me) = self.me.as_ref().filter(|_| whole) {
                     sidebar::forget_other_memberships(&tx, &team_id, me, &members)?;
                 }
                 sidebar::upsert_channel_members(&tx, &members)?;
-                sidebar::replace_categories(&tx, &team_id, &categories)?;
+                replace_categories(&tx, &team_id, &categories, whole)?;
                 let reads = match &self.me {
                     Some(me) => {
                         unsent_channel_reads(&tx, me, &self.open_channels, &channels, &members)?
@@ -5008,9 +5026,10 @@ impl Engine {
             Loaded::Categories {
                 team_id,
                 categories,
+                whole,
             } => {
                 let tx = self.store.write()?;
-                sidebar::replace_categories(&tx, &team_id, &categories)?;
+                replace_categories(&tx, &team_id, &categories, whole)?;
                 // What the server lacks is on its way, or waits for a load.
                 keep_folds(&tx, &categories)?;
                 tx.commit()?;
@@ -5279,6 +5298,7 @@ impl Engine {
             Loaded::MoreThreads {
                 team_id,
                 threads,
+                left_out,
                 asked,
             } => {
                 let pages = self.thread_list_pages.entry(team_id.clone()).or_default();
@@ -5292,7 +5312,7 @@ impl Engine {
                 pages.answered |= posts::threads(self.store.conn(), &team_id, false, 1)?.is_empty();
                 pages.extra += page.threads.len();
                 pages.total = Some(page.total);
-                pages.complete = page.threads.len() < THREADS_PAGE as usize;
+                pages.complete = page.threads.len() + left_out < THREADS_PAGE as usize;
                 let tx = self.store.write()?;
                 self.thread_words
                     .keep(&tx, &team_id, asked, &mut page.threads)?;
@@ -7586,6 +7606,41 @@ fn teams_of(tx: &Db, channel: &Channel) -> Result<Vec<String>, StoreError> {
     Ok(teams)
 }
 
+/// Logs what a server did that Mattermost does not: how many elements of an
+/// answer did not decode and where it came from, never what they held.
+fn log_oddity(oddity: matty_api::lenient::Oddity<'_>) {
+    use matty_api::lenient::Oddity;
+    match oddity {
+        Oddity::LeftOut { from, count } => {
+            tracing::warn!(
+                from,
+                count,
+                "left out what did not decode in the server's answer"
+            );
+        }
+        Oddity::EndlessPages { pages } => {
+            tracing::warn!(pages, "a list went on page after page, and was cut short");
+        }
+    }
+}
+
+/// Stores a team's categories in place of those cached. Not when the server
+/// sent a category or one of its channels that did not decode (`whole` is
+/// false) and the cache has the team's: those stay as they are, since what
+/// the answer lacks would be deleted, and its channels would leave their
+/// categories.
+fn replace_categories(
+    conn: &Db,
+    team_id: &str,
+    categories: &matty_api::models::SidebarCategories,
+    whole: bool,
+) -> Result<(), StoreError> {
+    if whole || sidebar::category_order(conn, team_id)?.is_empty() {
+        sidebar::replace_categories(conn, team_id, categories)?;
+    }
+    Ok(())
+}
+
 /// Puts back the folds the server may not have yet, after its categories were
 /// stored, and gives them.
 fn keep_folds(
@@ -8071,7 +8126,9 @@ mod tests {
             }),
             capabilities: Box::new(capabilities.unwrap()),
             preferences,
+            preferences_whole: true,
             teams: Vec::new(),
+            teams_whole: true,
         }
     }
 
@@ -8173,6 +8230,46 @@ mod tests {
 
         write(&mut engine, Loaded::DeleteDue);
         assert!(held(&engine).is_empty());
+    }
+
+    /// The server's answer left one preference out because it did not decode.
+    /// It may be the one changed offline, whose change then stays kept.
+    #[tokio::test]
+    async fn an_answer_with_an_odd_preference_forgets_no_offline_change() {
+        let note = |value: &str| Preference {
+            user_id: "me".into(),
+            category: "matty_notes".into(),
+            name: "n".into(),
+            value: value.into(),
+        };
+        let dir = tempfile::tempdir().unwrap();
+        let path = dir.path().join("account.sqlite");
+        let start = || {
+            let mut engine = Engine::new(Store::open(&path).unwrap());
+            let client = Client::new("http://localhost:8065").unwrap();
+            send(&mut engine, [Command::Connect { client }]);
+            engine
+        };
+        let mut engine = start();
+        write(&mut engine, account(vec![note("old")]));
+        drop(engine);
+        let mut engine = start();
+        let preferences = vec![note("new")];
+        send(&mut engine, [Command::SetPreferences { preferences }]);
+        drop(engine);
+
+        let mut engine = start();
+        let mut answer = account(Vec::new());
+        if let Loaded::Account {
+            preferences_whole, ..
+        } = &mut answer
+        {
+            *preferences_whole = false;
+        }
+        write(&mut engine, answer);
+        let conn = engine.store.conn();
+        assert_eq!(unsent::kept_preferences(conn).unwrap().len(), 1);
+        assert_eq!(all_preferences(conn).unwrap()[0].value, "new");
     }
 
     /// What was changed offline goes to the server after Matty closed too,
@@ -8593,6 +8690,62 @@ mod tests {
         assert!(engine.unstored.is_empty());
         let queued = queue::for_channel(engine.store.conn(), "c1").unwrap();
         assert_eq!(queued.len(), 1);
+    }
+
+    /// The disk is full: the message to send waits in memory and is stored
+    /// once there is room, and the engine neither stops nor stores half a
+    /// batch. It always did; this keeps it so.
+    #[tokio::test]
+    async fn a_send_waits_for_room_on_a_full_disk() {
+        let dir = tempfile::tempdir().unwrap();
+        let mut engine = Engine::new(Store::open(&dir.path().join("account.sqlite")).unwrap());
+        engine.me = Some("me".into());
+        let conn = engine.store.conn();
+        let pages: i64 = conn
+            .query_row("PRAGMA page_count", [], |r| r.get(0))
+            .unwrap();
+        let cap = |engine: &Engine, pages: i64| {
+            let cap = format!("PRAGMA max_page_count = {pages}");
+            let conn = engine.store.conn();
+            conn.query_row(&cap, [], |_| Ok(())).unwrap();
+        };
+        cap(&engine, pages);
+        let send = Command::SendPost {
+            pending_post_id: String::new(),
+            channel_id: "c1".into(),
+            root_id: String::new(),
+            message: "long ".repeat(4000),
+            file_ids: Vec::new(),
+            local_files: Vec::new(),
+            props: Default::default(),
+            priority: None,
+            kind: String::new(),
+        };
+        let draft = Command::SaveDraft {
+            channel_id: "c2".into(),
+            root_id: String::new(),
+            message: "half a thought".into(),
+            file_ids: Vec::new(),
+        };
+        let mut dirty = Dirty::default();
+        let mut batch = vec![Message::Command(draft), Message::Command(send)];
+        engine.apply_batch(&mut batch, &mut dirty);
+        assert!(batch.is_empty(), "a full disk is not a lock to wait for");
+        assert_eq!(engine.unstored.len(), 1);
+        let conn = engine.store.conn();
+        assert!(conn.is_autocommit(), "the failed write is over");
+        assert!(queue::for_channel(conn, "c1").unwrap().is_empty());
+        assert_eq!(posts::draft(conn, "c2", "").unwrap(), None);
+        // Still full.
+        engine.write_loaded(Loaded::StoreAgain, &mut dirty).unwrap();
+        assert_eq!(engine.unstored.len(), 1);
+        cap(&engine, pages + 1000);
+        engine.write_loaded(Loaded::StoreAgain, &mut dirty).unwrap();
+        assert!(engine.unstored.is_empty());
+        assert_eq!(
+            queue::for_channel(engine.store.conn(), "c1").unwrap().len(),
+            1
+        );
     }
 
     /// A damaged search index refuses every post: it goes, what the failed

@@ -50,6 +50,11 @@ Fixed, Removed.
 - Being added to a channel while Matty is open shows one mention, not two.
 - A channel no longer shows as unread when someone only joins or leaves it.
 - Messages that arrive just as you open a channel no longer stay unread after you have seen them.
+- A damaged cache file no longer keeps Matty from remembering anything. Matty puts it aside, starts a new one, and carries over the unsent messages and drafts it can still read.
+- One item that the server sends in an unexpected form no longer fails a whole channel list, sign-in or catch-up. Matty leaves that item out and shows the rest.
+- A picture that is far too large to show, or a very long animation, no longer freezes or closes Matty. Long animations play at a smaller size.
+- Very long messages with unusual text no longer make Matty slow while it shows them.
+- Windows: attachments with names that Windows does not allow, such as `aux.txt`, can be saved.
 
 ## [1.7.0] - 2026-12-30
 

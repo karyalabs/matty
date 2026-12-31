@@ -252,6 +252,9 @@ pub fn mentioned_handles(text: &str) -> Vec<String> {
     let word = |c: char| c.is_alphanumeric() || c == '_';
     let handle = |c: char| c.is_ascii_alphanumeric() || matches!(c, '.' | '-' | '_' | ':');
     let mut found: Vec<String> = Vec::new();
+    // A message can name thousands: looking each up among the ones before
+    // it took the square of their number.
+    let mut seen: HashSet<String> = HashSet::new();
     for part in outside_code(text) {
         for (at, _) in part.match_indices('@') {
             // A word or path runs into it: mail@host, medium.com/@name.
@@ -265,7 +268,7 @@ pub fn mentioned_handles(text: &str) -> Vec<String> {
             let rest = &part[at + 1..];
             let end = rest.find(|c: char| !handle(c)).unwrap_or(rest.len());
             let name = rest[..end].trim_end_matches(['.', ':']).to_lowercase();
-            if !name.is_empty() && !found.contains(&name) {
+            if !name.is_empty() && seen.insert(name.clone()) {
                 found.push(name);
             }
         }

@@ -301,7 +301,7 @@ pub fn clear(conn: &Connection) -> Result<usize> {
 
 /// Where a held delete is kept: a cursor key per post, so it survives a
 /// quit without a schema change (#1542).
-const DELETE_PREFIX: &str = "pending_delete:";
+pub(crate) const DELETE_PREFIX: &str = "pending_delete:";
 
 /// Holds `post_id`'s delete until `due_ms` (Unix milliseconds); kept on
 /// disk so a quit or crash still deletes it on the next start.

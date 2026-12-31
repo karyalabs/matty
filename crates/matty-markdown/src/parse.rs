@@ -31,6 +31,8 @@ pub fn parse_with(text: &str, is_emoji: &dyn Fn(&str) -> bool) -> Document {
 pub fn parse_source(text: &str) -> Document {
     let mut builder = Builder {
         stack: vec![Frame::new(Kind::Root)],
+        links: 0,
+        images: Vec::new(),
     };
     for (event, range) in Parser::new_ext(text, options()).into_offset_iter() {
         builder.event(event, &text[range]);
@@ -138,6 +140,13 @@ fn finish_inlines(inlines: Vec<Inline>) -> Vec<Inline> {
 
 struct Builder {
     stack: Vec<Frame>,
+    /// How many of the open frames are links or images. The stack grows
+    /// with the nesting of the source, past [`MAX_DEPTH`] too, so nothing
+    /// asked for every event may walk it: 60,000 nested quotes would take
+    /// seconds.
+    links: usize,
+    /// Where the open images are in the stack, innermost last.
+    images: Vec<usize>,
 }
 
 impl Builder {
@@ -149,15 +158,11 @@ impl Builder {
 
     /// Inside a link or image, where text is never autolinked again.
     fn in_link(&self) -> bool {
-        self.stack
-            .iter()
-            .any(|f| matches!(f.kind, Kind::Link { .. } | Kind::Image { .. }))
+        self.links > 0
     }
 
     fn in_image(&self) -> bool {
-        self.stack
-            .iter()
-            .any(|f| matches!(f.kind, Kind::Image { .. }))
+        !self.images.is_empty()
     }
 
     fn event(&mut self, event: Event<'_>, source: &str) {
@@ -209,12 +214,7 @@ impl Builder {
     }
 
     fn image_alt(&mut self, text: &str) {
-        if let Some(image) = self
-            .stack
-            .iter_mut()
-            .rev()
-            .find(|f| matches!(f.kind, Kind::Image { .. }))
-        {
+        if let Some(image) = self.images.last().and_then(|&at| self.stack.get_mut(at)) {
             image.text.push_str(text);
         }
     }
@@ -289,6 +289,14 @@ impl Builder {
             | Kind::Image { .. } => Kind::FlattenedInline,
             _ => Kind::Flattened,
         };
+        match kind {
+            Kind::Image { .. } => {
+                self.links += 1;
+                self.images.push(self.stack.len());
+            }
+            Kind::Link { .. } => self.links += 1,
+            _ => {}
+        }
         self.stack.push(Frame::new(kind));
     }
 
@@ -296,6 +304,14 @@ impl Builder {
         let Some(mut frame) = self.stack.pop() else {
             return;
         };
+        match frame.kind {
+            Kind::Image { .. } => {
+                self.links = self.links.saturating_sub(1);
+                self.images.pop();
+            }
+            Kind::Link { .. } => self.links = self.links.saturating_sub(1),
+            _ => {}
+        }
         let in_link = self.in_link();
         let finish = |inlines: Vec<Inline>| {
             if in_link {

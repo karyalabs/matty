@@ -5,6 +5,7 @@
 //! `cargo test -p matty-store --test suite <file>::`.
 #![allow(clippy::unwrap_used)] // Test helpers unwrap like the tests do.
 
+mod damaged;
 mod demo;
 mod evict;
 mod forget;

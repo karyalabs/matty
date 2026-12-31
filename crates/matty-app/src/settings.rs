@@ -1882,7 +1882,16 @@ fn save_file(path: &Path, settings: &Settings) -> io::Result<()> {
     let mut temporary = path.as_os_str().to_owned();
     temporary.push(".tmp");
     let temporary = PathBuf::from(temporary);
-    std::fs::write(&temporary, json)?;
+    let mut file = std::fs::File::create(&temporary)?;
+    io::Write::write_all(&mut file, &json)?;
+    // On the disk before it takes the name. A rename can outlive a power
+    // cut that its file's bytes do not, and a settings file of zeros reads
+    // as no settings: every server signed out. Some network disks cannot do
+    // it, and the save goes on without.
+    if let Err(error) = file.sync_all() {
+        tracing::warn!(%error, "could not flush the settings file");
+    }
+    drop(file);
     std::fs::rename(&temporary, path)
 }
 

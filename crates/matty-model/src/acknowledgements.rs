@@ -1,5 +1,7 @@
 //! Who acknowledged a message that asks for it (#220), and who has yet to.
 
+use std::collections::{HashMap, HashSet};
+
 use matty_api::models::{Post, PostAcknowledgement, User};
 
 /// How long after acknowledging the server lets the user take it back, as
@@ -16,6 +18,9 @@ pub fn acknowledged(post: &Post) -> impl Iterator<Item = &PostAcknowledgement> +
 /// each (#1756). A trailing dot or colon is the sentence's, not the name's.
 pub fn mentioned_usernames(text: &str) -> Vec<String> {
     let mut names: Vec<String> = Vec::new();
+    // A message can name thousands of people: looking each up among the
+    // ones before it took the square of their number.
+    let mut seen: HashSet<String> = HashSet::new();
     // Code notifies nobody.
     let text = matty_notify::mention::without_code(text);
     let mut rest = text.as_ref();
@@ -29,7 +34,7 @@ pub fn mentioned_usernames(text: &str) -> Vec<String> {
             .find(|c: char| !(c.is_ascii_alphanumeric() || matches!(c, '.' | '_' | '-' | ':')))
             .unwrap_or(rest.len());
         let name = rest[..end].trim_end_matches(['.', ':']).to_lowercase();
-        if !name.is_empty() && !names.contains(&name) {
+        if !name.is_empty() && seen.insert(name.clone()) {
             names.push(name);
         }
     }
@@ -47,6 +52,11 @@ pub fn not_acknowledged<'a>(
     if names.is_empty() {
         return Vec::new();
     }
+    let place: HashMap<&str, usize> = names
+        .iter()
+        .enumerate()
+        .map(|(at, name)| (name.as_str(), at))
+        .collect();
     let mut waiting: Vec<(usize, &User)> = users
         .into_iter()
         .filter(|user| {
@@ -57,8 +67,7 @@ pub fn not_acknowledged<'a>(
         })
         .filter_map(|user| {
             let name = user.username.to_lowercase();
-            let at = names.iter().position(|mentioned| *mentioned == name)?;
-            Some((at, user))
+            Some((*place.get(name.as_str())?, user))
         })
         .collect();
     waiting.sort_by_key(|(at, _)| *at);

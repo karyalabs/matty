@@ -28,6 +28,14 @@ const FIRST_FOR: Duration = Duration::from_secs(3);
 /// How long an upload may take in all; the usual timeout is for requests
 /// that send little.
 pub(crate) const UPLOAD_TIMEOUT: Duration = Duration::from_secs(30 * 60);
+/// The most JSON read from one answer. The largest real ones, every channel
+/// of a user in tens of thousands, are a few megabytes; without a limit a
+/// few kilobytes of gzip from a broken server or proxy inflate until the
+/// memory is full.
+const MAX_ANSWER: u64 = 128 * 1024 * 1024;
+const ANSWER_TOO_LARGE: &str = "the server's answer is too large";
+/// The most read of an answer that is an error.
+const MAX_ERROR: u64 = 1024 * 1024;
 /// Redirects followed within the server's own host, and for an outside
 /// image, at most. On the web the browser follows them instead.
 const MAX_REDIRECTS: usize = 5;
@@ -645,11 +653,12 @@ impl Client {
         let response = self
             .send(Method::POST, path, &[], Some(encode(body)?))
             .await?;
-        let bytes = response.bytes().await.map_err(ApiError::from_transport)?;
+        let from = response.url().path().to_owned();
+        let bytes = read_capped(response, MAX_ANSWER, ANSWER_TOO_LARGE).await?;
         if bytes.iter().all(u8::is_ascii_whitespace) {
             return Ok(None);
         }
-        serde_json::from_slice(&bytes).map_err(|e| ApiError::Decode(e.to_string()))
+        read_answer(&bytes, &from)
     }
 
     /// `GET` a list, which the server answers as `null` when it is empty.
@@ -681,6 +690,22 @@ impl Client {
             .chain(crate::endpoints::paged(page, per_page))
             .collect();
         self.query_list(path, &query).await
+    }
+
+    /// [`Self::page_of`] that also says how many elements the server sent.
+    pub(crate) async fn counted_page_of<T: DeserializeOwned>(
+        &self,
+        path: &str,
+        filters: &[(&str, &str)],
+        page: u32,
+        per_page: u32,
+    ) -> Result<crate::lenient::Page<T>> {
+        let query: Vec<(&str, String)> = filters
+            .iter()
+            .map(|(name, value)| (*name, (*value).to_owned()))
+            .chain(crate::endpoints::paged(page, per_page))
+            .collect();
+        self.get_query(path, &query).await
     }
 
     /// Sends a request and returns the successful response, so callers can
@@ -939,7 +964,9 @@ impl Client {
             return Err(ApiError::PreauthRequired);
         }
         let request_id = text(response.headers(), "x-request-id");
-        let bytes = response.bytes().await.unwrap_or_default();
+        // An error says little: one that goes on is not read, and the status
+        // alone tells what failed.
+        let bytes = (read_capped(response, MAX_ERROR, ANSWER_TOO_LARGE).await).unwrap_or_default();
         Err(ApiError::from_response(status, request_id, &bytes))
     }
 
@@ -1049,8 +1076,18 @@ pub(crate) fn encode(body: &(impl Serialize + ?Sized)) -> Result<Vec<u8>> {
 
 /// The JSON in an answer.
 pub(crate) async fn decode<T: DeserializeOwned>(response: reqwest::Response) -> Result<T> {
-    let bytes = response.bytes().await.map_err(ApiError::from_transport)?;
-    serde_json::from_slice(&bytes).map_err(|e| ApiError::Decode(e.to_string()))
+    let from = response.url().path().to_owned();
+    let bytes = read_capped(response, MAX_ANSWER, ANSWER_TOO_LARGE).await?;
+    read_answer(&bytes, &from)
+}
+
+/// Decodes the answer to `from`. What it had to leave out is noted for
+/// [`crate::lenient::counted`] and the log, by the path asked.
+fn read_answer<T: DeserializeOwned>(bytes: &[u8], from: &str) -> Result<T> {
+    match crate::lenient::read_slice(bytes) {
+        Ok(read) => Ok(read.noted(from)),
+        Err(error) => Err(ApiError::Decode(crate::lenient::reason(&error))),
+    }
 }
 
 /// Keeps the browser's cookies off a request. When Matty is hosted at

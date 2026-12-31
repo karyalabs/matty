@@ -174,3 +174,46 @@ fn clear_drops_every_entry_and_its_file() {
     assert_eq!(cache.clear(conn).unwrap(), 2);
     assert_eq!(cache.total_size(conn).unwrap(), 0);
 }
+
+/// A file another program holds open on Windows will not delete. The rest
+/// still go, and the one that stays is still in the index, so the next pass
+/// tries it again and nothing is left on the disk that the cache forgot.
+#[test]
+fn a_file_that_will_not_delete_does_not_keep_the_others() {
+    let dir = tempfile::tempdir().unwrap();
+    let store = Store::open_in_memory().unwrap();
+    let conn = store.conn();
+    let cache = MediaCache::new(dir.path());
+    let keys: Vec<String> = (0..3)
+        .map(|n| media::emoji_key(&format!("e{n}"), 0))
+        .collect();
+    cache.put(conn, &keys[0], b"x", "image/png").unwrap();
+    // The stand-in: a folder cannot be removed as a file.
+    let stuck = only_file(dir.path());
+    fs::remove_file(&stuck).unwrap();
+    fs::create_dir(&stuck).unwrap();
+    cache.put(conn, &keys[1], b"y", "image/png").unwrap();
+    cache.put(conn, &keys[2], b"z", "image/png").unwrap();
+
+    assert!(cache.clear(conn).is_err());
+    let left: Vec<_> = fs::read_dir(stuck.parent().unwrap())
+        .unwrap()
+        .map(|entry| entry.unwrap().path())
+        .collect();
+    assert_eq!(left, std::slice::from_ref(&stuck));
+    let indexed: Vec<String> = conn
+        .prepare("SELECT key FROM media")
+        .unwrap()
+        .query_map([], |row| row.get(0))
+        .unwrap()
+        .collect::<Result<_, _>>()
+        .unwrap();
+    assert_eq!(indexed, &keys[..1]);
+
+    // Once it lets go, it goes.
+    fs::remove_dir(&stuck).unwrap();
+    fs::write(&stuck, b"x").unwrap();
+    assert_eq!(cache.clear(conn).unwrap(), 1);
+    assert!(!stuck.exists());
+    assert_eq!(cache.total_size(conn).unwrap(), 0);
+}

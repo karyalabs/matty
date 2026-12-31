@@ -495,7 +495,13 @@ impl Supervisor {
     ) -> Ended {
         let mut connection_id = connection.hello().connection_id.clone();
         let resumed = match resume.as_ref() {
-            Some(previous) if previous.connection_id == connection_id => true,
+            // A server that names no connection cannot have resumed one:
+            // its events count from 1 again, and what was missed is gone.
+            Some(previous)
+                if !connection_id.is_empty() && previous.connection_id == connection_id =>
+            {
+                true
+            }
             Some(_) => {
                 self.emit(WsSignal::ResyncRequired);
                 false
@@ -533,8 +539,12 @@ impl Supervisor {
                             self.emit(WsSignal::Event(event));
                         }
                     },
-                    // The server could not resume and started over.
-                    Some(WsMessage::Hello(hello)) if hello.connection_id != connection_id => {
+                    // The server could not resume and started over. One that
+                    // names no connection always has.
+                    Some(WsMessage::Hello(hello))
+                        if hello.connection_id != connection_id
+                            || hello.connection_id.is_empty() =>
+                    {
                         self.emit(WsSignal::ResyncRequired);
                         connection_id = hello.connection_id;
                         seq = SeqTracker::default();

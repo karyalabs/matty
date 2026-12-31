@@ -5,6 +5,8 @@
 //! `cargo test -p matty-markdown --test suite <file>::`.
 
 mod ast;
+mod broken_text;
 mod entities;
+mod hostile;
 mod view_parser;
 mod webapp;

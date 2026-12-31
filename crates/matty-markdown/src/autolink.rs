@@ -82,7 +82,14 @@ fn url_at(text: &str, start: usize) -> Option<Found> {
     };
     if lower("mailto:") {
         let address = &rest[7..];
-        let found = email_around(address, address.find('@')?)?;
+        // The address starts here, so its `@` ends the name: looking for
+        // one further on would read the rest of the message for every
+        // `mailto:` in it.
+        let at = address.find(|c: char| !local_ok(c))?;
+        if !address[at..].starts_with('@') {
+            return None;
+        }
+        let found = email_around(address, at)?;
         return (found.start == 0).then(|| Found {
             start,
             end: start + 7 + found.end,
@@ -112,6 +119,17 @@ fn url_at(text: &str, start: usize) -> Option<Found> {
     } else {
         (www_len?, true)
     };
+    // `www.` needs a dotted name after it: `www.example.com`, not `www.word`.
+    // Checked before the rest is read, which runs to the next space: a
+    // message of `"www.a/` over and over would be read once for each.
+    if www
+        && !rest[scheme_len..]
+            .split(|c: char| c.is_whitespace() || matches!(c, '<' | '/' | '?' | '#'))
+            .next()
+            .is_some_and(|host| host.contains('.'))
+    {
+        return None;
+    }
     let run = rest
         .find(|c: char| c.is_whitespace() || c == '<')
         .unwrap_or(rest.len());
@@ -122,7 +140,7 @@ fn url_at(text: &str, start: usize) -> Option<Found> {
         return None;
     }
     let shown = &rest[..len];
-    // `www.` needs a dotted name after it: `www.example.com`, not `www.word`.
+    // The dot may have been the full stop that ends the sentence.
     if www
         && !shown[scheme_len..]
             .split(['/', '?', '#'])
@@ -147,6 +165,10 @@ fn url_at(text: &str, start: usize) -> Option<Found> {
 /// unbalanced closing parenthesis are not part of it.
 fn trim_trailing(candidate: &str) -> usize {
     let mut end = candidate.len();
+    // Counted once, and kept as closing ones go: counting again for each
+    // took seconds for an address followed by thousands of `)`.
+    let open = candidate.matches('(').count();
+    let mut close = candidate.matches(')').count();
     loop {
         let Some(last) = candidate[..end].chars().next_back() else {
             return end;
@@ -157,10 +179,9 @@ fn trim_trailing(candidate: &str) -> usize {
         ) {
             end -= last.len_utf8();
         } else if last == ')' {
-            let open = candidate[..end].matches('(').count();
-            let close = candidate[..end].matches(')').count();
             if close > open {
                 end -= 1;
+                close -= 1;
             } else {
                 return end;
             }
@@ -182,8 +203,12 @@ fn trim_trailing(candidate: &str) -> usize {
     }
 }
 
+/// Characters of the name before an address's `@`.
+fn local_ok(c: char) -> bool {
+    c.is_ascii_alphanumeric() || matches!(c, '.' | '-' | '_' | '+')
+}
+
 fn email_around(text: &str, at: usize) -> Option<Found> {
-    let local_ok = |c: char| c.is_ascii_alphanumeric() || matches!(c, '.' | '-' | '_' | '+');
     let start = text[..at]
         .char_indices()
         .rev()
@@ -277,6 +302,39 @@ mod tests {
         assert!(links("nothttps://example.com").is_empty());
         assert!(links("http:// nothing").is_empty());
         assert!(links("www.nodot").is_empty());
+    }
+
+    /// What the faster reading of closing parentheses, `www.` names and
+    /// `mailto:` must still say (see the worst cases in `tests/suite/hostile.rs`).
+    #[test]
+    fn unbalanced_parentheses_dotless_names_and_other_text_stay_out() {
+        assert_eq!(links("http://a.b)))) end"), one("http://a.b", "http://a.b"));
+        assert_eq!(
+            links("(see http://a.b/c_(d)) http://a.b/(c)))"),
+            [
+                ("http://a.b/c_(d)".to_owned(), "http://a.b/c_(d)".to_owned()),
+                ("http://a.b/(c)".to_owned(), "http://a.b/(c)".to_owned()),
+            ]
+        );
+        assert_eq!(
+            links("\"www.a/ \"www.a.b/\"www.c/ www.d.?"),
+            one("http://www.a.b/\"www.c/", "www.a.b/\"www.c/")
+        );
+        assert_eq!(
+            links("www.a.? and www.a.b.?"),
+            one("http://www.a.b", "www.a.b")
+        );
+        assert_eq!(
+            links("mailto:x ana@example.com mailto:_@b.co mailto:a.b \"mailto:a\"mailto:b@c.de"),
+            [
+                (
+                    "mailto:ana@example.com".to_owned(),
+                    "ana@example.com".to_owned()
+                ),
+                ("mailto:_@b.co".to_owned(), "mailto:_@b.co".to_owned()),
+                ("mailto:b@c.de".to_owned(), "mailto:b@c.de".to_owned()),
+            ]
+        );
     }
 
     #[test]

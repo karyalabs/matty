@@ -47,6 +47,8 @@ pub fn first_line(text: &str) -> (String, Vec<LineSpan>) {
 struct Line {
     text: String,
     spans: Vec<LineSpan>,
+    /// The line ended inside a text; nothing more joins it.
+    ended: bool,
 }
 
 impl Line {
@@ -146,14 +148,27 @@ impl Line {
                 }
                 Inline::SoftBreak | Inline::HardBreak => self.has_words(),
             };
-            if stopped {
+            if stopped || self.ended {
                 return true;
             }
         }
         false
     }
 
+    /// Adds `text` up to the line end in it that follows some words. Raw
+    /// HTML over several lines is one text with its line ends, and inline
+    /// math keeps its own.
     fn push(&mut self, text: &str, marks: &Marks) {
+        for (index, part) in text.split(['\n', '\r']).enumerate() {
+            if self.ended || (index > 0 && self.has_words()) {
+                self.ended = true;
+                return;
+            }
+            self.push_part(part, marks);
+        }
+    }
+
+    fn push_part(&mut self, text: &str, marks: &Marks) {
         // Words start the line: leading space before them is dropped.
         let text = if self.has_words() {
             text
@@ -214,5 +229,16 @@ mod tests {
         );
         assert_eq!(first_line("```\n\ncode here\n```").0, "code here");
         assert_eq!(first_line("").0, "");
+    }
+
+    /// Raw HTML over several lines arrives as text with the line ends in
+    /// it; the channel bar has room for one line.
+    #[test]
+    fn text_with_line_ends_in_it_gives_one_line() {
+        assert_eq!(first_line("<div>\nmore **words**").0, "<div>");
+        assert_eq!(first_line("<!--\n\nnote\nmore\n-->").0, "<!--");
+        let (text, spans) = first_line("<div>\rmore\n</div>\n\n**after**");
+        assert_eq!((text.as_str(), spans.len()), ("<div>", 0));
+        assert_eq!(first_line("$a\nb$ c").0, "a");
     }
 }

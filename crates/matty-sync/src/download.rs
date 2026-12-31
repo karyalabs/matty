@@ -151,8 +151,8 @@ fn progress_step(received: u64, total: Option<u64>) -> u64 {
 pub(crate) fn unique_path(folder: &Path, name: &str) -> PathBuf {
     let name = Path::new(name)
         .file_name()
-        .map(|name| name.to_string_lossy().into_owned())
-        .filter(|name| !name.starts_with('.'))
+        .map(|name| storable(&name.to_string_lossy()))
+        .filter(|name| !name.is_empty() && !name.starts_with('.'))
         .unwrap_or_else(|| "file".to_owned());
     let path = folder.join(&name);
     if !path.exists() {
@@ -170,6 +170,71 @@ pub(crate) fn unique_path(folder: &Path, name: &str) -> PathBuf {
         .map(|n| folder.join(format!("{stem} ({n}){extension}")))
         .find(|path| !path.exists())
         .unwrap_or(path)
+}
+
+/// The longest name a saved file gets, in bytes: most disks take 255, and
+/// a number may still follow.
+#[cfg_attr(target_family = "wasm", allow(dead_code))]
+const MAX_NAME: usize = 240;
+
+/// `name` as a disk takes it: without control characters, which no name may
+/// hold or which break a line where it is listed, and cut to [`MAX_NAME`]
+/// before its extension. Without this the whole file arrived and could not
+/// be given its name.
+#[cfg_attr(target_family = "wasm", allow(dead_code))]
+fn storable(name: &str) -> String {
+    let name: String = name.chars().filter(|c| !c.is_control()).collect();
+    #[cfg(windows)]
+    let name = windows_name(&name);
+    if name.len() <= MAX_NAME {
+        return name;
+    }
+    // An extension is short; anything longer is part of the name.
+    let extension = match name.rfind('.') {
+        Some(dot) if dot > 0 && name.len() - dot <= 16 => &name[dot..],
+        _ => "",
+    };
+    let mut end = MAX_NAME - extension.len();
+    while !name.is_char_boundary(end) {
+        end -= 1;
+    }
+    format!("{}{extension}", &name[..end])
+}
+
+/// `name` as Windows takes it. There a name may not hold `<>:"/\|?*` (a
+/// colon would write to a stream beside another file), end in a dot or a
+/// space, or be a device's, such as `CON` or `NUL.txt`: the whole file
+/// arrived and could not be given its name. Other systems take all of these.
+#[cfg_attr(not(any(windows, test)), allow(dead_code))]
+fn windows_name(name: &str) -> String {
+    const DEVICES: [&str; 4] = ["CON", "PRN", "AUX", "NUL"];
+    let name: String = name
+        .chars()
+        .map(|c| match c {
+            '<' | '>' | ':' | '"' | '/' | '\\' | '|' | '?' | '*' => '_',
+            c => c,
+        })
+        .collect();
+    let name = name.trim_end_matches(['.', ' ']);
+    // A device is one with any extension, and with spaces before it.
+    let stem = name.split('.').next().unwrap_or(name).trim_end();
+    let numbered = |device: &str| {
+        stem.len() == 4
+            && stem
+                .get(..3)
+                .is_some_and(|start| start.eq_ignore_ascii_case(device))
+            && stem.ends_with(|c: char| c.is_ascii_digit() || "¹²³".contains(c))
+    };
+    let device = DEVICES
+        .iter()
+        .any(|device| stem.eq_ignore_ascii_case(device))
+        || numbered("COM")
+        || numbered("LPT");
+    if device {
+        format!("_{name}")
+    } else {
+        name.to_owned()
+    }
 }
 
 #[cfg(test)]
@@ -200,6 +265,59 @@ mod tests {
             unique_path(dir.path(), "README"),
             dir.path().join("README (1)")
         );
+    }
+
+    #[test]
+    fn a_name_the_disk_would_refuse_is_cut_or_cleaned() {
+        let dir = tempfile::tempdir().unwrap();
+        // 800 bytes of name, more than a disk takes.
+        let long = format!("{}.tar.gz", "é".repeat(400));
+        for number in ["", " (1)", " (2)"] {
+            let path = unique_path(dir.path(), &long);
+            let name = path.file_name().unwrap().to_str().unwrap().to_owned();
+            assert!(name.len() <= 255, "{} bytes", name.len());
+            assert!(name.starts_with("ééé") && name.ends_with(&format!("{number}.gz")));
+            std::fs::write(&path, b"").expect("the disk takes the name");
+        }
+        // No name holds a NUL, and a line break splits it in a list.
+        let path = unique_path(dir.path(), "notes\0 for\r\n Ada\u{7}.txt");
+        assert_eq!(path, dir.path().join("notes for Ada.txt"));
+        std::fs::write(&path, b"").expect("the disk takes the name");
+        assert_eq!(unique_path(dir.path(), "\0\n"), dir.path().join("file"));
+        assert_eq!(
+            unique_path(dir.path(), "\0.bashrc"),
+            dir.path().join("file")
+        );
+    }
+
+    #[test]
+    fn a_name_windows_would_refuse_is_one_it_takes() {
+        for (sent, saved) in [
+            ("CON", "_CON"),
+            ("nul.txt", "_nul.txt"),
+            ("NUL .tar.gz", "_NUL .tar.gz"),
+            ("com1.log", "_com1.log"),
+            ("LPT9", "_LPT9"),
+            (r#"what? <a>:"b"|*.png"#, "what_ _a___b___.png"),
+            (r"a\b/c.txt", "a_b_c.txt"),
+            ("notes. ", "notes"),
+            ("notes...", "notes"),
+            // Not devices, and nothing to change.
+            ("console.txt", "console.txt"),
+            ("COM10.txt", "COM10.txt"),
+            ("com.txt", "com.txt"),
+            ("null", "null"),
+            ("Ada's notes (2).txt", "Ada's notes (2).txt"),
+            ("résumé.pdf", "résumé.pdf"),
+        ] {
+            assert_eq!(windows_name(sent), saved, "{sent}");
+        }
+        // Elsewhere the same names are a file's own, and stay.
+        if !cfg!(windows) {
+            assert_eq!(storable(r#"what? <a>:"b"|*.png"#), r#"what? <a>:"b"|*.png"#);
+            assert_eq!(storable("CON"), "CON");
+            assert_eq!(storable("notes. "), "notes. ");
+        }
     }
 
     #[test]

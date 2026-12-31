@@ -253,14 +253,32 @@ impl MediaCache {
         self.delete(conn, key)
     }
 
-    /// Drops all `keys` from the index inside a single savepoint and removes
-    /// their backing files (or `media_bytes` rows).
+    /// Removes the backing files of `keys` (or their `media_bytes` rows) and
+    /// drops them from the index inside a single savepoint.
+    ///
+    /// A file that will not delete, such as one another program holds open
+    /// on Windows, keeps its entry, so that a later pass tries it again and
+    /// no file is left that the index has forgotten. The others still go;
+    /// the first such failure is returned after them.
     pub fn remove_batch(&self, conn: &Connection, keys: &[String]) -> Result<()> {
         if keys.is_empty() {
             return Ok(());
         }
+        let mut stuck = None;
+        // Files first: an entry whose file is gone is dropped when it is
+        // next read, but nothing ever finds a file without an entry.
+        let gone: Vec<&String> = if self.dir.is_some() {
+            let deleted = |key: &&String| {
+                self.delete(conn, key)
+                    .map_err(|error| stuck.get_or_insert(error))
+                    .is_ok()
+            };
+            keys.iter().filter(deleted).collect()
+        } else {
+            keys.iter().collect()
+        };
         in_savepoint(conn, || {
-            for key in keys {
+            for key in gone {
                 conn.prepare_cached("DELETE FROM media WHERE key = ?1")?
                     .execute([key])?;
                 if self.dir.is_none() {
@@ -269,13 +287,7 @@ impl MediaCache {
             }
             Ok(())
         })?;
-        // Files go once the index has let go of them.
-        if self.dir.is_some() {
-            for key in keys {
-                self.delete(conn, key)?;
-            }
-        }
-        Ok(())
+        stuck.map_or(Ok(()), Err)
     }
 
     /// Index entries oldest access first, as (key, size), for eviction.
