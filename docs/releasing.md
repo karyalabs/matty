@@ -3,9 +3,8 @@
 For the event-driven route see [One approval for an ordered release](release-pipeline.md).
 Use the following standalone procedure only outside an active plan.
 
-A release is a pull request. This follows D5 and D7 of
-[engineering-process.md](engineering-process.md): one release a week from a
-green master, plus a hotfix release when a release-blocking fix lands.
+A release is a pull request. Cut one from a green master whenever there is
+something worth shipping.
 
 ## Cutting a release
 

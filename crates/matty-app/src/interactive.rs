@@ -709,7 +709,7 @@ mod tests {
             &ChangeSet::PostActionDone {
                 post_id: "p1".into(),
                 action_id: "go".into(),
-                trigger_id: String::new(),
+                answer: Default::default(),
             },
             None,
         );

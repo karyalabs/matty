@@ -68,7 +68,8 @@ class Notifications(final MattyCore _core, final GlobalKey<NavigatorState> _navi
     });
     _core
       ..addListener(_follow)
-      ..places.addListener(_quiet);
+      ..places.addListener(_quiet)
+      ..guard.addListener(_quiet);
     _notices = _core.notices.stream.listen(_notify);
     unawaited(_open());
     unawaited(_answer());
@@ -79,7 +80,8 @@ class Notifications(final MattyCore _core, final GlobalKey<NavigatorState> _navi
     unawaited(_notices?.cancel());
     _core
       ..removeListener(_follow)
-      ..places.removeListener(_quiet);
+      ..places.removeListener(_quiet)
+      ..guard.removeListener(_quiet);
   }
 
   /// The app is on screen again. What arrived meanwhile is read here now.
@@ -229,7 +231,7 @@ class Notifications(final MattyCore _core, final GlobalKey<NavigatorState> _navi
 
   /// Keeps the conversation on screen quiet, and takes its notifications away.
   void _quiet() {
-    final place = _core.places.value.lastOrNull;
+    final place = _core.inView;
     unawaited(
       _channel.invokeMethod('showing', {
         if (place != null) ...{

@@ -56,6 +56,11 @@ card. Open `http://127.0.0.1:8080/matty/app/?preview=1` for the design fixtures
 (`MATTY_PREVIEW=1` on the desktop). `?backend=webgl` skips WebGPU, which
 headless browsers need for screenshots.
 
+On Linux, install binaryen (`wasm-opt`) before a release build. Without it the
+WebAssembly is over Cloudflare's 25 MiB limit and `scripts/web serve` stops
+with "too big". Version 123 was enough when this was written (CI uses 132).
+`serve --dev` doesn't need it.
+
 Why nightly: GPUI's web platform runs work on Web Workers that share the
 app's WebAssembly memory, which needs a standard library rebuilt with
 atomics (`-Z build-std`). The page must be cross-origin isolated (the

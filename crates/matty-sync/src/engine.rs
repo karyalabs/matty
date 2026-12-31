@@ -10,7 +10,8 @@ use web_time::Instant;
 use bytes::Bytes;
 use matty_api::capabilities::CollapsedThreads;
 use matty_api::models::{
-    Channel, ChannelStats, Draft, Post, PostChange, Preference, Reaction, SidebarCategory, User,
+    Channel, ChannelMember, ChannelStats, Draft, Post, PostChange, Preference, Reaction,
+    SidebarCategory, User, UserThread,
 };
 use matty_api::ws::{ConnectionState, WsClient, WsEvent, WsSignal};
 use matty_api::{Client, Fetched, PostsQuery, ServerCapabilities, ThreadQuery, ThreadsQuery};
@@ -20,6 +21,7 @@ use matty_model::sidebar::UnreadMode;
 use matty_store::evict::{KEEP_POSTS_PER_CHANNEL, evict_to};
 use matty_store::posts::{self, Window};
 use matty_store::sidebar;
+use matty_store::unsent::{self, Read};
 use matty_store::{Store, StoreError};
 use rusqlite::Connection as Db;
 use tokio::sync::mpsc;
@@ -986,6 +988,9 @@ pub(crate) struct Engine {
     /// could otherwise reach the server in either order; each waits for the one
     /// before it instead.
     writing: HashMap<String, async_channel::Receiver<()>>,
+    /// The threads the user last marked unread. One read before that, whose
+    /// write fails after, is not kept for the next load.
+    unread_again: HashSet<String>,
     /// Uploads still sending, by the caller's id; aborting one cancels it.
     uploads: HashMap<String, Uploading>,
     /// Where images are kept between runs; without it they are fetched
@@ -1078,6 +1083,7 @@ impl Engine {
             deleting: BTreeSet::new(),
             cancelling: BTreeSet::new(),
             writing: HashMap::new(),
+            unread_again: HashSet::new(),
             uploads: HashMap::new(),
             media: None,
             touched_media: Vec::new(),
@@ -1583,14 +1589,16 @@ impl Engine {
                 Command::ReadThread { team_id, root_id } => {
                     // The server counts what came after `at`: with this
                     // computer's clock behind, the reply just read too.
-                    let at = posts::now_ms()
-                        .max(posts::thread_last_reply_at(&tx, &root_id)?.unwrap_or(0));
+                    let seen = posts::thread_last_reply_at(&tx, &root_id)?.unwrap_or(0);
+                    let at = posts::now_ms().max(seen);
                     posts::mark_thread_read(&tx, &root_id, at, 0, 0)?;
+                    self.unread_again.remove(&root_id);
                     dirty.thread_lists.insert(team_id.clone());
                     writes.push(Write::ReadThread {
                         team_id,
                         thread_id: root_id,
                         at,
+                        seen: Some(seen),
                     });
                 }
                 Command::UnreadThread { team_id, root_id } => {
@@ -1601,18 +1609,25 @@ impl Engine {
                         .map(|at| at - 1)
                     {
                         posts::mark_thread_read(&tx, &root_id, at, 1, 0)?;
+                        unsent::forget(&tx, Read::Thread, &root_id)?;
+                        self.unread_again.insert(root_id.clone());
                         dirty.thread_lists.insert(team_id.clone());
                         writes.push(Write::ReadThread {
                             team_id,
                             thread_id: root_id,
                             at,
+                            seen: None,
                         });
                     }
                 }
                 Command::ReadAllThreads { team_id } => {
+                    let seen = posts::unread_team_threads(&tx, &team_id)?;
+                    for (thread_id, _) in &seen {
+                        self.unread_again.remove(thread_id);
+                    }
                     posts::mark_team_threads_read(&tx, &team_id, posts::now_ms())?;
                     dirty.thread_lists.insert(team_id.clone());
-                    writes.push(Write::ReadAllThreads { team_id });
+                    writes.push(Write::ReadAllThreads { team_id, seen });
                 }
                 Command::FollowThread {
                     team_id,
@@ -1838,10 +1853,7 @@ impl Engine {
                             }
                         }
                     }
-                    writes.push(Write::View {
-                        channel_id,
-                        prev_channel_id,
-                    });
+                    writes.push(view_write(&tx, channel_id, prev_channel_id)?);
                 }
                 Command::MarkUnread { post_id } => {
                     let collapsed_threads = cached_crt(&tx)?;
@@ -1853,11 +1865,14 @@ impl Engine {
                             reply_unread_point(&tx, &post_id)?
                     {
                         posts::mark_thread_read(&tx, &root_id, at, unread, 0)?;
+                        unsent::forget(&tx, Read::Thread, &root_id)?;
+                        self.unread_again.insert(root_id.clone());
                         dirty.thread_lists.insert(team_id.clone());
                         writes.push(Write::ReadThread {
                             team_id,
                             thread_id: root_id,
                             at,
+                            seen: None,
                         });
                         continue;
                     }
@@ -1868,6 +1883,9 @@ impl Engine {
                         }
                         continue;
                     }
+                    if let Some(post) = posts::post(&tx, &post_id)? {
+                        unsent::forget(&tx, Read::Channel, &post.channel_id)?;
+                    }
                     writes.push(Write::Unread {
                         post_id,
                         collapsed_threads,
@@ -1877,6 +1895,7 @@ impl Engine {
                     channel_id,
                     after_ms,
                 } => {
+                    unsent::forget(&tx, Read::Channel, &channel_id)?;
                     let collapsed_threads = cached_crt(&tx)?;
                     writes.push(Write::UnreadChannel {
                         channel_id,
@@ -2059,10 +2078,7 @@ impl Engine {
                         {
                             sidebar::mark_viewed(&tx, &channel_id, me, posts::now_ms(), None)?;
                             dirty.unreads = true;
-                            writes.push(Write::View {
-                                channel_id,
-                                prev_channel_id: String::new(),
-                            });
+                            writes.push(view_write(&tx, channel_id, String::new())?);
                         }
                         dirty.all_teams = true;
                         // One opened before the account loaded and closed
@@ -2233,16 +2249,17 @@ impl Engine {
                     category_id,
                     collapsed,
                 } => {
-                    if let Some(mut category) = sidebar::category(&tx, &category_id)?
-                        && let Some(order) = sidebar::category_sort_order(&tx, &category_id)?
-                    {
-                        // Kept here at once, so that closing one and opening it
-                        // again does not wait for the server.
-                        category.collapsed = collapsed;
-                        sidebar::upsert_category(&tx, &category.team_id, &category, order)?;
+                    if let Some(category) = sidebar::category(&tx, &category_id)? {
+                        // Shown at once, so that closing one and opening it
+                        // again does not wait for the server. One the server
+                        // does not get goes with the next load.
+                        let fold = sidebar::fold_category(&tx, &category_id, collapsed)?;
                         dirty.teams.insert(category.team_id.clone());
                         if connected(self.session.as_ref()) {
-                            writes.push(category_write(self.me.as_deref(), category));
+                            writes.push(Write::Fold {
+                                team_id: category.team_id,
+                                fold,
+                            });
                         }
                     }
                 }
@@ -2825,10 +2842,10 @@ impl Engine {
                         Page::Older => window.first(),
                         _ => window.last(),
                     };
-                    let Some(post) = post else {
+                    if post.is_none() && (!older || history.anchor.is_some()) {
                         return;
-                    };
-                    Some(post.id.clone())
+                    }
+                    post.map(|post| post.id.clone())
                 }
                 Err(error) => {
                     tracing::error!(%error, "could not read a posts snapshot");
@@ -2871,12 +2888,15 @@ impl Engine {
                         posts: around,
                     }
                 }
-                (page, Some(edge)) => {
+                (page, edge) => {
                     let older = matches!(page, Page::Older);
-                    let query = if older {
-                        PostsQuery::before(edge, HISTORY_PAGE)
-                    } else {
-                        PostsQuery::after(edge, HISTORY_PAGE)
+                    let query = match edge {
+                        Some(edge) if older => PostsQuery::before(edge, HISTORY_PAGE),
+                        Some(edge) => PostsQuery::after(edge, HISTORY_PAGE),
+                        // No post here that the server knows, as under the
+                        // first message of a channel on its way: the newest
+                        // ones say whether that is its start.
+                        None => PostsQuery::latest(HISTORY_PAGE),
                     };
                     let posts = client
                         .channel_posts(&channel_id, &page_of(query))
@@ -2891,7 +2911,6 @@ impl Engine {
                         Loaded::Newer { channel_id, posts }
                     }
                 }
-                (_, None) => return,
             };
             let _ = results.send(message);
         });
@@ -3407,11 +3426,20 @@ impl Engine {
             if let Write::DeleteScheduled { id } = &write {
                 self.cancelling.remove(id);
             }
+            if let Err(error) = keep_reads(self.store.conn(), write.reads()) {
+                tracing::error!(%error, "could not keep what was read");
+            }
             dirty.failed(CommandError::Offline {
                 action: write.action(),
             });
             return;
         };
+        // What was kept of an earlier try no longer counts.
+        for (what, id, _) in write.reads() {
+            if let Err(error) = unsent::forget(self.store.conn(), what, &id) {
+                tracing::error!(%error, "could not forget a kept read");
+            }
+        }
         // What changes the same thing goes to the server one after another, in
         // the order it was asked for.
         let (before, done) = match write.changes() {
@@ -3968,7 +3996,21 @@ impl Engine {
                 }
                 sidebar::upsert_channel_members(&tx, &members)?;
                 sidebar::replace_categories(&tx, &team_id, &categories)?;
+                let reads = match &self.me {
+                    Some(me) => {
+                        unsent_channel_reads(&tx, me, &self.open_channels, &channels, &members)?
+                    }
+                    None => Vec::new(),
+                };
+                let folds = keep_folds(&tx, &categories)?;
                 tx.commit()?;
+                for read in reads {
+                    self.write(read, dirty);
+                }
+                for fold in folds {
+                    let team_id = team_id.clone();
+                    self.write(Write::Fold { team_id, fold }, dirty);
+                }
                 if let Some(session) = &mut self.session {
                     let counted: Vec<String> = members
                         .into_iter()
@@ -4552,8 +4594,16 @@ impl Engine {
             } => {
                 let tx = self.store.write()?;
                 sidebar::replace_categories(&tx, &team_id, &categories)?;
+                // What the server lacks is on its way, or waits for a load.
+                keep_folds(&tx, &categories)?;
                 tx.commit()?;
                 dirty.teams.insert(team_id);
+            }
+            Loaded::Folded { fold, categories } => {
+                sidebar::forget_fold(self.store.conn(), &fold)?;
+                if let Some(loaded) = categories {
+                    self.write_loaded(*loaded, dirty)?;
+                }
             }
             Loaded::Capabilities(capabilities) => {
                 let preferences = all_preferences(self.store.conn())?;
@@ -4848,7 +4898,15 @@ impl Engine {
                 if newest > 0 {
                     posts::advance_since(&tx, &posts::threads_since_key(&team_id), newest)?;
                 }
+                let reads = if total.is_some() {
+                    unsent_thread_reads(&tx, &team_id, &threads)?
+                } else {
+                    Vec::new()
+                };
                 tx.commit()?;
+                for read in reads {
+                    self.write(read, dirty);
+                }
                 dirty.thread_lists.insert(team_id);
             }
             Loaded::Sent {
@@ -4989,6 +5047,12 @@ impl Engine {
                 let conn = self.store.conn();
                 sidebar::set_read_state(conn, &unread.channel_id, &unread.user_id, &unread)?;
                 events::touch_channel(conn, &unread.channel_id, dirty)?;
+            }
+            Loaded::ReadUnsent(mut reads) => {
+                reads.retain(|(what, id, _)| {
+                    *what != Read::Thread || !self.unread_again.contains(id)
+                });
+                keep_reads(self.store.conn(), reads)?;
             }
             Loaded::ReactFailed {
                 reaction,
@@ -6942,6 +7006,111 @@ fn teams_of(tx: &Db, channel: &Channel) -> Result<Vec<String>, StoreError> {
         }
     }
     Ok(teams)
+}
+
+/// Puts back the folds the server may not have yet, after its categories were
+/// stored, and gives them.
+fn keep_folds(
+    conn: &Db,
+    categories: &matty_api::models::SidebarCategories,
+) -> Result<Vec<sidebar::Fold>, StoreError> {
+    let mut folds = Vec::new();
+    for category in &categories.categories {
+        folds.extend(sidebar::keep_fold(conn, &category.id)?);
+    }
+    Ok(folds)
+}
+
+/// Tells the server that the user read a channel, and the one they left.
+fn view_write(conn: &Db, channel_id: String, prev_channel_id: String) -> Result<Write, StoreError> {
+    let mut seen = Vec::new();
+    for viewed in [&channel_id, &prev_channel_id] {
+        if let Some(channel) = sidebar::channel(conn, viewed)? {
+            seen.push((viewed.clone(), channel.last_post_at));
+        }
+    }
+    Ok(Write::View {
+        channel_id,
+        prev_channel_id,
+        seen,
+    })
+}
+
+/// Keeps what was read for the next load.
+fn keep_reads(conn: &Db, reads: Vec<(Read, String, i64)>) -> Result<(), StoreError> {
+    for (what, id, seen) in reads {
+        unsent::keep(conn, what, &id, seen)?;
+    }
+    Ok(())
+}
+
+/// The writes that tell the server what was read while it could not be
+/// reached, of the channels it just sent. They stay read here, except for
+/// what came since.
+fn unsent_channel_reads(
+    conn: &Db,
+    me: &str,
+    on_screen: &BTreeSet<String>,
+    channels: &[Channel],
+    members: &[ChannelMember],
+) -> Result<Vec<Write>, StoreError> {
+    let mut writes = Vec::new();
+    for (channel_id, seen) in unsent::kept(conn, Read::Channel)? {
+        let channel = channels.iter().find(|channel| channel.id == channel_id);
+        let member = members.iter().find(|m| m.channel_id == channel_id);
+        // Of another team, or left.
+        let (Some(channel), Some(member)) = (channel, member) else {
+            continue;
+        };
+        if member.last_viewed_at >= seen.max(1) {
+            // Read on another device since, as far or further.
+            unsent::forget(conn, Read::Channel, &channel_id)?;
+        } else if channel.last_post_at <= seen {
+            sidebar::mark_viewed(conn, &channel_id, me, seen, None)?;
+            writes.push(view_write(conn, channel_id, String::new())?);
+        } else if !on_screen.contains(&channel_id) {
+            // One on screen is read as it catches up, or waits.
+            writes.push(Write::ReadUpTo {
+                channel_id,
+                seen,
+                collapsed_threads: cached_crt(conn)?,
+            });
+        }
+    }
+    Ok(writes)
+}
+
+/// The writes that tell the server which of a team's threads were read while
+/// it could not be reached. `changed` are the threads it just sent.
+fn unsent_thread_reads(
+    conn: &Db,
+    team_id: &str,
+    changed: &[UserThread],
+) -> Result<Vec<Write>, StoreError> {
+    let mut writes = Vec::new();
+    for (thread_id, seen) in unsent::kept(conn, Read::Thread)? {
+        // A direct message's threads are in every team's list.
+        match posts::thread_team(conn, &thread_id)?.as_deref() {
+            Some(team) if team == team_id || team.is_empty() => {}
+            _ => continue,
+        }
+        unsent::forget(conn, Read::Thread, &thread_id)?;
+        let thread = changed.iter().find(|thread| thread.id == thread_id);
+        // Read on another device since, as far or further.
+        if thread.is_some_and(|thread| thread.last_viewed_at >= seen.max(1)) {
+            continue;
+        }
+        if thread.is_some_and(|thread| thread.last_reply_at <= seen) {
+            posts::mark_thread_read(conn, &thread_id, seen, 0, 0)?;
+        }
+        writes.push(Write::ReadThread {
+            team_id: team_id.to_owned(),
+            thread_id,
+            at: seen,
+            seen: Some(seen),
+        });
+    }
+    Ok(writes)
 }
 
 /// Saves `category` back to the server as the user's (`me`).
