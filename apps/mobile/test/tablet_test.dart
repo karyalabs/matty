@@ -73,6 +73,8 @@ void main() {
     expect(find.byType(EditChannelScreen), findsNothing);
     await fails(tester);
     expect(find.byType(Conversation).hitTestable(), findsOneWidget);
+    // All of it fits now, down to the box to write in.
+    expect(find.byTooltip('Newest messages').hitTestable(), findsNothing);
     await tester.binding.handlePopRoute();
     await tester.pumpAndSettle();
     expect(find.byType(Conversation), findsNothing);
