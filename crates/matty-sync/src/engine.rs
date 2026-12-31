@@ -4113,7 +4113,7 @@ impl Engine {
             }
             Loaded::UsersFailed(ids) => self.asked_users.retain(|id| !ids.contains(id)),
             Loaded::Drafts {
-                teams,
+                team_id,
                 mut drafts,
                 all,
             } => {
@@ -4128,15 +4128,15 @@ impl Engine {
                 let mut taken = Vec::new();
                 // Turned off since the load asked, they stay here.
                 let tell = if drafts_wanted(&tx)? {
-                    unsent_drafts(&tx, me, &teams, &mut drafts, &mut taken, !all, going)?
+                    unsent_drafts(&tx, me, &team_id, &mut drafts, &mut taken, !all, going)?
                 } else {
                     Vec::new()
                 };
                 if all {
-                    let told = std::mem::take(&mut self.drafts_told);
                     drafts.retain(|draft| {
                         let key = (draft.channel_id.clone(), draft.root_id.clone());
-                        told.get(&key).is_none_or(|told| told.is_older_than(draft))
+                        let told = self.drafts_told.get(&key);
+                        told.is_none_or(|told| told.is_older_than(draft))
                     });
                     taken.append(&mut drafts);
                 }
@@ -7166,12 +7166,12 @@ fn drafts_wanted(conn: &Db) -> Result<bool, StoreError> {
 }
 
 /// The writes that tell the server about drafts changed or cleared here while
-/// it could not be reached. `drafts` is what it has in `teams`: those older
+/// it could not be reached. `drafts` is what it has in a team: those older
 /// than the change here leave it, and those newer move to `taken`.
 fn unsent_drafts(
     conn: &Db,
     me: &str,
-    teams: &[String],
+    team_id: &str,
     drafts: &mut Vec<Draft>,
     taken: &mut Vec<Draft>,
     left_is_known: bool,
@@ -7182,10 +7182,7 @@ fn unsent_drafts(
         let here = |draft: &mut Draft| {
             draft.channel_id == kept.channel_id && draft.root_id == kept.root_id
         };
-        // A direct message's is in every team's list.
-        let theirs = drafts
-            .extract_if(.., here)
-            .max_by_key(|draft| draft.update_at);
+        let theirs = drafts.extract_if(.., here).next();
         if going(&kept.channel_id, &kept.root_id) {
             continue;
         }
@@ -7200,8 +7197,7 @@ fn unsent_drafts(
             continue;
         }
         let answered = match sidebar::channel(conn, &channel_id)? {
-            Some(channel) if channel.team_id.is_empty() => !teams.is_empty(),
-            Some(channel) => teams.contains(&channel.team_id),
+            Some(channel) => channel.team_id.is_empty() || channel.team_id == team_id,
             None if left_is_known => {
                 // Not in the channel any more.
                 unsent::forget_draft(conn, &channel_id, &root_id)?;

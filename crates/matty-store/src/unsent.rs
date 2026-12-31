@@ -54,8 +54,8 @@ pub fn kept(conn: &Connection, what: Read) -> Result<Vec<(String, i64)>> {
 /// colon between them. The value is the rest of [`KeptDraft`], with spaces.
 const DRAFT: &str = "unsent_draft:";
 
-/// How many of the latest saves [`KeptDraft::sent`] knows.
-const SENT: usize = 16;
+/// How many saves [`KeptDraft::sent`] knows at most.
+const SENT: usize = 32;
 
 /// A change to a draft that the server does not have yet.
 #[derive(Clone, Debug, Default, PartialEq, Eq)]
@@ -86,8 +86,11 @@ impl KeptDraft {
         });
         kept.at = draft.update_at;
         kept.sent.push(content(draft));
-        let old = kept.sent.len().saturating_sub(SENT);
-        kept.sent.drain(..old);
+        // The server has one of the oldest if it was slow, or else one of the
+        // latest: those in between go.
+        if kept.sent.len() > SENT {
+            kept.sent.remove(SENT / 2);
+        }
         kept
     }
 
@@ -97,6 +100,11 @@ impl KeptDraft {
         theirs.update_at > self.at
             && theirs.update_at != self.base
             && !self.sent.contains(&content(theirs))
+    }
+
+    /// Whether the server's copy says what the draft says here.
+    pub fn is(&self, theirs: &Draft) -> bool {
+        self.sent.last() == Some(&content(theirs))
     }
 
     /// The server saved what was sent before this, at `saved_at` by its clock.
@@ -196,7 +204,21 @@ mod tests {
         assert!(!second.is_older_than(&draft("hel", 95)));
         assert!(!second.is_older_than(&draft("theirs", 6)));
         assert!(second.is_older_than(&draft("theirs", 95)));
-        assert!(!second.based_on(95).is_older_than(&draft("theirs", 95)));
+        assert!(
+            !second
+                .clone()
+                .based_on(95)
+                .is_older_than(&draft("theirs", 95))
+        );
+        assert!(second.is(&draft("", 95)) && !second.is(&draft("hel", 95)));
+        // However much is typed on, a slow first save is still known.
+        let mut last = second;
+        for n in 0..100 {
+            last = KeptDraft::new(&draft(&n.to_string(), 8), Some(last), None);
+        }
+        assert!(!last.is_older_than(&draft("hel", 95)));
+        assert!(!last.is_older_than(&draft("99", 95)));
+        assert_eq!(last.sent.len(), SENT);
         forget_draft(conn, "c1", "")?;
         assert_eq!(kept_draft(conn, "c1", "")?, None);
         assert_eq!(kept(conn, Read::Channel)?, []);

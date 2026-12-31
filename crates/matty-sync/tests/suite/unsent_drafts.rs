@@ -300,29 +300,47 @@ async fn after_a_slow_save(answered: bool, then: &str, relaunch: bool) -> String
     stored(&path).unwrap_or_default()
 }
 
-/// The draft's message is sent while the drafts load, one team slow to
-/// answer: the list from before that does not bring it back.
+/// The draft's message is sent while the drafts load: the list from before
+/// that does not bring it back.
 #[tokio::test(flavor = "multi_thread")]
 async fn a_draft_cleared_during_the_load_does_not_come_back() {
     let dir = tempfile::tempdir().unwrap();
     let path = cache(dir.path());
-    let server = server(on_server("old", 1000)).await;
-    on(&server, "GET", "users/me/teams")
-        .instead(json!([
-            {"id": "t1", "name": "one", "display_name": "One", "type": "O"},
-            {"id": "t2", "name": "two", "display_name": "Two", "type": "O"}
-        ]))
-        .await;
-    on(&server, "GET", format!("users/{ME}/teams/t2/drafts"))
-        .answer(ok(json!([])).set_delay(Duration::from_millis(600)))
+    let server = server(json!([])).await;
+    on(&server, "GET", format!("users/{ME}/teams/t1/drafts"))
+        .instead(ok(on_server("old", 1000)).set_delay(Duration::from_millis(600)))
         .await;
     let (sync, changes) = spawned_over(Store::open(&path).unwrap(), &server);
     assert!(until(async || times_asked(&server, "teams/t1/drafts").await == 1).await);
-    tokio::time::sleep(Duration::from_millis(100)).await;
     sync.send(save(""));
     assert!(until(async || !sent(&server, "DELETE", &delete()).await.is_empty()).await);
     loaded(&changes).await;
     assert_eq!(stored(&path), None);
+}
+
+/// The answer to a save was lost, and then its message was sent from the
+/// phone: nothing was typed here since, so the draft goes here too.
+#[tokio::test(flavor = "multi_thread")]
+async fn a_draft_sent_elsewhere_goes_though_its_save_was_not_answered() {
+    let dir = tempfile::tempdir().unwrap();
+    let path = cache(dir.path());
+    let server = server(json!([])).await;
+    on(&server, "POST", "drafts")
+        .instead(ResponseTemplate::new(502))
+        .await;
+    let (sync, changes) = spawned_over(Store::open(&path).unwrap(), &server);
+    loaded(&changes).await;
+    sync.send(save("new"));
+    assert!(until(async || !saved(&server).await.is_empty()).await);
+    let theirs = Draft {
+        channel_id: "c1".into(),
+        message: "new".into(),
+        update_at: LATER,
+        ..Draft::default()
+    };
+    sync.send(Command::Event(Box::new(WsEvent::DraftDeleted(theirs))));
+    assert!(until(async || stored(&path).is_none()).await);
+    assert_eq!(kept(&path), 0);
 }
 
 /// A catch-up while a save is on its way leaves that one to its answer.

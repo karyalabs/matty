@@ -457,9 +457,12 @@ pub(crate) fn apply(
             });
         }
         WsEvent::DraftDeleted(draft) => {
-            if unsent::kept_draft(conn, &draft.channel_id, &draft.root_id)?.is_some() {
-                // What was typed here since is not lost with it.
-                return Ok(());
+            if let Some(kept) = unsent::kept_draft(conn, &draft.channel_id, &draft.root_id)? {
+                if !kept.is(&draft) {
+                    // What was typed here since is not lost with it.
+                    return Ok(());
+                }
+                unsent::forget_draft(conn, &draft.channel_id, &draft.root_id)?;
             }
             posts::delete_draft(conn, &draft.channel_id, &draft.root_id)?;
             dirty.direct.push(ChangeSet::Draft {
