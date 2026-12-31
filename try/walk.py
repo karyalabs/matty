@@ -18,6 +18,23 @@ if L: # to practise the walk under Xvfb
 else:
     import pyautogui as g
     g.FAILSAFE=False; g.PAUSE=.05
+if sys.platform=="darwin": # pyautogui leaves modifiers down on a Mac: say them on each key
+    import Quartz as Q
+    KC=dict(zip("asdfhgzxcv",range(10))); KC.update(zip("bqweryt",range(11,18))); KC.update({"k":40,"n":45,"m":46,"l":37,"o":31,"u":32,"i":34,"p":35,"j":38,",":43,"/":44,".":47,"enter":36,"tab":48,"escape":53,"down":125,"up":126})
+    FL={"command":Q.kCGEventFlagMaskCommand,"option":Q.kCGEventFlagMaskAlternate,"shift":Q.kCGEventFlagMaskShift}
+    def tap(code,flags=0,text=None):
+        for d in (True,False):
+            e=Q.CGEventCreateKeyboardEvent(None,code,d); Q.CGEventSetFlags(e,flags)
+            if text: Q.CGEventKeyboardSetUnicodeString(e,len(text),text)
+            Q.CGEventPost(Q.kCGHIDEventTap,e); time.sleep(.02)
+    def hotkey(*k,interval=0):
+        f=0
+        for m in k[:-1]: f|=FL[m]
+        tap(KC[k[-1]],f)
+    def press(k,**_): tap(KC[k])
+    def write(s,interval=0):
+        for c in s: tap(KC.get(c.lower(),49),0,c)
+    g.hotkey,g.press,g.write=hotkey,press,write
 OUT=pathlib.Path("shots").resolve(); B="http://127.0.0.1:8065/api/v4/"; SERVER="http://localhost:8065"
 def api(m,p,b=None,t=None,raw=False):
     r=u.urlopen(u.Request(B+p,method=m,data=None if b is None else json.dumps(b).encode(),headers={"Authorization":"Bearer "+t} if t else {}))
@@ -48,6 +65,7 @@ else: cfg=pathlib.Path(os.environ["APPDATA"])/"Matty" if W else pathlib.Path.hom
 def start(exe,env={}):
     global proc
     log=open(OUT/f"{label}.log","a"); proc=subprocess.Popen([str(exe)],env={**os.environ,**env},stdout=log,stderr=log,stdin=subprocess.DEVNULL); time.sleep(10)
+    if sys.platform=="darwin": print("front",subprocess.run(["osascript","-e",f'tell application "System Events" to set frontmost of (first process whose unix id is {proc.pid}) to true'],capture_output=True,text=True).stderr); time.sleep(1)
 def quit():
     key(MOD,"q"); 
     try: proc.wait(8)
