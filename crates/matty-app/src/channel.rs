@@ -57,6 +57,7 @@ use crate::style::{
 };
 use crate::surface::{PostEvent, PostHost, Surface, choices, sends};
 use crate::t;
+use crate::ui::theme::locale::DirectionalStyled as _;
 use crate::ui::{
     avatar::{Avatar, AvatarSize},
     badge::Badge,
@@ -285,6 +286,7 @@ pub fn edited_hint(
         }
     };
     h_flex()
+        .mirror_row(theme.direction)
         .h(line)
         .child(marker)
         .children(undo.map(|post| undo_edit_button((id, "undo"), post, theme)))
@@ -304,7 +306,7 @@ pub fn undo_edit_button(
     style::tipped(
         tip,
         div()
-            .ml(theme.space(1.5))
+            .margin_start(theme.direction, theme.space(1.5))
             // A press here starts no text selection in the message.
             .on_mouse_down(gpui_kit::MouseButton::Left, |_, _, cx| {
                 cx.stop_propagation()
@@ -5554,6 +5556,7 @@ impl ChannelView {
             .child(
                 div()
                     .flex()
+                    .mirror_row(theme.direction)
                     .flex_wrap()
                     .gap(theme.space(2.))
                     .pt(theme.space(1.))
@@ -7764,6 +7767,7 @@ impl ChannelView {
                 .on_click(sends(ChannelEvent::OpenInfo, cx))
         });
         h_flex()
+            .mirror_row(theme.direction)
             .flex_shrink_0()
             .min_h(scaled(&theme, metrics::HEADER_HEIGHT))
             .px(scaled(&theme, metrics::GUTTER) - theme.space(2.))
@@ -7775,6 +7779,7 @@ impl ChannelView {
             .child(
                 crate::chrome::exclude_from_drag(div())
                     .flex()
+                    .mirror_row(theme.direction)
                     .items_center()
                     // Wrap the actions as a group before they crowd out the title.
                     .flex_basis(scaled(
@@ -7879,6 +7884,7 @@ impl ChannelView {
             .child(
                 crate::chrome::exclude_from_drag(div())
                     .flex()
+                    .mirror_row(theme.direction)
                     .items_center()
                     .flex_none()
                     .gap(theme.space(1.))
@@ -7946,8 +7952,8 @@ impl ChannelView {
         .passive()
         .trigger(
             one_line(header_line(channel_id, &text, &theme, cx))
-                .pl(theme.space(2.))
-                .border_l(style::hairline())
+                .padding_start(theme.direction, theme.space(2.))
+                .rule_start(&theme)
                 .border_color(theme.colors.border)
                 .text(style::UI, muted, &theme),
         )
@@ -8323,6 +8329,7 @@ impl ChannelView {
                     .flex_shrink_0()
                     .w(scaled(&theme, metrics::ROW_SLOT))
                     .flex()
+                    .mirror_row(theme.direction)
                     .justify_center()
                     .child(muted_icon(LucideIcon::Bot, metrics::ICON_SMALL, &theme)),
             )
@@ -8370,6 +8377,7 @@ impl ChannelView {
             .child(
                 div()
                     .flex()
+                    .mirror_row(theme.direction)
                     .items_start()
                     .gap(theme.space(2.))
                     .text_size(theme.text(13.))
@@ -8640,6 +8648,7 @@ impl ChannelView {
                     .h(theme.text(style::UI_STRONG.line))
                     .overflow_hidden()
                     .flex()
+                    .mirror_row(theme.direction)
                     .flex_wrap()
                     .child(div().w(px(0.)).h_full())
                     .child(
@@ -9026,6 +9035,7 @@ impl ChannelView {
                     .header(self.burn_tag(cx));
                 div()
                     .flex()
+                    .mirror_row(theme.direction)
                     .gap(theme.space(1.5))
                     .when_some(tag, |row, tag| {
                         row.child(
@@ -9082,6 +9092,7 @@ impl ChannelView {
             let avatar = scaled(&theme, metrics::AVATAR);
             div()
                 .flex()
+                .mirror_row(theme.direction)
                 .gap(theme.space(3.))
                 .px(gutter)
                 .py(theme.space(2.))
@@ -9685,6 +9696,7 @@ impl ChannelView {
     ) -> impl IntoElement + use<> {
         div().child(
             h_flex()
+                .mirror_row(theme.direction)
                 .id("channel.floating-day")
                 // The message under it neither hovers nor opens.
                 .occlude()
@@ -9929,8 +9941,8 @@ fn person_details(person: &crate::profile::UserProfile, cx: &App) -> Option<gpui
             .min_w_0()
             .flex_shrink(style::YIELD_FIRST)
             .overflow_hidden()
-            .pl(theme.space(2.))
-            .border_l(style::hairline())
+            .padding_start(theme.direction, theme.space(2.))
+            .rule_start(&theme)
             .border_color(theme.colors.border)
             .text(style::UI, muted, &theme)
             .children(person.status.as_ref().map(|status| {
@@ -10155,7 +10167,7 @@ pub(crate) fn composer_footer(
     cx: &App,
 ) -> gpui_kit::Div {
     let theme = UiTheme::read(cx);
-    typing_line(names, cx).child(row(theme, 2.).ml_auto().flex_none().children(trailing))
+    typing_line(names, cx).child(row(theme, 2.).at_end(theme).flex_none().children(trailing))
 }
 
 /// The notices about the channel above a composer (scheduled messages,
@@ -10168,6 +10180,7 @@ fn status_header(
 ) -> gpui_kit::Div {
     let theme = UiTheme::read(cx);
     h_flex()
+        .mirror_row(theme.direction)
         .flex_wrap()
         .gap_x(theme.space(4.))
         .min_w_0()

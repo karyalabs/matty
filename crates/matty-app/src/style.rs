@@ -28,6 +28,7 @@ use crate::ui::empty::{
     Empty, EmptyDescription, EmptyHeader, EmptyMedia, EmptyMediaVariant, EmptyTitle,
 };
 use crate::ui::menu::{Menu, MenuState};
+use crate::ui::theme::locale::{Direction, DirectionalStyled as _};
 use crate::ui::theme::{ThemeMode, UiTheme};
 use crate::ui::tooltip::{AnchoredTooltip as _, text_tooltip};
 
@@ -468,6 +469,35 @@ pub trait TypeStyleExt: Styled + Sized {
         self.flex_1().min_h_0()
     }
 
+    /// A hairline on the side reading starts from: left, or right in
+    /// right-to-left layouts.
+    fn rule_start(mut self, theme: &UiTheme) -> Self {
+        let borders = &mut self.style().border_widths;
+        match theme.direction {
+            Direction::Ltr => borders.left = Some(hairline().into()),
+            Direction::Rtl => borders.right = Some(hairline().into()),
+        }
+        self
+    }
+
+    /// The same on the side reading goes to.
+    fn rule_end(mut self, theme: &UiTheme) -> Self {
+        let borders = &mut self.style().border_widths;
+        match theme.direction {
+            Direction::Ltr => borders.right = Some(hairline().into()),
+            Direction::Rtl => borders.left = Some(hairline().into()),
+        }
+        self
+    }
+
+    /// Pushes itself to where its row ends.
+    fn at_end(self, theme: &UiTheme) -> Self {
+        match theme.direction {
+            Direction::Ltr => self.ml_auto(),
+            Direction::Rtl => self.mr_auto(),
+        }
+    }
+
     /// Puts its children in the middle, both ways.
     fn centered(self) -> Self {
         self.flex().items_center().justify_center()
@@ -500,7 +530,11 @@ impl<T: Styled> TypeStyleExt for T {}
 /// Children side by side, centered on the row, `gap` spacing units apart.
 #[track_caller]
 pub fn row(theme: &UiTheme, gap: f32) -> Div {
-    div().flex().items_center().gap(theme.space(gap))
+    div()
+        .flex()
+        .mirror_row(theme.direction)
+        .items_center()
+        .gap(theme.space(gap))
 }
 
 /// Children one under the other, `gap` spacing units apart.
@@ -514,6 +548,7 @@ pub fn col(theme: &UiTheme, gap: f32) -> Div {
 pub fn actions_row(theme: &UiTheme) -> Div {
     div()
         .flex()
+        .mirror_row(theme.direction)
         .justify_end()
         .gap(theme.space(2.))
         .pt(theme.space(2.))
@@ -848,6 +883,7 @@ pub(crate) fn more_options_trigger(
         .w_full()
         .min_h(scaled(theme, 40.))
         .flex()
+        .mirror_row(theme.direction)
         .items_center()
         .justify_start()
         .gap(theme.space(2.))
@@ -1044,7 +1080,7 @@ fn badged(
             let offset = crate::ui::avatar::status_offset(outer);
             div()
                 .absolute()
-                .right(offset)
+                .inset_end(theme.direction, offset)
                 .bottom(offset)
                 .size(outer)
                 .centered()

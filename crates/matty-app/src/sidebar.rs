@@ -23,6 +23,7 @@ use crate::style::{
     self, Palette, TypeStyleExt as _, glyph, id, metrics, outline_sm, primary_sm, scaled,
 };
 use crate::t;
+use crate::ui::theme::locale::DirectionalStyled as _;
 use crate::ui::{
     avatar::{Avatar, AvatarSize},
     badge::{Badge, BadgeVariant},
@@ -2169,12 +2170,14 @@ impl SidebarView {
         v_flex()
             .child(
                 h_flex()
+                    .mirror_row(theme.direction)
                     .h(scaled(&theme, SIDEBAR_HEADER))
                     .px(theme.space(2.))
                     .child(
                         crate::chrome::exclude_from_drag(div())
                             .fill_w()
                             .flex()
+                            .mirror_row(theme.direction)
                             .child(server),
                     )
                     .child(style::tipped(t!("sidebar-new-label"), compose)),
@@ -2212,10 +2215,11 @@ impl SidebarView {
             })
             .fill_w()
             .h(height)
-            .pl(theme.space(2.))
-            .pr(theme.space(1.))
+            .padding_start(theme.direction, theme.space(2.))
+            .padding_end(theme.direction, theme.space(1.))
             .gap(theme.space(1.5))
             .rounded(scaled(&theme, 7.))
+            .mirror_row(theme.direction)
             .justify_start()
             .bg(palette.sidebar_field)
             .text_color(quiet)
@@ -2230,7 +2234,7 @@ impl SidebarView {
                 div()
                     .fill_w()
                     .truncate()
-                    .text_left()
+                    .text_start(theme.direction)
                     .child(t!("sidebar-jump")),
             )
             .when(show_shortcut && !gpui_kit::is_mobile(), |button| {
@@ -2290,7 +2294,7 @@ impl SidebarView {
                     div()
                         .absolute()
                         .top(scaled(&theme, 4.))
-                        .right(scaled(&theme, 4.))
+                        .inset_end(theme.direction, scaled(&theme, 4.))
                         .size(scaled(&theme, 6.))
                         .rounded_full()
                         .bg(theme.colors.sidebar_foreground)
@@ -2324,11 +2328,12 @@ impl SidebarView {
         crate::ui::title_bar::window_drag_area(
             "sidebar.drawer-top.drag",
             h_flex()
+                .mirror_row(theme.direction)
                 .id("sidebar.drawer-top")
                 .h(scaled(&theme, metrics::HEADER_HEIGHT))
                 .w_full()
                 .justify_end()
-                .pr(theme.space(2.))
+                .padding_end(theme.direction, theme.space(2.))
                 .border_b(style::hairline())
                 .border_color(theme.colors.sidebar_border)
                 .child(
@@ -2357,11 +2362,17 @@ impl SidebarView {
         style::row(&theme, 0.5)
             .h(scaled(&theme, 48.))
             .w_full()
-            .pl(theme.space(2.))
-            .pr(theme.space(2.))
+            .padding_start(theme.direction, theme.space(2.))
+            .padding_end(theme.direction, theme.space(2.))
             .border_t_1()
             .border_color(theme.colors.sidebar_border)
-            .child(div().fill_w().flex().children(self.account.clone()))
+            .child(
+                div()
+                    .fill_w()
+                    .flex()
+                    .mirror_row(theme.direction)
+                    .children(self.account.clone()),
+            )
             .child(style::tipped(
                 crate::actions::tooltip_text(&t!("sidebar-settings"), "Settings"),
                 settings,
@@ -2560,6 +2571,7 @@ impl SidebarView {
             let initial = post.author.to_string();
             div()
                 .flex()
+                .mirror_row(theme.direction)
                 .gap(theme.space(2.))
                 .child({
                     let face = Avatar::new(element_id("sidebar.peek.avatar", &post.id))
@@ -2579,6 +2591,7 @@ impl SidebarView {
                         .child(
                             div()
                                 .flex()
+                                .mirror_row(theme.direction)
                                 .items_baseline()
                                 .gap(theme.space(1.5))
                                 .child(
@@ -2614,6 +2627,7 @@ impl SidebarView {
         let (read, open) = (row.id.clone(), row.id.clone());
         let footer = div()
             .flex()
+            .mirror_row(theme.direction)
             .justify_end()
             .gap(theme.space(2.))
             .child(
@@ -2634,7 +2648,7 @@ impl SidebarView {
         crate::ui::preview_card::preview_card_popup(element_id("sidebar.peek.card", &row.id), cx)
             .w(scaled(&theme, 300.))
             // The popover keeps 4px from the row; the card wants 10.
-            .ml(px(6.))
+            .margin_start(theme.direction, px(6.))
             .flex()
             .flex_col()
             .gap(theme.space(3.))
@@ -2684,6 +2698,7 @@ impl SidebarView {
     fn filter_chip(&self, cx: &mut Context<Self>) -> impl IntoElement + use<> {
         let theme = UiTheme::read(cx).clone();
         h_flex()
+            .mirror_row(theme.direction)
             .h(scaled(&theme, 24.))
             .mb(theme.space(2.))
             .px(theme.space(1.))
@@ -2996,7 +3011,7 @@ impl SidebarView {
                     .text_size(theme.text(11.))
                     .line_height(theme.text(11.))
                     .text_color(theme.colors.sidebar_foreground)
-                    .mr(theme.space(1.))
+                    .margin_end(theme.direction, theme.space(1.))
                     .child(unread_count_label(row.unread_count))
                     .into_any_element()
             } else {
@@ -3004,7 +3019,7 @@ impl SidebarView {
                     .size(theme.space(1.5))
                     .rounded_full()
                     .bg(theme.colors.sidebar_foreground)
-                    .mr(theme.space(1.))
+                    .margin_end(theme.direction, theme.space(1.))
                     .into_any_element()
             });
         }
@@ -3087,11 +3102,12 @@ impl SidebarView {
                 // Opaque, in the row's fill under the pointer, so a long name
                 // stops short of the button instead of showing through it.
                 h_flex()
+                    .mirror_row(theme.direction)
                     .absolute()
-                    .right(theme.space(1.))
+                    .inset_end(theme.direction, theme.space(1.))
                     .top(px(1.))
                     .bottom(px(1.))
-                    .pl(theme.space(1.))
+                    .padding_start(theme.direction, theme.space(1.))
                     .rounded(theme.radius.md)
                     .bg(if selected {
                         palette.sidebar_selected
@@ -3248,6 +3264,7 @@ impl SidebarView {
             .px(theme.space(2.))
             .py(px(0.))
             .flex()
+            .mirror_row(theme.direction)
             .items_center()
             .justify_start()
             .gap(theme.space(1.))
@@ -3388,7 +3405,7 @@ impl SidebarView {
                 )
                 .focus_within(&focus)
                 .absolute()
-                .right(theme.space(1.))
+                .inset_end(theme.direction, theme.space(1.))
                 .top_0()
                 .bottom_0()
                 .gap(px(2.))
@@ -3677,6 +3694,7 @@ impl Render for SidebarView {
             crate::ui::title_bar::window_drag_area(
                 "sidebar.navigation.drag",
                 h_flex()
+                    .mirror_row(theme.direction)
                     .id("sidebar.navigation")
                     .h(scaled(&theme, metrics::HEADER_HEIGHT))
                     .w_full()
@@ -3718,6 +3736,7 @@ impl Render for SidebarView {
                         .pb(theme.space(3.))
                         .child(
                             h_flex()
+                                .mirror_row(theme.direction)
                                 .h(theme.space(6.))
                                 .px(theme.space(2.))
                                 .text(SECTION, theme.colors.sidebar_muted_foreground(), &theme)

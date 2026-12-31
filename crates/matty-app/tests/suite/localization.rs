@@ -84,3 +84,22 @@ fn no_label_skips_translation(english: &mut TestAppContext, pseudo: &mut TestApp
         .collect();
     assert!(skipped.is_empty(), "never translated: {skipped:#?}");
 }
+
+/// From right to left (`ar-XB`), Matty's own rows start at the right, as
+/// gpuicn's components do: the formatting bar and the window's own buttons.
+#[gpui_kit::test]
+fn right_to_left_starts_rows_at_the_right(cx: &mut TestAppContext) {
+    common::init(cx, "1");
+    cx.update(|cx| test_support::set_locale("ar-XB", cx));
+    let (_, mut cx) = common::open_active(cx);
+    cx.simulate_resize(size(px(1400.), px(800.)));
+    cx.settle();
+    let mut at = |english: &str| {
+        let label = matty_app::i18n::pseudo(english);
+        cx.bounds(&label)
+    };
+    let (bold, italic, send) = (at("Bold"), at("Italic"), at("Send"));
+    assert!(send.right() < italic.left() && italic.right() < bold.left());
+    let (toggle, back) = (at("Toggle sidebar"), at("Back"));
+    assert!(back.right() < toggle.left(), "{back:?} before {toggle:?}");
+}

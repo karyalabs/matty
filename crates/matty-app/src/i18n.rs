@@ -340,10 +340,7 @@ fn component_args(text: &UiText) -> Vec<(&'static str, FluentValue<'static>)> {
             ("name", word(label)),
             ("position", (*position).into()),
             ("count", (*count).into()),
-            (
-                "group",
-                group.as_ref().map_or("none".into(), |group| word(group)),
-            ),
+            ("group", group.as_ref().map_or("none".into(), word)),
         ],
         _ => Vec::new(),
     }

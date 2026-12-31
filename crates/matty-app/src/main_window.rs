@@ -96,6 +96,7 @@ use crate::timed_mute::{MuteExpiries, MuteFor};
 use crate::ui::checkbox::Checkbox;
 use crate::ui::field::Field;
 use crate::ui::menu::MenuState;
+use crate::ui::theme::locale::DirectionalStyled as _;
 use crate::ui::toast::NoticeDismissal;
 use crate::ui::{
     button::{Button, ButtonSize, ButtonVariant},
@@ -6840,7 +6841,7 @@ impl MainWindow {
         let edge = div()
             .id("main.sidebar.edge")
             .absolute()
-            .left_0()
+            .inset_start(theme.direction, px(0.))
             .top(top)
             .bottom_0()
             .w(px(14.))
@@ -6853,11 +6854,11 @@ impl MainWindow {
                 .absolute()
                 .top(top)
                 .bottom_0()
-                .left(-width * (1. - shown))
+                .inset_start(theme.direction, -width * (1. - shown))
                 .w(width)
                 .occlude()
                 .shadow_lg()
-                .border_r(style::hairline())
+                .rule_end(&theme)
                 .border_color(theme.colors.sidebar_border)
                 .on_hover(cx.listener(|this, hovered: &bool, _, cx| {
                     this.peek_hover(PeekPart::Panel, *hovered, cx)
@@ -7271,8 +7272,11 @@ impl MainWindow {
                 .id("sharing-banner")
                 .flex_shrink_0()
                 .h(theme.space(8.))
-                .pr(scaled(&theme, metrics::GUTTER))
-                .pl(std::mem::take(inset).max(scaled(&theme, metrics::GUTTER)))
+                .padding_end(theme.direction, scaled(&theme, metrics::GUTTER))
+                .padding_start(
+                    theme.direction,
+                    std::mem::take(inset).max(scaled(&theme, metrics::GUTTER)),
+                )
                 .centered()
                 .gap(theme.space(2.))
                 .bg(theme.colors.muted)
@@ -7353,8 +7357,11 @@ impl MainWindow {
                 .id("announcement")
                 .flex_shrink_0()
                 .min_h(theme.space(8.))
-                .pr(scaled(&theme, metrics::GUTTER))
-                .pl(std::mem::take(inset).max(scaled(&theme, metrics::GUTTER)))
+                .padding_end(theme.direction, scaled(&theme, metrics::GUTTER))
+                .padding_start(
+                    theme.direction,
+                    std::mem::take(inset).max(scaled(&theme, metrics::GUTTER)),
+                )
                 .bg(background)
                 .text_color(foreground)
                 .type_style(style::UI, &theme)
@@ -7443,8 +7450,11 @@ impl MainWindow {
         let row = div()
             .flex_shrink_0()
             .h(theme.space(8.))
-            .pr(scaled(&theme, metrics::GUTTER))
-            .pl((*inset).max(scaled(&theme, metrics::GUTTER)))
+            .padding_end(theme.direction, scaled(&theme, metrics::GUTTER))
+            .padding_start(
+                theme.direction,
+                (*inset).max(scaled(&theme, metrics::GUTTER)),
+            )
             .centered()
             .gap(theme.space(2.))
             .bg(if offline {
@@ -7455,7 +7465,13 @@ impl MainWindow {
             .border_b(style::hairline())
             .border_color(theme.colors.border)
             .text(style::UI, foreground, &theme)
-            .child(div().flex_shrink_0().flex().child(icon))
+            .child(
+                div()
+                    .flex_shrink_0()
+                    .flex()
+                    .mirror_row(theme.direction)
+                    .child(icon),
+            )
             // In a narrow window the words give way, so the button after
             // them stays on screen.
             .children(text.map(one_line))
@@ -10466,6 +10482,7 @@ impl Render for MainWindow {
             .text_color(theme.colors.foreground)
             .font_family(theme.fonts.body.clone())
             .type_style(style::UI, &theme)
+            .text_start(theme.direction)
             .color_emoji()
             // On a phone the content stays clear of the status bar, the
             // notch, the home indicator and the keyboard.

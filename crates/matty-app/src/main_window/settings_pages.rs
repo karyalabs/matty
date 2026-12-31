@@ -44,6 +44,7 @@ use crate::style::{
     metrics, muted_icon, outline_sm, scaled, share,
 };
 use crate::t;
+use crate::ui::theme::locale::DirectionalStyled as _;
 use crate::ui::{
     button::{Button, ButtonSize, ButtonVariant, style_button},
     collapsible::collapsible,
@@ -665,6 +666,7 @@ fn group_label(label: SharedString, tag: &GroupTag, theme: &UiTheme) -> Div {
         GroupTag::Note(note) => Some(div().child(note.clone())),
     };
     h_flex()
+        .mirror_row(theme.direction)
         .justify_between()
         .gap(theme.space(3.))
         .child(

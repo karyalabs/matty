@@ -15,6 +15,7 @@ use gpui_kit::{
 
 use crate::actions::{self, HistoryBack, HistoryForward, ToggleSidebar};
 use crate::style::{self, TypeStyleExt as _, ghost_icon, id, link_sm, metrics, muted_icon, scaled};
+use crate::ui::theme::locale::DirectionalStyled as _;
 use crate::ui::{
     button::{Button, ButtonSize, ButtonVariant},
     theme::UiTheme,
@@ -94,6 +95,7 @@ pub(crate) fn navigation(chrome: PaneChrome, cx: &App) -> Div {
     // themselves must occlude the caption hitbox.
     let history = exclude_from_drag(div())
         .flex()
+        .mirror_row(theme.direction)
         .items_center()
         .gap(px(2.))
         .child(nav_button(
@@ -120,11 +122,15 @@ pub(crate) fn navigation(chrome: PaneChrome, cx: &App) -> Div {
         div().w_full()
     };
     row.flex()
+        .mirror_row(theme.direction)
         .flex_shrink_0()
         .items_center()
         .justify_between()
-        .pl(chrome.navigation_inset.max(theme.space(2.)))
-        .pr(theme.space(2.))
+        .padding_start(
+            theme.direction,
+            chrome.navigation_inset.max(theme.space(2.)),
+        )
+        .padding_end(theme.direction, theme.space(2.))
         .child(exclude_from_drag(div()).flex().child(toggle(chrome, cx)))
         .children((!gpui_kit::is_mobile()).then_some(history))
 }
@@ -175,15 +181,16 @@ pub fn panels(chrome: PaneChrome, separated: bool, cx: &App) -> Option<AnyElemen
     };
     Some(
         h_flex()
+            .mirror_row(theme.direction)
             .flex_shrink_0()
             .gap(px(2.))
-            .pr(theme.space(2.))
+            .padding_end(theme.direction, theme.space(2.))
             .when(separated, |group| {
                 group.child(
                     div()
                         .w(style::hairline())
                         .h(scaled(theme, 18.))
-                        .mr(theme.space(1.))
+                        .margin_end(theme.direction, theme.space(1.))
                         .bg(theme.colors.border),
                 )
             })
@@ -331,6 +338,7 @@ fn downloads(cx: &App) -> Option<AnyElement> {
                 .gap(theme.space(1.))
                 .child(
                     h_flex()
+                        .mirror_row(theme.direction)
                         .justify_between()
                         .px(theme.space(2.))
                         .child(crate::ui::popover::popover_title(cx).child(label.clone()))
@@ -445,7 +453,7 @@ fn toggle(chrome: PaneChrome, cx: &App) -> impl IntoElement {
                 .absolute()
                 // Past the icon's corner, so the count never covers it (#2161).
                 .top(px(-5.))
-                .right(px(-9.))
+                .inset_end(theme.direction, px(-9.))
                 .into_any_element(),
         )
     } else if chrome.hidden_unread {
@@ -453,7 +461,7 @@ fn toggle(chrome: PaneChrome, cx: &App) -> impl IntoElement {
             div()
                 .absolute()
                 .top(px(1.))
-                .right(px(1.))
+                .inset_end(theme.direction, px(1.))
                 .size(scaled(theme, 9.))
                 .rounded_full()
                 .bg(theme.colors.foreground)
@@ -586,6 +594,7 @@ fn frame_inner(
         part.flex_shrink_0()
             .h(scaled(&theme, metrics::HEADER_HEIGHT))
             .flex()
+            .mirror_row(theme.direction)
             .items_center()
             .border_b(style::hairline())
             .border_color(theme.colors.border)
@@ -598,7 +607,11 @@ fn frame_inner(
         edge(div()).flex_shrink(1.).min_w_0().child(if compact {
             exclude_from_drag(div())
                 .flex()
-                .pl(chrome.navigation_inset.max(theme.space(2.)))
+                .mirror_row(theme.direction)
+                .padding_start(
+                    theme.direction,
+                    chrome.navigation_inset.max(theme.space(2.)),
+                )
                 .child(toggle(chrome, cx))
         } else {
             navigation(chrome, cx)
@@ -625,6 +638,7 @@ fn frame_inner(
     };
     let row = gpui_kit::InteractiveElement::id(div(), id)
         .flex()
+        .mirror_row(theme.direction)
         .flex_shrink_0()
         .w_full()
         .min_w_0()
