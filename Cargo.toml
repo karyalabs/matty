@@ -1,13 +1,13 @@
 [workspace]
 members = ["crates/*"]
-exclude = ["vendor/blood-pdf", "vendor/gpui"]
+exclude = ["vendor/karya-pdf", "vendor/gpui"]
 default-members = ["crates/matty"]
 resolver = "3"
 
 [workspace.package]
 # The version of the next or current release, pre-release suffix included;
 # a release PR bumps it (docs/releasing.md).
-version = "1.6.0"
+version = "1.7.0"
 edition = "2024"
 rust-version = "1.100"
 license = "MIT"
@@ -17,7 +17,7 @@ publish = false
 # Every shared dependency version lives here. Upstream UI pins are exact and
 # move together; see docs/PINS.md before changing any of them.
 [workspace.dependencies]
-gpuicn = "=0.18.2"
+gpuicn = "=0.18.3"
 gpui-kit = { version = "=1.1.0", default-features = false, features = ["gpui-pre", "x11", "component"] }
 # Compiles matty.exe's icon and version resource (crates/matty/build.rs).
 embed-resource = "=3.0.12"
@@ -25,7 +25,7 @@ gpui_platform = { version = "=0.3.0", features = ["font-kit"] }
 gpui-icons = "=0.11.0"
 # Shows PDF attachments, see docs/PINS.md. Left out: form
 # scripts and reading text in scans, which the read-only viewer has no use for.
-blood-pdf-gpui = { path = "vendor/blood-pdf/rust/gpui", default-features = false, features = ["rust-engine", "jpeg2000", "jbig2", "brotli", "east-asian"] }
+karya-pdf-gpui = { path = "vendor/karya-pdf/rust/gpui", default-features = false, features = ["rust-engine", "jpeg2000", "jbig2", "brotli", "east-asian"] }
 web-time = "1.1"
 fluent-bundle = "0.16"
 unic-langid = "0.9"
@@ -129,8 +129,6 @@ syntect = { path = "vendor/syntect" }
 onig_sys = { path = "vendor/onig_sys" }
 # What GPUI draws with on Linux and the web, with patches/wgpu-hal (the same script).
 wgpu-hal = { path = "vendor/wgpu-hal" }
-# D-Bus on Linux, version 5 only, with patches/zbus (the same script).
-zbus = { path = "vendor/zbus" }
 
 [workspace.lints.rust]
 missing_docs = "warn"
@@ -199,7 +197,7 @@ sonora-fft = { opt-level = 2 }
 sonora-ns = { opt-level = 2 }
 sonora-simd = { opt-level = 2 }
 # Pages of a PDF, which the viewer gives up on after 10 seconds.
-blood-pdf-native = { opt-level = 1 }
+karya-pdf-native = { opt-level = 1 }
 hayro-interpret = { opt-level = 1 }
 hayro-syntax = { opt-level = 1 }
 hayro-font = { opt-level = 1 }
@@ -241,7 +239,7 @@ gpui-base = { opt-level = 3 }
 gpui-component = { opt-level = 3 }
 gpuicn = { opt-level = 3 }
 # What draws a PDF's pages.
-blood-pdf-native = { opt-level = 3 }
+karya-pdf-native = { opt-level = 3 }
 hayro-interpret = { opt-level = 3 }
 hayro-syntax = { opt-level = 3 }
 hayro-font = { opt-level = 3 }

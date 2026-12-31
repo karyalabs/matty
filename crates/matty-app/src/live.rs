@@ -32,6 +32,7 @@ use matty_sync::{
     Request, SyncHandle, UploadState,
 };
 
+pub use self::missed::NewLine;
 use crate::about::ServerAbout;
 use crate::attachments::{AttachmentStatus, PostFile, Upload, UploadSource};
 use crate::avatars::{Avatars, EmojiImages, TeamIcons};
@@ -61,6 +62,7 @@ use crate::{attachments, channel, clock, decoded_images, interactive, offline, t
 use matty_model::sections::{dm_limit, shown_conversations};
 
 mod extras;
+mod missed;
 mod popout;
 mod teams;
 #[cfg(test)]
@@ -297,6 +299,8 @@ struct View {
     /// The thread the user sees while a change applies
     /// ([`Live::apply_seeing`]).
     seen_thread: Option<String>,
+    /// Whether the user sees the open channel, while a change applies.
+    in_sight: bool,
     /// The roots of the open channel's replies that its posts leave out,
     /// for the "Commented on" line (#123).
     reply_roots: Arc<[ServerPost]>,
@@ -315,6 +319,8 @@ struct View {
     /// When the user last viewed the open channel before opening it,
     /// read or not (#2038).
     viewed_before: Option<i64>,
+    /// What the user has seen of the open channel since.
+    sight: missed::Sight,
     /// The open channel's posts couldn't load.
     posts_failed: bool,
     /// The post the "New messages" line sat above in what was last shown.
@@ -543,6 +549,9 @@ pub struct ReactionNotice {
 /// What a change set means for the window.
 #[derive(Debug, Default, PartialEq)]
 pub struct Update {
+    /// The open channel's "New messages" line, put above messages the user
+    /// missed; its posts come with [`Self::channel`].
+    pub new_line: Option<NewLine>,
     /// The open channel's new name, after someone renamed it.
     pub renamed: Option<SharedString>,
     /// The shown team's categories, to replace the sidebar's.
@@ -676,6 +685,9 @@ pub struct Update {
     pub people: Option<Vec<UserProfile>>,
     /// Who the server says matches a typed `@name`, channel members first.
     pub suggested: Option<(String, Vec<UserProfile>)>,
+    /// Who the server says has a name typed outside a channel, whom the
+    /// user can write to.
+    pub found_people: Option<(String, Vec<crate::switcher::FoundPerson>)>,
     /// A channel to switch to: the one the user joined, created or
     /// started, now in the sidebar.
     pub ready: Option<SharedString>,
@@ -1585,6 +1597,7 @@ impl Live {
             .map(|channel| (channel.last_viewed_at, channel.unreads.is_unread()));
         self.view.viewed_before = opened.map(|(viewed_at, _)| viewed_at);
         self.view.unread_since = opened.filter(|(_, unread)| *unread).map(|(at, _)| at);
+        self.view.sight = missed::Sight::default();
         self.view.shown_unread = None;
         // A channel left as it was shows what it showed until sync's posts
         // replace it, which change nothing unless something did meanwhile.
@@ -1607,6 +1620,10 @@ impl Live {
         }
         if let Some(early) = early {
             self.view.posts = early.posts;
+            // What comes after these came while Matty was closed.
+            if let Some(posts) = self.view.posts.clone() {
+                self.find_missed(&posts);
+            }
             if let Some((channel, member)) = early.channel {
                 self.view.channel = Some(channel);
                 self.view.member = member;
@@ -1732,7 +1749,9 @@ impl Live {
             .map(|post| post.id.clone());
         if unread != self.view.shown_unread {
             self.view.shown_unread = unread;
-            self.view.shown = None;
+            if !self.view.sight.line {
+                self.view.shown = None;
+            }
         }
         // The channel opens at its "New messages" line, or else at the end.
         let line = model.first_unread.unwrap_or(model.posts.len());
@@ -3339,10 +3358,20 @@ impl Live {
     /// [`Self::apply`], in a window where the user sees the thread under
     /// `seen`: its new replies are read as they come, and never show as
     /// unread.
-    pub fn apply_seeing(&mut self, change: &ChangeSet, seen: Option<&str>) -> Update {
+    ///
+    /// `in_sight` is whether the user sees the open channel: messages that
+    /// come while they don't get the "New messages" line.
+    pub fn apply_seeing(
+        &mut self,
+        change: &ChangeSet,
+        seen: Option<&str>,
+        in_sight: bool,
+    ) -> Update {
         self.view.seen_thread = seen.map(str::to_owned);
+        self.view.in_sight = in_sight;
         let update = self.apply(change);
         self.view.seen_thread = None;
+        self.view.in_sight = false;
         update
     }
 
@@ -4139,7 +4168,13 @@ impl Live {
     /// The ready channel's id once its row is in a team's sidebar.
     fn take_ready(&mut self) -> Option<SharedString> {
         let id = self.view.ready.as_deref()?;
-        self.team_of(id)?;
+        let team = self.team_of(id)?;
+        // A direct message goes into every team's sidebar, one after the
+        // other: opened before the team on screen has it, it would take the
+        // user to another.
+        if self.team.as_deref().is_some_and(|shown| shown != team) && self.is_direct(id) {
+            return None;
+        }
         self.view.ready.take().map(Into::into)
     }
 
@@ -4729,7 +4764,17 @@ impl Live {
                     update.upload = Some((upload_id.as_str().into(), status));
                 }
             }
-            ChangeSet::Suggested { term, users, .. } => {
+            ChangeSet::Suggested {
+                channel_id,
+                term,
+                users,
+                ..
+            } => {
+                if channel_id.is_none() {
+                    let people = matty_model::people::to_write_to(users, &self.me.0);
+                    let people = people.map(|user| self.found_person(user)).collect();
+                    update.found_people = Some((term.clone(), people));
+                }
                 update.suggested = Some((term.clone(), self.active_profiles(users)));
             }
             ChangeSet::Draft {
@@ -4924,6 +4969,7 @@ impl Live {
                 last_viewed_at,
             } if self.is_open(channel_id) && *last_viewed_at > 0 => {
                 self.view.unread_since = Some(*last_viewed_at);
+                self.unread_after_mark(*last_viewed_at);
                 self.redraw_channel(&mut update);
             }
             ChangeSet::RemovedFromChannel {
@@ -5283,7 +5329,18 @@ impl Live {
                     }
                     self.view.posts = Some(posts.clone());
                     let had_shown = self.view.shown.is_some();
+                    let missed = self.find_missed(posts);
+                    let line = self.view.shown_unread.clone();
                     let channel_update = self.channel_update();
+                    if self.view.sight.line
+                        && self.view.shown_unread != line
+                        && !matches!(channel_update, Some(ChannelUpdate::Replace(_)))
+                    {
+                        update.new_line = self.view.shown_unread.clone().map(|post| NewLine {
+                            post,
+                            jump: missed == Some(true),
+                        });
+                    }
                     update.profiles = match &channel_update {
                         Some(ChannelUpdate::Replace(model)) => Some(model.profiles.clone()),
                         _ if had_shown && self.view.members.is_none() => Some(self.profiles()),
@@ -5297,6 +5354,7 @@ impl Live {
                 // stopped typing there too: only the open channel's posts
                 // come as a snapshot.
                 self.stopped_typing(&arrived.post, &mut update);
+                self.came(&arrived.post, self.view.in_sight);
                 // A new mention refreshes an open Recent mentions pane.
                 if let Some((listing @ Listing::Mentions { .. }, Some(_))) = &self.view.listing
                     && arrived.post.user_id != self.me.0
@@ -5829,6 +5887,48 @@ impl Live {
         categories
     }
 
+    /// The direct message with the person `user_id` on any team, whether or
+    /// not the sidebar has room for it.
+    pub fn direct_with(&self, user_id: &str) -> Option<SharedString> {
+        let mut channels = self.channels();
+        let channel =
+            channels.find(|one| one.kind == "D" && one.dm_user_id.as_deref() == Some(user_id))?;
+        Some(channel.id.clone().into())
+    }
+
+    /// The shown team's conversations that are not in `listed`: those past
+    /// the number the sidebar shows. A deactivated person's stays out.
+    pub fn unlisted_conversations(&self, listed: &HashSet<&str>) -> Vec<ChannelRow> {
+        let team = self.team.as_deref().unwrap_or_default();
+        self.channels_of(team)
+            .filter(|channel| matches!(channel.kind.as_str(), "D" | "G"))
+            .filter(|channel| !listed.contains(channel.id.as_str()))
+            .map(|channel| self.channel_row(channel))
+            .filter(|row| !row.deactivated)
+            .collect()
+    }
+
+    /// `user` as the switcher lists someone with no conversation yet.
+    fn found_person(&self, user: &User) -> crate::switcher::FoundPerson {
+        self.avatars.learn(&user.id, user.last_picture_update);
+        let presence = self.presence_of(&user.id).unwrap_or(Presence::Offline);
+        let name = transcript::display_name_as(user, self.names);
+        let mut row = ChannelRow::new(user.id.clone(), name, ChannelKind::Direct { presence })
+            .person(user.id.clone())
+            .handle(user.username.clone());
+        self.describe_person(&mut row, user);
+        let full_name = format!("{} {}", user.first_name, user.last_name);
+        crate::switcher::FoundPerson::new(row, &full_name, &user.nickname)
+    }
+
+    /// The tag and job title of a direct message's person.
+    fn describe_person(&self, row: &mut ChannelRow, person: &User) {
+        row.tag = AuthorTag::shown(person, self.guest_tags);
+        row.position = Some(person.position.trim())
+            .filter(|position| !position.is_empty())
+            .map(|position| position.to_owned().into());
+    }
+
     fn channel_row(&self, channel: &SidebarChannel) -> ChannelRow {
         let kind = match channel.kind.as_str() {
             "P" => ChannelKind::Private,
@@ -5856,12 +5956,10 @@ impl Live {
             if let Some(status) = person.and_then(StatusLine::of) {
                 row = row.status(status);
             }
-            row.tag = person.and_then(|person| AuthorTag::shown(person, self.guest_tags));
             row.deactivated = person.is_some_and(|person| person.delete_at != 0);
-            row.position = person
-                .map(|person| person.position.trim())
-                .filter(|position| !position.is_empty())
-                .map(|position| position.to_owned().into());
+            if let Some(person) = person {
+                self.describe_person(&mut row, person);
+            }
         }
         if let Some(person) = &channel.dm_user {
             row = row.handle(person.username.clone());
@@ -6149,6 +6247,16 @@ pub async fn sign_in_with_desktop_token(
             .login_desktop_token(&server_token, "")
             .await
     });
+    signed_in(&address, SignInWith::Browser, answer.recv().await.ok())
+}
+
+/// Finishes single sign-on in a browser, on the session the server left
+/// in this tab's cookies (`web_sso`).
+#[cfg(target_family = "wasm")]
+pub async fn sign_in_with_browser_session(url: String) -> Result<SignedIn, SignInFailure> {
+    let address = url.clone();
+    let answer =
+        matty_sync::io::run(async move { client_for(&url, None)?.login_browser_session().await });
     signed_in(&address, SignInWith::Browser, answer.recv().await.ok())
 }
 
@@ -6719,7 +6827,7 @@ pub(crate) mod tests {
     }
 
     /// `post` as it arrives in the public channel shown as `channel`.
-    fn arrived(post: ServerPost, channel: &str) -> matty_sync::Arrived {
+    pub(super) fn arrived(post: ServerPost, channel: &str) -> matty_sync::Arrived {
         matty_sync::Arrived {
             sender_name: format!("@{}", post.user_id),
             post,
@@ -9654,6 +9762,16 @@ pub(crate) mod tests {
                 .ready,
             None
         );
+
+        // A new direct message reaches another team's sidebar first.
+        live.apply(&ChangeSet::ChannelReady {
+            channel_id: "ada".into(),
+            people: Vec::new(),
+        });
+        let theirs = section("dms", vec![channel("ada", "D", 0, 0)]);
+        assert_eq!(live.apply(&change::sidebar("t2", [theirs])).ready, None);
+        let update = live.apply(&sidebar(vec![channel("ada", "D", 0, 0)]));
+        assert_eq!(update.ready.as_deref(), Some("ada"));
     }
 
     #[test]

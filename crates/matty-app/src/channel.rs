@@ -949,10 +949,12 @@ pub(crate) fn suggestion_leading(
 }
 
 /// A composer holding `body` to edit a post in place: the format
-/// shortcuts apply and Escape runs `cancel`.
+/// shortcuts apply and Escape runs `cancel`. `paste` takes what a paste
+/// brings besides text; whether it did.
 pub(crate) fn edit_composer(
     body: SharedString,
     cancel: impl Fn(&mut Window, &mut App) + 'static,
+    paste: impl Fn(&gpui_kit::ClipboardItem, &mut Window, &mut App) -> bool + 'static,
     window: &mut Window,
     cx: &mut App,
 ) -> Entity<ComposerState> {
@@ -970,6 +972,13 @@ pub(crate) fn edit_composer(
                 format_bar::indent_key(&editor, &input, keystroke, window, cx)
                     || apply_format(&editor, keystroke, window, cx)
             })
+        });
+        let pasted = cx.weak_entity();
+        state.set_on_paste(move |item, window, cx| {
+            pasted
+                .upgrade()
+                .is_some_and(|editor| format_bar::paste_text(&editor, item, window, cx))
+                || paste(item, window, cx)
         });
         state
     });
@@ -3027,8 +3036,8 @@ pub enum ChannelEvent {
     CancelHeld,
     /// "Mark as read up to here" on the newest message: the whole channel.
     MarkRead,
-    /// The user scrolled down to the newest message of a channel that
-    /// waits for that before it is read (#1897).
+    /// The newest message came on screen: what is unread here is read now,
+    /// also in a channel that waited for that (#1897).
     ReachedNewest,
     /// The reader is near the top and needs an older page. Sync
     /// answers with `prepend_posts` and `set_history`. Fired once per page:
@@ -3407,10 +3416,9 @@ pub struct ChannelView {
     bookmarks_open: bool,
     /// Set by the jump pill so the latest snapshot opens at the end.
     open_at_end: bool,
-    /// Tell the window when the newest message comes on screen (#1897):
-    /// whether it was there at the last check, and whether a frame after
-    /// layout already checked again.
-    wait_for_newest: Option<(bool, bool)>,
+    /// Whether the newest message was on screen at the last check, and
+    /// whether a frame after layout already checked again.
+    newest_shown: (bool, bool),
     /// A server's sidebar is up, so with no channel open the view says
     /// none is picked rather than that Matty is not connected.
     connected: bool,
@@ -4369,7 +4377,7 @@ impl ChannelView {
             draft_words: 0,
             bookmarks_open: false,
             open_at_end: false,
-            wait_for_newest: None,
+            newest_shown: (false, false),
             connected: crate::preview::enabled(),
             draft_counter: cx.new(|_| DraftCounter::new()),
             transcript_gen: 0,
@@ -4495,13 +4503,7 @@ impl ChannelView {
         // Open at the "New messages" line when there is one, as Mattermost
         // does, so nothing unread scrolls past; the pill leads to the end.
         // A channel can open its own way (#1773).
-        let at_end = std::mem::take(&mut self.open_at_end) || {
-            let settings = crate::settings::get(cx);
-            self.model
-                .as_ref()
-                .and_then(|model| settings.opens_at_newest(&model.id))
-                .unwrap_or(settings.open_at_newest)
-        };
+        let at_end = std::mem::take(&mut self.open_at_end) || self.opens_at_newest(cx);
         let divider = self.rows.iter().position(|row| *row == Row::NewMessages);
         if let Some(divider) = divider {
             // Something new since: the unread line, or the newest message,
@@ -4848,6 +4850,43 @@ impl ChannelView {
         self.notify_posts(cx);
     }
 
+    /// Puts the "New messages" line above messages the user missed while
+    /// the channel was open, and goes there if `line` says so and the reader
+    /// was at the end.
+    pub(crate) fn move_new_line(&mut self, line: &crate::live::NewLine, cx: &mut Context<Self>) {
+        let before = self.row_keys();
+        let at_end = self.at_newest(cx);
+        let Some(model) = self.model_mut() else {
+            return;
+        };
+        model.first_unread = model.posts.iter().position(|post| post.id == line.post);
+        let (range, count) = self.respread(&before, cx);
+        // The post under the line starts a group of its own.
+        let after = range.start + count;
+        let end = (after + 1).min(self.rows.len());
+        self.list
+            .update(cx, |list, cx| list.remeasure_items(after..end, cx));
+        if line.jump
+            && at_end
+            && self.permalink.is_none()
+            && !self.opens_at_newest(cx)
+            && let Some(divider) = self.rows.iter().position(|row| *row == Row::NewMessages)
+        {
+            self.scroll_to_row(divider, cx);
+        }
+        self.notify_posts(cx);
+    }
+
+    /// The user wants the channel at its newest message, not at its "New
+    /// messages" line (#1773).
+    fn opens_at_newest(&self, cx: &App) -> bool {
+        let settings = crate::settings::get(cx);
+        self.model
+            .as_ref()
+            .and_then(|model| settings.opens_at_newest(&model.id))
+            .unwrap_or(settings.open_at_newest)
+    }
+
     /// "Mark as read up to here" (#1555): the channel is unread from the
     /// next message on, so a backlog can be read in parts; with none after
     /// it, the whole channel is read. Under collapsed threads the
@@ -5169,22 +5208,23 @@ impl ChannelView {
         self.model.is_some() && self.history.at_end && !self.list.read(cx).is_scrolled_up()
     }
 
-    /// Says [`ChannelEvent::ReachedNewest`] each time the newest message
-    /// comes on screen (#1897), until told to stop.
-    pub fn wait_for_newest(&mut self, wait: bool, cx: &mut Context<Self>) {
-        self.wait_for_newest = wait.then_some((false, false));
+    /// Says [`ChannelEvent::ReachedNewest`] once the newest message is on
+    /// screen, also when it is already (#1897).
+    pub fn wait_for_newest(&mut self, cx: &mut Context<Self>) {
+        self.newest_shown = (false, false);
         self.notify_posts(cx);
     }
 
+    /// Says [`ChannelEvent::ReachedNewest`] each time the newest message
+    /// comes on screen, so what came while the user read further up is read
+    /// once they scroll down to it.
     fn check_newest(&mut self, window: &mut Window, cx: &mut Context<Self>) {
-        let Some((was_at_newest, rechecked)) = self.wait_for_newest else {
-            return;
-        };
+        let (was_at_newest, rechecked) = self.newest_shown;
         let at_newest = self.at_newest(cx);
         // A short channel's list settles at its end only once laid out,
         // which draws nothing new here.
         let recheck = !at_newest && !rechecked;
-        self.wait_for_newest = Some((at_newest, rechecked || recheck));
+        self.newest_shown = (at_newest, rechecked || recheck);
         if at_newest && !was_at_newest {
             cx.on_next_frame(window, |_, _, cx| cx.emit(ChannelEvent::ReachedNewest));
         } else if recheck {
@@ -8356,6 +8396,11 @@ impl ChannelView {
         let lines = post.body.lines().map(str::trim);
         let lines: Vec<&str> = lines.filter(|line| !line.is_empty()).collect();
         let icon = system_icon(&lines);
+        let person = gpui_kit::HighlightStyle {
+            color: Some(theme.colors.foreground.into()),
+            font_weight: Some(gpui_kit::FontWeight::MEDIUM),
+            ..Default::default()
+        };
         Message::new(id!("post.{}", post.id))
             .continuation(true)
             .timestamp(time.clone())
@@ -8390,23 +8435,24 @@ impl ChannelView {
                         v_flex()
                             .fill_w()
                             .children(lines.into_iter().enumerate().map(|(at, line)| {
-                                let mut text = div().text_color(theme.colors.muted_foreground);
                                 let spans = if at > 0 && icon == LucideIcon::Pencil {
                                     vec![(line.to_owned(), false)]
                                 } else {
                                     system_spans(line)
                                 };
-                                for (span, people) in spans {
-                                    text = text.child(if people {
-                                        div()
-                                            .text_color(theme.colors.foreground)
-                                            .font_weight(gpui_kit::FontWeight::MEDIUM)
-                                            .child(span)
-                                    } else {
-                                        div().child(span)
-                                    });
+                                // One text, so that a long line wraps.
+                                let mut text = String::new();
+                                let mut people = Vec::new();
+                                for (span, is_people) in spans {
+                                    let from = text.len();
+                                    text.push_str(&span);
+                                    if is_people {
+                                        people.push((from..text.len(), person));
+                                    }
                                 }
-                                text.flex().flex_wrap()
+                                div()
+                                    .text_color(theme.colors.muted_foreground)
+                                    .child(gpui_kit::StyledText::new(text).with_highlights(people))
                             })),
                     ),
             )
@@ -11092,6 +11138,66 @@ mod tests {
         });
         draw(cx);
         row
+    }
+
+    /// Scrolled up and down again, the window hears that the newest message
+    /// is on screen, to read what came meanwhile.
+    #[gpui_kit::test]
+    fn scrolling_back_down_says_the_newest_is_seen(cx: &mut TestAppContext) {
+        let posts = (0..80).map(|i| post(&format!("ada:{i}"), "Today"));
+        let (view, cx) = open(small(posts.collect()), cx);
+        let reached = cx.update(|_, cx| {
+            crate::surface::heard(&view, cx, |event: &ChannelEvent| {
+                matches!(event, ChannelEvent::ReachedNewest).then_some(())
+            })
+        });
+        let scroll = |to_end: bool, cx: &mut VisualTestContext| {
+            view.update(cx, |view, cx| {
+                view.list.update(cx, |list, cx| {
+                    if to_end {
+                        list.scroll_to_end(cx);
+                    } else {
+                        list.scroll_to_item(0, cx);
+                    }
+                });
+                view.notify_posts(cx);
+            });
+            for _ in 0..3 {
+                crate::surface::draw(cx);
+                cx.update(|window, cx| window.simulate_next_frame(cx));
+            }
+        };
+        scroll(false, cx);
+        reached.borrow_mut().clear();
+        scroll(true, cx);
+        assert_eq!(reached.borrow().len(), 1);
+        scroll(true, cx);
+        assert_eq!(reached.borrow().len(), 1, "once for each time");
+    }
+
+    /// A picture pasted while editing joins the message being edited.
+    #[gpui_kit::test]
+    fn a_picture_pasted_into_an_edit_is_attached(cx: &mut TestAppContext) {
+        let mine = Post {
+            mine: true,
+            ..post("me:1", "Today")
+        };
+        let (view, cx) = open(small(vec![mine]), cx);
+        view.update_in(cx, |view, window, cx| {
+            view.start_edit("me:1".into(), window, cx)
+        });
+        for _ in 0..3 {
+            crate::surface::draw(cx);
+            cx.update(|window, cx| window.simulate_next_frame(cx));
+            cx.update(|window, cx| window.simulate_next_frame(cx));
+        }
+        let picture = gpui_kit::Image::from_bytes(gpui_kit::ImageFormat::Png, vec![1]);
+        cx.write_to_clipboard(gpui_kit::ClipboardItem::new_image(&picture));
+        cx.simulate_keystrokes("secondary-v");
+        view.read_with(cx, |view, _| {
+            assert_eq!(view.editing.as_ref().unwrap().added.uploads().len(), 1);
+            assert!(view.tray.uploads().is_empty());
+        });
     }
 
     /// With "Open unread channels at: The newest message" on, new messages
@@ -13962,7 +14068,7 @@ mod tests {
         cx.simulate_new_path_selection(|_| Some(copy.clone()));
         settle_pdf(cx);
         assert!(!state(cx).edited);
-        let saved = blood_pdf_gpui::blood_pdf::Document::open(std::fs::read(&copy).unwrap());
+        let saved = karya_pdf_gpui::karya_pdf::Document::open(std::fs::read(&copy).unwrap());
         let fields = saved.unwrap().fields(0).unwrap();
         assert!(fields.iter().any(|field| field.value == "Grace"));
 

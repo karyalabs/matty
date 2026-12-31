@@ -12,6 +12,7 @@ use std::sync::Arc;
 
 use gpui_icons::LucideIcon;
 use gpui_kit::SharedString;
+use matty_model::finding::{Fit, fit};
 
 use crate::sidebar::{ChannelKind, ChannelRow, SidebarModel, TagLook as _};
 use crate::t;
@@ -68,6 +69,11 @@ pub struct Elsewhere {
     /// The team's roles let the user make a channel: typed words with no
     /// channel of that name offer one (#1658).
     pub can_create: bool,
+    /// Conversations the sidebar leaves out, past the number it shows.
+    /// Typing finds them.
+    pub unlisted: Vec<ChannelRow>,
+    /// The server can be asked for people by name.
+    pub can_find: bool,
 }
 
 /// A thread the right pane showed lately (#1632, #1636).
@@ -82,7 +88,7 @@ pub struct RecentThread {
 }
 
 /// A channel the switcher may list, with where it comes from.
-struct Place {
+pub(super) struct Place {
     row: ChannelRow,
     value: SharedString,
     /// The sidebar category, or the team or server it is in.
@@ -95,6 +101,8 @@ struct Place {
     /// Whether its composer holds an unsent draft, so its row shows a
     /// pencil as the sidebar's does.
     drafted: bool,
+    /// The sidebar leaves it out, so only typing lists it.
+    unlisted: bool,
     /// The name, the handle and the note, lowercase, for matching.
     keys: Keys,
 }
@@ -137,8 +145,14 @@ impl Place {
             note,
             team_order,
             drafted: false,
+            unlisted: false,
             keys,
         }
+    }
+
+    /// Someone who may have no conversation yet, by their row.
+    pub(super) fn of_person(row: &ChannelRow) -> Self {
+        Self::new(row, row.id.clone(), SharedString::default(), None, 0)
     }
 
     fn unread(&self) -> bool {
@@ -161,13 +175,14 @@ pub(super) struct Places {
 impl Places {
     pub(super) fn new(
         model: &SidebarModel,
-        teams: &[TeamChannels],
+        elsewhere: &Elsewhere,
         servers: &[ServerChannels],
         all_servers: bool,
         aliases: &std::collections::HashMap<String, SharedString>,
         tags: &std::collections::HashMap<String, String>,
         notes: &std::collections::HashMap<String, SharedString>,
     ) -> Self {
+        let teams = &elsewhere.teams;
         let mut places = Vec::new();
         // A channel under two categories is listed once.
         let mut seen = std::collections::HashSet::new();
@@ -200,6 +215,11 @@ impl Places {
                     model.drafted.contains(&row.id) && model.selected.as_ref() != Some(&row.id);
                 places.push(place);
             }
+        }
+        for row in elsewhere.unlisted.iter().filter(|row| seen.insert(&row.id)) {
+            let mut place = Place::of_person(row);
+            place.unlisted = true;
+            places.push(place);
         }
         for (index, team) in teams.iter().enumerate() {
             for row in team.rows.iter().filter(|row| is_channel(row)) {
@@ -252,6 +272,17 @@ impl Places {
         }
     }
 
+    /// The row of the direct message with the person `user_id`, whatever is
+    /// typed.
+    pub(super) fn conversation_with(&self, user_id: &str) -> Option<CommandItem> {
+        let mut places = self.places.iter();
+        let place = places.find(|place| {
+            matches!(place.row.kind, ChannelKind::Direct { .. })
+                && place.row.person.as_deref() == Some(user_id)
+        })?;
+        Some(item(place, t!("switcher-group-matches")))
+    }
+
     /// Each tagged row's color, by value, for the dot at its trailing edge.
     pub(super) fn colors(&self) -> Vec<(SharedString, crate::sidebar::ColorTag)> {
         self.places
@@ -260,8 +291,7 @@ impl Places {
             .collect()
     }
 
-    /// The rows for `query`, ranked, with the mention count of each by
-    /// value. A row from another team or server names it as its
+    /// The rows for `query`, ranked. A row from another team or server names it as its
     /// description. `recent` is the channels opened lately, the latest
     /// first; `selected` the one on screen.
     pub(super) fn items(
@@ -269,7 +299,7 @@ impl Places {
         selected: Option<&SharedString>,
         recent: &[SharedString],
         query: &str,
-    ) -> (Vec<CommandItem>, Vec<(SharedString, usize)>) {
+    ) -> Listed {
         let typed = query.trim();
         // "@" keeps to people and "~" or "#" to channels, as Mattermost
         // writes them (#1840). "ada: running late" sends either way (#1702).
@@ -289,6 +319,7 @@ impl Places {
             .places
             .iter()
             .enumerate()
+            .filter(|(_, place)| !place.unlisted || !query.is_empty())
             .filter(|(_, place)| match only {
                 None => true,
                 Some(Only::People) => place.row.kind.is_direct(),
@@ -312,6 +343,7 @@ impl Places {
         // matches they are noise ("des" finding claude.liskov).
         let literal_match =
             !query.is_empty() && places.clone().any(|(_, place)| literal(&query, place));
+        let scattered = !query.is_empty() && !literal_match;
         let mut ranked = Vec::new();
         for (index, place) in places {
             let Some(matched) = match_rank(&query, place) else {
@@ -398,8 +430,22 @@ impl Places {
                 .icon(LucideIcon::Server),
             );
         }
-        (items, trailing)
+        Listed {
+            items,
+            trailing,
+            scattered,
+        }
     }
+}
+
+/// The rows for what is typed ([`Places::items`]).
+pub(super) struct Listed {
+    pub(super) items: Vec<CommandItem>,
+    /// The mention count of each row that has one, by value.
+    pub(super) trailing: Vec<(SharedString, usize)>,
+    /// No channel or conversation holds what is typed: those listed only
+    /// have its letters in order.
+    pub(super) scattered: bool,
 }
 
 /// What a leading "@" or "~" keeps the switcher to (#1840).
@@ -418,19 +464,20 @@ pub(super) fn items(
     query: &str,
     all_servers: bool,
 ) -> (Vec<CommandItem>, Vec<(SharedString, usize)>) {
-    Places::new(
+    let listed = Places::new(
         model,
-        &elsewhere.teams,
+        elsewhere,
         &elsewhere.servers,
         all_servers,
         &Default::default(),
         &Default::default(),
         &Default::default(),
     )
-    .items(model.selected.as_ref(), &elsewhere.recent, query)
+    .items(model.selected.as_ref(), &elsewhere.recent, query);
+    (listed.items, listed.trailing)
 }
 
-fn is_server(item: &CommandItem) -> bool {
+pub(super) fn is_server(item: &CommandItem) -> bool {
     item.value.starts_with(SERVER_PREFIX)
 }
 
@@ -569,26 +616,22 @@ fn literal(query: &str, place: &Place) -> bool {
 /// group message that starts with it; 1 when the text or a word in it
 /// starts with it, 2 when it holds it, 3 when it holds its letters in
 /// order, as the palette's own filter allows; `None` when it does not.
-fn matches(query: &str, text: &str) -> Option<u8> {
-    let word_start = text
-        .split(|c: char| !c.is_alphanumeric())
-        .any(|word| word.starts_with(query));
-    if text == query {
-        Some(0)
-    } else if text.starts_with(query) || word_start {
-        Some(1)
-    } else if text.contains(query) {
-        Some(2)
-    } else {
-        let mut chars = text.chars();
-        query
-            .chars()
-            .all(|wanted| chars.any(|c| c == wanted))
-            .then_some(3)
+pub(super) fn matches(query: &str, text: &str) -> Option<u8> {
+    match fit(query, text) {
+        Some(Fit::Whole) => Some(0),
+        Some(Fit::Start | Fit::Word) => Some(1),
+        Some(Fit::Inside) => Some(2),
+        None => {
+            let mut chars = text.chars();
+            query
+                .chars()
+                .all(|wanted| chars.any(|c| c == wanted))
+                .then_some(3)
+        }
     }
 }
 
-fn item(place: &Place, group: SharedString) -> CommandItem {
+pub(super) fn item(place: &Place, group: SharedString) -> CommandItem {
     let row = &place.row;
     let icon = match row.kind {
         // An unsent draft takes the icon's place, as in the official
@@ -910,14 +953,14 @@ mod tests {
         let other = elsewhere();
         let places = Places::new(
             &model,
-            &other.teams,
+            &other,
             &other.servers,
             false,
             &Default::default(),
             &Default::default(),
             &notes,
         );
-        let (items, _) = places.items(model.selected.as_ref(), &[], "payable");
+        let items = places.items(model.selected.as_ref(), &[], "payable").items;
         let dm = items.iter().find(|item| item.value == "dm");
         assert_eq!(
             dm.and_then(|item| item.description.clone()),
@@ -970,14 +1013,14 @@ mod tests {
         let other = elsewhere();
         let places = Places::new(
             &model,
-            &other.teams,
+            &other,
             &other.servers,
             false,
             &Default::default(),
             &tags,
             &Default::default(),
         );
-        let (items, _) = places.items(model.selected.as_ref(), &[], "green");
+        let items = places.items(model.selected.as_ref(), &[], "green").items;
         let values: Vec<&str> = items
             .iter()
             .filter(|item| !item.value.starts_with(TEAM_PREFIX) && item.value != ALL_SERVERS)
@@ -986,7 +1029,7 @@ mod tests {
         assert_eq!(values, ["random", "motion"]);
         assert_eq!(places.colors().len(), 2);
         // Letters of the color scattered find nothing.
-        let (items, _) = places.items(model.selected.as_ref(), &[], "gren");
+        let items = places.items(model.selected.as_ref(), &[], "gren").items;
         assert!(items.iter().all(|item| item.value != "random"));
     }
 

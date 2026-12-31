@@ -341,7 +341,13 @@ machine falls back to Plex, and Settings says so.
   - **Jump row**: a 30px field look-alike ("Search or jump…", ⌘K) that
     opens the quick switcher, and the unread filter toggle. There is no
     second search button: the empty switcher has "Search messages" under
-    its list and a typed one "Search messages for …" in it. The filter
+    its list and a typed one "Search messages for …" in it. Typing a name
+    also asks the server, 200 ms after the last key: people without a
+    conversation are listed under "Other people", below the channels and
+    people that match. The switcher's top is a third of the way down the
+    window and stays there while the list grows and shrinks, so an answer
+    never moves the highlighted row. With nothing else to list, "Looking
+    for people…" holds the place for at most a second. The filter
     carries a 6px dot while it would show a mention or an unread direct
     message; pressed, it is `sidebar-accent`, a state and not a call to
     act.
@@ -577,12 +583,12 @@ machine falls back to Plex, and Settings says so.
   time" as the caption, zoom, arrows and ←/→, an Open (download) action
   before Close, and Escape returning focus. A PDF's card opens it over the
   window the same way (`pdf_viewer.rs`), with a Download button of its own
-  on the card: the lightbox's bar and dark around Blood PDF's pages, which
+  on the card: the lightbox's bar and dark around Karya PDF's pages, which
   open at the window's width or 125%, whichever is less, with Find, zoom
   and a list of the pages and the outline. Its form fields can
   be filled in, and Save a copy asks where to put the result; closing asks
   first while something isn't saved. Print, or Cmd/Ctrl+P, asks for the
-  printer in a box of Blood PDF's (not on Windows yet). One that can't show says why and offers Download. The
+  printer in a box of Karya PDF's (not on Windows yet). One that can't show says why and offers Download. The
   thread pane and the Saved,
   Pinned, Mentions and Search listings show the same chips and lightbox.
 - **Editing in place** (PLAN §4.3 edit): Edit in a post's menu, or Up in

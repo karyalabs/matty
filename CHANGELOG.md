@@ -9,6 +9,53 @@ Fixed, Removed.
 
 ## [Unreleased]
 
+### Fixed
+
+- A bot's message card shows even when the bot left a text field empty or sent a number there. The whole card was missing before.
+
+## [1.7.0] - 2026-12-30
+
+Find anybody on the server with Ctrl+K or Cmd+K, and see which messages you missed in the channel you left open. On Linux, typing through an input method, pasting files and the tray icon work as they should, and single sign-on works in the browser when Matty is hosted next to your Mattermost server.
+
+### Added
+
+- In the quick switcher (**Ctrl+K**, **Cmd+K** on a Mac) you can find everybody on the server, not only people you already have a conversation with. Type a name, username or nickname and pick someone under **Other people**, and their direct message opens with the caret in the message box. It also finds your older direct messages that the sidebar has no room for. Thanks to @francislavoie.
+- Single sign-on (GitLab, Google, Office 365, OpenID, SAML) works in a browser when Matty is hosted at your Mattermost server's own address. The server's sign-in page opens in another tab, and Matty is signed in once you are done there. Matty then shares the browser's session with Mattermost's own web app, so signing out of one signs out the other. On any other address it is as before ([self-hosting](https://github.com/karyalabs/matty/blob/master/docs/self-hosting.md#good-to-know)). This is new and has only been tried in Chromium with a test sign-in service, so please report it if yours doesn't work.
+
+### Changed
+
+- PDFs are drawn by a new engine, written in Rust and built together with Matty. They should look the same as before.
+
+### Fixed
+
+- In a browser, two tabs of Matty no longer undo each other's settings. A theme, zoom or any other setting changed in one tab shows in the other at once, where the other tab's next save put the old value back. Signing out or in in one tab does the same in the others, where an open tab could bring a signed-out account back.
+- In a browser, a start that fails, as when the download is cut short, is tried once more by itself. If that fails too, the page says so with a **Reload** button, where it showed the browser's error and nothing to press. It also leaves the kept files of other pages on the same host alone.
+- In a browser, a file larger than the server takes is refused at once by its name and size. Matty read all of it into memory first, 300 MB for a 300 MB file, and a file of a few gigabytes was dropped without a word.
+- On Linux with X11, typing Chinese, Japanese, Korean and other languages through an input method (Fcitx, IBus) works. The connection to it broke before the first key, so only plain letters came through. It also works when the input method starts after Matty, or restarts.
+- On Linux, a file copied in the file manager pastes into a message as an attachment, where its path was typed instead.
+- On Linux with X11, pasting from a program that has stopped answering holds Matty up for about 4 seconds at most, once. It used to freeze until that program answered.
+- On Linux, accents typed with a dead key follow your language where it is set by `LC_ALL` or `LC_CTYPE`: ' then c gives ç in Brazilian Portuguese.
+- On Linux, with **Keep running when closed** on, closing the window takes it off the screen and the taskbar, and the tray icon brings it back where it was. It was only minimized, which tiling desktops such as Sway ignore. The icon also comes back when the desktop's panel restarts or starts after Matty, and **Settings** says so when your desktop shows no tray icons.
+- On Linux, browser sign-in and `mattermost://` links find their way back to Matty when it runs from the AppImage or the tarball.
+- On a Linux desktop without a password store, Matty says after you sign in that it can't stay signed in, and what to install. It asked again at every launch without a reason.
+- Screen readers no longer read a long run of letters and digits before and after every message. They say which channels have unread messages or mentions, how many drafts there are, and how many unread channels a folded category has.
+- The .rpm asks for glibc 2.39, which Matty needs, so a system that is too old refuses it at install and not at the first launch.
+- Messages you missed in the channel that is open get the red **New messages** line, whether they came while Matty was closed, minimized or behind another window, or while the computer was asleep or offline. After Matty was closed, asleep or offline the channel also opens at the line, unless you have channels open at the newest message. They used to be marked read with nothing to show which ones were new.
+- A channel you scrolled up in is read again once you scroll back down to its newest message. It kept its unread dot until you left it or another message came.
+- A category you fold in the sidebar stays folded after a restart, and on your other devices, as in the Mattermost web app.
+- Starting a conversation with someone you haven't written to before no longer moves you to another team.
+- In the desktop app, a picture or file pasted while you edit a message is attached to it, where it was ignored, and a web address pasted over selected words links them there too.
+- A message that is deleted takes its notification with it on macOS, Linux and in a browser.
+- The menu of a right-clicked sidebar category takes the arrow keys, Enter and Escape.
+- Escape closes the calendar of **Jump to date**, **Insert a date** and **Search between two dates**.
+- Keywords you set for one channel also notify on a server that isn't the one on screen.
+- In Firefox, a screenshot or file pasted with **Ctrl+V**, or dropped on the page, is attached. Nothing happened there: Firefox takes the files back as soon as the paste or drop is over, and Matty looked a moment too late.
+- In a browser, **Copy image** puts the picture on the clipboard. It left the clipboard as it was.
+- A link to a channel you are in no longer asks you to join it now and then. It happened when the link was followed while Matty was still loading your channels, most often in a browser opened at a channel's address.
+- The quick switcher no longer jumps back to its first row when something changes in the sidebar while you move through the list. Thanks to @francislavoie.
+- On Linux, another program could cut Matty's screen reader support off, or make Matty use up memory, with one unusual D-Bus message (RUSTSEC-2026-0740).
+- A long line about a change to a channel, such as a new header, wraps, where it was cut off at the right edge.
+
 ## [1.6.0] - 2026-12-30
 
 A link in a message can no longer add people to a channel, and a link to a reply opens its thread. Matty notices a network that stopped answering much sooner, so messages and files no longer hang on one, and you can copy links as `mattermost://` app links.
@@ -23,7 +70,6 @@ A link in a message can no longer add people to a channel, and a link to a reply
 - In a browser, a connection that died without a word, as after the laptop slept or moved to another network, is found out within about 7 seconds of the tab being shown again or the browser saying the network changed. New messages could wait for most of a minute.
 - In a browser, what opens a window of its own is no longer offered, since a tab has none and it did nothing: the thread's **Open in new window** button, the same in the message, Threads and sidebar menus, and its shortcuts. A middle click on a channel and Ctrl+Enter in the quick switcher open the channel in split view there.
 - In a browser, the quick switcher's hint for Enter shows the word, where it drew an empty box.
-- In a browser, two tabs of Matty no longer undo each other's settings. A theme, zoom or any other setting changed in one tab shows in the other at once, where the other tab's next save put the old value back. Signing out or in in one tab does the same in the others, where an open tab could bring a signed-out account back.
 - In a browser, signing in to a server that accepts the page but doesn't let it read the session says what the server's admin has to change. It said the server sent something Matty couldn't read. An `http://` address typed on an https page says to use the `https://` one.
 - In a browser, saving a file that takes more than half a minute to arrive no longer fails.
 - In a browser, **Ctrl+V** (**Cmd+V** on a Mac) pastes a screenshot or copied picture into the message as an attachment, where it did nothing. Pasting text no longer makes the browser ask for permission to read the clipboard, or show a Paste button first in Firefox, and a web address pasted over selected words links them as in the desktop app. **Paste as plain text** (Ctrl+Shift+V) and Shift+Insert work there too.
@@ -1632,7 +1678,8 @@ karyalabs organization.
 The beta 3 review fixes (#612). Earlier betas: see the
 [GitHub releases](https://github.com/karyalabs/matty/releases).
 
-[Unreleased]: https://github.com/karyalabs/matty/compare/v1.6.0...HEAD
+[Unreleased]: https://github.com/karyalabs/matty/compare/v1.7.0...HEAD
+[1.7.0]: https://github.com/karyalabs/matty/releases/tag/v1.7.0
 [1.6.0]: https://github.com/karyalabs/matty/releases/tag/v1.6.0
 [1.5.0]: https://github.com/karyalabs/matty/releases/tag/v1.5.0
 [1.4.0]: https://github.com/karyalabs/matty/releases/tag/v1.4.0

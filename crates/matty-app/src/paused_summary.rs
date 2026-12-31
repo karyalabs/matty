@@ -55,6 +55,11 @@ impl Tally {
             .retain(|held| held.in_thread || held.channel_id != channel);
     }
 
+    /// Forgets the message `post`, deleted since.
+    pub fn gone(&mut self, post: &str) {
+        self.held.retain(|held| held.post_id != post);
+    }
+
     pub fn hold(&mut self, held: Held) {
         // The pause may have begun since the last look.
         if !self.paused {

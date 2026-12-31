@@ -1,5 +1,6 @@
 import 'dart:async';
 
+import 'package:flutter/foundation.dart' show mergeSort;
 import 'package:flutter/services.dart' show Clipboard, ClipboardData;
 import 'package:lucide_icons_flutter/lucide_icons.dart';
 import 'package:material_ui/material_ui.dart';
@@ -20,6 +21,7 @@ import 'parts.dart';
 import 'sections.dart';
 import 'src/rust/api/actions.dart' as rust;
 import 'src/rust/api/choices.dart' as choices;
+import 'src/rust/api/finding.dart';
 import 'src/rust/api/rows.dart';
 import 'src/rust/api/search.dart';
 
@@ -86,20 +88,19 @@ class _BrowseScreenState extends State<BrowseScreen> with Waits {
   Widget build(BuildContext context) {
     final core = Core.of(context);
     final all = core.directory;
-    final rows = _byMatch(
-      all?.where(
-            (row) => switch (_shown) {
-              .all => !row.channel.archived,
-              .notJoined => !row.channel.archived && !row.joined,
-              .archived => row.channel.archived,
-            },
-          ) ??
-          const <OpenChannel>[],
-      // One that only its purpose names comes last.
-      (row) =>
-          row.channel.match(_filter) ??
-          (row.channel.purpose.toLowerCase().contains(_filter) ? 4 : null),
-    );
+    final byId = {
+      for (final row in all ?? const <OpenChannel>[])
+        if (switch (_shown) {
+          .all => !row.channel.archived,
+          .notJoined => !row.channel.archived && !row.joined,
+          .archived => row.channel.archived,
+        })
+          row.channel.id: row,
+    };
+    final listed = byId.values.map((row) => row.channel);
+    final rows = [
+      for (final (row, _) in channelsFound(listed, _filter, purposes: true)) byId[row.id]!,
+    ];
     return Screen(
       appBar: AppBar(
         titleSpacing: 0,
@@ -1392,62 +1393,50 @@ class const PeopleList(
 }
 
 extension PersonSearch on Iterable<PersonRow> {
-  /// Those that [filter] names, the best match first and otherwise in their
-  /// order. [filter] is in lower case, and can be an @username.
+  /// Those that [filter] finds, the best first and otherwise in their order.
+  /// Rust knows all their names, also those a row does not show.
   List<PersonRow> named(String filter) {
-    final wanted = _withoutAt(filter);
-    return _byMatch(this, (row) => _match(wanted, [row.name.toLowerCase(), row.username]));
+    if (filter.trim().isEmpty) return toList();
+    final ranks = {for (final found in peopleNamed(typed: filter)) found.id: found.rank};
+    final found = [
+      for (final row in this)
+        if (ranks.containsKey(row.id)) row,
+    ];
+    mergeSort(found, compare: (a, b) => ranks[a.id]!.compareTo(ranks[b.id]!));
+    return found;
   }
 }
 
 extension ChannelSearch on Iterable<ChannelRow> {
   /// The same for channels, and for the people direct messages are with.
-  List<ChannelRow> named(String filter) =>
-      filter.isEmpty ? toList() : _byMatch(this, (row) => row.match(filter));
-}
-
-extension ChannelMatch on ChannelRow {
-  /// How well [filter] names it, 0 being best, or null when it does not.
-  int? match(String filter) {
-    final wanted = userId == null ? filter : _withoutAt(filter);
-    final match = _match(wanted, [name.toLowerCase(), realName.toLowerCase()]);
-    // A group's name has everyone in it, and the person alone comes first.
-    return match != null && match > 0 && kind == .group ? match + 1 : match;
-  }
-}
-
-String _withoutAt(String filter) => filter.replaceFirst(RegExp('^@+'), '');
-
-final _wordEnd = RegExp(r'[^\p{L}\p{N}]+', unicode: true);
-
-/// 0 for a whole name, 1 for its start, 2 for the start of a word in it and 3
-/// for anywhere else.
-int? _match(String wanted, List<String> names) {
-  int? best;
-  for (final name in names) {
-    if (!name.contains(wanted)) continue;
-    final match = name == wanted
-        ? 0
-        : name.startsWith(wanted)
-        ? 1
-        : name.split(_wordEnd).any((word) => word.startsWith(wanted))
-        ? 2
-        : 3;
-    if (best == null || match < best) best = match;
-  }
-  return best;
-}
-
-List<T> _byMatch<T>(Iterable<T> rows, int? Function(T row) match) {
-  final found = [
-    for (final row in rows)
-      if (match(row) case final match?) (row, match),
+  List<ChannelRow> named(String filter) => [
+    for (final (row, _) in channelsFound(this, filter)) row,
   ];
-  return [
-    for (var rank = 0; rank <= 4; rank++)
-      for (final (row, match) in found)
-        if (match == rank) row,
-  ];
+}
+
+/// The channels that [filter] finds and how well, 0 being best. With [purposes]
+/// what they are for can find them too.
+List<(ChannelRow, int)> channelsFound(
+  Iterable<ChannelRow> channels,
+  String filter, {
+  bool purposes = false,
+}) {
+  final rows = channels.toList();
+  if (filter.trim().isEmpty) return [for (final row in rows) (row, 0)];
+  final found = channelsNamed(
+    typed: filter,
+    channels: [
+      for (final row in rows)
+        ChannelNames(
+          name: row.name,
+          realName: row.realName,
+          purpose: purposes ? row.purpose : '',
+          userId: row.userId,
+          group: row.kind == .group,
+        ),
+    ],
+  );
+  return [for (final FoundChannel(:at, :rank) in found) (rows[at], rank)];
 }
 
 /// One person in a list. With [chosen] it can be ticked.

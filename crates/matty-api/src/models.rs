@@ -2,6 +2,7 @@
 //! decoding, so new server fields never break Matty.
 
 use serde::{Deserialize, Serialize};
+use serde_json::Value;
 
 /// A user, as `users/me` and `users/ids` return it.
 #[derive(Clone, Debug, Default, PartialEq, Deserialize, Serialize)]
@@ -659,6 +660,26 @@ where
     Ok(Option::<T>::deserialize(deserializer)?.unwrap_or_default())
 }
 
+/// Text an integration may send as a string, a number or a bool, or as null.
+pub(crate) fn text_or_default<'de, D>(deserializer: D) -> Result<String, D::Error>
+where
+    D: serde::Deserializer<'de>,
+{
+    Ok(match Value::deserialize(deserializer)? {
+        Value::Null => String::new(),
+        Value::String(text) => text,
+        other => other.to_string(),
+    })
+}
+
+/// What an integration turns on, which only `true` does.
+pub(crate) fn only_true<'de, D>(deserializer: D) -> Result<bool, D::Error>
+where
+    D: serde::Deserializer<'de>,
+{
+    Ok(Value::deserialize(deserializer)? == true)
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
@@ -673,6 +694,30 @@ mod tests {
         assert!(user("email").signs_in_with_password());
         assert!(!user("gitlab").signs_in_with_password());
         assert!(!user("ldap").signs_in_with_password());
+    }
+
+    #[test]
+    fn a_card_shows_though_its_bot_left_some_of_it_empty() {
+        // The server passes on what a bot posts as it is, such as Python's
+        // `None` for all it does not use.
+        let post: Post = serde_json::from_value(serde_json::json!({
+            "props": {"attachments": [{
+                "title": "Build 42", "color": null, "text": 7, "fields": [
+                    {"title": null, "value": null, "short": "true"}],
+                "actions": [{"id": "a", "name": "Retry", "style": null, "disabled": null,
+                    "options": [{"text": "Two", "value": 2}]}]
+            }]}
+        }))
+        .unwrap();
+        let [card] = &post.attachments()[..] else {
+            panic!("no card");
+        };
+        assert_eq!(
+            (&*card.title, &*card.text, &*card.color),
+            ("Build 42", "7", "")
+        );
+        assert!(!card.fields[0].short);
+        assert_eq!(card.actions[0].options[0].value, "2");
     }
 
     #[test]

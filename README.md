@@ -42,7 +42,7 @@ Matty is an unofficial client: Mattermost, Inc. does not make or endorse it.
 | **Linux** x86_64 | `.deb`, `.rpm`, AppImage or `.tar.gz` from [Releases](https://github.com/karyalabs/matty/releases/latest). |
 | **Arch Linux** | [`matty-bin`](https://aur.archlinux.org/packages/matty-bin) from the AUR. |
 | **Nix, NixOS** | `nix run github:karyalabs/matty` ([docs/nix.md](docs/nix.md)). |
-| **Windows** x86_64 (preview) | `.msi` or portable `.zip` from [Releases](https://github.com/karyalabs/matty/releases/latest). Not code signed yet. |
+| **Windows** x86_64 (preview) | `winget install KaryaLabs.Matty`, or the `.msi` or portable `.zip` from [Releases](https://github.com/karyalabs/matty/releases/latest). Not code signed yet. |
 | **Web** | <https://karyalabs.dev/matty/app/>, after a one-time [server setting](docs/web.md#what-the-server-needs). Or [host it yourself](docs/self-hosting.md) next to your Mattermost server. |
 | **Just looking** | <https://demo.karyalabs.dev/matty/> opens a sample workspace. No account, no server. |
 
@@ -62,13 +62,14 @@ you sign out.
 
 ```sh
 sudo apt install ./matty_<version>_amd64.deb     # Debian, Ubuntu
-sudo dnf install ./matty-<version>-1.x86_64.rpm  # Fedora, RHEL
+sudo dnf install ./matty-<version>-1.x86_64.rpm  # Fedora, RHEL 10
 chmod +x Matty-<version>-x86_64.AppImage && ./Matty-<version>-x86_64.AppImage
 ```
 
-The packages need glibc 2.39 or later (Ubuntu 24.04, Debian 13 and newer).
+The packages need glibc 2.39 or later (Ubuntu 24.04, Debian 13, Fedora 40,
+RHEL 10 and newer).
 To update, install the newer package. Tokens are kept by the Secret Service
-(GNOME Keyring, KWallet).
+(GNOME Keyring, KWallet); without one, Matty asks you to sign in at each launch.
 
 **Arch Linux.** `paru -S matty-bin` or `yay -S matty-bin`. The package
 repackages the release tarball, checks it against `SHA256SUMS` and is
@@ -79,10 +80,11 @@ maintained by the community at
 release. [docs/nix.md](docs/nix.md) covers `nix profile`, NixOS and Home
 Manager flakes, and how updates work there.
 
-**Windows (preview).** Run the `.msi`. It installs for you alone, with no
-administrator prompt, and Matty then updates itself. The builds are not code
-signed yet, so SmartScreen may warn: choose **More info**, then **Run
-anyway**. Windows gets less testing than macOS and Linux, so please
+**Windows (preview).** Run `winget install KaryaLabs.Matty`, or download and
+run the `.msi`. It installs for you alone, with no administrator prompt, and
+Matty then updates itself. The builds are not code signed yet, so SmartScreen
+may warn: choose **More info**, then **Run anyway**. Windows gets less testing
+than macOS and Linux, so please
 [report anything that breaks](https://github.com/karyalabs/matty/issues/new/choose).
 If you installed 0.1.0-beta.35 or earlier, run the newer installer once.
 

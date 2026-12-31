@@ -386,22 +386,27 @@ class _SearchScreenState extends State<SearchScreen> {
   /// What the words written name: channels and people, the best match first.
   Widget _named(MattyCore core, String written) {
     final filter = written.toLowerCase();
-    final channels = core.sections
-        .expand((section) => section.channels)
-        .where((row) => row.kind == .public || row.kind == .private)
-        .named(filter);
-    final direct = core.messages.named(filter);
-    final others = othersNamed(core, filter, direct);
-    final channel = channels.firstOrNull?.match(filter) ?? 9;
-    final person = direct.firstOrNull?.match(filter) ?? 9;
+    final channels = channelsFound(
+      core.sections
+          .expand((section) => section.channels)
+          .where((row) => row.kind == .public || row.kind == .private),
+      filter,
+    );
+    final direct = channelsFound(core.messages, filter);
+    final others = othersNamed(core, filter, [for (final (row, _) in direct) row]);
+    final isPerson = switch ((channels.firstOrNull, direct.firstOrNull)) {
+      ((_, final channel), (_, final person)) => person < channel,
+      (null, _?) => true,
+      _ => false,
+    };
     final groups = [
       if (channels.isNotEmpty) ...[
         const ListHeading('Channels'),
-        for (final row in channels.take(20)) ChannelTile(row),
+        for (final (row, _) in channels.take(20)) ChannelTile(row),
       ],
       if (direct.isNotEmpty || others.isNotEmpty) ...[
         const ListHeading('People'),
-        for (final row in direct.take(20)) ChannelTile(row),
+        for (final (row, _) in direct.take(20)) ChannelTile(row),
         for (final row in others.take(20))
           PersonTile(row, onTap: () => messagePerson(context, row.id)),
       ],
@@ -416,11 +421,7 @@ class _SearchScreenState extends State<SearchScreen> {
           label: 'Search messages for “$written”',
           onTap: () => _write(written, whole: true),
         ),
-        if (person < channel && split > 0) ...[
-          ...groups.skip(split),
-          ...groups.take(split),
-        ] else
-          ...groups,
+        if (isPerson && split > 0) ...[...groups.skip(split), ...groups.take(split)] else ...groups,
       ],
     );
   }

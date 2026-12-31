@@ -282,7 +282,17 @@ impl WsConnection {
         // `authentication_challenge` in the handshake signs it in instead.
         #[cfg(target_family = "wasm")]
         return crate::rt::timeout(CONNECT_TIMEOUT, async move {
-            let socket = browser::open(&url, &token).await?;
+            // On the browser's own session the cookie signs the socket in,
+            // and there is no token to send.
+            let token = match crate::browser_session::user_of(&token) {
+                Some(user) => {
+                    crate::browser_session::csrf_for(user, client.base_url())
+                        .ok_or_else(crate::client::browser_session_over)?;
+                    None
+                }
+                None => Some(token),
+            };
+            let socket = browser::open(&url, token.as_deref()).await?;
             Self::handshake(socket, token, config, resume).await
         })
         .await
@@ -306,7 +316,7 @@ impl WsConnection {
                 .await
                 .ok_or(ApiError::Timeout)?
                 .map_err(from_tungstenite)?;
-            Self::handshake(socket, token, config, resume).await
+            Self::handshake(socket, Some(token), config, resume).await
         })
         .await
         .map_err(|_| ApiError::Timeout)?
@@ -326,7 +336,7 @@ impl WsConnection {
             let (socket, _) = tokio_tungstenite::client_async(request, stream)
                 .await
                 .map_err(from_tungstenite)?;
-            Self::handshake(socket, token, config, resume).await
+            Self::handshake(socket, Some(token), config, resume).await
         })
         .await
         .map_err(|_| ApiError::Timeout)?
@@ -334,21 +344,23 @@ impl WsConnection {
 
     async fn handshake(
         mut socket: impl Socket,
-        token: String,
+        token: Option<String>,
         config: WsConfig,
         resume: Option<&Resume>,
     ) -> Result<(Self, mpsc::UnboundedReceiver<WsMessage>), ApiError> {
         // seq 1 is the authentication challenge; requests count up from 2.
-        let challenge = json!({
-            "seq": 1,
-            "action": "authentication_challenge",
-            "data": { "token": token },
-        });
-        socket
-            .send(Message::text(challenge.to_string()))
-            .await
-            .map_err(from_tungstenite)?;
-        drop(token);
+        // A socket the browser's cookie signed in has none to answer.
+        if let Some(token) = token {
+            let challenge = json!({
+                "seq": 1,
+                "action": "authentication_challenge",
+                "data": { "token": token },
+            });
+            socket
+                .send(Message::text(challenge.to_string()))
+                .await
+                .map_err(from_tungstenite)?;
+        }
 
         let (events, receiver) = mpsc::unbounded_channel();
         let (commands, command_rx) = mpsc::unbounded_channel();

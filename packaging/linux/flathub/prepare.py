@@ -72,12 +72,12 @@ gpui = {"type": "git", "url": series["upstream"], "commit": series["commit"], "d
 patches = [f"patches/gpui/{name}" for name in series["patches"]]
 # The patched crates.io crates have no checksum in Cargo.lock either.
 pins = runpy.run_path("scripts/prepare-gpui.py")
-blood_pdf = {
+karya_pdf = {
     "type": "archive",
     "archive-type": "tar-xz",
-    "url": pins["BLOOD_PDF"]["url"],
-    "sha256": pins["BLOOD_PDF"]["sha256"],
-    "dest": "vendor/blood-pdf",
+    "url": pins["KARYA_PDF"]["url"],
+    "sha256": pins["KARYA_PDF"]["sha256"],
+    "dest": "vendor/karya-pdf",
 }
 crates, crate_patches = [], []
 for name, checksums in pins["CRATES"].items():
@@ -91,7 +91,7 @@ for name, checksums in pins["CRATES"].items():
     })
     files = [str(p) for p in sorted(Path(f"patches/{name}").glob("*.patch"))]
     crate_patches.append(f"git apply --directory=vendor/{name} " + shlex.join(files))
-module["sources"] = [source, gpui, blood_pdf, *crates, "cargo-sources.json", {"type": "file", "path": metadata}]
+module["sources"] = [source, gpui, karya_pdf, *crates, "cargo-sources.json", {"type": "file", "path": metadata}]
 module["build-commands"] = [
     "git apply --directory=vendor/gpui --whitespace=error " + shlex.join(patches),
     *crate_patches,

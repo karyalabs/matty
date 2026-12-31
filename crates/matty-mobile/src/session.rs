@@ -5,6 +5,7 @@
 //! messages go under one header, is decided in `matty-model`, for every app.
 //! This module only turns the answers into rows.
 
+mod finding;
 mod groups;
 mod hooks;
 pub mod sections;
@@ -401,6 +402,7 @@ fn open(
             closed: HashMap::new(),
             team_rules: teams::TeamRules::default(),
             users: HashMap::new(),
+            found_by: HashMap::new(),
             names: Names::kept_at(files.as_ref().map(|files| files.media.join("names"))),
             posts: HashMap::new(),
             opened: HashSet::new(),
@@ -1871,6 +1873,8 @@ struct State {
     closed: HashMap<String, Arc<[SidebarChannel]>>,
     team_rules: teams::TeamRules,
     users: HashMap<String, User>,
+    /// What finds each of the people in any list, by their id.
+    found_by: HashMap<String, finding::Names>,
     names: Names,
     /// Where `me.display` comes from.
     display: Settings,
@@ -2275,6 +2279,7 @@ impl State {
                         if user.id == self.me.id {
                             self.know_me(user);
                         }
+                        self.know_names(user);
                         let before = self.users.insert(user.id.clone(), user.clone());
                         news |= before.as_ref() != Some(user);
                         // They may have a new picture.
@@ -2312,6 +2317,7 @@ impl State {
                     if !self.keys_known {
                         self.know_keys(self.keys.clone());
                     }
+                    self.know_names(&user);
                     self.users.insert(user.id.clone(), (*user).clone());
                     names = true;
                 }
@@ -4165,11 +4171,12 @@ impl State {
     }
 
     fn people(&mut self, users: &[User], with_me: bool) -> Vec<PersonRow> {
-        let mut rows: Vec<PersonRow> = users
-            .iter()
-            .filter(|user| user.delete_at == 0 && (with_me || user.id != self.me.id))
-            .map(|user| self.person(user))
-            .collect();
+        let listed = |user: &&User| user.delete_at == 0 && (with_me || user.id != self.me.id);
+        let listed: Vec<&User> = users.iter().filter(listed).collect();
+        for user in &listed {
+            self.know_names(user);
+        }
+        let mut rows: Vec<PersonRow> = listed.iter().map(|user| self.person(user)).collect();
         // Their pictures are asked for as their rows are drawn (`need_avatar`):
         // a server can have thousands of people, and a screen shows a dozen.
         rows.sort_by_cached_key(|row| NameOrder::of(&row.name));
@@ -4860,6 +4867,11 @@ impl State {
     fn channel_row(&mut self, channel: &SidebarChannel) -> ChannelRow {
         if let Some(user_id) = &channel.dm_user_id {
             self.ask_avatar(user_id);
+        }
+        if let Some(user) = &channel.dm_user
+            && !self.found_by.contains_key(&user.id)
+        {
+            self.know_names(user);
         }
         let (preview, preview_bot) = self.preview(channel);
         let real_name = match &channel.dm_user {

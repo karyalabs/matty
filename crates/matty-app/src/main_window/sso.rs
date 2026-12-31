@@ -104,6 +104,15 @@ impl MainWindow {
         window: &mut Window,
         cx: &mut Context<Self>,
     ) {
+        #[cfg(target_os = "linux")]
+        cx.background_spawn(async { url_handler::take_free() })
+            .detach();
+        // Hosted at the server's own address, the sign-in ends in the
+        // browser's own session, which this tab waits for (`web_sso`).
+        #[cfg(target_family = "wasm")]
+        if let Some(sign_in) = crate::web_sso::start(&server, provider) {
+            return self.start_web_sso(server, &sign_in, view, window, cx);
+        }
         let client_token = deeplink::new_client_token();
         crate::browser::open(
             &deeplink::sso_login_url(&server, provider, &client_token),
@@ -141,6 +150,78 @@ impl MainWindow {
         });
         self.sso = Some(PendingSso {
             client_token,
+            server,
+            _timeout: timeout,
+        });
+    }
+
+    /// Opens `sign_in` in another tab and waits, as long as the desktop
+    /// flow does, for the server to leave a new session in the browser's
+    /// cookies; then signs in on it. A session that was there before does
+    /// not count: the person asked to sign in, perhaps as someone else.
+    #[cfg(target_family = "wasm")]
+    fn start_web_sso(
+        &mut self,
+        server: String,
+        sign_in: &str,
+        view: &Entity<LoginView>,
+        window: &mut Window,
+        cx: &mut Context<Self>,
+    ) {
+        /// How often this tab looks at the cookies.
+        const LOOK: Duration = Duration::from_millis(500);
+
+        let before = matty_api::browser_session::mark();
+        crate::browser::open(sign_in, cx);
+        tracing::info!("opened a tab for SSO on this address");
+        let token = deeplink::new_client_token();
+        let weak = view.downgrade();
+        let waiting = token.clone();
+        let timeout = cx.spawn_in(window, async move |this, cx| {
+            let started = web_time::Instant::now();
+            loop {
+                cx.background_executor().timer(LOOK).await;
+                let arrived = matty_api::browser_session::mark().filter(|now| Some(now) != before.as_ref());
+                let timed_out = started.elapsed() >= SSO_TIMEOUT;
+                if arrived.is_none() && !timed_out {
+                    continue;
+                }
+                let _ = this.update_in(cx, |this, window, cx| {
+                    if this.sso.as_ref().map(|p| &p.client_token) != Some(&waiting) {
+                        return;
+                    }
+                    let Some(pending) = this.sso.take() else {
+                        return;
+                    };
+                    let Some(view) = weak.upgrade() else {
+                        return;
+                    };
+                    view.update(cx, |view, cx| {
+                        let mut model = view.model().clone();
+                        if arrived.is_some() {
+                            model.busy = true;
+                            model.error = None;
+                        } else if matches!(model.step, LoginStep::Browser(..)) {
+                            model.busy = false;
+                            model.error = Some(
+                                "Sign-in timed out: the browser did not finish within three minutes."
+                                    .into(),
+                            );
+                        }
+                        view.set_model(model, window, cx);
+                    });
+                    if arrived.is_some() {
+                        tracing::info!("finishing SSO sign-in on the browser's session");
+                        let signing_in =
+                            crate::live::sign_in_with_browser_session(pending.server.clone());
+                        this.finish_sign_in(pending.server, signing_in, &view, window, cx);
+                    }
+                });
+                return;
+            }
+        });
+        self.sso = Some(PendingSso {
+            client_token: token,
             server,
             _timeout: timeout,
         });

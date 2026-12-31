@@ -1,9 +1,9 @@
 import 'package:lucide_icons_flutter/lucide_icons.dart';
 import 'package:material_ui/material_ui.dart';
-import 'package:url_launcher/url_launcher.dart';
 
 import 'core.dart';
 import 'form.dart';
+import 'links.dart';
 import 'parts.dart';
 import 'src/rust/api/rows.dart';
 import 'src/rust/api/you.dart' as rust;
@@ -44,7 +44,7 @@ class _AppsScreenState extends State<AppsScreen> with Waits {
         SheetAction(
           LucideIcons.externalLink,
           'Open its website',
-          onTap: () => close(() => launchUrl(.parse(homepage), mode: .externalApplication)),
+          onTap: () => close(() => openOutside(homepage)),
         ),
       SheetAction(
         LucideIcons.ban,

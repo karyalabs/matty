@@ -443,6 +443,8 @@ mod style_library;
 mod style_preview;
 #[cfg(test)]
 mod switch_tests;
+#[cfg(test)]
+mod switcher_people_tests;
 #[cfg(target_os = "windows")]
 mod taskbar;
 mod teams;
@@ -488,6 +490,9 @@ pub struct MainWindow {
     sidebar: Entity<SidebarView>,
     channel: Entity<ChannelView>,
     switcher: Entity<Switcher>,
+    /// The person picked in the switcher whose direct message the server is
+    /// making.
+    picked_person: Option<SharedString>,
     /// The command palette (Cmd/Ctrl+Shift+P).
     palette: Entity<Palette>,
     /// Unmutes the channel whose timed mute ends first, when it does.
@@ -1575,6 +1580,7 @@ impl MainWindow {
             sidebar,
             channel,
             switcher,
+            picked_person: None,
             palette,
             mute_timer: None,
             nudge_timer: None,
@@ -3566,6 +3572,7 @@ impl MainWindow {
                 dialog.apply(change, here, sources, window, cx)
             });
         }
+        self.take_back_deleted(change);
         if let ChangeSet::Wrote { channel_id } = change {
             self.answer_direct(channel_id);
         }
@@ -3589,14 +3596,18 @@ impl MainWindow {
         let seen = matches!(change, ChangeSet::ThreadList { .. })
             .then(|| self.seen_thread(window, cx))
             .flatten();
+        let in_sight = matches!(change, ChangeSet::Arrived(_)) && self.channel_in_sight(window, cx);
         let Some(live) = self.live.as_mut() else {
             return;
         };
-        let update = live.apply_seeing(change, seen.as_deref());
+        let update = live.apply_seeing(change, seen.as_deref(), in_sight);
         crate::offline::take_back(change, &self.toasts, cx);
         self.channel
             .update(cx, |view, cx| view.date_refused(change, cx));
         self.apply_update(update, window, cx);
+        if let ChangeSet::Presence(_) = change {
+            self.show_found_presence(cx);
+        }
         self.answered(change, window, cx);
         self.slash_change(change, window, cx);
     }
@@ -3862,6 +3873,9 @@ impl MainWindow {
             self.new_message
                 .update(cx, |view, cx| view.add_found(people, cx));
         }
+        if let Some((name, people)) = update.found_people.take() {
+            self.people_found(&name, people, cx);
+        }
         if let Some((date, post)) = update.date_jump.take() {
             self.channel
                 .update(cx, |view, cx| view.date_found(&date, post, window, cx));
@@ -4030,6 +4044,10 @@ impl MainWindow {
                 .channel
                 .update(cx, |view, cx| update_posts(view, patch, window, cx)),
             None => {}
+        }
+        if let Some(line) = update.new_line.take() {
+            self.channel
+                .update(cx, |view, cx| view.move_new_line(&line, cx));
         }
         // While a switch waits for the new channel's posts, the previous
         // channel stays on screen: what sync says of the new one waits for
@@ -4306,7 +4324,9 @@ impl MainWindow {
         }
         if let Some(id) = update.ready {
             self.finish_like(&id);
-            self.open_channel(id, window, cx);
+            if !self.open_picked_person(&id, window, cx) {
+                self.open_channel(id, window, cx);
+            }
             self.finish_link_jump(window, cx);
         }
         if update.avatars {
@@ -4558,13 +4578,17 @@ impl MainWindow {
                     let account = live::saved_account(&server, &session.user);
                     this.watches.unlocked(&account.data_key());
                     if let Some(token) = session.client.token_value() {
-                        secrets::save(
+                        let kept = secrets::save(
                             &account,
                             Session {
                                 token: token.to_owned(),
                                 preauth: this.login_secret.take(),
                             },
                         );
+                        #[cfg(target_os = "linux")]
+                        Self::warn_unless_kept(kept, cx);
+                        #[cfg(not(target_os = "linux"))]
+                        let _ = kept;
                     }
                     settings::change(cx, |s| s.sign_in_server(account.clone()));
                     this.start_live(&account, window, cx);
@@ -4587,6 +4611,20 @@ impl MainWindow {
                 }
             });
         }));
+    }
+
+    /// Says that the next launch asks to sign in again, when this desktop
+    /// has no password store to keep the session in.
+    #[cfg(target_os = "linux")]
+    fn warn_unless_kept(kept: secrets::Saved<bool>, cx: &mut Context<Self>) {
+        cx.spawn(async move |this, cx| {
+            if kept.wait().await == Some(false) {
+                let _ = this.update(cx, |this, cx| {
+                    this.toast("no-password-store", t!("login-not-kept"), 20, cx)
+                });
+            }
+        })
+        .detach();
     }
 
     /// The preview's card validates locally: a good URL moves to the
@@ -4845,9 +4883,8 @@ impl MainWindow {
                 sidebar.select(Some(id.clone()), cx)
             }
         });
-        if previous.as_ref() != Some(&id) {
-            self.channel
-                .update(cx, |view, cx| view.wait_for_newest(wait, cx));
+        if wait {
+            self.channel.update(cx, |view, cx| view.wait_for_newest(cx));
         }
         // The open channel's row clicked again keeps the transcript as it
         // is, as in Mattermost, and a switch held for its posts goes on.
@@ -4990,16 +5027,20 @@ impl MainWindow {
                     cx,
                 )
             }
-            DirectoryEvent::FindPeople(term) => {
-                if let Some(live) = &self.live {
-                    let within_team = Features::read(cx).dms_within_team;
-                    live.send(Request::SuggestPeople {
-                        term: term.to_string(),
-                        team_id: live.team().filter(|_| within_team).map(str::to_string),
-                        channel_id: None,
-                    });
-                }
-            }
+            DirectoryEvent::FindPeople(term) => self.ask_for_people(term, cx),
+        }
+    }
+
+    /// Asks the server who has the name `term`: on the shown team alone when
+    /// the server keeps direct messages within one.
+    fn ask_for_people(&self, term: &str, cx: &App) {
+        if let Some(live) = &self.live {
+            let within_team = Features::read(cx).dms_within_team;
+            live.send(Request::SuggestPeople {
+                term: term.to_string(),
+                team_id: live.team().filter(|_| within_team).map(str::to_string),
+                channel_id: None,
+            });
         }
     }
 
@@ -5922,6 +5963,8 @@ impl MainWindow {
                     && row.person.as_deref() == Some(user_id)
             })
             .map(|row| row.id.clone())
+            // One past the number the sidebar shows is there too.
+            .or_else(|| self.live.as_ref()?.direct_with(user_id))
     }
 
     /// The right pane moves on: sync stops keeping its thread or listing.
@@ -7542,10 +7585,7 @@ impl MainWindow {
         // stays unread again.
         let keep = settings::get(cx).keeps_unread(&id);
         self.kept_unread = keep.then(|| id.clone());
-        if self.reading_down.take().is_some() {
-            self.channel
-                .update(cx, |view, cx| view.wait_for_newest(false, cx));
-        }
+        self.reading_down = None;
         self.mark_pane_read(&id, cx);
         self.offer_undo_read(id, undo, cx);
         true
@@ -7934,6 +7974,17 @@ impl MainWindow {
         }
     }
 
+    /// The main pane's newest messages are in front of the user: also while
+    /// split view's other pane has the focus, unlike for [`Self::seen`].
+    fn channel_in_sight(&self, window: &Window, cx: &App) -> bool {
+        window.is_window_active()
+            && !self.threads_open
+            && !self.drafts_open
+            && !self.right_pane_expanded()
+            && !self.transcript_covered(cx)
+            && self.channel.read(cx).at_newest(cx)
+    }
+
     /// A drawer or a dialog that blocks the window sits over the
     /// transcripts, so a post arriving now isn't read yet (#2164).
     fn transcript_covered(&self, cx: &App) -> bool {
@@ -7996,12 +8047,14 @@ impl MainWindow {
             return;
         };
         let seen = self.seen(&id, window, cx);
+        if !seen.kept_unread
+            && self.channel_in_sight(window, cx)
+            && let Some(live) = self.live.as_mut()
+        {
+            live.saw_newest();
+        }
         if seen.views() {
-            if self.reading_down.as_ref() == Some(&id) {
-                self.reading_down = None;
-                self.channel
-                    .update(cx, |view, cx| view.wait_for_newest(false, cx));
-            }
+            self.reading_down.take_if(|reading| *reading == id);
             self.mark_pane_read(&id, cx);
         }
         self.view_split_if_seen(window, cx);

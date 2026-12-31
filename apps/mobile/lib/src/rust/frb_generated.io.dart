@@ -11,6 +11,7 @@ import 'api/choices.dart';
 import 'api/code.dart';
 import 'api/commands.dart';
 import 'api/details.dart';
+import 'api/finding.dart';
 import 'api/groups.dart';
 import 'api/hooks.dart';
 import 'api/integrations.dart';
@@ -238,6 +239,9 @@ abstract class RustLibApiImplPlatform extends BaseApiImpl<RustLibWire> {
   Profile dco_decode_box_autoadd_profile(dynamic raw);
 
   @protected
+  PushPhone dco_decode_box_autoadd_push_phone(dynamic raw);
+
+  @protected
   ReplyTo dco_decode_box_autoadd_reply_to(dynamic raw);
 
   @protected
@@ -299,6 +303,9 @@ abstract class RustLibApiImplPlatform extends BaseApiImpl<RustLibWire> {
 
   @protected
   ChannelKind dco_decode_channel_kind(dynamic raw);
+
+  @protected
+  ChannelNames dco_decode_channel_names(dynamic raw);
 
   @protected
   ChannelNotify dco_decode_channel_notify(dynamic raw);
@@ -427,7 +434,13 @@ abstract class RustLibApiImplPlatform extends BaseApiImpl<RustLibWire> {
   ForwardPlace dco_decode_forward_place(dynamic raw);
 
   @protected
+  FoundChannel dco_decode_found_channel(dynamic raw);
+
+  @protected
   FoundFile dco_decode_found_file(dynamic raw);
+
+  @protected
+  FoundPerson dco_decode_found_person(dynamic raw);
 
   @protected
   GifChoice dco_decode_gif_choice(dynamic raw);
@@ -508,6 +521,9 @@ abstract class RustLibApiImplPlatform extends BaseApiImpl<RustLibWire> {
   List<CardField> dco_decode_list_card_field(dynamic raw);
 
   @protected
+  List<ChannelNames> dco_decode_list_channel_names(dynamic raw);
+
+  @protected
   List<ChannelRow> dco_decode_list_channel_row(dynamic raw);
 
   @protected
@@ -562,7 +578,13 @@ abstract class RustLibApiImplPlatform extends BaseApiImpl<RustLibWire> {
   List<FormProblem> dco_decode_list_form_problem(dynamic raw);
 
   @protected
+  List<FoundChannel> dco_decode_list_found_channel(dynamic raw);
+
+  @protected
   List<FoundFile> dco_decode_list_found_file(dynamic raw);
+
+  @protected
+  List<FoundPerson> dco_decode_list_found_person(dynamic raw);
 
   @protected
   List<GifChoice> dco_decode_list_gif_choice(dynamic raw);
@@ -883,6 +905,9 @@ abstract class RustLibApiImplPlatform extends BaseApiImpl<RustLibWire> {
 
   @protected
   ProfileProblems dco_decode_profile_problems(dynamic raw);
+
+  @protected
+  PushPhone dco_decode_push_phone(dynamic raw);
 
   @protected
   Question dco_decode_question(dynamic raw);
@@ -1232,6 +1257,9 @@ abstract class RustLibApiImplPlatform extends BaseApiImpl<RustLibWire> {
   Profile sse_decode_box_autoadd_profile(SseDeserializer deserializer);
 
   @protected
+  PushPhone sse_decode_box_autoadd_push_phone(SseDeserializer deserializer);
+
+  @protected
   ReplyTo sse_decode_box_autoadd_reply_to(SseDeserializer deserializer);
 
   @protected
@@ -1295,6 +1323,9 @@ abstract class RustLibApiImplPlatform extends BaseApiImpl<RustLibWire> {
 
   @protected
   ChannelKind sse_decode_channel_kind(SseDeserializer deserializer);
+
+  @protected
+  ChannelNames sse_decode_channel_names(SseDeserializer deserializer);
 
   @protected
   ChannelNotify sse_decode_channel_notify(SseDeserializer deserializer);
@@ -1423,7 +1454,13 @@ abstract class RustLibApiImplPlatform extends BaseApiImpl<RustLibWire> {
   ForwardPlace sse_decode_forward_place(SseDeserializer deserializer);
 
   @protected
+  FoundChannel sse_decode_found_channel(SseDeserializer deserializer);
+
+  @protected
   FoundFile sse_decode_found_file(SseDeserializer deserializer);
+
+  @protected
+  FoundPerson sse_decode_found_person(SseDeserializer deserializer);
 
   @protected
   GifChoice sse_decode_gif_choice(SseDeserializer deserializer);
@@ -1508,6 +1545,11 @@ abstract class RustLibApiImplPlatform extends BaseApiImpl<RustLibWire> {
   List<CardField> sse_decode_list_card_field(SseDeserializer deserializer);
 
   @protected
+  List<ChannelNames> sse_decode_list_channel_names(
+    SseDeserializer deserializer,
+  );
+
+  @protected
   List<ChannelRow> sse_decode_list_channel_row(SseDeserializer deserializer);
 
   @protected
@@ -1566,7 +1608,15 @@ abstract class RustLibApiImplPlatform extends BaseApiImpl<RustLibWire> {
   List<FormProblem> sse_decode_list_form_problem(SseDeserializer deserializer);
 
   @protected
+  List<FoundChannel> sse_decode_list_found_channel(
+    SseDeserializer deserializer,
+  );
+
+  @protected
   List<FoundFile> sse_decode_list_found_file(SseDeserializer deserializer);
+
+  @protected
+  List<FoundPerson> sse_decode_list_found_person(SseDeserializer deserializer);
 
   @protected
   List<GifChoice> sse_decode_list_gif_choice(SseDeserializer deserializer);
@@ -1941,6 +1991,9 @@ abstract class RustLibApiImplPlatform extends BaseApiImpl<RustLibWire> {
 
   @protected
   ProfileProblems sse_decode_profile_problems(SseDeserializer deserializer);
+
+  @protected
+  PushPhone sse_decode_push_phone(SseDeserializer deserializer);
 
   @protected
   Question sse_decode_question(SseDeserializer deserializer);
@@ -2378,6 +2431,12 @@ abstract class RustLibApiImplPlatform extends BaseApiImpl<RustLibWire> {
   void sse_encode_box_autoadd_profile(Profile self, SseSerializer serializer);
 
   @protected
+  void sse_encode_box_autoadd_push_phone(
+    PushPhone self,
+    SseSerializer serializer,
+  );
+
+  @protected
   void sse_encode_box_autoadd_reply_to(ReplyTo self, SseSerializer serializer);
 
   @protected
@@ -2460,6 +2519,9 @@ abstract class RustLibApiImplPlatform extends BaseApiImpl<RustLibWire> {
 
   @protected
   void sse_encode_channel_kind(ChannelKind self, SseSerializer serializer);
+
+  @protected
+  void sse_encode_channel_names(ChannelNames self, SseSerializer serializer);
 
   @protected
   void sse_encode_channel_notify(ChannelNotify self, SseSerializer serializer);
@@ -2591,7 +2653,13 @@ abstract class RustLibApiImplPlatform extends BaseApiImpl<RustLibWire> {
   void sse_encode_forward_place(ForwardPlace self, SseSerializer serializer);
 
   @protected
+  void sse_encode_found_channel(FoundChannel self, SseSerializer serializer);
+
+  @protected
   void sse_encode_found_file(FoundFile self, SseSerializer serializer);
+
+  @protected
+  void sse_encode_found_person(FoundPerson self, SseSerializer serializer);
 
   @protected
   void sse_encode_gif_choice(GifChoice self, SseSerializer serializer);
@@ -2702,6 +2770,12 @@ abstract class RustLibApiImplPlatform extends BaseApiImpl<RustLibWire> {
   );
 
   @protected
+  void sse_encode_list_channel_names(
+    List<ChannelNames> self,
+    SseSerializer serializer,
+  );
+
+  @protected
   void sse_encode_list_channel_row(
     List<ChannelRow> self,
     SseSerializer serializer,
@@ -2789,8 +2863,20 @@ abstract class RustLibApiImplPlatform extends BaseApiImpl<RustLibWire> {
   );
 
   @protected
+  void sse_encode_list_found_channel(
+    List<FoundChannel> self,
+    SseSerializer serializer,
+  );
+
+  @protected
   void sse_encode_list_found_file(
     List<FoundFile> self,
+    SseSerializer serializer,
+  );
+
+  @protected
+  void sse_encode_list_found_person(
+    List<FoundPerson> self,
     SseSerializer serializer,
   );
 
@@ -3291,6 +3377,9 @@ abstract class RustLibApiImplPlatform extends BaseApiImpl<RustLibWire> {
     ProfileProblems self,
     SseSerializer serializer,
   );
+
+  @protected
+  void sse_encode_push_phone(PushPhone self, SseSerializer serializer);
 
   @protected
   void sse_encode_question(Question self, SseSerializer serializer);

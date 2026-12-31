@@ -97,3 +97,5 @@ terms-rejected = You must agree to the terms of use before accessing { $site }. 
 # A desktop notification when the server ends the session while Matty is in the background.
 session-expired-title = Session expired
 session-expired-body = Sign in to keep getting notifications.
+# After signing in on a Linux desktop without a password store: the session can't be kept.
+login-not-kept = Matty can't stay signed in on this computer, so it asks again at the next launch. To stay signed in, install a password store such as GNOME Keyring or KWallet.

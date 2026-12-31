@@ -134,6 +134,10 @@ pub(crate) fn apply(
             if matty_store::outbox::release_delete(conn, &post.id)? {
                 crate::engine::publish_held_deletes(conn, dirty)?;
             }
+            // Gone before anyone heard of it: nothing to notify about.
+            dirty.direct.retain(
+                |change| !matches!(change, ChangeSet::Arrived(arrived) if arrived.post.id == post.id),
+            );
             dirty.direct.push(ChangeSet::PostChanged(Arc::new(Post {
                 delete_at: post.delete_at.max(1),
                 ..(*post).clone()

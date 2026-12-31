@@ -98,13 +98,9 @@ impl Asker {
         let stuck = Arc::new(AtomicBool::new(false));
         std::thread::Builder::new()
             .name("matty-secrets".into())
-            .spawn({
-                let stuck = stuck.clone();
-                move || {
-                    for job in asked {
-                        job();
-                        stuck.store(false, Ordering::Relaxed);
-                    }
+            .spawn(move || {
+                for job in asked {
+                    job();
                 }
             })
             .inspect_err(|error| tracing::error!(%error, "could not start the secrets thread"))
@@ -121,8 +117,12 @@ impl Asker {
     ) -> Result<R, async_channel::Receiver<R>> {
         let (now, soon) = std::sync::mpsc::channel();
         let (later, answer) = async_channel::bounded(1);
+        let stuck = self.stuck.clone();
         let job = Box::new(move || {
             let result = job();
+            // Before the answer, so that whoever asks next on having it finds
+            // the store free.
+            stuck.store(false, Ordering::Relaxed);
             let _ = later.try_send(result.clone());
             let _ = now.send(result);
         });
@@ -151,12 +151,16 @@ fn ask<R: Clone + Send + 'static>(
     }
 }
 
-/// Keeps `session` for `account`, replacing any older one.
+/// Keeps `session` for `account`, replacing any older one. Answers whether
+/// the store took it; without that the next launch asks to sign in again.
 #[cfg(not(target_family = "wasm"))]
-pub fn save(account: &SavedAccount, session: Session) {
+pub fn save(account: &SavedAccount, session: Session) -> Saved<bool> {
     save_preauth(account, session.preauth.as_deref().unwrap_or_default());
     let key = account.keychain_key();
-    let _ = ask(move || save_now(&key, &session.token));
+    match ask(move || Some(save_now(&key, &session.token))) {
+        Ok(kept) => Saved::Now(kept),
+        Err(answer) => Saved::Later(answer),
+    }
 }
 
 /// The session saved for `account`, if there is one.
@@ -248,16 +252,18 @@ fn secret_service() -> keyring::Result<()> {
 }
 
 #[cfg(not(target_family = "wasm"))]
-fn save_now(key: &str, secret: &str) {
+fn save_now(key: &str, secret: &str) -> bool {
     #[cfg(feature = "bench-session-file")]
     if let Some(file) = bench_file::path() {
-        return bench_file::set(&file, key, Some(secret));
+        bench_file::set(&file, key, Some(secret));
+        return true;
     }
-    if let Some(entry) = entry(key)
-        && let Err(error) = entry.set_password(secret)
-    {
-        tracing::warn!(%error, "could not save the session");
-    }
+    entry(key).is_some_and(|entry| {
+        entry
+            .set_password(secret)
+            .inspect_err(|error| tracing::warn!(%error, "could not save the session"))
+            .is_ok()
+    })
 }
 
 #[cfg(not(target_family = "wasm"))]
@@ -335,10 +341,11 @@ fn key(account: &SavedAccount) -> String {
 /// Keeps `session` for `account`. The browser has no credential store, so on
 /// the web it goes in this origin's `localStorage`.
 #[cfg(target_family = "wasm")]
-pub fn save(account: &SavedAccount, session: Session) {
+pub fn save(account: &SavedAccount, session: Session) -> Saved<bool> {
     if let Err(error) = crate::web_storage::set(&key(account), &session.token) {
         tracing::warn!(%error, "could not save the session");
     }
+    Saved::Now(Some(true))
 }
 
 /// The token saved for `account`, if there is one.
@@ -401,9 +408,6 @@ mod tests {
         assert_eq!(first.unwrap_err().recv_blocking(), Ok(2));
         assert_eq!(second.unwrap_err().recv_blocking(), Ok(3));
         // Unlocked, it is waited for again.
-        while asker.stuck.load(Ordering::Relaxed) {
-            std::thread::yield_now();
-        }
         assert_eq!(asker.ask(LONG, || 4).unwrap(), 4);
     }
 }

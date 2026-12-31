@@ -405,11 +405,14 @@ pub fn disguise(label: &str, url: &str) -> Option<Disguise> {
 }
 
 /// `url` when a tap may open it: a web page, an email or a phone number. Anyone can write a
-/// link, and other schemes can act inside other apps on the phone.
+/// link, and other schemes can act inside other apps on the phone. One that cannot be read
+/// is none: nobody could say where it goes.
 pub fn openable(url: &str) -> Option<String> {
-    let (scheme, _) = url.split_once(':')?;
-    ["http", "https", "mailto", "tel"]
-        .iter()
-        .any(|safe| scheme.eq_ignore_ascii_case(safe))
-        .then(|| url.to_owned())
+    links::opens_directly(url).then(|| url.to_owned())
+}
+
+/// `url` as it was read to say where it goes, for whatever opens it: with the
+/// site in letters every browser knows, and nothing left to read another way.
+pub fn address(url: &str) -> String {
+    url::Url::parse(url).map_or_else(|_| url.to_owned(), String::from)
 }

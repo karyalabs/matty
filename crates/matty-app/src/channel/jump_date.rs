@@ -188,6 +188,7 @@ impl Render for JumpDateDialog {
             Status::Nothing(None) => Some((t!("chan-jump-date-empty"), true)),
         };
         let view = cx.weak_entity();
+        let cancelled = view.clone();
         let jumping = self.into.is_none();
         let title = if jumping {
             t!("chan-jump-date-title")
@@ -202,13 +203,22 @@ impl Render for JumpDateDialog {
                         .child(t!("chan-jump-date-description")),
                 )
             })
-            .child(div().pt(theme.space(2.)).flex().justify_center().child(
-                Calendar::new(&self.calendar).on_select(move |day, window, cx| {
-                    let day = *day;
-                    view.update(cx, |this, cx| this.pick(Some(day), window, cx))
-                        .ok();
-                }),
-            ))
+            .child(
+                div().pt(theme.space(2.)).flex().justify_center().child(
+                    Calendar::new(&self.calendar)
+                        .on_select(move |day, window, cx| {
+                            let day = *day;
+                            view.update(cx, |this, cx| this.pick(Some(day), window, cx))
+                                .ok();
+                        })
+                        // The calendar keeps Escape to itself.
+                        .on_cancel(move |window, cx| {
+                            cancelled
+                                .update(cx, |this, cx| this.handle.close(window, cx))
+                                .ok();
+                        }),
+                ),
+            )
             .when_some(status, |popup, (text, nothing)| {
                 popup.child(
                     div()
@@ -352,6 +362,23 @@ mod tests {
         crate::surface::draw(cx);
         assert!(!view.read_with(cx, |view, cx| view.jump_date.read(cx).is_open()));
         assert_eq!(answer(&view, day, &post, cx), None);
+    }
+
+    /// The calendar has the focus once the dialog is up.
+    #[gpui_kit::test]
+    fn escape_in_the_calendar_closes_the_dialog(cx: &mut TestAppContext) {
+        let (view, cx) = channel_view(cx);
+        view.update_in(cx, |view, window, cx| view.open_jump_date(window, cx));
+        let dialog = view.read_with(cx, |view, _| view.jump_date.clone());
+        for _ in 0..3 {
+            crate::surface::draw(cx);
+            cx.update(|window, cx| window.simulate_next_frame(cx));
+        }
+        assert!(dialog.update_in(cx, |dialog, window, cx| {
+            dialog.calendar.read(cx).focus.is_focused(window)
+        }));
+        cx.simulate_keystrokes("escape");
+        assert!(!dialog.read_with(cx, |dialog, _| dialog.is_open()));
     }
 
     #[gpui_kit::test]

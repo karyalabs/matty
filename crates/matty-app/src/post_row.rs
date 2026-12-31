@@ -1326,6 +1326,10 @@ pub(crate) fn copy_image(
         return;
     };
     if image.format == gpui_kit::ImageFormat::Png {
+        // Soon enough after the click for the browser to allow the write.
+        #[cfg(target_family = "wasm")]
+        write_png(image.bytes.clone(), failed, cx);
+        #[cfg(not(target_family = "wasm"))]
         cx.write_to_clipboard(gpui_kit::ClipboardItem::new_image(&image));
         return;
     }
@@ -1333,12 +1337,28 @@ pub(crate) fn copy_image(
         .background_executor()
         .spawn(async move { png_bytes(&image.bytes) });
     cx.spawn(async move |cx| match png.await {
+        #[cfg(target_family = "wasm")]
+        Some(bytes) => cx.update(|cx| write_png(bytes, failed, cx)),
+        #[cfg(not(target_family = "wasm"))]
         Some(bytes) => cx.update(|cx| {
             let png = gpui_kit::Image::from_bytes(gpui_kit::ImageFormat::Png, bytes);
             cx.write_to_clipboard(gpui_kit::ClipboardItem::new_image(&png))
         }),
         None => {
             tracing::warn!("copy image: it could not be read");
+            cx.update(failed);
+        }
+    })
+    .detach();
+}
+
+/// Copy image in a browser, where GPUI's clipboard takes text only: the
+/// PNG goes to the browser's own, and `failed` runs when it refuses.
+#[cfg(target_family = "wasm")]
+fn write_png(png: Vec<u8>, failed: impl FnOnce(&mut App) + 'static, cx: &mut App) {
+    cx.spawn(async move |cx| {
+        if let Err(error) = crate::web_clipboard::write_png(&png).await {
+            tracing::warn!(?error, "copy image: the browser refused");
             cx.update(failed);
         }
     })

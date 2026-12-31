@@ -8,10 +8,10 @@ silently**: a pin change is its own pull request that updates this table.
 | Dependency | Pin | Source of truth | Checked |
 | --- | --- | --- | --- |
 | Rust toolchain | 1.101.0 (`rust-toolchain.toml`; MSRV 1.100) | gpuicn `release-pins.toml` `[rust]` | 2026-12-25, Claude for Arya |
-| gpuicn | `=0.18.2` (tag `v0.18.2`), crate mode, `syntect` on native | crates.io `gpuicn` | 2026-12-29, release automation |
+| gpuicn | `=0.18.3` (tag `v0.18.3`), crate mode, `syntect` on native | crates.io `gpuicn` | 2026-12-30, release automation |
 | GPUI Kit | `gpui-kit =1.1.0` (`69b14e8`), features `gpui-pre` (Kit's name for "use GPUI"; it pulls the official crates), `x11` and `component` | gpuicn `release-pins.toml` `[gpui_kit]` | 2026-12-21, Claude for Arya |
 | GPUI runtime | `gpui_platform =0.3.0` (official GPUI, zed-industries/gpui tag `v0.3.0`, `531fd5d`) | gpuicn `release-pins.toml` `[gpui]` | 2026-12-16, Claude for Arya |
-| GPUI patches | Upstream v0.3.0 with Matty’s thirty-seven local patches | [Pinned commit, order and expected tree](../patches/gpui/series.json) | 2026-12-29, Claude for Arya |
+| GPUI patches | Upstream v0.3.0 with Matty’s thirty-nine local patches | [Pinned commit, order and expected tree](../patches/gpui/series.json) | 2026-12-29, Claude for Arya |
 | GPUI Kit patches | `gpui-base` 1.1.0 from crates.io with Matty's local patches (no break right after a link's `https://`, #2151; dragging text into and out of a selection; a box saying that its text may be moved; text drawn for the first time redraws the whole window to learn the selection order only while a selection runs across texts; a wrapped line's row widths read from the glyphs at its wraps; opening or closing a dialog redraws only the view it is in; a scrollbar fades without the view around it being drawn again) | [patches/gpui-base](../patches/gpui-base) and the checksum in `scripts/prepare-gpui.py` | 2026-12-25, Claude for Arya |
 | gpui-icons | `=0.11.0` (Lucide 1.89.0) | gpuicn `release-pins.toml` `[gpui_icons]` | 2026-12-16, Claude for Arya |
 | IBM Plex Sans and Mono fonts | Google Fonts static instances (Plex Sans v23, Plex Mono v20; Mono Medium given the typographic family name "IBM Plex Mono" so it joins its family), `crates/matty-app/assets/fonts` | Google Fonts API, OFL | 2026-11-07, Claude for Arya |
@@ -170,6 +170,16 @@ The thirty-second draws every view again while a screen reader is on. What a
 screen reader is told about the window is built by drawing it, so a view that
 kept its last frame was missing from it: in Matty, the sidebar and the
 messages.
+The thirty-eighth makes typing and pasting dependable on Linux. On X11, GPUI
+asked the input method to make changes before it had answered, which ended the
+connection for good, so Chinese, Japanese and Korean typing never started; it
+now waits, and connects again when the input method starts late or restarts.
+Compose sequences follow `LC_ALL` and `LC_CTYPE`, not only `LANG`. Files
+copied in a file manager paste as files. A program that owns the clipboard and
+hangs is waited for once, for a few seconds, and not for as long as it hangs.
+The thirty-ninth adds `Window::hide_window`, which takes a window off the
+screen and the taskbar on X11 and Wayland and keeps its view; activating it
+brings it back where it was.
 Cargo points all 19 GPUI
 packages at the same workspace because sibling crates use path dependencies.
 Mixing sources would give the same GPUI types separate identities. gpuicn
@@ -190,13 +200,13 @@ seconds a frame. A row now reads its ends from the glyphs the line wraps at,
 as painting and the selection highlight do. Unwrapped right-to-left text on
 Linux also gets its real width: it was as wide as its first letter.
 
-It also unpacks [Blood PDF](https://github.com/karyalabs/blood-pdf), which
-shows PDF attachments, in ignored `vendor/blood-pdf`. A release there holds
+It also unpacks [Karya PDF](https://github.com/karyalabs/karya-pdf), which
+shows PDF attachments, in ignored `vendor/karya-pdf`. A release there holds
 the source of its Rust crates and of the hayro-interpret they change; the
 other crates of its engine come from crates.io, as `Cargo.lock` says. The
-script keeps the release's version and SHA-256 in `BLOOD_PDF`;
+script keeps the release's version and SHA-256 in `KARYA_PDF`;
 `packaging/linux/flathub/prepare.py` reads them from there. To take a newer
-one, change `rust/Cargo.toml`'s version in blood-pdf, which publishes it, copy
+one, change `rust/Cargo.toml`'s version in karya-pdf, which publishes it, copy
 the checksum from that release's notes, and let `cargo check` update
 `Cargo.lock`. It builds on the same GPUI version as Matty, and
 `[patch.crates-io]` gives it Matty's copy.
@@ -252,17 +262,13 @@ not be used. Without them GPUI draws as it does with WebGL. 31.0.1 is the newest
 release; offer both upstream before the next one, and drop each with the release
 that has it.
 
-The script prepares `zbus` 5, which talks to D-Bus on Linux, from
-`patches/zbus`. `01-ignore-unknown-header-fields.patch` fixes RUSTSEC-2026-0724:
-one message with a header field or flag that zbus didn't know ended the
-connection, and with it notifications, the tray icon, idle status and the
-keyring until Matty was started again. zbus 6.9.0 has the fix, but there is no
-zbus 5 release with it, and accesskit_unix and atspi (screen readers) still need
+Matty has two versions of `zbus`, which talks to D-Bus on Linux, and both come
+from crates.io unchanged. accesskit_unix and atspi (screen readers) still need
 zbus 5. Everything else is on zbus 6: `patches/gpui/36-zbus-6.patch` moves GPUI
 to ashpd 0.14, and on Linux Matty uses `zbus-secret-service-keyring-store` 2 by
 itself, since keyring 4 brings zbus 5. Go back to keyring with a release on
-zbus 6. Drop the zbus patch with a zbus 5 release that has the fix, or when
-nothing needs zbus 5 any more. A
+zbus 6. Until zbus 5.19.2 Matty carried a patch for RUSTSEC-2026-0724 in
+`patches/zbus`; that release has the fix, and the one for RUSTSEC-2026-0740. A
 patch that fixes a published flaw says so in a `Fixes: <advisory>` line, and
 `scripts/ci/security-notices.py` then leaves that flaw out of its list.
 

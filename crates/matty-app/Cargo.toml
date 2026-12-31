@@ -61,7 +61,7 @@ sys-locale.workspace = true
 # PDF attachments shown in Matty (pdf_viewer.rs). scripts/prepare-gpui.py
 # unpacks it; build.rs sets `pdf` for the same targets.
 [target.'cfg(any(all(any(target_os = "macos", target_os = "linux"), any(target_arch = "x86_64", target_arch = "aarch64")), all(windows, target_arch = "x86_64")))'.dependencies]
-blood-pdf-gpui.workspace = true
+karya-pdf-gpui.workspace = true
 
 [target.'cfg(target_os = "macos")'.dependencies]
 # Who opens mattermost:// links, and asking to take them over (#489).
@@ -79,6 +79,7 @@ rustix.workspace = true
 keyring.workspace = true
 
 [target.'cfg(target_os = "linux")'.dependencies]
+futures-lite.workspace = true
 # The tray icon for "Keep running when closed" (#634).
 zbus.workspace = true
 # The Secret Service, for the session token.

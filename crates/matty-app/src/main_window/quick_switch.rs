@@ -7,7 +7,7 @@ use crate::window_host::WindowHost as _;
 use gpui_kit::{Context, SharedString, Window};
 
 use super::MainWindow;
-use crate::switcher::{Elsewhere, Pick, RECENT, SwitcherEvent, TeamChannels};
+use crate::switcher::{Elsewhere, FoundPerson, Pick, RECENT, SwitcherEvent, TeamChannels};
 use crate::ui::toast::Notice;
 
 /// How many closed conversations the switcher offers again.
@@ -89,7 +89,111 @@ impl MainWindow {
             threads,
             closed: self.reopenable(cx),
             can_create: self.team_rights(cx).create(),
+            unlisted: self.unlisted_conversations(cx),
+            can_find: self.can_find_people(),
         }
+    }
+
+    /// Whether a name can be looked up: not offline, and the preview has
+    /// people of its own.
+    fn can_find_people(&self) -> bool {
+        match &self.live {
+            Some(live) => !self.connection.is_offline() && !live.is_offline(),
+            None => crate::preview::enabled(),
+        }
+    }
+
+    /// The conversations the sidebar has no room for.
+    fn unlisted_conversations(&self, cx: &Context<Self>) -> Vec<crate::sidebar::ChannelRow> {
+        let Some(live) = &self.live else {
+            return Vec::new();
+        };
+        let model = self.sidebar.read(cx).model();
+        live.unlisted_conversations(&model.rows().map(|row| row.id.as_ref()).collect())
+    }
+
+    /// Asks who has the name typed in the switcher. Offline nobody new can
+    /// be found.
+    fn find_people(&mut self, name: &str, cx: &mut Context<Self>) {
+        if self.live.is_none() {
+            let people = crate::preview::people_named(name);
+            return self.people_found(name, people, cx);
+        }
+        if self.can_find_people() {
+            self.ask_for_people(name, cx);
+        } else {
+            self.people_found(name, Vec::new(), cx);
+        }
+    }
+
+    /// The server's answer for the switcher, without the people the user
+    /// hid.
+    pub(super) fn people_found(
+        &mut self,
+        name: &str,
+        mut people: Vec<FoundPerson>,
+        cx: &mut Context<Self>,
+    ) {
+        people.retain(|person| !crate::hidden_users::hidden(person.id(), cx));
+        self.switcher
+            .update(cx, |switcher, cx| switcher.people_found(name, people, cx));
+        // Their statuses, which come with nothing else on screen.
+        let ids: Vec<String> = self.switcher.read(cx).people().map(str::to_owned).collect();
+        if !ids.is_empty() {
+            self.send(matty_sync::Command::WatchUsers { ids });
+        }
+    }
+
+    /// The switcher's people follow their presence, as its other rows do
+    /// with the sidebar.
+    pub(super) fn show_found_presence(&mut self, cx: &mut Context<Self>) {
+        let Some(live) = &self.live else { return };
+        if self.switcher.read(cx).people().next().is_none() {
+            return;
+        }
+        self.switcher.update(cx, |switcher, cx| {
+            switcher.set_presence(|user| live.presence_of(user), cx)
+        });
+    }
+
+    /// Opens the direct message with a person picked in the switcher, with
+    /// the caret in its box: now, or once the server has made it.
+    fn message_picked(&mut self, user: SharedString, window: &mut Window, cx: &mut Context<Self>) {
+        if self.live.is_none() {
+            let mut people = crate::preview::others().into_iter();
+            if let Some(person) = people.find(|person| person.user_id == user) {
+                self.message(&person, window, cx);
+                self.focus_composer_in_pane(window, cx);
+            }
+            return;
+        }
+        let here = self.direct_channel(&user, cx).is_some();
+        self.picked_person = (!here).then(|| user.clone());
+        self.open_direct(user, window, cx);
+        if here {
+            self.focus_composer_in_pane(window, cx);
+        }
+    }
+
+    /// Opens `channel`, just made, when it is the direct message with the
+    /// person last picked in the switcher.
+    pub(super) fn open_picked_person(
+        &mut self,
+        channel: &SharedString,
+        window: &mut Window,
+        cx: &mut Context<Self>,
+    ) -> bool {
+        let person = self
+            .live
+            .as_ref()
+            .and_then(|live| live.row_on_any_team(channel).0?.person);
+        if person.is_none() || self.picked_person != person {
+            return false;
+        }
+        self.picked_person = None;
+        self.open_in_focused_pane(channel.clone(), window, cx);
+        self.focus_composer_in_pane(window, cx);
+        true
     }
 
     /// Direct messages closed this session that are still closed, the
@@ -197,7 +301,8 @@ impl MainWindow {
             SwitcherEvent::CreateChannel(name) => self.open_create_channel_named(name, window, cx),
             SwitcherEvent::PopOut(id) => self.pop_out_channel(id.clone(), window, cx),
             SwitcherEvent::OpenInSplit(id) => self.open_in_split(id.clone(), window, cx),
-            SwitcherEvent::Reopen(user) => self.open_direct(user.clone(), window, cx),
+            SwitcherEvent::Message(user) => self.message_picked(user.clone(), window, cx),
+            SwitcherEvent::FindPeople(name) => self.find_people(name, cx),
             SwitcherEvent::OpenThread { channel, root } => {
                 self.open_recent_thread(channel.clone(), root.clone(), window, cx)
             }

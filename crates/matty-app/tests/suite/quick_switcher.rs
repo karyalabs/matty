@@ -63,8 +63,12 @@ fn the_switcher_reaches_every_team_and_other_servers(cx: &mut gpui_kit::TestAppC
     cx.press("escape");
     cx.press("escape");
 
-    // Another server's channel: offered behind "Search all servers".
+    // Another server's channel: offered behind "Search all servers", once
+    // this one has said that nobody is called so.
     switcher(&mut cx, "deploys");
+    cx.executor()
+        .advance_clock(std::time::Duration::from_millis(250));
+    cx.run_until_parked();
     let all = "Search all servers for \u{201c}deploys\u{201d}";
     let rows = options(&mut cx);
     assert!(!rows.iter().any(|row| row == "deploys"), "{rows:?}");

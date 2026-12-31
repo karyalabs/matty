@@ -54,7 +54,10 @@ const LAUNCHER_PATH: &str = "/com/canonical/unity/launcherentry/matty";
 
 enum Command {
     Show(Notification),
+    /// Takes back the notifications for a channel.
     Withdraw(String),
+    /// Takes back the one for a post.
+    WithdrawPost(String),
     Badge(Badge),
     SoundStyle(SoundStyle),
     /// Runs once the commands before it are done.
@@ -92,6 +95,10 @@ impl Notifier for Freedesktop {
 
     fn withdraw(&self, channel_id: &str) {
         self.send(Command::Withdraw(channel_id.to_owned()));
+    }
+
+    fn withdraw_post(&self, post_id: &str) {
+        self.send(Command::WithdrawPost(post_id.to_owned()));
     }
 
     fn set_badge(&self, badge: Badge) {
@@ -278,18 +285,12 @@ fn run(commands: Receiver<Command>, clicked: Sender<Clicked>) {
                     }
                 }
                 Command::Withdraw(channel_id) => {
-                    let ids: Vec<u32> = shown
-                        .extract_if(|_, clicked| clicked.channel_id == channel_id)
-                        .map(|(id, _)| id)
-                        .collect();
-                    if ids.is_empty() {
-                        continue;
-                    }
-                    if let Some(connection) = connect(&mut session).await {
-                        for id in ids {
-                            close(connection, id).await;
-                        }
-                    }
+                    let about = |clicked: &Clicked| clicked.channel_id == channel_id;
+                    take_back(&mut shown, about, &mut session).await;
+                }
+                Command::WithdrawPost(post_id) => {
+                    let about = |clicked: &Clicked| clicked.post_id == post_id;
+                    take_back(&mut shown, about, &mut session).await;
                 }
                 Command::Badge(badge) => {
                     if let Some(connection) = connect(&mut session).await {
@@ -301,6 +302,26 @@ fn run(commands: Receiver<Command>, clicked: Sender<Clicked>) {
             }
         }
     });
+}
+
+/// Takes the notifications on screen that `about` picks off it.
+async fn take_back(
+    shown: &mut Shown,
+    about: impl Fn(&Clicked) -> bool,
+    session: &mut Option<Session>,
+) {
+    let ids: Vec<u32> = shown
+        .extract_if(|_, clicked| about(clicked))
+        .map(|(id, _)| id)
+        .collect();
+    if ids.is_empty() {
+        return;
+    }
+    if let Some(connection) = connect(session).await {
+        for id in ids {
+            close(connection, id).await;
+        }
+    }
 }
 
 /// The action a click on the notification itself invokes, or on its Open
