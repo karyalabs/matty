@@ -8,6 +8,7 @@
   autoPatchelfHook,
   makeWrapper,
   libgcc,
+  alsa-lib,
   libxcb,
   libxkbcommon,
   libGL,
@@ -34,6 +35,7 @@ stdenv.mkDerivation {
   ];
   # What the binary links.
   buildInputs = [
+    alsa-lib
     libgcc
     libxcb
     libxkbcommon

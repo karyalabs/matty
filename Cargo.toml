@@ -93,6 +93,7 @@ matty-notify = { path = "crates/matty-notify" }
 matty-app = { path = "crates/matty-app" }
 matty-update = { path = "crates/matty-update" }
 matty-spell = { path = "crates/matty-spell" }
+matty-calls = { path = "crates/matty-calls" }
 
 # Run scripts/prepare-gpui.py before Cargo. Keep the whole runtime on one
 # source so sibling path dependencies all share the same Rust types.
@@ -184,6 +185,17 @@ cosmic-text = { opt-level = 3 }
 # Coloring code has a time limit, set for a release build.
 syntect = { opt-level = 1 }
 onig_sys = { opt-level = 1 }
+# A call's sound has 10 ms for each 10 ms.
+neteq = { opt-level = 2 }
+pulseaudio = { opt-level = 2 }
+ropus = { opt-level = 2 }
+sonora = { opt-level = 2 }
+sonora-aec3 = { opt-level = 2 }
+sonora-agc2 = { opt-level = 2 }
+sonora-common-audio = { opt-level = 2 }
+sonora-fft = { opt-level = 2 }
+sonora-ns = { opt-level = 2 }
+sonora-simd = { opt-level = 2 }
 # Pages of a PDF, which the viewer gives up on after 10 seconds.
 karya-pdf-native = { opt-level = 1 }
 hayro-interpret = { opt-level = 1 }
@@ -288,6 +300,7 @@ matty-api = { opt-level = "z" }
 matty-model = { opt-level = "z" }
 matty-store = { opt-level = "z" }
 matty-markdown = { opt-level = "z" }
+matty-calls = { opt-level = "z" }
 matty-notify = { opt-level = "z" }
 matty-update = { opt-level = "z" }
 # Libraries those crates and the dialogs use, never in a frame: parsing

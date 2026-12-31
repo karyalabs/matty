@@ -49,7 +49,7 @@ apt-get install -y -q --no-install-recommends \
 	build-essential pkg-config clang curl ca-certificates git jq python3 \
 	file unzip xz-utils zstd libssl-dev \
 	libxkbcommon-dev libxkbcommon-x11-dev libwayland-dev libfontconfig-dev \
-	libvulkan-dev libx11-xcb-dev libxcb1-dev dbus-daemon \
+	libvulkan-dev libx11-xcb-dev libxcb1-dev libasound2-dev dbus-daemon \
 	rpm desktop-file-utils appstream \
 	xvfb xdotool mesa-vulkan-drivers
 if ! docker compose version >/dev/null 2>&1; then

@@ -45,6 +45,7 @@ skrifa.workspace = true
 # (its grammars cost megabytes); gpuicn's own small highlighter covers the
 # common languages there (#2155).
 gpuicn = { workspace = true, features = ["syntect"] }
+matty-calls.workspace = true
 # Only for its feature: syntect then runs the same grammars on Oniguruma
 # instead of fancy-regex, which took up to 0.7 s and 65 MB to compile a
 # language the first time a code block used it.

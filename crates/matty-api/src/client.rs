@@ -366,6 +366,19 @@ impl Client {
         }
     }
 
+    /// The same server and session with connections of its own, for work
+    /// on another runtime: a pooled connection runs on the runtime that
+    /// opened it and dies with it.
+    pub fn with_own_connections(&self) -> Result<Self> {
+        let fresh = Self::new(self.base.as_str())?;
+        Ok(Self {
+            token: self.token.clone(),
+            preauth_secret: self.preauth_secret.clone(),
+            expired: self.expired.clone(),
+            ..fresh
+        })
+    }
+
     /// The same client, sending `secret` with everything it asks of the
     /// server: a proxy in front of the server may let only those requests
     /// through, see [`ApiError::PreauthRequired`]. Empty for none. Not on the
@@ -853,7 +866,7 @@ impl Client {
             .map_err(|e| ApiError::InvalidUrl(e.to_string()))
     }
 
-    async fn send_to(
+    pub(crate) async fn send_to(
         &self,
         method: Method,
         url: Url,

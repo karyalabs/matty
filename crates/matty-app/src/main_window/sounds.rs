@@ -63,6 +63,21 @@ pub(crate) fn play(sound: Sound, cx: &gpui_kit::App) {
     matty_notify::play_sound(sound, style);
 }
 
+/// A call rings. Linux has no system sound to play, so there it is the
+/// Mattermost apps' in either style.
+#[cfg(not(target_family = "wasm"))]
+pub(super) fn ring(cx: &gpui_kit::App) {
+    if crate::preview::enabled() || cx.has_global::<crate::test_support::TestWindow>() {
+        return;
+    }
+    let style = if cfg!(target_os = "linux") {
+        matty_notify::SoundStyle::Mattermost
+    } else {
+        crate::settings::get(cx).sound_style()
+    };
+    matty_notify::play_sound(Sound::default(), style);
+}
+
 impl MainWindow {
     /// Turns the Mattermost apps' sounds on or off, and plays the chosen
     /// sound the new way, as choosing a sound does.

@@ -18,6 +18,11 @@ pub mod browser;
 #[cfg(target_family = "wasm")]
 mod browser_decode;
 pub mod burn;
+#[cfg(not(target_family = "wasm"))]
+mod calls;
+#[cfg(target_family = "wasm")]
+#[path = "calls_web.rs"]
+mod calls;
 pub mod categories;
 pub mod channel;
 pub mod channel_settings;
@@ -397,6 +402,7 @@ fn launch(links: async_channel::Receiver<String>, cx: &mut App) {
     #[cfg(any(target_os = "linux", target_os = "windows"))]
     follow_close_to_tray(&settings, cx);
     actions::bind(cx);
+    calls::init(cx);
     report::init(cx);
     // Before the main window records this version as the last to run.
     if site::allows_usage_count() {
@@ -693,6 +699,7 @@ pub mod test_support {
         let settings = crate::settings::SettingsStore::init(None, cx);
         crate::browser::set_chosen(settings.read(cx).get().links.browser.clone());
         crate::actions::bind(cx);
+        crate::calls::init(cx);
     }
 
     /// The main window's root view, for a test window to draw.
@@ -948,6 +955,15 @@ impl gpui_kit::Global for TrayClose {}
 /// Handles closing the main window without destroying it when Matty should
 /// keep running. The window owns sync and notifications (#929, #932).
 pub(crate) fn keep_running_on_close(window: &mut Window, cx: &mut App) -> bool {
+    let runs = runs_on(window, cx);
+    if runs {
+        // Its microphone may be on, and nothing on screen says so.
+        calls::window_hidden(cx);
+    }
+    runs
+}
+
+fn runs_on(window: &mut Window, cx: &mut App) -> bool {
     if close_hides(cx) {
         if cx.has_global::<ClosingFullscreen>() {
             return true;

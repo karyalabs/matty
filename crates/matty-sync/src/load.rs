@@ -27,6 +27,11 @@ pub(crate) const OPEN_LIMIT: u32 = 60;
 pub(crate) enum Loaded {
     /// A server answer about a channel's bookmarks (#226).
     Bookmarks(crate::bookmarks::BookmarksLoaded),
+    /// The server's calls, or `None` when it did not answer.
+    Calls {
+        account: u64,
+        fetched: Option<crate::calls::Fetched>,
+    },
     /// Change sets to publish as they are: the server's answer to a view,
     /// which nothing here keeps.
     Changes(Vec<ChangeSet>),
