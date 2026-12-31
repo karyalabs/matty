@@ -3,9 +3,8 @@
 For the event-driven route see [One approval for an ordered release](release-pipeline.md).
 Use the following standalone procedure only outside an active plan.
 
-A release is a pull request. This follows D5 and D7 of
-[engineering-process.md](engineering-process.md): one release a week from a
-green master, plus a hotfix release when a release-blocking fix lands.
+A release is a pull request. Cut one from a green master whenever there is
+something worth shipping.
 
 ## Cutting a release
 
@@ -25,7 +24,8 @@ green master, plus a hotfix release when a release-blocking fix lands.
    the release ([nix.md](nix.md)), pushes the web app's Docker image to
    `ghcr.io/karyalabs/matty-web` ([self-hosting.md](self-hosting.md)) and
    deploys the web build to karyalabs.dev/matty/app and
-   demo.karyalabs.dev/matty.
+   demo.karyalabs.dev/matty. A stable version also goes to Matty's own
+   Flatpak repository, once that is set up ([flatpak.md](flatpak.md)).
 3. Nothing else is pushed by hand: no tags.
 
 The release PR runs the usual `check` ([CI.md](CI.md)), so it lands in a

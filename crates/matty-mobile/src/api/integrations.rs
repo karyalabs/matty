@@ -148,6 +148,10 @@ pub enum FieldKind {
         first: String,
         /// The last day it takes, or empty.
         last: String,
+        /// The minutes between the times it takes, counted from midnight.
+        step: i32,
+        /// The time zone its time is in, or empty for the user's own.
+        zone: String,
     },
 }
 
@@ -179,6 +183,17 @@ pub struct Day {
     pub month: i32,
     /// 1 to 31.
     pub day: i32,
+}
+
+/// What a clock shows on a day.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub struct WallTime {
+    /// The day.
+    pub day: Day,
+    /// 0 to 23.
+    pub hour: i32,
+    /// 0 to 59.
+    pub minute: i32,
 }
 
 /// What the user filled in.
@@ -285,4 +300,17 @@ pub fn day_from(text: String, today: Day) -> Option<Day> {
 #[frb(sync)]
 pub fn moment_from(text: String) -> Option<i64> {
     crate::interactive::moment_from(&text)
+}
+
+/// What the clocks in a time zone, such as `America/Denver`, show at `at`, in
+/// milliseconds since 1970.
+#[frb(sync)]
+pub fn clock_in(zone: String, at: i64) -> Option<WallTime> {
+    crate::interactive::clock_in(&zone, at)
+}
+
+/// When the clocks in a time zone show `clock`, in milliseconds since 1970.
+#[frb(sync)]
+pub fn moment_in(zone: String, clock: WallTime) -> Option<i64> {
+    crate::interactive::moment_in(&zone, clock)
 }

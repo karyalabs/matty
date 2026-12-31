@@ -349,6 +349,10 @@ class MattyCore extends ChangeNotifier {
   /// How many screens show each channel or thread, by its id.
   final screens = <String, int>{};
 
+  /// The channels whose details a list opened. A conversation over them must
+  /// not end what they show when it closes.
+  final watched = <String>[];
+
   /// The same in the order they were opened. The last one is on top.
   final places = ValueNotifier(const <Place>[]);
 
