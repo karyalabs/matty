@@ -1024,6 +1024,60 @@ mod fetches {
         server.verify().await;
     }
 
+    /// The answer can be from before a later mention: the server read the
+    /// membership, another mention came and was counted here, and only then
+    /// did the answer arrive. It must not take the later mention back, nor
+    /// leave the doubled one: the membership is asked for once more.
+    #[tokio::test(flavor = "multi_thread")]
+    async fn an_answer_from_before_a_later_mention_is_asked_for_again() {
+        use std::sync::atomic::{AtomicUsize, Ordering};
+        let server = common::server().await;
+        let member = |mentions: i64, at: i64| {
+            json!({
+                "channel_id": "c1", "user_id": ME, "msg_count": 0, "msg_count_root": 0,
+                "mention_count": mentions, "mention_count_root": mentions,
+                "last_update_at": at, "notify_props": {"mark_unread": "all"}
+            })
+        };
+        // The first answer is slow and from before the second mention; the
+        // server has counted both by the time it is asked again.
+        let asked = std::sync::Arc::new(AtomicUsize::new(0));
+        let count = asked.clone();
+        on(&server, "GET", "channels/c1/members/me")
+            .answer(move |_: &wiremock::Request| {
+                if count.fetch_add(1, Ordering::Relaxed) == 0 {
+                    wiremock::ResponseTemplate::new(200)
+                        .set_body_json(member(1, 25))
+                        .set_delay(Duration::from_millis(400))
+                } else {
+                    wiremock::ResponseTemplate::new(200).set_body_json(member(2, 31))
+                }
+            })
+            .await;
+        let dir = tempfile::tempdir().unwrap();
+        let path = dir.path().join("account.sqlite");
+        let (sync, changes) = spawned_over(Store::open(&path).unwrap(), &server);
+        wait_for!(changes, ChangeSet::Connection(Connection::Loaded));
+        let fetched = serde_json::from_value(member(1, 25)).unwrap();
+        sync.send(event(WsEvent::ChannelMemberUpdated(Box::new(fetched))));
+        sync.send(posted(post("p2", "c1", "", "u2", 20), &[ME]));
+        sync.send(posted(post("p3", "c1", "", "u2", 30), &[ME]));
+        let mentions = || {
+            let store = Store::open(&path).unwrap();
+            let member = sidebar::channel_member(store.conn(), "c1", ME).unwrap();
+            member.map(|member| member.mention_count)
+        };
+        for _ in 0..100 {
+            if asked.load(Ordering::Relaxed) >= 2 && mentions() == Some(2) {
+                break;
+            }
+            tokio::time::sleep(Duration::from_millis(50)).await;
+        }
+        assert_eq!(mentions(), Some(2), "two posts mention the user");
+        assert_eq!(asked.load(Ordering::Relaxed), 2);
+        drop(sync);
+    }
+
     #[tokio::test(flavor = "multi_thread")]
     async fn a_post_in_an_unknown_channel_fetches_it() {
         let server = server().await;

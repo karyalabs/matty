@@ -1008,6 +1008,9 @@ pub(crate) struct Engine {
     /// started over from, and may not join the latest posts; the latest
     /// snapshot leaves them out until older pages reach them.
     floors: HashMap<String, i64>,
+    /// How often in a row a channel's membership, asked for by itself, came
+    /// back older than what the store has, and was asked for again.
+    stale_memberships: HashMap<String, u8>,
     /// Thumbnails on their way from the server.
     fetching: BTreeSet<String>,
     /// The pictures of pages of posts, which take turns.
@@ -1077,6 +1080,7 @@ impl Engine {
             uploads: HashMap::new(),
             media: None,
             touched_media: Vec::new(),
+            stale_memberships: HashMap::new(),
             fetching: BTreeSet::new(),
             images: ImageQueue::default(),
             muted_tried: HashSet::new(),
@@ -4475,14 +4479,30 @@ impl Engine {
             }
             Loaded::Membership(member) => {
                 let tx = self.store.write()?;
-                // Answers can come back out of order: one from before a
-                // change the store already has would bring old counts back.
                 let cached = sidebar::channel_member(&tx, &member.channel_id, &member.user_id)?;
-                if cached.is_some_and(|cached| member.last_update_at >= cached.last_update_at) {
+                let Some(cached) = cached else {
+                    return Ok(());
+                };
+                if member.last_update_at >= cached.last_update_at {
                     sidebar::upsert_channel_members(&tx, std::slice::from_ref(&*member))?;
                     events::touch_channel(&tx, &member.channel_id, dirty)?;
+                    tx.commit()?;
+                    self.stale_memberships.remove(&member.channel_id);
+                    return Ok(());
                 }
-                tx.commit()?;
+                drop(tx);
+                // From before a mention the store has counted since: it
+                // would take that mention back. The store may still hold
+                // the double count this was asked for, so ask again, a few
+                // times at most; the next load settles what is left.
+                let again = self
+                    .stale_memberships
+                    .entry(member.channel_id.clone())
+                    .or_default();
+                if *again < 3 {
+                    *again += 1;
+                    self.fetch(Fetch::Membership(member.channel_id.clone()));
+                }
             }
             Loaded::Channel {
                 mut channel,
