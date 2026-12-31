@@ -8,7 +8,7 @@ use std::time::{Duration, SystemTime, UNIX_EPOCH};
 
 use matty_api::models::{Channel, Post};
 use matty_api::ws::ConnectionState;
-use matty_api::{Client, NewPost, PostsQuery};
+use matty_api::{Client, NewPost};
 use matty_model::sidebar::SidebarChannel;
 use matty_store::Store;
 use matty_sync::{ChangeSet, Command, Connection, SyncHandle};
@@ -122,8 +122,14 @@ impl World {
             )
             .await
             .unwrap();
+        // Each joins the public channel themselves. The server posts "joined
+        // the channel" before it answers, and that message mentions nobody.
+        // Added by the admin instead, each would get an "added to the
+        // channel" message that mentions them, posted and counted in the
+        // background: a mention that could still be on its way when a test
+        // starts its engine (#2598, #2719).
         for user in &users {
-            admin
+            user.client
                 .post::<_, Value>(
                     &format!("channels/{}/members", channel.id),
                     &json!({"user_id": user.id}),
@@ -131,32 +137,18 @@ impl World {
                 .await
                 .unwrap();
         }
-        // Both start with the channel read: the join messages count as
-        // unread, and as a mention of whoever was added. The server posts
-        // them in the background, so wait for them before viewing, and view
-        // again until the server agrees the channel is read.
-        eventually("the join messages", || async {
-            let query = PostsQuery::latest(60);
-            let list = admin.channel_posts(&channel.id, &query).await.unwrap();
-            let joined = list.posts.values();
-            let joined = joined.filter(|p| p.kind == "system_add_to_channel");
-            joined.count() >= users.len()
-        })
-        .await;
+        // The server leaves join messages out of the channel's counts, so
+        // nothing is unread; the view still moves each read position past
+        // them. The check says so if a server differs.
         for user in &users {
-            // The server counts the mention a moment after it posts the
-            // message: viewed before that, the channel turns unread again.
-            eventually("the mention of who was added", || async {
-                let member = user.client.my_channel_member(&channel.id).await;
-                member.unwrap().mention_count > 0
-            })
-            .await;
-            eventually("the channel to be read", || async {
-                user.client.view_channel(&channel.id, "").await.unwrap();
-                let member = user.client.my_channel_member(&channel.id).await;
-                member.unwrap().mention_count == 0
-            })
-            .await;
+            user.client.view_channel(&channel.id, "").await.unwrap();
+            let member = user.client.my_channel_member(&channel.id).await.unwrap();
+            assert_eq!(
+                (member.msg_count, member.mention_count),
+                (0, 0),
+                "{} starts with nothing unread",
+                user.username
+            );
         }
         let other = users.pop().unwrap();
         let me = users.pop().unwrap();
@@ -355,6 +347,15 @@ impl Engine {
         })
         .await;
         found.unwrap()
+    }
+
+    /// Lets the engine take in whatever is still on its way: returns once
+    /// it has published nothing for `quiet`.
+    pub async fn settle(&self, quiet: Duration) {
+        while tokio::time::timeout(quiet, self.try_wait("quiet", |_| true))
+            .await
+            .is_ok()
+        {}
     }
 
     /// Stops the engine and waits for it to let go of the database.
