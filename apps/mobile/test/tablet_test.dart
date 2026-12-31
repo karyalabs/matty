@@ -1,6 +1,8 @@
 // A tablet, which shows the lists and a conversation beside each other, and a
 // small one that is turned.
 
+import 'dart:async';
+
 import 'package:flutter_test/flutter_test.dart';
 import 'package:material_ui/material_ui.dart';
 import 'package:matty/channels.dart';
@@ -89,6 +91,22 @@ void main() {
     expect(find.byType(Conversation), findsNothing);
     expect(list.hitTestable(), findsWidgets);
     await fails(tester);
+    // Also on a screen over all of it that asks something.
+    final root = tester.state<NavigatorState>(find.byType(Navigator).first);
+    unawaited(root.push(MaterialPageRoute<void>(builder: (_) => const Scaffold())));
+    await tester.pumpAndSettle();
+    unawaited(
+      showDialog<void>(
+        context: root.context,
+        builder: (_) => const AlertDialog(title: Text('Sure?')),
+      ),
+    );
+    await tester.pumpAndSettle();
+    core.failures.add('That did not work.');
+    await tester.pumpAndSettle();
+    expect(shows('That did not work.'), isTrue);
+    root.popUntil((route) => route.isFirst);
+    await tester.pumpAndSettle(const Duration(seconds: 5));
     await turn(tester, lying);
     await fails(tester);
     expect(shows('Pick a conversation to read it here.'), isTrue);
