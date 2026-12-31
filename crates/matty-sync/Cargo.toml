@@ -56,3 +56,7 @@ wiremock.workspace = true
 [[bench]]
 name = "bridge"
 harness = false
+
+[[bench]]
+name = "large"
+harness = false
