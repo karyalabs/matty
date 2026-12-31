@@ -18,6 +18,7 @@ Where another document has the numbers or the detail, the page links to it.
 | [0010](0010-phone-app-is-flutter-over-rust.md) | The phone app is Flutter, and Dart decides nothing |
 | [0011](0011-time-limits-on-highlighting.md) | Code coloring gives up after a time limit |
 | [0012](0012-no-device-id-at-sign-in.md) | Signing in sends no device id |
+| [0013](0013-search-index-outside-the-schema.md) | The search index is not a migration, and only narrows a search |
 
 ## Adding one
 

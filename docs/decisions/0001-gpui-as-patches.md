@@ -6,7 +6,7 @@ tree id and writes it to the ignored `vendor/gpui`. Cargo's `[patch.crates-io]`
 points all 19 GPUI crates there. Six other crates are patched the same way.
 
 **Why it looks wrong.** A fresh clone doesn't build until a Python script has
-run. Some forty patch files are harder to edit than a branch, and Cargo can depend on
+run. Nearly fifty patch files are harder to edit than a branch, and Cargo can depend on
 a Git fork directly.
 
 **Why it is so.**

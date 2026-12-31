@@ -49,7 +49,9 @@ and a manual "Publish" run no longer work.
 | "Check the release commit" | After merge is still running or failed for that commit. Get it green first, then re-run the failed jobs |
 | a bug in the code | Merge the fix and bump the version again. Only the commit that set the version can publish |
 | one 5xx from GitHub | Re-run the failed jobs |
+| `Flatpak repository` | The release stands. Fix the cause and re-run the failed jobs soon, but never in an older release's run (`docs/flatpak.md`) |
 
 Then check what people get: the release's eight desktop packages, the web archive and `SHA256SUMS`, the
-Homebrew cask, the Nix pull request, karyalabs.dev/matty/app, and that an
+Homebrew cask, the Nix pull request, the Flatpak repository (stable only; without its
+secrets the job only warns), karyalabs.dev/matty/app, and that an
 installed version offers the update.

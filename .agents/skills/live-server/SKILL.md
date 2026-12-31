@@ -14,7 +14,8 @@ scripts/seed.py                  # teams, channels, 2,000 posts; ids in docker/s
 
 `tester` is the ordinary account, `admin` the system admin. Every password is
 `Password1!`. `scripts/dev-server reset` deletes everything;
-`MATTY_MM_VERSION=12.0` before it picks another server.
+`MATTY_MM_VERSION=12.0` picks another server than 10.5: `export` it, because every
+command reads it, then `reset`: the old data may not suit the new version.
 Everything else: `docs/dev-server.md`.
 
 ## The live suites
@@ -29,7 +30,7 @@ The phone app has one too: the same variables with `cargo test -p matty-mobile`.
 
 **Without `MATTY_TEST_SERVER` these tests return at once and count as passed.**
 A green run proves nothing about the server unless the variable was set.
-After merge runs them against 12.0, nightly against 12.0, 11.7, 10.11 and 10.5.
+Pull requests never run them. After merge runs them against 12.0, nightly against 12.0, 11.7, 10.11 and 10.5.
 
 ## In the app
 
