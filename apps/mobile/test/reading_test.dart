@@ -6,8 +6,9 @@ import 'dart:io';
 import 'package:flutter/rendering.dart';
 import 'package:flutter_test/flutter_test.dart';
 import 'package:material_ui/material_ui.dart';
-import 'package:matty/conversation.dart';
 import 'package:matty/activity.dart';
+import 'package:matty/banner.dart';
+import 'package:matty/conversation.dart';
 import 'package:matty/home.dart';
 import 'package:matty/lists.dart';
 import 'package:matty/parts.dart';
@@ -209,6 +210,26 @@ void main() {
     );
     expect(find.byType(Composer), findsNothing);
     expect(shows('You can no longer reply to this thread.'), isTrue);
+    await stop(tester);
+  });
+
+  testWidgets('a thread has the banner of its channel on top', (tester) async {
+    await begin(tester);
+    server
+      ..license = 'advanced'
+      ..banners['design'] = 'Files here leave the company';
+    await enter(tester);
+    // The channel itself was never open.
+    final design = core.sections
+        .expand((section) => section.channels)
+        .firstWhere((channel) => channel.id == 'design');
+    unawaited(openConversation(tester.element(find.byType(Shell)), design, rootId: 'post3'));
+    await waitFor(tester, () => find.byType(Message).evaluate().isNotEmpty);
+    await waitFor(tester, () => find.byType(BannerLine).evaluate().isNotEmpty);
+    expect(
+      find.textContaining('Files here leave the company', findRichText: true).hitTestable(),
+      findsOneWidget,
+    );
     await stop(tester);
   });
 
