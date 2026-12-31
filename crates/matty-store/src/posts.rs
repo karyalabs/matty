@@ -706,7 +706,9 @@ pub fn find(
         "SELECT rowid, channel_id, user_id, message, kind, create_at FROM posts
          WHERE delete_at = 0 AND {channels} AND {authors} AND +channel_id IN
              (SELECT id FROM channels WHERE ?1 IS NULL OR team_id = ?1 OR team_id = '')
-         ORDER BY create_at DESC"
+         -- Posts made in the same millisecond come in the order they were
+         -- stored, whichever index is read: a page must not depend on it.
+         ORDER BY create_at DESC, rowid ASC"
     ))?;
     let mut load = conn.prepare_cached(&format!(
         "SELECT {POST_COLUMNS} FROM posts WHERE rowid = ?1"

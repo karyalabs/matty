@@ -914,7 +914,7 @@ fn find_keeps_to_the_channels_and_authors_it_is_given() {
             ..post(
                 &format!("p{i:02}"),
                 ["a", "b", "d", "gone"][(i % 4) as usize],
-                100 + i / 2,
+                100 + i / 8,
             )
         });
     }
@@ -954,6 +954,16 @@ fn find_keeps_to_the_channels_and_authors_it_is_given() {
             want,
             "{channels:?} {authors:?}"
         );
+    }
+    // Two posts share each millisecond: narrowed or not, they come in the
+    // same order, so a page holds the same posts.
+    let all = everything(&|_| true);
+    for channels in [&["a"][..], &["a", "b"], &["a", "b", "d"]] {
+        let kept: Vec<_> = all
+            .iter()
+            .filter(|id| narrowed(channels, &[]).contains(id))
+            .collect();
+        assert_eq!(narrowed(channels, &[]).iter().collect::<Vec<_>>(), kept);
     }
     // Something was there to find, and the deleted post is not among it.
     let in_a = narrowed(&["a"], &[]);
