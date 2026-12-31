@@ -113,6 +113,12 @@ pub(crate) enum Write {
         team_id: String,
         category: Box<matty_api::models::SidebarCategory>,
     },
+    /// Folds or opens a category, leaving the rest of it as the server has
+    /// it by then.
+    Fold {
+        team_id: String,
+        fold: matty_store::sidebar::Fold,
+    },
     /// A team's categories in a new order.
     CategoryOrder {
         team_id: String,
@@ -172,7 +178,7 @@ impl Write {
             Self::ReadThread { .. } => "mark thread read",
             Self::ReadAllThreads { .. } => "mark threads read",
             Self::CreateCategory { .. } => "create category",
-            Self::UpdateCategory { .. } => "change category",
+            Self::UpdateCategory { .. } | Self::Fold { .. } => "change category",
             Self::CategoryOrder { .. } => "reorder categories",
             Self::DeleteCategory { .. } => "delete category",
             Self::Follow { follow: true, .. } => "follow thread",
@@ -208,6 +214,7 @@ impl Write {
             }
             Self::CreateCategory { .. }
             | Self::UpdateCategory { .. }
+            | Self::Fold { .. }
             | Self::CategoryOrder { .. }
             | Self::DeleteCategory { .. } => "categories".into(),
             Self::Acknowledge { post_id, .. } => format!("acknowledgement {post_id}"),
@@ -248,6 +255,7 @@ impl Write {
                 category.display_name.clone()
             }
             Self::DeleteCategory { category_id, .. } => category_id.clone(),
+            Self::Fold { fold, .. } => fold.category_id.clone(),
             Self::CategoryOrder { team_id, .. } => team_id.clone(),
             Self::ReadThread { thread_id, .. } | Self::Follow { thread_id, .. } => {
                 thread_id.clone()
@@ -661,6 +669,24 @@ pub(crate) async fn run(
                     .await?;
                 categories(&client, team_id).await?
             }
+            Write::Fold { team_id, fold } => {
+                match save_fold(&client, &user_id, team_id, &fold).await {
+                    Ok(categories) => Some(Loaded::Folded {
+                        fold,
+                        categories: Some(Box::new(categories)),
+                    }),
+                    Err(error) => {
+                        // Refused for good, it is not tried again.
+                        if refused(&error) {
+                            let _ = results.send(Loaded::Folded {
+                                fold,
+                                categories: None,
+                            });
+                        }
+                        return Err(error);
+                    }
+                }
+            }
             Write::CategoryOrder { team_id, order } => {
                 client.set_category_order(&team_id, &order).await?;
                 categories(&client, team_id).await?
@@ -814,6 +840,13 @@ fn unreachable(error: &ApiError) -> bool {
     matches!(error, ApiError::Network(_) | ApiError::Timeout)
 }
 
+/// Whether the server refused for good: neither down, busy nor waiting for
+/// the user to sign in again.
+fn refused(error: &ApiError) -> bool {
+    matches!(error, ApiError::Server { status, .. }
+        if (400..500).contains(status) && !matches!(status, 401 | 408 | 429))
+}
+
 /// A team's categories after a change to them, so the sidebar shows the
 /// server's result without waiting for the socket.
 async fn categories(client: &Client, team_id: String) -> Result<Option<Loaded>, ApiError> {
@@ -822,6 +855,31 @@ async fn categories(client: &Client, team_id: String) -> Result<Option<Loaded>, 
         team_id,
         categories,
     }))
+}
+
+/// Saves a fold on top of the category as the server has it now, unless it
+/// has the fold already, and gives the team's categories with it.
+async fn save_fold(
+    client: &Client,
+    user_id: &str,
+    team_id: String,
+    fold: &matty_store::sidebar::Fold,
+) -> Result<Loaded, ApiError> {
+    let mut categories = client.sidebar_categories(&team_id).await?;
+    let mut all = categories.categories.iter_mut();
+    if let Some(category) = all.find(|category| category.id == fold.category_id)
+        && category.collapsed != fold.collapsed
+    {
+        category.collapsed = fold.collapsed;
+        user_id.clone_into(&mut category.user_id);
+        client
+            .update_categories(&team_id, std::slice::from_ref(category))
+            .await?;
+    }
+    Ok(Loaded::Categories {
+        team_id,
+        categories,
+    })
 }
 
 /// Asks the server what a link names.

@@ -2228,15 +2228,17 @@ impl Engine {
                     category_id,
                     collapsed,
                 } => {
-                    if let Some(mut category) = sidebar::category(&tx, &category_id)? {
-                        // Kept here at once, so that closing one and opening it
+                    if let Some(category) = sidebar::category(&tx, &category_id)? {
+                        // Shown at once, so that closing one and opening it
                         // again does not wait for the server. One the server
                         // does not get goes with the next load.
-                        category.collapsed = collapsed;
-                        sidebar::fold_category(&tx, &category_id, collapsed)?;
+                        let fold = sidebar::fold_category(&tx, &category_id, collapsed)?;
                         dirty.teams.insert(category.team_id.clone());
                         if connected(self.session.as_ref()) {
-                            writes.push(category_write(self.me.as_deref(), category));
+                            writes.push(Write::Fold {
+                                team_id: category.team_id,
+                                fold,
+                            });
                         }
                     }
                 }
@@ -3949,10 +3951,11 @@ impl Engine {
                 }
                 sidebar::upsert_channel_members(&tx, &members)?;
                 sidebar::replace_categories(&tx, &team_id, &categories)?;
-                let folded = sidebar::settle_folds(&tx, &categories)?;
+                let folds = keep_folds(&tx, &categories)?;
                 tx.commit()?;
-                for category in folded {
-                    self.write(category_write(self.me.as_deref(), category), dirty);
+                for fold in folds {
+                    let team_id = team_id.clone();
+                    self.write(Write::Fold { team_id, fold }, dirty);
                 }
                 if let Some(session) = &mut self.session {
                     let counted: Vec<String> = members
@@ -4530,10 +4533,16 @@ impl Engine {
             } => {
                 let tx = self.store.write()?;
                 sidebar::replace_categories(&tx, &team_id, &categories)?;
-                // What is not there yet is on its way, or waits for a load.
-                sidebar::settle_folds(&tx, &categories)?;
+                // What the server lacks is on its way, or waits for a load.
+                keep_folds(&tx, &categories)?;
                 tx.commit()?;
                 dirty.teams.insert(team_id);
+            }
+            Loaded::Folded { fold, categories } => {
+                sidebar::forget_fold(self.store.conn(), &fold)?;
+                if let Some(loaded) = categories {
+                    self.write_loaded(*loaded, dirty)?;
+                }
             }
             Loaded::Capabilities(capabilities) => {
                 let preferences = all_preferences(self.store.conn())?;
@@ -6835,6 +6844,19 @@ fn teams_of(tx: &Db, channel: &Channel) -> Result<Vec<String>, StoreError> {
         }
     }
     Ok(teams)
+}
+
+/// Puts back the folds the server may not have yet, after its categories were
+/// stored, and gives them.
+fn keep_folds(
+    conn: &Db,
+    categories: &matty_api::models::SidebarCategories,
+) -> Result<Vec<sidebar::Fold>, StoreError> {
+    let mut folds = Vec::new();
+    for category in &categories.categories {
+        folds.extend(sidebar::keep_fold(conn, &category.id)?);
+    }
+    Ok(folds)
 }
 
 /// Saves `category` back to the server as the user's (`me`).
