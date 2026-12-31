@@ -772,7 +772,7 @@ pub fn message_group(user_ids: Vec<String>) {
 
 /// Asks the server for what the phone may have missed.
 pub fn catch_up() {
-    session::send(Command::Resync);
+    session().catch_up();
 }
 
 /// Acknowledges a message that asks for it, or takes that back.

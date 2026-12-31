@@ -12,6 +12,8 @@ const PAGE: usize = LISTING_PAGE as usize;
 /// The messages that mention the user, newest first.
 #[derive(Default)]
 pub struct Mentioned {
+    /// The server has said once which there are, even if none.
+    pub known: bool,
     pub posts: Vec<Post>,
     /// There are older ones.
     pub more: bool,
@@ -23,6 +25,7 @@ pub struct Mentioned {
 impl Mentioned {
     /// Takes in the newest page. Older ones that were loaded stay.
     pub fn refresh(&mut self, newest: &[Post]) {
+        self.known = true;
         let full = newest.len() >= PAGE;
         let mut before = Vec::new();
         if full && self.posts.len() > PAGE {
@@ -68,7 +71,10 @@ impl Mentioned {
 impl State {
     /// Looks for the user's newest mentions, once it is known what those are:
     /// a search for less would show too few first.
-    pub fn ask_mentions(&self) {
+    pub fn ask_mentions(&mut self) {
+        if !self.mentions.known {
+            self.mentions.failed = false;
+        }
         if self.keys_known && !self.team.is_empty() {
             self.ask_mentions_page(0);
         }

@@ -11386,6 +11386,7 @@ impl SseDecode for crate::api::rows::CoreEvent {
                 let mut var_mentions = <i32>::sse_decode(deserializer);
                 let mut var_mentionsFrom = <Option<i64>>::sse_decode(deserializer);
                 let mut var_mentionsFailed = <bool>::sse_decode(deserializer);
+                let mut var_mentionsKnown = <bool>::sse_decode(deserializer);
                 let mut var_allFrom = <Option<i64>>::sse_decode(deserializer);
                 let mut var_threads = <i32>::sse_decode(deserializer);
                 let mut var_older = <bool>::sse_decode(deserializer);
@@ -11395,6 +11396,7 @@ impl SseDecode for crate::api::rows::CoreEvent {
                     mentions: var_mentions,
                     mentions_from: var_mentionsFrom,
                     mentions_failed: var_mentionsFailed,
+                    mentions_known: var_mentionsKnown,
                     all_from: var_allFrom,
                     threads: var_threads,
                     older: var_older,
@@ -16767,6 +16769,7 @@ impl flutter_rust_bridge::IntoDart for crate::api::rows::CoreEvent {
                 mentions,
                 mentions_from,
                 mentions_failed,
+                mentions_known,
                 all_from,
                 threads,
                 older,
@@ -16777,6 +16780,7 @@ impl flutter_rust_bridge::IntoDart for crate::api::rows::CoreEvent {
                 mentions.into_into_dart().into_dart(),
                 mentions_from.into_into_dart().into_dart(),
                 mentions_failed.into_into_dart().into_dart(),
+                mentions_known.into_into_dart().into_dart(),
                 all_from.into_into_dart().into_dart(),
                 threads.into_into_dart().into_dart(),
                 older.into_into_dart().into_dart(),
@@ -20475,6 +20479,7 @@ impl SseEncode for crate::api::rows::CoreEvent {
                 mentions,
                 mentions_from,
                 mentions_failed,
+                mentions_known,
                 all_from,
                 threads,
                 older,
@@ -20485,6 +20490,7 @@ impl SseEncode for crate::api::rows::CoreEvent {
                 <i32>::sse_encode(mentions, serializer);
                 <Option<i64>>::sse_encode(mentions_from, serializer);
                 <bool>::sse_encode(mentions_failed, serializer);
+                <bool>::sse_encode(mentions_known, serializer);
                 <Option<i64>>::sse_encode(all_from, serializer);
                 <i32>::sse_encode(threads, serializer);
                 <bool>::sse_encode(older, serializer);
