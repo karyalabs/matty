@@ -385,6 +385,12 @@ fn label_id(prefix: &str, label: &str) -> String {
     format!("{prefix}-{}", label.to_lowercase().replace(' ', "-"))
 }
 
+/// The user's words for the row labelled `label`, as [`Binding::name`] has
+/// them.
+pub fn name_of(label: &str) -> SharedString {
+    i18n::text(&label_id("keymap", label), &[])
+}
+
 /// What the shortcuts sheet calls the message key labelled `label` in
 /// [`MESSAGE_KEYS`], in the user's language.
 pub fn message_key_name(label: &str) -> SharedString {
@@ -395,7 +401,7 @@ impl Binding {
     /// The row's name in the user's language, for the menu and the
     /// shortcuts sheet. `label` stays the English key that finds the row.
     pub fn name(&self) -> SharedString {
-        i18n::text(&label_id("keymap", self.label), &[])
+        name_of(self.label)
     }
 
     pub fn keys(&self, platform: Platform) -> &'static str {

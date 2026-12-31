@@ -11,7 +11,8 @@ LIB = Path(__file__).resolve().parent.parent / "apps/mobile/lib"
 NUMBER = r"(?<![\w.])(\d+(?:\.\d+)?|\.\d+)(?![\w.])"
 CALL = r"\((?:[^()]|\([^()]*\))*\)"
 
-# What to look at, what a number in it may be, and what to call it.
+# What to call it, what a number in it may be, and what to look at: all that is
+# found, or the part in brackets. With None nothing that is found may be there.
 RULES = [
     # 2 is half of the least space, inside one thing.
     ("space", {0, 2, 4, 8, 12, 16, 24, 32}, rf"\.(?:all|only|symmetric|fromLTRB)(?!\([^()]*(?:[Tt]opLeft|circular|color:)){CALL}"),
@@ -21,6 +22,14 @@ RULES = [
     ("picture", {16, 24, 32, 40, 56, 96}, r"\b(?:Avatar|PresenceAvatar|TeamTile|TeamIcon)\((?:[^()]|\([^()]*\))*?\bsize: [\d.]+"),
     ("corner", {4, 8, 10}, r"\bcircular\([\d.]+\)"),
     ("row", {44, 52, 60, 72}, r"\bminTileHeight: [^,\n]+"),
+    ("row", {32, 44, 52, 60, 72}, r"\bBoxConstraints\([^()]*?\bminHeight: ([\d.]+)"),
+    ("space", {16}, r"\bDivider\([^()]*?\bheight: ([\d.]+)"),
+    ("ring", {2}, r"\bstrokeWidth: [\d.]+"),
+    # A small one is drawn 4 wide unless it says otherwise.
+    ("ring", None, r"\bdimension: 20,\s*child: (?:const )?CircularProgressIndicator(?:\.adaptive)?\((?![^()]*strokeWidth)"),
+    ("box", {12, 16, 20, 24, 32, 40, 44, 56, 96}, r"\bSizedBox\.square\([^()]*?\bdimension: ([\d.]+)"),
+    # Without it, the words begin 4 further in than the box says.
+    ("border", None, rf"\bOutlineInputBorder\((?!(?:[^()]|{CALL})*gapPadding: 0\b)"),
     ("text", set(), r"\bfontSize: [^,)*\n]+[,)\n]"),
 ]
 
@@ -42,16 +51,18 @@ def main():
         code = without_words(text)
         for name, allowed, pattern in RULES:
             for match in re.finditer(pattern, code):
-                for number in re.finditer(NUMBER, match[0]):
-                    if float(number[1]) in allowed:
+                part = match.lastindex or 0
+                numbers = [re.match("", match[0])] if allowed is None else re.finditer(NUMBER, match[part])
+                for number in numbers:
+                    if allowed is not None and float(number[1]) in allowed:
                         continue
-                    line = code.count("\n", 0, match.start() + number.start())
+                    line = code.count("\n", 0, match.start(part) + number.start())
                     above = line - 1
                     while above >= 0 and lines[above].lstrip().startswith("//"):
                         above -= 1
                     if "Off the scale:" in "\n".join(lines[above + 1 : line + 1]):
                         continue
-                    found.append(f"{path.name}:{line + 1}: {name} {number[1]}: {lines[line].strip()}")
+                    found.append(f"{path.name}:{line + 1}: {name} {number[0]}: {lines[line].strip()}")
     for row in dict.fromkeys(found):
         print(row)
     if found:

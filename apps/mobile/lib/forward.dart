@@ -77,7 +77,11 @@ class const MovePlaceScreen(final PostRow post, final Moves what, {super.key})
     if (to == null || !context.mounted || core.workspace != workspace) return;
     final messenger = ScaffoldMessenger.of(context);
     Navigator.pop(context);
-    void move() => rust.moveMessage(postId: post.id, channelId: to.id, what: what);
+    void move() {
+      if (rust.moveMessage(postId: post.id, channelId: to.id, what: what)) return;
+      core.failures.add('This message is still on its way to another place.');
+    }
+
     // The server says nothing when it moved a thread, and why when it did not.
     if (thread) return move();
     if (await core.answer(core.messagesMoved.stream, move) == null) return;
@@ -154,7 +158,10 @@ class _PlaceScreenState extends State<PlaceScreen> with Waits {
               padding: .symmetric(horizontal: 16),
               child: SizedBox.square(
                 dimension: 20,
-                child: CircularProgressIndicator.adaptive(semanticsLabel: 'Opening'),
+                child: CircularProgressIndicator.adaptive(
+                  strokeWidth: 2,
+                  semanticsLabel: 'Opening',
+                ),
               ),
             ),
         ],

@@ -27,6 +27,7 @@ use crate::later::Later as _;
 use crate::settings::{SettingsChanged, SettingsStore};
 use crate::style::{self, TypeStyleExt as _, col, glyph, metrics, muted_icon, row, scaled};
 use crate::t;
+use crate::ui::theme::locale::DirectionalStyled as _;
 use crate::ui::{
     button::{Button, ButtonSize, ButtonVariant},
     dialog::{DialogHandle, dialog_close, dialog_popup, dialog_title, dialog_with},
@@ -424,6 +425,7 @@ impl SettingsView {
     /// The title and the close button across the top of the panel.
     fn header(&self, theme: &UiTheme, cx: &App) -> impl IntoElement {
         h_flex()
+            .mirror_row(theme.direction)
             .relative()
             .flex_none()
             .h(scaled(theme, 44.))
@@ -506,7 +508,7 @@ impl Render for SettingsView {
             sidebar
                 .w(scaled(&theme, SECTION_LIST_WIDTH))
                 .h_full()
-                .border_r_1()
+                .border_end_1(theme.direction)
         };
         let sidebar = if let Some(list) = list {
             sidebar
@@ -527,7 +529,11 @@ impl Render for SettingsView {
             )
         });
         let layout = div().fill_h().flex();
-        let layout = if compact { layout.flex_col() } else { layout };
+        let layout = if compact {
+            layout.flex_col()
+        } else {
+            layout.mirror_row(theme.direction)
+        };
         let layout = layout.child(sidebar).children(body);
         let root = v_flex()
             .key_context(actions::SETTINGS)

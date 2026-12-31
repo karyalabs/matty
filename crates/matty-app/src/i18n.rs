@@ -1,29 +1,73 @@
 //! Localization (#225): the UI's words come from Fluent files under
 //! `locales/<tag>/`, one per area, looked up by id with [`t!`](crate::t).
 //! English (`locales/en`) is the source; another language may leave ids
-//! out and English stands in for them.
+//! out and English stands in for them, one by one.
 //!
 //! The locale is the `MATTY_LOCALE` environment variable when set, else the
-//! system's. `en-XA` is a pseudo-locale: English with every letter accented
-//! and each string bracketed, so text that skipped [`t!`](crate::t) stands
-//! out on screen. A test also fails on hard-coded strings in any file that
-//! uses [`t!`](crate::t): once a file is localized, it stays so.
+//! system's. Two pseudo-locales show what no language has to be written for:
+//! `en-XA` is English with every letter accented and each string bracketed,
+//! so text that skipped [`t!`](crate::t) stands out on screen, and `ar-XB`
+//! is the same from right to left. A test also fails on hard-coded strings
+//! in any file that uses [`t!`](crate::t): once a file is localized, it
+//! stays so.
 
 use std::cell::RefCell;
+use std::sync::OnceLock;
 
 use fluent_bundle::{FluentArgs, FluentBundle, FluentResource, FluentValue};
 use gpui_kit::SharedString;
-use unic_langid::LanguageIdentifier;
+use gpuicn::locale::{Direction, UiText};
+use unic_langid::{CharacterDirection, LanguageIdentifier};
 
-/// The English source, built in: `build.rs` joins `locales/en/*.ftl`.
-const ENGLISH: &str = include_str!(concat!(env!("OUT_DIR"), "/locales/en.ftl"));
+/// Every language in `locales/`, by tag: `build.rs` joins `locales/<tag>/*.ftl`.
+const LANGUAGES: &[(&str, &str)] = include!(concat!(env!("OUT_DIR"), "/locales.rs"));
 
-/// The pseudo-locale's tag.
-pub const PSEUDO: &str = "en-XA";
+const ENGLISH: Locale = Locale {
+    tag: "en",
+    pseudo: false,
+};
+
+/// Accented English, and the same from right to left.
+const PSEUDO: [Locale; 2] = [
+    Locale {
+        tag: "en-XA",
+        pseudo: true,
+    },
+    Locale {
+        tag: "ar-XB",
+        pseudo: true,
+    },
+];
+
+/// A language Matty can show itself in.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub struct Locale {
+    /// Its folder's name under `locales/`, such as `en`.
+    pub tag: &'static str,
+    /// English with marks on it, for tests and screenshots.
+    pseudo: bool,
+}
+
+impl Locale {
+    /// Which way its windows read.
+    pub fn direction(self) -> Direction {
+        let language: LanguageIdentifier = self.tag.parse().unwrap_or_default();
+        match language.character_direction() {
+            CharacterDirection::RTL => Direction::Rtl,
+            _ => Direction::Ltr,
+        }
+    }
+}
+
+/// The locale [`init`] picked, for the threads that write text too: the sync
+/// thread names days and channels.
+static CHOSEN: OnceLock<Locale> = OnceLock::new();
 
 struct Strings {
+    locale: Locale,
+    /// The locale's own strings, unless they are English's.
+    own: Option<FluentBundle<FluentResource>>,
     english: FluentBundle<FluentResource>,
-    pseudo: bool,
     plain_cache: std::collections::HashMap<String, SharedString>,
 }
 
@@ -31,12 +75,12 @@ thread_local! {
     static STRINGS: RefCell<Option<Strings>> = const { RefCell::new(None) };
 }
 
-fn bundle(tag: &str, source: &str) -> FluentBundle<FluentResource> {
+fn bundle(tag: &str, source: &str, direction: Direction) -> FluentBundle<FluentResource> {
     let lang: LanguageIdentifier = tag.parse().unwrap_or_default();
     let mut bundle = FluentBundle::new(vec![lang]);
-    // No isolation marks around values: the fonts draw them as boxes. Bidi
-    // isolation comes with right-to-left support.
-    bundle.set_use_isolating(false);
+    // An English name inside right-to-left text keeps its own order, and
+    // leaves the words around it theirs.
+    bundle.set_use_isolating(direction.is_rtl());
     let resource = match FluentResource::try_new(source.to_owned()) {
         Ok(resource) => resource,
         Err((resource, errors)) => {
@@ -50,12 +94,71 @@ fn bundle(tag: &str, source: &str) -> FluentBundle<FluentResource> {
     bundle
 }
 
-fn strings(pseudo: bool) -> Strings {
-    Strings {
-        english: bundle("en", ENGLISH),
-        pseudo,
-        plain_cache: std::collections::HashMap::new(),
+impl Strings {
+    fn new(locale: Locale) -> Self {
+        let source = |tag| {
+            let found = LANGUAGES.iter().find(|(listed, _)| *listed == tag);
+            found.map(|(_, source)| *source)
+        };
+        let own = source(locale.tag).filter(|_| locale != ENGLISH);
+        Self::from_sources(locale, own, source(ENGLISH.tag).unwrap_or_default())
     }
+
+    fn from_sources(locale: Locale, own: Option<&str>, english: &str) -> Self {
+        let direction = locale.direction();
+        Self {
+            locale,
+            own: own.map(|source| bundle(locale.tag, source, direction)),
+            english: bundle(ENGLISH.tag, english, direction),
+            plain_cache: std::collections::HashMap::new(),
+        }
+    }
+
+    /// The string for `id`, in English when the locale has none.
+    fn text(&mut self, id: &str, args: &[(&str, FluentValue<'_>)]) -> SharedString {
+        let plain = args.is_empty();
+        if plain && let Some(cached) = self.plain_cache.get(id) {
+            return cached.clone();
+        }
+        let own = self.own.as_ref();
+        let Some(text) = own
+            .and_then(|own| format(own, id, args))
+            .or_else(|| format(&self.english, id, args))
+        else {
+            tracing::warn!(id, "no string for this id");
+            return SharedString::from(id.to_owned());
+        };
+        let text = SharedString::from(match self.locale.pseudo {
+            true => pseudo(&text),
+            false => text,
+        });
+        if plain {
+            self.plain_cache.insert(id.to_owned(), text.clone());
+        }
+        text
+    }
+}
+
+/// The string `bundle` has for `id`, with `args` in it.
+fn format(
+    bundle: &FluentBundle<FluentResource>,
+    id: &str,
+    args: &[(&str, FluentValue<'_>)],
+) -> Option<String> {
+    let pattern = bundle.get_message(id)?.value()?;
+    let args = (!args.is_empty()).then(|| {
+        let mut fluent = FluentArgs::new();
+        for (name, value) in args {
+            fluent.set(*name, value.clone());
+        }
+        fluent
+    });
+    let mut errors = Vec::new();
+    let text = bundle.format_pattern(pattern, args.as_ref(), &mut errors);
+    if !errors.is_empty() {
+        tracing::warn!(id, ?errors, "string did not format cleanly");
+    }
+    Some(text.into_owned())
 }
 
 /// The locale asked for: `MATTY_LOCALE`, else the system's.
@@ -75,82 +178,187 @@ pub(crate) fn requested() -> Option<String> {
     }
 }
 
-/// The locale Matty shows for `requested`: the pseudo-locale when asked
-/// for, else English, the only language so far.
-pub fn negotiate(requested: Option<&str>) -> &'static str {
-    match requested {
-        Some(tag) if tag.eq_ignore_ascii_case(PSEUDO) => PSEUDO,
-        _ => "en",
+/// The locale Matty shows for `requested`: that one, else another of the same
+/// language (`fa` and `fa-IR`), else English.
+pub fn negotiate(requested: Option<&str>) -> Locale {
+    let tags = LANGUAGES.iter().map(|(tag, _)| *tag);
+    let requested = requested.unwrap_or_default();
+    pick(requested, tags)
+}
+
+fn pick(requested: &str, tags: impl Iterator<Item = &'static str> + Clone) -> Locale {
+    // A Unix locale: `fa_IR.UTF-8`.
+    let tag = requested.split(['.', '@']).next().unwrap_or_default();
+    let Ok(wanted) = tag.parse::<LanguageIdentifier>() else {
+        return ENGLISH;
+    };
+    if let Some(pseudo) = PSEUDO.into_iter().find(|pseudo| wanted == pseudo.tag) {
+        return pseudo;
     }
+    let same_language = |tag: &&str| {
+        tag.parse::<LanguageIdentifier>()
+            .is_ok_and(|listed| listed.language == wanted.language)
+    };
+    let tag = tags
+        .clone()
+        .find(|tag| wanted == *tag)
+        .or_else(|| tags.clone().find(same_language));
+    tag.map_or(ENGLISH, |tag| Locale { tag, pseudo: false })
 }
 
 /// Picks the locale at launch, before any window opens.
-pub fn init() -> &'static str {
+pub fn init() -> Locale {
     let requested = requested();
-    let locale = negotiate(requested.as_deref());
-    tracing::info!(requested = ?requested, locale, "locale");
-    STRINGS.with(|cell| *cell.borrow_mut() = Some(strings(locale == PSEUDO)));
+    let locale = *CHOSEN.get_or_init(|| negotiate(requested.as_deref()));
+    tracing::info!(requested = ?requested, locale = locale.tag, "locale");
+    use_here(locale);
     locale
 }
 
-/// Hands gpuicn's built-in strings ("Close", "Search emoji"…) to the
-/// current locale. English is the only language so far, so only the
-/// pseudo-locale changes them all; a translation would look up
-/// `UiText::key()` here. A message that failed reads "Not sent." as
-/// everywhere else in Matty, with the reason under it (`post_row`).
+/// Shows `locale` on this thread alone, as a test does.
+pub(crate) fn use_here(locale: Locale) {
+    crate::clock::forget_long_dates();
+    STRINGS.with(|cell| *cell.borrow_mut() = Some(Strings::new(locale)));
+}
+
+fn with_strings<T>(f: impl FnOnce(&mut Strings) -> T) -> T {
+    STRINGS.with(|cell| {
+        let mut cell = cell.borrow_mut();
+        let chosen = || Strings::new(CHOSEN.get().copied().unwrap_or(ENGLISH));
+        f(cell.get_or_insert_with(chosen))
+    })
+}
+
+/// Hands gpuicn's built-in strings ("Close", "Search emoji"…) and its layout
+/// direction to the current locale. `locales/en/components.ftl` is their
+/// source for a translation; English itself keeps gpuicn's own words, except
+/// that a message that failed reads "Not sent." as everywhere else in Matty,
+/// with the reason under it (`post_row`).
 pub fn install_builtin(cx: &mut gpui_kit::App) {
-    let pseudo = STRINGS.with(|cell| cell.borrow().as_ref().is_some_and(|s| s.pseudo));
-    if pseudo {
-        gpuicn::locale::set_strings(cx, |text| Some(self::pseudo(&text.english()).into()));
+    let locale = with_strings(|strings| strings.locale);
+    gpuicn::locale::set_direction(cx, locale.direction());
+    if locale.pseudo {
+        gpuicn::locale::set_strings(cx, |text| Some(pseudo(&text.english()).into()));
     } else {
         gpuicn::locale::set_strings(cx, |text| {
-            matches!(text, gpuicn::locale::UiText::MessageFailed)
-                .then(|| crate::t!("chan-not-sent-row"))
+            if matches!(text, UiText::MessageFailed) {
+                return Some(crate::t!("chan-not-sent-row"));
+            }
+            with_strings(|strings| component(strings.own.as_ref()?, text))
         });
+    }
+}
+
+/// `bundle`'s string for a word gpuicn draws, by its key.
+fn component(bundle: &FluentBundle<FluentResource>, text: &UiText) -> Option<SharedString> {
+    let args = component_args(text);
+    format(bundle, &format!("ui-{}", text.key()), &args).map(Into::into)
+}
+
+/// The values a word gpuicn draws carries, by the names a translation has
+/// for them.
+fn component_args(text: &UiText) -> Vec<(&'static str, FluentValue<'static>)> {
+    let word = |text: &SharedString| FluentValue::from(text.to_string());
+    let day = |weekday: &u8| FluentValue::from(crate::clock::weekday(*weekday).to_string());
+    let long = |month: &u8| FluentValue::from(crate::clock::month(*month).to_string());
+    match text {
+        UiText::Required(name)
+        | UiText::InvalidSelection(name)
+        | UiText::Remove(name)
+        | UiText::RetryUpload(name)
+        | UiText::ImageViewer(name)
+        | UiText::LoadImageFrom(name)
+        | UiText::JumpToMessageFrom(name)
+        | UiText::OriginallyPostedIn(name)
+        | UiText::QuotedMessageFrom(name) => vec![("name", word(name))],
+        UiText::TimeField(time) => vec![("time", word(time))],
+        UiText::Uploading(percent)
+        | UiText::Zoom(percent)
+        | UiText::ZoomActualSize(percent)
+        | UiText::ZoomFitWidth(percent)
+        | UiText::ZoomFitWindow(percent) => vec![("percent", (*percent).into())],
+        UiText::NewMessages(count) => vec![("count", (*count).into())],
+        UiText::SkinToneName(tone) => vec![("tone", (*tone).into())],
+        UiText::Weekday(weekday) => vec![("weekday", day(weekday))],
+        UiText::WeekdayShort(weekday) => vec![(
+            "weekday",
+            crate::clock::weekday_min(*weekday).to_string().into(),
+        )],
+        UiText::Month(month) => vec![("month", long(month))],
+        UiText::MonthYear { month, year } => vec![("month", long(month)), ("year", (*year).into())],
+        UiText::LongDate {
+            weekday,
+            month,
+            day: date,
+            year,
+        } => vec![
+            ("weekday", day(weekday)),
+            ("month", long(month)),
+            ("day", (*date).into()),
+            ("year", (*year).into()),
+        ],
+        UiText::ShortDate { month, day, year } => vec![
+            (
+                "month",
+                crate::clock::month_short(*month).to_string().into(),
+            ),
+            ("day", (*day).into()),
+            ("year", (*year).into()),
+        ],
+        UiText::Position { index, count } => {
+            vec![("index", (*index).into()), ("count", (*count).into())]
+        }
+        UiText::Names(names) => {
+            let (last, rest) = match names.split_last() {
+                Some((last, rest)) => (last.to_string(), rest.join(", ")),
+                None => Default::default(),
+            };
+            vec![
+                ("count", names.len().into()),
+                ("rest", rest.into()),
+                ("last", last.into()),
+            ]
+        }
+        UiText::SortInstructions { previous, next } => {
+            vec![("previous", word(previous)), ("next", word(next))]
+        }
+        UiText::SortGroup {
+            label,
+            previous,
+            next,
+        } => vec![
+            ("name", word(label)),
+            ("previous", word(previous)),
+            ("next", word(next)),
+        ],
+        UiText::Moved {
+            label,
+            position,
+            count,
+            group,
+        } => vec![
+            ("name", word(label)),
+            ("position", (*position).into()),
+            ("count", (*count).into()),
+            ("group", group.as_ref().map_or("none".into(), word)),
+        ],
+        _ => Vec::new(),
     }
 }
 
 /// The text for `id` with `args`, in the current locale. A missing id
 /// shows as itself, so it is easy to spot.
 pub fn text(id: &str, args: &[(&str, FluentValue<'_>)]) -> SharedString {
-    STRINGS.with(|cell| {
-        let mut cell = cell.borrow_mut();
-        let strings = cell.get_or_insert_with(|| strings(false));
-        let plain = args.is_empty();
-        if plain && let Some(cached) = strings.plain_cache.get(id) {
-            return cached.clone();
-        }
-        let Some(pattern) = strings
-            .english
-            .get_message(id)
-            .and_then(|message| message.value())
-        else {
-            tracing::warn!(id, "no string for this id");
-            return SharedString::from(id.to_owned());
-        };
-        let args = (!plain).then(|| {
-            let mut fluent = FluentArgs::new();
-            for (name, value) in args {
-                fluent.set(*name, value.clone());
-            }
-            fluent
-        });
-        let mut errors = Vec::new();
-        let formatted = strings
-            .english
-            .format_pattern(pattern, args.as_ref(), &mut errors);
-        if !errors.is_empty() {
-            tracing::warn!(id, ?errors, "string did not format cleanly");
-        }
-        let result = if strings.pseudo {
-            pseudo(&formatted).into()
-        } else {
-            SharedString::from(formatted.into_owned())
-        };
-        if plain {
-            strings.plain_cache.insert(id.to_owned(), result.clone());
-        }
-        result
+    with_strings(|strings| strings.text(id, args))
+}
+
+/// The text of the one of `ids` whose English is `english`, in the current
+/// locale: for sentences the crates below the app write.
+pub(crate) fn same_as(english: &str, ids: &[&'static str]) -> Option<SharedString> {
+    with_strings(|strings| {
+        let same = |id: &&&str| format(&strings.english, id, &[]).as_deref() == Some(english);
+        let id = ids.iter().find(same)?;
+        Some(strings.text(id, &[]))
     })
 }
 
@@ -199,6 +407,10 @@ macro_rules! t {
 mod tests {
     use super::*;
 
+    fn english_source() -> &'static str {
+        LANGUAGES.iter().find(|(tag, _)| *tag == "en").unwrap().1
+    }
+
     #[test]
     fn english_formats_values_and_pseudo_marks_everything() {
         assert_eq!(t!("emoji-manager-done"), "Done");
@@ -209,16 +421,271 @@ mod tests {
         );
         assert_eq!(text("no-such-id", &[]), "no-such-id");
         assert_eq!(pseudo("Done"), "[Döñé·]");
-        assert_eq!(negotiate(Some("en-XA")), PSEUDO);
-        assert_eq!(negotiate(Some("de-DE")), "en");
-        assert_eq!(negotiate(None), "en");
+    }
+
+    #[test]
+    fn a_locale_is_the_one_asked_for_or_its_language_or_english() {
+        let pick = |wanted| pick(wanted, ["en", "fa-IR", "pt-BR", "pt-PT"].into_iter()).tag;
+        for (wanted, tag) in [
+            ("fa-IR", "fa-IR"),
+            ("fa", "fa-IR"),
+            ("fa_AF.UTF-8", "fa-IR"),
+            ("pt-pt", "pt-PT"),
+            ("pt", "pt-BR"),
+            ("en-GB", "en"),
+            ("de-DE", "en"),
+            ("C.UTF-8", "en"),
+            ("", "en"),
+            ("en-xa", "en-XA"),
+            ("ar-XB", "ar-XB"),
+            ("ar", "en"),
+        ] {
+            assert_eq!(pick(wanted), tag, "for {wanted:?}");
+        }
+        assert_eq!(negotiate(None), ENGLISH);
+        for (tag, direction) in [
+            ("en", Direction::Ltr),
+            ("en-XA", Direction::Ltr),
+            ("ar-XB", Direction::Rtl),
+            ("fa-IR", Direction::Rtl),
+            ("he", Direction::Rtl),
+        ] {
+            let locale = Locale { tag, pseudo: false };
+            assert_eq!(locale.direction(), direction, "{tag}");
+        }
+    }
+
+    /// A language says what it has, and English the rest, with its values.
+    #[test]
+    fn english_stands_in_for_what_a_language_leaves_out() {
+        let persian = Locale {
+            tag: "fa-IR",
+            pseudo: false,
+        };
+        let mut strings = Strings::from_sources(
+            persian,
+            Some("done = تمام\nhello = سلام { $name }"),
+            "done = Done\nhello = Hi { $name }\nleft = { $count } left",
+        );
+        assert_eq!(strings.text("done", &[]), "تمام");
+        // A name keeps its own order inside a line that reads the other way.
+        assert_eq!(
+            strings.text("hello", &[("name", "Ada".into())]),
+            "سلام \u{2068}Ada\u{2069}"
+        );
+        assert_eq!(
+            strings.text("left", &[("count", 3.into())]),
+            "\u{2068}3\u{2069} left"
+        );
+        assert_eq!(strings.text("nowhere", &[]), "nowhere");
+    }
+
+    /// `components.ftl` says what gpuicn does, so that a translator reads
+    /// the words that show.
+    #[test]
+    fn components_have_gpuicns_own_words() {
+        let english = english_source();
+        let bundle = bundle("en", english, Direction::Ltr);
+        let word = || SharedString::from("Ada");
+        let mut covered = std::collections::BTreeSet::new();
+        for text in components(&word) {
+            covered.insert(format!("ui-{}", text.key()));
+            assert_eq!(
+                component(&bundle, &text),
+                Some(text.english()),
+                "ui-{}",
+                text.key()
+            );
+        }
+        let listed = regex::Regex::new(r"(?m)^(ui-[a-z0-9-]+) =").unwrap();
+        for id in listed.captures_iter(english) {
+            assert!(covered.contains(&id[1]), "gpuicn has no {}", &id[1]);
+        }
+    }
+
+    /// One of each word gpuicn draws, and more where its form depends on a
+    /// value.
+    fn components(word: &dyn Fn() -> SharedString) -> Vec<UiText> {
+        use UiText::*;
+        let mut all = vec![
+            Close,
+            CloseNotification,
+            Loading,
+            ReadOnly,
+            OneTimeCode,
+            InvalidValue,
+            Unavailable,
+            NoResults,
+            NoItems,
+            ListInstructions,
+            MultiSelectInstructions,
+            Selection,
+            SelectPlaceholder,
+            Navigation,
+            ToggleSidebar,
+            CurrentDestination,
+            Expanded,
+            Collapsed,
+            Cut,
+            Copy,
+            Paste,
+            SelectAll,
+            DecreaseValue,
+            IncreaseValue,
+            Minimize,
+            Maximize,
+            Restore,
+            UploadFailed,
+            PreviousMonth,
+            NextMonth,
+            Today,
+            PickDate,
+            PickDateTime,
+            Hour,
+            Am,
+            Pm,
+            DayPeriod,
+            Minute,
+            Done,
+            Carousel,
+            PreviousSlide,
+            NextSlide,
+            SearchCommands,
+            Commands,
+            CommandPalette,
+            Message,
+            People,
+            Channels,
+            Emoji,
+            Suggestions,
+            LoadImage,
+            ExpandPreview,
+            CollapsePreview,
+            RemovePreview,
+            Attachment,
+            Jump,
+            ShowMore,
+            ShowLess,
+            CopyCode,
+            Copied,
+            SearchEmoji,
+            SearchResults,
+            FrequentlyUsed,
+            RecentlyUsed,
+            CustomEmoji,
+            EmojiCategories,
+            NoEmoji,
+            SkinTone,
+            SearchGifs,
+            Gifs,
+            NoGifs,
+            PreviousImage,
+            NextImage,
+            Image,
+            ZoomOut,
+            ZoomIn,
+            ActualSize,
+            FitWidth,
+            FitWindow,
+            MessageFailed,
+            Retry,
+            Delete,
+            AddReaction,
+            JumpToLatest,
+            StatusOnline,
+            StatusAway,
+            StatusDnd,
+            StatusOffline,
+            ClearSelection,
+            ShowOptions,
+            ColorHue,
+            ColorChroma,
+            ColorLightness,
+            Required(word()),
+            InvalidSelection(word()),
+            Uploading(40),
+            Remove(word()),
+            RetryUpload(word()),
+            Weekday(3),
+            Month(12),
+            WeekdayShort(3),
+            MonthYear {
+                month: 2,
+                year: 2027,
+            },
+            LongDate {
+                weekday: 3,
+                month: 12,
+                day: 16,
+                year: 2026,
+            },
+            ShortDate {
+                month: 12,
+                day: 6,
+                year: 2026,
+            },
+            TimeField(word()),
+            LoadImageFrom(word()),
+            JumpToMessageFrom(word()),
+            OriginallyPostedIn(word()),
+            QuotedMessageFrom(word()),
+            ImageViewer(word()),
+            Position { index: 2, count: 5 },
+            Zoom(50),
+            ZoomActualSize(50),
+            ZoomFitWidth(50),
+            ZoomFitWindow(50),
+            NewMessages(1),
+            NewMessages(7),
+            Names(vec![]),
+            Names(vec![word()]),
+            Names(vec![word(), "Bo".into()]),
+            Names(vec![word(), "Bo".into(), "Cy".into()]),
+            SortInstructions {
+                previous: word(),
+                next: "Down".into(),
+            },
+            SortGroup {
+                label: word(),
+                previous: "Up".into(),
+                next: "Down".into(),
+            },
+            Moved {
+                label: word(),
+                position: 1,
+                count: 2,
+                group: None,
+            },
+            Moved {
+                label: word(),
+                position: 1,
+                count: 2,
+                group: Some("Main".into()),
+            },
+        ];
+        all.extend((0..6).map(SkinToneName));
+        all
+    }
+
+    /// Every month and weekday has its names.
+    #[test]
+    fn dates_have_every_name() {
+        for month in 1..=12 {
+            assert!(!crate::clock::month(month).contains('-'));
+            assert!(!crate::clock::month_short(month).contains('-'));
+        }
+        for weekday in 0..7 {
+            assert!(!crate::clock::weekday(weekday).contains('-'));
+            assert!(!crate::clock::weekday_short(weekday).contains('-'));
+            assert!(!crate::clock::weekday_min(weekday).contains('-'));
+        }
     }
 
     /// Every `t!` id in the source has an English string, and the English
     /// file parses with no errors.
     #[test]
     fn every_id_has_english() {
-        let resource = FluentResource::try_new(ENGLISH.to_owned())
+        let resource = FluentResource::try_new(english_source().to_owned())
             .unwrap_or_else(|(_, errors)| panic!("locales/en: {errors:?}"));
         let mut english = FluentBundle::new(vec![LanguageIdentifier::default()]);
         english.add_resource(resource).expect("no repeated ids");

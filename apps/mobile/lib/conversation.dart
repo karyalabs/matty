@@ -1645,7 +1645,10 @@ class const _SendButton({
             icon: busy
                 ? const SizedBox.square(
                     dimension: 20,
-                    child: CircularProgressIndicator.adaptive(semanticsLabel: 'Sending'),
+                    child: CircularProgressIndicator.adaptive(
+                      strokeWidth: 2,
+                      semanticsLabel: 'Sending',
+                    ),
                   )
                 : CircleAvatar(
                     radius: 16,

@@ -454,6 +454,10 @@ class FakeServer._(final HttpServer _http, final bool _log) {
   /// Who the admins of each channel are.
   final _admins = <String, Set<String>>{};
 
+  /// Ada has written with nobody yet.
+  void writeWithNobody() =>
+      _channels.removeWhere((_, channel) => channel.$1 != 'O' && channel.$1 != 'P');
+
   /// Ada, Bea and Cyd have a group message.
   void talkInGroup() => _channels['dm-group'] = ('G', 'ada, bea, cyd');
 
@@ -541,6 +545,7 @@ class FakeServer._(final HttpServer _http, final bool _log) {
 
   Map<String, Object?> _bookmark(String channel, Map<String, Object?> made) => {
     'type': 'link',
+    'owner_id': 'bea',
     ...made,
     'id': 'bookmark${_bookmarksMade++}',
     'channel_id': channel,
@@ -565,7 +570,7 @@ class FakeServer._(final HttpServer _http, final bool _log) {
 
   /// Who is in Ada's first team, and who is an admin of it.
   final teamPeople = {..._users.keys};
-  final _teamAdmins = <String>{};
+  final teamAdmins = <String>{};
 
   /// The addresses that were sent an invite.
   final emailed = <String>[];
@@ -573,7 +578,7 @@ class FakeServer._(final HttpServer _http, final bool _log) {
   Map<String, Object?> _teamMember(String team, String user) => {
     'team_id': team,
     'user_id': user,
-    'roles': _teamAdmins.contains(user) ? 'team_user team_admin' : 'team_user',
+    'roles': teamAdmins.contains(user) ? 'team_user team_admin' : 'team_user',
     'delete_at': 0,
   };
 
@@ -733,6 +738,9 @@ class FakeServer._(final HttpServer _http, final bool _log) {
 
   /// Files wait for this before they are taken.
   Completer<void>? holdFiles;
+
+  /// The requests it has no answer for, such as `GET teams/team`.
+  final breaks = <String>{};
 
   /// What it answers only once the completer is done, such as
   /// `POST users/logout`.
@@ -1251,7 +1259,9 @@ class FakeServer._(final HttpServer _http, final bool _log) {
     if (path.endsWith('status/custom') || path.endsWith('/patch')) await changing;
     if (path.endsWith('users/autocomplete')) await looking;
     await holds['${request.method} $path']?.future;
-    final (status, answer) = _route(request, path, body);
+    final (status, answer) = breaks.contains('${request.method} $path')
+        ? (500, {'id': 'none', 'message': 'Something broke.', 'status_code': 500})
+        : _route(request, path, body);
     if (_log) stdout.writeln('$status ${request.method} ${request.uri}');
     request.response
       ..statusCode = status
@@ -1673,7 +1683,7 @@ class FakeServer._(final HttpServer _http, final bool _log) {
       }(),
       ('PUT', ['teams', 'team', 'members', final id, 'roles']) => () {
         final roles = (body! as Map<String, Object?>)['roles']! as String;
-        roles.contains('team_admin') ? _teamAdmins.add(id) : _teamAdmins.remove(id);
+        roles.contains('team_admin') ? teamAdmins.add(id) : teamAdmins.remove(id);
         return (200, done);
       }(),
       ('DELETE', ['teams', 'team', 'members', final id]) => () {
@@ -1775,6 +1785,8 @@ class FakeServer._(final HttpServer _http, final bool _log) {
           for (final id in _users.keys.where((id) => id != 'helper'))
             if (switch (request.uri.queryParameters) {
               {'in_channel': final channel} => _in(channel).contains(id),
+              // Only Ada is in the other one.
+              {'in_team': 'lab'} => id == 'ada',
               {'not_in_channel': final channel} => !_in(channel).contains(id),
               {'in_team': 'team'} => teamPeople.contains(id),
               {'not_in_team': 'team'} => !teamPeople.contains(id),
@@ -2029,14 +2041,18 @@ class FakeServer._(final HttpServer _http, final bool _log) {
       }(),
       ('GET', ['channels', final id, 'bookmarks']) => (200, bookmarks[id] ?? const <Object>[]),
       ('POST', ['channels', final id, 'bookmarks']) => () {
-        final made = _bookmark(id, body! as Map<String, Object?>);
+        final made = _bookmark(id, body! as Map<String, Object?>)..['owner_id'] = 'ada';
         (bookmarks[id] ??= []).add(made);
         return (201, made);
       }(),
       ('PATCH', ['channels', final id, 'bookmarks', final bookmark]) => () {
         final changed = bookmarks[id]!.firstWhere((other) => other['id'] == bookmark)
           ..addAll(body! as Map<String, Object?>);
-        return (200, {'updated': changed});
+        if (changed['owner_id'] == 'ada') return (200, {'updated': changed});
+        // The server replaces what another user made.
+        final before = {...changed, 'delete_at': 2};
+        changed.addAll({'id': 'bookmark${_bookmarksMade++}', 'owner_id': 'ada'});
+        return (200, {'updated': changed, 'deleted': before});
       }(),
       ('DELETE', ['channels', final id, 'bookmarks', final bookmark]) => () {
         final gone = bookmarks[id]!.firstWhere((other) => other['id'] == bookmark);
@@ -2140,12 +2156,10 @@ class FakeServer._(final HttpServer _http, final bool _log) {
       }(),
       ('DELETE', ['posts', 'schedule', final id]) => (200, scheduled.remove(id)),
       // Refused once, to try again.
-      ('POST', ['posts'])
-          when (body! as Map<String, Object?>)['message'] == 'Refused' && !_refused =>
-        () {
-          _refused = true;
-          return refused(400, 'none', 'The server does not take this.');
-        }(),
+      ('POST', ['posts']) when (body! as Map<String, Object?>)['message'] == refusedText => () {
+        refusedText = null;
+        return refused(400, 'none', 'The server does not take this.');
+      }(),
       ('POST', ['posts']) => (201, _write(body! as Map<String, Object?>)),
       ('PUT', ['posts', final id, 'patch']) => () {
         final now = _posts.firstWhere((post) => post['id'] == id);
@@ -2309,7 +2323,8 @@ class FakeServer._(final HttpServer _http, final bool _log) {
     };
   }
 
-  bool _refused = false;
+  /// The text of a message it refuses once.
+  String? refusedText = 'Refused';
   final _saved = <String>{};
 
   /// The part of [posts] a request asks for: a page of those before or after
