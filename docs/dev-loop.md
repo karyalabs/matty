@@ -1,5 +1,8 @@
 # A fast development loop
 
+Run `python3 scripts/prepare-gpui.py` first, and again after pulling: until it
+has, every Cargo command fails.
+
 | To | Run |
 | --- | --- |
 | see edits in the open window | `scripts/dev` |
