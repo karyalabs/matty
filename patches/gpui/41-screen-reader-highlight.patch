@@ -1,0 +1,649 @@
+diff --git a/crates/gpui/src/element.rs b/crates/gpui/src/element.rs
+index 1d8d7fec941937423fb9cbf6f611584b4245d75d..446a340e9ef9cda939f5f814c389f3556cca450c 100644
+--- a/crates/gpui/src/element.rs
++++ b/crates/gpui/src/element.rs
+@@ -122,6 +122,13 @@ pub trait Element: 'static + Sized {
+         None
+     }
+ 
++    /// Whether this element has the focus. One that has it without a role is in the accessibility
++    /// tree all the same, so that an active descendant inside of it, such as the highlighted item
++    /// of a menu, is found.
++    fn a11y_focused(&self, _window: &Window) -> bool {
++        false
++    }
++
+     /// Write accessibility properties to the given node.
+     /// Called only when `a11y_role()` returns `Some`.
+     ///
+@@ -449,7 +456,13 @@ impl<E: Element> Drawable<E> {
+                 let mut pushed_a11y_node = false;
+                 if window.a11y.is_active() {
+                     if let Some(global_id) = global_id.as_ref() {
+-                        if let Some(role) = self.element.a11y_role() {
++                        let role = self.element.a11y_role().or_else(|| {
++                            self.element.a11y_focused(window).then(|| {
++                                window.a11y.nodes.silent_focus = Some(global_id.accesskit_node_id());
++                                accesskit::Role::GenericContainer
++                            })
++                        });
++                        if let Some(role) = role {
+                             let node_id = global_id.accesskit_node_id();
+                             let mut node = accesskit::Node::new(role);
+                             let scale = window.scale_factor();
+diff --git a/crates/gpui/src/elements/div.rs b/crates/gpui/src/elements/div.rs
+index 0c7523c55bd32e7810b87363189cb48fcfeee9e5..f60428a5f8a15dfc86b2c1cb01e8dbf63b1c0718 100644
+--- a/crates/gpui/src/elements/div.rs
++++ b/crates/gpui/src/elements/div.rs
+@@ -2025,6 +2025,11 @@ impl Element for Div {
+             .filter(|role| *role != accesskit::Role::GenericContainer)
+     }
+ 
++    fn a11y_focused(&self, window: &Window) -> bool {
++        let focus = self.interactivity.tracked_focus_handle.as_ref();
++        focus.is_some_and(|focus| focus.is_focused(window))
++    }
++
+     fn write_a11y_info(&self, node: &mut accesskit::Node) {
+         self.interactivity.write_a11y_info(node);
+     }
+@@ -4559,6 +4564,10 @@ where
+         self.element.a11y_role()
+     }
+ 
++    fn a11y_focused(&self, window: &Window) -> bool {
++        self.element.a11y_focused(window)
++    }
++
+     fn write_a11y_info(&self, node: &mut accesskit::Node) {
+         self.element.write_a11y_info(node);
+     }
+diff --git a/crates/gpui/src/window.rs b/crates/gpui/src/window.rs
+index a8ee6079f92ea2d162fe0c82995af329ce7adcc5..f735ae99a71509cf62b00a18c05da5905180683c 100644
+--- a/crates/gpui/src/window.rs
++++ b/crates/gpui/src/window.rs
+@@ -2423,10 +2423,12 @@ impl Window {
+             let mut async_cx = cx.to_async();
+             cx.foreground_executor()
+                 .spawn(async move {
+-                    while let Ok(request) = action_receiver.recv().await {
++                    while let Ok(mut request) = action_receiver.recv().await {
+                         handle
+                             .update(&mut async_cx, |_, window, cx| {
+-                                window.handle_a11y_action(request, cx);
++                                if window.a11y.find_target(&mut request) {
++                                    window.handle_a11y_action(request, cx);
++                                }
+                             })
+                             .with_context(|| {
+                                 format!(
+diff --git a/crates/gpui/src/window/a11y.rs b/crates/gpui/src/window/a11y.rs
+index c565bca6b8fc3124ec9fa1f214aab25b0d505aa4..77aa17d4fb20651a761ab3ff0b6217c33383ad6a 100644
+--- a/crates/gpui/src/window/a11y.rs
++++ b/crates/gpui/src/window/a11y.rs
+@@ -103,6 +103,8 @@
+ use crate::*;
+ 
+ pub(crate) mod debug;
++#[cfg(any(target_os = "linux", target_os = "freebsd"))]
++mod platform_ids;
+ 
+ use crate::{App, Bounds, FocusId, Pixels, SharedString, Window};
+ use accesskit::{Action, NodeId, TreeUpdate};
+@@ -240,6 +242,8 @@ pub(crate) struct A11y {
+     /// Retains the last tree update (and, in debug builds, per-node provenance)
+     /// so it can be dumped via [`crate::Window::debug_a11y_tree_json`].
+     debug: debug::A11yDebug,
++    #[cfg(any(target_os = "linux", target_os = "freebsd"))]
++    platform_ids: platform_ids::PlatformIds,
+     /// Maps a view's [`EntityId`] to its `Render` type name
+     #[cfg(debug_assertions)]
+     pub(crate) view_type_names: FxHashMap<EntityId, &'static str>,
+@@ -262,6 +266,8 @@ impl A11y {
+             window_title,
+             last_focus_without_node: None,
+             debug: debug::A11yDebug::default(),
++            #[cfg(any(target_os = "linux", target_os = "freebsd"))]
++            platform_ids: Default::default(),
+             #[cfg(debug_assertions)]
+             view_type_names: FxHashMap::default(),
+         }
+@@ -361,6 +367,8 @@ impl A11y {
+         }
+         if self.nodes.has_node(node_id) && self.nodes.focus_is_ancestor_of_current() {
+             self.nodes.set_active_descendant(node_id);
++        } else if self.nodes.has_node(node_id) {
++            self.nodes.offer(node_id);
+         }
+     }
+ 
+@@ -374,7 +382,11 @@ impl A11y {
+ 
+     /// Finalize the tree and produce a [`TreeUpdate`] for the platform adapter.
+     pub(crate) fn end_frame(&mut self, frame: debug::FrameDebugInfo) -> TreeUpdate {
+-        let update = self.nodes.finalize();
++        #[cfg_attr(
++            not(any(target_os = "linux", target_os = "freebsd")),
++            expect(unused_mut)
++        )]
++        let mut update = self.nodes.finalize();
+         self.debug.capture(
+             &update,
+             self.nodes.focus,
+@@ -384,11 +396,26 @@ impl A11y {
+         );
+         #[cfg(debug_assertions)]
+         self.debug.capture_node_info(&self.nodes.node_info);
++        #[cfg(any(target_os = "linux", target_os = "freebsd"))]
++        self.platform_ids.apply(&mut update);
+         update
+     }
+ 
++    /// Turns what assistive technology asks for into the terms of the last tree. Returns `false`
++    /// if that has no such node any more.
++    #[cfg(not(target_family = "wasm"))]
++    pub(crate) fn find_target(&self, _request: &mut accesskit::ActionRequest) -> bool {
++        #[cfg(any(target_os = "linux", target_os = "freebsd"))]
++        return self.platform_ids.restore(_request);
++        #[cfg(not(any(target_os = "linux", target_os = "freebsd")))]
++        true
++    }
++
+     pub(crate) fn debug_tree_json(&self) -> Option<String> {
+-        self.debug.to_json()
++        #[cfg(any(target_os = "linux", target_os = "freebsd"))]
++        return self.debug.to_json(|id| self.platform_ids.shown(id));
++        #[cfg(not(any(target_os = "linux", target_os = "freebsd")))]
++        self.debug.to_json(|id| id)
+     }
+ }
+ 
+@@ -479,6 +506,14 @@ pub(crate) struct A11yNodeBuilder {
+     /// pattern, which allows a focused container to act as if a descendant is
+     /// focused.
+     active_descendant: Option<NodeId>,
++    /// The node that the active descendant is in.
++    active_descendant_parent: Option<NodeId>,
++    /// What is highlighted in a list or a menu that is not in the focused element: a text field
++    /// with suggestions keeps the focus while the arrow keys go through them, and a menu is drawn
++    /// above all else, apart from the element that takes its keys.
++    offered: Option<NodeId>,
++    /// The focused element, if it is in the tree only for having the focus.
++    pub(crate) silent_focus: Option<NodeId>,
+     #[cfg(debug_assertions)]
+     node_info: FxHashMap<NodeId, debug::NodeDebugInfo>,
+ }
+@@ -493,6 +528,9 @@ impl A11yNodeBuilder {
+             seen_ids: FxHashSet::default(),
+             focus: None,
+             active_descendant: None,
++            active_descendant_parent: None,
++            offered: None,
++            silent_focus: None,
+             #[cfg(debug_assertions)]
+             node_info: FxHashMap::default(),
+         }
+@@ -613,9 +651,14 @@ impl A11yNodeBuilder {
+                 node.set_label(name);
+                 imply(&mut node);
+             }
+-            // A dialog without a name of its own goes by its title.
++            // A dialog without a name of its own goes by its title. A heading in a list names a part
++            // of the list.
+             if node.role() == accesskit::Role::Heading
+                 && let Some(title) = node.label()
++                && !self
++                    .nodes_stack
++                    .iter()
++                    .any(|node| node.role() == accesskit::Role::ListBox)
+                 && let Some(dialog) = self.nodes_stack.iter_mut().rev().find(|node| {
+                     matches!(
+                         node.role(),
+@@ -649,6 +692,9 @@ impl A11yNodeBuilder {
+         self.texts_stack.push(Default::default());
+         self.focus = None;
+         self.active_descendant = None;
++        self.active_descendant_parent = None;
++        self.offered = None;
++        self.silent_focus = None;
+     }
+ 
+     /// Returns whether a node with the given ID has been pushed in this frame.
+@@ -672,10 +718,21 @@ impl A11yNodeBuilder {
+         self.ids_stack[..ancestor_count].contains(&focus)
+     }
+ 
++    /// Takes note of the current node, `id`, as highlighted outside of the focused element.
++    fn offer(&mut self, id: NodeId) {
++        self.offered = Some(id);
++    }
++
+     pub(crate) fn set_active_descendant(&mut self, id: NodeId) {
+-        if self
+-            .active_descendant
+-            .is_some_and(|existing| existing != id)
++        // An open submenu highlights an item next to the one it belongs to. The last one drawn is
++        // on top.
++        let parent = self.ids_stack.iter().rev().nth(1).copied();
++        let same_list = self.active_descendant_parent == parent;
++        self.active_descendant_parent = parent;
++        if same_list
++            && self
++                .active_descendant
++                .is_some_and(|existing| existing != id)
+         {
+             if cfg!(debug_assertions) {
+                 panic!("active descendant claimed by multiple nodes in one frame");
+@@ -703,6 +760,80 @@ impl A11yNodeBuilder {
+         self.focus = Some(id);
+     }
+ 
++    fn finished(&self, id: NodeId) -> Option<&accesskit::Node> {
++        let found = self.all_nodes.iter().find(|(node, _)| *node == id);
++        found.map(|(_, node)| node)
++    }
++
++    /// The focused node, or the highlighted item of the menu that has the focus. The focus on an element without a role is announced as the dialog or the
++    /// window that the element is in.
++    fn focused_or_around(&self) -> NodeId {
++        use accesskit::Role;
++        let mut id = self.focus.unwrap_or(ROOT_NODE_ID);
++        if self.silent_focus == Some(id) {
++            // The keys of a menu go to an element that says nothing.
++            if let Some(offered) = self.offered
++                && let Some(item) = self.finished(offered)
++                && matches!(
++                    item.role(),
++                    Role::MenuItem | Role::MenuItemCheckBox | Role::MenuItemRadio | Role::Link
++                )
++            {
++                return offered;
++            }
++            let around = |(_, node): &&(NodeId, accesskit::Node)| node.children().contains(&id);
++            let around = self.all_nodes.iter().find(around);
++            id = around.map_or(ROOT_NODE_ID, |(id, _)| *id);
++        }
++        // Behind an open modal dialog there is nothing to focus.
++        if id == ROOT_NODE_ID {
++            let modal = |(_, node): &&(NodeId, accesskit::Node)| {
++                matches!(node.role(), Role::Dialog | Role::AlertDialog) && node.is_modal()
++            };
++            if let Some((dialog, _)) = self.all_nodes.iter().rev().find(modal) {
++                id = *dialog;
++            }
++        }
++        id
++    }
++
++    /// Has the option that is highlighted while a text field has the focus read out. Were it
++    /// reported as focused, what is typed in the field would no longer be.
++    fn read_offered(&mut self) {
++        use accesskit::Role;
++        let field = self.focus.and_then(|focus| self.finished(focus));
++        let types = field.is_some_and(|field| {
++            matches!(
++                field.role(),
++                Role::TextInput
++                    | Role::MultilineTextInput
++                    | Role::SearchInput
++                    | Role::EditableComboBox
++            )
++        });
++        let Some(offered) = self.offered.filter(|_| types) else {
++            return;
++        };
++        let option = self.finished(offered);
++        // Linux reads the selected option of a list by itself.
++        let read = cfg!(any(target_os = "linux", target_os = "freebsd"));
++        let option = option.filter(|option| {
++            option.role() == Role::ListBoxOption && !(read && option.is_selected() == Some(true))
++        });
++        let name = option.and_then(|option| option.label());
++        let Some(name) = name.map(str::to_owned) else {
++            return;
++        };
++        let mut node = accesskit::Node::new(Role::Label);
++        node.set_live(accesskit::Live::Polite);
++        node.set_label(name.clone());
++        node.set_value(name);
++        // A node of its own for each option, so that two of the same name are both read.
++        let mut hasher = std::hash::DefaultHasher::default();
++        (offered.0, "offered").hash(&mut hasher);
++        self.push_leaf(NodeId(hasher.finish()), node);
++    }
++
+     fn finalize(&mut self) -> TreeUpdate {
+         // Stack should contain only the root node
+         debug_assert_eq!(self.ids_stack.len(), 1);
+@@ -716,6 +847,8 @@ impl A11yNodeBuilder {
+             );
+         }
+ 
++        self.read_offered();
++
+         // Pop remaining nodes (should just be the root).
+         while !self.ids_stack.is_empty() {
+             if let (Some(id), Some(node)) = (self.ids_stack.pop(), self.nodes_stack.pop()) {
+@@ -734,7 +867,7 @@ impl A11yNodeBuilder {
+                 }
+             }
+ 
+-            _ => self.focus.unwrap_or(ROOT_NODE_ID),
++            _ => self.focused_or_around(),
+         };
+ 
+         let nodes = std::mem::take(&mut self.all_nodes);
+@@ -1061,6 +1194,88 @@ mod tests {
+         a11y.nodes.pop(); // container
+     }
+ 
++    // An open submenu's item is what has the focus, not the item that it belongs to.
++    #[test]
++    fn an_open_submenu_has_the_focus() {
++        let mut a11y = new_a11y();
++        let (root, menu, item, submenu, inner) =
++            (NodeId(1), NodeId(2), NodeId(3), NodeId(4), NodeId(5));
++        assert!(a11y.nodes.push(root, test_node()));
++        a11y.set_focusable(root, FocusId::default());
++        a11y.set_focus(root);
++        for (list, item) in [(menu, item), (submenu, inner)] {
++            assert!(a11y.nodes.push(list, accesskit::Node::new(Role::Menu)));
++            assert!(a11y.nodes.push(item, accesskit::Node::new(Role::MenuItem)));
++            a11y.set_active_descendant(item);
++            a11y.nodes.pop();
++            a11y.nodes.pop();
++        }
++        a11y.nodes.pop();
++        assert_eq!(a11y.nodes.finalize().focus, inner);
++    }
++
++    // The focus on a container that says nothing is told as the dialog around it.
++    #[test]
++    fn a_silent_container_leaves_the_focus_to_its_dialog_or_menu() {
++        for menu in [false, true] {
++            let mut a11y = new_a11y();
++            let (dialog, inside, item) = (NodeId(1), NodeId(2), NodeId(3));
++            assert!(a11y.nodes.push(dialog, accesskit::Node::new(Role::Dialog)));
++            assert!(a11y.nodes.push(inside, test_node()));
++            a11y.set_focusable(inside, FocusId::default());
++            a11y.nodes.silent_focus = Some(inside);
++            a11y.set_focus(inside);
++            a11y.nodes.pop();
++            a11y.nodes.pop();
++            if menu {
++                assert!(a11y.nodes.push(item, accesskit::Node::new(Role::MenuItem)));
++                a11y.set_active_descendant(item);
++                a11y.nodes.pop();
++            }
++            let focus = if menu { item } else { dialog };
++            assert_eq!(a11y.nodes.finalize().focus, focus);
++        }
++    }
++
++    // The focus on something that isn't in the tree is told as the modal dialog that is open.
++    #[test]
++    fn a_modal_dialog_has_the_focus_that_nothing_else_has() {
++        for modal in [false, true] {
++            let mut a11y = new_a11y();
++            let mut dialog = accesskit::Node::new(Role::Dialog);
++            if modal {
++                dialog.set_modal();
++            }
++            assert!(a11y.nodes.push(NodeId(1), dialog));
++            a11y.nodes.pop();
++            let focus = if modal { NodeId(1) } else { ROOT_NODE_ID };
++            assert_eq!(a11y.nodes.finalize().focus, focus);
++        }
++    }
++
++    // The field keeps the focus while the arrow keys go through its suggestions, which are read.
++    #[test]
++    fn a_suggestion_is_read_while_the_field_has_the_focus() {
++        for (role, read) in [(Role::TextInput, true), (Role::Button, false)] {
++            let mut a11y = new_a11y();
++            let (field, option) = (NodeId(1), NodeId(2));
++            assert!(a11y.nodes.push(field, accesskit::Node::new(role)));
++            a11y.set_focusable(field, FocusId::default());
++            a11y.set_focus(field);
++            a11y.nodes.pop();
++            let mut row = accesskit::Node::new(Role::ListBoxOption);
++            row.set_label("town-square");
++            assert!(a11y.nodes.push(option, row));
++            a11y.set_active_descendant(option);
++            a11y.nodes.pop();
++            let update = a11y.nodes.finalize();
++            assert_eq!(update.focus, field);
++            let live = |(_, node): &&(NodeId, accesskit::Node)| node.live().is_some();
++            let said = update.nodes.iter().find(live);
++            assert_eq!(said.and_then(|(_, node)| node.value()), read.then_some("town-square"));
++        }
++    }
++
+     // Node A is focused; node C (a child of the unfocused node B) claims the
+     // active descendant. The final tree must still report A as focused.
+     #[test]
+diff --git a/crates/gpui/src/window/a11y/debug.rs b/crates/gpui/src/window/a11y/debug.rs
+index 3f4a2ad3110558adcdfebcccaa54079c76780178..74017ae03bbed9a7a1fcbf37431e35c0d723eb04 100644
+--- a/crates/gpui/src/window/a11y/debug.rs
++++ b/crates/gpui/src/window/a11y/debug.rs
+@@ -99,8 +99,9 @@ impl A11yDebug {
+     }
+ 
+     /// Serialize the last tree update to a readable JSON string. Node ids are
+-    /// replaced with short ephemeral ids (`a`, `b`, ..., `z`, `aa`, ...).
+-    pub(crate) fn to_json(&self) -> Option<String> {
++    /// replaced with short ephemeral ids (`a`, `b`, ..., `z`, `aa`, ...),
++    /// next to the id that the platform has for each, which `shown` gives.
++    pub(crate) fn to_json(&self, shown: impl Fn(NodeId) -> NodeId) -> Option<String> {
+         let update = self.last_tree_update.as_ref()?;
+ 
+         let mut ephemeral: FxHashMap<NodeId, String> = FxHashMap::default();
+@@ -129,7 +130,7 @@ impl A11yDebug {
+                 .unwrap_or_default();
+             #[cfg(not(debug_assertions))]
+             let provenance = NodeProvenance::default();
+-            let value = node_to_json(*id, node, &ephemeral, &provenance);
++            let value = node_to_json(shown(*id), node, &ephemeral, &provenance);
+             nodes.insert(key, value);
+         }
+ 
+@@ -156,6 +157,7 @@ impl A11yDebug {
+ 
+         let value = serde_json::json!({
+             "root": root,
++            "focus": ephemeral.get(&update.focus),
+             "gpui_focus": self.last_gpui_focus.and_then(|id| ephemeral.get(&id).cloned()),
+             "active_descendant_focus": self.last_active_descendant.and_then(|id| ephemeral.get(&id).cloned()),
+             "frame": frame,
+diff --git a/crates/gpui/src/window/a11y/platform_ids.rs b/crates/gpui/src/window/a11y/platform_ids.rs
+new file mode 100644
+index 0000000000000000000000000000000000000000..ba9fa2588d4fbf8d1bbf609bbf931d421ed4ef39
+--- /dev/null
++++ b/crates/gpui/src/window/a11y/platform_ids.rs
+@@ -0,0 +1,186 @@
++//! The ids that the platform knows the nodes by.
++
++use accesskit::{ActionData, ActionRequest, Node, NodeId, TreeUpdate};
++use gpui_util::collections::FxHashMap;
++
++use super::ROOT_NODE_ID;
++
++/// Gives a node a new id each time it appears.
++///
++/// GPUI derives an element's id from its place among the elements, so a dialog that opens again has
++/// the id it had before. libatspi, which screen readers on Linux are built on, remembers that the
++/// node with this id is gone: Orca then ignores all that happens in the dialog.
++#[derive(Default)]
++pub(super) struct PlatformIds {
++    shown: FxHashMap<NodeId, NodeId>,
++    last: u64,
++}
++
++impl PlatformIds {
++    /// Replaces the ids in `update`, a whole tree.
++    pub(super) fn apply(&mut self, update: &mut TreeUpdate) {
++        let before = std::mem::take(&mut self.shown);
++        for (id, _) in &update.nodes {
++            let shown = if *id == ROOT_NODE_ID {
++                ROOT_NODE_ID
++            } else if let Some(shown) = before.get(id) {
++                *shown
++            } else {
++                self.last += 1;
++                NodeId(self.last)
++            };
++            self.shown.insert(*id, shown);
++        }
++        let shown = |id| self.shown(id);
++        for (id, node) in &mut update.nodes {
++            *id = shown(*id);
++            replace(node, shown);
++        }
++        update.focus = shown(update.focus);
++    }
++
++    /// The id that the platform has for `id`.
++    pub(super) fn shown(&self, id: NodeId) -> NodeId {
++        self.shown.get(&id).copied().unwrap_or(id)
++    }
++
++    /// Puts GPUI's own ids back in what the platform asks for. Returns `false` if it asks for a
++    /// node that is gone.
++    pub(super) fn restore(&self, request: &mut ActionRequest) -> bool {
++        let own = |shown: NodeId| {
++            let found = self.shown.iter().find(|(_, id)| **id == shown);
++            found.map(|(own, _)| *own)
++        };
++        let Some(target) = own(request.target_node) else {
++            return false;
++        };
++        request.target_node = target;
++        if let Some(ActionData::SetTextSelection(selection)) = &mut request.data {
++            for position in [&mut selection.anchor, &mut selection.focus] {
++                let Some(node) = own(position.node) else {
++                    return false;
++                };
++                position.node = node;
++            }
++        }
++        true
++    }
++}
++
++/// Replaces every id that `node` refers to.
++fn replace(node: &mut Node, new: impl Fn(NodeId) -> NodeId) {
++    macro_rules! lists {
++        ($($get:ident $set:ident),+) => {$(
++            if !node.$get().is_empty() {
++                let ids: Vec<NodeId> = node.$get().iter().map(|id| new(*id)).collect();
++                node.$set(ids);
++            }
++        )+};
++    }
++    macro_rules! single {
++        ($($get:ident $set:ident),+) => {$(
++            if let Some(id) = node.$get() {
++                node.$set(new(id));
++            }
++        )+};
++    }
++    lists!(
++        children set_children,
++        controls set_controls,
++        details set_details,
++        described_by set_described_by,
++        flow_to set_flow_to,
++        labelled_by set_labelled_by,
++        owns set_owns,
++        radio_group set_radio_group
++    );
++    single!(
++        active_descendant set_active_descendant,
++        error_message set_error_message,
++        in_page_link_target set_in_page_link_target,
++        member_of set_member_of,
++        next_on_line set_next_on_line,
++        previous_on_line set_previous_on_line,
++        popup_for set_popup_for
++    );
++    if let Some(mut selection) = node.text_selection().copied() {
++        selection.anchor.node = new(selection.anchor.node);
++        selection.focus.node = new(selection.focus.node);
++        node.set_text_selection(selection);
++    }
++}
++
++#[cfg(test)]
++mod tests {
++    use super::*;
++    use accesskit::{Action, Role, TextPosition, TextSelection, TreeId};
++
++    const FIELD: NodeId = NodeId(70);
++    const RUN: NodeId = NodeId(80);
++
++    fn tree(open: bool) -> TreeUpdate {
++        let mut root = Node::new(Role::Window);
++        let mut nodes = Vec::new();
++        if open {
++            root.push_child(FIELD);
++            let mut field = Node::new(Role::TextInput);
++            field.push_child(RUN);
++            let caret = TextPosition {
++                node: RUN,
++                character_index: 0,
++            };
++            field.set_text_selection(TextSelection {
++                anchor: caret,
++                focus: caret,
++            });
++            nodes.push((FIELD, field));
++            nodes.push((RUN, Node::new(Role::TextRun)));
++        }
++        nodes.push((ROOT_NODE_ID, root));
++        TreeUpdate {
++            nodes,
++            tree: None,
++            tree_id: TreeId::ROOT,
++            focus: if open { FIELD } else { ROOT_NODE_ID },
++        }
++    }
++
++    fn request(target_node: NodeId) -> ActionRequest {
++        ActionRequest {
++            action: Action::Focus,
++            target_tree: TreeId::ROOT,
++            target_node,
++            data: None,
++        }
++    }
++
++    #[test]
++    fn what_opens_again_is_new() {
++        let mut ids = PlatformIds::default();
++        let mut shown = |open| {
++            let mut update = tree(open);
++            ids.apply(&mut update);
++            update
++        };
++        let first = shown(true);
++        let same = shown(true);
++        assert_eq!(first, same, "a node keeps its id while it is there");
++        let [(field, node), (run, _), (root, window)] = &first.nodes[..] else {
++            panic!("three nodes");
++        };
++        assert_eq!(*root, ROOT_NODE_ID);
++        assert_eq!(window.children(), [*field]);
++        assert_eq!(first.focus, *field);
++        assert_eq!(node.children(), [*run]);
++        assert_eq!(node.text_selection().unwrap().focus.node, *run);
++
++        shown(false);
++        let again = shown(true).focus;
++        assert_ne!(again, *field);
++
++        let mut asked = request(again);
++        assert!(ids.restore(&mut asked));
++        assert_eq!(asked.target_node, FIELD);
++        assert!(!ids.restore(&mut request(*field)), "that one is gone");
++    }
++}

@@ -418,6 +418,10 @@ impl BrowseView {
         };
         let button = if joined {
             outline_sm(id!("browse.{id}.view"), t!("browse-view"))
+                .aria_label(t!(
+                    "browse-view-channel",
+                    channel = channel.name.to_string()
+                ))
                 .w(theme.space(16.))
                 .on_click(cx.listener(move |this, _, window, cx| {
                     // The row's own click does the same.
@@ -429,6 +433,10 @@ impl BrowseView {
                 .variant(ButtonVariant::Default)
                 .size(ButtonSize::Sm)
                 .label(t!("browse-join"))
+                .aria_label(t!(
+                    "browse-join-channel",
+                    channel = channel.name.to_string()
+                ))
                 .w(theme.space(16.))
                 .on_click(cx.listener(move |this, _, window, cx| {
                     cx.stop_propagation();
@@ -3009,7 +3017,11 @@ mod tests {
             window
                 .elements()
                 .into_iter()
-                .find(|control| control.label() == Some("Join"))
+                .find(|control| {
+                    // The button in the row, which has the same name.
+                    let name = control.label().unwrap_or_default();
+                    name.starts_with("Join ") && control.bounds().size.width < gpui_kit::px(100.)
+                })
                 .expect("a Join button")
                 .bounds()
         });

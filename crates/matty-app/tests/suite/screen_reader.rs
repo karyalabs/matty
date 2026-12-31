@@ -19,7 +19,7 @@ fn open(cx: &mut TestAppContext) -> VisualTestContext {
 
 /// The role and the name of what has the focus.
 fn focus(tree: &Tree) -> (String, String) {
-    let node = tree.focused().expect("the focus is on something named");
+    let node = tree.focused();
     (node.role().to_owned(), node.label().to_owned())
 }
 
@@ -62,7 +62,7 @@ fn a_reply_moves_the_reader_into_the_thread(cx: &mut TestAppContext) {
     cx.press_and_settle("shift-tab");
     cx.press_and_settle("r");
     let tree = reader::tree(&mut cx);
-    let field = tree.focused().unwrap();
+    let field = tree.focused();
     assert_eq!(field.role(), "TextInput");
     assert_eq!(field.placeholder(), "Reply to this thread…");
 }

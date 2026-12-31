@@ -4801,6 +4801,7 @@ impl RightPaneView {
                 id!("right-pane.search.files.{}.jump", file.id),
                 t!("pane-jump"),
             )
+            .aria_label(t!("pane-jump-to-file", name = file.name.to_string()))
             .on_click(sends(
                 RightPaneEvent::Jump {
                     channel: found.channel_id.clone(),
@@ -5328,6 +5329,10 @@ impl RightPaneView {
             post: item.post.id.clone(),
         };
         let jump = link_xs(id!("{id}.{}.jump", item.post.id), t!("pane-jump"))
+            .aria_label(t!(
+                "pane-jump-to-message",
+                author = item.post.author.to_string()
+            ))
             .on_click(sends(jump.clone(), cx));
         let actions = Self::listed_actions(id, &item.post, note.is_some(), cx);
         listed_item(&theme)
@@ -5416,7 +5421,7 @@ impl RightPaneView {
                     actions.push(edit.into_any_element());
                 }
                 if saved_done::editable(cx) {
-                    actions.push(Self::saved_mark(id, &post.id, cx).into_any_element());
+                    actions.push(Self::saved_mark(id, post, cx).into_any_element());
                 }
             }
             "right-pane.mentions" => {
@@ -5703,7 +5708,8 @@ impl RightPaneView {
     }
 
     /// Done, or Undo on the Done tab, beside a saved message's Jump.
-    fn saved_mark(id: &str, post_id: &SharedString, cx: &App) -> Button {
+    fn saved_mark(id: &str, post: &Post, cx: &App) -> Button {
+        let (post_id, author) = (&post.id, post.author.to_string());
         let done = crate::saved_done::done(post_id, cx);
         let post = post_id.to_string();
         link_xs(
@@ -5714,6 +5720,9 @@ impl RightPaneView {
                 t!("pane-saved-mark-done")
             },
         )
+        .when(!done, |button| {
+            button.aria_label(t!("pane-saved-mark-done-label", author = author))
+        })
         .on_click(move |_, _, cx| crate::saved_done::set(std::slice::from_ref(&post), !done, cx))
     }
 
@@ -10050,7 +10059,6 @@ mod tests {
     /// Words typed over a channel's files don't hide a thread's.
     #[gpui_kit::test]
     fn a_threads_files_ignore_the_channels_filter(cx: &mut TestAppContext) {
-        use gpui_kit::test::TestQueryExt as _;
         let (view, _, cx) = pane(cx);
         let mut model = thread(0..1, false, false);
         model.replies[0].files = vec![crate::attachments::PostFile {
@@ -10075,7 +10083,12 @@ mod tests {
         });
         draw(cx);
         draw(cx);
-        let jumps = cx.update(|window, _| window.find_all_by_label("Jump").len());
+        let jumps = cx.update(|window, _| {
+            use gpui_kit::test::TestQueryExt as _;
+            let drawn = window.elements().into_iter();
+            let jump = |label: &str| label.starts_with("Jump to ");
+            drawn.filter(|e| e.label().is_some_and(jump)).count()
+        });
         assert_eq!(jumps, 1, "the thread's file shows");
     }
 

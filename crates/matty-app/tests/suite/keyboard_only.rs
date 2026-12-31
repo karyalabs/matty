@@ -151,7 +151,11 @@ fn a_jump_by_key_lands_on_the_message(cx: &mut TestAppContext) {
     open_search(&mut cx);
     cx.write_and_settle("theme");
     cx.press_and_settle("enter");
-    assert!(cx.has("Jump"), "there are results");
+    let found = cx
+        .labels()
+        .iter()
+        .any(|label| label.starts_with("Jump to "));
+    assert!(found, "there are results");
     // Clear, Filters, Save as a file, Copy results, then the first Jump.
     for _ in 0..5 {
         cx.press_and_settle("tab");

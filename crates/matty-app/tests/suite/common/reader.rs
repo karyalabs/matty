@@ -12,7 +12,7 @@ use super::Drive as _;
 /// One node of the tree, as `Window::debug_a11y_tree_json` writes it.
 #[derive(Clone, Debug)]
 pub struct Node {
-    id: u64,
+    pub id: u64,
     aria: Value,
     children: Vec<String>,
 }
@@ -32,6 +32,18 @@ impl Node {
 
     pub fn value(&self) -> &str {
         self.get("value")
+    }
+
+    /// Whether the platform reads the node out as its text changes.
+    pub fn is_live(&self) -> bool {
+        matches!(self.get("live"), "Polite" | "Assertive")
+    }
+
+    /// Where it is, in the window's pixels: left, top, right and bottom.
+    pub fn bounds(&self) -> [f64; 4] {
+        let sides = self.aria["bounds"].as_array();
+        let side = |at: usize| sides.and_then(|sides| sides[at].as_f64());
+        [0, 1, 2, 3].map(|at| side(at).unwrap_or_default())
     }
 
     pub fn placeholder(&self) -> &str {
@@ -66,19 +78,27 @@ impl Node {
 
 pub struct Tree {
     root: String,
-    focus: Option<String>,
+    focus: String,
     nodes: HashMap<String, Node>,
 }
 
 impl Tree {
-    /// The node a screen reader is on, if it is not the window as a whole.
-    pub fn focused(&self) -> Option<&Node> {
-        self.nodes.get(self.focus.as_ref()?)
+    /// The node a screen reader is on.
+    pub fn focused(&self) -> &Node {
+        &self.nodes[&self.focus]
     }
 
     /// Every node a screen reader can get to, parents first.
     pub fn reached(&self) -> Vec<&Node> {
         self.under(&self.root)
+    }
+
+    /// What there is to get to in the open modal dialog, or else in the window.
+    pub fn in_front(&self) -> Vec<&Node> {
+        let dialog =
+            |(_, node): &(&String, &Node)| node.role().ends_with("Dialog") && !node.is("hidden");
+        let dialog = self.nodes.iter().find(dialog);
+        self.under(dialog.map_or(&self.root, |(id, _)| id))
     }
 
     fn under(&self, id: &str) -> Vec<&Node> {
@@ -143,7 +163,7 @@ pub fn tree(cx: &mut VisualTestContext) -> Tree {
     let nodes = tree["nodes"].as_object().unwrap().iter();
     Tree {
         root: id("root").unwrap(),
-        focus: id("active_descendant_focus").or_else(|| id("gpui_focus")),
+        focus: id("focus").unwrap(),
         nodes: nodes
             .map(|(id, node)| {
                 let children = node["children"].as_array().into_iter().flatten();

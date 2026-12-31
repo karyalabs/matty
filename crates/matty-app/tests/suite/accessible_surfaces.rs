@@ -155,8 +155,16 @@ fn the_new_surfaces_have_no_unnamed_controls(cx: &mut gpui_kit::TestAppContext) 
             "Leave channel",
             Box::new(actions::ChannelInfo),
         ),
-        ("Recent mentions", "Jump", Box::new(actions::RecentMentions)),
-        ("Saved messages", "Jump", Box::new(actions::SavedMessages)),
+        (
+            "Recent mentions",
+            "No bots",
+            Box::new(actions::RecentMentions),
+        ),
+        (
+            "Saved messages",
+            "Copy as checklist",
+            Box::new(actions::SavedMessages),
+        ),
         (
             "Settings",
             "Search settings",

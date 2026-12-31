@@ -30,6 +30,7 @@ mod sidebar_focus;
 mod sidebar_peek;
 mod sidebar_places;
 mod split_view;
+mod tab_walk;
 mod team_join;
 mod team_switch;
 mod team_switcher;

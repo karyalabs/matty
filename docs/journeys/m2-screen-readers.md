@@ -13,7 +13,9 @@ over the preview fixtures and fails if any interactive element in any open
 window has no accessible name. It also reads the tree each window sends to the
 platform, and fails on a control there without a name or a way to press it,
 and on a dialog without a title. `screen_reader.rs` next to it checks what a
-picked message, a dialog and a new message read as. A name is what a screen reader should say,
+picked message, a dialog and a new message read as, and `tab_walk.rs` goes
+around the window, its dialogs and its panes by Tab and through its menus and
+lists by the arrow keys. A name is what a screen reader should say,
 so the **Expect** column quotes those names. CI can't tell what a screen
 reader actually announces, or whether focus lands in the right place. That
 is what these runs record.
@@ -43,6 +45,46 @@ is what these runs record.
 Columns: **Step**, **Do**, **Expect**, **Heard**, **Date**, **Tester**,
 **Result**, **Notes**.
 
+## Twelve minutes with made-up data
+
+Run this first, once per screen reader. It needs no server and no second
+person, and the data is the same each time, so the words are exact. Quit
+Matty, then start it with the preview data:
+
+- macOS: `MATTY_PREVIEW=1 /Applications/Matty.app/Contents/MacOS/matty`
+- Windows (PowerShell): `$env:MATTY_PREVIEW=1; & "$env:LOCALAPPDATA\Programs\Matty\matty.exe"`,
+  or wherever the installer put it
+- Linux: `MATTY_PREVIEW=1 matty`
+
+Turn the screen reader on before Matty starts: VoiceOver with Cmd-F5,
+Narrator with Ctrl-Win-Enter, NVDA with Ctrl-Alt-N, Orca with Alt-Super-S.
+Use the keyboard only. The screen reader adds the kind of control ("button",
+"menu item") and may leave out punctuation; the names must match. Cmd is Ctrl
+outside macOS. Times follow the clock's setting.
+
+A step passes when the words are said **once**, without another key. Write
+down "nothing", "twice", or what was said instead.
+
+| Step | Do | Expect to hear | Heard | Result |
+|---|---|---|---|---|
+| R.1 | Wait for the window, then press Cmd-Shift-L | "Message", a text field, "Write to general" | | |
+| R.2 | Type `hello` | Each letter or the word, as the reader is set | | |
+| R.3 | Select all, press Backspace, then Shift-Tab | "Messages in general", then the newest message: "Lena Fischer, 8:33 AM, Sidebar mockups for the review, light and dark, and my notes., 4 files: sidebar-mockup.png, …" | | |
+| R.4 | Up, Up | "Sam Okafor, 8:31 AM, On it. Code blocks render like this now: …", then "Priya Nair, 8:06 AM, Here is the doc Jonas asked for: DESIGN.md" | | |
+| R.5 | Shift-F10, then Down, Down | A menu and "Reply in thread", then "Add reaction…", then "Forward…" | | |
+| R.6 | Escape, Escape | The message again, then "Message" | | |
+| R.7 | Cmd-K, then Down, Down | "Quick switcher", a dialog; "Search commands", a text field; the first channel; then the next two, one per key | | |
+| R.8 | Type `hel` | The letters, then "help-desk" | | |
+| R.9 | Escape twice, then type `@` and press Down | "Priya Nair", then "Sam Okafor" | | |
+| R.10 | Escape, clear the box, Cmd-Shift-E, then Down | "Search emoji", ":grinning:", then ":upside_down_face:" | | |
+| R.11 | Escape, then Cmd-Comma, then Tab | "Settings", a dialog, and with Orca the texts on the page; then "Close" | | |
+| R.12 | Escape, Shift-Tab until a sidebar row is read, then Down and Up | Each row's name with "unread" or its mentions, such as "town-square, unread" | | |
+| R.13 | Quit Matty, start it again with `activity` in place of `1` in the command above, and wait 20 seconds without a key | "Jonas Weber: Found it, thanks!" and "Priya Nair: Merging the sidebar PR now; …", each once; they may come in one breath | | |
+
+Heard with Orca 46 under X11 on 31 December 2026, from a development build,
+by reading what Orca sent to the speech service: all but R.2 as
+above. VoiceOver, NVDA and Narrator have not been run.
+
 ## Steps
 
 | Step | Do | Expect | Heard | Date | Tester | Result | Notes |
@@ -69,6 +111,19 @@ Columns: **Step**, **Do**, **Expect**, **Heard**, **Date**, **Tester**,
 
 Add each GPUI or gpuicn issue that leaves a step silent or wrong, with its
 link and the steps it affects.
+
+What GPUI lacked and Matty now patches (`patches/gpui/40` and `41`), so an
+upgrade must keep it: plain text in the accessibility tree, names from
+headings, alerts and statuses that are announced, the highlighted item of a
+menu, the highlighted suggestion under a text field, and, on Linux, a new id for
+what goes away and comes back.
+
+Still open:
+
+- gpuicn's composer calls every box "Message", the reply box too; only the
+  placeholder tells them apart (R.1).
+- gpuicn draws a person's initials as text, which is read before the name when
+  going through a message piece by piece.
 
 ## Runs
 
