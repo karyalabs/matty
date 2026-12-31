@@ -5,6 +5,7 @@ import 'package:flutter/services.dart';
 import 'package:flutter_test/flutter_test.dart';
 import 'package:material_ui/material_ui.dart';
 import 'package:matty/conversation.dart';
+import 'package:matty/guard.dart';
 import 'package:matty/sign_in.dart';
 
 import 'support.dart';
@@ -41,6 +42,7 @@ void main() {
 
     /// The app is back, as often as something covered it.
     Future<void> back() async {
+      await waitFor(tester, () => covered, settle: false);
       for (var times = 0; times < 5; times++) {
         await tester.pump(const Duration(milliseconds: 100));
         if (covered) to([.hidden, .inactive, .resumed]);
@@ -65,7 +67,6 @@ void main() {
     opens = false;
     asked.clear();
     await start(tester);
-    await waitFor(tester, () => asked.isNotEmpty, settle: false);
     await back();
     expect(asked, hasLength(1));
     expect(find.text('Sign out').hitTestable(), findsOneWidget);
@@ -112,6 +113,30 @@ void main() {
     expect(core.accounts.current!.key, one.key);
     await waitFor(tester, () => core.guard.shut == null);
     expect(asked, ['Unlock ${one.name}']);
+
+    // Also when it was only away, whichever the phone tells first.
+    addTearDown(() => Guard.now = DateTime.now);
+    for (final (account, tapsFirst) in [(other, true), (one, false)]) {
+      final later = Guard.now().add(const Duration(minutes: 6));
+      const <AppLifecycleState>[
+        .inactive,
+        .hidden,
+        .paused,
+      ].forEach(tester.binding.handleAppLifecycleStateChanged);
+      Guard.now = () => later;
+      asked.clear();
+      final about = {'account': account.key, 'channel': 'design', 'root': '', 'post': 'post3'};
+      if (tapsFirst) await phone.tap(about);
+      if (!tapsFirst) phone.tapped = about;
+      const <AppLifecycleState>[
+        .hidden,
+        .inactive,
+        .resumed,
+      ].forEach(tester.binding.handleAppLifecycleStateChanged);
+      await waitFor(tester, () => core.accounts.open == account.key && core.guard.shut == null);
+      await waitFor(tester, () => find.byType(Conversation).evaluate().isNotEmpty);
+      expect(asked, ['Unlock ${account.name}']);
+    }
     await stop(tester);
     debugDefaultTargetPlatformOverride = null;
   });

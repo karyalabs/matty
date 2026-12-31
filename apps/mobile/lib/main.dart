@@ -82,7 +82,8 @@ class _MattyAppState extends State<MattyApp> with WidgetsBindingObserver {
       },
     );
     if (defaultTargetPlatform case .iOS || .android) {
-      _notifications = Notifications(_core, _navigator)..start();
+      final notifications = _notifications = Notifications(_core, _navigator)..start();
+      _core.guard.arrive = notifications.arrive;
     }
     _sharing = Sharing(_core, _navigator)..start();
     _core.guard.start();

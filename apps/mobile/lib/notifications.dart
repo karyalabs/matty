@@ -288,15 +288,41 @@ class Notifications(final MattyCore _core, final GlobalKey<NavigatorState> _navi
     _ => null,
   };
 
+  /// Done once the server of what was tapped last is the open one.
+  Future<void> _there = .value();
+
+  /// Goes to the server of a notification that was tapped meanwhile, if one was.
+  Future<void> arrive() {
+    unawaited(_open(tapped()));
+    return _there;
+  }
+
   /// Goes to the message whose notification was tapped, also when that is what
   /// opened the app.
   Future<void> _open(Future<Map<String, Object>?> tapped) async {
-    if (await tapped case {'account': final String key, 'post': final String post}) {
+    final there = Completer<void>();
+    _there = _there.then((_) => there.future);
+    try {
+      await _goTo(await tapped, there);
+    } finally {
+      if (!there.isCompleted) there.complete();
+    }
+  }
+
+  Future<void> _goTo(Map<String, Object>? tapped, Completer<void> there) async {
+    if (tapped case {'account': final String key, 'post': final String post}) {
       await _core.until(() => _core.stage != .starting, const Duration(seconds: 15));
       final account = _core.accounts.all.where((account) => account.key == key).firstOrNull;
       if (account == null || account.expired) return;
       _navigator.currentState?.popUntil((route) => route.isFirst);
-      if (_core.accounts.open != key) await _core.show(account);
+      if (_core.accounts.open != key) {
+        final shown = _core.show(account);
+        await Future.any([_core.leaving.stream.first, shown]);
+        there.complete();
+        await shown;
+      } else {
+        there.complete();
+      }
       await _core.until(() => _core.sections.isNotEmpty, const Duration(seconds: 15));
       final context = _navigator.currentContext;
       if (context == null || !context.mounted || _core.accounts.open != key) return;

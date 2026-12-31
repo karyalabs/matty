@@ -66,6 +66,9 @@ class Guard(final MattyCore _core) extends ChangeNotifier {
   /// The phone is to ask once the app is in front.
   bool _due = false;
 
+  /// Opens the server the user comes back for, before the phone asks for this one.
+  Future<void> Function() arrive = () async {};
+
   /// The user gave up on a screen of the phone that still covers the app.
   bool _dismissed = false;
 
@@ -194,7 +197,13 @@ class Guard(final MattyCore _core) extends ChangeNotifier {
     if (_told != (false, false)) {
       unawaited(WidgetsBinding.instance.endOfFrame.then((_) => _ask<void>('uncover')));
     }
-    if (_due) unawaited(unlock());
+    if (_due) unawaited(_askThere());
+  }
+
+  Future<void> _askThere() async {
+    await arrive();
+    _follow();
+    if (_due) await unlock();
   }
 
   /// Has the phone ask who this is.
