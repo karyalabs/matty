@@ -149,8 +149,8 @@ fn channels_viewed_longest_ago_are_trimmed_first() {
     let store = Store::open_in_memory().unwrap();
     let conn = store.conn();
     let cache = MediaCache::new(dir.path());
-    for channel in ["a", "b"] {
-        let batch: Vec<Post> = (0..2000)
+    for (channel, many) in [("a", 2000), ("b", 2000), ("c", 4000)] {
+        let batch: Vec<Post> = (0..many)
             .map(|i| Post {
                 message: "x".repeat(200),
                 ..post(format!("{channel}{i:04}"), channel, i)
@@ -160,11 +160,14 @@ fn channels_viewed_longest_ago_are_trimmed_first() {
     }
     conn.execute("UPDATE posts SET touched_at = 1 WHERE channel_id = 'a'", [])
         .unwrap();
+    conn.execute("UPDATE posts SET touched_at = 2 WHERE channel_id = 'c'", [])
+        .unwrap();
     // The channel with the older posts, opened since.
     conn.execute("UPDATE posts SET touched_at = 0 WHERE channel_id = 'b'", [])
         .unwrap();
     posts::touch_channel(conn, "b").unwrap();
-    // Just under the current size: trimming one channel is enough.
+    // Just under the current size: posts go back to half of it, which
+    // the two channels viewed longest ago give.
     let cap = evict::usage(conn, &cache).unwrap() - 1;
     evict::evict_to(conn, &cache, cap, &[], KEEP_POSTS_PER_CHANNEL).unwrap();
     assert_eq!(
@@ -175,6 +178,105 @@ fn channels_viewed_longest_ago_are_trimmed_first() {
         count(conn, "SELECT COUNT(*) FROM posts WHERE channel_id = 'b'"),
         2000
     );
+}
+
+/// A cache with `posts` posts of 500 bytes in 20 channels and `pictures`
+/// pictures of 100 KB, the first the least recently used.
+fn filled(
+    posts_each: usize,
+    pictures: usize,
+) -> (tempfile::TempDir, Store, MediaCache, Vec<String>) {
+    let dir = tempfile::tempdir().unwrap();
+    let store = Store::open_in_memory().unwrap();
+    let cache = MediaCache::new(dir.path());
+    for channel in 0..20 {
+        let batch: Vec<Post> = (0..posts_each)
+            .map(|i| Post {
+                message: "x".repeat(400),
+                ..post(
+                    format!("c{channel:02}p{i:05}"),
+                    &format!("c{channel:02}"),
+                    i as i64,
+                )
+            })
+            .collect();
+        posts::insert_posts(store.conn(), &batch).unwrap();
+    }
+    let keys: Vec<String> = (0..pictures)
+        .map(|i| media::emoji_key(&format!("e{i:03}"), 0))
+        .collect();
+    for key in &keys {
+        cache
+            .put(store.conn(), key, &vec![7u8; 100 * 1024], "image/png")
+            .unwrap();
+    }
+    (dir, store, cache, keys)
+}
+
+/// Posts that alone fill the limit used to cost every picture at every
+/// pass (#2736). They are cut back to half the limit, and the pictures,
+/// which fit in the other half, all stay.
+#[test]
+fn posts_over_the_limit_are_trimmed_and_the_pictures_stay() {
+    let (_dir, store, cache, keys) = filled(1500, 20);
+    let conn = store.conn();
+    let cap = 10 * MB;
+    let before = count(conn, "SELECT COUNT(*) FROM posts");
+    assert!(evict::usage(conn, &cache).unwrap() - 2 * MB > cap);
+
+    let evicted = evict::evict_to(conn, &cache, cap, &[], KEEP_POSTS_PER_CHANNEL).unwrap();
+    assert_eq!(evicted.media, 0, "{evicted:?}");
+    assert!(evicted.posts > 0);
+    assert!(evicted.bytes_after <= cap, "{evicted:?}");
+    assert_eq!(
+        count(conn, "SELECT COUNT(*) FROM posts"),
+        before - evicted.posts as i64
+    );
+    for key in &keys {
+        assert!(cache.get_untouched(conn, key).unwrap().is_some());
+    }
+    // Posts are at half the limit now, so the next minute's pictures and
+    // posts fit without another pass.
+    let again = evict::evict_to(conn, &cache, cap, &[], KEEP_POSTS_PER_CHANNEL).unwrap();
+    assert_eq!((again.media, again.posts), (0, 0));
+}
+
+/// Pictures give up what is still over once posts are at their half, the
+/// least recently used first.
+#[test]
+fn pictures_go_for_what_trimming_posts_leaves_over() {
+    let (_dir, store, cache, keys) = filled(1500, 80);
+    let conn = store.conn();
+    let cap = 10 * MB;
+    let evicted = evict::evict_to(conn, &cache, cap, &[], KEEP_POSTS_PER_CHANNEL).unwrap();
+    assert!(evicted.posts > 0);
+    // 8 MB of pictures into the half that posts leave, and a little
+    // more: trimming stops at a whole channel, under the half.
+    assert!((15..=35).contains(&evicted.media), "{evicted:?}");
+    assert!(evicted.bytes_after <= cap, "{evicted:?}");
+    assert!(cache.get_untouched(conn, &keys[0]).unwrap().is_none());
+    assert!(cache.get_untouched(conn, &keys[79]).unwrap().is_some());
+}
+
+/// Under the limit, posts may hold more than half: nothing goes.
+#[test]
+fn posts_may_fill_what_pictures_leave_free() {
+    let (_dir, store, cache, _keys) = filled(1500, 5);
+    let conn = store.conn();
+    let used = evict::usage(conn, &cache).unwrap();
+    let evicted = evict::evict_to(conn, &cache, used + 1, &[], KEEP_POSTS_PER_CHANNEL).unwrap();
+    assert_eq!((evicted.media, evicted.posts), (0, 0));
+}
+
+/// Channels already at their newest posts have nothing to give: then the
+/// pictures go, as before.
+#[test]
+fn pictures_go_when_no_post_may() {
+    let (_dir, store, cache, _keys) = filled(100, 20);
+    let conn = store.conn();
+    let evicted = evict::evict_to(conn, &cache, MB, &[], KEEP_POSTS_PER_CHANNEL).unwrap();
+    assert_eq!(evicted.posts, 0);
+    assert!(evicted.media >= 15, "{evicted:?}");
 }
 
 /// Queued sends are what the user wrote and the server does not have yet
