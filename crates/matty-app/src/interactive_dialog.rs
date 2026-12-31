@@ -159,7 +159,7 @@ impl DialogChange {
                 action: "submit dialog",
             }) => Self::Failed {
                 number: None,
-                error: "You're offline. Try again once you're back online.".into(),
+                error: crate::t!("integration-dialog-offline"),
             },
             ChangeSet::AppLookup {
                 number,
@@ -661,7 +661,7 @@ impl InteractiveDialogView {
             }
             Control::Lookup(lookup) => {
                 let combobox = crate::ui::combobox::combobox(&lookup.state)
-                    .placeholder(placeholder("Type to search".into()));
+                    .placeholder(placeholder(crate::t!("integration-search")));
                 frame.around(Field::from_control(id("select"), combobox), label, required)
             }
             Control::Select(state, searchable) => {
@@ -673,7 +673,7 @@ impl InteractiveDialogView {
                 let select = select.placeholder(placeholder(if element.multiselect {
                     crate::t!("dialog-multiselect-placeholder")
                 } else {
-                    "Choose an option".into()
+                    crate::t!("integration-choose")
                 }));
                 frame.around(Field::from_control(id("select"), select), label, required)
             }
@@ -903,12 +903,12 @@ impl Render for InteractiveDialogView {
             Some(shown) => {
                 let dialog = &shown.request.dialog;
                 let title: SharedString = if dialog.title.is_empty() {
-                    "Integration".into()
+                    crate::t!("integration-dialog-title")
                 } else {
                     dialog.title.clone().into()
                 };
                 let submit_label: SharedString = if dialog.submit_label.is_empty() {
-                    "Submit".into()
+                    crate::t!("integration-dialog-submit")
                 } else {
                     dialog.submit_label.clone().into()
                 };
@@ -964,9 +964,15 @@ impl Render for InteractiveDialogView {
                     .child(col(&theme, 5.).children(fields))
                     .child(
                         dialog_footer(cx)
-                            .child(outline("interactive-dialog.cancel", "Cancel").on_click(
-                                cx.listener(|this, _, window, cx| this.cancel(window, cx)),
-                            ))
+                            .child(
+                                outline(
+                                    "interactive-dialog.cancel",
+                                    crate::t!("integration-dialog-cancel"),
+                                )
+                                .on_click(
+                                    cx.listener(|this, _, window, cx| this.cancel(window, cx)),
+                                ),
+                            )
                             .child(
                                 div()
                                     .debug_selector(|| "interactive-dialog-submit".into())

@@ -147,7 +147,7 @@ pub fn panels(chrome: PaneChrome, separated: bool, cx: &App) -> Option<AnyElemen
             .size(crate::ui::toggle::ToggleSize::Sm)
             .w(scaled(theme, 28.))
             .h(scaled(theme, 28.))
-            .aria_label(label)
+            .aria_label(actions::name_of(label))
             .pressed(pressed)
             .px_0()
             .when(pressed, |toggle| toggle.bg(theme.colors.accent))
@@ -168,7 +168,10 @@ pub fn panels(chrome: PaneChrome, separated: bool, cx: &App) -> Option<AnyElemen
                 },
                 theme,
             ));
-        style::tipped(actions::tooltip_text(label, label), button)
+        style::tipped(
+            actions::tooltip_text(&actions::name_of(label), label),
+            button,
+        )
     };
     Some(
         h_flex()
@@ -530,9 +533,11 @@ fn nav_button(
     on_page: bool,
     cx: &App,
 ) -> impl IntoElement {
-    let button = icon_button(id, label, glyph, action, on_page, UiTheme::read(cx));
+    let name = actions::name_of(label);
+    let theme = UiTheme::read(cx);
+    let button = icon_button(id, name.clone(), glyph, action, on_page, theme);
     style::tipped(
-        actions::tooltip_text(label, label),
+        actions::tooltip_text(&name, label),
         button.disabled(!enabled),
     )
 }

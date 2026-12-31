@@ -2473,7 +2473,7 @@ impl Live {
             .iter()
             .map(|(user_id, _)| {
                 self.name_of(user_id)
-                    .unwrap_or_else(|| "Someone".into())
+                    .unwrap_or_else(|| t!("author-unknown").to_string())
                     .into()
             })
             .collect()
@@ -3622,7 +3622,7 @@ impl Live {
             post_id: info.post_id.clone().into(),
             author: self
                 .name_of(&info.user_id)
-                .unwrap_or_else(|| "Someone".into())
+                .unwrap_or_else(|| t!("author-unknown").to_string())
                 .into(),
             day,
         }

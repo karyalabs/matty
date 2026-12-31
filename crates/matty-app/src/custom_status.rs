@@ -66,7 +66,7 @@ impl StatusLine {
             1 => t!("until-tomorrow", time = time),
             2..=6 => t!(
                 "until-day-short",
-                day = until.strftime("%a").to_string(),
+                day = crate::clock::weekday_of(until.date()).to_string(),
                 time = time
             ),
             _ => t!(

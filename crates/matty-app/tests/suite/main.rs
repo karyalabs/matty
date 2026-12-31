@@ -20,6 +20,7 @@ mod hover_follows_pointer;
 mod input_methods;
 mod keyboard_only;
 mod keymap_reach;
+mod localization;
 mod menu_reach;
 mod new_message;
 mod notifications;

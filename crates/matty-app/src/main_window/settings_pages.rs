@@ -4316,7 +4316,9 @@ impl MainWindow {
                 Row::new("preferences.log-detail", t!("prefs-log-detail"))
                     .description(t!("prefs-log-detail-hint"))
                     .select(
-                        &super::LOG_LEVELS.map(|(level, name, label)| (level, name, label.into())),
+                        &super::LOG_LEVELS.map(|(level, name, label)| {
+                            (level, name, crate::i18n::text(label, &[]))
+                        }),
                         settings.log_level,
                         |level, _, cx| settings::change(cx, |s| s.log_level = level),
                     ),
@@ -4878,7 +4880,7 @@ fn muted_word_ends_label(ends: &[(String, i64)], cx: &App) -> Option<SharedStrin
                 .ok()?
                 .to_zoned(now.time_zone().clone());
             let time = clock.format(end.hour() as u16 * 60 + end.minute() as u16);
-            let day = format!("{} {}", end.strftime("%a"), clock::short_date(end.date()));
+            let day = clock::day_and_date(end.date());
             Some(
                 t!(
                     "prefs-muted-words-until",

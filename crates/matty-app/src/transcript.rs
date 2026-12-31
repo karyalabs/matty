@@ -21,6 +21,7 @@ use crate::channel::{
 };
 use crate::settings::NameFormat;
 use crate::sidebar::ChannelRow;
+use crate::t;
 
 /// Who is looking, and where.
 pub struct Viewer<'a> {
@@ -61,7 +62,7 @@ impl Viewer<'_> {
     fn name_of(&self, id: &str, users: &HashMap<String, User>) -> String {
         users
             .get(id)
-            .map_or_else(|| "Someone".into(), |user| self.name(user))
+            .map_or_else(|| t!("author-unknown").to_string(), |user| self.name(user))
     }
 }
 
@@ -336,7 +337,7 @@ fn display_post(
     // web app. An integration's come from its bot.
     let from_system = ephemeral && (known.is_none() || post.user_id == viewer.user_id);
     let author = match (known, webhook_name(post)) {
-        _ if from_system => "System".into(),
+        _ if from_system => t!("author-system").to_string(),
         (_, Some(name)) => name.to_owned(),
         (_, None) => viewer.name_of(&post.user_id, users),
     };
@@ -594,23 +595,28 @@ pub(crate) fn when(
     today: jiff::civil::Date,
 ) -> (u16, SharedString, SharedString) {
     let Ok(at) = Timestamp::from_millisecond(millis) else {
-        return (0, "Today".into(), SharedString::default());
+        return (0, today_label(), SharedString::default());
     };
     let local = at.to_zoned(zone.clone());
     let minutes =
         u16::try_from(i32::from(local.hour()) * 60 + i32::from(local.minute())).unwrap_or(0);
     let date = local.date();
     let day = if date == today {
-        "Today".to_string()
+        today_label()
     } else if today.yesterday().ok() == Some(date) {
-        "Yesterday".to_string()
+        t!("day-yesterday")
     } else if date.year() == today.year() {
-        crate::clock::long_date(date, true, false)
+        crate::clock::long_date(date, true, false).into()
     } else {
-        crate::clock::long_date(date, false, true)
+        crate::clock::long_date(date, false, true).into()
     };
     let full = crate::clock::long_date(date, true, true);
-    (minutes, day.into(), full.into())
+    (minutes, day, full.into())
+}
+
+/// What a post sent today has as its day.
+pub(crate) fn today_label() -> SharedString {
+    t!("day-today")
 }
 
 /// Reaction chips in the order each emoji was first used.

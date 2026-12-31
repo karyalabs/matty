@@ -173,11 +173,11 @@ pub(crate) fn short_ago(millis: i64, now: &jiff::Zoned) -> Option<SharedString> 
         .map(|span| span.get_days())
         .unwrap_or_default();
     Some(if days < 7 {
-        then.strftime("%a").to_string().into()
+        crate::clock::weekday_of(then.date())
     } else if then.year() == now.year() {
         crate::clock::short_date(then.date()).into()
     } else {
-        then.strftime("%b %Y").to_string().into()
+        crate::clock::short_month(then.date())
     })
 }
 

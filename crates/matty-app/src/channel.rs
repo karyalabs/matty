@@ -2092,7 +2092,7 @@ impl ReplySummary {
 
     /// "08:13" for a reply from today, otherwise its day.
     pub fn last_reply_label(&self, clock: ClockFormat) -> SharedString {
-        if self.last_day.as_ref() == TODAY {
+        if self.last_day == crate::transcript::today_label() {
             clock.format(self.last_time).into()
         } else {
             self.last_day.clone()
@@ -10460,9 +10460,6 @@ fn people_suggestions<'a>(
         })
         .collect()
 }
-
-/// The day key sync sends for today's posts.
-const TODAY: &str = "Today"; // i18n-ignore: a key, not shown as is
 
 // What system lines say, matched to style and pick an icon for them.
 // `transcript.rs` words most of them (`Verb::words`, `system_text`), so the
