@@ -11,7 +11,7 @@ const MOST: usize = 100;
 const DEEPEST: usize = 32;
 
 /// A part of a message.
-#[derive(Clone, Debug, PartialEq)]
+#[derive(Clone, Debug, PartialEq, Eq)]
 pub enum Block {
     /// Markdown.
     Text {
@@ -89,7 +89,7 @@ pub enum Side {
 }
 
 /// A button, or a menu when it has `options` or a `source`.
-#[derive(Clone, Debug, Default, PartialEq)]
+#[derive(Clone, Debug, Default, PartialEq, Eq)]
 pub struct Action {
     /// What the server knows it by.
     pub id: String,
@@ -110,7 +110,7 @@ pub struct Action {
 }
 
 /// Parts that belong together.
-#[derive(Clone, Debug, Default, PartialEq)]
+#[derive(Clone, Debug, Default, PartialEq, Eq)]
 pub struct Group {
     /// The parts.
     pub parts: Vec<Block>,
@@ -129,7 +129,7 @@ pub struct Group {
 }
 
 /// A column.
-#[derive(Clone, Debug, PartialEq)]
+#[derive(Clone, Debug, PartialEq, Eq)]
 pub struct Column {
     /// Its parts.
     pub parts: Vec<Block>,

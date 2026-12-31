@@ -73,6 +73,7 @@ pub fn source_dialog(
                         &Default::default(),
                         None,
                         &Default::default(),
+                        &Default::default(),
                         if wide { width - 48. } else { 480. },
                         cx,
                     )
