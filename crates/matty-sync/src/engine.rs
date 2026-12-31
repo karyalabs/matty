@@ -4242,6 +4242,12 @@ impl Engine {
                         }
                     }
                 }
+                // All of a long page shows, from the first unread on.
+                let more = list.order.len().saturating_sub(POSTS_WINDOW);
+                if more > 0 && self.open_channels.contains(&channel_id) {
+                    let history = self.history.entry(channel_id.clone()).or_default();
+                    history.extra = history.extra.max(more);
+                }
                 let fetched: Vec<_> = list.posts.into_values().collect();
                 self.store_posts(&fetched, dirty)?;
                 // The first page of a channel the cache never held is where

@@ -330,10 +330,13 @@ impl wiremock::Respond for Pages {
                 .find(|(k, _)| k == key)
                 .map(|(_, v)| v[1..].parse::<usize>().unwrap())
         };
+        let mut query = request.url.query_pairs();
+        let size = query.find(|(k, _)| k == "per_page").map(|(_, v)| v);
+        let size: usize = size.map_or(60, |size| size.parse().unwrap());
         let range = match (param("before"), param("after")) {
-            (Some(at), _) => at.saturating_sub(60)..at,
-            (_, Some(at)) => at + 1..(at + 61).min(self.0),
-            _ => self.0 - 60..self.0,
+            (Some(at), _) => at.saturating_sub(size)..at,
+            (_, Some(at)) => at + 1..(at + 1 + size).min(self.0),
+            _ => self.0 - size..self.0,
         };
         ok(self.list(range))
     }
@@ -532,4 +535,34 @@ async fn older_posts_are_asked_for_from_one_the_server_knows() {
     });
     let history = next(&changes, |c| matches!(c, ChangeSet::History { .. })).await;
     assert!(matches!(history, ChangeSet::History { failed: false, .. }));
+}
+
+/// More unread messages than the page around the first of them holds: the rest
+/// comes too, rather than the channel ending early and counting as read.
+#[tokio::test(flavor = "multi_thread")]
+async fn a_channel_opens_up_to_its_newest_post() {
+    for (count, first, shown) in [(150, 0, 150), (300, 0, 300), (900, 780, 120)] {
+        let server = server().await;
+        on(
+            &server,
+            "GET",
+            format!("users/{ME}/channels/c1/posts/unread"),
+        )
+        .instead(Pages(count).list(0..100))
+        .await;
+        request("GET", "channels/c1/posts")
+            .respond_with(Pages(count))
+            .mount(&server)
+            .await;
+        let (_sync, changes) = opened(&server);
+        let posts = next(
+            &changes,
+            |c| matches!(c, ChangeSet::Posts { posts, .. } if !posts.is_empty()),
+        )
+        .await;
+        let ids = ids(&posts);
+        assert_eq!(ids.len(), shown);
+        assert_eq!(ids.first(), Some(&Pages::id(first)));
+        assert_eq!(ids.last(), Some(&Pages::id(count - 1)));
+    }
 }
