@@ -2132,6 +2132,32 @@ pub(crate) trait PostHost:
         takes
     }
 
+    /// Whether the open edit box has the caret.
+    #[cfg(any(target_family = "wasm", test))]
+    fn edit_focused(&self, window: &Window, cx: &Context<Self>) -> bool {
+        self.editing.as_ref().is_some_and(|editing| {
+            let focus = editing.composer.read(cx).focus_handle(cx);
+            focus.contains_focused(window, cx)
+        })
+    }
+
+    /// Takes files dropped or pasted in the browser: into the message being
+    /// edited when the caret is in it, as a paste on the desktop, else into
+    /// the composer.
+    #[cfg(any(target_family = "wasm", test))]
+    fn take_page_files(
+        &mut self,
+        files: Vec<UploadSource>,
+        window: &Window,
+        cx: &mut Context<Self>,
+    ) {
+        if self.edit_focused(window, cx) {
+            self.paste_in_edit(files, cx);
+        } else {
+            self.add_sources(files, cx);
+        }
+    }
+
     fn add_edit_sources(&mut self, sources: Vec<UploadSource>, cx: &mut Context<Self>) {
         let Some(editing) = self.editing.as_mut() else {
             return;

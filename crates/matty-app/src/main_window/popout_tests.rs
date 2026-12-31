@@ -1329,3 +1329,58 @@ fn a_saved_file_opens_from_a_pop_out(cx: &mut TestAppContext) {
     emit(&popped, ChannelEvent::Post(click), cx);
     assert_eq!(cx.cx.opened_path(), Some(path));
 }
+
+/// Files dropped or pasted in the browser reach the page, not a field, so
+/// the window puts them where the caret is.
+#[gpui_kit::test]
+fn a_file_pasted_in_the_browser_goes_where_the_caret_is(cx: &mut TestAppContext) {
+    fn paste(main: &Entity<MainWindow>, cx: &mut VisualTestContext) {
+        let source = crate::attachments::UploadSource::Path("/nowhere/plan.pdf".into());
+        main.update_in(cx, |this, window, cx| {
+            this.take_page_files(vec![source], window, cx)
+        });
+    }
+    let (main, cx) = in_town(cx);
+    let first = main.read_with(cx, |this, _| this.channel.clone());
+    let second = split(&main, "general", cx);
+    main.update_in(cx, |this, window, cx| {
+        this.focus_pane_composer(super::split::Pane::Second, window, cx)
+    });
+
+    // The second pane has it.
+    paste(&main, cx);
+    let files = |view: &Entity<ChannelView>, cx: &mut VisualTestContext| {
+        view.read_with(cx, |view, _| {
+            let edit = view.editing.as_ref();
+            let edit = edit.map_or(0, |edit| edit.added.uploads().len());
+            (view.tray.uploads().len(), edit)
+        })
+    };
+    assert_eq!((files(&first, cx), files(&second, cx)), ((0, 0), (1, 0)));
+
+    // A message being edited has it.
+    second.update_in(cx, |view, window, cx| {
+        let mut model = view.model().unwrap().clone();
+        model.posts.push(crate::channel::Post {
+            id: "general:mine".into(),
+            mine: true,
+            time: 600,
+            day: "Today".into(),
+            body: "The plan".into(),
+            ..Default::default()
+        });
+        view.set_model(Some(model), window, cx);
+        view.start_edit("general:mine".into(), window, cx);
+        let editor = view.editing.as_ref().unwrap().composer.clone();
+        editor.update(cx, |editor, cx| editor.focus(window, cx));
+    });
+    paste(&main, cx);
+    assert_eq!((files(&first, cx), files(&second, cx)), ((0, 0), (1, 1)));
+
+    // Back in the first pane.
+    main.update_in(cx, |this, window, cx| {
+        this.focus_pane_composer(super::split::Pane::Main, window, cx)
+    });
+    paste(&main, cx);
+    assert_eq!((files(&first, cx), files(&second, cx)), ((1, 0), (1, 1)));
+}

@@ -968,20 +968,11 @@ impl MainWindow {
         .detach();
         #[cfg(target_family = "wasm")]
         {
-            // Files dropped or pasted in the browser go to the reply box
-            // when it has the caret, else to the channel's.
             let incoming = crate::web_files::incoming();
             cx.spawn_in(window, async move |this, cx| {
                 while let Ok(files) = incoming.recv().await {
                     let added = this.update_in(cx, |this, window, cx| {
-                        if this.right_pane.read(cx).reply_focused(window, cx) {
-                            this.right_pane
-                                .update(cx, |pane, cx| pane.add_sources(files, cx));
-                        } else {
-                            this.channel.update(cx, |channel, cx| {
-                                channel.add_sources(files, cx);
-                            });
-                        }
+                        this.take_page_files(files, window, cx);
                     });
                     if added.is_err() {
                         break;
