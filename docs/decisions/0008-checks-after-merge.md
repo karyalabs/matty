@@ -1,0 +1,21 @@
+# 0008: A pull request does not run every test, and master can turn red
+
+**Decision.** One required check, `check`: Linux lints, macOS lints and tests,
+cargo-deny. The Linux tests, the browser build and the live server tests run
+after the merge; Windows and the packages run nightly. No merge queue, no
+labels, no path filters. A failure opens an issue and is fixed forward.
+
+**Why it looks wrong.** A pull request can merge green and break the browser
+build. It has happened several times.
+
+**Why it is so.** The process before this checked each pull request twice, with
+labels, path filters and a queue, and most of a pull request's time went to that
+and not to building ([CI.md](../CI.md), "Why it is shaped like this"). The macOS
+tests cover most of the code in about 4 minutes. The rest would hold two shared
+Linux machines for much longer on every push.
+
+**What it asks of you.** Before merging a change to shared app code, run
+`scripts/web check`: it is the gap that gets hit most. Before a release, After
+merge must be green for that very commit, and the Release workflow insists on it.
+
+**Look again when** the browser type-check takes under a minute on the runners.
