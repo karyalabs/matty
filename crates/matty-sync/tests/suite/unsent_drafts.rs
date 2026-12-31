@@ -479,3 +479,39 @@ async fn a_list_from_before_does_not_win_over_a_failed_save() {
     assert_eq!(stored(&path).as_deref(), Some("typed"));
     assert_eq!(kept(&path), 1);
 }
+
+/// This computer's clock is ahead of the server's: what the phone writes after
+/// a save from here is still the newer text.
+#[tokio::test(flavor = "multi_thread")]
+async fn a_clock_that_is_ahead_does_not_hide_the_phones_edit() {
+    let dir = tempfile::tempdir().unwrap();
+    let path = cache(dir.path());
+    let server = server(json!([])).await;
+    on(&server, "POST", "drafts")
+        .instead(json!({"channel_id": "c1", "message": "here", "update_at": 5000}))
+        .await;
+    let (sync, changes) = spawned_over(Store::open(&path).unwrap(), &server);
+    loaded(&changes).await;
+    sync.send(save("here"));
+    assert!(until(async || !saved(&server).await.is_empty() && kept(&path) == 0).await);
+    let phone = Draft {
+        user_id: ME.into(),
+        channel_id: "c1".into(),
+        message: "phone".into(),
+        update_at: 6000,
+        ..Draft::default()
+    };
+    sync.send(Command::Event(Box::new(WsEvent::DraftUpdated(phone))));
+    assert!(until(async || stored(&path).as_deref() == Some("phone")).await);
+    // An echo of the save here, late, does not undo it.
+    let echo = Draft {
+        user_id: ME.into(),
+        channel_id: "c1".into(),
+        message: "here".into(),
+        update_at: 5000,
+        ..Draft::default()
+    };
+    sync.send(Command::Event(Box::new(WsEvent::DraftUpdated(echo))));
+    tokio::time::sleep(Duration::from_millis(200)).await;
+    assert_eq!(stored(&path).as_deref(), Some("phone"));
+}
