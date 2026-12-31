@@ -1185,6 +1185,10 @@ sealed class CoreEvent with _$CoreEvent {
 
     /// What there is to know.
     required ChannelAbout about,
+
+    /// The channel itself where Home does not list it, as it is in another
+    /// team.
+    ChannelRow? elsewhere,
   }) = CoreEvent_About;
 
   /// A channel's pinned messages, newest first.

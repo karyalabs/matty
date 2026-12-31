@@ -224,6 +224,9 @@ class MattyCore extends ChangeNotifier {
   /// More about the open channels, by channel id.
   final about = <String, ChannelAbout>{};
 
+  /// The open channels of another team, which Home does not list.
+  final otherTeams = <String, ChannelRow?>{};
+
   /// Pinned messages by channel id, once asked for.
   final pinned = <String, List<ActivityRow>>{};
 
@@ -889,6 +892,7 @@ class MattyCore extends ChangeNotifier {
     _stopTimers();
     members.clear();
     about.clear();
+    otherTeams.clear();
     versions.clear();
     notLoaded.clear();
     pinned.clear();
@@ -1048,6 +1052,7 @@ class MattyCore extends ChangeNotifier {
         saved = event.rows;
       case CoreEvent_About():
         about[event.channelId] = event.about;
+        otherTeams[event.channelId] = event.elsewhere;
       case CoreEvent_Versions():
         versions[event.postId] = event.rows;
       case CoreEvent_Pinned():
@@ -1377,7 +1382,7 @@ class MattyCore extends ChangeNotifier {
   /// A channel as it stands now, or [row] when it is no longer listed.
   ChannelRow latest(ChannelRow row) => messages
       .followedBy(sections.expand((section) => section.channels))
-      .firstWhere((other) => other.id == row.id, orElse: () => row);
+      .firstWhere((other) => other.id == row.id, orElse: () => otherTeams[row.id] ?? row);
 
   /// An attached image, or null until it has loaded. The first call asks for
   /// it.

@@ -1069,7 +1069,7 @@ impl Session {
 
     pub fn load_files(&self, channel_id: String) {
         self.send(Request::ChannelFiles {
-            team_id: lock(&self.state).team.clone(),
+            team_id: lock(&self.state).team_of(&channel_id),
             channel_id,
         });
     }
@@ -1282,7 +1282,7 @@ impl Session {
         }
         let open = state.open.get(&channel_id);
         self.send(Request::NonMembers {
-            team_id: state.team.clone(),
+            team_id: state.team_of(&channel_id),
             group_constrained: open.is_some_and(|(channel, _)| channel.group_constrained),
             channel_id,
         });
@@ -3494,9 +3494,22 @@ impl State {
                 rows: self.found_files(&files),
             });
         }
+        let elsewhere = self.open_elsewhere();
+        if home {
+            about.extend(elsewhere.iter().cloned());
+        }
         for channel_id in about {
             if let Some(about) = self.about(&channel_id) {
-                events.push(CoreEvent::About { channel_id, about });
+                let channel = Some(&channel_id)
+                    .filter(|id| elsewhere.contains(*id))
+                    .and_then(|id| self.channel(id))
+                    .cloned();
+                let elsewhere = channel.map(|channel| self.channel_row(&channel));
+                events.push(CoreEvent::About {
+                    channel_id,
+                    about,
+                    elsewhere,
+                });
             }
         }
         for id in channels {
@@ -4715,6 +4728,19 @@ impl State {
             .channel(channel_id)
             .and_then(|channel| channel.dm_user.as_ref());
         with.is_some_and(|user| self.users.get(&user.id).unwrap_or(user).delete_at != 0)
+    }
+
+    /// The open channels that Home does not list, as they are in another team.
+    fn open_elsewhere(&self) -> HashSet<String> {
+        let mut elsewhere: HashSet<String> = self.open.keys().cloned().collect();
+        for team in [self.team.as_str(), ""] {
+            for section in self.sidebars.get(team).into_iter().flat_map(|s| s.iter()) {
+                for channel in &section.channels {
+                    elsewhere.remove(&channel.id);
+                }
+            }
+        }
+        elsewhere
     }
 
     fn about(&self, channel_id: &str) -> Option<ChannelAbout> {

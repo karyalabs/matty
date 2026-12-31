@@ -1659,6 +1659,8 @@ class FakeServer._(final HttpServer _http, final bool _log) {
           for (final id in _users.keys.where((id) => id != 'helper'))
             if (switch (request.uri.queryParameters) {
               {'in_channel': final channel} => _in(channel).contains(id),
+              // Only Ada is in the other one.
+              {'in_team': 'lab'} => id == 'ada',
               {'not_in_channel': final channel} => !_in(channel).contains(id),
               {'in_team': 'team'} => teamPeople.contains(id),
               {'not_in_team': 'team'} => !teamPeople.contains(id),
