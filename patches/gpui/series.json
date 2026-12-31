@@ -1,7 +1,7 @@
 {
   "upstream": "https://github.com/zed-industries/gpui.git",
   "commit": "531fd5df2f7fb9c6f8406f885c5254dfa5755ba9",
-  "tree": "7fdc14e6856b8e320f96b9c0a3c4b5d6cb73a16a",
+  "tree": "21d46143f03f7144f15266f2b34597d814540a2f",
   "patches": [
     "01-apple-video.patch",
     "02-scoped-redraw.patch",
@@ -45,6 +45,8 @@
     "40-no-ttf-parser.patch",
     "41-web-input-methods.patch",
     "42-web-scripts-the-fonts-lack.patch",
-    "43-tests-compose-text.patch"
+    "43-tests-compose-text.patch",
+    "44-screen-reader-text.patch",
+    "45-screen-reader-highlight.patch"
   ]
 }

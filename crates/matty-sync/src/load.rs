@@ -130,6 +130,8 @@ pub(crate) enum Loaded {
     MoreThreads {
         team_id: String,
         threads: Option<matty_api::models::UserThreads>,
+        /// The count of `ThreadWords` when it was asked for.
+        asked: usize,
     },
     /// An opened channel's counts.
     Stats(ChannelStats),
@@ -221,6 +223,10 @@ pub(crate) enum Loaded {
         channel: Box<Channel>,
         member: Option<Box<ChannelMember>>,
     },
+    /// The user's membership of a channel, asked for by itself.
+    Membership(Box<ChannelMember>),
+    /// The membership of this channel, asked for by itself, did not come.
+    NoMembership(String),
     /// A team the user joined; its channels follow as [`Loaded::Team`].
     TeamInfo(Box<Team>),
     /// A team's sidebar categories, reloaded.
@@ -257,6 +263,8 @@ pub(crate) enum Loaded {
     Threads {
         team_id: String,
         threads: Vec<UserThread>,
+        /// The count of `ThreadWords` when it was asked for.
+        asked: usize,
         /// The server's count of the team's followed threads, when the
         /// answer carried it.
         total: Option<i64>,
@@ -421,6 +429,14 @@ pub(crate) async fn fetch(
                 };
                 Ok(Loaded::channel(channel, member))
             }
+            Fetch::Membership(channel_id) => match client.my_channel_member(channel_id).await {
+                Ok(member) => Ok(Loaded::Membership(Box::new(member))),
+                // The engine waits for this answer before it asks again.
+                Err(error) => {
+                    tracing::warn!(%error, "could not load a channel's membership");
+                    Ok(Loaded::NoMembership(channel_id.clone()))
+                }
+            },
             Fetch::Team(team_id) => {
                 let teams = client.my_teams().await?;
                 let Some(joined) = teams.into_iter().find(|t| &t.id == team_id) else {
@@ -1093,6 +1109,8 @@ pub(crate) struct ResyncPlan {
     pub(crate) gap: u64,
     /// Under Collapsed Reply Threads, each team's thread-list `since`.
     pub(crate) threads: Vec<(String, Option<i64>)>,
+    /// The count of `ThreadWords` now.
+    pub(crate) asked: usize,
 }
 
 /// Catches the cache up after missed events (#37): the channels on screen
@@ -1157,6 +1175,7 @@ pub(crate) async fn resync(client: Client, plan: ResyncPlan, results: UnboundedS
                 let _ = results.send(Loaded::Threads {
                     team_id,
                     threads: threads.threads,
+                    asked: plan.asked,
                     total: Some(threads.total),
                 });
             }

@@ -1521,7 +1521,11 @@ impl ThreadsView {
                         Button::new(id!("threads.{}.options", row.id()))
                             .variant(ButtonVariant::Outline)
                             .size(ButtonSize::IconSm)
-                            .aria_label(t!("threads-options"))
+                            .aria_label(t!(
+                                "threads-options-label",
+                                author = root.author.to_string(),
+                                channel = channel.clone()
+                            ))
                             .child(glyph(
                                 LucideIcon::Ellipsis,
                                 metrics::ICON_SMALL,
