@@ -32,7 +32,7 @@ scripts/web build          # release; what is deployed
   `localhost` as an origin. For another, set `MATTY_MM_CORS` before `up`.
 - Playwright's `deviceScaleFactor` stretches a 1x canvas. For sharpness, start
   Chrome with `--force-device-scale-factor=2` and no viewport.
-- `node scripts/web-ime.mjs <dist folder or URL>` types Japanese through the
+- `node scripts/web-ime.mjs crates/matty-web/dist` types Japanese through the
   browser's input method events. Run it after a change to keys or the composer.
 - "Offline" in the developer tools does not cut a WebSocket.
 
