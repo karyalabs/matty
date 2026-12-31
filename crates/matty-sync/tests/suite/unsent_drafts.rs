@@ -133,9 +133,9 @@ async fn a_draft_edited_offline_reaches_the_server() {
     let server = server(on_server("old", 1000)).await;
     let (_sync, changes) = spawned_over(Store::open(&path).unwrap(), &server);
     loaded(&changes).await;
+    assert!(until(async || kept(&path) == 0).await);
     assert_eq!(saved(&server).await, ["new"]);
     assert_eq!(stored(&path).as_deref(), Some("new"));
-    assert_eq!(kept(&path), 0);
 }
 
 #[tokio::test(flavor = "multi_thread")]
@@ -146,6 +146,7 @@ async fn a_draft_started_offline_reaches_the_server() {
     let server = server(json!([])).await;
     let (_sync, changes) = spawned_over(Store::open(&path).unwrap(), &server);
     loaded(&changes).await;
+    assert!(until(async || kept(&path) == 0).await);
     assert_eq!(saved(&server).await, ["new"]);
 }
 
@@ -441,12 +442,13 @@ async fn a_late_event_does_not_undo_a_change_made_since() {
         }
         sync.send(save(here));
         sync.send(Command::Event(Box::new(event)));
+        let verb = if here.is_empty() { "DELETE" } else { "POST" };
+        assert!(until(async || sent(&server, verb, "/drafts").await.len() == 1).await);
         tokio::time::sleep(Duration::from_millis(200)).await;
         assert_eq!(stored(&path).unwrap_or_default(), here);
         sync.send(Command::Resync);
         assert!(until(async || kept(&path) == 0).await);
         assert_eq!(stored(&path).unwrap_or_default(), here);
-        let verb = if here.is_empty() { "DELETE" } else { "POST" };
         assert_eq!(sent(&server, verb, "/drafts").await.len(), 2);
     }
 }

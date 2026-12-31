@@ -443,13 +443,18 @@ async fn a_lost_send_is_not_mistaken_for_the_same_text_before_it() {
 #[tokio::test(flavor = "multi_thread")]
 async fn sends_in_a_channel_go_one_at_a_time_in_order() {
     let server = server().await;
-    on(&server, "POST", "posts")
-        .answer(created().set_delay(Duration::from_millis(500)))
+    request("POST", "posts")
+        .respond_with(created().set_delay(Duration::from_millis(1500)))
+        .up_to_n_times(1)
+        .with_priority(1)
+        .mount(&server)
         .await;
+    on(&server, "POST", "posts").answer(created()).await;
     let (sync, changes) = connected(&server).await;
     sync.send(send());
     sync.send(post_in("c1", "me:2", "second"));
     // While the first is on its way, the second waits.
+    assert!(common::until(async || post_requests(&server).await > 0).await);
     tokio::time::sleep(Duration::from_millis(250)).await;
     assert_eq!(post_requests(&server).await, 1);
     wait_for!(changes, ChangeSet::Outbox { sends, .. } if sends.is_empty());
