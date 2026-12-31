@@ -12,6 +12,7 @@ use std::time::Duration;
 use gpui_kit::{App, Context, Entity, SharedString, Window};
 
 use super::MainWindow;
+use crate::attachments::Upload;
 use crate::surface::PostHost as _;
 use crate::ui::toast::Notice;
 
@@ -68,6 +69,7 @@ impl MainWindow {
         cx: &mut Context<Self>,
     ) {
         let current = DraftBook::get(cx, &key);
+        let mut unknown = Vec::new();
         let kept = match draft {
             None if current.is_none() => return,
             None => Kept::default(),
@@ -95,7 +97,10 @@ impl MainWindow {
                                     .is_some_and(|id| id == file_id)
                             })
                             .cloned()
-                            .unwrap_or_else(|| live.draft_upload(file_id))
+                            .unwrap_or_else(|| {
+                                unknown.push(file_id.clone());
+                                live.draft_upload(file_id)
+                            })
                     })
                     .collect();
                 Kept {
@@ -106,8 +111,32 @@ impl MainWindow {
             }
         };
         DraftBook::put(key.clone(), kept, cx);
+        if let Some(live) = self.live.as_mut() {
+            live.know_draft_files(unknown);
+        }
         self.refresh_composers(&key, window, cx);
         self.refresh_drafts(cx);
+    }
+
+    /// The names, sizes or pictures of these files of stored drafts came:
+    /// the book and every tray showing them take them.
+    pub(super) fn fill_draft_files(&mut self, file_ids: &[String], cx: &mut Context<Self>) {
+        for file_id in file_ids {
+            let Some(live) = self.live.as_ref() else {
+                return;
+            };
+            let file = live.draft_upload(file_id);
+            DraftBook::fill(&file, cx);
+            for pane in self.thread_panes(cx).map(Entity::clone) {
+                pane.update(cx, |pane, cx| pane.fill_draft_file(&file, cx));
+            }
+            let second = self.split.pane.as_ref();
+            let second = second.and_then(|pane| pane.read(cx).channel_view().cloned());
+            for view in std::iter::once(self.channel.clone()).chain(second) {
+                view.update(cx, |view, cx| view.fill_draft_file(&file, cx));
+            }
+            popout::fill_draft_file(&file, cx);
+        }
     }
 
     /// Shows what the book has for `key` in the composers it can be in.
@@ -144,26 +173,63 @@ impl MainWindow {
         window: &mut Window,
         cx: &mut Context<Self>,
     ) {
-        if draft.is_none() && (self.composer_shows(&key, cx) || popout::shows_draft(&key, cx)) {
+        if draft.is_none()
+            && (self.composer_holds(&key, &|_, _| true, cx)
+                || popout::holds_draft(&key, &|_, _| true, cx))
+        {
             return;
         }
         self.draft_stored(key, draft, window, cx);
     }
 
-    /// Whether a composer on screen holds `key`'s draft with something in it.
-    fn composer_shows(&self, key: &DraftKey, cx: &App) -> bool {
+    /// The user sent `post` from another device or tab: a draft here that is
+    /// the same message was that one, also in a composer that shows it. What
+    /// was written here since stays, and so does a file still on its way.
+    pub(super) fn draft_sent(
+        &mut self,
+        post: &matty_api::models::Post,
+        window: &mut Window,
+        cx: &mut Context<Self>,
+    ) {
+        let key = DraftKey::thread(post.channel_id.clone(), post.root_id.clone());
+        let (Some(live), Some(kept)) = (self.live.as_ref(), DraftBook::get(cx, &key)) else {
+            return;
+        };
+        let more = |text: &str, uploads: &[Upload]| {
+            let ids: Vec<_> = uploads.iter().map(|upload| upload.id.clone()).collect();
+            let file_ids = live.file_ids(&ids);
+            file_ids.len() != uploads.len() || !post.says(text, &file_ids)
+        };
+        // The book doesn't know what was typed or added a moment ago.
+        if more(&kept.text, &kept.uploads)
+            || self.composer_holds(&key, &more, cx)
+            || popout::holds_draft(&key, &more, cx)
+        {
+            return;
+        }
+        self.clear_draft(key, window, cx);
+    }
+
+    /// Whether a composer on screen holds `key`'s draft with something in it
+    /// that `test` is true of.
+    fn composer_holds(
+        &self,
+        key: &DraftKey,
+        test: &dyn Fn(&str, &[Upload]) -> bool,
+        cx: &App,
+    ) -> bool {
         if key.is_thread() {
             self.thread_panes(cx)
                 .into_iter()
-                .any(|pane| pane.read(cx).shows_draft(key, cx))
+                .any(|pane| pane.read(cx).holds_draft(key, test, cx))
         } else {
-            self.channel.read(cx).shows_draft(key, cx)
+            self.channel.read(cx).holds_draft(key, test, cx)
                 || self
                     .split
                     .pane
                     .as_ref()
                     .and_then(|pane| pane.read(cx).channel_view())
-                    .is_some_and(|view| view.read(cx).shows_draft(key, cx))
+                    .is_some_and(|view| view.read(cx).holds_draft(key, test, cx))
         }
     }
 
@@ -229,7 +295,7 @@ impl MainWindow {
     }
 
     /// Undo on "Draft deleted" restores each draft that hasn't been replaced.
-    fn undo_drafts(
+    pub(super) fn undo_drafts(
         &mut self,
         deleted: Vec<(DraftKey, Kept)>,
         window: &mut Window,
@@ -237,7 +303,15 @@ impl MainWindow {
     ) {
         self._deleted_drafts_task = None;
         self.deleted_drafts.clear();
-        for (key, kept) in deleted {
+        for (key, mut kept) in deleted {
+            // Their names may have come since.
+            if let Some(live) = self.live.as_ref() {
+                for upload in &mut kept.uploads {
+                    if live.knows_draft_file(&upload.id) {
+                        *upload = live.draft_upload(&upload.id);
+                    }
+                }
+            }
             let Some(save) = restore_deleted_draft(key, kept, cx) else {
                 continue;
             };

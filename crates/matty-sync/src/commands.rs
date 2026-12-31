@@ -5,6 +5,7 @@ use std::sync::Arc;
 
 use matty_api::models::{Draft, Reaction};
 use matty_api::{ApiError, Client, PostPatch, SearchQuery};
+use matty_store::unsent::Read;
 use tokio::sync::mpsc::UnboundedSender;
 
 use crate::load::Loaded;
@@ -40,6 +41,15 @@ pub(crate) enum Write {
     View {
         channel_id: String,
         prev_channel_id: String,
+        /// Up to where each was read, to keep when the server is not reached.
+        seen: Vec<(String, i64)>,
+    },
+    /// Tells the server that a channel was read up to `seen` while it could
+    /// not be reached. Messages have come since, which stay unread.
+    ReadUpTo {
+        channel_id: String,
+        seen: i64,
+        collapsed_threads: bool,
     },
     Unread {
         post_id: String,
@@ -63,6 +73,8 @@ pub(crate) enum Write {
     DeleteDraft {
         channel_id: String,
         root_id: String,
+        /// When it was cleared here.
+        at: i64,
     },
     /// Reads, not writes, but likewise asked for by a view and answered
     /// once.
@@ -98,10 +110,17 @@ pub(crate) enum Write {
         team_id: String,
         thread_id: String,
         at: i64,
+        /// Up to where it was read by the server's clock, to keep when the
+        /// server is not reached: `at` can be this computer's time. `None`
+        /// when this marks it unread, which is not kept.
+        seen: Option<i64>,
     },
     /// Marks every followed thread in a team read.
     ReadAllThreads {
         team_id: String,
+        /// Those unread until now, and up to where each was read, to keep when
+        /// the server is not reached.
+        seen: Vec<(String, i64)>,
     },
     /// A new custom sidebar category (#208).
     CreateCategory {
@@ -112,6 +131,12 @@ pub(crate) enum Write {
     UpdateCategory {
         team_id: String,
         category: Box<matty_api::models::SidebarCategory>,
+    },
+    /// Folds or opens a category, leaving the rest of it as the server has
+    /// it by then.
+    Fold {
+        team_id: String,
+        fold: matty_store::sidebar::Fold,
     },
     /// A team's categories in a new order.
     CategoryOrder {
@@ -141,6 +166,9 @@ pub(crate) enum Write {
     /// Deletes a scheduled message: cancelled, or sent now.
     DeleteScheduled {
         id: String,
+        /// The message was sent early, and an earlier try to delete this copy
+        /// may have come through.
+        again: bool,
     },
     Asked(Request),
 }
@@ -151,7 +179,7 @@ impl Write {
         match self {
             Self::Edit { .. } => "edit",
             Self::Delete { .. } => "delete",
-            Self::View { .. } => "view",
+            Self::View { .. } | Self::ReadUpTo { .. } => "view",
             Self::Unread { .. } | Self::UnreadChannel { .. } => "mark unread",
             Self::React { add: true, .. } => "add reaction",
             Self::React { add: false, .. } => "remove reaction",
@@ -172,7 +200,7 @@ impl Write {
             Self::ReadThread { .. } => "mark thread read",
             Self::ReadAllThreads { .. } => "mark threads read",
             Self::CreateCategory { .. } => "create category",
-            Self::UpdateCategory { .. } => "change category",
+            Self::UpdateCategory { .. } | Self::Fold { .. } => "change category",
             Self::CategoryOrder { .. } => "reorder categories",
             Self::DeleteCategory { .. } => "delete category",
             Self::Follow { follow: true, .. } => "follow thread",
@@ -193,27 +221,32 @@ impl Write {
     pub(crate) fn changes(&self) -> Option<String> {
         Some(match self {
             Self::Edit { post_id, .. } | Self::Delete { post_id } => format!("post {post_id}"),
-            Self::View { .. } | Self::Unread { .. } | Self::UnreadChannel { .. } => "read".into(),
+            Self::View { .. }
+            | Self::ReadUpTo { .. }
+            | Self::Unread { .. }
+            | Self::UnreadChannel { .. } => "read".into(),
             Self::React { reaction, .. } => {
                 format!("reaction {} {}", reaction.post_id, reaction.emoji_name)
             }
-            Self::SaveDraft(draft) => format!("draft {} {}", draft.channel_id, draft.root_id),
+            Self::SaveDraft(draft) => draft_key(&draft.channel_id, &draft.root_id),
             Self::DeleteDraft {
                 channel_id,
                 root_id,
-            } => format!("draft {channel_id} {root_id}"),
+                ..
+            } => draft_key(channel_id, root_id),
             Self::Preferences(_) | Self::DeletePreferences(_) => "preferences".into(),
             Self::ReadThread { .. } | Self::ReadAllThreads { .. } | Self::Follow { .. } => {
                 "threads".into()
             }
             Self::CreateCategory { .. }
             | Self::UpdateCategory { .. }
+            | Self::Fold { .. }
             | Self::CategoryOrder { .. }
             | Self::DeleteCategory { .. } => "categories".into(),
             Self::Acknowledge { post_id, .. } => format!("acknowledgement {post_id}"),
             Self::Schedule(post) if post.id.is_empty() => return None,
             Self::Schedule(post) => format!("scheduled {}", post.id),
-            Self::DeleteScheduled { id } => format!("scheduled {id}"),
+            Self::DeleteScheduled { id, .. } => format!("scheduled {id}"),
             Self::Asked(request) => return request.changes(),
             Self::Browse { .. }
             | Self::People { .. }
@@ -221,6 +254,54 @@ impl Write {
             | Self::Listing(_)
             | Self::Resolve(_) => return None,
         })
+    }
+
+    /// Whether the user is not told when the server could not be reached: what
+    /// they asked for lasts, and goes with the next load.
+    pub(crate) fn waits(&self) -> bool {
+        matches!(self, Self::ReadAllThreads { seen, .. } if !seen.is_empty())
+    }
+
+    /// What this says the user read, up to where. It is kept for the next
+    /// load when the server could not be reached.
+    pub(crate) fn reads(&self) -> Vec<(Read, String, i64)> {
+        match self {
+            Self::View { seen, .. } => seen
+                .iter()
+                .map(|(channel_id, seen)| (Read::Channel, channel_id.clone(), *seen))
+                .collect(),
+            Self::ReadUpTo {
+                channel_id, seen, ..
+            } => vec![(Read::Channel, channel_id.clone(), *seen)],
+            Self::ReadThread {
+                thread_id,
+                seen: Some(seen),
+                ..
+            } => vec![(Read::Thread, thread_id.clone(), *seen)],
+            Self::ReadAllThreads { seen, .. } => seen
+                .iter()
+                .map(|(thread_id, seen)| (Read::Thread, thread_id.clone(), *seen))
+                .collect(),
+            _ => Vec::new(),
+        }
+    }
+
+    /// The draft this tells the server about: its channel, root post and when
+    /// it was changed.
+    fn draft(&self) -> Option<(String, String, i64)> {
+        match self {
+            Self::SaveDraft(draft) => Some((
+                draft.channel_id.clone(),
+                draft.root_id.clone(),
+                draft.update_at,
+            )),
+            Self::DeleteDraft {
+                channel_id,
+                root_id,
+                at,
+            } => Some((channel_id.clone(), root_id.clone(), *at)),
+            _ => None,
+        }
     }
 
     /// The post, channel or user it was about.
@@ -231,6 +312,7 @@ impl Write {
             | Self::Unread { post_id, .. } => post_id.clone(),
             Self::React { reaction, .. } => reaction.post_id.clone(),
             Self::View { channel_id, .. }
+            | Self::ReadUpTo { channel_id, .. }
             | Self::UnreadChannel { channel_id, .. }
             | Self::DeleteDraft { channel_id, .. } => channel_id.clone(),
             Self::SaveDraft(draft) => draft.channel_id.clone(),
@@ -243,18 +325,19 @@ impl Write {
             | Self::Browse { team_id }
             | Self::People { team_id, .. }
             | Self::Search { team_id, .. }
-            | Self::ReadAllThreads { team_id } => team_id.clone(),
+            | Self::ReadAllThreads { team_id, .. } => team_id.clone(),
             Self::CreateCategory { category, .. } | Self::UpdateCategory { category, .. } => {
                 category.display_name.clone()
             }
             Self::DeleteCategory { category_id, .. } => category_id.clone(),
+            Self::Fold { fold, .. } => fold.category_id.clone(),
             Self::CategoryOrder { team_id, .. } => team_id.clone(),
             Self::ReadThread { thread_id, .. } | Self::Follow { thread_id, .. } => {
                 thread_id.clone()
             }
             Self::Acknowledge { post_id, .. } => post_id.clone(),
             Self::Schedule(post) => post.channel_id.clone(),
-            Self::DeleteScheduled { id } => id.clone(),
+            Self::DeleteScheduled { id, .. } => id.clone(),
             Self::Resolve(query) => match query {
                 crate::LinkQuery::Post { post_id } => post_id.clone(),
                 crate::LinkQuery::Channel { name, .. } => name.clone(),
@@ -272,8 +355,32 @@ impl Write {
 
 /// Whether `preferences` are one post's Save or Remove from Saved, which the
 /// user hears about, rather than a setting synced in the background.
-fn saved_post(preferences: &[matty_api::models::Preference]) -> bool {
+pub(crate) fn saved_post(preferences: &[matty_api::models::Preference]) -> bool {
     matches!(preferences, [one] if one.category == crate::engine::SAVED_CATEGORY)
+}
+
+/// What a change to preferences came to. One that did not reach the server
+/// goes again later, except Save, which the user is told about and does again.
+fn later(
+    outcome: Result<(), ApiError>,
+    preferences: Vec<matty_api::models::Preference>,
+    removed: bool,
+) -> Result<Option<Loaded>, ApiError> {
+    match outcome {
+        Err(error) if unreachable(&error) && !saved_post(&preferences) => {
+            tracing::warn!(%error, "preferences wait for the server");
+            Ok(Some(Loaded::PreferencesUnsent {
+                preferences,
+                removed,
+            }))
+        }
+        outcome => outcome.map(|()| None),
+    }
+}
+
+/// What a write to a draft changes ([`Write::changes`]).
+pub(crate) fn draft_key(channel_id: &str, root_id: &str) -> String {
+    format!("draft {channel_id} {root_id}")
 }
 
 /// The server call that keeps a draft in sync: none unless the server allows
@@ -286,6 +393,7 @@ pub(crate) fn draft_write(synced: bool, draft: Draft) -> Option<Write> {
         Write::DeleteDraft {
             channel_id: draft.channel_id,
             root_id: draft.root_id,
+            at: draft.update_at,
         }
     } else {
         Write::SaveDraft(Box::new(draft))
@@ -300,6 +408,11 @@ pub(crate) async fn run(
 ) {
     let action = write.action();
     let target = write.target(&user_id);
+    let reads = write.reads();
+    let draft = write.draft();
+    // When the server saved a draft, by its clock.
+    let mut saved_at = 0;
+    let waits = write.waits();
     let outcome: Result<Option<Loaded>, ApiError> = async {
         Ok(match write {
             Write::Edit {
@@ -320,6 +433,7 @@ pub(crate) async fn run(
                 team_id,
                 thread_id,
                 at,
+                ..
             } => {
                 let thread = client
                     .mark_thread_read(&user_id, &team_id, &thread_id, at)
@@ -327,10 +441,11 @@ pub(crate) async fn run(
                 Some(Loaded::Threads {
                     team_id,
                     threads: vec![thread],
+                    asked: usize::MAX,
                     total: None,
                 })
             }
-            Write::ReadAllThreads { team_id } => {
+            Write::ReadAllThreads { team_id, .. } => {
                 client.mark_all_threads_read(&user_id, &team_id).await?;
                 None
             }
@@ -396,8 +511,12 @@ pub(crate) async fn run(
                     Box::new(saved),
                 )))
             }
-            Write::DeleteScheduled { id } => {
-                client.delete_scheduled_post(&id).await?;
+            Write::DeleteScheduled { id, again } => {
+                if let Err(error) = client.delete_scheduled_post(&id).await
+                    && !(again && is_not_scheduled(&client, &id).await?)
+                {
+                    return Err(error);
+                }
                 Some(Loaded::Scheduled(crate::priority::ScheduledChange::Remove(
                     id,
                 )))
@@ -409,9 +528,34 @@ pub(crate) async fn run(
             Write::View {
                 channel_id,
                 prev_channel_id,
+                ..
             } => {
                 client.view_channel(&channel_id, &prev_channel_id).await?;
                 None
+            }
+            Write::ReadUpTo {
+                channel_id,
+                seen,
+                collapsed_threads,
+            } => {
+                let first = first_after(&client, &channel_id, seen, collapsed_threads).await?;
+                // Read further since, here or on another device: that stays.
+                let member = client.my_channel_member(&channel_id).await?;
+                if member.last_viewed_at > seen {
+                    return Ok(None);
+                }
+                match first {
+                    Some(post_id) => {
+                        let unread = client
+                            .set_post_unread(&user_id, &post_id, collapsed_threads)
+                            .await?;
+                        Some(Loaded::Unread(Box::new(unread)))
+                    }
+                    None => {
+                        client.view_channel(&channel_id, "").await?;
+                        None
+                    }
+                }
             }
             Write::Unread {
                 post_id,
@@ -427,36 +571,21 @@ pub(crate) async fn run(
                 collapsed_threads,
                 after_ms,
             } => {
-                // System messages such as joins do not count as unread, so
-                // the newest message someone wrote is the one to mark.
-                let counts = |post: &matty_api::models::Post| {
-                    !post.kind.starts_with("system_")
-                        && post.delete_at == 0
-                        && (!collapsed_threads || post.root_id.is_empty())
+                let first = if after_ms > 0 {
+                    first_after(&client, &channel_id, after_ms, collapsed_threads).await?
+                } else {
+                    None
                 };
-                let mut first = None;
-                if after_ms > 0 {
-                    let query =
-                        matty_api::PostsQuery::since(after_ms).collapsed_threads(collapsed_threads);
-                    let page = client.channel_posts(&channel_id, &query).await?;
-                    first = page
-                        .posts
-                        .values()
-                        .filter(|post| post.create_at > after_ms && counts(post))
-                        .min_by_key(|post| post.create_at)
-                        .map(|post| post.id.clone());
-                }
                 let post_id = match first {
                     Some(post_id) => post_id,
                     None => {
                         let mut query = matty_api::PostsQuery::latest(30);
                         query.collapsed_threads = collapsed_threads;
                         let page = client.channel_posts(&channel_id, &query).await?;
-                        let Some(post_id) = page
-                            .order
-                            .iter()
-                            .find(|id| page.posts.get(*id).is_some_and(counts))
-                        else {
+                        let Some(post_id) = page.order.iter().find(|id| {
+                            let post = page.posts.get(*id);
+                            post.is_some_and(|post| counts(post, collapsed_threads))
+                        }) else {
                             return Ok(None);
                         };
                         post_id.clone()
@@ -490,12 +619,13 @@ pub(crate) async fn run(
                 }
             }
             Write::SaveDraft(draft) => {
-                client.save_draft(&draft).await?;
+                saved_at = client.save_draft(&draft).await?.update_at;
                 None
             }
             Write::DeleteDraft {
                 channel_id,
                 root_id,
+                ..
             } => {
                 client.delete_draft(&user_id, &channel_id, &root_id).await?;
                 None
@@ -661,6 +791,27 @@ pub(crate) async fn run(
                     .await?;
                 categories(&client, team_id).await?
             }
+            Write::Fold { team_id, fold } => {
+                match save_fold(&client, &user_id, team_id, &fold).await {
+                    Ok(categories) => Some(Loaded::Folded {
+                        fold,
+                        categories: Some(Box::new(categories)),
+                    }),
+                    // Refused for good, it is not tried again.
+                    Err(error) if refused(&error) => {
+                        let _ = results.send(Loaded::Folded {
+                            fold,
+                            categories: None,
+                        });
+                        return Err(error);
+                    }
+                    // It lasts and goes with the next load: nothing to say.
+                    Err(error) => {
+                        tracing::debug!(%error, "a fold waits for the next load");
+                        None
+                    }
+                }
+            }
             Write::CategoryOrder { team_id, order } => {
                 client.set_category_order(&team_id, &order).await?;
                 categories(&client, team_id).await?
@@ -673,12 +824,12 @@ pub(crate) async fn run(
                 categories(&client, team_id).await?
             }
             Write::Preferences(preferences) => {
-                client.save_preferences(&user_id, &preferences).await?;
-                None
+                let saved = client.save_preferences(&user_id, &preferences).await;
+                later(saved, preferences, false)?
             }
             Write::DeletePreferences(preferences) => {
-                client.delete_preferences(&user_id, &preferences).await?;
-                None
+                let removed = client.delete_preferences(&user_id, &preferences).await;
+                later(removed, preferences, true)?
             }
             Write::Listing(listing) => {
                 let found: Result<_, ApiError> = async {
@@ -761,11 +912,28 @@ pub(crate) async fn run(
         })
     }
     .await;
+    if let Some((channel_id, root_id, at)) = draft {
+        let _ = results.send(Loaded::DraftTold {
+            channel_id,
+            root_id,
+            at,
+            // One the server refuses for good is not told again either.
+            done: outcome.as_ref().err().is_none_or(refused),
+            saved_at,
+        });
+    }
     let message = match outcome {
         Ok(Some(message)) => message,
         Ok(None) => return,
         Err(error) => {
+            let later = !refused(&error);
             let error = told(action, &error);
+            if later && !reads.is_empty() {
+                let _ = results.send(Loaded::ReadUnsent(reads));
+            }
+            if later && waits {
+                return;
+            }
             Loaded::WriteFailed {
                 action,
                 target,
@@ -774,6 +942,42 @@ pub(crate) async fn run(
         }
     };
     let _ = results.send(message);
+}
+
+/// Whether a post counts as unread. System messages such as joins do not,
+/// nor do replies with collapsed threads.
+fn counts(post: &matty_api::models::Post, collapsed_threads: bool) -> bool {
+    !post.kind.starts_with("system_")
+        && post.delete_at == 0
+        && (!collapsed_threads || post.root_id.is_empty())
+}
+
+/// The first post in a channel after a time that counts as unread.
+async fn first_after(
+    client: &Client,
+    channel_id: &str,
+    after_ms: i64,
+    collapsed_threads: bool,
+) -> Result<Option<String>, ApiError> {
+    let query = matty_api::PostsQuery::since(after_ms).collapsed_threads(collapsed_threads);
+    let page = client.channel_posts(channel_id, &query).await?;
+    Ok(page
+        .posts
+        .into_values()
+        .filter(|post| post.create_at > after_ms && counts(post, collapsed_threads))
+        .min_by_key(|post| post.create_at)
+        .map(|post| post.id))
+}
+
+/// Whether the server no longer has the scheduled message `id`.
+async fn is_not_scheduled(client: &Client, id: &str) -> Result<bool, ApiError> {
+    for (index, team) in client.my_teams().await?.iter().enumerate() {
+        let posts = client.scheduled_posts(&team.id, index == 0).await?;
+        if posts.iter().any(|post| post.id == id) {
+            return Ok(false);
+        }
+    }
+    Ok(true)
 }
 
 /// A paged list, up to `limit` pages of [`PAGE`]. A full first page asks for
@@ -809,6 +1013,13 @@ pub(crate) fn told(action: &str, error: &ApiError) -> Option<String> {
     (!unreachable(error)).then(|| error.user_reason())
 }
 
+/// Whether the server refused for good: neither down, busy nor waiting for
+/// the user to sign in again.
+fn refused(error: &ApiError) -> bool {
+    matches!(error, ApiError::Server { status, .. }
+        if (400..500).contains(status) && !matches!(status, 401 | 408 | 429))
+}
+
 /// Whether the network is down or the request timed out.
 fn unreachable(error: &ApiError) -> bool {
     matches!(error, ApiError::Network(_) | ApiError::Timeout)
@@ -822,6 +1033,31 @@ async fn categories(client: &Client, team_id: String) -> Result<Option<Loaded>, 
         team_id,
         categories,
     }))
+}
+
+/// Saves a fold on top of the category as the server has it now, unless it
+/// has the fold already, and gives the team's categories with it.
+async fn save_fold(
+    client: &Client,
+    user_id: &str,
+    team_id: String,
+    fold: &matty_store::sidebar::Fold,
+) -> Result<Loaded, ApiError> {
+    let mut categories = client.sidebar_categories(&team_id).await?;
+    let mut all = categories.categories.iter_mut();
+    if let Some(category) = all.find(|category| category.id == fold.category_id)
+        && category.collapsed != fold.collapsed
+    {
+        category.collapsed = fold.collapsed;
+        user_id.clone_into(&mut category.user_id);
+        client
+            .update_categories(&team_id, std::slice::from_ref(category))
+            .await?;
+    }
+    Ok(Loaded::Categories {
+        team_id,
+        categories,
+    })
 }
 
 /// Asks the server what a link names.
@@ -857,6 +1093,50 @@ async fn resolve(client: &Client, query: &crate::LinkQuery) -> Result<crate::Lin
 mod tests {
     use super::*;
 
+    /// A try to delete the copy of a message sent early may come through
+    /// without an answer, and the next one is refused then. Only the list says
+    /// whether the server still sends it.
+    #[tokio::test]
+    async fn a_scheduled_copy_that_is_gone_counts_as_deleted() {
+        use serde_json::json;
+        use wiremock::{Mock, MockServer, ResponseTemplate, matchers::method, matchers::path};
+
+        for (listed, gone) in [(json!({}), true), (json!({"t1": [{"id": "s1"}]}), false)] {
+            let server = MockServer::start().await;
+            let answers = [
+                (
+                    "DELETE",
+                    "posts/schedule/s1",
+                    500,
+                    json!({"message": "No."}),
+                ),
+                ("GET", "users/me/teams", 200, json!([{"id": "t1"}])),
+                ("GET", "posts/scheduled/team/t1", 200, listed),
+            ];
+            for (verb, at, status, body) in answers {
+                Mock::given(method(verb))
+                    .and(path(format!("/api/v4/{at}")))
+                    .respond_with(ResponseTemplate::new(status).set_body_json(body))
+                    .mount(&server)
+                    .await;
+            }
+            for again in [false, true] {
+                let client = Client::new(server.uri()).unwrap().with_token("t");
+                let (results, mut loaded) = tokio::sync::mpsc::unbounded_channel();
+                let id = "s1".to_owned();
+                run(
+                    client,
+                    "me".into(),
+                    Write::DeleteScheduled { id, again },
+                    results,
+                )
+                .await;
+                let removed = matches!(loaded.recv().await, Some(Loaded::Scheduled(_)));
+                assert_eq!(removed, again && gone);
+            }
+        }
+    }
+
     fn draft(message: &str) -> Draft {
         Draft {
             channel_id: "c1".into(),
@@ -876,7 +1156,7 @@ mod tests {
         ));
         assert!(matches!(
             draft_write(true, draft("")),
-            Some(Write::DeleteDraft { channel_id, root_id }) if channel_id == "c1" && root_id == "r1"
+            Some(Write::DeleteDraft { channel_id, root_id, .. }) if channel_id == "c1" && root_id == "r1"
         ));
         let with_file = Draft {
             file_ids: vec!["f1".into()],

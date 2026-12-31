@@ -1,0 +1,80 @@
+#!/usr/bin/env bash
+# Runs a built Matty on a display of its own on Linux, to be driven with
+# xdotool. It has a home folder of its own and is never counted as an install.
+#
+#   xapp start [WIDTHxHEIGHT] [light|dark] [-- matty arguments]
+#   xapp do COMMAND...     run a command on that display: xapp do xdotool key ctrl+k
+#   xapp shot FILE.png     picture of the whole display
+#   xapp log               what Matty printed
+#   xapp stop              stop Matty and its display, and delete its home
+#
+# MATTY_PREVIEW=1 (the default) shows made-up data; MATTY_PREVIEW= (empty) shows
+# the sign-in card. MATTY_BIN picks another binary, XAPP_DISPLAY another
+# display number, so that two builds can run side by side.
+# Needs: xvfb openbox xdotool imagemagick mesa-vulkan-drivers.
+set -euo pipefail
+
+root="$(git -C "$(dirname "$(readlink -f "$0")")" rev-parse --show-toplevel)"
+number="${XAPP_DISPLAY:-97}"
+state="${TMPDIR:-/tmp}/matty-xapp-$number"
+export DISPLAY=":$number"
+
+stop() {
+	for name in matty openbox xvfb; do
+		[[ -f "$state/$name.pid" ]] && kill "$(<"$state/$name.pid")" 2>/dev/null || true
+	done
+	rm -rf "$state"
+}
+
+start() {
+	local size=1200x800 theme=light bin="${MATTY_BIN:-$root/target/debug/matty}"
+	[[ "${1:-}" =~ ^[0-9]+x[0-9]+$ ]] && size="$1" && shift
+	[[ "${1:-}" == light || "${1:-}" == dark ]] && theme="$1" && shift
+	[[ "${1:-}" == -- ]] && shift
+	[[ -x "$bin" ]] || { echo "no $bin: cargo build -p matty" >&2; exit 1; }
+	stop
+	mkdir -p "$state/home/.config/Matty"
+	cat >"$state/home/.config/Matty/settings.json" <<-JSON
+		{"window": {"x": 0, "y": 0, "width": ${size%x*}, "height": ${size#*x}},
+		 "theme": "$theme", "theme_source": "matty"}
+	JSON
+	Xvfb "$DISPLAY" -screen 0 "${size}x24" >/dev/null 2>&1 &
+	echo $! >"$state/xvfb.pid"
+	for _ in {1..50}; do xdotool getmouselocation >/dev/null 2>&1 && break; sleep 0.1; done
+	openbox >/dev/null 2>&1 &
+	echo $! >"$state/openbox.pid"
+	local preview="${MATTY_PREVIEW-1}"
+	unset MATTY_PREVIEW
+	[[ -n "$preview" ]] && export MATTY_PREVIEW="$preview"
+	HOME="$state/home" XDG_CONFIG_HOME="$state/home/.config" \
+		XDG_CACHE_HOME="$state/home/.cache" XDG_DATA_HOME="$state/home/.local/share" \
+		MATTY_NO_USAGE_COUNT=1 "$bin" "$@" >"$state/log" 2>&1 &
+	echo $! >"$state/matty.pid"
+	for _ in {1..150}; do
+		if xdotool search --onlyvisible --name Matty >/dev/null 2>&1; then
+			sleep 2 # the first frames
+			echo "Matty is on display $DISPLAY"
+			return
+		fi
+		kill -0 "$(<"$state/matty.pid")" 2>/dev/null || break
+		sleep 0.2
+	done
+	echo "Matty opened no window:" >&2
+	tail -20 "$state/log" >&2
+	stop
+	exit 1
+}
+
+command="${1:-}"
+shift || true
+case "$command" in
+start) start "$@" ;;
+do) "$@" ;;
+shot) import -window root "$1" ;;
+log) cat "$state/log" ;;
+stop) stop ;;
+*)
+	sed -n '2,15p' "$0" | sed 's/^# \{0,1\}//'
+	exit 2
+	;;
+esac

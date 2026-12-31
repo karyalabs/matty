@@ -40,6 +40,19 @@ if count > 0 {
 ```
 ````
 
+## The layout, without a translation
+
+`MATTY_LOCALE=ar-XB` starts Matty from right to left with marked English, and
+`MATTY_PREVIEW=1` beside it needs no server. Mirrored so far: gpuicn's
+components (messages, menus, sidebar rows, dialogs), the sidebar, the channel's
+header, the message box, Settings and the window's own buttons. The panes
+themselves change sides with the next gpuicn release, whose `Resizable`
+starts at the right.
+
+Not mirrored yet: search, saved, threads and drafts rows, channel info and the
+directory, attachments, and rows inside some Settings pages. They read from left
+to right around text that is aligned to the right.
+
 ## Once a Persian interface build is available
 
 1. With no local override, open a Mattermost account whose locale is

@@ -7,9 +7,12 @@ import 'package:flutter_test/flutter_test.dart';
 import 'package:material_ui/material_ui.dart';
 import 'package:lucide_icons_flutter/lucide_icons.dart';
 import 'package:matty/bookmarks.dart';
+import 'package:matty/channels.dart';
 import 'package:matty/conversation.dart';
 import 'package:matty/home.dart';
+import 'package:matty/lists.dart';
 import 'package:matty/message.dart';
+import 'package:matty/src/rust/api/actions.dart' as rust;
 import 'package:url_launcher_platform_interface/url_launcher_platform_interface.dart';
 
 import 'support.dart';
@@ -169,6 +172,85 @@ void main() {
     expect(server.notify('design')['push'], 'default');
   });
 
+  testWidgets('a channel of a team that is not open is changed', (tester) async {
+    await begin(tester);
+    server.hasLab = true;
+    await enter(tester, 'Town Square');
+    await tester.tap(find.text('Design'));
+    await waitFor(tester, () => find.byType(Conversation).evaluate().isNotEmpty);
+    // As from Activity, or next to the list on a tablet.
+    final design = core.latest(
+      core.sections.expand((it) => it.channels).firstWhere((it) => it.id == 'design'),
+    );
+    rust.showTeam(teamId: 'lab');
+    await waitFor(
+      tester,
+      () => core.sections.any((it) => it.channels.any((row) => row.id == 'bench')),
+    );
+    await tester.tap(find.byTooltip('Channel details'));
+    await tester.pumpAndSettle();
+    final navigator = tester.state<NavigatorState>(find.byType(Navigator).last);
+    unawaited(navigator.push(MaterialPageRoute<void>(builder: (_) => EditChannelScreen(design))));
+    await tester.pumpAndSettle();
+    await tester.enterText(find.byType(TextField).first, 'Drawings');
+    await tester.pump();
+    await tester.tap(find.text('Save'));
+    await waitFor(tester, () => find.byType(EditChannelScreen).evaluate().isEmpty);
+    expect(shows('Drawings'), isTrue);
+    // Those who can be added are in its own team.
+    server.without('design', 'cyd');
+    unawaited(rust.findAddable(channelId: 'design'));
+    await waitFor(tester, () => core.addable.containsKey('design'));
+    expect(core.addable['design']!.map((person) => person.id), contains('cyd'));
+    await stop(tester);
+  });
+
+  testWidgets('details opened from a list keep up after a conversation closed', (tester) async {
+    await begin(tester);
+    server.settings = {'push': 'all'};
+    await enter(tester);
+    await tester.longPress(find.text('Design'));
+    await tester.pumpAndSettle();
+    await press(tester, find.text('Details'));
+    await waitFor(tester, () => find.byType(ChannelDetails).evaluate().isNotEmpty);
+    await press(tester, find.text('Jump to date'));
+    await tester.pumpAndSettle();
+    await tester.tap(find.text('The first message'));
+    await waitFor(tester, () => find.byType(Conversation).evaluate().isNotEmpty);
+    await tester.pageBack();
+    await tester.pumpAndSettle();
+    expect(find.byType(ChannelDetails), findsOneWidget);
+    await press(tester, find.text('Notifications'));
+    await tester.pumpAndSettle();
+    await tester.tap(find.text('Mentions and direct messages'));
+    await waitFor(tester, () => core.about['design']!.notify.level == .mentions);
+    // Nobody looks once they are closed.
+    await home(tester);
+    expect(core.channels, isNot(contains('design')));
+    await stop(tester);
+  });
+
+  testWidgets('a group starts with everyone who is in the one before it', (tester) async {
+    await begin(tester);
+    server.talkInGroup();
+    await enter(tester);
+    // It takes longer than the screen waits for.
+    final held = server.holds['GET channels/dm-group/members'] = Completer();
+    await tester.tap(find.text('Messages'));
+    await tester.pumpAndSettle();
+    await tester.longPress(find.text('Bea, Cyd'));
+    await tester.pumpAndSettle();
+    await press(tester, find.text('Details'));
+    await waitFor(tester, () => find.byType(ChannelDetails).evaluate().isNotEmpty);
+    await tester.tap(find.text('Add people'));
+    await waitFor(tester, () => find.byType(NewMessageScreen).evaluate().isNotEmpty, settle: false);
+    await tester.pump(const Duration(seconds: 1));
+    expect(find.byType(PersonTile), findsNothing);
+    held.complete();
+    await waitFor(tester, () => find.byType(InputChip).evaluate().length == 2);
+    await stop(tester);
+  });
+
   testWidgets('a channel keeps bookmarks', (tester) async {
     final opened = <String>[];
     UrlLauncherPlatform.instance = Launcher(opened.add);
@@ -211,7 +293,8 @@ void main() {
     await tester.pumpAndSettle();
     await tester.enterText(find.byType(TextField).last, 'Start here');
     await tester.tap(find.text('Save'));
-    await waitFor(tester, () => shows('Start here'));
+    await waitFor(tester, () => find.byType(BookmarkScreen).evaluate().isEmpty);
+    expect(shows('Start here'), isTrue);
 
     // To the top of the list.
     List<Object?> names() => [for (final row in server.bookmarks['design']!) row['display_name']];

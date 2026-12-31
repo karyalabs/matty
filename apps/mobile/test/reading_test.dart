@@ -6,8 +6,9 @@ import 'dart:io';
 import 'package:flutter/rendering.dart';
 import 'package:flutter_test/flutter_test.dart';
 import 'package:material_ui/material_ui.dart';
-import 'package:matty/conversation.dart';
 import 'package:matty/activity.dart';
+import 'package:matty/banner.dart';
+import 'package:matty/conversation.dart';
 import 'package:matty/home.dart';
 import 'package:matty/lists.dart';
 import 'package:matty/parts.dart';
@@ -209,6 +210,26 @@ void main() {
     );
     expect(find.byType(Composer), findsNothing);
     expect(shows('You can no longer reply to this thread.'), isTrue);
+    await stop(tester);
+  });
+
+  testWidgets('a thread has the banner of its channel on top', (tester) async {
+    await begin(tester);
+    server
+      ..license = 'advanced'
+      ..banners['design'] = 'Files here leave the company';
+    await enter(tester);
+    // The channel itself was never open.
+    final design = core.sections
+        .expand((section) => section.channels)
+        .firstWhere((channel) => channel.id == 'design');
+    unawaited(openConversation(tester.element(find.byType(Shell)), design, rootId: 'post3'));
+    await waitFor(tester, () => find.byType(Message).evaluate().isNotEmpty);
+    await waitFor(tester, () => find.byType(BannerLine).evaluate().isNotEmpty);
+    expect(
+      find.textContaining('Files here leave the company', findRichText: true).hitTestable(),
+      findsOneWidget,
+    );
     await stop(tester);
   });
 
@@ -538,6 +559,93 @@ void main() {
     await tester.pumpAndSettle();
     await tester.tap(find.text('Lunch'));
     await waitFor(tester, () => find.byType(ConversationStart).evaluate().isNotEmpty);
+    await stop(tester);
+  });
+
+  testWidgets('nobody mentioned the user only once the server says so', (tester) async {
+    await begin(tester);
+    server.hasLab = true;
+    const search = 'POST teams/lab/posts/search';
+    server.breaks.add(search);
+    await enter(tester);
+    const none = 'Nobody has mentioned you yet.';
+    await tester.tap(find.text('Activity'));
+    await tester.pumpAndSettle();
+    await tester.tap(find.text('Mentions'));
+    await waitFor(tester, () => shows(none));
+
+    // Nothing is known of another team yet.
+    core.showTeam('lab');
+    await waitFor(tester, () => shows('Your mentions could not be loaded.'));
+    server.breaks.clear();
+    final held = server.holds[search] = Completer();
+    await tester.drag(find.byType(EmptyPull), const Offset(0, 400));
+    await waitFor(
+      tester,
+      () => find.byType(CircularProgressIndicator).evaluate().isNotEmpty,
+      settle: false,
+    );
+    for (var tries = 0; tries < 20; tries++) {
+      await tester.runAsync(() => Future<void>.delayed(const Duration(milliseconds: 20)));
+      await tester.pump(const Duration(milliseconds: 100));
+      expect(shows(none), isFalse);
+    }
+    held.complete();
+    await waitFor(tester, () => shows(none));
+    await stop(tester);
+  });
+
+  testWidgets('nothing loads for ever where nobody can mention the user', (tester) async {
+    for (final without in [
+      () => server.answers['GET users/me/teams'] = <Object>[],
+      () => server
+        ..mfa = true
+        ..mfaRequired = true,
+    ]) {
+      await begin(tester);
+      without();
+      await findServer(tester);
+      await signIn(tester, 'ada', 'right');
+      await waitFor(tester, () => shows('Activity') && core.online && !core.loading);
+      expect(core.teams.isEmpty || core.needsMfa, isTrue);
+      await tester.tap(find.text('Activity'));
+      await waitFor(tester, () => find.byType(EmptyPull).evaluate().isNotEmpty);
+      expect(find.byType(CircularProgressIndicator), findsNothing);
+      await stop(tester);
+    }
+  });
+
+  testWidgets('what cannot be loaded says so', (tester) async {
+    await begin(tester);
+    server
+      ..writeWithNobody()
+      ..teamAdmins.add('ada')
+      ..breaks.add('GET teams/team');
+    await enter(tester);
+    await tester.tap(find.byType(TeamTitle));
+    await tester.pumpAndSettle();
+    await press(tester, find.text('Team settings'));
+    const failed = 'This could not be loaded. Go back and try again.';
+    await waitFor(tester, () => shows(failed));
+    server.breaks.clear();
+    await tester.pageBack();
+    await tester.pumpAndSettle();
+    await tester.tap(find.byType(TeamTitle));
+    await tester.pumpAndSettle();
+    await press(tester, find.text('Team settings'));
+    await waitFor(
+      tester,
+      () => shows('Example team') || find.byType(TextField).evaluate().isNotEmpty,
+    );
+    expect(shows(failed), isFalse);
+
+    // The app starts where there is no network.
+    await stop(tester);
+    await tester.runAsync(server.stop);
+    await start(tester);
+    await waitFor(tester, () => shows('Design') && !core.online);
+    await tester.tap(find.text('Messages'));
+    await waitFor(tester, () => shows('No messages yet.'));
     await stop(tester);
   });
 

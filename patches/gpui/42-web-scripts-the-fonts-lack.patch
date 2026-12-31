@@ -1,0 +1,362 @@
+diff --git a/crates/gpui_platform_web/src/canvas_fallback.rs b/crates/gpui_platform_web/src/canvas_fallback.rs
+index c852cea..b55ea25 100644
+--- a/crates/gpui_platform_web/src/canvas_fallback.rs
++++ b/crates/gpui_platform_web/src/canvas_fallback.rs
+@@ -20,10 +20,12 @@ pub enum CanvasFontFallback {
+     /// Use only fonts loaded into GPUI.
+     Disabled,
+     /// Use Canvas for eligible emoji, including missing text-presentation symbols.
+-    #[default]
+     Emoji,
+-    /// Also allow approximate independent rendering of eligible horizontal CJK text.
+-    EmojiAndCjk,
++    /// Also draw text of every script whose clusters stand on their own: CJK,
++    /// Hebrew, Devanagari, Thai and most others, but not Arabic or another
++    /// script whose letters join. The app loads a font for those.
++    #[default]
++    EmojiAndText,
+ }
+ 
+ impl CanvasFontFallback {
+@@ -32,7 +34,7 @@ impl CanvasFontFallback {
+         match self {
+             Self::Disabled => false,
+             Self::Emoji => is_emoji,
+-            Self::EmojiAndCjk => true,
++            Self::EmojiAndText => true,
+         }
+     }
+ }
+@@ -46,6 +48,59 @@ pub struct CanvasFallback {
+     pub emoji_presentation: bool,
+ }
+ 
++/// What Canvas may draw `grapheme`, one extended grapheme cluster, as: what
++/// [`classify_canvas_fallback`] says, or text that stands on its own.
++pub fn canvas_fallback(grapheme: &str) -> Option<CanvasFallback> {
++    classify_canvas_fallback(grapheme).or_else(|| {
++        stands_alone(grapheme).then_some(CanvasFallback {
++            is_emoji: false,
++            emoji_presentation: false,
++        })
++    })
++}
++
++/// Whether a cluster looks the same drawn without its neighbors: a visible
++/// character of a script whose letters do not join.
++fn stands_alone(grapheme: &str) -> bool {
++    let Some(base) = grapheme.chars().next() else {
++        return false;
++    };
++    if base.is_ascii() || base.is_emoji_char() {
++        return false;
++    }
++    let visible = !matches!(
++        base.general_category(),
++        GeneralCategory::Control
++            | GeneralCategory::Format
++            | GeneralCategory::Surrogate
++            | GeneralCategory::PrivateUse
++            | GeneralCategory::Unassigned
++            | GeneralCategory::SpaceSeparator
++            | GeneralCategory::LineSeparator
++            | GeneralCategory::ParagraphSeparator
++            | GeneralCategory::NonspacingMark
++            | GeneralCategory::EnclosingMark
++            | GeneralCategory::SpacingMark
++    );
++    visible
++        && !matches!(
++            base.script(),
++            Script::Arabic
++                | Script::Syriac
++                | Script::Mongolian
++                | Script::Nko
++                | Script::Adlam
++                | Script::Mandaic
++                | Script::Manichaean
++                | Script::Phags_Pa
++                | Script::Psalter_Pahlavi
++                | Script::Hanifi_Rohingya
++                | Script::Sogdian
++                | Script::Chorasmian
++                | Script::Old_Uyghur
++        )
++}
++
+ /// Returns a presentation only when `grapheme` is exactly one supported extended
+ /// grapheme cluster. No normalization, splitting, or font-coverage decision occurs.
+ pub fn classify_canvas_fallback(grapheme: &str) -> Option<CanvasFallback> {
+@@ -232,7 +287,10 @@ mod tests {
+ 
+     #[test]
+     fn canvas_font_fallback_policy() {
+-        assert_eq!(CanvasFontFallback::default(), CanvasFontFallback::Emoji);
++        assert_eq!(
++            CanvasFontFallback::default(),
++            CanvasFontFallback::EmojiAndText
++        );
+         for (grapheme, allowed) in [
+             ("😀", true),
+             ("❤️", true),
+@@ -254,8 +312,55 @@ mod tests {
+                 allowed,
+                 "{grapheme:?}",
+             );
+-            assert!(CanvasFontFallback::EmojiAndCjk.allows(fallback.is_emoji));
++            assert!(CanvasFontFallback::EmojiAndText.allows(fallback.is_emoji));
++        }
++    }
++
++    #[test]
++    fn clusters_that_do_not_join_are_drawn_as_text() {
++        let text = Some(CanvasFallback {
++            is_emoji: false,
++            emoji_presentation: false,
++        });
++        for grapheme in [
++            "ש",
++            "שׁ",
++            "क",
++            "क्ष",
++            "नि",
++            "।",
++            "ก",
++            "กำ",
++            "ក",
++            "தி",
++            "ཀ",
++            "ა",
++            "ㄅ",
++            "ｶ",
++            "→",
++            "؟",
++        ] {
++            assert_eq!(canvas_fallback(grapheme), text, "{grapheme:?}");
++        }
++        for grapheme in [
++            "a",
++            "ش",
++            "ی",
++            "ܐ",
++            "ᠠ",
++            "\u{301}",
++            "\u{200d}",
++            "\u{202e}",
++            "\u{a0}",
++            "\u{e000}",
++            "\u{10ffff}",
++            "👩‍",
++            "🏽",
++        ] {
++            assert_eq!(canvas_fallback(grapheme), None, "{grapheme:?}");
+         }
++        // The emoji rules win.
++        assert_eq!(canvas_fallback("❤"), classify_canvas_fallback("❤"));
+     }
+ 
+     #[test]
+diff --git a/crates/gpui_platform_web/src/run_replacements.rs b/crates/gpui_platform_web/src/run_replacements.rs
+index 3f4ba60..49b87b3 100644
+--- a/crates/gpui_platform_web/src/run_replacements.rs
++++ b/crates/gpui_platform_web/src/run_replacements.rs
+@@ -1,4 +1,4 @@
+-use crate::canvas_fallback::classify_canvas_fallback;
++use crate::canvas_fallback::canvas_fallback;
+ use gpui::{FontId, FontRun, LineLayout, Pixels, Point, ShapedGlyph, ShapedGlyphs, ShapedRun};
+ use smallvec::SmallVec;
+ use std::ops::Range;
+@@ -47,7 +47,7 @@ pub(crate) fn collect_candidates(
+         if end > run_end {
+             continue;
+         }
+-        let Some(fallback) = classify_canvas_fallback(grapheme) else {
++        let Some(fallback) = canvas_fallback(grapheme) else {
+             continue;
+         };
+         candidates.push(Candidate {
+@@ -66,8 +66,7 @@ pub(crate) fn collect_candidates(
+         .runs
+         .iter()
+         .flat_map(|run| run.glyphs.iter())
+-        .enumerate()
+-        .peekable();
++        .enumerate();
+     while let Some((index, glyph)) = glyphs.next() {
+         let candidate_index =
+             candidates.partition_point(|candidate| candidate.source.end <= glyph.index);
+@@ -87,15 +86,59 @@ pub(crate) fn collect_candidates(
+         });
+         span.contiguous &= span.range.end == index;
+         span.range.end = index + 1;
+-        span.end_x = glyphs
+-            .peek()
+-            .map_or(layout.width, |(_, next)| next.position.x);
++        if glyph.position.y.abs() < span.position.y.abs() {
++            span.position = glyph.position;
++        }
++        let mut rest = glyphs.clone().map(|(_, next)| next).peekable();
++        if rest.peek().is_none_or(|next| next.index != glyph.index) {
++            span.end_x = base(rest).map_or(layout.width, |base| base.position.x);
++        }
+         span.missing |= glyph.id.0 == 0;
+         span.native_color &= glyph.is_emoji;
+     }
+     candidates
+ }
+ 
++/// The letter of the cluster that starts `glyphs`. Its marks, which come first
++/// in right-to-left text, sit above or below it and may start left of it.
++fn base<'a>(mut glyphs: impl Iterator<Item = &'a ShapedGlyph>) -> Option<&'a ShapedGlyph> {
++    let first = glyphs.next()?;
++    Some(
++        glyphs
++            .take_while(|glyph| glyph.index == first.index)
++            .fold(first, |base, glyph| {
++                if glyph.position.y.abs() < base.position.y.abs() {
++                    glyph
++                } else {
++                    base
++                }
++            }),
++    )
++}
++
++/// Whether the line's glyphs come from its right end to its left, as Cosmic
++/// lays out a line that starts with a right-to-left letter.
++pub(crate) fn starts_at_the_right(layout: &LineLayout) -> bool {
++    let mut positions = layout
++        .runs
++        .iter()
++        .flat_map(|run| run.glyphs.iter())
++        .map(|glyph| glyph.position.x);
++    let first = positions.next();
++    first > positions.next_back()
++}
++
++/// Turns the order of all glyphs around. Candidates and replacements read a
++/// line from left to right.
++pub(crate) fn reverse(layout: &mut LineLayout) {
++    layout.runs.reverse();
++    for run in &mut layout.runs {
++        let mut glyphs = std::mem::take(&mut run.glyphs).into_vec();
++        glyphs.reverse();
++        run.glyphs = ShapedGlyphs::from_vec(glyphs);
++    }
++}
++
+ pub(crate) struct Replacement {
+     pub(crate) glyph_range: Range<usize>,
+     pub(crate) font_id: FontId,
+@@ -282,6 +325,78 @@ mod tests {
+         Ok(())
+     }
+ 
++    #[test]
++    fn a_line_from_the_right_is_read_from_the_left() -> Result<()> {
++        // "אב", 10 and 20 wide, as Cosmic lays it out: from the right end.
++        let mut layout = layout(&[2]);
++        layout.width = px(30.0);
++        layout.runs[0].glyphs = ShapedGlyphs::from_vec(vec![
++            source_glyph(0, 20.0, 0, false),
++            source_glyph(2, 0.0, 0, false),
++        ]);
++        assert!(starts_at_the_right(&layout));
++        reverse(&mut layout);
++        assert!(!starts_at_the_right(&layout));
++        let font_runs = [FontRun {
++            len: 4,
++            font_id: FontId(7),
++        }];
++        let candidates = collect_candidates("אב", &font_runs, &layout);
++        let widths: Vec<_> = candidates
++            .iter()
++            .filter_map(|candidate| candidate.glyphs.as_ref())
++            .map(|glyphs| glyphs.end_x - glyphs.position.x)
++            .collect();
++        assert_eq!(widths, [px(10.0), px(20.0)]);
++        reverse(&mut layout);
++        let indices: Vec<_> = layout.runs[0].glyphs.iter().map(|g| g.index).collect();
++        assert_eq!(indices, [0, 2]);
++        Ok(())
++    }
++
++    #[test]
++    fn marks_do_not_move_the_letter_they_belong_to() -> Result<()> {
++        // "a לוֹם" in a font without Hebrew. A cluster's marks come before its
++        // letter, a row above or below it and, here, half a pixel to its left.
++        let text = "a לוֹם";
++        let mark = |index, x, y| ShapedGlyph {
++            position: point(px(x), px(y)),
++            ..source_glyph(index, x, 0, false)
++        };
++        let letter = |index, x| mark(index, x, 0.0);
++        let mut layout = layout(&[7]);
++        layout.width = px(43.0);
++        layout.runs[0].glyphs = ShapedGlyphs::from_vec(vec![
++            letter(0, 0.0),
++            letter(1, 9.0),
++            letter(8, 13.0),
++            mark(4, 22.5, -13.5),
++            mark(4, 23.0, 13.5),
++            letter(4, 23.0),
++            letter(2, 33.0),
++        ]);
++        let font_runs = [FontRun {
++            len: text.len(),
++            font_id: FontId(7),
++        }];
++        let candidates = collect_candidates(text, &font_runs, &layout);
++        let spans: Vec<_> = candidates
++            .iter()
++            .filter_map(|candidate| candidate.glyphs.as_ref())
++            .map(|span| (span.range.clone(), span.position, span.end_x))
++            .collect();
++        let at = |x| point(px(x), px(0.0));
++        assert_eq!(
++            spans,
++            [
++                (6..7, at(33.0), px(43.0)),
++                (3..6, at(23.0), px(33.0)),
++                (2..3, at(13.0), px(23.0)),
++            ]
++        );
++        Ok(())
++    }
++
+     #[test]
+     fn candidates_keep_graphemes_across_same_font_boundaries() -> Result<()> {
+         let text = "か\u{3099}";
+diff --git a/crates/gpui_platform_web/src/text_system.rs b/crates/gpui_platform_web/src/text_system.rs
+index 8b2d81c..3a5817d 100644
+--- a/crates/gpui_platform_web/src/text_system.rs
++++ b/crates/gpui_platform_web/src/text_system.rs
+@@ -1,7 +1,9 @@
+ use crate::canvas_fallback::{CanvasFontFallback, classify_canvas_fallback};
+ use crate::canvas_text::{self, CanvasTextMetrics};
+ use crate::glyph_cache::{CanvasGlyph, GlyphCache};
+-use crate::run_replacements::{Replacement, apply_replacements, collect_candidates};
++use crate::run_replacements::{
++    Replacement, apply_replacements, collect_candidates, reverse, starts_at_the_right,
++};
+ use anyhow::{Context as _, Result, ensure};
+ use gpui::{
+     Bounds, DevicePixels, Font, FontId, FontMetrics, FontRun, FontStyle, GlyphId, Hsla, LineLayout,
+@@ -194,6 +196,17 @@ impl WebTextSystem {
+         {
+             return;
+         }
++        let from_the_right = starts_at_the_right(layout);
++        if from_the_right {
++            reverse(layout);
++        }
++        self.replace_missing(text, font_runs, layout);
++        if from_the_right {
++            reverse(layout);
++        }
++    }
++
++    fn replace_missing(&self, text: &str, font_runs: &[FontRun], layout: &mut LineLayout) {
+         let mut replacements = Vec::new();
+         for candidate in collect_candidates(text, font_runs, layout) {
+             if !self.canvas_font_fallback.allows(candidate.is_emoji) {

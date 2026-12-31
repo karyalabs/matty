@@ -22,6 +22,7 @@ class _FlagScreenState extends State<FlagScreen> with ForAccount {
 
   /// What is missing shows once the user tried to send without it.
   bool _tried = false;
+  bool _sending = false;
 
   bool get _needsComment => widget.form.commentRequired && _comment.text.trim().isEmpty;
 
@@ -48,16 +49,25 @@ class _FlagScreenState extends State<FlagScreen> with ForAccount {
     if (reason != null && mounted) setState(() => _reason = reason);
   }
 
-  void _send() {
+  Future<void> _send() async {
     final reason = _reason;
     if (reason == null || _needsComment) return setState(() => _tried = true);
     if (!mayGo('Report it again.')) return;
-    rust.flagMessage(
-      account: account,
-      postId: widget.post.id,
-      reason: reason,
-      comment: _comment.text,
+    final core = Core.read(context);
+    // What was wrong the last time.
+    ScaffoldMessenger.of(context).removeCurrentSnackBar();
+    setState(() => _sending = true);
+    final sent = await core.answer(
+      core.reported.stream,
+      () => rust.flagMessage(
+        account: account,
+        postId: widget.post.id,
+        reason: reason,
+        comment: _comment.text,
+      ),
     );
+    if (!mounted) return;
+    if (sent == null) return setState(() => _sending = false);
     say(context, 'Message sent to Content Reviewers.');
     Navigator.pop(context);
   }
@@ -129,7 +139,7 @@ class _FlagScreenState extends State<FlagScreen> with ForAccount {
             sentences: true,
           ),
           const SizedBox(height: 24),
-          MainButton('Submit', busy: false, onPressed: _send),
+          MainButton('Submit', busy: _sending, onPressed: _send),
         ],
       ),
     );

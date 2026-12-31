@@ -1,6 +1,7 @@
 //! Joins each language's Fluent files under `locales/<tag>/` into one
-//! resource, `$OUT_DIR/locales/<tag>.ftl`, for `i18n` to include. One file
-//! per area keeps parallel work from touching the same file. Also records
+//! resource, `$OUT_DIR/locales/<tag>.ftl`, and lists them in
+//! `$OUT_DIR/locales.rs` for `i18n` to include. One file per area keeps
+//! parallel work from touching the same file. Also records
 //! what About Matty says about the build ([`build_info`]).
 
 use std::path::Path;
@@ -34,11 +35,14 @@ fn join_locales() {
     println!("cargo:rerun-if-changed=locales");
     let out = Path::new(&std::env::var("OUT_DIR").expect("cargo sets OUT_DIR")).join("locales");
     std::fs::create_dir_all(&out).expect("create the joined locales folder");
-    let languages = std::fs::read_dir("locales").expect("read locales/");
-    for language in languages.flatten() {
-        if !language.path().is_dir() {
-            continue;
-        }
+    let mut languages: Vec<_> = std::fs::read_dir("locales")
+        .expect("read locales/")
+        .flatten()
+        .filter(|entry| entry.path().is_dir())
+        .collect();
+    languages.sort_by_key(|language| language.file_name());
+    let mut listed = String::from("&[\n");
+    for language in languages {
         let mut files: Vec<_> = std::fs::read_dir(language.path())
             .expect("read a language's folder")
             .flatten()
@@ -51,10 +55,13 @@ fn join_locales() {
             joined.push_str(&std::fs::read_to_string(&file).expect("read a Fluent file"));
             joined.push('\n');
         }
-        let mut name = language.file_name();
-        name.push(".ftl");
-        std::fs::write(out.join(name), joined).expect("write the joined Fluent file");
+        let tag = language.file_name().into_string().expect("a language tag");
+        let path = out.join(format!("{tag}.ftl"));
+        std::fs::write(&path, joined).expect("write the joined Fluent file");
+        listed.push_str(&format!("    ({tag:?}, include_str!({path:?})),\n"));
     }
+    listed.push_str("]\n");
+    std::fs::write(out.with_extension("rs"), listed).expect("list the languages");
 }
 
 /// The commit a build comes from and its date, and the GPUI and gpuicn it

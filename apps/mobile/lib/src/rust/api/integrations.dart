@@ -11,17 +11,21 @@ import 'package:freezed_annotation/freezed_annotation.dart' hide protected;
 import 'rows.dart';
 part 'integrations.freezed.dart';
 
-// These function are ignored because they are on traits that is not defined in current crate (put an empty `#[frb]` on it to unignore): `assert_fields_are_eq`, `assert_fields_are_eq`, `assert_fields_are_eq`, `assert_fields_are_eq`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `eq`, `eq`, `eq`, `eq`, `eq`, `eq`, `eq`, `eq`, `eq`, `eq`, `eq`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`
+// These function are ignored because they are on traits that is not defined in current crate (put an empty `#[frb]` on it to unignore): `assert_fields_are_eq`, `assert_fields_are_eq`, `assert_fields_are_eq`, `assert_fields_are_eq`, `assert_fields_are_eq`, `assert_fields_are_eq`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `eq`, `eq`, `eq`, `eq`, `eq`, `eq`, `eq`, `eq`, `eq`, `eq`, `eq`, `eq`, `eq`, `eq`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`
 
 /// Presses a button on a message's card, or picks `value` from a menu there.
-Future<void> runAction({
+/// A button in the message's text has a `query`. False when the message is not
+/// there any more.
+Future<bool> runAction({
   required String postId,
   required String actionId,
   String? value,
+  Map<String, String>? query,
 }) => RustLib.instance.api.crateApiIntegrationsRunAction(
   postId: postId,
   actionId: actionId,
   value: value,
+  query: query,
 );
 
 /// The people or the channels a menu offers, by name.
@@ -61,6 +65,33 @@ bool formChanged({
   filled: filled,
 );
 
+/// Presses a button in a form. Its integration may answer with another form,
+/// and `CoreEvent::FormAnswered` says that it heard. False when there is
+/// nothing to wait for, or the open account is not the one with the key
+/// `account`.
+bool pressButton({
+  required String account,
+  required int number,
+  required String name,
+  required List<Filled> filled,
+}) => RustLib.instance.api.crateApiIntegrationsPressButton(
+  account: account,
+  number: number,
+  name: name,
+  filled: filled,
+);
+
+/// Notes what is in a form as another one opens over it.
+void formCovered({
+  required String account,
+  required int number,
+  required List<Filled> filled,
+}) => RustLib.instance.api.crateApiIntegrationsFormCovered(
+  account: account,
+  number: number,
+  filled: filled,
+);
+
 /// Asks the integration for the choices that go with what was typed, which
 /// come as `CoreEvent::FormChoices`.
 Future<void> lookUp({
@@ -88,6 +119,15 @@ Day? dayFrom({required String text, required Day today}) =>
 /// `2026-12-02T14:30:00Z`, in milliseconds since 1970.
 PlatformInt64? momentFrom({required String text}) =>
     RustLib.instance.api.crateApiIntegrationsMomentFrom(text: text);
+
+/// What the clocks in a time zone, such as `America/Denver`, show at `at`, in
+/// milliseconds since 1970.
+WallTime? clockIn({required String zone, required PlatformInt64 at}) =>
+    RustLib.instance.api.crateApiIntegrationsClockIn(zone: zone, at: at);
+
+/// When the clocks in a time zone show `clock`, in milliseconds since 1970.
+PlatformInt64? momentIn({required String zone, required WallTime clock}) =>
+    RustLib.instance.api.crateApiIntegrationsMomentIn(zone: zone, clock: clock);
 
 @freezed
 sealed class ActionLook with _$ActionLook {
@@ -132,12 +172,16 @@ class CardAction {
   /// The choices of a menu. Null for a button.
   final ChoiceList? menu;
 
+  /// What `run_action` takes besides.
+  final Map<String, String>? query;
+
   const CardAction({
     required this.id,
     required this.name,
     required this.look,
     required this.off,
     this.menu,
+    this.query,
   });
 
   @override
@@ -146,7 +190,8 @@ class CardAction {
       name.hashCode ^
       look.hashCode ^
       off.hashCode ^
-      menu.hashCode;
+      menu.hashCode ^
+      query.hashCode;
 
   @override
   bool operator ==(Object other) =>
@@ -157,7 +202,8 @@ class CardAction {
           name == other.name &&
           look == other.look &&
           off == other.off &&
-          menu == other.menu;
+          menu == other.menu &&
+          query == other.query;
 }
 
 /// Something to choose.
@@ -303,7 +349,47 @@ sealed class FieldKind with _$FieldKind {
 
     /// The last day it takes, or empty.
     required String last,
+
+    /// The minutes between the times it takes, counted from midnight.
+    required int step,
+
+    /// The time zone its time is in, or empty for the user's own.
+    required String zone,
   }) = FieldKind_Day;
+
+  /// Any number of a few choices that all show.
+  const factory FieldKind.checks({
+    /// The choices.
+    required ChoiceList list,
+  }) = FieldKind_Checks;
+
+  /// The same choices for each of a few things.
+  const factory FieldKind.matrix({
+    /// The things, each with the values chosen at the start.
+    required List<MatrixRow> rows,
+
+    /// The choices.
+    required List<Choice> columns,
+
+    /// A row takes more than one.
+    required bool many,
+  }) = FieldKind_Matrix;
+
+  /// A part of the form that can be closed. Nothing goes in it by itself.
+  const factory FieldKind.section({
+    /// Its fields.
+    required List<FormField> fields,
+
+    /// It starts open.
+    required bool open,
+  }) = FieldKind_Section;
+
+  /// A button that opens another form over this one. `press_button` presses
+  /// it.
+  const factory FieldKind.button() = FieldKind_Button;
+
+  /// Something only other apps can show.
+  const factory FieldKind.unknown() = FieldKind_Unknown;
 }
 
 /// What the user filled in.
@@ -361,12 +447,31 @@ sealed class FilledValue with _$FilledValue {
     /// In milliseconds since 1970, or null for none.
     PlatformInt64? at,
   }) = FilledValue_Time;
+
+  /// What was chosen in each row.
+  const factory FilledValue.rows({
+    /// The values, in the order of the rows.
+    required List<List<String>> rows,
+  }) = FilledValue_Rows;
 }
 
 /// A form an integration asks the user to fill in.
 class Form {
   /// Tells it from the others, also from the next step of the same one.
   final int number;
+
+  /// How many forms are open below it.
+  final int depth;
+
+  /// How many of those over it stay open. The others are closed.
+  final int above;
+
+  /// Why it is there.
+  final FormCame came;
+
+  /// Its integration is asked for it again when one over it closes, so
+  /// until `CoreEvent::FormAnswered` or the new one it waits.
+  final bool returns;
 
   /// Its title.
   final String title;
@@ -380,21 +485,40 @@ class Form {
   /// What to fill in.
   final List<FormField> fields;
 
+  /// The buttons that send it in place of the one, when there are any. What
+  /// the pressed one stands for goes along as `submit_field`.
+  final List<Choice> submitChoices;
+
+  /// See `submit_choices`.
+  final String submitField;
+
   const Form({
     required this.number,
+    required this.depth,
+    required this.above,
+    required this.came,
+    required this.returns,
     required this.title,
     required this.introduction,
     required this.submit,
     required this.fields,
+    required this.submitChoices,
+    required this.submitField,
   });
 
   @override
   int get hashCode =>
       number.hashCode ^
+      depth.hashCode ^
+      above.hashCode ^
+      came.hashCode ^
+      returns.hashCode ^
       title.hashCode ^
       introduction.hashCode ^
       submit.hashCode ^
-      fields.hashCode;
+      fields.hashCode ^
+      submitChoices.hashCode ^
+      submitField.hashCode;
 
   @override
   bool operator ==(Object other) =>
@@ -402,10 +526,28 @@ class Form {
       other is Form &&
           runtimeType == other.runtimeType &&
           number == other.number &&
+          depth == other.depth &&
+          above == other.above &&
+          came == other.came &&
+          returns == other.returns &&
           title == other.title &&
           introduction == other.introduction &&
           submit == other.submit &&
-          fields == other.fields;
+          fields == other.fields &&
+          submitChoices == other.submitChoices &&
+          submitField == other.submitField;
+}
+
+/// Why a form is there.
+enum FormCame {
+  /// It was opened, or it is the next step.
+  opened,
+
+  /// It is the one that was there, after the user changed a field.
+  changed,
+
+  /// It is the one that was there, after the one over it closed.
+  returned,
 }
 
 /// Something to fill in on a form.
@@ -487,6 +629,36 @@ class FormProblem {
           text == other.text;
 }
 
+/// A row of `FieldKind::Matrix`.
+class MatrixRow {
+  /// What it is called for its integration.
+  final String value;
+
+  /// What the user reads.
+  final String label;
+
+  /// The values chosen at the start.
+  final List<String> start;
+
+  const MatrixRow({
+    required this.value,
+    required this.label,
+    required this.start,
+  });
+
+  @override
+  int get hashCode => value.hashCode ^ label.hashCode ^ start.hashCode;
+
+  @override
+  bool operator ==(Object other) =>
+      identical(this, other) ||
+      other is MatrixRow &&
+          runtimeType == other.runtimeType &&
+          value == other.value &&
+          label == other.label &&
+          start == other.start;
+}
+
 /// What is typed in a field.
 enum TextInput {
   /// Words.
@@ -509,4 +681,30 @@ enum TextInput {
 
   /// A web address.
   link,
+}
+
+/// What a clock shows on a day.
+class WallTime {
+  /// The day.
+  final Day day;
+
+  /// 0 to 23.
+  final int hour;
+
+  /// 0 to 59.
+  final int minute;
+
+  const WallTime({required this.day, required this.hour, required this.minute});
+
+  @override
+  int get hashCode => day.hashCode ^ hour.hashCode ^ minute.hashCode;
+
+  @override
+  bool operator ==(Object other) =>
+      identical(this, other) ||
+      other is WallTime &&
+          runtimeType == other.runtimeType &&
+          day == other.day &&
+          hour == other.hour &&
+          minute == other.minute;
 }

@@ -706,6 +706,26 @@ async fn threads_and_drafts() {
     assert!(posts::draft(store.conn(), "c1", "").unwrap().is_none());
 }
 
+/// The app hears of a message the user sent from another tab, to let go of
+/// the draft it was; not of one a webhook or the server posted as them.
+#[tokio::test]
+async fn a_message_sent_elsewhere_is_told() {
+    let mine = |id: &str| post(id, "c1", "", ME, 20);
+    let mut webhook = mine("p3");
+    webhook.props = serde_json::from_str(r#"{"from_webhook": "true"}"#).unwrap();
+    let mut joined = mine("p4");
+    joined.kind = "system_join_channel".into();
+    let (seen, ..) = run(vec![
+        posted(mine("p2"), &[]),
+        posted(webhook, &[]),
+        posted(joined, &[]),
+        posted(post("p5", "c1", "", "u2", 20), &[]),
+    ])
+    .await;
+    let sent = all!(seen, ChangeSet::SentElsewhere(post) => post.id.clone());
+    assert_eq!(sent, ["p2"]);
+}
+
 /// Another client marking direct and group messages read sends one
 /// `thread_read_changed` per conversation with no thread, only its channel
 /// (`MarkAllDirectAndGroupMessagesViewed`). Failing: the threads keep their

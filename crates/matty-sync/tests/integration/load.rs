@@ -123,10 +123,9 @@ async fn opening_a_channel_starts_at_the_first_unread() {
     let has = |id: &str| window.iter().any(|p| p.id == id);
     assert!(has(&posts[69].id), "the post before the first unread");
     assert!(!has(&posts[0].id), "the oldest read post is past the page");
-    assert!(
-        !has(&posts[139].id),
-        "the newest post is past the page after"
-    );
+    // The rest of the unread posts come too, or the channel would end early
+    // and count as read (#2749).
+    assert!(has(&posts[139].id), "the newest post");
     engine.send(Command::CloseChannel {
         channel_id: world.channel.id.clone(),
     });

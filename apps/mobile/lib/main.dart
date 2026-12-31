@@ -47,8 +47,10 @@ class _MattyAppState extends State<MattyApp> with WidgetsBindingObserver {
   final _messenger = GlobalKey<ScaffoldMessengerState>();
   final _navigator = GlobalKey<NavigatorState>();
   late final _transitions = Transitions(_core);
+  final _pages = _Pages();
   late final MattyCore _core;
   late final StreamSubscription<String> _failures;
+  late final StreamSubscription<void> _leaving;
   late final AppLifecycleListener _lifecycle;
   Notifications? _notifications;
   late final Sharing _sharing;
@@ -65,6 +67,8 @@ class _MattyAppState extends State<MattyApp> with WidgetsBindingObserver {
       ..addListener(_followStage)
       ..addListener(_openForm);
     _workspace = _core.workspace;
+    // First, so that it locks before anything takes what it covers for seen.
+    _core.guard.start();
     // The phone closes connections while the app is away.
     _lifecycle = AppLifecycleListener(
       onHide: () {
@@ -82,10 +86,10 @@ class _MattyAppState extends State<MattyApp> with WidgetsBindingObserver {
       },
     );
     if (defaultTargetPlatform case .iOS || .android) {
-      _notifications = Notifications(_core, _navigator)..start();
+      final notifications = _notifications = Notifications(_core, _navigator)..start();
+      _core.guard.arrive = notifications.arrive;
     }
     _sharing = Sharing(_core, _navigator)..start();
-    _core.guard.start();
     unawaited(Unpicked.takeBack(_core));
     WidgetsBinding.instance.addObserver(this);
     // Android names the link that started the app here. The iPhone sends it
@@ -94,12 +98,18 @@ class _MattyAppState extends State<MattyApp> with WidgetsBindingObserver {
     if (link != Navigator.defaultRouteName) {
       WidgetsBinding.instance.addPostFrameCallback((_) => _arrive(link));
     }
+    _leaving = _core.leaving.stream.listen((_) => _closeLocked());
     _failures = _core.failures.stream.listen(
-      (message) => _messenger.currentState!
+      (message) => _speaker
         ..hideCurrentSnackBar()
         ..showSnackBar(SnackBar(content: Text(message))),
     );
   }
+
+  /// Where a failure shows. On a tablet held upright the list has one of its
+  /// own, unless a screen is over all of it.
+  ScaffoldMessengerState get _speaker =>
+      (_pages.isEmpty ? _core.pane?.listAlone : null) ?? _messenger.currentState!;
 
   void _arrive(String link) => unawaited(
     Sharing.opens(link) ? _sharing.look() : followFromOutside(_navigator.currentState!, link),
@@ -134,10 +144,27 @@ class _MattyAppState extends State<MattyApp> with WidgetsBindingObserver {
     if (focus?.context?.findAncestorStateOfType<EditableTextState>() != null) focus!.unfocus();
   }
 
+  /// A lock on the server that is left goes at once, so nothing of it may still
+  /// be on top, not even while it slides away.
+  void _closeLocked() {
+    if (_core.guard.shut == null) return;
+    final navigator = _navigator.currentState!;
+    for (;;) {
+      late Route<void> top;
+      navigator.popUntil((route) {
+        top = route;
+        return true;
+      });
+      if (top.isFirst) return;
+      navigator.removeRoute(top);
+    }
+  }
+
   /// Signing out closes every screen that was open. What a snack bar says or
   /// offers is about the account it came up in, and goes when another opens.
   void _followStage() {
     if (_stage == .open && (_core.stage != .open || _core.terms != null)) {
+      _closeLocked();
       _navigator.currentState!.popUntil((route) => route.isFirst);
     }
     _stage = _core.stage;
@@ -151,8 +178,8 @@ class _MattyAppState extends State<MattyApp> with WidgetsBindingObserver {
 
   /// A form opens over whatever is on screen. The next one shows in its place.
   Future<void> _openForm() async {
-    final form = _core.form;
-    if (form == null || _formOpen) return;
+    final form = _core.forms.firstOrNull;
+    if (form == null || _formOpen || _core.stage != .open) return;
     _formOpen = true;
     await _navigator.currentState!.push(
       MaterialPageRoute<void>(fullscreenDialog: true, builder: (_) => FormScreen(form)),
@@ -172,6 +199,7 @@ class _MattyAppState extends State<MattyApp> with WidgetsBindingObserver {
     _notifications?.dispose();
     _sharing.dispose();
     _core.guard.dispose();
+    _leaving.cancel();
     _failures.cancel();
     super.dispose();
   }
@@ -182,7 +210,7 @@ class _MattyAppState extends State<MattyApp> with WidgetsBindingObserver {
     builder: (context, appearance, _) => MaterialApp(
       navigatorKey: _navigator,
       scaffoldMessengerKey: _messenger,
-      navigatorObservers: [_transitions],
+      navigatorObservers: [_transitions, _pages],
       title: 'Matty',
       debugShowCheckedModeBanner: false,
       theme: mattyTheme(lightColors),
@@ -216,5 +244,27 @@ class _HomeState extends State<_Home> {
       // Another account starts over on Home.
       .open => Shell(key: ValueKey(core.accounts.open)),
     };
+  }
+}
+
+/// Whether a screen is over the first one, also under a dialog.
+class _Pages extends NavigatorObserver {
+  final _over = <Route<dynamic>>{};
+  bool get isEmpty => _over.isEmpty;
+
+  @override
+  void didPush(Route<dynamic> route, Route<dynamic>? previousRoute) {
+    if (route is PageRoute && previousRoute != null) _over.add(route);
+  }
+
+  @override
+  void didPop(Route<dynamic> route, Route<dynamic>? previousRoute) => _over.remove(route);
+
+  @override
+  void didRemove(Route<dynamic> route, Route<dynamic>? previousRoute) => _over.remove(route);
+
+  @override
+  void didReplace({Route<dynamic>? newRoute, Route<dynamic>? oldRoute}) {
+    if (_over.remove(oldRoute) && newRoute is PageRoute) _over.add(newRoute);
   }
 }

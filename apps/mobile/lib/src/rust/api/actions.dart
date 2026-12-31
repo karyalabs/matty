@@ -9,6 +9,7 @@ import 'details.dart';
 import 'groups.dart';
 import 'hooks.dart';
 import 'integrations.dart';
+import 'layout.dart';
 
 import 'package:flutter_rust_bridge/flutter_rust_bridge_for_generated.dart';
 
@@ -293,8 +294,9 @@ bool convertGroup({
   name: name,
 );
 
-/// Takes a message, or its thread, to another channel.
-Future<void> moveMessage({
+/// Takes a message, or its thread, to another channel. False when an earlier
+/// move to somewhere else is still on its way.
+bool moveMessage({
   required String postId,
   required String channelId,
   required Moves what,
@@ -322,6 +324,11 @@ Future<void> loadPinned({required String channelId}) =>
 /// What is wrong with a bookmark as written. `link` is null for a file.
 BookmarkProblem? bookmarkProblem({required String name, String? link}) =>
     RustLib.instance.api.crateApiActionsBookmarkProblem(name: name, link: link);
+
+/// A bookmark's name and link as the server gets them. An empty name becomes
+/// the link's site, as the web app does it. `link` is null for a file.
+(String, String?) bookmarkAsSaved({required String name, String? link}) =>
+    RustLib.instance.api.crateApiActionsBookmarkAsSaved(name: name, link: link);
 
 /// Adds a link to a channel's bookmarks, or changes the bookmark
 /// `bookmark_id`. `link` is empty for a file's, and `emoji` is a name. False

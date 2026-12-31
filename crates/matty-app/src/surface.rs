@@ -43,6 +43,7 @@ use crate::sidebar::ChannelRow;
 use crate::slash::{Change, Line, Local, Place, Request};
 use crate::style::{self, TypeStyleExt as _, ghost_sm, glyph, id, metrics, outline, outline_sm};
 use crate::t;
+use crate::ui::theme::locale::DirectionalStyled as _;
 use crate::ui::{
     attachment::Attachment,
     button::{Button, ButtonSize, ButtonVariant},
@@ -532,6 +533,17 @@ impl Surface {
             // Hiding someone, or showing one of their posts, changes rows'
             // heights (#1490).
             cx.observe_global::<crate::hidden_users::HiddenUsers>(H::remeasure),
+            {
+                let (this, own) = (cx.entity().downgrade(), window.window_handle());
+                cx.intercept_keystrokes(move |event, window, cx| {
+                    if window.window_handle() == own {
+                        this.update(cx, |this, cx| {
+                            this.leave_picker_for(&event.keystroke, window, cx)
+                        })
+                        .ok();
+                    }
+                })
+            },
             // Undo after a just-edited message's Edited marker comes and goes.
             cx.observe_global::<crate::edit_undo::EditUndo>(H::remeasure),
             cx.subscribe(
@@ -1867,6 +1879,34 @@ pub(crate) trait PostHost:
         }
     }
 
+    /// One of Matty's own shortcuts, such as Ctrl+K, over the open picker:
+    /// the picker closes first, as Escape would close it, so what the
+    /// shortcut opens has the keys, and gives them back to the message box.
+    /// The picker would otherwise take the focus again with the next frame.
+    fn leave_picker_for(
+        &mut self,
+        keystroke: &gpui_kit::Keystroke,
+        window: &mut Window,
+        cx: &mut Context<Self>,
+    ) {
+        if !self.picker_open || !keystroke.modifiers.modified() || keystroke.key == "tab" {
+            return;
+        }
+        let keymap = cx.key_bindings();
+        let keymap = keymap.borrow();
+        let (bindings, _) =
+            keymap.bindings_for_input(std::slice::from_ref(keystroke), &window.context_stack());
+        let own = bindings.first().is_some_and(|binding| {
+            let action = binding.action();
+            // Its own key closes it.
+            action.name().starts_with("matty::") && !action.partial_eq(&actions::ToggleEmojiPicker)
+        });
+        drop(keymap);
+        if own {
+            self.close_picker(window, cx);
+        }
+    }
+
     /// The reaction picker at the button that opened it, over everything
     /// else.
     fn post_picker(&self, window: &mut Window, cx: &mut Context<Self>) -> Option<AnyElement> {
@@ -1977,13 +2017,15 @@ pub(crate) trait PostHost:
                 _ => {}
             },
         );
+        let mut added = UploadTray::new(Self::EDIT_UPLOADS);
+        added.set_max_file_size(self.tray.max_file_size());
         self.editing = Some(Editing {
             post: id.clone(),
             body,
             heading: format_bar::heading_menu(&composer, cx),
             composer,
             removed: Vec::new(),
-            added: UploadTray::new(Self::EDIT_UPLOADS),
+            added,
             _subscription: subscription,
         });
         self.remeasure(cx);
@@ -2122,14 +2164,46 @@ pub(crate) trait PostHost:
     /// Adds pasted files to the post being edited, where its paperclip
     /// could; whether it did.
     fn paste_in_edit(&mut self, files: Vec<UploadSource>, cx: &mut Context<Self>) -> bool {
-        let takes = self.editing.as_ref().is_some_and(|editing| {
-            self.shown_post(&editing.post)
-                .is_some_and(|post| post.status == PostStatus::Sent)
-        }) && !crate::priority::Features::read(cx).no_attachments;
+        let takes = self.edit_takes_files(cx);
         if takes {
             self.add_edit_sources(files, cx);
         }
         takes
+    }
+
+    /// Whether files can be added to the post being edited: not to one that
+    /// was never sent, nor where the server has attachments off.
+    fn edit_takes_files(&self, cx: &App) -> bool {
+        self.editing.as_ref().is_some_and(|editing| {
+            self.shown_post(&editing.post)
+                .is_some_and(|post| post.status == PostStatus::Sent)
+        }) && !crate::priority::Features::read(cx).no_attachments
+    }
+
+    /// Whether the open edit box has the caret.
+    #[cfg(any(target_family = "wasm", test))]
+    fn edit_focused(&self, window: &Window, cx: &Context<Self>) -> bool {
+        self.editing.as_ref().is_some_and(|editing| {
+            let focus = editing.composer.read(cx).focus_handle(cx);
+            focus.contains_focused(window, cx)
+        })
+    }
+
+    /// Takes files pasted in the browser: into the message being
+    /// edited when the caret is in it and it takes files, as a paste on the
+    /// desktop, else into the composer.
+    #[cfg(any(target_family = "wasm", test))]
+    fn take_pasted_files(
+        &mut self,
+        files: Vec<UploadSource>,
+        window: &Window,
+        cx: &mut Context<Self>,
+    ) {
+        if self.edit_focused(window, cx) && self.edit_takes_files(cx) {
+            self.add_edit_sources(files, cx);
+        } else {
+            self.add_sources(files, cx);
+        }
     }
 
     fn add_edit_sources(&mut self, sources: Vec<UploadSource>, cx: &mut Context<Self>) {
@@ -2141,6 +2215,10 @@ pub(crate) trait PostHost:
         }
         for upload in editing.added.add(sources) {
             cx.emit(PostEvent::upload(upload).into());
+        }
+        // The box has no place for why a file was left out.
+        if let Some(notice) = editing.added.notice().cloned() {
+            cx.emit(PostEvent::Notice(notice).into());
         }
         self.remeasure(cx);
     }
@@ -2396,10 +2474,18 @@ pub(crate) trait PostHost:
         self.draft.files_match(key, &self.tray, expected)
     }
 
-    /// Whether the composer holds a draft for `key` right now.
-    fn shows_draft(&self, key: &DraftKey, cx: &App) -> bool {
+    /// Whether the composer holds a draft for `key` right now whose text and
+    /// files `test` is true of.
+    fn holds_draft(
+        &self,
+        key: &DraftKey,
+        test: &dyn Fn(&str, &[Upload]) -> bool,
+        cx: &App,
+    ) -> bool {
+        let text = self.composer.read(cx).value(cx);
         self.draft.key() == Some(key)
-            && (!self.composer.read(cx).value(cx).trim().is_empty() || !self.tray.is_empty())
+            && (!text.trim().is_empty() || !self.tray.is_empty())
+            && test(&text, self.tray.uploads())
     }
 
     /// Takes a draft that changed elsewhere (another device, Drafts).
@@ -2411,6 +2497,13 @@ pub(crate) trait PostHost:
         {
             let text = self.composer.read(cx).value(cx);
             self.count_draft(&text, cx);
+            cx.notify();
+        }
+    }
+
+    /// Gives a stored draft's file in the tray its name, size and picture.
+    fn fill_draft_file(&mut self, file: &Upload, cx: &mut Context<Self>) {
+        if self.tray.fill(file) {
             cx.notify();
         }
     }
@@ -3626,6 +3719,7 @@ pub(crate) trait PostHost:
         let count = self.picking.as_ref()?.len();
         let theme = UiTheme::read(cx).clone();
         let bar = h_flex()
+            .mirror_row(theme.direction)
             .id(id!("{}.picking", Self::VIEW))
             .gap_2()
             .px_3()

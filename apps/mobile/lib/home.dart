@@ -611,7 +611,7 @@ class _MessagesTabState extends State<MessagesTab> {
             },
           ),
           Expanded(
-            child: core.messages.isEmpty && !core.loaded && !core.needsMfa
+            child: core.messages.isEmpty && core.loading
                 ? const Center(child: CircularProgressIndicator.adaptive())
                 : rows.isEmpty && others.isEmpty
                 ? _filter.isEmpty

@@ -2,12 +2,14 @@
 //! Markdown is parsed, and emoji are characters.
 
 use serde::{Deserialize, Serialize};
+use std::collections::HashMap;
 
 use super::commands::CommandRow;
 use super::details::{Detail, OwnDetail};
 use super::groups::GroupRow;
 use super::hooks::{IntegrationList, IntegrationMade};
 use super::integrations::{CardAction, Choice, Form, FormProblem};
+use super::layout::Part;
 use super::sections::SectionSort;
 use super::suggestions::Suggestion;
 use super::teams::{JoinableTeam, TeamAbout};
@@ -60,6 +62,9 @@ pub enum CoreEvent {
         channel_id: String,
         /// What there is to know.
         about: ChannelAbout,
+        /// The channel itself where Home does not list it, as it is in another
+        /// team.
+        elsewhere: Option<ChannelRow>,
     },
     /// A channel's pinned messages, newest first.
     Pinned {
@@ -198,6 +203,8 @@ pub enum CoreEvent {
         post_id: String,
         /// The button or the menu.
         action_id: String,
+        /// Where the integration sends the user now, for `follow_link`.
+        goes_to: Option<String>,
     },
     /// An integration has a form to fill in, or changed the one on screen. It
     /// goes in place of the one before it.
@@ -317,8 +324,11 @@ pub enum CoreEvent {
         /// There are mentions older than this moment, in milliseconds since
         /// 1970. `load_older_mentions` adds some.
         mentions_from: Option<i64>,
-        /// They could not be loaded.
+        /// They could not be loaded, or without `mentions_known` none could.
         mentions_failed: bool,
+        /// The server has said which mentions there are in this team, even if
+        /// none.
+        mentions_known: bool,
         /// Between mentions and threads together, nothing is missing until
         /// this moment.
         all_from: Option<i64>,
@@ -492,6 +502,8 @@ pub enum CoreEvent {
     },
     /// A message `move_message` took to another channel is there.
     Moved,
+    /// The message `flag_message` reported went to the reviewers.
+    Reported,
     /// The link `make_public_link` asked for.
     PublicLink {
         /// The file's id.
@@ -1670,6 +1682,9 @@ pub struct PostRow {
     pub files: Vec<FileRow>,
     /// What an integration attached.
     pub cards: Vec<Card>,
+    /// What an integration laid out under the text. There are no cards and no
+    /// preview then, as in Mattermost's own apps.
+    pub parts: Vec<Part>,
     /// The meeting its first such link joins.
     pub meeting: Option<Meeting>,
     /// What its first link leads to.
@@ -1855,6 +1870,18 @@ pub struct Span {
     /// A custom emoji's name. `CoreEvent::CustomEmoji` has the picture;
     /// `text` is what to show without it.
     pub custom_emoji: Option<String>,
+    /// It is all of a button's name, for `run_action`. Outside a message it is
+    /// only text.
+    pub button: Option<WordButton>,
+}
+
+/// A button an integration put in a message's text.
+#[derive(Clone, Debug, PartialEq)]
+pub struct WordButton {
+    /// Its action.
+    pub id: String,
+    /// What goes to the integration with a press.
+    pub query: HashMap<String, String>,
 }
 
 /// One emoji under a message and how many people used it.
