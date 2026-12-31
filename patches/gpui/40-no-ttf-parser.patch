@@ -1,0 +1,67 @@
+diff --git a/crates/gpui/Cargo.toml b/crates/gpui/Cargo.toml
+index cef52a703c22cf80482d3e1cf5b20f228be73ebe..a24c7ea1e57e36d1802609c4d1d687d98d776785 100644
+--- a/crates/gpui/Cargo.toml
++++ b/crates/gpui/Cargo.toml
+@@ -92,7 +92,7 @@ refineable.workspace = true
+ gpui_scheduler.workspace = true
+ resvg.workspace = true
+ usvg.workspace = true
+-ttf-parser = "0.25"
++skrifa = "0.44"
+ schemars = { workspace = true, features = ["derive"] }
+ seahash = "4.1"
+ serde = { workspace = true, features = ["derive"] }
+diff --git a/crates/gpui/src/svg_renderer.rs b/crates/gpui/src/svg_renderer.rs
+index 7d81445cdde5a7151a5157932abfd1086ab3d6c9..9f0ad7877f29070b78000286296b4441e33dbff1 100644
+--- a/crates/gpui/src/svg_renderer.rs
++++ b/crates/gpui/src/svg_renderer.rs
+@@ -43,11 +43,11 @@ fn is_emoji_presentation(c: char) -> bool {
+ }
+ 
+ fn font_has_char(db: &usvg::fontdb::Database, id: usvg::fontdb::ID, ch: char) -> bool {
++    use skrifa::MetadataProvider as _;
++
+     db.with_face_data(id, |font_data, face_index| {
+-        ttf_parser::Face::parse(font_data, face_index)
+-            .ok()
+-            .and_then(|face| face.glyph_index(ch))
+-            .is_some()
++        skrifa::FontRef::from_index(font_data, face_index)
++            .is_ok_and(|font| font.charmap().map(ch).is_some())
+     })
+     .unwrap_or(false)
+ }
+diff --git a/crates/gpui_renderer_wgpu/Cargo.toml b/crates/gpui_renderer_wgpu/Cargo.toml
+index c7f04aef03802d26b4399a392e1c6a25f039c4cd..d30a7381f7043028012e7946c39546bbfd500a36 100644
+--- a/crates/gpui_renderer_wgpu/Cargo.toml
++++ b/crates/gpui_renderer_wgpu/Cargo.toml
+@@ -34,7 +34,6 @@ profiling.workspace = true
+ raw-window-handle.workspace = true
+ smallvec.workspace = true
+ swash.workspace = true
+-ttf-parser = "0.25"
+ unicode-bidi.workspace = true
+ unicode-segmentation.workspace = true
+ gpui_util.workspace = true
+diff --git a/crates/gpui_renderer_wgpu/src/cosmic_text_system.rs b/crates/gpui_renderer_wgpu/src/cosmic_text_system.rs
+index 20a5982a5ee20358081cc189d7f2fbc63d9c5069..f230a428d01afd48b19ce2bc6f99b45dd731259b 100644
+--- a/crates/gpui_renderer_wgpu/src/cosmic_text_system.rs
++++ b/crates/gpui_renderer_wgpu/src/cosmic_text_system.rs
+@@ -1324,12 +1324,11 @@ enum FamilyUse {
+ 
+ fn has_color_glyphs(db: &cosmic_text::fontdb::Database, id: cosmic_text::fontdb::ID) -> bool {
+     db.with_face_data(id, |data, face_index| {
+-        ttf_parser::Face::parse(data, face_index)
+-            .map(|face| {
+-                let tables = face.tables();
+-                tables.colr.is_some() || tables.cbdt.is_some() || tables.sbix.is_some()
+-            })
+-            .unwrap_or(false)
++        swash::FontRef::from_index(data, face_index as usize).is_some_and(|font| {
++            [b"COLR", b"CBDT", b"sbix"]
++                .into_iter()
++                .any(|tag| font.table(swash::tag_from_bytes(tag)).is_some())
++        })
+     })
+     .unwrap_or(false)
+ }

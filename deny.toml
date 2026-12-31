@@ -3,7 +3,7 @@
 [advisories]
 yanked = "deny"
 # Unmaintained notices only fail for Matty's direct dependencies; GPUI's
-# transitive ones (zbus, rustybuzz, paste, ...) are upstream's to replace.
+# transitive ones (zbus 5's, bincode, paste) are upstream's to replace.
 unmaintained = "workspace"
 
 [licenses]
@@ -34,6 +34,21 @@ ignore = true
 multiple-versions = "allow"
 wildcards = "deny"
 allow-wildcard-paths = true
+# Crates that nobody maintains any more but have no known flaw
+# (scripts/ci/security-notices.py says why each can stay). Nothing new may use
+# them: "wrappers" are the only crates that do.
+deny = [
+    { crate = "ttf-parser", reason = "unmaintained: use skrifa or swash" },
+    { crate = "bincode", wrappers = ["syntect"], reason = "unmaintained: syntect reads only built-in grammars with it" },
+    { crate = "zbus:<6", wrappers = [
+        "accesskit_unix",
+        "atspi-common",
+        "atspi-proxies",
+        # Only in keyring 4 for Linux, where Matty does not use keyring.
+        "secret-service",
+        "zbus-secret-service-keyring-store",
+    ], reason = "zvariant and zbus_names are unmaintained: use zbus 6" },
+]
 
 [sources]
 unknown-registry = "deny"
