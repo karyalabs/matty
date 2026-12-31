@@ -2820,7 +2820,7 @@ impl Engine {
                         Page::Older => window.first(),
                         _ => window.last(),
                     };
-                    if post.is_none() && !older {
+                    if post.is_none() && (!older || history.anchor.is_some()) {
                         return;
                     }
                     post.map(|post| post.id.clone())
