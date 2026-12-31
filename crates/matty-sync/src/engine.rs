@@ -988,6 +988,9 @@ pub(crate) struct Engine {
     /// could otherwise reach the server in either order; each waits for the one
     /// before it instead.
     writing: HashMap<String, async_channel::Receiver<()>>,
+    /// The threads the user last marked unread. One read before that, whose
+    /// write fails after, is not kept for the next load.
+    unread_again: HashSet<String>,
     /// Uploads still sending, by the caller's id; aborting one cancels it.
     uploads: HashMap<String, Uploading>,
     /// Where images are kept between runs; without it they are fetched
@@ -1080,6 +1083,7 @@ impl Engine {
             deleting: BTreeSet::new(),
             cancelling: BTreeSet::new(),
             writing: HashMap::new(),
+            unread_again: HashSet::new(),
             uploads: HashMap::new(),
             media: None,
             touched_media: Vec::new(),
@@ -1588,6 +1592,7 @@ impl Engine {
                     let seen = posts::thread_last_reply_at(&tx, &root_id)?.unwrap_or(0);
                     let at = posts::now_ms().max(seen);
                     posts::mark_thread_read(&tx, &root_id, at, 0, 0)?;
+                    self.unread_again.remove(&root_id);
                     dirty.thread_lists.insert(team_id.clone());
                     writes.push(Write::ReadThread {
                         team_id,
@@ -1605,6 +1610,7 @@ impl Engine {
                     {
                         posts::mark_thread_read(&tx, &root_id, at, 1, 0)?;
                         unsent::forget(&tx, Read::Thread, &root_id)?;
+                        self.unread_again.insert(root_id.clone());
                         dirty.thread_lists.insert(team_id.clone());
                         writes.push(Write::ReadThread {
                             team_id,
@@ -1615,9 +1621,13 @@ impl Engine {
                     }
                 }
                 Command::ReadAllThreads { team_id } => {
+                    let seen = posts::unread_team_threads(&tx, &team_id)?;
+                    for (thread_id, _) in &seen {
+                        self.unread_again.remove(thread_id);
+                    }
                     posts::mark_team_threads_read(&tx, &team_id, posts::now_ms())?;
                     dirty.thread_lists.insert(team_id.clone());
-                    writes.push(Write::ReadAllThreads { team_id });
+                    writes.push(Write::ReadAllThreads { team_id, seen });
                 }
                 Command::FollowThread {
                     team_id,
@@ -1856,6 +1866,7 @@ impl Engine {
                     {
                         posts::mark_thread_read(&tx, &root_id, at, unread, 0)?;
                         unsent::forget(&tx, Read::Thread, &root_id)?;
+                        self.unread_again.insert(root_id.clone());
                         dirty.thread_lists.insert(team_id.clone());
                         writes.push(Write::ReadThread {
                             team_id,
@@ -5037,7 +5048,12 @@ impl Engine {
                 sidebar::set_read_state(conn, &unread.channel_id, &unread.user_id, &unread)?;
                 events::touch_channel(conn, &unread.channel_id, dirty)?;
             }
-            Loaded::ReadUnsent(reads) => keep_reads(self.store.conn(), reads)?,
+            Loaded::ReadUnsent(mut reads) => {
+                reads.retain(|(what, id, _)| {
+                    *what != Read::Thread || !self.unread_again.contains(id)
+                });
+                keep_reads(self.store.conn(), reads)?;
+            }
             Loaded::ReactFailed {
                 reaction,
                 added,

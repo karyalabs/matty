@@ -116,6 +116,9 @@ pub(crate) enum Write {
     /// Marks every followed thread in a team read.
     ReadAllThreads {
         team_id: String,
+        /// Those unread until now, and up to where each was read, to keep when
+        /// the server is not reached.
+        seen: Vec<(String, i64)>,
     },
     /// A new custom sidebar category (#208).
     CreateCategory {
@@ -263,6 +266,10 @@ impl Write {
                 seen: Some(seen),
                 ..
             } => vec![(Read::Thread, thread_id.clone(), *seen)],
+            Self::ReadAllThreads { seen, .. } => seen
+                .iter()
+                .map(|(thread_id, seen)| (Read::Thread, thread_id.clone(), *seen))
+                .collect(),
             _ => Vec::new(),
         }
     }
@@ -288,7 +295,7 @@ impl Write {
             | Self::Browse { team_id }
             | Self::People { team_id, .. }
             | Self::Search { team_id, .. }
-            | Self::ReadAllThreads { team_id } => team_id.clone(),
+            | Self::ReadAllThreads { team_id, .. } => team_id.clone(),
             Self::CreateCategory { category, .. } | Self::UpdateCategory { category, .. } => {
                 category.display_name.clone()
             }
@@ -378,7 +385,7 @@ pub(crate) async fn run(
                     total: None,
                 })
             }
-            Write::ReadAllThreads { team_id } => {
+            Write::ReadAllThreads { team_id, .. } => {
                 client.mark_all_threads_read(&user_id, &team_id).await?;
                 None
             }
