@@ -7,7 +7,7 @@ Three workflows, one required check, no merge queue and no CI labels.
 | `check.yml` | every pull request | Linux fmt, clippy and the plain-Rust checks; macOS clippy, the app icon and the workspace tests; cargo-deny; a release-train PR's plan | yes: `check` is the required check |
 | `after-merge.yml` | every push to master that touches more than `site/`, `docs/` and Markdown | `check` again on the merged commit, now with the Linux workspace tests; the web build; the live tests against Mattermost 12.0 | no: a failure opens or comments on "Master is failing" |
 | `nightly.yml` | 02:23 UTC and by hand | Linux and macOS workspace tests, the macOS release build and dev bundle, the universal bundle, the Linux packages, Windows (clippy, tests, installer and its smoke test), live tests on every supported Mattermost, cargo-deny, and `check` as a fork's pull request runs it | no: a failure opens or comments on "Nightly is failing" |
-| `security.yml` | 04:41 UTC and by hand | known security flaws in everything Matty, gpuicn and gpui-icons depend on, also Go, Dart and npm packages | no: it keeps the issue "Known security flaws in dependencies" and comments there when a flaw is new or its fix came out |
+| `security.yml` | 04:41 UTC and by hand | known security flaws in everything Matty, gpuicn and gpui-icons depend on, also Go, Dart and npm packages, the Android app's libraries and GitHub actions ([below](#known-security-flaws)) | no: it keeps the issue "Known security flaws in dependencies" and comments there when a flaw is new or its fix came out |
 
 `mobile.yml` runs beside them on GitHub's machines when a pull request
 touches the phone app or its bridge ([mobile.md](mobile.md)), and
@@ -66,6 +66,25 @@ the nightly `fork-check` job runs `check.yml` on GitHub's machines to save it.
 cargo-deny, the live Mattermost tests and the nightly Windows jobs always run
 on GitHub's machines. Release dry runs build Windows on the organization
 Windows runner when `MATTY_WINDOWS_RUNNER` is set.
+
+## Known security flaws
+
+`security.yml` looks up every lockfile of matty, gpuicn and gpui-icons, and
+every action that a workflow in them or in `karyalabs/.github` uses. A tag such
+as `@v4` is looked up as the release it points to that day. It does not cover:
+
+- **The iPhone app's own libraries.** There are none: every plugin is Dart and
+  Swift from `pubspec.lock`, and none brings a pod or Swift package of
+  its own. Look again when a new plugin does.
+- **What builds the Android app.** `gradle.lockfile` has what goes into the app.
+  Google's and Flutter's build tools (Gradle plugins) bring old libraries with
+  known flaws, such as netty and commons-compress. They run only on the machine
+  that builds, and we do not choose their versions; they change with the Android
+  Gradle plugin in `apps/mobile/android/settings.gradle.kts`.
+- **Nix packages.** The database has no list of flaws for nixpkgs, and guessing
+  from another Linux's list says nothing about what nixpkgs already patched.
+  Every release takes the newest nixpkgs instead ([nix.md](nix.md)).
+- **What a workflow installs by hand**, such as with `pip install` or `npx`.
 
 ## Why it is shaped like this
 
