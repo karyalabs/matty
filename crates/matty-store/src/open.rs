@@ -37,6 +37,34 @@ impl Store {
         Ok(store)
     }
 
+    /// [`Store::open`], but a file that is not a database any more (see
+    /// [`StoreError::is_damaged`](crate::StoreError::is_damaged)) is moved to
+    /// [`damaged_copy`] and a new one begun in its place, so that one bad
+    /// file does not leave the account without a cache at every start. The
+    /// messages waiting to be sent and the drafts come along when they can
+    /// still be read. Any other failure, such as a database another process
+    /// holds, is returned and the file stays where it is.
+    pub fn open_or_rebuild(path: &Path) -> Result<(Self, Option<Rebuilt>)> {
+        let damage = match Self::open(path) {
+            Ok(store) => return Ok((store, None)),
+            Err(error) if error.is_damaged() => error,
+            Err(error) => return Err(error),
+        };
+        let kept_as = damaged_copy(path);
+        if move_aside(path, &kept_as).is_err() {
+            return Err(damage);
+        }
+        let store = Self::open(path)?;
+        let (sends, drafts) = salvage(&store.conn, &kept_as).unwrap_or((0, 0));
+        let rebuilt = Rebuilt {
+            why: damage.to_string(),
+            kept_as,
+            sends,
+            drafts,
+        };
+        Ok((store, Some(rebuilt)))
+    }
+
     /// A private database in memory, for tests.
     pub fn open_in_memory() -> Result<Self> {
         Self::setup(Connection::open_in_memory()?, LATEST_VERSION)
@@ -148,6 +176,113 @@ impl Store {
     }
 }
 
+/// What [`Store::open_or_rebuild`] did about a damaged file.
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub struct Rebuilt {
+    /// Why the file would not open.
+    pub why: String,
+    /// Where the damaged file is now.
+    pub kept_as: PathBuf,
+    /// Messages waiting to be sent that were carried into the new database.
+    pub sends: usize,
+    /// Drafts carried into the new database.
+    pub drafts: usize,
+}
+
+/// Where [`Store::open_or_rebuild`] keeps the damaged file it found at
+/// `database`: beside it, one at a time, until sign out.
+pub fn damaged_copy(database: &Path) -> PathBuf {
+    with_suffix(database, ".damaged")
+}
+
+fn with_suffix(path: &Path, suffix: &str) -> PathBuf {
+    let mut path = path.as_os_str().to_owned();
+    path.push(suffix);
+    PathBuf::from(path)
+}
+
+/// Moves the database at `path` to `aside`, with its `-wal` file: SQLite
+/// would read one left behind into the new database. An older `aside` goes.
+fn move_aside(path: &Path, aside: &Path) -> std::io::Result<()> {
+    let gone = |result: std::io::Result<()>| match result {
+        Err(error) if error.kind() != std::io::ErrorKind::NotFound => Err(error),
+        _ => Ok(()),
+    };
+    for suffix in ["-wal", "-shm", "-journal"] {
+        gone(std::fs::remove_file(with_suffix(aside, suffix)))?;
+    }
+    std::fs::rename(path, aside)?;
+    let moved = gone(std::fs::rename(
+        with_suffix(path, "-wal"),
+        with_suffix(aside, "-wal"),
+    ))
+    .or_else(|_| gone(std::fs::remove_file(with_suffix(path, "-wal"))));
+    // The index of the `-wal` file; SQLite writes it again.
+    let moved = moved.and(gone(std::fs::remove_file(with_suffix(path, "-shm"))));
+    if moved.is_err() {
+        // Not with a stranger's `-wal`: as it was, then.
+        let _ = std::fs::rename(aside, path);
+    }
+    moved
+}
+
+/// Copies what only this computer has, the messages waiting to be sent and
+/// the drafts, from the damaged database at `aside` into `conn`; returns how
+/// many of each. Whole or not at all, and only from a file of this schema.
+fn salvage(conn: &Connection, aside: &Path) -> Result<(usize, usize)> {
+    conn.execute(
+        "ATTACH DATABASE ?1 AS damaged",
+        [aside.to_string_lossy().as_ref()],
+    )?;
+    let copied = (|| -> Result<(usize, usize)> {
+        let version: i64 =
+            conn.query_row("SELECT version FROM damaged.schema_version", [], |row| {
+                row.get(0)
+            })?;
+        if version != LATEST_VERSION {
+            return Ok((0, 0));
+        }
+        let tx = conn.unchecked_transaction()?;
+        let sends = copy_rows(&tx, "outbox", "1 ORDER BY seq")?;
+        // Each one's row in the channel.
+        copy_rows(
+            &tx,
+            "posts",
+            "id IN (SELECT pending_post_id FROM damaged.outbox)",
+        )?;
+        let drafts = copy_rows(&tx, "drafts", "1")?;
+        tx.commit()?;
+        Ok((sends, drafts))
+    })();
+    let detached = conn.execute("DETACH DATABASE damaged", []);
+    let copied = copied?;
+    detached?;
+    Ok(copied)
+}
+
+/// Copies the rows of `damaged.<table>` that match `filter` into `table`,
+/// column by column; none when the two do not have the same columns.
+fn copy_rows(conn: &Connection, table: &str, filter: &str) -> Result<usize> {
+    let columns = |schema: &str| -> Result<Vec<String>> {
+        Ok(conn
+            .prepare("SELECT name FROM pragma_table_info(?1, ?2)")?
+            .query_map([table, schema], |row| row.get(0))?
+            .collect::<rusqlite::Result<_>>()?)
+    };
+    let names = columns("main")?;
+    if names.is_empty() || names != columns("damaged")? {
+        return Ok(0);
+    }
+    let names = names.join(", ");
+    Ok(conn.execute(
+        &format!(
+            "INSERT OR IGNORE INTO main.{table} ({names})
+             SELECT {names} FROM damaged.{table} WHERE {filter}"
+        ),
+        [],
+    )?)
+}
+
 /// Runs `step` until it stops reporting SQLITE_BUSY, for at most
 /// [`BUSY_TIMEOUT`]. Switching to WAL needs an exclusive lock and SQLite
 /// answers it with BUSY at once, without calling the busy handler, when
@@ -199,7 +334,8 @@ pub fn account_key(server: &url::Url, user_id: &str) -> String {
 }
 
 /// Deletes an account's cache after sign out (#160): the database with its
-/// `-wal` and `-shm` files, and the media folder. Files already gone are
+/// `-wal` and `-shm` files, a damaged one kept by
+/// [`Store::open_or_rebuild`], and the media folder. Files already gone are
 /// fine; the first other failure is returned after trying the rest.
 pub fn forget(database: &Path, media: Option<&Path>) -> std::io::Result<()> {
     let mut first = None;
@@ -210,10 +346,10 @@ pub fn forget(database: &Path, media: Option<&Path>) -> std::io::Result<()> {
             first.get_or_insert(error);
         }
     };
-    for suffix in ["", "-wal", "-shm", "-journal"] {
-        let mut path = database.as_os_str().to_owned();
-        path.push(suffix);
-        note(std::fs::remove_file(PathBuf::from(path)));
+    for database in [database, &damaged_copy(database)] {
+        for suffix in ["", "-wal", "-shm", "-journal"] {
+            note(std::fs::remove_file(with_suffix(database, suffix)));
+        }
     }
     if let Some(media) = media {
         note(std::fs::remove_dir_all(media));

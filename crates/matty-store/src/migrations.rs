@@ -48,6 +48,26 @@ pub fn schema_version(conn: &Connection) -> Result<i64> {
     Ok(version.unwrap_or(0))
 }
 
+/// Fails with [`StoreError::MissingTable`] when a table of [`SCHEMA`] is not
+/// in `conn`: the file says it is at the newest version, and every query on
+/// that table would fail from here on.
+fn has_every_table(conn: &Connection) -> Result<()> {
+    let found: std::collections::HashSet<String> = conn
+        .prepare("SELECT name FROM sqlite_master WHERE type = 'table'")?
+        .query_map([], |row| row.get(0))?
+        .collect::<rusqlite::Result<_>>()?;
+    let wanted = SCHEMA
+        .lines()
+        .filter_map(|line| line.strip_prefix("CREATE TABLE "))
+        .filter_map(|rest| rest.split([' ', '(']).next());
+    for table in wanted {
+        if !found.contains(table) {
+            return Err(StoreError::MissingTable(table.to_owned()));
+        }
+    }
+    Ok(())
+}
+
 /// Brings `conn` up to `target`. All pending migrations run in one write
 /// transaction, taken before the version is read, so two connections opening
 /// the same new file cannot both apply them.
@@ -64,6 +84,9 @@ pub(crate) fn migrate_to(conn: &mut Connection, target: i64) -> Result<()> {
         });
     }
     if current >= target {
+        if current == LATEST_VERSION {
+            has_every_table(&tx)?;
+        }
         return Ok(());
     }
     if current == 0 && target == LATEST_VERSION {

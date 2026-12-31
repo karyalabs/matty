@@ -69,13 +69,16 @@ pub fn evict_to(
         to_remove.push(key);
     }
     evicted.media = to_remove.len();
-    media.remove_batch(conn, &to_remove)?;
+    // A file that would not delete is reported at the end: the history is
+    // still trimmed, or one such file would let the database grow for good.
+    let stuck = media.remove_batch(conn, &to_remove);
 
     if used > cap_bytes {
         evicted.posts = trim_history(conn, keep, posts_per_channel, || {
             Ok(usage(conn, media)? <= cap_bytes)
         })?;
     }
+    stuck?;
     evicted.bytes_after = usage(conn, media)?;
     Ok(evicted)
 }

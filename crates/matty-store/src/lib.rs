@@ -15,7 +15,9 @@ pub mod sidebar;
 mod sidebar_cache;
 
 pub use migrations::{LATEST_VERSION, schema_version};
-pub use open::{BUSY_TIMEOUT, Store, account_key, forget, is_account_key, path_for_key};
+pub use open::{
+    BUSY_TIMEOUT, Rebuilt, Store, account_key, damaged_copy, forget, is_account_key, path_for_key,
+};
 
 /// Why the store could not be opened or used.
 #[derive(Debug, thiserror::Error)]
@@ -34,6 +36,9 @@ pub enum StoreError {
         /// The newest version this build knows.
         supported: i64,
     },
+    /// The file says it has the newest schema, but a table of it is gone.
+    #[error("the database has no table `{0}`")]
+    MissingTable(String),
 }
 
 impl StoreError {
@@ -41,6 +46,22 @@ impl StoreError {
     pub fn is_locked(&self) -> bool {
         matches!(self, Self::Sqlite(rusqlite::Error::SqliteFailure(error, _))
             if matches!(error.code, rusqlite::ErrorCode::DatabaseBusy | rusqlite::ErrorCode::DatabaseLocked))
+    }
+}
+
+impl StoreError {
+    /// Whether the file itself is broken and will be at every start: not a
+    /// database, cut short, or without a table. Never so for a database that
+    /// is only locked, unwritable, on a full disk or from a newer Matty.
+    pub fn is_damaged(&self) -> bool {
+        match self {
+            Self::Sqlite(rusqlite::Error::SqliteFailure(error, _)) => matches!(
+                error.code,
+                rusqlite::ErrorCode::NotADatabase | rusqlite::ErrorCode::DatabaseCorrupt
+            ),
+            Self::MissingTable(_) => true,
+            Self::Sqlite(_) | Self::Io(_) | Self::TooNew { .. } => false,
+        }
     }
 }
 

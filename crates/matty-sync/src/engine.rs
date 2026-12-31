@@ -7486,6 +7486,62 @@ mod tests {
         assert_eq!(queued.len(), 1);
     }
 
+    /// The disk is full: the message to send waits in memory and is stored
+    /// once there is room, and the engine neither stops nor stores half a
+    /// batch.
+    #[tokio::test]
+    async fn a_send_waits_for_room_on_a_full_disk() {
+        let dir = tempfile::tempdir().unwrap();
+        let mut engine = Engine::new(Store::open(&dir.path().join("account.sqlite")).unwrap());
+        engine.me = Some("me".into());
+        let conn = engine.store.conn();
+        let pages: i64 = conn
+            .query_row("PRAGMA page_count", [], |r| r.get(0))
+            .unwrap();
+        let cap = |engine: &Engine, pages: i64| {
+            let cap = format!("PRAGMA max_page_count = {pages}");
+            let conn = engine.store.conn();
+            conn.query_row(&cap, [], |_| Ok(())).unwrap();
+        };
+        cap(&engine, pages);
+        let send = Command::SendPost {
+            pending_post_id: String::new(),
+            channel_id: "c1".into(),
+            root_id: String::new(),
+            message: "long ".repeat(4000),
+            file_ids: Vec::new(),
+            local_files: Vec::new(),
+            props: Default::default(),
+            priority: None,
+            kind: String::new(),
+        };
+        let draft = Command::SaveDraft {
+            channel_id: "c2".into(),
+            root_id: String::new(),
+            message: "half a thought".into(),
+            file_ids: Vec::new(),
+        };
+        let mut dirty = Dirty::default();
+        let mut batch = vec![Message::Command(draft), Message::Command(send)];
+        engine.apply_batch(&mut batch, &mut dirty);
+        assert!(batch.is_empty(), "a full disk is not a lock to wait for");
+        assert_eq!(engine.unstored.len(), 1);
+        let conn = engine.store.conn();
+        assert!(conn.is_autocommit(), "the failed write is over");
+        assert!(queue::for_channel(conn, "c1").unwrap().is_empty());
+        assert_eq!(posts::draft(conn, "c2", "").unwrap(), None);
+        // Still full.
+        engine.write_loaded(Loaded::StoreAgain, &mut dirty).unwrap();
+        assert_eq!(engine.unstored.len(), 1);
+        cap(&engine, pages + 1000);
+        engine.write_loaded(Loaded::StoreAgain, &mut dirty).unwrap();
+        assert!(engine.unstored.is_empty());
+        assert_eq!(
+            queue::for_channel(engine.store.conn(), "c1").unwrap().len(),
+            1
+        );
+    }
+
     /// The store refuses a run of live events: they are fetched again.
     #[tokio::test]
     async fn events_that_could_not_be_stored_are_caught_up() {

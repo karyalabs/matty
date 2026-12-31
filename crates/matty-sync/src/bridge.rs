@@ -49,9 +49,12 @@ pub fn spawn(store: Store) -> io::Result<SyncHandle> {
 }
 
 /// [`spawn`] over the database at `path`, opened on the sync thread so the
-/// caller's thread never touches the disk. A database that will not open
-/// is logged and replaced by an empty one in memory, so the app still runs
-/// against the server, only without a cache. Images go to the media
+/// caller's thread never touches the disk. A damaged file is put aside
+/// and a new database begun ([`Store::open_or_rebuild`]). A database that
+/// will not open for another reason, such as one another process holds or
+/// a newer Matty wrote, stays as it is: it is logged and an empty one in
+/// memory stands in, so the app still runs against the server, only
+/// without a cache. Images go to the media
 /// cache at `media`, when given (PLAN §6.5).
 pub fn spawn_at(path: PathBuf, media: Option<PathBuf>) -> io::Result<SyncHandle> {
     let media = media.map(matty_store::media::MediaCache::new);
@@ -59,8 +62,20 @@ pub fn spawn_at(path: PathBuf, media: Option<PathBuf>) -> io::Result<SyncHandle>
     #[cfg(target_family = "wasm")]
     let media = media.or(Some(matty_store::media::MediaCache::in_database()));
     start(
-        move || match Store::open(&path) {
-            Ok(store) => store,
+        move || match Store::open_or_rebuild(&path) {
+            Ok((store, rebuilt)) => {
+                if let Some(rebuilt) = rebuilt {
+                    tracing::error!(
+                        path = %path.display(),
+                        kept_as = %rebuilt.kept_as.display(),
+                        why = %rebuilt.why,
+                        sends = rebuilt.sends,
+                        drafts = rebuilt.drafts,
+                        "the cache was damaged; began a new one"
+                    );
+                }
+                store
+            }
             Err(error) => {
                 tracing::error!(path = %path.display(), %error, "could not open the cache; using memory");
                 Store::open_in_memory().expect("an in-memory database opens")
