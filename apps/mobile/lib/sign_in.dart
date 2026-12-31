@@ -462,7 +462,10 @@ class _CodeScreenState extends State<CodeScreen> with _Asks {
           child: switch (problem) {
             _ when busy => const SizedBox.square(
               dimension: 20,
-              child: CircularProgressIndicator.adaptive(semanticsLabel: 'Signing in'),
+              child: CircularProgressIndicator.adaptive(
+                strokeWidth: 2,
+                semanticsLabel: 'Signing in',
+              ),
             ),
             final problem? => Problem(problem),
             null => const Note('Signs you in after the sixth digit.'),
@@ -545,7 +548,7 @@ Future<void> _enter(BuildContext context, String account) async {
 }
 
 /// Signs out, once the user is sure.
-Future<void> signOut(BuildContext context, {VoidCallback? onSure}) async {
+Future<void> signOut(BuildContext context) async {
   final core = Core.read(context);
   final sure = await confirm(
     context,
@@ -553,33 +556,18 @@ Future<void> signOut(BuildContext context, {VoidCallback? onSure}) async {
     text: 'Drafts and messages that were not sent are deleted from this phone.',
     action: 'Sign out',
   );
-  if (!sure || !context.mounted) return;
-  onSure?.call();
-  await core.signOut();
+  if (sure && context.mounted) await core.signOut();
 }
 
 /// The row that signs out.
-class const SignOutRow({super.key}) extends StatefulWidget {
-  @override
-  State<SignOutRow> createState() => _SignOutRowState();
-}
-
-class _SignOutRowState extends State<SignOutRow> {
-  bool _busy = false;
-
-  Future<void> _signOut() async {
-    await signOut(context, onSure: () => setState(() => _busy = true));
-    if (mounted) setState(() => _busy = false);
-  }
-
+class const SignOutRow({super.key}) extends StatelessWidget {
   @override
   Widget build(BuildContext context) {
     final color = ColorScheme.of(context).error;
     return ListTile(
-      enabled: !_busy,
-      onTap: _signOut,
+      onTap: () => signOut(context),
       leading: Icon(LucideIcons.logOut, size: 20, color: color),
-      title: Text(_busy ? 'Signing out…' : 'Sign out'),
+      title: const Text('Sign out'),
       textColor: color,
     );
   }

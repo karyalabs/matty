@@ -225,7 +225,11 @@ fn again<T: DeserializeOwned>(
 fn tidy(value: &mut Value) -> usize {
     match value {
         Value::Object(members) => {
-            members.retain(|_, member| !member.is_null());
+            // A preference is known by its category and name, and some have
+            // an empty name. One without its name must not pass for those:
+            // the `null` stays, and the preference does not decode.
+            let preference = members.contains_key("category") && members.contains_key("value");
+            members.retain(|key, member| !member.is_null() || preference && key == "name");
             members.values_mut().map(tidy).sum()
         }
         Value::Array(items) => {

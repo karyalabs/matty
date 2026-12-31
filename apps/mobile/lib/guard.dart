@@ -66,6 +66,12 @@ class Guard(final MattyCore _core) extends ChangeNotifier {
   /// The phone is to ask once the app is in front.
   bool _due = false;
 
+  /// Opens the server the user comes back for, before the phone asks for this one.
+  Future<void> Function() arrive = () async {};
+
+  /// The user gave up on a screen of the phone that still covers the app.
+  bool _dismissed = false;
+
   /// What the phone was told last about pictures of the app.
   (bool, bool) _told = (false, false);
 
@@ -178,8 +184,10 @@ class Guard(final MattyCore _core) extends ChangeNotifier {
     if (_isIPhone) unawaited(_ask<String>('biometry').then(_know));
     // It may have a passcode by now.
     if (shut == .unsecured) shut = .locked;
-    // Android can ask on a screen of its own, which this comes back from.
-    if (shut == .locked && !_asking) _due = true;
+    // Older Androids ask on a screen of their own, and this comes back from it.
+    // Asking again would keep the user from what else the lock offers.
+    if (shut == .locked && !_asking && !_dismissed) _due = true;
+    _dismissed = false;
     _look();
     notifyListeners();
   }
@@ -189,7 +197,13 @@ class Guard(final MattyCore _core) extends ChangeNotifier {
     if (_told != (false, false)) {
       unawaited(WidgetsBinding.instance.endOfFrame.then((_) => _ask<void>('uncover')));
     }
-    if (_due) unawaited(unlock());
+    if (_due) unawaited(_askThere());
+  }
+
+  Future<void> _askThere() async {
+    await arrive();
+    _follow();
+    if (_due) await unlock();
   }
 
   /// Whether what the open account has can show, once the user unlocked it.
@@ -234,7 +248,12 @@ class Guard(final MattyCore _core) extends ChangeNotifier {
     _due = false;
     final answer = await _ask<String>('unlock', {'reason': 'Unlock $site'});
     _asking = false;
-    return _Answer.values.asNameMap()[answer] ?? .canceled;
+    if (answer != 'dismissed') return _Answer.values.asNameMap()[answer] ?? .canceled;
+    _dismissed = switch (WidgetsBinding.instance.lifecycleState) {
+      .hidden || .paused => true,
+      _ => false,
+    };
+    return .canceled;
   }
 
   /// Lets someone go on to sign in on the server at [address], or says why not.

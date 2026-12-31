@@ -522,3 +522,64 @@ fn what_is_not_damage_stays_where_it_is() {
     not_rebuilt(&left, "left by a kill");
     not_rebuilt(&live, "open elsewhere");
 }
+
+/// What a kill leaves at any moment of a rebuild, the next start ends: the
+/// text is in the database that is opened, not only in the copy.
+#[test]
+fn a_rebuild_that_was_killed_halfway_is_finished_at_the_next_start() {
+    let kept = |path: &Path| {
+        let (store, _) = Store::open_or_rebuild(path).unwrap();
+        let sends = outbox::for_channel(store.conn(), "c1").unwrap();
+        assert_eq!(sends.len(), 1, "the unsent message");
+        assert_eq!(sends[0].message, "unsent text");
+    };
+    let beside = |path: &Path, suffix: &str| {
+        let mut name = path.as_os_str().to_owned();
+        name.push(suffix);
+        PathBuf::from(name)
+    };
+
+    // While the new database was made: the damaged one is still in place.
+    let dir = tempfile::tempdir().unwrap();
+    let path = dir.path().join("account.sqlite");
+    with_unsent(&path);
+    drop_table(&path, "emoji");
+    std::fs::write(beside(&path, ".rebuilding"), b"half").unwrap();
+    kept(&path);
+
+    // Once the damaged one had moved, before the new one took its place.
+    let dir = tempfile::tempdir().unwrap();
+    let path = dir.path().join("account.sqlite");
+    with_unsent(&path);
+    std::fs::rename(&path, beside(&path, ".rebuilding")).unwrap();
+    std::fs::write(damaged_copy(&path), b"the damaged one").unwrap();
+    kept(&path);
+    assert!(!beside(&path, ".rebuilding").exists());
+
+    // Between the `-wal` file and the database it belongs to: the copy of
+    // that file is not deleted by the next one.
+    let dir = tempfile::tempdir().unwrap();
+    let path = dir.path().join("account.sqlite");
+    filled(&path);
+    let bytes = std::fs::read(&path).unwrap();
+    std::fs::write(&path, &bytes[..bytes.len() / 2]).unwrap();
+    std::fs::write(wal(&damaged_copy(&path)), b"what was typed").unwrap();
+    let (_store, rebuilt) = Store::open_or_rebuild(&path).unwrap();
+    assert_eq!(rebuilt.unwrap().kept_as, damaged_copy(&path));
+    let typed = std::fs::read(wal(&damaged_copy(&path))).unwrap();
+    assert_eq!(typed, b"what was typed");
+}
+
+/// Another Matty that hangs while it holds the lock keeps this one from
+/// rebuilding, not from opening.
+#[test]
+fn a_lock_that_is_never_let_go_does_not_keep_a_database_shut() {
+    let dir = tempfile::tempdir().unwrap();
+    let path = dir.path().join("account.sqlite");
+    with_unsent(&path);
+    let held = std::fs::File::create(dir.path().join("account.sqlite.rebuild-lock")).unwrap();
+    held.lock().unwrap();
+    let (_store, rebuilt) = Store::open_or_rebuild(&path).unwrap();
+    assert_eq!(rebuilt, None);
+    drop(held);
+}

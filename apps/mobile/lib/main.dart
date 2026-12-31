@@ -50,6 +50,7 @@ class _MattyAppState extends State<MattyApp> with WidgetsBindingObserver {
   final _pages = _Pages();
   late final MattyCore _core;
   late final StreamSubscription<String> _failures;
+  late final StreamSubscription<void> _leaving;
   late final AppLifecycleListener _lifecycle;
   Notifications? _notifications;
   late final Sharing _sharing;
@@ -85,7 +86,8 @@ class _MattyAppState extends State<MattyApp> with WidgetsBindingObserver {
       },
     );
     if (defaultTargetPlatform case .iOS || .android) {
-      _notifications = Notifications(_core, _navigator)..start();
+      final notifications = _notifications = Notifications(_core, _navigator)..start();
+      _core.guard.arrive = notifications.arrive;
     }
     _sharing = Sharing(_core, _navigator)..start();
     unawaited(Unpicked.takeBack(_core));
@@ -96,6 +98,7 @@ class _MattyAppState extends State<MattyApp> with WidgetsBindingObserver {
     if (link != Navigator.defaultRouteName) {
       WidgetsBinding.instance.addPostFrameCallback((_) => _arrive(link));
     }
+    _leaving = _core.leaving.stream.listen((_) => _closeLocked());
     _failures = _core.failures.stream.listen(
       (message) => _speaker
         ..hideCurrentSnackBar()
@@ -141,10 +144,27 @@ class _MattyAppState extends State<MattyApp> with WidgetsBindingObserver {
     if (focus?.context?.findAncestorStateOfType<EditableTextState>() != null) focus!.unfocus();
   }
 
+  /// A lock on the server that is left goes at once, so nothing of it may still
+  /// be on top, not even while it slides away.
+  void _closeLocked() {
+    if (_core.guard.shut == null) return;
+    final navigator = _navigator.currentState!;
+    for (;;) {
+      late Route<void> top;
+      navigator.popUntil((route) {
+        top = route;
+        return true;
+      });
+      if (top.isFirst) return;
+      navigator.removeRoute(top);
+    }
+  }
+
   /// Signing out closes every screen that was open. What a snack bar says or
   /// offers is about the account it came up in, and goes when another opens.
   void _followStage() {
     if (_stage == .open && (_core.stage != .open || _core.terms != null)) {
+      _closeLocked();
       _navigator.currentState!.popUntil((route) => route.isFirst);
     }
     _stage = _core.stage;
@@ -159,7 +179,7 @@ class _MattyAppState extends State<MattyApp> with WidgetsBindingObserver {
   /// A form opens over whatever is on screen. The next one shows in its place.
   Future<void> _openForm() async {
     final form = _core.forms.firstOrNull;
-    if (form == null || _formOpen) return;
+    if (form == null || _formOpen || _core.stage != .open) return;
     _formOpen = true;
     await _navigator.currentState!.push(
       MaterialPageRoute<void>(fullscreenDialog: true, builder: (_) => FormScreen(form)),
@@ -179,6 +199,7 @@ class _MattyAppState extends State<MattyApp> with WidgetsBindingObserver {
     _notifications?.dispose();
     _sharing.dispose();
     _core.guard.dispose();
+    _leaving.cancel();
     _failures.cancel();
     super.dispose();
   }

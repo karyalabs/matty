@@ -22,6 +22,8 @@ threads-filter-no-bots-label = Leave out threads bots started, unless they menti
 threads-mark-all-read = Mark all as read
 threads-mark-here-read = Mark threads in { $channel } as read
 threads-options = Thread options
+# For screen readers: which thread.
+threads-options-label = Thread options, { $author } in { $channel }
 threads-open-in-channel = Open in channel
 threads-open-in-window = Open in new window
 threads-copy-link = Copy link

@@ -721,7 +721,8 @@ pub enum Request {
         /// The post.
         post_id: String,
     },
-    /// Reports `post_id` to the team's content reviewers.
+    /// Reports `post_id` to the team's content reviewers;
+    /// [`ChangeSet::PostFlagged`] answers.
     FlagPost {
         /// The message.
         post_id: String,
@@ -1431,7 +1432,7 @@ impl Request {
                 comment,
             } => {
                 client.flag_post(&post_id, &reason, &comment).await?;
-                None
+                Some(Loaded::change(ChangeSet::PostFlagged))
             }
             Self::JumpToDate {
                 team_id,

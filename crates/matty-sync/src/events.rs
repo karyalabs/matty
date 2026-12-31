@@ -8,7 +8,7 @@ use std::sync::Arc;
 use matty_api::models::{Channel, Post, Preference, Status};
 use matty_api::ws::WsEvent;
 use matty_store::sidebar::{self, NewPost};
-use matty_store::{StoreError, outbox, posts};
+use matty_store::{StoreError, outbox, posts, unsent};
 use rusqlite::Connection;
 
 use crate::change::{Arrived, ChangeSet, Reacted};
@@ -19,6 +19,9 @@ use crate::engine::{Dirty, cached_team_ids};
 pub(crate) enum Fetch {
     /// A channel and the user's membership of it.
     Channel(String),
+    /// Only the user's membership of a channel: their read position and
+    /// mention count as the server has them now.
+    Membership(String),
     /// A team the user joined, with its channels and sidebar.
     Team(String),
     /// A team's sidebar categories.
@@ -47,6 +50,136 @@ fn stats_change(channel_id: String, fetches: &mut Vec<Fetch>) {
     }
 }
 
+/// What the engine remembers, while it runs, to weigh the server's answers
+/// about a channel's membership against the events around them.
+///
+/// The server makes a post, then counts it and its mentions for each member,
+/// and only later sends the post's event. So the store, which counts from
+/// events, can be told of a mention the membership it fetched already had
+/// (two mentions for one message), and a view taken while posts are on
+/// their way reads posts whose events arrive after the view's (messages
+/// that stay unread here). In both cases only the membership itself says
+/// what is so, and it is asked for.
+///
+/// Nothing in the answer orders it against events: its `last_update_at` is
+/// set to now by a mention and back to the newest post's time by a view. So
+/// an answer counts only when nothing changed the channel's read state here
+/// between the question and the answer. Otherwise it is asked again.
+#[derive(Default)]
+pub(crate) struct ReadAsks {
+    /// How many times each channel's read state has changed here: a mention
+    /// counted, a view, a post marked unread.
+    changes: std::collections::HashMap<String, u64>,
+    /// That number when the channel's membership was asked for, and when
+    /// that was, until the answer comes: one question at a time.
+    asked: std::collections::HashMap<String, (u64, web_time::Instant)>,
+    /// When the server last told of a view of each channel, and when
+    /// someone else's post last arrived in it.
+    viewed: std::collections::HashMap<String, web_time::Instant>,
+    posted: std::collections::HashMap<String, web_time::Instant>,
+}
+
+impl ReadAsks {
+    /// The channel's read state changed here.
+    pub(crate) fn changed(&mut self, channel_id: &str) {
+        *self.changes.entry(channel_id.to_owned()).or_default() += 1;
+    }
+
+    /// Whether to ask for the membership of `channel_id` now, which it
+    /// then notes. Not while an earlier question is out, unless its answer
+    /// is so late that it was likely lost: that answer is weighed when it
+    /// comes, and asked again if anything changed.
+    pub(crate) fn asks_membership(&mut self, channel_id: &str) -> bool {
+        if self
+            .asked
+            .get(channel_id)
+            .is_some_and(|(_, at)| at.elapsed() < ANSWER_LOST)
+        {
+            return false;
+        }
+        let changes = self.changes.get(channel_id).copied().unwrap_or(0);
+        self.asked
+            .insert(channel_id.to_owned(), (changes, web_time::Instant::now()));
+        true
+    }
+
+    /// The membership's answer came. Whether nothing changed the channel's
+    /// read state since it was asked for.
+    pub(crate) fn membership_settles(&mut self, channel_id: &str) -> bool {
+        let changes = self.changes.get(channel_id).copied().unwrap_or(0);
+        self.asked
+            .remove(channel_id)
+            .is_some_and(|(asked, _)| asked == changes)
+    }
+
+    /// The question got no answer: the next reason to ask may.
+    pub(crate) fn unanswered(&mut self, channel_id: &str) {
+        self.asked.remove(channel_id);
+    }
+
+    /// The user viewed the channel here. The view the server tells of next
+    /// is then most likely this one, from after the posts that are here.
+    pub(crate) fn viewed_here(&mut self, channel_id: &str) {
+        self.changed(channel_id);
+        self.posted.remove(channel_id);
+    }
+
+    /// The server told of a view. Whether someone's post arrived just
+    /// before, with no view from here since: the view may be from before
+    /// the server counted that post's mention, which the view's event has
+    /// just cleared.
+    fn viewed(&mut self, channel_id: &str) -> bool {
+        self.changed(channel_id);
+        self.viewed
+            .insert(channel_id.to_owned(), web_time::Instant::now());
+        self.posted
+            .get(channel_id)
+            .is_some_and(|at| at.elapsed() < VIEW_OUTRUNS_POSTS)
+    }
+
+    /// Someone else's post arrived. Whether it is the first to follow a
+    /// view closely: the view may have read it.
+    fn posted(&mut self, channel_id: &str) -> bool {
+        self.posted
+            .insert(channel_id.to_owned(), web_time::Instant::now());
+        self.viewed
+            .remove(channel_id)
+            .is_some_and(|at| at.elapsed() < VIEW_OUTRUNS_POSTS)
+    }
+}
+
+/// How long a membership's answer may take before another question is
+/// asked.
+const ANSWER_LOST: std::time::Duration = std::time::Duration::from_secs(30);
+
+/// How far apart a view's event and a post's event may be for the server to
+/// have dealt with them in the other order. The server sends a post's event
+/// well within a second of making it; a wider window would ask about most
+/// messages of a conversation the user is reading.
+const VIEW_OUTRUNS_POSTS: std::time::Duration = std::time::Duration::from_secs(2);
+
+/// Adds a question for a channel's membership, unless one is out or queued.
+fn ask_membership(asks: &mut ReadAsks, channel_id: &str, fetches: &mut Vec<Fetch>) {
+    if asks.asks_membership(channel_id) {
+        fetches.push(Fetch::Membership(channel_id.to_owned()));
+    }
+}
+
+/// Forgets the kept reads of the threads `which` picks that the server has as
+/// read further, up to `viewed_at`: told later, they would take that back.
+fn read_elsewhere(
+    conn: &Connection,
+    viewed_at: i64,
+    which: impl Fn(&str) -> Result<bool, StoreError>,
+) -> Result<(), StoreError> {
+    for (id, seen) in unsent::kept(conn, unsent::Read::Thread)? {
+        if viewed_at > seen && which(&id)? {
+            unsent::forget(conn, unsent::Read::Thread, &id)?;
+        }
+    }
+    Ok(())
+}
+
 /// Applies one event. `me` is the signed-in user's id, once known.
 pub(crate) fn apply(
     conn: &Connection,
@@ -54,6 +187,7 @@ pub(crate) fn apply(
     me: Option<&str>,
     dirty: &mut Dirty,
     fetches: &mut Vec<Fetch>,
+    asks: &mut ReadAsks,
 ) -> Result<(), StoreError> {
     let me_is = |user_id: &str| me == Some(user_id);
     match event {
@@ -66,7 +200,7 @@ pub(crate) fn apply(
             let mentions_me = me.is_some_and(|me| posted.mentions.iter().any(|id| id == me));
             // Before `new_post`, which takes a send of our own off the outbox.
             let sent_here = outbox::get(conn, &post.pending_post_id)?.is_some();
-            new_post(conn, &post, me, mentions_me, dirty, fetches)?;
+            new_post(conn, &post, me, mentions_me, dirty, fetches, asks)?;
             // A webhook or the server may post under the user's name too.
             let written =
                 !matty_model::authors::from_webhook(&post) && !post.kind.starts_with("system_");
@@ -125,7 +259,7 @@ pub(crate) fn apply(
                 }
                 // The edit outran `posted`: count it now, so the late
                 // `posted` is a no-op and nothing counts twice.
-                return new_post(conn, &post, me, false, dirty, fetches);
+                return new_post(conn, &post, me, false, dirty, fetches, asks);
             };
             if stored.is_pinned != post.is_pinned {
                 dirty.direct.push(ChangeSet::PinCount {
@@ -219,6 +353,7 @@ pub(crate) fn apply(
         }
         WsEvent::PostUnread { channel_id, unread } => {
             if let Some(me) = me {
+                asks.changed(&channel_id);
                 sidebar::set_read_state(conn, &channel_id, me, &unread)?;
                 touch_channel(conn, &channel_id, dirty)?;
                 dirty.direct.push(ChangeSet::MarkedUnread {
@@ -229,6 +364,7 @@ pub(crate) fn apply(
         }
         WsEvent::ChannelViewed { channel_id } => {
             if let Some(me) = me {
+                asks.changed(&channel_id);
                 sidebar::mark_viewed(conn, &channel_id, me, 0, None)?;
                 touch_channel(conn, &channel_id, dirty)?;
             }
@@ -236,6 +372,9 @@ pub(crate) fn apply(
         WsEvent::MultipleChannelsViewed { channel_times } => {
             if let Some(me) = me {
                 for (channel_id, viewed_at) in channel_times {
+                    if asks.viewed(&channel_id) {
+                        ask_membership(asks, &channel_id, fetches);
+                    }
                     sidebar::mark_viewed(conn, &channel_id, me, viewed_at, Some(viewed_at))?;
                     touch_channel(conn, &channel_id, dirty)?;
                 }
@@ -267,6 +406,7 @@ pub(crate) fn apply(
         }
         WsEvent::ChannelMemberUpdated(member) => {
             if me_is(&member.user_id) {
+                asks.changed(&member.channel_id);
                 sidebar::upsert_channel_members(conn, std::slice::from_ref(&*member))?;
                 touch_channel(conn, &member.channel_id, dirty)?;
                 dirty.channels.insert(member.channel_id);
@@ -399,6 +539,7 @@ pub(crate) fn apply(
             };
             posts::upsert_threads(conn, &team_id, std::slice::from_ref(&*thread))?;
             dirty.thread_lists.insert(team_id);
+            read_elsewhere(conn, thread.last_viewed_at, |id| Ok(id == thread.id))?;
             dirty.threads.insert(thread.id.clone());
         }
         WsEvent::ThreadReadChanged(read) if read.thread_id.is_empty() => {
@@ -411,10 +552,18 @@ pub(crate) fn apply(
             };
             if !read.channel_id.is_empty() {
                 posts::mark_channel_threads_read(conn, &read.channel_id, viewed_at)?;
+                read_elsewhere(conn, viewed_at, |id| {
+                    Ok(posts::post(conn, id)?
+                        .is_some_and(|root| root.channel_id == read.channel_id))
+                })?;
                 let team_id = sidebar::channel_team_id(conn, &read.channel_id)?.unwrap_or_default();
                 dirty.thread_lists.insert(team_id);
             } else if !read.team_id.is_empty() {
                 posts::mark_team_threads_read(conn, &read.team_id, viewed_at)?;
+                read_elsewhere(conn, viewed_at, |id| {
+                    let team_id = posts::thread_team(conn, id)?;
+                    Ok(team_id.is_some_and(|team| team.is_empty() || team == read.team_id))
+                })?;
                 dirty.thread_lists.insert(read.team_id);
             }
         }
@@ -426,6 +575,7 @@ pub(crate) fn apply(
                 read.unread_replies,
                 read.unread_mentions,
             )?;
+            read_elsewhere(conn, read.timestamp, |id| Ok(id == read.thread_id))?;
             if let Some(team_id) = posts::thread_team(conn, &read.thread_id)? {
                 dirty.thread_lists.insert(team_id);
             }
@@ -458,6 +608,13 @@ pub(crate) fn apply(
             }
         }
         WsEvent::DraftCreated(draft) | WsEvent::DraftUpdated(draft) => {
+            if let Some(kept) = unsent::kept_draft(conn, &draft.channel_id, &draft.root_id)? {
+                if !kept.is_older_than(&draft) {
+                    // Changed here since: the server has yet to hear of it.
+                    return Ok(());
+                }
+                unsent::forget_draft(conn, &draft.channel_id, &draft.root_id)?;
+            }
             posts::upsert_draft(conn, &draft)?;
             let stored = posts::draft(conn, &draft.channel_id, &draft.root_id)?;
             dirty.direct.push(ChangeSet::Draft {
@@ -468,6 +625,13 @@ pub(crate) fn apply(
             });
         }
         WsEvent::DraftDeleted(draft) => {
+            if let Some(kept) = unsent::kept_draft(conn, &draft.channel_id, &draft.root_id)? {
+                if !kept.is(&draft) {
+                    // What was typed here since is not lost with it.
+                    return Ok(());
+                }
+                unsent::forget_draft(conn, &draft.channel_id, &draft.root_id)?;
+            }
             posts::delete_draft(conn, &draft.channel_id, &draft.root_id)?;
             dirty.direct.push(ChangeSet::Draft {
                 channel_id: draft.channel_id,
@@ -525,6 +689,7 @@ fn new_post(
     mentions_me: bool,
     dirty: &mut Dirty,
     fetches: &mut Vec<Fetch>,
+    asks: &mut ReadAsks,
 ) -> Result<(), StoreError> {
     posts::insert_posts(conn, std::slice::from_ref(post))?;
     // Our own send, echoed before the REST response: it is delivered.
@@ -541,6 +706,27 @@ fn new_post(
         posts::note_reply(conn, &post.root_id, &post.user_id, post.create_at)?;
     }
     if let Some(me) = me {
+        // The server counts a mention before it sends the post's event. A
+        // membership it changed at or after the post may hold the mention
+        // already (seen as two mentions for one "added to the channel"
+        // message, whose new channel was fetched in between). Which, only
+        // the server can say, so it is counted here all the same, never to
+        // lose one, and the membership is asked for again. Not the channel:
+        // its totals would be ahead of posts whose events are still coming.
+        let mine = post.user_id == me;
+        if mentions_me && !mine {
+            asks.changed(&post.channel_id);
+            // A membership the server changed at or after the post may hold
+            // the mention already. It is counted here all the same, never
+            // to lose one, and the membership is asked for. Not the
+            // channel: its totals would be ahead of posts whose events are
+            // still coming.
+            if sidebar::channel_member(conn, &post.channel_id, me)?
+                .is_some_and(|member| member.last_update_at >= post.create_at)
+            {
+                ask_membership(asks, &post.channel_id, fetches);
+            }
+        }
         let counted = sidebar::count_post(
             conn,
             &post.channel_id,
@@ -556,10 +742,15 @@ fn new_post(
                         .priority
                         .as_ref()
                         .is_some_and(matty_api::models::PostPriority::is_urgent),
+                uncounted: !matty_model::joins::counts_as_message(post),
             },
         )?;
         if !counted {
             fetches.push(Fetch::Channel(post.channel_id.clone()));
+        } else if !mine && asks.posted(&post.channel_id) {
+            // Counted as unread here all the same: a post from after the
+            // view is, and the membership only says so again.
+            ask_membership(asks, &post.channel_id, fetches);
         }
     }
     touch_channel(conn, &post.channel_id, dirty)?;

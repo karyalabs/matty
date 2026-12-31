@@ -95,7 +95,7 @@ class const LabeledField({
             suffixIcon: end,
             suffixIconConstraints: const BoxConstraints(),
             contentPadding: const .symmetric(horizontal: 12, vertical: fieldInset),
-            border: const OutlineInputBorder(borderRadius: .all(.circular(10)), borderSide: .none),
+            border: boxBorder,
           ),
         ),
       ),
@@ -250,7 +250,7 @@ class const _BusyLabel(final String label, {required final bool busy}) extends S
   Widget build(BuildContext context) => busy
       ? SizedBox.square(
           dimension: 20,
-          child: CircularProgressIndicator.adaptive(semanticsLabel: label),
+          child: CircularProgressIndicator.adaptive(strokeWidth: 2, semanticsLabel: label),
         )
       : Text(label);
 }

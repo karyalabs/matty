@@ -153,7 +153,7 @@ class const _Busy(final bool busy, {required final Widget child}) extends Statel
       if (busy)
         const SizedBox.square(
           dimension: 20,
-          child: CircularProgressIndicator.adaptive(semanticsLabel: 'Sending'),
+          child: CircularProgressIndicator.adaptive(strokeWidth: 2, semanticsLabel: 'Sending'),
         ),
     ],
   );

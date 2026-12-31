@@ -31,6 +31,13 @@ crates/matty-app/assets/fonts/IBMPlex*.ttf
   Copyright (c) 2017 IBM Corp., with Reserved Font Name "Plex". Licensed
   under the SIL Open Font License 1.1 (crates/matty-app/assets/fonts/OFL.txt).
 
+crates/matty-web/assets/fonts/IBMPlexSansArabic*.ttf
+  IBM Plex Sans Arabic, which the web app downloads when a message is in
+  Arabic script, unchanged from https://github.com/google/fonts
+  (ofl/ibmplexsansarabic). Copyright (c) IBM Corp., with Reserved Font Name
+  "Plex", under the SIL Open Font License 1.1
+  (crates/matty-app/assets/fonts/OFL.txt).
+
 crates/matty-notify/assets/sounds/*.ogg, *.wav
   The notification sounds of the Mattermost desktop app
   (https://github.com/mattermost/desktop, src/assets/sounds/, commit

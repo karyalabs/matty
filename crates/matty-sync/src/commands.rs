@@ -73,6 +73,8 @@ pub(crate) enum Write {
     DeleteDraft {
         channel_id: String,
         root_id: String,
+        /// When it was cleared here.
+        at: i64,
     },
     /// Reads, not writes, but likewise asked for by a view and answered
     /// once.
@@ -164,6 +166,9 @@ pub(crate) enum Write {
     /// Deletes a scheduled message: cancelled, or sent now.
     DeleteScheduled {
         id: String,
+        /// The message was sent early, and an earlier try to delete this copy
+        /// may have come through.
+        again: bool,
     },
     Asked(Request),
 }
@@ -223,11 +228,12 @@ impl Write {
             Self::React { reaction, .. } => {
                 format!("reaction {} {}", reaction.post_id, reaction.emoji_name)
             }
-            Self::SaveDraft(draft) => format!("draft {} {}", draft.channel_id, draft.root_id),
+            Self::SaveDraft(draft) => draft_key(&draft.channel_id, &draft.root_id),
             Self::DeleteDraft {
                 channel_id,
                 root_id,
-            } => format!("draft {channel_id} {root_id}"),
+                ..
+            } => draft_key(channel_id, root_id),
             Self::Preferences(_) | Self::DeletePreferences(_) => "preferences".into(),
             Self::ReadThread { .. } | Self::ReadAllThreads { .. } | Self::Follow { .. } => {
                 "threads".into()
@@ -240,7 +246,7 @@ impl Write {
             Self::Acknowledge { post_id, .. } => format!("acknowledgement {post_id}"),
             Self::Schedule(post) if post.id.is_empty() => return None,
             Self::Schedule(post) => format!("scheduled {}", post.id),
-            Self::DeleteScheduled { id } => format!("scheduled {id}"),
+            Self::DeleteScheduled { id, .. } => format!("scheduled {id}"),
             Self::Asked(request) => return request.changes(),
             Self::Browse { .. }
             | Self::People { .. }
@@ -248,6 +254,12 @@ impl Write {
             | Self::Listing(_)
             | Self::Resolve(_) => return None,
         })
+    }
+
+    /// Whether the user is not told when the server could not be reached: what
+    /// they asked for lasts, and goes with the next load.
+    pub(crate) fn waits(&self) -> bool {
+        matches!(self, Self::ReadAllThreads { seen, .. } if !seen.is_empty())
     }
 
     /// What this says the user read, up to where. It is kept for the next
@@ -271,6 +283,24 @@ impl Write {
                 .map(|(thread_id, seen)| (Read::Thread, thread_id.clone(), *seen))
                 .collect(),
             _ => Vec::new(),
+        }
+    }
+
+    /// The draft this tells the server about: its channel, root post and when
+    /// it was changed.
+    fn draft(&self) -> Option<(String, String, i64)> {
+        match self {
+            Self::SaveDraft(draft) => Some((
+                draft.channel_id.clone(),
+                draft.root_id.clone(),
+                draft.update_at,
+            )),
+            Self::DeleteDraft {
+                channel_id,
+                root_id,
+                at,
+            } => Some((channel_id.clone(), root_id.clone(), *at)),
+            _ => None,
         }
     }
 
@@ -307,7 +337,7 @@ impl Write {
             }
             Self::Acknowledge { post_id, .. } => post_id.clone(),
             Self::Schedule(post) => post.channel_id.clone(),
-            Self::DeleteScheduled { id } => id.clone(),
+            Self::DeleteScheduled { id, .. } => id.clone(),
             Self::Resolve(query) => match query {
                 crate::LinkQuery::Post { post_id } => post_id.clone(),
                 crate::LinkQuery::Channel { name, .. } => name.clone(),
@@ -325,8 +355,32 @@ impl Write {
 
 /// Whether `preferences` are one post's Save or Remove from Saved, which the
 /// user hears about, rather than a setting synced in the background.
-fn saved_post(preferences: &[matty_api::models::Preference]) -> bool {
+pub(crate) fn saved_post(preferences: &[matty_api::models::Preference]) -> bool {
     matches!(preferences, [one] if one.category == crate::engine::SAVED_CATEGORY)
+}
+
+/// What a change to preferences came to. One that did not reach the server
+/// goes again later, except Save, which the user is told about and does again.
+fn later(
+    outcome: Result<(), ApiError>,
+    preferences: Vec<matty_api::models::Preference>,
+    removed: bool,
+) -> Result<Option<Loaded>, ApiError> {
+    match outcome {
+        Err(error) if unreachable(&error) && !saved_post(&preferences) => {
+            tracing::warn!(%error, "preferences wait for the server");
+            Ok(Some(Loaded::PreferencesUnsent {
+                preferences,
+                removed,
+            }))
+        }
+        outcome => outcome.map(|()| None),
+    }
+}
+
+/// What a write to a draft changes ([`Write::changes`]).
+pub(crate) fn draft_key(channel_id: &str, root_id: &str) -> String {
+    format!("draft {channel_id} {root_id}")
 }
 
 /// The server call that keeps a draft in sync: none unless the server allows
@@ -339,6 +393,7 @@ pub(crate) fn draft_write(synced: bool, draft: Draft) -> Option<Write> {
         Write::DeleteDraft {
             channel_id: draft.channel_id,
             root_id: draft.root_id,
+            at: draft.update_at,
         }
     } else {
         Write::SaveDraft(Box::new(draft))
@@ -354,6 +409,10 @@ pub(crate) async fn run(
     let action = write.action();
     let target = write.target(&user_id);
     let reads = write.reads();
+    let draft = write.draft();
+    // When the server saved a draft, by its clock.
+    let mut saved_at = 0;
+    let waits = write.waits();
     let outcome: Result<Option<Loaded>, ApiError> = async {
         Ok(match write {
             Write::Edit {
@@ -382,6 +441,7 @@ pub(crate) async fn run(
                 Some(Loaded::Threads {
                     team_id,
                     threads: vec![thread],
+                    asked: usize::MAX,
                     total: None,
                 })
             }
@@ -451,8 +511,12 @@ pub(crate) async fn run(
                     Box::new(saved),
                 )))
             }
-            Write::DeleteScheduled { id } => {
-                client.delete_scheduled_post(&id).await?;
+            Write::DeleteScheduled { id, again } => {
+                if let Err(error) = client.delete_scheduled_post(&id).await
+                    && !(again && is_not_scheduled(&client, &id).await?)
+                {
+                    return Err(error);
+                }
                 Some(Loaded::Scheduled(crate::priority::ScheduledChange::Remove(
                     id,
                 )))
@@ -555,12 +619,13 @@ pub(crate) async fn run(
                 }
             }
             Write::SaveDraft(draft) => {
-                client.save_draft(&draft).await?;
+                saved_at = client.save_draft(&draft).await?.update_at;
                 None
             }
             Write::DeleteDraft {
                 channel_id,
                 root_id,
+                ..
             } => {
                 client.delete_draft(&user_id, &channel_id, &root_id).await?;
                 None
@@ -761,12 +826,12 @@ pub(crate) async fn run(
                 categories(&client, team_id).await?
             }
             Write::Preferences(preferences) => {
-                client.save_preferences(&user_id, &preferences).await?;
-                None
+                let saved = client.save_preferences(&user_id, &preferences).await;
+                later(saved, preferences, false)?
             }
             Write::DeletePreferences(preferences) => {
-                client.delete_preferences(&user_id, &preferences).await?;
-                None
+                let removed = client.delete_preferences(&user_id, &preferences).await;
+                later(removed, preferences, true)?
             }
             Write::Listing(listing) => {
                 let found: Result<_, ApiError> = async {
@@ -849,6 +914,16 @@ pub(crate) async fn run(
         })
     }
     .await;
+    if let Some((channel_id, root_id, at)) = draft {
+        let _ = results.send(Loaded::DraftTold {
+            channel_id,
+            root_id,
+            at,
+            // One the server refuses for good is not told again either.
+            done: outcome.as_ref().err().is_none_or(refused),
+            saved_at,
+        });
+    }
     let message = match outcome {
         Ok(Some(message)) => message,
         Ok(None) => return,
@@ -857,6 +932,9 @@ pub(crate) async fn run(
             let error = told(action, &error);
             if later && !reads.is_empty() {
                 let _ = results.send(Loaded::ReadUnsent(reads));
+            }
+            if later && waits {
+                return;
             }
             Loaded::WriteFailed {
                 action,
@@ -891,6 +969,23 @@ async fn first_after(
         .filter(|post| post.create_at > after_ms && counts(post, collapsed_threads))
         .min_by_key(|post| post.create_at)
         .map(|post| post.id))
+}
+
+/// Whether the server no longer has the scheduled message `id`.
+async fn is_not_scheduled(client: &Client, id: &str) -> Result<bool, ApiError> {
+    let (teams, whole) = crate::load::whole(client.my_teams()).await?;
+    if !whole {
+        return Ok(false);
+    }
+    for (index, team) in teams.iter().enumerate() {
+        let asked = client.scheduled_posts(&team.id, index == 0);
+        let (posts, whole) = crate::load::whole(asked).await?;
+        // One that did not decode may be it.
+        if !whole || posts.iter().any(|post| post.id == id) {
+            return Ok(false);
+        }
+    }
+    Ok(true)
 }
 
 /// A paged list, up to `limit` pages of [`PAGE`]. A full first page asks for
@@ -963,7 +1058,10 @@ async fn save_fold(
 ) -> Result<Loaded, ApiError> {
     let (mut categories, whole) = crate::load::whole(client.sidebar_categories(&team_id)).await?;
     let mut all = categories.categories.iter_mut();
-    if let Some(category) = all.find(|category| category.id == fold.category_id)
+    // Sent back without a channel that did not decode, the category would
+    // lose it on the server.
+    if whole
+        && let Some(category) = all.find(|category| category.id == fold.category_id)
         && category.collapsed != fold.collapsed
     {
         category.collapsed = fold.collapsed;
@@ -1032,6 +1130,50 @@ mod tests {
         assert_eq!(all.last(), Some(&7));
     }
 
+    /// A try to delete the copy of a message sent early may come through
+    /// without an answer, and the next one is refused then. Only the list says
+    /// whether the server still sends it.
+    #[tokio::test]
+    async fn a_scheduled_copy_that_is_gone_counts_as_deleted() {
+        use serde_json::json;
+        use wiremock::{Mock, MockServer, ResponseTemplate, matchers::method, matchers::path};
+
+        for (listed, gone) in [(json!({}), true), (json!({"t1": [{"id": "s1"}]}), false)] {
+            let server = MockServer::start().await;
+            let answers = [
+                (
+                    "DELETE",
+                    "posts/schedule/s1",
+                    500,
+                    json!({"message": "No."}),
+                ),
+                ("GET", "users/me/teams", 200, json!([{"id": "t1"}])),
+                ("GET", "posts/scheduled/team/t1", 200, listed),
+            ];
+            for (verb, at, status, body) in answers {
+                Mock::given(method(verb))
+                    .and(path(format!("/api/v4/{at}")))
+                    .respond_with(ResponseTemplate::new(status).set_body_json(body))
+                    .mount(&server)
+                    .await;
+            }
+            for again in [false, true] {
+                let client = Client::new(server.uri()).unwrap().with_token("t");
+                let (results, mut loaded) = tokio::sync::mpsc::unbounded_channel();
+                let id = "s1".to_owned();
+                run(
+                    client,
+                    "me".into(),
+                    Write::DeleteScheduled { id, again },
+                    results,
+                )
+                .await;
+                let removed = matches!(loaded.recv().await, Some(Loaded::Scheduled(_)));
+                assert_eq!(removed, again && gone);
+            }
+        }
+    }
+
     fn draft(message: &str) -> Draft {
         Draft {
             channel_id: "c1".into(),
@@ -1051,7 +1193,7 @@ mod tests {
         ));
         assert!(matches!(
             draft_write(true, draft("")),
-            Some(Write::DeleteDraft { channel_id, root_id }) if channel_id == "c1" && root_id == "r1"
+            Some(Write::DeleteDraft { channel_id, root_id, .. }) if channel_id == "c1" && root_id == "r1"
         ));
         let with_file = Draft {
             file_ids: vec!["f1".into()],

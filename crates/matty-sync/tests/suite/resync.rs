@@ -410,6 +410,25 @@ async fn full_since(odd: bool) {
 /// server sent, and is not gone for that: what the cache holds for it stays.
 #[tokio::test(flavor = "multi_thread")]
 async fn one_odd_membership_or_team_is_not_taken_as_left() {
+    odd_membership_and_team(
+        json!({"channel_id": "c1", "user_id": ME, "msg_count": "three", "msg_count_root": 3}),
+        json!({"id": "t1", "name": "one", "display_name": "One", "type": "O",
+               "delete_at": "never"}),
+    )
+    .await;
+}
+
+/// Nor one that does not say which it is, as `null` or not at all.
+#[tokio::test(flavor = "multi_thread")]
+async fn a_membership_or_team_without_its_id_is_not_taken_as_left() {
+    odd_membership_and_team(
+        json!({"channel_id": null, "user_id": ME, "msg_count": 3, "msg_count_root": 3}),
+        json!({"name": "one", "display_name": "One", "type": "O"}),
+    )
+    .await;
+}
+
+async fn odd_membership_and_team(odd_member: Value, odd_team: Value) {
     let server = server(2000).await;
     let dir = tempfile::tempdir().unwrap();
     let path = cache(dir.path());
@@ -432,7 +451,7 @@ async fn one_odd_membership_or_team_is_not_taken_as_left() {
         .await;
     on(&server, "GET", members)
         .instead(json!([
-            {"channel_id": "c1", "user_id": ME, "msg_count": "three", "msg_count_root": 3},
+            odd_member,
             {"channel_id": "c2", "user_id": ME}]))
         .await;
     let store = resync(&server, &path).await;
@@ -442,7 +461,7 @@ async fn one_odd_membership_or_team_is_not_taken_as_left() {
     // And where team t1 has text for a time, beside another team.
     on(&server, "GET", "users/me/teams")
         .instead(json!([
-            {"id": "t1", "name": "one", "display_name": "One", "type": "O", "delete_at": "never"},
+            odd_team,
             {"id": "t2", "name": "two", "display_name": "Two", "type": "O"}]))
         .await;
     let (sync, changes) = spawned_over(Store::open(&path).unwrap(), &server);
@@ -456,6 +475,7 @@ async fn one_odd_membership_or_team_is_not_taken_as_left() {
     let store = Store::open(&path).unwrap();
     let teams_left = count(&store, team);
     let channels_left = count(&store, "SELECT count(*) FROM channels WHERE team_id = 't1'");
+    assert_eq!(count(&store, "SELECT count(*) FROM teams WHERE id = ''"), 0);
     assert_eq!(
         (members_left, teams_left, channels_left > 0),
         (1, 1, true),
@@ -467,6 +487,20 @@ async fn one_odd_membership_or_team_is_not_taken_as_left() {
 /// removed: the cached ones stay, and the readable ones are still stored.
 #[tokio::test(flavor = "multi_thread")]
 async fn one_odd_category_or_preference_does_not_remove_the_cached_ones() {
+    odd_category_and_preference(
+        ("display_name", json!(["not", "a", "name"])),
+        ("value", json!({"not": "text"})),
+    )
+    .await;
+}
+
+/// Nor does one that does not say which it is.
+#[tokio::test(flavor = "multi_thread")]
+async fn a_category_or_preference_without_its_name_does_not_remove_the_cached_ones() {
+    odd_category_and_preference(("id", Value::Null), ("name", Value::Null)).await;
+}
+
+async fn odd_category_and_preference(in_category: (&str, Value), in_preference: (&str, Value)) {
     let server = server(2000).await;
     let dir = tempfile::tempdir().unwrap();
     let path = cache(dir.path());
@@ -497,12 +531,12 @@ async fn one_odd_category_or_preference_does_not_remove_the_cached_ones() {
     // Answers given `instead` do not replace each other: another server.
     let server = self::server(2000).await;
     let mut odd = kept("b");
-    odd["value"] = json!({"not": "text"});
+    odd[in_preference.0] = in_preference.1;
     on(&server, "GET", "users/me/preferences")
         .instead(json!([kept("a"), odd, kept("c")]))
         .await;
     let mut odd = category("two");
-    odd["display_name"] = json!(["not", "a", "name"]);
+    odd[in_category.0] = in_category.1;
     on(&server, "GET", categories)
         .instead(json!({"categories": [category("one"), odd], "order": ["one", "two"]}))
         .await;

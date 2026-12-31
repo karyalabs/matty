@@ -326,6 +326,21 @@ fn field<T: DeserializeOwned + Default>(data: &Value, key: &str) -> Result<T, St
     }
 }
 
+/// Like [`field`], for a list that replaces what is stored: one with an
+/// element that does not decode is refused, and the app asks for it all.
+fn all_of<T: DeserializeOwned + Default>(data: &Value, key: &str) -> Result<T, String> {
+    let read = match data.get(key) {
+        None | Some(Value::Null) => return Ok(T::default()),
+        Some(Value::String(text)) => crate::lenient::read_slice(text.as_bytes()),
+        Some(value) => crate::lenient::read_value(value.clone()),
+    };
+    match read {
+        Ok(read) if read.left_out == 0 => Ok(read.value),
+        Ok(_) => Err(format!("{key}: an element does not decode")),
+        Err(error) => Err(format!("{key}: {}", reason(&error))),
+    }
+}
+
 /// Like [`field`], for values that must be present.
 fn required<T: DeserializeOwned>(data: &Value, key: &str) -> Result<T, String> {
     let value = data.get(key).ok_or_else(|| format!("missing {key}"))?;
@@ -468,7 +483,7 @@ fn decode_known(raw: &RawEvent) -> Result<Option<WsEvent>, String> {
             team_id: b.team_id.clone(),
         },
         "sidebar_category_updated" => {
-            WsEvent::SidebarCategoryUpdated(field(data, "updatedCategories")?)
+            WsEvent::SidebarCategoryUpdated(all_of(data, "updatedCategories")?)
         }
         "sidebar_category_deleted" => WsEvent::SidebarCategoryDeleted {
             team_id: b.team_id.clone(),

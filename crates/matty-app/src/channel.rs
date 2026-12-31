@@ -56,7 +56,9 @@ use crate::style::{
     metrics, muted_icon, one_line, outline, outline_sm, primary_sm, row, scaled,
 };
 use crate::surface::{PostEvent, PostHost, Surface, choices, sends};
+use crate::system_lines::{Happened, Said};
 use crate::t;
+use crate::ui::theme::locale::DirectionalStyled as _;
 use crate::ui::{
     avatar::{Avatar, AvatarSize},
     badge::Badge,
@@ -285,6 +287,7 @@ pub fn edited_hint(
         }
     };
     h_flex()
+        .mirror_row(theme.direction)
         .h(line)
         .child(marker)
         .children(undo.map(|post| undo_edit_button((id, "undo"), post, theme)))
@@ -304,7 +307,7 @@ pub fn undo_edit_button(
     style::tipped(
         tip,
         div()
-            .ml(theme.space(1.5))
+            .margin_start(theme.direction, theme.space(1.5))
             // A press here starts no text selection in the message.
             .on_mouse_down(gpui_kit::MouseButton::Left, |_, _, cx| {
                 cx.stop_propagation()
@@ -1506,6 +1509,10 @@ pub struct Post {
     /// (`props.ai_generated_by`): "AI-generated", or who posted it for the
     /// agent, as in Mattermost 11.
     pub ai_generated: Option<SharedString>,
+    /// On a system message, where the people in `body` are, to set them
+    /// apart, and what happened, for its icon.
+    pub system_people: Vec<std::ops::Range<usize>>,
+    pub happened: Happened,
 }
 
 /// When "Remind me" brings a post back, as the webapp offers it.
@@ -1578,6 +1585,13 @@ impl Post {
     /// A line the server wrote about the channel, not a message.
     pub(crate) fn is_system(&self) -> bool {
         matches!(self.kind, PostKind::System { .. })
+    }
+
+    /// Makes a system message say `said`.
+    pub(crate) fn set_said(&mut self, said: Said) {
+        self.body = said.text.into();
+        self.system_people = said.people;
+        self.happened = said.happened;
     }
 
     /// The thread this post opens: its root's, or its own.
@@ -2092,7 +2106,7 @@ impl ReplySummary {
 
     /// "08:13" for a reply from today, otherwise its day.
     pub fn last_reply_label(&self, clock: ClockFormat) -> SharedString {
-        if self.last_day.as_ref() == TODAY {
+        if self.last_day == crate::transcript::today_label() {
             clock.format(self.last_time).into()
         } else {
             self.last_day.clone()
@@ -4489,6 +4503,7 @@ impl ChannelView {
         self.day_hovered = false;
         self._day_hide = None;
         self.unseen = 0;
+        self.news.clear();
         if switched {
             self.newest_thread = None;
             self._prepare_thread = None;
@@ -5015,6 +5030,8 @@ impl ChannelView {
             .filter(|post| !post.mine && !post.is_system())
             .count();
         let from = model.posts.len();
+        // Not the posts a channel opens with, or a page scrolled to.
+        let news = from > 0 && !model.loading && self.history.at_end;
         model.posts.extend(posts);
         // Sync's first posts for a channel it had none of come as a patch.
         crate::perf::channel_shown(Some(&model.id), model.loading, model.posts.len());
@@ -5050,6 +5067,15 @@ impl ChannelView {
         }
         // Landed in view above the box the user is writing in, or not.
         let reading = self.window_active && self.in_view && !scrolled_up && self.history.at_end;
+        if news
+            && self.window_active
+            && self.in_view
+            && let Some(model) = &self.model
+        {
+            let model = model.clone();
+            let shown = model.posts[from..].iter().filter(|post| !hide.hides(post));
+            self.news.tell(shown, cx);
+        }
         self.follow_meanwhile(reading, cx);
         self.prepare_newest_thread(cx);
         self.apply_pending_jump(cx);
@@ -5554,6 +5580,7 @@ impl ChannelView {
             .child(
                 div()
                     .flex()
+                    .mirror_row(theme.direction)
                     .flex_wrap()
                     .gap(theme.space(2.))
                     .pt(theme.space(1.))
@@ -5648,6 +5675,7 @@ impl ChannelView {
 
     /// Leaves the edit of a post that went, and draws without them.
     fn posts_gone(&mut self, ids: &[SharedString], cx: &mut Context<Self>) {
+        self.news.forget(ids);
         if let Some(editing) = &self.editing
             && ids.contains(&editing.post)
         {
@@ -6305,6 +6333,9 @@ impl ChannelView {
     /// view, focused. A post arriving while it doesn't isn't seen.
     pub fn set_in_view(&mut self, in_view: bool) {
         self.in_view = in_view;
+        if !in_view {
+            self.news.clear();
+        }
     }
 
     pub fn in_view(&self) -> bool {
@@ -7754,16 +7785,20 @@ impl ChannelView {
         let guests = (!gpui_kit::is_mobile() && channel.guests > 0 && !direct).then(|| {
             let total = t!("chan-members-count", count = channel.members);
             let guests = t!("chan-guest-count", count = channel.guests);
-            Button::new("channel.guests")
+            let all: SharedString = format!("{total}, {guests}").into();
+            let button = Button::new("channel.guests")
                 .variant(ButtonVariant::Ghost)
                 .size(ButtonSize::Sm)
-                .aria_label(format!("{total}, {guests}"))
+                .aria_label(all.clone())
                 .px(theme.space(1.))
                 .text(style::META, muted, &theme)
                 .child(guests)
-                .on_click(sends(ChannelEvent::OpenInfo, cx))
+                .on_click(sends(ChannelEvent::OpenInfo, cx));
+            style::tipped(all, button)
         });
+        let menu_label = t!("chan-menu-label", name = channel.name.to_string());
         h_flex()
+            .mirror_row(theme.direction)
             .flex_shrink_0()
             .min_h(scaled(&theme, metrics::HEADER_HEIGHT))
             .px(scaled(&theme, metrics::GUTTER) - theme.space(2.))
@@ -7775,6 +7810,7 @@ impl ChannelView {
             .child(
                 crate::chrome::exclude_from_drag(div())
                     .flex()
+                    .mirror_row(theme.direction)
                     .items_center()
                     // Wrap the actions as a group before they crowd out the title.
                     .flex_basis(scaled(
@@ -7786,7 +7822,7 @@ impl ChannelView {
                     .overflow_hidden()
                     .gap(theme.space(1.))
                     .child(
-                        Menu::new(&self.header_menu, t!("chan-menu"))
+                        Menu::new(&self.header_menu, menu_label.clone())
                             .min_w_0()
                             .trigger(
                                 style::row(&theme, 1.5)
@@ -7822,7 +7858,7 @@ impl ChannelView {
                                 move |button| {
                                     style_button(
                                         button
-                                            .aria_label(t!("chan-menu"))
+                                            .aria_label(menu_label.clone())
                                             .px(theme.space(if compact { 0. } else { 2. })),
                                         false,
                                         ButtonVariant::Ghost,
@@ -7879,6 +7915,7 @@ impl ChannelView {
             .child(
                 crate::chrome::exclude_from_drag(div())
                     .flex()
+                    .mirror_row(theme.direction)
                     .items_center()
                     .flex_none()
                     .gap(theme.space(1.))
@@ -7946,8 +7983,8 @@ impl ChannelView {
         .passive()
         .trigger(
             one_line(header_line(channel_id, &text, &theme, cx))
-                .pl(theme.space(2.))
-                .border_l(style::hairline())
+                .padding_start(theme.direction, theme.space(2.))
+                .rule_start(&theme)
                 .border_color(theme.colors.border)
                 .text(style::UI, muted, &theme),
         )
@@ -8323,6 +8360,7 @@ impl ChannelView {
                     .flex_shrink_0()
                     .w(scaled(&theme, metrics::ROW_SLOT))
                     .flex()
+                    .mirror_row(theme.direction)
                     .justify_center()
                     .child(muted_icon(LucideIcon::Bot, metrics::ICON_SMALL, &theme)),
             )
@@ -8345,9 +8383,7 @@ impl ChannelView {
     ) -> impl IntoElement + use<> {
         let theme = UiTheme::read(cx).clone();
         let time: SharedString = ClockFormat::current(cx).format(post.time).into();
-        let lines = post.body.lines().map(str::trim);
-        let lines: Vec<&str> = lines.filter(|line| !line.is_empty()).collect();
-        let icon = system_icon(&lines);
+        let icon = system_icon(post.happened);
         let person = gpui_kit::HighlightStyle {
             color: Some(theme.colors.foreground.into()),
             font_weight: Some(gpui_kit::FontWeight::MEDIUM),
@@ -8370,6 +8406,7 @@ impl ChannelView {
             .child(
                 div()
                     .flex()
+                    .mirror_row(theme.direction)
                     .items_start()
                     .gap(theme.space(2.))
                     .text_size(theme.text(13.))
@@ -8386,25 +8423,15 @@ impl ChannelView {
                     .child(
                         v_flex()
                             .fill_w()
-                            .children(lines.into_iter().enumerate().map(|(at, line)| {
-                                let spans = if at > 0 && icon == LucideIcon::Pencil {
-                                    vec![(line.to_owned(), false)]
-                                } else {
-                                    system_spans(line)
-                                };
-                                // One text, so that a long line wraps.
-                                let mut text = String::new();
-                                let mut people = Vec::new();
-                                for (span, is_people) in spans {
-                                    let from = text.len();
-                                    text.push_str(&span);
-                                    if is_people {
-                                        people.push((from..text.len(), person));
-                                    }
-                                }
+                            .children(system_lines(post).map(|(line, people)| {
+                                let people = people.into_iter().map(|at| (at, person));
                                 div()
                                     .text_color(theme.colors.muted_foreground)
-                                    .child(gpui_kit::StyledText::new(text).with_highlights(people))
+                                    // One text, so that a long line wraps.
+                                    .child(
+                                        gpui_kit::StyledText::new(line.to_owned())
+                                            .with_highlights(people),
+                                    )
                             })),
                     ),
             )
@@ -8640,6 +8667,7 @@ impl ChannelView {
                     .h(theme.text(style::UI_STRONG.line))
                     .overflow_hidden()
                     .flex()
+                    .mirror_row(theme.direction)
                     .flex_wrap()
                     .child(div().w(px(0.)).h_full())
                     .child(
@@ -8739,7 +8767,7 @@ impl ChannelView {
     }
 
     fn transcript(
-        &self,
+        &mut self,
         channel: &Rc<ChannelModel>,
         cx: &mut Context<Self>,
     ) -> impl IntoElement + use<> {
@@ -8769,103 +8797,112 @@ impl ChannelView {
                     .child(divider)
                     .into_any_element()
             };
-        MessageList::new("channel.transcript", &self.list, move |index, _, cx| {
-            crate::perf::drew(crate::perf::Drawn::Message);
-            centered_row(
-                centered,
-                match rows.get(index) {
-                    Some(Row::History) => view.update(cx, |this, cx| {
-                        this.request_older(cx);
-                        this.history_row(cx).into_any_element()
-                    }),
-                    Some(Row::Newer) => view.update(cx, |this, cx| {
-                        this.request_newer(cx);
-                        this.newer_row(cx).into_any_element()
-                    }),
-                    // A day whose first message is the first unread draws
-                    // one line with the New messages rule, below (#2150).
-                    Some(Row::Day(_)) if rows.get(index + 1) == Some(&Row::NewMessages) => {
-                        div().into_any_element()
-                    }
-                    Some(Row::Day(day)) => {
-                        let divider = day_divider(id!("day.{day}"), day.clone(), cx);
-                        jump_day(id!("day.jump.{day}"), day, divider.into_any_element())
-                    }
-                    Some(Row::NewMessages) => {
-                        let label = new_messages
-                            .get_or_init(|| new_messages_label(&channel, at_end, !compact, cx))
-                            .clone();
-                        match index.checked_sub(1).and_then(|at| rows.get(at)) {
-                            Some(Row::Day(day)) => {
-                                let id = "new-messages";
-                                let divider = new_messages_day_divider(id, day.clone(), label, cx);
-                                let id = "new-messages.day.jump".into();
-                                jump_day(id, day, divider.into_any_element())
-                            }
-                            _ => new_messages_divider("new-messages", label, cx).into_any_element(),
+        let name = t!("spoken-messages-in", channel = channel.name.to_string());
+        let list = MessageList::new(
+            "channel.transcript",
+            &self.list,
+            move |index, window, cx| {
+                crate::perf::drew(crate::perf::Drawn::Message);
+                centered_row(
+                    centered,
+                    match rows.get(index) {
+                        Some(Row::History) => view.update(cx, |this, cx| {
+                            this.request_older(cx);
+                            this.history_row(cx).into_any_element()
+                        }),
+                        Some(Row::Newer) => view.update(cx, |this, cx| {
+                            this.request_newer(cx);
+                            this.newer_row(cx).into_any_element()
+                        }),
+                        // A day whose first message is the first unread draws
+                        // one line with the New messages rule, below (#2150).
+                        Some(Row::Day(_)) if rows.get(index + 1) == Some(&Row::NewMessages) => {
+                            div().into_any_element()
                         }
-                    }
-                    Some(Row::System(post)) => {
-                        let post = &channel.posts[*post];
-                        view.update(cx, |_, cx| {
-                            Self::system_row(post, density_in(&channel.id, cx), cx)
-                                .into_any_element()
-                        })
-                    }
-                    Some(Row::Fold { first, last }) => {
-                        let posts = channel.posts.get(*first..=*last).unwrap_or_default();
-                        view.update(cx, |_, cx| Self::fold_row(posts, cx).into_any_element())
-                    }
-                    Some(Row::Post(post_index)) => {
-                        let post = &channel.posts[*post_index];
-                        // The post after a fold heads its own group (#1724).
-                        let continuation = post.continues
-                            && !matches!(
-                                index.checked_sub(1).and_then(|at| rows.get(at)),
-                                Some(Row::Fold { .. })
-                            );
-                        let profile = author_profile(&channel, &profiles, post);
-                        view.update(cx, |this, cx| {
-                            let editor = this.edit_box(&post.id, &this.jump_date);
-                            let row = this
-                                .post_row(
-                                    (&channel, *post_index, continuation),
-                                    profile,
-                                    editor.as_ref(),
-                                    this.row_highlight(index, post),
-                                    cx,
-                                )
-                                .into_any_element();
-                            if !this.mention_hops.contains(&post.id) {
-                                return row;
+                        Some(Row::Day(day)) => {
+                            let divider = day_divider(id!("day.{day}"), day.clone(), cx);
+                            jump_day(id!("day.jump.{day}"), day, divider.into_any_element())
+                        }
+                        Some(Row::NewMessages) => {
+                            let label = new_messages
+                                .get_or_init(|| new_messages_label(&channel, at_end, !compact, cx))
+                                .clone();
+                            match index.checked_sub(1).and_then(|at| rows.get(at)) {
+                                Some(Row::Day(day)) => {
+                                    let id = "new-messages";
+                                    let divider =
+                                        new_messages_day_divider(id, day.clone(), label, cx);
+                                    let id = "new-messages.day.jump".into();
+                                    jump_day(id, day, divider.into_any_element())
+                                }
+                                _ => new_messages_divider("new-messages", label, cx)
+                                    .into_any_element(),
                             }
-                            // A hop counts as seen once its middle shows.
-                            let (id, seen, viewport) = (
-                                post.id.clone(),
-                                this.seen_hops.clone(),
-                                this.transcript_bounds.clone(),
-                            );
-                            let view = cx.entity().downgrade();
-                            div()
-                                .child(row)
-                                .on_prepaint(move |bounds, _, cx| {
-                                    let viewport = viewport.get();
-                                    let middle = bounds.center().y;
-                                    if middle > viewport.top()
-                                        && middle < viewport.bottom()
-                                        && !seen.borrow().contains(&id)
-                                    {
-                                        seen.borrow_mut().push(id.clone());
-                                        view.update(cx, |this, cx| this.notify_posts(cx)).ok();
-                                    }
-                                })
-                                .into_any_element()
-                        })
-                    }
-                    None => div().into_any_element(),
-                },
-            )
-        })
+                        }
+                        Some(Row::System(post)) => {
+                            let post = &channel.posts[*post];
+                            view.update(cx, |_, cx| {
+                                Self::system_row(post, density_in(&channel.id, cx), cx)
+                                    .into_any_element()
+                            })
+                        }
+                        Some(Row::Fold { first, last }) => {
+                            let posts = channel.posts.get(*first..=*last).unwrap_or_default();
+                            view.update(cx, |_, cx| Self::fold_row(posts, cx).into_any_element())
+                        }
+                        Some(Row::Post(post_index)) => {
+                            let post = &channel.posts[*post_index];
+                            // The post after a fold heads its own group (#1724).
+                            let continuation = post.continues
+                                && !matches!(
+                                    index.checked_sub(1).and_then(|at| rows.get(at)),
+                                    Some(Row::Fold { .. })
+                                );
+                            let profile = author_profile(&channel, &profiles, post);
+                            view.update(cx, |this, cx| {
+                                let editor = this.edit_box(&post.id, &this.jump_date);
+                                let row = this
+                                    .post_row(
+                                        (&channel, *post_index, continuation),
+                                        profile,
+                                        editor.as_ref(),
+                                        this.row_highlight(index, post),
+                                        cx,
+                                    )
+                                    .into_any_element();
+                                let picked = this.selection == Some(index);
+                                let row = crate::spoken::row(post, picked, row, window, cx);
+                                if !this.mention_hops.contains(&post.id) {
+                                    return row;
+                                }
+                                // A hop counts as seen once its middle shows.
+                                let (id, seen, viewport) = (
+                                    post.id.clone(),
+                                    this.seen_hops.clone(),
+                                    this.transcript_bounds.clone(),
+                                );
+                                let view = cx.entity().downgrade();
+                                div()
+                                    .child(row)
+                                    .on_prepaint(move |bounds, _, cx| {
+                                        let viewport = viewport.get();
+                                        let middle = bounds.center().y;
+                                        if middle > viewport.top()
+                                            && middle < viewport.bottom()
+                                            && !seen.borrow().contains(&id)
+                                        {
+                                            seen.borrow_mut().push(id.clone());
+                                            view.update(cx, |this, cx| this.notify_posts(cx)).ok();
+                                        }
+                                    })
+                                    .into_any_element()
+                            })
+                        }
+                        None => div().into_any_element(),
+                    },
+                )
+            },
+        )
         .unseen(self.unseen)
         .when(!self.history.at_end, |list| {
             let view = cx.entity().downgrade();
@@ -8880,7 +8917,14 @@ impl ChannelView {
         .map(|list| self.selecting(list, cx))
         .size_full()
         .pt(theme.space(2.))
-        .pb(theme.space(1.))
+        .pb(theme.space(1.));
+        if let Some(model) = self.model.clone() {
+            let hide = self.hidden(cx);
+            let post = |id: &SharedString| model.posts.iter().rev().find(|post| post.id == *id);
+            self.news
+                .keep_if_shown(|id| post(id).filter(|post| !hide.hides(post)), cx);
+        }
+        crate::spoken::messages("channel.messages", name, &self.list_focus, &self.news, list)
     }
 
     /// The picked messages "Delete" can take (#1889): every one the user's
@@ -9026,6 +9070,7 @@ impl ChannelView {
                     .header(self.burn_tag(cx));
                 div()
                     .flex()
+                    .mirror_row(theme.direction)
                     .gap(theme.space(1.5))
                     .when_some(tag, |row, tag| {
                         row.child(
@@ -9082,6 +9127,7 @@ impl ChannelView {
             let avatar = scaled(&theme, metrics::AVATAR);
             div()
                 .flex()
+                .mirror_row(theme.direction)
                 .gap(theme.space(3.))
                 .px(gutter)
                 .py(theme.space(2.))
@@ -9685,6 +9731,7 @@ impl ChannelView {
     ) -> impl IntoElement + use<> {
         div().child(
             h_flex()
+                .mirror_row(theme.direction)
                 .id("channel.floating-day")
                 // The message under it neither hovers nor opens.
                 .occlude()
@@ -9929,8 +9976,8 @@ fn person_details(person: &crate::profile::UserProfile, cx: &App) -> Option<gpui
             .min_w_0()
             .flex_shrink(style::YIELD_FIRST)
             .overflow_hidden()
-            .pl(theme.space(2.))
-            .border_l(style::hairline())
+            .padding_start(theme.direction, theme.space(2.))
+            .rule_start(&theme)
             .border_color(theme.colors.border)
             .text(style::UI, muted, &theme)
             .children(person.status.as_ref().map(|status| {
@@ -10155,7 +10202,7 @@ pub(crate) fn composer_footer(
     cx: &App,
 ) -> gpui_kit::Div {
     let theme = UiTheme::read(cx);
-    typing_line(names, cx).child(row(theme, 2.).ml_auto().flex_none().children(trailing))
+    typing_line(names, cx).child(row(theme, 2.).at_end(theme).flex_none().children(trailing))
 }
 
 /// The notices about the channel above a composer (scheduled messages,
@@ -10168,6 +10215,7 @@ fn status_header(
 ) -> gpui_kit::Div {
     let theme = UiTheme::read(cx);
     h_flex()
+        .mirror_row(theme.direction)
         .flex_wrap()
         .gap_x(theme.space(4.))
         .min_w_0()
@@ -10461,91 +10509,30 @@ fn people_suggestions<'a>(
         .collect()
 }
 
-/// The day key sync sends for today's posts.
-const TODAY: &str = "Today"; // i18n-ignore: a key, not shown as is
-
-// What system lines say, matched to style and pick an icon for them.
-// `transcript.rs` words most of them (`Verb::words`, `system_text`), so the
-// two change together; the server words the rest.
-const JOINED: &str = " joined the "; // i18n-ignore
-const LEFT: &str = " left the "; // i18n-ignore
-const ADDED: &str = " added to the "; // i18n-ignore
-const REMOVED: &str = " removed from the "; // i18n-ignore
-const ARCHIVED: &str = " archived the channel"; // i18n-ignore
-const UNARCHIVED: &str = " unarchived the channel"; // i18n-ignore
-const CHANGED: &str = " the channel "; // i18n-ignore
-const BY: &str = " by "; // i18n-ignore
-
-/// The words that end the people at the start of a system line and begin
-/// what happened to them.
-const SYSTEM_VERBS: [&str; 11] = [
-    " joined the ",            // i18n-ignore: matched in system lines
-    " left the ",              // i18n-ignore: matched in system lines
-    " were added to the ",     // i18n-ignore: matched in system lines
-    " added to the ",          // i18n-ignore: matched in system lines
-    " was removed from the ",  // i18n-ignore: matched in system lines
-    " were removed from the ", // i18n-ignore: matched in system lines
-    " updated the channel ",   // i18n-ignore: matched in system lines
-    " removed the channel ",   // i18n-ignore: matched in system lines
-    " archived the channel",   // i18n-ignore: matched in system lines
-    " unarchived the channel", // i18n-ignore: matched in system lines
-    " was added to the ",      // i18n-ignore: matched in system lines
-];
-
-/// A system line in spans, `true` for the people: the names before the
-/// verb, and whoever did an add ("… by Ada."). A line without a known verb
-/// is one plain span.
-fn system_spans(line: &str) -> Vec<(String, bool)> {
-    let verbs = SYSTEM_VERBS
-        .iter()
-        .filter_map(|verb| Some((line.find(verb)?, verb)));
-    let Some((at, verb)) = verbs.min_by_key(|(at, _)| *at) else {
-        return vec![(line.to_owned(), false)];
-    };
-    let mut spans = vec![(line[..at].to_owned(), true)];
-    let rest = &line[at..];
-    let by = verb.ends_with(ADDED).then(|| rest.rfind(BY)).flatten();
-    match by {
-        Some(by) => {
-            let actor = rest[by + 4..].trim_end_matches('.');
-            spans.push((rest[..by + 4].to_owned(), false));
-            spans.push((actor.to_owned(), true));
-            if rest.ends_with('.') {
-                spans.push((".".to_owned(), false));
-            }
-        }
-        None => spans.push((rest.to_owned(), false)),
-    }
-    spans
+/// The lines of a system message, each with where the people in it are.
+fn system_lines(post: &Post) -> impl Iterator<Item = (&str, Vec<std::ops::Range<usize>>)> {
+    let body = post.body.as_ref();
+    let lines = body.lines().map(str::trim).filter(|line| !line.is_empty());
+    lines.map(move |line| {
+        let from = line.as_ptr() as usize - body.as_ptr() as usize;
+        let to = from + line.len();
+        let people = post.system_people.iter();
+        let people = people.filter(|at| from <= at.start && at.end <= to && !at.is_empty());
+        let people = people.map(|at| at.start - from..at.end - from).collect();
+        (line, people)
+    })
 }
 
-/// The icon beside a system row: someone arrived, someone left, the
-/// channel changed, or a mix.
-fn system_icon(lines: &[&str]) -> LucideIcon {
-    let kinds = [
-        (JOINED, LucideIcon::UserPlus),
-        (ADDED, LucideIcon::UserPlus),
-        (LEFT, LucideIcon::UserMinus),
-        (REMOVED, LucideIcon::UserMinus),
-        (UNARCHIVED, LucideIcon::ArchiveRestore),
-        (ARCHIVED, LucideIcon::Archive),
-        (CHANGED, LucideIcon::Pencil),
-    ];
-    // The first verb is what happened; a new header after it is any text.
-    let kind = |line: &&str| {
-        let found = kinds
-            .iter()
-            .filter_map(|(verb, icon)| Some((line.find(verb)?, *icon)));
-        let first = found.min_by_key(|(at, _)| *at);
-        first.map_or(LucideIcon::Info, |(_, icon)| icon)
-    };
-    let mut kinds = lines.iter().map(kind);
-    match kinds.next() {
-        None => LucideIcon::Info,
-        // The lines after are the rest of the new text.
-        Some(LucideIcon::Pencil) => LucideIcon::Pencil,
-        Some(first) if kinds.all(|other| other == first) => first,
-        Some(_) => LucideIcon::Users,
+/// The icon beside a system row.
+fn system_icon(happened: Happened) -> LucideIcon {
+    match happened {
+        Happened::Came => LucideIcon::UserPlus,
+        Happened::Went => LucideIcon::UserMinus,
+        Happened::CameAndWent => LucideIcon::Users,
+        Happened::Changed => LucideIcon::Pencil,
+        Happened::Archived => LucideIcon::Archive,
+        Happened::Unarchived => LucideIcon::ArchiveRestore,
+        Happened::Other => LucideIcon::Info,
     }
 }
 
@@ -13053,76 +13040,32 @@ mod tests {
     }
 
     #[test]
-    fn system_lines_set_the_people_apart() {
+    fn a_system_message_keeps_its_people_on_every_line() {
+        use matty_model::system::{Changed, Line, Person, Verb};
+        let mut row = system("s1", true, false);
+        row.set_said(crate::system_lines::say(&[
+            Line::Changed {
+                what: Changed::Header,
+                by: Person::Named("Priya".to_owned()),
+                old: String::new(),
+                new: "tasks\n\n  Sam left the team".to_owned(),
+            },
+            Line::Activity {
+                verb: Verb::LeaveTeam,
+                names: vec![Person::Named("Ola".to_owned())],
+                by: None,
+            },
+        ]));
+        let lines: Vec<_> = system_lines(&row)
+            .map(|(line, people)| (line, people.into_iter().map(|at| &line[at]).collect()))
+            .collect::<Vec<(_, Vec<_>)>>();
         assert_eq!(
-            system_spans("Sam, Lena and 3 others joined the channel."),
+            lines,
             [
-                ("Sam, Lena and 3 others".to_owned(), true),
-                (" joined the channel.".to_owned(), false),
+                ("Priya updated the channel header to: tasks", vec!["Priya"]),
+                ("Sam left the team", vec![]),
+                ("Ola left the team.", vec!["Ola"]),
             ]
-        );
-        assert_eq!(
-            system_spans("You were added to the team by Ada Lovelace."),
-            [
-                ("You".to_owned(), true),
-                (" were added to the team by ".to_owned(), false),
-                ("Ada Lovelace".to_owned(), true),
-                (".".to_owned(), false),
-            ]
-        );
-        assert_eq!(
-            system_spans("Priya updated the channel header to: hi"),
-            [
-                ("Priya".to_owned(), true),
-                (" updated the channel header to: hi".to_owned(), false),
-            ]
-        );
-        // What the header says may read like another system line.
-        assert_eq!(
-            system_spans("Priya updated the channel header to: tasks added to the board by Sam"),
-            [
-                ("Priya".to_owned(), true),
-                (
-                    " updated the channel header to: tasks added to the board by Sam".to_owned(),
-                    false
-                ),
-            ]
-        );
-        assert_eq!(
-            system_spans("Reminder from the server"),
-            [("Reminder from the server".to_owned(), false)]
-        );
-    }
-
-    #[test]
-    fn system_rows_pick_an_icon_for_the_change() {
-        assert_eq!(
-            system_icon(&["Sam joined the channel."]),
-            LucideIcon::UserPlus
-        );
-        assert_eq!(
-            system_icon(&["retentionbot was removed from the team."]),
-            LucideIcon::UserMinus
-        );
-        assert_eq!(
-            system_icon(&["Sam joined the team.", "Ola left the team."]),
-            LucideIcon::Users
-        );
-        assert_eq!(
-            system_icon(&["Priya archived the channel"]),
-            LucideIcon::Archive
-        );
-        assert_eq!(
-            system_icon(&["Priya unarchived the channel"]),
-            LucideIcon::ArchiveRestore
-        );
-        // The change is what the first line says, whatever the new text is.
-        assert_eq!(
-            system_icon(&[
-                "Priya updated the channel header to: Sam left the team",
-                "Ola joined the team"
-            ]),
-            LucideIcon::Pencil
         );
     }
 
@@ -13396,6 +13339,272 @@ mod tests {
             });
             window.draw(cx).clear(cx);
         });
+    }
+
+    /// A screen reader reads a message out as it lands in the channel on
+    /// screen (#171), the same words twice over too, and keeps quiet about
+    /// one that lands elsewhere and about scrolling.
+    #[gpui_kit::test]
+    fn a_message_is_read_out_as_it_lands(cx: &mut TestAppContext) {
+        let (view, cx) = writing_in_general(cx);
+        cx.update(|window, _| window.activate_window());
+        cx.simulate_accessibility_activation();
+        cx.run_until_parked();
+        // What the platform is told to read out.
+        let said = |cx: &mut VisualTestContext| -> Vec<String> {
+            cx.update(|window, cx| window.draw(cx).clear(cx));
+            let tree = cx.update(|window, _| window.debug_a11y_tree_json().unwrap());
+            let tree: serde_json::Value = serde_json::from_str(&tree).unwrap();
+            let nodes = tree["nodes"].as_object().unwrap().values();
+            let live = nodes.filter(|node| node["aria"]["live"] == "Polite");
+            let words = live.filter_map(|node| node["aria"]["value"].as_str());
+            words.map(str::to_owned).collect()
+        };
+        let before = said(cx);
+        let news = |cx: &mut VisualTestContext| -> Vec<String> {
+            let said = said(cx).into_iter();
+            said.filter(|said| !before.contains(said)).collect()
+        };
+
+        arrives(&view, "first", 1_000, cx);
+        let first = news(cx);
+        assert_eq!(first.len(), 1);
+        assert!(first[0].ends_with(": Are we still on for three?"));
+        arrives(&view, "again", 1_000, cx);
+        let again = news(cx);
+        assert_eq!(again.len(), 1);
+        assert_ne!(again, first, "a change is what gets read");
+
+        cx.update(|_, cx| view.update(cx, |view, _| view.set_in_view(false)));
+        arrives(&view, "behind", 1_000, cx);
+        assert!(news(cx).is_empty(), "Threads is open over the channel");
+        cx.update(|_, cx| view.update(cx, |view, _| view.set_in_view(true)));
+        assert!(news(cx).is_empty(), "back in the channel, it is no news");
+
+        cx.deactivate_window();
+        arrives(&view, "away", 1_000, cx);
+        assert!(news(cx).is_empty(), "the user is in another app");
+        cx.update(|window, _| window.activate_window());
+        cx.run_until_parked();
+        arrives(&view, "later", 1_000, cx);
+        assert_eq!(news(cx).len(), 1);
+
+        cx.update(|window, cx| {
+            let random = crate::preview::channel("random").unwrap();
+            view.update(cx, |view, cx| view.set_model(Some(random), window, cx));
+        });
+        assert!(news(cx).is_empty(), "another channel opened");
+        cx.update(|window, cx| {
+            let mut random = crate::preview::channel("random").unwrap();
+            let posts = std::mem::take(&mut random.posts);
+            view.update(cx, |view, cx| {
+                view.set_model(Some(random), window, cx);
+                view.append_posts(posts, cx);
+            });
+        });
+        assert!(news(cx).is_empty(), "the messages a channel opens with");
+    }
+
+    fn from(id: &str, author: &str) -> Post {
+        Post {
+            author_id: author.into(),
+            author: author.to_string().into(),
+            body: format!("Words of {id}").into(),
+            files: vec![crate::attachments::PostFile {
+                name: format!("{id}.pdf").into(),
+                ..Default::default()
+            }],
+            ..post(id, "Today")
+        }
+    }
+
+    /// The accessibility tree and the news once `posts` landed in `view`.
+    fn land(
+        view: &Entity<ChannelView>,
+        posts: Vec<Post>,
+        cx: &mut VisualTestContext,
+    ) -> (String, String) {
+        cx.update(|window, cx| {
+            view.update(cx, |view, cx| {
+                let ms = outgoing::newest_post_ms(&view.model.as_ref().unwrap().posts);
+                let posts = posts.into_iter().zip(1..).map(|(post, n)| Post {
+                    created_ms: ms + n * 1_000,
+                    ..post
+                });
+                view.append_posts(posts.collect(), cx)
+            });
+            window.draw(cx).clear(cx);
+        });
+        let tree = cx.update(|window, _| window.debug_a11y_tree_json().unwrap());
+        (
+            tree,
+            view.read_with(cx, |view, _| view.news.text().to_owned()),
+        )
+    }
+
+    /// What a screen reader is told of messages is what the rows show
+    /// (#171): nothing of one the user hid or has not opened, nothing of
+    /// their own, and a count when many land at once.
+    #[gpui_kit::test]
+    fn a_message_kept_from_view_is_kept_from_the_reader(cx: &mut TestAppContext) {
+        let (view, cx) = writing_in_general(cx);
+        cx.update(|window, _| window.activate_window());
+        cx.simulate_accessibility_activation();
+        cx.run_until_parked();
+        cx.update(|_, cx| {
+            cx.set_global(crate::hidden_users::HiddenUsers::default());
+            crate::hidden_users::set("harry", true, cx);
+        });
+
+        let (tree, news) = land(&view, vec![from("plain", "ada")], cx);
+        assert_eq!(news, "ada: Words of plain");
+        assert!(tree.contains("1 file: plain.pdf"));
+        let old = Post {
+            day: "Monday".into(),
+            ..from("old", "ada")
+        };
+        let name = cx.update(|_, cx| crate::spoken::message(&old, cx));
+        assert!(name.starts_with("ada, Monday, "), "{name}");
+
+        let own = Post {
+            mine: true,
+            ..from("own", "me")
+        };
+        let sealed = Post {
+            burn: Some(Burn::Concealed),
+            files: Vec::new(),
+            ..from("sealed", "ada")
+        };
+        let (_, after_own) = land(&view, vec![own], cx);
+        assert_eq!(after_own, news, "one's own message is no news");
+        let (tree, after_hidden) = land(&view, vec![from("folded", "harry")], cx);
+        assert_eq!(after_hidden, news, "nor is a hidden person's");
+        assert!(!tree.contains("Words of folded") && !tree.contains("folded.pdf"));
+        let (tree, news) = land(&view, vec![sealed], cx);
+        assert_eq!(news, "New message from ada");
+        assert!(!tree.contains("Words of sealed"));
+
+        view.update_in(cx, |view, window, cx| view.toggle_integrations(window, cx));
+        let bot = Post {
+            webhook: Some(Default::default()),
+            ..from("bot", "ci")
+        };
+        let (tree, after_bot) = land(&view, vec![bot], cx);
+        assert_eq!(after_bot, news, "bots are hidden here");
+        assert!(!tree.contains("Words of bot"));
+
+        let many = (0..4).map(|n| from(&format!("many-{n}"), "ada"));
+        let (_, news) = land(&view, many.collect(), cx);
+        assert_eq!(news, "4 new messages");
+        view.update(cx, |view, cx| view.mark_deleted(&["many-2".into()], cx));
+        assert_eq!(
+            view.read_with(cx, |view, _| view.news.text().to_owned()),
+            ""
+        );
+
+        let more = (4..8).map(|n| from(&format!("many-{n}"), "ada"));
+        let (_, news) = land(&view, more.collect(), cx);
+        assert_eq!(news, "4 new messages");
+        view.update_in(cx, |view, window, cx| {
+            view.set_model(crate::preview::channel("random"), window, cx)
+        });
+        let news = view.read_with(cx, |view, _| view.news.text().to_owned());
+        assert_eq!(news, "", "another channel opened");
+    }
+
+    /// Nothing keeps the words that an edit took out.
+    #[gpui_kit::test]
+    fn an_edited_message_is_not_kept_as_it_was(cx: &mut TestAppContext) {
+        let (view, cx) = writing_in_general(cx);
+        cx.update(|window, _| window.activate_window());
+        cx.simulate_accessibility_activation();
+        cx.run_until_parked();
+        let (_, news) = land(&view, vec![from("plain", "ada")], cx);
+        assert_eq!(news, "ada: Words of plain");
+        let landed = view.read_with(cx, |view, _| {
+            let posts = &view.model.as_ref().unwrap().posts;
+            posts
+                .iter()
+                .find(|post| post.id == "plain")
+                .unwrap()
+                .clone()
+        });
+        view.update(cx, |view, cx| {
+            view.update_post(
+                Post {
+                    body: "retracted".into(),
+                    edited: true,
+                    ..landed
+                },
+                cx,
+            )
+        });
+        cx.update(|window, cx| window.draw(cx).clear(cx));
+        let tree = cx.update(|window, _| window.debug_a11y_tree_json().unwrap());
+        assert!(tree.contains("retracted"), "the row shows the edit");
+        assert!(
+            !tree.contains("Words of plain"),
+            "the old words are still in the tree"
+        );
+    }
+
+    /// What loads after a message landed doesn't cut its news short.
+    #[gpui_kit::test]
+    fn news_stays_as_more_of_the_message_loads(cx: &mut TestAppContext) {
+        use crate::embeds::Embed;
+        let (view, cx) = writing_in_general(cx);
+        cx.update(|window, _| window.activate_window());
+        cx.simulate_accessibility_activation();
+        cx.run_until_parked();
+        let quoted = |author: &str| {
+            Embed::Permalink(crate::embeds::QuotedPost {
+                author: author.to_string().into(),
+                message: "the quoted words".into(),
+                ..Default::default()
+            })
+        };
+        let quoting = Post {
+            embeds: vec![quoted("")],
+            ..from("plain", "ada")
+        };
+        let (_, news) = land(&view, vec![quoting.clone()], cx);
+        assert_eq!(news, "ada: Words of plain, the quoted words");
+        let card = Embed::Attachment(crate::embeds::AttachmentCard {
+            title: "Build passed".into(),
+            ..Default::default()
+        });
+        let mut now = |embeds: Vec<Embed>| {
+            let post = Post {
+                embeds,
+                ..quoting.clone()
+            };
+            view.update(cx, |view, cx| view.update_post(post, cx));
+            cx.update(|window, cx| window.draw(cx).clear(cx));
+            view.read_with(cx, |view, _| view.news.text().to_owned())
+        };
+        assert_eq!(now(vec![quoted("Grace"), card.clone()]), news);
+        assert_eq!(now(vec![card]), "", "the quoted words went");
+    }
+
+    /// Nor those of someone the user hides after they were read out.
+    #[gpui_kit::test]
+    fn a_person_hidden_since_is_not_kept(cx: &mut TestAppContext) {
+        let (view, cx) = writing_in_general(cx);
+        cx.update(|window, _| window.activate_window());
+        cx.simulate_accessibility_activation();
+        cx.run_until_parked();
+        cx.update(|_, cx| cx.set_global(crate::hidden_users::HiddenUsers::default()));
+        let (_, news) = land(&view, vec![from("plain", "ada")], cx);
+        assert_eq!(news, "ada: Words of plain");
+        cx.update(|_, cx| crate::hidden_users::set("ada", true, cx));
+        cx.run_until_parked();
+        view.update(cx, |_, cx| cx.notify());
+        cx.update(|window, cx| window.draw(cx).clear(cx));
+        let tree = cx.update(|window, _| window.debug_a11y_tree_json().unwrap());
+        assert!(
+            !tree.contains("Words of plain"),
+            "a hidden person's words are still in the tree"
+        );
     }
 
     /// #1894, reworked: a message that lands while the user writes with
@@ -14184,9 +14393,9 @@ mod tests {
         assert_eq!(open(cx), (true, false));
         press("Channel actions", (0., 0.), MouseButton::Left, cx);
         assert_eq!(open(cx), (false, false), "the second click closes it");
-        press("Channel menu", (0., 0.), MouseButton::Left, cx);
+        press("Channel menu, general", (0., 0.), MouseButton::Left, cx);
         assert_eq!(open(cx), (false, true));
-        press("Channel menu", (0., 0.), MouseButton::Left, cx);
+        press("Channel menu, general", (0., 0.), MouseButton::Left, cx);
         assert_eq!(open(cx), (false, false), "the second click closes it");
     }
 

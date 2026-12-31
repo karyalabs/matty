@@ -463,7 +463,8 @@ fn many_names(len: usize) -> String {
 /// build. Nothing bounds the time itself. `HOSTILE_REPORT=1` prints it.
 #[test]
 fn fixed_rules_read_a_message_once() {
-    let guards: [(&str, &dyn Fn(&str), usize); 3] = [
+    type Guard<'a> = (&'a str, &'a dyn Fn(&str), usize);
+    let guards: [Guard<'_>; 3] = [
         (
             "acknowledgements: the usernames a message mentions",
             &|text| {

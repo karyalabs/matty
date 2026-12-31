@@ -1,10 +1,13 @@
 //! Keeping the cache under its size cap (PLAN §6.5).
 //!
-//! Media goes first, least recently used first. If that is not enough, post
-//! history is trimmed to the newest posts of each channel, channels viewed
-//! longest ago first. Drafts and the outbox are never touched, nor are the
-//! channels the caller protects (the open one), followed thread roots, or
-//! posts still waiting in the outbox.
+//! The cap is shared. Posts may fill what media leaves free, but once the
+//! cache is over the cap they are cut back to half of it first: history is
+//! trimmed to the newest posts of each channel, channels viewed longest
+//! ago first. Media gives up the rest, least recently used first. So media
+//! always has half the cap, however many posts there are (#2736). Drafts
+//! and the outbox are never touched, nor are the channels the caller
+//! protects (the open one), followed thread roots, or posts still waiting
+//! in the outbox.
 
 use rusqlite::{Connection, OptionalExtension as _, params};
 
@@ -42,8 +45,16 @@ fn database_bytes(conn: &Connection) -> Result<i64> {
 
 /// Drops cached data until the cache uses at most `cap_bytes`, or nothing
 /// more may go. Run it on the sync thread after large writes and on a timer.
-/// Each channel but those in `keep`, such as the open one, may be trimmed to
-/// its newest `posts_per_channel`. Trimming runs in one transaction; the
+///
+/// Posts go first when they hold more than half the cap, down to that
+/// half: each channel but those in `keep`, such as the open one, may be
+/// trimmed to its newest `posts_per_channel`. Then media goes, least
+/// recently used first. Were media to go first, a cache whose posts alone
+/// reach the cap would drop every picture at every pass.
+///
+/// Where media is kept in the database itself, as in the browser, its
+/// pages cannot be told from those of posts. There media goes first and
+/// posts after, as it always did. Trimming runs in one transaction; the
 /// caller must not hold one.
 pub fn evict_to(
     conn: &Connection,
@@ -61,7 +72,14 @@ pub fn evict_to(
         return Ok(evicted);
     }
 
-    let mut used = bytes_before;
+    let posts_share = cap_bytes / 2;
+    if media.dir().is_some() && database_bytes(conn)? > posts_share {
+        evicted.posts = trim_history(conn, keep, posts_per_channel, || {
+            Ok(database_bytes(conn)? <= posts_share)
+        })?;
+    }
+
+    let mut used = usage(conn, media)?;
     let entries = media.least_recent(conn)?;
     let mut rest = entries.iter();
     // A file that will not delete frees nothing: others go in its place, or
@@ -79,15 +97,18 @@ pub fn evict_to(
             Ok(()) => {}
             Err(crate::StoreError::Io(_)) => {
                 let left = media.least_recent(conn)?.len();
-                evicted.stuck = left - rest.len().min(left);
-                evicted.media = entries.len() - left;
+                // Another Matty may have added some since.
+                evicted.stuck = left.saturating_sub(rest.len());
+                evicted.media = entries.len().saturating_sub(left);
                 used = usage(conn, media)?;
             }
             Err(error) => return Err(error),
         }
     }
 
-    if used > cap_bytes {
+    // Only where media is in the database: with files, posts over the cap
+    // after their trim above have no more to give.
+    if media.dir().is_none() && usage(conn, media)? > cap_bytes {
         evicted.posts = trim_history(conn, keep, posts_per_channel, || {
             Ok(usage(conn, media)? <= cap_bytes)
         })?;

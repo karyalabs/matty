@@ -246,6 +246,8 @@ fn one_spoiled_place_never_takes_the_rest_of_a_list() {
                     panic!("{name}: {how:?} at {at} lost the whole answer");
                 };
                 let least = match how {
+                    // A preference without its name could be any.
+                    Spoil::Null if name == "preferences" && at.ends_with("/name") => whole - 1,
                     // Nothing is lost to a null or a float.
                     Spoil::Null | Spoil::Float if place.len() > depth => whole,
                     _ => whole.saturating_sub(1),
@@ -412,6 +414,15 @@ fn a_null_or_a_float_anywhere_in_an_event_still_decodes_it() {
                 let Some(read) = read else {
                     panic!("{name}: {how:?} at {at} lost the frame");
                 };
+                // What says which channel or preference it is about: without
+                // it, the app asks for them all.
+                let nameless = name == "sidebar_category_updated"
+                    && (at.contains("channel_ids/") || place.len() == 3)
+                    || name.starts_with("preference") && at.ends_with("/name");
+                if how == Spoil::Null && nameless {
+                    assert!(matches!(read, WsEvent::Undecodable { .. }), "{name}: {at}");
+                    continue;
+                }
                 assert!(
                     variant(&read) == variant(&whole),
                     "{name}: {how:?} at {at} decoded to {:.120}",
@@ -433,6 +444,27 @@ fn a_new_post_arrives_though_who_it_mentions_does_not_decode() {
     };
     assert!(!posted.post.id.is_empty());
     assert!(posted.mentions.is_empty() && posted.followers.is_empty());
+}
+
+/// The event's categories replace the stored ones, channels and all: without
+/// the one that did not decode, that channel would leave its category. The
+/// event is refused, and the app asks for the categories instead.
+#[test]
+fn a_category_event_with_an_odd_channel_is_refused() {
+    let mut frame = event("sidebar_category_updated");
+    let one = |channels: &str| json!(format!(r#"[{{"id":"s1","channel_ids":{channels}}}]"#));
+    frame["data"]["updatedCategories"] = one(r#"["c1",7]"#);
+    let read = read_event(&frame);
+    assert!(
+        matches!(read, Some(WsEvent::Undecodable { .. })),
+        "{read:?}"
+    );
+    frame["data"]["updatedCategories"] = one(r#"["c1"]"#);
+    let read = read_event(&frame);
+    assert!(
+        matches!(read, Some(WsEvent::SidebarCategoryUpdated(_))),
+        "{read:?}"
+    );
 }
 
 async fn client(server: &MockServer) -> Client {

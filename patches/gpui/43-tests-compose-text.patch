@@ -1,0 +1,64 @@
+diff --git a/crates/gpui/src/app/test_context.rs b/crates/gpui/src/app/test_context.rs
+index eccec25..f73ca5b 100644
+--- a/crates/gpui/src/app/test_context.rs
++++ b/crates/gpui/src/app/test_context.rs
+@@ -3,11 +3,11 @@ use crate::{
+     BackgroundExecutor, BorrowAppContext, Bounds, Capslock, ClipboardItem, Decorations, DisplayId,
+     DrawPhase, Drawable, Element, Empty, EntityId, EventEmitter, ForegroundExecutor, Global,
+     InputEvent, Keystroke, Modifiers, ModifiersChangedEvent, MouseButton, MouseDownEvent,
+-    MouseMoveEvent, MouseUpEvent, Pixels, Platform, PlatformTextSystem, Point, Render, Result,
+-    SharedString, Size, SystemNotification, SystemNotificationResponse, Task, TestDispatcher,
+-    TestPlatform, TestScreenCaptureSource, TestWindow, TextSystem, VisualContext, Window,
+-    WindowBounds, WindowHandle, WindowOptions, WindowVisibility, app::GpuiMode,
+-    window::ElementArenaScope,
++    MouseMoveEvent, MouseUpEvent, Pixels, Platform, PlatformInputHandler, PlatformTextSystem,
++    Point, Render, Result, SharedString, Size, SystemNotification, SystemNotificationResponse,
++    Task, TestDispatcher, TestPlatform, TestScreenCaptureSource, TestWindow, TextSystem,
++    VisualContext, Window, WindowBounds, WindowHandle, WindowOptions, WindowVisibility,
++    app::GpuiMode, window::ElementArenaScope,
+ };
+ use anyhow::{anyhow, bail};
+ use futures::{Stream, StreamExt, channel::oneshot};
+@@ -963,6 +963,29 @@ impl VisualTestContext {
+         self.cx.simulate_input(self.window, input)
+     }
+ 
++    /// Shows `text` in the focused field as an input method does before it is committed: marked,
++    /// in place of what was marked before. Returns whether a field took it.
++    pub fn simulate_composition(&mut self, text: &str) -> bool {
++        self.with_input_handler(|handler| handler.replace_and_mark_text_in_range(None, text, None))
++    }
++
++    /// Ends a [composition](Self::simulate_composition) with `text`, as an input method commits.
++    pub fn simulate_commit(&mut self, text: &str) -> bool {
++        self.with_input_handler(|handler| handler.replace_text_in_range(None, text))
++    }
++
++    fn with_input_handler(&mut self, f: impl FnOnce(&mut PlatformInputHandler)) -> bool {
++        let window = self.cx.test_window(self.window);
++        let handler = window.0.lock().input_handler.take();
++        let Some(mut handler) = handler else {
++            return false;
++        };
++        f(&mut handler);
++        window.0.lock().input_handler.get_or_insert(handler);
++        self.run_until_parked();
++        true
++    }
++
+     /// Simulate a mouse move event to the given point
+     pub fn simulate_mouse_move(
+         &mut self,
+diff --git a/crates/gpui/src/platform/test/window.rs b/crates/gpui/src/platform/test/window.rs
+index 49a93c1..07bf8bd 100644
+--- a/crates/gpui/src/platform/test/window.rs
++++ b/crates/gpui/src/platform/test/window.rs
+@@ -58,7 +58,7 @@ pub(crate) struct TestWindowState {
+     frame_wake_count: Rc<Cell<usize>>,
+     frame_scheduled: bool,
+     frame_callback_pending: bool,
+-    input_handler: Option<PlatformInputHandler>,
++    pub(crate) input_handler: Option<PlatformInputHandler>,
+     text_input_configurations: Vec<TextInputConfiguration>,
+     text_input_state_changes: Vec<TextInputStateChange>,
+     is_fullscreen: bool,

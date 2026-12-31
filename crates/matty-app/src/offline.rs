@@ -101,6 +101,8 @@ pub fn notice(action: &str) -> Option<(SharedString, SharedString)> {
 /// The toast for an action the server refused: what did not happen, then
 /// `reason`, a sentence from sync. `None` for one the user did not ask for.
 pub fn refused(action: &str, reason: &str) -> Option<SharedString> {
+    let reason = self::reason(reason);
+    let reason = reason.as_ref();
     Some(match action {
         "create a group" => t!("group-create-failed", error = reason),
         "change a group" => t!("group-change-failed", error = reason),
@@ -162,12 +164,45 @@ pub fn take_back(
     toasts.update(cx, |toasts, cx| toasts.dismiss(&id.into(), cx));
 }
 
+/// Why something failed, in the user's language when `sentence` is one that
+/// sync or the API client says (`reasons.ftl`), else as it is: the server's
+/// own words.
+pub fn reason(sentence: &str) -> SharedString {
+    crate::i18n::same_as(sentence, &REASONS).unwrap_or_else(|| sentence.to_owned().into())
+}
+
+const REASONS: [&str; 25] = [
+    "reason-archived",
+    "reason-message-too-long",
+    "reason-not-allowed",
+    "reason-gone",
+    "reason-file-too-big",
+    "reason-busy",
+    "reason-server-problem",
+    "reason-refused",
+    "reason-connection",
+    "reason-no-posting",
+    "reason-no-bookmarks",
+    "reason-sent-nothing",
+    "reason-already-downloading",
+    "reason-app-nothing-to-do",
+    "reason-app-more-calls",
+    "reason-app-could-not",
+    "reason-app-form",
+    "reason-app-unreadable",
+    "reason-app-refused",
+    "reason-unreadable-answer",
+    "reason-code",
+    "reason-secret",
+    "reason-address",
+    "reason-disk",
+    "reason-unreadable-file",
+];
+
 /// Why a send failed, for its "Not sent" row. Sync stores a sentence;
 /// a send that failed under Matty 1.0 stored the raw error, which is left out.
 pub fn not_sent_reason(error: &str) -> Option<SharedString> {
-    error
-        .ends_with(['.', '!', '?'])
-        .then(|| error.to_owned().into())
+    error.ends_with(['.', '!', '?']).then(|| reason(error))
 }
 
 /// "Not sent", and why when that is known.
@@ -283,5 +318,34 @@ mod tests {
         ] {
             assert!(notice(action).is_some(), "{action}");
         }
+    }
+
+    /// [`reason`] finds a sentence by its English, so the two must agree.
+    #[test]
+    fn every_reason_is_one_that_is_said() {
+        // i18n-ignore: file names
+        let said = [
+            include_str!("../../matty-api/src/error.rs"),
+            include_str!("../../matty-sync/src/apps.rs"),
+            include_str!("../../matty-sync/src/bookmarks.rs"),
+            include_str!("../../matty-sync/src/download.rs"),
+            include_str!("../../matty-sync/src/outbox.rs"),
+        ]
+        .concat();
+        let english: Vec<_> = REASONS
+            .iter()
+            .map(|id| crate::i18n::text(id, &[]))
+            .collect();
+        for sentence in &english {
+            assert!(
+                said.contains(&format!("{:?}", sentence.as_ref())),
+                "{sentence}"
+            );
+        }
+        crate::i18n::use_here(crate::i18n::negotiate(Some("en-XA")));
+        for sentence in &english {
+            assert_ne!(reason(sentence), *sentence);
+        }
+        assert_eq!(reason("Ask your admin."), "Ask your admin.");
     }
 }

@@ -21,7 +21,7 @@ use matty_model::sidebar::UnreadMode;
 use matty_store::evict::{KEEP_POSTS_PER_CHANNEL, evict_to};
 use matty_store::posts::{self, Window};
 use matty_store::sidebar;
-use matty_store::unsent::{self, Read};
+use matty_store::unsent::{self, KeptDraft, Read};
 use matty_store::{Store, StoreError};
 use rusqlite::Connection as Db;
 use tokio::sync::mpsc;
@@ -819,6 +819,14 @@ impl Dirty {
     }
 }
 
+/// The server's copy of a scheduled message that was sent early.
+enum Early {
+    /// It is being deleted.
+    Goes(Box<matty_api::models::ScheduledPost>),
+    /// The server could not be reached, so it goes with the next connection.
+    Waits(Box<matty_api::models::ScheduledPost>),
+}
+
 /// An image asked for before the account loaded.
 enum WaitingImage {
     /// An attached one.
@@ -927,6 +935,10 @@ pub(crate) struct Engine {
     /// The preferences changed here since launch, each a category and a name
     /// on a line of its own. The server may not have them yet.
     changed_preferences: BTreeSet<String>,
+    /// The preferences changed here that did not reach the server, by
+    /// category and name, and whether each was removed. They go again with
+    /// the next connection.
+    unsent_preferences: BTreeMap<(String, String), (Preference, bool)>,
     /// The preferences of closed conversations opened before the account has
     /// loaded, which show them again. The server does not have them yet.
     shown_early: Vec<Preference>,
@@ -982,12 +994,20 @@ pub(crate) struct Engine {
     deleting: BTreeSet<String>,
     /// Scheduled rows stay visible until the server confirms cancellation.
     cancelling: BTreeSet<String>,
+    /// Of those, the ones sent early. The server's copy has to go, or it sends
+    /// the message a second time when its moment comes.
+    sent_early: BTreeMap<String, Early>,
     /// The newest write to each thing ([`Write::changes`]) still on its way: it
     /// closes when that write's request is done. Each write runs as its own
     /// task, so two of them (an edit and its Undo, a reaction and its removal)
     /// could otherwise reach the server in either order; each waits for the one
     /// before it instead.
     writing: HashMap<String, async_channel::Receiver<()>>,
+    /// The draft changes the server got since the load began, by channel and
+    /// root post: its list may be from before that.
+    drafts_told: HashMap<(String, String), KeptDraft>,
+    /// The threads the user read, marked unread or followed.
+    thread_words: ThreadWords,
     /// The threads the user last marked unread. One read before that, whose
     /// write fails after, is not kept for the next load.
     unread_again: HashSet<String>,
@@ -1016,6 +1036,8 @@ pub(crate) struct Engine {
     /// started over from, and may not join the latest posts; the latest
     /// snapshot leaves them out until older pages reach them.
     floors: HashMap<String, i64>,
+    /// See [`events::ReadAsks`].
+    read_asks: events::ReadAsks,
     /// Thumbnails on their way from the server.
     fetching: BTreeSet<String>,
     /// The pictures of pages of posts, which take turns.
@@ -1061,6 +1083,7 @@ impl Engine {
             events_lost_at: None,
             resync_waits: false,
             changed_preferences: BTreeSet::new(),
+            unsent_preferences: BTreeMap::new(),
             shown_early: Vec::new(),
             load_done: false,
             held_links: Vec::new(),
@@ -1083,11 +1106,15 @@ impl Engine {
             holds: HashMap::new(),
             deleting: BTreeSet::new(),
             cancelling: BTreeSet::new(),
+            sent_early: BTreeMap::new(),
             writing: HashMap::new(),
+            drafts_told: HashMap::new(),
+            thread_words: ThreadWords::default(),
             unread_again: HashSet::new(),
             uploads: HashMap::new(),
             media: None,
             touched_media: Vec::new(),
+            read_asks: events::ReadAsks::default(),
             fetching: BTreeSet::new(),
             images: ImageQueue::default(),
             muted_tried: HashSet::new(),
@@ -1592,15 +1619,19 @@ impl Engine {
                     // The server counts what came after `at`: with this
                     // computer's clock behind, the reply just read too.
                     let seen = posts::thread_last_reply_at(&tx, &root_id)?.unwrap_or(0);
-                    let at = posts::now_ms().max(seen);
+                    // A mention in it still counts at its own time.
+                    let at = posts::now_ms().max(seen + 1);
                     posts::mark_thread_read(&tx, &root_id, at, 0, 0)?;
                     self.unread_again.remove(&root_id);
+                    self.thread_words.said(&root_id);
                     dirty.thread_lists.insert(team_id.clone());
                     writes.push(Write::ReadThread {
                         team_id,
                         thread_id: root_id,
                         at,
-                        seen: Some(seen),
+                        // Of one not listed yet it is not known, and told
+                        // later that would mark all of it unread.
+                        seen: (seen > 0).then_some(seen),
                     });
                 }
                 Command::UnreadThread { team_id, root_id } => {
@@ -1613,6 +1644,7 @@ impl Engine {
                         posts::mark_thread_read(&tx, &root_id, at, 1, 0)?;
                         unsent::forget(&tx, Read::Thread, &root_id)?;
                         self.unread_again.insert(root_id.clone());
+                        self.thread_words.said(&root_id);
                         dirty.thread_lists.insert(team_id.clone());
                         writes.push(Write::ReadThread {
                             team_id,
@@ -1624,8 +1656,10 @@ impl Engine {
                 }
                 Command::ReadAllThreads { team_id } => {
                     let seen = posts::unread_team_threads(&tx, &team_id)?;
+                    self.thread_words.all_read(&team_id);
                     for (thread_id, _) in &seen {
                         self.unread_again.remove(thread_id);
+                        self.thread_words.said(thread_id);
                     }
                     posts::mark_team_threads_read(&tx, &team_id, posts::now_ms())?;
                     dirty.thread_lists.insert(team_id.clone());
@@ -1647,6 +1681,7 @@ impl Engine {
                         continue;
                     }
                     posts::set_following(&tx, &root_id, follow)?;
+                    self.thread_words.said(&root_id);
                     if let Some(root) = posts::post(&tx, &root_id)? {
                         dirty.channels.insert(root.channel_id);
                     }
@@ -1662,7 +1697,14 @@ impl Engine {
                     self.open_thread_lists.remove(&team_id);
                 }
                 Command::Event(event) => {
-                    events::apply(&tx, *event, self.me.as_deref(), dirty, &mut fetches)?;
+                    events::apply(
+                        &tx,
+                        *event,
+                        self.me.as_deref(),
+                        dirty,
+                        &mut fetches,
+                        &mut self.read_asks,
+                    )?;
                 }
                 Command::Resync => {
                     if let Some(session) = &mut self.session {
@@ -1763,7 +1805,14 @@ impl Engine {
                             ..post
                         });
                         let me = self.me.as_deref();
-                        events::apply(&tx, WsEvent::PostEdited(post), me, dirty, &mut fetches)?;
+                        events::apply(
+                            &tx,
+                            WsEvent::PostEdited(post),
+                            me,
+                            dirty,
+                            &mut fetches,
+                            &mut self.read_asks,
+                        )?;
                     }
                 }
                 Command::DeletePost { post_id }
@@ -1775,7 +1824,14 @@ impl Engine {
                             ..post
                         });
                         let me = self.me.as_deref();
-                        events::apply(&tx, WsEvent::PostDeleted(post), me, dirty, &mut fetches)?;
+                        events::apply(
+                            &tx,
+                            WsEvent::PostDeleted(post),
+                            me,
+                            dirty,
+                            &mut fetches,
+                            &mut self.read_asks,
+                        )?;
                     }
                 }
                 Command::EditPost {
@@ -1848,6 +1904,7 @@ impl Engine {
                         let now = posts::now_ms();
                         for viewed in [&channel_id, &prev_channel_id] {
                             if !viewed.is_empty() {
+                                self.read_asks.viewed_here(viewed);
                                 // The server's own time comes back with
                                 // multiple_channels_viewed.
                                 sidebar::mark_viewed(&tx, viewed, me, now, None)?;
@@ -1869,6 +1926,7 @@ impl Engine {
                         posts::mark_thread_read(&tx, &root_id, at, unread, 0)?;
                         unsent::forget(&tx, Read::Thread, &root_id)?;
                         self.unread_again.insert(root_id.clone());
+                        self.thread_words.said(&root_id);
                         dirty.thread_lists.insert(team_id.clone());
                         writes.push(Write::ReadThread {
                             team_id,
@@ -1944,8 +2002,15 @@ impl Engine {
                     // server time ahead of this computer's clock: the store
                     // keeps the newer one, and what was typed last wins.
                     let stored = posts::draft(&tx, &channel_id, &root_id)?;
-                    let now = posts::now_ms()
-                        .max(stored.map_or(0, |stored| stored.update_at.saturating_add(1)));
+                    let before = unsent::kept_draft(&tx, &channel_id, &root_id)?;
+                    let now = [
+                        stored.as_ref().map(|stored| stored.update_at),
+                        before.as_ref().map(|before| before.at),
+                    ]
+                    .into_iter()
+                    .flatten()
+                    .map(|at| at.saturating_add(1))
+                    .fold(posts::now_ms(), i64::max);
                     let draft = Draft {
                         create_at: now,
                         update_at: now,
@@ -1956,6 +2021,7 @@ impl Engine {
                         file_ids,
                         ..Draft::default()
                     };
+                    let kept = KeptDraft::new(&draft, before, stored.as_ref());
                     posts::upsert_draft(&tx, &draft)?;
                     let stored = posts::draft(&tx, &draft.channel_id, &draft.root_id)?;
                     dirty.direct.push(ChangeSet::Draft {
@@ -1964,13 +2030,14 @@ impl Engine {
                         draft: stored.map(Arc::new),
                         saved_here: true,
                     });
-                    // The server allows it, and the user did not turn it off.
-                    let synced = self
-                        .capabilities
-                        .as_ref()
-                        .is_some_and(|capabilities| capabilities.synced_drafts)
-                        && sidebar::preference(&tx, "advanced_settings", "sync_drafts")?
-                            .is_none_or(|value| value != "false");
+                    // The server allows it, which is not known before it
+                    // answers, and the user did not turn it off.
+                    let allowed = self.capabilities.as_ref().map(|c| c.synced_drafts);
+                    let wanted = drafts_wanted(&tx)?;
+                    if wanted && allowed != Some(false) {
+                        unsent::keep_draft(&tx, &kept)?;
+                    }
+                    let synced = wanted && allowed == Some(true);
                     writes.extend(commands::draft_write(synced, draft));
                 }
                 Command::Typing {
@@ -2078,6 +2145,7 @@ impl Engine {
                             && matty_model::sidebar::unreads(&channel, &member, unread_mode(&tx))
                                 .is_unread()
                         {
+                            self.read_asks.viewed_here(&channel_id);
                             sidebar::mark_viewed(&tx, &channel_id, me, posts::now_ms(), None)?;
                             dirty.unreads = true;
                             writes.push(view_write(&tx, channel_id, String::new())?);
@@ -2464,7 +2532,7 @@ impl Engine {
                 }
                 Command::DeleteScheduled { id } => {
                     if self.cancelling.insert(id.clone()) {
-                        writes.push(Write::DeleteScheduled { id });
+                        writes.push(Write::DeleteScheduled { id, again: false });
                     }
                 }
                 Command::SendScheduledNow { id } => {
@@ -2489,6 +2557,8 @@ impl Engine {
                     else {
                         continue;
                     };
+                    let early = Early::Goes(Box::new(post.clone()));
+                    self.sent_early.insert(id.clone(), early);
                     let now = posts::now_ms();
                     let outgoing = Outgoing {
                         pending_post_id: outbox::pending_id(&tx, &me, now)?,
@@ -2505,7 +2575,7 @@ impl Engine {
                     sends.push(outgoing.channel_id);
                     self.cancelling.insert(id.clone());
                     dirty.scheduled.push(ScheduledChange::Remove(id.clone()));
-                    writes.push(Write::DeleteScheduled { id });
+                    writes.push(Write::DeleteScheduled { id, again: false });
                 }
                 Command::Request(Request::ChannelFiles { channel_id, .. })
                     if self.demo && !connected(self.session.as_ref()) =>
@@ -2525,7 +2595,14 @@ impl Engine {
                             ..post
                         });
                         let me = self.me.as_deref();
-                        events::apply(&tx, WsEvent::PostEdited(post), me, dirty, &mut fetches)?;
+                        events::apply(
+                            &tx,
+                            WsEvent::PostEdited(post),
+                            me,
+                            dirty,
+                            &mut fetches,
+                            &mut self.read_asks,
+                        )?;
                     }
                 }
                 Command::Request(request) => writes.push(Write::Asked(request)),
@@ -3178,6 +3255,7 @@ impl Engine {
         pages.loading = true;
         pages.failed = false;
         dirty.thread_lists.insert(team_id.clone());
+        let asked = self.thread_words.count;
         let results = self.loaded.clone();
         matty_api::rt::spawn(async move {
             let query = ThreadsQuery {
@@ -3194,6 +3272,7 @@ impl Engine {
                 team_id,
                 threads,
                 left_out,
+                asked,
             });
         });
     }
@@ -3205,6 +3284,7 @@ impl Engine {
         let Some((client, user_id)) = self.ask_once(format!("threads/{team_id}")) else {
             return;
         };
+        let asked = self.thread_words.count;
         let results = self.loaded.clone();
         matty_api::rt::spawn(async move {
             let changed = load::threads_since(&client, &user_id, &team_id, since).await;
@@ -3218,6 +3298,7 @@ impl Engine {
             let _ = results.send(Loaded::Threads {
                 team_id,
                 threads,
+                asked,
                 total,
             });
         });
@@ -3375,7 +3456,8 @@ impl Engine {
 
     /// Sends the held deletes whose time has come (#1542): every one held
     /// before this run started, too. Without a session they wait for the
-    /// next connection; a later one gets its own wake.
+    /// next connection; a later one gets its own wake. So do the scheduled
+    /// copies of messages that were sent early.
     fn send_held_deletes(&mut self, dirty: &mut Dirty) -> Result<(), StoreError> {
         if self.signed_in().is_none() {
             return Ok(());
@@ -3391,13 +3473,62 @@ impl Engine {
                 self.write(Write::Delete { post_id }, dirty);
             }
         }
+        let mut again = Vec::new();
+        for (id, early) in &mut self.sent_early {
+            if let Early::Waits(post) = early {
+                *early = Early::Goes(std::mem::take(post));
+                again.push(id.clone());
+            }
+        }
+        for id in again {
+            self.write(Write::DeleteScheduled { id, again: true }, dirty);
+        }
         if let Some(due) = next_due {
             self.wake_for_deletes(u64::try_from(due - now).unwrap_or(0));
         }
         Ok(())
     }
 
-    /// Looks at the held deletes again after `millis`.
+    /// Keeps preferences for when the server can be reached, unless they
+    /// changed again since.
+    fn hold_preferences(
+        &mut self,
+        preferences: Vec<Preference>,
+        removed: bool,
+    ) -> Result<(), StoreError> {
+        for one in preferences {
+            let now = sidebar::preference(self.store.conn(), &one.category, &one.name)?;
+            if now == (!removed).then(|| one.value.clone()) {
+                let key = (one.category.clone(), one.name.clone());
+                self.unsent_preferences.insert(key, (one, removed));
+            }
+        }
+        Ok(())
+    }
+
+    /// Sends the preferences that did not reach the server.
+    fn send_held_preferences(&mut self, dirty: &mut Dirty) {
+        if self.unsent_preferences.is_empty() || self.signed_in().is_none() {
+            return;
+        }
+        let mut held = std::mem::take(&mut self.unsent_preferences);
+        // Another device may have changed one since.
+        held.retain(|(category, name), (one, removed)| {
+            sidebar::preference(self.store.conn(), category, name)
+                .is_ok_and(|now| now == (!*removed).then(|| one.value.clone()))
+        });
+        let (removed, set): (Vec<_>, Vec<_>) =
+            held.into_values().partition(|(_, removed)| *removed);
+        let only = |held: Vec<(Preference, bool)>| held.into_iter().map(|(one, _)| one).collect();
+        if !set.is_empty() {
+            self.write(Write::Preferences(only(set)), dirty);
+        }
+        if !removed.is_empty() {
+            self.write(Write::DeletePreferences(only(removed)), dirty);
+        }
+    }
+
+    /// Looks at the held deletes and preferences again after `millis`.
     fn wake_for_deletes(&self, millis: u64) {
         send_after(
             &self.loaded,
@@ -3422,6 +3553,26 @@ impl Engine {
     /// Calls the server for a command; the result comes back as a
     /// [`Loaded`] and is applied like the matching event.
     fn write(&mut self, write: Write, dirty: &mut Dirty) {
+        if let Write::Preferences(changed) | Write::DeletePreferences(changed) = &write {
+            for one in changed {
+                let key = (one.category.clone(), one.name.clone());
+                self.unsent_preferences.remove(&key);
+            }
+        }
+        if !self.demo && !connected(self.session.as_ref()) {
+            let (held, removed) = match &write {
+                Write::Preferences(held) => (held, false),
+                Write::DeletePreferences(held) => (held, true),
+                _ => (&Vec::new(), false),
+            };
+            if !held.is_empty() && !commands::saved_post(held) {
+                for one in held {
+                    let key = (one.category.clone(), one.name.clone());
+                    self.unsent_preferences.insert(key, (one.clone(), removed));
+                }
+                return;
+            }
+        }
         if let Write::Preferences(changed) = &write {
             let keys = changed
                 .iter()
@@ -3429,11 +3580,14 @@ impl Engine {
             self.changed_preferences.extend(keys);
         }
         let Some(session) = self.session.as_ref().filter(|s| !s.user_id.is_empty()) else {
-            if let Write::DeleteScheduled { id } = &write {
+            if let Write::DeleteScheduled { id, .. } = &write {
                 self.cancelling.remove(id);
             }
             if let Err(error) = keep_reads(self.store.conn(), write.reads()) {
                 tracing::error!(%error, "could not keep what was read");
+            }
+            if write.waits() {
+                return;
             }
             dirty.failed(CommandError::Offline {
                 action: write.action(),
@@ -3616,7 +3770,14 @@ impl Engine {
                     _ => {}
                 }
             }
-            events::apply(&tx, event, self.me.as_deref(), dirty, &mut fetches)?;
+            events::apply(
+                &tx,
+                event,
+                self.me.as_deref(),
+                dirty,
+                &mut fetches,
+                &mut self.read_asks,
+            )?;
         }
         tx.commit()?;
         fetches.dedup();
@@ -3725,6 +3886,7 @@ impl Engine {
             behind,
             gap: session.catch_ups.gap,
             threads,
+            asked: self.thread_words.count,
         };
         session.resyncing = true;
         if with_teams {
@@ -3735,6 +3897,25 @@ impl Engine {
             plan,
             self.loaded.clone(),
         ));
+        Ok(())
+    }
+
+    /// Asks for the server's drafts when some changed here have not reached
+    /// it, to tell it about those that are still the newest.
+    fn settle_drafts(&self) -> Result<(), StoreError> {
+        let conn = self.store.conn();
+        let allowed = self.capabilities.as_ref().is_some_and(|c| c.synced_drafts);
+        if !allowed || unsent::kept_drafts(conn)?.is_empty() || !drafts_wanted(conn)? {
+            return Ok(());
+        }
+        let Some((client, user_id)) = self.signed_in() else {
+            return Ok(());
+        };
+        let teams = cached_team_ids(conn)?;
+        let results = self.loaded.clone();
+        matty_api::rt::spawn(async move {
+            load::drafts(&client, &user_id, &teams, false, &results).await;
+        });
         Ok(())
     }
 
@@ -3905,12 +4086,23 @@ impl Engine {
             Loaded::Account {
                 me,
                 capabilities,
-                preferences,
+                mut preferences,
                 preferences_whole,
                 teams,
                 teams_whole,
             } => {
+                // What is still on its way there is newer than its answer.
+                preferences.retain(|one| {
+                    let key = (one.category.clone(), one.name.clone());
+                    !self.unsent_preferences.contains_key(&key)
+                });
+                for (one, removed) in self.unsent_preferences.values() {
+                    if !removed {
+                        preferences.push(one.clone());
+                    }
+                }
                 let crt = collapsed_threads(capabilities.collapsed_threads, &preferences);
+                self.drafts_told.clear();
                 let tx = self.store.write()?;
                 sidebar::upsert_users(&tx, std::slice::from_ref(&*me))?;
                 // Whole, so one removed on another device goes here too. One
@@ -4111,11 +4303,38 @@ impl Engine {
                 }
             }
             Loaded::UsersFailed(ids) => self.asked_users.retain(|id| !ids.contains(id)),
-            Loaded::Drafts(drafts) => {
+            Loaded::Drafts {
+                team_id,
+                mut drafts,
+                all,
+            } => {
+                drafts.retain(|draft| draft.delete_at == 0);
+                let tx = self.store.write()?;
+                let me = self.me.as_deref().unwrap_or_default();
+                // One on its way to the server is settled by its answer.
+                let going = |channel_id: &str, root_id: &str| {
+                    let key = commands::draft_key(channel_id, root_id);
+                    self.writing.get(&key).is_some_and(|done| !done.is_closed())
+                };
+                // From before a change that the server got since.
+                let stale = |draft: &Draft| {
+                    let key = (draft.channel_id.clone(), draft.root_id.clone());
+                    let told = self.drafts_told.get(&key);
+                    told.is_some_and(|told| !told.is_older_than(draft))
+                };
+                // Turned off since the load asked, they stay here.
+                let (tell, mut taken) = if drafts_wanted(&tx)? {
+                    unsent_drafts(&tx, me, &team_id, &mut drafts, !all, going, stale)?
+                } else {
+                    (Vec::new(), Vec::new())
+                };
+                if all {
+                    drafts.retain(|draft| !stale(draft));
+                    taken.append(&mut drafts);
+                }
                 // The newer copy wins, so a draft typed here while the load
                 // ran stays.
-                let tx = self.store.write()?;
-                for draft in drafts.into_iter().filter(|draft| draft.delete_at == 0) {
+                for draft in taken {
                     posts::upsert_draft(&tx, &draft)?;
                     let stored = posts::draft(&tx, &draft.channel_id, &draft.root_id)?;
                     dirty.direct.push(ChangeSet::Draft {
@@ -4124,6 +4343,30 @@ impl Engine {
                         draft: stored.map(Arc::new),
                         saved_here: false,
                     });
+                }
+                tx.commit()?;
+                for write in tell {
+                    self.write(write, dirty);
+                }
+            }
+            Loaded::DraftTold {
+                channel_id,
+                root_id,
+                at,
+                done,
+                saved_at,
+            } => {
+                let tx = self.store.write()?;
+                match unsent::kept_draft(&tx, &channel_id, &root_id)? {
+                    Some(mut kept) if done && kept.at == at => {
+                        unsent::forget_draft(&tx, &channel_id, &root_id)?;
+                        kept.at = kept.saved_as(saved_at);
+                        posts::draft_saved(&tx, &channel_id, &root_id, at, kept.at)?;
+                        self.drafts_told.insert((channel_id, root_id), kept);
+                    }
+                    // Changed since: that change follows this one.
+                    Some(kept) if done => unsent::keep_draft(&tx, &kept.based_on(saved_at))?,
+                    _ => {}
                 }
                 tx.commit()?;
             }
@@ -4143,6 +4386,7 @@ impl Engine {
                     self.drain(&channel_id, dirty)?;
                 }
                 self.send_held_deletes(dirty)?;
+                self.send_held_preferences(dirty);
                 // Holds from an earlier run show as held from the start.
                 publish_held_deletes(self.store.conn(), dirty)?;
                 dirty.connection(Connection::Loaded);
@@ -4555,6 +4799,22 @@ impl Engine {
                 tx.commit()?;
                 dirty.thread_lists.insert(String::new());
             }
+            Loaded::NoMembership(channel_id) => self.read_asks.unanswered(&channel_id),
+            Loaded::Membership(member) => {
+                // See `events::ReadAsks`.
+                if self.read_asks.membership_settles(&member.channel_id) {
+                    let tx = self.store.write()?;
+                    sidebar::set_read_state_from(&tx, &member)?;
+                    events::touch_channel(&tx, &member.channel_id, dirty)?;
+                    tx.commit()?;
+                } else if self.read_asks.asks_membership(&member.channel_id) {
+                    // Something changed the read state while the answer was
+                    // on its way, and the answer may be from before it. Ask
+                    // again: once for each such change at most, so a channel
+                    // that is busy for a while is asked about for as long.
+                    self.fetch(Fetch::Membership(member.channel_id.clone()));
+                }
+            }
             Loaded::Channel {
                 mut channel,
                 member,
@@ -4735,6 +4995,7 @@ impl Engine {
                             self.drain(&channel_id, dirty)?;
                         }
                         self.send_held_deletes(dirty)?;
+                        self.send_held_preferences(dirty);
                     }
                 }
                 // After the server could not resume, `Connected` may have
@@ -4878,11 +5139,12 @@ impl Engine {
                 team_id,
                 threads,
                 left_out,
+                asked,
             } => {
                 let pages = self.thread_list_pages.entry(team_id.clone()).or_default();
                 pages.loading = false;
                 dirty.thread_lists.insert(team_id.clone());
-                let Some(page) = threads else {
+                let Some(mut page) = threads else {
                     pages.failed = true;
                     return Ok(());
                 };
@@ -4892,12 +5154,15 @@ impl Engine {
                 pages.total = Some(page.total);
                 pages.complete = page.threads.len() + left_out < THREADS_PAGE as usize;
                 let tx = self.store.write()?;
+                self.thread_words
+                    .keep(&tx, &team_id, asked, &mut page.threads)?;
                 posts::upsert_threads(&tx, &team_id, &page.threads)?;
                 tx.commit()?;
             }
             Loaded::Threads {
                 team_id,
                 threads,
+                asked,
                 total,
             } => {
                 self.fetching.remove(&format!("threads/{team_id}"));
@@ -4909,7 +5174,15 @@ impl Engine {
                 pages.total = total.or(pages.total);
                 pages.answered |= total.is_some();
                 let tx = self.store.write()?;
-                posts::upsert_threads(&tx, &team_id, &threads)?;
+                let mut shown = threads.clone();
+                if total.is_some() {
+                    self.thread_words.keep(&tx, &team_id, asked, &mut shown)?;
+                } else {
+                    // The answer to a read does not follow what the user
+                    // unfollowed meanwhile.
+                    shown = following(&tx, shown)?;
+                }
+                posts::upsert_threads(&tx, &team_id, &shown)?;
                 let newest = threads
                     .iter()
                     .map(|t| t.last_reply_at.max(t.last_viewed_at))
@@ -4925,6 +5198,10 @@ impl Engine {
                 };
                 tx.commit()?;
                 for read in reads {
+                    // Another team's list may hold a direct message's too.
+                    if let Write::ReadThread { thread_id, .. } = &read {
+                        self.thread_words.said(thread_id);
+                    }
                     self.write(read, dirty);
                 }
                 dirty.thread_lists.insert(team_id);
@@ -5043,9 +5320,20 @@ impl Engine {
                     self.me.as_deref(),
                     dirty,
                     &mut fetches,
+                    &mut self.read_asks,
                 )?;
             }
-            Loaded::DeleteDue => self.send_held_deletes(dirty)?,
+            Loaded::DeleteDue => {
+                self.send_held_deletes(dirty)?;
+                self.send_held_preferences(dirty);
+            }
+            Loaded::PreferencesUnsent {
+                preferences,
+                removed,
+            } => {
+                self.hold_preferences(preferences, removed)?;
+                self.wake_for_deletes(15_000);
+            }
             Loaded::Deleted { post_id } => {
                 let was_sending = self.deleting.remove(&post_id);
                 let was_held = queue::release_delete(self.store.conn(), &post_id)?;
@@ -5060,6 +5348,7 @@ impl Engine {
                         self.me.as_deref(),
                         dirty,
                         &mut fetches,
+                        &mut self.read_asks,
                     )?;
                 }
             }
@@ -5089,6 +5378,18 @@ impl Engine {
                 error,
             } => {
                 if action == "delete scheduled message" {
+                    match self.sent_early.remove(&target) {
+                        Some(Early::Goes(post)) if error.is_none() => {
+                            self.sent_early.insert(target, Early::Waits(post));
+                            self.wake_for_deletes(15_000);
+                            return Ok(());
+                        }
+                        // It is still there, for the user to delete.
+                        Some(Early::Goes(post) | Early::Waits(post)) => {
+                            dirty.scheduled.push(ScheduledChange::Upsert(post));
+                        }
+                        None => {}
+                    }
                     self.cancelling.remove(&target);
                 }
                 // A held delete the server refused is not tried again; one
@@ -5138,9 +5439,16 @@ impl Engine {
                 }
                 dirty.refused(action, target, error);
             }
-            Loaded::Scheduled(change) => {
-                if let ScheduledChange::Remove(id) = &change {
-                    self.cancelling.remove(id);
+            Loaded::Scheduled(mut change) => {
+                match &mut change {
+                    ScheduledChange::Remove(id) => {
+                        self.cancelling.remove(id);
+                        self.sent_early.remove(id);
+                    }
+                    ScheduledChange::Replace(posts) => {
+                        posts.retain(|post| !self.sent_early.contains_key(&post.id));
+                    }
+                    ScheduledChange::Upsert(_) => {}
                 }
                 dirty.scheduled.push(change);
             }
@@ -5170,6 +5478,7 @@ impl Engine {
                     }
                 }
                 self.fetch_open_thread_lists()?;
+                self.settle_drafts()?;
             }
             Loaded::Stats(stats) => {
                 self.member_counts
@@ -7135,6 +7444,67 @@ fn unsent_channel_reads(
     Ok(writes)
 }
 
+/// Which threads the user did something to, and when, against the lists asked
+/// for before that: they answer without it.
+#[derive(Default)]
+struct ThreadWords {
+    /// How often so far. A list notes it when it is asked for.
+    count: usize,
+    /// The count each thread was last at.
+    last: HashMap<String, usize>,
+    /// The count when all of a team's threads were last marked read.
+    all_read: HashMap<String, usize>,
+}
+
+impl ThreadWords {
+    fn said(&mut self, thread_id: &str) {
+        self.count += 1;
+        self.last.insert(thread_id.to_owned(), self.count);
+    }
+
+    fn all_read(&mut self, team_id: &str) {
+        self.count += 1;
+        self.all_read.insert(team_id.to_owned(), self.count);
+    }
+
+    /// Leaves the threads the user did something to since `asked` as they are
+    /// here, in a list of the team's. All were read when the user marked them
+    /// so, also those that only the list has.
+    fn keep(
+        &self,
+        conn: &Db,
+        team_id: &str,
+        asked: usize,
+        threads: &mut Vec<UserThread>,
+    ) -> Result<(), StoreError> {
+        for mut thread in std::mem::take(threads) {
+            let since = |at: Option<&usize>| at.is_some_and(|at| *at > asked);
+            let all_read = since(self.all_read.get(team_id));
+            if all_read {
+                thread.last_viewed_at = thread.last_viewed_at.max(thread.last_reply_at);
+                thread.unread_replies = 0;
+                thread.unread_mentions = 0;
+            }
+            let said = all_read || since(self.last.get(&thread.id));
+            if !said || posts::keep_thread_state(conn, &mut thread)? {
+                threads.push(thread);
+            }
+        }
+        Ok(())
+    }
+}
+
+/// Those of `threads` that the user has not unfollowed here.
+fn following(conn: &Db, threads: Vec<UserThread>) -> Result<Vec<UserThread>, StoreError> {
+    let mut kept = Vec::with_capacity(threads.len());
+    for thread in threads {
+        if posts::keep_thread_state(conn, &mut thread.clone())? {
+            kept.push(thread);
+        }
+    }
+    Ok(kept)
+}
+
 /// The writes that tell the server which of a team's threads were read while
 /// it could not be reached. `changed` are the threads it just sent.
 fn unsent_thread_reads(
@@ -7151,8 +7521,8 @@ fn unsent_thread_reads(
         }
         unsent::forget(conn, Read::Thread, &thread_id)?;
         let thread = changed.iter().find(|thread| thread.id == thread_id);
-        // Read on another device since, as far or further.
-        if thread.is_some_and(|thread| thread.last_viewed_at >= seen.max(1)) {
+        // Read further on another device since.
+        if thread.is_some_and(|thread| thread.last_viewed_at > seen) {
             continue;
         }
         if thread.is_some_and(|thread| thread.last_reply_at <= seen) {
@@ -7161,11 +7531,84 @@ fn unsent_thread_reads(
         writes.push(Write::ReadThread {
             team_id: team_id.to_owned(),
             thread_id,
-            at: seen,
+            // A mention in the reply read last still counts at its own time.
+            at: seen + 1,
             seen: Some(seen),
         });
     }
     Ok(writes)
+}
+
+/// Whether the user wants their drafts on the server, as they do unless they
+/// turned it off.
+fn drafts_wanted(conn: &Db) -> Result<bool, StoreError> {
+    Ok(
+        sidebar::preference(conn, "advanced_settings", "sync_drafts")?
+            .is_none_or(|value| value != "false"),
+    )
+}
+
+/// The writes that tell the server about drafts changed or cleared here while
+/// it could not be reached. `drafts` is what it has in a team: those older
+/// than the change here leave it, and those newer come back beside the writes.
+fn unsent_drafts(
+    conn: &Db,
+    me: &str,
+    team_id: &str,
+    drafts: &mut Vec<Draft>,
+    left_is_known: bool,
+    going: impl Fn(&str, &str) -> bool,
+    stale: impl Fn(&Draft) -> bool,
+) -> Result<(Vec<Write>, Vec<Draft>), StoreError> {
+    let (mut writes, mut taken) = (Vec::new(), Vec::new());
+    for kept in unsent::kept_drafts(conn)? {
+        let here = |draft: &mut Draft| {
+            draft.channel_id == kept.channel_id && draft.root_id == kept.root_id
+        };
+        let theirs = drafts.extract_if(.., here).next();
+        if going(&kept.channel_id, &kept.root_id) {
+            continue;
+        }
+        let newer = theirs
+            .as_ref()
+            .is_some_and(|theirs| !stale(theirs) && kept.is_older_than(theirs));
+        let (channel_id, root_id, at) = (kept.channel_id, kept.root_id, kept.at);
+        if newer {
+            // Changed on another device since.
+            unsent::forget_draft(conn, &channel_id, &root_id)?;
+            taken.extend(theirs);
+            continue;
+        }
+        let answered = match sidebar::channel(conn, &channel_id)? {
+            Some(channel) => channel.team_id.is_empty() || channel.team_id == team_id,
+            None if left_is_known => {
+                // Not in the channel any more.
+                unsent::forget_draft(conn, &channel_id, &root_id)?;
+                false
+            }
+            None => false,
+        };
+        if theirs.is_none() && !answered {
+            continue;
+        }
+        match posts::draft(conn, &channel_id, &root_id)? {
+            None if theirs.is_none() => {
+                unsent::forget_draft(conn, &channel_id, &root_id)?;
+            }
+            ours => {
+                let draft = Draft {
+                    create_at: at,
+                    update_at: at,
+                    user_id: me.to_owned(),
+                    channel_id,
+                    root_id,
+                    ..ours.unwrap_or_default()
+                };
+                writes.extend(commands::draft_write(true, draft));
+            }
+        }
+    }
+    Ok((writes, taken))
 }
 
 /// Saves `category` back to the server as the user's (`me`).
@@ -7463,6 +7906,109 @@ mod tests {
         let kept = all_preferences(engine.store.conn()).unwrap();
         let names: Vec<&str> = kept.iter().map(|one| one.name.as_str()).collect();
         assert_eq!(names, ["here"]);
+    }
+
+    /// What did not reach the server goes with the next connection, and an
+    /// older answer does not undo it. A later change takes its place.
+    #[tokio::test]
+    async fn preferences_wait_for_the_server() {
+        let preference = |name: &str, value: &str| Preference {
+            user_id: "me".into(),
+            category: "matty_notes".into(),
+            name: name.into(),
+            value: value.into(),
+        };
+        let unsent = |preferences: Vec<Preference>, removed| Loaded::PreferencesUnsent {
+            preferences,
+            removed,
+        };
+        let set = |one| Command::SetPreferences {
+            preferences: vec![one],
+        };
+        let mut engine = connecting();
+        // Before the account has loaded.
+        engine.me = Some("me".into());
+        send(&mut engine, [set(preference("early", "new"))]);
+        assert_eq!(engine.unsent_preferences.len(), 1);
+
+        write(&mut engine, account(vec![preference("early", "old")]));
+        send(
+            &mut engine,
+            [
+                set(preference("late", "first")),
+                set(preference("late", "second")),
+                Command::DeletePreferences {
+                    preferences: vec![preference("gone", "")],
+                },
+            ],
+        );
+        write(
+            &mut engine,
+            unsent(vec![preference("late", "first")], false),
+        );
+        write(&mut engine, unsent(vec![preference("gone", "")], true));
+        let held = |engine: &Engine| -> Vec<String> {
+            let names = engine.unsent_preferences.keys();
+            names.map(|(_, name)| name.clone()).collect()
+        };
+        assert_eq!(held(&engine), ["early", "gone"]);
+        let old = vec![preference("early", "old"), preference("gone", "old")];
+        write(&mut engine, account(old));
+        let kept = all_preferences(engine.store.conn()).unwrap();
+        let mut kept: Vec<_> = kept.iter().map(|p| (&*p.name, &*p.value)).collect();
+        kept.sort_unstable();
+        assert_eq!(kept, [("early", "new"), ("late", "second")]);
+
+        write(&mut engine, Loaded::DeleteDue);
+        assert!(held(&engine).is_empty());
+    }
+
+    /// The server's copy of a message sent early goes even when the network is
+    /// away just then, or it would send the message again.
+    #[tokio::test]
+    async fn a_scheduled_message_sent_early_is_not_sent_again() {
+        let failed = |error: Option<&str>| Loaded::WriteFailed {
+            action: "delete scheduled message",
+            target: "s1".into(),
+            error: error.map(str::to_owned),
+        };
+        let sent = || {
+            let mut engine = connecting();
+            write(&mut engine, account(Vec::new()));
+            write(&mut engine, connected("one"));
+            let post = Box::new(matty_api::models::ScheduledPost {
+                id: "s1".into(),
+                channel_id: "c1".into(),
+                message: "standup notes".into(),
+                ..Default::default()
+            });
+            engine.scheduled.apply(vec![ScheduledChange::Upsert(post)]);
+            send(&mut engine, [Command::SendScheduledNow { id: "s1".into() }]);
+            assert!(matches!(engine.sent_early["s1"], Early::Goes(_)));
+            engine
+        };
+        let told = |engine: &mut Engine, loaded| {
+            let mut dirty = Dirty::default();
+            engine.write_loaded(loaded, &mut dirty).unwrap();
+            let failed = |one: &&ChangeSet| matches!(one, ChangeSet::Failed(_));
+            (
+                dirty.direct.iter().filter(failed).count(),
+                dirty.scheduled.len(),
+            )
+        };
+
+        let mut engine = sent();
+        assert_eq!(told(&mut engine, failed(None)), (0, 0));
+        assert!(matches!(engine.sent_early["s1"], Early::Waits(_)));
+        write(&mut engine, Loaded::DeleteDue);
+        assert!(matches!(engine.sent_early["s1"], Early::Goes(_)));
+        // The server keeps it, so the user hears of it.
+        assert_eq!(told(&mut engine, failed(Some("Too many"))), (1, 1));
+        assert!(engine.sent_early.is_empty() && engine.cancelling.is_empty());
+
+        // One that the server keeps is there to delete by hand.
+        let mut engine = sent();
+        assert_eq!(told(&mut engine, failed(Some("Denied"))), (1, 1));
     }
 
     /// A channel's counts that came while none of its threads was open wait
@@ -8487,6 +9033,7 @@ mod tests {
         let answer = || Loaded::Threads {
             team_id: "t1".into(),
             threads: Vec::new(),
+            asked: 0,
             total: Some(0),
         };
         let answered = |engine: &Engine| engine.thread_list_pages["t1"].answered;

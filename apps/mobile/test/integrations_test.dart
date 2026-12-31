@@ -324,12 +324,19 @@ void main() {
     await tester.enterText(find.byType(TextField), ' Not for everyone. ');
     await tester.pumpAndSettle();
     await tester.ensureVisible(find.text('Submit'));
+    // It is not sent when the server fails, and still there to send.
+    server.breaks.add('POST content_flagging/post/${post.id}/flag');
+    await tester.tap(find.text('Submit'));
+    await waitFor(tester, () => find.byType(SnackBar).evaluate().isNotEmpty);
+    expect(shows('Message sent to Content Reviewers.'), isFalse);
+    expect(shows(' Not for everyone. '), isTrue);
+    server.breaks.clear();
+    await tester.pumpAndSettle();
     await tester.tap(find.text('Submit'));
     await waitFor(tester, () => server.reports.isNotEmpty);
     expect(server.reports.single.$1, post.id);
     expect(server.reports.single.$2, {'reason': 'Other', 'comment': 'Not for everyone.'});
-    await tester.pumpAndSettle();
-    expect(shows('Message sent to Content Reviewers.'), isTrue);
+    await waitFor(tester, () => shows('Message sent to Content Reviewers.'));
     await stop(tester);
   });
 

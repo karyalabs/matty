@@ -113,6 +113,8 @@ pub(crate) enum BookmarksLoaded {
     List {
         channel_id: String,
         bookmarks: Vec<ChannelBookmark>,
+        /// Whether those are all of them: see [`crate::load::whole`].
+        whole: bool,
     },
     /// A new or changed bookmark.
     Saved(Box<ChannelBookmark>),
@@ -166,11 +168,12 @@ pub(crate) fn opened(
 
 /// Fetches a channel's bookmarks. A failure leaves the stored ones.
 pub(crate) async fn fetch(client: Client, channel_id: String, results: UnboundedSender<Loaded>) {
-    match client.channel_bookmarks(&channel_id).await {
-        Ok(bookmarks) => {
+    match crate::load::whole(client.channel_bookmarks(&channel_id)).await {
+        Ok((bookmarks, whole)) => {
             let _ = results.send(Loaded::Bookmarks(BookmarksLoaded::List {
                 channel_id,
                 bookmarks,
+                whole,
             }));
         }
         Err(error) => tracing::warn!(%error, "could not load a channel's bookmarks"),
@@ -366,8 +369,15 @@ pub(crate) fn write(
         BookmarksLoaded::List {
             channel_id,
             bookmarks: list,
+            whole,
         } => {
-            bookmarks::replace(conn, &channel_id, &list)?;
+            if whole {
+                bookmarks::replace(conn, &channel_id, &list)?;
+            } else {
+                for bookmark in &list {
+                    bookmarks::upsert(conn, bookmark)?;
+                }
+            }
             channel_id
         }
         BookmarksLoaded::Saved(bookmark) => {
@@ -443,4 +453,35 @@ pub(crate) fn event(
         _ => return Ok(()),
     };
     write(conn, loaded, dirty)
+}
+
+#[cfg(test)]
+mod tests {
+    #![allow(clippy::unwrap_used)]
+
+    use super::*;
+
+    /// A list the server sent with a bookmark that did not decode takes none
+    /// from the bar; a whole one does.
+    #[test]
+    fn only_a_whole_list_takes_a_bookmark_away() {
+        let store = matty_store::Store::open_in_memory().unwrap();
+        let bookmark = |id: &str| ChannelBookmark {
+            id: id.into(),
+            channel_id: "c1".into(),
+            ..ChannelBookmark::default()
+        };
+        let shown = |list: &[&str], whole| {
+            let loaded = BookmarksLoaded::List {
+                channel_id: "c1".into(),
+                bookmarks: list.iter().map(|id| bookmark(id)).collect(),
+                whole,
+            };
+            write(store.conn(), loaded, &mut Dirty::default()).unwrap();
+            bookmarks::for_channel(store.conn(), "c1").unwrap().len()
+        };
+        assert_eq!(shown(&["a", "b"], true), 2);
+        assert_eq!(shown(&["b", "c"], false), 3);
+        assert_eq!(shown(&["b"], true), 1);
+    }
 }

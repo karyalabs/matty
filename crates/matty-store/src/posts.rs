@@ -906,6 +906,24 @@ pub fn upsert_draft(conn: &Connection, draft: &Draft) -> Result<()> {
     Ok(())
 }
 
+/// The server saved the draft of `at` with a time of its own, which it has
+/// from now on: with this computer's clock ahead, the next edit from another
+/// device would look older than its own.
+pub fn draft_saved(
+    conn: &Connection,
+    channel_id: &str,
+    root_id: &str,
+    at: i64,
+    saved_at: i64,
+) -> Result<()> {
+    conn.prepare_cached(
+        "UPDATE drafts SET update_at = ?4
+         WHERE channel_id = ?1 AND root_id = ?2 AND update_at = ?3",
+    )?
+    .execute(params![channel_id, root_id, at, saved_at])?;
+    Ok(())
+}
+
 /// The draft for a channel or thread.
 pub fn draft(conn: &Connection, channel_id: &str, root_id: &str) -> Result<Option<Draft>> {
     Ok(conn
@@ -1038,6 +1056,36 @@ pub fn thread_last_reply_at(conn: &Connection, thread_id: &str) -> Result<Option
         .prepare_cached("SELECT last_reply_at FROM threads WHERE id = ?1")?
         .query_row([thread_id], |row| row.get(0))
         .optional()?)
+}
+
+/// Gives `thread`, from a list the server made before the user last read,
+/// marked or followed it here, what is stored about that, unless it has a
+/// reply that is not. False when the user does not follow it any more.
+pub fn keep_thread_state(conn: &Connection, thread: &mut UserThread) -> Result<bool> {
+    let stored = conn
+        .prepare_cached(
+            "SELECT is_following, last_reply_at, last_viewed_at, unread_replies, unread_mentions
+             FROM threads WHERE id = ?1",
+        )?
+        .query_row([&thread.id], |row| {
+            Ok((
+                row.get::<_, bool>(0)?,
+                row.get::<_, i64>(1)?,
+                (row.get(2)?, row.get(3)?, row.get(4)?),
+            ))
+        })
+        .optional()?;
+    let Some((following, last_reply_at, state)) = stored else {
+        return Ok(true);
+    };
+    if thread.last_reply_at <= last_reply_at {
+        (
+            thread.last_viewed_at,
+            thread.unread_replies,
+            thread.unread_mentions,
+        ) = state;
+    }
+    Ok(following)
 }
 
 /// Records that the user read every followed thread in a team, direct and

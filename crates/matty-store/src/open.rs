@@ -28,23 +28,31 @@ impl Store {
     /// Opens or creates the database at `path`, creating its folder, and
     /// migrates it to the latest schema.
     pub fn open(path: &Path) -> Result<Self> {
-        let store = Self::open_untidied(path)?;
-        store.tidy(path);
-        Ok(store)
-    }
-
-    /// [`Store::open`] without [`Store::tidy`].
-    fn open_untidied(path: &Path) -> Result<Self> {
         if let Some(dir) = path.parent() {
             std::fs::create_dir_all(dir)?;
         }
-        Self::setup(Connection::open(path)?, LATEST_VERSION)
+        let store = Self::setup(Connection::open(path)?, LATEST_VERSION)?;
+        // Tidying up only: the store opens whatever comes of it.
+        crate::outbox::drop_stray_copies(&store.conn, path, crate::outbox::STRAY_AFTER).ok();
+        Ok(store)
     }
 
-    /// Deletes the copies of attached files that no queued send needs.
-    /// Tidying up only: the store is open whatever comes of it.
-    fn tidy(&self, path: &Path) {
-        crate::outbox::drop_stray_copies(&self.conn, path, crate::outbox::STRAY_AFTER).ok();
+    /// Makes the database that takes the place of the damaged one at `path`,
+    /// at [`rebuilding`], with what can still be read from it.
+    fn rebuild_beside(path: &Path) -> Result<Carried> {
+        let new = rebuilding(path);
+        // What an earlier try did not finish.
+        for suffix in SQLITE_FILES {
+            gone(std::fs::remove_file(with_suffix(&new, suffix)))?;
+        }
+        let store = Self::setup(Connection::open(&new)?, LATEST_VERSION)?;
+        let carried = salvage(&store.conn, path);
+        // All of it into the one file, which is what moves.
+        store
+            .conn
+            .query_row("PRAGMA wal_checkpoint(TRUNCATE)", [], |_| Ok(()))?;
+        store.conn.close().map_err(|(_, error)| error)?;
+        Ok(carried)
     }
 
     /// [`Store::open`], but a file that is not a database any more (see
@@ -73,18 +81,25 @@ impl Store {
             }
             RebuildLock::take(path).ok()
         };
+        if lock.is_some() {
+            finish_rebuild(path)?;
+        }
         let damage = match Self::open(path) {
             Ok(store) => return Ok((store, None)),
             Err(error) if error.is_damaged() && lock.is_some() => error,
             Err(error) => return Err(error),
         };
+        // The new database is whole, with all that comes along, before the
+        // damaged one moves: whenever Matty is killed, the next start finds
+        // either the damaged file or the new one ([`finish_rebuild`]).
+        let Ok(carried) = Self::rebuild_beside(path) else {
+            return Err(damage);
+        };
         let Ok(kept_as) = move_aside(path) else {
             return Err(damage);
         };
-        let store = Self::open_untidied(path)?;
-        let carried = salvage(&store.conn, &kept_as);
-        // Only now, or the files of the sends that came along would go.
-        store.tidy(path);
+        finish_rebuild(path)?;
+        let store = Self::open(path)?;
         let rebuilt = Rebuilt {
             why: damage.to_string(),
             kept_as,
@@ -247,6 +262,21 @@ fn with_suffix(path: &Path, suffix: &str) -> PathBuf {
     PathBuf::from(path)
 }
 
+/// Where the database that takes a damaged one's place is made.
+fn rebuilding(database: &Path) -> PathBuf {
+    with_suffix(database, ".rebuilding")
+}
+
+/// Moves a finished new database into the place the damaged one left. That
+/// is empty only once the new one is whole, so this also ends a rebuild that
+/// was killed in between.
+fn finish_rebuild(path: &Path) -> std::io::Result<()> {
+    if path.exists() {
+        return Ok(());
+    }
+    gone(std::fs::rename(rebuilding(path), path))
+}
+
 /// The files SQLite keeps beside a database, and the database itself.
 const SQLITE_FILES: [&str; 4] = ["", "-wal", "-shm", "-journal"];
 
@@ -275,7 +305,8 @@ impl RebuildLock {
         with_suffix(database, ".rebuild-lock")
     }
 
-    /// Waits for the lock. An error where there are no such locks, as on
+    /// Waits for the lock, as long as for a locked database: another Matty
+    /// that hangs must not keep this one from opening. An error then, and where there are no such locks, as on
     /// some network disks and in the browser.
     fn take(database: &Path) -> std::io::Result<Self> {
         let file = std::fs::OpenOptions::new()
@@ -283,8 +314,16 @@ impl RebuildLock {
             .truncate(false)
             .write(true)
             .open(Self::path(database))?;
-        file.lock()?;
-        Ok(Self(file))
+        let deadline = web_time::Instant::now() + BUSY_TIMEOUT;
+        loop {
+            match file.try_lock() {
+                Ok(()) => return Ok(Self(file)),
+                Err(std::fs::TryLockError::WouldBlock) if web_time::Instant::now() < deadline => {
+                    std::thread::sleep(Duration::from_millis(5));
+                }
+                Err(error) => return Err(error.into()),
+            }
+        }
     }
 }
 
@@ -303,7 +342,20 @@ impl Drop for RebuildLock {
 /// while it is gone and the main file still there, another Matty that opens
 /// the database finds it as damaged as before and waits for the lock.
 fn move_aside(path: &Path) -> std::io::Result<PathBuf> {
-    let free = (1..=DAMAGED_COPIES).find(|number| !numbered_copy(path, *number).exists());
+    // An empty one is only what opening the damaged file just left.
+    let live = with_suffix(path, "-wal");
+    if std::fs::metadata(&live).is_ok_and(|file| file.len() == 0) {
+        std::fs::remove_file(&live)?;
+    }
+    let there = |number, suffix| with_suffix(&numbered_copy(path, number), suffix).exists();
+    // A move that was killed halfway left the `-wal` file there alone.
+    let begun = (1..=DAMAGED_COPIES)
+        .find(|number| there(*number, "-wal") && !there(*number, ""))
+        .filter(|_| !live.exists());
+    let free = begun.or_else(|| {
+        (1..=DAMAGED_COPIES)
+            .find(|number| !SQLITE_FILES.iter().any(|suffix| there(*number, suffix)))
+    });
     let number = match free {
         Some(number) => number,
         None => {
@@ -320,17 +372,16 @@ fn move_aside(path: &Path) -> std::io::Result<PathBuf> {
         }
     };
     let aside = numbered_copy(path, number);
-    // What an earlier copy of that name left behind is not this one's.
-    for suffix in &SQLITE_FILES[1..] {
-        gone(std::fs::remove_file(with_suffix(&aside, suffix)))?;
-    }
-    gone(std::fs::rename(
-        with_suffix(path, "-wal"),
-        with_suffix(&aside, "-wal"),
-    ))?;
+    let live_aside = with_suffix(&aside, "-wal");
+    gone(std::fs::rename(&live, &live_aside))?;
     // The index of the `-wal` file; SQLite writes it again.
-    gone(std::fs::remove_file(with_suffix(path, "-shm")))?;
-    std::fs::rename(path, &aside)?;
+    let moved = gone(std::fs::remove_file(with_suffix(path, "-shm")))
+        .and_then(|()| std::fs::rename(path, &aside));
+    if let Err(error) = moved {
+        // As it was, then.
+        let _ = std::fs::rename(&live_aside, &live);
+        return Err(error);
+    }
     Ok(aside)
 }
 
@@ -370,6 +421,8 @@ fn read_only_uri(path: &Path) -> String {
 /// the one copy of something that could not be carried.
 fn salvage(conn: &Connection, aside: &Path) -> Carried {
     let mut carried = Carried::default();
+    let index = with_suffix(aside, "-shm");
+    let indexed = index.exists();
     if conn
         .execute("ATTACH DATABASE ?1 AS damaged", [read_only_uri(aside)])
         .is_err()
@@ -394,8 +447,11 @@ fn salvage(conn: &Connection, aside: &Path) -> Carried {
         .collect();
     carried.marks = copy_rows(conn, "sync_cursors", &marks.join(" OR ")).unwrap_or(0);
     let _ = conn.execute("DETACH DATABASE damaged", []);
-    // A file SQLite made to read the `-wal` file, not part of the copy.
-    let _ = std::fs::remove_file(with_suffix(aside, "-shm"));
+    // A file SQLite made to read the `-wal` file, not part of the copy. One
+    // that was there may be in use.
+    if !indexed {
+        let _ = std::fs::remove_file(index);
+    }
     carried
 }
 
@@ -485,7 +541,9 @@ pub fn forget(database: &Path, media: Option<&Path>) -> std::io::Result<()> {
             first.get_or_insert(error);
         }
     };
-    let copies = (1..=DAMAGED_COPIES).map(|number| numbered_copy(database, number));
+    let copies = (1..=DAMAGED_COPIES)
+        .map(|number| numbered_copy(database, number))
+        .chain([rebuilding(database)]);
     for database in std::iter::once(database.to_owned()).chain(copies) {
         for suffix in SQLITE_FILES {
             note(std::fs::remove_file(with_suffix(&database, suffix)));
