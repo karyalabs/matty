@@ -2,6 +2,9 @@
 //! have yet. Each is a sync cursor, so it survives a quit without a schema
 //! change, and goes to the server with the next load.
 
+use std::hash::{DefaultHasher, Hash, Hasher};
+
+use matty_api::models::Draft;
 use rusqlite::{Connection, params};
 
 use crate::Result;
@@ -48,12 +51,14 @@ pub fn kept(conn: &Connection, what: Read) -> Result<Vec<(String, i64)>> {
 }
 
 /// The prefix of a draft's key: its channel and root post follow, with a
-/// colon between them. The value is [`KeptDraft::at`] and, once one is known,
-/// [`KeptDraft::over`].
+/// colon between them. The value is the rest of [`KeptDraft`], with spaces.
 const DRAFT: &str = "unsent_draft:";
 
+/// How many of the latest saves [`KeptDraft::sent`] knows.
+const SENT: usize = 16;
+
 /// A change to a draft that the server does not have yet.
-#[derive(Clone, Debug, PartialEq, Eq)]
+#[derive(Clone, Debug, Default, PartialEq, Eq)]
 pub struct KeptDraft {
     /// The channel it is written in.
     pub channel_id: String,
@@ -61,25 +66,60 @@ pub struct KeptDraft {
     pub root_id: String,
     /// When it was made, by this computer's clock.
     pub at: i64,
-    /// The server's time of an older change from here that it got since: its
-    /// copy from then is no newer than this one.
-    pub over: i64,
+    /// The server's time of the copy it was made on, or of a later save from
+    /// here; 0 for none.
+    base: i64,
+    /// What was saved from here since `base`. The server may have any of it,
+    /// with a time of its own, when its answer never came.
+    sent: Vec<String>,
 }
 
-/// Keeps that the draft of a channel (`root_id` empty) or thread was changed
-/// or cleared here at `at`.
-pub fn keep_draft(conn: &Connection, channel_id: &str, root_id: &str, at: i64) -> Result<()> {
-    let over = kept_draft(conn, channel_id, root_id)?.map_or(0, |kept| kept.over);
-    set_draft(conn, channel_id, root_id, at, over)
-}
-
-/// The server got an older change to a draft than the one kept, at `over` by
-/// its clock.
-pub fn draft_is_over(conn: &Connection, channel_id: &str, root_id: &str, over: i64) -> Result<()> {
-    match kept_draft(conn, channel_id, root_id)? {
-        Some(kept) => set_draft(conn, channel_id, root_id, kept.at, over.max(kept.over)),
-        None => Ok(()),
+impl KeptDraft {
+    /// The change `draft` made here, on top of `before` or else the `stored`
+    /// copy.
+    pub fn new(draft: &Draft, before: Option<Self>, stored: Option<&Draft>) -> Self {
+        let mut kept = before.unwrap_or_else(|| Self {
+            channel_id: draft.channel_id.clone(),
+            root_id: draft.root_id.clone(),
+            base: stored.map_or(0, |stored| stored.update_at),
+            ..Self::default()
+        });
+        kept.at = draft.update_at;
+        kept.sent.push(content(draft));
+        let old = kept.sent.len().saturating_sub(SENT);
+        kept.sent.drain(..old);
+        kept
     }
+
+    /// Whether the server's copy is from another device and newer than this,
+    /// rather than an older one that came from here or was changed here.
+    pub fn is_older_than(&self, theirs: &Draft) -> bool {
+        theirs.update_at > self.at
+            && theirs.update_at != self.base
+            && !self.sent.contains(&content(theirs))
+    }
+
+    /// The server saved what was sent before this, at `saved_at` by its clock.
+    #[must_use]
+    pub fn based_on(mut self, saved_at: i64) -> Self {
+        self.base = self.base.max(saved_at);
+        self
+    }
+}
+
+/// What a draft says, short. One Rust version may give another answer than
+/// the next, which only leaves the clocks to tell.
+fn content(draft: &Draft) -> String {
+    let mut hasher = DefaultHasher::new();
+    (&draft.message, &draft.file_ids).hash(&mut hasher);
+    format!("{:x}", hasher.finish())
+}
+
+/// Keeps a draft's change until the server has it.
+pub fn keep_draft(conn: &Connection, kept: &KeptDraft) -> Result<()> {
+    let key = format!("{DRAFT}{}:{}", kept.channel_id, kept.root_id);
+    let value = format!("{} {} {}", kept.at, kept.base, kept.sent.join(" "));
+    crate::posts::set_cursor(conn, &key, &value)
 }
 
 /// Forgets a kept draft change: the server has it, or knows better.
@@ -105,19 +145,15 @@ pub fn kept_drafts(conn: &Connection) -> Result<Vec<KeptDraft>> {
         .collect())
 }
 
-fn set_draft(conn: &Connection, channel_id: &str, root_id: &str, at: i64, over: i64) -> Result<()> {
-    let key = format!("{DRAFT}{channel_id}:{root_id}");
-    crate::posts::set_cursor(conn, &key, &format!("{at} {over}"))
-}
-
 fn parse_draft(key: &str, value: &str) -> Option<KeptDraft> {
     let (channel_id, root_id) = key.split_once(':')?;
-    let (at, over) = value.split_once(' ')?;
+    let mut parts = value.split(' ');
     Some(KeptDraft {
         channel_id: channel_id.to_owned(),
         root_id: root_id.to_owned(),
-        at: at.parse().ok()?,
-        over: over.parse().ok()?,
+        at: parts.next()?.parse().ok()?,
+        base: parts.next()?.parse().ok()?,
+        sent: parts.map(ToOwned::to_owned).collect(),
     })
 }
 
@@ -141,26 +177,28 @@ mod tests {
     use crate::Store;
 
     #[test]
-    fn a_kept_draft_knows_what_it_replaces() -> Result<()> {
+    fn a_kept_draft_knows_what_came_from_here() -> Result<()> {
         let store = Store::open_in_memory()?;
         let conn = store.conn();
-        let kept_as = |root_id: &str, at, over| KeptDraft {
+        let draft = |message: &str, update_at| Draft {
             channel_id: "c1".into(),
-            root_id: root_id.into(),
-            at,
-            over,
+            message: message.into(),
+            update_at,
+            ..Draft::default()
         };
-        draft_is_over(conn, "c1", "", 3)?;
-        assert_eq!(kept_drafts(conn)?, []);
-        keep_draft(conn, "c1", "", 5)?;
-        keep_draft(conn, "c1", "r1", 6)?;
-        draft_is_over(conn, "c1", "", 9)?;
-        draft_is_over(conn, "c1", "", 8)?;
-        keep_draft(conn, "c1", "", 7)?;
-        assert_eq!(kept_drafts(conn)?, [kept_as("", 7, 9), kept_as("r1", 6, 0)]);
+        let first = KeptDraft::new(&draft("hel", 5), None, Some(&draft("h", 90)));
+        keep_draft(conn, &first)?;
+        let second = KeptDraft::new(&draft("", 7), kept_draft(conn, "c1", "")?, None);
+        keep_draft(conn, &second)?;
+        assert_eq!(kept_drafts(conn)?, std::slice::from_ref(&second));
+        // The copy it was made on, an older save, and another device's text.
+        assert!(!second.is_older_than(&draft("h", 90)));
+        assert!(!second.is_older_than(&draft("hel", 95)));
+        assert!(!second.is_older_than(&draft("theirs", 6)));
+        assert!(second.is_older_than(&draft("theirs", 95)));
+        assert!(!second.based_on(95).is_older_than(&draft("theirs", 95)));
         forget_draft(conn, "c1", "")?;
         assert_eq!(kept_draft(conn, "c1", "")?, None);
-        assert_eq!(kept_drafts(conn)?, [kept_as("r1", 6, 0)]);
         assert_eq!(kept(conn, Read::Channel)?, []);
         Ok(())
     }

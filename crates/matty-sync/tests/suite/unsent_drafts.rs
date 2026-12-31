@@ -7,6 +7,7 @@ use std::sync::atomic::{AtomicI64, Ordering::SeqCst};
 use std::time::Duration;
 
 use matty_api::models::{Channel, Draft, Team};
+use matty_api::ws::WsEvent;
 use matty_store::{Store, posts, sidebar, unsent};
 use matty_sync::{ChangeSet, Command, Connection};
 use serde_json::{Value, json};
@@ -355,11 +356,79 @@ async fn a_draft_of_a_channel_left_since_is_let_go() {
     let path = cache(dir.path());
     {
         let store = Store::open(&path).unwrap();
-        unsent::keep_draft(store.conn(), "gone", "", 1000).unwrap();
+        let draft = Draft {
+            channel_id: "gone".into(),
+            message: "new".into(),
+            ..Draft::default()
+        };
+        let kept = unsent::KeptDraft::new(&draft, None, None);
+        unsent::keep_draft(store.conn(), &kept).unwrap();
     }
     let server = server(json!([])).await;
     let (sync, changes) = spawned_over(Store::open(&path).unwrap(), &server);
     loaded(&changes).await;
     sync.send(Command::Resync);
     assert!(until(async || kept(&path) == 0).await);
+}
+
+/// With this computer's clock behind the server's, the copy a change was made
+/// on looks newer than the change. It still is the older one.
+#[tokio::test(flavor = "multi_thread")]
+async fn a_clock_that_is_behind_does_not_bring_the_old_text_back() {
+    for then in ["next", ""] {
+        let dir = tempfile::tempdir().unwrap();
+        let path = cache(dir.path());
+        {
+            let store = Store::open(&path).unwrap();
+            posts::draft_saved(store.conn(), "c1", "", 1000, LATER).unwrap();
+        }
+        for message in ["", then] {
+            offline(&path, message).await;
+        }
+        let server = server(on_server("old", LATER)).await;
+        let (_sync, changes) = spawned_over(Store::open(&path).unwrap(), &server);
+        loaded(&changes).await;
+        assert_eq!(stored(&path).unwrap_or_default(), then);
+        assert!(until(async || kept(&path) == 0).await);
+    }
+}
+
+/// A socket that resumes brings what the other devices did before the draft
+/// was changed here: that change stays until the server has it.
+#[tokio::test(flavor = "multi_thread")]
+async fn a_late_event_does_not_undo_a_change_made_since() {
+    let theirs = || Draft {
+        channel_id: "c1".into(),
+        message: "old".into(),
+        update_at: 1000,
+        ..Draft::default()
+    };
+    for (here, event) in [
+        ("", WsEvent::DraftUpdated(theirs())),
+        ("new", WsEvent::DraftDeleted(theirs())),
+    ] {
+        let dir = tempfile::tempdir().unwrap();
+        let path = cache(dir.path());
+        let server = server(on_server("old", 1000)).await;
+        let (sync, changes) = spawned_over(Store::open(&path).unwrap(), &server);
+        loaded(&changes).await;
+        for verb in ["POST", "DELETE"] {
+            Mock::given(matchers::method(verb))
+                .and(matchers::path_regex("/drafts$"))
+                .respond_with(ResponseTemplate::new(503))
+                .up_to_n_times(1)
+                .with_priority(1)
+                .mount(&server)
+                .await;
+        }
+        sync.send(save(here));
+        sync.send(Command::Event(Box::new(event)));
+        tokio::time::sleep(Duration::from_millis(200)).await;
+        assert_eq!(stored(&path).unwrap_or_default(), here);
+        sync.send(Command::Resync);
+        assert!(until(async || kept(&path) == 0).await);
+        assert_eq!(stored(&path).unwrap_or_default(), here);
+        let verb = if here.is_empty() { "DELETE" } else { "POST" };
+        assert_eq!(sent(&server, verb, "/drafts").await.len(), 2);
+    }
 }

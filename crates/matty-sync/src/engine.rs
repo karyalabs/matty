@@ -21,7 +21,7 @@ use matty_model::sidebar::UnreadMode;
 use matty_store::evict::{KEEP_POSTS_PER_CHANNEL, evict_to};
 use matty_store::posts::{self, Window};
 use matty_store::sidebar;
-use matty_store::unsent::{self, Read};
+use matty_store::unsent::{self, KeptDraft, Read};
 use matty_store::{Store, StoreError};
 use rusqlite::Connection as Db;
 use tokio::sync::mpsc;
@@ -988,9 +988,9 @@ pub(crate) struct Engine {
     /// could otherwise reach the server in either order; each waits for the one
     /// before it instead.
     writing: HashMap<String, async_channel::Receiver<()>>,
-    /// The drafts, by channel and root post, the server was told about since
-    /// the load began: its list may be from before that.
-    drafts_told: HashSet<(String, String)>,
+    /// The draft changes the server got since the load began, by channel and
+    /// root post: its list may be from before that.
+    drafts_told: HashMap<(String, String), KeptDraft>,
     /// Uploads still sending, by the caller's id; aborting one cancels it.
     uploads: HashMap<String, Uploading>,
     /// Where images are kept between runs; without it they are fetched
@@ -1083,7 +1083,7 @@ impl Engine {
             deleting: BTreeSet::new(),
             cancelling: BTreeSet::new(),
             writing: HashMap::new(),
-            drafts_told: HashSet::new(),
+            drafts_told: HashMap::new(),
             uploads: HashMap::new(),
             media: None,
             touched_media: Vec::new(),
@@ -1935,8 +1935,15 @@ impl Engine {
                     // server time ahead of this computer's clock: the store
                     // keeps the newer one, and what was typed last wins.
                     let stored = posts::draft(&tx, &channel_id, &root_id)?;
-                    let now = posts::now_ms()
-                        .max(stored.map_or(0, |stored| stored.update_at.saturating_add(1)));
+                    let before = unsent::kept_draft(&tx, &channel_id, &root_id)?;
+                    let now = [
+                        stored.as_ref().map(|stored| stored.update_at),
+                        before.as_ref().map(|before| before.at),
+                    ]
+                    .into_iter()
+                    .flatten()
+                    .map(|at| at.saturating_add(1))
+                    .fold(posts::now_ms(), i64::max);
                     let draft = Draft {
                         create_at: now,
                         update_at: now,
@@ -1947,6 +1954,7 @@ impl Engine {
                         file_ids,
                         ..Draft::default()
                     };
+                    let kept = KeptDraft::new(&draft, before, stored.as_ref());
                     posts::upsert_draft(&tx, &draft)?;
                     let stored = posts::draft(&tx, &draft.channel_id, &draft.root_id)?;
                     dirty.direct.push(ChangeSet::Draft {
@@ -1960,8 +1968,7 @@ impl Engine {
                     let allowed = self.capabilities.as_ref().map(|c| c.synced_drafts);
                     let wanted = drafts_wanted(&tx)?;
                     if wanted && allowed != Some(false) {
-                        let (channel_id, root_id) = (&draft.channel_id, &draft.root_id);
-                        unsent::keep_draft(&tx, channel_id, root_id, draft.update_at)?;
+                        unsent::keep_draft(&tx, &kept)?;
                     }
                     let synced = wanted && allowed == Some(true);
                     writes.extend(commands::draft_write(synced, draft));
@@ -4119,11 +4126,17 @@ impl Engine {
                     self.writing.get(&key).is_some_and(|done| !done.is_closed())
                 };
                 let mut taken = Vec::new();
-                let tell = unsent_drafts(&tx, me, &teams, &mut drafts, &mut taken, !all, going)?;
+                // Turned off since the load asked, they stay here.
+                let tell = if drafts_wanted(&tx)? {
+                    unsent_drafts(&tx, me, &teams, &mut drafts, &mut taken, !all, going)?
+                } else {
+                    Vec::new()
+                };
                 if all {
                     let told = std::mem::take(&mut self.drafts_told);
                     drafts.retain(|draft| {
-                        !told.contains(&(draft.channel_id.clone(), draft.root_id.clone()))
+                        let key = (draft.channel_id.clone(), draft.root_id.clone());
+                        told.get(&key).is_none_or(|told| told.is_older_than(draft))
                     });
                     taken.append(&mut drafts);
                 }
@@ -4152,16 +4165,18 @@ impl Engine {
                 saved_at,
             } => {
                 let tx = self.store.write()?;
-                let kept = unsent::kept_draft(&tx, &channel_id, &root_id)?;
-                if kept.is_some_and(|kept| kept.at != at) {
-                    // Changed since: what the server has of it is older,
-                    // though its time may be later.
-                    let over = if done { saved_at } else { posts::now_ms() };
-                    unsent::draft_is_over(&tx, &channel_id, &root_id, over)?;
-                } else if done {
-                    unsent::forget_draft(&tx, &channel_id, &root_id)?;
-                    posts::draft_saved(&tx, &channel_id, &root_id, at, saved_at)?;
-                    self.drafts_told.insert((channel_id, root_id));
+                match unsent::kept_draft(&tx, &channel_id, &root_id)? {
+                    Some(mut kept) if done && kept.at == at => {
+                        unsent::forget_draft(&tx, &channel_id, &root_id)?;
+                        posts::draft_saved(&tx, &channel_id, &root_id, at, saved_at)?;
+                        if saved_at > 0 {
+                            kept.at = saved_at;
+                        }
+                        self.drafts_told.insert((channel_id, root_id), kept);
+                    }
+                    // Changed since: that change follows this one.
+                    Some(kept) if done => unsent::keep_draft(&tx, &kept.based_on(saved_at))?,
+                    _ => {}
                 }
                 tx.commit()?;
             }
@@ -7164,21 +7179,22 @@ fn unsent_drafts(
 ) -> Result<Vec<Write>, StoreError> {
     let mut writes = Vec::new();
     for kept in unsent::kept_drafts(conn)? {
-        let newest = kept.at.max(kept.over);
-        let (channel_id, root_id, at) = (kept.channel_id, kept.root_id, kept.at);
-        let here = |draft: &mut Draft| draft.channel_id == channel_id && draft.root_id == root_id;
+        let here = |draft: &mut Draft| {
+            draft.channel_id == kept.channel_id && draft.root_id == kept.root_id
+        };
         // A direct message's is in every team's list.
         let theirs = drafts
             .extract_if(.., here)
             .max_by_key(|draft| draft.update_at);
-        if going(&channel_id, &root_id) {
+        if going(&kept.channel_id, &kept.root_id) {
             continue;
         }
-        // Changed on another device since.
-        if theirs
+        let newer = theirs
             .as_ref()
-            .is_some_and(|theirs| theirs.update_at > newest)
-        {
+            .is_some_and(|theirs| kept.is_older_than(theirs));
+        let (channel_id, root_id, at) = (kept.channel_id, kept.root_id, kept.at);
+        if newer {
+            // Changed on another device since.
             unsent::forget_draft(conn, &channel_id, &root_id)?;
             taken.extend(theirs);
             continue;
@@ -7197,10 +7213,6 @@ fn unsent_drafts(
             continue;
         }
         match posts::draft(conn, &channel_id, &root_id)? {
-            // It came from the server since, so the server has it.
-            Some(ours) if ours.update_at != at => {
-                unsent::forget_draft(conn, &channel_id, &root_id)?;
-            }
             None if theirs.is_none() => {
                 unsent::forget_draft(conn, &channel_id, &root_id)?;
             }

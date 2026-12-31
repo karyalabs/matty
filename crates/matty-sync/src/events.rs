@@ -8,7 +8,7 @@ use std::sync::Arc;
 use matty_api::models::{Channel, Post, Preference, Status};
 use matty_api::ws::WsEvent;
 use matty_store::sidebar::{self, NewPost};
-use matty_store::{StoreError, outbox, posts};
+use matty_store::{StoreError, outbox, posts, unsent};
 use rusqlite::Connection;
 
 use crate::change::{Arrived, ChangeSet, Reacted};
@@ -440,6 +440,13 @@ pub(crate) fn apply(
             }
         }
         WsEvent::DraftCreated(draft) | WsEvent::DraftUpdated(draft) => {
+            if let Some(kept) = unsent::kept_draft(conn, &draft.channel_id, &draft.root_id)? {
+                if !kept.is_older_than(&draft) {
+                    // Changed here since: the server has yet to hear of it.
+                    return Ok(());
+                }
+                unsent::forget_draft(conn, &draft.channel_id, &draft.root_id)?;
+            }
             posts::upsert_draft(conn, &draft)?;
             let stored = posts::draft(conn, &draft.channel_id, &draft.root_id)?;
             dirty.direct.push(ChangeSet::Draft {
@@ -450,6 +457,10 @@ pub(crate) fn apply(
             });
         }
         WsEvent::DraftDeleted(draft) => {
+            if unsent::kept_draft(conn, &draft.channel_id, &draft.root_id)?.is_some() {
+                // What was typed here since is not lost with it.
+                return Ok(());
+            }
             posts::delete_draft(conn, &draft.channel_id, &draft.root_id)?;
             dirty.direct.push(ChangeSet::Draft {
                 channel_id: draft.channel_id,
