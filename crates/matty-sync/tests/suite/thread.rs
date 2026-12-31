@@ -1,7 +1,7 @@
 //! Opening a thread reads it from the server, so a thread whose replies
 //! the cache never saw still shows them.
 
-use crate::common::{self, connected, on, request, server, wait_for};
+use crate::common::{self, connected, next, on, request, server, spawned, wait_for};
 use matty_sync::{ChangeSet, Command};
 use serde_json::{Value, json};
 use wiremock::ResponseTemplate;
@@ -71,6 +71,36 @@ async fn a_long_thread_pages_back_to_its_root() {
         root_id: "root1".into(),
     });
     tokio::time::sleep(std::time::Duration::from_millis(200)).await;
+}
+
+/// A thread opened from elsewhere brings its channel, which says who may reply
+/// and what its banner is, ahead of the messages.
+#[tokio::test(flavor = "multi_thread")]
+async fn a_thread_brings_a_channel_that_is_not_open() {
+    let server = server().await;
+    on(&server, "GET", "posts/root1/thread")
+        .answer(json!({
+            "order": ["root1"], "posts": {"root1": post("root1", "", 100)}, "has_next": false,
+        }))
+        .await;
+    let (sync, changes) = spawned(&server);
+    wait_for!(changes, ChangeSet::Sidebar { .. });
+    sync.send(Command::OpenThread {
+        root_id: "root1".into(),
+    });
+    let mut brought = false;
+    loop {
+        match next(&changes, |_| true).await {
+            ChangeSet::Channel { channel, member } => {
+                assert_eq!((channel.id.as_str(), brought), ("c1", false));
+                assert!(member.is_some());
+                brought = true;
+            }
+            ChangeSet::Thread { posts, .. } if !posts.is_empty() => break,
+            _ => {}
+        }
+    }
+    assert!(brought);
 }
 
 /// An older page that fails says so, and asking again retries it.

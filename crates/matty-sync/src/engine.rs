@@ -941,6 +941,9 @@ pub(crate) struct Engine {
     /// Open channels sent in [`ChangeSet::Channel`], by their `update_at`,
     /// so a posts change does not repeat them.
     sent_channels: BTreeMap<String, SentChannel>,
+    /// The channel of each open thread, by the thread's root. It is sent as an
+    /// open one is: it says who may reply.
+    thread_channels: BTreeMap<String, String>,
     /// Counts that arrived for a channel while neither it nor a thread in
     /// it was open (fetched with a [`Command::Prefetch`], say), sent the
     /// moment one opens: the header would otherwise read 0 members until
@@ -1058,6 +1061,7 @@ impl Engine {
             sent_users: BTreeSet::new(),
             asked_users: BTreeSet::new(),
             sent_channels: BTreeMap::new(),
+            thread_channels: BTreeMap::new(),
             early_stats: BTreeMap::new(),
             peeking: None,
             peeked: None,
@@ -1548,6 +1552,7 @@ impl Engine {
                 Command::CloseThread { root_id } => {
                     self.open_threads.remove(&root_id);
                     self.thread_pages.remove(&root_id);
+                    self.thread_channels.remove(&root_id);
                 }
                 Command::LoadOlderReplies { root_id } => {
                     let floor = self.thread_pages.get_mut(&root_id).and_then(|pages| {
@@ -5267,6 +5272,15 @@ impl Engine {
                         }
                         continue;
                     }
+                    // Ahead of the posts, as an open channel is.
+                    if let Some(root) = thread.first()
+                        && !self.thread_channels.contains_key(&root_id)
+                    {
+                        let me = self.me.as_deref();
+                        let id = &root.channel_id;
+                        changes.extend(channel_change(conn, me, &mut self.sent_channels, id));
+                        self.thread_channels.insert(root_id.clone(), id.clone());
+                    }
                     let tells = older.is_some() || thread.is_empty();
                     changes.push(ChangeSet::Thread {
                         root_id,
@@ -5335,32 +5349,19 @@ impl Engine {
         }
         let roots_only = mode == UnreadMode::CollapsedThreads;
         for channel_id in dirty.channels {
-            if !self.open_channels.contains(&channel_id) {
+            let open = self.open_channels.contains(&channel_id);
+            if !open && !self.thread_channels.values().any(|id| *id == channel_id) {
                 continue;
             }
-            let member = self.me.as_deref().and_then(|me| {
-                sidebar::channel_member(conn, &channel_id, me)
-                    .inspect_err(|error| tracing::error!(%error, "could not read a membership"))
-                    .ok()
-                    .flatten()
-            });
-            match sidebar::channel(conn, &channel_id) {
-                Ok(Some(channel)) => {
-                    let sent = (
-                        channel.update_at,
-                        channel.delete_at,
-                        member.as_ref().map(|m| m.notify_props.clone()),
-                    );
-                    if self.sent_channels.get(&channel_id) != Some(&sent) {
-                        self.sent_channels.insert(channel_id.clone(), sent);
-                        changes.push(ChangeSet::Channel {
-                            channel: Arc::new(channel),
-                            member: member.map(Arc::new),
-                        });
-                    }
-                }
-                Ok(None) => {}
-                Err(error) => tracing::error!(%error, "could not read a channel"),
+            let me = self.me.as_deref();
+            changes.extend(channel_change(
+                conn,
+                me,
+                &mut self.sent_channels,
+                &channel_id,
+            ));
+            if !open {
+                continue;
             }
             let floor = self.floors.get(&channel_id).copied();
             match snapshot(
@@ -6885,6 +6886,37 @@ pub(crate) fn publish_held_deletes(conn: &Db, dirty: &mut Dirty) -> Result<(), S
         .collect();
     dirty.direct.push(ChangeSet::Deleting(Arc::from(held)));
     Ok(())
+}
+
+/// A channel with the user's membership, unless `sent` has it as it is.
+fn channel_change(
+    conn: &Db,
+    me: Option<&str>,
+    sent: &mut BTreeMap<String, SentChannel>,
+    channel_id: &str,
+) -> Option<ChangeSet> {
+    let member = me.and_then(|me| {
+        sidebar::channel_member(conn, channel_id, me)
+            .inspect_err(|error| tracing::error!(%error, "could not read a membership"))
+            .ok()
+            .flatten()
+    });
+    let channel = sidebar::channel(conn, channel_id)
+        .inspect_err(|error| tracing::error!(%error, "could not read a channel"))
+        .ok()??;
+    let now = (
+        channel.update_at,
+        channel.delete_at,
+        member.as_ref().map(|m| m.notify_props.clone()),
+    );
+    if sent.get(channel_id) == Some(&now) {
+        return None;
+    }
+    sent.insert(channel_id.to_owned(), now);
+    Some(ChangeSet::Channel {
+        channel: Arc::new(channel),
+        member: member.map(Arc::new),
+    })
 }
 
 /// Every stored draft as a [`ChangeSet::Draft`], so a subscriber restores
