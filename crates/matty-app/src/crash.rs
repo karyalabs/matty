@@ -52,12 +52,37 @@ pub fn in_app() -> bool {
     INSTALLED.load(Ordering::Relaxed)
 }
 
+thread_local! {
+    /// Whether this thread is inside [`contained`], where a panic is caught
+    /// and is no crash.
+    static CONTAINED: std::cell::Cell<bool> = const { std::cell::Cell::new(false) };
+}
+
+/// Runs `work` and catches its panic, for work on something from outside
+/// that a library may fail on, such as decoding a picture. The app goes on,
+/// so no crash is reported for it: the log says where it happened, without
+/// the panic's message, which can hold content.
+pub fn contained<T>(work: impl FnOnce() -> T) -> std::thread::Result<T> {
+    let outer = CONTAINED.replace(true);
+    let result = std::panic::catch_unwind(std::panic::AssertUnwindSafe(work));
+    CONTAINED.set(outer);
+    result
+}
+
 /// Installs the panic hook. The default hook still runs first, so the
 /// message reaches stderr as before.
 pub fn install() {
     INSTALLED.store(true, Ordering::Relaxed);
     let previous = std::panic::take_hook();
     std::panic::set_hook(Box::new(move |info| {
+        if CONTAINED.get() {
+            let place = info
+                .location()
+                .map(|place| format!("{}:{}", place.file(), place.line()))
+                .unwrap_or_default();
+            tracing::warn!(place, "a panic was contained");
+            return;
+        }
         previous(info);
         let message = info
             .payload()
@@ -367,6 +392,45 @@ mod tests {
                 .any(|line| line.contains("before the injected panic"))
         );
         assert!(take_pending_in(&logs).is_none());
+    }
+
+    // A panic that is caught is no crash: nothing asks to report it at the
+    // next start, and what it said stays out of the log.
+    #[cfg(target_os = "linux")]
+    #[test]
+    fn a_contained_panic_is_logged_and_not_reported() {
+        const INJECT: &str = "MATTY_TEST_CONTAINED";
+        if std::env::var_os(INJECT).is_some() {
+            let _logs =
+                crate::logging::init(crate::logging::default_dir().as_deref(), Default::default());
+            install();
+            let caught = contained(|| panic!("injected failure on `private message`"));
+            assert!(caught.is_err());
+            // It is caught on this thread only, and only while it runs.
+            assert!(!CONTAINED.get());
+            assert_eq!(contained(|| 7).ok(), Some(7));
+            return;
+        }
+
+        let state = tempfile::tempdir().unwrap();
+        let child = std::process::Command::new(std::env::current_exe().unwrap())
+            .arg("--exact")
+            .arg("crash::tests::a_contained_panic_is_logged_and_not_reported")
+            .env(INJECT, "1")
+            .env("XDG_STATE_HOME", state.path())
+            .output()
+            .unwrap();
+        assert!(child.status.success(), "{child:?}");
+        let logs = state.path().join("matty/logs");
+        assert!(take_pending_in(&logs).is_none(), "no crash to report");
+        let mut logged = String::new();
+        for file in std::fs::read_dir(&logs).unwrap().flatten() {
+            logged += &std::fs::read_to_string(file.path()).unwrap_or_default();
+        }
+        logged += &String::from_utf8_lossy(&child.stderr);
+        assert!(logged.contains("a panic was contained"), "{logged}");
+        assert!(logged.contains("crash.rs"), "{logged}");
+        assert!(!logged.contains("private message"), "{logged}");
     }
 
     #[test]

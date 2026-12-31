@@ -57,6 +57,37 @@ async fn a_database_that_will_not_open_still_gives_a_running_engine() {
     wait_for!(changes, ChangeSet::Connection(Connection::SignedOut));
 }
 
+/// A file that is no database any more is put aside and a new one begun:
+/// with the cache in memory instead, what is typed in every later run was
+/// gone when Matty quit, and nothing ever showed while offline.
+#[tokio::test(flavor = "multi_thread")]
+async fn a_damaged_database_is_replaced_and_keeps_what_is_written_next() {
+    let dir = tempfile::tempdir().unwrap();
+    let path = dir.path().join("account.sqlite");
+    std::fs::write(&path, vec![0xA5; 10_000]).unwrap();
+    {
+        let sync = matty_sync::spawn_at(path.clone(), None).unwrap();
+        let changes = sync.subscribe();
+        sync.send(Command::SaveDraft {
+            channel_id: "c1".into(),
+            root_id: String::new(),
+            message: "half a thought".into(),
+            file_ids: Vec::new(),
+        });
+        wait_for!(changes, ChangeSet::Draft { .. });
+    }
+    let saved = async || {
+        matty_store::Store::open(&path)
+            .and_then(|store| matty_store::posts::draft(store.conn(), "c1", ""))
+            .is_ok_and(|draft| draft.is_some_and(|draft| draft.message == "half a thought"))
+    };
+    assert!(common::until(saved).await, "the draft is not on the disk");
+    assert_eq!(
+        std::fs::read(matty_store::damaged_copy(&path)).unwrap(),
+        vec![0xA5; 10_000]
+    );
+}
+
 #[tokio::test(flavor = "multi_thread")]
 async fn signing_out_ends_the_session_on_the_server() {
     let server = server().await;

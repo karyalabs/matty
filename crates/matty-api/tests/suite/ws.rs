@@ -537,3 +537,37 @@ async fn a_refused_status_batch_stops_the_refresh() {
     connection.close();
     server.await.unwrap();
 }
+
+#[tokio::test]
+async fn a_hello_and_an_event_with_nulls_still_connect_and_arrive() {
+    let (client, _server) = mock(|mut socket| async move {
+        recv_json(&mut socket).await;
+        send_json(&mut socket, json!({"status": "OK", "seq_reply": 1})).await;
+        // A server, or a proxy that writes the JSON again, that sends null
+        // for what it has not got.
+        send_json(
+            &mut socket,
+            json!({"event": "hello", "data": null, "broadcast": null, "seq": 0}),
+        )
+        .await;
+        send_json(
+            &mut socket,
+            json!({
+                "event": "typing",
+                "data": {"user_id": "u2", "parent_id": null},
+                "broadcast": null,
+                "seq": 1.0
+            }),
+        )
+        .await;
+        while let Some(Ok(_)) = socket.next().await {}
+    })
+    .await;
+
+    let (connection, mut events) = WsConnection::connect(&client).await.unwrap();
+    assert_eq!(connection.hello().connection_id, "");
+    let WsMessage::Event(event) = next_message(&mut events).await else {
+        panic!("expected an event");
+    };
+    assert_eq!((event.event.as_str(), event.seq), ("typing", 1));
+}

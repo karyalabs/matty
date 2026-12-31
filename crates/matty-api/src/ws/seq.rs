@@ -50,7 +50,8 @@ impl SeqTracker {
             return SeqVerdict::Stale;
         }
         let gap = (seq > self.next).then_some(self.next..seq);
-        self.next = seq + 1;
+        // The server's number, so it may be anything.
+        self.next = seq.saturating_add(1);
         SeqVerdict::Deliver { gap }
     }
 }

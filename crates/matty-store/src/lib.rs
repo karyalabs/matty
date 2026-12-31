@@ -17,7 +17,9 @@ mod sidebar_cache;
 pub mod unsent;
 
 pub use migrations::{LATEST_VERSION, schema_version};
-pub use open::{BUSY_TIMEOUT, Store, account_key, forget, is_account_key, path_for_key};
+pub use open::{
+    BUSY_TIMEOUT, Rebuilt, Store, account_key, damaged_copy, forget, is_account_key, path_for_key,
+};
 
 /// Why the store could not be opened or used.
 #[derive(Debug, thiserror::Error)]
@@ -25,8 +27,8 @@ pub enum StoreError {
     /// SQLite reported an error.
     #[error("database error: {0}")]
     Sqlite(#[from] rusqlite::Error),
-    /// The database directory could not be created.
-    #[error("could not create the database folder: {0}")]
+    /// A file or folder of the cache could not be made, read or deleted.
+    #[error("file error: {0}")]
     Io(#[from] std::io::Error),
     /// The file was written by a newer Matty, whose schema this one cannot read.
     #[error("the database is at schema version {found}, newer than this Matty's {supported}")]
@@ -36,6 +38,9 @@ pub enum StoreError {
         /// The newest version this build knows.
         supported: i64,
     },
+    /// The file says it has the newest schema, but a table of it is gone.
+    #[error("the database has no table `{0}`")]
+    MissingTable(String),
 }
 
 impl StoreError {
@@ -56,6 +61,22 @@ impl StoreError {
                 | rusqlite::ErrorCode::ConstraintViolation
                 | rusqlite::ErrorCode::Unknown
         ))
+    }
+}
+
+impl StoreError {
+    /// Whether the file itself is broken and will be at every start: not a
+    /// database, cut short, or without a table. Never so for a database that
+    /// is only locked, unwritable, on a full disk or from a newer Matty.
+    pub fn is_damaged(&self) -> bool {
+        match self {
+            Self::Sqlite(rusqlite::Error::SqliteFailure(error, _)) => matches!(
+                error.code,
+                rusqlite::ErrorCode::NotADatabase | rusqlite::ErrorCode::DatabaseCorrupt
+            ),
+            Self::MissingTable(_) => true,
+            Self::Sqlite(_) | Self::Io(_) | Self::TooNew { .. } => false,
+        }
     }
 }
 

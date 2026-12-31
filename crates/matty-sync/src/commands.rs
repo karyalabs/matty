@@ -652,14 +652,16 @@ pub(crate) async fn run(
                 let archived = async {
                     let mut channels = Vec::new();
                     for page in 0..BROWSE_PAGES {
-                        let batch = match client.archived_channels(&team_id, page, PAGE).await {
+                        let archived = client.archived_channels(&team_id, page, PAGE);
+                        let (batch, left_out) = matty_api::lenient::counted(archived).await;
+                        let batch = match batch {
                             Ok(batch) => batch,
                             Err(error) => {
                                 tracing::info!("no archived channels to browse: {error}");
                                 break;
                             }
                         };
-                        let last = batch.len() < PAGE as usize;
+                        let last = batch.len() + left_out < PAGE as usize;
                         channels.extend(batch);
                         if last {
                             break;
@@ -1003,9 +1005,15 @@ async fn first_after(
 
 /// Whether the server no longer has the scheduled message `id`.
 async fn is_not_scheduled(client: &Client, id: &str) -> Result<bool, ApiError> {
-    for (index, team) in client.my_teams().await?.iter().enumerate() {
-        let posts = client.scheduled_posts(&team.id, index == 0).await?;
-        if posts.iter().any(|post| post.id == id) {
+    let (teams, whole) = crate::load::whole(client.my_teams()).await?;
+    if !whole {
+        return Ok(false);
+    }
+    for (index, team) in teams.iter().enumerate() {
+        let asked = client.scheduled_posts(&team.id, index == 0);
+        let (posts, whole) = crate::load::whole(asked).await?;
+        // One that did not decode may be it.
+        if !whole || posts.iter().any(|post| post.id == id) {
             return Ok(false);
         }
     }
@@ -1020,15 +1028,19 @@ where
 {
     use futures_util::StreamExt as _;
 
-    let mut all = fetch(0).await?;
-    if all.len() < PAGE as usize {
+    // A page is the last by what the server sent: an element that did not
+    // decode was sent all the same.
+    let counted = |page| matty_api::lenient::counted(fetch(page));
+    let (first, left_out) = counted(0).await;
+    let mut all = first?;
+    if all.len() + left_out < PAGE as usize {
         return Ok(all);
     }
     // In order, so whatever comes back for a page after the last is dropped.
-    let mut rest = futures_util::stream::iter((1..limit).map(fetch)).buffered(4);
-    while let Some(batch) = rest.next().await {
+    let mut rest = futures_util::stream::iter((1..limit).map(counted)).buffered(4);
+    while let Some((batch, left_out)) = rest.next().await {
         let batch = batch?;
-        let last = batch.len() < PAGE as usize;
+        let last = batch.len() + left_out < PAGE as usize;
         all.extend(batch);
         if last {
             break;
@@ -1060,10 +1072,11 @@ fn unreachable(error: &ApiError) -> bool {
 /// A team's categories after a change to them, so the sidebar shows the
 /// server's result without waiting for the socket.
 async fn categories(client: &Client, team_id: String) -> Result<Option<Loaded>, ApiError> {
-    let categories = client.sidebar_categories(&team_id).await?;
+    let (categories, whole) = crate::load::whole(client.sidebar_categories(&team_id)).await?;
     Ok(Some(Loaded::Categories {
         team_id,
         categories,
+        whole,
     }))
 }
 
@@ -1075,9 +1088,12 @@ async fn save_fold(
     team_id: String,
     fold: &matty_store::sidebar::Fold,
 ) -> Result<Loaded, ApiError> {
-    let mut categories = client.sidebar_categories(&team_id).await?;
+    let (mut categories, whole) = crate::load::whole(client.sidebar_categories(&team_id)).await?;
     let mut all = categories.categories.iter_mut();
-    if let Some(category) = all.find(|category| category.id == fold.category_id)
+    // Sent back without a channel that did not decode, the category would
+    // lose it on the server.
+    if whole
+        && let Some(category) = all.find(|category| category.id == fold.category_id)
         && category.collapsed != fold.collapsed
     {
         category.collapsed = fold.collapsed;
@@ -1089,6 +1105,7 @@ async fn save_fold(
     Ok(Loaded::Categories {
         team_id,
         categories,
+        whole,
     })
 }
 
@@ -1124,6 +1141,26 @@ async fn resolve(client: &Client, query: &crate::LinkQuery) -> Result<crate::Lin
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    /// Page 0 is full with one element that does not decode; page 1 ends it.
+    #[tokio::test]
+    async fn an_odd_element_on_a_full_page_does_not_end_the_list_there() {
+        let page = |page: u32| async move {
+            let mut sent: Vec<serde_json::Value> = match page {
+                0 => (0..PAGE).map(serde_json::Value::from).collect(),
+                1 => vec![7.into()],
+                _ => Vec::new(),
+            };
+            if page == 0 {
+                sent[17] = "odd".into();
+            }
+            matty_api::lenient::from_value::<Vec<u32>>(&sent.into())
+                .map_err(|error| ApiError::Decode(error.to_string()))
+        };
+        let all = pages(5, page).await.unwrap_or_default();
+        assert_eq!(all.len(), PAGE as usize - 1 + 1);
+        assert_eq!(all.last(), Some(&7));
+    }
 
     /// A try to delete the copy of a message sent early may come through
     /// without an answer, and the next one is refused then. Only the list says

@@ -289,6 +289,68 @@ async fn a_new_connection_id_requires_one_resync_per_reconnect() {
 }
 
 #[tokio::test(start_paused = true)]
+async fn a_server_that_names_no_connection_is_never_taken_as_resumed() {
+    // An old server or a fork: its `hello` has no `connection_id`, and every
+    // connection counts its events from 1.
+    let hello = json!({"event": "hello", "data": {"server_version": "5.30.0"}, "seq": 0});
+    let again = hello.clone();
+    let dialer = ScriptedDialer::new(vec![
+        accept("", |mut socket| async move {
+            events(&mut socket, 1..=5).await;
+        }),
+        // The scripted server takes the empty id as resumed and sends no
+        // hello of its own: this one sends it, as such a server would.
+        accept("", |mut socket| async move {
+            send(&mut socket, again).await;
+            events(&mut socket, 1..=2).await;
+            // A hello in the middle starts the count again too.
+            send(&mut socket, hello).await;
+            events(&mut socket, 1..=1).await;
+            while next_json(&mut socket).await.is_some() {}
+        }),
+    ]);
+    let (_client, mut signals) = WsClient::start(dialer, Backoff::default(), Max);
+    // Were the events dropped, the client would dial again and again, and
+    // say so each time: that many signals are a failure, not a wait.
+    let seen = collect(&mut signals, |s| seqs(s).len() >= 8 || s.len() > 100).await;
+
+    // Nothing is dropped as a replay, and each new count asks for a resync.
+    assert_eq!(seqs(&seen), vec![1, 2, 3, 4, 5, 1, 2, 1]);
+    assert_eq!(resyncs(&seen), 2);
+}
+
+#[tokio::test(start_paused = true)]
+async fn a_server_that_names_no_connection_asks_one_resync_a_reconnect() {
+    let hello = || json!({"event": "hello", "data": {"server_version": "5.30.0"}, "seq": 0});
+    let (h2, h3) = (hello(), hello());
+    let dialer = ScriptedDialer::new(vec![
+        accept("", |mut socket| async move {
+            events(&mut socket, 1..=3).await;
+        }),
+        accept("", |mut socket| async move {
+            send(&mut socket, h2).await;
+            events(&mut socket, 1..=2).await;
+        }),
+        accept("", |mut socket| async move {
+            send(&mut socket, h3).await;
+            events(&mut socket, 1..=4).await;
+            while next_json(&mut socket).await.is_some() {}
+        }),
+    ]);
+    let (_client, mut signals) = WsClient::start(dialer.clone(), Backoff::default(), Max);
+    let seen = collect(&mut signals, |s| seqs(s).len() >= 9 || s.len() > 100).await;
+    assert_eq!(seqs(&seen), vec![1, 2, 3, 1, 2, 1, 2, 3, 4]);
+    assert_eq!(resyncs(&seen), 2);
+    assert_eq!(dialer.dials.lock().unwrap().len(), 3);
+    // Idle afterwards: no more resyncs.
+    let more = tokio::time::timeout(Duration::from_secs(120), signals.recv()).await;
+    assert!(
+        !matches!(more, Ok(Some(WsSignal::ResyncRequired))),
+        "{more:?}"
+    );
+}
+
+#[tokio::test(start_paused = true)]
 async fn failed_dials_back_off_exponentially_up_to_30_seconds() {
     let dialer = ScriptedDialer::new(vec![]);
     let start = Instant::now();

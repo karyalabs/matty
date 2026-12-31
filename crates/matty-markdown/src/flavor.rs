@@ -46,7 +46,11 @@ pub(crate) fn split_numbered_lines(text: &str, lines: &[usize]) -> Option<String
             let end = split[start..]
                 .find('\n')
                 .map_or(split.len(), |at| start + at);
-            list_starts.iter().any(|at| (start..end).contains(at))
+            // In the order of the source: the first at or after the line's
+            // start is the one that could be on it.
+            list_starts
+                .get(list_starts.partition_point(|&at| at < start))
+                .is_some_and(|&at| at < end)
         })
         .collect();
     match made_lists.len() {
@@ -177,10 +181,12 @@ fn pair_strong_delimiters(
     runs: &[(Range<usize>, usize)],
     pairs: &mut Vec<(usize, usize)>,
 ) {
+    // The runs are in the order of the source, so the one that holds an
+    // offset is found by halving: a walk over all of them for each
+    // delimiter took the square of a long paragraph's length.
     let container_of = |at: usize| {
-        runs.iter()
-            .find(|(range, _)| range.contains(&at))
-            .map(|(_, container)| *container)
+        let (range, container) = runs.get(runs.partition_point(|(range, _)| range.end <= at))?;
+        range.contains(&at).then_some(*container)
     };
     let mut open: Option<(usize, u8, usize)> = None;
     for (range, container) in runs {
@@ -246,18 +252,20 @@ fn ends_word(before: &str) -> bool {
 
 /// Whether only spaces come before `at` on its line.
 fn at_line_start(text: &str, at: usize) -> bool {
+    // Stops at the first word, not at the start of a line of any length.
     text[..at]
-        .rsplit('\n')
-        .next()
-        .is_some_and(|line| line.trim().is_empty())
+        .chars()
+        .rev()
+        .take_while(|&c| c != '\n')
+        .all(char::is_whitespace)
 }
 
 /// Whether only spaces come after `at` on its line.
 fn at_line_end(text: &str, at: usize) -> bool {
     text[at..]
-        .split('\n')
-        .next()
-        .is_some_and(|line| line.trim().is_empty())
+        .chars()
+        .take_while(|&c| c != '\n')
+        .all(char::is_whitespace)
 }
 
 /// Copies the start of `line` to `out` with a block marker it opens with
@@ -291,56 +299,58 @@ pub fn close_fences_with_trailing_text(text: &str) -> String {
     if !text.contains("```") && !text.contains("~~~") {
         return text.to_owned();
     }
-    let mut text = text.to_owned();
-    // Each pass splits one line, and a split line is never a candidate again.
-    while let Some((at, fence_len)) = unclosed_fence_split(&text) {
-        let rest = text[at + fence_len..].trim_start_matches([' ', '\t']);
-        let mut fixed = String::with_capacity(text.len() + 1);
-        fixed.push_str(&text[..at + fence_len]);
-        fixed.push('\n');
-        fixed.push_str(rest);
-        text = fixed;
-    }
-    text
-}
-
-/// The byte offset and length of the fence on the line to split, when a
-/// top-level fence runs to the end of `text` without closing.
-fn unclosed_fence_split(text: &str) -> Option<(usize, usize)> {
-    /// A fence's offset and length on a line to split.
-    type Split = (usize, usize);
-    // The open fence's character and length, and the first line inside it
-    // that looks like a closing fence followed by text.
-    let mut open: Option<(char, usize, Option<Split>)> = None;
-    let mut offset = 0;
-    for line in text.split_inclusive('\n') {
-        let start = offset;
-        offset += line.len();
-        let Some((fence_char, fence_len, after)) = crate::fence::fence_of(line, Some(3)) else {
-            continue;
-        };
-        let indent = line.len() - line.trim_start_matches(' ').len();
-        match &mut open {
-            None => {
-                // A backtick fence's info string cannot hold a backtick.
-                if fence_char == '`' && after.contains('`') {
-                    continue;
-                }
-                open = Some((fence_char, fence_len, None));
-            }
-            Some((open_char, open_len, candidate)) => {
-                if fence_char != *open_char || fence_len < *open_len {
-                    continue;
-                }
-                if after.trim().is_empty() {
-                    open = None;
-                } else if candidate.is_none() {
-                    *candidate = Some((start + indent, fence_len));
-                }
-            }
+    let lines: Vec<&str> = text.split_inclusive('\n').collect();
+    let slot = |mark: char| usize::from(mark == '~');
+    // The longest closing fence (one with nothing after it) of each
+    // character on a line or after it, so whether a block closes later is
+    // known where it opens. Reading on to find out, and starting over
+    // after each split, took the square of the lines of a message of
+    // ```` ``` a ```` lines: seconds for a long one.
+    let mut closes = vec![[0usize; 2]; lines.len() + 1];
+    for (index, line) in lines.iter().enumerate().rev() {
+        closes[index] = closes[index + 1];
+        if let Some((mark, len, after)) = crate::fence::fence_of(line, Some(3))
+            && after.trim().is_empty()
+        {
+            let longest = &mut closes[index][slot(mark)];
+            *longest = (*longest).max(len);
         }
     }
-    open.and_then(|(_, _, candidate)| candidate)
+    let mut out = String::with_capacity(text.len() + 8);
+    // The open fence's character and length, and whether it closes later.
+    let mut open: Option<(char, usize, bool)> = None;
+    // What followed a fence that was split off its line.
+    let mut carried: Option<&str> = None;
+    let mut index = 0;
+    while let Some(line) = carried.take().or_else(|| lines.get(index).copied()) {
+        match (open, crate::fence::fence_of(line, Some(3))) {
+            // A backtick fence's info string cannot hold a backtick.
+            (None, Some((mark, len, after))) if !(mark == '`' && after.contains('`')) => {
+                open = Some((mark, len, closes[index + 1][slot(mark)] >= len));
+            }
+            (Some((mark, len, closes_later)), Some((found, found_len, after)))
+                if found == mark && found_len >= len =>
+            {
+                if after.trim().is_empty() {
+                    open = None;
+                } else if !closes_later {
+                    // The first line that starts like its closing fence
+                    // ends the block; what follows is a line of its own.
+                    let indent = line.len() - line.trim_start_matches(' ').len();
+                    let fence_end = indent + found_len;
+                    out.push_str(&line[..fence_end]);
+                    out.push('\n');
+                    carried = Some(line[fence_end..].trim_start_matches([' ', '\t']));
+                    open = None;
+                    continue;
+                }
+            }
+            _ => {}
+        }
+        out.push_str(line);
+        index += 1;
+    }
+    out
 }
 
 /// An image's size as a message gives it with Mattermost's
@@ -390,7 +400,10 @@ fn sized_images_in_line(
     let mut rest = line;
     while let Some(start) = rest.find("![") {
         let at = offset + line.len() - rest.len() + start;
-        if let Some(code) = code.iter().find(|code| code.contains(&at)) {
+        // The code ranges are in order and apart, so the one around an
+        // offset is found by halving.
+        let around = code.get(code.partition_point(|code| code.end <= at));
+        if let Some(code) = around.filter(|code| code.contains(&at)) {
             let end = (start + code.end - at).min(rest.len());
             out.push_str(&rest[..end]);
             rest = &rest[end..];
@@ -573,6 +586,17 @@ mod tests {
     }
 
     #[test]
+    fn many_pairs_in_one_paragraph_each_read_bold() {
+        for (text, fixed) in [
+            ("** a ** b ** c **\n** d", "**a** b **c**\n** d"),
+            ("x ** a **\n** b ** y **c", "x **a**\n**b** y **c"),
+            ("__ a __ ** b ** __ c", "__a__ **b** __ c"),
+        ] {
+            assert_eq!(mattermost_strong(text), fixed, "{text:?}");
+        }
+    }
+
+    #[test]
     fn bold_that_commonmark_reads_or_mattermost_skips_stays() {
         for text in [
             "**bold** and __bold__",
@@ -617,6 +641,33 @@ mod tests {
             close_fences_with_trailing_text("~~~\na\n~~~ done"),
             "~~~\na\n~~~\ndone"
         );
+    }
+
+    /// Each block that never closes ends at its own first such line, and
+    /// the text split off a line can open the next block.
+    #[test]
+    fn every_unclosed_block_is_closed_in_one_reading() {
+        for (text, closed) in [
+            (
+                "```\n``` a\n``` b\n``` c\n``` d",
+                "```\n```\na\n``` b\n```\nc\n``` d",
+            ),
+            (
+                "```\n``` a\n```\n``` b\n``` c",
+                "```\n``` a\n```\n``` b\n```\nc",
+            ),
+            (
+                "````\n``` a\n```` b\n``` c\n",
+                "````\n``` a\n````\nb\n``` c\n",
+            ),
+            ("```\n``` ~~~ a\n~~~ b\nc", "```\n```\n~~~ a\n~~~\nb\nc"),
+            ("```\n  ```  \t a\r\n``` b", "```\n  ```\na\r\n``` b"),
+            ("```\n``` ``` a\n``` b", "```\n```\n``` a\n```\nb"),
+        ] {
+            assert_eq!(close_fences_with_trailing_text(text), closed, "{text:?}");
+        }
+        let closes_later = "~~~\n~~~ a\n```\n``` b\n~~~~ c\n~~~";
+        assert_eq!(close_fences_with_trailing_text(closes_later), closes_later);
     }
 
     #[test]

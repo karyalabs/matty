@@ -273,7 +273,11 @@ async fn a_preference_made_without_a_network_goes_later() {
         .await;
     let client = matty_api::Client::new(server.uri()).unwrap();
     sync.send(Command::Connect { client });
-    until(async || !saved_preferences(&server).await.is_empty()).await;
+    // Windows takes two seconds to say that nothing answers at an address.
+    // When that comes after the new connection, the preference goes 15
+    // seconds later, and `until` gives up after ten.
+    let saved = async || !saved_preferences(&server).await.is_empty();
+    assert!(until(saved).await || until(saved).await, "it never goes");
     assert_eq!(saved_preferences(&server).await[0]["value"], "kept");
 }
 

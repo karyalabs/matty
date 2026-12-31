@@ -125,6 +125,55 @@ async fn since_adds_new_posts_and_marks_deletes() {
     server.verify().await;
 }
 
+/// A fork, or a proxy that writes the JSON again, sends nulls and floats
+/// where Mattermost sends none: what was missed is merged all the same.
+#[tokio::test(flavor = "multi_thread")]
+async fn nulls_and_floats_in_what_was_missed_are_merged() {
+    let server = server(4000).await;
+    let mut nulls = post_json("p3", 4000, 0);
+    nulls["props"] = Value::Null;
+    nulls["metadata"] = Value::Null;
+    nulls["root_id"] = Value::Null;
+    nulls["edit_at"] = json!(0.0);
+    on(&server, "GET", "channels/c1/posts?since=2000")
+        .once(ok(list(&[nulls, post_json("p2", 2000, 4500)])))
+        .await;
+    let dir = tempfile::tempdir().unwrap();
+    let store = resync(&server, &cache(dir.path())).await;
+    assert_eq!(window(&store), ["p1", "p3"]);
+    assert_eq!(
+        posts::post(store.conn(), "p2").unwrap().unwrap().delete_at,
+        4500
+    );
+    server.verify().await;
+}
+
+/// One post of what was missed does not decode. It may be a delete: merged
+/// without it, the deleted post would stay, and the cursor would pass it.
+/// The latest page replaces the cache instead, and the rest is not lost.
+#[tokio::test(flavor = "multi_thread")]
+async fn one_odd_post_in_what_was_missed_reloads_the_channel() {
+    let server = server(4000).await;
+    let mut odd = post_json("p2", 2000, 4500);
+    odd["update_at"] = json!("lately");
+    on(&server, "GET", "channels/c1/posts?since=2000")
+        .once(ok(list(&[post_json("p3", 4000, 0), odd])))
+        .await;
+    on(&server, "GET", "channels/c1/posts?per_page=60")
+        .once(ok(list(&[post_json("p3", 4000, 0)])))
+        .await;
+    let dir = tempfile::tempdir().unwrap();
+    let store = resync(&server, &cache(dir.path())).await;
+    assert_eq!(window(&store), ["p3"], "the deleted post is not shown");
+    let cursor = posts::cursor(store.conn(), &posts::channel_since_key("c1")).unwrap();
+    assert_eq!(
+        cursor.as_deref(),
+        Some("4000"),
+        "and is not asked for again"
+    );
+    server.verify().await;
+}
+
 /// The channel left open last time loads its latest page before the
 /// catch-up. A post deleted while Matty was closed that is older than the
 /// page is only in the catch-up's answer, so the page must not move where
@@ -322,4 +371,199 @@ async fn a_failed_send_survives_a_channel_reset() {
     let queued = outbox::get(store.conn(), "me:9").unwrap().unwrap();
     assert!(queued.last_error.is_some());
     server.verify().await;
+}
+
+/// 1000 posts since the cursor is the server's limit: there may be more, so
+/// the latest page is loaded instead.
+#[tokio::test(flavor = "multi_thread")]
+async fn a_full_since_answer_reloads_the_channel() {
+    full_since(false).await;
+}
+
+/// The same answer is as full with one post in it that does not decode.
+#[tokio::test(flavor = "multi_thread")]
+async fn a_full_since_answer_with_one_odd_post_still_reloads_the_channel() {
+    full_since(true).await;
+}
+
+async fn full_since(odd: bool) {
+    let server = server(4000).await;
+    let mut full: Vec<Value> = (0..1000)
+        .map(|i| post_json(&format!("s{i}"), 3000 + i, 0))
+        .collect();
+    if odd {
+        full[500]["create_at"] = json!("lately");
+    }
+    on(&server, "GET", "channels/c1/posts?since=2000")
+        .once(ok(list(&full)))
+        .await;
+    on(&server, "GET", "channels/c1/posts?per_page=60")
+        .once(ok(list(&[post_json("p9", 4000, 0)])))
+        .await;
+    let dir = tempfile::tempdir().unwrap();
+    let store = resync(&server, &cache(dir.path())).await;
+    assert_eq!(window(&store), ["p9"]);
+    server.verify().await;
+}
+
+/// A membership or a team that does not decode is left out of the list the
+/// server sent, and is not gone for that: what the cache holds for it stays.
+#[tokio::test(flavor = "multi_thread")]
+async fn one_odd_membership_or_team_is_not_taken_as_left() {
+    odd_membership_and_team(
+        json!({"channel_id": "c1", "user_id": ME, "msg_count": "three", "msg_count_root": 3}),
+        json!({"id": "t1", "name": "one", "display_name": "One", "type": "O",
+               "delete_at": "never"}),
+    )
+    .await;
+}
+
+/// Nor one that does not say which it is, as `null` or not at all.
+#[tokio::test(flavor = "multi_thread")]
+async fn a_membership_or_team_without_its_id_is_not_taken_as_left() {
+    odd_membership_and_team(
+        json!({"channel_id": null, "user_id": ME, "msg_count": 3, "msg_count_root": 3}),
+        json!({"name": "one", "display_name": "One", "type": "O"}),
+    )
+    .await;
+}
+
+async fn odd_membership_and_team(odd_member: Value, odd_team: Value) {
+    let server = server(2000).await;
+    let dir = tempfile::tempdir().unwrap();
+    let path = cache(dir.path());
+    let store = resync(&server, &path).await;
+    let count = |store: &Store, sql: &str| -> i64 {
+        store.conn().query_row(sql, [], |row| row.get(0)).unwrap()
+    };
+    let member = "SELECT count(*) FROM channel_members WHERE channel_id = 'c1'";
+    let team = "SELECT count(*) FROM teams WHERE id = 't1'";
+    assert_eq!((count(&store, member), count(&store, team)), (1, 1));
+    drop(store);
+
+    let server = common::server().await;
+    let members = format!("users/{ME}/teams/t1/channels/members");
+    on(&server, "GET", "users/me/teams/t1/channels")
+        .instead(json!([
+            {"id": "c1", "team_id": "t1", "type": "O", "name": "c1", "display_name": "C1",
+             "last_post_at": 2000, "total_msg_count": 3, "total_msg_count_root": 3},
+            {"id": "c2", "team_id": "t1", "type": "O", "name": "c2", "display_name": "C2"}]))
+        .await;
+    on(&server, "GET", members)
+        .instead(json!([
+            odd_member,
+            {"channel_id": "c2", "user_id": ME}]))
+        .await;
+    let store = resync(&server, &path).await;
+    let members_left = count(&store, member);
+    drop(store);
+
+    // And where team t1 has text for a time, beside another team.
+    on(&server, "GET", "users/me/teams")
+        .instead(json!([
+            odd_team,
+            {"id": "t2", "name": "two", "display_name": "Two", "type": "O"}]))
+        .await;
+    let (sync, changes) = spawned_over(Store::open(&path).unwrap(), &server);
+    let _ = tokio::time::timeout(Duration::from_secs(5), async {
+        wait_for!(changes, ChangeSet::Connection(Connection::Loaded));
+    })
+    .await;
+    tokio::time::sleep(Duration::from_millis(500)).await;
+    drop(sync);
+    tokio::time::sleep(Duration::from_millis(200)).await;
+    let store = Store::open(&path).unwrap();
+    let teams_left = count(&store, team);
+    let channels_left = count(&store, "SELECT count(*) FROM channels WHERE team_id = 't1'");
+    assert_eq!(count(&store, "SELECT count(*) FROM teams WHERE id = ''"), 0);
+    assert_eq!(
+        (members_left, teams_left, channels_left > 0),
+        (1, 1, true),
+        "(c1 membership, team t1, t1's channels) still cached"
+    );
+}
+
+/// A category or a preference that does not decode is not one the user
+/// removed: the cached ones stay, and the readable ones are still stored.
+#[tokio::test(flavor = "multi_thread")]
+async fn one_odd_category_or_preference_does_not_remove_the_cached_ones() {
+    odd_category_and_preference(
+        ("display_name", json!(["not", "a", "name"])),
+        ("value", json!({"not": "text"})),
+    )
+    .await;
+}
+
+/// Nor does one that does not say which it is.
+#[tokio::test(flavor = "multi_thread")]
+async fn a_category_or_preference_without_its_name_does_not_remove_the_cached_ones() {
+    odd_category_and_preference(("id", Value::Null), ("name", Value::Null)).await;
+}
+
+async fn odd_category_and_preference(in_category: (&str, Value), in_preference: (&str, Value)) {
+    let server = server(2000).await;
+    let dir = tempfile::tempdir().unwrap();
+    let path = cache(dir.path());
+    let kept = |name: &str| json!({"user_id": ME, "category": "kept", "name": name, "value": "1"});
+    on(&server, "GET", "users/me/preferences")
+        .instead(json!([kept("a"), kept("b")]))
+        .await;
+    let categories = "users/me/teams/t1/channels/categories";
+    let category = |id: &str| {
+        json!({"id": id, "team_id": "t1", "type": "custom", "display_name": id,
+        "channel_ids": ["c1"]})
+    };
+    on(&server, "GET", categories)
+        .instead(json!({"categories": [category("one"), category("two")], "order": ["one", "two"]}))
+        .await;
+    let store = resync(&server, &path).await;
+    let count = |store: &Store, sql: &str| -> i64 {
+        store.conn().query_row(sql, [], |row| row.get(0)).unwrap()
+    };
+    let preferences = "SELECT count(*) FROM preferences WHERE category = 'kept'";
+    assert_eq!(count(&store, preferences), 2);
+    assert_eq!(
+        sidebar::category_order(store.conn(), "t1").unwrap(),
+        ["one", "two"]
+    );
+    drop(store);
+
+    // Answers given `instead` do not replace each other: another server.
+    let server = self::server(2000).await;
+    let mut odd = kept("b");
+    odd[in_preference.0] = in_preference.1;
+    on(&server, "GET", "users/me/preferences")
+        .instead(json!([kept("a"), odd, kept("c")]))
+        .await;
+    let mut odd = category("two");
+    odd[in_category.0] = in_category.1;
+    on(&server, "GET", categories)
+        .instead(json!({"categories": [category("one"), odd], "order": ["one", "two"]}))
+        .await;
+    let store = resync(&server, &path).await;
+    assert_eq!(
+        count(&store, preferences),
+        3,
+        "a, the cached b, and the new c"
+    );
+    assert_eq!(
+        sidebar::category_order(store.conn(), "t1").unwrap(),
+        ["one", "two"]
+    );
+    drop(store);
+
+    // Whole again, and without them: now they are gone.
+    let server = self::server(2000).await;
+    on(&server, "GET", "users/me/preferences")
+        .instead(json!([kept("a")]))
+        .await;
+    on(&server, "GET", categories)
+        .instead(json!({"categories": [category("one")], "order": ["one"]}))
+        .await;
+    let store = resync(&server, &path).await;
+    assert_eq!(count(&store, preferences), 1);
+    assert_eq!(
+        sidebar::category_order(store.conn(), "t1").unwrap(),
+        ["one"]
+    );
 }

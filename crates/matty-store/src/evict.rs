@@ -22,6 +22,8 @@ pub const KEEP_POSTS_PER_CHANNEL: usize = 200;
 pub struct Evicted {
     /// Media entries dropped.
     pub media: usize,
+    /// Media files that would not delete; a later pass tries them again.
+    pub stuck: usize,
     /// Posts dropped.
     pub posts: usize,
     /// Cache size after, in bytes.
@@ -78,18 +80,31 @@ pub fn evict_to(
     }
 
     let mut used = usage(conn, media)?;
-    let mut to_remove = Vec::new();
-    if used > cap_bytes {
-        for (key, size) in media.least_recent(conn)? {
-            if used <= cap_bytes {
-                break;
-            }
+    let entries = media.least_recent(conn)?;
+    let mut rest = entries.iter();
+    // A file that will not delete frees nothing: others go in its place, or
+    // one such file would keep the cache over its limit for good.
+    while used > cap_bytes && !rest.as_slice().is_empty() {
+        let mut to_remove = Vec::new();
+        while used > cap_bytes
+            && let Some((key, size)) = rest.next()
+        {
             used -= size;
-            to_remove.push(key);
+            to_remove.push(key.clone());
+        }
+        evicted.media += to_remove.len();
+        match media.remove_batch(conn, &to_remove) {
+            Ok(()) => {}
+            Err(crate::StoreError::Io(_)) => {
+                let left = media.least_recent(conn)?.len();
+                // Another Matty may have added some since.
+                evicted.stuck = left.saturating_sub(rest.len());
+                evicted.media = entries.len().saturating_sub(left);
+                used = usage(conn, media)?;
+            }
+            Err(error) => return Err(error),
         }
     }
-    evicted.media = to_remove.len();
-    media.remove_batch(conn, &to_remove)?;
 
     // Only where media is in the database: with files, posts over the cap
     // after their trim above have no more to give.

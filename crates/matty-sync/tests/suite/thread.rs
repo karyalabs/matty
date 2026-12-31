@@ -289,16 +289,13 @@ async fn a_thread_about_to_open_comes_ahead() {
     let prepare = || Command::PrepareThread {
         root_id: "root1".into(),
     };
-    sync.send(prepare());
-    let refused = async || {
-        common::requested(&server)
-            .await
-            .iter()
-            .any(|path| path.ends_with("/thread"))
+    // Nothing tells when the engine has taken in the refusal, and until then
+    // it does not ask again: go on until it does.
+    let asked_again = async || {
+        sync.send(prepare());
+        common::times_asked(&server, "/thread").await > 1
     };
-    assert!(common::until(refused).await);
-    tokio::time::sleep(std::time::Duration::from_millis(100)).await;
-    sync.send(prepare());
+    assert!(common::until(asked_again).await);
     let posts = wait_for!(changes, ChangeSet::ThreadReady { posts, older: true, .. } => posts);
     assert_eq!(posts.len(), 2);
     sync.send(Command::OpenThread {

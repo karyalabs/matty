@@ -76,10 +76,13 @@ fn splice(text: &str, edits: Vec<(Range<usize>, String)>) -> String {
     out
 }
 
+/// Whether one of `spans`, which are in order and apart, shares a byte
+/// with `range`. Found by halving: a message of a thousand links and a
+/// thousand mentions asks a thousand times.
 fn overlaps(spans: &[Range<usize>], range: &Range<usize>) -> bool {
     spans
-        .iter()
-        .any(|span| range.start < span.end && span.start < range.end)
+        .get(spans.partition_point(|span| span.end <= range.start))
+        .is_some_and(|span| span.start < range.end)
 }
 
 /// `text` with a backslash before each of the `special` characters.
@@ -185,9 +188,14 @@ fn collect_entity_and_glyph_spans(
         }
     }
     if !run_text.is_ascii() {
+        // Both are in order and apart, so the one around an offset is
+        // found by halving.
         let taken = |at: usize| {
-            spans.iter().any(|(span, _)| span.contains(&at))
-                || urls.iter().any(|url| url.contains(&at))
+            let entity = spans.partition_point(|(span, _)| span.end <= at);
+            spans
+                .get(entity)
+                .is_some_and(|(span, _)| span.contains(&at))
+                || overlaps(urls, &(at..at + 1))
         };
         let mut glyphs = Vec::new();
         let mut from = 0;
@@ -452,17 +460,21 @@ pub fn resolve_channel_links(
             break;
         };
         let name = &source[name_start..name_start + name_len];
-        let Some(open) = source[copied..close].rfind("[~").map(|at| copied + at) else {
-            continue;
-        };
-        let label = &source[open + 2..close];
-        if label.is_empty()
-            || !label
-                .chars()
-                .all(|c| c.is_ascii_alphanumeric() || matches!(c, '-' | '_' | '\\'))
-        {
+        // The label is what a name is written with, back to its `[~`. Read
+        // from its end, so text with no label is not searched again for
+        // every link after it.
+        let before = &source[copied..close];
+        let label_len = before
+            .bytes()
+            .rev()
+            .take_while(|b| b.is_ascii_alphanumeric() || matches!(b, b'-' | b'_' | b'\\'))
+            .count();
+        let label_start = before.len() - label_len;
+        if label_len == 0 || !before[..label_start].ends_with("[~") {
             continue;
         }
+        let open = copied + label_start - 2;
+        let label = &source[open + 2..close];
         out.push_str(&source[copied..open]);
         match display_name(name) {
             Some(shown) => {
@@ -732,6 +744,47 @@ mod key_tests {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn only_a_channel_link_labeled_with_its_name_is_resolved() {
+        let name = |name: &str| (name == "town-square").then(|| "Town Square".to_owned());
+        assert_eq!(
+            resolve_channel_links(
+                "](matty://channel/a) [~town-square](matty://channel/town-square) \
+                 [x](matty://channel/b) [~12](matty://channel/12)",
+                &name
+            ),
+            "](matty://channel/a) [~Town Square](matty://channel/town-square) \
+             [x](matty://channel/b) \\~12"
+        );
+        assert_eq!(
+            resolve_channel_links(
+                "[~ [~a_b\\_c](matty://channel/zz) [~](matty://channel/q) ~[~a](matty://channel/a",
+                &name
+            ),
+            "[~ \\~a_b\\_c [~](matty://channel/q) ~[~a](matty://channel/a"
+        );
+    }
+
+    /// Glyphs, entities, issue keys and addresses in one run of text each
+    /// keep out of the others.
+    #[test]
+    fn entities_glyphs_and_keys_keep_out_of_addresses() {
+        let glyph_name = |glyph: &str| (glyph == "👍").then(|| "+1".to_owned());
+        assert_eq!(
+            rewrite_source(
+                "👍@ana 👍 http://a.b/👍 :tada: ana@b.co ~a PROJ-1 http://x.y/PROJ-2 @ben👍",
+                true,
+                &|name| name == "tada",
+                &|_| None,
+                &glyph_name,
+                &[("PROJ-", "https://t/{id}")]
+            ),
+            "![👍](emoji:+1)[@ana](matty://user/ana) ![👍](emoji:+1) http://a.b/👍 \
+             ![:tada:](emoji:tada) ana@b.co [~a](matty://channel/a) [PROJ-1](https://t/1) \
+             http://x.y/PROJ-2 [@ben](matty://user/ben)![👍](emoji:+1)"
+        );
+    }
 
     #[test]
     fn code_blocks_come_without_their_fences() {

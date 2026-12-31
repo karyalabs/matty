@@ -15,6 +15,7 @@ mod client;
 mod endpoints;
 pub(crate) mod error;
 pub mod giphy;
+pub mod lenient;
 pub mod models;
 #[cfg(not(target_family = "wasm"))]
 mod public;
