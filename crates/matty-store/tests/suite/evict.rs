@@ -279,6 +279,33 @@ fn pictures_go_when_no_post_may() {
     assert!(evicted.media >= 15, "{evicted:?}");
 }
 
+/// Pictures kept in the database cannot be told from posts by size, so
+/// there they still go first, and posts only when that is not enough.
+#[test]
+fn media_in_the_database_still_goes_before_posts() {
+    let store = Store::open_in_memory().unwrap();
+    let conn = store.conn();
+    let cache = MediaCache::in_database();
+    let batch: Vec<Post> = (0..1500)
+        .map(|i| post(format!("p{i:04}"), "c", i))
+        .collect();
+    posts::insert_posts(conn, &batch).unwrap();
+    // Small pictures take far more room in pages than their bytes add up to.
+    for i in 0..2000 {
+        let key = media::emoji_key(&format!("e{i:04}"), 0);
+        cache
+            .put(conn, &key, &vec![7u8; 2100], "image/png")
+            .unwrap();
+    }
+    let evicted = evict::evict_to(conn, &cache, 6 * MB, &[], KEEP_POSTS_PER_CHANNEL).unwrap();
+    assert_eq!(evicted.posts, 0, "{evicted:?}");
+    assert!(evicted.media > 0);
+    assert!(evicted.bytes_after <= 6 * MB, "{evicted:?}");
+
+    let evicted = evict::evict_to(conn, &cache, 0, &[], KEEP_POSTS_PER_CHANNEL).unwrap();
+    assert_eq!(evicted.posts, 1300, "{evicted:?}");
+}
+
 /// Queued sends are what the user wrote and the server does not have yet
 /// (#194): eviction down to nothing keeps every row as it was, in order,
 /// with its optimistic post, uploaded file ids, offline files and failure.

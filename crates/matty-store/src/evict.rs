@@ -41,15 +41,6 @@ fn database_bytes(conn: &Connection) -> Result<i64> {
     Ok((pages - free) * size)
 }
 
-/// The database without the media it holds itself, as it does where
-/// there is no folder for files.
-fn posts_bytes(conn: &Connection, media: &MediaCache) -> Result<i64> {
-    let inside = media
-        .dir()
-        .map_or_else(|| media.total_size(conn), |_| Ok(0))?;
-    Ok(database_bytes(conn)? - inside)
-}
-
 /// Drops cached data until the cache uses at most `cap_bytes`, or nothing
 /// more may go. Run it on the sync thread after large writes and on a timer.
 ///
@@ -57,8 +48,12 @@ fn posts_bytes(conn: &Connection, media: &MediaCache) -> Result<i64> {
 /// half: each channel but those in `keep`, such as the open one, may be
 /// trimmed to its newest `posts_per_channel`. Then media goes, least
 /// recently used first. Were media to go first, a cache whose posts alone
-/// reach the cap would drop every picture at every pass. Trimming runs in
-/// one transaction; the caller must not hold one.
+/// reach the cap would drop every picture at every pass.
+///
+/// Where media is kept in the database itself, as in the browser, its
+/// pages cannot be told from those of posts. There media goes first and
+/// posts after, as it always did. Trimming runs in one transaction; the
+/// caller must not hold one.
 pub fn evict_to(
     conn: &Connection,
     media: &MediaCache,
@@ -76,9 +71,9 @@ pub fn evict_to(
     }
 
     let posts_share = cap_bytes / 2;
-    if posts_bytes(conn, media)? > posts_share {
+    if media.dir().is_some() && database_bytes(conn)? > posts_share {
         evicted.posts = trim_history(conn, keep, posts_per_channel, || {
-            Ok(posts_bytes(conn, media)? <= posts_share)
+            Ok(database_bytes(conn)? <= posts_share)
         })?;
     }
 
@@ -95,6 +90,14 @@ pub fn evict_to(
     }
     evicted.media = to_remove.len();
     media.remove_batch(conn, &to_remove)?;
+
+    // Only where media is in the database: with files, posts over the cap
+    // after their trim above have no more to give.
+    if media.dir().is_none() && usage(conn, media)? > cap_bytes {
+        evicted.posts = trim_history(conn, keep, posts_per_channel, || {
+            Ok(usage(conn, media)? <= cap_bytes)
+        })?;
+    }
     evicted.bytes_after = usage(conn, media)?;
     Ok(evicted)
 }
