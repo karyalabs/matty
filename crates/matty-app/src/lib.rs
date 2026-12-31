@@ -122,6 +122,7 @@ pub mod slash;
 pub mod source_view;
 #[cfg(not(target_family = "wasm"))]
 mod spelling;
+mod spoken;
 pub mod style;
 pub mod surface;
 pub mod switcher;

@@ -66,5 +66,10 @@ drafts-sort-newest = Newest first
 drafts-sort-oldest = Oldest first
 drafts-sort-channel = By channel
 draft-options = Draft options
+# For screen readers: which draft. "reply" is yes for a reply in a thread.
+draft-options-label = Draft options, { $reply ->
+    [yes] reply in { $channel }
+   *[no] { $channel }
+}
 drafts-options = Manage drafts
 drafts-menu = Draft actions

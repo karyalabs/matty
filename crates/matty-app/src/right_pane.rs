@@ -115,6 +115,21 @@ pub struct ThreadModel {
     pub people: Vec<UserProfile>,
 }
 
+/// Where in `now` the replies start that came since `was`, the same thread.
+/// Those that only loaded don't count, and any may have been deleted.
+fn fresh_replies(was: &ThreadModel, now: &ThreadModel) -> usize {
+    if was.replies.is_empty() {
+        // The root alone shows until the replies there are load.
+        let loading = was.reply_count > 0;
+        return if loading { now.replies.len() } else { 0 };
+    }
+    let known = |reply: &Post| was.replies.iter().rev().any(|was| was.id == reply.id);
+    now.replies
+        .iter()
+        .rposition(known)
+        .map_or(now.replies.len(), |last| last + 1)
+}
+
 /// What the user may do with messages in the thread's channel, for their
 /// menus; known while that channel is the open one.
 #[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
@@ -2672,6 +2687,7 @@ impl RightPaneView {
     pub fn set_content(&mut self, content: Option<RightPaneContent>, cx: &mut Context<Self>) {
         self.loading = false;
         self.failed_thread = None;
+        self.news.clear();
         // The link the pointer was on may go with what the pane showed.
         crate::link_status::clear(&self.link_status, cx);
         // Back stays while the thread opened from a listing loads and
@@ -2885,6 +2901,7 @@ impl RightPaneView {
         if **shown == thread && !self.loading_older {
             return;
         }
+        let fresh = fresh_replies(shown, &thread);
         // Replies before the one that was first came from an older page.
         let older = match shown.replies.first() {
             Some(first) => thread.replies.iter().position(|reply| reply.id == first.id),
@@ -2892,7 +2909,9 @@ impl RightPaneView {
         };
         let Some(older) = older.filter(|older| shown.replies.len() + older <= thread.replies.len())
         else {
-            self.set_content(Some(RightPaneContent::Thread(Rc::new(thread))), cx);
+            let thread = Rc::new(thread);
+            self.set_content(Some(RightPaneContent::Thread(thread.clone())), cx);
+            self.tell_new(fresh, &thread, cx);
             return;
         };
         let newer = thread.replies.len() - shown.replies.len() - older;
@@ -2916,6 +2935,7 @@ impl RightPaneView {
                     .map(|(index, _)| THREAD_HEAD + older + index)
                     .collect()
             });
+        self.tell_new(fresh, &thread, cx);
         self.content = Some(RightPaneContent::Thread(Rc::new(thread)));
         if paged {
             self.loading_older = false;
@@ -2952,6 +2972,18 @@ impl RightPaneView {
         }
         self.apply_pending_jump(cx);
         self.notify_posts(cx);
+    }
+
+    /// Reads out the replies of `thread` from `fresh` on that are drawn, in
+    /// the window in front.
+    fn tell_new(&mut self, fresh: usize, thread: &ThreadModel, cx: &mut Context<Self>) {
+        if cx.active_window() != Some(self.window) {
+            return;
+        }
+        let person = self.thread_person().map(|(id, _)| id.clone());
+        let drawn = |reply: &&Post| person.as_ref().is_none_or(|id| *id == reply.author_id);
+        self.news
+            .tell(thread.replies[fresh..].iter().filter(drawn), cx);
     }
 
     /// Recounts find's matches; the tint moves to the shown one, and a
@@ -4035,7 +4067,7 @@ impl RightPaneView {
             })
     }
 
-    fn thread_transcript_body(&self, cx: &mut Context<Self>) -> gpui_kit::AnyElement {
+    fn thread_transcript_body(&mut self, cx: &mut Context<Self>) -> gpui_kit::AnyElement {
         let Some(RightPaneContent::Thread(thread)) = &self.content else {
             return div().into_any_element();
         };
@@ -4095,53 +4127,72 @@ impl RightPaneView {
             )
         };
         let view = cx.entity().downgrade();
-        MessageList::new(
-            "right-pane.thread",
-            &self.list,
-            move |index, _, cx| match index {
-                0 => post_row(0, &model.root, false, cx).into_any_element(),
-                // A closed thread with nothing in it, as after its root
-                // was deleted, has no count or Follow to offer.
-                1 if model.closed.is_some()
-                    && model.replies.is_empty()
-                    && model.reply_count == 0 =>
-                {
-                    div().into_any_element()
-                }
-                1 => Self::replies_divider(&view, &model, cx).into_any_element(),
-                2 => view
-                    .update(cx, |this, cx| {
-                        this.request_older(cx);
-                        this.older_row(cx).into_any_element()
-                    })
-                    .unwrap_or_else(|_| div().into_any_element()),
-                index => match model.replies.get(index - THREAD_HEAD) {
-                    Some(reply) if shows(reply) => {
-                        crate::perf::drew(crate::perf::Drawn::Reply);
-                        let settling = crate::post_row::settling(reply, away, slow_through);
-                        let row = post_row(index, reply, settling, cx);
-                        if model.new_from.as_ref() != Some(&reply.id) {
-                            return row.into_any_element();
-                        }
-                        let label = t!("chan-new-messages");
-                        div()
-                            .child(new_messages_divider("thread-new-messages", label, cx))
-                            .child(row)
-                            .into_any_element()
+        let name = t!("spoken-thread-in", channel = model.channel_name.to_string());
+        let list =
+            MessageList::new(
+                "right-pane.thread",
+                &self.list,
+                move |index, window, cx| match index {
+                    0 => {
+                        let row = post_row(0, &model.root, false, cx).into_any_element();
+                        crate::spoken::row(&model.root, selection == Some(0), row, window, cx)
                     }
-                    _ => div().into_any_element(),
+                    // A closed thread with nothing in it, as after its root
+                    // was deleted, has no count or Follow to offer.
+                    1 if model.closed.is_some()
+                        && model.replies.is_empty()
+                        && model.reply_count == 0 =>
+                    {
+                        div().into_any_element()
+                    }
+                    1 => Self::replies_divider(&view, &model, cx).into_any_element(),
+                    2 => view
+                        .update(cx, |this, cx| {
+                            this.request_older(cx);
+                            this.older_row(cx).into_any_element()
+                        })
+                        .unwrap_or_else(|_| div().into_any_element()),
+                    index => match model.replies.get(index - THREAD_HEAD) {
+                        Some(reply) if shows(reply) => {
+                            crate::perf::drew(crate::perf::Drawn::Reply);
+                            let settling = crate::post_row::settling(reply, away, slow_through);
+                            let row = post_row(index, reply, settling, cx).into_any_element();
+                            let picked = selection == Some(index);
+                            let row = crate::spoken::row(reply, picked, row, window, cx);
+                            if model.new_from.as_ref() != Some(&reply.id) {
+                                return row;
+                            }
+                            let label = t!("chan-new-messages");
+                            div()
+                                .child(new_messages_divider("thread-new-messages", label, cx))
+                                .child(row)
+                                .into_any_element()
+                        }
+                        _ => div().into_any_element(),
+                    },
                 },
-            },
+            )
+            .size_full()
+            .pt(theme.space(2.))
+            .selectable(move |index, _| {
+                let reply = index
+                    .checked_sub(THREAD_HEAD)
+                    .and_then(|at| selectable_model.replies.get(at));
+                index == 0 || reply.is_some_and(&selectable)
+            })
+            .map(|list| self.selecting(list, cx));
+        let thread = std::rc::Rc::clone(thread);
+        let reply = |id: &SharedString| thread.replies.iter().rev().find(|post| post.id == *id);
+        let mut news = std::mem::take(&mut self.news);
+        news.keep_if_shown(|id| reply(id).filter(|post| self.shows_reply(post)), cx);
+        self.news = news;
+        crate::spoken::messages(
+            "right-pane.messages",
+            name,
+            &self.list_focus,
+            &self.news,
+            list,
         )
-        .size_full()
-        .pt(theme.space(2.))
-        .selectable(move |index, _| {
-            let reply = index
-                .checked_sub(THREAD_HEAD)
-                .and_then(|at| selectable_model.replies.get(at));
-            index == 0 || reply.is_some_and(&selectable)
-        })
-        .map(|list| self.selecting(list, cx))
         .into_any_element()
     }
 
@@ -4789,6 +4840,7 @@ impl RightPaneView {
                 id!("right-pane.search.files.{}.jump", file.id),
                 t!("pane-jump"),
             )
+            .aria_label(t!("pane-jump-to-file", name = file.name.to_string()))
             .on_click(sends(
                 RightPaneEvent::Jump {
                     channel: found.channel_id.clone(),
@@ -5316,6 +5368,10 @@ impl RightPaneView {
             post: item.post.id.clone(),
         };
         let jump = link_xs(id!("{id}.{}.jump", item.post.id), t!("pane-jump"))
+            .aria_label(t!(
+                "pane-jump-to-message",
+                author = item.post.author.to_string()
+            ))
             .on_click(sends(jump.clone(), cx));
         let actions = Self::listed_actions(id, &item.post, note.is_some(), cx);
         listed_item(&theme)
@@ -5404,7 +5460,7 @@ impl RightPaneView {
                     actions.push(edit.into_any_element());
                 }
                 if saved_done::editable(cx) {
-                    actions.push(Self::saved_mark(id, &post.id, cx).into_any_element());
+                    actions.push(Self::saved_mark(id, post, cx).into_any_element());
                 }
             }
             "right-pane.mentions" => {
@@ -5691,7 +5747,8 @@ impl RightPaneView {
     }
 
     /// Done, or Undo on the Done tab, beside a saved message's Jump.
-    fn saved_mark(id: &str, post_id: &SharedString, cx: &App) -> Button {
+    fn saved_mark(id: &str, post: &Post, cx: &App) -> Button {
+        let (post_id, author) = (&post.id, post.author.to_string());
         let done = crate::saved_done::done(post_id, cx);
         let post = post_id.to_string();
         link_xs(
@@ -5702,6 +5759,9 @@ impl RightPaneView {
                 t!("pane-saved-mark-done")
             },
         )
+        .when(!done, |button| {
+            button.aria_label(t!("pane-saved-mark-done-label", author = author))
+        })
         .on_click(move |_, _, cx| crate::saved_done::set(std::slice::from_ref(&post), !done, cx))
     }
 
@@ -8624,6 +8684,125 @@ mod tests {
         draw(cx);
     }
 
+    /// A screen reader reads the reply that is picked, and one that lands
+    /// in the open thread, unless the channel read it out already (#171).
+    #[gpui_kit::test]
+    fn a_thread_is_read_as_a_channel_is(cx: &mut TestAppContext) {
+        let (view, cx) = open(cx);
+        cx.update(|window, _| window.activate_window());
+        cx.simulate_accessibility_activation();
+        cx.run_until_parked();
+        let news =
+            |cx: &mut VisualTestContext| view.read_with(cx, |view, _| view.news.text().to_owned());
+        show(&view, thread(5..8, false, false), cx);
+        assert_eq!(news(cx), "", "the thread just opened");
+        show(&view, thread(5..9, false, false), cx);
+        assert!(news(cx).ends_with("Reply r8"), "{}", news(cx));
+
+        let told = news(cx);
+        let next = post("r9");
+        let mut channel = crate::spoken::News::default();
+        cx.update(|_, cx| channel.tell(std::iter::once(&next), cx));
+        assert!(channel.text().ends_with("Reply r9"));
+        show(&view, thread(5..10, false, false), cx);
+        assert_eq!(news(cx), told, "the channel said it");
+
+        view.update_in(cx, |view, window, cx| view.select_newest(window, cx));
+        draw(cx);
+        let tree = cx.update(|window, _| window.debug_a11y_tree_json().unwrap());
+        let tree: serde_json::Value = serde_json::from_str(&tree).unwrap();
+        let picked = tree["active_descendant_focus"].as_str().unwrap();
+        let name = tree["nodes"][picked]["aria"]["label"].as_str().unwrap();
+        assert!(name.contains("Reply r9"), "{name}");
+    }
+
+    /// A thread narrowed to one person draws nothing for the others.
+    #[gpui_kit::test]
+    fn a_narrowed_thread_reads_out_only_the_replies_it_shows(cx: &mut TestAppContext) {
+        let (view, cx) = open(cx);
+        cx.update(|window, _| window.activate_window());
+        cx.simulate_accessibility_activation();
+        cx.run_until_parked();
+        let by = |id: &str, who: &str| Post {
+            author_id: who.to_string().into(),
+            author: who.to_string().into(),
+            ..post(id)
+        };
+        let mut model = thread(0..0, false, false);
+        model.replies = vec![by("a1", "ada"), by("a2", "ada")];
+        show(&view, model.clone(), cx);
+        view.update(cx, |pane, cx| {
+            pane.set_thread_only(Some(("ada".into(), "ada".into())), cx)
+        });
+        draw(cx);
+        model.replies.push(by("b1", "bob"));
+        show(&view, model, cx);
+        let tree = cx.update(|window, _| window.debug_a11y_tree_json().unwrap());
+        let news = view.read_with(cx, |view, _| view.news.text().to_owned());
+        assert!(
+            !tree.contains("Reply b1") && news.is_empty(),
+            "bob's reply is not drawn in a thread narrowed to ada, but is read out: {news:?}"
+        );
+    }
+
+    /// Nothing keeps the words that an edit took out.
+    #[gpui_kit::test]
+    fn an_edited_reply_is_not_kept_as_it_was(cx: &mut TestAppContext) {
+        let (view, cx) = open(cx);
+        cx.update(|window, _| window.activate_window());
+        cx.simulate_accessibility_activation();
+        cx.run_until_parked();
+        show(&view, thread(5..8, false, false), cx);
+        show(&view, thread(5..9, false, false), cx);
+        let mut edited = thread(5..9, false, false);
+        edited.replies[3].body = "retracted".into();
+        edited.replies[3].edited = true;
+        show(&view, edited, cx);
+        let tree = cx.update(|window, _| window.debug_a11y_tree_json().unwrap());
+        assert!(tree.contains("retracted"), "the row shows the edit");
+        assert!(
+            !tree.contains("Reply r8"),
+            "the old words are still in the tree"
+        );
+    }
+
+    /// What opens a thread is no news, and neither is what lands while the
+    /// user is in another app. A reply that comes as another goes is.
+    #[gpui_kit::test]
+    fn only_what_lands_in_front_of_the_user_is_news(cx: &mut TestAppContext) {
+        let (view, cx) = open(cx);
+        cx.update(|window, _| window.activate_window());
+        cx.run_until_parked();
+        let news =
+            |cx: &mut VisualTestContext| view.read_with(cx, |view, _| view.news.text().to_owned());
+        show(&view, thread(0..0, false, false), cx);
+        show(&view, thread(5..8, false, false), cx);
+        assert_eq!(news(cx), "", "the replies of a thread that opened");
+        cx.deactivate_window();
+        show(&view, thread(5..9, false, false), cx);
+        assert_eq!(news(cx), "", "the user is elsewhere");
+        cx.update(|window, _| window.activate_window());
+        cx.run_until_parked();
+        let mut swapped = thread(5..10, false, false);
+        swapped.replies.remove(1);
+        show(&view, swapped, cx);
+        assert!(news(cx).ends_with("Reply r9"), "{}", news(cx));
+        let mut first_gone = thread(6..11, false, false);
+        first_gone.replies.remove(0);
+        show(&view, first_gone, cx);
+        assert!(news(cx).ends_with("Reply r10"), "{}", news(cx));
+        view.update(cx, |pane, cx| pane.set_content(None, cx));
+        assert_eq!(news(cx), "", "the thread closed");
+
+        let empty = ThreadModel {
+            reply_count: 0,
+            ..thread(0..0, false, false)
+        };
+        show(&view, empty, cx);
+        show(&view, thread(20..21, false, false), cx);
+        assert!(news(cx).ends_with("Reply r20"), "{:?}", news(cx));
+    }
+
     fn focus_composer(view: &Entity<RightPaneView>, cx: &mut VisualTestContext) {
         cx.update(|window, cx| {
             let composer = view.read(cx).composer.clone();
@@ -10006,7 +10185,6 @@ mod tests {
     /// Words typed over a channel's files don't hide a thread's.
     #[gpui_kit::test]
     fn a_threads_files_ignore_the_channels_filter(cx: &mut TestAppContext) {
-        use gpui_kit::test::TestQueryExt as _;
         let (view, _, cx) = pane(cx);
         let mut model = thread(0..1, false, false);
         model.replies[0].files = vec![crate::attachments::PostFile {
@@ -10031,7 +10209,12 @@ mod tests {
         });
         draw(cx);
         draw(cx);
-        let jumps = cx.update(|window, _| window.find_all_by_label("Jump").len());
+        let jumps = cx.update(|window, _| {
+            use gpui_kit::test::TestQueryExt as _;
+            let drawn = window.elements().into_iter();
+            let jump = |label: &str| label.starts_with("Jump to ");
+            drawn.filter(|e| e.label().is_some_and(jump)).count()
+        });
         assert_eq!(jumps, 1, "the thread's file shows");
     }
 
