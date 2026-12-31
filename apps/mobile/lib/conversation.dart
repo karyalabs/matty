@@ -232,6 +232,7 @@ void _close(MattyCore core, ChannelRow channel, String rootId) {
     core.channels.remove(channel.id);
     core.notLoaded.remove(channel.id);
     rust.closeChannel(channelId: channel.id);
+    if (core.watched.contains(channel.id)) rust.watchChannel(channelId: channel.id);
   } else {
     core.threads.remove(rootId);
     core.notLoaded.remove(rootId);
