@@ -4360,6 +4360,7 @@ impl MainWindow {
                 self.expired_behind_card = true;
             }
         }
+        self.fill_draft_files(&update.draft_files, cx);
         if let Some((key, draft)) = update.draft {
             self.draft_arrived(key, draft, window, cx);
         }

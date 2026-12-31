@@ -1,8 +1,11 @@
 //! Whose tray an upload's progress lands in, with several on screen.
 
+use std::sync::Arc;
+
 use gpui_kit::TestAppContext;
+use matty_api::models::FileInfo;
 use matty_api::ws::ConnectionState as Ws;
-use matty_sync::{ChangeSet, Command, Connection};
+use matty_sync::{ChangeSet, Command, Connection, ImageSize};
 
 use super::thread_unread_tests::in_thread;
 use crate::attachments::{AttachmentStatus, UploadSource};
@@ -161,5 +164,50 @@ fn a_file_in_a_reply_open_twice_finishes_in_both(cx: &mut TestAppContext) {
             }
         });
         assert_eq!(sent, [1, 0], "from the pane in front only");
+    });
+}
+
+/// A draft written elsewhere comes with its files' ids only: the tray that
+/// shows it, and the book for the places not on screen, get each file's name,
+/// size and picture as the server says them.
+#[gpui_kit::test]
+fn a_file_of_a_stored_draft_is_named(cx: &mut TestAppContext) {
+    let (view, _engine, cx) = in_thread(cx);
+    let draft = |channel: &str, file: &str| ChangeSet::Draft {
+        channel_id: channel.into(),
+        root_id: String::new(),
+        draft: Some(Arc::new(matty_api::models::Draft {
+            channel_id: channel.into(),
+            message: "The view".into(),
+            file_ids: vec![file.into()],
+            ..Default::default()
+        })),
+        saved_here: false,
+    };
+    view.update_in(cx, |this, window, cx| {
+        this.open_channel("general".into(), window, cx);
+        this.apply(&draft("general", "f1"), window, cx);
+        this.apply(&draft("elsewhere", "f2"), window, cx);
+        let files = ["f1", "f2"].map(|id| FileInfo {
+            id: id.into(),
+            name: format!("{id}.png"),
+            size: 2048,
+            ..FileInfo::default()
+        });
+        this.apply(&ChangeSet::FileInfos(Arc::from(files)), window, cx);
+        for id in ["f1", "f2"] {
+            this.apply(
+                &change::image(id, ImageSize::Thumbnail, b"\x89PNG...."),
+                window,
+                cx,
+            );
+        }
+        let shown = this.channel.read(cx).tray.uploads()[0].clone();
+        let key = DraftKey::channel("elsewhere");
+        let kept = DraftBook::get(cx, &key).unwrap().uploads[0].clone();
+        for (upload, name) in [(shown, "f1.png"), (kept, "f2.png")] {
+            assert_eq!((upload.name.as_ref(), upload.size), (name, 2048));
+            assert!(matches!(upload.source, UploadSource::Image(_)), "{name}");
+        }
     });
 }
