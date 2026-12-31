@@ -354,8 +354,10 @@ impl Interactive {
             return Some(Answer::Done { number });
         }
         let dialog = &open.request.dialog;
+        let hidden = submit_buttons(dialog);
         let known = |name: &str| {
-            name != dialog.submit_buttons && fields(dialog).iter().any(|field| field.name == name)
+            hidden.is_none_or(|menu| menu.name != name)
+                && fields(dialog).iter().any(|field| field.name == name)
         };
         let whole = (!answer.error.is_empty()).then(|| FormProblem {
             name: String::new(),
@@ -438,10 +440,10 @@ fn submit_buttons(dialog: &Dialog) -> Option<&DialogElement> {
 
 /// What a form or a section of it shows.
 fn shown(dialog: &Dialog, elements: &[DialogElement]) -> Vec<FormField> {
-    let hidden = submit_buttons(dialog).map(|element| &element.name);
+    let hidden = submit_buttons(dialog);
     elements
         .iter()
-        .filter(|element| Some(&element.name) != hidden)
+        .filter(|element| !hidden.is_some_and(|menu| std::ptr::eq(menu, *element)))
         // One without a name could not be sent.
         .filter(|element| !element.name.is_empty() || element.kind == "collapsible")
         .map(|element| FormField {
@@ -489,7 +491,11 @@ fn kind(element: &DialogElement) -> FieldKind {
             many: false,
         },
         "checkbox_group" => FieldKind::Checks {
-            list: list(dialogs::default_choices(&start)),
+            list: list({
+                let start = dialogs::default_choices(&start);
+                let values = element.options.iter().map(|option| option.value.clone());
+                values.filter(|value| start.contains(value)).collect()
+            }),
         },
         "checkbox_matrix" => FieldKind::Matrix {
             rows: (element.matrix_config.rows.iter())
@@ -617,4 +623,63 @@ pub fn moment_in(zone: &str, clock: WallTime) -> Option<i64> {
 pub fn moment_from(text: &str) -> Option<i64> {
     let at: Timestamp = text.trim().parse().ok()?;
     Some(at.as_millisecond())
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    fn form(dialog: serde_json::Value) -> Interactive {
+        let mut forms = Interactive::default();
+        let dialog = serde_json::from_value(dialog).unwrap();
+        forms.open(OpenDialogRequest {
+            dialog,
+            ..Default::default()
+        });
+        forms
+    }
+
+    /// The field a problem with `name` is shown at, once the form was sent.
+    fn told(mut forms: Interactive, name: &str) -> String {
+        forms.open.as_mut().unwrap().waits = Some(Waits::Sent);
+        let errors = [(name.to_owned(), "No.".to_owned())].into();
+        let answer = SubmitDialogResponse {
+            errors,
+            ..Default::default()
+        };
+        match forms.answered(1, answer) {
+            Some(Answer::Problems { problems, .. }) => problems[0].name.clone(),
+            _ => panic!("no problems"),
+        }
+    }
+
+    #[test]
+    fn only_a_menu_with_choices_becomes_the_buttons_that_send() {
+        let menu = |options: Value| {
+            form(serde_json::json!({"submit_buttons": "when", "elements": [
+                {"type": "select", "name": "when", "options": options},
+                {"type": "collapsible", "name": "when", "collapsible_config": null}]}))
+        };
+        let forms = menu(serde_json::json!([{"text": "Now", "value": "now"}]));
+        let shown = forms.form(|_| Vec::new()).unwrap();
+        assert_eq!((shown.submit_choices.len(), shown.fields.len()), (1, 1));
+        assert_eq!(told(forms, "when"), "");
+
+        let forms = menu(serde_json::json!([]));
+        let shown = forms.form(|_| Vec::new()).unwrap();
+        assert_eq!((shown.submit_choices.len(), shown.fields.len()), (0, 2));
+        assert_eq!(told(forms, "when"), "when");
+    }
+
+    #[test]
+    fn a_checkbox_that_is_not_there_is_not_sent() {
+        let forms = form(serde_json::json!({"elements": [
+            {"type": "checkbox_group", "name": "places", "default": "gone,web,web",
+             "options": [{"text": "Web", "value": "web"}]}]}));
+        let field = &forms.form(|_| Vec::new()).unwrap().fields[0];
+        let FieldKind::Checks { list } = &field.kind else {
+            panic!("no checkboxes");
+        };
+        assert_eq!(list.start, ["web"]);
+    }
 }

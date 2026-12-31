@@ -141,9 +141,14 @@ void main() {
     expect(server.sent.last['channel_id'], 'design');
     expect(server.sent.last['team_id'], 'team');
 
-    // A choice changes the form.
-    await tester.tap(find.text('Everyone at once'));
+    // A choice changes the form, and leaves what is open in it open.
+    await tap(find.text('Details'));
+    await tap(find.text('Everyone at once'));
     await waitFor(tester, () => shows('I am sure'));
+    await tester.pumpAndSettle();
+    expect(find.text('Goes to').hitTestable(), findsOneWidget);
+    await tap(find.text('Details'));
+    await tester.pumpAndSettle();
     final changed = server.sent.last['submission']! as Map<String, Object?>;
     expect(changed['selected_field'], 'rollout');
     // A closed part of it opens when something is missing there.

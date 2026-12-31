@@ -442,7 +442,10 @@ class _FormScreenState extends State<FormScreen> with ForAccount, FillsIn {
     ask(_form.fields);
     _core.addListener(_follow);
     _refused = _core.formProblems.stream.listen((wrong) {
-      setState(() => _sent = _changing = false);
+      setState(() {
+        _sent = _changing = false;
+        _pressed = null;
+      });
       show(wrong);
     });
   }
@@ -468,12 +471,16 @@ class _FormScreenState extends State<FormScreen> with ForAccount, FillsIn {
     }
     if (form.number == _form.number) return;
     // A step that follows starts at its top. One that only changed stays.
-    if (!_changing && _scroll.hasClients) _scroll.jumpTo(0);
+    if (!_changing) {
+      if (_scroll.hasClients) _scroll.jumpTo(0);
+      _sections.clear();
+    }
     setState(() {
       _form = form;
       ask(form.fields);
       problems = const {};
       _sent = _changing = false;
+      _pressed = null;
     });
   }
 
@@ -548,13 +555,13 @@ class _FormScreenState extends State<FormScreen> with ForAccount, FillsIn {
                       if (index == 0)
                         MainButton(
                           choice.label,
-                          busy: busy && (_pressed ?? choice) == choice,
+                          busy: _sent && _pressed == choice,
                           onPressed: busy ? null : () => _send(choice),
                         )
                       else
                         OutlinedButton(
                           onPressed: busy ? null : () => _send(choice),
-                          child: busy && _pressed == choice
+                          child: _sent && _pressed == choice
                               ? SizedBox.square(
                                   dimension: 20,
                                   child: CircularProgressIndicator.adaptive(
@@ -653,7 +660,7 @@ mixin FillsIn<T extends StatefulWidget> on State<T> {
   List<Answer> answers = const [];
   List<FormField> _asked = const [];
 
-  /// Sections the user opened or closed, by name.
+  /// Sections the user opened or closed, by their name and those around them.
   final _sections = <String, bool>{};
   Map<String, String> problems = const {};
 
@@ -672,7 +679,6 @@ mixin FillsIn<T extends StatefulWidget> on State<T> {
   /// for those that stay.
   void ask(List<FormField> fields, {bool keep = false}) {
     final before = {for (final answer in answers) answer.field.name: answer};
-    if (!keep) _sections.clear();
     _asked = fields;
     answers = [
       for (final field in _inputs(fields))
@@ -711,17 +717,21 @@ mixin FillsIn<T extends StatefulWidget> on State<T> {
   }
 
   /// Opens the sections that have something wrong in them.
-  bool _openTo(Set<String> wrong, List<FormField> fields) {
+  bool _openTo(Set<String> wrong, List<FormField> fields, [String around = '']) {
     var found = false;
-    for (final field in fields) {
+    for (final (index, field) in fields.indexed) {
       if (field.kind case FieldKind_Section(:final fields)) {
-        if (_openTo(wrong, fields)) _sections[field.name] = found = true;
+        final path = _path(around, field, index);
+        if (_openTo(wrong, fields, path)) _sections[path] = found = true;
       } else if (wrong.contains(field.name)) {
         found = true;
       }
     }
     return found;
   }
+
+  static String _path(String around, FormField section, int index) =>
+      '$around/${section.name.isEmpty ? index : section.name}';
 
   Answer _asAsked(Answer answer, FormField field) {
     // That it was missing is no longer wrong.
@@ -734,7 +744,11 @@ mixin FillsIn<T extends StatefulWidget> on State<T> {
   /// Shows what is wrong, and goes to the first of it.
   void show(List<FormProblem> wrong) {
     setState(() {
-      problems = {for (final problem in wrong) problem.name: problem.text};
+      // What is wrong with something that does not show is said for the whole.
+      final shown = {for (final answer in answers) answer.field.name};
+      problems = {
+        for (final problem in wrong) shown.contains(problem.name) ? problem.name : '': problem.text,
+      };
       _openTo(problems.keys.toSet(), _asked);
     });
     if (wrong.isEmpty) return;
@@ -762,7 +776,22 @@ mixin FillsIn<T extends StatefulWidget> on State<T> {
     child: _fields(_asked, autofocus: autofocus),
   );
 
-  Widget _fields(List<FormField> fields, {bool autofocus = false, bool inSection = false}) {
+  Widget _section(
+    FormField field,
+    List<FormField> parts, {
+    required String path,
+    required bool boxed,
+    required bool start,
+  }) => _Section(
+    field.label,
+    note: field.help,
+    boxed: boxed,
+    open: field.label.isEmpty || (_sections[path] ?? start),
+    onTap: (open) => setState(() => _sections[path] = open),
+    child: _fields(parts, around: path),
+  );
+
+  Widget _fields(List<FormField> fields, {bool autofocus = false, String around = ''}) {
     final answers = Map<FormField, Answer>.identity()
       ..addEntries([for (final answer in this.answers) MapEntry(answer.field, answer)]);
     return Column(
@@ -771,13 +800,12 @@ mixin FillsIn<T extends StatefulWidget> on State<T> {
       children: [
         for (final (index, field) in fields.indexed)
           switch (field.kind) {
-            FieldKind_Section(fields: final parts, open: final start) => _Section(
-              field.label,
-              note: field.help,
-              boxed: !inSection,
-              open: field.label.isEmpty || (_sections[field.name] ?? start),
-              onTap: (open) => setState(() => _sections[field.name] = open),
-              child: _fields(parts, inSection: true),
+            FieldKind_Section(fields: final parts, open: final start) => _section(
+              field,
+              parts,
+              path: _path(around, field, index),
+              boxed: around.isEmpty,
+              start: start,
             ),
             FieldKind_Unknown() => Labeled(
               label: field.label,

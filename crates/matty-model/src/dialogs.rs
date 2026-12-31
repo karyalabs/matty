@@ -95,7 +95,11 @@ pub fn matrix_start(element: &DialogElement) -> Vec<Vec<String>> {
         .iter()
         .map(|row| {
             let columns = start(&row.value).map_or_else(Vec::new, |row| default_choices(row.1));
-            columns.into_iter().take(most).collect()
+            let known = columns.into_iter().filter(|value| {
+                let mut columns = element.matrix_config.columns.iter();
+                columns.any(|column| column.value == *value)
+            });
+            known.take(most).collect()
         })
         .collect()
 }
@@ -423,7 +427,7 @@ mod tests {
                 {"type": "text"},
                 {"type": "preview", "name": "plan"},
                 {"type": "checkbox_matrix", "name": "free",
-                 "default": "ada:tue,mon;bea:;cyd:mon",
+                 "default": "ada:gone,tue,mon;bea:;cyd:mon",
                  "matrix_config": {"rows": [{"text": "Ada", "value": "ada"},
                     {"text": "Bea", "value": "bea"}, {"text": "Dan", "value": "dan"}],
                   "columns": [{"text": "Mon", "value": "mon"},
