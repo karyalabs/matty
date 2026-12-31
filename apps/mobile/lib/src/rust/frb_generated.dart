@@ -686,7 +686,7 @@ abstract class RustLibApi extends BaseApi {
     required bool up,
   });
 
-  Future<void> crateApiActionsMoveMessage({
+  bool crateApiActionsMoveMessage({
     required String postId,
     required String channelId,
     required Moves what,
@@ -6248,27 +6248,26 @@ class RustLibApiImpl extends RustLibApiImplPlatform implements RustLibApi {
       );
 
   @override
-  Future<void> crateApiActionsMoveMessage({
+  bool crateApiActionsMoveMessage({
     required String postId,
     required String channelId,
     required Moves what,
   }) {
-    return handler.executeNormal(
-      NormalTask(
-        callFfi: (port_) {
+    return handler.executeSync(
+      SyncTask(
+        callFfi: () {
           final serializer = SseSerializer(generalizedFrbRustBinding);
           sse_encode_String(postId, serializer);
           sse_encode_String(channelId, serializer);
           sse_encode_moves(what, serializer);
-          pdeCallFfi(
+          return pdeCallFfi(
             generalizedFrbRustBinding,
             serializer,
             funcId: 170,
-            port: port_,
-          );
+          )!;
         },
         codec: SseCodec(
-          decodeSuccessData: sse_decode_unit,
+          decodeSuccessData: sse_decode_bool,
           decodeErrorData: null,
         ),
         constMeta: kCrateApiActionsMoveMessageConstMeta,

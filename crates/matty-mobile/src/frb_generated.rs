@@ -5876,16 +5876,15 @@ fn wire__crate__api__sections__move_channel_impl(
     )
 }
 fn wire__crate__api__actions__move_message_impl(
-    port_: flutter_rust_bridge::for_generated::MessagePort,
     ptr_: flutter_rust_bridge::for_generated::PlatformGeneralizedUint8ListPtr,
     rust_vec_len_: i32,
     data_len_: i32,
-) {
-    FLUTTER_RUST_BRIDGE_HANDLER.wrap_normal::<flutter_rust_bridge::for_generated::SseCodec, _, _>(
+) -> flutter_rust_bridge::for_generated::WireSyncRust2DartSse {
+    FLUTTER_RUST_BRIDGE_HANDLER.wrap_sync::<flutter_rust_bridge::for_generated::SseCodec, _>(
         flutter_rust_bridge::for_generated::TaskInfo {
             debug_name: "move_message",
-            port: Some(port_),
-            mode: flutter_rust_bridge::for_generated::FfiCallMode::Normal,
+            port: None,
+            mode: flutter_rust_bridge::for_generated::FfiCallMode::Sync,
         },
         move || {
             let message = unsafe {
@@ -5901,14 +5900,14 @@ fn wire__crate__api__actions__move_message_impl(
             let api_channel_id = <String>::sse_decode(&mut deserializer);
             let api_what = <crate::api::rows::Moves>::sse_decode(&mut deserializer);
             deserializer.end();
-            move |context| {
-                transform_result_sse::<_, ()>((move || {
-                    let output_ok = Ok::<_, ()>({
-                        crate::api::actions::move_message(api_post_id, api_channel_id, api_what);
-                    })?;
-                    std::result::Result::Ok(output_ok)
-                })())
-            }
+            transform_result_sse::<_, ()>((move || {
+                let output_ok = Ok::<_, ()>(crate::api::actions::move_message(
+                    api_post_id,
+                    api_channel_id,
+                    api_what,
+                ))?;
+                std::result::Result::Ok(output_ok)
+            })())
         },
     )
 }
@@ -15294,7 +15293,6 @@ fn pde_ffi_dispatcher_primary_impl(
         166 => wire__crate__api__rows__mfa_default_impl(port, ptr, rust_vec_len, data_len),
         168 => wire__crate__api__actions__move_bookmark_impl(port, ptr, rust_vec_len, data_len),
         169 => wire__crate__api__sections__move_channel_impl(port, ptr, rust_vec_len, data_len),
-        170 => wire__crate__api__actions__move_message_impl(port, ptr, rust_vec_len, data_len),
         171 => wire__crate__api__sections__move_section_impl(port, ptr, rust_vec_len, data_len),
         172 => wire__crate__api__sections__move_to_section_impl(port, ptr, rust_vec_len, data_len),
         173 => wire__crate__api__actions__mute_channel_impl(port, ptr, rust_vec_len, data_len),
@@ -15465,6 +15463,7 @@ fn pde_ffi_dispatcher_sync_impl(
         157 => wire__crate__api__actions__look_at_impl(ptr, rust_vec_len, data_len),
         165 => wire__crate__api__actions__message_person_impl(ptr, rust_vec_len, data_len),
         167 => wire__crate__api__integrations__moment_from_impl(ptr, rust_vec_len, data_len),
+        170 => wire__crate__api__actions__move_message_impl(ptr, rust_vec_len, data_len),
         175 => wire__crate__api__choices__mute_word_impl(ptr, rust_vec_len, data_len),
         176 => wire__crate__api__choices__muted_words_impl(ptr, rust_vec_len, data_len),
         178 => wire__crate__api__choices__name_channel_impl(ptr, rust_vec_len, data_len),

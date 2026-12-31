@@ -293,8 +293,9 @@ bool convertGroup({
   name: name,
 );
 
-/// Takes a message, or its thread, to another channel.
-Future<void> moveMessage({
+/// Takes a message, or its thread, to another channel. False when an earlier
+/// move to somewhere else is still on its way.
+bool moveMessage({
   required String postId,
   required String channelId,
   required Moves what,
