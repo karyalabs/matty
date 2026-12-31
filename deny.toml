@@ -48,6 +48,22 @@ deny = [
         "secret-service",
         "zbus-secret-service-keyring-store",
     ], reason = "zvariant and zbus_names are unmaintained: use zbus 6" },
+    { crate = "zvariant", wrappers = [
+        "accesskit_atspi_common",
+        "atspi-common",
+        "zbus",
+        "zbus-lockstep",
+        "zbus-lockstep-macros",
+        "zbus_macros",
+        "zbus_names",
+        "zbus_xml",
+    ], reason = "unmaintained: use zbus 6" },
+    { crate = "zbus_names", wrappers = [
+        "atspi-common",
+        "zbus",
+        "zbus_macros",
+        "zbus_xml",
+    ], reason = "unmaintained: use zbus 6" },
 ]
 
 [sources]
