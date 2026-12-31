@@ -541,6 +541,40 @@ void main() {
     await stop(tester);
   });
 
+  testWidgets('what cannot be loaded says so', (tester) async {
+    await begin(tester);
+    server
+      ..writeWithNobody()
+      ..teamAdmins.add('ada')
+      ..breaks.add('GET teams/team');
+    await enter(tester);
+    await tester.tap(find.byType(TeamTitle));
+    await tester.pumpAndSettle();
+    await press(tester, find.text('Team settings'));
+    const failed = 'This could not be loaded. Go back and try again.';
+    await waitFor(tester, () => shows(failed));
+    server.breaks.clear();
+    await tester.pageBack();
+    await tester.pumpAndSettle();
+    await tester.tap(find.byType(TeamTitle));
+    await tester.pumpAndSettle();
+    await press(tester, find.text('Team settings'));
+    await waitFor(
+      tester,
+      () => shows('Example team') || find.byType(TextField).evaluate().isNotEmpty,
+    );
+    expect(shows(failed), isFalse);
+
+    // The app starts where there is no network.
+    await stop(tester);
+    await tester.runAsync(server.stop);
+    await start(tester);
+    await waitFor(tester, () => shows('Design') && !core.online);
+    await tester.tap(find.text('Messages'));
+    await waitFor(tester, () => shows('No messages yet.'));
+    await stop(tester);
+  });
+
   testWidgets('messages and people are said to be missing only once they are', (tester) async {
     await begin(tester);
     await enter(tester, 'Town Square');

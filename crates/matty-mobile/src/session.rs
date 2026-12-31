@@ -4457,7 +4457,10 @@ impl State {
                 | "load team members"
                 | "load channel files"
                 | "load pinned messages"
-                | "load edit history",
+                | "load edit history"
+                | "load team settings"
+                | "load profile attributes"
+                | "load your profile attributes",
             ) => false,
             Some(action) => action.starts_with("load "),
             None => false,
