@@ -95,7 +95,7 @@ void main() {
       ..license = 'enterprise'
       ..config['MobileEnableBiometrics'] = 'true';
     await enter(tester);
-    final here = {'account': core.accounts.open, 'channel': 'design', 'root': ''};
+    final here = {'account': core.accounts.open!, 'channel': 'design', 'root': ''};
     await tester.tap(find.text('Design'));
     await waitFor(tester, () => find.byType(Conversation).evaluate().isNotEmpty);
     await waitFor(tester, () => server.read.contains('design'));
@@ -123,9 +123,23 @@ void main() {
     expect(server.read, isEmpty);
     expect(phone.asked('showing'), isEmpty, reason: 'a message there makes a sound');
 
+    // Nor what a notification or a link leads to, which opens after the lock.
+    await phone.tap({...here, 'channel': 'hiring', 'post': 'note60'});
+    for (var times = 0; times < 5; times++) {
+      await wait();
+    }
+    expect(server.read, isEmpty);
+
     answer = 'open';
     await tester.tap(find.text('Unlock'));
+    await waitFor(tester, () => server.read.contains('hiring'));
+    await waitFor(tester, () => find.byType(Conversation).evaluate().isNotEmpty);
+    expect(phone.asked('showing'), {...here, 'channel': 'hiring'});
+    await tester.pageBack();
+    await tester.pumpAndSettle();
+    await tester.tap(find.text('Design'));
     await waitFor(tester, () => server.read.contains('design'));
+    await waitFor(tester, () => find.byType(Conversation).evaluate().isNotEmpty);
     expect(phone.asked('showing'), here);
     await stop(tester);
     debugDefaultTargetPlatformOverride = null;

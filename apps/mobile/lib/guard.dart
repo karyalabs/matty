@@ -192,6 +192,24 @@ class Guard(final MattyCore _core) extends ChangeNotifier {
     if (_due) unawaited(unlock());
   }
 
+  /// Whether what the open account has can show, once the user unlocked it.
+  /// False when they went to another one or signed out instead.
+  Future<bool> opened() async {
+    final key = _key;
+    if (shut == null) return true;
+    final done = Completer<bool>();
+    void look() {
+      if (!done.isCompleted && (shut == null || _key != key)) done.complete(_key == key);
+    }
+
+    addListener(look);
+    try {
+      return await done.future;
+    } finally {
+      removeListener(look);
+    }
+  }
+
   /// Has the phone ask who this is.
   Future<void> unlock() async {
     final account = _account;
