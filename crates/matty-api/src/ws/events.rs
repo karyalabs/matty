@@ -330,10 +330,13 @@ fn field<T: DeserializeOwned + Default>(data: &Value, key: &str) -> Result<T, St
 fn required<T: DeserializeOwned>(data: &Value, key: &str) -> Result<T, String> {
     let value = data.get(key).ok_or_else(|| format!("missing {key}"))?;
     let read = match value {
-        Value::String(text) => crate::lenient::from_str(text),
-        _ => crate::lenient::from_value(value.clone()),
+        Value::String(text) => crate::lenient::read_slice(text.as_bytes()),
+        _ => crate::lenient::read_value(value.clone()),
     };
-    read.map_err(|e| format!("{key}: {}", reason(&e)))
+    match read {
+        Ok(read) => Ok(read.noted(key)),
+        Err(error) => Err(format!("{key}: {}", reason(&error))),
+    }
 }
 
 fn text(data: &Value, key: &str) -> String {

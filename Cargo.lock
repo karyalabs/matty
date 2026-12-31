@@ -5329,6 +5329,7 @@ dependencies = [
  "insta",
  "markdown",
  "pulldown-cmark",
+ "rustix",
  "serde",
  "serde_json",
 ]
@@ -5372,6 +5373,7 @@ dependencies = [
  "matty-markdown",
  "matty-notify",
  "regex",
+ "rustix",
  "serde",
  "serde_json",
  "url",

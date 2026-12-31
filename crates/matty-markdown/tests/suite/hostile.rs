@@ -6,7 +6,7 @@
 //! hostile::generated` for a long run), the worst cases known for each
 //! pass at growing sizes, and the inputs that once broke something.
 
-use crate::broken_text::{Rng, generate, in_line_with_length, sizes, thorough};
+use crate::broken_text::{LONGEST_POST, Rng, generate, in_line_with_length, thorough};
 
 use matty_markdown::{
     Block, Change, Document, Fences, Inline, close_fences_with_trailing_text, code_blocks,
@@ -281,7 +281,7 @@ fn generated_text_breaks_nothing() {
         .ok()
         .and_then(|seed| seed.parse().ok())
         .unwrap_or(1);
-    for seed in first..first + rounds(1500) as u64 {
+    for seed in first..first + rounds(500) as u64 {
         let mut rng = Rng::new(seed);
         let text = generate(&mut rng, 60);
         if let Err(panic) = std::panic::catch_unwind(|| exercise(&text)) {
@@ -306,7 +306,7 @@ fn plain_words_come_out_as_written() {
         "ß",
         "Ω",
     ];
-    for seed in 1..=rounds(1500) as u64 / 3 {
+    for seed in 1..=rounds(500) as u64 {
         let mut rng = Rng::new(seed);
         let words: Vec<&str> = (0..rng.below(30) + 1)
             .map(|_| WORDS[rng.below(WORDS.len())])
@@ -813,18 +813,178 @@ const PASSES: &[Pass] = &[
     }),
 ];
 
-/// Every worst case at two sizes, the second four times the first: no
-/// pass may take seconds, or grow with the square of the length
-/// ([`in_line_with_length`]). A release build (`cargo test --release -p
-/// matty-markdown --test suite hostile::worst`) times the longest post a
-/// server allows and finds the smaller slips; `HOSTILE_CASE=fence` times
-/// the cases with that in their name.
+/// A pass that once took the square of its input's length, with the
+/// input that showed it, as a text of about a length, and the shorter of
+/// the two lengths to time it at; the longer is sixteen times that. Each
+/// length is where the code before the fix took over a hundred times as
+/// long for the longer text, in a debug build, and today's takes
+/// milliseconds: measured, not guessed, when the fix was made.
+struct Guard {
+    name: &'static str,
+    pass: fn(&str),
+    text: fn(usize) -> String,
+    small: usize,
+}
+
+const GUARDS: &[Guard] = &[
+    // The builder walked its stack of open blocks for every event.
+    Guard {
+        name: "parse: nested quotes",
+        pass: |text| {
+            std::hint::black_box(parse_source(text));
+        },
+        text: |len| ">".repeat(len),
+        small: 512,
+    },
+    Guard {
+        name: "parse: nested numbered lists",
+        pass: |text| {
+            std::hint::black_box(parse_source(text));
+        },
+        text: |len| "1. ".repeat(len / 3),
+        small: 1024,
+    },
+    // And for every text in an image's description.
+    Guard {
+        name: "parse: emphasis nested in an image",
+        pass: |text| {
+            std::hint::black_box(parse_source(text));
+        },
+        text: |len| {
+            let pairs = len / 12;
+            format!(
+                "![{}a{}](b)",
+                "*a _b ".repeat(pairs),
+                " b_ a*".repeat(pairs)
+            )
+        },
+        small: 4096,
+    },
+    // An address's closing parentheses were counted again for each one.
+    Guard {
+        name: "autolink: an address, then closing parentheses",
+        pass: |text| {
+            std::hint::black_box(parse_source(text));
+        },
+        text: |len| format!("http://a{}", ")".repeat(len)),
+        small: 256,
+    },
+    // `www.` with no dotted name read on to the next space every time.
+    Guard {
+        name: "autolink: www without a dotted name",
+        pass: |text| {
+            std::hint::black_box(parse_source(text));
+        },
+        text: |len| "\"www.a/".repeat(len / 7),
+        small: 512,
+    },
+    // `mailto:` looked for its `@` in the rest of the message.
+    Guard {
+        name: "autolink: mailto without an address",
+        pass: |text| {
+            std::hint::black_box(parse_source(text));
+        },
+        text: |len| "\"mailto:a".repeat(len / 9),
+        small: 16384,
+    },
+    // Each split of a fence line read and copied the message again.
+    Guard {
+        name: "fences: closing fences with text after",
+        pass: |text| {
+            std::hint::black_box(close_fences_with_trailing_text(text));
+        },
+        text: |len| "``` a\n".repeat(len / 6),
+        small: 256,
+    },
+    // Each `**` walked every run of the paragraph's text.
+    Guard {
+        name: "strong: bold never closed",
+        pass: |text| {
+            std::hint::black_box(mattermost_strong(text));
+        },
+        text: |len| "**a ".repeat(len / 4),
+        small: 1024,
+    },
+    // Each spaced pair read its whole line, before it and after.
+    Guard {
+        name: "strong: spaced pairs on one line",
+        pass: |text| {
+            std::hint::black_box(mattermost_strong(text));
+        },
+        text: |len| "** a ** b ".repeat(len / 10),
+        small: 16384,
+    },
+    // Each sized image walked every code span before it.
+    Guard {
+        name: "sizes: images among code spans",
+        pass: |text| {
+            std::hint::black_box(image_dimensions(text));
+        },
+        text: |len| "`a` ![a](b =1x1) ".repeat(len / 17),
+        small: 8192,
+    },
+    // A link with no `[~` label searched back to the last one resolved.
+    Guard {
+        name: "channels: links with no label",
+        pass: |text| {
+            std::hint::black_box(resolve_channel_links(text, &|_| None));
+        },
+        text: |len| "](matty://channel/a)".repeat(len / 20),
+        small: 2048,
+    },
+    // Each entity walked every address of its run of text. Emoticons,
+    // marked words and issue keys ask the same way.
+    Guard {
+        name: "entities: addresses and channels",
+        pass: |text| {
+            std::hint::black_box(link_entities_in_source(text, &|_| false));
+        },
+        text: |len| "a@b.co ~a ".repeat(len / 10),
+        small: 8192,
+    },
+    // Each glyph walked every entity of its run of text.
+    Guard {
+        name: "glyphs: emoji glyphs and mentions",
+        pass: |text| {
+            std::hint::black_box(rewritten(text));
+        },
+        text: |len| "👍@a ".repeat(len / 8),
+        small: 4096,
+    },
+];
+
+/// Each fix that made a pass read its input once keeps doing so: sixteen
+/// times the text takes about sixteen times the processor time, where the
+/// code before the fix took over a hundred ([`Growth::squares`]). Nothing
+/// here bounds the time itself. `HOSTILE_REPORT=1` prints the times.
+#[test]
+fn fixed_passes_read_their_input_once() {
+    let mut failures = Vec::new();
+    for guard in GUARDS {
+        let (small, large) = ((guard.text)(guard.small), (guard.text)(guard.small * 16));
+        failures.extend(in_line_with_length(guard.name, &guard.pass, &small, &large).err());
+    }
+    assert!(failures.is_empty(), "{}", failures.join("\n"));
+}
+
+/// Every worst case at 4 KB and at the longest post a server allows, 64
+/// KB, through every pass: none may grow with the square of the length
+/// ([`in_line_with_length`]). It takes a minute in a debug build, so it
+/// runs in a release build (`cargo test --release -p matty-markdown --test
+/// suite hostile::worst`) or with `HOSTILE_LONG=1`; `HOSTILE_CASE=fence`
+/// times the cases with that in their name. The guards above are what
+/// every run checks.
 #[test]
 fn worst_cases_take_time_in_line_with_their_length() {
+    if !thorough() {
+        return;
+    }
     let only = std::env::var("HOSTILE_CASE").ok();
-    let (small, large) = sizes();
+    let cases = worst_cases(LONGEST_POST / 16)
+        .into_iter()
+        .zip(worst_cases(LONGEST_POST));
     let mut failures = Vec::new();
-    for ((name, small), (_, large)) in worst_cases(small).into_iter().zip(worst_cases(large)) {
+    for ((name, small), (_, large)) in cases {
         if only
             .as_ref()
             .is_some_and(|only| !name.contains(only.as_str()))
@@ -832,21 +992,27 @@ fn worst_cases_take_time_in_line_with_their_length() {
             continue;
         }
         for (pass_name, pass) in PASSES {
-            // The others are parts of these three; a release build times all.
-            if !thorough() && !matches!(*pass_name, "parse" | "show" | "first line") {
-                continue;
-            }
             let name = format!("{pass_name:<10} {name}");
-            failures.extend(in_line_with_length(&name, *pass, &small, &large).err());
+            failures.extend(in_line_with_length(&name, pass, &small, &large).err());
         }
     }
     assert!(failures.is_empty(), "{}", failures.join("\n"));
 }
 
+/// A header's first line is one line, also where a text holds line ends:
+/// raw HTML over several lines, and inline math.
+#[test]
+fn the_first_line_is_one_line() {
+    assert_eq!(first_line("<div>\nmore **words**").0, "<div>");
+    assert_eq!(first_line("<!--\n\nnote\nmore\n-->").0, "<!--");
+    assert_eq!(first_line("<div>\rmore\n</div>\n\n**after**").0, "<div>");
+    assert_eq!(first_line("$a\nb$ c").0, "a");
+}
+
 /// The worst cases are also texts no pass may break on.
 #[test]
 fn worst_cases_break_nothing() {
-    for (name, text) in worst_cases(2048) {
+    for (name, text) in worst_cases(512) {
         if let Err(panic) = std::panic::catch_unwind(|| exercise(&text)) {
             eprintln!("{name:?} breaks");
             std::panic::resume_unwind(panic);

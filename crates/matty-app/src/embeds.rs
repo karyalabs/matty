@@ -381,8 +381,11 @@ pub type ImageHandler = Rc<dyn Fn(SharedString, &mut Window, &mut App)>;
 /// this server in Matty, anything else in the browser.
 pub type LinkHandler = Rc<dyn Fn(&SharedString, &mut Window, &mut App)>;
 
-/// The card for what the server read from a link.
+/// The card for what the server read from a link, for a post and for the
+/// preview above a composer alike. What it shows is cut to the lengths
+/// Mattermost sends: another server's page may say megabytes about itself.
 pub fn link_card(url: &str, graph: &matty_api::models::OpenGraph) -> LinkCard {
+    use matty_model::previews::{MAX_DESCRIPTION, MAX_SITE_NAME, MAX_TITLE, clipped};
     let title = if graph.title.is_empty() {
         url
     } else {
@@ -390,9 +393,11 @@ pub fn link_card(url: &str, graph: &matty_api::models::OpenGraph) -> LinkCard {
     };
     LinkCard {
         url: url.to_owned().into(),
-        site_name: graph.site_name.clone().into(),
-        title: title.to_owned().into(),
-        description: graph.description.clone().into(),
+        site_name: clipped(&graph.site_name, MAX_SITE_NAME).to_owned().into(),
+        title: clipped(title, MAX_TITLE).to_owned().into(),
+        description: clipped(&graph.description, MAX_DESCRIPTION)
+            .to_owned()
+            .into(),
         image: None,
     }
 }
@@ -853,6 +858,31 @@ mod tests {
             url: url.into(),
             data: Some(json!({ "title": title, "site_name": "GitHub", "description": "Code" })),
         }
+    }
+
+    #[test]
+    fn a_card_is_cut_short_under_a_post_and_above_a_composer() {
+        use matty_model::previews::{MAX_DESCRIPTION, MAX_SITE_NAME, MAX_TITLE};
+        let long = "é".repeat(2_000_000);
+        let graph = matty_api::models::OpenGraph {
+            title: long.clone(),
+            description: long.clone(),
+            site_name: long.clone(),
+            ..Default::default()
+        };
+        // What the composer's preview is made with.
+        let card = link_card("https://example.com/a", &graph);
+        assert_eq!(card.title.chars().count(), MAX_TITLE);
+        assert_eq!(card.description.chars().count(), MAX_DESCRIPTION);
+        assert_eq!(card.site_name.chars().count(), MAX_SITE_NAME);
+        // A page without a title shows its address, which may be as long.
+        let untitled = matty_api::models::OpenGraph::default();
+        let address = format!("https://example.com/{long}");
+        let card = link_card(&address, &untitled);
+        assert_eq!(card.title.chars().count(), MAX_TITLE);
+        assert_eq!(card.url.as_ref(), address);
+        let card = link_card("https://example.com/a", &untitled);
+        assert_eq!(card.title.as_ref(), "https://example.com/a");
     }
 
     #[test]

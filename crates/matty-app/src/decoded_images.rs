@@ -138,12 +138,22 @@ const MAX_SOURCE_PIXELS: u64 = 128_000_000;
 /// The most bytes a picture may decode to before it is scaled down, checked
 /// as well: a pixel is up to 16 bytes.
 const MAX_SOURCE_BYTES: u64 = MAX_SOURCE_PIXELS * 4;
-/// The most a GIF's frames take together once scaled: about 500 frames of
-/// 480 by 270. Its later frames are left out.
-const MAX_GIF_BYTES: u64 = 256 << 20;
-/// The most pixels drawn over all of a GIF's frames before scaling, which
-/// bounds the time it takes: each frame of 20 bytes redraws the whole canvas.
-const MAX_GIF_WORK_PIXELS: u64 = 1 << 30;
+/// The most an animated picture's frames take together once scaled: what
+/// one still picture may take ([`MAX_PIXELS`], 96 MB), so a recording costs
+/// the cache no more than a photo does and leaves a quarter of [`BUDGET`]
+/// to everything else.
+const MAX_ANIMATION_BYTES: u64 = MAX_PIXELS * 4;
+/// An animated picture with many frames is decoded smaller, so that all of
+/// them fit in [`MAX_ANIMATION_BYTES`], but not below this side: under it
+/// the later frames are left out instead.
+const MIN_ANIMATION_SIDE: u32 = 320;
+/// The most pixels drawn over all of an animated picture's frames before
+/// scaling, which bounds the time it takes: a frame of 20 bytes redraws the
+/// whole canvas. 250 frames of 1920 by 1080.
+const MAX_ANIMATION_WORK_PIXELS: u64 = 1 << 29;
+/// A picture of more pixels than this decodes alone: a few such pictures
+/// in view at once would each take hundreds of megabytes while they decode.
+const BIG_PIXELS: u64 = 16_000_000;
 
 impl Fit {
     /// The longest side, in pixels: for a chip, a tile and a card at zoom 1 on a
@@ -240,11 +250,6 @@ fn full_side(pixels: f32) -> u32 {
 /// and let go when off screen. The same image and fit always give the same
 /// source, so an animated picture keeps its frame clock across frames.
 pub fn source(image: &Arc<Image>, fit: Fit) -> ImageSource {
-    // SVGs are drawn by GPUI's renderer at their own size, and only GPUI
-    // plays an emoji that is an animated WebP.
-    if image.format == ImageFormat::Svg || (image.format == ImageFormat::Webp && fit == Fit::Icon) {
-        return ImageSource::Image(image.clone());
-    }
     let key = (image.id, fit);
     STORE.with(|store| {
         let mut store = store.borrow_mut();
@@ -853,6 +858,8 @@ fn decode_in_background(key: Key, encoded: Encoded, side: u32, cx: &mut App) {
     #[cfg(target_family = "wasm")]
     if let Encoded::Image(image) = &encoded
         && crate::browser_decode::handles(image.format)
+        // The browser hands back one frame of an emoji that plays.
+        && !(key.1 == Fit::Icon && plays(image))
         && let Some(answer) = crate::browser_decode::decode(
             &image.bytes,
             image.format,
@@ -875,8 +882,22 @@ fn decode_in_background(key: Key, encoded: Encoded, side: u32, cx: &mut App) {
         return;
     }
     let (still, first_frame) = async_channel::bounded(1);
+    let renderer = cx.svg_renderer();
     let decoding = cx.background_executor().spawn(async move {
+        // Reading its size is reading what a stranger sent, too.
+        let big = contained(|| Ok(is_big(&encoded))).unwrap_or(false);
+        let _turn = match big {
+            true => Some(big_turn().await),
+            false => None,
+        };
         contained(move || match encoded {
+            Encoded::Image(image) if image.format == ImageFormat::Svg => {
+                decode_svg(&image, |image| image.to_image_data(renderer).map_err(err))
+            }
+            // Only a face or an emoji plays; elsewhere it is a still.
+            Encoded::Image(image) if key.1 == Fit::Icon && plays(&image) => {
+                decode_playing_webp(&image.bytes, side)
+            }
             Encoded::Image(image) => {
                 decode(&image, filling(key.1, side, &image.bytes), Some(still))
             }
@@ -913,6 +934,10 @@ async fn decode_gif(
     cx: &mut gpui_kit::AsyncApp,
 ) -> Result<RenderImage, String> {
     let max_side = filling(key.1, side, &image.bytes).min(Fit::Full.max_side());
+    let (max_side, most) = match gif_shape(&image.bytes) {
+        Some(shape) => shape.plan(max_side),
+        None => (max_side, 1),
+    };
     let mut frames: Vec<Frame> = Vec::new();
     let mut keep = |frame: Frame, cx: &mut gpui_kit::AsyncApp| {
         if frames.is_empty() {
@@ -923,12 +948,6 @@ async fn decode_gif(
     };
     let mut here = true;
     if let Some(answers) = crate::browser_decode::decode(&image.bytes, image.format, max_side) {
-        let most =
-            image::ImageReader::with_format(Cursor::new(&image.bytes), image::ImageFormat::Gif)
-                .into_dimensions()
-                .map_or(1, |(width, height)| {
-                    gif_frame_limit(width, height, max_side)
-                });
         let mut kept = 0;
         while kept < most
             && let Ok(Ok(picture)) = answers.recv().await
@@ -953,7 +972,9 @@ async fn decode_gif(
 }
 
 /// A GIF's frames, each composited onto the whole canvas and scaled to fit
-/// `max_side`. Damaged ones are left out, and many in a row end it.
+/// `max_side`, or less when it has so many that they would not all fit in
+/// memory otherwise ([`Shape::plan`]). Damaged ones are left out, and many in
+/// a row end it.
 fn gif_frames(
     bytes: &[u8],
     max_side: u32,
@@ -968,7 +989,14 @@ fn gif_frames(
     let mut limits = image::Limits::default();
     limits.max_alloc = Some(3 * 4 * MAX_PIXELS);
     decoder.set_limits(limits).map_err(err)?;
-    let most = gif_frame_limit(width, height, max_side);
+    let frames = gif_shape(bytes).map_or(usize::MAX, |shape| shape.frames);
+    let shape = Shape {
+        width,
+        height,
+        frames,
+        within: true,
+    };
+    let (max_side, most) = shape.plan(max_side);
     let mut failed = 0;
     let whole = decoder.into_frames().take(most).map_while(move |frame| {
         failed = if frame.is_ok() { 0 } else { failed + 1 };
@@ -981,22 +1009,376 @@ fn gif_frames(
     }))
 }
 
-/// How many frames of a GIF with a `width` by `height` canvas are decoded
-/// for drawing within `max_side`: as many as stay within [`MAX_GIF_BYTES`]
-/// and [`MAX_GIF_WORK_PIXELS`], and one at least.
-fn gif_frame_limit(width: u32, height: u32, max_side: u32) -> usize {
-    let (width, height) = (u64::from(width.max(1)), u64::from(height.max(1)));
-    let (long, side) = (width.max(height), u64::from(max_side.max(1)));
-    let scaled = |length: u64| {
-        if long > side {
-            (length * side / long).max(1)
-        } else {
-            length
+/// What an animated picture's file says of it before any of it is decoded.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+struct Shape {
+    /// The canvas every frame is drawn on.
+    width: u32,
+    height: u32,
+    /// How many frames it has: none for a picture that does not play.
+    frames: usize,
+    /// Whether every frame lies within the canvas.
+    within: bool,
+}
+
+impl Shape {
+    /// The side to decode at for drawing within `max_side`, and how many
+    /// frames to keep. All of them, decoded smaller when they would pass
+    /// [`MAX_ANIMATION_BYTES`] at `max_side`: a screen recording of 300
+    /// frames plays whole at a third of its size rather than a third of its
+    /// length at full size. Below [`MIN_ANIMATION_SIDE`] it gets no smaller
+    /// and the later frames go, as they do past
+    /// [`MAX_ANIMATION_WORK_PIXELS`]: a file of a few kilobytes can claim
+    /// any number of frames.
+    fn plan(self, max_side: u32) -> (u32, usize) {
+        let (width, height) = (self.width.max(1), self.height.max(1));
+        let long = width.max(height);
+        let frames = self.frames.max(1) as u64;
+        let kept = |side: u32| {
+            let (width, height) = scaled_size(width, height, side);
+            u64::from(width) * u64::from(height) * 4
+        };
+        let side = max_side.clamp(1, long);
+        let floor = MIN_ANIMATION_SIDE.min(side);
+        // The side at which every frame fits.
+        let pixels = frames as f64 * f64::from(width) * f64::from(height) * 4.;
+        let fitting = (f64::from(long) * (MAX_ANIMATION_BYTES as f64 / pixels).sqrt()) as u32;
+        let mut side = side.min(fitting).max(floor);
+        while side > floor && frames.saturating_mul(kept(side)) > MAX_ANIMATION_BYTES {
+            side -= 1;
+        }
+        let fit = MAX_ANIMATION_BYTES / kept(side);
+        let drawn = MAX_ANIMATION_WORK_PIXELS / (u64::from(width) * u64::from(height));
+        // No smaller side than was asked for when nothing is gained by it.
+        let side = if side >= long { max_side } else { side };
+        (side, fit.min(drawn).clamp(1, frames) as usize)
+    }
+
+    /// The bytes all its frames take undecoded at their own size.
+    fn whole_bytes(self) -> u64 {
+        (u64::from(self.width) * u64::from(self.height) * 4)
+            .saturating_mul(self.frames.max(1) as u64)
+    }
+}
+
+/// A GIF's canvas and how many frames it has, from a walk over its blocks
+/// that decodes none of them. One that is cut short has the frames before
+/// the cut. `None` for what is no GIF.
+fn gif_shape(bytes: &[u8]) -> Option<Shape> {
+    let short = |at: usize| Some(u16::from_le_bytes([*bytes.get(at)?, *bytes.get(at + 1)?]));
+    if !bytes.starts_with(b"GIF8") {
+        return None;
+    }
+    let (width, height) = (short(6)?, short(8)?);
+    let colors = |packed: u8| match packed & 0x80 {
+        0 => 0,
+        _ => 3usize << ((packed & 7) + 1),
+    };
+    let mut shape = Shape {
+        width: width.into(),
+        height: height.into(),
+        frames: 0,
+        within: true,
+    };
+    // The end of the data blocks that start at `at`.
+    let blocks = |mut at: usize| loop {
+        let length = usize::from(*bytes.get(at)?);
+        at += 1 + length;
+        if length == 0 {
+            return Some(at);
         }
     };
-    let kept = MAX_GIF_BYTES / (scaled(width) * scaled(height) * 4);
-    let drawn = MAX_GIF_WORK_PIXELS / (width * height);
-    kept.min(drawn).max(1) as usize
+    let mut at = 13 + colors(*bytes.get(10)?);
+    let mut walk = || {
+        loop {
+            match *bytes.get(at)? {
+                // An extension: its label, then its blocks.
+                0x21 => at = blocks(at + 2)?,
+                0x2C => {
+                    let (left, top) = (short(at + 1)?, short(at + 3)?);
+                    let (wide, high) = (short(at + 5)?, short(at + 7)?);
+                    let packed = *bytes.get(at + 9)?;
+                    shape.frames += 1;
+                    shape.within &= u32::from(left) + u32::from(wide) <= shape.width
+                        && u32::from(top) + u32::from(high) <= shape.height;
+                    // Its colors, the code size, then its blocks.
+                    at = blocks(at + 10 + colors(packed) + 1)?;
+                }
+                _ => return None::<()>,
+            }
+        }
+    };
+    walk();
+    Some(shape)
+}
+
+/// A WebP's canvas and how many frames it has, from a walk over its chunks:
+/// none for a picture that does not play. `None` for what is no WebP.
+fn webp_shape(bytes: &[u8]) -> Option<Shape> {
+    if !(bytes.starts_with(b"RIFF") && bytes.get(8..12)? == b"WEBP") {
+        return None;
+    }
+    let mut shape = Shape {
+        width: 0,
+        height: 0,
+        frames: 0,
+        within: true,
+    };
+    let mut at = 12;
+    while let Some(header) = bytes.get(at..at + 8) {
+        let length = u32::from_le_bytes([header[4], header[5], header[6], header[7]]) as usize;
+        let body = at + 8;
+        match &header[..4] {
+            b"VP8X" => {
+                let size = bytes.get(body + 4..body + 10)?;
+                let side = |bytes: &[u8]| 1 + u32::from_le_bytes([bytes[0], bytes[1], bytes[2], 0]);
+                (shape.width, shape.height) = (side(&size[..3]), side(&size[3..]));
+            }
+            b"ANMF" => shape.frames += 1,
+            _ => {}
+        }
+        // Chunks are padded to an even length.
+        at = body.checked_add(length)?.checked_add(length & 1)?;
+    }
+    Some(shape)
+}
+
+/// Whether `image` is a WebP that plays.
+fn plays(image: &Image) -> bool {
+    image.format == ImageFormat::Webp
+        && webp_shape(&image.bytes).is_some_and(|shape| shape.frames > 0)
+}
+
+/// The frames of a WebP that plays, for an emoji or a face, within what a
+/// GIF's may take.
+fn decode_playing_webp(bytes: &[u8], max_side: u32) -> Result<RenderImage, String> {
+    let mut decoder = image::codecs::webp::WebPDecoder::new(Cursor::new(bytes)).map_err(err)?;
+    let (width, height) = decoder.dimensions();
+    if u64::from(width) * u64::from(height) > MAX_PIXELS {
+        return Err(TOO_LARGE.into());
+    }
+    let frames = webp_shape(bytes).map_or(1, |shape| shape.frames);
+    let shape = Shape {
+        width,
+        height,
+        frames,
+        within: true,
+    };
+    let (max_side, most) = shape.plan(max_side);
+    // Clear behind the first frame, as it is drawn over the message.
+    let _ = decoder.set_background_color(image::Rgba([0, 0, 0, 0]));
+    let mut frames = Vec::new();
+    for frame in decoder.into_frames().take(most) {
+        // A damaged frame ends it: the ones before it play.
+        let Ok(frame) = frame else { break };
+        let delay = frame.delay();
+        let buffer = bgra(shrunk(frame.into_buffer().into(), max_side)?);
+        frames.push(Frame::from_parts(buffer, 0, 0, delay));
+    }
+    if frames.is_empty() {
+        return Err("the WebP has no frames".into()); // i18n-ignore: a log message
+    }
+    Ok(RenderImage::new(frames))
+}
+
+/// The width and height an SVG's first tag gives it, in pixels, from a look
+/// at that tag alone. `None` when it does not say, or says it in a way this
+/// does not read (an entity, a font's size): the renderer finds out.
+fn svg_size(bytes: &[u8]) -> Option<(f64, f64)> {
+    let text = String::from_utf8_lossy(&bytes[..bytes.len().min(16 << 10)]);
+    let mut rest = text.trim_start_matches('\u{feff}').trim_start();
+    // What may come before it: a declaration, comments, a doctype.
+    loop {
+        rest = if let Some(after) = rest.strip_prefix("<?") {
+            after.split_once("?>")?.1
+        } else if let Some(after) = rest.strip_prefix("<!--") {
+            after.split_once("-->")?.1
+        } else if rest.starts_with("<!") {
+            let (doctype, after) = rest.split_once('>')?;
+            // One with definitions of its own may define the sizes.
+            if doctype.contains('[') {
+                return None;
+            }
+            after
+        } else {
+            break;
+        }
+        .trim_start();
+    }
+    let tag = rest.strip_prefix('<')?;
+    let (name, mut rest) =
+        tag.split_at(tag.find(|c: char| c.is_whitespace() || c == '>' || c == '/')?);
+    if name != "svg" && !name.ends_with(":svg") {
+        return None;
+    }
+    let (mut width, mut height, mut view) = (None, None, None);
+    loop {
+        rest = rest.trim_start();
+        if rest.starts_with('>') || rest.starts_with("/>") {
+            break;
+        }
+        let (key, after) = rest.split_once('=')?;
+        let after = after.trim_start();
+        let quote = after.chars().next().filter(|c| matches!(c, '"' | '\''))?;
+        let (value, after) = after[1..].split_once(quote)?;
+        match key.trim() {
+            "width" => width = Some(value),
+            "height" => height = Some(value),
+            "viewBox" => view = Some(value),
+            _ => {}
+        }
+        rest = after;
+    }
+    // A length in pixels, or as a share of the view box.
+    let length = |value: &str| {
+        let value = value.trim();
+        let digits = value.trim_end_matches(|c: char| c.is_ascii_alphabetic() || c == '%');
+        let number: f64 = digits.trim().parse().ok()?;
+        let pixels = match &value[digits.len()..] {
+            "" | "px" => 1.,
+            "pt" => 96. / 72.,
+            "pc" => 16.,
+            "mm" => 96. / 25.4,
+            "cm" => 96. / 2.54,
+            "in" => 96.,
+            "%" => return Some(Err(number / 100.)),
+            _ => return None,
+        };
+        Some(Ok(number * pixels))
+    };
+    let view = view.and_then(|view| {
+        let mut numbers = view
+            .split(|c: char| c.is_whitespace() || c == ',')
+            .filter(|number| !number.is_empty())
+            .map(|number| number.parse::<f64>().ok());
+        let (_, _, width, height) = (
+            numbers.next()??,
+            numbers.next()??,
+            numbers.next()??,
+            numbers.next()??,
+        );
+        Some((width, height))
+    });
+    let side = |given: Option<&str>, viewed: Option<f64>| match given.map(length) {
+        Some(given) => match given? {
+            Ok(pixels) => Some(pixels),
+            Err(share) => Some(viewed? * share),
+        },
+        None => viewed,
+    };
+    let size = (
+        side(width, view.map(|view| view.0))?,
+        side(height, view.map(|view| view.1))?,
+    );
+    (size.0.is_finite() && size.1.is_finite() && size.0 > 0. && size.1 > 0.).then_some(size)
+}
+
+/// How many pixels GPUI's renderer draws an SVG of this size with: twice
+/// its size, for sharpness, and at most [`SVG_MAX_SIDE`] a side.
+fn svg_pixels((width, height): (f64, f64)) -> f64 {
+    let (width, height) = (width * SVG_SCALE, height * SVG_SCALE);
+    let scale = (SVG_MAX_SIDE / width).min(SVG_MAX_SIDE / height).min(1.);
+    width * scale * height * scale
+}
+
+/// GPUI's `SMOOTH_SVG_SCALE_FACTOR`.
+const SVG_SCALE: f64 = 2.;
+/// The longest side GPUI's renderer draws an SVG at.
+const SVG_MAX_SIDE: f64 = 8192.;
+
+/// Draws an SVG with `render`, GPUI's renderer, at its own size, as an
+/// image element given the SVG itself would: but off the main thread's
+/// cache, so its pixels count toward [`BUDGET`] and go when it is off
+/// screen, and not at all when it would be drawn with more than
+/// [`MAX_PIXELS`]. 150 bytes can ask for 256 MB.
+fn decode_svg(
+    image: &Image,
+    render: impl FnOnce(&Image) -> Result<Arc<RenderImage>, String>,
+) -> Result<RenderImage, String> {
+    if svg_size(&image.bytes).is_some_and(|size| svg_pixels(size) > MAX_PIXELS as f64) {
+        return Err(TOO_LARGE.into());
+    }
+    let drawn = Arc::into_inner(render(image)?).ok_or("the drawn SVG is held elsewhere")?; // i18n-ignore: a log message
+    // What the look at its first tag could not tell.
+    if bytes_of(&drawn) as u64 > MAX_PIXELS * 4 {
+        return Err(TOO_LARGE.into());
+    }
+    Ok(drawn)
+}
+
+/// Whether GPUI may decode `image` itself, whole and for as long as the app
+/// runs, as [`gpui_kit::ImageSource::Image`] does: only a picture whose
+/// file says it is within what [`source`] would decode it to. For the one
+/// place that draws a picture at its own size, the sign-in page's brand
+/// image; everything else comes through [`source`].
+pub fn decodes_whole(image: &Image) -> bool {
+    let fits = |shape: Shape| {
+        shape.within
+            && u64::from(shape.width) * u64::from(shape.height) <= MAX_PIXELS
+            && shape.whole_bytes() <= MAX_ANIMATION_BYTES
+    };
+    match image.format {
+        ImageFormat::Svg => {
+            svg_size(&image.bytes).is_none_or(|size| svg_pixels(size) <= MAX_PIXELS as f64)
+        }
+        ImageFormat::Gif => gif_shape(&image.bytes).is_some_and(fits),
+        ImageFormat::Webp => {
+            webp_shape(&image.bytes).is_some_and(|shape| {
+                // One that does not play says its size in its first chunk.
+                shape.frames == 0 || fits(shape)
+            }) && header_pixels(&image.bytes).is_some_and(|pixels| pixels <= MAX_PIXELS)
+        }
+        _ => header_pixels(&image.bytes).is_some_and(|pixels| pixels <= MAX_PIXELS),
+    }
+}
+
+/// How many pixels a picture's header says it has.
+fn header_pixels(bytes: &[u8]) -> Option<u64> {
+    let (width, height) = image::ImageReader::new(Cursor::new(bytes))
+        .with_guessed_format()
+        .ok()?
+        .into_dimensions()
+        .ok()?;
+    Some(u64::from(width) * u64::from(height))
+}
+
+/// Whether a picture is large enough to decode alone ([`BIG_PIXELS`]).
+fn is_big(encoded: &Encoded) -> bool {
+    let pixels = match encoded {
+        Encoded::Image(image) if image.format == ImageFormat::Svg => None,
+        Encoded::Image(image) => header_pixels(&image.bytes),
+        // Opening a named pipe can block for ever, so look first.
+        Encoded::File(path) => std::fs::metadata(path)
+            .ok()
+            .filter(std::fs::Metadata::is_file)
+            .and_then(|_| image::image_dimensions(path).ok())
+            .map(|(width, height)| u64::from(width) * u64::from(height)),
+    };
+    pixels.is_some_and(|pixels| pixels > BIG_PIXELS)
+}
+
+/// The one turn large pictures take to decode.
+static BIG_TURN: std::sync::LazyLock<(async_channel::Sender<()>, async_channel::Receiver<()>)> =
+    std::sync::LazyLock::new(|| {
+        let turn = async_channel::bounded(1);
+        let _ = turn.0.try_send(());
+        turn
+    });
+
+/// A large picture's turn to decode, which the next one gets when this is
+/// let go, however its decode ends.
+struct Turn;
+
+impl Drop for Turn {
+    fn drop(&mut self) {
+        let _ = BIG_TURN.0.try_send(());
+    }
+}
+
+/// Waits, without holding up a thread, until no other large picture decodes.
+async fn big_turn() -> Turn {
+    let _ = BIG_TURN.1.recv().await;
+    Turn
 }
 
 /// Takes a GIF's first frame while the others decode.
@@ -1306,6 +1688,10 @@ fn capped_side(width: u32, height: u32, max_side: u32) -> u32 {
 /// Decodes `image`, scaled so its longest side is at most `max_side`, into
 /// GPUI's BGRA frames.
 fn decode(image: &Image, max_side: u32, still: Option<Still>) -> Result<RenderImage, String> {
+    #[cfg(test)]
+    if FAILING.with(|failing| failing.get() == Some(image.id)) {
+        panic!("a decoder's bug in `what Ada sent`");
+    }
     let format = match image.format {
         ImageFormat::Png => image::ImageFormat::Png,
         ImageFormat::Jpeg => image::ImageFormat::Jpeg,
@@ -1372,12 +1758,75 @@ fn decode_bytes(
             return Err(TOO_LARGE.into());
         }
         let orientation = decoder.orientation().map_err(err)?;
-        let mut picture = DynamicImage::from_decoder(decoder).map_err(err)?;
-        picture.apply_orientation(orientation);
+        let picture = DynamicImage::from_decoder(decoder).map_err(err)?;
         let max_side = capped_side(picture.width(), picture.height(), max_side);
+        // Before it is turned, which copies it.
+        let mut picture = reduced(picture, max_side);
+        picture.apply_orientation(orientation);
         vec![Frame::new(bgra(shrunk(picture, max_side)?))]
     };
     Ok(RenderImage::new(frames))
+}
+
+/// The size of a `width` by `height` picture scaled down to fit within
+/// `max_side`.
+fn scaled_size(width: u32, height: u32, max_side: u32) -> (u32, u32) {
+    let long = width.max(height);
+    if long <= max_side {
+        return (width, height);
+    }
+    let scale = f64::from(max_side) / f64::from(long);
+    let scaled = |side: u32| ((f64::from(side) * scale).round() as u32).max(1);
+    (scaled(width), scaled(height))
+}
+
+/// A picture of more than [`BIG_PIXELS`] without opacity, made smaller by
+/// a whole factor, each pixel the mean of a square of the original, while
+/// that leaves it at least twice `max_side`: [`shrunk`] does the rest from
+/// there as from the original. Scaling it in one go first copies it whole
+/// with an opacity it does not have, which for a 108 megapixel photo is
+/// 432 MB beside the 324 MB it decoded to. Any other picture is left as it
+/// is.
+fn reduced(picture: DynamicImage, max_side: u32) -> DynamicImage {
+    let (width, height) = (picture.width(), picture.height());
+    let by = (width.max(height) / max_side.max(1) / 2) as usize;
+    if u64::from(width) * u64::from(height) <= BIG_PIXELS || by < 2 {
+        return picture;
+    }
+    let (channels, pixels): (usize, &[u8]) = match &picture {
+        DynamicImage::ImageRgb8(pixels) => (3, pixels),
+        DynamicImage::ImageLuma8(pixels) => (1, pixels),
+        _ => return picture,
+    };
+    // What is left over at the right and the bottom, less than one pixel
+    // of the result, is left out.
+    let (wide, high) = (width as usize / by, height as usize / by);
+    let row = width as usize * channels;
+    let mut small = Vec::with_capacity(wide * high * channels);
+    let mut sums = vec![0u32; wide * channels];
+    for rows in pixels.chunks_exact(row * by).take(high) {
+        sums.fill(0);
+        for row in rows.chunks_exact(row) {
+            for (sum, square) in sums
+                .chunks_exact_mut(channels)
+                .zip(row.chunks_exact(by * channels))
+            {
+                for pixel in square.chunks_exact(channels) {
+                    for (sum, value) in sum.iter_mut().zip(pixel) {
+                        *sum += u32::from(*value);
+                    }
+                }
+            }
+        }
+        let count = (by * by) as u32;
+        small.extend(sums.iter().map(|sum| ((sum + count / 2) / count) as u8));
+    }
+    let (wide, high) = (wide as u32, high as u32);
+    let small = match channels {
+        3 => image::RgbImage::from_raw(wide, high, small).map(DynamicImage::ImageRgb8),
+        _ => image::GrayImage::from_raw(wide, high, small).map(DynamicImage::ImageLuma8),
+    };
+    small.unwrap_or(picture)
 }
 
 /// `picture` scaled down to fit within `max_side`.
@@ -1399,9 +1848,8 @@ fn scaled_fast(picture: DynamicImage, max_side: u32) -> Result<RgbaImage, String
     let see_through = picture.color().has_alpha();
     let pixels = picture.into_rgba8();
     let (width, height) = pixels.dimensions();
-    let scale = f64::from(max_side) / f64::from(width.max(height));
-    let scaled = |side: u32| ((f64::from(side) * scale).round() as u32).max(1);
-    let mut small = RgbaImage::new(scaled(width), scaled(height));
+    let (wide, high) = scaled_size(width, height, max_side);
+    let mut small = RgbaImage::new(wide, high);
 
     let from = images::ImageRef::new(width, height, &pixels, PixelType::U8x4).map_err(err)?;
     let (width, height) = small.dimensions();
@@ -1466,13 +1914,18 @@ fn err(error: impl std::fmt::Display) -> String {
 /// Why a picture that claims more pixels than Matty decodes is refused.
 const TOO_LARGE: &str = "the picture has too many pixels"; // i18n-ignore: a log message
 
-/// Runs `decode` on a background thread. A panic inside a decoder library
+/// Runs `decode`, on a background thread. A panic inside a decoder library
 /// is an error like any other: left alone it would end the thread, which
 /// decodes every later picture too, and then the app as the picture's task
-/// is awaited.
-fn contained(decode: impl FnOnce() -> Result<RenderImage, String>) -> Result<RenderImage, String> {
-    std::panic::catch_unwind(std::panic::AssertUnwindSafe(decode))
-        .unwrap_or_else(|_| Err("the decoder panicked".into())) // i18n-ignore: a log message
+/// is awaited. It is no crash to report either ([`crate::crash::contained`]).
+fn contained<T>(decode: impl FnOnce() -> Result<T, String>) -> Result<T, String> {
+    crate::crash::contained(decode).unwrap_or_else(|_| Err("the decoder panicked".into())) // i18n-ignore: a log message
+}
+
+#[cfg(test)]
+thread_local! {
+    /// The picture whose decode panics, as a decoder's bug would.
+    static FAILING: std::cell::Cell<Option<u64>> = const { std::cell::Cell::new(None) };
 }
 
 /// Pictures a server may send to do harm, for tests here and where a
@@ -1810,29 +2263,408 @@ mod tests {
     }
 
     #[test]
-    fn a_gif_of_endless_frames_stops_within_its_memory() {
-        // 4 MB a frame as drawn, from 20 bytes each.
-        let frames = vec![[0, 0, 1, 1]; 80];
-        let flood = bare_gif((1024, 1024), &frames);
-        assert!(flood.len() < 2000);
-        let decoded = decoded_gif(flood, 1024).unwrap();
-        assert_eq!(decoded.frame_count(), 64);
-        assert_eq!(bytes_of(&decoded) as u64, MAX_GIF_BYTES);
+    fn a_long_recording_plays_every_frame_smaller() {
+        let plan = |width, height, frames, side| {
+            let shape = Shape {
+                width,
+                height,
+                frames,
+                within: true,
+            };
+            let (side, kept) = shape.plan(side);
+            let (wide, high) = scaled_size(width, height, side);
+            let bytes = u64::from(wide) * u64::from(high) * 4 * kept as u64;
+            assert!(bytes <= MAX_ANIMATION_BYTES, "{bytes} bytes");
+            (side, kept)
+        };
+        // Screen recordings, in a message and in the lightbox: all of them,
+        // at the size that fits.
+        assert_eq!(plan(1280, 720, 300, 1024), (386, 300));
+        assert_eq!(plan(1280, 720, 300, 3072), (386, 300));
+        assert_eq!(plan(1920, 1080, 150, 3072), (546, 150));
+        // What fits as it is stays as it is.
+        assert_eq!(plan(480, 270, 120, 768), (768, 120));
+        assert_eq!(plan(1280, 720, 30, 1024), (1024, 30));
+        assert_eq!(plan(128, 128, 400, 96), (96, 400));
+        // Past the smallest side the later frames go: 80 seconds at 30 a second.
+        assert_eq!(plan(1280, 720, 2400, 1024), (320, 436));
+        // A file that claims frames without end, each redrawing its canvas.
+        assert_eq!(plan(2000, 2000, 600, 768), (320, 134));
+        assert_eq!(plan(4096, 4096, 100_000, 48), (48, 32));
+        assert_eq!(plan(65_535, 1, usize::MAX, 48), (48, 8192));
+        assert_eq!(plan(0, 0, 0, 0), (0, 1));
+    }
 
-        // Small frames: as many as their bytes allow.
-        assert_eq!(gif_frame_limit(480, 270, 768), 517);
-        assert_eq!(gif_frame_limit(16, 16, 96), 262_144);
-        // Scaled down, the bytes kept say little: the canvas drawn counts.
-        assert_eq!(gif_frame_limit(4096, 4096, 48), 64);
-        assert_eq!(gif_frame_limit(6000, 4000, 768), 44);
-        assert_eq!(gif_frame_limit(65_535, 1, 48), 16_384);
-        assert_eq!(gif_frame_limit(0, 0, 0), 1 << 26);
+    #[test]
+    fn a_gif_of_endless_frames_stops_within_its_memory() {
+        // 20 bytes a frame, each drawn as the whole canvas.
+        let flood = bare_gif((400, 400), &vec![[0, 0, 1, 1]; 600]);
+        assert!(flood.len() < 13_000);
+        let shape = gif_shape(&flood).unwrap();
+        assert_eq!((shape.width, shape.height, shape.frames), (400, 400, 600));
+        let decoded = decoded_gif(flood.clone(), 768).unwrap();
+        assert_eq!(decoded.frame_count(), 245);
+        assert_eq!(decoded.size(0).width.0, 320);
+        assert!(bytes_of(&decoded) as u64 <= MAX_ANIMATION_BYTES);
+        // A few frames more than fit: all of them, a little smaller.
+        let some = bare_gif((1024, 1024), &vec![[0, 0, 1, 1]; 30]);
+        let decoded = decoded_gif(some, 1024).unwrap();
+        assert_eq!(decoded.frame_count(), 30);
+        assert!(decoded.size(0).width.0 > 800);
+        assert!(bytes_of(&decoded) as u64 <= MAX_ANIMATION_BYTES);
+    }
+
+    #[test]
+    fn a_gifs_frames_are_counted_without_decoding_them() {
+        let counted = |bytes: &[u8]| gif_shape(bytes).map(|shape| (shape.frames, shape.within));
+        assert_eq!(counted(&gif(40, 30, 7).bytes), Some((7, true)));
+        let bare = bare_gif((8, 8), &[[0, 0, 8, 8], [4, 4, 4, 4], [7, 7, 2, 1]]);
+        assert_eq!(counted(&bare), Some((3, false)));
+        // Cut anywhere, it has the frames before the cut and does not fail.
+        for end in 0..bare.len() {
+            let frames = counted(&bare[..end]).map_or(0, |(frames, _)| frames);
+            assert!(frames <= 3, "{end}");
+        }
+        assert_eq!(counted(&bare[..40]), Some((1, true)));
+        assert_eq!(counted(b"\x89PNG\r\n\x1a\n"), None);
+    }
+
+    /// A WebP that plays `frames` frames of 4 by 4 on a `canvas`.
+    fn playing_webp(canvas: (u32, u32), frames: usize) -> Vec<u8> {
+        let mut still = Vec::new();
+        DynamicImage::ImageRgba8(RgbaImage::from_pixel(4, 4, image::Rgba([255, 0, 0, 255])))
+            .write_to(&mut Cursor::new(&mut still), image::ImageFormat::WebP)
+            .unwrap();
+        let three = |number: u32| number.to_le_bytes()[..3].to_vec();
+        let mut body = b"WEBP".to_vec();
+        let mut chunk = |name: &[u8; 4], data: &[u8]| {
+            body.extend(name);
+            body.extend((data.len() as u32).to_le_bytes());
+            body.extend(data);
+            body.extend(&[0][..data.len() % 2]);
+        };
+        // It plays and has opacity.
+        let size = [three(canvas.0 - 1), three(canvas.1 - 1)].concat();
+        chunk(b"VP8X", &[&[0x12, 0, 0, 0][..], &size].concat());
+        chunk(b"ANIM", &[0; 6]);
+        for _ in 0..frames {
+            let place = [three(0), three(0), three(3), three(3), three(40)].concat();
+            // The still's own chunk is the frame.
+            chunk(b"ANMF", &[&place[..], &[0], &still[12..]].concat());
+        }
+        let mut bytes = b"RIFF".to_vec();
+        bytes.extend((body.len() as u32).to_le_bytes());
+        bytes.extend(body);
+        bytes
+    }
+
+    /// What a window draws of `image` at `fit` once it has decoded: its
+    /// frames and its width.
+    fn drawn(cx: &mut gpui_kit::TestAppContext, image: &Arc<Image>, fit: Fit) -> (usize, i32) {
+        cx.update(crate::ui::theme::init);
+        let seen = std::rc::Rc::new(RefCell::new(Vec::new()));
+        let picture = source(image, fit);
+        let (_, cx) = cx.add_window_view(|_, _| Drawn(picture, seen.clone()));
+        cx.run_until_parked();
+        seen.take().last().copied().unwrap_or_default()
+    }
+
+    #[gpui_kit::test]
+    fn an_emoji_that_plays_is_decoded_here_within_limits(cx: &mut gpui_kit::TestAppContext) {
+        let webp = |bytes| Arc::new(Image::from_bytes(ImageFormat::Webp, bytes));
+        let emoji = webp(playing_webp((64, 64), 5));
+        assert_eq!(webp_shape(&emoji.bytes).map(|shape| shape.frames), Some(5));
+        // It plays where a face or an emoji is drawn, and is a still elsewhere.
+        assert_eq!(drawn(cx, &emoji, Fit::Icon), (5, 64));
+        assert_eq!(drawn(cx, &emoji, Fit::Tile), (1, 64));
+        // One that does not play is drawn as any picture is.
+        let mut still = Vec::new();
+        DynamicImage::ImageRgba8(RgbaImage::new(40, 30))
+            .write_to(&mut Cursor::new(&mut still), image::ImageFormat::WebP)
+            .unwrap();
+        assert_eq!(drawn(cx, &webp(still), Fit::Icon), (1, 40));
+
+        // 188 bytes that claim a canvas of 144 megapixels for every frame.
+        let bomb = webp(playing_webp((12_000, 12_000), 2));
+        assert!(bomb.bytes.len() < 200, "{}", bomb.bytes.len());
+        assert_eq!(drawn(cx, &bomb, Fit::Icon), (0, 0));
+        assert_eq!(decoded(&bomb, Fit::Icon), Decoded::Failed);
+        // Frames without end: as many as fit.
+        let flood = playing_webp((512, 512), 2000);
+        let (side, kept) = webp_shape(&flood).unwrap().plan(96);
+        assert_eq!((side, kept), (96, 2000));
+        let (side, kept) = webp_shape(&flood).unwrap().plan(768);
+        assert_eq!((side, kept), (320, 245));
+        let played = decode_playing_webp(&playing_webp((512, 512), 300), 768).unwrap();
+        assert_eq!((played.frame_count(), played.size(0).width.0), (245, 320));
+    }
+
+    #[test]
+    fn an_svg_says_its_size_in_its_first_tag() {
+        let size = |svg: &str| svg_size(svg.as_bytes());
+        let svg = |attributes: &str| {
+            size(&format!(
+                r#"<svg xmlns="http://www.w3.org/2000/svg" {attributes}><rect width="9999"/></svg>"#
+            ))
+        };
+        assert_eq!(svg(r#"width="640" height="480""#), Some((640., 480.)));
+        assert_eq!(svg(r#"width='24px' height='12.5px'"#), Some((24., 12.5)));
+        // Units.
+        assert_eq!(svg(r#"width="1in" height="72pt""#), Some((96., 96.)));
+        assert_eq!(svg(r#"width="25.4mm" height="2.54cm""#), Some((96., 96.)));
+        assert_eq!(svg(r#"width="2pc" height="3""#), Some((32., 3.)));
+        // The view box alone, or shares of it.
+        assert_eq!(svg(r#"viewBox="0 0 24 24""#), Some((24., 24.)));
+        assert_eq!(svg(r#"viewBox="0,0,300,150""#), Some((300., 150.)));
+        let shares = r#"width="100%" height="50%" viewBox="0 0 300 150""#;
+        assert_eq!(svg(shares), Some((300., 75.)));
+        assert_eq!(
+            svg(r#"width="64" viewBox="0 0 300 150""#),
+            Some((64., 150.))
+        );
+        // What comes before the tag.
+        let prolog = "\u{feff}<?xml version=\"1.0\"?>\n<!-- Made by hand -->\n<!DOCTYPE svg PUBLIC \"-//W3C//DTD SVG 1.1//EN\" \"http://www.w3.org/Graphics/SVG/1.1/DTD/svg11.dtd\">\n<svg:svg width=\"10\" height=\"20\"/>";
+        assert_eq!(size(prolog), Some((10., 20.)));
+        // What it does not say, or this does not read, the renderer finds out.
+        for unknown in [
+            svg(""),
+            svg(r#"width="100%" height="100%""#),
+            svg(r#"width="10em" height="10em""#),
+            svg(r#"width="&w;" height="10""#),
+            svg(r#"width="0" height="10""#),
+            svg(r#"width="-5" height="10""#),
+            svg(r#"width="1e999" height="10""#),
+            size("<!DOCTYPE svg [<!ENTITY w \"65535\">]><svg width=\"&w;\" height=\"1\"/>"),
+            size("<svg width=\"10\" height=\"10\""),
+            size("<html><svg width=\"10\" height=\"10\"/></html>"),
+            size(""),
+        ] {
+            assert_eq!(unknown, None);
+        }
+        // Drawn at twice its size, and no side past 8,192.
+        assert_eq!(svg_pixels((100., 50.)), 200. * 100.);
+        assert_eq!(svg_pixels((65_535., 65_535.)), 8192. * 8192.);
+        assert_eq!(svg_pixels((65_535., 8.)), 8192.);
+    }
+
+    fn svg(attributes: &str) -> Arc<Image> {
+        let svg = format!(
+            r#"<svg xmlns="http://www.w3.org/2000/svg" {attributes}><rect width="10" height="10"/></svg>"#
+        );
+        Arc::new(Image::from_bytes(ImageFormat::Svg, svg.into_bytes()))
+    }
+
+    #[gpui_kit::test]
+    fn an_svg_is_drawn_within_the_budget_or_not_at_all(cx: &mut gpui_kit::TestAppContext) {
+        // As GPUI draws it: at twice its size.
+        let logo = svg(r#"width="100" height="50""#);
+        assert_eq!(drawn(cx, &logo, Fit::Tile), (1, 200));
+        let kept = STORE.with(|store| store.borrow().kept);
+        assert_eq!(kept, 200 * 100 * 4, "it counts toward the budget");
+        let poster = svg(r#"width="210mm" height="297mm" viewBox="0 0 210 297""#);
+        assert_eq!(drawn(cx, &poster, Fit::Tile), (1, 1587));
+
+        // 150 bytes that ask for 8,192 by 8,192 pixels, 256 MB.
+        let bomb = svg(r#"width="65535" height="65535""#);
+        assert!(bomb.bytes.len() < 160);
+        assert_eq!(drawn(cx, &bomb, Fit::Tile), (0, 0));
+        assert_eq!(decoded(&bomb, Fit::Tile), Decoded::Failed);
+        let rendered = std::cell::Cell::new(false);
+        let refused = decode_svg(&bomb, |_| {
+            rendered.set(true);
+            Err("drawn".into())
+        });
+        assert_eq!(refused.err().as_deref(), Some(TOO_LARGE));
+        assert!(!rendered.get(), "refused before it is drawn");
+        // One that hides its size is refused once it is drawn.
+        let hidden = decode_svg(&svg(""), |_| {
+            let frame = Frame::new(RgbaImage::new(5000, 5000));
+            Ok(Arc::new(RenderImage::new(vec![frame])))
+        });
+        assert_eq!(hidden.err().as_deref(), Some(TOO_LARGE));
+    }
+
+    #[test]
+    fn only_a_picture_within_limits_is_left_to_gpui() {
+        let image = |format, bytes| Image::from_bytes(format, bytes);
+        assert!(decodes_whole(&png(3000, 200)));
+        assert!(decodes_whole(&gif(40, 30, 3)));
+        assert!(decodes_whole(&svg(r#"width="100" height="50""#)));
+        assert!(decodes_whole(&image(
+            ImageFormat::Webp,
+            playing_webp((64, 64), 5)
+        )));
+        // What claims more than it may take, in each format.
+        let bombs = [
+            image(ImageFormat::Png, png_claiming(65_535, 65_535)),
+            image(ImageFormat::Png, png_claiming(6000, 4001)),
+            image(
+                ImageFormat::Gif,
+                bare_gif((65_535, 65_535), &[[0, 0, 1, 1]]),
+            ),
+            image(
+                ImageFormat::Gif,
+                bare_gif((8, 8), &[[0, 0, 65_535, 65_535]]),
+            ),
+            image(
+                ImageFormat::Gif,
+                bare_gif((1024, 1024), &vec![[0, 0, 1, 1]; 30]),
+            ),
+            image(ImageFormat::Webp, playing_webp((12_000, 12_000), 2)),
+            image(ImageFormat::Webp, playing_webp((512, 512), 2000)),
+            image(ImageFormat::Png, b"<html>".to_vec()),
+        ];
+        for bomb in &bombs {
+            assert!(
+                !decodes_whole(bomb),
+                "{:?} {}",
+                bomb.format,
+                bomb.bytes.len()
+            );
+        }
+        assert!(!decodes_whole(&svg(r#"width="65535" height="65535""#)));
+    }
+
+    #[test]
+    fn a_large_photo_is_made_smaller_before_it_is_copied() {
+        // 18 megapixels without opacity.
+        let photo = image::RgbImage::from_fn(6000, 3000, |x, y| {
+            image::Rgb([(x / 24) as u8, (y / 12) as u8, ((x + y) / 40) as u8])
+        });
+        let photo = DynamicImage::ImageRgb8(photo);
+        let small = reduced(photo.clone(), 768);
+        // By a whole factor, to no less than twice what is asked for.
+        assert_eq!((small.width(), small.height()), (2000, 1000));
+        let (fast, plain) = (
+            shrunk(small, 768).unwrap(),
+            shrunk(photo.clone(), 768).unwrap(),
+        );
+        assert_eq!(fast.dimensions(), (768, 384));
+        assert_eq!(fast.dimensions(), plain.dimensions());
+        let apart = (fast.iter().zip(plain.iter()))
+            .map(|(a, b)| a.abs_diff(*b))
+            .max();
+        assert!(apart <= Some(2), "{apart:?} levels apart");
+        // A gray one too, and nothing else: not a small picture, one with
+        // opacity, or one asked for nearly whole.
+        let gray = DynamicImage::ImageLuma8(image::GrayImage::new(4100, 4100));
+        assert_eq!(reduced(gray, 768).width(), 4100 / 2);
+        assert_eq!(reduced(photo.clone(), 2048).width(), 6000);
+        let small = DynamicImage::ImageRgb8(image::RgbImage::new(4000, 3000));
+        assert_eq!(reduced(small, 96).width(), 4000);
+        let clear = DynamicImage::ImageRgba8(RgbaImage::new(4100, 4100));
+        assert_eq!(reduced(clear, 96).width(), 4100);
+    }
+
+    /// The state of `image`'s decode at `fit`.
+    fn decoding(image: &Arc<Image>, fit: Fit) -> &'static str {
+        STORE.with(
+            |store| match &store.borrow().entries[&(image.id, fit)].state {
+                State::Idle => "idle",
+                State::Fetching => "fetching",
+                State::Decoding(_) => "decoding",
+                State::Ready(..) => "ready",
+                State::Failed => "failed",
+            },
+        )
+    }
+
+    #[gpui_kit::test]
+    fn large_pictures_decode_one_at_a_time(cx: &mut gpui_kit::TestAppContext) {
+        cx.update(crate::ui::theme::init);
+        // 16.8 megapixels each.
+        let large = |shade: u8| {
+            let picture = image::GrayImage::from_pixel(4100, 4100, image::Luma([shade]));
+            let mut bytes = Vec::new();
+            DynamicImage::ImageLuma8(picture)
+                .write_to(&mut Cursor::new(&mut bytes), image::ImageFormat::Png)
+                .unwrap();
+            Arc::new(Image::from_bytes(ImageFormat::Png, bytes))
+        };
+        let (first, small) = (large(1), png(40, 30));
+        assert!(is_big(&Encoded::Image(first.clone())));
+        assert!(!is_big(&Encoded::Image(small.clone())));
+        // Another large picture is decoding.
+        BIG_TURN.1.try_recv().expect("nothing large decodes yet");
+        let turn = Turn;
+        let seen = std::rc::Rc::new(RefCell::new(Vec::new()));
+        let (large, little) = (source(&first, Fit::Tile), source(&small, Fit::Tile));
+        let drawn = seen.clone();
+        cx.add_window(|_, _| Drawn(large, drawn));
+        let (_, cx) = cx.add_window_view(|_, _| Drawn(little, seen.clone()));
+        cx.run_until_parked();
+        assert_eq!(decoding(&first, Fit::Tile), "decoding", "it waits its turn");
+        assert_eq!(decoding(&small, Fit::Tile), "ready", "a small one does not");
+        drop(turn);
+        cx.run_until_parked();
+        assert_eq!(decoding(&first, Fit::Tile), "ready");
+
+        // One whose decoder panics gives its turn up all the same.
+        let broken = large(2);
+        FAILING.set(Some(broken.id));
+        let picture = source(&broken, Fit::Tile);
+        let (_, cx) = cx.add_window_view(|_, _| Drawn(picture, seen.clone()));
+        cx.run_until_parked();
+        FAILING.set(None);
+        assert_eq!(decoding(&broken, Fit::Tile), "failed");
+        BIG_TURN.1.try_recv().expect("the turn is free again");
+        drop(Turn);
+    }
+
+    // A panic in a decoder, on its way through the window that draws the
+    // picture: the picture fails, the app goes on, and no crash is kept to
+    // report. The second run, in a process of its own, has the app's panic
+    // hook and its log folder.
+    #[gpui_kit::test]
+    fn a_decoder_that_panics_fails_its_picture_and_is_no_crash(cx: &mut gpui_kit::TestAppContext) {
+        const INJECT: &str = "MATTY_TEST_DECODER_PANIC";
+        let child = std::env::var_os(INJECT).is_some();
+        let _logs = child.then(|| {
+            let logs = crate::logging::default_dir();
+            let logs = crate::logging::init(logs.as_deref(), Default::default());
+            crate::crash::install();
+            logs
+        });
+        let broken = png(40, 30);
+        FAILING.set(Some(broken.id));
+        assert_eq!(drawn(cx, &broken, Fit::Tile), (0, 0));
+        FAILING.set(None);
+        assert_eq!(decoded(&broken, Fit::Tile), Decoded::Failed);
+        // The next picture decodes as ever.
+        assert_eq!(drawn(cx, &png(20, 10), Fit::Tile), (1, 20));
+        if child || !cfg!(target_os = "linux") {
+            return;
+        }
+        let state = tempfile::tempdir().unwrap();
+        let name = "decoded_images::tests::a_decoder_that_panics_fails_its_picture_and_is_no_crash";
+        let child = std::process::Command::new(std::env::current_exe().unwrap())
+            .args(["--exact", name])
+            .env(INJECT, "1")
+            .env("XDG_STATE_HOME", state.path())
+            .output()
+            .unwrap();
+        assert!(child.status.success(), "{child:?}");
+        let logs = state.path().join("matty/logs");
+        let files: Vec<String> = std::fs::read_dir(&logs)
+            .unwrap()
+            .flatten()
+            .map(|file| file.file_name().to_string_lossy().into_owned())
+            .collect();
+        assert!(!files.is_empty(), "the app's log is there");
+        assert!(
+            !files.iter().any(|file| file.starts_with("crash-")),
+            "{files:?}"
+        );
+        for file in &files {
+            let logged = std::fs::read_to_string(logs.join(file)).unwrap_or_default();
+            assert!(!logged.contains("what Ada sent"), "{logged}");
+        }
     }
 
     #[test]
     fn a_decoder_that_panics_fails_one_picture_only() {
         let thread = std::thread::spawn(|| {
-            let failed = contained(|| panic!("a decoder's bug"));
+            let failed: Result<(), String> = contained(|| panic!("a decoder's bug"));
             (failed, contained(|| decode(&png(4, 4), 96)).map(|_| ()))
         });
         let (failed, next) = thread.join().expect("the thread goes on");

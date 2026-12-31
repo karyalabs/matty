@@ -28,39 +28,69 @@ impl Store {
     /// Opens or creates the database at `path`, creating its folder, and
     /// migrates it to the latest schema.
     pub fn open(path: &Path) -> Result<Self> {
-        if let Some(dir) = path.parent() {
-            std::fs::create_dir_all(dir)?;
-        }
-        let store = Self::setup(Connection::open(path)?, LATEST_VERSION)?;
-        // Tidying up only: the store opens whatever comes of it.
-        crate::outbox::drop_stray_copies(&store.conn, path, crate::outbox::STRAY_AFTER).ok();
+        let store = Self::open_untidied(path)?;
+        store.tidy(path);
         Ok(store)
     }
 
+    /// [`Store::open`] without [`Store::tidy`].
+    fn open_untidied(path: &Path) -> Result<Self> {
+        if let Some(dir) = path.parent() {
+            std::fs::create_dir_all(dir)?;
+        }
+        Self::setup(Connection::open(path)?, LATEST_VERSION)
+    }
+
+    /// Deletes the copies of attached files that no queued send needs.
+    /// Tidying up only: the store is open whatever comes of it.
+    fn tidy(&self, path: &Path) {
+        crate::outbox::drop_stray_copies(&self.conn, path, crate::outbox::STRAY_AFTER).ok();
+    }
+
     /// [`Store::open`], but a file that is not a database any more (see
-    /// [`StoreError::is_damaged`](crate::StoreError::is_damaged)) is moved to
-    /// [`damaged_copy`] and a new one begun in its place, so that one bad
-    /// file does not leave the account without a cache at every start. The
-    /// messages waiting to be sent and the drafts come along when they can
-    /// still be read. Any other failure, such as a database another process
-    /// holds, is returned and the file stays where it is.
+    /// [`StoreError::is_damaged`](crate::StoreError::is_damaged)) is moved
+    /// aside, the first to [`damaged_copy`], and a new one begun in its
+    /// place, so that one bad file does not leave the account without a
+    /// cache at every start. What only this computer has comes along when it
+    /// can still be read: the messages waiting to be sent, the drafts, the
+    /// reads made offline and the held deletes. Any other failure, such as a
+    /// database another process holds, is returned and the file stays where
+    /// it is.
+    ///
+    /// Two Mattys over one data folder can find the same damaged file at
+    /// once, so the file is opened, judged and replaced under a lock that
+    /// other processes see ([`RebuildLock`]): the one that waited finds the
+    /// new database. Where the lock cannot be had, nothing is moved.
     pub fn open_or_rebuild(path: &Path) -> Result<(Self, Option<Rebuilt>)> {
+        // From before the first look: a connection that has the damaged
+        // file open while another Matty moves it aside goes on to write the
+        // new database's `-wal` file into the copy.
+        let lock = if path.is_dir() {
+            None
+        } else {
+            if let Some(dir) = path.parent() {
+                std::fs::create_dir_all(dir)?;
+            }
+            RebuildLock::take(path).ok()
+        };
         let damage = match Self::open(path) {
             Ok(store) => return Ok((store, None)),
-            Err(error) if error.is_damaged() => error,
+            Err(error) if error.is_damaged() && lock.is_some() => error,
             Err(error) => return Err(error),
         };
-        let kept_as = damaged_copy(path);
-        if move_aside(path, &kept_as).is_err() {
+        let Ok(kept_as) = move_aside(path) else {
             return Err(damage);
-        }
-        let store = Self::open(path)?;
-        let (sends, drafts) = salvage(&store.conn, &kept_as).unwrap_or((0, 0));
+        };
+        let store = Self::open_untidied(path)?;
+        let carried = salvage(&store.conn, &kept_as);
+        // Only now, or the files of the sends that came along would go.
+        store.tidy(path);
         let rebuilt = Rebuilt {
             why: damage.to_string(),
             kept_as,
-            sends,
-            drafts,
+            sends: carried.sends,
+            drafts: carried.drafts,
+            marks: carried.marks,
         };
         Ok((store, Some(rebuilt)))
     }
@@ -187,12 +217,28 @@ pub struct Rebuilt {
     pub sends: usize,
     /// Drafts carried into the new database.
     pub drafts: usize,
+    /// Reads made offline and held deletes carried into the new database.
+    pub marks: usize,
 }
 
-/// Where [`Store::open_or_rebuild`] keeps the damaged file it found at
-/// `database`: beside it, one at a time, until sign out.
+/// How many damaged files [`Store::open_or_rebuild`] keeps for one
+/// database: the first, which is the likeliest to hold what was typed, and
+/// the newest two. A disk that damages the file at every start cannot fill
+/// itself with them.
+const DAMAGED_COPIES: usize = 3;
+
+/// Where [`Store::open_or_rebuild`] keeps the first damaged file it finds at
+/// `database`: beside it, until sign out. Later ones are numbered.
 pub fn damaged_copy(database: &Path) -> PathBuf {
-    with_suffix(database, ".damaged")
+    numbered_copy(database, 1)
+}
+
+/// The `number`th damaged copy of `database`, from 1.
+fn numbered_copy(database: &Path, number: usize) -> PathBuf {
+    match number {
+        1 => with_suffix(database, ".damaged"),
+        number => with_suffix(database, &format!(".damaged.{number}")),
+    }
 }
 
 fn with_suffix(path: &Path, suffix: &str) -> PathBuf {
@@ -201,67 +247,163 @@ fn with_suffix(path: &Path, suffix: &str) -> PathBuf {
     PathBuf::from(path)
 }
 
-/// Moves the database at `path` to `aside`, with its `-wal` file: SQLite
-/// would read one left behind into the new database. An older `aside` goes.
-fn move_aside(path: &Path, aside: &Path) -> std::io::Result<()> {
-    let gone = |result: std::io::Result<()>| match result {
+/// The files SQLite keeps beside a database, and the database itself.
+const SQLITE_FILES: [&str; 4] = ["", "-wal", "-shm", "-journal"];
+
+/// `Ok` also when the file was not there.
+fn gone(result: std::io::Result<()>) -> std::io::Result<()> {
+    match result {
         Err(error) if error.kind() != std::io::ErrorKind::NotFound => Err(error),
         _ => Ok(()),
-    };
-    for suffix in ["-wal", "-shm", "-journal"] {
-        gone(std::fs::remove_file(with_suffix(aside, suffix)))?;
     }
-    std::fs::rename(path, aside)?;
-    let moved = gone(std::fs::rename(
-        with_suffix(path, "-wal"),
-        with_suffix(aside, "-wal"),
-    ))
-    .or_else(|_| gone(std::fs::remove_file(with_suffix(path, "-wal"))));
-    // The index of the `-wal` file; SQLite writes it again.
-    let moved = moved.and(gone(std::fs::remove_file(with_suffix(path, "-shm"))));
-    if moved.is_err() {
-        // Not with a stranger's `-wal`: as it was, then.
-        let _ = std::fs::rename(aside, path);
-    }
-    moved
 }
 
-/// Copies what only this computer has, the messages waiting to be sent and
-/// the drafts, from the damaged database at `aside` into `conn`; returns how
-/// many of each. Whole or not at all, and only from a file of this schema.
-fn salvage(conn: &Connection, aside: &Path) -> Result<(usize, usize)> {
-    conn.execute(
-        "ATTACH DATABASE ?1 AS damaged",
-        [aside.to_string_lossy().as_ref()],
-    )?;
-    let copied = (|| -> Result<(usize, usize)> {
-        let version: i64 =
-            conn.query_row("SELECT version FROM damaged.schema_version", [], |row| {
-                row.get(0)
-            })?;
-        if version != LATEST_VERSION {
-            return Ok((0, 0));
+/// Held while [`Store::open_or_rebuild`] opens a database, and puts it aside
+/// and begins again when it is damaged, so that two Mattys over one data
+/// folder (a debug and a release build, say) do not both do that: the
+/// second would put the first's new database aside as the damaged one, and
+/// what was typed would be in neither.
+///
+/// It is the operating system's lock on a file beside the database, which
+/// goes when the process does, however it ends. The file stays until sign
+/// out: deleting it would let a third opener lock a new file of that name
+/// while a second still waits on the old one.
+struct RebuildLock(std::fs::File);
+
+impl RebuildLock {
+    fn path(database: &Path) -> PathBuf {
+        with_suffix(database, ".rebuild-lock")
+    }
+
+    /// Waits for the lock. An error where there are no such locks, as on
+    /// some network disks and in the browser.
+    fn take(database: &Path) -> std::io::Result<Self> {
+        let file = std::fs::OpenOptions::new()
+            .create(true)
+            .truncate(false)
+            .write(true)
+            .open(Self::path(database))?;
+        file.lock()?;
+        Ok(Self(file))
+    }
+}
+
+impl Drop for RebuildLock {
+    fn drop(&mut self) {
+        // Closing the file lets go of it too.
+        let _ = self.0.unlock();
+    }
+}
+
+/// Moves the damaged database at `path` aside and returns where to. Never
+/// onto a copy that is kept: when all [`DAMAGED_COPIES`] names are taken,
+/// the oldest but the first makes room.
+///
+/// Its `-wal` file goes along first: it may hold what was written last, and
+/// while it is gone and the main file still there, another Matty that opens
+/// the database finds it as damaged as before and waits for the lock.
+fn move_aside(path: &Path) -> std::io::Result<PathBuf> {
+    let free = (1..=DAMAGED_COPIES).find(|number| !numbered_copy(path, *number).exists());
+    let number = match free {
+        Some(number) => number,
+        None => {
+            for number in 2..DAMAGED_COPIES {
+                let (older, newer) = (numbered_copy(path, number), numbered_copy(path, number + 1));
+                for suffix in SQLITE_FILES {
+                    gone(std::fs::remove_file(with_suffix(&older, suffix)))?;
+                    let moved = std::fs::rename(
+                        with_suffix(&newer, suffix),
+                        with_suffix(&older, suffix),
+                    );
+                    gone(moved)?;
+                }
+            }
+            DAMAGED_COPIES
         }
-        let tx = conn.unchecked_transaction()?;
-        let sends = copy_rows(&tx, "outbox", "1 ORDER BY seq")?;
+    };
+    let aside = numbered_copy(path, number);
+    // What an earlier copy of that name left behind is not this one's.
+    for suffix in &SQLITE_FILES[1..] {
+        gone(std::fs::remove_file(with_suffix(&aside, suffix)))?;
+    }
+    gone(std::fs::rename(
+        with_suffix(path, "-wal"),
+        with_suffix(&aside, "-wal"),
+    ))?;
+    // The index of the `-wal` file; SQLite writes it again.
+    gone(std::fs::remove_file(with_suffix(path, "-shm")))?;
+    std::fs::rename(path, &aside)?;
+    Ok(aside)
+}
+
+/// What [`salvage`] carried over.
+#[derive(Default)]
+struct Carried {
+    sends: usize,
+    drafts: usize,
+    marks: usize,
+}
+
+/// `text` as a SQL string.
+fn quoted(text: &str) -> String {
+    format!("'{}'", text.replace('\'', "''"))
+}
+
+/// `path` as a URI that opens the file for reading only.
+fn read_only_uri(path: &Path) -> String {
+    let mut uri = String::from("file:");
+    for byte in path.to_string_lossy().bytes() {
+        match byte {
+            b'%' | b'?' | b'#' => uri.push_str(&format!("%{byte:02x}")),
+            // SQLite takes these for the path's own on Windows.
+            b'\\' => uri.push('/'),
+            _ => uri.push(char::from(byte)),
+        }
+    }
+    uri.push_str("?mode=ro");
+    uri
+}
+
+/// Copies what only this computer has from the damaged database at `aside`
+/// into `conn`: the messages waiting to be sent with their rows in the
+/// channel, the drafts, and the reads made offline and held deletes among
+/// the sync cursors. Each kind by itself, so that one that cannot be read
+/// does not keep the others back. The damaged file is only read: it may be
+/// the one copy of something that could not be carried.
+fn salvage(conn: &Connection, aside: &Path) -> Carried {
+    let mut carried = Carried::default();
+    if conn
+        .execute("ATTACH DATABASE ?1 AS damaged", [read_only_uri(aside)])
+        .is_err()
+    {
+        return carried;
+    }
+    if let Ok(sends) = copy_rows(conn, "outbox", "1 ORDER BY seq") {
+        carried.sends = sends;
         // Each one's row in the channel.
-        copy_rows(
-            &tx,
-            "posts",
-            "id IN (SELECT pending_post_id FROM damaged.outbox)",
-        )?;
-        let drafts = copy_rows(&tx, "drafts", "1")?;
-        tx.commit()?;
-        Ok((sends, drafts))
-    })();
-    let detached = conn.execute("DETACH DATABASE damaged", []);
-    let copied = copied?;
-    detached?;
-    Ok(copied)
+        let shown = "id IN (SELECT pending_post_id FROM damaged.outbox)";
+        let _ = copy_rows(conn, "posts", shown);
+    }
+    carried.drafts = copy_rows(conn, "drafts", "1").unwrap_or(0);
+    let prefixes = [
+        crate::unsent::Read::Channel.prefix(),
+        crate::unsent::Read::Thread.prefix(),
+        crate::outbox::DELETE_PREFIX,
+    ];
+    let marks: Vec<String> = prefixes
+        .iter()
+        .map(|prefix| format!("substr(key, 1, {}) = {}", prefix.len(), quoted(prefix)))
+        .collect();
+    carried.marks = copy_rows(conn, "sync_cursors", &marks.join(" OR ")).unwrap_or(0);
+    let _ = conn.execute("DETACH DATABASE damaged", []);
+    // A file SQLite made to read the `-wal` file, not part of the copy.
+    let _ = std::fs::remove_file(with_suffix(aside, "-shm"));
+    carried
 }
 
 /// Copies the rows of `damaged.<table>` that match `filter` into `table`,
-/// column by column; none when the two do not have the same columns.
+/// column by column, all or none of them; none when the two do not have
+/// the same columns.
 fn copy_rows(conn: &Connection, table: &str, filter: &str) -> Result<usize> {
     let columns = |schema: &str| -> Result<Vec<String>> {
         Ok(conn
@@ -334,23 +476,24 @@ pub fn account_key(server: &url::Url, user_id: &str) -> String {
 }
 
 /// Deletes an account's cache after sign out (#160): the database with its
-/// `-wal` and `-shm` files, a damaged one kept by
-/// [`Store::open_or_rebuild`], and the media folder. Files already gone are
-/// fine; the first other failure is returned after trying the rest.
+/// `-wal` and `-shm` files, the damaged ones kept by
+/// [`Store::open_or_rebuild`] with its lock file, and the media folder.
+/// Files already gone are fine; the first other failure is returned after
+/// trying the rest.
 pub fn forget(database: &Path, media: Option<&Path>) -> std::io::Result<()> {
     let mut first = None;
     let mut note = |result: std::io::Result<()>| {
-        if let Err(error) = result
-            && error.kind() != std::io::ErrorKind::NotFound
-        {
+        if let Err(error) = gone(result) {
             first.get_or_insert(error);
         }
     };
-    for database in [database, &damaged_copy(database)] {
-        for suffix in ["", "-wal", "-shm", "-journal"] {
-            note(std::fs::remove_file(with_suffix(database, suffix)));
+    let copies = (1..=DAMAGED_COPIES).map(|number| numbered_copy(database, number));
+    for database in std::iter::once(database.to_owned()).chain(copies) {
+        for suffix in SQLITE_FILES {
+            note(std::fs::remove_file(with_suffix(&database, suffix)));
         }
     }
+    note(std::fs::remove_file(RebuildLock::path(database)));
     if let Some(media) = media {
         note(std::fs::remove_dir_all(media));
     }
@@ -379,4 +522,37 @@ pub fn path_for_key(key: &str) -> Option<PathBuf> {
             .join("accounts")
             .join(format!("{key}.sqlite"))
     })
+}
+
+#[cfg(test)]
+mod tests {
+    #![allow(clippy::unwrap_used)]
+
+    use super::*;
+
+    /// The copy may be all that is left of what was typed. Reading it for
+    /// what can be carried over must not write to it, nor fold its `-wal`
+    /// file into it and delete that, as closing a database does.
+    #[test]
+    fn carrying_over_only_reads_the_damaged_copy() {
+        let dir = tempfile::tempdir().unwrap();
+        let live = dir.path().join("live.sqlite");
+        let aside = dir.path().join("account.sqlite.damaged");
+        let wal = |path: &Path| with_suffix(path, "-wal");
+        let open = Store::open(&live).unwrap();
+        crate::unsent::keep(open.conn(), crate::unsent::Read::Channel, "c1", 7).unwrap();
+        // As a kill leaves them: the write is still in the `-wal` file.
+        std::fs::copy(&live, &aside).unwrap();
+        std::fs::copy(wal(&live), wal(&aside)).unwrap();
+        drop(open);
+        let before = (std::fs::read(&aside).unwrap(), std::fs::read(wal(&aside)).unwrap());
+        assert!(!before.1.is_empty());
+
+        let new = Store::open(&dir.path().join("account.sqlite")).unwrap();
+        let carried = salvage(new.conn(), &aside);
+        assert_eq!(carried.marks, 1);
+        drop(new);
+        let after = (std::fs::read(&aside).unwrap(), std::fs::read(wal(&aside)).unwrap());
+        assert!(before == after, "the damaged copy was written to");
+    }
 }

@@ -16,7 +16,7 @@ pub enum Read {
 }
 
 impl Read {
-    fn prefix(self) -> &'static str {
+    pub(crate) fn prefix(self) -> &'static str {
         match self {
             Self::Channel => "unsent_read:",
             Self::Thread => "unsent_thread_read:",

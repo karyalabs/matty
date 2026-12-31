@@ -364,6 +364,8 @@ pub struct LoginView {
     picked_ldap: bool,
     /// The URL last sent to be checked, remembered once it goes through.
     checking: Option<String>,
+    /// The brand image last looked at, and whether it may be drawn.
+    brand_fits: Option<(u64, bool)>,
     focus: FocusHandle,
     first_provider: FocusHandle,
     _subscriptions: Vec<gpui_kit::Subscription>,
@@ -456,6 +458,7 @@ impl LoginView {
             offer_token: false,
             picked_ldap: false,
             checking: None,
+            brand_fits: None,
             focus: cx.focus_handle(),
             first_provider: cx.focus_handle(),
             _subscriptions: subscriptions,
@@ -1359,6 +1362,18 @@ impl Render for LoginView {
             Some(brand) => (brand.image, brand.text.unwrap_or(hint)),
             None => (None, hint),
         };
+        // It is whatever the server at a typed address sends, and GPUI
+        // decodes it whole and keeps it: one whose file claims more than a
+        // message's picture may take is left out.
+        let image = image.filter(|image| {
+            let id = image.0.id;
+            let fits = match self.brand_fits {
+                Some((looked_at, fits)) if looked_at == id => fits,
+                _ => crate::decoded_images::decodes_whole(&image.0),
+            };
+            self.brand_fits = Some((id, fits));
+            fits
+        });
         let form = col(&theme, 5.)
             .w_full()
             .when(!narrow, |card| {
@@ -1370,10 +1385,8 @@ impl Render for LoginView {
             })
             .children(image.map(|image| {
                 use gpui_kit::StyledImage as _;
-                // Decoded within limits, like a message's picture: it is
-                // whatever the server at a typed address sends.
-                let fit = crate::decoded_images::Fit::Card;
-                gpui_kit::img(crate::decoded_images::source(&image.0, fit))
+                gpui_kit::img(gpui_kit::ImageSource::Image(image.0))
+                    .debug_selector(|| "brand-image".into()) // i18n-ignore
                     .max_w_full()
                     .max_h(scaled(&theme, 116.))
                     .object_fit(gpui_kit::ObjectFit::Contain)
@@ -1798,34 +1811,70 @@ mod tests {
         assert!(!card.shows("Use a personal access token instead"));
     }
 
+    fn branded(
+        cx: &mut gpui_kit::TestAppContext,
+        format: gpui_kit::ImageFormat,
+        bytes: Vec<u8>,
+    ) -> Card {
+        let image = std::sync::Arc::new(gpui_kit::Image::from_bytes(format, bytes));
+        let brand = Brand {
+            image: Some(BrandImage(image)),
+            text: None,
+        };
+        let model = LoginModel {
+            step: LoginStep::Methods(server(SignInMethods {
+                brand: Some(brand),
+                ..methods(true, false)
+            })),
+            ..LoginModel::default()
+        };
+        let mut card = Card::open(cx, model);
+        card.cx.run_until_parked();
+        card.redraw();
+        card
+    }
+
+    /// Where the brand image is drawn: its width and height.
+    fn brand_box(card: &mut Card) -> Option<(f32, f32)> {
+        let bounds = card.cx.debug_bounds("brand-image")?;
+        Some((bounds.size.width.into(), bounds.size.height.into()))
+    }
+
+    // The picture is as wide as the card and no taller than 116, whatever its
+    // shape: an admin's wide wordmark and tall poster keep their boxes.
+    #[gpui_kit::test]
+    fn a_brand_image_of_any_shape_keeps_its_box(cx: &mut gpui_kit::TestAppContext) {
+        use gpui_kit::ImageFormat::Png;
+        let png = |width, height| {
+            let mut bytes = Vec::new();
+            image::DynamicImage::new_rgba8(width, height)
+                .write_to(
+                    &mut std::io::Cursor::new(&mut bytes),
+                    image::ImageFormat::Png,
+                )
+                .unwrap();
+            bytes
+        };
+        for (size, drawn) in [
+            ((3000, 200), (404., 116.)),
+            ((400, 2000), (400., 116.)),
+            ((100, 3000), (100., 116.)),
+            ((300, 100), (300., 100.)),
+            ((48, 48), (48., 48.)),
+        ] {
+            let mut card = branded(cx, Png, png(size.0, size.1));
+            assert_eq!(brand_box(&mut card), Some(drawn), "{size:?}");
+        }
+    }
+
     /// The picture is whatever a server sends to someone who has only typed
     /// its address: 59 bytes can claim 16 GB of pixels.
     #[gpui_kit::test]
-    fn a_brand_image_that_claims_too_many_pixels_only_fails_to_show(
-        cx: &mut gpui_kit::TestAppContext,
-    ) {
-        use crate::decoded_images::{Decoded, Fit, decoded, hostile::png_claiming};
-        let image = std::sync::Arc::new(gpui_kit::Image::from_bytes(
-            gpui_kit::ImageFormat::Png,
-            png_claiming(65_535, 65_535),
-        ));
-        let brand = Brand {
-            image: Some(BrandImage(image.clone())),
-            text: None,
-        };
-        let mut card = Card::open(
-            cx,
-            LoginModel {
-                step: LoginStep::Methods(server(SignInMethods {
-                    brand: Some(brand),
-                    ..methods(true, false)
-                })),
-                ..LoginModel::default()
-            },
-        );
-        card.cx.run_until_parked();
-        card.redraw();
-        assert_eq!(decoded(&image, Fit::Card), Decoded::Failed);
+    fn a_brand_image_that_claims_too_many_pixels_is_left_out(cx: &mut gpui_kit::TestAppContext) {
+        use crate::decoded_images::hostile::png_claiming;
+        let mut card = branded(cx, gpui_kit::ImageFormat::Png, png_claiming(65_535, 65_535));
+        assert_eq!(brand_box(&mut card), None);
+        assert!(card.shows("Sign in"), "the rest of the page is there");
     }
 
     #[gpui_kit::test]

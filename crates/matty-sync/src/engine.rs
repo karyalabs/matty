@@ -1042,6 +1042,7 @@ pub(crate) struct Engine {
 
 impl Engine {
     pub(crate) fn new(store: Store) -> Self {
+        matty_api::lenient::on_oddity(log_oddity);
         let (loaded, loaded_inbox) = mpsc::unbounded_channel();
         let me = posts::cursor(store.conn(), ME_KEY).ok().flatten();
         Self {
@@ -3183,12 +3184,16 @@ impl Engine {
                 per_page: THREADS_PAGE,
                 ..ThreadsQuery::default()
             };
-            let threads = client
-                .user_threads(&user_id, &team_id, &query)
-                .await
+            let page = client.user_threads(&user_id, &team_id, &query);
+            let (threads, left_out) = matty_api::lenient::counted(page).await;
+            let threads = threads
                 .inspect_err(|error| tracing::debug!(%error, "could not read more threads"))
                 .ok();
-            let _ = results.send(Loaded::MoreThreads { team_id, threads });
+            let _ = results.send(Loaded::MoreThreads {
+                team_id,
+                threads,
+                left_out,
+            });
         });
     }
 
@@ -3900,29 +3905,36 @@ impl Engine {
                 me,
                 capabilities,
                 preferences,
+                preferences_whole,
                 teams,
+                teams_whole,
             } => {
                 let crt = collapsed_threads(capabilities.collapsed_threads, &preferences);
                 let tx = self.store.write()?;
                 sidebar::upsert_users(&tx, std::slice::from_ref(&*me))?;
                 // Whole, so one removed on another device goes here too. One
                 // changed here may still be on its way there.
-                let kept = serde_json::json!(self.changed_preferences).to_string();
-                tx.execute(
-                    "DELETE FROM preferences WHERE category || char(10) || name
-                     NOT IN (SELECT value FROM json_each(?1))",
-                    [kept],
-                )?;
+                // Not when the server sent one that did not decode: that one
+                // was not removed anywhere.
+                if preferences_whole {
+                    let kept = serde_json::json!(self.changed_preferences).to_string();
+                    tx.execute(
+                        "DELETE FROM preferences WHERE category || char(10) || name
+                         NOT IN (SELECT value FROM json_each(?1))",
+                        [kept],
+                    )?;
+                }
                 sidebar::upsert_preferences(&tx, &preferences)?;
                 sidebar::upsert_preferences(&tx, &self.shown_early)?;
-                // Teams the user left since the last load go.
+                // Teams the user left since the last load go, when the list
+                // is whole: a team that did not decode was not left.
                 let current: BTreeSet<&str> = teams
                     .iter()
                     .filter(|team| team.delete_at == 0)
                     .map(|team| team.id.as_str())
                     .collect();
                 for cached in cached_team_ids(&tx)? {
-                    if !current.contains(cached.as_str()) {
+                    if teams_whole && !current.contains(cached.as_str()) {
                         sidebar::delete_team(&tx, &cached)?;
                     }
                 }
@@ -3986,16 +3998,18 @@ impl Engine {
                 categories,
                 users,
                 group_users,
+                whole,
             } => {
                 let tx = self.store.write()?;
                 sidebar::upsert_users(&tx, &users)?;
                 sidebar::upsert_users(&tx, &group_users)?;
                 sidebar::upsert_channels(&tx, &channels)?;
-                if let Some(me) = &self.me {
+                // A membership that did not decode is not a channel left.
+                if let Some(me) = self.me.as_ref().filter(|_| whole) {
                     sidebar::forget_other_memberships(&tx, &team_id, me, &members)?;
                 }
                 sidebar::upsert_channel_members(&tx, &members)?;
-                sidebar::replace_categories(&tx, &team_id, &categories)?;
+                replace_categories(&tx, &team_id, &categories, whole)?;
                 let reads = match &self.me {
                     Some(me) => {
                         unsent_channel_reads(&tx, me, &self.open_channels, &channels, &members)?
@@ -4591,9 +4605,10 @@ impl Engine {
             Loaded::Categories {
                 team_id,
                 categories,
+                whole,
             } => {
                 let tx = self.store.write()?;
-                sidebar::replace_categories(&tx, &team_id, &categories)?;
+                replace_categories(&tx, &team_id, &categories, whole)?;
                 // What the server lacks is on its way, or waits for a load.
                 keep_folds(&tx, &categories)?;
                 tx.commit()?;
@@ -4858,7 +4873,11 @@ impl Engine {
                 dirty.channels.insert(channel_id);
                 dirty.threads.extend(self.open_threads.iter().cloned());
             }
-            Loaded::MoreThreads { team_id, threads } => {
+            Loaded::MoreThreads {
+                team_id,
+                threads,
+                left_out,
+            } => {
                 let pages = self.thread_list_pages.entry(team_id.clone()).or_default();
                 pages.loading = false;
                 dirty.thread_lists.insert(team_id.clone());
@@ -4870,7 +4889,7 @@ impl Engine {
                 pages.answered |= posts::threads(self.store.conn(), &team_id, false, 1)?.is_empty();
                 pages.extra += page.threads.len();
                 pages.total = Some(page.total);
-                pages.complete = page.threads.len() < THREADS_PAGE as usize;
+                pages.complete = page.threads.len() + left_out < THREADS_PAGE as usize;
                 let tx = self.store.write()?;
                 posts::upsert_threads(&tx, &team_id, &page.threads)?;
                 tx.commit()?;
@@ -7008,6 +7027,41 @@ fn teams_of(tx: &Db, channel: &Channel) -> Result<Vec<String>, StoreError> {
     Ok(teams)
 }
 
+/// Logs what a server did that Mattermost does not: how many elements of an
+/// answer did not decode and where it came from, never what they held.
+fn log_oddity(oddity: matty_api::lenient::Oddity<'_>) {
+    use matty_api::lenient::Oddity;
+    match oddity {
+        Oddity::LeftOut { from, count } => {
+            tracing::warn!(
+                from,
+                count,
+                "left out what did not decode in the server's answer"
+            );
+        }
+        Oddity::EndlessPages { pages } => {
+            tracing::warn!(pages, "a list went on page after page, and was cut short");
+        }
+    }
+}
+
+/// Stores a team's categories in place of those cached. Not when the server
+/// sent a category or one of its channels that did not decode (`whole` is
+/// false) and the cache has the team's: those stay as they are, since what
+/// the answer lacks would be deleted, and its channels would leave their
+/// categories.
+fn replace_categories(
+    conn: &Db,
+    team_id: &str,
+    categories: &matty_api::models::SidebarCategories,
+    whole: bool,
+) -> Result<(), StoreError> {
+    if whole || sidebar::category_order(conn, team_id)?.is_empty() {
+        sidebar::replace_categories(conn, team_id, categories)?;
+    }
+    Ok(())
+}
+
 /// Puts back the folds the server may not have yet, after its categories were
 /// stored, and gives them.
 fn keep_folds(
@@ -7359,7 +7413,9 @@ mod tests {
             }),
             capabilities: Box::new(capabilities.unwrap()),
             preferences,
+            preferences_whole: true,
             teams: Vec::new(),
+            teams_whole: true,
         }
     }
 

@@ -39,7 +39,11 @@ pub(crate) enum Loaded {
         me: Box<User>,
         capabilities: Box<ServerCapabilities>,
         preferences: Vec<Preference>,
+        /// Whether those are all of them: see [`whole`].
+        preferences_whole: bool,
         teams: Vec<Team>,
+        /// Whether those are all of them.
+        teams_whole: bool,
     },
     /// One team's channels and sidebar, with the people its direct
     /// messages are with.
@@ -52,6 +56,9 @@ pub(crate) enum Loaded {
         /// The other people in the team's group messages, which the app
         /// names by them.
         group_users: Vec<User>,
+        /// Whether the channels, memberships and categories are all the
+        /// server has: see [`whole`].
+        whole: bool,
     },
     /// A team could not load; the others carry on.
     TeamFailed {
@@ -114,6 +121,9 @@ pub(crate) enum Loaded {
     MoreThreads {
         team_id: String,
         threads: Option<matty_api::models::UserThreads>,
+        /// How many threads of the page did not decode; they were sent all
+        /// the same, and a page is the last by what was sent.
+        left_out: usize,
     },
     /// An opened channel's counts.
     Stats(ChannelStats),
@@ -211,6 +221,8 @@ pub(crate) enum Loaded {
     Categories {
         team_id: String,
         categories: SidebarCategories,
+        /// Whether those are all of them: see [`whole`].
+        whole: bool,
     },
     /// The server's config or license changed.
     Capabilities(Box<ServerCapabilities>),
@@ -369,6 +381,20 @@ impl Loaded {
     }
 }
 
+/// What `request` answers, and whether that is all of it. An element the
+/// server sent that did not decode is left out of a list (see
+/// [`matty_api::lenient`]), and is not gone for that: whatever deletes what
+/// a list does not name must only add when this says `false`.
+///
+/// Every list the cache is pruned by is asked through here, and carries the
+/// answer in its [`Loaded`].
+pub(crate) async fn whole<T>(
+    request: impl Future<Output = Result<T, ApiError>>,
+) -> Result<(T, bool), ApiError> {
+    let (answer, left_out) = matty_api::lenient::counted(request).await;
+    Ok((answer?, left_out == 0))
+}
+
 /// The groups `@name` mentions, and which of them the user is in.
 pub(crate) async fn groups(client: &Client, user_id: &str) -> Result<Loaded, ApiError> {
     let (groups, mine) =
@@ -408,10 +434,14 @@ pub(crate) async fn fetch(
                 let _ = results.send(Loaded::TeamInfo(Box::new(joined)));
                 team(&client, &user_id, team_id).await
             }
-            Fetch::Categories(team_id) => Ok(Loaded::Categories {
-                team_id: team_id.clone(),
-                categories: client.sidebar_categories(team_id).await?,
-            }),
+            Fetch::Categories(team_id) => {
+                let (categories, whole) = whole(client.sidebar_categories(team_id)).await?;
+                Ok(Loaded::Categories {
+                    team_id: team_id.clone(),
+                    categories,
+                    whole,
+                })
+            }
             Fetch::Capabilities => {
                 let capabilities = client.capabilities().await?;
                 Ok(Loaded::Capabilities(Box::new(capabilities)))
@@ -468,10 +498,10 @@ pub(crate) async fn run(client: Client, results: UnboundedSender<Loaded>) {
     let account = tokio::try_join!(
         client.me(),
         client.capabilities(),
-        client.preferences(),
-        client.my_teams(),
+        whole(client.preferences()),
+        whole(client.my_teams()),
     );
-    let (me, capabilities, preferences, teams) = match account {
+    let (me, capabilities, (preferences, preferences_whole), (teams, teams_whole)) = match account {
         Ok(account) => account,
         // A refusal with no id comes from a proxy in front of the server, which
         // cannot end a session.
@@ -515,7 +545,9 @@ pub(crate) async fn run(client: Client, results: UnboundedSender<Loaded>) {
             me: Box::new(me),
             capabilities: Box::new(capabilities),
             preferences,
+            preferences_whole,
             teams,
+            teams_whole,
         })
         .is_err()
     {
@@ -625,7 +657,7 @@ async fn load_scheduled(client: &Client, team_ids: &[String], results: &Unbounde
     let fetches = team_ids
         .iter()
         .enumerate()
-        .map(|(index, team_id)| client.scheduled_posts(team_id, index == 0));
+        .map(|(index, team_id)| whole(client.scheduled_posts(team_id, index == 0)));
     let mut all = Vec::new();
     let mut failed = false;
     for (team_id, fetched) in team_ids
@@ -633,7 +665,11 @@ async fn load_scheduled(client: &Client, team_ids: &[String], results: &Unbounde
         .zip(futures_util::future::join_all(fetches).await)
     {
         match fetched {
-            Ok(posts) => all.extend(posts),
+            Ok((posts, whole)) => {
+                all.extend(posts);
+                // One that did not decode is not one the user took back.
+                failed |= !whole;
+            }
             Err(error) => {
                 tracing::warn!(%error, %team_id, "could not load scheduled messages");
                 failed = true;
@@ -670,8 +706,8 @@ pub(crate) async fn teams(
     use futures_util::StreamExt as _;
 
     let together = if team_ids.len() > 1 {
-        match every_team(client, user_id).await {
-            Ok(together) => together,
+        match whole(every_team(client, user_id)).await {
+            Ok((together, whole)) => together.map(|together| Together { whole, ..together }),
             Err(error) => {
                 tracing::warn!(%error, "could not load the teams in one go");
                 None
@@ -692,13 +728,13 @@ pub(crate) async fn teams(
         return;
     };
     let mut categories = futures_util::stream::iter(team_ids.into_iter().map(|team_id| async {
-        let categories = client.sidebar_categories(&team_id).await;
+        let categories = whole(client.sidebar_categories(&team_id)).await;
         (team_id, categories)
     }))
     .buffer_unordered(TEAMS_AT_ONCE);
     while let Some((team_id, categories)) = categories.next().await {
         loaded(match categories {
-            Ok(categories) => together.team(team_id, categories),
+            Ok((categories, whole)) => together.team(team_id, categories, whole),
             Err(error) => team_failed(team_id, &error, 1),
         });
     }
@@ -714,12 +750,14 @@ struct Together {
     unlisted: Vec<ChannelMember>,
     users: Vec<User>,
     group_users: Vec<User>,
+    /// Whether all of that is all the server has.
+    whole: bool,
 }
 
 impl Together {
     /// A team's part. The first also gets the direct and group messages and
     /// their people, whose team is "".
-    fn team(&mut self, team_id: String, categories: SidebarCategories) -> Loaded {
+    fn team(&mut self, team_id: String, categories: SidebarCategories, whole: bool) -> Loaded {
         let mut channels = self.channels.remove(&team_id).unwrap_or_default();
         channels.extend(self.channels.remove("").unwrap_or_default());
         let mut members = self.members.remove(&team_id).unwrap_or_default();
@@ -732,6 +770,7 @@ impl Together {
             categories,
             users: std::mem::take(&mut self.users),
             group_users: std::mem::take(&mut self.group_users),
+            whole: whole && self.whole,
         }
     }
 }
@@ -781,6 +820,8 @@ async fn every_team(client: &Client, user_id: &str) -> Result<Option<Together>, 
         unlisted,
         users,
         group_users,
+        // The caller knows.
+        whole: true,
     }))
 }
 
@@ -789,12 +830,16 @@ pub(crate) async fn team(
     user_id: &str,
     team_id: &str,
 ) -> Result<Loaded, ApiError> {
-    let (mut channels, members, categories) = tokio::try_join!(
-        client.my_channels(team_id),
-        client.my_channel_members(user_id, team_id),
-        client.sidebar_categories(team_id),
-    )?;
-    let (users, group_users) = people(client, user_id, &mut channels).await?;
+    let ((channels, members, categories, users, group_users), whole) = whole(async {
+        let (mut channels, members, categories) = tokio::try_join!(
+            client.my_channels(team_id),
+            client.my_channel_members(user_id, team_id),
+            client.sidebar_categories(team_id),
+        )?;
+        let (users, group_users) = people(client, user_id, &mut channels).await?;
+        Ok((channels, members, categories, users, group_users))
+    })
+    .await?;
     Ok(Loaded::Team {
         team_id: team_id.to_owned(),
         channels,
@@ -802,6 +847,7 @@ pub(crate) async fn team(
         categories,
         users,
         group_users,
+        whole,
     })
 }
 
@@ -1130,6 +1176,16 @@ pub(crate) async fn resync(client: Client, plan: ResyncPlan, results: UnboundedS
     let _ = results.send(Loaded::Resynced);
 }
 
+/// How many posts a post list holds as the server sent it, decodable or not.
+fn posts_sent(bytes: &[u8]) -> usize {
+    #[derive(serde::Deserialize)]
+    struct Sent {
+        #[serde(default)]
+        posts: HashMap<String, serde::de::IgnoredAny>,
+    }
+    serde_json::from_slice::<Sent>(bytes).map_or(usize::MAX, |sent| sent.posts.len())
+}
+
 /// Every post changed in a channel since `since`; without it, when it is long
 /// before `newest`, or when that is too much to merge, the latest page. Both
 /// ask for reply counts, which replace those of the stored posts.
@@ -1147,8 +1203,22 @@ pub(crate) async fn catch_up(
         let path = format!("channels/{channel_id}/posts?since={since}&skipFetchThreads=true");
         let posts: PostList = match client.get_bytes(&path, None).await? {
             Fetched::Fresh { bytes, .. } if bytes.len() > MAX_SINCE_BYTES => return Ok(None),
-            Fetched::Fresh { bytes, .. } => matty_api::lenient::from_slice(&bytes)
-                .map_err(|error| ApiError::Decode(matty_api::lenient::reason(&error)))?,
+            Fetched::Fresh { bytes, .. } => {
+                let read = matty_api::lenient::read_slice::<PostList>(&bytes)
+                    .map_err(|error| ApiError::Decode(matty_api::lenient::reason(&error)))?;
+                let odd = read.left_out > 0;
+                let posts = read.noted(&format!("channels/{channel_id}/posts?since"));
+                // A post that did not decode may be a delete, or the newest
+                // one: merged, it would stay as it was in the cache, and
+                // the cursor would move past it for good. And the server
+                // sent it, so it counts toward the limit. The latest page
+                // replaces the cache instead, once: the cursor then stands
+                // past the odd post, and the next answer is without it.
+                if odd && posts_sent(&bytes) > posts.posts.len() {
+                    return Ok(None);
+                }
+                posts
+            }
             Fetched::NotModified => PostList::default(),
         };
         Ok::<_, ApiError>((posts.posts.len() < SINCE_LIMIT).then_some(posts))

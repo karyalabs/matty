@@ -462,12 +462,19 @@ impl PostList {
 }
 
 /// `teams/{id}/posts/search`: matching posts, newest first.
-#[derive(Clone, Debug, Default, PartialEq, Deserialize, Serialize)]
-#[serde(default)]
+#[derive(Clone, Debug, Default, PartialEq, Serialize)]
 pub struct SearchResults {
     /// The posts, in [`PostList`] form.
     #[serde(flatten)]
     pub list: PostList,
+}
+
+// Not derived: `flatten` reads the list through a copy that can no longer
+// leave an odd post out.
+impl<'de> Deserialize<'de> for SearchResults {
+    fn deserialize<D: serde::Deserializer<'de>>(deserializer: D) -> Result<Self, D::Error> {
+        PostList::deserialize(deserializer).map(|list| Self { list })
+    }
 }
 
 /// One entry of [`PostList::changes`].

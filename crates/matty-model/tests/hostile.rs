@@ -7,7 +7,7 @@
 use std::ops::Range;
 use std::path::Path;
 
-use matty_api::models::Post;
+use matty_api::models::{Post, User};
 use matty_model::{
     acknowledgements, bookmarks, choices, colors, deeplink, dialogs, emoji, file_kinds, file_text,
     finding, forward, groups, integrations, invites, links, meetings, mentions, notices, outgoing,
@@ -19,7 +19,7 @@ use matty_model::{
 #[path = "../../matty-markdown/tests/suite/broken_text.rs"]
 mod broken_text;
 
-use broken_text::{Rng, generate, in_line_with_length, sizes};
+use broken_text::{LONGEST_POST, Rng, generate, in_line_with_length, thorough};
 
 const SERVER: &str = "https://chat.example.com/sub";
 
@@ -445,17 +445,87 @@ const PASSES: &[Pass] = &[
     }),
 ];
 
-/// Each worst case at two sizes, the second four times the first: no rule
-/// may take seconds, or grow with the square of the length. A release
-/// build times the longest post a server allows and finds smaller slips.
+/// A message that names a person of their own every few bytes.
+fn many_names(len: usize) -> String {
+    let mut text = String::with_capacity(len + 16);
+    let mut number = 0;
+    while text.len() < len {
+        text.push_str(&format!("@u{number} "));
+        number += 1;
+    }
+    text
+}
+
+/// Each rule that looked a name up among all the names before it reads a
+/// message once now: sixteen times the text takes about sixteen times the
+/// processor time, where the code before the fix took over a hundred
+/// (`Growth::squares`). The lengths are where that showed in a debug
+/// build. Nothing bounds the time itself. `HOSTILE_REPORT=1` prints it.
+#[test]
+fn fixed_rules_read_a_message_once() {
+    let guards: [(&str, &dyn Fn(&str), usize); 3] = [
+        (
+            "acknowledgements: the usernames a message mentions",
+            &|text| {
+                std::hint::black_box(acknowledgements::mentioned_usernames(text));
+            },
+            4096,
+        ),
+        (
+            "mentions: the handles a message mentions",
+            &|text| {
+                std::hint::black_box(mentions::mentioned_handles(text));
+            },
+            4096,
+        ),
+        // Every person of the server was looked up among the names.
+        (
+            "acknowledgements: who has yet to acknowledge",
+            &|text| {
+                let post = Post {
+                    message: text.to_owned(),
+                    ..Post::default()
+                };
+                let users: Vec<User> = acknowledgements::mentioned_usernames(text)
+                    .into_iter()
+                    .rev()
+                    .map(|username| User {
+                        id: username.clone(),
+                        username,
+                        ..User::default()
+                    })
+                    .collect();
+                std::hint::black_box(acknowledgements::not_acknowledged(&post, &users).len());
+            },
+            4096,
+        ),
+    ];
+    let mut failures = Vec::new();
+    for (name, pass, small) in guards {
+        let (small, large) = (many_names(small), many_names(small * 16));
+        failures.extend(in_line_with_length(name, pass, &small, &large).err());
+    }
+    assert!(failures.is_empty(), "{}", failures.join("\n"));
+}
+
+/// Each worst case at 4 KB and at the longest post a server allows, 64
+/// KB, through every rule: none may grow with the square of the length.
+/// It runs in a release build (`cargo test --release -p matty-model --test
+/// hostile worst`) or with `HOSTILE_LONG=1`; the guards above are what
+/// every run checks.
 #[test]
 fn worst_cases_take_time_in_line_with_their_length() {
-    let (small, large) = sizes();
+    if !thorough() {
+        return;
+    }
     let mut failures = Vec::new();
-    for ((name, small), (_, large)) in worst(small).into_iter().zip(worst(large)) {
+    for ((name, small), (_, large)) in worst(LONGEST_POST / 16)
+        .into_iter()
+        .zip(worst(LONGEST_POST))
+    {
         for (pass_name, pass) in PASSES {
             let name = format!("{pass_name:<14} {name}");
-            failures.extend(in_line_with_length(&name, *pass, &small, &large).err());
+            failures.extend(in_line_with_length(&name, pass, &small, &large).err());
         }
     }
     assert!(failures.is_empty(), "{}", failures.join("\n"));

@@ -3,7 +3,7 @@
 //! the tests that throw it at the parser (`hostile.rs`) and at the rules
 //! in `matty-model`, which reads this file too.
 
-use std::time::{Duration, Instant};
+use std::time::Duration;
 
 /// A small deterministic generator, so a failure names a seed that gives
 /// the same text again.
@@ -265,70 +265,118 @@ pub fn generate(rng: &mut Rng, pieces: usize) -> String {
     text
 }
 
-/// Mattermost's default longest post, in characters.
-pub const POST: usize = 16_383;
 /// The longest post a server can be set to allow.
 pub const LONGEST_POST: usize = 65_535;
 
-/// Whether to time the longest post a server allows, each pass three
-/// times: in a release build, or with `HOSTILE_LONG=1`. A debug build
-/// times the default longest post once, to stay a few seconds long.
+/// Whether to run the long table of worst cases too: in a release build,
+/// or with `HOSTILE_LONG=1`. A debug build runs the guards alone, to stay
+/// a second or two long.
 pub fn thorough() -> bool {
     !cfg!(debug_assertions) || std::env::var_os("HOSTILE_LONG").is_some()
 }
 
-/// The sizes to time a worst case at: the second four times the first.
-pub fn sizes() -> (usize, usize) {
-    if thorough() {
-        (POST, LONGEST_POST)
-    } else {
-        (POST / 4, POST)
+/// The time this thread has had a processor for, where the system tells:
+/// what other work on the machine takes from the thread is not in it, so a
+/// starved test machine measures the same as an idle one. Elsewhere, the
+/// time on the clock.
+pub fn processor_time() -> Duration {
+    #[cfg(any(target_os = "linux", target_os = "macos"))]
+    {
+        let time = rustix::time::clock_gettime(rustix::time::ClockId::ThreadCPUTime);
+        Duration::new(
+            u64::try_from(time.tv_sec).unwrap_or_default(),
+            u32::try_from(time.tv_nsec).unwrap_or_default(),
+        )
+    }
+    #[cfg(not(any(target_os = "linux", target_os = "macos")))]
+    {
+        use std::time::Instant;
+        static START: std::sync::OnceLock<Instant> = std::sync::OnceLock::new();
+        START.get_or_init(Instant::now).elapsed()
     }
 }
 
-/// Times `pass` over `small` and over `large`, a text four times as long,
-/// and says what is wrong when the longer one takes seconds, or more than
-/// nine times as long: four times the text may take four times the time,
-/// not sixteen. The bounds are loose enough for a debug build on a slow,
-/// busy machine: a time that looks wrong is taken again, twice, and the
-/// best counts, since other work only ever adds time. A pass too quick to
-/// tell is let through. `HOSTILE_REPORT=1` prints every time.
+/// How a pass's time grew from a text to a longer one.
+#[derive(Clone, Copy, Debug)]
+pub struct Growth {
+    /// The best time for the shorter text.
+    pub small: Duration,
+    /// The best time for the longer text.
+    pub large: Duration,
+    /// How many times longer the longer text is.
+    pub step: f64,
+}
+
+impl Growth {
+    /// How many times longer the longer text took.
+    pub fn ratio(&self) -> f64 {
+        self.large.as_secs_f64() / self.small.as_secs_f64().max(1e-9)
+    }
+
+    /// Whether the time grew nearer to the square of the length than to
+    /// the length: for a text sixteen times as long, past 48 times the
+    /// time. Reading it once takes 16 times (9 to 19 were measured over
+    /// the guards) and a quadratic pass up to 256 (103 to 240 were, for
+    /// the code before each fix). A pass too quick to tell is let through.
+    /// There is no bound on the time itself: a slow machine breaks any.
+    pub fn squares(&self) -> bool {
+        self.large > Duration::from_micros(500) && self.ratio() > 3.0 * self.step
+    }
+}
+
+/// Times `pass` over `small` and `large` in processor time, the best of
+/// at least three takes each. A growth that looks wrong is taken again,
+/// eight takes in all: other work only ever adds time, so the best take is
+/// the truest. `HOSTILE_REPORT=1` prints every time.
+pub fn growth(name: &str, pass: &dyn Fn(&str), small: &str, large: &str) -> Growth {
+    let time = |text: &str| {
+        let started = processor_time();
+        pass(text);
+        processor_time().saturating_sub(started)
+    };
+    let mut growth = Growth {
+        small: Duration::MAX,
+        large: Duration::MAX,
+        step: large.len() as f64 / small.len().max(1) as f64,
+    };
+    for take in 0..8 {
+        if take >= 3 && !growth.squares() {
+            break;
+        }
+        growth.small = growth.small.min(time(small));
+        growth.large = growth.large.min(time(large));
+    }
+    if std::env::var_os("HOSTILE_REPORT").is_some() {
+        #[allow(clippy::print_stdout, reason = "the times are what was asked for")]
+        {
+            println!(
+                "{:>10.2?} {:>10.2?} x{:<6.1} {name}",
+                growth.small,
+                growth.large,
+                growth.ratio()
+            );
+        }
+    }
+    growth
+}
+
+/// [`growth`] as an error that names the pass when its time
+/// [squares](Growth::squares).
 pub fn in_line_with_length(
     name: &str,
-    pass: fn(&str),
+    pass: &dyn Fn(&str),
     small: &str,
     large: &str,
 ) -> Result<(), String> {
-    let debug = cfg!(debug_assertions);
-    let ceiling = Duration::from_secs(if debug { 20 } else { 2 });
-    let floor = Duration::from_millis(if debug { 150 } else { 30 });
-    let time = |text: &str| {
-        let started = Instant::now();
-        pass(text);
-        started.elapsed()
-    };
-    let ratio =
-        |quarter: Duration, full: Duration| full.as_secs_f64() / quarter.as_secs_f64().max(1e-9);
-    let wrong = |quarter, full| full > ceiling || (full > floor && ratio(quarter, full) > 9.0);
-    let (mut quarter, mut full) = (time(small), time(large));
-    for _ in 0..2 {
-        if thorough() || wrong(quarter, full) {
-            quarter = quarter.min(time(small));
-            full = full.min(time(large));
-        }
-    }
-    if std::env::var_os("HOSTILE_REPORT").is_some() {
-        let ratio = ratio(quarter, full);
-        #[allow(clippy::print_stdout, reason = "the times are what was asked for")]
-        {
-            println!("{quarter:>10.2?} {full:>10.2?} x{ratio:<5.1} {name}");
-        }
-    }
-    if wrong(quarter, full) {
+    let growth = growth(name, pass, small, large);
+    if growth.squares() {
         return Err(format!(
-            "{name}: {quarter:.2?} for {} bytes, {full:.2?} for {}",
+            "{name}: {:.2?} for {} bytes, {:.2?} for {}, {:.0} times as long",
+            growth.small,
             small.len(),
-            large.len()
+            growth.large,
+            large.len(),
+            growth.ratio()
         ));
     }
     Ok(())

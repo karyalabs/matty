@@ -26,8 +26,8 @@ pub enum StoreError {
     /// SQLite reported an error.
     #[error("database error: {0}")]
     Sqlite(#[from] rusqlite::Error),
-    /// The database directory could not be created.
-    #[error("could not create the database folder: {0}")]
+    /// A file or folder of the cache could not be made, read or deleted.
+    #[error("file error: {0}")]
     Io(#[from] std::io::Error),
     /// The file was written by a newer Matty, whose schema this one cannot read.
     #[error("the database is at schema version {found}, newer than this Matty's {supported}")]

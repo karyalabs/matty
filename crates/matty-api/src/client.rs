@@ -34,6 +34,8 @@ pub(crate) const UPLOAD_TIMEOUT: Duration = Duration::from_secs(30 * 60);
 /// memory is full.
 const MAX_ANSWER: u64 = 128 * 1024 * 1024;
 const ANSWER_TOO_LARGE: &str = "the server's answer is too large";
+/// The most read of an answer that is an error.
+const MAX_ERROR: u64 = 1024 * 1024;
 /// Redirects followed within the server's own host, and for an outside
 /// image, at most. On the web the browser follows them instead.
 const MAX_REDIRECTS: usize = 5;
@@ -651,11 +653,12 @@ impl Client {
         let response = self
             .send(Method::POST, path, &[], Some(encode(body)?))
             .await?;
+        let from = response.url().path().to_owned();
         let bytes = read_capped(response, MAX_ANSWER, ANSWER_TOO_LARGE).await?;
         if bytes.iter().all(u8::is_ascii_whitespace) {
             return Ok(None);
         }
-        crate::lenient::from_slice(&bytes).map_err(|e| ApiError::Decode(crate::lenient::reason(&e)))
+        read_answer(&bytes, &from)
     }
 
     /// `GET` a list, which the server answers as `null` when it is empty.
@@ -961,7 +964,9 @@ impl Client {
             return Err(ApiError::PreauthRequired);
         }
         let request_id = text(response.headers(), "x-request-id");
-        let bytes = response.bytes().await.unwrap_or_default();
+        // An error says little: one that goes on is not read, and the status
+        // alone tells what failed.
+        let bytes = (read_capped(response, MAX_ERROR, ANSWER_TOO_LARGE).await).unwrap_or_default();
         Err(ApiError::from_response(status, request_id, &bytes))
     }
 
@@ -1071,8 +1076,18 @@ pub(crate) fn encode(body: &(impl Serialize + ?Sized)) -> Result<Vec<u8>> {
 
 /// The JSON in an answer.
 pub(crate) async fn decode<T: DeserializeOwned>(response: reqwest::Response) -> Result<T> {
+    let from = response.url().path().to_owned();
     let bytes = read_capped(response, MAX_ANSWER, ANSWER_TOO_LARGE).await?;
-    crate::lenient::from_slice(&bytes).map_err(|e| ApiError::Decode(crate::lenient::reason(&e)))
+    read_answer(&bytes, &from)
+}
+
+/// Decodes the answer to `from`. What it had to leave out is noted for
+/// [`crate::lenient::counted`] and the log, by the path asked.
+fn read_answer<T: DeserializeOwned>(bytes: &[u8], from: &str) -> Result<T> {
+    match crate::lenient::read_slice(bytes) {
+        Ok(read) => Ok(read.noted(from)),
+        Err(error) => Err(ApiError::Decode(crate::lenient::reason(&error))),
+    }
 }
 
 /// Keeps the browser's cookies off a request. When Matty is hosted at

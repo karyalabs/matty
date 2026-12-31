@@ -310,6 +310,7 @@ where
         }
         next += count;
         if next >= MAX_PAGES {
+            crate::lenient::tell(crate::lenient::Oddity::EndlessPages { pages: next });
             return Ok(all);
         }
         count = match likely.saturating_sub(next) {

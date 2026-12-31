@@ -26,11 +26,18 @@ pub const MAX_SITE_NAME: usize = 100;
 /// The longest address a linked picture has. A longer one is not fetched.
 pub const MAX_PICTURE_URL: usize = 8192;
 
+/// The first `most` characters of `text`.
+pub fn clipped(text: &str, most: usize) -> &str {
+    match text.char_indices().nth(most) {
+        Some((end, _)) => &text[..end],
+        None => text,
+    }
+}
+
 /// Cuts `text` to `most` characters.
 fn clip(text: &mut String, most: usize) {
-    if let Some((end, _)) = text.char_indices().nth(most) {
-        text.truncate(end);
-    }
+    let end = clipped(text, most).len();
+    text.truncate(end);
 }
 
 /// Whether `url` is on the web.

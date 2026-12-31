@@ -184,6 +184,8 @@ const MAX_NAME: usize = 240;
 #[cfg_attr(target_family = "wasm", allow(dead_code))]
 fn storable(name: &str) -> String {
     let name: String = name.chars().filter(|c| !c.is_control()).collect();
+    #[cfg(windows)]
+    let name = windows_name(&name);
     if name.len() <= MAX_NAME {
         return name;
     }
@@ -197,6 +199,42 @@ fn storable(name: &str) -> String {
         end -= 1;
     }
     format!("{}{extension}", &name[..end])
+}
+
+/// `name` as Windows takes it. There a name may not hold `<>:"/\|?*` (a
+/// colon would write to a stream beside another file), end in a dot or a
+/// space, or be a device's, such as `CON` or `NUL.txt`: the whole file
+/// arrived and could not be given its name. Other systems take all of these.
+#[cfg_attr(not(any(windows, test)), allow(dead_code))]
+fn windows_name(name: &str) -> String {
+    const DEVICES: [&str; 4] = ["CON", "PRN", "AUX", "NUL"];
+    let name: String = name
+        .chars()
+        .map(|c| match c {
+            '<' | '>' | ':' | '"' | '/' | '\\' | '|' | '?' | '*' => '_',
+            c => c,
+        })
+        .collect();
+    let name = name.trim_end_matches(['.', ' ']);
+    // A device is one with any extension, and with spaces before it.
+    let stem = name.split('.').next().unwrap_or(name).trim_end();
+    let numbered = |device: &str| {
+        stem.len() == 4
+            && stem
+                .get(..3)
+                .is_some_and(|start| start.eq_ignore_ascii_case(device))
+            && stem.ends_with(|c: char| c.is_ascii_digit() || "¹²³".contains(c))
+    };
+    let device = DEVICES
+        .iter()
+        .any(|device| stem.eq_ignore_ascii_case(device))
+        || numbered("COM")
+        || numbered("LPT");
+    if device {
+        format!("_{name}")
+    } else {
+        name.to_owned()
+    }
 }
 
 #[cfg(test)]
@@ -250,6 +288,36 @@ mod tests {
             unique_path(dir.path(), "\0.bashrc"),
             dir.path().join("file")
         );
+    }
+
+    #[test]
+    fn a_name_windows_would_refuse_is_one_it_takes() {
+        for (sent, saved) in [
+            ("CON", "_CON"),
+            ("nul.txt", "_nul.txt"),
+            ("NUL .tar.gz", "_NUL .tar.gz"),
+            ("com1.log", "_com1.log"),
+            ("LPT9", "_LPT9"),
+            (r#"what? <a>:"b"|*.png"#, "what_ _a___b___.png"),
+            (r"a\b/c.txt", "a_b_c.txt"),
+            ("notes. ", "notes"),
+            ("notes...", "notes"),
+            // Not devices, and nothing to change.
+            ("console.txt", "console.txt"),
+            ("COM10.txt", "COM10.txt"),
+            ("com.txt", "com.txt"),
+            ("null", "null"),
+            ("Ada's notes (2).txt", "Ada's notes (2).txt"),
+            ("résumé.pdf", "résumé.pdf"),
+        ] {
+            assert_eq!(windows_name(sent), saved, "{sent}");
+        }
+        // Elsewhere the same names are a file's own, and stay.
+        if !cfg!(windows) {
+            assert_eq!(storable(r#"what? <a>:"b"|*.png"#), r#"what? <a>:"b"|*.png"#);
+            assert_eq!(storable("CON"), "CON");
+            assert_eq!(storable("notes. "), "notes. ");
+        }
     }
 
     #[test]

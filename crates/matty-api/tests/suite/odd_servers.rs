@@ -19,7 +19,7 @@ use matty_api::{
     },
     ws::{RawEvent, WsEvent},
 };
-use serde::de::DeserializeOwned;
+use serde::{Deserialize, de::DeserializeOwned};
 use serde_json::{Value, json};
 use wiremock::MockServer;
 use wiremock::matchers::query_param;
@@ -594,4 +594,259 @@ async fn an_answer_that_inflates_without_end_is_refused() {
         .await;
     let error = client(&server).await.my_teams().await.unwrap_err();
     assert!(error.to_string().contains("too large"), "{error}");
+}
+
+/// A full page in which one element is null: 200 were sent.
+#[tokio::test]
+async fn a_null_on_a_full_page_does_not_end_the_list_there() {
+    let server = MockServer::start().await;
+    let mut first = emoji(0, 200);
+    first[17] = Value::Null;
+    on(&server, "GET", "emoji")
+        .and(query_param("page", "0"))
+        .answer(ok(first))
+        .await;
+    on(&server, "GET", "emoji")
+        .and(query_param("page", "1"))
+        .answer(ok(emoji(1, 3)))
+        .await;
+    let all = client(&server).await.all_emoji().await.unwrap();
+    assert_eq!(all.len(), 199 + 3);
+}
+
+/// An error answer that inflates: is it read whole?
+#[tokio::test]
+async fn an_error_that_inflates_without_end_is_not_read() {
+    use std::io::Write as _;
+    let mut gzip = flate2::write::GzEncoder::new(Vec::new(), flate2::Compression::fast());
+    gzip.write_all(br#"{"id":"x","message":"boom","status_code":500}"#)
+        .unwrap();
+    let blank = vec![b' '; 1024 * 1024];
+    for _ in 0..200 {
+        gzip.write_all(&blank).unwrap();
+    }
+    let body = gzip.finish().unwrap();
+    let server = MockServer::start().await;
+    on(&server, "GET", "users/me/teams")
+        .answer(
+            wiremock::ResponseTemplate::new(400)
+                .insert_header("content-encoding", "gzip")
+                .set_body_raw(body, "application/json"),
+        )
+        .await;
+    let error = client(&server).await.my_teams().await.unwrap_err();
+    // If the message is read, all 200 MiB were inflated into memory and parsed.
+    assert!(!format!("{error:?}").contains("boom"), "{error:?}");
+}
+
+thread_local! { static CALLS: std::cell::Cell<u32> = const { std::cell::Cell::new(0) }; }
+#[derive(Debug)]
+struct Bomb;
+impl<'de> Deserialize<'de> for Bomb {
+    fn deserialize<D: serde::Deserializer<'de>>(d: D) -> Result<Self, D::Error> {
+        let _ = Value::deserialize(d)?;
+        let n = CALLS.with(|c| c.replace(c.get() + 1));
+        if n == 0 {
+            return Err(serde::de::Error::custom("first"));
+        }
+        panic!("mid-decode");
+    }
+}
+
+fn odd_list() -> String {
+    json!({"order": ["a", "b"], "posts": {
+        "a": {"id": "a", "create_at": 1}, "b": {"id": "b", "create_at": "x"}}})
+    .to_string()
+}
+
+#[test]
+fn a_panic_in_the_second_reading_leaves_the_first_strict() {
+    let caught = std::panic::catch_unwind(|| lenient::from_str::<Bomb>("{}"));
+    assert!(
+        caught.is_err(),
+        "it should have panicked on the second reading"
+    );
+    assert!(serde_json::from_str::<PostList>(&odd_list()).is_err());
+    // And lenient still works after.
+    assert_eq!(
+        lenient::from_str::<PostList>(&odd_list())
+            .unwrap()
+            .posts
+            .len(),
+        1
+    );
+    assert!(serde_json::from_str::<PostList>(&odd_list()).is_err());
+}
+
+/// A strict decode nested in a Deserialize impl under a lenient one.
+#[derive(Debug)]
+struct Nested(bool);
+impl<'de> Deserialize<'de> for Nested {
+    fn deserialize<D: serde::Deserializer<'de>>(d: D) -> Result<Self, D::Error> {
+        let v = Value::deserialize(d)?;
+        let inner = serde_json::from_str::<PostList>(&odd_list()).is_ok();
+        if v.get("x").is_some_and(Value::is_null) {
+            return Err(serde::de::Error::custom("null"));
+        }
+        Ok(Self(inner))
+    }
+}
+
+#[test]
+fn a_strict_decode_inside_a_second_reading_stays_strict() {
+    let nested: Nested = lenient::from_str(r#"{"x": null}"#).unwrap();
+    assert!(!nested.0, "the strict decode inside accepted an odd post");
+}
+
+#[test]
+fn the_reason_never_quotes_what_the_server_sent() {
+    #[derive(Debug, Deserialize)]
+    #[allow(dead_code)]
+    enum Kind {
+        A,
+        B,
+    }
+    #[derive(Debug, Deserialize)]
+    #[allow(dead_code)]
+    enum One {
+        A,
+    }
+    #[derive(Debug, Deserialize)]
+    #[serde(deny_unknown_fields)]
+    #[allow(dead_code)]
+    struct Shut {
+        a: u8,
+    }
+    #[derive(Debug, Deserialize)]
+    #[serde(deny_unknown_fields)]
+    struct Empty {}
+    #[derive(Debug, Deserialize)]
+    #[serde(tag = "type")]
+    #[allow(dead_code)]
+    enum Tagged {
+        A { a: u8 },
+    }
+    #[derive(Debug, Deserialize)]
+    #[serde(untagged)]
+    #[allow(dead_code)]
+    enum Un {
+        A(u8),
+        B(bool),
+    }
+    let secret = "SECRETtext";
+    let s = json!(secret);
+    let mut leaks = Vec::new();
+    let mut check = |name: &str, e: serde_json::Error| {
+        let r = lenient::reason(&e);
+        if r.contains("SECRET") {
+            leaks.push(format!("{name}: {r}"));
+        }
+    };
+    check("i64", lenient::from_value::<i64>(s.clone()).unwrap_err());
+    check("bool", lenient::from_value::<bool>(s.clone()).unwrap_err());
+    check("enum2", lenient::from_value::<Kind>(s.clone()).unwrap_err());
+    check("enum1", lenient::from_value::<One>(s.clone()).unwrap_err());
+    check(
+        "unknown field",
+        lenient::from_value::<Shut>(json!({secret: 1})).unwrap_err(),
+    );
+    check(
+        "unknown field, none",
+        lenient::from_value::<Empty>(json!({secret: 1})).unwrap_err(),
+    );
+    check(
+        "tag",
+        lenient::from_value::<Tagged>(json!({"type": secret})).unwrap_err(),
+    );
+    check(
+        "untagged",
+        lenient::from_value::<Un>(s.clone()).unwrap_err(),
+    );
+    check("char", lenient::from_value::<char>(s.clone()).unwrap_err());
+    check(
+        "map key",
+        lenient::from_value::<std::collections::HashMap<u8, u8>>(json!({secret: 1})).unwrap_err(),
+    );
+    check(
+        "post",
+        lenient::from_value::<Post>(json!({"create_at": secret})).unwrap_err(),
+    );
+    check(
+        "post2",
+        lenient::from_value::<Post>(json!({"message": {secret: secret}})).unwrap_err(),
+    );
+    check(
+        "ip",
+        lenient::from_value::<std::net::IpAddr>(s.clone()).unwrap_err(),
+    );
+    check(
+        "syntax",
+        lenient::from_str::<Post>(&format!("{{\"message\": \"{secret}\" oops")).unwrap_err(),
+    );
+    check(
+        "syntax2",
+        lenient::from_str::<Post>(&format!("{{\"message\": {secret}")).unwrap_err(),
+    );
+    assert!(leaks.is_empty(), "{leaks:#?}");
+}
+
+/// What stands where a list belongs is left out like an odd element, and
+/// counted, so that nobody takes the answer for whole.
+#[test]
+fn what_is_left_out_is_counted() {
+    let read = |value: Value| lenient::read_value::<Post>(value).unwrap();
+    let whole = read(json!({"id": "p", "file_ids": ["f1"], "create_at": 1}));
+    assert_eq!((whole.value.file_ids.len(), whole.left_out), (1, 0));
+    // A null is only a field the server left out.
+    let nulls = read(json!({"id": "p", "file_ids": null, "metadata": null}));
+    assert_eq!(nulls.left_out, 0);
+    let garbage = read(json!({"id": "p", "file_ids": "garbage", "create_at": 1.0}));
+    assert_eq!((garbage.value.file_ids.len(), garbage.left_out), (0, 1));
+
+    let sidebar = lenient::read_value::<SidebarCategories>(json!({
+        "order": ["c1", "c2", null],
+        "categories": [{"id": "c1", "channel_ids": ["a", null, 7, "b"]}, {"id": "c2", "sorting": 5}]
+    }))
+    .unwrap();
+    assert_eq!(sidebar.value.categories.len(), 1);
+    assert_eq!(sidebar.value.categories[0].channel_ids, ["a", "b"]);
+    // A null in each list, the number among the channels, and the category.
+    assert_eq!(sidebar.left_out, 4);
+
+    let threads = lenient::read_value::<UserThreads>(json!({"total": 25, "threads": [
+        {"id": "t1"}, {"id": "t2", "reply_count": "many"}]}))
+    .unwrap();
+    assert_eq!((threads.value.threads.len(), threads.left_out), (1, 1));
+
+    let list = lenient::read_value::<PostList>(json!({"posts": {
+        "a": {"id": "a"}, "b": {"id": "b", "create_at": "x"}, "c": {"id": "c", "metadata": {
+            "reactions": [{"emoji_name": 7}]}}}}))
+    .unwrap();
+    assert_eq!((list.value.posts.len(), list.left_out), (2, 2));
+}
+
+#[tokio::test]
+async fn counted_says_what_its_own_answers_left_out_and_no_others() {
+    let server = MockServer::start().await;
+    on(&server, "GET", "users/me/teams")
+        .answer(ok(
+            json!([{"id": "t1"}, "gone", {"id": "t2", "delete_at": "never"}]),
+        ))
+        .await;
+    on(&server, "GET", "users/me/preferences")
+        .answer(ok(json!([{"category": "a", "name": "b", "value": "c"}])))
+        .await;
+    let client = client(&server).await;
+    // Side by side on one thread, as the load asks for them.
+    let (teams, preferences) = tokio::join!(
+        lenient::counted(client.my_teams()),
+        lenient::counted(client.preferences()),
+    );
+    assert_eq!((teams.0.unwrap().len(), teams.1), (1, 2));
+    assert_eq!((preferences.0.unwrap().len(), preferences.1), (1, 0));
+    // And both inside one.
+    let (both, left_out) =
+        lenient::counted(async { tokio::join!(client.my_teams(), client.preferences()) }).await;
+    assert!(both.0.is_ok() && both.1.is_ok());
+    assert_eq!(left_out, 2);
 }
