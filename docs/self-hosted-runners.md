@@ -36,7 +36,7 @@ What runs where with all three platforms configured:
 | Release `macos universal` (signing, notarization) | Hosted for publication, Mac mini for dry runs |
 | Release `linux x86_64` and web build | Hosted for publication, OVH box for dry runs |
 | Release `windows x86_64` | Organization Windows runner on master, hosted otherwise |
-| Release `GitHub Release`, `Homebrew cask bump` | GitHub's runners |
+| Release `GitHub Release`, `Homebrew cask bump`, `flatpak x86_64`, `Flatpak repository` | GitHub's runners |
 | `record fixtures` (manual) | GitHub's Ubuntu |
 
 ## Before anything else: keep fork pull requests off the machines

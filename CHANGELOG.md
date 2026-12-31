@@ -9,6 +9,10 @@ Fixed, Removed.
 
 ## [Unreleased]
 
+### Changed
+
+- Linux: the app ID is now `dev.karyalabs.Matty` (was `dev.arya.matty`), so the desktop file, icon and metainfo have new names. Open at login and the `mattermost://` link handler move to the new name on their own. If you pinned Matty to a dock or panel, pin it again. Packagers who copy these files by name need to update their scripts.
+
 ### Fixed
 
 - A bot's message card shows even when the bot left a text field empty or sent a number there. The whole card was missing before.
