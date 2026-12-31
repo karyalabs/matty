@@ -126,6 +126,22 @@ void main() {
     await tryTwice(tester, 'POST groups', 'Create', 'Night watch');
     expect(core.groups!.map((group) => group.name), contains('Night watch'));
 
+    // One that arrives after all does not stand in its own way.
+    await open(tester, const GroupEditScreen(null));
+    await tester.enterText(find.byType(TextField).first, 'Late shift');
+    await waitFor(tester, () => shows('Bea Ortiz'));
+    await tester.tap(find.text('Bea Ortiz'));
+    await tester.pump();
+    final held = server.holds['POST groups'] = Completer();
+    await tester.tap(find.text('Create'));
+    await tester.pump();
+    core.failures.add('That did not work.');
+    await tester.pumpAndSettle();
+    held.complete();
+    await waitFor(tester, () => core.groups!.any((group) => group.name == 'Late shift'));
+    await tester.tap(find.text('Create'));
+    await waitFor(tester, () => find.byType(GroupEditScreen).evaluate().isEmpty);
+
     // Of its name and its people only one was taken.
     final made = core.groups!.firstWhere((group) => group.name == 'Night watch');
     await tester.tap(find.text('Night watch'));

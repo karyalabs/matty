@@ -249,6 +249,7 @@ class _GroupEditScreenState extends State<GroupEditScreen> {
   late bool _handleWritten = widget.group != null;
   bool _tried = false;
   bool _saving = false;
+  bool _sent = false;
   String _filter = '';
 
   @override
@@ -280,6 +281,8 @@ class _GroupEditScreenState extends State<GroupEditScreen> {
   }
 
   Future<void> _save() async {
+    // It arrived after the form gave up on it.
+    if (_sent && _isSaved(Core.read(context))) return Navigator.pop(context);
     final rust.GroupProblems(:name, :handle) = _problems;
     if (name != null || handle != null || _chosen.isEmpty) {
       setState(() => _tried = true);
@@ -289,7 +292,7 @@ class _GroupEditScreenState extends State<GroupEditScreen> {
     // What was wrong the last time.
     ScaffoldMessenger.of(context).removeCurrentSnackBar();
     if (!_isSaved(core)) {
-      setState(() => _saving = true);
+      setState(() => _saving = _sent = true);
       unawaited(
         rust.saveGroup(
           groupId: widget.group?.id,
