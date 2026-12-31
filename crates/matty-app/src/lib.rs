@@ -82,6 +82,7 @@ mod memory_pressure;
 pub mod memos;
 pub mod menu;
 pub mod menu_commands;
+pub mod message_blocks;
 pub mod messaging_help;
 pub mod nudges;
 pub mod offline;

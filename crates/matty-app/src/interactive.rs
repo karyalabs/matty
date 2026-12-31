@@ -34,12 +34,17 @@ pub use matty_model::ephemeral::{
 #[derive(Clone, Debug, Default, PartialEq, Eq)]
 pub struct ActionCard {
     pub id: SharedString,
+    /// Its place among the message's blocks, where an id can come twice;
+    /// empty on an attachment.
+    pub slot: SharedString,
     /// The button's label, or the menu's placeholder.
     pub name: SharedString,
     /// `primary`, `danger`, ... as the integration styled it.
     pub style: SharedString,
     pub disabled: bool,
     pub cookie: SharedString,
+    /// What one in the message's blocks adds to its integration's address.
+    pub query: Option<HashMap<String, String>>,
     /// Set for a menu.
     pub menu: Option<ActionMenu>,
     /// Sent and not yet answered: the control waits and takes no input.
@@ -67,14 +72,42 @@ pub enum MenuSource {
     Channels,
 }
 
+impl MenuSource {
+    pub fn of(source: &str) -> Self {
+        match source {
+            "users" => Self::Users,
+            "channels" => Self::Channels,
+            _ => Self::Static,
+        }
+    }
+}
+
+/// The color an integration names, or its own like `#3f51b5`.
+pub fn named_color(name: &str, theme: &UiTheme) -> Option<gpui_kit::Rgba> {
+    let name = name.trim();
+    match name.to_ascii_lowercase().as_str() {
+        "good" | "success" => Some(theme.colors.success),
+        "warning" => Some(theme.colors.warning),
+        "danger" | "critical" => Some(theme.colors.destructive),
+        "primary" => Some(theme.colors.primary),
+        _ if name.starts_with('#') => gpui_kit::Rgba::try_from(name).ok(),
+        _ => None,
+    }
+}
+
 impl ActionCard {
+    /// What tells it from the others of its message.
+    fn slot(&self) -> &SharedString {
+        if self.slot.is_empty() {
+            &self.id
+        } else {
+            &self.slot
+        }
+    }
+
     pub fn from_api(action: &PostAction) -> Self {
         let menu = action.is_select().then(|| ActionMenu {
-            source: match action.data_source.as_str() {
-                "users" => MenuSource::Users,
-                "channels" => MenuSource::Channels,
-                _ => MenuSource::Static,
-            },
+            source: MenuSource::of(&action.data_source),
             options: action
                 .options
                 .iter()
@@ -84,6 +117,8 @@ impl ActionCard {
         });
         Self {
             id: action.id.clone().into(),
+            slot: SharedString::default(),
+            query: None,
             name: action.name.clone().into(),
             style: action.style.clone().into(),
             disabled: action.disabled,
@@ -104,12 +139,9 @@ impl ActionCard {
     /// The colour an integration gave the button: `good`, `success` or
     /// `warning`, or its own like `#3f51b5`. The others are variants.
     fn tint(&self, theme: &UiTheme) -> Option<gpui_kit::Rgba> {
-        let style = self.style.trim();
-        match style.to_ascii_lowercase().as_str() {
-            "good" | "success" => Some(theme.colors.success),
-            "warning" => Some(theme.colors.warning),
-            _ if style.starts_with('#') => gpui_kit::Rgba::try_from(style).ok(),
-            _ => None,
+        match self.style.trim() {
+            "primary" | "danger" => None,
+            style => named_color(style, theme),
         }
     }
 }
@@ -134,6 +166,7 @@ pub type ActionHandler = Rc<dyn Fn(ActionChoice, &mut Window, &mut App)>;
 fn actions_of(embeds: &[Embed]) -> impl Iterator<Item = &ActionCard> {
     embeds.iter().flat_map(|embed| match embed {
         Embed::Attachment(card) => card.actions.as_slice(),
+        Embed::Blocks(card) => card.actions.as_slice(),
         _ => &[],
     })
 }
@@ -141,6 +174,7 @@ fn actions_of(embeds: &[Embed]) -> impl Iterator<Item = &ActionCard> {
 fn actions_of_mut(embeds: &mut [Embed]) -> impl Iterator<Item = &mut ActionCard> {
     embeds.iter_mut().flat_map(|embed| match embed {
         Embed::Attachment(card) => card.actions.as_mut_slice(),
+        Embed::Blocks(card) => card.actions.as_mut_slice(),
         _ => &mut [],
     })
 }
@@ -345,18 +379,15 @@ struct KnownMenu {
     /// The server gives a new one with each update of the post; a pick
     /// goes with the latest.
     cookie: Rc<RefCell<SharedString>>,
+    query: Option<HashMap<String, String>>,
     state: Entity<SelectState>,
 }
 
 impl Menus {
     /// The state for a menu, once [`Menus::sync`] has made it.
-    fn get(
-        &self,
-        post_id: &SharedString,
-        action_id: &SharedString,
-    ) -> Option<&Entity<SelectState>> {
+    fn get(&self, post_id: &SharedString, slot: &SharedString) -> Option<&Entity<SelectState>> {
         self.states
-            .get(&(post_id.clone(), action_id.clone()))
+            .get(&(post_id.clone(), slot.clone()))
             .map(|known| &known.state)
     }
 
@@ -377,10 +408,11 @@ impl Menus {
         for post in posts {
             for action in actions_of(&post.embeds) {
                 let Some(menu) = &action.menu else { continue };
-                let key = (post.id.clone(), action.id.clone());
+                let key = (post.id.clone(), action.slot().clone());
                 seen.insert(key.clone());
                 if let Some(known) = self.states.get(&key)
                     && known.options == menu.options
+                    && known.query == action.query
                 {
                     known.cookie.replace(action.cookie.clone());
                     continue;
@@ -396,7 +428,8 @@ impl Menus {
                     state.set_value(default, window, cx);
                     state
                 });
-                let (post_id, action_id) = key.clone();
+                let (post_id, action_id) = (post.id.clone(), action.id.clone());
+                let query = action.query.clone();
                 let cookie = Rc::new(RefCell::new(action.cookie.clone()));
                 let latest = cookie.clone();
                 let on_choice = on_choice.clone();
@@ -409,7 +442,7 @@ impl Menus {
                         action_id: action_id.clone(),
                         selected: Some(value.clone()),
                         cookie: latest.borrow().clone(),
-                        query: None,
+                        query: query.clone(),
                     };
                     on_choice(this, choice, cx);
                 })
@@ -418,6 +451,7 @@ impl Menus {
                 let known = KnownMenu {
                     options,
                     cookie,
+                    query: action.query.clone(),
                     state,
                 };
                 self.states.insert(key, known);
@@ -427,7 +461,8 @@ impl Menus {
     }
 }
 
-/// An attachment's buttons and menus, for the bottom of its card.
+/// An attachment's buttons and menus, for the bottom of its card, or those
+/// of a message's blocks.
 pub fn actions(
     element_id: &ElementId,
     post_id: &str,
@@ -439,11 +474,11 @@ pub fn actions(
     let theme = UiTheme::read(cx).clone();
     let post_id: SharedString = post_id.to_owned().into();
     let controls = actions.iter().filter_map(|action| {
-        let id = id!("{element_id}.action.{}", action.id);
+        let id = id!("{element_id}.action.{}", action.slot());
         let off = action.disabled || action.pending;
         match &action.menu {
             Some(menu) => {
-                let state = menus.get(&post_id, &action.id)?;
+                let state = menus.get(&post_id, action.slot())?;
                 let select = match menu.source {
                     MenuSource::Static => Select::new(state),
                     // Long lists: type to find.
@@ -461,6 +496,7 @@ pub fn actions(
                 Some(
                     div()
                         .w(theme.space(56.))
+                        .max_w_full()
                         .child(
                             select
                                 .aria_label(if action.name.is_empty() {
@@ -480,7 +516,7 @@ pub fn actions(
                     action_id: action.id.clone(),
                     selected: None,
                     cookie: action.cookie.clone(),
-                    query: None,
+                    query: action.query.clone(),
                 };
                 let on_action = on_action.clone();
                 let name: SharedString = if action.pending {
@@ -506,7 +542,7 @@ pub fn actions(
                             .when(action.pending, |label| {
                                 label.child(Spinner::new(id!(
                                     "{element_id}.action.{}.spinner",
-                                    action.id
+                                    action.slot()
                                 )))
                             })
                             .child(action.name.clone()),
@@ -657,7 +693,7 @@ mod tests {
                     (
                         &self.menus,
                         Rc::new(move |choice, _, _| chosen.borrow_mut().push(choice)),
-                        Default::default(),
+                        &Default::default(),
                     ),
                     cx,
                 ))

@@ -138,6 +138,33 @@ pub fn message_body(
         .divider_button()
 }
 
+/// `text`, a part of a message that an integration lays out, read as the
+/// message's own text is.
+pub(crate) fn markdown_words(
+    id: impl Into<ElementId>,
+    text: &SharedString,
+    words: &crate::message_blocks::Words,
+    on_link: impl Fn(&SharedString, &mut Window, &mut App) + Clone + Send + Sync + 'static,
+    cx: &App,
+) -> MarkdownView {
+    let (mut source, _) = cached_source(text, &words.channels, cx);
+    if !words.own.marks.is_empty() {
+        source = marked_source(source, &words.own.marks);
+    }
+    let sized = sized_images(text, &words.image_sizes);
+    markdown_from_source(
+        id,
+        source,
+        sized.as_deref().unwrap_or(&words.image_sizes),
+        on_link,
+        None,
+        &words.own,
+        &words.buttons,
+        INLINE_IMAGE_MAX_WIDTH,
+        cx,
+    )
+}
+
 /// A low estimate of how tall `body` lays out: a line for each line of
 /// text, as if none wrapped. Show more collapses a message this tall in its
 /// first frame, before it has been measured; one that only wraps past the

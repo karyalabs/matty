@@ -3793,10 +3793,13 @@ pub(crate) trait PostHost:
         let mut items = Vec::new();
         let mut images = file_images(&post.files, &caption, &mut items);
         for embed in &post.embeds {
-            if let Embed::Image(image) = embed
-                && let Some(loaded) = &image.loaded
-                && !crate::embeds::preview_muted(embed, cx)
-            {
+            if crate::embeds::preview_muted(embed, cx) {
+                continue;
+            }
+            for image in embed.viewable() {
+                let Some(loaded) = &image.loaded else {
+                    continue;
+                };
                 items.push(LightboxItem::Link(image.url.clone()));
                 images.push(
                     LightboxImage::new(
@@ -3896,13 +3899,11 @@ pub(crate) trait PostHost:
                 items
             }
             Some(LightboxItem::Link(url)) => {
-                let loaded =
-                    self.posts()
-                        .flat_map(|post| &post.embeds)
-                        .find_map(|embed| match embed {
-                            Embed::Image(image) if image.url == *url => image.loaded.clone(),
-                            _ => None,
-                        });
+                let loaded = (self.posts())
+                    .flat_map(|post| &post.embeds)
+                    .flat_map(Embed::viewable)
+                    .find(|image| image.url == *url)
+                    .and_then(|image| image.loaded.clone());
                 let copy = loaded.map(|image| {
                     let view = view.clone();
                     copy_image().on_click(move |_, _, cx| {

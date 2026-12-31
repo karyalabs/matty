@@ -18,6 +18,7 @@ use crate::channel::{
     queued, quick_reaction_buttons, reaction_tooltip, save_icon,
 };
 use crate::interactive::Menus;
+use crate::message_blocks::Words;
 use crate::post_menu::{self, Act};
 use crate::style::{
     self, TypeStyleExt as _, ghost_icon, glyph, id, link_sm, muted_icon, outline_sm, row,
@@ -707,17 +708,7 @@ fn body<H: PostHost>(
         &post.image_sizes,
         {
             let body = post.body.clone();
-            move |url, window, cx| {
-                let url = url.clone();
-                match crate::link_check::mismatch(&body, &url) {
-                    Some(mismatch) => {
-                        link_view
-                            .update(cx, |this, cx| this.confirm_link(url, mismatch, window, cx))
-                            .ok();
-                    }
-                    None => with(&link_view, cx, |this, cx| this.open_post_link(url, cx)),
-                }
-            }
+            move |url, window, cx| follow(&link_view, &body, url, window, cx)
         },
         Some(link_menu),
         &post.own_mentions,
@@ -739,6 +730,39 @@ fn body<H: PostHost>(
         cx,
     )
     .into_any_element()
+}
+
+/// How the words in the blocks of `post` read: as in its text.
+fn words<H: PostHost>(view: &WeakEntity<H>, post: &Post) -> Words {
+    let view_of_links = view.clone();
+    Words {
+        own: post.own_mentions.clone(),
+        channels: post.channel_mentions.clone(),
+        image_sizes: post.image_sizes.clone(),
+        buttons: text_buttons(view, post),
+        on_link: Some(std::sync::Arc::new(move |body, url, window, cx| {
+            follow(&view_of_links, body, url, window, cx)
+        })),
+    }
+}
+
+/// Opens `url`, a link in `body`; first asks about one that says it goes
+/// elsewhere.
+fn follow<H: PostHost>(
+    view: &WeakEntity<H>,
+    body: &str,
+    url: &SharedString,
+    window: &mut Window,
+    cx: &mut App,
+) {
+    let url = url.clone();
+    match crate::link_check::mismatch(body, &url) {
+        Some(mismatch) => {
+            view.update(cx, |this, cx| this.confirm_link(url, mismatch, window, cx))
+                .ok();
+        }
+        None => with(view, cx, |this, cx| this.open_post_link(url, cx)),
+    }
 }
 
 /// The buttons in the text of `post` and of its cards.
@@ -851,6 +875,7 @@ fn embeds<H: PostHost>(
             })
         }) as crate::embeds::RemoveHandler
     });
+    let words = words(view, post);
     crate::embeds::post_embeds(
         &id,
         shown,
@@ -888,7 +913,7 @@ fn embeds<H: PostHost>(
                     this.run_post_action(choice, cx)
                 })
             }),
-            text_buttons(view, post),
+            &words,
         ),
         cx,
     )

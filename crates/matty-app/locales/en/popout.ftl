@@ -132,3 +132,7 @@ popout-other-server = Show { $server } in the main window first, then try again.
 notice-text-not-kept = Couldn't keep your message for later. It's back in the message box.
 # So many messages wait on this computer already that one more has no room.
 notice-too-many-held = { $max } messages are already waiting to be sent. Yours is back in the message box.
+
+# A screen reader's name for a part of an integration's message that opens and
+# closes, when its heading has no words.
+blocks-fold = More
