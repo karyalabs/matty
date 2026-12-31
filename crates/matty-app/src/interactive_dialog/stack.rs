@@ -192,9 +192,10 @@ impl InteractiveDialogView {
         if self.below.len() + 1 >= MOST {
             return;
         }
-        let Some(shown) = self.shown.take_if(|shown| shown.number == number) else {
+        let Some(mut shown) = self.shown.take_if(|shown| shown.number == number) else {
             return;
         };
+        shown.opener = shown.pressed.take();
         self.below.push(shown);
         self.show(request, Before::default(), sources, window, cx);
         cx.notify();
@@ -268,7 +269,12 @@ impl InteractiveDialogView {
         let waits = shown.waits == Some(Waits::Pressed(name.clone()));
         let action = element.action_button.clone();
         let selector = format!("interactive-dialog-button-{name}");
+        let focus = shown.buttons.get(&name).cloned();
         let button = outline(id!("interactive-dialog.button.{name}"), label.clone())
+            .style_with(move |button| match &focus {
+                Some(focus) => button.track_focus(focus),
+                None => button,
+            })
             .when(waits, |button| {
                 button.child(Spinner::new("interactive-dialog.button-spinner"))
             })
@@ -276,6 +282,7 @@ impl InteractiveDialogView {
             .on_click(cx.listener(move |this, _, _, cx| {
                 if let Some(shown) = this.shown.as_mut().filter(|shown| shown.waits.is_none()) {
                     shown.waits = Some(Waits::Pressed(name.clone()));
+                    shown.pressed = Some(name.clone());
                     shown.error = None;
                     cx.emit(InteractiveDialogEvent::Press(ButtonPress {
                         number: shown.number,
@@ -422,6 +429,13 @@ mod tests {
                 ..SubmitDialogResponse::default()
             },
         });
+        // The button that opened the other one has the focus again.
+        test.cx.update(|window, cx| {
+            window.draw(cx).clear(cx);
+            window.simulate_next_frame(cx);
+        });
+        let add = test.shown(|shown, _| shown.buttons["add"].clone());
+        assert!(test.cx.update(|window, _| add.is_focused(window)));
         test.shown(|shown, cx| {
             let value = |name: &str| {
                 let mut fields = shown.fields.iter();

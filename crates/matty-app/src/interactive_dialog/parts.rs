@@ -31,6 +31,8 @@ pub(super) struct Laid<'a> {
     buttons: Option<&'a DialogElement>,
     /// What holds a value, with the sections it is in.
     pub(super) fields: Vec<(&'a DialogElement, Vec<String>)>,
+    /// The names of the buttons that open another form.
+    pub(super) openers: Vec<String>,
     open: &'a mut HashMap<String, bool>,
 }
 
@@ -39,6 +41,7 @@ impl<'a> Laid<'a> {
         Self {
             buttons: dialogs::submit_buttons(dialog),
             fields: Vec::new(),
+            openers: Vec::new(),
             open,
         }
     }
@@ -76,6 +79,7 @@ impl<'a> Laid<'a> {
                 }
                 self.fields.push((element, within.to_vec()));
             } else if element.kind == "action_button" && !element.name.is_empty() {
+                self.openers.push(element.name.clone());
                 parts.push(Part::Button(Box::new(element.clone()), label));
             } else if !element.name.is_empty() {
                 parts.push(Part::Unknown(label, dialogs::help(element)));
@@ -209,6 +213,7 @@ impl InteractiveDialogView {
         &self,
         index: usize,
         element: &DialogElement,
+        label: &SharedString,
         checked: &[Vec<String>],
         cx: &mut Context<Self>,
     ) -> Boxes<impl FnOnce(bool) -> AnyElement + use<>> {
@@ -216,6 +221,7 @@ impl InteractiveDialogView {
         let config = element.matrix_config.clone();
         let checked = checked.to_vec();
         let name = element.name.clone();
+        let called = label.clone();
         let view = cx.weak_entity();
         Boxes(move |disabled| {
             let label = || {
@@ -272,6 +278,8 @@ impl InteractiveDialogView {
             });
             div()
                 .id(id!("interactive-dialog.field.{index}.matrix"))
+                .role(gpui_kit::Role::Group)
+                .aria_label(called)
                 .w_full()
                 .overflow_x_scroll()
                 .child(

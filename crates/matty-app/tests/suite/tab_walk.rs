@@ -185,7 +185,10 @@ fn tab_goes_around_a_form(cx: &mut TestAppContext) {
     let (_, mut cx) = common::active_view(cx, "dialog-sections");
     cx.settle();
     let stops = stops(&mut cx, "Form");
-    let missed = unreached(&reader::tree(&mut cx), &stops);
+    let tree = reader::tree(&mut cx);
+    let grid = |node: &&Node| node.role() == "Group" && node.label() == "Shifts";
+    assert!(tree.reached().iter().any(grid), "the grid has its name");
+    let missed = unreached(&tree, &stops);
     assert!(missed.is_empty(), "no key gets to {missed:#?}");
     for name in [
         "Support",
