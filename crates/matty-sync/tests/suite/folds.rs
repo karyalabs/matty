@@ -194,7 +194,12 @@ async fn a_fold_the_server_did_not_get_is_told_again() {
         let (sync, changes) = launch(&path, &server).await;
         server.kept().status = 503;
         fold(&sync, true);
-        next(&changes, refused).await;
+        assert!(until(async || server.saves().await == 1).await);
+        settled().await;
+        // It lasts, so the user hears of no failure.
+        while let Ok(change) = changes.try_recv() {
+            assert!(!refused(&change), "{change:?}");
+        }
         server.kept().status = 200;
 
         if folded_elsewhere_too {
@@ -229,7 +234,7 @@ async fn the_last_of_several_folds_counts() {
     assert!(until(async || server.saves().await == 2).await);
     assert!(stored(&path), "the first answer");
     server.kept().status = 503;
-    next(&changes, refused).await;
+    settled().await;
     assert!(stored(&path), "the second answer");
 
     server.kept().status = 200;

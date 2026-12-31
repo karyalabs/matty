@@ -675,15 +675,18 @@ pub(crate) async fn run(
                         fold,
                         categories: Some(Box::new(categories)),
                     }),
-                    Err(error) => {
-                        // Refused for good, it is not tried again.
-                        if refused(&error) {
-                            let _ = results.send(Loaded::Folded {
-                                fold,
-                                categories: None,
-                            });
-                        }
+                    // Refused for good, it is not tried again.
+                    Err(error) if refused(&error) => {
+                        let _ = results.send(Loaded::Folded {
+                            fold,
+                            categories: None,
+                        });
                         return Err(error);
+                    }
+                    // It lasts and goes with the next load: nothing to say.
+                    Err(error) => {
+                        tracing::debug!(%error, "a fold waits for the next load");
+                        None
                     }
                 }
             }
