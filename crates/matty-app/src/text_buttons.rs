@@ -104,7 +104,11 @@ impl TextButtons {
                     .child(
                         div()
                             .relative()
-                            .child(div().when(waits, |words| words.opacity(0.)).child(label))
+                            .child(
+                                crate::style::one_line(label)
+                                    .max_w(theme.space(80.))
+                                    .when(waits, |words| words.opacity(0.)),
+                            )
                             .when(waits, |words| {
                                 words.child(
                                     div()

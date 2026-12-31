@@ -10,8 +10,7 @@ use gpui_icons::LucideIcon;
 use gpui_kit::{
     AnyElement, App, Div, ElementId, InteractiveElement as _, IntoElement, ObjectFit,
     ParentElement as _, Pixels, RenderOnce, Rgba, SharedString, StatefulInteractiveElement as _,
-    Styled as _, StyledImage as _, Window, base::ElementExt as _, div, img,
-    prelude::FluentBuilder as _, px, relative,
+    Styled as _, StyledImage as _, Window, div, img, prelude::FluentBuilder as _, px, relative,
 };
 use matty_api::models::{Post, PostImage};
 use matty_model::blocks::{Action, Block, Column, Fact, Group, Side, blocks};
@@ -173,7 +172,7 @@ impl Drawing<'_> {
             .id(self.element_id.clone())
             .pt(theme.space(1.))
             .w_full()
-            .max_w(theme.space(120.))
+            .max_w(theme.scaled(WIDEST))
             .min_w_0()
             .children(self.all(&self.card.parts, "", around, cx))
             .into_any_element()
@@ -261,19 +260,39 @@ impl Drawing<'_> {
                 }
                 .into_any_element()
             }
-            Block::Columns { columns, gap } => SideBySide {
-                id: self.id(at, "columns"),
-                key: format!("{}{at}", self.post_id).into(),
-                gap: *gap,
-                columns: (columns.iter().enumerate())
-                    .map(|(index, column)| {
-                        let drawn = self.column(column, &place(at, index), around, cx);
-                        (column.wide, drawn)
-                    })
-                    .collect(),
-            }
-            .into_any_element(),
+            Block::Columns { columns, gap } => self.columns(columns, *gap, at, around, cx),
         })
+    }
+
+    /// Columns next to each other, and below where there is no room.
+    fn columns(
+        &self,
+        columns: &[Column],
+        gap: u32,
+        at: &str,
+        around: Around,
+        cx: &App,
+    ) -> AnyElement {
+        let theme = UiTheme::read(cx);
+        // They all fit next to each other where the message is at its widest.
+        let count = columns.len().max(1) as u32;
+        let least = (WIDEST.saturating_sub(gap * (count - 1)) / count).min(NARROWEST);
+        div()
+            .flex()
+            .flex_wrap()
+            .items_center()
+            .gap(self::gap(gap, cx))
+            .min_w_0()
+            .when(!around.snug, |row| row.w_full())
+            .children(columns.iter().enumerate().map(|(index, column)| {
+                let drawn = self.column(column, &place(at, index), around, cx);
+                if column.wide {
+                    drawn.flex_1().min_w(theme.scaled(least))
+                } else {
+                    drawn.flex_initial().min_w_0().max_w_full()
+                }
+            }))
+            .into_any_element()
     }
 
     fn column(&self, column: &Column, at: &str, around: Around, cx: &App) -> Div {
@@ -520,12 +539,17 @@ impl Scaled for UiTheme {
     }
 }
 
-/// How many folds and columns [`Kept`] remembers before it starts over.
+/// How wide a message's blocks are at the most.
+const WIDEST: u32 = 480;
+
+/// Narrower than that hardly a word fits next to another.
+const NARROWEST: u32 = 96;
+
+/// How many folds [`Kept`] remembers before it starts over.
 const MOST_KEPT: usize = 4096;
 
-/// What the user opened and closed, and which columns had no room next to
-/// each other, by post and place, for a message that leaves the screen and
-/// comes back.
+/// What the user opened and closed, by post and place, for a message that
+/// leaves the screen and comes back.
 #[derive(Clone, Default)]
 struct Kept(Rc<RefCell<HashMap<SharedString, bool>>>);
 
@@ -606,60 +630,6 @@ impl RenderOnce for Fold {
             .border_color(theme.colors.border)
             .child(trigger)
             .child(region)
-    }
-}
-
-/// Columns next to each other, or below each other where they have no room.
-#[derive(IntoElement)]
-struct SideBySide {
-    id: ElementId,
-    key: SharedString,
-    gap: u32,
-    columns: Vec<(bool, Div)>,
-}
-
-/// Narrower than that hardly a word fits next to another.
-const NARROWEST: u32 = 96;
-
-impl RenderOnce for SideBySide {
-    fn render(self, window: &mut Window, cx: &mut App) -> impl IntoElement {
-        let theme = UiTheme::read(cx).clone();
-        let count = self.columns.len() as u32;
-        let needs = theme.scaled((NARROWEST + self.gap) * count - self.gap);
-        // Each view has its own width.
-        let view = window.current_view();
-        let key: SharedString = format!("{}.{view:?}", self.key).into();
-        let narrow = Kept::get(&key, cx).unwrap_or(false);
-        let columns = self.columns.into_iter().map(move |(wide, column)| {
-            column
-                .debug_selector(|| "blocks-column".into())
-                .min_w_0()
-                .map(|column| match (narrow, wide) {
-                    (true, _) => column.w_full(),
-                    (_, true) => column.flex_1().min_w(theme.scaled(NARROWEST)),
-                    (..) => column.flex_initial(),
-                })
-        });
-        div()
-            .id(self.id)
-            .w_full()
-            .on_prepaint(move |bounds, window, cx| {
-                let now = bounds.size.width < needs;
-                if now != narrow {
-                    Kept::set(key.clone(), now, cx);
-                    window.defer(cx, move |_, cx| cx.notify(view));
-                }
-            })
-            .flex()
-            .gap(gap(self.gap, cx))
-            .map(|row| {
-                if narrow {
-                    row.flex_col()
-                } else {
-                    row.items_center()
-                }
-            })
-            .children(columns)
     }
 }
 
@@ -873,5 +843,69 @@ mod tests {
         view.read_with(cx, |probe, _| {
             assert_eq!(*probe.opened.borrow(), ["https://example.com/a.png"]);
         });
+    }
+
+    /// After its message is edited, a menu sends what it is now and shows
+    /// what the integration chose.
+    #[gpui_kit::test]
+    fn a_menu_follows_an_edited_message(cx: &mut TestAppContext) {
+        let menu = |id: &str, chosen: &str| {
+            json!([{"type": "static_select", "placeholder": "Who", "action_id": id,
+                    "initial_option": chosen,
+                    "options": [{"text": "Ada", "value": "ada"}, {"text": "Alan", "value": "alan"}]}])
+        };
+        let (view, cx) = probe(menu("assignee", "ada"), 600., cx);
+        let edit = |parts: Value, cx: &mut VisualTestContext| {
+            view.update(cx, |probe, cx| {
+                probe.card = card_of(parts);
+                cx.notify();
+            });
+            draw(cx);
+            let state = view.read_with(cx, |probe, _| {
+                probe.menus.get(&"p1".into(), &"/0".into()).cloned()
+            });
+            state.expect("a menu")
+        };
+        let state = edit(menu("assignee", "alan"), cx);
+        let shown = state.read_with(cx, |state, _| state.value().cloned());
+        assert_eq!(shown.as_deref(), Some("alan"));
+        assert!(view.read_with(cx, |probe, _| probe.chosen.borrow().is_empty()));
+
+        let state = edit(menu("reviewer", "alan"), cx);
+        state.update(cx, |_, cx| {
+            cx.emit(crate::ui::select::SelectEvent::Change(Some("ada".into())));
+        });
+        view.read_with(cx, |probe, _| {
+            assert_eq!(probe.chosen.borrow()[0].action_id, "reviewer");
+        });
+    }
+
+    /// Short columns stay in a row, however many there are, also inside a
+    /// column; a long button stays in the message.
+    #[gpui_kit::test]
+    fn columns_and_buttons_take_the_room_there_is(cx: &mut TestAppContext) {
+        let column = |name: &str| {
+            json!({"type": "column", "items": [
+                {"type": "button", "text": name, "action_id": name}]})
+        };
+        let long = "A label that is much longer than any message is wide, by quite a bit";
+        let six = ["a", "b", "c", "d", "e", "f"].map(column);
+        let mut own = column("own");
+        own["items"][0]["text"] = long.into();
+        let parts = json!([
+            {"type": "column_set", "columns":
+                six},
+            {"type": "column_set", "columns": [
+                {"type": "column", "items": [
+                    {"type": "column_set", "columns": [column("g"), column("h")]}]},
+                {"type": "column", "width": "stretch", "items": [{"type": "text", "text": "x"}]}
+            ]},
+            own["items"][0],
+        ]);
+        let (_, cx) = probe(parts, 300., cx);
+        let mut place = |selector| cx.debug_bounds(selector).expect("drawn");
+        assert_eq!(place("post-action-a").top(), place("post-action-f").top());
+        assert_eq!(place("post-action-g").top(), place("post-action-h").top());
+        assert!(place("post-action-own").right() <= place("message-blocks").right());
     }
 }

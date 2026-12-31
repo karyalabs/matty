@@ -456,11 +456,14 @@ pub struct InteractiveDialogView {
     /// Presses the integration heard of: the triggers its forms come with,
     /// and the numbers of the forms the buttons are in.
     pressed: Vec<(String, u64)>,
-    /// Forms that came while a press waits, which may be the answer to it.
-    early: Vec<Arc<OpenDialogRequest>>,
+    /// Forms that came while the one on top waits, which may be what its button
+    /// asked for, and whether this was the window the user was in.
+    early: Vec<(Arc<OpenDialogRequest>, bool)>,
     /// The dialog itself, which holds the focus when no field does.
     focus: Option<gpui_kit::FocusHandle>,
     focus_first: bool,
+    /// The field that had the focus before the form came again, by its name.
+    focus_field: Option<String>,
     /// The fields came back with errors: the first wrong one takes focus
     /// on the next render (#2173).
     focus_invalid: bool,
@@ -504,6 +507,7 @@ impl InteractiveDialogView {
             early: Vec::new(),
             focus: None,
             focus_first: false,
+            focus_field: None,
             focus_invalid: false,
         }
     }
@@ -651,6 +655,7 @@ impl InteractiveDialogView {
         else {
             return;
         };
+        let sources = sources();
         let waited = shown.waits.take();
         if waited != Some(Waits::Sent) {
             // A refresh's form replaces this one, values from earlier steps
@@ -667,7 +672,13 @@ impl InteractiveDialogView {
                     url: shown.request.url.clone(),
                     dialog: form.clone(),
                 });
-                self.show(request, before, &sources(), window, cx);
+                // The field the user is in keeps the focus.
+                let focused = before.fields.iter().find(|field| {
+                    (field.focus_handle(cx)).is_some_and(|focus| focus.contains_focused(window, cx))
+                });
+                self.focus_field = focused.map(|field| field.element.name.clone());
+                self.show(request, before, &sources, window, cx);
+                self.focus_first = false;
                 self.renumbered(number);
             } else if !answer.accepted() {
                 let errors = answer.errors.into_iter();
@@ -688,7 +699,7 @@ impl InteractiveDialogView {
                 carried,
                 ..Before::default()
             };
-            self.show(request, before, &sources(), window, cx);
+            self.show(request, before, &sources, window, cx);
             self.renumbered(number);
         } else if answer.accepted() {
             self.shown = None;
@@ -701,6 +712,7 @@ impl InteractiveDialogView {
             shown.error = (!answer.error.is_empty()).then(|| answer.error.into());
             self.focus_invalid = true;
         }
+        self.open_early(|| sources, window, cx);
         cx.notify();
     }
 
@@ -1045,10 +1057,16 @@ impl InteractiveDialogView {
     fn focus_first_field(&mut self, window: &mut Window, cx: &mut Context<Self>) {
         let first = std::mem::take(&mut self.focus_first);
         let invalid = std::mem::take(&mut self.focus_invalid);
+        let again = self.focus_field.take();
         let Some(shown) = &self.shown else {
             return;
         };
-        let focus = focus_target(shown, first, invalid).and_then(|field| field.focus_handle(cx));
+        let again = again.and_then(|name| {
+            let mut fields = shown.fields.iter();
+            fields.find(|field| field.element.name == name && shown.in_sight(field))
+        });
+        let target = again.or_else(|| focus_target(shown, first, invalid));
+        let focus = target.and_then(|field| field.focus_handle(cx));
         // What had the focus in the form before this one is gone.
         let focus = focus.or_else(|| self.focus.clone().filter(|_| first));
         if let Some(focus) = focus {

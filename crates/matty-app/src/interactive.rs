@@ -380,12 +380,19 @@ struct KnownMenu {
     /// goes with the latest.
     cookie: Rc<RefCell<SharedString>>,
     query: Option<HashMap<String, String>>,
+    action_id: SharedString,
+    /// What the integration has it start on.
+    default: SharedString,
     state: Entity<SelectState>,
 }
 
 impl Menus {
     /// The state for a menu, once [`Menus::sync`] has made it.
-    fn get(&self, post_id: &SharedString, slot: &SharedString) -> Option<&Entity<SelectState>> {
+    pub(crate) fn get(
+        &self,
+        post_id: &SharedString,
+        slot: &SharedString,
+    ) -> Option<&Entity<SelectState>> {
         self.states
             .get(&(post_id.clone(), slot.clone()))
             .map(|known| &known.state)
@@ -410,11 +417,17 @@ impl Menus {
                 let Some(menu) = &action.menu else { continue };
                 let key = (post.id.clone(), action.slot().clone());
                 seen.insert(key.clone());
-                if let Some(known) = self.states.get(&key)
+                if let Some(known) = self.states.get_mut(&key)
+                    && known.action_id == action.id
                     && known.options == menu.options
                     && known.query == action.query
                 {
                     known.cookie.replace(action.cookie.clone());
+                    if known.default != menu.default {
+                        known.default = menu.default.clone();
+                        let value = (!menu.default.is_empty()).then(|| menu.default.clone());
+                        (known.state).update(cx, |state, cx| state.set_value(value, window, cx));
+                    }
                     continue;
                 }
                 let items: Vec<SelectItem> = menu
@@ -452,6 +465,8 @@ impl Menus {
                     options,
                     cookie,
                     query: action.query.clone(),
+                    action_id: action.id.clone(),
+                    default: menu.default.clone(),
                     state,
                 };
                 self.states.insert(key, known);
@@ -526,7 +541,8 @@ pub fn actions(
                 };
                 let mut button = Button::new(id.clone())
                     .variant(action.variant())
-                    .size(ButtonSize::Sm);
+                    .size(ButtonSize::Sm)
+                    .max_w_full();
                 if let Some(tint) = action.tint(&theme) {
                     button = button.tint(tint);
                 }
@@ -539,18 +555,21 @@ pub fn actions(
                     })
                     .child(
                         row(&theme, 1.5)
+                            .min_w_0()
                             .when(action.pending, |label| {
                                 label.child(Spinner::new(id!(
                                     "{element_id}.action.{}.spinner",
                                     action.slot()
                                 )))
                             })
-                            .child(action.name.clone()),
+                            .child(crate::style::one_line(action.name.clone())),
                     );
                 let selector = format!("post-action-{}", action.id);
                 Some(
                     div()
                         .debug_selector(move || selector.clone())
+                        .max_w_full()
+                        .min_w_0()
                         .child(button)
                         .into_any_element(),
                 )

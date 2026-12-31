@@ -108,15 +108,24 @@ impl InteractiveDialogView {
         cx: &mut Context<Self>,
     ) {
         let trigger = &request.trigger_id;
-        if let Some(at) = (self.pressed.iter()).position(|(pressed, _)| pressed == trigger) {
+        let at = (self.pressed.iter()).position(|(pressed, _)| pressed == trigger);
+        if at.is_some_and(|at| self.shown_waits(self.pressed[at].1)) {
+            // The user went on with the form it is for: that comes first.
+            self.early.push((request, here));
+        } else if let Some(at) = at {
             let (_, number) = self.pressed.swap_remove(at);
             self.open_over(number, request, &sources(), window, cx);
         } else if self.waits_for_a_press() {
             // The server has yet to say whether it is the answer.
-            self.early.push(request);
+            self.early.push((request, here));
         } else if here {
             self.open(request, &sources(), window, cx);
         }
+    }
+
+    /// Whether form `number` is on top and waits for its integration.
+    fn shown_waits(&self, number: u64) -> bool {
+        (self.shown.as_ref()).is_some_and(|shown| shown.number == number && shown.waits.is_some())
     }
 
     fn waits_for_a_press(&self) -> bool {
@@ -137,9 +146,9 @@ impl InteractiveDialogView {
         };
         shown.waits = None;
         cx.notify();
-        let early = (self.early.iter()).position(|early| early.trigger_id == trigger_id);
+        let early = (self.early.iter()).position(|(early, _)| early.trigger_id == trigger_id);
         match early.map(|at| self.early.swap_remove(at)) {
-            Some(request) => self.open_over(number, request, &sources(), window, cx),
+            Some((request, _)) => self.open_over(number, request, &sources(), window, cx),
             None => {
                 if !trigger_id.is_empty() {
                     self.pressed.push((trigger_id, number));
@@ -149,15 +158,23 @@ impl InteractiveDialogView {
         }
     }
 
-    /// Opens the last form that came while a press waited and was not the
-    /// answer to it.
+    /// Opens what came while the form waited: one that its button asked for
+    /// over it, else the last one of all for this window.
     pub(super) fn open_early(
         &mut self,
         sources: impl FnOnce() -> MenuSources,
         window: &mut Window,
         cx: &mut Context<Self>,
     ) {
-        if let Some(request) = std::mem::take(&mut self.early).pop() {
+        let mut early = std::mem::take(&mut self.early);
+        let asked = (early.iter().enumerate()).find_map(|(at, (request, _))| {
+            let mut pressed = self.pressed.iter();
+            Some((at, pressed.position(|(id, _)| *id == request.trigger_id)?))
+        });
+        if let Some((at, pressed)) = asked {
+            let (_, number) = self.pressed.swap_remove(pressed);
+            self.open_over(number, early.swap_remove(at).0, &sources(), window, cx);
+        } else if let Some((request, _)) = early.into_iter().rfind(|(_, here)| *here) {
             self.open(request, &sources(), window, cx);
         }
     }
@@ -497,5 +514,139 @@ mod tests {
         );
         assert_eq!(gone(choices(&[])).as_deref(), Some(""));
         assert_eq!(gone(FieldValue::Choice(Some("Alan".into()))), None);
+    }
+
+    /// A form that its button asked for waits while the user sends the one the
+    /// button is in, and one meant for another window stays away.
+    #[gpui_kit::test]
+    fn a_form_waits_for_the_one_it_goes_over(cx: &mut gpui_kit::TestAppContext) {
+        let mut plan = form(&["Ada"]);
+        plan.refresh_on_return = false;
+        let (view, _, cx) = open(request("", plan), cx);
+        let mut test = Test { view, cx };
+        test.click("interactive-dialog-button-add");
+        let number = test.shown(|shown, _| shown.number);
+        let view = test.view.clone();
+        test.cx.update(|window, cx| {
+            let other = DialogChange::Open(request("other", dialog(json!({"title": "Other"}))));
+            view.update(cx, |view, cx| {
+                view.apply(other, false, MenuSources::default, window, cx)
+            });
+        });
+        test.apply(DialogChange::Pressed {
+            number,
+            trigger_id: "t1".into(),
+        });
+        assert_eq!(test.title(), "Plan");
+
+        test.click("interactive-dialog-submit");
+        test.apply(DialogChange::Open(request(
+            "t1",
+            dialog(json!({"title": "Person"})),
+        )));
+        assert_eq!(test.title(), "Plan");
+        test.apply(DialogChange::Answered {
+            number,
+            cancelled: false,
+            answer: SubmitDialogResponse {
+                errors: [("note".to_owned(), "Too short".to_owned())].into(),
+                ..Default::default()
+            },
+        });
+        assert_eq!(test.title(), "Person");
+        test.cx.update(|window, cx| window.simulate_next_frame(cx));
+        test.cx.simulate_keystrokes("escape");
+        assert_eq!(test.title(), "Plan");
+        test.shown(|shown, _| {
+            assert_eq!(shown.waits, None);
+            assert_eq!(shown.errors["note"], "Too short");
+        });
+    }
+
+    /// The choices of a menu can come while another form is over it.
+    #[gpui_kit::test]
+    fn a_menu_under_a_form_gets_its_choices(cx: &mut gpui_kit::TestAppContext) {
+        let plan = dialog(json!({"title": "Plan", "elements": [
+            {"type": "select", "name": "who", "data_source": "dynamic",
+             "data_source_url": "https://ci.example.com/people"},
+            {"type": "action_button", "name": "add",
+             "action_button": {"url": "https://ci.example.com/add"}},
+        ]}));
+        let (view, _, cx) = open(request("", plan), cx);
+        let mut test = Test { view, cx };
+        test.click("interactive-dialog-button-add");
+        let number = test.shown(|shown, _| shown.number);
+        test.apply(DialogChange::Pressed {
+            number,
+            trigger_id: "t1".into(),
+        });
+        test.apply(DialogChange::Open(request(
+            "t1",
+            dialog(json!({"title": "Person"})),
+        )));
+        test.apply(DialogChange::Options {
+            number,
+            field: "who".into(),
+            query: String::new(),
+            options: vec![("a".into(), "Ada".into())],
+        });
+        test.cx.update(|window, cx| window.simulate_next_frame(cx));
+        test.cx.simulate_keystrokes("escape");
+        assert_eq!(test.title(), "Plan");
+        test.shown(|shown, cx| {
+            let Control::Lookup(lookup) = &shown.fields[0].control else {
+                panic!("a dynamic menu");
+            };
+            assert_eq!(lookup.state.read(cx).items().len(), 1);
+        });
+    }
+
+    /// A form that comes again leaves the focus where the user is.
+    #[gpui_kit::test]
+    fn the_focus_stays_as_a_form_comes_again(cx: &mut gpui_kit::TestAppContext) {
+        let plan = || {
+            dialog(
+                json!({"title": "Plan", "source_url": "https://ci.example.com/form",
+                "elements": [
+                    {"type": "text", "name": "first"},
+                    {"type": "select", "name": "kind", "refresh": true,
+                     "options": [{"text": "A", "value": "a"}, {"text": "B", "value": "b"}]},
+                    {"type": "text", "name": "last"},
+                ]}),
+            )
+        };
+        let (view, sent, cx) = open(request("", plan()), cx);
+        let mut test = Test { view, cx };
+        let frame = |test: &mut Test| {
+            test.cx.update(|window, cx| {
+                window.draw(cx).clear(cx);
+                window.simulate_next_frame(cx);
+            });
+        };
+        frame(&mut test);
+        test.cx.simulate_input("one");
+        for key in ["tab", "enter", "down", "enter"] {
+            test.cx.simulate_keystrokes(key);
+            frame(&mut test);
+        }
+        assert_eq!(sent.borrow().len(), 1);
+        let number = test.shown(|shown, _| shown.number);
+        test.apply(DialogChange::Answered {
+            number,
+            cancelled: false,
+            answer: SubmitDialogResponse {
+                kind: "form".into(),
+                form: Some(Box::new(plan())),
+                ..Default::default()
+            },
+        });
+        frame(&mut test);
+        test.cx.simulate_keystrokes("tab");
+        frame(&mut test);
+        test.cx.simulate_input("X");
+        test.shown(|shown, cx| {
+            assert_eq!(shown.fields[0].submitted(cx), json!("one"));
+            assert_eq!(shown.fields[2].submitted(cx), json!("X"));
+        });
     }
 }

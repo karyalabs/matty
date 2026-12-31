@@ -220,14 +220,18 @@ impl InteractiveDialogView {
         options: Vec<(SharedString, SharedString)>,
         cx: &mut Context<Self>,
     ) {
-        if self
-            .shown
-            .as_ref()
-            .is_none_or(|shown| shown.number != number)
-        {
-            return;
-        }
-        let Some(lookup) = self.lookup_mut(field) else {
+        // It may be under another form by now.
+        let mut forms = self.shown.iter_mut().chain(&mut self.below);
+        let Some(Control::Lookup(lookup)) = forms
+            .find(|shown| shown.number == number)
+            .and_then(|shown| {
+                shown
+                    .fields
+                    .iter_mut()
+                    .find(|own| own.element.name == field)
+            })
+            .map(|field| &mut field.control)
+        else {
             return;
         };
         if lookup.asked.as_deref() != Some(query) {
