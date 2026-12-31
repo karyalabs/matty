@@ -186,6 +186,7 @@ integrations-oauth-connections | OAuth connections | server | tap:Example@-1; ta
 integrations-edit-oauth-connection | Edit OAuth connection | server | tap:Example@-1; tap:Integrations; tap:OAuth connections; tap:Ticket service; tap:Edit | keyboard
 
 conversations-bookmarks-bar-and-a-message-with-buttons | Bookmarks bar and a message with buttons | server | tap:Design; scroll:1500
+conversations-buttons-in-text-and-blocks | Buttons in text, and Mattermost Blocks | server | tap:Town Square; wait:1
 files-forms-and-sharing-choosing-from-a-list | Choosing from a list | server | tap:Design; tap:Assign to | keyboard
 files-forms-and-sharing-form-from-an-integration | Form from an integration | server | tap:Design; tap:Plan; wait:1 | keyboard
 files-forms-and-sharing-form-scrolled | Form, scrolled | server | tap:Design; tap:Plan; wait:1; scroll:600

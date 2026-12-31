@@ -169,9 +169,7 @@ impl MarkdownPlugin for TextButtons {
             query,
         });
         Some(match button {
-            Some(button) => MarkdownNode::new(SCHEME, button)
-                .text(label.clone())
-                .accessibility_label(label),
+            Some(button) => MarkdownNode::new(SCHEME, button).text(label),
             None => MarkdownNode::new(SCHEME, ()).text(label),
         })
     }

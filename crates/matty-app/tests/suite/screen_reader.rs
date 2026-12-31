@@ -67,10 +67,13 @@ fn blocks_and_buttons_in_text_are_read(cx: &mut TestAppContext) {
     for words in [
         "New incident",
         "Checkout is slow in eu-central-1",
-        "Status, Degraded",
+        "Status: Degraded",
     ] {
         assert!(incident.contains(words), "{words}: {incident}");
     }
+    // The curve is folded away.
+    assert!(incident.contains("Latency, last hour"), "{incident}");
+    assert!(!incident.contains("over the last hour"), "{incident}");
     cx.press_and_settle("up");
     let tree = reader::tree(&mut cx);
     let (_, deploy) = focus(&tree);

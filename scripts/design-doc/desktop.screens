@@ -38,7 +38,7 @@ main-compact | Compact messages | 1,display="compact"
 main-split | Split view | 1 | | k:ctrl+backslash; s:.6; c:67,270
 main-hidden | Sidebar hidden | 1 | | k:ctrl+shift+d
 main-focus | Focus mode | 1 | | k:ctrl+shift+h
-main-blocks | Buttons in text, and Mattermost Blocks | blocks | 1200x1000 | c:722,865
+main-blocks | Buttons in text, and Mattermost Blocks | blocks | 1200x850 | c:722,715
 main-narrow | Narrow window | 1 | 520x800
 main-drawer | Narrow window, sidebar open | sidebar | 520x800
 main-banner | Channel banner | banner

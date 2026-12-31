@@ -74,18 +74,44 @@ fn walk(parts: &[Block], at: &str, visit: &mut dyn FnMut(&Block, &str)) {
     }
 }
 
+/// What `parts` say. Of one that starts folded only the heading, since the
+/// rest does not show.
+fn read(parts: &[Block], texts: &mut Vec<SharedString>) {
+    for part in parts {
+        match part {
+            Block::Text { text, .. } => texts.push(text.clone().into()),
+            Block::Facts(facts) => texts.extend(facts.iter().map(|fact| {
+                let both = [fact.label.as_str(), &fact.value].into_iter();
+                let both = both.filter(|text| !text.is_empty());
+                both.collect::<Vec<_>>().join(": ").into()
+            })),
+            Block::Picture { about, .. } => texts.push(about.clone().into()),
+            Block::Group(group) => read(&group.parts, texts),
+            Block::Fold {
+                heading: above,
+                parts,
+                closed,
+            } => {
+                read(above, texts);
+                if !closed {
+                    read(parts, texts);
+                }
+            }
+            Block::Columns { columns, .. } => {
+                for column in columns {
+                    read(&column.parts, texts);
+                }
+            }
+            Block::Line | Block::Action(_) => {}
+        }
+    }
+}
+
 impl BlocksCard {
     /// What it says, in Markdown, for a screen reader.
     pub(crate) fn texts(&self) -> Vec<SharedString> {
         let mut texts = Vec::new();
-        walk(&self.parts, "", &mut |part, _| match part {
-            Block::Text { text, .. } => texts.push(text.clone().into()),
-            Block::Facts(facts) => {
-                let facts = facts.iter().flat_map(|fact| [&fact.label, &fact.value]);
-                texts.extend(facts.map(|text| text.clone().into()));
-            }
-            _ => {}
-        });
+        read(&self.parts, &mut texts);
         texts
     }
 
