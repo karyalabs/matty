@@ -738,6 +738,9 @@ class MattyCore extends ChangeNotifier {
   /// next one.
   Future<void> signOut() async {
     _leaving = true;
+    // A server can take a minute to answer, and once the account is off the
+    // list nothing locks what is on screen.
+    _show(.starting);
     _late.remove(account);
     _notUp.remove(account);
     if (accounts.current case final account?) {

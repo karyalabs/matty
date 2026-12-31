@@ -725,6 +725,10 @@ class FakeServer._(final HttpServer _http, final bool _log) {
   /// Files wait for this before they are taken.
   Completer<void>? holdFiles;
 
+  /// What it answers only once the completer is done, such as
+  /// `POST users/logout`.
+  final holds = <String, Completer<void>>{};
+
   /// Whether messages can carry files.
   bool takesFiles = true;
 
@@ -1137,6 +1141,7 @@ class FakeServer._(final HttpServer _http, final bool _log) {
     if (path.endsWith('commands/execute')) await running;
     if (path.endsWith('status/custom') || path.endsWith('/patch')) await changing;
     if (path.endsWith('users/autocomplete')) await looking;
+    await holds['${request.method} $path']?.future;
     final (status, answer) = _route(request, path, body);
     if (_log) stdout.writeln('$status ${request.method} ${request.uri}');
     request.response
