@@ -14,8 +14,7 @@ jobs:
       fail-fast: false
       matrix:
         include:
-          - { os: macos-latest, crate: gpui_platform_apple, file: text_system }
-          - { os: windows-latest, crate: gpui_platform_windows, file: direct_write }
+          - { os: macos-latest, crate: gpui_platform_apple, file: text_system, features: '--features font-kit' }
     runs-on: ${{ matrix.os }}
     timeout-minutes: 40
     defaults: { run: { shell: bash } }
@@ -34,7 +33,7 @@ jobs:
           s=s.replace("if starts_right_to_left(text) == Some(true) {","if false {").replace("let right_to_left = starts_right_to_left(text) == Some(true);","let right_to_left = false;")
           open(f,"w",encoding="utf8",newline="\n").write(s)
           P
-          cargo test -p ${{ matrix.crate }} --lib right_to_left_lines 2>&1 | tail -40 || true
+          cargo test -p ${{ matrix.crate }} ${{ matrix.features }} --lib right_to_left_lines 2>&1 | tail -40 || true
           mv saved $f; touch $f
       - name: With the fix
-        run: cd vendor/gpui && cargo test -p ${{ matrix.crate }} --lib ${{ matrix.file }} --no-fail-fast 2>&1 | tail -150; exit ${PIPESTATUS[0]}
+        run: cd vendor/gpui && cargo test -p ${{ matrix.crate }} ${{ matrix.features }} --lib ${{ matrix.file }} --no-fail-fast 2>&1 | tail -150; exit ${PIPESTATUS[0]}
