@@ -36,9 +36,11 @@ SECTIONS = {
 CAN_STAY = {
     "bincode": "syntect reads only the grammars and themes built into Matty with it.",
     "paste": "a macro that runs only while Matty is built.",
-    "ttf-parser": "reads the bundled fonts and those on the person's own computer,"
-    " never a message or a download. It leaves when GPUI and fontdb move off it.",
-    "zbus_names": "part of zbus 6 now. It leaves when accesskit and atspi (screen readers) move there.",
+    "ttf-parser": "not built into Matty, whose lockfile only names it for a GPUI Kit backend"
+    " that is off (deny.toml bans it). gpuicn and gpui-icons are tested with GPUI as published,"
+    " which still reads fonts with it: the bundled ones and those on the computer.",
+    "zbus_names": "part of zbus 6 now, and zbus 5 still gets fixes. It leaves when accesskit"
+    " and atspi (screen readers) move to zbus 6; deny.toml keeps anything else from using it.",
     "zvariant": "as zbus_names.",
     "zvariant_derive": "as zbus_names.",
 }
@@ -53,30 +55,44 @@ def lockfiles(folder):
     return [Path(folder, name).resolve() for name in listed.split("\0") if name]
 
 
-def with_patched(lockfile, folder):
-    """The lockfile to scan. osv-scanner passes over a crate without a source,
-    which is what a crates.io crate under [patch.crates-io] is, so those get
-    their source back in a copy. The second value is what our own patches fix:
-    (crate, version, advisory), from the `Fixes:` lines in patches/<crate>."""
-    manifest = lockfile.with_name("Cargo.toml")
-    if lockfile.name != "Cargo.lock" or not manifest.exists():
+def own_crates(folder):
+    """The names of the crates whose source is in this repository."""
+    listed = subprocess.run(
+        ["git", "-C", folder, "ls-files", "-z", "--", ":(glob)**/Cargo.toml"],
+        check=True, capture_output=True, text=True,
+    ).stdout
+    manifests = [tomllib.loads(Path(folder, name).read_text()) for name in listed.split("\0") if name]
+    return {manifest["package"]["name"] for manifest in manifests if "package" in manifest}
+
+
+def with_sources(lockfile, own, folder):
+    """The lockfile to scan. osv-scanner passes over a crate without a source.
+    Besides our `own` crates those are copies of crates.io crates: the ones
+    under [patch.crates-io], and what comes with Karya PDF. They get their
+    source back in a copy of the lockfile. The second value is what our own
+    patches fix: (crate, version, advisory), from the `Fixes:` lines in
+    patches/<crate>."""
+    if lockfile.name != "Cargo.lock":
         return lockfile, set()
-    patched = tomllib.loads(manifest.read_text()).get("patch", {}).get("crates-io", {})
-    if not patched:
-        return lockfile, set()
-    names = "|".join(re.escape(name) for name in patched)
-    unsourced = re.compile(rf'(name = "({names})"\nversion = "([^"]+)"\n)(?!source)')
-    text = lockfile.read_text()
+    copied = []
+
+    def sourced(match):
+        if match[2] in own:
+            return match[0]
+        copied.append((match[2], match[3]))
+        return f'{match[1]}source = "registry+https://github.com/rust-lang/crates.io-index"\n'
+
+    text = re.sub(
+        r'(name = "([^"]+)"\nversion = "([^"]+)"\n)(?!source)', sourced, lockfile.read_text()
+    )
     fixed = {
         (name, version, id)
-        for _, name, version in unsourced.findall(text)
+        for name, version in copied
         for patch in lockfile.parent.glob(f"patches/{name}/*.patch")
         for id in re.findall(r"^Fixes: (\S+)$", patch.read_text(), re.M)
     }
     copy = Path(tempfile.mkdtemp(dir=folder), "Cargo.lock")
-    copy.write_text(unsourced.sub(
-        r'\1source = "registry+https://github.com/rust-lang/crates.io-index"\n', text
-    ))
+    copy.write_text(text)
     return copy, fixed
 
 
@@ -223,9 +239,10 @@ def main():
             tracked = lockfiles(folder)
             if not tracked:
                 sys.exit(f"No lockfiles in {folder}")
+            own = own_crates(folder)
             for file in tracked:
                 name = f"{root.name}/{file.relative_to(root)}"
-                copy, fixed = with_patched(file, copies)
+                copy, fixed = with_sources(file, own, copies)
                 names[str(copy.resolve())] = name
                 patched |= {(name, *flaw) for flaw in fixed}
         found = flaws(scan(names), names, patched)
