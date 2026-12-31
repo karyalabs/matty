@@ -1002,7 +1002,8 @@ class _SpanTextState extends State<SpanText> {
   String _kept(int index) {
     final spans = widget.spans;
     final Span(:text, :url, :mention, :code) = spans[index];
-    if (url == null) return code ? aloneAsCode(text) : (mention ? alone(text) : text);
+    final words = code ? aloneAsCode(text) : text;
+    if (url == null) return mention ? alone(words) : words;
     // A link with a bold word in it is still one.
     bool goesOn(int by) {
       for (var at = index + by; at >= 0 && at < spans.length && spans[at].url == url; at += by) {
@@ -1011,7 +1012,7 @@ class _SpanTextState extends State<SpanText> {
       return false;
     }
 
-    return '${goesOn(-1) ? '' : Unicode.FSI}$text${goesOn(1) ? '' : Unicode.PDI}';
+    return '${goesOn(-1) ? '' : Unicode.FSI}$words${goesOn(1) ? '' : Unicode.PDI}';
   }
 
   @override
