@@ -37,6 +37,25 @@ void main() {
     await stop(tester);
   });
 
+  testWidgets('a notice stays on a small screen with the keyboard up', (tester) async {
+    await begin(tester);
+    await enter(tester, 'Town Square');
+    await tester.tap(find.text('Town Square'));
+    await waitFor(tester, () => find.byType(Conversation).evaluate().isNotEmpty);
+    // A phone on its side.
+    tester.view
+      ..physicalSize = const Size(800, 360) * tester.view.devicePixelRatio
+      ..viewInsets = FakeViewPadding(bottom: 200 * tester.view.devicePixelRatio);
+    await tester.enterText(find.byType(TextField), 'One\nTwo');
+    await tester.pumpAndSettle();
+    core.failures.add('That did not work.');
+    await waitFor(tester, () => shows('That did not work.'));
+    await tester.pump(const Duration(seconds: 1));
+    final bar = tester.getRect(find.byType(AppBar));
+    expect(tester.getRect(find.text('That did not work.')).top, greaterThan(bar.bottom));
+    await stop(tester);
+  });
+
   testWidgets('a message is tried again, edited and deleted', (tester) async {
     await begin(tester);
     await enter(tester, 'Town Square');

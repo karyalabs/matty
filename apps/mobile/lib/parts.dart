@@ -1008,11 +1008,20 @@ class _ScreenState extends State<Screen> {
     if (foot == null) return screen(body);
     final theme = Theme.of(context);
     final notices = theme.snackBarTheme;
+    final media = MediaQuery.of(context);
+    // On its side with the keyboard up, a phone has no room left above a tall
+    // foot: the notice then lies over it, rather than off the screen.
+    final free =
+        media.size.height -
+        media.viewInsets.bottom -
+        media.padding.top -
+        (widget.appBar?.preferredSize.height ?? 0) -
+        media.textScaler.scale(72);
     return Theme(
       data: theme.copyWith(
         snackBarTheme: notices.copyWith(
           insetPadding: notices.insetPadding!.copyWith(
-            bottom: math.max(0, _foot - MediaQuery.paddingOf(context).bottom) + 8,
+            bottom: math.max(0, math.min(_foot - media.padding.bottom, free)) + 8,
           ),
         ),
       ),
