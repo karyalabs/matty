@@ -44,6 +44,19 @@ impl StoreError {
         matches!(self, Self::Sqlite(rusqlite::Error::SqliteFailure(error, _))
             if matches!(error.code, rusqlite::ErrorCode::DatabaseBusy | rusqlite::ErrorCode::DatabaseLocked))
     }
+
+    /// Whether the database, or a part of it, may be damaged. SQLite seldom
+    /// says so outright: a full-text index whose own tables are wrong
+    /// also fails a constraint, or gives the error for everything else.
+    pub fn may_be_damage(&self) -> bool {
+        matches!(self, Self::Sqlite(rusqlite::Error::SqliteFailure(error, _))
+        if matches!(
+            error.code,
+            rusqlite::ErrorCode::DatabaseCorrupt
+                | rusqlite::ErrorCode::ConstraintViolation
+                | rusqlite::ErrorCode::Unknown
+        ))
+    }
 }
 
 /// Store results.

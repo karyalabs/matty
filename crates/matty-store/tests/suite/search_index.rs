@@ -162,3 +162,43 @@ fn an_older_matty_opens_an_indexed_cache_and_keeps_the_index() {
     assert_eq!(matty_store::schema_version(store.conn()).unwrap(), version);
     assert_eq!(held(&store, &["older*"], 10).unwrap(), ["old"]);
 }
+
+/// A damaged index fails every write of a post. Without it posts are stored
+/// again, and it can be built anew.
+#[test]
+fn a_damaged_index_comes_off_and_can_be_built_again() {
+    for (damage, builds_again) in [
+        ("UPDATE posts_search_data SET block = x'ffffffff'", true),
+        ("DELETE FROM posts_search_data", true),
+        // SQLite cannot open this one, not even to drop it.
+        ("DELETE FROM posts_search_config", false),
+    ] {
+        let dir = tempfile::tempdir().unwrap();
+        let path = dir.path().join("a.sqlite");
+        {
+            let store = Store::open(&path).unwrap();
+            let conn = store.conn();
+            posts::insert_posts(conn, &[post("a", "deploy now")]).unwrap();
+            search_index::build(conn).unwrap();
+            // The app's connection may not write an index's own tables.
+            let raw = rusqlite::Connection::open(&path).unwrap();
+            raw.execute_batch(damage).unwrap();
+        }
+        let store = Store::open(&path).unwrap();
+        let conn = store.conn();
+        let error = posts::insert_posts(conn, &[post("b", "deploy later")]).expect_err(damage);
+        assert!(error.may_be_damage(), "{damage}: {error:?}");
+
+        assert!(search_index::remove(conn).unwrap(), "{damage}");
+        assert!(!search_index::exists(conn).unwrap());
+        assert!(!search_index::remove(conn).unwrap());
+        assert_eq!(held(&store, &["deploy*"], 10), None);
+        posts::insert_posts(conn, &[post("b", "deploy later")]).unwrap();
+
+        assert_eq!(search_index::build(conn).is_ok(), builds_again, "{damage}");
+        let found = held(&store, &["deploy*"], 10);
+        assert_eq!(found.is_some(), builds_again);
+        assert!(found.is_none_or(|ids| ids == ["a", "b"]), "{damage}");
+        posts::insert_posts(conn, &[post("c", "one more")]).unwrap();
+    }
+}

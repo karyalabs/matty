@@ -63,11 +63,12 @@ CREATE INDEX posts_search_mixed ON posts (create_at) WHERE {MIXED};
     )
 }
 
-/// Whether the cache has the index.
+/// Whether the cache has the index and keeps it. Its triggers say so: they
+/// go first when it is removed.
 pub fn exists(conn: &Connection) -> Result<bool> {
     let found = conn
         .prepare_cached(
-            "SELECT 1 FROM sqlite_master WHERE type = 'table' AND name = 'posts_search'",
+            "SELECT 1 FROM sqlite_master WHERE type = 'trigger' AND name = 'posts_search_insert'",
         )?
         .query_row([], |_| Ok(()))
         .optional()?;
@@ -83,12 +84,47 @@ pub fn build(conn: &Connection) -> Result<()> {
     }
     let create = create();
     conn.execute_batch(&format!(
-        "SAVEPOINT search_index; {create} RELEASE search_index;"
+        "SAVEPOINT search_index; {DROP} {create} RELEASE search_index;"
     ))
     .inspect_err(|_| {
         let _ = conn.execute_batch("ROLLBACK TO search_index; RELEASE search_index;");
     })?;
     Ok(())
+}
+
+/// Everything but the triggers. The word list goes before the index it
+/// reads.
+const DROP: &str = "
+DROP TABLE IF EXISTS posts_search_words;
+DROP TABLE IF EXISTS posts_search;
+DROP INDEX IF EXISTS posts_search_mixed;
+";
+
+/// Takes the index off the cache; `false` when it has none. For when it is
+/// damaged: its triggers fail every write of a post then. They go in a step
+/// of their own, so posts are stored again even if SQLite cannot drop the
+/// rest, which nothing reads or writes without them.
+pub fn remove(conn: &Connection) -> Result<bool> {
+    if !exists(conn)? {
+        return Ok(false);
+    }
+    conn.execute_batch(
+        "SAVEPOINT search_index;
+         DROP TRIGGER IF EXISTS posts_search_insert;
+         DROP TRIGGER IF EXISTS posts_search_delete;
+         DROP TRIGGER IF EXISTS posts_search_update;
+         RELEASE search_index;",
+    )
+    .inspect_err(|_| {
+        let _ = conn.execute_batch("ROLLBACK TO search_index; RELEASE search_index;");
+    })?;
+    let dropped = conn.execute_batch(&format!(
+        "SAVEPOINT search_index; {DROP} RELEASE search_index;"
+    ));
+    if dropped.is_err() {
+        let _ = conn.execute_batch("ROLLBACK TO search_index; RELEASE search_index;");
+    }
+    Ok(true)
 }
 
 /// Part of a word a post must hold for a search to find it.

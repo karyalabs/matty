@@ -1236,13 +1236,37 @@ impl Engine {
                 self.search_index_due = None;
                 tracing::info!(took = ?began.elapsed(), "built the search index");
             }
-            Err(error) => tracing::warn!(%error, "could not build the search index"),
+            Err(error) => {
+                if !error.is_locked() {
+                    self.search_index_due = None;
+                }
+                tracing::warn!(%error, "could not build the search index");
+            }
+        }
+    }
+
+    /// Takes a damaged search index off the cache after a write failed with
+    /// `error`: every post stored goes through the index, so nothing new
+    /// would be stored while it is there. What the failed write held comes
+    /// again with a resync. It is not built again until the next start.
+    fn mend_search_index(&mut self, error: &StoreError, dirty: &mut Dirty) {
+        if !error.may_be_damage() {
+            return;
+        }
+        match search_index::remove(self.store.conn()) {
+            Ok(false) => {}
+            Ok(true) => {
+                tracing::warn!("removed the search index: a write failed under it");
+                self.search_index_due = None;
+                dirty.resync = true;
+            }
+            Err(error) => tracing::error!(%error, "could not remove the search index"),
         }
     }
 
     /// Keeps the cache under the cap Settings set: now when `now`, else at
     /// most once a minute. The open channels keep their history.
-    fn evict(&mut self, now: bool) {
+    fn evict(&mut self, now: bool, dirty: &mut Dirty) {
         let (Some(cap), Some(media)) = (self.cache_cap, &self.media) else {
             return;
         };
@@ -1269,7 +1293,10 @@ impl Engine {
                 "kept the cache under its limit"
             ),
             Ok(_) => {}
-            Err(error) => tracing::warn!(%error, "could not keep the cache under its limit"),
+            Err(error) => {
+                tracing::warn!(%error, "could not keep the cache under its limit");
+                self.mend_search_index(&error, dirty);
+            }
         }
     }
 
@@ -1287,6 +1314,7 @@ impl Engine {
             return;
         };
         tracing::error!(%error, "sync batch failed");
+        self.mend_search_index(&error, dirty);
         if !error.is_locked() {
             batch.clear();
         }
@@ -2671,7 +2699,7 @@ impl Engine {
             }
         }
         self.index_search();
-        self.evict(evict_now);
+        self.evict(evict_now, dirty);
         // The user waits for the server now: a message stays queued until the
         // socket is back, and an open channel gets no news.
         if (!sends.is_empty() || !to_fetch.is_empty())
@@ -3754,6 +3782,7 @@ impl Engine {
                     self.write_events(std::mem::take(&mut events), dirty);
                     if let Err(error) = self.write_loaded(other, dirty) {
                         tracing::error!(%error, "could not store loaded data");
+                        self.mend_search_index(&error, dirty);
                     }
                 }
             }
@@ -3764,6 +3793,7 @@ impl Engine {
     fn write_events(&mut self, events: Vec<WsEvent>, dirty: &mut Dirty) {
         if let Err(error) = self.apply_events(events, dirty) {
             tracing::error!(%error, "could not store server events");
+            self.mend_search_index(&error, dirty);
             if let Some(session) = &mut self.session {
                 session.catch_ups.missed();
             }
@@ -6421,7 +6451,11 @@ impl CachedSearch {
             for word in &words {
                 indexed_pieces(word, &mut pieces);
             }
-            search_index::rows(conn, &pieces, INDEXED_ROWS, MIXED_ROWS)?
+            // An index that cannot be read narrows nothing.
+            search_index::rows(conn, &pieces, INDEXED_ROWS, MIXED_ROWS).unwrap_or_else(|error| {
+                tracing::warn!(%error, "could not search the index");
+                None
+            })
         } else {
             None
         };
@@ -8333,6 +8367,42 @@ mod tests {
         assert!(engine.unstored.is_empty());
         let queued = queue::for_channel(engine.store.conn(), "c1").unwrap();
         assert_eq!(queued.len(), 1);
+    }
+
+    /// A damaged search index refuses every post: it goes, what the failed
+    /// write held is fetched again, and the next posts are stored.
+    #[tokio::test]
+    async fn a_damaged_search_index_does_not_keep_posts_out() {
+        let dir = tempfile::tempdir().unwrap();
+        let path = dir.path().join("account.sqlite");
+        search_index::build(Store::open(&path).unwrap().conn()).unwrap();
+        rusqlite::Connection::open(&path)
+            .unwrap()
+            .execute("DELETE FROM posts_search_data", [])
+            .unwrap();
+        let mut engine = Engine::new(Store::open(&path).unwrap());
+        let posted = |id: &str| {
+            WsEvent::Posted(Box::new(matty_api::ws::Posted {
+                post: Post {
+                    id: id.into(),
+                    channel_id: "c1".into(),
+                    create_at: 1,
+                    message: "deploy".into(),
+                    ..Post::default()
+                },
+                ..Default::default()
+            }))
+        };
+        let mut dirty = Dirty::default();
+        engine.write_events(vec![posted("lost")], &mut dirty);
+        let conn = engine.store.conn();
+        assert!(!search_index::exists(conn).unwrap());
+        assert!(posts::post(conn, "lost").unwrap().is_none());
+        assert!(dirty.resync, "it is fetched again");
+
+        engine.write_events(vec![posted("next")], &mut dirty);
+        let stored = posts::post(engine.store.conn(), "next").unwrap();
+        assert_eq!(stored.unwrap().message, "deploy");
     }
 
     /// The store refuses a run of live events: they are fetched again.
