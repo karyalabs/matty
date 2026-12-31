@@ -21,7 +21,7 @@ else:
 if sys.platform=="darwin": # pyautogui leaves modifiers down on a Mac: say them on each key
     import Quartz as Q
     KC=dict(zip("asdfhgzxcv",range(10))); KC.update(zip("bqweryt",range(11,18))); KC.update({"k":40,"n":45,"m":46,"l":37,"o":31,"u":32,"i":34,"p":35,"j":38,",":43,"/":44,".":47,"enter":36,"tab":48,"escape":53,"down":125,"up":126})
-    FL={"command":Q.kCGEventFlagMaskCommand,"option":Q.kCGEventFlagMaskAlternate,"shift":Q.kCGEventFlagMaskShift}
+    FL={"command":Q.kCGEventFlagMaskCommand,"option":Q.kCGEventFlagMaskAlternate,"shift":Q.kCGEventFlagMaskShift,"ctrl":Q.kCGEventFlagMaskControl}
     def tap(code,flags=0,text=None):
         for d in (True,False):
             e=Q.CGEventCreateKeyboardEvent(None,code,d); Q.CGEventSetFlags(e,flags)
@@ -92,6 +92,7 @@ def walk():
     g.press("escape"); time.sleep(2); check(f"Escape reads the channel, {unread('busy')} left",unread("busy")==0); shot("busy-read")
     go("engineering"); shot("engineering")
     for i in range(3): key(ALT,"down"); shot(f"next-channel-{i+1}",.8)
+    post("random","שלום לכולם, הפריסה של `matty-web` הסתיימה בלי שגיאות והכול נראה טוב. אפשר לבדוק את זה כאן: https://example.com/build/1234 ולספר לי אם משהו נראה מוזר בחלון שלכם.")
     go("random"); m=f"Hello from {label} {int(time.time())}"; typ(m); shot("typed",.2); g.press("enter"); shot("sent",1.5); check("the message is on the server",mine("random",m))
     q=post("random","Can somebody look at the staging server?"); time.sleep(1.5); key("shift","up"); shot("thread"); r="On it, "+m[-10:]; typ(r); g.press("enter"); shot("replied",1.5); x=mine("random",r); check("the reply is in the thread",x and x["root_id"]==q)
     key(MOD,"."); shot("pane-closed"); g.click(650,300,button="right"); shot("message-menu"); g.press("escape")
@@ -103,7 +104,9 @@ def walk():
     palette("threads"); shot("threads",2)
     key(MOD,"shift","a"); shot("all-unreads",2)
     key(MOD,"shift","d"); shot("sidebar-hidden"); key(MOD,"shift","d")
-    key(MOD,"k"); shot("switcher"); typ("design"); time.sleep(1); key(MOD,"enter"); shot("pop-out",3); typ("typed in the pop-out"); shot("pop-out-typed")
+    key(MOD,"k"); shot("switcher"); typ("design"); time.sleep(1); key(MOD,"enter"); shot("pop-out",3); typ("typed in the pop-out"); shot("pop-out-typed"); key(MOD,"w"); shot("pop-out-closed",1.5)
+    key("win","up") if W else key("ctrl","command","f"); shot("big",3); key("win","down") if W else key("ctrl","command","f"); shot("small-again",3)
+    g.moveTo(420,52); shot("tooltip",2)
 def notified():
     go("random"); 
     a=post("leads","@tester please look at the plan for Friday"); shot("notified",3); one=toasts(); print("toasts",one)
@@ -128,15 +131,15 @@ else:
     u.urlretrieve(rel+"Matty-1.7.0-macos-universal.zip","old.zip"); subprocess.run(["ditto","-x","-k","old.zip","oldapp"]); 
     old=next(pathlib.Path("oldapp").rglob("MacOS/*")).resolve(); new=next(pathlib.Path("built").rglob("MacOS/*")).resolve()
 print("screen",g.size(),old,new)
+pathlib.Path("empty.json").write_text("{}")
 def session():
     f=pathlib.Path("session.json").resolve(); f.write_text(json.dumps({f"{SERVER} {TU['id']}":TT})); return {"MATTY_BENCH_SESSION_FILE":str(f)}
-many("busy"); label="old"; fresh(); start(old); part(signin); part(notified); part(walk); quit()
+many("busy"); label="old"; fresh(); start(old); part(signin); quit()
 start(old); shot("restarted"); quit(); print("settings now",(cfg/"settings.json").read_text())
 many("busy"); label="new"
 if W: shutil.copy("built/matty.exe",old)
 f=cfg/"settings.json"; s=json.loads(f.read_text()); s["popouts"]=[]; f.write_text(json.dumps(s))
-start(new); shot("on-1.7.0-profile")
-if sys.platform=="darwin": g.press("escape"); quit(); start(new,session()); shot("on-1.7.0-profile-signed-in")
+start(new,{} if W else session()); shot("on-1.7.0-profile")
 part(notified); part(walk); quit()
 many("busy"); label="dark"; fresh(); s=json.loads((cfg/"settings.json").read_text()); (cfg/"settings.json").write_text(json.dumps({**s,"theme":"dark","welcome_seen":True}))
-start(new); part(signin); part(walk); quit()
+start(new,{} if W else {'MATTY_BENCH_SESSION_FILE':str(pathlib.Path('empty.json').resolve())}); part(signin); part(walk); quit()

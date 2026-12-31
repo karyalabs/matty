@@ -34,7 +34,7 @@ jobs:
         with: { name: mm, path: mm, include-hidden-files: true, retention-days: 3 }
   walk:
     needs: server
-    strategy: { fail-fast: false, matrix: { os: [macos-latest] } }
+    strategy: { fail-fast: false, matrix: { os: [macos-latest, windows-latest] } }
     runs-on: ${{ matrix.os }}
     timeout-minutes: 90
     defaults: { run: { shell: bash } }
