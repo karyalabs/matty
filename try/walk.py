@@ -85,7 +85,7 @@ def walk():
     palette("threads"); shot("threads",2)
     key(MOD,"shift","a"); shot("all-unreads",2)
     key(MOD,"shift","d"); shot("sidebar-hidden"); key(MOD,"shift","d")
-    key(MOD,"k"); shot("switcher"); typ("design"); time.sleep(1); key(MOD,"enter"); shot("pop-out",3)
+    key(MOD,"k"); shot("switcher"); typ("design"); time.sleep(1); key(MOD,"enter"); shot("pop-out",3); typ("typed in the pop-out"); shot("pop-out-typed")
 def notified():
     go("random"); 
     a=post("leads","@tester please look at the plan for Friday"); shot("notified",3); one=toasts(); print("toasts",one)
@@ -112,12 +112,13 @@ else:
 print("screen",g.size(),old,new)
 def session():
     f=pathlib.Path("session.json").resolve(); f.write_text(json.dumps({f"{SERVER} {TU['id']}":TT})); return {"MATTY_BENCH_SESSION_FILE":str(f)}
-many("busy"); label="old"; fresh(); start(old); part(signin); part(walk); part(notified); quit()
+many("busy"); label="old"; fresh(); start(old); part(signin); part(notified); part(walk); quit()
 start(old); shot("restarted"); quit(); print("settings now",(cfg/"settings.json").read_text())
 many("busy"); label="new"
 if W: shutil.copy("built/matty.exe",old)
-start(new); shot("on-1.7.0-profile"); 
+f=cfg/"settings.json"; s=json.loads(f.read_text()); s["popouts"]=[]; f.write_text(json.dumps(s))
+start(new); shot("on-1.7.0-profile")
 if sys.platform=="darwin": g.press("escape"); quit(); start(new,session()); shot("on-1.7.0-profile-signed-in")
-part(walk); part(notified); quit()
+part(notified); part(walk); quit()
 many("busy"); label="dark"; fresh(); s=json.loads((cfg/"settings.json").read_text()); (cfg/"settings.json").write_text(json.dumps({**s,"theme":"dark","welcome_seen":True}))
 start(new); part(signin); part(walk); quit()

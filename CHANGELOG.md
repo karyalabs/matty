@@ -27,6 +27,10 @@ Fixed, Removed.
 - A draft's pictures and files show their picture, name and size after a restart or on another device.
 - Ctrl+K (⌘K on a Mac) while the emoji picker is open goes to the quick switcher, and the picker closes.
 - Web: a picture pasted while editing a message, in a split view or in Threads goes where the caret is.
+- A thread you read or stop following while the Threads list is still loading no longer comes back as unread. "Mark all as read" there also covers threads that were not loaded yet.
+- A draft you edit on another device shows here too when this computer's clock is ahead.
+- What you type in a channel or thread you just opened in its own window goes to the message box there. It went nowhere until you clicked the box.
+- On Windows, a notification leaves the screen and the notification center once its message is read or deleted. It stayed there until you closed it.
 
 ## [1.7.0] - 2026-12-30
 

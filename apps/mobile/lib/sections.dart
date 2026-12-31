@@ -218,14 +218,36 @@ class _SectionNameScreenState extends State<SectionNameScreen> {
   }
 
   bool get _tooLong => _name.text.trim().characters.length > _longest;
-  bool get _ready => _name.text.trim().isNotEmpty && !_tooLong;
+  bool get _ready => _name.text.trim().isNotEmpty && !_tooLong && !_saving;
 
-  void _save() {
+  bool _saving = false;
+
+  /// The sections there were before this one was sent.
+  Set<String>? _before;
+
+  Future<void> _save() async {
     if (!_ready) return;
-    unawaited(switch (widget.section) {
-      final section? => rust.renameSection(sectionId: section.id, name: _name.text),
-      null => rust.createSection(name: _name.text, channelId: widget.channel?.id),
-    });
+    final core = Core.read(context);
+    // What was wrong the last time.
+    ScaffoldMessenger.of(context).removeCurrentSnackBar();
+    final name = _name.text.trim();
+    final id = widget.section?.id;
+    final before = _before ??= {for (final section in core.sections) section.id};
+    bool saved() => core.sections.any(
+      (section) =>
+          section.title == name && (id == null ? !before.contains(section.id) : section.id == id),
+    );
+    if (!saved()) {
+      setState(() => _saving = true);
+      unawaited(
+        id == null
+            ? rust.createSection(name: name, channelId: widget.channel?.id)
+            : rust.renameSection(sectionId: id, name: name),
+      );
+      await core.answered(() => !mounted || saved(), const Duration(seconds: 30));
+      if (!mounted) return;
+      if (!saved()) return setState(() => _saving = false);
+    }
     Navigator.pop(context);
   }
 

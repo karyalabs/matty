@@ -315,9 +315,11 @@ pub fn convert_group(account: String, channel_id: String, team_id: String, name:
     })
 }
 
-/// Takes a message, or its thread, to another channel.
-pub fn move_message(post_id: String, channel_id: String, what: Moves) {
-    session().move_message(post_id, channel_id, what);
+/// Takes a message, or its thread, to another channel. False when an earlier
+/// move to somewhere else is still on its way.
+#[frb(sync)]
+pub fn move_message(post_id: String, channel_id: String, what: Moves) -> bool {
+    session().move_message(post_id, channel_id, what)
 }
 
 /// Marks `words` in one channel's messages, on this phone. Each may hold
@@ -347,6 +349,22 @@ pub fn bookmark_problem(name: String, link: Option<String>) -> Option<BookmarkPr
     }
 }
 
+/// A bookmark's name and link as the server gets them. An empty name becomes
+/// the link's site, as the web app does it. `link` is null for a file.
+#[frb(sync)]
+pub fn bookmark_as_saved(name: String, link: Option<String>) -> (String, Option<String>) {
+    let link = link.and_then(|link| matty_model::bookmarks::bookmark_link(&link));
+    let name = match name.trim() {
+        "" => link
+            .as_deref()
+            .and_then(|link| url::Url::parse(link).ok())
+            .and_then(|url| url.host_str().map(str::to_owned))
+            .unwrap_or_default(),
+        name => name.to_owned(),
+    };
+    (name, link)
+}
+
 /// Adds a link to a channel's bookmarks, or changes the bookmark
 /// `bookmark_id`. `link` is empty for a file's, and `emoji` is a name. False
 /// when the open account is not the one with the key `account`.
@@ -359,15 +377,8 @@ pub fn save_bookmark(
     link: String,
     emoji: String,
 ) -> bool {
-    let link_url = matty_model::bookmarks::bookmark_link(&link).unwrap_or_default();
-    let display_name = match name.trim() {
-        // As the web app names it.
-        "" => url::Url::parse(&link_url)
-            .ok()
-            .and_then(|url| url.host_str().map(str::to_owned))
-            .unwrap_or_default(),
-        name => name.to_owned(),
-    };
+    let (display_name, link_url) = bookmark_as_saved(name, Some(link));
+    let link_url = link_url.unwrap_or_default();
     let command = Command::Bookmark(match bookmark_id {
         Some(bookmark_id) => BookmarkCommand::Edit {
             channel_id,
@@ -671,7 +682,9 @@ pub fn load_versions(post_id: String) {
 
 /// Deletes a message and its replies, or drops one that was not sent.
 pub fn delete_message(post_id: String) {
-    session::send(Command::DeletePost { post_id });
+    if let Some(session) = session::current() {
+        session.delete_message(post_id);
+    }
 }
 
 /// Sends a message that failed again.
@@ -772,7 +785,9 @@ pub fn message_group(user_ids: Vec<String>) {
 
 /// Asks the server for what the phone may have missed.
 pub fn catch_up() {
-    session::send(Command::Resync);
+    if let Some(session) = session::current() {
+        session.catch_up();
+    }
 }
 
 /// Acknowledges a message that asks for it, or takes that back.

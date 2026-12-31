@@ -4431,6 +4431,11 @@ impl ChannelView {
         }
     }
 
+    #[cfg(test)]
+    pub(crate) fn composer_text(&self, cx: &App) -> String {
+        self.composer.read(cx).value(cx).to_string()
+    }
+
     /// Puts the caret in the composer (Ctrl+Shift+L), leaving a picked
     /// message.
     pub fn focus_composer(&mut self, window: &mut Window, cx: &mut Context<Self>) {

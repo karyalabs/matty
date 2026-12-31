@@ -575,6 +575,9 @@ pub enum ChangeSet {
     Terms(Option<Arc<matty_api::models::TermsOfService>>),
     /// [`Request::ChangePassword`](crate::Request::ChangePassword) worked.
     PasswordChanged,
+    /// [`Request::FlagPost`](crate::Request::FlagPost) worked: the message went
+    /// to the reviewers.
+    PostFlagged,
     /// [`Request::DeactivateAccount`](crate::Request::DeactivateAccount)
     /// worked: the server ended this session.
     Deactivated,

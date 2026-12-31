@@ -31,9 +31,9 @@ use std::time::Duration;
 use gpui_kit::base::v_flex;
 use gpui_kit::{
     AnyWindowHandle, App, AppContext as _, Bounds, Context, Entity, EventEmitter, FocusHandle,
-    Global, InteractiveElement as _, IntoElement, ParentElement as _, Pixels, Render, SharedString,
-    Styled as _, Task, WeakEntity, Window, WindowBounds, WindowHandle, WindowOptions, div, point,
-    px, size,
+    Global, InteractiveElement as _, IntoElement, KeyDownEvent, ParentElement as _, Pixels, Render,
+    SharedString, Styled as _, Task, WeakEntity, Window, WindowBounds, WindowHandle, WindowOptions,
+    div, point, px, size,
 };
 
 use crate::actions::{self, CloseWindow};
@@ -51,7 +51,7 @@ use crate::sidebar::ChannelKind;
 use crate::style::{self, TypeStyleExt as _};
 use crate::surface::{PostEvent, PostHost as _};
 use crate::ui::{markdown::selection_root, theme::UiTheme, title_bar::TitleBar, toast::ToastState};
-use crate::window_host::{WindowHost as _, show_files, show_search};
+use crate::window_host::{self, WindowHost as _, show_files, show_search};
 use crate::{decoded_images, main_window, preview, settings, t};
 use matty_notify::AppState;
 use matty_sync::{ChangeSet, Command, DownloadState};
@@ -1005,6 +1005,9 @@ impl PopOutView {
         }
         this.kept_unread = this.keeps_unread(cx);
         this.open_with_sync(window, cx);
+        if host != Host::Split {
+            this.take_focus(window, cx);
+        }
         this.set_title(window, cx);
         this.remember_place(window, cx);
         this
@@ -1245,6 +1248,48 @@ impl PopOutView {
     /// comes next stays unread again.
     fn keeps_unread(&self, cx: &App) -> bool {
         matches!(&self.target, Target::Channel(id) if settings::get(cx).keeps_unread(id))
+    }
+
+    /// A window just opened takes the keys: whoever pops a conversation out
+    /// types next.
+    fn take_focus(&self, window: &mut Window, cx: &mut Context<Self>) {
+        window.focus(&self.focus, cx);
+        match &self.content {
+            Content::Channel(_) => self.focus_composer(window, cx),
+            Content::Thread(pane) => {
+                if matches!(self.target, Target::Thread { .. }) {
+                    pane.update(cx, |pane, cx| pane.focus_reply(cx));
+                }
+            }
+        }
+    }
+
+    /// A character typed while nothing that takes keys has focus goes to
+    /// the composer or the thread's reply box, as in the main window.
+    fn type_to_composer(
+        &mut self,
+        event: &KeyDownEvent,
+        window: &mut Window,
+        cx: &mut Context<Self>,
+    ) {
+        let Some(text) = window_host::typed_text(event) else {
+            return;
+        };
+        if !window_host::focus_rests(window) {
+            return;
+        }
+        match &self.content {
+            Content::Channel(view) if view.read(cx).can_type() => {
+                view.update(cx, |view, cx| view.insert_text(text, window, cx));
+            }
+            Content::Thread(pane)
+                if matches!(pane.read(cx).content(), Some(RightPaneContent::Thread(_))) =>
+            {
+                pane.update(cx, |pane, cx| pane.type_reply(text, window, cx));
+            }
+            _ => return,
+        }
+        cx.stop_propagation();
     }
 
     /// Puts the caret in the composer.
@@ -1672,6 +1717,7 @@ impl Render for PopOutView {
         let root = v_flex()
             .key_context(actions::POP_OUT)
             .track_focus(&self.focus)
+            .on_key_down(cx.listener(Self::type_to_composer))
             .on_action(cx.listener(|this, _: &CloseWindow, window, cx| this.close(window, cx)))
             .on_action(|_: &actions::ToggleFullScreen, window, _| window.toggle_fullscreen())
             .on_action(|_: &actions::ToggleDarkMode, _, cx| crate::toggle_dark_mode(cx))
@@ -1743,7 +1789,7 @@ pub(crate) fn reminder_notice(at: crate::channel::RemindAt, cx: &App) -> SharedS
 mod tests {
     use super::*;
     use crate::live::ChannelUpdate;
-    use gpui_kit::TestAppContext;
+    use gpui_kit::{TestAppContext, VisualTestContext};
 
     #[test]
     fn a_saved_place_off_every_display_comes_back_onto_the_primary_one() {
@@ -1916,10 +1962,7 @@ mod tests {
     }
 
     /// `c` popped out, or in split view, over a sync the test speaks for.
-    fn shown(
-        host: Host,
-        cx: &mut TestAppContext,
-    ) -> (WindowHandle<PopOutView>, gpui_kit::VisualTestContext) {
+    fn shown(host: Host, cx: &mut TestAppContext) -> (WindowHandle<PopOutView>, VisualTestContext) {
         cx.update(crate::test_support::init);
         let main = Live::with_channel_for_tests();
         let (fork, _) = main.fork();
@@ -1934,7 +1977,7 @@ mod tests {
             .update(cx, |_, window, _| window.activate_window())
             .unwrap();
         cx.run_until_parked();
-        let cx = gpui_kit::VisualTestContext::from_window(window.into(), cx);
+        let cx = VisualTestContext::from_window(window.into(), cx);
         (window, cx)
     }
 
@@ -2019,7 +2062,7 @@ mod tests {
     fn a_dialog_over_a_pop_out_keeps_new_messages_unread(cx: &mut TestAppContext) {
         use crate::live::tests::{change, channel, written};
         let (window, mut cx) = shown(Host::Window, cx);
-        let viewed = |cx: &mut gpui_kit::VisualTestContext| {
+        let viewed = |cx: &mut VisualTestContext| {
             crate::surface::draw(cx);
             cx.executor().advance_clock(VIEW_DEBOUNCE * 2);
             cx.run_until_parked();
@@ -2072,5 +2115,32 @@ mod tests {
         cx.run_until_parked();
         assert_eq!(done.get(), 2);
         assert_eq!(cx.update(|cx| open_windows(cx).len()), 1);
+    }
+
+    /// Whoever pops a conversation out types next: the keys went nowhere
+    /// until the message box was clicked.
+    #[gpui_kit::test]
+    fn what_is_typed_in_a_new_pop_out_goes_to_its_message_box(cx: &mut TestAppContext) {
+        cx.update(crate::test_support::init);
+        preview::set("1".into());
+        cx.update(|cx| open(None, Target::Channel("general".into()), cx));
+        cx.run_until_parked();
+        let handle = cx.update(|cx| open_windows(cx)[0].0);
+        let mut cx = VisualTestContext::from_window(handle.into(), cx);
+        let draft = |cx: &mut VisualTestContext| {
+            let view = handle.root(cx).unwrap();
+            view.read_with(cx, |view, cx| {
+                view.channel_view().unwrap().read(cx).composer_text(cx)
+            })
+        };
+        cx.simulate_input("hi");
+        assert_eq!(draft(&mut cx), "hi");
+        // Focus on the window itself, as after a click on a button.
+        handle
+            .update(&mut cx, |view, window, cx| window.focus(&view.focus, cx))
+            .unwrap();
+        cx.run_until_parked();
+        cx.simulate_input("!");
+        assert_eq!(draft(&mut cx), "hi!");
     }
 }

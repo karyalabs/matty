@@ -34,7 +34,7 @@ jobs:
         with: { name: mm, path: mm, include-hidden-files: true, retention-days: 3 }
   walk:
     needs: server
-    strategy: { fail-fast: false, matrix: { os: [macos-15, windows-latest] } }
+    strategy: { fail-fast: false, matrix: { os: [macos-latest, windows-latest] } }
     runs-on: ${{ matrix.os }}
     timeout-minutes: 90
     defaults: { run: { shell: bash } }
@@ -55,7 +55,7 @@ jobs:
           [[ "$RUNNER_OS" != Windows ]] || unset MATTY_NO_USAGE_COUNT
           [[ "$RUNNER_OS" != Windows ]] || cargo test --locked -p matty-notify || touch tests-failed
           export MATTY_NO_USAGE_COUNT=1
-          cargo build --release --locked -p matty --features bench-session-file${{ matrix.os == 'macos-15' && ',runtime_shaders' || '' }}
+          cargo build --release --locked -p matty --features bench-session-file${{ matrix.os == 'macos-latest' && ',runtime_shaders' || '' }}
           mkdir -p built
           if [[ "$RUNNER_OS" == macOS ]]; then
             scripts/macos-bundle --name Matty --id dev.arya.matty --bin target/release/matty --out built

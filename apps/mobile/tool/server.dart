@@ -545,6 +545,7 @@ class FakeServer._(final HttpServer _http, final bool _log) {
 
   Map<String, Object?> _bookmark(String channel, Map<String, Object?> made) => {
     'type': 'link',
+    'owner_id': 'bea',
     ...made,
     'id': 'bookmark${_bookmarksMade++}',
     'channel_id': channel,
@@ -2040,14 +2041,18 @@ class FakeServer._(final HttpServer _http, final bool _log) {
       }(),
       ('GET', ['channels', final id, 'bookmarks']) => (200, bookmarks[id] ?? const <Object>[]),
       ('POST', ['channels', final id, 'bookmarks']) => () {
-        final made = _bookmark(id, body! as Map<String, Object?>);
+        final made = _bookmark(id, body! as Map<String, Object?>)..['owner_id'] = 'ada';
         (bookmarks[id] ??= []).add(made);
         return (201, made);
       }(),
       ('PATCH', ['channels', final id, 'bookmarks', final bookmark]) => () {
         final changed = bookmarks[id]!.firstWhere((other) => other['id'] == bookmark)
           ..addAll(body! as Map<String, Object?>);
-        return (200, {'updated': changed});
+        if (changed['owner_id'] == 'ada') return (200, {'updated': changed});
+        // The server replaces what another user made.
+        final before = {...changed, 'delete_at': 2};
+        changed.addAll({'id': 'bookmark${_bookmarksMade++}', 'owner_id': 'ada'});
+        return (200, {'updated': changed, 'deleted': before});
       }(),
       ('DELETE', ['channels', final id, 'bookmarks', final bookmark]) => () {
         final gone = bookmarks[id]!.firstWhere((other) => other['id'] == bookmark);
@@ -2151,12 +2156,10 @@ class FakeServer._(final HttpServer _http, final bool _log) {
       }(),
       ('DELETE', ['posts', 'schedule', final id]) => (200, scheduled.remove(id)),
       // Refused once, to try again.
-      ('POST', ['posts'])
-          when (body! as Map<String, Object?>)['message'] == 'Refused' && !_refused =>
-        () {
-          _refused = true;
-          return refused(400, 'none', 'The server does not take this.');
-        }(),
+      ('POST', ['posts']) when (body! as Map<String, Object?>)['message'] == refusedText => () {
+        refusedText = null;
+        return refused(400, 'none', 'The server does not take this.');
+      }(),
       ('POST', ['posts']) => (201, _write(body! as Map<String, Object?>)),
       ('PUT', ['posts', final id, 'patch']) => () {
         final now = _posts.firstWhere((post) => post['id'] == id);
@@ -2320,7 +2323,8 @@ class FakeServer._(final HttpServer _http, final bool _log) {
     };
   }
 
-  bool _refused = false;
+  /// The text of a message it refuses once.
+  String? refusedText = 'Refused';
   final _saved = <String>{};
 
   /// The part of [posts] a request asks for: a page of those before or after
