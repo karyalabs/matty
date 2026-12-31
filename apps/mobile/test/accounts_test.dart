@@ -538,7 +538,7 @@ void main() {
     expect(tester.takeException(), isNull);
     await tester.enterText(find.byType(TextField), server.address);
     await tester.ensureVisible(find.text('Continue'));
-    await tester.pump();
+    await tester.pumpAndSettle();
     await tester.tap(find.text('Continue'));
     await waitFor(tester, () => find.byType(SignInScreen).evaluate().isNotEmpty);
     await expectLater(tester, meetsGuideline(iOSTapTargetGuideline));

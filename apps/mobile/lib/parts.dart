@@ -326,6 +326,40 @@ class const LineIcon(
   );
 }
 
+/// A [title] with when it was at the end of its line. A date with its year
+/// takes two lines when text is large, and goes below when it is so large that
+/// little of the title would be left.
+class const Dated(final Widget title, {super.key, required final String? date})
+    extends StatelessWidget {
+  @override
+  Widget build(BuildContext context) {
+    final style = TextTheme.of(context).bodySmall!
+        .copyWith(color: ColorScheme.of(context).onSurfaceVariant);
+    if (MediaQuery.textScalerOf(context).scale(16) > 32) {
+      return Column(
+        crossAxisAlignment: .start,
+        children: [
+          title,
+          if (date case final date?) Text(date, style: style),
+        ],
+      );
+    }
+    return Row(
+      crossAxisAlignment: .baseline,
+      textBaseline: .alphabetic,
+      spacing: 8,
+      children: [
+        Expanded(child: title),
+        if (date case final date?)
+          ConstrainedBox(
+            constraints: const BoxConstraints(maxWidth: 120),
+            child: Text(date, textAlign: .end, style: style),
+          ),
+      ],
+    );
+  }
+}
+
 /// The end of a list that goes on. It asks for more when it comes on screen.
 class const MoreRow({
   super.key,

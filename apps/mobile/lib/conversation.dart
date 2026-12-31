@@ -1040,10 +1040,10 @@ class _ConversationState extends State<Conversation> with ForAccount {
               icon: const Icon(LucideIcons.info, size: 24),
             )
           else if (posts.length > 1 && (core.me?.display.threads ?? true))
-            TextButton(
+            BarButton(
+              posts.first.following ? 'Following' : 'Follow',
               onPressed: () =>
                   rust.followThread(rootId: widget.rootId, follow: !posts.first.following),
-              child: Text(posts.first.following ? 'Following' : 'Follow'),
             ),
         ],
         bottom: const BarLine(),
@@ -1937,7 +1937,10 @@ class _ComposerState extends State<Composer> {
                             if (text.isNotEmpty) widget.onTyping?.call();
                           },
                           minLines: 1,
-                          maxLines: 6,
+                          // Of the largest text, six would leave no room above the keyboard.
+                          maxLines: (176 / MediaQuery.textScalerOf(context).scale(22))
+                              .floor()
+                              .clamp(1, 6),
                           autofocus: widget.autofocus || widget.onCancelEdit != null,
                           // Only while a changed message is saved: this closes the keyboard.
                           readOnly: widget.busy && widget.onCancelEdit != null,

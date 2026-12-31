@@ -343,7 +343,6 @@ class const ActivityTile(final ActivityRow row, {super.key, final VoidCallback? 
   Widget build(BuildContext context) {
     final colors = ColorScheme.of(context);
     final text = TextTheme.of(context);
-    final quiet = text.bodySmall!.copyWith(color: colors.onSurfaceVariant);
     return Semantics(
       button: true,
       label: row.unread ? 'Unread' : null,
@@ -369,33 +368,22 @@ class const ActivityTile(final ActivityRow row, {super.key, final VoidCallback? 
                 child: Column(
                   crossAxisAlignment: .start,
                   children: [
-                    Row(
-                      crossAxisAlignment: .baseline,
-                      textBaseline: .alphabetic,
-                      spacing: 8,
-                      children: [
-                        Expanded(
-                          child: Text.rich(
-                            TextSpan(
-                              children: [
-                                if (row.bot) BotTag.span,
-                                TextSpan(text: _what),
-                              ],
-                            ),
-                            maxLines: 2,
-                            overflow: .ellipsis,
-                            style: text.labelLarge!.copyWith(
-                              fontWeight: row.unread ? .w600 : .w400,
-                              color: row.unread ? null : colors.onSurfaceVariant,
-                            ),
-                          ),
+                    Dated(
+                      Text.rich(
+                        TextSpan(
+                          children: [
+                            if (row.bot) BotTag.span,
+                            TextSpan(text: _what),
+                          ],
                         ),
-                        // A date with its year takes two lines when text is large.
-                        ConstrainedBox(
-                          constraints: const BoxConstraints(maxWidth: 120),
-                          child: Text(Moment(row.at).short(context), textAlign: .end, style: quiet),
+                        maxLines: 2,
+                        overflow: .ellipsis,
+                        style: text.labelLarge!.copyWith(
+                          fontWeight: row.unread ? .w600 : .w400,
+                          color: row.unread ? null : colors.onSurfaceVariant,
                         ),
-                      ],
+                      ),
+                      date: Moment(row.at).short(context),
                     ),
                     if (row.done && row.kind == .mention) const _Mark(LucideIcons.check, 'Done'),
                     if (row.snoozedUntil case final until?)

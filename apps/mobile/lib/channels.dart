@@ -210,10 +210,14 @@ class const _OpenChannelTile(
                     child: CircularProgressIndicator.adaptive(strokeWidth: 2),
                   )
                 else if (!channel.archived)
-                  Text(
-                    joined ? 'Joined' : 'Join',
-                    style: text.labelLarge!.copyWith(
-                      color: joined ? colors.onSurfaceVariant : colors.primary,
+                  // At the largest text, the name needs room beside it.
+                  MediaQuery.withClampedTextScaling(
+                    maxScaleFactor: 2,
+                    child: Text(
+                      joined ? 'Joined' : 'Join',
+                      style: text.labelLarge!.copyWith(
+                        color: joined ? colors.onSurfaceVariant : colors.primary,
+                      ),
                     ),
                   ),
               ],

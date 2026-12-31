@@ -2,7 +2,6 @@
 // input method, and what a screen reader says of messages.
 
 import 'package:flutter/rendering.dart' show RenderParagraph;
-import 'package:flutter/services.dart';
 import 'package:flutter_test/flutter_test.dart';
 import 'package:material_ui/material_ui.dart';
 import 'package:matty/conversation.dart';
@@ -60,6 +59,17 @@ void main() {
     expect(tester.getCenter(bullets.last).dx, lessThan(drawn(tester, 'Item').left));
     // A quote's bar is where its words begin.
     expect(drawn(tester, 'ציטוט').right, moreOrLessEquals(message.right - 15, epsilon: 1));
+    // The @ of a name stays before it.
+    server.say('bea', 'town', 'مرحبا @ada!', mentions: ['ada']);
+    await waitFor(tester, () => said('مرحبا').evaluate().isNotEmpty);
+    final greeting = tester.renderObject<RenderParagraph>(said('مرحبا').last);
+    double where(String sign) {
+      final at = greeting.text.toPlainText().indexOf(sign);
+      final box = TextSelection(baseOffset: at, extentOffset: at + 1);
+      return greeting.getBoxesForSelection(box).single.left;
+    }
+
+    expect(where('@'), lessThan(where('d')));
     // Code starts at the left.
     expect(drawn(tester, 'קוד').left, moreOrLessEquals(message.left + 12, epsilon: 1));
   });

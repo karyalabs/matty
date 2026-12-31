@@ -28,8 +28,13 @@ TextDirection? directionOf(String text) => switch (_letter.firstMatch(text)?[0])
 /// a line of other words. Without them its signs and digits would go to the
 /// wrong end of it, or the words around it would. Text that is only written
 /// from the left, in an app that is too, needs none.
-String isolated(String text) =>
-    _fromRight.hasMatch(text) ? '${Unicode.FSI}$text${Unicode.PDI}' : text;
+String isolated(String text) => reachesRight(text) ? alone(text) : text;
+
+/// Whether some of [text] is written from the right.
+bool reachesRight(String text) => _fromRight.hasMatch(text);
+
+/// [text] with those marks, whatever is in it.
+String alone(String text) => '${Unicode.FSI}$text${Unicode.PDI}';
 
 /// The one line a list has of a message, which can begin with who wrote it.
 String isolatedLine(String line) {

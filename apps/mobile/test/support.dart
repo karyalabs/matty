@@ -65,12 +65,12 @@ void onPhone(WidgetTester tester) {
   addTearDown(tester.view.reset);
 }
 
-/// The smallest phone, with text at twice the size. What does not fit throws.
+/// The smallest phone, with the largest text an iPhone has. What does not fit throws.
 void onSmallPhone(WidgetTester tester) {
   tester.view
     ..physicalSize = const Size(320, 568)
     ..devicePixelRatio = 1;
-  tester.platformDispatcher.textScaleFactorTestValue = 2;
+  tester.platformDispatcher.textScaleFactorTestValue = 3.1;
   addTearDown(tester.view.reset);
   addTearDown(tester.platformDispatcher.clearAllTestValues);
 }

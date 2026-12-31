@@ -996,8 +996,12 @@ class _SpanTextState extends State<SpanText> {
     final base = DefaultTextStyle.of(context).style;
     final message = OfMessage.of(context);
     final buttons = message != null && widget.spans.any((span) => span.button != null);
+    final whole = _text(widget.spans);
+    // Next to Hebrew or Arabic, the @ of a name or the slash of an address
+    // would go to the wrong end of it.
+    final mixed = reachesRight(whole);
     return Text.rich(
-      textDirection: directionOf(_text(widget.spans)),
+      textDirection: directionOf(whole),
       // Every line the same height, with emoji or without. Buttons are higher.
       strutStyle: .fromTextStyle(base, forceStrutHeight: !buttons),
       maxLines: widget.maxLines,
@@ -1027,7 +1031,9 @@ class _SpanTextState extends State<SpanText> {
               TextSpan(
                 // On each piece: spans do not pass a tap down.
                 children: emojiSized(
-                  span.text,
+                  mixed && (span.mention || span.url != null || span.code)
+                      ? alone(span.text)
+                      : span.text,
                   base,
                   recognizer: switch (span.url) {
                     final url? => _link(url, span.disguise),
