@@ -927,6 +927,10 @@ pub(crate) struct Engine {
     /// The preferences changed here since launch, each a category and a name
     /// on a line of its own. The server may not have them yet.
     changed_preferences: BTreeSet<String>,
+    /// The preferences changed here that did not reach the server, by
+    /// category and name, and whether each was removed. They go again with
+    /// the next connection.
+    unsent_preferences: BTreeMap<(String, String), (Preference, bool)>,
     /// The preferences of closed conversations opened before the account has
     /// loaded, which show them again. The server does not have them yet.
     shown_early: Vec<Preference>,
@@ -1063,6 +1067,7 @@ impl Engine {
             events_lost_at: None,
             resync_waits: false,
             changed_preferences: BTreeSet::new(),
+            unsent_preferences: BTreeMap::new(),
             shown_early: Vec::new(),
             load_done: false,
             held_links: Vec::new(),
@@ -3407,7 +3412,46 @@ impl Engine {
         Ok(())
     }
 
-    /// Looks at the held deletes again after `millis`.
+    /// Keeps preferences for when the server can be reached, unless they
+    /// changed again since.
+    fn hold_preferences(
+        &mut self,
+        preferences: Vec<Preference>,
+        removed: bool,
+    ) -> Result<(), StoreError> {
+        for one in preferences {
+            let now = sidebar::preference(self.store.conn(), &one.category, &one.name)?;
+            if now == (!removed).then(|| one.value.clone()) {
+                let key = (one.category.clone(), one.name.clone());
+                self.unsent_preferences.insert(key, (one, removed));
+            }
+        }
+        Ok(())
+    }
+
+    /// Sends the preferences that did not reach the server.
+    fn send_held_preferences(&mut self, dirty: &mut Dirty) {
+        if self.unsent_preferences.is_empty() || self.signed_in().is_none() {
+            return;
+        }
+        let mut held = std::mem::take(&mut self.unsent_preferences);
+        // Another device may have changed one since.
+        held.retain(|(category, name), (one, removed)| {
+            sidebar::preference(self.store.conn(), category, name)
+                .is_ok_and(|now| now == (!*removed).then(|| one.value.clone()))
+        });
+        let (removed, set): (Vec<_>, Vec<_>) =
+            held.into_values().partition(|(_, removed)| *removed);
+        let only = |held: Vec<(Preference, bool)>| held.into_iter().map(|(one, _)| one).collect();
+        if !set.is_empty() {
+            self.write(Write::Preferences(only(set)), dirty);
+        }
+        if !removed.is_empty() {
+            self.write(Write::DeletePreferences(only(removed)), dirty);
+        }
+    }
+
+    /// Looks at the held deletes and preferences again after `millis`.
     fn wake_for_deletes(&self, millis: u64) {
         send_after(
             &self.loaded,
@@ -3432,6 +3476,26 @@ impl Engine {
     /// Calls the server for a command; the result comes back as a
     /// [`Loaded`] and is applied like the matching event.
     fn write(&mut self, write: Write, dirty: &mut Dirty) {
+        if let Write::Preferences(changed) | Write::DeletePreferences(changed) = &write {
+            for one in changed {
+                let key = (one.category.clone(), one.name.clone());
+                self.unsent_preferences.remove(&key);
+            }
+        }
+        if !self.demo && !connected(self.session.as_ref()) {
+            let (held, removed) = match &write {
+                Write::Preferences(held) => (held, false),
+                Write::DeletePreferences(held) => (held, true),
+                _ => (&Vec::new(), false),
+            };
+            if !held.is_empty() && !commands::saved_post(held) {
+                for one in held {
+                    let key = (one.category.clone(), one.name.clone());
+                    self.unsent_preferences.insert(key, (one.clone(), removed));
+                }
+                return;
+            }
+        }
         if let Write::Preferences(changed) = &write {
             let keys = changed
                 .iter()
@@ -3937,9 +4001,19 @@ impl Engine {
             Loaded::Account {
                 me,
                 capabilities,
-                preferences,
+                mut preferences,
                 teams,
             } => {
+                // What is still on its way there is newer than its answer.
+                preferences.retain(|one| {
+                    let key = (one.category.clone(), one.name.clone());
+                    !self.unsent_preferences.contains_key(&key)
+                });
+                for (one, removed) in self.unsent_preferences.values() {
+                    if !removed {
+                        preferences.push(one.clone());
+                    }
+                }
                 let crt = collapsed_threads(capabilities.collapsed_threads, &preferences);
                 self.drafts_told.clear();
                 let tx = self.store.write()?;
@@ -4220,6 +4294,7 @@ impl Engine {
                     self.drain(&channel_id, dirty)?;
                 }
                 self.send_held_deletes(dirty)?;
+                self.send_held_preferences(dirty);
                 // Holds from an earlier run show as held from the start.
                 publish_held_deletes(self.store.conn(), dirty)?;
                 dirty.connection(Connection::Loaded);
@@ -4811,6 +4886,7 @@ impl Engine {
                             self.drain(&channel_id, dirty)?;
                         }
                         self.send_held_deletes(dirty)?;
+                        self.send_held_preferences(dirty);
                     }
                 }
                 // After the server could not resume, `Connected` may have
@@ -5117,7 +5193,17 @@ impl Engine {
                     &mut fetches,
                 )?;
             }
-            Loaded::DeleteDue => self.send_held_deletes(dirty)?,
+            Loaded::DeleteDue => {
+                self.send_held_deletes(dirty)?;
+                self.send_held_preferences(dirty);
+            }
+            Loaded::PreferencesUnsent {
+                preferences,
+                removed,
+            } => {
+                self.hold_preferences(preferences, removed)?;
+                self.wake_for_deletes(15_000);
+            }
             Loaded::Deleted { post_id } => {
                 let was_sending = self.deleting.remove(&post_id);
                 let was_held = queue::release_delete(self.store.conn(), &post_id)?;
@@ -7572,6 +7658,61 @@ mod tests {
         let kept = all_preferences(engine.store.conn()).unwrap();
         let names: Vec<&str> = kept.iter().map(|one| one.name.as_str()).collect();
         assert_eq!(names, ["here"]);
+    }
+
+    /// What did not reach the server goes with the next connection, and an
+    /// older answer does not undo it. A later change takes its place.
+    #[tokio::test]
+    async fn preferences_wait_for_the_server() {
+        let preference = |name: &str, value: &str| Preference {
+            user_id: "me".into(),
+            category: "matty_notes".into(),
+            name: name.into(),
+            value: value.into(),
+        };
+        let unsent = |preferences: Vec<Preference>, removed| Loaded::PreferencesUnsent {
+            preferences,
+            removed,
+        };
+        let set = |one| Command::SetPreferences {
+            preferences: vec![one],
+        };
+        let mut engine = connecting();
+        // Before the account has loaded.
+        engine.me = Some("me".into());
+        send(&mut engine, [set(preference("early", "new"))]);
+        assert_eq!(engine.unsent_preferences.len(), 1);
+
+        write(&mut engine, account(vec![preference("early", "old")]));
+        send(
+            &mut engine,
+            [
+                set(preference("late", "first")),
+                set(preference("late", "second")),
+                Command::DeletePreferences {
+                    preferences: vec![preference("gone", "")],
+                },
+            ],
+        );
+        write(
+            &mut engine,
+            unsent(vec![preference("late", "first")], false),
+        );
+        write(&mut engine, unsent(vec![preference("gone", "")], true));
+        let held = |engine: &Engine| -> Vec<String> {
+            let names = engine.unsent_preferences.keys();
+            names.map(|(_, name)| name.clone()).collect()
+        };
+        assert_eq!(held(&engine), ["early", "gone"]);
+        let old = vec![preference("early", "old"), preference("gone", "old")];
+        write(&mut engine, account(old));
+        let kept = all_preferences(engine.store.conn()).unwrap();
+        let mut kept: Vec<_> = kept.iter().map(|p| (&*p.name, &*p.value)).collect();
+        kept.sort_unstable();
+        assert_eq!(kept, [("early", "new"), ("late", "second")]);
+
+        write(&mut engine, Loaded::DeleteDue);
+        assert!(held(&engine).is_empty());
     }
 
     /// A channel's counts that came while none of its threads was open wait
