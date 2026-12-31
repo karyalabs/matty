@@ -1486,6 +1486,11 @@ impl Live {
         }
     }
 
+    /// The server said what this file of a stored draft is.
+    pub fn knows_draft_file(&self, file_id: &str) -> bool {
+        matches!(self.draft_files.get(file_id), Some(Some(_)))
+    }
+
     /// Asks again for the draft files the server could not be reached for.
     fn ask_draft_files(&mut self) {
         if !std::mem::take(&mut self.ask_draft_files_again) {
@@ -4342,6 +4347,11 @@ impl Live {
             self.view.recent.clear();
             self.view.recent_threads.clear();
         }
+        // Sync refuses requests until it knows the account, which it does
+        // after the socket connects.
+        if let ChangeSet::Connection(Connection::Loaded | Connection::Resynced) = change {
+            self.ask_draft_files();
+        }
         self.forget_recent_threads(change);
         self.forget_recent(change);
         self.follow_open_name(&mut update);
@@ -4686,7 +4696,8 @@ impl Live {
                     return update;
                 }
                 self.thumbnails.insert(file_id.clone(), image);
-                if self.draft_files.contains_key(file_id) {
+                // Without its name yet, the chip would lose one it has.
+                if self.knows_draft_file(file_id) {
                     update.draft_files.push(file_id.clone());
                 }
                 self.missing_images.remove(file_id);
@@ -4955,12 +4966,18 @@ impl Live {
                 self.apply_interactive(change, &mut update);
             }
             ChangeSet::FileInfos(files) => {
-                self.ask_file_thumbnails(files);
                 for file in files.iter() {
                     // Another window's Matty may have asked for others.
                     if let Some(info) = self.draft_files.get_mut(&file.id) {
                         *info = Some(file.clone());
                         update.draft_files.push(file.id.clone());
+                        // As large as a message's, for the lightbox.
+                        if attachments::is_image(&file.name)
+                            && self.asked_previews.insert(file.id.clone())
+                        {
+                            self.asked_thumbnails.insert(file.id.clone());
+                            self.load_image(&file.id, tile_size(&file.name));
+                        }
                     }
                 }
             }
@@ -10388,11 +10405,20 @@ pub(crate) mod tests {
         let unknown = live.draft_upload("f1");
         assert!(!unknown.meta().contains("0 B"), "{}", unknown.meta());
 
-        live.apply(&ChangeSet::Failed(CommandError::Offline {
-            action: "load draft files",
-        }));
-        live.apply(&change::connected());
-        assert_eq!(asked(&live), [["f1"]]);
+        // As at a launch: refused before the socket and before the account.
+        for answered in [
+            change::connected(),
+            ChangeSet::Connection(Connection::Loaded),
+        ] {
+            live.apply(&ChangeSet::Failed(CommandError::Offline {
+                action: "load draft files",
+            }));
+            live.apply(&answered);
+            assert_eq!(asked(&live), [["f1"]]);
+        }
+        // Its picture first: a chip that has a name keeps it.
+        let update = live.apply(&change::image("f1", ImageSize::Thumbnail, b"\x89PNG...."));
+        assert!(update.draft_files.is_empty());
 
         let info = FileInfo {
             id: "f1".into(),
@@ -10404,9 +10430,9 @@ pub(crate) mod tests {
         assert_eq!(update.draft_files, ["f1"]);
         let upload = live.draft_upload("f1");
         assert_eq!((upload.name.as_ref(), upload.size), ("sunset.png", 2048));
-        assert!(live.asked_thumbnails.contains("f1"));
+        assert!(live.asked_previews.contains("f1"));
 
-        let update = live.apply(&change::image("f1", ImageSize::Thumbnail, b"\x89PNG...."));
+        let update = live.apply(&change::image("f1", ImageSize::Preview, b"\x89PNG...."));
         assert_eq!(update.draft_files, ["f1"]);
         let upload = live.draft_upload("f1");
         assert!(matches!(upload.source, UploadSource::Image(_)));

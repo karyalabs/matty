@@ -400,7 +400,11 @@ impl Upload {
         if state.current()?.size.is_some() || extension(&self.name) == "svg" {
             return None;
         }
-        let source = self.source.clone();
+        let source = match &self.source {
+            // One from the server is a handle; its bytes are held here.
+            UploadSource::Image(image) => UploadSource::Image(decoded_images::bytes(image)?),
+            source => source.clone(),
+        };
         let icon = self.icon();
         let read = cx
             .background_executor()

@@ -257,7 +257,7 @@ impl MainWindow {
     }
 
     /// Undo on "Draft deleted" restores each draft that hasn't been replaced.
-    fn undo_drafts(
+    pub(super) fn undo_drafts(
         &mut self,
         deleted: Vec<(DraftKey, Kept)>,
         window: &mut Window,
@@ -265,7 +265,15 @@ impl MainWindow {
     ) {
         self._deleted_drafts_task = None;
         self.deleted_drafts.clear();
-        for (key, kept) in deleted {
+        for (key, mut kept) in deleted {
+            // Their names may have come since.
+            if let Some(live) = self.live.as_ref() {
+                for upload in &mut kept.uploads {
+                    if live.knows_draft_file(&upload.id) {
+                        *upload = live.draft_upload(&upload.id);
+                    }
+                }
+            }
             let Some(save) = restore_deleted_draft(key, kept, cx) else {
                 continue;
             };
