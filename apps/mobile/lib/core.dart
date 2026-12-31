@@ -187,6 +187,12 @@ class MattyCore extends ChangeNotifier {
   int? mentionsFrom;
   bool olderMentionsFailed = false;
 
+  /// The server has not said yet whether anyone mentioned the user in the open
+  /// team, and whether it could not.
+  bool get mentionsLoading => loading || !_mentionsKnown && !olderMentionsFailed && online;
+  bool get mentionsMissing => !_mentionsKnown && olderMentionsFailed;
+  bool _mentionsKnown = false;
+
   /// Until this moment [activity] has every mention and thread.
   int? allFrom;
 
@@ -867,6 +873,7 @@ class MattyCore extends ChangeNotifier {
     olderThreadsFailed = false;
     mentionsFrom = null;
     olderMentionsFailed = false;
+    _mentionsKnown = false;
     allFrom = null;
     drafts = const [];
     scheduled = const [];
@@ -1109,6 +1116,7 @@ class MattyCore extends ChangeNotifier {
         olderThreadsFailed = event.olderFailed;
         mentionsFrom = event.mentionsFrom;
         olderMentionsFailed = event.mentionsFailed;
+        _mentionsKnown = event.mentionsKnown;
         allFrom = event.allFrom;
       case CoreEvent_Drafts():
         _takeDrafts(event.rows);

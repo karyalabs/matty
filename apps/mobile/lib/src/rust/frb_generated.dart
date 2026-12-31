@@ -11350,10 +11350,11 @@ class RustLibApiImpl extends RustLibApiImplPlatform implements RustLibApi {
           mentions: dco_decode_i_32(raw[2]),
           mentionsFrom: dco_decode_opt_box_autoadd_i_64(raw[3]),
           mentionsFailed: dco_decode_bool(raw[4]),
-          allFrom: dco_decode_opt_box_autoadd_i_64(raw[5]),
-          threads: dco_decode_i_32(raw[6]),
-          older: dco_decode_bool(raw[7]),
-          olderFailed: dco_decode_bool(raw[8]),
+          mentionsKnown: dco_decode_bool(raw[5]),
+          allFrom: dco_decode_opt_box_autoadd_i_64(raw[6]),
+          threads: dco_decode_i_32(raw[7]),
+          older: dco_decode_bool(raw[8]),
+          olderFailed: dco_decode_bool(raw[9]),
         );
       case 34:
         return CoreEvent_Drafts(rows: dco_decode_list_draft_row(raw[1]));
@@ -15084,6 +15085,7 @@ class RustLibApiImpl extends RustLibApiImplPlatform implements RustLibApi {
         var var_mentions = sse_decode_i_32(deserializer);
         var var_mentionsFrom = sse_decode_opt_box_autoadd_i_64(deserializer);
         var var_mentionsFailed = sse_decode_bool(deserializer);
+        var var_mentionsKnown = sse_decode_bool(deserializer);
         var var_allFrom = sse_decode_opt_box_autoadd_i_64(deserializer);
         var var_threads = sse_decode_i_32(deserializer);
         var var_older = sse_decode_bool(deserializer);
@@ -15093,6 +15095,7 @@ class RustLibApiImpl extends RustLibApiImplPlatform implements RustLibApi {
           mentions: var_mentions,
           mentionsFrom: var_mentionsFrom,
           mentionsFailed: var_mentionsFailed,
+          mentionsKnown: var_mentionsKnown,
           allFrom: var_allFrom,
           threads: var_threads,
           older: var_older,
@@ -19572,6 +19575,7 @@ class RustLibApiImpl extends RustLibApiImplPlatform implements RustLibApi {
         mentions: final mentions,
         mentionsFrom: final mentionsFrom,
         mentionsFailed: final mentionsFailed,
+        mentionsKnown: final mentionsKnown,
         allFrom: final allFrom,
         threads: final threads,
         older: final older,
@@ -19582,6 +19586,7 @@ class RustLibApiImpl extends RustLibApiImplPlatform implements RustLibApi {
         sse_encode_i_32(mentions, serializer);
         sse_encode_opt_box_autoadd_i_64(mentionsFrom, serializer);
         sse_encode_bool(mentionsFailed, serializer);
+        sse_encode_bool(mentionsKnown, serializer);
         sse_encode_opt_box_autoadd_i_64(allFrom, serializer);
         sse_encode_i_32(threads, serializer);
         sse_encode_bool(older, serializer);

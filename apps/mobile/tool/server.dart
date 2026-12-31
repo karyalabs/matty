@@ -725,6 +725,13 @@ class FakeServer._(final HttpServer _http, final bool _log) {
   /// Files wait for this before they are taken.
   Completer<void>? holdFiles;
 
+  /// What it answers only once the completer is done, such as
+  /// `POST users/logout`.
+  final holds = <String, Completer<void>>{};
+
+  /// The requests it has no answer for, such as `GET teams/team`.
+  final breaks = <String>{};
+
   /// Whether messages can carry files.
   bool takesFiles = true;
 
@@ -1137,7 +1144,10 @@ class FakeServer._(final HttpServer _http, final bool _log) {
     if (path.endsWith('commands/execute')) await running;
     if (path.endsWith('status/custom') || path.endsWith('/patch')) await changing;
     if (path.endsWith('users/autocomplete')) await looking;
-    final (status, answer) = _route(request, path, body);
+    await holds['${request.method} $path']?.future;
+    final (status, answer) = breaks.contains('${request.method} $path')
+        ? (500, {'id': 'none', 'message': 'Something broke.', 'status_code': 500})
+        : _route(request, path, body);
     if (_log) stdout.writeln('$status ${request.method} ${request.uri}');
     request.response
       ..statusCode = status

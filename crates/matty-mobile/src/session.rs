@@ -1231,6 +1231,12 @@ impl Session {
         state.zone_props = Some(next);
     }
 
+    /// Asks the server for what the phone may have missed.
+    pub fn catch_up(&self) {
+        self.send(Command::Resync);
+        lock(&self.state).ask_mentions();
+    }
+
     pub fn load_older_mentions(&self) {
         lock(&self.state).ask_older_mentions();
     }
@@ -3211,7 +3217,8 @@ impl State {
                     activity = true;
                 }
                 ChangeSet::Failed(error)
-                    if error.action() == Some("load recent mentions") && self.mentions.asked =>
+                    if error.action() == Some("load recent mentions")
+                        && (self.mentions.asked || !self.mentions.known) =>
                 {
                     self.mentions.asked = false;
                     self.mentions.failed = true;
@@ -3985,6 +3992,7 @@ impl State {
             mentions,
             mentions_from,
             mentions_failed: self.mentions.failed,
+            mentions_known: self.mentions.known,
             all_from: mentions_from.max(threads_from),
             threads: followed.iter().filter(|t| t.unread_replies > 0).count() as i32,
             older,

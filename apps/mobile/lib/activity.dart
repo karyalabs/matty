@@ -299,9 +299,13 @@ class _ActivityTabState extends State<ActivityTab> {
           const Divider(),
           Expanded(
             child: rows.isEmpty && more == null
-                ? core.loading
+                ? (filter == .threads ? core.loading : core.mentionsLoading)
                       ? const Center(child: CircularProgressIndicator.adaptive())
-                      : EmptyPull(filter.none)
+                      : EmptyPull(
+                          filter != .threads && core.mentionsMissing
+                              ? 'Your mentions could not be loaded.'
+                              : filter.none,
+                        )
                 : ActivityList(
                     rows,
                     // Each filter starts at its own top.

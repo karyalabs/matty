@@ -1523,8 +1523,12 @@ sealed class CoreEvent with _$CoreEvent {
     /// 1970. `load_older_mentions` adds some.
     PlatformInt64? mentionsFrom,
 
-    /// They could not be loaded.
+    /// They could not be loaded, or without `mentions_known` none could.
     required bool mentionsFailed,
+
+    /// The server has said which mentions there are in this team, even if
+    /// none.
+    required bool mentionsKnown,
 
     /// Between mentions and threads together, nothing is missing until
     /// this moment.

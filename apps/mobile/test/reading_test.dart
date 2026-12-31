@@ -541,6 +541,39 @@ void main() {
     await stop(tester);
   });
 
+  testWidgets('nobody mentioned the user only once the server says so', (tester) async {
+    await begin(tester);
+    server.hasLab = true;
+    const search = 'POST teams/lab/posts/search';
+    server.breaks.add(search);
+    await enter(tester);
+    const none = 'Nobody has mentioned you yet.';
+    await tester.tap(find.text('Activity'));
+    await tester.pumpAndSettle();
+    await tester.tap(find.text('Mentions'));
+    await waitFor(tester, () => shows(none));
+
+    // Nothing is known of another team yet.
+    core.showTeam('lab');
+    await waitFor(tester, () => shows('Your mentions could not be loaded.'));
+    server.breaks.clear();
+    final held = server.holds[search] = Completer();
+    await tester.drag(find.byType(EmptyPull), const Offset(0, 400));
+    await waitFor(
+      tester,
+      () => find.byType(CircularProgressIndicator).evaluate().isNotEmpty,
+      settle: false,
+    );
+    for (var tries = 0; tries < 20; tries++) {
+      await tester.runAsync(() => Future<void>.delayed(const Duration(milliseconds: 20)));
+      await tester.pump(const Duration(milliseconds: 100));
+      expect(shows(none), isFalse);
+    }
+    held.complete();
+    await waitFor(tester, () => shows(none));
+    await stop(tester);
+  });
+
   testWidgets('messages and people are said to be missing only once they are', (tester) async {
     await begin(tester);
     await enter(tester, 'Town Square');
