@@ -21,6 +21,12 @@ RULES = [
     ("picture", {16, 24, 32, 40, 56, 96}, r"\b(?:Avatar|PresenceAvatar|TeamTile|TeamIcon)\((?:[^()]|\([^()]*\))*?\bsize: [\d.]+"),
     ("corner", {4, 8, 10}, r"\bcircular\([\d.]+\)"),
     ("row", {44, 52, 60, 72}, r"\bminTileHeight: [^,\n]+"),
+    ("row", {32, 44, 52, 60, 72}, r"\bBoxConstraints\((?:minWidth: [\d.]+, )?minHeight: [\d.]+"),
+    ("space", {16}, r"\bDivider\(height: [\d.]+"),
+    ("ring", {2}, r"\bstrokeWidth: [\d.]+"),
+    ("box", {12, 16, 20, 24, 32, 40, 44, 56, 96}, r"\bSizedBox\.square\(\s*dimension: [\d.]+"),
+    # Without it, the words begin 4 further in than the box says.
+    ("border", set(), rf"\bOutlineInputBorder\((?:[^()]|{CALL})*\)"),
     ("text", set(), r"\bfontSize: [^,)*\n]+[,)\n]"),
 ]
 

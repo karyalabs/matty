@@ -95,7 +95,7 @@ class const LabeledField({
             suffixIcon: end,
             suffixIconConstraints: const BoxConstraints(),
             contentPadding: const .symmetric(horizontal: 12, vertical: fieldInset),
-            border: const OutlineInputBorder(borderRadius: .all(.circular(10)), borderSide: .none),
+            border: boxBorder,
           ),
         ),
       ),

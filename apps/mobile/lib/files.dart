@@ -471,7 +471,7 @@ class const _Progress(final double value, {final String? label}) extends Statele
     dimension: 20,
     child: CircularProgressIndicator(
       value: value > 0 ? value : null,
-      strokeWidth: 2.5,
+      strokeWidth: 2,
       semanticsLabel: label,
     ),
   );

@@ -738,7 +738,7 @@ class const Blocks(final List<RichBlock> blocks, {super.key}) extends StatelessW
             ),
         ],
       ),
-      RichBlock_Rule() => const Divider(height: 12),
+      RichBlock_Rule() => const Divider(height: 16),
     };
   }
 }
