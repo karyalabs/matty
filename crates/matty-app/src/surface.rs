@@ -2453,6 +2453,13 @@ pub(crate) trait PostHost:
         }
     }
 
+    /// Gives a stored draft's file in the tray its name, size and picture.
+    fn fill_draft_file(&mut self, file: &Upload, cx: &mut Context<Self>) {
+        if self.tray.fill(file) {
+            cx.notify();
+        }
+    }
+
     /// Puts the composer on `key`'s draft, saving the one it leaves.
     /// Without `window` the text must not change.
     fn switch_draft(
