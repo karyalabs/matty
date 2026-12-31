@@ -906,6 +906,23 @@ pub fn upsert_draft(conn: &Connection, draft: &Draft) -> Result<()> {
     Ok(())
 }
 
+/// The server saved the draft of `at` with a time of its own: a change made
+/// from here on is newer than that, whatever this computer's clock says.
+pub fn draft_saved(
+    conn: &Connection,
+    channel_id: &str,
+    root_id: &str,
+    at: i64,
+    saved_at: i64,
+) -> Result<()> {
+    conn.prepare_cached(
+        "UPDATE drafts SET update_at = MAX(update_at, ?4)
+         WHERE channel_id = ?1 AND root_id = ?2 AND update_at = ?3",
+    )?
+    .execute(params![channel_id, root_id, at, saved_at])?;
+    Ok(())
+}
+
 /// The draft for a channel or thread.
 pub fn draft(conn: &Connection, channel_id: &str, root_id: &str) -> Result<Option<Draft>> {
     Ok(conn

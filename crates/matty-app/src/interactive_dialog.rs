@@ -22,6 +22,7 @@ use gpui_kit::{
     prelude::FluentBuilder as _,
 };
 use matty_api::models::{DialogElement, OpenDialogRequest, SubmitDialogResponse};
+use matty_model::dialogs::Problem;
 pub use matty_model::dialogs::{FieldValue, default_choices, problem, submitted};
 use serde_json::Value;
 
@@ -131,6 +132,18 @@ pub enum DialogChange {
     },
 }
 
+fn problem_text(problem: Problem) -> SharedString {
+    match problem {
+        Problem::Required => crate::t!("integration-field-required"),
+        Problem::TooShort(least) => crate::t!("integration-field-short", count = least),
+        Problem::TooLong(most) => crate::t!("integration-field-long", count = most),
+        Problem::NotEmail => crate::t!("integration-field-email"),
+        Problem::NotNumber => crate::t!("integration-field-number"),
+        Problem::NotLink => crate::t!("integration-field-link"),
+        Problem::NotOption => crate::t!("integration-field-choice"),
+    }
+}
+
 impl DialogChange {
     /// The dialog's part of a change from sync, if any.
     pub fn from_change(change: &matty_sync::ChangeSet) -> Option<Self> {
@@ -159,7 +172,7 @@ impl DialogChange {
                 action: "submit dialog",
             }) => Self::Failed {
                 number: None,
-                error: "You're offline. Try again once you're back online.".into(),
+                error: crate::t!("integration-dialog-offline"),
             },
             ChangeSet::AppLookup {
                 number,
@@ -526,7 +539,8 @@ impl InteractiveDialogView {
                     .into_iter()
                     .map(|(name, error)| (name, error.into()))
                     .collect();
-                shown.error = (!answer.error.is_empty()).then(|| answer.error.into());
+                shown.error =
+                    (!answer.error.is_empty()).then(|| crate::offline::reason(&answer.error));
             }
         } else if let Some(form) = answer.next_form() {
             // A multi-step dialog (Mattermost 11): the next step goes to the
@@ -548,7 +562,7 @@ impl InteractiveDialogView {
                 .into_iter()
                 .map(|(name, error)| (name, error.into()))
                 .collect();
-            shown.error = (!answer.error.is_empty()).then(|| answer.error.into());
+            shown.error = (!answer.error.is_empty()).then(|| crate::offline::reason(&answer.error));
             self.focus_invalid = true;
         }
         cx.notify();
@@ -567,7 +581,7 @@ impl InteractiveDialogView {
             .iter()
             .filter_map(|field| {
                 problem(&field.element, &field.value(cx))
-                    .map(|error| (field.element.name.clone(), error.into()))
+                    .map(|problem| (field.element.name.clone(), problem_text(problem)))
             })
             .collect();
         let step: HashMap<String, Value> = shown
@@ -664,7 +678,7 @@ impl InteractiveDialogView {
             }
             Control::Lookup(lookup) => {
                 let combobox = crate::ui::combobox::combobox(&lookup.state)
-                    .placeholder(placeholder("Type to search".into()));
+                    .placeholder(placeholder(crate::t!("integration-search")));
                 frame.around(Field::from_control(id("select"), combobox), label, required)
             }
             Control::Select(state, searchable) => {
@@ -676,7 +690,7 @@ impl InteractiveDialogView {
                 let select = select.placeholder(placeholder(if element.multiselect {
                     crate::t!("dialog-multiselect-placeholder")
                 } else {
-                    "Choose an option".into()
+                    crate::t!("integration-choose")
                 }));
                 frame.around(Field::from_control(id("select"), select), label, required)
             }
@@ -906,12 +920,12 @@ impl Render for InteractiveDialogView {
             Some(shown) => {
                 let dialog = &shown.request.dialog;
                 let title: SharedString = if dialog.title.is_empty() {
-                    "Integration".into()
+                    crate::t!("integration-dialog-title")
                 } else {
                     dialog.title.clone().into()
                 };
                 let submit_label: SharedString = if dialog.submit_label.is_empty() {
-                    "Submit".into()
+                    crate::t!("integration-dialog-submit")
                 } else {
                     dialog.submit_label.clone().into()
                 };
@@ -967,9 +981,15 @@ impl Render for InteractiveDialogView {
                     .child(col(&theme, 5.).children(fields))
                     .child(
                         dialog_footer(cx)
-                            .child(outline("interactive-dialog.cancel", "Cancel").on_click(
-                                cx.listener(|this, _, window, cx| this.cancel(window, cx)),
-                            ))
+                            .child(
+                                outline(
+                                    "interactive-dialog.cancel",
+                                    crate::t!("integration-dialog-cancel"),
+                                )
+                                .on_click(
+                                    cx.listener(|this, _, window, cx| this.cancel(window, cx)),
+                                ),
+                            )
                             .child(
                                 div()
                                     .debug_selector(|| "interactive-dialog-submit".into())

@@ -30,6 +30,7 @@ use crate::style::{
 };
 use crate::ui::checkbox::Checkbox;
 use crate::ui::date_time_picker::{DateTimeEvent, DateTimeState};
+use crate::ui::theme::locale::DirectionalStyled as _;
 use crate::ui::{
     avatar::{Avatar, AvatarSize},
     button::{Button, ButtonSize, ButtonVariant, style_button},
@@ -795,7 +796,7 @@ impl AccountView {
         row(&theme, 2.5).min_w_0().child(avatar).child(
             v_flex()
                 .min_w_0()
-                .text_left()
+                .text_start(theme.direction)
                 .child(
                     div()
                         .truncate()
@@ -894,10 +895,17 @@ impl AccountView {
             .variant(ButtonVariant::Ghost)
             .aria_label(label)
             .w_full()
-            .justify_start()
+            .mirror_row(theme.direction)
+            .justify_reading_start(&theme)
             .gap(theme.space(2.))
             .child(custom_status::emoji(&emoji, scaled(&theme, 16.), cx))
-            .child(div().fill_w().truncate().text_left().child(text))
+            .child(
+                div()
+                    .fill_w()
+                    .truncate()
+                    .text_start(theme.direction)
+                    .child(text),
+            )
             .child(
                 div()
                     .flex_shrink_0()
@@ -982,6 +990,7 @@ impl AccountView {
                 div()
                     .pt(theme.space(2.))
                     .flex()
+                    .mirror_row(theme.direction)
                     .items_end()
                     .gap(theme.space(2.))
                     .child(emoji_popover)
@@ -1130,6 +1139,7 @@ impl Render for AccountView {
             None => t!("account-trigger", name = name, presence = presence),
         };
         h_flex()
+            .mirror_row(theme.direction)
             .fill_w()
             .child(
                 // The whole row up to the footer's buttons opens the menu,
@@ -1149,7 +1159,8 @@ impl Render for AccountView {
                         .min_w_0()
                         .h(scaled(&theme, 40.))
                         .px(theme.space(1.5))
-                        .justify_start()
+                        .mirror_row(theme.direction)
+                        .justify_reading_start(&theme)
                     }),
             )
             .child(self.status_dialog(window, cx))

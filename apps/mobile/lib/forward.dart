@@ -158,7 +158,10 @@ class _PlaceScreenState extends State<PlaceScreen> with Waits {
               padding: .symmetric(horizontal: 16),
               child: SizedBox.square(
                 dimension: 20,
-                child: CircularProgressIndicator.adaptive(semanticsLabel: 'Opening'),
+                child: CircularProgressIndicator.adaptive(
+                  strokeWidth: 2,
+                  semanticsLabel: 'Opening',
+                ),
               ),
             ),
         ],

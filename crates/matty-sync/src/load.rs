@@ -84,7 +84,23 @@ pub(crate) enum Loaded {
     Emoji(Vec<Emoji>),
     /// The user's drafts on the server, for one team and its direct
     /// messages (only when the server syncs drafts).
-    Drafts(Vec<matty_api::models::Draft>),
+    Drafts {
+        team_id: String,
+        drafts: Vec<matty_api::models::Draft>,
+        /// Whether to take them all, not just settle those changed here that
+        /// the server has yet to hear of.
+        all: bool,
+    },
+    /// The server was told of the change made to a draft here at `at`.
+    DraftTold {
+        channel_id: String,
+        root_id: String,
+        at: i64,
+        /// Whether that is settled: it has it, at `saved_at` by its clock (0
+        /// for one cleared), or refused it. If not, it may or may not have it.
+        done: bool,
+        saved_at: i64,
+    },
     /// The status batch window closed (#135).
     StatusesDue,
     /// Time to ask for statuses again, for poll number `poll`.
@@ -544,12 +560,7 @@ pub(crate) async fn run(client: Client, results: UnboundedSender<Loaded>) {
         if !synced_drafts {
             return;
         }
-        let (client, user_id, results) = (&client, &user_id, &results);
-        let fetches = draft_teams.iter().map(|team_id| async move {
-            let drafts = client.drafts(user_id, team_id).await.map(Loaded::Drafts);
-            send_or_log(results, &format!("drafts of {team_id}"), drafts);
-        });
-        futures_util::future::join_all(fetches).await;
+        self::drafts(&client, &user_id, &draft_teams, true, &results).await;
     };
     let scheduled = async {
         if scheduled_posts {
@@ -581,6 +592,26 @@ pub(crate) async fn run(client: Client, results: UnboundedSender<Loaded>) {
         }
     };
     tokio::join!(loaded, emoji, groups);
+}
+
+/// Loads the user's drafts, each team's as it comes.
+pub(crate) async fn drafts(
+    client: &Client,
+    user_id: &str,
+    team_ids: &[String],
+    all: bool,
+    results: &UnboundedSender<Loaded>,
+) {
+    let fetches = team_ids.iter().map(|team_id| async move {
+        let drafts = client.drafts(user_id, team_id).await;
+        let drafts = drafts.map(|drafts| Loaded::Drafts {
+            team_id: team_id.clone(),
+            drafts,
+            all,
+        });
+        send_or_log(results, &format!("drafts of {team_id}"), drafts);
+    });
+    futures_util::future::join_all(fetches).await;
 }
 
 /// How often a team that fails to load is asked for before it is left to

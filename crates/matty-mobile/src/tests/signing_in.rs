@@ -385,7 +385,9 @@ async fn a_real_server_takes_a_message() {
         header.clone(),
     );
     first(&events, |event| match event {
-        CoreEvent::About { channel_id, about } => (channel_id == made.id
+        CoreEvent::About {
+            channel_id, about, ..
+        } => (channel_id == made.id
             && about.header == header
             && about.can_post
             && about.can_edit

@@ -11426,6 +11426,7 @@ class RustLibApiImpl extends RustLibApiImplPlatform implements RustLibApi {
         return CoreEvent_About(
           channelId: dco_decode_String(raw[1]),
           about: dco_decode_box_autoadd_channel_about(raw[2]),
+          elsewhere: dco_decode_opt_box_autoadd_channel_row(raw[3]),
         );
       case 2:
         return CoreEvent_Pinned(
@@ -15377,7 +15378,14 @@ class RustLibApiImpl extends RustLibApiImplPlatform implements RustLibApi {
       case 1:
         var var_channelId = sse_decode_String(deserializer);
         var var_about = sse_decode_box_autoadd_channel_about(deserializer);
-        return CoreEvent_About(channelId: var_channelId, about: var_about);
+        var var_elsewhere = sse_decode_opt_box_autoadd_channel_row(
+          deserializer,
+        );
+        return CoreEvent_About(
+          channelId: var_channelId,
+          about: var_about,
+          elsewhere: var_elsewhere,
+        );
       case 2:
         var var_channelId = sse_decode_String(deserializer);
         var var_rows = sse_decode_list_activity_row(deserializer);
@@ -20222,10 +20230,15 @@ class RustLibApiImpl extends RustLibApiImplPlatform implements RustLibApi {
       case CoreEvent_Notice(notice: final notice):
         sse_encode_i_32(0, serializer);
         sse_encode_box_autoadd_notice(notice, serializer);
-      case CoreEvent_About(channelId: final channelId, about: final about):
+      case CoreEvent_About(
+        channelId: final channelId,
+        about: final about,
+        elsewhere: final elsewhere,
+      ):
         sse_encode_i_32(1, serializer);
         sse_encode_String(channelId, serializer);
         sse_encode_box_autoadd_channel_about(about, serializer);
+        sse_encode_opt_box_autoadd_channel_row(elsewhere, serializer);
       case CoreEvent_Pinned(channelId: final channelId, rows: final rows):
         sse_encode_i_32(2, serializer);
         sse_encode_String(channelId, serializer);

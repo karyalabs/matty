@@ -31,7 +31,7 @@ use crate::t;
 use crate::ui::button::{ButtonSize, ButtonVariant};
 use crate::ui::composer::{Composer, ComposerState};
 use crate::ui::menu::{MenuEvent, MenuItem, MenuState};
-use crate::ui::theme::UiTheme;
+use crate::ui::theme::{UiTheme, locale::DirectionalStyled as _};
 
 /// Builds a tool's button in the bar, or `None` while it does not apply.
 type Build = Rc<dyn Fn(&mut Window, &mut App) -> Option<AnyElement>>;
@@ -462,6 +462,7 @@ impl RenderOnce for ComposerBox {
             .track_focus(&focus)
             .w_full()
             .flex()
+            .mirror_row(theme.direction)
             .rounded(theme.radius.lg)
             .border_1()
             // Focus brightens the grey border a step, as the web app's
@@ -503,6 +504,7 @@ impl RenderOnce for ComposerBox {
                 div()
                     .w_full()
                     .flex()
+                    .mirror_row(theme.direction)
                     .flex_wrap()
                     .gap(theme.space(1.5))
                     .px(inset)
@@ -615,6 +617,7 @@ impl RenderOnce for ComposerBox {
             let text_bounds = Rc::new(std::cell::Cell::new(None));
             frame
                 .flex_row()
+                .mirror_row(theme.direction)
                 .flex_wrap()
                 .items_end()
                 .child(
@@ -638,9 +641,9 @@ impl RenderOnce for ComposerBox {
                 )
                 .child(
                     div()
-                        .ml_auto()
+                        .at_end(&theme)
                         .flex_none()
-                        .pr(inset)
+                        .padding_end(theme.direction, inset)
                         .pb(lift)
                         .mt(offset)
                         .on_prepaint(move |bounds, _, cx| {
@@ -648,9 +651,10 @@ impl RenderOnce for ComposerBox {
                                 return;
                             };
                             // Sharing the row, the text grows into all of
-                            // it left of the buttons; on its own, it spans
+                            // it beside the buttons; on its own, it spans
                             // the box.
-                            let wrapped = text.right() > bounds.left() + px(1.);
+                            let wrapped = text.right() > bounds.left() + px(1.)
+                                && bounds.right() > text.left() + px(1.);
                             let width = if wrapped {
                                 text.size.width
                             } else {
@@ -708,7 +712,11 @@ fn format_row(
     // What is only in the menu gives "More" its slot.
     ranked.extend(rows.first().map(|_| (EXTRAS, None)));
     let shown = fitting(&ranked, width, spacing);
-    let mut bar = h_flex().size_full().gap(spacing.gap).overflow_hidden();
+    let mut bar = h_flex()
+        .mirror_row(theme.direction)
+        .size_full()
+        .gap(spacing.gap)
+        .overflow_hidden();
     let mut last = None;
     for ((group, button, row), shown) in buttons.into_iter().zip(shown) {
         if !shown {
