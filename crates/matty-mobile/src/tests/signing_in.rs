@@ -542,16 +542,26 @@ async fn a_real_server_takes_a_message() {
     });
     you::clear_status();
     changed(&events, |me| me.status.is_none());
+    // As the form does it: the profile as it is, with the name changed. An
+    // empty username and email would be changes too, which the server
+    // refuses without the password.
+    let profile = ME.with_borrow(|me| me.as_ref().unwrap().profile.clone());
     you::set_profile(
         key.clone(),
         Profile {
             first_name: "Grace".into(),
             last_name: "Hopper".into(),
-            ..Profile::default()
+            ..profile
         },
         String::new(),
     );
-    changed(&events, |me| me.name == "Grace Hopper");
+    // Not the name shown, which is the nickname the seeded user has.
+    changed(&events, |me| {
+        (
+            me.profile.first_name.as_str(),
+            me.profile.last_name.as_str(),
+        ) == ("Grace", "Hopper")
+    });
 
     account::sign_out();
     assert!(!signed_out(&events));
