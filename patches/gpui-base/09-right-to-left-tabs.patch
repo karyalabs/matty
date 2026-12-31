@@ -1,0 +1,137 @@
+diff --git a/src/input/base/tab_stops.rs b/src/input/base/tab_stops.rs
+index c538df8059cfa70d47ac88a0cdee70415790e7f1..2107bf6a92b8aa6b452258e31e9830cf2452bfb0 100644
+--- a/src/input/base/tab_stops.rs
++++ b/src/input/base/tab_stops.rs
+@@ -8,7 +8,10 @@
+ 
+ use std::sync::Arc;
+ 
+-use gpui::{Font, LineLayout, Pixels, ShapedGlyph, ShapedLine, ShapedRun, WindowTextSystem, px};
++use gpui::{
++    Font, LineLayout, Pixels, ShapedGlyph, ShapedLine, ShapedRun, WindowTextSystem, px,
++    starts_right_to_left,
++};
+ 
+ /// The distance between two tab stops: `tab_size` spaces of `font`.
+ pub(crate) fn tab_stop_width(
+@@ -36,6 +39,10 @@ pub(crate) fn expanded_width(layout: &LineLayout, text: &str, stop: Pixels) -> P
+     if stop <= px(0.) {
+         return layout.width;
+     }
++    if tabs_go_left(layout, text) {
++        let shifts = tab_shifts_from_right(layout, text, stop);
++        return layout.width + shifts.last().map_or(px(0.), |(_, shift)| *shift);
++    }
+ 
+     layout.width
+         + tab_shifts(layout, text, stop)
+@@ -43,6 +50,46 @@ pub(crate) fn expanded_width(layout: &LineLayout, text: &str, stop: Pixels) -> P
+             .map_or(px(0.), |(_, shift)| shift)
+ }
+ 
++/// Whether what follows a tab of `layout` is at the left of it, as in a line
++/// of Hebrew or Arabic.
++fn tabs_go_left(layout: &LineLayout, text: &str) -> bool {
++    let Some(tab) = text.find('\t') else {
++        return false;
++    };
++    let first = layout.runs.iter().flat_map(|run| &run.glyphs).next();
++    starts_right_to_left(text) == Some(true)
++        && first.is_some_and(|glyph| glyph.index > tab || (glyph.index == tab && tab > 0))
++}
++
++/// [`tab_shifts`] of a line that starts at the right edge, where its stops
++/// are counted from: how much further from it each tab ends.
++fn tab_shifts_from_right(layout: &LineLayout, text: &str, stop: Pixels) -> Vec<(usize, Pixels)> {
++    let glyphs = layout.runs.iter().flat_map(|run| &run.glyphs);
++    let mut glyphs = glyphs
++        .map(|glyph| (glyph.index, glyph.position.x))
++        .collect::<Vec<_>>();
++    glyphs.sort_by_key(|(index, _)| *index);
++    let mut glyphs = glyphs.into_iter().peekable();
++    // The left edge of the text up to an index.
++    let mut left = layout.width;
++    let mut from_right = move |index| {
++        while let Some((_, x)) = glyphs.next_if(|(at, _)| *at < index) {
++            left = left.min(x);
++        }
++        f64::from(f32::from(layout.width - left))
++    };
++
++    let stop = f64::from(f32::from(stop));
++    let mut shift = 0_f64;
++    text.match_indices('\t')
++        .map(|(ix, _)| {
++            let start = from_right(ix) + shift;
++            shift = next_tab_stop(start, stop) - from_right(ix + 1);
++            (ix, px(shift as f32))
++        })
++        .collect()
++}
++
+ /// Cumulative shifts after each tab, in text order.
+ fn tab_shifts<'a>(
+     layout: &'a LineLayout,
+@@ -97,14 +144,22 @@ fn expanded_layout(layout: &LineLayout, text: &str, stop: Pixels) -> Option<Line
+         return None;
+     }
+ 
+-    let shifts: Vec<_> = tab_shifts(layout, text, stop).collect();
++    let go_left = tabs_go_left(layout, text);
++    let shifts: Vec<_> = if go_left {
++        tab_shifts_from_right(layout, text, stop)
++    } else {
++        tab_shifts(layout, text, stop).collect()
++    };
+     let shift = shifts.last().map_or(px(0.), |(_, shift)| *shift);
+ 
+     let shift_after = |index: usize| {
+-        let tabs_before = shifts.partition_point(|&(tab, _)| tab < index);
+-        tabs_before
++        // A tab that goes left starts at its far end, which moves too.
++        let tabs_before =
++            shifts.partition_point(|&(tab, _)| tab < index || (go_left && tab == index));
++        let after = tabs_before
+             .checked_sub(1)
+-            .map_or(px(0.), |last| shifts[last].1)
++            .map_or(px(0.), |last| shifts[last].1);
++        if go_left { shift - after } else { after }
+     };
+ 
+     let runs = layout
+@@ -294,6 +349,35 @@ mod tests {
+         assert_eq!(expanded_width(&shaped, text, px(0.)), shaped.width);
+     }
+ 
++    #[test]
++    fn tabs_of_right_to_left_text_go_left() {
++        // Hebrew letters of two bytes each, drawn from the right.
++        let text = "אבג\tדה\t";
++        for tab_advance in [0., 3., 28.] {
++            let mut shaped = layout(text, 10., tab_advance);
++            let width = shaped.width;
++            let ends = xs(&shaped)
++                .into_iter()
++                .skip(1)
++                .chain([f32::from(width)])
++                .collect::<Vec<_>>();
++            let glyphs = std::mem::take(&mut shaped.runs[0].glyphs).into_vec();
++            let glyphs = glyphs.into_iter().zip(ends).rev();
++            shaped.runs[0].glyphs = glyphs
++                .map(|(glyph, end)| ShapedGlyph {
++                    position: point(width - px(end), px(0.)),
++                    ..glyph
++                })
++                .collect();
++
++            let expanded = expanded_layout(&shaped, text, px(40.)).unwrap();
++            // The tabs end 40 and 80 from the right edge.
++            assert_eq!(expanded.width, px(80.));
++            assert_eq!(expanded_width(&shaped, text, px(40.)), expanded.width);
++            assert_eq!(xs(&expanded), vec![0., 20., 30., 40., 50., 60., 70.]);
++        }
++    }
++
+     #[test]
+     fn expands_long_tab_separated_lines() {
+         let count = 16_384;

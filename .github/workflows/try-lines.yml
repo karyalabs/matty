@@ -15,6 +15,7 @@ jobs:
       matrix:
         include:
           - { os: macos-latest, crate: gpui_platform_apple, file: text_system, features: '--features font-kit' }
+          - { os: windows-latest, crate: gpui_platform_windows, file: direct_write }
     runs-on: ${{ matrix.os }}
     timeout-minutes: 40
     defaults: { run: { shell: bash } }
