@@ -20,6 +20,8 @@ pub(super) enum Part {
         help: String,
         parts: Vec<Part>,
     },
+    /// An `action_button`, which opens another form over this one.
+    Button(DialogElement, SharedString),
     /// Something newer than this Matty: what it is called, and its help.
     Unknown(SharedString, String),
 }
@@ -73,6 +75,8 @@ impl<'a> Laid<'a> {
                     parts.push(Part::Field(self.fields.len()));
                 }
                 self.fields.push((element, within.to_vec()));
+            } else if element.kind == "action_button" && !element.name.is_empty() {
+                parts.push(Part::Button(element.clone(), label));
             } else if !element.name.is_empty() {
                 parts.push(Part::Unknown(label, dialogs::help(element)));
             }
@@ -111,7 +115,7 @@ impl InteractiveDialogView {
                 Part::Field(index) => {
                     let field = &shown.fields[*index];
                     let error = shown.errors.get(&field.element.name).cloned();
-                    self.field(*index, field, error, shown.submitting, cx)
+                    self.field(*index, field, error, shown.waits.is_some(), cx)
                 }
                 Part::Section {
                     path,
@@ -119,6 +123,7 @@ impl InteractiveDialogView {
                     help,
                     parts,
                 } => self.section(shown, (path, label, help), parts, outermost, window, cx),
+                Part::Button(element, label) => self.button(shown, element, label, cx),
                 Part::Unknown(label, help) => field_content(cx)
                     .child(field_title(cx).child(label.clone()))
                     .child(note(crate::t!("dialog-unknown-part"), &theme))
@@ -310,6 +315,7 @@ impl InteractiveDialogView {
         cx: &mut Context<Self>,
     ) -> Vec<AnyElement> {
         let theme = UiTheme::read(cx).clone();
+        let sending = shown.waits == Some(Waits::Sent);
         let own = shown.fields.iter().find_map(|field| match &field.control {
             Control::Buttons(pressed) => Some((&field.element.options, pressed)),
             _ => None,
@@ -327,7 +333,7 @@ impl InteractiveDialogView {
                     } else {
                         label.clone()
                     })
-                    .disabled(shown.submitting)
+                    .disabled(shown.waits.is_some())
                     .on_click(cx.listener(move |this, _, _, cx| this.submit(value.clone(), cx)))
                     .child(
                         row(&theme, 1.5)
@@ -340,11 +346,11 @@ impl InteractiveDialogView {
             .into_any_element()
         };
         match own {
-            None => vec![button(0, submit_label, None, shown.submitting)],
+            None => vec![button(0, submit_label, None, sending)],
             Some((options, pressed)) => (options.iter().enumerate())
                 .map(|(index, option)| {
                     let value = Some(option.value.clone());
-                    let sends = shown.submitting && !shown.refreshing && *pressed == value;
+                    let sends = sending && *pressed == value;
                     button(index, option.text.clone().into(), value, sends)
                 })
                 .collect(),
@@ -353,7 +359,7 @@ impl InteractiveDialogView {
 }
 
 /// A quiet line of text.
-fn note(text: impl Into<SharedString>, theme: &UiTheme) -> gpui_kit::Div {
+pub(super) fn note(text: impl Into<SharedString>, theme: &UiTheme) -> gpui_kit::Div {
     div()
         .type_style(UI, theme)
         .text_color(theme.colors.muted_foreground)

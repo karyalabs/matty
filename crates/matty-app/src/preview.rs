@@ -835,6 +835,9 @@ pub fn dialog() -> Option<std::sync::Arc<matty_api::models::OpenDialogRequest>> 
                                 { "text": "Fri", "value": "fri" },
                             ],
                         },
+                    }, {
+                        "display_name": "Add someone", "name": "add", "type": "action_button",
+                        "action_button": { "url": "https://ci.example.com/dialog/person" },
                     }] },
                 },
                 {
@@ -964,16 +967,49 @@ fn release_step(step: u8, everyone: bool) -> matty_api::models::Dialog {
 
 /// Under `MATTY_PREVIEW=dialog-steps` there is no integration, so the
 /// preview answers the first step with the second, as a Mattermost 11
-/// integration would.
+/// integration would. Under `MATTY_PREVIEW=dialog-sections` it answers the
+/// button in the form with one that goes over it.
 pub fn dialog_answer(
+    event: &crate::interactive_dialog::InteractiveDialogEvent,
+) -> Vec<crate::interactive_dialog::DialogChange> {
+    use crate::interactive_dialog::{DialogChange, InteractiveDialogEvent};
+    match event {
+        InteractiveDialogEvent::Press(press) => {
+            let person = sent_dialog(json!({
+                "callback_id": "person", "title": "Add someone to the shifts",
+                "submit_label": "Add",
+                "elements": [{
+                    "display_name": "Person", "name": "person", "type": "select",
+                    "data_source": "users",
+                }],
+            }));
+            let trigger = "person".to_owned();
+            vec![
+                DialogChange::Pressed {
+                    number: press.number,
+                    trigger_id: trigger.clone(),
+                },
+                DialogChange::Open(std::sync::Arc::new(matty_api::models::OpenDialogRequest {
+                    trigger_id: trigger,
+                    url: press.url.clone(),
+                    dialog: person,
+                })),
+            ]
+        }
+        _ => step_answer(event).into_iter().collect(),
+    }
+}
+
+fn step_answer(
     event: &crate::interactive_dialog::InteractiveDialogEvent,
 ) -> Option<crate::interactive_dialog::DialogChange> {
     use crate::interactive_dialog::{DialogChange, InteractiveDialogEvent};
-    if !preview_is("dialog-steps") {
+    if !preview_is("dialog-steps") && !preview_is("dialog-sections") {
         return None;
     }
     let submit = match event {
         InteractiveDialogEvent::Submit(submit) => submit,
+        InteractiveDialogEvent::Press(_) => return None,
         InteractiveDialogEvent::Lookup(lookup) => {
             let clusters = [
                 ("eu-central-1a", "Frankfurt A"),

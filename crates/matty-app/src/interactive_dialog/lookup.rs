@@ -351,7 +351,7 @@ mod tests {
                 .iter()
                 .filter_map(|event| match event {
                     InteractiveDialogEvent::Lookup(lookup) => Some(lookup.clone()),
-                    InteractiveDialogEvent::Submit(_) => None,
+                    _ => None,
                 })
                 .collect()
         };
@@ -472,7 +472,7 @@ mod tests {
             .iter()
             .find_map(|event| match event {
                 InteractiveDialogEvent::Submit(submit) => Some(submit.clone()),
-                InteractiveDialogEvent::Lookup(_) => None,
+                _ => None,
             })
             .expect("submitted");
         assert_eq!(

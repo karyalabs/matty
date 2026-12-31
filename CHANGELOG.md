@@ -9,6 +9,10 @@ Fixed, Removed.
 
 ## [Unreleased]
 
+### Added
+
+- Forms that integrations open show what Mattermost 12 added: groups and grids of checkboxes, sections that fold, more than one button to send with, and buttons that open another form on top. Closing that one brings you back to the first, with what you filled in.
+
 ### Changed
 
 - Linux: the app ID is now `dev.karyalabs.Matty` (was `dev.arya.matty`), so the desktop file, icon and metainfo have new names. Open at login and the `mattermost://` link handler move to the new name on their own. If you pinned Matty to a dock or panel, pin it again. Packagers who copy these files by name need to update their scripts.
@@ -17,6 +21,8 @@ Fixed, Removed.
 
 - A bot's message card shows even when the bot left a text field empty or sent a number there. The whole card was missing before.
 - Forms that integrations open keep to the days and times they ask for on Mattermost 12, which sends these in a new way that Matty did not read. A form that names a time zone shows and sends its time in that zone.
+- A form that starts with a menu of people or channels takes the keyboard as it opens. Typing and Escape did nothing before.
+- What you typed in an integration's form stays when one of its fields makes the form change.
 
 ## [1.7.0] - 2026-12-30
 
