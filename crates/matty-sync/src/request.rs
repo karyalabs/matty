@@ -1806,6 +1806,7 @@ impl Request {
                 for file_id in file_ids {
                     match client.file_info(&file_id).await {
                         Ok(file) => files.push(file),
+                        Err(error) if passing(&error) => return Err(error),
                         // The server deletes files nobody sends.
                         Err(ApiError::Server { .. }) => {}
                         Err(error) => return Err(error),

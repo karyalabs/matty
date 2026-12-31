@@ -11,7 +11,7 @@ import 'package:freezed_annotation/freezed_annotation.dart' hide protected;
 import 'rows.dart';
 part 'integrations.freezed.dart';
 
-// These function are ignored because they are on traits that is not defined in current crate (put an empty `#[frb]` on it to unignore): `assert_fields_are_eq`, `assert_fields_are_eq`, `assert_fields_are_eq`, `assert_fields_are_eq`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `eq`, `eq`, `eq`, `eq`, `eq`, `eq`, `eq`, `eq`, `eq`, `eq`, `eq`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`
+// These function are ignored because they are on traits that is not defined in current crate (put an empty `#[frb]` on it to unignore): `assert_fields_are_eq`, `assert_fields_are_eq`, `assert_fields_are_eq`, `assert_fields_are_eq`, `assert_fields_are_eq`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `eq`, `eq`, `eq`, `eq`, `eq`, `eq`, `eq`, `eq`, `eq`, `eq`, `eq`, `eq`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`
 
 /// Presses a button on a message's card, or picks `value` from a menu there.
 Future<void> runAction({
@@ -88,6 +88,15 @@ Day? dayFrom({required String text, required Day today}) =>
 /// `2026-12-02T14:30:00Z`, in milliseconds since 1970.
 PlatformInt64? momentFrom({required String text}) =>
     RustLib.instance.api.crateApiIntegrationsMomentFrom(text: text);
+
+/// What the clocks in a time zone, such as `America/Denver`, show at `at`, in
+/// milliseconds since 1970.
+WallTime? clockIn({required String zone, required PlatformInt64 at}) =>
+    RustLib.instance.api.crateApiIntegrationsClockIn(zone: zone, at: at);
+
+/// When the clocks in a time zone show `clock`, in milliseconds since 1970.
+PlatformInt64? momentIn({required String zone, required WallTime clock}) =>
+    RustLib.instance.api.crateApiIntegrationsMomentIn(zone: zone, clock: clock);
 
 @freezed
 sealed class ActionLook with _$ActionLook {
@@ -303,6 +312,12 @@ sealed class FieldKind with _$FieldKind {
 
     /// The last day it takes, or empty.
     required String last,
+
+    /// The minutes between the times it takes, counted from midnight.
+    required int step,
+
+    /// The time zone its time is in, or empty for the user's own.
+    required String zone,
   }) = FieldKind_Day;
 }
 
@@ -509,4 +524,30 @@ enum TextInput {
 
   /// A web address.
   link,
+}
+
+/// What a clock shows on a day.
+class WallTime {
+  /// The day.
+  final Day day;
+
+  /// 0 to 23.
+  final int hour;
+
+  /// 0 to 59.
+  final int minute;
+
+  const WallTime({required this.day, required this.hour, required this.minute});
+
+  @override
+  int get hashCode => day.hashCode ^ hour.hashCode ^ minute.hashCode;
+
+  @override
+  bool operator ==(Object other) =>
+      identical(this, other) ||
+      other is WallTime &&
+          runtimeType == other.runtimeType &&
+          day == other.day &&
+          hour == other.hour &&
+          minute == other.minute;
 }

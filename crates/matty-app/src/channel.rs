@@ -12880,7 +12880,9 @@ mod tests {
             view.save_edit(long.into(), window, cx);
             assert!(view.editing.is_some());
             view.add_edit_sources(
-                vec![UploadSource::Path(PathBuf::from("/tmp/minutes.pdf"))],
+                vec![UploadSource::Path(
+                    concat!(env!("CARGO_MANIFEST_DIR"), "/Cargo.toml").into(),
+                )],
                 cx,
             );
             view.save_edit("hello".into(), window, cx);
