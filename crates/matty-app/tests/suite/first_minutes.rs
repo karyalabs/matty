@@ -737,6 +737,26 @@ fn dismissing_emoji_over_a_reply_footer_only_closes_the_picker(cx: &mut TestAppC
     assert!(cx.find("Expand").is_some());
 }
 
+/// Ctrl+K, or another shortcut's dialog, over the open picker: the picker
+/// goes, and what is typed next goes to the dialog.
+#[gpui_kit::test]
+fn a_dialog_opened_over_the_emoji_picker_closes_it(cx: &mut TestAppContext) {
+    let mut cx = open(cx);
+    for keys in ["secondary-k", "secondary-shift-k", "secondary-/"] {
+        click(&mut cx, "Emoji");
+        assert!(cx.find(":grinning:").is_some(), "{keys}: the picker opened");
+        cx.press_and_settle(keys);
+        assert!(cx.find(":grinning:").is_none(), "{keys}: the picker closed");
+        cx.press_and_settle("escape");
+        cx.press_and_settle("escape");
+    }
+    click(&mut cx, "Emoji");
+    cx.press_and_settle("secondary-k");
+    cx.write_and_settle("random");
+    cx.press_and_settle("enter");
+    assert_eq!(cx.open_row(), "random", "the switcher had the keys");
+}
+
 fn right_click_at(cx: &mut VisualTestContext, at: Point<Pixels>) {
     cx.simulate_mouse_move(at, None, Modifiers::none());
     cx.simulate_mouse_down(at, MouseButton::Right, Modifiers::none());

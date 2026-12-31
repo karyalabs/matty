@@ -568,6 +568,19 @@ impl Surface {
                 this.slash_line(&text, cx);
             }),
             cx.subscribe_in(&composer, window, Self::composer_event::<H>),
+            cx.on_focus_in(&picker.focus_handle(cx), window, |this: &mut H, _, cx| {
+                this.gifs.update(cx, |gifs, _| gifs.opened());
+            }),
+            cx.on_focus_out(
+                &picker.focus_handle(cx),
+                window,
+                |this: &mut H, _, window, cx| this.picker_left(window, cx),
+            ),
+            cx.on_focus_out(
+                &gifs.read(cx).focus_handle(cx),
+                window,
+                |this: &mut H, _, window, cx| this.picker_left(window, cx),
+            ),
             cx.subscribe_in(
                 &picker,
                 window,
@@ -1843,16 +1856,49 @@ pub(crate) trait PostHost:
         self.picker_at = None;
         self.picker_edits = false;
         self.picker_open = true;
+        self.gifs.update(cx, |gifs, _| gifs.opening());
+        cx.notify();
+    }
+
+    /// Focus left the open picker's search. The popover around it takes the
+    /// focus as it opens, and gives it back. A dialog, such as Ctrl+K's,
+    /// keeps it, and the picker goes.
+    fn picker_left(&mut self, window: &mut Window, cx: &mut Context<Self>) {
+        if !self.picker_open {
+            return;
+        }
+        const POPUP: &str = "PopoverContent"; // i18n-ignore: a key context
+        const LAYERS: [&str; 2] = ["Dialog", "GpuicnDismiss"]; // i18n-ignore: key contexts
+        let stack = window.context_stack();
+        if stack.last().is_some_and(|context| context.contains(POPUP)) {
+            if self.gifs.read(cx).showing() {
+                self.gifs.update(cx, |gifs, cx| gifs.open(window, cx));
+            } else {
+                self.picker.update(cx, |picker, cx| picker.open(window, cx));
+            }
+        } else if !stack.iter().any(|context| context.contains(POPUP))
+            && stack
+                .iter()
+                .any(|context| LAYERS.iter().any(|layer| context.contains(layer)))
+        {
+            self.hide_picker(cx);
+        }
+    }
+
+    /// Takes the picker off the screen and leaves the focus alone.
+    fn hide_picker(&mut self, cx: &mut Context<Self>) {
+        self.gifs.update(cx, |gifs, cx| gifs.closed(cx));
+        self.picker_open = false;
+        self.picker_target = None;
+        self.picker_at = None;
+        self.picker_edits = false;
         cx.notify();
     }
 
     fn close_picker(&mut self, window: &mut Window, cx: &mut Context<Self>) {
         if self.picker_open {
-            self.gifs.update(cx, |gifs, cx| gifs.closed(cx));
-            self.picker_open = false;
-            self.picker_target = None;
-            self.picker_at = None;
-            let edits = std::mem::take(&mut self.picker_edits);
+            let edits = self.picker_edits;
+            self.hide_picker(cx);
             let composer = match self.editing.as_ref() {
                 Some(editing) if edits => &editing.composer,
                 _ => &self.composer,
@@ -1863,7 +1909,6 @@ pub(crate) trait PostHost:
             } else {
                 composer.update(cx, |composer, cx| composer.focus(window, cx));
             }
-            cx.notify();
         }
     }
 
@@ -1871,6 +1916,9 @@ pub(crate) trait PostHost:
     /// else.
     fn post_picker(&self, window: &mut Window, cx: &mut Context<Self>) -> Option<AnyElement> {
         let at = self.picker_at.filter(|_| self.picker_open)?;
+        if self.gifs.read(cx).takes_focus() {
+            self.picker.update(cx, |picker, cx| picker.open(window, cx));
+        }
         Some(post_row::reaction_picker(
             &self.picker,
             at,

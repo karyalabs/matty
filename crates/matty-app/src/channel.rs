@@ -9998,7 +9998,8 @@ pub(crate) fn composer_emoji<F: Fn(&bool, &mut Window, &mut App) + 'static>(
 }
 
 /// The composer's emoji picker, with the Emojis and GIFs tabs when the
-/// server offers GIFs (#958). The picker showing keeps focus.
+/// server offers GIFs (#958). The picker showing has the focus from the
+/// start.
 pub(crate) fn composer_emoji_popup(
     picker: &Entity<EmojiPickerState>,
     gifs: &Entity<crate::gifs::ComposerGifs>,
@@ -10006,11 +10007,16 @@ pub(crate) fn composer_emoji_popup(
     window: &mut Window,
     cx: &mut App,
 ) -> gpui_kit::AnyElement {
+    let focus = gifs.read(cx).takes_focus();
     if reacting || !crate::gifs::enabled(cx) {
-        picker.update(cx, |picker, cx| picker.open(window, cx));
+        if focus {
+            picker.update(cx, |picker, cx| picker.open(window, cx));
+        }
         return emoji_popup(EmojiPicker::new(picker).bordered(false), cx).into_any_element();
     }
-    if gifs.read(cx).showing() {
+    if !focus {
+        // It had it, and a dialog may have it now.
+    } else if gifs.read(cx).showing() {
         gifs.update(cx, |gifs, cx| gifs.open(window, cx));
     } else {
         picker.update(cx, |picker, cx| picker.open(window, cx));
