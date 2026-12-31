@@ -43,6 +43,29 @@ fn a_file_added_in_threads_finishes_there(cx: &mut TestAppContext) {
     });
 }
 
+/// In the browser a pasted file comes to the page: with the caret in the
+/// Threads view's reply box it goes there, not to the channel behind.
+#[gpui_kit::test]
+fn a_file_pasted_in_the_browser_joins_the_reply_in_threads(cx: &mut TestAppContext) {
+    let (view, _engine, cx) = in_thread(cx);
+    view.update_in(cx, |this, window, cx| {
+        let posts = vec![written("root", "general", "ada", "Plan?")];
+        this.apply(&change::thread("root", posts), window, cx);
+    });
+    cx.run_until_parked();
+    let detail = view.read_with(cx, |this, cx| this.threads.read(cx).detail().clone());
+    detail.update_in(cx, |pane, window, cx| {
+        let reply = pane.composer.clone();
+        reply.update(cx, |reply, cx| reply.focus(window, cx));
+    });
+    cx.run_until_parked();
+    view.update_in(cx, |this, window, cx| {
+        this.take_pasted_files(file("/tmp/notes.txt"), window, cx);
+        assert_eq!(detail.read(cx).tray.uploads().len(), 1);
+        assert!(this.channel.read(cx).tray.uploads().is_empty());
+    });
+}
+
 /// Keeping a file for later may copy all of it, so the window does not
 /// wait for that.
 #[gpui_kit::test]
