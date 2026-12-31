@@ -10,6 +10,8 @@
 
 mod dates;
 mod lookup;
+mod parts;
+mod stack;
 
 use std::collections::HashMap;
 use std::sync::Arc;
@@ -22,15 +24,18 @@ use gpui_kit::{
     prelude::FluentBuilder as _,
 };
 use matty_api::models::{DialogElement, OpenDialogRequest, SubmitDialogResponse};
-use matty_model::dialogs::Problem;
+use matty_model::dialogs::{self, Problem};
 pub use matty_model::dialogs::{FieldValue, default_choices, problem, submitted};
 use serde_json::Value;
 
-use crate::style::{col, id, link_xs, outline, row};
+use self::parts::Part;
+use crate::style::{TypeStyleExt as _, col, id, link_xs, outline, row};
+use crate::ui::theme::locale::DirectionalStyled as _;
 use crate::ui::{
     alert::{Alert, AlertVariant},
     button::Button,
     checkbox::Checkbox,
+    checkbox_group::{CheckboxGroup, CheckboxGroupItem},
     dialog::{
         DialogChangeReason, DialogHandle, dialog, dialog_close, dialog_footer, dialog_header,
         dialog_popup, dialog_title,
@@ -86,6 +91,7 @@ impl DialogSubmit {
 }
 
 pub use lookup::DialogLookup;
+pub use stack::ButtonPress;
 
 /// What the dialog emits.
 #[derive(Clone, Debug, PartialEq)]
@@ -94,6 +100,8 @@ pub enum InteractiveDialogEvent {
     Submit(DialogSubmit),
     /// Ask an App for a dynamic select's options (#226).
     Lookup(DialogLookup),
+    /// Tell an integration that a button in its form was pressed.
+    Press(ButtonPress),
 }
 
 impl InteractiveDialogEvent {
@@ -102,6 +110,7 @@ impl InteractiveDialogEvent {
         match self {
             Self::Submit(submit) => submit.command(channel_id, team_id),
             Self::Lookup(lookup) => lookup.command(channel_id, team_id),
+            Self::Press(press) => press.command(channel_id, team_id),
         }
     }
 }
@@ -117,7 +126,10 @@ pub enum DialogChange {
         cancelled: bool,
         answer: SubmitDialogResponse,
     },
-    /// The submission did not reach it. Offline, nobody says which form's.
+    /// The integration heard of a press on a button in the form. It may open
+    /// another one with this trigger, before or after this.
+    Pressed { number: u64, trigger_id: String },
+    /// What was sent did not reach it. Offline, nobody says which form's.
     Failed {
         number: Option<u64>,
         error: SharedString,
@@ -160,8 +172,12 @@ impl DialogChange {
                 cancelled: *cancelled,
                 answer: answer.clone(),
             },
+            ChangeSet::DialogButtonPressed { number, trigger_id } => Self::Pressed {
+                number: *number,
+                trigger_id: trigger_id.clone(),
+            },
             ChangeSet::Failed(CommandError::Server {
-                action: "submit dialog",
+                action: "submit dialog" | "press dialog button",
                 target,
                 error,
             }) => Self::Failed {
@@ -169,7 +185,7 @@ impl DialogChange {
                 error: crate::t!("notice-integration-refused", error = error.to_string()),
             },
             ChangeSet::Failed(CommandError::Offline {
-                action: "submit dialog",
+                action: "submit dialog" | "press dialog button",
             }) => Self::Failed {
                 number: None,
                 error: crate::t!("integration-dialog-offline"),
@@ -202,6 +218,13 @@ enum Control {
     Select(Entity<SelectState>, bool),
     Bool(bool),
     Radio(Option<SharedString>),
+    /// The checked options of a `checkbox_group` (Mattermost 12).
+    Checks(Vec<SharedString>),
+    /// The checked columns of each row of a `checkbox_matrix` (Mattermost 12).
+    Matrix(Vec<Vec<String>>),
+    /// The menu whose choices are the form's Submit buttons (Mattermost 12):
+    /// the one that was pressed.
+    Buttons(Option<String>),
     /// A dynamic select, whose options an App looks up (#226).
     Lookup(lookup::Lookup),
     /// A day on a calendar (Mattermost 11).
@@ -213,25 +236,38 @@ enum Control {
 struct DialogField {
     element: DialogElement,
     control: Control,
+    /// The sections it is in, the outermost first.
+    within: Vec<String>,
+    /// What the integration started it with, or `None` when it has what the
+    /// user entered before the form came again.
+    start: Option<FieldValue>,
 }
 
 impl DialogField {
-    /// What takes focus for this field: `None` for a checkbox or radios,
+    /// What takes focus for this field: `None` for checkboxes or radios,
     /// whose focus their group keeps.
     fn focus_handle(&self, cx: &App) -> Option<gpui_kit::FocusHandle> {
         match &self.control {
             Control::Text(state) => Some(state.read(cx).focus_handle(cx)),
             Control::Textarea(state) => Some(state.read(cx).focus_handle(cx)),
-            Control::Select(state, _) => Some(state.read(cx).focus_handle(cx)),
-            Control::Lookup(lookup) => Some(lookup.state.read(cx).focus_handle(cx)),
+            // Its state knows that it is searchable only once it has been drawn.
+            Control::Select(state, true) | Control::Lookup(lookup::Lookup { state, .. }) => {
+                Some(state.read(cx).input().read(cx).focus_handle(cx))
+            }
+            Control::Select(state, false) => Some(state.read(cx).focus_handle(cx)),
             Control::Date(state) => Some(state.read(cx).focus_handle(cx)),
             Control::DateTime(state) => Some(state.read(cx).focus_handle(cx)),
-            Control::Bool(_) | Control::Radio(_) => None,
+            Control::Bool(_)
+            | Control::Radio(_)
+            | Control::Checks(_)
+            | Control::Matrix(_)
+            | Control::Buttons(_) => None,
         }
     }
 
     fn new(
         element: DialogElement,
+        within: Vec<String>,
         sources: &MenuSources,
         window: &mut Window,
         cx: &mut Context<InteractiveDialogView>,
@@ -296,6 +332,13 @@ impl DialogField {
                 "true" | "1" | "yes" | "on"
             )),
             "radio" => Control::Radio((!default.is_empty()).then_some(default)),
+            "checkbox_group" => Control::Checks(
+                dialogs::group_start(&element)
+                    .into_iter()
+                    .map(Into::into)
+                    .collect(),
+            ),
+            "checkbox_matrix" => Control::Matrix(dialogs::matrix_start(&element)),
             "date" => Control::Date(dates::date_state(&element, &crate::clock::now(), cx)),
             "datetime" => Control::DateTime(dates::datetime_state(
                 &element,
@@ -303,7 +346,6 @@ impl DialogField {
                 crate::settings::ClockFormat::current(cx),
                 cx,
             )),
-            // `text`, and any type this Matty does not know yet.
             _ => Control::Text(cx.new(|cx| {
                 InputState::new(window, cx)
                     .placeholder(element.placeholder.clone())
@@ -311,7 +353,14 @@ impl DialogField {
                     .default_value(default)
             })),
         };
-        Self { element, control }
+        let mut field = Self {
+            element,
+            control,
+            within,
+            start: None,
+        };
+        field.start = Some(field.value(cx));
+        field
     }
 
     fn value(&self, cx: &App) -> FieldValue {
@@ -331,6 +380,11 @@ impl DialogField {
             }
             Control::Bool(checked) => FieldValue::Bool(*checked),
             Control::Radio(choice) => FieldValue::Choice(choice.as_ref().map(ToString::to_string)),
+            Control::Checks(checked) => {
+                FieldValue::Choices(checked.iter().map(ToString::to_string).collect())
+            }
+            Control::Matrix(rows) => dialogs::matrix_value(&self.element, rows),
+            Control::Buttons(pressed) => FieldValue::Choice(pressed.clone()),
             Control::Lookup(lookup) => {
                 FieldValue::Choice(lookup.state.read(cx).value().map(ToString::to_string))
             }
@@ -359,31 +413,101 @@ struct Shown {
     /// id, so an answer names this instead.
     number: u64,
     request: Arc<OpenDialogRequest>,
+    /// Everything that holds a value, also in sections.
     fields: Vec<DialogField>,
+    /// What shows, in order.
+    parts: Vec<Part>,
+    /// The focus of each button in it that opens another form, by its name.
+    buttons: HashMap<String, gpui_kit::FocusHandle>,
+    /// The one pressed last.
+    pressed: Option<String>,
+    /// The one whose form went over this one. It gets the focus back.
+    opener: Option<String>,
+    /// Which sections are open, by their paths.
+    open: HashMap<String, bool>,
     /// Problems by field name, ours or the integration's.
     errors: HashMap<String, SharedString>,
     /// The integration's problem with the whole form, or why it did not
     /// get there.
     error: Option<SharedString>,
-    /// Sent, and waiting for the integration.
-    submitting: bool,
+    /// What it waits for the integration with.
+    waits: Option<Waits>,
     /// The values of earlier steps of a multi-step dialog, sent again with
     /// each step as the web app does.
     carried: HashMap<String, Value>,
     /// What went with the last submission, carried into a next step.
     sent: HashMap<String, Value>,
-    /// What is waiting is a refresh (Mattermost 11), not a submission.
-    refreshing: bool,
+}
+
+/// Why a form waits for its integration. It can't be changed meanwhile.
+#[derive(Clone, Debug, PartialEq, Eq)]
+enum Waits {
+    /// The user sent it.
+    Sent,
+    /// A field changed (Mattermost 11).
+    Changed,
+    /// The form over it closed (Mattermost 12).
+    Returned,
+    /// A button in it was pressed (Mattermost 12), by its name.
+    Pressed(String),
+}
+
+/// The form a new one takes the place of.
+#[derive(Default)]
+struct Before {
+    /// What the steps before it sent.
+    carried: HashMap<String, Value>,
+    /// The sections the user opened or closed.
+    open: HashMap<String, bool>,
+    /// What was in it, when it is the same form again.
+    fields: Vec<DialogField>,
+    /// Its button whose form went over it.
+    opener: Option<String>,
+    /// What the user entered goes over what the integration has now.
+    entered_first: bool,
 }
 
 /// The modal that shows an integration's dialog. Each window keeps one.
 pub struct InteractiveDialogView {
     handle: DialogHandle,
+    /// The form on top.
     shown: Option<Shown>,
+    /// Those under it, the first one first (Mattermost 12).
+    below: Vec<Shown>,
+    /// Presses the integration heard of: the triggers its forms come with,
+    /// and the numbers of the forms the buttons are in.
+    pressed: Vec<(String, u64)>,
+    /// Forms that came while the one on top waits, which may be what its button
+    /// asked for, and whether this was the window the user was in.
+    early: Vec<(Arc<OpenDialogRequest>, bool)>,
+    /// The dialog itself, which holds the focus when no field does.
+    focus: Option<gpui_kit::FocusHandle>,
     focus_first: bool,
+    /// The field that had the focus before the form came again, by its name.
+    focus_field: Option<String>,
     /// The fields came back with errors: the first wrong one takes focus
     /// on the next render (#2173).
     focus_invalid: bool,
+}
+
+impl Shown {
+    /// Whether nothing around `field` is folded.
+    fn in_sight(&self, field: &DialogField) -> bool {
+        !matches!(field.control, Control::Buttons(_))
+            && (field.within.iter()).all(|section| self.open.get(section) == Some(&true))
+    }
+
+    /// Shows what is wrong, by field, and opens the sections it is in.
+    fn set_errors(&mut self, errors: HashMap<String, SharedString>) {
+        for field in &self.fields {
+            if errors.contains_key(&field.element.name) {
+                for section in &field.within {
+                    self.open.insert(section.clone(), true);
+                }
+            }
+        }
+        self.errors = errors;
+    }
 }
 
 impl EventEmitter<InteractiveDialogEvent> for InteractiveDialogView {}
@@ -399,7 +523,12 @@ impl InteractiveDialogView {
         Self {
             handle: DialogHandle::new(false),
             shown: None,
+            below: Vec::new(),
+            pressed: Vec::new(),
+            early: Vec::new(),
+            focus: None,
             focus_first: false,
+            focus_field: None,
             focus_invalid: false,
         }
     }
@@ -420,8 +549,10 @@ impl InteractiveDialogView {
         cx: &mut Context<Self>,
     ) {
         match change {
-            DialogChange::Open(request) if here => self.open(request, &sources(), window, cx),
-            DialogChange::Open(_) => {}
+            DialogChange::Open(request) => self.came(request, here, sources, window, cx),
+            DialogChange::Pressed { number, trigger_id } => {
+                self.heard(number, trigger_id, sources, window, cx)
+            }
             DialogChange::Answered {
                 number,
                 cancelled: false,
@@ -430,12 +561,12 @@ impl InteractiveDialogView {
             DialogChange::Answered { .. } => {}
             DialogChange::Failed { number, error } => {
                 if let Some(shown) = self.shown.as_mut().filter(|shown| {
-                    shown.submitting && number.is_none_or(|number| number == shown.number)
+                    shown.waits.is_some() && number.is_none_or(|number| number == shown.number)
                 }) {
-                    shown.submitting = false;
-                    shown.refreshing = false;
+                    shown.waits = None;
                     shown.error = Some(error);
                     cx.notify();
+                    self.open_early(sources, window, cx);
                 }
             }
             DialogChange::Options {
@@ -447,7 +578,7 @@ impl InteractiveDialogView {
         }
     }
 
-    /// Shows `request`, in place of any dialog already open.
+    /// Shows `request`, in place of the dialogs already open.
     pub fn open(
         &mut self,
         request: Arc<OpenDialogRequest>,
@@ -455,27 +586,54 @@ impl InteractiveDialogView {
         window: &mut Window,
         cx: &mut Context<Self>,
     ) {
-        self.cancelled(cx);
-        self.show(request, HashMap::new(), sources, window, cx);
+        self.cancel_all(cx);
+        self.show(request, Before::default(), sources, window, cx);
         self.handle.open(window, cx);
         cx.notify();
     }
 
-    /// Lays out `request`'s fields, carrying `carried` from earlier steps.
+    /// Lays out `request`'s fields, with what stays of the form `before` it.
     fn show(
         &mut self,
         request: Arc<OpenDialogRequest>,
-        carried: HashMap<String, Value>,
+        before: Before,
         sources: &MenuSources,
         window: &mut Window,
         cx: &mut Context<Self>,
     ) {
-        let fields = request
-            .dialog
-            .elements
-            .iter()
-            .filter(|element| !element.name.is_empty())
-            .map(|element| DialogField::new(element.clone(), sources, window, cx))
+        let Before {
+            carried,
+            mut open,
+            fields: mut had,
+            opener,
+            entered_first,
+        } = before;
+        let dialog = &request.dialog;
+        let mut laid = parts::Laid::new(dialog, &mut open);
+        let parts = laid.parts(&dialog.elements, &[]);
+        let named = std::mem::take(&mut laid.openers);
+        let openers = named.into_iter().map(|name| (name, cx.focus_handle()));
+        let openers = openers.collect();
+        let buttons = dialogs::submit_buttons(dialog);
+        let fields = (laid.fields.into_iter())
+            .map(|(element, within)| {
+                if buttons.is_some_and(|buttons| std::ptr::eq(buttons, element)) {
+                    DialogField {
+                        element: element.clone(),
+                        control: Control::Buttons(None),
+                        within,
+                        start: None,
+                    }
+                } else {
+                    let had = (had.iter())
+                        .position(|had| {
+                            had.element.name == element.name && had.element.kind == element.kind
+                        })
+                        .map(|at| had.swap_remove(at));
+                    let had = (had, entered_first);
+                    DialogField::again(element.clone(), within, had, sources, window, cx)
+                }
+            })
             .collect();
         // Every window's forms count on the same numbers, since each hears
         // the answers to all.
@@ -484,12 +642,16 @@ impl InteractiveDialogView {
             number: NEXT.fetch_add(1, Ordering::Relaxed),
             request,
             fields,
+            parts,
+            buttons: openers,
+            pressed: None,
+            opener,
+            open,
             errors: HashMap::new(),
             error: None,
-            submitting: false,
+            waits: None,
             carried,
             sent: HashMap::new(),
-            refreshing: false,
         });
         // Dynamic selects show the App's first options when opened.
         let dynamic: Vec<String> = self
@@ -517,28 +679,39 @@ impl InteractiveDialogView {
         let Some(shown) = self
             .shown
             .as_mut()
-            .filter(|shown| shown.submitting && shown.number == number)
+            .filter(|shown| shown.waits.is_some() && shown.number == number)
         else {
             return;
         };
-        shown.submitting = false;
-        if std::mem::take(&mut shown.refreshing) {
+        let sources = sources();
+        let waited = shown.waits.take();
+        if waited != Some(Waits::Sent) {
             // A refresh's form replaces this one, values from earlier steps
             // still carried; a plain answer leaves the form as it is.
             if let Some(form) = answer.next_form() {
-                let carried = std::mem::take(&mut shown.carried);
+                let before = Before {
+                    carried: std::mem::take(&mut shown.carried),
+                    open: std::mem::take(&mut shown.open),
+                    fields: std::mem::take(&mut shown.fields),
+                    opener: shown.opener.take(),
+                    entered_first: waited == Some(Waits::Returned),
+                };
                 let request = Arc::new(OpenDialogRequest {
                     trigger_id: String::new(),
                     url: shown.request.url.clone(),
                     dialog: form.clone(),
                 });
-                self.show(request, carried, &sources(), window, cx);
+                // The field the user is in keeps the focus.
+                let focused = before.fields.iter().find(|field| {
+                    (field.focus_handle(cx)).is_some_and(|focus| focus.contains_focused(window, cx))
+                });
+                self.focus_field = focused.map(|field| field.element.name.clone());
+                self.show(request, before, &sources, window, cx);
+                self.focus_first = false;
+                self.renumbered(number);
             } else if !answer.accepted() {
-                shown.errors = answer
-                    .errors
-                    .into_iter()
-                    .map(|(name, error)| (name, error.into()))
-                    .collect();
+                let errors = answer.errors.into_iter();
+                shown.set_errors(errors.map(|(name, error)| (name, error.into())).collect());
                 shown.error =
                     (!answer.error.is_empty()).then(|| crate::offline::reason(&answer.error));
             }
@@ -552,29 +725,40 @@ impl InteractiveDialogView {
                 url: shown.request.url.clone(),
                 dialog: form.clone(),
             });
-            self.show(request, carried, &sources(), window, cx);
+            let before = Before {
+                carried,
+                ..Before::default()
+            };
+            self.show(request, before, &sources, window, cx);
+            self.renumbered(number);
         } else if answer.accepted() {
             self.shown = None;
-            self.handle.close(window, cx);
+            if !self.go_back(cx) {
+                self.handle.close(window, cx);
+            }
         } else {
-            shown.errors = answer
-                .errors
-                .into_iter()
-                .map(|(name, error)| (name, error.into()))
-                .collect();
+            let errors = answer.errors.into_iter();
+            shown.set_errors(errors.map(|(name, error)| (name, error.into())).collect());
             shown.error = (!answer.error.is_empty()).then(|| crate::offline::reason(&answer.error));
             self.focus_invalid = true;
         }
+        self.open_early(|| sources, window, cx);
         cx.notify();
     }
 
-    /// Checks the fields and, when they can go, sends them.
-    fn submit(&mut self, cx: &mut Context<Self>) {
+    /// Checks the fields and, when they can go, sends them. `pressed` is which
+    /// of the form's own Submit buttons it was, if it has them.
+    fn submit(&mut self, pressed: Option<String>, cx: &mut Context<Self>) {
         let Some(shown) = self.shown.as_mut() else {
             return;
         };
-        if shown.submitting {
+        if shown.waits.is_some() {
             return;
+        }
+        for field in &mut shown.fields {
+            if let Control::Buttons(button) = &mut field.control {
+                button.clone_from(&pressed);
+            }
         }
         let errors: HashMap<String, SharedString> = shown
             .fields
@@ -592,10 +776,10 @@ impl InteractiveDialogView {
         let mut submission = shown.carried.clone();
         submission.extend(step.clone());
         shown.error = None;
-        shown.errors = errors;
+        shown.set_errors(errors);
         self.focus_invalid = !shown.errors.is_empty();
         if shown.errors.is_empty() {
-            shown.submitting = true;
+            shown.waits = Some(Waits::Sent);
             shown.sent = step;
             let dialog = &shown.request.dialog;
             cx.emit(InteractiveDialogEvent::Submit(DialogSubmit {
@@ -611,7 +795,7 @@ impl InteractiveDialogView {
         cx.notify();
     }
 
-    /// The user closed the dialog: forget it, and tell the integration
+    /// The user closed the form on top: forget it, and tell the integration
     /// when it asked.
     fn cancelled(&mut self, cx: &mut Context<Self>) {
         let Some(shown) = self.shown.take() else {
@@ -634,7 +818,9 @@ impl InteractiveDialogView {
 
     pub(crate) fn cancel(&mut self, window: &mut Window, cx: &mut Context<Self>) {
         self.cancelled(cx);
-        self.handle.close(window, cx);
+        if !self.go_back(cx) {
+            self.handle.close(window, cx);
+        }
     }
 
     fn field(
@@ -660,7 +846,7 @@ impl InteractiveDialogView {
         let selector = format!("interactive-dialog-field-{}", element.name);
         let frame = Frame {
             error,
-            help: Some(matty_model::dialogs::help(element))
+            help: Some(dialogs::help(element))
                 .filter(|help| !help.is_empty())
                 .map(Into::into),
             disabled,
@@ -739,6 +925,40 @@ impl InteractiveDialogView {
                         .into_any_element(),
                 }
             }
+            Control::Checks(checked) => {
+                let mut group = CheckboxGroup::new(id("checks"))
+                    .aria_label(label.clone())
+                    .value(checked.clone());
+                for (option_index, option) in element.options.iter().enumerate() {
+                    group = group.item(
+                        CheckboxGroupItem::new(
+                            id(&format!("checks.{option_index}")),
+                            option.value.clone(),
+                        )
+                        .label(option.text.clone()),
+                    );
+                }
+                let name = element.name.clone();
+                let group =
+                    group.on_change(cx.listener(move |this, next: &[SharedString], _, cx| {
+                        this.set_checks(&name, next, cx)
+                    }));
+                let boxes = parts::Boxes(move |disabled| group.disabled(disabled));
+                frame.around(
+                    Field::from_control(id("checks-field"), boxes),
+                    label,
+                    required,
+                )
+            }
+            Control::Matrix(rows) => {
+                let matrix = self.matrix(index, element, &label, rows, cx);
+                frame.around(
+                    Field::from_control(id("matrix-field"), matrix),
+                    label,
+                    required,
+                )
+            }
+            Control::Buttons(_) => div().into_any_element(),
             Control::Radio(choice) => {
                 let name = element.name.clone();
                 // An optional choice can be taken back, as in the official
@@ -771,15 +991,14 @@ impl InteractiveDialogView {
                     required,
                 );
                 v_flex()
-                    .items_start()
+                    .items_reading_start(&theme)
                     .gap_1()
                     .child(field)
                     .children(clear)
                     .into_any_element()
             }
         };
-        div()
-            .debug_selector(move || selector.clone())
+        self::selected(selector)
             .child(field_element)
             .into_any_element()
     }
@@ -787,6 +1006,17 @@ impl InteractiveDialogView {
     fn set_bool(&mut self, name: &str, checked: bool, cx: &mut Context<Self>) {
         if let Some(field) = self.field_named(name) {
             field.control = Control::Bool(checked);
+            cx.notify();
+        }
+        self.field_changed(name, cx);
+    }
+
+    /// Keeps what is checked, in the order of the options.
+    fn set_checks(&mut self, name: &str, checked: &[SharedString], cx: &mut Context<Self>) {
+        if let Some(field) = self.field_named(name) {
+            let options = field.element.options.iter();
+            let values = options.map(|option| SharedString::from(option.value.clone()));
+            field.control = Control::Checks(values.filter(|v| checked.contains(v)).collect());
             cx.notify();
         }
         self.field_changed(name, cx);
@@ -813,7 +1043,7 @@ impl InteractiveDialogView {
             .fields
             .iter()
             .any(|field| field.element.name == name && field.element.refresh);
-        if !refresh || dialog.source_url.is_empty() || shown.submitting {
+        if !refresh || dialog.source_url.is_empty() || shown.waits.is_some() {
             return;
         }
         let mut submission = shown.carried.clone();
@@ -834,8 +1064,7 @@ impl InteractiveDialogView {
             refresh: true,
         };
         if let Some(shown) = self.shown.as_mut() {
-            shown.submitting = true;
-            shown.refreshing = true;
+            shown.waits = Some(Waits::Changed);
             shown.error = None;
         }
         cx.emit(InteractiveDialogEvent::Submit(submit));
@@ -858,14 +1087,43 @@ impl InteractiveDialogView {
     fn focus_first_field(&mut self, window: &mut Window, cx: &mut Context<Self>) {
         let first = std::mem::take(&mut self.focus_first);
         let invalid = std::mem::take(&mut self.focus_invalid);
-        let Some(shown) = &self.shown else {
+        let again = self.focus_field.take();
+        let Some(shown) = &mut self.shown else {
             return;
         };
-        let focus = focus_target(shown, first, invalid).and_then(|field| field.focus_handle(cx));
+        // Back from a form that went over this one: to the button that asked
+        // for it, once that can be pressed again, unless the user moved on.
+        let dialog = self.focus.clone();
+        if shown.opener.is_some() {
+            let stayed = first || (dialog.as_ref()).is_some_and(|dialog| dialog.is_focused(window));
+            let button = if shown.waits.is_some() {
+                dialog.filter(|_| first)
+            } else {
+                let button = shown.opener.take();
+                (button.filter(|_| stayed)).and_then(|name| shown.buttons.get(&name).cloned())
+            };
+            if let Some(focus) = button {
+                window.on_next_frame(move |window, cx| window.focus(&focus, cx));
+            }
+            return;
+        }
+        let again = again.and_then(|name| {
+            let mut fields = shown.fields.iter();
+            fields.find(|field| field.element.name == name && shown.in_sight(field))
+        });
+        let target = again.or_else(|| focus_target(shown, first, invalid));
+        let focus = target.and_then(|field| field.focus_handle(cx));
+        // What had the focus in the form before this one is gone.
+        let focus = focus.or_else(|| self.focus.clone().filter(|_| first));
         if let Some(focus) = focus {
             window.on_next_frame(move |window, cx| window.focus(&focus, cx));
         }
     }
+}
+
+/// What tests find by `selector`.
+fn selected(selector: String) -> gpui_kit::Div {
+    div().debug_selector(move || selector.clone())
 }
 
 /// What goes around a field's control: its error, or else its help.
@@ -898,13 +1156,16 @@ impl Frame {
 /// The field to focus: the first with an error after a refused
 /// submission, else, as the dialog opens, its first field.
 fn focus_target(shown: &Shown, first: bool, invalid: bool) -> Option<&DialogField> {
+    let shows = |field: &&DialogField| shown.in_sight(field);
     if invalid {
-        shown
-            .fields
-            .iter()
-            .find(|field| shown.errors.contains_key(&field.element.name))
+        (shown.fields.iter())
+            .find(|field| shows(field) && shown.errors.contains_key(&field.element.name))
     } else if first {
-        shown.fields.first()
+        // A field that is folded away can't take it.
+        let mut fields = shown.fields.iter();
+        fields
+            .find(|field| !matches!(field.control, Control::Buttons(_)))
+            .filter(shows)
     } else {
         None
     }
@@ -912,6 +1173,7 @@ fn focus_target(shown: &Shown, first: bool, invalid: bool) -> Option<&DialogFiel
 
 impl Render for InteractiveDialogView {
     fn render(&mut self, window: &mut Window, cx: &mut Context<Self>) -> impl IntoElement {
+        let focus = self.focus.get_or_insert_with(|| cx.focus_handle()).clone();
         self.focus_first_field(window, cx);
         let theme = UiTheme::read(cx).clone();
         let view = cx.weak_entity();
@@ -929,28 +1191,30 @@ impl Render for InteractiveDialogView {
                 } else {
                     dialog.submit_label.clone().into()
                 };
-                let submitting = shown.submitting;
-                let fields: Vec<gpui_kit::AnyElement> = shown
+                let fields = self.parts(shown, &shown.parts, true, window, cx);
+                let wide = shown
                     .fields
                     .iter()
-                    .enumerate()
-                    .map(|(index, field)| {
-                        let error = shown.errors.get(&field.element.name).cloned();
-                        self.field(index, field, error, submitting, cx)
-                    })
-                    .collect();
-                // An error for a field the form does not have still shows.
+                    .any(|field| matches!(field.control, Control::Matrix(_)));
+                let buttons = self.submit_buttons(shown, submit_label, cx);
+                // An error for a field that does not show still does.
                 let stray: Vec<SharedString> = shown
                     .errors
                     .iter()
-                    .filter(|(name, _)| !shown.fields.iter().any(|f| f.element.name == **name))
+                    .filter(|(name, _)| {
+                        !(shown.fields.iter())
+                            .any(|field| field.element.name == **name && shown.in_sight(field))
+                    })
                     .map(|(_, error)| error.clone())
                     .collect();
                 let error = shown.error.iter().cloned().chain(stray);
                 dialog_popup("interactive-dialog.popup", title.clone(), cx)
+                    .track_focus(&focus)
+                    // A grid needs the room.
+                    .when(wide, |popup| popup.max_w(theme.space(128.)))
                     .child(
                         dialog_header(cx)
-                            .pr(theme.space(8.))
+                            .padding_end(theme.direction, theme.space(8.))
                             .child(dialog_title("interactive-dialog.title", cx).child(title))
                             .when(!dialog.introduction_text.is_empty(), |header| {
                                 header.child(
@@ -978,7 +1242,7 @@ impl Render for InteractiveDialogView {
                                 )
                         })
                     })
-                    .child(col(&theme, 5.).children(fields))
+                    .child(fields)
                     .child(
                         dialog_footer(cx)
                             .child(
@@ -990,42 +1254,32 @@ impl Render for InteractiveDialogView {
                                     cx.listener(|this, _, window, cx| this.cancel(window, cx)),
                                 ),
                             )
-                            .child(
-                                div()
-                                    .debug_selector(|| "interactive-dialog-submit".into())
-                                    .child(
-                                        Button::new("interactive-dialog.submit")
-                                            .aria_label(if submitting {
-                                                format!("{submit_label} (sending)").into()
-                                            } else {
-                                                submit_label.clone()
-                                            })
-                                            .disabled(submitting)
-                                            .on_click(cx.listener(|this, _, _, cx| this.submit(cx)))
-                                            .child(
-                                                row(&theme, 1.5)
-                                                    .when(submitting, |label| {
-                                                        label.child(Spinner::new(
-                                                            "interactive-dialog.spinner",
-                                                        ))
-                                                    })
-                                                    .child(submit_label),
-                                            ),
-                                    ),
-                            ),
+                            .children(buttons),
                     )
                     .child(dialog_close("interactive-dialog.close", cx))
                     .into_any_element()
             }
         };
-        dialog("interactive-dialog", &self.handle, popup, window, cx).on_open_change(
-            move |open, reason, _, cx| {
+        let top = view.clone();
+        dialog("interactive-dialog", &self.handle, popup, window, cx)
+            // Closing a form that is over another one goes back to that.
+            .on_cancel(move |_, _, cx| {
+                let back = top.update(cx, |this, cx| {
+                    let back = !this.below.is_empty();
+                    if back {
+                        this.cancelled(cx);
+                        this.go_back(cx);
+                    }
+                    back
+                });
+                !back.unwrap_or_default()
+            })
+            .on_open_change(move |open, reason, _, cx| {
                 // Our own closing has already dealt with the dialog.
                 if !open && reason != DialogChangeReason::Imperative {
-                    view.update(cx, |this, cx| this.cancelled(cx)).ok();
+                    view.update(cx, |this, cx| this.cancel_all(cx)).ok();
                 }
-            },
-        )
+            })
     }
 }
 
@@ -1066,7 +1320,7 @@ mod tests {
     }
 
     /// A window with `request`'s dialog open, and what it sends.
-    fn open(
+    pub(super) fn open(
         request: Arc<OpenDialogRequest>,
         cx: &mut gpui_kit::TestAppContext,
     ) -> (
@@ -1230,7 +1484,7 @@ mod tests {
         cx.update(|window, cx| window.draw(cx).clear(cx));
         dialog.read_with(&cx, |dialog, _| {
             let shown = dialog.shown.as_ref().unwrap();
-            assert!(!shown.submitting);
+            assert!(shown.waits.is_none());
             assert_eq!(
                 shown.errors.get("reason").map(SharedString::as_ref),
                 Some("Name the ticket.")
@@ -1373,7 +1627,7 @@ mod tests {
         answer(&mut cx, SubmitDialogResponse::default());
         dialog.read_with(&cx, |dialog, _| {
             let shown = dialog.shown.as_ref().expect("a plain answer keeps it open");
-            assert!(!shown.submitting);
+            assert!(shown.waits.is_none());
         });
         dialog.update(&mut cx, |dialog, cx| {
             dialog.set_choice("kind", Some("idea".into()), cx)
@@ -1433,7 +1687,7 @@ mod tests {
                     error: "Bad gateway".into(),
                 };
                 dialog.apply(failed, true, MenuSources::default, window, cx);
-                dialog.submit(cx);
+                dialog.submit(None, cx);
                 let taken = DialogChange::Answered {
                     number,
                     cancelled: false,

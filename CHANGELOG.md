@@ -9,6 +9,12 @@ Fixed, Removed.
 
 ## [Unreleased]
 
+### Added
+
+- Screen readers: messages are read out as you pick them with the arrow keys, with who wrote them, when and what, and a new message is announced while its channel or thread is open. Menus, the quick switcher, @mentions and the emoji picker say what is highlighted, dialogs say their title, and buttons name the channel or message they act on. This has been tried with Orca on Linux, and not yet with VoiceOver, NVDA or Narrator, so please report what sounds wrong.
+- "2 guests" in a channel's header has a tooltip with the number of members and guests.
+- Forms that integrations open show what Mattermost 12 added: groups and grids of checkboxes, sections that fold, more than one button to send with, and buttons that open another form on top. Closing that one brings you back to the first, with what you filled in.
+
 ### Changed
 
 - Linux: the app ID is now `dev.karyalabs.Matty` (was `dev.arya.matty`), so the desktop file, icon and metainfo have new names. Open at login and the `mattermost://` link handler move to the new name on their own. If you pinned Matty to a dock or panel, pin it again. Packagers who copy these files by name need to update their scripts.
@@ -18,19 +24,28 @@ Fixed, Removed.
 - Web: typing Chinese, Japanese, Korean or another language with an input method no longer types the first key twice, sends a message early or deletes twice.
 - Web: Arabic, Hebrew, Hindi, Chinese, Japanese and Korean text shows. It was empty boxes before.
 - Hebrew and Arabic messages with code, mentions or hashtags show their words in the right order. Long ones wrap, with or without code; before, most of the text could be missing.
+- Long Hebrew and Arabic headings, table cells and channel descriptions wrap in the right order. Links in Hebrew and Arabic text open where you click them.
+- Linux and web: a number at the start of Hebrew or Arabic text shows. It was left out before.
 - A bot's message card shows even when the bot left a text field empty or sent a number there. The whole card was missing before.
 - Forms that integrations open keep to the days and times they ask for on Mattermost 12, which sends these in a new way that Matty did not read. A form that names a time zone shows and sends its time in that zone.
+- A form that starts with a menu of people or channels takes the keyboard as it opens. Typing and Escape did nothing before.
+- What you typed in an integration's form stays when one of its fields makes the form change.
 - Opening a channel with more than 60 unread messages shows all of them. Matty showed the first 60 only and marked the channel read.
-- What you do without a connection now reaches the server once it is back: messages and threads you read, "Mark all as read" in Threads, sidebar categories you fold, and drafts you write or clear.
+- What you do without a connection now reaches the server once it is back: messages and threads you read, "Mark all as read" in Threads, sidebar categories you fold, drafts you write or clear, and private notes, saved replies and settings you change. Notes, replies and settings are lost if you quit Matty before it connects again.
+- **Send now** on a scheduled message no longer sends it a second time at its planned time when the connection drops just then.
 - Your first message to someone no longer sits under "Loading older messages" for good.
 - A draft sent from another tab or device no longer stays in the message box.
 - A draft's pictures and files show their picture, name and size after a restart or on another device.
 - Ctrl+K (⌘K on a Mac) while the emoji picker is open goes to the quick switcher, and the picker closes.
 - Web: a picture pasted while editing a message, in a split view or in Threads goes where the caret is.
 - A thread you read or stop following while the Threads list is still loading no longer comes back as unread. "Mark all as read" there also covers threads that were not loaded yet.
-- A draft you edit on another device shows here too when this computer's clock is ahead.
 - What you type in a channel or thread you just opened in its own window goes to the message box there. It went nowhere until you clicked the box.
+- Typing while a channel you can't post in is open no longer fills a message box you can't see.
+- A draft you edit on another device shows here too when this computer's clock is ahead.
 - On Windows, a notification leaves the screen and the notification center once its message is read or deleted. It stayed there until you closed it.
+- Being added to a channel while Matty is open shows one mention, not two.
+- A channel no longer shows as unread when someone only joins or leaves it.
+- Messages that arrive just as you open a channel no longer stay unread after you have seen them.
 
 ## [1.7.0] - 2026-12-30
 

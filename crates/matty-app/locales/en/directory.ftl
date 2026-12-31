@@ -23,6 +23,7 @@ browse-members = { $count ->
        *[other] { $count } members
     }
 browse-view = View
+browse-view-channel = View { $channel }
 browse-join = Join
 browse-open-channel = Open { $channel }
 browse-join-channel = Join { $channel }

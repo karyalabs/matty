@@ -105,6 +105,7 @@ app-actions | Buttons and menus in a message | thread-actions
 app-dialog | Form | dialog
 app-dialog-dates | Form with dates | dialog-dates
 app-dialog-steps | Form in steps | dialog-steps
+app-dialog-sections | Form with sections | dialog-sections
 
 [DesktopComposer | Composer | One bordered box: the text, the formatting bar under it, and Send at the right end.]
 cmp-typed | With text | 1 | | c:600,719; t:Ship it on **Thursday**, see `notes.md`

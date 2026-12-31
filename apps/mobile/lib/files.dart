@@ -16,6 +16,7 @@ import 'audio.dart';
 import 'conversation.dart';
 import 'core.dart';
 import 'dates.dart';
+import 'direction.dart';
 import 'form.dart';
 import 'integrations.dart';
 import 'links.dart';
@@ -580,12 +581,12 @@ class const AttachedFiles(
               ),
               if (file.state case Transfer_Moving(:final progress))
                 Padding(
-                  padding: const .only(left: 8),
+                  padding: const .directional(start: 8),
                   child: _Progress(progress, label: 'Uploading'),
                 )
               else if (failed != null)
                 Padding(
-                  padding: const .only(left: 8),
+                  padding: const .directional(start: 8),
                   child: Icon(
                     LucideIcons.rotateCw,
                     size: 20,
@@ -798,7 +799,8 @@ class _FileListState extends State<FileList> {
     .other => 'Other files',
   };
 
-  static String _from(String? author) => author == null ? 'From anyone' : 'From $author';
+  static String _from(String? author) =>
+      author == null ? 'From anyone' : 'From ${isolated(author)}';
 
   Future<void> _pickKind(Set<FileKind> kinds) async {
     final picked = await pickOne<(FileKind?,)>(
@@ -906,7 +908,7 @@ class const _FileTile(
     final where = switch (file.channel.kind) {
       _ when !withChannel => '',
       .direct || .group => ' in a message',
-      _ => ' in ${listedName(file.channel)}',
+      _ => ' in ${isolated(listedName(file.channel))}',
     };
     final picture = switch (file.image) {
       final image? => core.image(image),
@@ -918,7 +920,7 @@ class const _FileTile(
       child: InkWell(
         onTap: onTap,
         child: Padding(
-          padding: const .fromLTRB(16, 8, 4, 8),
+          padding: const .directional(start: 16, top: 8, end: 4, bottom: 8),
           child: Row(
             children: [
               ClipRSuperellipse(
@@ -951,7 +953,7 @@ class const _FileTile(
                           if (file.bot) BotTag.span,
                           TextSpan(
                             text:
-                                '${file.author}$where · ${Moment(file.at).short(context)}'
+                                '${isolated(file.author)}$where · ${Moment(file.at).short(context)}'
                                 ' · ${fileSize(file.size)}',
                           ),
                         ],
@@ -1323,10 +1325,10 @@ class const IntegrationCard(final Card card, {super.key, required final PostRow 
         Blocks(card.above),
         Container(
           margin: const .only(top: 8, bottom: 4),
-          padding: const .only(left: 12),
+          padding: const .directional(start: 12),
           decoration: BoxDecoration(
-            border: Border(
-              left: BorderSide(
+            border: BorderDirectional(
+              start: BorderSide(
                 color: switch (card.color) {
                   final color? => Color(0xff000000 | color),
                   null => colors.outlineVariant,

@@ -159,6 +159,13 @@ Unplug the mouse or turn off the trackpad first. Every step must work
 without them. Any step that needs the mouse is a blocker: file it and link
 it here. Record the whole run.
 
+CI already goes around the main window, six dialogs and four panes by Tab
+(`crates/matty-app/tests/suite/tab_walk.rs`): nothing traps the keys, loses
+them or is out of their reach. So look for what a test can't see: a focus ring
+that is hard to spot, an order that feels wrong, a key that your keyboard or
+your system keeps for itself. On macOS also run once with **Keyboard
+navigation** off in System Settings › Keyboard, which is the default.
+
 | Step | Do | Expect | Evidence | Date | Tester | Result | Notes |
 |---|---|---|---|---|---|---|---|
 | K.1 | Sign in with Tab, typing and Enter only | Focus order follows reading order, and the focus ring is visible on every stop | | | | | |
@@ -190,12 +197,14 @@ box and the quick switcher. Record each one.
 
 ## 4. VoiceOver (#171)
 
-Turn on VoiceOver (Cmd-F5) and use VoiceOver keys only.
+Turn on VoiceOver (Cmd-F5) and use VoiceOver keys only. Run the twelve
+minutes with made-up data in `m2-screen-readers.md` first: it has the exact
+words to expect.
 
 | Step | Do | Expect | Evidence | Date | Tester | Result | Notes |
 |---|---|---|---|---|---|---|---|
 | V.1 | Move through the sidebar | Each row reads its name, kind, unread and mention count. Each avatar reads its presence ("Ana Lopez, away") | | | | | |
-| V.2 | Move through the message list | Each message reads its author, time and text. New messages are announced | | | | | |
+| V.2 | Move through the message list | Each message reads its author, time, text, files, reactions and replies ("Priya Nair, 8:05 AM, …, 3 reactions, 2 replies"). A new message in the open channel is announced once, as "Priya Nair: its words" | | | | | |
 | V.3 | Open and close a dialog | Focus moves into the dialog, its title is read, and focus returns when it closes | | | | | |
 | V.4 | Use the composer | It is announced as a text field with its placeholder, and typing echoes | | | | | |
 | V.5 | Open each icon-only button | Each has a name, and none reads as just "button" | | | | | |

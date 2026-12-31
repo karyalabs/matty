@@ -38,7 +38,13 @@ Future<void> main() async {
   runApp(Core(core: MattyCore()..start(), child: const MattyApp()));
 }
 
-class const MattyApp({super.key}) extends StatefulWidget {
+class const MattyApp({
+  super.key,
+
+  /// Lays the app out from this side, whatever the language. Matty has only
+  /// English so far, so this is how the tests see it mirrored.
+  final TextDirection? direction,
+}) extends StatefulWidget {
   @override
   State<MattyApp> createState() => _MattyAppState();
 }
@@ -216,7 +222,10 @@ class _MattyAppState extends State<MattyApp> with WidgetsBindingObserver {
       theme: mattyTheme(lightColors),
       darkTheme: mattyTheme(darkColors),
       themeMode: appearance,
-      builder: (context, child) => Guarded(child: ClockChoice(child: child!)),
+      builder: (context, child) => Directionality(
+        textDirection: widget.direction ?? Directionality.of(context),
+        child: Guarded(child: ClockChoice(child: child!)),
+      ),
       home: const _Home(),
     ),
   );

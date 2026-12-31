@@ -1282,9 +1282,7 @@ impl PopOutView {
             Content::Channel(view) if view.read(cx).can_type() => {
                 view.update(cx, |view, cx| view.insert_text(text, window, cx));
             }
-            Content::Thread(pane)
-                if matches!(pane.read(cx).content(), Some(RightPaneContent::Thread(_))) =>
-            {
+            Content::Thread(pane) if pane.read(cx).can_reply() => {
                 pane.update(cx, |pane, cx| pane.type_reply(text, window, cx));
             }
             _ => return,
@@ -2141,6 +2139,20 @@ mod tests {
             .unwrap();
         cx.run_until_parked();
         cx.simulate_input("!");
+        assert_eq!(draft(&mut cx), "hi!");
+        // An archived channel has no message box to type in.
+        handle
+            .update(&mut cx, |view, window, cx| {
+                let mut model = preview::channel("general").unwrap();
+                model.archived = true;
+                view.channel_view().unwrap().update(cx, |view, cx| {
+                    view.set_model(Some(model), window, cx);
+                });
+                window.focus(&view.focus, cx);
+            })
+            .unwrap();
+        cx.run_until_parked();
+        cx.simulate_input("lost");
         assert_eq!(draft(&mut cx), "hi!");
     }
 }
