@@ -256,7 +256,7 @@ impl Write {
     /// Whether the user is not told when the server could not be reached: what
     /// they asked for lasts, and goes with the next load.
     pub(crate) fn waits(&self) -> bool {
-        matches!(self, Self::ReadAllThreads { .. })
+        matches!(self, Self::ReadAllThreads { seen, .. } if !seen.is_empty())
     }
 
     /// What this says the user read, up to where. It is kept for the next

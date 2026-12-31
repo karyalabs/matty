@@ -5,10 +5,11 @@ use std::path::{Path, PathBuf};
 use std::time::Duration;
 
 use matty_api::models::{Channel, ChannelMember, Post, Team, UserThread};
+use matty_api::ws::{ThreadReadChanged, WsEvent};
 use matty_model::sidebar::SidebarSection;
 use matty_store::unsent::{self, Read};
 use matty_store::{Store, posts, sidebar};
-use matty_sync::{ChangeSet, Command, Connection};
+use matty_sync::{ChangeSet, Command, CommandError, Connection};
 use serde_json::{Value, json};
 use wiremock::{MockServer, ResponseTemplate};
 
@@ -448,4 +449,76 @@ async fn a_thread_marked_unread_before_the_read_failed_stays_unread() {
         tokio::time::sleep(Duration::from_millis(100)).await;
         assert_eq!(kept(&path, Read::Thread), []);
     }
+}
+
+/// The phone reads the thread further, and this computer hears of it before
+/// it could tell its own read: telling it would take the phone's back.
+#[tokio::test(flavor = "multi_thread")]
+async fn a_kept_read_goes_when_another_device_read_further() {
+    let updated = WsEvent::ThreadUpdated {
+        thread: Box::new(serde_json::from_value(thread(5000, 0)).unwrap()),
+    };
+    let read = |thread_id: &str, team_id: &str, channel_id: &str| {
+        WsEvent::ThreadReadChanged(ThreadReadChanged {
+            thread_id: thread_id.into(),
+            team_id: team_id.into(),
+            channel_id: channel_id.into(),
+            timestamp: 5000,
+            ..ThreadReadChanged::default()
+        })
+    };
+    let older = WsEvent::ThreadUpdated {
+        thread: Box::new(serde_json::from_value(thread(1000, 1)).unwrap()),
+    };
+    for (event, stays) in [
+        (updated, false),
+        (read("root", "", ""), false),
+        (read("", "t1", ""), false),
+        (read("", "", "c1"), false),
+        (read("other", "", ""), true),
+        (read("", "t2", ""), true),
+        (read("", "", "c2"), true),
+        (older, true),
+    ] {
+        let dir = tempfile::tempdir().unwrap();
+        let path = cache(dir.path());
+        let case = format!("{event:?}");
+        let sync = matty_sync::spawn_at(path.clone(), None).unwrap();
+        sync.send(Command::ReadThread {
+            team_id: "t1".into(),
+            root_id: "root".into(),
+        });
+        assert!(until(async || !kept(&path, Read::Thread).is_empty()).await);
+        sync.send(Command::Event(Box::new(event)));
+        // Kept after the event was applied.
+        sync.send(view());
+        assert!(until(async || !kept(&path, Read::Channel).is_empty()).await);
+        assert_eq!(!kept(&path, Read::Thread).is_empty(), stays, "{case}");
+    }
+}
+
+/// Up to where is not known of a thread that is not listed yet, and with
+/// nothing to keep the user hears that "Mark all as read" did not work.
+#[tokio::test(flavor = "multi_thread")]
+async fn a_thread_not_listed_is_not_kept() {
+    let dir = tempfile::tempdir().unwrap();
+    let path = cache(dir.path());
+    let store = Store::open(&path).unwrap();
+    store.conn().execute("DELETE FROM threads", []).unwrap();
+    drop(store);
+    let sync = matty_sync::spawn_at(path.clone(), None).unwrap();
+    let changes = sync.subscribe();
+    sync.send(Command::ReadThread {
+        team_id: "t1".into(),
+        root_id: "root".into(),
+    });
+    sync.send(Command::ReadAllThreads {
+        team_id: "t1".into(),
+    });
+    next(&changes, |change| {
+        let failed = "mark threads read";
+        matches!(change, ChangeSet::Failed(CommandError::Offline { action }) if *action == failed)
+    })
+    .await;
+    assert_eq!(kept(&path, Read::Thread), []);
 }

@@ -47,6 +47,21 @@ fn stats_change(channel_id: String, fetches: &mut Vec<Fetch>) {
     }
 }
 
+/// Forgets the kept reads of the threads `which` picks that the server has as
+/// read further, up to `viewed_at`: told later, they would take that back.
+fn read_elsewhere(
+    conn: &Connection,
+    viewed_at: i64,
+    which: impl Fn(&str) -> Result<bool, StoreError>,
+) -> Result<(), StoreError> {
+    for (id, seen) in unsent::kept(conn, unsent::Read::Thread)? {
+        if viewed_at > seen && which(&id)? {
+            unsent::forget(conn, unsent::Read::Thread, &id)?;
+        }
+    }
+    Ok(())
+}
+
 /// Applies one event. `me` is the signed-in user's id, once known.
 pub(crate) fn apply(
     conn: &Connection,
@@ -399,6 +414,7 @@ pub(crate) fn apply(
             };
             posts::upsert_threads(conn, &team_id, std::slice::from_ref(&*thread))?;
             dirty.thread_lists.insert(team_id);
+            read_elsewhere(conn, thread.last_viewed_at, |id| Ok(id == thread.id))?;
             dirty.threads.insert(thread.id.clone());
         }
         WsEvent::ThreadReadChanged(read) if read.thread_id.is_empty() => {
@@ -411,10 +427,18 @@ pub(crate) fn apply(
             };
             if !read.channel_id.is_empty() {
                 posts::mark_channel_threads_read(conn, &read.channel_id, viewed_at)?;
+                read_elsewhere(conn, viewed_at, |id| {
+                    Ok(posts::post(conn, id)?
+                        .is_some_and(|root| root.channel_id == read.channel_id))
+                })?;
                 let team_id = sidebar::channel_team_id(conn, &read.channel_id)?.unwrap_or_default();
                 dirty.thread_lists.insert(team_id);
             } else if !read.team_id.is_empty() {
                 posts::mark_team_threads_read(conn, &read.team_id, viewed_at)?;
+                read_elsewhere(conn, viewed_at, |id| {
+                    let team_id = posts::thread_team(conn, id)?;
+                    Ok(team_id.is_some_and(|team| team.is_empty() || team == read.team_id))
+                })?;
                 dirty.thread_lists.insert(read.team_id);
             }
         }
@@ -426,6 +450,7 @@ pub(crate) fn apply(
                 read.unread_replies,
                 read.unread_mentions,
             )?;
+            read_elsewhere(conn, read.timestamp, |id| Ok(id == read.thread_id))?;
             if let Some(team_id) = posts::thread_team(conn, &read.thread_id)? {
                 dirty.thread_lists.insert(team_id);
             }

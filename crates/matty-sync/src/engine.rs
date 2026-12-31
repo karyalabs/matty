@@ -1603,7 +1603,9 @@ impl Engine {
                         team_id,
                         thread_id: root_id,
                         at,
-                        seen: Some(seen),
+                        // Of one not listed yet it is not known, and told
+                        // later that would mark all of it unread.
+                        seen: (seen > 0).then_some(seen),
                     });
                 }
                 Command::UnreadThread { team_id, root_id } => {
@@ -4146,19 +4148,20 @@ impl Engine {
                     let key = commands::draft_key(channel_id, root_id);
                     self.writing.get(&key).is_some_and(|done| !done.is_closed())
                 };
-                let mut taken = Vec::new();
+                // From before a change that the server got since.
+                let stale = |draft: &Draft| {
+                    let key = (draft.channel_id.clone(), draft.root_id.clone());
+                    let told = self.drafts_told.get(&key);
+                    told.is_some_and(|told| !told.is_older_than(draft))
+                };
                 // Turned off since the load asked, they stay here.
-                let tell = if drafts_wanted(&tx)? {
-                    unsent_drafts(&tx, me, &team_id, &mut drafts, &mut taken, !all, going)?
+                let (tell, mut taken) = if drafts_wanted(&tx)? {
+                    unsent_drafts(&tx, me, &team_id, &mut drafts, !all, going, stale)?
                 } else {
-                    Vec::new()
+                    (Vec::new(), Vec::new())
                 };
                 if all {
-                    drafts.retain(|draft| {
-                        let key = (draft.channel_id.clone(), draft.root_id.clone());
-                        let told = self.drafts_told.get(&key);
-                        told.is_none_or(|told| told.is_older_than(draft))
-                    });
+                    drafts.retain(|draft| !stale(draft));
                     taken.append(&mut drafts);
                 }
                 // The newer copy wins, so a draft typed here while the load
@@ -7215,17 +7218,17 @@ fn drafts_wanted(conn: &Db) -> Result<bool, StoreError> {
 
 /// The writes that tell the server about drafts changed or cleared here while
 /// it could not be reached. `drafts` is what it has in a team: those older
-/// than the change here leave it, and those newer move to `taken`.
+/// than the change here leave it, and those newer come back beside the writes.
 fn unsent_drafts(
     conn: &Db,
     me: &str,
     team_id: &str,
     drafts: &mut Vec<Draft>,
-    taken: &mut Vec<Draft>,
     left_is_known: bool,
     going: impl Fn(&str, &str) -> bool,
-) -> Result<Vec<Write>, StoreError> {
-    let mut writes = Vec::new();
+    stale: impl Fn(&Draft) -> bool,
+) -> Result<(Vec<Write>, Vec<Draft>), StoreError> {
+    let (mut writes, mut taken) = (Vec::new(), Vec::new());
     for kept in unsent::kept_drafts(conn)? {
         let here = |draft: &mut Draft| {
             draft.channel_id == kept.channel_id && draft.root_id == kept.root_id
@@ -7236,7 +7239,7 @@ fn unsent_drafts(
         }
         let newer = theirs
             .as_ref()
-            .is_some_and(|theirs| kept.is_older_than(theirs));
+            .is_some_and(|theirs| !stale(theirs) && kept.is_older_than(theirs));
         let (channel_id, root_id, at) = (kept.channel_id, kept.root_id, kept.at);
         if newer {
             // Changed on another device since.
@@ -7273,7 +7276,7 @@ fn unsent_drafts(
             }
         }
     }
-    Ok(writes)
+    Ok((writes, taken))
 }
 
 /// Saves `category` back to the server as the user's (`me`).

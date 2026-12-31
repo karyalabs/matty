@@ -450,3 +450,32 @@ async fn a_late_event_does_not_undo_a_change_made_since() {
         assert_eq!(sent(&server, verb, "/drafts").await.len(), 2);
     }
 }
+
+/// The same with a clock behind the server's, and more typed after, whose
+/// save fails: the list from before all that is still an old one.
+#[tokio::test(flavor = "multi_thread")]
+async fn a_list_from_before_does_not_win_over_a_failed_save() {
+    let dir = tempfile::tempdir().unwrap();
+    let path = cache(dir.path());
+    {
+        let store = Store::open(&path).unwrap();
+        posts::draft_saved(store.conn(), "c1", "", 1000, LATER).unwrap();
+    }
+    let server = server(json!([])).await;
+    on(&server, "GET", format!("users/{ME}/teams/t1/drafts"))
+        .instead(ok(on_server("old", LATER)).set_delay(Duration::from_millis(900)))
+        .await;
+    on(&server, "POST", "drafts")
+        .instead(ResponseTemplate::new(503))
+        .await;
+    let (sync, changes) = spawned_over(Store::open(&path).unwrap(), &server);
+    assert!(until(async || times_asked(&server, "teams/t1/drafts").await == 1).await);
+    sync.send(save(""));
+    assert!(until(async || !sent(&server, "DELETE", &delete()).await.is_empty()).await);
+    assert!(until(async || kept(&path) == 0).await);
+    sync.send(save("typed"));
+    assert!(until(async || !saved(&server).await.is_empty()).await);
+    loaded(&changes).await;
+    assert_eq!(stored(&path).as_deref(), Some("typed"));
+    assert_eq!(kept(&path), 1);
+}
