@@ -267,6 +267,7 @@ class _BookmarkScreenState extends State<BookmarkScreen> with ForAccount {
     null => ('', ''),
   };
   BookmarkProblem? _problem;
+  bool _saving = false;
 
   bool get _isFile => widget.file != null || widget.bookmark?.file != null;
 
@@ -298,14 +299,31 @@ class _BookmarkScreenState extends State<BookmarkScreen> with ForAccount {
       }
       return;
     }
+    final before = widget.bookmark;
+    if (before != null &&
+        before.name == _name.text.trim() &&
+        (_isFile || before.link == _link.text.trim()) &&
+        before.emojiName == _emoji.$1) {
+      return Navigator.pop(context);
+    }
+    final core = Core.read(context);
+    // What was wrong the last time.
+    ScaffoldMessenger.of(context).removeCurrentSnackBar();
+    List<Bookmark> rows() => core.about[widget.channelId]?.bookmarks.rows ?? const [];
+    final known = [...rows()];
+    bool saved() => rows().any((row) => !known.contains(row) && (before?.id ?? row.id) == row.id);
+    setState(() => _saving = true);
     rust.saveBookmark(
       account: account,
       channelId: widget.channelId,
-      bookmarkId: widget.bookmark?.id,
+      bookmarkId: before?.id,
       name: _name.text,
       link: _isFile ? '' : _link.text,
       emoji: _emoji.$1,
     );
+    await core.answered(() => !mounted || saved(), const Duration(seconds: 30));
+    if (!mounted) return;
+    if (!saved()) return setState(() => _saving = false);
     Navigator.pop(context);
   }
 
@@ -323,7 +341,9 @@ class _BookmarkScreenState extends State<BookmarkScreen> with ForAccount {
         titleSpacing: 0,
         title: Text(widget.bookmark == null ? 'Add bookmark' : 'Edit bookmark'),
         bottom: const BarLine(),
-        actions: [BarButton(widget.bookmark == null ? 'Add' : 'Save', onPressed: _save)],
+        actions: [
+          BarButton(widget.bookmark == null ? 'Add' : 'Save', onPressed: _saving ? null : _save),
+        ],
       ),
       body: ListView(
         keyboardDismissBehavior: .onDrag,
