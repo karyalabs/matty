@@ -109,8 +109,9 @@ pub(crate) enum Write {
         thread_id: String,
         at: i64,
         /// Up to where it was read by the server's clock, to keep when the
-        /// server is not reached: `at` can be this computer's time.
-        seen: i64,
+        /// server is not reached: `at` can be this computer's time. `None`
+        /// when this marks it unread, which is not kept.
+        seen: Option<i64>,
     },
     /// Marks every followed thread in a team read.
     ReadAllThreads {
@@ -251,7 +252,9 @@ impl Write {
                 channel_id, seen, ..
             } => vec![(Read::Channel, channel_id.clone(), *seen)],
             Self::ReadThread {
-                thread_id, seen, ..
+                thread_id,
+                seen: Some(seen),
+                ..
             } => vec![(Read::Thread, thread_id.clone(), *seen)],
             _ => Vec::new(),
         }
@@ -812,8 +815,12 @@ pub(crate) async fn run(
         Ok(Some(message)) => message,
         Ok(None) => return,
         Err(error) => {
+            // A server that restarts answers 5xx, or what is in front of it
+            // does.
+            let later = unreachable(&error)
+                || matches!(&error, ApiError::Server { status, .. } if *status >= 500);
             let error = told(action, &error);
-            if error.is_none() && !reads.is_empty() {
+            if later && !reads.is_empty() {
                 let _ = results.send(Loaded::ReadUnsent(reads));
             }
             Loaded::WriteFailed {

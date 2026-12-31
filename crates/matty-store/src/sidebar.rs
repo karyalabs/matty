@@ -1129,7 +1129,7 @@ pub fn mark_viewed(
 }
 
 /// Sets the user's read position in a channel to what the server says, after
-/// marking a post unread.
+/// marking a post unread. That takes back a read kept for the server.
 pub fn set_read_state(
     conn: &Connection,
     channel_id: &str,

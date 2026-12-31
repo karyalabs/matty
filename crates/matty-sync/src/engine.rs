@@ -1588,7 +1588,7 @@ impl Engine {
                         team_id,
                         thread_id: root_id,
                         at,
-                        seen,
+                        seen: Some(seen),
                     });
                 }
                 Command::UnreadThread { team_id, root_id } => {
@@ -1599,12 +1599,13 @@ impl Engine {
                         .map(|at| at - 1)
                     {
                         posts::mark_thread_read(&tx, &root_id, at, 1, 0)?;
+                        unsent::forget(&tx, Read::Thread, &root_id)?;
                         dirty.thread_lists.insert(team_id.clone());
                         writes.push(Write::ReadThread {
                             team_id,
                             thread_id: root_id,
                             at,
-                            seen: at,
+                            seen: None,
                         });
                     }
                 }
@@ -1849,12 +1850,13 @@ impl Engine {
                             reply_unread_point(&tx, &post_id)?
                     {
                         posts::mark_thread_read(&tx, &root_id, at, unread, 0)?;
+                        unsent::forget(&tx, Read::Thread, &root_id)?;
                         dirty.thread_lists.insert(team_id.clone());
                         writes.push(Write::ReadThread {
                             team_id,
                             thread_id: root_id,
                             at,
-                            seen: at,
+                            seen: None,
                         });
                         continue;
                     }
@@ -1865,6 +1867,9 @@ impl Engine {
                         }
                         continue;
                     }
+                    if let Some(post) = posts::post(&tx, &post_id)? {
+                        unsent::forget(&tx, Read::Channel, &post.channel_id)?;
+                    }
                     writes.push(Write::Unread {
                         post_id,
                         collapsed_threads,
@@ -1874,6 +1879,7 @@ impl Engine {
                     channel_id,
                     after_ms,
                 } => {
+                    unsent::forget(&tx, Read::Channel, &channel_id)?;
                     let collapsed_threads = cached_crt(&tx)?;
                     writes.push(Write::UnreadChannel {
                         channel_id,
@@ -6899,14 +6905,14 @@ fn unsent_channel_reads(
         let (Some(channel), Some(member)) = (channel, member) else {
             continue;
         };
-        unsent::forget(conn, Read::Channel, &channel_id)?;
         if member.last_viewed_at >= seen.max(1) {
             // Read on another device since, as far or further.
+            unsent::forget(conn, Read::Channel, &channel_id)?;
         } else if channel.last_post_at <= seen {
             sidebar::mark_viewed(conn, &channel_id, me, seen, None)?;
             writes.push(view_write(conn, channel_id, String::new())?);
         } else if !on_screen.contains(&channel_id) {
-            // One on screen is read as it catches up.
+            // One on screen is read as it catches up, or waits.
             writes.push(Write::ReadUpTo {
                 channel_id,
                 seen,
@@ -6944,7 +6950,7 @@ fn unsent_thread_reads(
             team_id: team_id.to_owned(),
             thread_id,
             at: seen,
-            seen,
+            seen: Some(seen),
         });
     }
     Ok(writes)
