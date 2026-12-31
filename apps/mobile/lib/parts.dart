@@ -432,7 +432,7 @@ class _SearchBoxState extends State<SearchBox> {
           ),
           suffixIconConstraints: const BoxConstraints(),
           contentPadding: const .symmetric(vertical: fieldInset),
-          border: const OutlineInputBorder(borderRadius: .all(.circular(10)), borderSide: .none),
+          border: boxBorder,
         ),
       ),
     );

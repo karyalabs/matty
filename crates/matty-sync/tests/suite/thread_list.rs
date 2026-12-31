@@ -104,7 +104,7 @@ async fn a_thread_is_read_up_to_its_newest_reply_whatever_the_clock_says() {
     on(
         &server,
         "PUT",
-        format!("users/{ME}/teams/t1/threads/root1/read/{newest}"),
+        format!("users/{ME}/teams/t1/threads/root1/read/{}", newest + 1),
     )
     .once(read)
     .await;
@@ -117,7 +117,7 @@ async fn a_thread_is_read_up_to_its_newest_reply_whatever_the_clock_says() {
         team_id: "t1".into(),
         root_id: "root1".into(),
     });
-    assert!(until(async || asked(&server, &format!("/root1/read/{newest}")).await).await);
+    assert!(until(async || asked(&server, &format!("/root1/read/{}", newest + 1)).await).await);
 }
 
 /// An unfollow the server refuses puts the thread back in the list.

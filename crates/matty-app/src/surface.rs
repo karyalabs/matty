@@ -43,6 +43,7 @@ use crate::sidebar::ChannelRow;
 use crate::slash::{Change, Line, Local, Place, Request};
 use crate::style::{self, TypeStyleExt as _, ghost_sm, glyph, id, metrics, outline, outline_sm};
 use crate::t;
+use crate::ui::theme::locale::DirectionalStyled as _;
 use crate::ui::{
     attachment::Attachment,
     button::{Button, ButtonSize, ButtonVariant},
@@ -2473,10 +2474,18 @@ pub(crate) trait PostHost:
         self.draft.files_match(key, &self.tray, expected)
     }
 
-    /// Whether the composer holds a draft for `key` right now.
-    fn shows_draft(&self, key: &DraftKey, cx: &App) -> bool {
+    /// Whether the composer holds a draft for `key` right now whose text and
+    /// files `test` is true of.
+    fn holds_draft(
+        &self,
+        key: &DraftKey,
+        test: &dyn Fn(&str, &[Upload]) -> bool,
+        cx: &App,
+    ) -> bool {
+        let text = self.composer.read(cx).value(cx);
         self.draft.key() == Some(key)
-            && (!self.composer.read(cx).value(cx).trim().is_empty() || !self.tray.is_empty())
+            && (!text.trim().is_empty() || !self.tray.is_empty())
+            && test(&text, self.tray.uploads())
     }
 
     /// Takes a draft that changed elsewhere (another device, Drafts).
@@ -3710,6 +3719,7 @@ pub(crate) trait PostHost:
         let count = self.picking.as_ref()?.len();
         let theme = UiTheme::read(cx).clone();
         let bar = h_flex()
+            .mirror_row(theme.direction)
             .id(id!("{}.picking", Self::VIEW))
             .gap_2()
             .px_3()

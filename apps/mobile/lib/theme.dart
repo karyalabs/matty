@@ -43,6 +43,14 @@ const besideButton = 10.0;
 /// Around a pill 32 high, so that 44 of it can be tapped.
 const aroundPill = 6.0;
 
+/// Around a box to write in. Without the last part, Flutter moves the words 4
+/// further in than the box says.
+const boxBorder = OutlineInputBorder(
+  borderRadius: .all(.circular(10)),
+  borderSide: .none,
+  gapPadding: 0,
+);
+
 /// Sizes, weights and spacing; colors come from [colors].
 ///
 /// `scripts/mobile-sizes.py` checks that every screen keeps to these.
@@ -59,7 +67,8 @@ const aroundPill = 6.0;
 /// icon is 16 in small text and as a chevron, 20 in a row or a button, and 24
 /// in a bar. A picture is 24 or 32 in a line of text, 40 in a row, 56 on top of
 /// a screen and 96 when the screen is about it. Corners are 10, and 4 or 8 for
-/// what is small or in such a box.
+/// what is small or in such a box. What is written in a box begins 12 in it, and
+/// 16 in a round one. A ring that turns is 2 wide.
 ThemeData mattyTheme(ColorScheme colors) {
   final base = ThemeData(colorScheme: colors);
   final iOS = base.platform == .iOS;
@@ -168,7 +177,8 @@ ThemeData mattyTheme(ColorScheme colors) {
       horizontalTitleGap: 12,
       minLeadingWidth: 24,
       minTileHeight: 52,
-      minVerticalPadding: 8,
+      // With 8, two lines make 59, and Flutter then forgets the 60 a row asks for.
+      minVerticalPadding: 8.5,
     ),
     inputDecorationTheme: InputDecorationThemeData(
       filled: true,
@@ -177,7 +187,11 @@ ThemeData mattyTheme(ColorScheme colors) {
       // 44 high with one line in it.
       isDense: true,
       contentPadding: const .symmetric(horizontal: 16, vertical: fieldInset),
-      border: const OutlineInputBorder(borderRadius: .all(.circular(22)), borderSide: .none),
+      border: const OutlineInputBorder(
+        borderRadius: .all(.circular(22)),
+        borderSide: .none,
+        gapPadding: 0,
+      ),
     ),
   );
 }

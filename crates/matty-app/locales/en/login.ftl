@@ -99,3 +99,4 @@ session-expired-title = Session expired
 session-expired-body = Sign in to keep getting notifications.
 # After signing in on a Linux desktop without a password store: the session can't be kept.
 login-not-kept = Matty can't stay signed in on this computer, so it asks again at the next launch. To stay signed in, install a password store such as GNOME Keyring or KWallet.
+login-too-many = Too many tries in a row. Wait a moment and try again.

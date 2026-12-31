@@ -15,8 +15,18 @@ Fixed, Removed.
 
 ### Fixed
 
+- Web: typing Chinese, Japanese, Korean or another language with an input method no longer types the first key twice, sends a message early or deletes twice.
+- Web: Arabic, Hebrew, Hindi, Chinese, Japanese and Korean text shows. It was empty boxes before.
+- Hebrew and Arabic messages with code, mentions or hashtags show their words in the right order. Long ones wrap, with or without code; before, most of the text could be missing.
 - A bot's message card shows even when the bot left a text field empty or sent a number there. The whole card was missing before.
 - Forms that integrations open keep to the days and times they ask for on Mattermost 12, which sends these in a new way that Matty did not read. A form that names a time zone shows and sends its time in that zone.
+- Opening a channel with more than 60 unread messages shows all of them. Matty showed the first 60 only and marked the channel read.
+- What you do without a connection now reaches the server once it is back: messages and threads you read, "Mark all as read" in Threads, sidebar categories you fold, and drafts you write or clear.
+- Your first message to someone no longer sits under "Loading older messages" for good.
+- A draft sent from another tab or device no longer stays in the message box.
+- A draft's pictures and files show their picture, name and size after a restart or on another device.
+- Ctrl+K (⌘K on a Mac) while the emoji picker is open goes to the quick switcher, and the picker closes.
+- Web: a picture pasted while editing a message, in a split view or in Threads goes where the caret is.
 
 ## [1.7.0] - 2026-12-30
 

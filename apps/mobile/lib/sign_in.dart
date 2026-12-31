@@ -462,7 +462,10 @@ class _CodeScreenState extends State<CodeScreen> with _Asks {
           child: switch (problem) {
             _ when busy => const SizedBox.square(
               dimension: 20,
-              child: CircularProgressIndicator.adaptive(semanticsLabel: 'Signing in'),
+              child: CircularProgressIndicator.adaptive(
+                strokeWidth: 2,
+                semanticsLabel: 'Signing in',
+              ),
             ),
             final problem? => Problem(problem),
             null => const Note('Signs you in after the sixth digit.'),

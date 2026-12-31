@@ -16,7 +16,7 @@ use serde_json::{Value, json};
 use matty_api::{
     ApiError, Client, Contents, Credentials, Fetched, NewPost, PostPatch, PostsQuery, SearchQuery,
     ThreadQuery, ThreadsQuery, Upload,
-    models::{Channel, ChannelMember, PostChange, Preference},
+    models::{ActionPress, Channel, ChannelMember, PostChange, Preference},
     ws::{ConnectionState, WsClient, WsConnection, WsMessage, WsSignal},
 };
 
@@ -693,7 +693,7 @@ async fn interactive_message_actions_and_dialogs() {
 
     let (connection, mut events) = WsConnection::connect(&client).await.unwrap();
     client
-        .do_post_action(&post.id, "tell", None, "")
+        .do_post_action(&post.id, "tell", &ActionPress::default())
         .await
         .unwrap();
     let ephemeral = next_event(&mut events, "ephemeral_message", |_| true).await;
@@ -708,7 +708,14 @@ async fn interactive_message_actions_and_dialogs() {
     }
 
     client
-        .do_post_action(&post.id, "region", Some("eu"), "")
+        .do_post_action(
+            &post.id,
+            "region",
+            &ActionPress {
+                selected_option: Some("eu".into()),
+                ..Default::default()
+            },
+        )
         .await
         .unwrap();
     let picks = received(&mock, "/action").await;
@@ -720,7 +727,7 @@ async fn interactive_message_actions_and_dialogs() {
     );
 
     client
-        .do_post_action(&post.id, "change", None, "")
+        .do_post_action(&post.id, "change", &ActionPress::default())
         .await
         .unwrap();
     assert_eq!(
@@ -731,7 +738,7 @@ async fn interactive_message_actions_and_dialogs() {
     // A button that opens a dialog: the integration gets a trigger id and
     // opens the dialog with it, which reaches the user as `open_dialog`.
     client
-        .do_post_action(&post.id, "ask", None, "")
+        .do_post_action(&post.id, "ask", &ActionPress::default())
         .await
         .unwrap();
     let request: Value = serde_json::from_str(
@@ -982,7 +989,14 @@ async fn slash_commands_suggest_and_run() {
     let press = &post.attachments()[0].actions[0];
     assert!(!press.cookie.is_empty(), "{press:?}");
     client
-        .do_post_action(&post.id, &press.id, None, &press.cookie)
+        .do_post_action(
+            &post.id,
+            &press.id,
+            &ActionPress {
+                cookie: press.cookie.clone(),
+                ..Default::default()
+            },
+        )
         .await
         .unwrap();
     let pressed = received(&mock, "/action").await;
