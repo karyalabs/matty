@@ -10,7 +10,7 @@ use matty_api::ServerCapabilities;
 use matty_api::models::{Draft, Emoji, Group, Post, PostImage, Preference, Status, User};
 use matty_markdown::ImageDimensions;
 use matty_notify::MentionKeys;
-use matty_sync::{ChangeSet, Command, Connection, Picture};
+use matty_sync::{ChangeSet, Command, CommandError, Connection, Picture};
 
 use crate::api::finding::{self, ChannelNames};
 use crate::api::rows::{
@@ -1323,4 +1323,37 @@ fn post(id: &str, message: &str) -> Post {
         message: message.into(),
         ..Post::default()
     }
+}
+
+/// The server leaves out what notifies the user where it lists people. A
+/// refused change then still goes back to what was set, and the next one works.
+#[test]
+fn what_notifies_the_user_outlasts_a_list_of_people() {
+    let app = App::open();
+    app.settle();
+    let session = session::session();
+    let me = ME.with_borrow(Clone::clone).unwrap();
+    let user = |nickname: &str, keywords: &[&str]| User {
+        id: me.id.clone(),
+        username: me.username.clone(),
+        nickname: nickname.into(),
+        notify_props: keywords
+            .iter()
+            .map(|words| ("mention_keys".to_owned(), (*words).to_owned()))
+            .collect(),
+        ..User::default()
+    };
+    session.take(vec![ChangeSet::Me(user("a", &["deploy"]).into())]);
+    session.take(vec![ChangeSet::Users([user("b", &[])].into())]);
+    session.take(vec![ChangeSet::Failed(CommandError::Server {
+        action: "save notification preferences",
+        target: String::new(),
+        error: "Not now.".into(),
+    })]);
+    let events = session.take(vec![ChangeSet::Users([user("c", &[])].into())]);
+    let notify = events.into_iter().find_map(|event| match event {
+        CoreEvent::Me { me, .. } => Some(me.notify),
+        _ => None,
+    });
+    assert_eq!(notify.unwrap().keywords, ["deploy"]);
 }

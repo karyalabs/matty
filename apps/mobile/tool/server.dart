@@ -214,6 +214,9 @@ class FakeServer._(final HttpServer _http, final bool _log) {
   Map<String, Object?>? status;
   bool refusesProfile = false;
 
+  /// A new email address takes the link sent to it before it counts.
+  bool verifiesEmail = false;
+
   /// The message Ada is to be reminded of, and when, in seconds.
   (String, int)? reminder;
 
@@ -451,6 +454,9 @@ class FakeServer._(final HttpServer _http, final bool _log) {
   /// Who the admins of each channel are.
   final _admins = <String, Set<String>>{};
 
+  /// Ada, Bea and Cyd have a group message.
+  void talkInGroup() => _channels['dm-group'] = ('G', 'ada, bea, cyd');
+
   final _favorites = <String>{};
 
   /// Ada's sections as she changed them: their names, settings and channels by
@@ -544,6 +550,9 @@ class FakeServer._(final HttpServer _http, final bool _log) {
     if (made['file_id'] case final String file) 'file': _info(file),
   };
   int _bookmarksMade = 0;
+
+  /// What stands on top of a channel. That needs the highest license.
+  final banners = <String, String>{};
 
   /// Whether messages can be reported. That needs the highest license.
   void takeReports() => license = 'advanced';
@@ -724,6 +733,10 @@ class FakeServer._(final HttpServer _http, final bool _log) {
 
   /// Files wait for this before they are taken.
   Completer<void>? holdFiles;
+
+  /// What it answers only once the completer is done, such as
+  /// `POST users/logout`.
+  final holds = <String, Completer<void>>{};
 
   /// Whether messages can carry files.
   bool takesFiles = true;
@@ -939,13 +952,20 @@ class FakeServer._(final HttpServer _http, final bool _log) {
               'multiselect': true,
               'optional': true,
             },
-            {'display_name': 'Day', 'name': 'day', 'type': 'date', 'default': '2027-01-11'},
+            {
+              'display_name': 'Day',
+              'name': 'day',
+              'type': 'date',
+              'default': '2027-01-11',
+              'datetime_config': {'min_date': '2027-01-04', 'max_date': '2027-01-15'},
+            },
             {
               'display_name': 'Start',
               'name': 'start',
               'type': 'datetime',
               'optional': true,
               'default': '2027-01-11T09:30:00Z',
+              'datetime_config': {'time_interval': 30, 'location_timezone': 'Asia/Kolkata'},
             },
           ]
         : [
@@ -1021,7 +1041,7 @@ class FakeServer._(final HttpServer _http, final bool _log) {
     final posts = _posts.where((post) => post['channel_id'] == id);
     return {
       'id': id,
-      'team_id': kind == 'D' ? '' : 'team',
+      'team_id': kind == 'D' || kind == 'G' ? '' : 'team',
       'type': kind,
       'name': switch (id) {
         'dm' => 'ada__cyd',
@@ -1039,6 +1059,8 @@ class FakeServer._(final HttpServer _http, final bool _log) {
       'create_at': DateTime(2026, 8, 3).millisecondsSinceEpoch,
       'update_at': _updated[id] ?? 1,
       'delete_at': _archived.containsKey(id) ? 2 : 0,
+      if (banners[id] case final words?)
+        'banner_info': {'enabled': true, 'text': words, 'background_color': '#1c58d9'},
     };
   }
 
@@ -1137,6 +1159,7 @@ class FakeServer._(final HttpServer _http, final bool _log) {
     if (path.endsWith('commands/execute')) await running;
     if (path.endsWith('status/custom') || path.endsWith('/patch')) await changing;
     if (path.endsWith('users/autocomplete')) await looking;
+    await holds['${request.method} $path']?.future;
     final (status, answer) = _route(request, path, body);
     if (_log) stdout.writeln('$status ${request.method} ${request.uri}');
     request.response
@@ -1297,6 +1320,7 @@ class FakeServer._(final HttpServer _http, final bool _log) {
           'EnableSignInWithEmail': '$ownAccounts',
           'EnableSignInWithUsername': '$ownAccounts',
           'EnableLdap': '$ldap',
+          'RequireEmailVerification': '$verifiesEmail',
           'EnableMultifactorAuthentication': '$mfa',
           'EnforceMultifactorAuthentication': '$mfaRequired',
           'EnableUserAccessTokens': '$hasTokens',
@@ -1384,7 +1408,8 @@ class FakeServer._(final HttpServer _http, final bool _log) {
         if (change['notify_props'] case final Map<String, Object?> chosen) {
           settings = chosen.cast();
         } else {
-          _profile.addAll(patched = change);
+          patched = change;
+          _profile.addAll({...change}..removeWhere((name, _) => name == 'email' && verifiesEmail));
         }
         return (200, {..._user('ada'), 'notify_props': ?settings});
       }(),
@@ -1688,6 +1713,13 @@ class FakeServer._(final HttpServer _http, final bool _log) {
       ('GET', ['teams', 'team', 'channels', 'name', final name])
           when _others.containsKey(name) || _channels.containsKey(name) =>
         (200, _channel(name)),
+      ('POST', ['users', 'group_channels']) => (
+        200,
+        {
+          for (final id in (body! as List).cast<String>())
+            id: [for (final user in _in(id)) _user(user)],
+        },
+      ),
       ('POST', ['users', 'ids']) => (
         200,
         [

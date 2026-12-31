@@ -16,6 +16,7 @@ Fixed, Removed.
 ### Fixed
 
 - A bot's message card shows even when the bot left a text field empty or sent a number there. The whole card was missing before.
+- Forms that integrations open keep to the days and times they ask for on Mattermost 12, which sends these in a new way that Matty did not read. A form that names a time zone shows and sends its time in that zone.
 
 ## [1.7.0] - 2026-12-30
 

@@ -941,6 +941,9 @@ pub(crate) struct Engine {
     /// Open channels sent in [`ChangeSet::Channel`], by their `update_at`,
     /// so a posts change does not repeat them.
     sent_channels: BTreeMap<String, SentChannel>,
+    /// The channel of each open thread, by the thread's root. It is sent as an
+    /// open one is: it says who may reply.
+    thread_channels: BTreeMap<String, String>,
     /// Counts that arrived for a channel while neither it nor a thread in
     /// it was open (fetched with a [`Command::Prefetch`], say), sent the
     /// moment one opens: the header would otherwise read 0 members until
@@ -1058,6 +1061,7 @@ impl Engine {
             sent_users: BTreeSet::new(),
             asked_users: BTreeSet::new(),
             sent_channels: BTreeMap::new(),
+            thread_channels: BTreeMap::new(),
             early_stats: BTreeMap::new(),
             peeking: None,
             peeked: None,
@@ -1548,6 +1552,7 @@ impl Engine {
                 Command::CloseThread { root_id } => {
                     self.open_threads.remove(&root_id);
                     self.thread_pages.remove(&root_id);
+                    self.thread_channels.remove(&root_id);
                 }
                 Command::LoadOlderReplies { root_id } => {
                     let floor = self.thread_pages.get_mut(&root_id).and_then(|pages| {
@@ -2766,10 +2771,10 @@ impl Engine {
             if !failed {
                 let roots_only = matches!(cached_crt(self.store.conn()), Ok(true));
                 let shown = POSTS_WINDOW + history.extra;
-                match posts::count_after(self.store.conn(), &channel_id, i64::MIN, roots_only) {
-                    Ok(count) if count > shown => history.extra += HISTORY_PAGE as usize,
-                    Ok(_) if self.demo => history.at_start = true,
-                    Ok(_) => failed = true,
+                match posts::has_more_than(self.store.conn(), &channel_id, shown, roots_only) {
+                    Ok(true) => history.extra += HISTORY_PAGE as usize,
+                    Ok(false) if self.demo => history.at_start = true,
+                    Ok(false) => failed = true,
                     Err(error) => tracing::error!(%error, "could not read a posts snapshot"),
                 }
                 dirty.channels.insert(channel_id.clone());
@@ -5236,6 +5241,7 @@ impl Engine {
             }
         }
         changes.extend(loaded);
+        let mut unknown = Vec::new();
         for root_id in dirty.threads {
             let open = self.open_threads.contains(&root_id);
             let pages = if open {
@@ -5246,7 +5252,20 @@ impl Engine {
             } else {
                 continue;
             };
-            match posts::thread(conn, &root_id) {
+            let older = pages.and_then(|pages| pages.floor.as_ref().filter(|_| !pages.at_start));
+            // Cached replies older than the pages loaded would show above
+            // a gap; they wait until a page reaches them, and are not read.
+            // Without its root the thread is put together from all of it.
+            let read = match older {
+                Some((at, id)) => posts::thread_since(conn, &root_id, *at, id),
+                None => posts::thread(conn, &root_id),
+            }
+            .and_then(|thread| match thread.first() {
+                Some(first) if first.id == root_id => Ok(thread),
+                _ if older.is_none() => Ok(thread),
+                _ => posts::thread(conn, &root_id),
+            });
+            match read {
                 Ok(mut thread) => {
                     if thread.first().is_none_or(|first| first.id != root_id) {
                         let deleted = posts::post(conn, &root_id)
@@ -5270,10 +5289,6 @@ impl Engine {
                             thread.clear();
                         }
                     }
-                    let older =
-                        pages.and_then(|pages| pages.floor.as_ref().filter(|_| !pages.at_start));
-                    // Cached replies older than the pages loaded would show
-                    // above a gap; they wait until a page reaches them.
                     if let Some((at, id)) = older {
                         thread.retain(|post| {
                             post.id == root_id || (post.create_at, &post.id) >= (*at, id)
@@ -5288,6 +5303,20 @@ impl Engine {
                             });
                         }
                         continue;
+                    }
+                    // Ahead of the posts, as an open channel is.
+                    if let Some(root) = thread.first()
+                        && !root.channel_id.is_empty()
+                        && !self.thread_channels.contains_key(&root_id)
+                    {
+                        let me = self.me.as_deref();
+                        let id = &root.channel_id;
+                        changes.extend(channel_change(conn, me, &mut self.sent_channels, id));
+                        // One the sidebar never had, as when a channel opens.
+                        if matches!(sidebar::channel(conn, id), Ok(None)) {
+                            unknown.push(id.clone());
+                        }
+                        self.thread_channels.insert(root_id.clone(), id.clone());
                     }
                     let tells = older.is_some() || thread.is_empty();
                     changes.push(ChangeSet::Thread {
@@ -5357,32 +5386,19 @@ impl Engine {
         }
         let roots_only = mode == UnreadMode::CollapsedThreads;
         for channel_id in dirty.channels {
-            if !self.open_channels.contains(&channel_id) {
+            let open = self.open_channels.contains(&channel_id);
+            if !open && !self.thread_channels.values().any(|id| *id == channel_id) {
                 continue;
             }
-            let member = self.me.as_deref().and_then(|me| {
-                sidebar::channel_member(conn, &channel_id, me)
-                    .inspect_err(|error| tracing::error!(%error, "could not read a membership"))
-                    .ok()
-                    .flatten()
-            });
-            match sidebar::channel(conn, &channel_id) {
-                Ok(Some(channel)) => {
-                    let sent = (
-                        channel.update_at,
-                        channel.delete_at,
-                        member.as_ref().map(|m| m.notify_props.clone()),
-                    );
-                    if self.sent_channels.get(&channel_id) != Some(&sent) {
-                        self.sent_channels.insert(channel_id.clone(), sent);
-                        changes.push(ChangeSet::Channel {
-                            channel: Arc::new(channel),
-                            member: member.map(Arc::new),
-                        });
-                    }
-                }
-                Ok(None) => {}
-                Err(error) => tracing::error!(%error, "could not read a channel"),
+            let me = self.me.as_deref();
+            changes.extend(channel_change(
+                conn,
+                me,
+                &mut self.sent_channels,
+                &channel_id,
+            ));
+            if !open {
+                continue;
             }
             let floor = self.floors.get(&channel_id).copied();
             match snapshot(
@@ -5421,6 +5437,9 @@ impl Engine {
         for change in changes {
             self.subscribers
                 .retain(|subscriber| subscriber.try_send(change.clone()).is_ok());
+        }
+        for channel_id in unknown {
+            self.fetch(Fetch::Channel(channel_id));
         }
         for channel_id in unexplained {
             self.fetch(Fetch::UnreadPosts {
@@ -5951,23 +5970,24 @@ impl CachedSearch {
         if words.is_empty() && from.is_empty() && within.is_empty() && on.is_empty() {
             return Ok(Vec::new());
         }
-        // A word matches the start of a word, so "screenshot" finds
-        // "screenshots" as the server's stemming does; a phrase matches as is.
-        let holds = |text: &str, word: &str| {
-            if word.contains(' ') {
-                return text.contains(word);
-            }
-            let prefix = word.trim_end_matches('*');
-            !prefix.is_empty()
-                && text.match_indices(prefix).any(|(at, _)| {
-                    !text[..at]
-                        .chars()
-                        .next_back()
-                        .is_some_and(|c| c.is_alphanumeric() || c == '_')
-                })
-        };
         let keeps = |list: &[String], id: &str| list.is_empty() || list.iter().any(|one| one == id);
         let leaves_out = |list: &[String], id: &str| list.iter().any(|one| one == id);
+        // The store leaves other channels and authors out before it reads
+        // a post's text. A name the cache does not know (an empty id)
+        // matches nothing; with nothing else named, neither does the search.
+        fn known(list: &[String]) -> Vec<&str> {
+            let ids = list.iter().map(String::as_str);
+            ids.filter(|id| !id.is_empty()).collect()
+        }
+        let (channels, authors) = (known(&within), known(&from));
+        if (channels.is_empty() && !within.is_empty()) || (authors.is_empty() && !from.is_empty()) {
+            return Ok(Vec::new());
+        }
+        let narrow = posts::Narrow {
+            channels: &channels,
+            authors: &authors,
+        };
+        let mut lowered = String::new();
         let matches = |post: &posts::Scanned<'_>| {
             // The server does not search "Ada joined the channel" either.
             if post.kind.starts_with("system_")
@@ -5983,15 +6003,87 @@ impl CachedSearch {
             if words.is_empty() && without.is_empty() {
                 return true;
             }
-            let text = post.message.to_lowercase();
-            words.iter().all(|word| holds(&text, word))
-                && !without.iter().any(|word| holds(&text, word))
+            let text = Lowered::of(post.message, &mut lowered);
+            words.iter().all(|word| text.holds(word))
+                && !without.iter().any(|word| text.holds(word))
         };
         let per_page = SEARCH_PAGE as usize;
         let skip = self.page as usize * per_page;
-        let mut found = posts::find(conn, self.team_id.as_deref(), skip, per_page, matches)?;
+        let team = self.team_id.as_deref();
+        let mut found = posts::find(conn, team, narrow, skip, per_page, matches)?;
         posts::with_followed_threads(conn, &mut found)?;
         Ok(found)
+    }
+}
+
+/// A post's text for a search to look in, any case. Plain ASCII, as most
+/// messages are, is searched as it is, so a scan of the whole cache does
+/// not copy each post; anything else is lowercased into `buffer` first.
+enum Lowered<'a> {
+    Ascii(&'a [u8]),
+    Text(&'a str),
+}
+
+impl<'a> Lowered<'a> {
+    fn of(message: &'a str, buffer: &'a mut String) -> Self {
+        if message.is_ascii() {
+            return Self::Ascii(message.as_bytes());
+        }
+        *buffer = message.to_lowercase();
+        Self::Text(buffer)
+    }
+
+    /// Whether the text holds `word`, which is lowercase. A word matches
+    /// the start of a word, so "screenshot" finds "screenshots" as the
+    /// server's stemming does; a phrase matches as is.
+    fn holds(&self, word: &str) -> bool {
+        let phrase = word.contains(' ');
+        let needle = if phrase {
+            word
+        } else {
+            word.trim_end_matches('*')
+        };
+        if needle.is_empty() {
+            return phrase;
+        }
+        match self {
+            Self::Ascii(text) => {
+                let needle = needle.as_bytes();
+                let Some(last) = text.len().checked_sub(needle.len()) else {
+                    return false;
+                };
+                // Lowercase and uppercase of the first byte, found many
+                // bytes at a time; a byte with no case is looked for twice.
+                let (lower, upper) = (needle[0], needle[0].to_ascii_uppercase());
+                // As `str::match_indices` goes: a match that starts inside
+                // the one before it does not count.
+                let mut from = 0;
+                while from <= last {
+                    let Some(found) = memchr::memchr2(lower, upper, &text[from..=last]) else {
+                        return false;
+                    };
+                    let at = from + found;
+                    if !text[at..at + needle.len()].eq_ignore_ascii_case(needle) {
+                        from = at + 1;
+                        continue;
+                    }
+                    let inside =
+                        at > 0 && (text[at - 1].is_ascii_alphanumeric() || text[at - 1] == b'_');
+                    if phrase || !inside {
+                        return true;
+                    }
+                    from = at + needle.len();
+                }
+                false
+            }
+            Self::Text(text) if phrase => text.contains(needle),
+            Self::Text(text) => text.match_indices(needle).any(|(at, _)| {
+                !text[..at]
+                    .chars()
+                    .next_back()
+                    .is_some_and(|c| c.is_alphanumeric() || c == '_')
+            }),
+        }
     }
 }
 
@@ -6909,6 +7001,37 @@ pub(crate) fn publish_held_deletes(conn: &Db, dirty: &mut Dirty) -> Result<(), S
     Ok(())
 }
 
+/// A channel with the user's membership, unless `sent` has it as it is.
+fn channel_change(
+    conn: &Db,
+    me: Option<&str>,
+    sent: &mut BTreeMap<String, SentChannel>,
+    channel_id: &str,
+) -> Option<ChangeSet> {
+    let member = me.and_then(|me| {
+        sidebar::channel_member(conn, channel_id, me)
+            .inspect_err(|error| tracing::error!(%error, "could not read a membership"))
+            .ok()
+            .flatten()
+    });
+    let channel = sidebar::channel(conn, channel_id)
+        .inspect_err(|error| tracing::error!(%error, "could not read a channel"))
+        .ok()??;
+    let now = (
+        channel.update_at,
+        channel.delete_at,
+        member.as_ref().map(|m| m.notify_props.clone()),
+    );
+    if sent.get(channel_id) == Some(&now) {
+        return None;
+    }
+    sent.insert(channel_id.to_owned(), now);
+    Some(ChangeSet::Channel {
+        channel: Arc::new(channel),
+        member: member.map(Arc::new),
+    })
+}
+
 /// Every stored draft as a [`ChangeSet::Draft`], so a subscriber restores
 /// the composers and marks the sidebar before the server answers.
 fn publish_drafts(conn: &Db, dirty: &mut Dirty) -> Result<(), StoreError> {
@@ -6943,12 +7066,19 @@ fn mentioning(
     skip: usize,
     limit: usize,
 ) -> Result<Vec<Post>, StoreError> {
-    posts::find(conn, Some(team_id), skip, limit, |post| {
-        let message = matty_notify::mention::without_code(post.message);
-        terms
-            .iter()
-            .any(|term| matty_notify::mention::has_word(&message, term))
-    })
+    posts::find(
+        conn,
+        Some(team_id),
+        posts::Narrow::default(),
+        skip,
+        limit,
+        |post| {
+            let message = matty_notify::mention::without_code(post.message);
+            terms
+                .iter()
+                .any(|term| matty_notify::mention::has_word(&message, term))
+        },
+    )
 }
 
 #[cfg(test)]
@@ -8357,5 +8487,36 @@ mod tests {
                 .unwrap()
                 .is_empty()
         );
+    }
+
+    /// What a cached search did before it stopped copying each post: the
+    /// text lowercased whole, then looked through.
+    fn held_by_a_copy(text: &str, word: &str) -> bool {
+        let text = text.to_lowercase();
+        if word.contains(' ') {
+            return text.contains(word);
+        }
+        let prefix = word.trim_end_matches('*');
+        !prefix.is_empty()
+            && text.match_indices(prefix).any(|(at, _)| {
+                !text[..at]
+                    .chars()
+                    .next_back()
+                    .is_some_and(|c| c.is_alphanumeric() || c == '_')
+            })
+    }
+
+    proptest::proptest! {
+        /// Looking through a post as it is finds what looking through its
+        /// lowercase copy found, for plain and for accented text.
+        #[test]
+        fn a_search_finds_the_same_without_copying_the_post(
+            text in "[a-cA-C_ .\\-éÉßΣσ0-1]{0,24}",
+            word in "[a-c_ .\\-éσ0-1]{0,4}\\*{0,2}",
+        ) {
+            let mut buffer = String::new();
+            let found = Lowered::of(&text, &mut buffer).holds(&word);
+            proptest::prop_assert_eq!(found, held_by_a_copy(&text, &word), "{:?} in {:?}", word, text);
+        }
     }
 }
