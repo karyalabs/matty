@@ -37,6 +37,8 @@ look like the chat apps people already know, and need no learning.
   open on the right (`lib/split.dart`). Each side has its own `Navigator`, so a
   screen opens on the side it was opened from and needs nothing special. Only
   what should cover both, such as a picture or signing in, uses the root one.
+  A small tablet held upright has no room for both. The right side then lies
+  over the list, with a way back, so that a turn closes nothing.
 
 ## Run it
 
