@@ -604,9 +604,7 @@ pub(crate) fn quoted_time(quoted: &QuotedPost, cx: &App) -> Option<SharedString>
         return None;
     }
     let time = crate::settings::ClockFormat::current(cx).format(quoted.time);
-    // "Today" is the day key sync sends, not shown as is.
-    let today = quoted.day == "Today"; // i18n-ignore
-    Some(if today {
+    Some(if quoted.day == crate::transcript::today_label() {
         time.into()
     } else {
         t!("embed-sent-at", date = quoted.day.to_string(), time = time)

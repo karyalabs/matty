@@ -8,7 +8,7 @@ use std::sync::Arc;
 use matty_api::models::{Channel, Post, Preference, Status};
 use matty_api::ws::WsEvent;
 use matty_store::sidebar::{self, NewPost};
-use matty_store::{StoreError, outbox, posts};
+use matty_store::{StoreError, outbox, posts, unsent};
 use rusqlite::Connection;
 
 use crate::change::{Arrived, ChangeSet, Reacted};
@@ -45,6 +45,21 @@ fn stats_change(channel_id: String, fetches: &mut Vec<Fetch>) {
     if !fetches.contains(&fetch) {
         fetches.push(fetch);
     }
+}
+
+/// Forgets the kept reads of the threads `which` picks that the server has as
+/// read further, up to `viewed_at`: told later, they would take that back.
+fn read_elsewhere(
+    conn: &Connection,
+    viewed_at: i64,
+    which: impl Fn(&str) -> Result<bool, StoreError>,
+) -> Result<(), StoreError> {
+    for (id, seen) in unsent::kept(conn, unsent::Read::Thread)? {
+        if viewed_at > seen && which(&id)? {
+            unsent::forget(conn, unsent::Read::Thread, &id)?;
+        }
+    }
+    Ok(())
 }
 
 /// Applies one event. `me` is the signed-in user's id, once known.
@@ -399,6 +414,7 @@ pub(crate) fn apply(
             };
             posts::upsert_threads(conn, &team_id, std::slice::from_ref(&*thread))?;
             dirty.thread_lists.insert(team_id);
+            read_elsewhere(conn, thread.last_viewed_at, |id| Ok(id == thread.id))?;
             dirty.threads.insert(thread.id.clone());
         }
         WsEvent::ThreadReadChanged(read) if read.thread_id.is_empty() => {
@@ -411,10 +427,18 @@ pub(crate) fn apply(
             };
             if !read.channel_id.is_empty() {
                 posts::mark_channel_threads_read(conn, &read.channel_id, viewed_at)?;
+                read_elsewhere(conn, viewed_at, |id| {
+                    Ok(posts::post(conn, id)?
+                        .is_some_and(|root| root.channel_id == read.channel_id))
+                })?;
                 let team_id = sidebar::channel_team_id(conn, &read.channel_id)?.unwrap_or_default();
                 dirty.thread_lists.insert(team_id);
             } else if !read.team_id.is_empty() {
                 posts::mark_team_threads_read(conn, &read.team_id, viewed_at)?;
+                read_elsewhere(conn, viewed_at, |id| {
+                    let team_id = posts::thread_team(conn, id)?;
+                    Ok(team_id.is_some_and(|team| team.is_empty() || team == read.team_id))
+                })?;
                 dirty.thread_lists.insert(read.team_id);
             }
         }
@@ -426,6 +450,7 @@ pub(crate) fn apply(
                 read.unread_replies,
                 read.unread_mentions,
             )?;
+            read_elsewhere(conn, read.timestamp, |id| Ok(id == read.thread_id))?;
             if let Some(team_id) = posts::thread_team(conn, &read.thread_id)? {
                 dirty.thread_lists.insert(team_id);
             }
@@ -458,6 +483,13 @@ pub(crate) fn apply(
             }
         }
         WsEvent::DraftCreated(draft) | WsEvent::DraftUpdated(draft) => {
+            if let Some(kept) = unsent::kept_draft(conn, &draft.channel_id, &draft.root_id)? {
+                if !kept.is_older_than(&draft) {
+                    // Changed here since: the server has yet to hear of it.
+                    return Ok(());
+                }
+                unsent::forget_draft(conn, &draft.channel_id, &draft.root_id)?;
+            }
             posts::upsert_draft(conn, &draft)?;
             let stored = posts::draft(conn, &draft.channel_id, &draft.root_id)?;
             dirty.direct.push(ChangeSet::Draft {
@@ -468,6 +500,13 @@ pub(crate) fn apply(
             });
         }
         WsEvent::DraftDeleted(draft) => {
+            if let Some(kept) = unsent::kept_draft(conn, &draft.channel_id, &draft.root_id)? {
+                if !kept.is(&draft) {
+                    // What was typed here since is not lost with it.
+                    return Ok(());
+                }
+                unsent::forget_draft(conn, &draft.channel_id, &draft.root_id)?;
+            }
             posts::delete_draft(conn, &draft.channel_id, &draft.root_id)?;
             dirty.direct.push(ChangeSet::Draft {
                 channel_id: draft.channel_id,

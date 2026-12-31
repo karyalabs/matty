@@ -56,7 +56,9 @@ use crate::style::{
     metrics, muted_icon, one_line, outline, outline_sm, primary_sm, row, scaled,
 };
 use crate::surface::{PostEvent, PostHost, Surface, choices, sends};
+use crate::system_lines::{Happened, Said};
 use crate::t;
+use crate::ui::theme::locale::DirectionalStyled as _;
 use crate::ui::{
     avatar::{Avatar, AvatarSize},
     badge::Badge,
@@ -285,6 +287,7 @@ pub fn edited_hint(
         }
     };
     h_flex()
+        .mirror_row(theme.direction)
         .h(line)
         .child(marker)
         .children(undo.map(|post| undo_edit_button((id, "undo"), post, theme)))
@@ -304,7 +307,7 @@ pub fn undo_edit_button(
     style::tipped(
         tip,
         div()
-            .ml(theme.space(1.5))
+            .margin_start(theme.direction, theme.space(1.5))
             // A press here starts no text selection in the message.
             .on_mouse_down(gpui_kit::MouseButton::Left, |_, _, cx| {
                 cx.stop_propagation()
@@ -1508,6 +1511,10 @@ pub struct Post {
     /// (`props.ai_generated_by`): "AI-generated", or who posted it for the
     /// agent, as in Mattermost 11.
     pub ai_generated: Option<SharedString>,
+    /// On a system message, where the people in `body` are, to set them
+    /// apart, and what happened, for its icon.
+    pub system_people: Vec<std::ops::Range<usize>>,
+    pub happened: Happened,
 }
 
 /// When "Remind me" brings a post back, as the webapp offers it.
@@ -1580,6 +1587,13 @@ impl Post {
     /// A line the server wrote about the channel, not a message.
     pub(crate) fn is_system(&self) -> bool {
         matches!(self.kind, PostKind::System { .. })
+    }
+
+    /// Makes a system message say `said`.
+    pub(crate) fn set_said(&mut self, said: Said) {
+        self.body = said.text.into();
+        self.system_people = said.people;
+        self.happened = said.happened;
     }
 
     /// The thread this post opens: its root's, or its own.
@@ -2094,7 +2108,7 @@ impl ReplySummary {
 
     /// "08:13" for a reply from today, otherwise its day.
     pub fn last_reply_label(&self, clock: ClockFormat) -> SharedString {
-        if self.last_day.as_ref() == TODAY {
+        if self.last_day == crate::transcript::today_label() {
             clock.format(self.last_time).into()
         } else {
             self.last_day.clone()
@@ -5556,6 +5570,7 @@ impl ChannelView {
             .child(
                 div()
                     .flex()
+                    .mirror_row(theme.direction)
                     .flex_wrap()
                     .gap(theme.space(2.))
                     .pt(theme.space(1.))
@@ -7766,6 +7781,7 @@ impl ChannelView {
                 .on_click(sends(ChannelEvent::OpenInfo, cx))
         });
         h_flex()
+            .mirror_row(theme.direction)
             .flex_shrink_0()
             .min_h(scaled(&theme, metrics::HEADER_HEIGHT))
             .px(scaled(&theme, metrics::GUTTER) - theme.space(2.))
@@ -7777,6 +7793,7 @@ impl ChannelView {
             .child(
                 crate::chrome::exclude_from_drag(div())
                     .flex()
+                    .mirror_row(theme.direction)
                     .items_center()
                     // Wrap the actions as a group before they crowd out the title.
                     .flex_basis(scaled(
@@ -7881,6 +7898,7 @@ impl ChannelView {
             .child(
                 crate::chrome::exclude_from_drag(div())
                     .flex()
+                    .mirror_row(theme.direction)
                     .items_center()
                     .flex_none()
                     .gap(theme.space(1.))
@@ -7948,8 +7966,8 @@ impl ChannelView {
         .passive()
         .trigger(
             one_line(header_line(channel_id, &text, &theme, cx))
-                .pl(theme.space(2.))
-                .border_l(style::hairline())
+                .padding_start(theme.direction, theme.space(2.))
+                .rule_start(&theme)
                 .border_color(theme.colors.border)
                 .text(style::UI, muted, &theme),
         )
@@ -8325,6 +8343,7 @@ impl ChannelView {
                     .flex_shrink_0()
                     .w(scaled(&theme, metrics::ROW_SLOT))
                     .flex()
+                    .mirror_row(theme.direction)
                     .justify_center()
                     .child(muted_icon(LucideIcon::Bot, metrics::ICON_SMALL, &theme)),
             )
@@ -8347,9 +8366,7 @@ impl ChannelView {
     ) -> impl IntoElement + use<> {
         let theme = UiTheme::read(cx).clone();
         let time: SharedString = ClockFormat::current(cx).format(post.time).into();
-        let lines = post.body.lines().map(str::trim);
-        let lines: Vec<&str> = lines.filter(|line| !line.is_empty()).collect();
-        let icon = system_icon(&lines);
+        let icon = system_icon(post.happened);
         let person = gpui_kit::HighlightStyle {
             color: Some(theme.colors.foreground.into()),
             font_weight: Some(gpui_kit::FontWeight::MEDIUM),
@@ -8372,6 +8389,7 @@ impl ChannelView {
             .child(
                 div()
                     .flex()
+                    .mirror_row(theme.direction)
                     .items_start()
                     .gap(theme.space(2.))
                     .text_size(theme.text(13.))
@@ -8388,25 +8406,15 @@ impl ChannelView {
                     .child(
                         v_flex()
                             .fill_w()
-                            .children(lines.into_iter().enumerate().map(|(at, line)| {
-                                let spans = if at > 0 && icon == LucideIcon::Pencil {
-                                    vec![(line.to_owned(), false)]
-                                } else {
-                                    system_spans(line)
-                                };
-                                // One text, so that a long line wraps.
-                                let mut text = String::new();
-                                let mut people = Vec::new();
-                                for (span, is_people) in spans {
-                                    let from = text.len();
-                                    text.push_str(&span);
-                                    if is_people {
-                                        people.push((from..text.len(), person));
-                                    }
-                                }
+                            .children(system_lines(post).map(|(line, people)| {
+                                let people = people.into_iter().map(|at| (at, person));
                                 div()
                                     .text_color(theme.colors.muted_foreground)
-                                    .child(gpui_kit::StyledText::new(text).with_highlights(people))
+                                    // One text, so that a long line wraps.
+                                    .child(
+                                        gpui_kit::StyledText::new(line.to_owned())
+                                            .with_highlights(people),
+                                    )
                             })),
                     ),
             )
@@ -8642,6 +8650,7 @@ impl ChannelView {
                     .h(theme.text(style::UI_STRONG.line))
                     .overflow_hidden()
                     .flex()
+                    .mirror_row(theme.direction)
                     .flex_wrap()
                     .child(div().w(px(0.)).h_full())
                     .child(
@@ -9028,6 +9037,7 @@ impl ChannelView {
                     .header(self.burn_tag(cx));
                 div()
                     .flex()
+                    .mirror_row(theme.direction)
                     .gap(theme.space(1.5))
                     .when_some(tag, |row, tag| {
                         row.child(
@@ -9084,6 +9094,7 @@ impl ChannelView {
             let avatar = scaled(&theme, metrics::AVATAR);
             div()
                 .flex()
+                .mirror_row(theme.direction)
                 .gap(theme.space(3.))
                 .px(gutter)
                 .py(theme.space(2.))
@@ -9687,6 +9698,7 @@ impl ChannelView {
     ) -> impl IntoElement + use<> {
         div().child(
             h_flex()
+                .mirror_row(theme.direction)
                 .id("channel.floating-day")
                 // The message under it neither hovers nor opens.
                 .occlude()
@@ -9931,8 +9943,8 @@ fn person_details(person: &crate::profile::UserProfile, cx: &App) -> Option<gpui
             .min_w_0()
             .flex_shrink(style::YIELD_FIRST)
             .overflow_hidden()
-            .pl(theme.space(2.))
-            .border_l(style::hairline())
+            .padding_start(theme.direction, theme.space(2.))
+            .rule_start(&theme)
             .border_color(theme.colors.border)
             .text(style::UI, muted, &theme)
             .children(person.status.as_ref().map(|status| {
@@ -10157,7 +10169,7 @@ pub(crate) fn composer_footer(
     cx: &App,
 ) -> gpui_kit::Div {
     let theme = UiTheme::read(cx);
-    typing_line(names, cx).child(row(theme, 2.).ml_auto().flex_none().children(trailing))
+    typing_line(names, cx).child(row(theme, 2.).at_end(theme).flex_none().children(trailing))
 }
 
 /// The notices about the channel above a composer (scheduled messages,
@@ -10170,6 +10182,7 @@ fn status_header(
 ) -> gpui_kit::Div {
     let theme = UiTheme::read(cx);
     h_flex()
+        .mirror_row(theme.direction)
         .flex_wrap()
         .gap_x(theme.space(4.))
         .min_w_0()
@@ -10463,91 +10476,30 @@ fn people_suggestions<'a>(
         .collect()
 }
 
-/// The day key sync sends for today's posts.
-const TODAY: &str = "Today"; // i18n-ignore: a key, not shown as is
-
-// What system lines say, matched to style and pick an icon for them.
-// `transcript.rs` words most of them (`Verb::words`, `system_text`), so the
-// two change together; the server words the rest.
-const JOINED: &str = " joined the "; // i18n-ignore
-const LEFT: &str = " left the "; // i18n-ignore
-const ADDED: &str = " added to the "; // i18n-ignore
-const REMOVED: &str = " removed from the "; // i18n-ignore
-const ARCHIVED: &str = " archived the channel"; // i18n-ignore
-const UNARCHIVED: &str = " unarchived the channel"; // i18n-ignore
-const CHANGED: &str = " the channel "; // i18n-ignore
-const BY: &str = " by "; // i18n-ignore
-
-/// The words that end the people at the start of a system line and begin
-/// what happened to them.
-const SYSTEM_VERBS: [&str; 11] = [
-    " joined the ",            // i18n-ignore: matched in system lines
-    " left the ",              // i18n-ignore: matched in system lines
-    " were added to the ",     // i18n-ignore: matched in system lines
-    " added to the ",          // i18n-ignore: matched in system lines
-    " was removed from the ",  // i18n-ignore: matched in system lines
-    " were removed from the ", // i18n-ignore: matched in system lines
-    " updated the channel ",   // i18n-ignore: matched in system lines
-    " removed the channel ",   // i18n-ignore: matched in system lines
-    " archived the channel",   // i18n-ignore: matched in system lines
-    " unarchived the channel", // i18n-ignore: matched in system lines
-    " was added to the ",      // i18n-ignore: matched in system lines
-];
-
-/// A system line in spans, `true` for the people: the names before the
-/// verb, and whoever did an add ("… by Ada."). A line without a known verb
-/// is one plain span.
-fn system_spans(line: &str) -> Vec<(String, bool)> {
-    let verbs = SYSTEM_VERBS
-        .iter()
-        .filter_map(|verb| Some((line.find(verb)?, verb)));
-    let Some((at, verb)) = verbs.min_by_key(|(at, _)| *at) else {
-        return vec![(line.to_owned(), false)];
-    };
-    let mut spans = vec![(line[..at].to_owned(), true)];
-    let rest = &line[at..];
-    let by = verb.ends_with(ADDED).then(|| rest.rfind(BY)).flatten();
-    match by {
-        Some(by) => {
-            let actor = rest[by + 4..].trim_end_matches('.');
-            spans.push((rest[..by + 4].to_owned(), false));
-            spans.push((actor.to_owned(), true));
-            if rest.ends_with('.') {
-                spans.push((".".to_owned(), false));
-            }
-        }
-        None => spans.push((rest.to_owned(), false)),
-    }
-    spans
+/// The lines of a system message, each with where the people in it are.
+fn system_lines(post: &Post) -> impl Iterator<Item = (&str, Vec<std::ops::Range<usize>>)> {
+    let body = post.body.as_ref();
+    let lines = body.lines().map(str::trim).filter(|line| !line.is_empty());
+    lines.map(move |line| {
+        let from = line.as_ptr() as usize - body.as_ptr() as usize;
+        let to = from + line.len();
+        let people = post.system_people.iter();
+        let people = people.filter(|at| from <= at.start && at.end <= to && !at.is_empty());
+        let people = people.map(|at| at.start - from..at.end - from).collect();
+        (line, people)
+    })
 }
 
-/// The icon beside a system row: someone arrived, someone left, the
-/// channel changed, or a mix.
-fn system_icon(lines: &[&str]) -> LucideIcon {
-    let kinds = [
-        (JOINED, LucideIcon::UserPlus),
-        (ADDED, LucideIcon::UserPlus),
-        (LEFT, LucideIcon::UserMinus),
-        (REMOVED, LucideIcon::UserMinus),
-        (UNARCHIVED, LucideIcon::ArchiveRestore),
-        (ARCHIVED, LucideIcon::Archive),
-        (CHANGED, LucideIcon::Pencil),
-    ];
-    // The first verb is what happened; a new header after it is any text.
-    let kind = |line: &&str| {
-        let found = kinds
-            .iter()
-            .filter_map(|(verb, icon)| Some((line.find(verb)?, *icon)));
-        let first = found.min_by_key(|(at, _)| *at);
-        first.map_or(LucideIcon::Info, |(_, icon)| icon)
-    };
-    let mut kinds = lines.iter().map(kind);
-    match kinds.next() {
-        None => LucideIcon::Info,
-        // The lines after are the rest of the new text.
-        Some(LucideIcon::Pencil) => LucideIcon::Pencil,
-        Some(first) if kinds.all(|other| other == first) => first,
-        Some(_) => LucideIcon::Users,
+/// The icon beside a system row.
+fn system_icon(happened: Happened) -> LucideIcon {
+    match happened {
+        Happened::Came => LucideIcon::UserPlus,
+        Happened::Went => LucideIcon::UserMinus,
+        Happened::CameAndWent => LucideIcon::Users,
+        Happened::Changed => LucideIcon::Pencil,
+        Happened::Archived => LucideIcon::Archive,
+        Happened::Unarchived => LucideIcon::ArchiveRestore,
+        Happened::Other => LucideIcon::Info,
     }
 }
 
@@ -13055,76 +13007,32 @@ mod tests {
     }
 
     #[test]
-    fn system_lines_set_the_people_apart() {
+    fn a_system_message_keeps_its_people_on_every_line() {
+        use matty_model::system::{Changed, Line, Person, Verb};
+        let mut row = system("s1", true, false);
+        row.set_said(crate::system_lines::say(&[
+            Line::Changed {
+                what: Changed::Header,
+                by: Person::Named("Priya".to_owned()),
+                old: String::new(),
+                new: "tasks\n\n  Sam left the team".to_owned(),
+            },
+            Line::Activity {
+                verb: Verb::LeaveTeam,
+                names: vec![Person::Named("Ola".to_owned())],
+                by: None,
+            },
+        ]));
+        let lines: Vec<_> = system_lines(&row)
+            .map(|(line, people)| (line, people.into_iter().map(|at| &line[at]).collect()))
+            .collect::<Vec<(_, Vec<_>)>>();
         assert_eq!(
-            system_spans("Sam, Lena and 3 others joined the channel."),
+            lines,
             [
-                ("Sam, Lena and 3 others".to_owned(), true),
-                (" joined the channel.".to_owned(), false),
+                ("Priya updated the channel header to: tasks", vec!["Priya"]),
+                ("Sam left the team", vec![]),
+                ("Ola left the team.", vec!["Ola"]),
             ]
-        );
-        assert_eq!(
-            system_spans("You were added to the team by Ada Lovelace."),
-            [
-                ("You".to_owned(), true),
-                (" were added to the team by ".to_owned(), false),
-                ("Ada Lovelace".to_owned(), true),
-                (".".to_owned(), false),
-            ]
-        );
-        assert_eq!(
-            system_spans("Priya updated the channel header to: hi"),
-            [
-                ("Priya".to_owned(), true),
-                (" updated the channel header to: hi".to_owned(), false),
-            ]
-        );
-        // What the header says may read like another system line.
-        assert_eq!(
-            system_spans("Priya updated the channel header to: tasks added to the board by Sam"),
-            [
-                ("Priya".to_owned(), true),
-                (
-                    " updated the channel header to: tasks added to the board by Sam".to_owned(),
-                    false
-                ),
-            ]
-        );
-        assert_eq!(
-            system_spans("Reminder from the server"),
-            [("Reminder from the server".to_owned(), false)]
-        );
-    }
-
-    #[test]
-    fn system_rows_pick_an_icon_for_the_change() {
-        assert_eq!(
-            system_icon(&["Sam joined the channel."]),
-            LucideIcon::UserPlus
-        );
-        assert_eq!(
-            system_icon(&["retentionbot was removed from the team."]),
-            LucideIcon::UserMinus
-        );
-        assert_eq!(
-            system_icon(&["Sam joined the team.", "Ola left the team."]),
-            LucideIcon::Users
-        );
-        assert_eq!(
-            system_icon(&["Priya archived the channel"]),
-            LucideIcon::Archive
-        );
-        assert_eq!(
-            system_icon(&["Priya unarchived the channel"]),
-            LucideIcon::ArchiveRestore
-        );
-        // The change is what the first line says, whatever the new text is.
-        assert_eq!(
-            system_icon(&[
-                "Priya updated the channel header to: Sam left the team",
-                "Ola joined the team"
-            ]),
-            LucideIcon::Pencil
         );
     }
 

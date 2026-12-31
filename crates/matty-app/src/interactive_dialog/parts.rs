@@ -8,6 +8,7 @@ use matty_api::models::Dialog;
 use super::*;
 use crate::style::{TypeStyleExt as _, UI, metrics, muted_icon, scaled};
 use crate::ui::collapsible::{collapsible, collapsible_trigger};
+use crate::ui::theme::locale::DirectionalStyled as _;
 
 /// Something the form shows.
 pub(super) enum Part {
@@ -154,8 +155,9 @@ impl InteractiveDialogView {
                 .w_full()
                 .min_h(scaled(&theme, 36.))
                 .flex()
+                .mirror_row(theme.direction)
                 .items_center()
-                .justify_start()
+                .justify_reading_start(&theme)
                 .gap(theme.space(2.))
                 .child(crate::ui::theme::disclosure_icon(
                     muted_icon(LucideIcon::ChevronDown, metrics::ICON_SMALL, &theme),

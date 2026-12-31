@@ -6026,7 +6026,7 @@ impl RightPaneView {
                     Button::new(id!("right-pane.search.suggestion.{index}"))
                         .variant(lit(self.suggestion_at == Some(index), ButtonVariant::Ghost))
                         .w_full()
-                        .justify_start()
+                        .justify_reading_start(&theme)
                         .aria_label(t!(
                             "pane-search-suggestion",
                             query = suggestion.insert.to_string()
@@ -6189,7 +6189,7 @@ impl RightPaneView {
             Button::new(id!("{id}"))
                 .variant(ButtonVariant::Ghost)
                 .fill_w()
-                .justify_start()
+                .justify_reading_start(&theme)
                 .aria_label(t!("pane-recent-again", query = query.to_string()))
                 .child(label)
                 .on_click(sends(RightPaneEvent::Search(query.to_string().into()), cx)),

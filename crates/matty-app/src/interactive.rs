@@ -502,9 +502,9 @@ pub fn actions(
                     }
                 };
                 let placeholder = if action.pending {
-                    SharedString::from("Sending…")
+                    crate::t!("integration-sending")
                 } else if action.name.is_empty() {
-                    SharedString::from("Choose an option")
+                    crate::t!("integration-choose")
                 } else {
                     action.name.clone()
                 };
@@ -515,7 +515,7 @@ pub fn actions(
                         .child(
                             select
                                 .aria_label(if action.name.is_empty() {
-                                    SharedString::from("Choose an option")
+                                    crate::t!("integration-choose")
                                 } else {
                                     action.name.clone()
                                 })

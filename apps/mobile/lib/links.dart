@@ -386,7 +386,7 @@ class const _Box({
   Widget build(BuildContext context) => Padding(
     padding: const .only(top: 8, bottom: 4),
     child: ConstrainedBox(
-      constraints: const BoxConstraints(maxWidth: 420),
+      constraints: const BoxConstraints(maxWidth: 480),
       child: Semantics(
         container: true,
         link: isLink,

@@ -1,5 +1,6 @@
 import 'dart:async';
 
+import 'package:flutter/foundation.dart' show setEquals;
 import 'package:lucide_icons_flutter/lucide_icons.dart';
 import 'package:material_ui/material_ui.dart';
 
@@ -247,6 +248,8 @@ class _GroupEditScreenState extends State<GroupEditScreen> {
   /// The user wrote a mention, so the name no longer suggests one.
   late bool _handleWritten = widget.group != null;
   bool _tried = false;
+  bool _saving = false;
+  bool _sent = false;
   String _filter = '';
 
   @override
@@ -265,18 +268,44 @@ class _GroupEditScreenState extends State<GroupEditScreen> {
   rust.GroupProblems get _problems =>
       rust.groupProblems(groupId: widget.group?.id, name: _name.text, handle: _handle.text);
 
-  void _save() {
+  /// Whether the server has it all.
+  bool _isSaved(MattyCore core) {
+    final handle = _handle.text.trim();
+    final id = widget.group?.id;
+    // A new one may be named like one that was archived.
+    final group = core.groups?.where((group) => id == null ? !group.archived : group.id == id);
+    if (!(group?.any((it) => it.handle == handle && it.name == _name.text.trim()) ?? false)) {
+      return false;
+    }
+    final people = {...?core.members[id]?.map((person) => person.id)};
+    return id == null || setEquals(people, _chosen);
+  }
+
+  Future<void> _save() async {
+    // It arrived after the form gave up on it.
+    if (_sent && _isSaved(Core.read(context))) return Navigator.pop(context);
     final rust.GroupProblems(:name, :handle) = _problems;
     if (name != null || handle != null || _chosen.isEmpty) {
       setState(() => _tried = true);
       return;
     }
-    rust.saveGroup(
-      groupId: widget.group?.id,
-      name: _name.text,
-      handle: _handle.text,
-      userIds: _chosen.toList(),
-    );
+    final core = Core.read(context);
+    // What was wrong the last time.
+    ScaffoldMessenger.of(context).removeCurrentSnackBar();
+    if (!_isSaved(core)) {
+      setState(() => _saving = _sent = true);
+      unawaited(
+        rust.saveGroup(
+          groupId: widget.group?.id,
+          name: _name.text,
+          handle: _handle.text,
+          userIds: _chosen.toList(),
+        ),
+      );
+      await core.answered(() => !mounted || _isSaved(core), const Duration(seconds: 30));
+      if (!mounted) return;
+      if (!_isSaved(core)) return setState(() => _saving = false);
+    }
     Navigator.pop(context);
   }
 
@@ -309,7 +338,9 @@ class _GroupEditScreenState extends State<GroupEditScreen> {
         titleSpacing: 0,
         title: Text(widget.group == null ? 'Create group' : 'Edit group'),
         bottom: const BarLine(),
-        actions: [BarButton(widget.group == null ? 'Create' : 'Save', onPressed: _save)],
+        actions: [
+          BarButton(widget.group == null ? 'Create' : 'Save', onPressed: _saving ? null : _save),
+        ],
       ),
       body: CustomScrollView(
         keyboardDismissBehavior: .onDrag,

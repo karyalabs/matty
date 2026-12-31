@@ -382,11 +382,15 @@ impl MainWindow {
             .read(cx)
             .model()
             .row(channel)
-            .map_or_else(|| "the channel".into(), |row| row.name.clone());
+            .map(|row| row.name.to_string());
+        let person = user.display_name.to_string();
+        let added = match name {
+            Some(channel) => crate::t!("person-added", person = person, channel = channel),
+            None => crate::t!("person-added-unnamed", person = person),
+        };
         self.show_notice(
             "add-to-channel",
-            crate::ui::toast::Notice::new(format!("Added {} to #{name}", user.display_name))
-                .timeout(std::time::Duration::from_secs(4)),
+            crate::ui::toast::Notice::new(added).timeout(std::time::Duration::from_secs(4)),
             cx,
         );
     }

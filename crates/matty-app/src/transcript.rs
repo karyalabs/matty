@@ -12,7 +12,7 @@ use matty_api::models::{Post as ApiPost, User};
 use matty_model::acknowledgements::not_acknowledged;
 use matty_model::authors::{self, AUTO_REPLY, AiGenerated, webhook_name};
 pub(crate) use matty_model::messages::within_group;
-use matty_model::system::{Activity, People, activity_text, system_text};
+use matty_model::system::{Activity, People, activity_lines, system_line};
 use matty_notify::MentionKeys;
 
 use crate::attachments::PostFile;
@@ -21,6 +21,7 @@ use crate::channel::{
 };
 use crate::settings::NameFormat;
 use crate::sidebar::ChannelRow;
+use crate::t;
 
 /// Who is looking, and where.
 pub struct Viewer<'a> {
@@ -61,7 +62,7 @@ impl Viewer<'_> {
     fn name_of(&self, id: &str, users: &HashMap<String, User>) -> String {
         users
             .get(id)
-            .map_or_else(|| "Someone".into(), |user| self.name(user))
+            .map_or_else(|| t!("author-unknown").to_string(), |user| self.name(user))
     }
 }
 
@@ -126,13 +127,13 @@ pub fn channel_model(
             match last {
                 Some(last) => {
                     activity.push(entry);
-                    last.body = activity_text(&activity).into();
+                    last.set_said(crate::system_lines::say(&activity_lines(&activity)));
                 }
                 None => {
                     activity = vec![entry];
                     rows.push(system_post(
                         post,
-                        activity_text(&activity),
+                        &activity_lines(&activity),
                         true,
                         false,
                         stamp,
@@ -153,12 +154,12 @@ pub fn channel_model(
             // A system row breaks the run of one author's posts.
             run = MessageRun::default();
             thread = None;
-            if let Some(text) = system_text(post, &people) {
+            if let Some(line) = system_line(post, &people) {
                 let change = matches!(
                     post.kind.as_str(),
                     "system_header_change" | "system_purpose_change" | "system_displayname_change"
                 ) && post.user_id != viewer.user_id;
-                rows.push(system_post(post, text, false, change, stamp));
+                rows.push(system_post(post, &[line], false, change, stamp));
             }
             continue;
         }
@@ -336,7 +337,7 @@ fn display_post(
     // web app. An integration's come from its bot.
     let from_system = ephemeral && (known.is_none() || post.user_id == viewer.user_id);
     let author = match (known, webhook_name(post)) {
-        _ if from_system => "System".into(),
+        _ if from_system => t!("author-system").to_string(),
         (_, Some(name)) => name.to_owned(),
         (_, None) => viewer.name_of(&post.user_id, users),
     };
@@ -356,24 +357,25 @@ fn display_post(
     } else {
         PostKind::Unsupported(post.kind.clone().into())
     };
-    let body = match kind {
-        PostKind::System { .. } => system_text(
+    let said = matches!(kind, PostKind::System { .. }).then(|| {
+        let line = system_line(
             post,
             &People {
                 me: viewer.user_id,
                 users,
                 name: &|user| viewer.name(user),
             },
-        )
-        .unwrap_or_else(|| post.message.clone())
-        .into(),
+        );
+        crate::system_lines::say(line.as_slice())
+    });
+    let body = match kind {
         _ if ephemeral => match add_to_channel_offer(post) {
             Some(offer) => format!("{}\n\n{offer}", post.message).into(),
             None => post.message.clone().into(),
         },
         _ => post.message.clone().into(),
     };
-    Post {
+    let mut shown = Post {
         ai_generated: ai_generated(post),
         burn,
         remote: !post.remote_id.is_empty(),
@@ -458,7 +460,11 @@ fn display_post(
             shown
         }),
         ..Default::default()
+    };
+    if let Some(said) = said {
+        shown.set_said(said);
     }
+    shown
 }
 
 /// Post types drawn as ordinary messages: a normal post, a webhook's
@@ -485,20 +491,21 @@ fn is_system(kind: &str) -> bool {
 /// viewer's own (so Up never edits it).
 fn system_post(
     post: &ApiPost,
-    text: String,
+    lines: &[matty_model::system::Line],
     activity: bool,
     change: bool,
     (time, day, date): (u16, SharedString, SharedString),
 ) -> Post {
-    Post {
+    let mut row = Post {
         id: post.id.clone().into(),
         kind: PostKind::System { activity, change },
         time,
         day,
         date,
-        body: text.into(),
         ..Default::default()
-    }
+    };
+    row.set_said(crate::system_lines::say(lines));
+    row
 }
 
 /// A post shown on its own, as in search results: never a continuation.
@@ -595,23 +602,28 @@ pub(crate) fn when(
     today: jiff::civil::Date,
 ) -> (u16, SharedString, SharedString) {
     let Ok(at) = Timestamp::from_millisecond(millis) else {
-        return (0, "Today".into(), SharedString::default());
+        return (0, today_label(), SharedString::default());
     };
     let local = at.to_zoned(zone.clone());
     let minutes =
         u16::try_from(i32::from(local.hour()) * 60 + i32::from(local.minute())).unwrap_or(0);
     let date = local.date();
     let day = if date == today {
-        "Today".to_string()
+        today_label()
     } else if today.yesterday().ok() == Some(date) {
-        "Yesterday".to_string()
+        t!("day-yesterday")
     } else if date.year() == today.year() {
-        crate::clock::long_date(date, true, false)
+        crate::clock::long_date(date, true, false).into()
     } else {
-        crate::clock::long_date(date, false, true)
+        crate::clock::long_date(date, false, true).into()
     };
     let full = crate::clock::long_date(date, true, true);
-    (minutes, day.into(), full.into())
+    (minutes, day, full.into())
+}
+
+/// What a post sent today has as its day.
+pub(crate) fn today_label() -> SharedString {
+    t!("day-today")
 }
 
 /// Reaction chips in the order each emoji was first used.

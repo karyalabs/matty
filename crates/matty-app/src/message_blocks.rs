@@ -25,6 +25,7 @@ use crate::ui::attachment::Attachment;
 use crate::ui::collapsible::{ShowMore, collapsible, collapsible_trigger};
 use crate::ui::embed::MessageEmbed;
 use crate::ui::separator::Separator;
+use crate::ui::theme::locale::{Direction, DirectionalStyled as _};
 use crate::ui::theme::{UiTheme, primitives::text};
 
 /// A message's blocks, with what comes later: the pictures sync fetches, and
@@ -206,6 +207,7 @@ impl Drawing<'_> {
                 let picture = self.picture(url, about, *most, *person, at, cx)?;
                 div()
                     .flex()
+                    .mirror_row(theme.direction)
                     .min_w_0()
                     .when(!around.snug, |row| row.w_full())
                     .map(|row| match side {
@@ -279,6 +281,7 @@ impl Drawing<'_> {
         let least = (WIDEST.saturating_sub(gap * (count - 1)) / count).min(NARROWEST);
         div()
             .flex()
+            .mirror_row(theme.direction)
             .flex_wrap()
             .items_center()
             .gap(self::gap(gap, cx))
@@ -303,7 +306,7 @@ impl Drawing<'_> {
         div()
             .flex()
             .flex_col()
-            .items_start()
+            .map(|column| at_start(column, UiTheme::read(cx)))
             .gap(self::gap(column.gap, cx))
             .children(self.all(&column.parts, at, around, cx))
     }
@@ -359,10 +362,10 @@ impl Drawing<'_> {
                     }
                 })
                 .min_w_0()
-                .pr(theme.space(3.))
+                .padding_end(theme.direction, theme.space(3.))
                 .flex()
                 .flex_col()
-                .items_start()
+                .map(|cell| at_start(cell, theme))
                 .gap(theme.space(0.5))
                 .when(!fact.label.is_empty(), |cell| {
                     cell.child(
@@ -377,7 +380,11 @@ impl Drawing<'_> {
         let mut index = 0;
         while let Some(fact) = facts.get(index) {
             let next = facts.get(index + 1).filter(|next| fact.short && next.short);
-            let mut line = div().flex().items_start().w_full();
+            let mut line = div()
+                .flex()
+                .mirror_row(theme.direction)
+                .items_start()
+                .w_full();
             line = line.child(cell(fact, index, next.is_some()));
             if let Some(next) = next {
                 line = line.child(cell(next, index + 1, true));
@@ -478,7 +485,8 @@ impl Drawing<'_> {
             // Lines are for parts below each other.
             let shown = group.parts.iter().enumerate();
             let shown = shown.filter(|(_, part)| **part != Block::Line);
-            parts = parts.flex_wrap().items_center().children(
+            let row = parts.mirror_row(theme.direction).flex_wrap();
+            parts = row.items_center().children(
                 shown.filter_map(|(index, part)| self.one(part, &place(at, index), inside, cx)),
             );
         } else {
@@ -521,6 +529,14 @@ impl Drawing<'_> {
             })
             .child(drawn)
             .into_any_element()
+    }
+}
+
+/// Puts what is below each other at the edge reading starts from.
+fn at_start(column: Div, theme: &UiTheme) -> Div {
+    match theme.direction {
+        Direction::Ltr => column.items_start(),
+        Direction::Rtl => column.items_end(),
     }
 }
 
@@ -591,10 +607,10 @@ impl RenderOnce for Fold {
         } else {
             self.name
         };
-        let chevron = if open {
-            LucideIcon::ChevronDown
-        } else {
-            LucideIcon::ChevronRight
+        let chevron = match theme.direction {
+            _ if open => LucideIcon::ChevronDown,
+            Direction::Ltr => LucideIcon::ChevronRight,
+            Direction::Rtl => LucideIcon::ChevronLeft,
         };
         let trigger = collapsible_trigger((self.id.clone(), "trigger"), open, cx)
             .aria_label(name)
@@ -724,6 +740,27 @@ mod tests {
         let bounds = cx.update(|window, _| window.find_by_label(label).bounds());
         cx.simulate_click(bounds.center(), Default::default());
         draw(cx);
+    }
+
+    /// From right to left, what is next to each other starts at the right.
+    #[gpui_kit::test]
+    fn right_to_left_starts_at_the_right(cx: &mut TestAppContext) {
+        let button = |name: &str| json!({"type": "button", "text": name, "action_id": "a"});
+        let column = |name: &str| json!({"type": "column", "items": [button(name)]});
+        let parts = json!([
+            {"type": "container", "flow": "horizontal", "content": [button("One"), button("Two")]},
+            {"type": "column_set", "columns": [column("Three"), column("Four")]}
+        ]);
+        let (_, cx) = probe(parts, 480., cx);
+        cx.update(|window, cx| {
+            crate::test_support::set_locale("ar-XB", cx);
+            window.refresh();
+        });
+        draw(cx);
+        let mut at = |label: &str| cx.update(|window, _| window.find_by_label(label).bounds());
+        assert!(at("Two").right() <= at("One").left());
+        assert!(at("Four").right() <= at("Three").left());
+        assert_eq!(at("Three").right(), at("One").right());
     }
 
     /// Two buttons with one id differ by what they send, wherever they are.

@@ -2,6 +2,8 @@
 //! what is wrong with them, and how the integration reads them. The forms
 //! themselves are the apps'.
 
+use std::fmt;
+
 use jiff::{Span, civil::Date, tz::TimeZone};
 use matty_api::models::{Dialog, DialogElement};
 use serde_json::Value;
@@ -45,6 +47,40 @@ pub fn default_choices(default: &str) -> Vec<String> {
         .filter(|value| !value.is_empty())
         .map(str::to_owned)
         .collect()
+}
+
+/// What is wrong with a field.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum Problem {
+    /// It is empty and may not be.
+    Required,
+    /// The fewest characters it takes.
+    TooShort(i64),
+    /// The most characters it takes.
+    TooLong(i64),
+    /// An email address without an `@`.
+    NotEmail,
+    /// Not a number.
+    NotNumber,
+    /// No `http://` or `https://` at its start.
+    NotLink,
+    /// Not one of the options it offers.
+    NotOption,
+}
+
+/// In English, in the web app's words.
+impl fmt::Display for Problem {
+    fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
+        match self {
+            Self::Required => f.write_str("This field is required."),
+            Self::TooShort(least) => write!(f, "Must be at least {least} characters."),
+            Self::TooLong(most) => write!(f, "Must be at most {most} characters."),
+            Self::NotEmail => f.write_str("Must be a valid email address."),
+            Self::NotNumber => f.write_str("Must be a number."),
+            Self::NotLink => f.write_str("Must be a link starting with http:// or https://."),
+            Self::NotOption => f.write_str("Choose one of the options."),
+        }
+    }
 }
 
 /// Every element of a form that holds a value, also those in its sections.
@@ -141,9 +177,9 @@ pub fn matrix_value(element: &DialogElement, checked: &[Vec<String>]) -> FieldVa
     )
 }
 
-/// What is wrong with `value` for `element`, in the web app's words, or
+/// What is wrong with `value` for `element`, or
 /// `None` when it can go.
-pub fn problem(element: &DialogElement, value: &FieldValue) -> Option<String> {
+pub fn problem(element: &DialogElement, value: &FieldValue) -> Option<Problem> {
     let empty = match value {
         FieldValue::Text(text) => text.trim().is_empty(),
         FieldValue::Bool(checked) => !checked,
@@ -151,36 +187,30 @@ pub fn problem(element: &DialogElement, value: &FieldValue) -> Option<String> {
         FieldValue::Choices(choices) => choices.is_empty(),
     };
     if empty {
-        return (!element.optional).then(|| "This field is required.".to_owned());
+        return (!element.optional).then_some(Problem::Required);
     }
     match value {
         FieldValue::Text(text) => {
             let length = i64::try_from(text.chars().count()).unwrap_or(i64::MAX);
             if element.min_length > 0 && length < element.min_length {
-                return Some(format!(
-                    "Must be at least {} characters.",
-                    element.min_length
-                ));
+                return Some(Problem::TooShort(element.min_length));
             }
             if element.max_length > 0 && length > element.max_length {
-                return Some(format!(
-                    "Must be at most {} characters.",
-                    element.max_length
-                ));
+                return Some(Problem::TooLong(element.max_length));
             }
             let text = text.trim();
             match element.subtype.as_str() {
-                "email" if !text.contains('@') => Some("Must be a valid email address.".into()),
-                "number" if text.parse::<f64>().is_err() => Some("Must be a number.".into()),
+                "email" if !text.contains('@') => Some(Problem::NotEmail),
+                "number" if text.parse::<f64>().is_err() => Some(Problem::NotNumber),
                 "url" if !(text.starts_with("http://") || text.starts_with("https://")) => {
-                    Some("Must be a link starting with http:// or https://.".into())
+                    Some(Problem::NotLink)
                 }
                 _ => None,
             }
         }
         FieldValue::Choice(Some(choice)) if element.kind == "radio" => {
             (!element.options.iter().any(|option| option.value == *choice))
-                .then(|| "Choose one of the options.".to_owned())
+                .then_some(Problem::NotOption)
         }
         _ => None,
     }
@@ -316,7 +346,9 @@ mod tests {
             max_length: 5,
             ..element("text")
         };
-        let check = |value: &str| problem(&text, &FieldValue::Text(value.into()));
+        let check = |value: &str| {
+            problem(&text, &FieldValue::Text(value.into())).map(|problem| problem.to_string())
+        };
         assert_eq!(check("  ").as_deref(), Some("This field is required."));
         assert_eq!(
             check("ab").as_deref(),
