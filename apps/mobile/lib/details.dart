@@ -53,6 +53,8 @@ class _DetailsScreenState extends State<DetailsScreen> with Waits {
           children: [
             for (final rust.Detail(:label, :value, :link) in rows)
               ListTile(
+                // Off the scale: one of its two lines is small, and this makes it 60.
+                minVerticalPadding: 10,
                 title: Text(label, style: text.bodySmall!.copyWith(color: colors.onSurfaceVariant)),
                 subtitle: Text(
                   value.isEmpty ? 'Not set' : value,

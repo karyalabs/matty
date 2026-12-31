@@ -230,7 +230,7 @@ class const MainButton(
     child: busy
         ? SizedBox.square(
             dimension: 20,
-            child: CircularProgressIndicator.adaptive(semanticsLabel: label),
+            child: CircularProgressIndicator.adaptive(strokeWidth: 2, semanticsLabel: label),
           )
         : Text(label),
   );
