@@ -133,6 +133,11 @@ pub enum ChangeSet {
         /// Queued sends, oldest first.
         sends: Arc<[Outgoing]>,
     },
+    /// The user sent this post from another device or tab. A composer here
+    /// that holds the same, as a synced draft does, is done with it: the
+    /// server's word that a draft was deleted comes before or after, and for
+    /// any other message sent there too.
+    SentElsewhere(Arc<Post>),
     /// The user wrote in a channel, from this app or any other (#1815).
     Wrote {
         /// The channel.

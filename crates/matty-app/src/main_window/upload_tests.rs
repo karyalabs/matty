@@ -163,3 +163,61 @@ fn a_file_in_a_reply_open_twice_finishes_in_both(cx: &mut TestAppContext) {
         assert_eq!(sent, [1, 0], "from the pane in front only");
     });
 }
+
+/// A message sent from another tab leaves the composers that still hold it
+/// as a draft, whichever of the post and the draft's end comes first. What is
+/// being written, or another message sent there, stays (#1913).
+#[gpui_kit::test]
+fn a_draft_sent_in_another_tab_leaves_the_composer(cx: &mut TestAppContext) {
+    use matty_api::models::{Draft, Post};
+    use std::sync::Arc;
+    let (view, _engine, cx) = in_thread(cx);
+    let draft = |message: Option<&str>| ChangeSet::Draft {
+        channel_id: "general".into(),
+        root_id: String::new(),
+        draft: message.map(|message| {
+            Arc::new(Draft {
+                channel_id: "general".into(),
+                message: message.into(),
+                ..Default::default()
+            })
+        }),
+        saved_here: false,
+    };
+    let sent = |message: &str| {
+        ChangeSet::SentElsewhere(Arc::new(Post {
+            channel_id: "general".into(),
+            message: message.into(),
+            ..Default::default()
+        }))
+    };
+    view.update_in(cx, |this, window, cx| {
+        this.open_channel("general".into(), window, cx);
+        let text = |this: &super::MainWindow, cx: &gpui_kit::App| {
+            this.channel.read(cx).composer.read(cx).value(cx)
+        };
+        let key = DraftKey::channel("general");
+        for changes in [
+            [draft(None), sent("Lunch at noon?")],
+            [sent("Lunch at noon?"), draft(None)],
+        ] {
+            this.apply(&draft(Some("Lunch at noon?")), window, cx);
+            assert_eq!(text(this, cx), "Lunch at noon?");
+            for change in changes {
+                this.apply(&change, window, cx);
+            }
+            assert_eq!(text(this, cx), "");
+            assert!(DraftBook::get(cx, &key).is_none());
+        }
+        this.apply(&draft(Some("Lunch")), window, cx);
+        this.apply(&draft(None), window, cx);
+        this.apply(&sent("On my way"), window, cx);
+        assert_eq!(text(this, cx), "Lunch");
+        // Written on since it was saved.
+        this.channel.update(cx, |view, cx| {
+            view.composer.set_text("Lunch at one", window, cx);
+        });
+        this.apply(&sent("Lunch"), window, cx);
+        assert_eq!(text(this, cx), "Lunch at one");
+    });
+}

@@ -150,6 +150,25 @@ impl MainWindow {
         self.draft_stored(key, draft, window, cx);
     }
 
+    /// The user sent `post` from another device or tab: a draft here that is
+    /// the same message was that one, also in a composer that shows it. What
+    /// was written here since stays.
+    pub(super) fn draft_sent(
+        &mut self,
+        post: &matty_api::models::Post,
+        window: &mut Window,
+        cx: &mut Context<Self>,
+    ) {
+        let key = DraftKey::thread(post.channel_id.clone(), post.root_id.clone());
+        let (Some(live), Some(kept)) = (self.live.as_ref(), DraftBook::get(cx, &key)) else {
+            return;
+        };
+        let file_ids = live.file_ids(&kept.upload_ids());
+        if file_ids.len() == kept.uploads.len() && post.says(&kept.text, &file_ids) {
+            self.draft_stored(key, None, window, cx);
+        }
+    }
+
     /// Whether a composer on screen holds `key`'s draft with something in it.
     fn composer_shows(&self, key: &DraftKey, cx: &App) -> bool {
         if key.is_thread() {
