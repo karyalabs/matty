@@ -253,6 +253,7 @@ pub(crate) fn apply(
                 dirty.all_teams = true;
             }
             touch_channel(conn, &channel.id, dirty)?;
+            dirty.channels.insert(channel.id);
         }
         WsEvent::ChannelDeleted {
             channel_id,
@@ -260,6 +261,7 @@ pub(crate) fn apply(
         } => {
             touch_channel(conn, &channel_id, dirty)?;
             sidebar::set_channel_deleted(conn, &channel_id, delete_at.max(1))?;
+            dirty.channels.insert(channel_id);
             // Its threads leave the lists.
             dirty.thread_lists.insert(String::new());
         }
@@ -267,6 +269,7 @@ pub(crate) fn apply(
             if me_is(&member.user_id) {
                 sidebar::upsert_channel_members(conn, std::slice::from_ref(&*member))?;
                 touch_channel(conn, &member.channel_id, dirty)?;
+                dirty.channels.insert(member.channel_id);
             }
         }
         WsEvent::UserAdded {

@@ -1,12 +1,13 @@
 //! Mattermost 11's `date` and `datetime` dialog fields: a calendar, or a
-//! calendar and a time, kept between the element's `min_date` and
-//! `max_date`. Submitted as the web app does: `2026-12-02` for a date, and
-//! the picked local time in UTC as `2026-12-02T14:30:00Z` for a datetime.
+//! calendar and a time, kept between the days the element allows.
+//! Submitted as the web app does: `2026-12-02` for a date, and
+//! the picked time in UTC as `2026-12-02T14:30:00Z` for a datetime. It is
+//! picked in the user's time zone, or in the one the element names.
 
 use gpui_kit::{App, AppContext as _, Context, Entity};
 use jiff::{Timestamp, Zoned, civil::Date, tz::TimeZone};
 use matty_api::models::DialogElement;
-use matty_model::dialogs::resolve;
+use matty_model::dialogs::{self, resolve};
 
 use super::InteractiveDialogView;
 use crate::settings::ClockFormat;
@@ -48,6 +49,7 @@ pub fn datetime_state(
     clock: ClockFormat,
     cx: &mut Context<InteractiveDialogView>,
 ) -> Entity<DateTimeState> {
+    let now = now.with_time_zone(zone(element, now.time_zone()));
     let today = now.date();
     let (min, max) = limits(element, today);
     let picked = element
@@ -57,7 +59,7 @@ pub fn datetime_state(
         .ok()
         .map(|at| at.to_zoned(now.time_zone().clone()))
         .map(|at| (Some(at.date()), at.hour() as u8, at.minute() as u8))
-        .or_else(|| resolve(&element.default, today).map(|date| (Some(date), 9, 0)));
+        .or_else(|| resolve(&element.default, today).map(|date| (Some(date), 12, 0)));
     let state = cx.new(DateTimeState::new);
     state.update(cx, |state, cx| {
         state.calendar().clone().update(cx, |calendar, cx| {
@@ -92,12 +94,18 @@ pub fn date_text(state: &Entity<CalendarState>, cx: &App) -> String {
     state.read(cx).selected().map(iso).unwrap_or_default()
 }
 
-/// The picked local time in UTC as `2026-12-02T14:30:00Z`, or empty.
-pub fn datetime_text(state: &Entity<DateTimeState>, zone: &TimeZone, cx: &App) -> String {
+/// The picked time in UTC as `2026-12-02T14:30:00Z`, or empty.
+pub fn datetime_text(
+    element: &DialogElement,
+    state: &Entity<DateTimeState>,
+    user: &TimeZone,
+    cx: &App,
+) -> String {
     let state = state.read(cx);
+    let zone = zone(element, user);
     state
         .date(cx)
-        .and_then(|date| utc_text(date, state.time(), zone))
+        .and_then(|date| utc_text(date, state.time(), &zone))
         .unwrap_or_default()
 }
 
@@ -108,10 +116,16 @@ fn utc_text(date: CalendarDate, time: CalendarTime, zone: &TimeZone) -> Option<S
     Some(at.timestamp().strftime("%Y-%m-%dT%H:%M:%SZ").to_string())
 }
 
+/// The time zone the element's time is in.
+fn zone(element: &DialogElement, user: &TimeZone) -> TimeZone {
+    dialogs::time_zone(element).map_or_else(|| user.clone(), |(_, zone)| zone)
+}
+
 fn limits(element: &DialogElement, today: Date) -> (Option<CalendarDate>, Option<CalendarDate>) {
+    let (first, last) = dialogs::limits(element);
     (
-        resolve(&element.min_date, today).map(calendar_date),
-        resolve(&element.max_date, today).map(calendar_date),
+        resolve(first, today).map(calendar_date),
+        resolve(last, today).map(calendar_date),
     )
 }
 
@@ -135,6 +149,31 @@ fn time(hour: u8, minute: u8) -> CalendarTime {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    /// Mattermost 12 only sends them in `datetime_config`.
+    #[test]
+    fn days_and_the_zone_come_from_the_config() {
+        let element = DialogElement {
+            kind: "datetime".into(),
+            datetime_config: matty_api::models::DatetimeConfig {
+                min_date: "today".into(),
+                max_date: "+2w".into(),
+                location_timezone: "Asia/Kolkata".into(),
+                ..Default::default()
+            },
+            ..Default::default()
+        };
+        let today = "2026-12-02".parse().unwrap();
+        assert_eq!(
+            limits(&element, today),
+            (
+                CalendarDate::new(2026, 12, 2),
+                CalendarDate::new(2026, 12, 16)
+            )
+        );
+        let zone = zone(&element, &TimeZone::UTC);
+        assert_eq!(zone.iana_name(), Some("Asia/Kolkata"));
+    }
 
     #[test]
     fn a_datetime_goes_in_utc() {

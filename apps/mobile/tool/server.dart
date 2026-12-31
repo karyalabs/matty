@@ -545,6 +545,9 @@ class FakeServer._(final HttpServer _http, final bool _log) {
   };
   int _bookmarksMade = 0;
 
+  /// What stands on top of a channel. That needs the highest license.
+  final banners = <String, String>{};
+
   /// Whether messages can be reported. That needs the highest license.
   void takeReports() => license = 'advanced';
 
@@ -939,13 +942,20 @@ class FakeServer._(final HttpServer _http, final bool _log) {
               'multiselect': true,
               'optional': true,
             },
-            {'display_name': 'Day', 'name': 'day', 'type': 'date', 'default': '2027-01-11'},
+            {
+              'display_name': 'Day',
+              'name': 'day',
+              'type': 'date',
+              'default': '2027-01-11',
+              'datetime_config': {'min_date': '2027-01-04', 'max_date': '2027-01-15'},
+            },
             {
               'display_name': 'Start',
               'name': 'start',
               'type': 'datetime',
               'optional': true,
               'default': '2027-01-11T09:30:00Z',
+              'datetime_config': {'time_interval': 30, 'location_timezone': 'Asia/Kolkata'},
             },
           ]
         : [
@@ -1039,6 +1049,8 @@ class FakeServer._(final HttpServer _http, final bool _log) {
       'create_at': DateTime(2026, 8, 3).millisecondsSinceEpoch,
       'update_at': _updated[id] ?? 1,
       'delete_at': _archived.containsKey(id) ? 2 : 0,
+      if (banners[id] case final words?)
+        'banner_info': {'enabled': true, 'text': words, 'background_color': '#1c58d9'},
     };
   }
 

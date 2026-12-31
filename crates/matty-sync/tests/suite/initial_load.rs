@@ -2,7 +2,7 @@
 
 use crate::common::{
     all, connect, fixture, get, next, ok, on, recorded, refused, request, spawned, spawned_over,
-    times_asked,
+    times_asked, wait_for,
 };
 use crate::events::cache;
 use std::path::Path;
@@ -256,6 +256,41 @@ async fn an_open_channel_gets_its_posts_after_the_account_loads() {
         _ => false,
     })
     .await;
+}
+
+/// A cached draft shows before the account is known, when a request is still
+/// refused: what its files are can be asked once the account has loaded, and
+/// a server that is busy says so rather than that they are gone.
+#[tokio::test(flavor = "multi_thread")]
+async fn a_cached_drafts_files_are_told_once_the_account_loaded() {
+    let server = server_with(Duration::ZERO, None).await;
+    down("files/f1/info", 1).mount(&server).await;
+    on(&server, "GET", "files/f1/info")
+        .answer(json!({"id": "f1", "name": "sunset.png", "size": 2048}))
+        .await;
+    let dir = tempfile::tempdir().unwrap();
+    let store = open(dir.path());
+    let draft = matty_api::models::Draft {
+        channel_id: "a".into(),
+        file_ids: vec!["f1".into()],
+        ..Default::default()
+    };
+    posts::upsert_draft(store.conn(), &draft).unwrap();
+    drop(store);
+
+    let ask = || matty_sync::Request::FileInfos {
+        file_ids: vec!["f1".into()],
+    };
+    let (sync, changes) = spawned_over(open(dir.path()), &server);
+    until(&changes, loaded).await;
+    sync.send(ask());
+    until(&changes, |change| {
+        matches!(change, ChangeSet::Failed(error) if error.action() == Some("load draft files"))
+    })
+    .await;
+    sync.send(ask());
+    let files = wait_for!(changes, ChangeSet::FileInfos(files) => files);
+    assert_eq!(files[0].name, "sunset.png");
 }
 
 // #1551: deleting a draft locally with sync off leaves its old copy on the server.
