@@ -874,17 +874,23 @@ async fn a_category_sorts_as_its_sort_menu_picks() {
 #[tokio::test(flavor = "multi_thread")]
 async fn a_category_is_closed_and_opened_on_the_server_too() {
     let server = server().await;
+    // It gives back what was saved last.
+    let saved = std::sync::Arc::new(std::sync::Mutex::new(json!([
+        {"id": "dms", "team_id": "t1", "type": "direct_messages", "display_name": "DMs",
+         "sorting": "recent", "channel_ids": ["d1", "d2"]}
+    ])));
+    let kept = saved.clone();
     on(&server, "GET", "users/me/teams/t1/channels/categories")
-        .instead(json!({
-            "categories": [
-                {"id": "dms", "team_id": "t1", "type": "direct_messages", "display_name": "DMs",
-                 "sorting": "recent", "channel_ids": ["d1", "d2"]}
-            ],
-            "order": ["dms"]
-        }))
+        .instead(move |_: &wiremock::Request| {
+            let categories = kept.lock().unwrap().clone();
+            common::ok(json!({"categories": categories, "order": ["dms"]}))
+        })
         .await;
     on(&server, "PUT", "users/me/teams/t1/channels/categories")
-        .answer(json!([]))
+        .instead(move |request: &wiremock::Request| {
+            *saved.lock().unwrap() = serde_json::from_slice(&request.body).unwrap();
+            common::ok(json!([]))
+        })
         .await;
     let (sync, _changes) = connected(&server).await;
 

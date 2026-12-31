@@ -9,6 +9,7 @@ import 'package:material_ui/material_ui.dart';
 import 'accounts.dart';
 import 'emoji.dart' show usualEmoji;
 import 'guard.dart';
+import 'notifications.dart';
 import 'pictures.dart';
 import 'src/rust/api/account.dart' as rust;
 import 'src/rust/api/actions.dart' as rust;
@@ -65,6 +66,7 @@ typedef Place = ({String channel, String root});
 class MattyCore extends ChangeNotifier {
   MattyCore({Pictures? pictures}) : _images = pictures ?? Pictures() {
     places.addListener(_lookAt);
+    guard.addListener(_lookAt);
   }
 
   Stage stage = .starting;
@@ -361,6 +363,10 @@ class MattyCore extends ChangeNotifier {
   /// How many screens show each channel or thread, by its id.
   final screens = <String, int>{};
 
+  /// The channels whose details a list opened. A conversation over them must
+  /// not end what they show when it closes.
+  final watched = <String>[];
+
   /// The same in the order they were opened. The last one is on top.
   final places = ValueNotifier(const <Place>[]);
 
@@ -372,9 +378,12 @@ class MattyCore extends ChangeNotifier {
     _lookAt();
   }
 
+  /// The conversation the user can read now. None under the lock.
+  Place? get inView => _visible && guard.shut == null ? places.value.lastOrNull : null;
+
   /// Tells Rust which conversation the user looks at.
   void _lookAt() {
-    final place = _visible ? places.value.lastOrNull : null;
+    final place = inView;
     rust.lookAt(channelId: place?.channel ?? '', rootId: place?.root ?? '');
   }
 
@@ -440,11 +449,21 @@ class MattyCore extends ChangeNotifier {
     }
   }
 
-  /// Opens what was open last.
+  /// The notification that was tapped to start the app, if one was.
+  final startedBy = Completer<Map<String, Object>?>();
+
+  /// Opens the account whose notification was tapped, or what was open last.
   Future<void> start() async {
     // At the same time: each answer comes over the thread that draws.
     await (accounts.load(), _loadChoices()).wait;
     unawaited(endSessions());
+    // Or the one open last would ask for a face first, and this one after it.
+    final notification = await Notifications.tapped();
+    startedBy.complete(notification);
+    final tapped = notification?['account'];
+    if (accounts.all.any((account) => account.key == tapped && !account.expired)) {
+      accounts.open = tapped! as String;
+    }
     if (accounts.open == Accounts.demo && await openDemo(latest: false) == null) return;
     await _openNext();
   }

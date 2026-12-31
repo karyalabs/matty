@@ -125,6 +125,32 @@ void main() {
     await stop(tester);
   });
 
+  testWidgets('a new email address waits for its link', (tester) async {
+    await begin(tester);
+    server.verifiesEmail = true;
+    await enter(tester);
+    await tester.tap(find.text('You'));
+    await tester.pumpAndSettle();
+    await tester.tap(find.text('Edit profile'));
+    await tester.pumpAndSettle();
+    final email = find.widgetWithText(TextField, core.me!.profile.email);
+    await tester.ensureVisible(email);
+    await tester.enterText(email, 'ada@example.org');
+    await tester.pumpAndSettle();
+    final password = find.byWidgetPredicate((it) => it is TextField && it.obscureText);
+    await tester.ensureVisible(password);
+    await tester.enterText(password, 'right');
+    await tester.tap(find.text('Save'));
+    await waitFor(
+      tester,
+      () => find.textContaining('Open the link sent to ada@example.org').evaluate().isNotEmpty,
+    );
+    expect(server.patched, {'email': 'ada@example.org', 'password': 'right'});
+    await tester.pumpAndSettle();
+    expect(find.text('Job title'), findsNothing);
+    await stop(tester);
+  });
+
   testWidgets('the password is changed and other devices are signed out', (tester) async {
     await begin(tester);
     await enter(tester, 'Town Square');
