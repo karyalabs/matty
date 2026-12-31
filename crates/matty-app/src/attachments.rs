@@ -607,6 +607,10 @@ impl UploadTray {
     }
 
     /// The server's `MaxFileSize`.
+    pub fn max_file_size(&self) -> u64 {
+        self.max_file_size
+    }
+
     pub fn set_max_file_size(&mut self, bytes: u64) {
         self.max_file_size = bytes;
         #[cfg(target_family = "wasm")]

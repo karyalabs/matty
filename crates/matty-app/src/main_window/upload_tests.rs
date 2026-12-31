@@ -60,7 +60,7 @@ fn a_file_pasted_in_the_browser_joins_the_reply_in_threads(cx: &mut TestAppConte
     });
     cx.run_until_parked();
     view.update_in(cx, |this, window, cx| {
-        this.take_page_files(file("/tmp/notes.txt"), window, cx);
+        this.take_pasted_files(file("/tmp/notes.txt"), window, cx);
         assert_eq!(detail.read(cx).tray.uploads().len(), 1);
         assert!(this.channel.read(cx).tray.uploads().is_empty());
     });

@@ -970,9 +970,13 @@ impl MainWindow {
         {
             let incoming = crate::web_files::incoming();
             cx.spawn_in(window, async move |this, cx| {
-                while let Ok(files) = incoming.recv().await {
+                while let Ok(crate::web_files::Incoming { files, pasted }) = incoming.recv().await {
                     let added = this.update_in(cx, |this, window, cx| {
-                        this.take_page_files(files, window, cx);
+                        if pasted {
+                            this.take_pasted_files(files, window, cx);
+                        } else {
+                            this.take_dropped_files(files, window, cx);
+                        }
                     });
                     if added.is_err() {
                         break;

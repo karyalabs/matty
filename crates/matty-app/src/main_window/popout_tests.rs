@@ -1330,14 +1330,14 @@ fn a_saved_file_opens_from_a_pop_out(cx: &mut TestAppContext) {
     assert_eq!(cx.cx.opened_path(), Some(path));
 }
 
-/// Files dropped or pasted in the browser reach the page, not a field, so
+/// Files pasted in the browser reach the page, not a field, so
 /// the window puts them where the caret is.
 #[gpui_kit::test]
 fn a_file_pasted_in_the_browser_goes_where_the_caret_is(cx: &mut TestAppContext) {
     fn paste(main: &Entity<MainWindow>, cx: &mut VisualTestContext) {
         let source = crate::attachments::UploadSource::Path("/nowhere/plan.pdf".into());
         main.update_in(cx, |this, window, cx| {
-            this.take_page_files(vec![source], window, cx)
+            this.take_pasted_files(vec![source], window, cx)
         });
     }
     let (main, cx) = in_town(cx);
@@ -1383,4 +1383,72 @@ fn a_file_pasted_in_the_browser_goes_where_the_caret_is(cx: &mut TestAppContext)
     });
     paste(&main, cx);
     assert_eq!((files(&first, cx), files(&second, cx)), ((1, 0), (1, 1)));
+
+    // Dropped files don't follow the caret: they go to the channel.
+    main.update_in(cx, |this, window, cx| {
+        this.focus_pane_composer(super::split::Pane::Second, window, cx);
+        let source = crate::attachments::UploadSource::Path("/nowhere/plan.pdf".into());
+        this.take_dropped_files(vec![source], window, cx);
+    });
+    assert_eq!((files(&first, cx), files(&second, cx)), ((2, 0), (1, 1)));
+}
+
+/// A message that never went out can't take files while it is edited: they
+/// go to the message box, not nowhere. One too large for the server is
+/// refused by its limit, with a word about it.
+#[gpui_kit::test]
+fn a_file_an_edit_cannot_take_is_not_lost(cx: &mut TestAppContext) {
+    let (main, cx) = in_town(cx);
+    let view = main.read_with(cx, |this, _| this.channel.clone());
+    let notices = std::rc::Rc::new(std::cell::RefCell::new(Vec::new()));
+    let _heard = cx.update(|_, cx| {
+        let notices = notices.clone();
+        cx.subscribe(&view, move |_, event: &crate::channel::ChannelEvent, _| {
+            if let crate::channel::ChannelEvent::Post(crate::surface::PostEvent::Notice(text)) =
+                event
+            {
+                notices.borrow_mut().push(text.clone());
+            }
+        })
+    });
+    let edit = |status, cx: &mut VisualTestContext| {
+        view.update_in(cx, |view, window, cx| {
+            view.editing = None;
+            let mut model = view.model().unwrap().clone();
+            model.posts.retain(|post| post.id != "mine");
+            model.posts.push(crate::channel::Post {
+                id: "mine".into(),
+                mine: true,
+                time: 600,
+                day: "Today".into(),
+                body: "The plan".into(),
+                status,
+                ..Default::default()
+            });
+            view.set_model(Some(model), window, cx);
+            view.start_edit("mine".into(), window, cx);
+            let editor = view.editing.as_ref().unwrap().composer.clone();
+            editor.update(cx, |editor, cx| editor.focus(window, cx));
+        })
+    };
+    let paste = |size: usize, cx: &mut VisualTestContext| {
+        let file = crate::attachments::PickedFile::new("plan.pdf", vec![1; size]);
+        let source = crate::attachments::UploadSource::Picked(std::sync::Arc::new(file));
+        main.update_in(cx, |this, window, cx| {
+            this.take_pasted_files(vec![source], window, cx)
+        });
+        view.read_with(cx, |view, _| {
+            let edit = view.editing.as_ref().unwrap();
+            (view.tray.uploads().len(), edit.added.uploads().len())
+        })
+    };
+    view.update(cx, |view, _| view.tray.set_max_file_size(100));
+
+    edit(crate::channel::PostStatus::Failed, cx);
+    assert_eq!(paste(10, cx), (1, 0));
+    edit(crate::channel::PostStatus::Sent, cx);
+    assert_eq!(paste(10, cx), (1, 1));
+    assert!(notices.borrow().is_empty());
+    assert_eq!(paste(200, cx), (1, 1));
+    assert!(notices.borrow()[0].contains("plan.pdf"));
 }
