@@ -3003,6 +3003,7 @@ impl State {
                     rows: sessions.iter().map(device).collect(),
                 }),
                 ChangeSet::PasswordChanged => events.push(CoreEvent::PasswordChanged),
+                ChangeSet::PostFlagged => events.push(CoreEvent::Reported),
                 ChangeSet::Deactivated => events.push(CoreEvent::Deactivated),
                 ChangeSet::MfaSecret(made) => events.push(CoreEvent::MfaKey {
                     link: authenticator_link(&self.me, &made.secret),

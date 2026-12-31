@@ -1752,6 +1752,9 @@ sealed class CoreEvent with _$CoreEvent {
   /// A message `move_message` took to another channel is there.
   const factory CoreEvent.moved() = CoreEvent_Moved;
 
+  /// The message `flag_message` reported went to the reviewers.
+  const factory CoreEvent.reported() = CoreEvent_Reported;
+
   /// The link `make_public_link` asked for.
   const factory CoreEvent.publicLink({
     /// The file's id.
