@@ -1142,22 +1142,27 @@ pub fn mark_viewed(
     Ok(())
 }
 
-/// Takes from the server's membership how many of the channel's messages
-/// the user has read, when that is more than the store has: the server read
-/// posts the store counted as new. Never fewer, so an answer from before a
-/// later view takes nothing back, and nothing else, so mentions counted
-/// since the server answered stay.
-pub fn raise_read_count(conn: &Connection, member: &ChannelMember) -> Result<()> {
+/// Sets the user's read state in a channel to the server's membership,
+/// whatever the store has: the caller knows the answer is from after every
+/// change the store has seen. [`upsert_channel_members`] would weigh it by
+/// its times, which a view moves backwards.
+pub fn set_read_state_from(conn: &Connection, member: &ChannelMember) -> Result<()> {
     conn.prepare_cached(
-        "UPDATE channel_members SET msg_count = MAX(msg_count, ?3),
-             msg_count_root = MAX(msg_count_root, ?4)
+        "UPDATE channel_members SET last_viewed_at = ?3, msg_count = ?4, mention_count = ?5,
+             msg_count_root = ?6, mention_count_root = ?7, urgent_mention_count = ?8,
+             last_update_at = ?9
          WHERE channel_id = ?1 AND user_id = ?2",
     )?
     .execute(params![
         member.channel_id,
         member.user_id,
+        member.last_viewed_at,
         member.msg_count,
-        member.msg_count_root
+        member.mention_count,
+        member.msg_count_root,
+        member.mention_count_root,
+        member.urgent_mention_count,
+        member.last_update_at
     ])?;
     Ok(())
 }

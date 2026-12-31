@@ -1008,11 +1008,8 @@ pub(crate) struct Engine {
     /// started over from, and may not join the latest posts; the latest
     /// snapshot leaves them out until older pages reach them.
     floors: HashMap<String, i64>,
-    /// How often in a row a channel's membership, asked for by itself, came
-    /// back older than what the store has, and was asked for again.
-    stale_memberships: HashMap<String, u8>,
-    /// See [`events::JustViewed`].
-    just_viewed: events::JustViewed,
+    /// See [`events::ReadAsks`].
+    read_asks: events::ReadAsks,
     /// Thumbnails on their way from the server.
     fetching: BTreeSet<String>,
     /// The pictures of pages of posts, which take turns.
@@ -1082,8 +1079,7 @@ impl Engine {
             uploads: HashMap::new(),
             media: None,
             touched_media: Vec::new(),
-            stale_memberships: HashMap::new(),
-            just_viewed: HashMap::new(),
+            read_asks: events::ReadAsks::default(),
             fetching: BTreeSet::new(),
             images: ImageQueue::default(),
             muted_tried: HashSet::new(),
@@ -1653,7 +1649,7 @@ impl Engine {
                         self.me.as_deref(),
                         dirty,
                         &mut fetches,
-                        &mut self.just_viewed,
+                        &mut self.read_asks,
                     )?;
                 }
                 Command::Resync => {
@@ -1761,7 +1757,7 @@ impl Engine {
                             me,
                             dirty,
                             &mut fetches,
-                            &mut self.just_viewed,
+                            &mut self.read_asks,
                         )?;
                     }
                 }
@@ -1780,7 +1776,7 @@ impl Engine {
                             me,
                             dirty,
                             &mut fetches,
-                            &mut self.just_viewed,
+                            &mut self.read_asks,
                         )?;
                     }
                 }
@@ -1854,6 +1850,7 @@ impl Engine {
                         let now = posts::now_ms();
                         for viewed in [&channel_id, &prev_channel_id] {
                             if !viewed.is_empty() {
+                                self.read_asks.changed(viewed);
                                 // The server's own time comes back with
                                 // multiple_channels_viewed.
                                 sidebar::mark_viewed(&tx, viewed, me, now, None)?;
@@ -2080,6 +2077,7 @@ impl Engine {
                             && matty_model::sidebar::unreads(&channel, &member, unread_mode(&tx))
                                 .is_unread()
                         {
+                            self.read_asks.changed(&channel_id);
                             sidebar::mark_viewed(&tx, &channel_id, me, posts::now_ms(), None)?;
                             dirty.unreads = true;
                             writes.push(Write::View {
@@ -2535,7 +2533,7 @@ impl Engine {
                             me,
                             dirty,
                             &mut fetches,
-                            &mut self.just_viewed,
+                            &mut self.read_asks,
                         )?;
                     }
                 }
@@ -3618,7 +3616,7 @@ impl Engine {
                 self.me.as_deref(),
                 dirty,
                 &mut fetches,
-                &mut self.just_viewed,
+                &mut self.read_asks,
             )?;
         }
         tx.commit()?;
@@ -4515,36 +4513,18 @@ impl Engine {
                 tx.commit()?;
                 dirty.thread_lists.insert(String::new());
             }
-            Loaded::ReadCount(member) => {
-                let tx = self.store.write()?;
-                sidebar::raise_read_count(&tx, &member)?;
-                events::touch_channel(&tx, &member.channel_id, dirty)?;
-                tx.commit()?;
-            }
             Loaded::Membership(member) => {
-                let tx = self.store.write()?;
-                let cached = sidebar::channel_member(&tx, &member.channel_id, &member.user_id)?;
-                let Some(cached) = cached else {
-                    return Ok(());
-                };
-                if member.last_update_at >= cached.last_update_at {
-                    sidebar::upsert_channel_members(&tx, std::slice::from_ref(&*member))?;
+                // See `events::ReadAsks`.
+                if self.read_asks.membership_settles(&member.channel_id) {
+                    let tx = self.store.write()?;
+                    sidebar::set_read_state_from(&tx, &member)?;
                     events::touch_channel(&tx, &member.channel_id, dirty)?;
                     tx.commit()?;
-                    self.stale_memberships.remove(&member.channel_id);
-                    return Ok(());
-                }
-                drop(tx);
-                // From before a mention the store has counted since: it
-                // would take that mention back. The store may still hold
-                // the double count this was asked for, so ask again, a few
-                // times at most; the next load settles what is left.
-                let again = self
-                    .stale_memberships
-                    .entry(member.channel_id.clone())
-                    .or_default();
-                if *again < 3 {
-                    *again += 1;
+                } else if self.read_asks.asks_membership(&member.channel_id) {
+                    // Something changed the read state while the answer was
+                    // on its way, and the answer may be from before it. Ask
+                    // again: once for each such change at most, so a channel
+                    // that is busy for a while is asked about for as long.
                     self.fetch(Fetch::Membership(member.channel_id.clone()));
                 }
             }
@@ -5015,7 +4995,7 @@ impl Engine {
                     self.me.as_deref(),
                     dirty,
                     &mut fetches,
-                    &mut self.just_viewed,
+                    &mut self.read_asks,
                 )?;
             }
             Loaded::DeleteDue => self.send_held_deletes(dirty)?,
@@ -5033,7 +5013,7 @@ impl Engine {
                         self.me.as_deref(),
                         dirty,
                         &mut fetches,
-                        &mut self.just_viewed,
+                        &mut self.read_asks,
                     )?;
                 }
             }
