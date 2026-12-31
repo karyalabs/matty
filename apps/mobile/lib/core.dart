@@ -65,6 +65,7 @@ typedef Place = ({String channel, String root});
 class MattyCore extends ChangeNotifier {
   MattyCore({Pictures? pictures}) : _images = pictures ?? Pictures() {
     places.addListener(_lookAt);
+    guard.addListener(_lookAt);
   }
 
   Stage stage = .starting;
@@ -360,9 +361,12 @@ class MattyCore extends ChangeNotifier {
     _lookAt();
   }
 
+  /// The conversation the user can read now. None under the lock.
+  Place? get inView => _visible && guard.shut == null ? places.value.lastOrNull : null;
+
   /// Tells Rust which conversation the user looks at.
   void _lookAt() {
-    final place = _visible ? places.value.lastOrNull : null;
+    final place = inView;
     rust.lookAt(channelId: place?.channel ?? '', rootId: place?.root ?? '');
   }
 

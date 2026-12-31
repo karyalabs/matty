@@ -65,6 +65,8 @@ class _MattyAppState extends State<MattyApp> with WidgetsBindingObserver {
       ..addListener(_followStage)
       ..addListener(_openForm);
     _workspace = _core.workspace;
+    // First, so that it locks before anything takes what it covers for seen.
+    _core.guard.start();
     // The phone closes connections while the app is away.
     _lifecycle = AppLifecycleListener(
       onHide: () {
@@ -85,7 +87,6 @@ class _MattyAppState extends State<MattyApp> with WidgetsBindingObserver {
       _notifications = Notifications(_core, _navigator)..start();
     }
     _sharing = Sharing(_core, _navigator)..start();
-    _core.guard.start();
     unawaited(Unpicked.takeBack(_core));
     WidgetsBinding.instance.addObserver(this);
     // Android names the link that started the app here. The iPhone sends it
