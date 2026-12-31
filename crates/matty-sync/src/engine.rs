@@ -820,11 +820,9 @@ impl Dirty {
 /// The server's copy of a scheduled message that was sent early.
 enum Early {
     /// It is being deleted.
-    First(Box<matty_api::models::ScheduledPost>),
+    Goes(Box<matty_api::models::ScheduledPost>),
     /// The server could not be reached, so it goes with the next connection.
-    Waits,
-    /// It is being deleted again. The first try may have come through.
-    Again,
+    Waits(Box<matty_api::models::ScheduledPost>),
 }
 
 /// An image asked for before the account loaded.
@@ -2454,7 +2452,7 @@ impl Engine {
                 }
                 Command::DeleteScheduled { id } => {
                     if self.cancelling.insert(id.clone()) {
-                        writes.push(Write::DeleteScheduled { id });
+                        writes.push(Write::DeleteScheduled { id, again: false });
                     }
                 }
                 Command::SendScheduledNow { id } => {
@@ -2479,7 +2477,7 @@ impl Engine {
                     else {
                         continue;
                     };
-                    let early = Early::First(Box::new(post.clone()));
+                    let early = Early::Goes(Box::new(post.clone()));
                     self.sent_early.insert(id.clone(), early);
                     let now = posts::now_ms();
                     let outgoing = Outgoing {
@@ -2497,7 +2495,7 @@ impl Engine {
                     sends.push(outgoing.channel_id);
                     self.cancelling.insert(id.clone());
                     dirty.scheduled.push(ScheduledChange::Remove(id.clone()));
-                    writes.push(Write::DeleteScheduled { id });
+                    writes.push(Write::DeleteScheduled { id, again: false });
                 }
                 Command::Request(Request::ChannelFiles { channel_id, .. })
                     if self.demo && !connected(self.session.as_ref()) =>
@@ -3380,13 +3378,13 @@ impl Engine {
         }
         let mut again = Vec::new();
         for (id, early) in &mut self.sent_early {
-            if matches!(early, Early::Waits) {
-                *early = Early::Again;
+            if let Early::Waits(post) = early {
+                *early = Early::Goes(std::mem::take(post));
                 again.push(id.clone());
             }
         }
         for id in again {
-            self.write(Write::DeleteScheduled { id }, dirty);
+            self.write(Write::DeleteScheduled { id, again: true }, dirty);
         }
         if let Some(due) = next_due {
             self.wake_for_deletes(u64::try_from(due - now).unwrap_or(0));
@@ -3426,7 +3424,7 @@ impl Engine {
             self.changed_preferences.extend(keys);
         }
         let Some(session) = self.session.as_ref().filter(|s| !s.user_id.is_empty()) else {
-            if let Write::DeleteScheduled { id } = &write {
+            if let Write::DeleteScheduled { id, .. } = &write {
                 self.cancelling.remove(id);
             }
             dirty.failed(CommandError::Offline {
@@ -5008,19 +5006,14 @@ impl Engine {
             } => {
                 if action == "delete scheduled message" {
                     match self.sent_early.remove(&target) {
-                        Some(_) if error.is_none() => {
-                            self.sent_early.insert(target, Early::Waits);
+                        Some(Early::Goes(post)) if error.is_none() => {
+                            self.sent_early.insert(target, Early::Waits(post));
                             self.wake_for_deletes(15_000);
                             return Ok(());
                         }
                         // It is still there, for the user to delete.
-                        Some(Early::First(post)) => {
+                        Some(Early::Goes(post) | Early::Waits(post)) => {
                             dirty.scheduled.push(ScheduledChange::Upsert(post));
-                        }
-                        // An earlier try did reach the server, so it is gone.
-                        Some(_) => {
-                            self.cancelling.remove(&target);
-                            return Ok(());
                         }
                         None => {}
                     }
@@ -7161,7 +7154,7 @@ mod tests {
             });
             engine.scheduled.apply(vec![ScheduledChange::Upsert(post)]);
             send(&mut engine, [Command::SendScheduledNow { id: "s1".into() }]);
-            assert!(matches!(engine.sent_early["s1"], Early::First(_)));
+            assert!(matches!(engine.sent_early["s1"], Early::Goes(_)));
             engine
         };
         let told = |engine: &mut Engine, loaded| {
@@ -7176,10 +7169,11 @@ mod tests {
 
         let mut engine = sent();
         assert_eq!(told(&mut engine, failed(None)), (0, 0));
+        assert!(matches!(engine.sent_early["s1"], Early::Waits(_)));
         write(&mut engine, Loaded::DeleteDue);
-        assert!(matches!(engine.sent_early["s1"], Early::Again));
-        // The first try had come through.
-        assert_eq!(told(&mut engine, failed(Some("Not found"))), (0, 0));
+        assert!(matches!(engine.sent_early["s1"], Early::Goes(_)));
+        // The server keeps it, so the user hears of it.
+        assert_eq!(told(&mut engine, failed(Some("Too many"))), (1, 1));
         assert!(engine.sent_early.is_empty() && engine.cancelling.is_empty());
 
         // One that the server keeps is there to delete by hand.
