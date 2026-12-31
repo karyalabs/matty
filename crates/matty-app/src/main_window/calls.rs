@@ -329,7 +329,7 @@ impl MainWindow {
         }
         self.show_notice(ring_id(&ring.call_id), asking(notice), cx);
         if sound {
-            self.sound_ring(&ring.call_id, window.is_window_active(), cx);
+            self.sound_ring(key, &ring.call_id, window.is_window_active(), cx);
         }
         if !window.is_window_active() {
             self.notified_on(key, &ring.post_id);
@@ -395,18 +395,27 @@ impl MainWindow {
     /// Sounds until the call stops ringing. In a call it sounds once, so as
     /// not to talk over it. In the background the notification has the first
     /// sound.
-    fn sound_ring(&mut self, call_id: &str, now: bool, cx: &mut Context<Self>) {
+    fn sound_ring(&mut self, key: &str, call_id: &str, now: bool, cx: &mut Context<Self>) {
         if now {
             super::sounds::ring(cx);
         }
         if calls::in_call(cx) {
             return;
         }
-        let task = cx.spawn(async move |_, cx| {
+        let (key, id) = (key.to_owned(), call_id.to_owned());
+        let task = cx.spawn(async move |this, cx| {
             loop {
                 cx.background_executor().timer(RING_EVERY).await;
-                // Not over a call the user joined meanwhile.
-                if cx.update(|cx| calls::in_call(cx)) {
+                // Not over a call the user joined meanwhile, nor once Do not
+                // disturb, quiet hours or Settings began to keep rings away.
+                let goes_on = this.update(cx, |this, cx| {
+                    let goes_on = !calls::in_call(cx) && this.call_rings(&key, cx);
+                    if !goes_on {
+                        this.call_rings.remove(&id);
+                    }
+                    goes_on
+                });
+                if !goes_on.unwrap_or(false) {
                     break;
                 }
                 cx.update(|cx| super::sounds::ring(cx));
@@ -518,6 +527,20 @@ impl MainWindow {
             return;
         };
         if self.threads_open || self.drafts_open {
+            return;
+        }
+        // Joining where there is no call starts one and rings for it. So not
+        // from behind the sign-in screen, Settings or a dialog, where the
+        // channel it would start in is not what the user looks at.
+        if self.login.is_some()
+            || self.mfa_setup
+            || self.terms.is_some()
+            || self.settings_host.dialog.is_open()
+            // Nor from split view's second pane, whose channel is another:
+            // the key does nothing there until it can mean that one.
+            || (self.split.pane.is_some() && self.second_focused())
+            || self.any_dialog_open(cx)
+        {
             return;
         }
         self.channel.update(cx, |channel, cx| {
@@ -804,7 +827,13 @@ mod tests {
         };
         view.update(cx, |this, cx| {
             let store = matty_store::Store::open_in_memory().unwrap();
-            this.follow(matty_sync::spawn(store).unwrap(), &other, cx);
+            let sync = matty_sync::spawn(store).unwrap();
+            // The engine ends on a thread of its own once nobody holds it,
+            // and wakes whoever still listens from there, which the test
+            // scheduler takes for a test that is not deterministic: about
+            // one run in four failed. Held for good, it never ends.
+            std::mem::forget(sync.clone());
+            this.follow(sync, &other, cx);
             calls::entity(cx)
                 .unwrap()
                 .update(cx, |calls, _| calls.rings_on(&key));
@@ -829,6 +858,39 @@ mod tests {
             this.notify_from(&key, &arrival, cx);
         });
         assert_eq!(popped.take().len(), 1, "nothing rings, so no wait");
+    }
+
+    #[gpui_kit::test]
+    fn a_ring_stops_sounding_once_rings_are_turned_off(cx: &mut gpui_kit::TestAppContext) {
+        use crate::main_window::sharing_tests::{arrival, saved, window};
+        cx.update(calls::install);
+        let (view, _popped, cx) = window(false, cx);
+        let other = saved("other");
+        let key = other.data_key();
+        let ring = Ring {
+            place: Place {
+                server: key.clone(),
+                channel_id: "dm".into(),
+            },
+            call_id: "call".into(),
+            caller: "ada".into(),
+            post_id: arrival().event.post_id.clone(),
+        };
+        view.update_in(cx, |this, window, cx| {
+            this.on_calls_event(&CallsEvent::Ring(ring), window, cx);
+        });
+        let sounding = |cx: &mut gpui_kit::VisualTestContext| {
+            view.read_with(cx, |this, _| this.call_rings.contains_key("call"))
+        };
+        cx.executor().advance_clock(RING_EVERY * 2);
+        cx.run_until_parked();
+        assert!(sounding(cx), "it rings on");
+        // Do not disturb, quiet hours and a paused server are asked the
+        // same way.
+        cx.update(|_, cx| settings::change(cx, |s| s.call_ring = false));
+        cx.executor().advance_clock(RING_EVERY);
+        cx.run_until_parked();
+        assert!(!sounding(cx));
     }
 
     #[gpui_kit::test]

@@ -123,6 +123,23 @@ fn the_keys_work_while_writing(cx: &mut TestAppContext) {
     assert!(drawn(cx, BAR));
 }
 
+/// The key joins, and where there is no call it starts one and rings for
+/// it: not from under Settings, where the channel is out of sight.
+#[gpui_kit::test]
+fn the_key_starts_no_call_from_under_settings(cx: &mut TestAppContext) {
+    let cx = &mut open(cx, "call");
+    click(cx, "Leave");
+    assert!(!drawn(cx, BAR));
+    click(cx, "Settings");
+    cx.settle();
+    cx.press_and_settle("secondary-alt-s");
+    assert!(!drawn(cx, BAR), "no call from behind Settings");
+    cx.press_and_settle("escape");
+    click(cx, "Message");
+    cx.press_and_settle("secondary-alt-s");
+    assert!(drawn(cx, BAR), "and one where the channel shows");
+}
+
 const PEOPLE: &str = "8 people in the call: Sam Okafor, Priya Nair, Lena Fischer, \
     Noor Haddad, Mateo Rossi, Aiko Tanaka, Tom Becker and Inês Duarte";
 
