@@ -127,6 +127,7 @@ pub mod switcher;
 pub mod team_members;
 pub mod team_settings;
 pub mod teams;
+pub mod text_buttons;
 pub mod thread_snooze;
 pub mod threads;
 pub mod timed_mute;

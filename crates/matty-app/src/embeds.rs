@@ -24,6 +24,7 @@ use serde_json::Value;
 use crate::attachments::PostFile;
 use crate::style::{col, id, muted_icon, row};
 use crate::t;
+use crate::text_buttons::TextButtons;
 use crate::ui::attachment::Attachment;
 use crate::ui::button::{Button, ButtonSize, ButtonVariant};
 use crate::ui::embed::{ImagePlaceholder, LinkPreview, MessageEmbed, QuotedMessage};
@@ -443,6 +444,7 @@ pub type OnJump =
 pub type Interactive<'a> = (
     &'a crate::interactive::Menus,
     crate::interactive::ActionHandler,
+    TextButtons,
 );
 
 /// Whether the user stopped previews from `embed`'s site (#1522): a
@@ -479,7 +481,7 @@ pub fn post_embeds<L>(
     on_jump: OnJump,
     on_link: L,
     on_remove: Option<RemoveHandler>,
-    (menus, on_action): Interactive<'_>,
+    (menus, on_action, buttons): Interactive<'_>,
     cx: &App,
 ) -> impl IntoElement + use<L>
 where
@@ -534,9 +536,11 @@ where
                         cx,
                     );
                     let link: LinkHandler = Rc::new(on_link.clone());
-                    attachment_element(element_id, id, index, attachment, density, &link, cx)
-                        .actions(actions)
-                        .into_any_element()
+                    attachment_element(
+                        element_id, id, index, attachment, density, &link, &buttons, cx,
+                    )
+                    .actions(actions)
+                    .into_any_element()
                 }
                 Embed::Permalink(quoted) => {
                     quoted_element(element_id, id, index, quoted, on_jump.clone(), density, cx)
@@ -726,8 +730,10 @@ fn attachment_element(
     attachment: &AttachmentCard,
     density: crate::ui::embed::MessageDensity,
     on_link: &LinkHandler,
+    buttons: &TextButtons,
     cx: &App,
 ) -> MessageEmbed {
+    let markdown = |id, text, cx| markdown(id, text, cx).plugin(buttons.clone());
     let text_id = |part: &str| id!("post.{id}.embed.{index}.{part}");
     let mut card = MessageEmbed::new(element_id).density(density);
     if !attachment.color.is_empty() {
@@ -1032,7 +1038,11 @@ mod tests {
                 Rc::new(|_, _, _, _| {}),
                 |_, _, _| {},
                 None,
-                (&crate::interactive::Menus::default(), Rc::new(|_, _, _| {})),
+                (
+                    &crate::interactive::Menus::default(),
+                    Rc::new(|_, _, _| {}),
+                    TextButtons::default(),
+                ),
                 cx,
             ))
         }

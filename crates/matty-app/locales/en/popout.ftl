@@ -87,6 +87,8 @@ dialog-multiselect-placeholder = Choose one or more
 dialog-radio-clear = Clear selection
 # In an integration dialog, in place of a field of a kind this Matty is too old for.
 dialog-unknown-part = Matty can't show this part of the form.
+# A screen reader's name for a button in a message's text that waits for the server.
+text-button-sending = { $name } (sending)
 notice-reminder-30-minutes = Reminder set for 30 minutes from now
 notice-reminder-1-hour = Reminder set for 1 hour from now
 notice-reminder-2-hours = Reminder set for 2 hours from now

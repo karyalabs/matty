@@ -406,6 +406,7 @@ fn display_post(
         reactions: reactions(post, viewer.user_id, users, viewer.names),
         mentions_me: mention.mentioned(&post.message) || mention.highlighted(&post.message),
         channel_mentions: crate::links::ChannelMentions::of(post),
+        text_buttons: crate::text_buttons::State::of(post),
         own_mentions: crate::links::OwnMentions::of(mention),
         edited: post.edit_at != 0,
         // The server lets nobody edit an automatic reply.

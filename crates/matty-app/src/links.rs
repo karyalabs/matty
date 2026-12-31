@@ -23,6 +23,8 @@ use crate::ui::{
     theme::UiTheme,
 };
 
+use crate::text_buttons::TextButtons;
+
 /// The mentions in a body that are the viewer's: `@username`, and
 /// `@here`, `@channel` and `@all` when those notify them. Mattermost fills
 /// these and shows every other mention as a link.
@@ -96,6 +98,7 @@ pub fn message_body(
     own: &OwnMentions,
     edited: Option<EditedMark>,
     channels: &ChannelMentions,
+    buttons: &TextButtons,
     image_width: f32,
     cx: &App,
 ) -> ShowMore {
@@ -118,6 +121,7 @@ pub fn message_body(
         on_link,
         on_link_menu,
         own,
+        buttons,
         image_width,
         cx,
     );
@@ -633,6 +637,7 @@ pub fn markdown_body(
         on_link,
         on_link_menu,
         &OwnMentions::default(),
+        &TextButtons::default(),
         INLINE_IMAGE_MAX_WIDTH,
         cx,
     )
@@ -647,6 +652,7 @@ fn markdown_from_source(
     on_link: impl Fn(&SharedString, &mut Window, &mut App) + Clone + Send + Sync + 'static,
     on_link_menu: Option<LinkMenu>,
     own: &OwnMentions,
+    buttons: &TextButtons,
     image_width: f32,
     cx: &App,
 ) -> MarkdownView {
@@ -659,7 +665,7 @@ fn markdown_from_source(
         let image_sizes = image_sizes.to_vec();
         let on_link = on_link.clone();
         let on_link_menu = on_link_menu.clone();
-        let own = own.clone();
+        let (own, buttons) = (own.clone(), buttons.clone());
         MarkdownBlocks::new()
             .html_as_text()
             .plain_text_directly()
@@ -670,6 +676,7 @@ fn markdown_from_source(
                     on_link.clone(),
                     on_link_menu.clone(),
                     &own,
+                    &buttons,
                     image_width,
                     cx,
                 )
@@ -690,6 +697,7 @@ fn markdown_from_source(
         on_link,
         on_link_menu,
         own,
+        buttons,
         image_width,
         cx,
     )
@@ -705,12 +713,14 @@ pub fn search_hit_colors(cx: &App) -> (gpui_kit::Rgba, gpui_kit::Rgba) {
 
 /// `view` with a message's emoji, images, entity chips and link handling.
 /// Inline images are at most `image_width` wide.
+#[allow(clippy::too_many_arguments)]
 fn with_message_plugins(
     view: MarkdownView,
     image_sizes: &[(SharedString, u32, u32)],
     on_link: impl Fn(&SharedString, &mut Window, &mut App) + Clone + Send + Sync + 'static,
     on_link_menu: Option<LinkMenu>,
     own: &OwnMentions,
+    buttons: &TextButtons,
     image_width: f32,
     cx: &App,
 ) -> MarkdownView {
@@ -755,6 +765,7 @@ fn with_message_plugins(
                 })
                 .highlight(move |target| own.matches(target)),
         )
+        .plugin(buttons.clone())
         // Where a link goes, as a browser's status bar or the desktop app's
         // corner shows it: link text can say anything. In a transcript the
         // line under the composer says it; anywhere else, a tooltip.
@@ -1468,6 +1479,7 @@ mod tests {
             &OwnMentions::default(),
             edited,
             &ChannelMentions::default(),
+            &TextButtons::default(),
             INLINE_IMAGE_MAX_WIDTH,
             cx,
         ))
@@ -1684,6 +1696,7 @@ mod tests {
                     &OwnMentions::default().with_marks(["deploy".to_owned()]),
                     None,
                     &ChannelMentions::named(&[("town-square", "Town Square")]),
+                    &TextButtons::default(),
                     INLINE_IMAGE_MAX_WIDTH,
                     cx,
                 )

@@ -10083,6 +10083,7 @@ mod tests {
                     action_id: "go".into(),
                     selected: None,
                     cookie: "k1".into(),
+                    query: None,
                 }
             ))]
         );

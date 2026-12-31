@@ -708,6 +708,8 @@ pub struct Update {
     /// The server refused an interactive message's action, in its words
     /// (#211).
     pub action_refused: Option<SharedString>,
+    /// Where an integration sends the user after a press, to open.
+    pub goto: Option<SharedString>,
     /// The open channel's mute and notification preferences.
     pub notifications: Option<(bool, crate::channel::ChannelNotifications)>,
     /// The search's results, or its failure.
@@ -2878,7 +2880,7 @@ impl Live {
             press: ActionPress {
                 selected_option: choice.selected.as_ref().map(ToString::to_string),
                 cookie: choice.cookie.to_string(),
-                query: None,
+                query: choice.query.clone(),
             },
         });
         Update {
@@ -4426,6 +4428,10 @@ impl Live {
         // The open thread's replies and buttons may have changed.
         update.thread = self.thread_model();
         update.action_refused = applied.refused;
+        update.goto = applied
+            .goto
+            .and_then(|to| matty_model::links::sent_to(&to, self.server_url()))
+            .map(Into::into);
         if applied.offline {
             update.offline_refused = Some("run action");
         }

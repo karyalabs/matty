@@ -122,6 +122,9 @@ pub struct ActionChoice {
     /// The option picked; `None` for a button.
     pub selected: Option<SharedString>,
     pub cookie: SharedString,
+    /// What a button in the message's text, or in its blocks, adds to its
+    /// integration's address; `None` for one on a card.
+    pub query: Option<HashMap<String, String>>,
 }
 
 /// Runs a choice.
@@ -153,6 +156,11 @@ pub fn fill(
 ) {
     for post in posts {
         let post_id = post.id.to_string();
+        post.text_buttons.waiting = pending
+            .iter()
+            .filter(|(id, _)| *id == post_id)
+            .map(|(_, action)| action.clone().into())
+            .collect();
         for action in actions_of_mut(&mut post.embeds) {
             action.pending = pending.contains(&(post_id.clone(), action.id.to_string()));
             if let Some(menu) = &mut action.menu {
@@ -224,6 +232,8 @@ pub struct Applied {
     pub refused: Option<SharedString>,
     /// An action could not reach the server.
     pub offline: bool,
+    /// Where the integration sends the user, as it says it.
+    pub goto: Option<String>,
 }
 
 impl Session {
@@ -289,9 +299,13 @@ impl Session {
                     take_ephemeral(&mut self.ephemeral, post) && open == Some(&post.channel_id);
             }
             ChangeSet::PostActionDone {
-                post_id, action_id, ..
+                post_id,
+                action_id,
+                answer,
             } => {
                 applied.redraw = self.pending.remove(&(post_id.clone(), action_id.clone()));
+                // Every window hears it; the one that sent it goes there.
+                applied.goto = applied.redraw.then(|| answer.goto_location.clone());
             }
             ChangeSet::Failed(CommandError::Server {
                 action: "run action",
@@ -395,6 +409,7 @@ impl Menus {
                         action_id: action_id.clone(),
                         selected: Some(value.clone()),
                         cookie: latest.borrow().clone(),
+                        query: None,
                     };
                     on_choice(this, choice, cx);
                 })
@@ -465,6 +480,7 @@ pub fn actions(
                     action_id: action.id.clone(),
                     selected: None,
                     cookie: action.cookie.clone(),
+                    query: None,
                 };
                 let on_action = on_action.clone();
                 let name: SharedString = if action.pending {
@@ -641,6 +657,7 @@ mod tests {
                     (
                         &self.menus,
                         Rc::new(move |choice, _, _| chosen.borrow_mut().push(choice)),
+                        Default::default(),
                     ),
                     cx,
                 ))
@@ -689,6 +706,7 @@ mod tests {
                 action_id: "go".into(),
                 selected: None,
                 cookie: "k1".into(),
+                query: None,
             }]
         );
     }
@@ -702,6 +720,7 @@ mod tests {
             action_id: action.into(),
             selected: None,
             cookie: "".into(),
+            query: None,
         };
         session.sent(&choice("go"));
         session.sent(&choice("where"));
@@ -709,11 +728,28 @@ mod tests {
             &ChangeSet::PostActionDone {
                 post_id: "p1".into(),
                 action_id: "go".into(),
-                answer: Default::default(),
+                answer: matty_api::models::ActionPressed {
+                    goto_location: "/town/channels/ops".into(),
+                    ..Default::default()
+                },
             },
             None,
         );
         assert!(done.redraw);
+        assert_eq!(done.goto.as_deref(), Some("/town/channels/ops"));
+        // Another window's press leads nowhere here.
+        let other = session.apply(
+            &ChangeSet::PostActionDone {
+                post_id: "p1".into(),
+                action_id: "other".into(),
+                answer: matty_api::models::ActionPressed {
+                    goto_location: "/town/channels/ops".into(),
+                    ..Default::default()
+                },
+            },
+            None,
+        );
+        assert_eq!((other.redraw, other.goto), (false, None));
         assert_eq!(session.pending().len(), 1);
         let refused = session.apply(
             &ChangeSet::Failed(CommandError::Server {

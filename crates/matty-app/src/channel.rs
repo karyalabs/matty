@@ -1447,6 +1447,8 @@ pub struct Post {
     /// The channels the server found the body mentions, which link even
     /// when the user is not in them.
     pub channel_mentions: crate::links::ChannelMentions,
+    /// For the buttons in its text.
+    pub text_buttons: crate::text_buttons::State,
     pub edited: bool,
     /// Someone else edited it after the user last read the channel
     /// (#2038).

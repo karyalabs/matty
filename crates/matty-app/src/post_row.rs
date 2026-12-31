@@ -24,6 +24,7 @@ use crate::style::{
 };
 use crate::surface::{PostEvent, PostHost};
 use crate::t;
+use crate::text_buttons::TextButtons;
 use crate::ui::embed::MessageDensity;
 use crate::ui::menu::MenuItem;
 use crate::ui::{
@@ -733,10 +734,21 @@ fn body<H: PostHost>(
             .undo(undo_offered(post, cx).then(|| id.clone()))
         }),
         &post.channel_mentions,
+        &text_buttons(view, post),
         image_width,
         cx,
     )
     .into_any_element()
+}
+
+/// The buttons in the text of `post` and of its cards.
+fn text_buttons<H: PostHost>(view: &WeakEntity<H>, post: &Post) -> TextButtons {
+    let view = view.clone();
+    TextButtons::new(
+        post.id.clone(),
+        post.text_buttons.clone(),
+        move |choice, _, cx| with(&view, cx, |this, cx| this.run_post_action(choice, cx)),
+    )
 }
 
 /// A hidden person's post: a muted line and Show, which shows it for this
@@ -876,6 +888,7 @@ fn embeds<H: PostHost>(
                     this.run_post_action(choice, cx)
                 })
             }),
+            text_buttons(view, post),
         ),
         cx,
     )
