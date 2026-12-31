@@ -31,6 +31,10 @@ enum Shut {
 class Guard(final MattyCore _core) extends ChangeNotifier {
   static const _channel = MethodChannel('matty/guard');
 
+  /// What time it is, which a test sets forward.
+  @visibleForTesting
+  static DateTime Function() now = DateTime.now;
+
   /// Away for less, the app opens without asking again.
   static const _short = Duration(minutes: 5);
 
@@ -94,7 +98,7 @@ class Guard(final MattyCore _core) extends ChangeNotifier {
   void _follow() {
     final account = _account;
     if (account?.key != _key) {
-      final now = DateTime.now();
+      final now = Guard.now();
       if (_key case final left? when _opened.containsKey(left)) _opened[left] = now;
       _key = account?.key;
       problem = null;
@@ -116,7 +120,7 @@ class Guard(final MattyCore _core) extends ChangeNotifier {
   /// Also when the phone's clock was set back meanwhile.
   static bool _isLong(DateTime? since) {
     if (since == null) return false;
-    final away = DateTime.now().difference(since);
+    final away = now().difference(since);
     return away.isNegative || away >= _short;
   }
 
@@ -164,7 +168,7 @@ class Guard(final MattyCore _core) extends ChangeNotifier {
     _look();
   });
 
-  void _hide() => _hidden = .now();
+  void _hide() => _hidden = now();
 
   void _show() {
     if (_isLong(_hidden)) {
@@ -188,13 +192,31 @@ class Guard(final MattyCore _core) extends ChangeNotifier {
     if (_due) unawaited(unlock());
   }
 
+  /// Whether what the open account has can show, once the user unlocked it.
+  /// False when they went to another one or signed out instead.
+  Future<bool> opened() async {
+    final key = _key;
+    if (shut == null) return true;
+    final done = Completer<bool>();
+    void look() {
+      if (!done.isCompleted && (shut == null || _key != key)) done.complete(_key == key);
+    }
+
+    addListener(look);
+    try {
+      return await done.future;
+    } finally {
+      removeListener(look);
+    }
+  }
+
   /// Has the phone ask who this is.
   Future<void> unlock() async {
     final account = _account;
     if (_asking || account == null || shut != .locked && shut != .unsecured) return;
     final answer = await _unlock(account.name);
     if (answer == .open) {
-      _opened[account.key] = .now();
+      _opened[account.key] = now();
       problem = null;
     } else if (account.key == _key) {
       answered = true;
@@ -225,7 +247,7 @@ class Guard(final MattyCore _core) extends ChangeNotifier {
     if (_asking) return '';
     switch (await _unlock(site)) {
       case .open:
-        _admitted = (address, .now());
+        _admitted = (address, now());
         return null;
       case .unsecured:
         return _unsecured(site);
