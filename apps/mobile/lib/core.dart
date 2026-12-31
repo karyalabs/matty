@@ -1280,7 +1280,8 @@ class MattyCore extends ChangeNotifier {
     Map<String, String>? query,
   }) async {
     final id = (postId, actionId);
-    if (acting[id] case final asked?) return asked.future;
+    // The first press goes there.
+    if (acting.containsKey(id)) return null;
     final asked = acting[id] = Completer();
     notifyListeners();
     if (!await rust.runAction(postId: postId, actionId: actionId, value: value, query: query) &&

@@ -409,14 +409,27 @@ void main() {
     await tester.pumpAndSettle();
     // What the server would refuse is only text.
     expect(tester.widget<InTextButton>(find.byType(InTextButton)).name, 'Ship it');
+    // It grows with the text, once.
+    final size = tester.getSize(find.text('Ship it'));
+    tester.platformDispatcher.textScaleFactorTestValue = 2;
+    addTearDown(tester.platformDispatcher.clearTextScaleFactorTestValue);
+    await tester.pumpAndSettle();
+    final large = tester.getRect(find.text('Ship it'));
+    expect(large.width / size.width, moreOrLessEquals(2, epsilon: .1));
+    tester.platformDispatcher.clearTextScaleFactorTestValue();
+    await tester.pumpAndSettle();
 
     // Its integration then sends the user to another channel.
+    await tester.tap(find.text('Ship it'));
     await tester.tap(find.text('Ship it'));
     await tester.pump();
     expect(core.acting, hasLength(1));
     await waitFor(tester, () => server.pressed.isNotEmpty && core.acting.isEmpty);
     expect(server.pressed, ['ship {ticket: 7, to: eu}']);
     await waitFor(tester, () => shows('Message Hiring'));
+    await tester.pageBack();
+    await tester.pumpAndSettle();
+    expect(shows('Message Hiring'), isFalse);
   });
 
   test('what was entered stays when its form comes again', () {

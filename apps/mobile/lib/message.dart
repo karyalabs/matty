@@ -960,7 +960,10 @@ class _SpanTextState extends State<SpanText> {
             else if ((span.button, message) case (final button?, final message?))
               WidgetSpan(
                 alignment: .middle,
-                child: InTextButton(span.text, button, postId: message),
+                // Text makes what is in it larger by itself.
+                child: MediaQuery.withNoTextScaling(
+                  child: InTextButton(span.text, button, postId: message),
+                ),
               )
             else
               TextSpan(

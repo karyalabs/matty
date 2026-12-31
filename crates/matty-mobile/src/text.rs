@@ -346,7 +346,9 @@ impl Reader<'_> {
                         let from = out.len();
                         self.walk(children, &s, out);
                         s.text = out.drain(from..).map(|part| part.text).collect();
-                        s.button = Some(WordButton { id, query });
+                        if !s.text.trim().is_empty() {
+                            s.button = Some(WordButton { id, query });
+                        }
                     } else {
                         s.url = openable(url);
                         let from = out.len();
