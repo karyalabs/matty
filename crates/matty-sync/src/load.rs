@@ -289,6 +289,9 @@ pub(crate) enum Loaded {
     Deleted { post_id: String },
     /// The read state after marking a post unread.
     Unread(Box<matty_api::models::ChannelUnreadAt>),
+    /// What the user read, up to where: the server could not be reached, so
+    /// it is told with the next load.
+    ReadUnsent(Vec<(matty_store::unsent::Read, String, i64)>),
     /// A reaction the store already shows did not reach the server.
     /// `error` is `None` when the server could not be reached.
     ReactFailed {
