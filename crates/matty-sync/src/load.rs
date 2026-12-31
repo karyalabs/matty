@@ -303,6 +303,11 @@ pub(crate) enum Loaded {
         target: String,
         error: Option<String>,
     },
+    /// Preferences that could not reach the server, set or removed.
+    PreferencesUnsent {
+        preferences: Vec<Preference>,
+        removed: bool,
+    },
     /// A listing could not reach the server: the cache answers instead.
     ListingOffline(crate::Listing),
     /// The user's scheduled messages changed (#220).

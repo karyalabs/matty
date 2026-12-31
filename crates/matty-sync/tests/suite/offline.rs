@@ -3,7 +3,9 @@
 
 use std::time::Duration;
 
-use crate::common::{ME, connect, get, next, opened, server_unpooled, wait_for};
+use crate::common::{
+    ME, connect, get, next, on, opened, saved_preferences, server_unpooled, until, wait_for,
+};
 use matty_store::demo::DemoAccount;
 use matty_sync::{Answered, ChangeSet, Command, CommandError, Listing, Request, SyncHandle};
 use serde_json::json;
@@ -240,6 +242,38 @@ async fn a_dropped_network_reads_as_offline_and_listings_fall_back_to_the_cache(
     };
     sync.send(Command::LoadListing(pinned.clone()));
     assert_eq!(ids(&next(&changes, listed(pinned)).await), ["p1"]);
+}
+
+/// What the user keeps for themselves, such as a note or a setting, is not
+/// refused without a network: it goes with the next connection.
+#[tokio::test(flavor = "multi_thread")]
+async fn a_preference_made_without_a_network_goes_later() {
+    let server = cached_server().await;
+    let (sync, changes) = opened(&server);
+    next(&changes, |c| ids(c) == ["p1", "p2"]).await;
+    drop(server);
+    let preferences = vec![matty_api::models::Preference {
+        category: "advanced_settings".into(),
+        name: "note".into(),
+        value: "kept".into(),
+        ..Default::default()
+    }];
+    sync.send(Command::SetPreferences { preferences });
+    let shown = |c: &ChangeSet| match c {
+        ChangeSet::Failed(error) => panic!("{error:?}"),
+        ChangeSet::AccountPreferences(all) => all.iter().any(|one| one.value == "kept"),
+        _ => false,
+    };
+    next(&changes, shown).await;
+
+    let server = cached_server().await;
+    on(&server, "PUT", format!("users/{ME}/preferences"))
+        .answer(json!({"status": "OK"}))
+        .await;
+    let client = matty_api::Client::new(&server.uri()).unwrap();
+    sync.send(Command::Connect { client });
+    until(async || !saved_preferences(&server).await.is_empty()).await;
+    assert_eq!(saved_preferences(&server).await[0]["value"], "kept");
 }
 
 /// The demo's snapshot, an engine over it, whose workspace it is and what
