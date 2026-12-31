@@ -172,12 +172,16 @@ class CardAction {
   /// The choices of a menu. Null for a button.
   final ChoiceList? menu;
 
+  /// What `run_action` takes besides.
+  final Map<String, String>? query;
+
   const CardAction({
     required this.id,
     required this.name,
     required this.look,
     required this.off,
     this.menu,
+    this.query,
   });
 
   @override
@@ -186,7 +190,8 @@ class CardAction {
       name.hashCode ^
       look.hashCode ^
       off.hashCode ^
-      menu.hashCode;
+      menu.hashCode ^
+      query.hashCode;
 
   @override
   bool operator ==(Object other) =>
@@ -197,7 +202,8 @@ class CardAction {
           name == other.name &&
           look == other.look &&
           off == other.off &&
-          menu == other.menu;
+          menu == other.menu &&
+          query == other.query;
 }
 
 /// Something to choose.

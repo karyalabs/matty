@@ -15,6 +15,7 @@ import 'api/finding.dart';
 import 'api/groups.dart';
 import 'api/hooks.dart';
 import 'api/integrations.dart';
+import 'api/layout.dart';
 import 'api/own_emoji.dart';
 import 'api/rows.dart';
 import 'api/search.dart';
@@ -10704,6 +10705,12 @@ class RustLibApiImpl extends RustLibApiImplPlatform implements RustLibApi {
   }
 
   @protected
+  ActionLook dco_decode_box_autoadd_action_look(dynamic raw) {
+    // Codec=Dco (DartCObject based), see doc to use other codecs
+    return dco_decode_action_look(raw);
+  }
+
+  @protected
   AdminNote dco_decode_box_autoadd_admin_note(dynamic raw) {
     // Codec=Dco (DartCObject based), see doc to use other codecs
     return dco_decode_admin_note(raw);
@@ -10743,6 +10750,12 @@ class RustLibApiImpl extends RustLibApiImplPlatform implements RustLibApi {
   Burn dco_decode_box_autoadd_burn(dynamic raw) {
     // Codec=Dco (DartCObject based), see doc to use other codecs
     return dco_decode_burn(raw);
+  }
+
+  @protected
+  CardAction dco_decode_box_autoadd_card_action(dynamic raw) {
+    // Codec=Dco (DartCObject based), see doc to use other codecs
+    return dco_decode_card_action(raw);
   }
 
   @protected
@@ -11116,14 +11129,15 @@ class RustLibApiImpl extends RustLibApiImplPlatform implements RustLibApi {
   CardAction dco_decode_card_action(dynamic raw) {
     // Codec=Dco (DartCObject based), see doc to use other codecs
     final arr = raw as List<dynamic>;
-    if (arr.length != 5)
-      throw Exception('unexpected arr length: expect 5 but see ${arr.length}');
+    if (arr.length != 6)
+      throw Exception('unexpected arr length: expect 6 but see ${arr.length}');
     return CardAction(
       id: dco_decode_String(arr[0]),
       name: dco_decode_String(arr[1]),
       look: dco_decode_action_look(arr[2]),
       off: dco_decode_bool(arr[3]),
       menu: dco_decode_opt_box_autoadd_choice_list(arr[4]),
+      query: dco_decode_opt_Map_String_String_None(arr[5]),
     );
   }
 
@@ -12615,6 +12629,24 @@ class RustLibApiImpl extends RustLibApiImplPlatform implements RustLibApi {
   }
 
   @protected
+  List<Part> dco_decode_list_part(dynamic raw) {
+    // Codec=Dco (DartCObject based), see doc to use other codecs
+    return (raw as List<dynamic>).map(dco_decode_part).toList();
+  }
+
+  @protected
+  List<PartColumn> dco_decode_list_part_column(dynamic raw) {
+    // Codec=Dco (DartCObject based), see doc to use other codecs
+    return (raw as List<dynamic>).map(dco_decode_part_column).toList();
+  }
+
+  @protected
+  List<PartFact> dco_decode_list_part_fact(dynamic raw) {
+    // Codec=Dco (DartCObject based), see doc to use other codecs
+    return (raw as List<dynamic>).map(dco_decode_part_fact).toList();
+  }
+
+  @protected
   List<PersonRow> dco_decode_list_person_row(dynamic raw) {
     // Codec=Dco (DartCObject based), see doc to use other codecs
     return (raw as List<dynamic>).map(dco_decode_person_row).toList();
@@ -12988,6 +13020,12 @@ class RustLibApiImpl extends RustLibApiImplPlatform implements RustLibApi {
   }
 
   @protected
+  ActionLook? dco_decode_opt_box_autoadd_action_look(dynamic raw) {
+    // Codec=Dco (DartCObject based), see doc to use other codecs
+    return raw == null ? null : dco_decode_box_autoadd_action_look(raw);
+  }
+
+  @protected
   AdminNote? dco_decode_opt_box_autoadd_admin_note(dynamic raw) {
     // Codec=Dco (DartCObject based), see doc to use other codecs
     return raw == null ? null : dco_decode_box_autoadd_admin_note(raw);
@@ -13284,6 +13322,85 @@ class RustLibApiImpl extends RustLibApiImplPlatform implements RustLibApi {
   }
 
   @protected
+  Part dco_decode_part(dynamic raw) {
+    // Codec=Dco (DartCObject based), see doc to use other codecs
+    switch (raw[0]) {
+      case 0:
+        return Part_Text(
+          blocks: dco_decode_list_rich_block(raw[1]),
+          quiet: dco_decode_bool(raw[2]),
+          small: dco_decode_bool(raw[3]),
+        );
+      case 1:
+        return Part_Facts(facts: dco_decode_list_part_fact(raw[1]));
+      case 2:
+        return Part_Picture(
+          image: dco_decode_opt_box_autoadd_image_tile(raw[1]),
+          about: dco_decode_String(raw[2]),
+          width: dco_decode_u_32(raw[3]),
+          height: dco_decode_u_32(raw[4]),
+          person: dco_decode_bool(raw[5]),
+          side: dco_decode_side(raw[6]),
+        );
+      case 3:
+        return Part_Line();
+      case 4:
+        return Part_Action(action: dco_decode_box_autoadd_card_action(raw[1]));
+      case 5:
+        return Part_Group(
+          parts: dco_decode_list_part(raw[1]),
+          across: dco_decode_bool(raw[2]),
+          gap: dco_decode_u_32(raw[3]),
+          border: dco_decode_bool(raw[4]),
+          gray: dco_decode_bool(raw[5]),
+          accent: dco_decode_opt_box_autoadd_action_look(raw[6]),
+          most: dco_decode_opt_box_autoadd_u_32(raw[7]),
+        );
+      case 6:
+        return Part_Fold(
+          heading: dco_decode_list_part(raw[1]),
+          parts: dco_decode_list_part(raw[2]),
+          closed: dco_decode_bool(raw[3]),
+        );
+      case 7:
+        return Part_Columns(
+          columns: dco_decode_list_part_column(raw[1]),
+          gap: dco_decode_u_32(raw[2]),
+        );
+      default:
+        throw Exception("unreachable");
+    }
+  }
+
+  @protected
+  PartColumn dco_decode_part_column(dynamic raw) {
+    // Codec=Dco (DartCObject based), see doc to use other codecs
+    final arr = raw as List<dynamic>;
+    if (arr.length != 3)
+      throw Exception('unexpected arr length: expect 3 but see ${arr.length}');
+    return PartColumn(
+      parts: dco_decode_list_part(arr[0]),
+      gap: dco_decode_u_32(arr[1]),
+      wide: dco_decode_bool(arr[2]),
+    );
+  }
+
+  @protected
+  PartFact dco_decode_part_fact(dynamic raw) {
+    // Codec=Dco (DartCObject based), see doc to use other codecs
+    final arr = raw as List<dynamic>;
+    if (arr.length != 5)
+      throw Exception('unexpected arr length: expect 5 but see ${arr.length}');
+    return PartFact(
+      label: dco_decode_String(arr[0]),
+      value: dco_decode_list_rich_block(arr[1]),
+      short: dco_decode_bool(arr[2]),
+      url: dco_decode_opt_String(arr[3]),
+      look: dco_decode_action_look(arr[4]),
+    );
+  }
+
+  @protected
   PasswordProblem dco_decode_password_problem(dynamic raw) {
     // Codec=Dco (DartCObject based), see doc to use other codecs
     return PasswordProblem.values[raw as int];
@@ -13360,8 +13477,8 @@ class RustLibApiImpl extends RustLibApiImplPlatform implements RustLibApi {
   PostRow dco_decode_post_row(dynamic raw) {
     // Codec=Dco (DartCObject based), see doc to use other codecs
     final arr = raw as List<dynamic>;
-    if (arr.length != 50)
-      throw Exception('unexpected arr length: expect 50 but see ${arr.length}');
+    if (arr.length != 51)
+      throw Exception('unexpected arr length: expect 51 but see ${arr.length}');
     return PostRow(
       id: dco_decode_String(arr[0]),
       channelId: dco_decode_String(arr[1]),
@@ -13405,14 +13522,15 @@ class RustLibApiImpl extends RustLibApiImplPlatform implements RustLibApi {
       images: dco_decode_list_image_tile(arr[39]),
       files: dco_decode_list_file_row(arr[40]),
       cards: dco_decode_list_card(arr[41]),
-      meeting: dco_decode_opt_box_autoadd_meeting(arr[42]),
-      preview: dco_decode_opt_box_autoadd_preview(arr[43]),
-      replies: dco_decode_i_32(arr[44]),
-      lastReplyAt: dco_decode_i_64(arr[45]),
-      repliers: dco_decode_list_replier(arr[46]),
-      replied: dco_decode_i_32(arr[47]),
-      newReplies: dco_decode_i_32(arr[48]),
-      replyMentions: dco_decode_i_32(arr[49]),
+      parts: dco_decode_list_part(arr[42]),
+      meeting: dco_decode_opt_box_autoadd_meeting(arr[43]),
+      preview: dco_decode_opt_box_autoadd_preview(arr[44]),
+      replies: dco_decode_i_32(arr[45]),
+      lastReplyAt: dco_decode_i_64(arr[46]),
+      repliers: dco_decode_list_replier(arr[47]),
+      replied: dco_decode_i_32(arr[48]),
+      newReplies: dco_decode_i_32(arr[49]),
+      replyMentions: dco_decode_i_32(arr[50]),
     );
   }
 
@@ -13807,6 +13925,12 @@ class RustLibApiImpl extends RustLibApiImplPlatform implements RustLibApi {
       terms: dco_decode_opt_String(arr[1]),
       privacy: dco_decode_opt_String(arr[2]),
     );
+  }
+
+  @protected
+  Side dco_decode_side(dynamic raw) {
+    // Codec=Dco (DartCObject based), see doc to use other codecs
+    return Side.values[raw as int];
   }
 
   @protected
@@ -14449,6 +14573,12 @@ class RustLibApiImpl extends RustLibApiImplPlatform implements RustLibApi {
   }
 
   @protected
+  ActionLook sse_decode_box_autoadd_action_look(SseDeserializer deserializer) {
+    // Codec=Sse (Serialization based), see doc to use other codecs
+    return (sse_decode_action_look(deserializer));
+  }
+
+  @protected
   AdminNote sse_decode_box_autoadd_admin_note(SseDeserializer deserializer) {
     // Codec=Sse (Serialization based), see doc to use other codecs
     return (sse_decode_admin_note(deserializer));
@@ -14494,6 +14624,12 @@ class RustLibApiImpl extends RustLibApiImplPlatform implements RustLibApi {
   Burn sse_decode_box_autoadd_burn(SseDeserializer deserializer) {
     // Codec=Sse (Serialization based), see doc to use other codecs
     return (sse_decode_burn(deserializer));
+  }
+
+  @protected
+  CardAction sse_decode_box_autoadd_card_action(SseDeserializer deserializer) {
+    // Codec=Sse (Serialization based), see doc to use other codecs
+    return (sse_decode_card_action(deserializer));
   }
 
   @protected
@@ -14894,12 +15030,14 @@ class RustLibApiImpl extends RustLibApiImplPlatform implements RustLibApi {
     var var_look = sse_decode_action_look(deserializer);
     var var_off = sse_decode_bool(deserializer);
     var var_menu = sse_decode_opt_box_autoadd_choice_list(deserializer);
+    var var_query = sse_decode_opt_Map_String_String_None(deserializer);
     return CardAction(
       id: var_id,
       name: var_name,
       look: var_look,
       off: var_off,
       menu: var_menu,
+      query: var_query,
     );
   }
 
@@ -16798,6 +16936,42 @@ class RustLibApiImpl extends RustLibApiImplPlatform implements RustLibApi {
   }
 
   @protected
+  List<Part> sse_decode_list_part(SseDeserializer deserializer) {
+    // Codec=Sse (Serialization based), see doc to use other codecs
+
+    var len_ = sse_decode_i_32(deserializer);
+    var ans_ = <Part>[];
+    for (var idx_ = 0; idx_ < len_; ++idx_) {
+      ans_.add(sse_decode_part(deserializer));
+    }
+    return ans_;
+  }
+
+  @protected
+  List<PartColumn> sse_decode_list_part_column(SseDeserializer deserializer) {
+    // Codec=Sse (Serialization based), see doc to use other codecs
+
+    var len_ = sse_decode_i_32(deserializer);
+    var ans_ = <PartColumn>[];
+    for (var idx_ = 0; idx_ < len_; ++idx_) {
+      ans_.add(sse_decode_part_column(deserializer));
+    }
+    return ans_;
+  }
+
+  @protected
+  List<PartFact> sse_decode_list_part_fact(SseDeserializer deserializer) {
+    // Codec=Sse (Serialization based), see doc to use other codecs
+
+    var len_ = sse_decode_i_32(deserializer);
+    var ans_ = <PartFact>[];
+    for (var idx_ = 0; idx_ < len_; ++idx_) {
+      ans_.add(sse_decode_part_fact(deserializer));
+    }
+    return ans_;
+  }
+
+  @protected
   List<PersonRow> sse_decode_list_person_row(SseDeserializer deserializer) {
     // Codec=Sse (Serialization based), see doc to use other codecs
 
@@ -17361,6 +17535,19 @@ class RustLibApiImpl extends RustLibApiImplPlatform implements RustLibApi {
   }
 
   @protected
+  ActionLook? sse_decode_opt_box_autoadd_action_look(
+    SseDeserializer deserializer,
+  ) {
+    // Codec=Sse (Serialization based), see doc to use other codecs
+
+    if (sse_decode_bool(deserializer)) {
+      return (sse_decode_box_autoadd_action_look(deserializer));
+    } else {
+      return null;
+    }
+  }
+
+  @protected
   AdminNote? sse_decode_opt_box_autoadd_admin_note(
     SseDeserializer deserializer,
   ) {
@@ -17904,6 +18091,105 @@ class RustLibApiImpl extends RustLibApiImplPlatform implements RustLibApi {
   }
 
   @protected
+  Part sse_decode_part(SseDeserializer deserializer) {
+    // Codec=Sse (Serialization based), see doc to use other codecs
+
+    var tag_ = sse_decode_i_32(deserializer);
+    switch (tag_) {
+      case 0:
+        var var_blocks = sse_decode_list_rich_block(deserializer);
+        var var_quiet = sse_decode_bool(deserializer);
+        var var_small = sse_decode_bool(deserializer);
+        return Part_Text(
+          blocks: var_blocks,
+          quiet: var_quiet,
+          small: var_small,
+        );
+      case 1:
+        var var_facts = sse_decode_list_part_fact(deserializer);
+        return Part_Facts(facts: var_facts);
+      case 2:
+        var var_image = sse_decode_opt_box_autoadd_image_tile(deserializer);
+        var var_about = sse_decode_String(deserializer);
+        var var_width = sse_decode_u_32(deserializer);
+        var var_height = sse_decode_u_32(deserializer);
+        var var_person = sse_decode_bool(deserializer);
+        var var_side = sse_decode_side(deserializer);
+        return Part_Picture(
+          image: var_image,
+          about: var_about,
+          width: var_width,
+          height: var_height,
+          person: var_person,
+          side: var_side,
+        );
+      case 3:
+        return Part_Line();
+      case 4:
+        var var_action = sse_decode_box_autoadd_card_action(deserializer);
+        return Part_Action(action: var_action);
+      case 5:
+        var var_parts = sse_decode_list_part(deserializer);
+        var var_across = sse_decode_bool(deserializer);
+        var var_gap = sse_decode_u_32(deserializer);
+        var var_border = sse_decode_bool(deserializer);
+        var var_gray = sse_decode_bool(deserializer);
+        var var_accent = sse_decode_opt_box_autoadd_action_look(deserializer);
+        var var_most = sse_decode_opt_box_autoadd_u_32(deserializer);
+        return Part_Group(
+          parts: var_parts,
+          across: var_across,
+          gap: var_gap,
+          border: var_border,
+          gray: var_gray,
+          accent: var_accent,
+          most: var_most,
+        );
+      case 6:
+        var var_heading = sse_decode_list_part(deserializer);
+        var var_parts = sse_decode_list_part(deserializer);
+        var var_closed = sse_decode_bool(deserializer);
+        return Part_Fold(
+          heading: var_heading,
+          parts: var_parts,
+          closed: var_closed,
+        );
+      case 7:
+        var var_columns = sse_decode_list_part_column(deserializer);
+        var var_gap = sse_decode_u_32(deserializer);
+        return Part_Columns(columns: var_columns, gap: var_gap);
+      default:
+        throw UnimplementedError('');
+    }
+  }
+
+  @protected
+  PartColumn sse_decode_part_column(SseDeserializer deserializer) {
+    // Codec=Sse (Serialization based), see doc to use other codecs
+    var var_parts = sse_decode_list_part(deserializer);
+    var var_gap = sse_decode_u_32(deserializer);
+    var var_wide = sse_decode_bool(deserializer);
+    return PartColumn(parts: var_parts, gap: var_gap, wide: var_wide);
+  }
+
+  @protected
+  PartFact sse_decode_part_fact(SseDeserializer deserializer) {
+    // Codec=Sse (Serialization based), see doc to use other codecs
+    var var_label = sse_decode_String(deserializer);
+    var var_value = sse_decode_list_rich_block(deserializer);
+    var var_short = sse_decode_bool(deserializer);
+    var var_url = sse_decode_opt_String(deserializer);
+    var var_look = sse_decode_action_look(deserializer);
+    return PartFact(
+      label: var_label,
+      value: var_value,
+      short: var_short,
+      url: var_url,
+      look: var_look,
+    );
+  }
+
+  @protected
   PasswordProblem sse_decode_password_problem(SseDeserializer deserializer) {
     // Codec=Sse (Serialization based), see doc to use other codecs
     var inner = sse_decode_i_32(deserializer);
@@ -18037,6 +18323,7 @@ class RustLibApiImpl extends RustLibApiImplPlatform implements RustLibApi {
     var var_images = sse_decode_list_image_tile(deserializer);
     var var_files = sse_decode_list_file_row(deserializer);
     var var_cards = sse_decode_list_card(deserializer);
+    var var_parts = sse_decode_list_part(deserializer);
     var var_meeting = sse_decode_opt_box_autoadd_meeting(deserializer);
     var var_preview = sse_decode_opt_box_autoadd_preview(deserializer);
     var var_replies = sse_decode_i_32(deserializer);
@@ -18088,6 +18375,7 @@ class RustLibApiImpl extends RustLibApiImplPlatform implements RustLibApi {
       images: var_images,
       files: var_files,
       cards: var_cards,
+      parts: var_parts,
       meeting: var_meeting,
       preview: var_preview,
       replies: var_replies,
@@ -18526,6 +18814,13 @@ class RustLibApiImpl extends RustLibApiImplPlatform implements RustLibApi {
     var var_terms = sse_decode_opt_String(deserializer);
     var var_privacy = sse_decode_opt_String(deserializer);
     return ServerPages(help: var_help, terms: var_terms, privacy: var_privacy);
+  }
+
+  @protected
+  Side sse_decode_side(SseDeserializer deserializer) {
+    // Codec=Sse (Serialization based), see doc to use other codecs
+    var inner = sse_decode_i_32(deserializer);
+    return Side.values[inner];
   }
 
   @protected
@@ -19128,6 +19423,15 @@ class RustLibApiImpl extends RustLibApiImplPlatform implements RustLibApi {
   }
 
   @protected
+  void sse_encode_box_autoadd_action_look(
+    ActionLook self,
+    SseSerializer serializer,
+  ) {
+    // Codec=Sse (Serialization based), see doc to use other codecs
+    sse_encode_action_look(self, serializer);
+  }
+
+  @protected
   void sse_encode_box_autoadd_admin_note(
     AdminNote self,
     SseSerializer serializer,
@@ -19182,6 +19486,15 @@ class RustLibApiImpl extends RustLibApiImplPlatform implements RustLibApi {
   void sse_encode_box_autoadd_burn(Burn self, SseSerializer serializer) {
     // Codec=Sse (Serialization based), see doc to use other codecs
     sse_encode_burn(self, serializer);
+  }
+
+  @protected
+  void sse_encode_box_autoadd_card_action(
+    CardAction self,
+    SseSerializer serializer,
+  ) {
+    // Codec=Sse (Serialization based), see doc to use other codecs
+    sse_encode_card_action(self, serializer);
   }
 
   @protected
@@ -19654,6 +19967,7 @@ class RustLibApiImpl extends RustLibApiImplPlatform implements RustLibApi {
     sse_encode_action_look(self.look, serializer);
     sse_encode_bool(self.off, serializer);
     sse_encode_opt_box_autoadd_choice_list(self.menu, serializer);
+    sse_encode_opt_Map_String_String_None(self.query, serializer);
   }
 
   @protected
@@ -21276,6 +21590,39 @@ class RustLibApiImpl extends RustLibApiImplPlatform implements RustLibApi {
   }
 
   @protected
+  void sse_encode_list_part(List<Part> self, SseSerializer serializer) {
+    // Codec=Sse (Serialization based), see doc to use other codecs
+    sse_encode_i_32(self.length, serializer);
+    for (final item in self) {
+      sse_encode_part(item, serializer);
+    }
+  }
+
+  @protected
+  void sse_encode_list_part_column(
+    List<PartColumn> self,
+    SseSerializer serializer,
+  ) {
+    // Codec=Sse (Serialization based), see doc to use other codecs
+    sse_encode_i_32(self.length, serializer);
+    for (final item in self) {
+      sse_encode_part_column(item, serializer);
+    }
+  }
+
+  @protected
+  void sse_encode_list_part_fact(
+    List<PartFact> self,
+    SseSerializer serializer,
+  ) {
+    // Codec=Sse (Serialization based), see doc to use other codecs
+    sse_encode_i_32(self.length, serializer);
+    for (final item in self) {
+      sse_encode_part_fact(item, serializer);
+    }
+  }
+
+  @protected
   void sse_encode_list_person_row(
     List<PersonRow> self,
     SseSerializer serializer,
@@ -21739,6 +22086,19 @@ class RustLibApiImpl extends RustLibApiImplPlatform implements RustLibApi {
     sse_encode_bool(self != null, serializer);
     if (self != null) {
       sse_encode_box_autoadd_acknowledgements(self, serializer);
+    }
+  }
+
+  @protected
+  void sse_encode_opt_box_autoadd_action_look(
+    ActionLook? self,
+    SseSerializer serializer,
+  ) {
+    // Codec=Sse (Serialization based), see doc to use other codecs
+
+    sse_encode_bool(self != null, serializer);
+    if (self != null) {
+      sse_encode_box_autoadd_action_look(self, serializer);
     }
   }
 
@@ -22300,6 +22660,93 @@ class RustLibApiImpl extends RustLibApiImplPlatform implements RustLibApi {
   }
 
   @protected
+  void sse_encode_part(Part self, SseSerializer serializer) {
+    // Codec=Sse (Serialization based), see doc to use other codecs
+    switch (self) {
+      case Part_Text(
+        blocks: final blocks,
+        quiet: final quiet,
+        small: final small,
+      ):
+        sse_encode_i_32(0, serializer);
+        sse_encode_list_rich_block(blocks, serializer);
+        sse_encode_bool(quiet, serializer);
+        sse_encode_bool(small, serializer);
+      case Part_Facts(facts: final facts):
+        sse_encode_i_32(1, serializer);
+        sse_encode_list_part_fact(facts, serializer);
+      case Part_Picture(
+        image: final image,
+        about: final about,
+        width: final width,
+        height: final height,
+        person: final person,
+        side: final side,
+      ):
+        sse_encode_i_32(2, serializer);
+        sse_encode_opt_box_autoadd_image_tile(image, serializer);
+        sse_encode_String(about, serializer);
+        sse_encode_u_32(width, serializer);
+        sse_encode_u_32(height, serializer);
+        sse_encode_bool(person, serializer);
+        sse_encode_side(side, serializer);
+      case Part_Line():
+        sse_encode_i_32(3, serializer);
+      case Part_Action(action: final action):
+        sse_encode_i_32(4, serializer);
+        sse_encode_box_autoadd_card_action(action, serializer);
+      case Part_Group(
+        parts: final parts,
+        across: final across,
+        gap: final gap,
+        border: final border,
+        gray: final gray,
+        accent: final accent,
+        most: final most,
+      ):
+        sse_encode_i_32(5, serializer);
+        sse_encode_list_part(parts, serializer);
+        sse_encode_bool(across, serializer);
+        sse_encode_u_32(gap, serializer);
+        sse_encode_bool(border, serializer);
+        sse_encode_bool(gray, serializer);
+        sse_encode_opt_box_autoadd_action_look(accent, serializer);
+        sse_encode_opt_box_autoadd_u_32(most, serializer);
+      case Part_Fold(
+        heading: final heading,
+        parts: final parts,
+        closed: final closed,
+      ):
+        sse_encode_i_32(6, serializer);
+        sse_encode_list_part(heading, serializer);
+        sse_encode_list_part(parts, serializer);
+        sse_encode_bool(closed, serializer);
+      case Part_Columns(columns: final columns, gap: final gap):
+        sse_encode_i_32(7, serializer);
+        sse_encode_list_part_column(columns, serializer);
+        sse_encode_u_32(gap, serializer);
+    }
+  }
+
+  @protected
+  void sse_encode_part_column(PartColumn self, SseSerializer serializer) {
+    // Codec=Sse (Serialization based), see doc to use other codecs
+    sse_encode_list_part(self.parts, serializer);
+    sse_encode_u_32(self.gap, serializer);
+    sse_encode_bool(self.wide, serializer);
+  }
+
+  @protected
+  void sse_encode_part_fact(PartFact self, SseSerializer serializer) {
+    // Codec=Sse (Serialization based), see doc to use other codecs
+    sse_encode_String(self.label, serializer);
+    sse_encode_list_rich_block(self.value, serializer);
+    sse_encode_bool(self.short, serializer);
+    sse_encode_opt_String(self.url, serializer);
+    sse_encode_action_look(self.look, serializer);
+  }
+
+  @protected
   void sse_encode_password_problem(
     PasswordProblem self,
     SseSerializer serializer,
@@ -22400,6 +22847,7 @@ class RustLibApiImpl extends RustLibApiImplPlatform implements RustLibApi {
     sse_encode_list_image_tile(self.images, serializer);
     sse_encode_list_file_row(self.files, serializer);
     sse_encode_list_card(self.cards, serializer);
+    sse_encode_list_part(self.parts, serializer);
     sse_encode_opt_box_autoadd_meeting(self.meeting, serializer);
     sse_encode_opt_box_autoadd_preview(self.preview, serializer);
     sse_encode_i_32(self.replies, serializer);
@@ -22737,6 +23185,12 @@ class RustLibApiImpl extends RustLibApiImplPlatform implements RustLibApi {
     sse_encode_opt_String(self.help, serializer);
     sse_encode_opt_String(self.terms, serializer);
     sse_encode_opt_String(self.privacy, serializer);
+  }
+
+  @protected
+  void sse_encode_side(Side self, SseSerializer serializer) {
+    // Codec=Sse (Serialization based), see doc to use other codecs
+    sse_encode_i_32(self.index, serializer);
   }
 
   @protected

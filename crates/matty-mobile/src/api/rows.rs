@@ -9,6 +9,7 @@ use super::details::{Detail, OwnDetail};
 use super::groups::GroupRow;
 use super::hooks::{IntegrationList, IntegrationMade};
 use super::integrations::{CardAction, Choice, Form, FormProblem};
+use super::layout::Part;
 use super::sections::SectionSort;
 use super::suggestions::Suggestion;
 use super::teams::{JoinableTeam, TeamAbout};
@@ -1673,6 +1674,9 @@ pub struct PostRow {
     pub files: Vec<FileRow>,
     /// What an integration attached.
     pub cards: Vec<Card>,
+    /// What an integration laid out under the text. There are no cards and no
+    /// preview then, as in Mattermost's own apps.
+    pub parts: Vec<Part>,
     /// The meeting its first such link joins.
     pub meeting: Option<Meeting>,
     /// What its first link leads to.

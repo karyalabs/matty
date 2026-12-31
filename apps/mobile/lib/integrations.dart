@@ -17,7 +17,6 @@ class const CardActions(final List<CardAction> actions, {super.key, required fin
     extends StatelessWidget {
   @override
   Widget build(BuildContext context) {
-    final core = Core.of(context);
     return Padding(
       padding: const .only(top: 4),
       child: Wrap(
@@ -25,24 +24,27 @@ class const CardActions(final List<CardAction> actions, {super.key, required fin
         runSpacing: 8,
         children: [
           for (final action in actions)
-            if (action.menu case final menu?)
-              _CardMenu(
-                action,
-                menu,
-                key: ValueKey(action.id),
-                postId: postId,
-                busy: core.acting.containsKey((postId, action.id)),
-              )
-            else
-              _CardButton(
-                action,
-                key: ValueKey(action.id),
-                busy: core.acting.containsKey((postId, action.id)),
-                onPressed: () => unawaited(runAction(context, postId, action.id)),
-              ),
+            ActionControl(action, key: ValueKey(action.id), postId: postId),
         ],
       ),
     );
+  }
+}
+
+/// A button or a menu of the message [postId].
+class const ActionControl(final CardAction action, {super.key, required final String postId})
+    extends StatelessWidget {
+  @override
+  Widget build(BuildContext context) {
+    final busy = Core.of(context).acting.containsKey((postId, action.id));
+    return switch (action.menu) {
+      final menu? => _CardMenu(action, menu, postId: postId, busy: busy),
+      null => _CardButton(
+        action,
+        busy: busy,
+        onPressed: () => unawaited(runAction(context, postId, action.id, query: action.query)),
+      ),
+    };
   }
 }
 
@@ -99,9 +101,17 @@ class const InTextButton(
   }
 }
 
+/// The line around a button that looks like [look].
+Color edgeOf(ActionLook look, ColorScheme colors) => switch (look) {
+  ActionLook_Good() => const Color(0xff2e9e5b),
+  ActionLook_Warning() => const Color(0xffd08700),
+  ActionLook_Danger() => colors.error,
+  ActionLook_Color(:final rgb) => Color(0xff000000 | rgb),
+  _ => colors.outlineVariant,
+};
+
 class const _CardButton(
   final CardAction action, {
-  super.key,
   required final bool busy,
   required final VoidCallback onPressed,
 }) extends StatelessWidget {
@@ -112,12 +122,7 @@ class const _CardButton(
     final label = _Busy(busy, child: Text(action.name));
     // An integration's own color goes around the button: text in it could be
     // too faint to read.
-    final edge = switch (action.look) {
-      ActionLook_Good() => const Color(0xff2e9e5b),
-      ActionLook_Warning() => const Color(0xffd08700),
-      ActionLook_Color(:final rgb) => Color(0xff000000 | rgb),
-      _ => colors.outlineVariant,
-    };
+    final edge = edgeOf(action.look, colors);
     return switch (action.look) {
       ActionLook_Main() => FilledButton(onPressed: press, child: label),
       ActionLook_Danger() => OutlinedButton(
@@ -155,7 +160,6 @@ class const _Busy(final bool busy, {required final Widget child}) extends Statel
 class const _CardMenu(
   final CardAction action,
   final ChoiceList menu, {
-  super.key,
   required final String postId,
   required final bool busy,
 }) extends StatelessWidget {
@@ -173,7 +177,8 @@ class const _CardMenu(
       final picked = await choose(context, title: action.name, list: menu, chosen: [?chosen]);
       if (picked == null || picked.isEmpty || core.workspace != workspace) return;
       core.picked[id] = (menu.start, picked.first);
-      if (context.mounted) await runAction(context, postId, action.id, value: picked.first.value);
+      if (!context.mounted) return;
+      await runAction(context, postId, action.id, value: picked.first.value, query: action.query);
     }
 
     return Semantics(

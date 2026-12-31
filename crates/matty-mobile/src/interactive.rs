@@ -36,11 +36,12 @@ pub fn actions(actions: &[PostAction]) -> Vec<CardAction> {
                 listed: listed(&action.options),
                 start: chosen(&action.default_option),
             }),
+            query: None,
         })
         .collect()
 }
 
-fn look(style: &str) -> ActionLook {
+pub fn look(style: &str) -> ActionLook {
     match style.trim().to_ascii_lowercase().as_str() {
         "primary" => ActionLook::Main,
         "danger" => ActionLook::Danger,
@@ -54,7 +55,7 @@ fn look(style: &str) -> ActionLook {
     }
 }
 
-fn source(name: &str, look_up: &str) -> ChoiceSource {
+pub fn source(name: &str, look_up: &str) -> ChoiceSource {
     match name {
         "users" => ChoiceSource::People,
         "channels" => ChoiceSource::Channels,
@@ -64,7 +65,7 @@ fn source(name: &str, look_up: &str) -> ChoiceSource {
     }
 }
 
-fn listed(options: &[PostActionOption]) -> Vec<Choice> {
+pub fn listed(options: &[PostActionOption]) -> Vec<Choice> {
     options
         .iter()
         .map(|option| Choice {
@@ -74,7 +75,7 @@ fn listed(options: &[PostActionOption]) -> Vec<Choice> {
         .collect()
 }
 
-fn chosen(value: &str) -> Vec<String> {
+pub fn chosen(value: &str) -> Vec<String> {
     Vec::from_iter((!value.is_empty()).then(|| value.to_owned()))
 }
 

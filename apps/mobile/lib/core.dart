@@ -286,6 +286,12 @@ class MattyCore extends ChangeNotifier {
     notifyListeners();
   }
 
+  /// Opens or closes a part of a message, by an id of its own.
+  void turn(String part) {
+    if (!unfolded.remove(part)) unfolded.add(part);
+    notifyListeners();
+  }
+
   /// The channels opened last, newest first, for the search to start with.
   final recent = <String>[];
 

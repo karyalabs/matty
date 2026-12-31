@@ -21,6 +21,8 @@ pub struct CardAction {
     pub off: bool,
     /// The choices of a menu. Null for a button.
     pub menu: Option<ChoiceList>,
+    /// What `run_action` takes besides.
+    pub query: Option<HashMap<String, String>>,
 }
 
 /// How an integration wants a button to look.

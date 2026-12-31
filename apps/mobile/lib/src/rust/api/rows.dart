@@ -9,6 +9,7 @@ import 'details.dart';
 import 'groups.dart';
 import 'hooks.dart';
 import 'integrations.dart';
+import 'layout.dart';
 
 import 'package:flutter_rust_bridge/flutter_rust_bridge_for_generated.dart';
 import 'package:freezed_annotation/freezed_annotation.dart' hide protected;
@@ -3400,6 +3401,10 @@ class PostRow {
   /// What an integration attached.
   final List<Card> cards;
 
+  /// What an integration laid out under the text. There are no cards and no
+  /// preview then, as in Mattermost's own apps.
+  final List<Part> parts;
+
   /// The meeting its first such link joins.
   final Meeting? meeting;
 
@@ -3467,6 +3472,7 @@ class PostRow {
     required this.images,
     required this.files,
     required this.cards,
+    required this.parts,
     this.meeting,
     this.preview,
     required this.replies,
@@ -3521,6 +3527,7 @@ class PostRow {
       images.hashCode ^
       files.hashCode ^
       cards.hashCode ^
+      parts.hashCode ^
       meeting.hashCode ^
       preview.hashCode ^
       replies.hashCode ^
@@ -3577,6 +3584,7 @@ class PostRow {
           images == other.images &&
           files == other.files &&
           cards == other.cards &&
+          parts == other.parts &&
           meeting == other.meeting &&
           preview == other.preview &&
           replies == other.replies &&

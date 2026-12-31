@@ -9,6 +9,7 @@
 pub mod acknowledgements;
 pub mod attachments;
 pub mod authors;
+pub mod blocks;
 pub mod bookmarks;
 pub mod choices;
 pub mod colors;

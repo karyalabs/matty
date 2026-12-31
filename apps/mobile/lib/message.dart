@@ -20,6 +20,7 @@ import 'files.dart';
 import 'integrations.dart' show InTextButton, OfMessage;
 import 'flag.dart';
 import 'forward.dart';
+import 'layout.dart';
 import 'links.dart';
 import 'lists.dart';
 import 'own_links.dart';
@@ -226,6 +227,14 @@ class const Message(
                         isAudio(file.name) ? AudioFile(file) : AttachedFile(file),
                       for (final card in post.cards)
                         OfMessage(post.id, child: IntegrationCard(card, post: post)),
+                      if (post.parts.isNotEmpty)
+                        Padding(
+                          padding: const .only(top: 4),
+                          child: OfMessage(
+                            post.id,
+                            child: Parts(post.parts, postId: post.id, gap: 8),
+                          ),
+                        ),
                       if (post.meeting case Meeting(:final service, :final url))
                         Padding(
                           padding: const .only(top: 4),

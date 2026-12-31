@@ -15,6 +15,7 @@ import 'api/finding.dart';
 import 'api/groups.dart';
 import 'api/hooks.dart';
 import 'api/integrations.dart';
+import 'api/layout.dart';
 import 'api/own_emoji.dart';
 import 'api/rows.dart';
 import 'api/search.dart';
@@ -116,6 +117,9 @@ abstract class RustLibApiImplPlatform extends BaseApiImpl<RustLibWire> {
   Acknowledgements dco_decode_box_autoadd_acknowledgements(dynamic raw);
 
   @protected
+  ActionLook dco_decode_box_autoadd_action_look(dynamic raw);
+
+  @protected
   AdminNote dco_decode_box_autoadd_admin_note(dynamic raw);
 
   @protected
@@ -135,6 +139,9 @@ abstract class RustLibApiImplPlatform extends BaseApiImpl<RustLibWire> {
 
   @protected
   Burn dco_decode_box_autoadd_burn(dynamic raw);
+
+  @protected
+  CardAction dco_decode_box_autoadd_card_action(dynamic raw);
 
   @protected
   ChannelAbout dco_decode_box_autoadd_channel_about(dynamic raw);
@@ -644,6 +651,15 @@ abstract class RustLibApiImplPlatform extends BaseApiImpl<RustLibWire> {
   List<OwnLink> dco_decode_list_own_link(dynamic raw);
 
   @protected
+  List<Part> dco_decode_list_part(dynamic raw);
+
+  @protected
+  List<PartColumn> dco_decode_list_part_column(dynamic raw);
+
+  @protected
+  List<PartFact> dco_decode_list_part_fact(dynamic raw);
+
+  @protected
   List<PersonRow> dco_decode_list_person_row(dynamic raw);
 
   @protected
@@ -764,6 +780,9 @@ abstract class RustLibApiImplPlatform extends BaseApiImpl<RustLibWire> {
 
   @protected
   Acknowledgements? dco_decode_opt_box_autoadd_acknowledgements(dynamic raw);
+
+  @protected
+  ActionLook? dco_decode_opt_box_autoadd_action_look(dynamic raw);
 
   @protected
   AdminNote? dco_decode_opt_box_autoadd_admin_note(dynamic raw);
@@ -901,6 +920,15 @@ abstract class RustLibApiImplPlatform extends BaseApiImpl<RustLibWire> {
   OwnLink dco_decode_own_link(dynamic raw);
 
   @protected
+  Part dco_decode_part(dynamic raw);
+
+  @protected
+  PartColumn dco_decode_part_column(dynamic raw);
+
+  @protected
+  PartFact dco_decode_part_fact(dynamic raw);
+
+  @protected
   PasswordProblem dco_decode_password_problem(dynamic raw);
 
   @protected
@@ -998,6 +1026,9 @@ abstract class RustLibApiImplPlatform extends BaseApiImpl<RustLibWire> {
 
   @protected
   ServerPages dco_decode_server_pages(dynamic raw);
+
+  @protected
+  Side dco_decode_side(dynamic raw);
 
   @protected
   SignInAnswer dco_decode_sign_in_answer(dynamic raw);
@@ -1154,6 +1185,9 @@ abstract class RustLibApiImplPlatform extends BaseApiImpl<RustLibWire> {
   );
 
   @protected
+  ActionLook sse_decode_box_autoadd_action_look(SseDeserializer deserializer);
+
+  @protected
   AdminNote sse_decode_box_autoadd_admin_note(SseDeserializer deserializer);
 
   @protected
@@ -1179,6 +1213,9 @@ abstract class RustLibApiImplPlatform extends BaseApiImpl<RustLibWire> {
 
   @protected
   Burn sse_decode_box_autoadd_burn(SseDeserializer deserializer);
+
+  @protected
+  CardAction sse_decode_box_autoadd_card_action(SseDeserializer deserializer);
 
   @protected
   ChannelAbout sse_decode_box_autoadd_channel_about(
@@ -1722,6 +1759,15 @@ abstract class RustLibApiImplPlatform extends BaseApiImpl<RustLibWire> {
   List<OwnLink> sse_decode_list_own_link(SseDeserializer deserializer);
 
   @protected
+  List<Part> sse_decode_list_part(SseDeserializer deserializer);
+
+  @protected
+  List<PartColumn> sse_decode_list_part_column(SseDeserializer deserializer);
+
+  @protected
+  List<PartFact> sse_decode_list_part_fact(SseDeserializer deserializer);
+
+  @protected
   List<PersonRow> sse_decode_list_person_row(SseDeserializer deserializer);
 
   @protected
@@ -1856,6 +1902,11 @@ abstract class RustLibApiImplPlatform extends BaseApiImpl<RustLibWire> {
 
   @protected
   Acknowledgements? sse_decode_opt_box_autoadd_acknowledgements(
+    SseDeserializer deserializer,
+  );
+
+  @protected
+  ActionLook? sse_decode_opt_box_autoadd_action_look(
     SseDeserializer deserializer,
   );
 
@@ -2029,6 +2080,15 @@ abstract class RustLibApiImplPlatform extends BaseApiImpl<RustLibWire> {
   OwnLink sse_decode_own_link(SseDeserializer deserializer);
 
   @protected
+  Part sse_decode_part(SseDeserializer deserializer);
+
+  @protected
+  PartColumn sse_decode_part_column(SseDeserializer deserializer);
+
+  @protected
+  PartFact sse_decode_part_fact(SseDeserializer deserializer);
+
+  @protected
   PasswordProblem sse_decode_password_problem(SseDeserializer deserializer);
 
   @protected
@@ -2132,6 +2192,9 @@ abstract class RustLibApiImplPlatform extends BaseApiImpl<RustLibWire> {
 
   @protected
   ServerPages sse_decode_server_pages(SseDeserializer deserializer);
+
+  @protected
+  Side sse_decode_side(SseDeserializer deserializer);
 
   @protected
   SignInAnswer sse_decode_sign_in_answer(SseDeserializer deserializer);
@@ -2308,6 +2371,12 @@ abstract class RustLibApiImplPlatform extends BaseApiImpl<RustLibWire> {
   );
 
   @protected
+  void sse_encode_box_autoadd_action_look(
+    ActionLook self,
+    SseSerializer serializer,
+  );
+
+  @protected
   void sse_encode_box_autoadd_admin_note(
     AdminNote self,
     SseSerializer serializer,
@@ -2342,6 +2411,12 @@ abstract class RustLibApiImplPlatform extends BaseApiImpl<RustLibWire> {
 
   @protected
   void sse_encode_box_autoadd_burn(Burn self, SseSerializer serializer);
+
+  @protected
+  void sse_encode_box_autoadd_card_action(
+    CardAction self,
+    SseSerializer serializer,
+  );
 
   @protected
   void sse_encode_box_autoadd_channel_about(
@@ -3058,6 +3133,18 @@ abstract class RustLibApiImplPlatform extends BaseApiImpl<RustLibWire> {
   void sse_encode_list_own_link(List<OwnLink> self, SseSerializer serializer);
 
   @protected
+  void sse_encode_list_part(List<Part> self, SseSerializer serializer);
+
+  @protected
+  void sse_encode_list_part_column(
+    List<PartColumn> self,
+    SseSerializer serializer,
+  );
+
+  @protected
+  void sse_encode_list_part_fact(List<PartFact> self, SseSerializer serializer);
+
+  @protected
   void sse_encode_list_person_row(
     List<PersonRow> self,
     SseSerializer serializer,
@@ -3225,6 +3312,12 @@ abstract class RustLibApiImplPlatform extends BaseApiImpl<RustLibWire> {
   @protected
   void sse_encode_opt_box_autoadd_acknowledgements(
     Acknowledgements? self,
+    SseSerializer serializer,
+  );
+
+  @protected
+  void sse_encode_opt_box_autoadd_action_look(
+    ActionLook? self,
     SseSerializer serializer,
   );
 
@@ -3469,6 +3562,15 @@ abstract class RustLibApiImplPlatform extends BaseApiImpl<RustLibWire> {
   void sse_encode_own_link(OwnLink self, SseSerializer serializer);
 
   @protected
+  void sse_encode_part(Part self, SseSerializer serializer);
+
+  @protected
+  void sse_encode_part_column(PartColumn self, SseSerializer serializer);
+
+  @protected
+  void sse_encode_part_fact(PartFact self, SseSerializer serializer);
+
+  @protected
   void sse_encode_password_problem(
     PasswordProblem self,
     SseSerializer serializer,
@@ -3581,6 +3683,9 @@ abstract class RustLibApiImplPlatform extends BaseApiImpl<RustLibWire> {
 
   @protected
   void sse_encode_server_pages(ServerPages self, SseSerializer serializer);
+
+  @protected
+  void sse_encode_side(Side self, SseSerializer serializer);
 
   @protected
   void sse_encode_sign_in_answer(SignInAnswer self, SseSerializer serializer);

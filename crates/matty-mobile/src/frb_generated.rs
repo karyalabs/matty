@@ -10826,12 +10826,15 @@ impl SseDecode for crate::api::integrations::CardAction {
         let mut var_look = <crate::api::integrations::ActionLook>::sse_decode(deserializer);
         let mut var_off = <bool>::sse_decode(deserializer);
         let mut var_menu = <Option<crate::api::integrations::ChoiceList>>::sse_decode(deserializer);
+        let mut var_query =
+            <Option<std::collections::HashMap<String, String>>>::sse_decode(deserializer);
         return crate::api::integrations::CardAction {
             id: var_id,
             name: var_name,
             look: var_look,
             off: var_off,
             menu: var_menu,
+            query: var_query,
         };
     }
 }
@@ -13181,6 +13184,42 @@ impl SseDecode for Vec<crate::api::choices::OwnLink> {
     }
 }
 
+impl SseDecode for Vec<crate::api::layout::Part> {
+    // Codec=Sse (Serialization based), see doc to use other codecs
+    fn sse_decode(deserializer: &mut flutter_rust_bridge::for_generated::SseDeserializer) -> Self {
+        let mut len_ = <i32>::sse_decode(deserializer);
+        let mut ans_ = Vec::with_capacity(len_ as usize);
+        for idx_ in 0..len_ {
+            ans_.push(<crate::api::layout::Part>::sse_decode(deserializer));
+        }
+        return ans_;
+    }
+}
+
+impl SseDecode for Vec<crate::api::layout::PartColumn> {
+    // Codec=Sse (Serialization based), see doc to use other codecs
+    fn sse_decode(deserializer: &mut flutter_rust_bridge::for_generated::SseDeserializer) -> Self {
+        let mut len_ = <i32>::sse_decode(deserializer);
+        let mut ans_ = Vec::with_capacity(len_ as usize);
+        for idx_ in 0..len_ {
+            ans_.push(<crate::api::layout::PartColumn>::sse_decode(deserializer));
+        }
+        return ans_;
+    }
+}
+
+impl SseDecode for Vec<crate::api::layout::PartFact> {
+    // Codec=Sse (Serialization based), see doc to use other codecs
+    fn sse_decode(deserializer: &mut flutter_rust_bridge::for_generated::SseDeserializer) -> Self {
+        let mut len_ = <i32>::sse_decode(deserializer);
+        let mut ans_ = Vec::with_capacity(len_ as usize);
+        for idx_ in 0..len_ {
+            ans_.push(<crate::api::layout::PartFact>::sse_decode(deserializer));
+        }
+        return ans_;
+    }
+}
+
 impl SseDecode for Vec<crate::api::rows::PersonRow> {
     // Codec=Sse (Serialization based), see doc to use other codecs
     fn sse_decode(deserializer: &mut flutter_rust_bridge::for_generated::SseDeserializer) -> Self {
@@ -13812,6 +13851,19 @@ impl SseDecode for Option<crate::api::rows::Acknowledgements> {
     }
 }
 
+impl SseDecode for Option<crate::api::integrations::ActionLook> {
+    // Codec=Sse (Serialization based), see doc to use other codecs
+    fn sse_decode(deserializer: &mut flutter_rust_bridge::for_generated::SseDeserializer) -> Self {
+        if (<bool>::sse_decode(deserializer)) {
+            return Some(<crate::api::integrations::ActionLook>::sse_decode(
+                deserializer,
+            ));
+        } else {
+            return None;
+        }
+    }
+}
+
 impl SseDecode for Option<crate::api::rows::AdminNote> {
     // Codec=Sse (Serialization based), see doc to use other codecs
     fn sse_decode(deserializer: &mut flutter_rust_bridge::for_generated::SseDeserializer) -> Self {
@@ -14340,6 +14392,126 @@ impl SseDecode for crate::api::choices::OwnLink {
     }
 }
 
+impl SseDecode for crate::api::layout::Part {
+    // Codec=Sse (Serialization based), see doc to use other codecs
+    fn sse_decode(deserializer: &mut flutter_rust_bridge::for_generated::SseDeserializer) -> Self {
+        let mut tag_ = <i32>::sse_decode(deserializer);
+        match tag_ {
+            0 => {
+                let mut var_blocks = <Vec<crate::api::rows::RichBlock>>::sse_decode(deserializer);
+                let mut var_quiet = <bool>::sse_decode(deserializer);
+                let mut var_small = <bool>::sse_decode(deserializer);
+                return crate::api::layout::Part::Text {
+                    blocks: var_blocks,
+                    quiet: var_quiet,
+                    small: var_small,
+                };
+            }
+            1 => {
+                let mut var_facts = <Vec<crate::api::layout::PartFact>>::sse_decode(deserializer);
+                return crate::api::layout::Part::Facts { facts: var_facts };
+            }
+            2 => {
+                let mut var_image = <Option<crate::api::rows::ImageTile>>::sse_decode(deserializer);
+                let mut var_about = <String>::sse_decode(deserializer);
+                let mut var_width = <u32>::sse_decode(deserializer);
+                let mut var_height = <u32>::sse_decode(deserializer);
+                let mut var_person = <bool>::sse_decode(deserializer);
+                let mut var_side = <crate::api::layout::Side>::sse_decode(deserializer);
+                return crate::api::layout::Part::Picture {
+                    image: var_image,
+                    about: var_about,
+                    width: var_width,
+                    height: var_height,
+                    person: var_person,
+                    side: var_side,
+                };
+            }
+            3 => {
+                return crate::api::layout::Part::Line;
+            }
+            4 => {
+                let mut var_action =
+                    <crate::api::integrations::CardAction>::sse_decode(deserializer);
+                return crate::api::layout::Part::Action { action: var_action };
+            }
+            5 => {
+                let mut var_parts = <Vec<crate::api::layout::Part>>::sse_decode(deserializer);
+                let mut var_across = <bool>::sse_decode(deserializer);
+                let mut var_gap = <u32>::sse_decode(deserializer);
+                let mut var_border = <bool>::sse_decode(deserializer);
+                let mut var_gray = <bool>::sse_decode(deserializer);
+                let mut var_accent =
+                    <Option<crate::api::integrations::ActionLook>>::sse_decode(deserializer);
+                let mut var_most = <Option<u32>>::sse_decode(deserializer);
+                return crate::api::layout::Part::Group {
+                    parts: var_parts,
+                    across: var_across,
+                    gap: var_gap,
+                    border: var_border,
+                    gray: var_gray,
+                    accent: var_accent,
+                    most: var_most,
+                };
+            }
+            6 => {
+                let mut var_heading = <Vec<crate::api::layout::Part>>::sse_decode(deserializer);
+                let mut var_parts = <Vec<crate::api::layout::Part>>::sse_decode(deserializer);
+                let mut var_closed = <bool>::sse_decode(deserializer);
+                return crate::api::layout::Part::Fold {
+                    heading: var_heading,
+                    parts: var_parts,
+                    closed: var_closed,
+                };
+            }
+            7 => {
+                let mut var_columns =
+                    <Vec<crate::api::layout::PartColumn>>::sse_decode(deserializer);
+                let mut var_gap = <u32>::sse_decode(deserializer);
+                return crate::api::layout::Part::Columns {
+                    columns: var_columns,
+                    gap: var_gap,
+                };
+            }
+            _ => {
+                unimplemented!("");
+            }
+        }
+    }
+}
+
+impl SseDecode for crate::api::layout::PartColumn {
+    // Codec=Sse (Serialization based), see doc to use other codecs
+    fn sse_decode(deserializer: &mut flutter_rust_bridge::for_generated::SseDeserializer) -> Self {
+        let mut var_parts = <Vec<crate::api::layout::Part>>::sse_decode(deserializer);
+        let mut var_gap = <u32>::sse_decode(deserializer);
+        let mut var_wide = <bool>::sse_decode(deserializer);
+        return crate::api::layout::PartColumn {
+            parts: var_parts,
+            gap: var_gap,
+            wide: var_wide,
+        };
+    }
+}
+
+impl SseDecode for crate::api::layout::PartFact {
+    // Codec=Sse (Serialization based), see doc to use other codecs
+    fn sse_decode(deserializer: &mut flutter_rust_bridge::for_generated::SseDeserializer) -> Self {
+        let mut var_label = <String>::sse_decode(deserializer);
+        let mut var_value = <Vec<crate::api::rows::RichBlock>>::sse_decode(deserializer);
+        let mut var_short = <bool>::sse_decode(deserializer);
+        let mut var_url = <Option<String>>::sse_decode(deserializer);
+        let mut var_look = <crate::api::integrations::ActionLook>::sse_decode(deserializer);
+        return crate::api::layout::PartFact {
+            label: var_label,
+            value: var_value,
+            short: var_short,
+            url: var_url,
+            look: var_look,
+        };
+    }
+}
+
 impl SseDecode for crate::api::rows::PasswordProblem {
     // Codec=Sse (Serialization based), see doc to use other codecs
     fn sse_decode(deserializer: &mut flutter_rust_bridge::for_generated::SseDeserializer) -> Self {
@@ -14484,6 +14656,7 @@ impl SseDecode for crate::api::rows::PostRow {
         let mut var_images = <Vec<crate::api::rows::ImageTile>>::sse_decode(deserializer);
         let mut var_files = <Vec<crate::api::rows::FileRow>>::sse_decode(deserializer);
         let mut var_cards = <Vec<crate::api::rows::Card>>::sse_decode(deserializer);
+        let mut var_parts = <Vec<crate::api::layout::Part>>::sse_decode(deserializer);
         let mut var_meeting = <Option<crate::api::rows::Meeting>>::sse_decode(deserializer);
         let mut var_preview = <Option<crate::api::rows::Preview>>::sse_decode(deserializer);
         let mut var_replies = <i32>::sse_decode(deserializer);
@@ -14535,6 +14708,7 @@ impl SseDecode for crate::api::rows::PostRow {
             images: var_images,
             files: var_files,
             cards: var_cards,
+            parts: var_parts,
             meeting: var_meeting,
             preview: var_preview,
             replies: var_replies,
@@ -15077,6 +15251,19 @@ impl SseDecode for crate::api::rows::ServerPages {
             help: var_help,
             terms: var_terms,
             privacy: var_privacy,
+        };
+    }
+}
+
+impl SseDecode for crate::api::layout::Side {
+    // Codec=Sse (Serialization based), see doc to use other codecs
+    fn sse_decode(deserializer: &mut flutter_rust_bridge::for_generated::SseDeserializer) -> Self {
+        let mut inner = <i32>::sse_decode(deserializer);
+        return match inner {
+            0 => crate::api::layout::Side::Start,
+            1 => crate::api::layout::Side::Center,
+            2 => crate::api::layout::Side::End,
+            _ => unreachable!("Invalid variant for Side: {}", inner),
         };
     }
 }
@@ -16311,6 +16498,7 @@ impl flutter_rust_bridge::IntoDart for crate::api::integrations::CardAction {
             self.look.into_into_dart().into_dart(),
             self.off.into_into_dart().into_dart(),
             self.menu.into_into_dart().into_dart(),
+            self.query.into_into_dart().into_dart(),
         ]
         .into_dart()
     }
@@ -18695,6 +18883,136 @@ impl flutter_rust_bridge::IntoIntoDart<crate::api::choices::OwnLink>
     }
 }
 // Codec=Dco (DartCObject based), see doc to use other codecs
+impl flutter_rust_bridge::IntoDart for crate::api::layout::Part {
+    fn into_dart(self) -> flutter_rust_bridge::for_generated::DartAbi {
+        match self {
+            crate::api::layout::Part::Text {
+                blocks,
+                quiet,
+                small,
+            } => [
+                0.into_dart(),
+                blocks.into_into_dart().into_dart(),
+                quiet.into_into_dart().into_dart(),
+                small.into_into_dart().into_dart(),
+            ]
+            .into_dart(),
+            crate::api::layout::Part::Facts { facts } => {
+                [1.into_dart(), facts.into_into_dart().into_dart()].into_dart()
+            }
+            crate::api::layout::Part::Picture {
+                image,
+                about,
+                width,
+                height,
+                person,
+                side,
+            } => [
+                2.into_dart(),
+                image.into_into_dart().into_dart(),
+                about.into_into_dart().into_dart(),
+                width.into_into_dart().into_dart(),
+                height.into_into_dart().into_dart(),
+                person.into_into_dart().into_dart(),
+                side.into_into_dart().into_dart(),
+            ]
+            .into_dart(),
+            crate::api::layout::Part::Line => [3.into_dart()].into_dart(),
+            crate::api::layout::Part::Action { action } => {
+                [4.into_dart(), action.into_into_dart().into_dart()].into_dart()
+            }
+            crate::api::layout::Part::Group {
+                parts,
+                across,
+                gap,
+                border,
+                gray,
+                accent,
+                most,
+            } => [
+                5.into_dart(),
+                parts.into_into_dart().into_dart(),
+                across.into_into_dart().into_dart(),
+                gap.into_into_dart().into_dart(),
+                border.into_into_dart().into_dart(),
+                gray.into_into_dart().into_dart(),
+                accent.into_into_dart().into_dart(),
+                most.into_into_dart().into_dart(),
+            ]
+            .into_dart(),
+            crate::api::layout::Part::Fold {
+                heading,
+                parts,
+                closed,
+            } => [
+                6.into_dart(),
+                heading.into_into_dart().into_dart(),
+                parts.into_into_dart().into_dart(),
+                closed.into_into_dart().into_dart(),
+            ]
+            .into_dart(),
+            crate::api::layout::Part::Columns { columns, gap } => [
+                7.into_dart(),
+                columns.into_into_dart().into_dart(),
+                gap.into_into_dart().into_dart(),
+            ]
+            .into_dart(),
+            _ => {
+                unimplemented!("");
+            }
+        }
+    }
+}
+impl flutter_rust_bridge::for_generated::IntoDartExceptPrimitive for crate::api::layout::Part {}
+impl flutter_rust_bridge::IntoIntoDart<crate::api::layout::Part> for crate::api::layout::Part {
+    fn into_into_dart(self) -> crate::api::layout::Part {
+        self
+    }
+}
+// Codec=Dco (DartCObject based), see doc to use other codecs
+impl flutter_rust_bridge::IntoDart for crate::api::layout::PartColumn {
+    fn into_dart(self) -> flutter_rust_bridge::for_generated::DartAbi {
+        [
+            self.parts.into_into_dart().into_dart(),
+            self.gap.into_into_dart().into_dart(),
+            self.wide.into_into_dart().into_dart(),
+        ]
+        .into_dart()
+    }
+}
+impl flutter_rust_bridge::for_generated::IntoDartExceptPrimitive
+    for crate::api::layout::PartColumn
+{
+}
+impl flutter_rust_bridge::IntoIntoDart<crate::api::layout::PartColumn>
+    for crate::api::layout::PartColumn
+{
+    fn into_into_dart(self) -> crate::api::layout::PartColumn {
+        self
+    }
+}
+// Codec=Dco (DartCObject based), see doc to use other codecs
+impl flutter_rust_bridge::IntoDart for crate::api::layout::PartFact {
+    fn into_dart(self) -> flutter_rust_bridge::for_generated::DartAbi {
+        [
+            self.label.into_into_dart().into_dart(),
+            self.value.into_into_dart().into_dart(),
+            self.short.into_into_dart().into_dart(),
+            self.url.into_into_dart().into_dart(),
+            self.look.into_into_dart().into_dart(),
+        ]
+        .into_dart()
+    }
+}
+impl flutter_rust_bridge::for_generated::IntoDartExceptPrimitive for crate::api::layout::PartFact {}
+impl flutter_rust_bridge::IntoIntoDart<crate::api::layout::PartFact>
+    for crate::api::layout::PartFact
+{
+    fn into_into_dart(self) -> crate::api::layout::PartFact {
+        self
+    }
+}
+// Codec=Dco (DartCObject based), see doc to use other codecs
 impl flutter_rust_bridge::IntoDart for crate::api::rows::PasswordProblem {
     fn into_dart(self) -> flutter_rust_bridge::for_generated::DartAbi {
         match self {
@@ -18856,6 +19174,7 @@ impl flutter_rust_bridge::IntoDart for crate::api::rows::PostRow {
             self.images.into_into_dart().into_dart(),
             self.files.into_into_dart().into_dart(),
             self.cards.into_into_dart().into_dart(),
+            self.parts.into_into_dart().into_dart(),
             self.meeting.into_into_dart().into_dart(),
             self.preview.into_into_dart().into_dart(),
             self.replies.into_into_dart().into_dart(),
@@ -19474,6 +19793,23 @@ impl flutter_rust_bridge::IntoIntoDart<crate::api::rows::ServerPages>
     for crate::api::rows::ServerPages
 {
     fn into_into_dart(self) -> crate::api::rows::ServerPages {
+        self
+    }
+}
+// Codec=Dco (DartCObject based), see doc to use other codecs
+impl flutter_rust_bridge::IntoDart for crate::api::layout::Side {
+    fn into_dart(self) -> flutter_rust_bridge::for_generated::DartAbi {
+        match self {
+            Self::Start => 0.into_dart(),
+            Self::Center => 1.into_dart(),
+            Self::End => 2.into_dart(),
+            _ => unreachable!(),
+        }
+    }
+}
+impl flutter_rust_bridge::for_generated::IntoDartExceptPrimitive for crate::api::layout::Side {}
+impl flutter_rust_bridge::IntoIntoDart<crate::api::layout::Side> for crate::api::layout::Side {
+    fn into_into_dart(self) -> crate::api::layout::Side {
         self
     }
 }
@@ -20296,6 +20632,7 @@ impl SseEncode for crate::api::integrations::CardAction {
         <crate::api::integrations::ActionLook>::sse_encode(self.look, serializer);
         <bool>::sse_encode(self.off, serializer);
         <Option<crate::api::integrations::ChoiceList>>::sse_encode(self.menu, serializer);
+        <Option<std::collections::HashMap<String, String>>>::sse_encode(self.query, serializer);
     }
 }
 
@@ -22165,6 +22502,36 @@ impl SseEncode for Vec<crate::api::choices::OwnLink> {
     }
 }
 
+impl SseEncode for Vec<crate::api::layout::Part> {
+    // Codec=Sse (Serialization based), see doc to use other codecs
+    fn sse_encode(self, serializer: &mut flutter_rust_bridge::for_generated::SseSerializer) {
+        <i32>::sse_encode(self.len() as _, serializer);
+        for item in self {
+            <crate::api::layout::Part>::sse_encode(item, serializer);
+        }
+    }
+}
+
+impl SseEncode for Vec<crate::api::layout::PartColumn> {
+    // Codec=Sse (Serialization based), see doc to use other codecs
+    fn sse_encode(self, serializer: &mut flutter_rust_bridge::for_generated::SseSerializer) {
+        <i32>::sse_encode(self.len() as _, serializer);
+        for item in self {
+            <crate::api::layout::PartColumn>::sse_encode(item, serializer);
+        }
+    }
+}
+
+impl SseEncode for Vec<crate::api::layout::PartFact> {
+    // Codec=Sse (Serialization based), see doc to use other codecs
+    fn sse_encode(self, serializer: &mut flutter_rust_bridge::for_generated::SseSerializer) {
+        <i32>::sse_encode(self.len() as _, serializer);
+        for item in self {
+            <crate::api::layout::PartFact>::sse_encode(item, serializer);
+        }
+    }
+}
+
 impl SseEncode for Vec<crate::api::rows::PersonRow> {
     // Codec=Sse (Serialization based), see doc to use other codecs
     fn sse_encode(self, serializer: &mut flutter_rust_bridge::for_generated::SseSerializer) {
@@ -22688,6 +23055,16 @@ impl SseEncode for Option<crate::api::rows::Acknowledgements> {
     }
 }
 
+impl SseEncode for Option<crate::api::integrations::ActionLook> {
+    // Codec=Sse (Serialization based), see doc to use other codecs
+    fn sse_encode(self, serializer: &mut flutter_rust_bridge::for_generated::SseSerializer) {
+        <bool>::sse_encode(self.is_some(), serializer);
+        if let Some(value) = self {
+            <crate::api::integrations::ActionLook>::sse_encode(value, serializer);
+        }
+    }
+}
+
 impl SseEncode for Option<crate::api::rows::AdminNote> {
     // Codec=Sse (Serialization based), see doc to use other codecs
     fn sse_encode(self, serializer: &mut flutter_rust_bridge::for_generated::SseSerializer) {
@@ -23140,6 +23517,107 @@ impl SseEncode for crate::api::choices::OwnLink {
     }
 }
 
+impl SseEncode for crate::api::layout::Part {
+    // Codec=Sse (Serialization based), see doc to use other codecs
+    fn sse_encode(self, serializer: &mut flutter_rust_bridge::for_generated::SseSerializer) {
+        match self {
+            crate::api::layout::Part::Text {
+                blocks,
+                quiet,
+                small,
+            } => {
+                <i32>::sse_encode(0, serializer);
+                <Vec<crate::api::rows::RichBlock>>::sse_encode(blocks, serializer);
+                <bool>::sse_encode(quiet, serializer);
+                <bool>::sse_encode(small, serializer);
+            }
+            crate::api::layout::Part::Facts { facts } => {
+                <i32>::sse_encode(1, serializer);
+                <Vec<crate::api::layout::PartFact>>::sse_encode(facts, serializer);
+            }
+            crate::api::layout::Part::Picture {
+                image,
+                about,
+                width,
+                height,
+                person,
+                side,
+            } => {
+                <i32>::sse_encode(2, serializer);
+                <Option<crate::api::rows::ImageTile>>::sse_encode(image, serializer);
+                <String>::sse_encode(about, serializer);
+                <u32>::sse_encode(width, serializer);
+                <u32>::sse_encode(height, serializer);
+                <bool>::sse_encode(person, serializer);
+                <crate::api::layout::Side>::sse_encode(side, serializer);
+            }
+            crate::api::layout::Part::Line => {
+                <i32>::sse_encode(3, serializer);
+            }
+            crate::api::layout::Part::Action { action } => {
+                <i32>::sse_encode(4, serializer);
+                <crate::api::integrations::CardAction>::sse_encode(action, serializer);
+            }
+            crate::api::layout::Part::Group {
+                parts,
+                across,
+                gap,
+                border,
+                gray,
+                accent,
+                most,
+            } => {
+                <i32>::sse_encode(5, serializer);
+                <Vec<crate::api::layout::Part>>::sse_encode(parts, serializer);
+                <bool>::sse_encode(across, serializer);
+                <u32>::sse_encode(gap, serializer);
+                <bool>::sse_encode(border, serializer);
+                <bool>::sse_encode(gray, serializer);
+                <Option<crate::api::integrations::ActionLook>>::sse_encode(accent, serializer);
+                <Option<u32>>::sse_encode(most, serializer);
+            }
+            crate::api::layout::Part::Fold {
+                heading,
+                parts,
+                closed,
+            } => {
+                <i32>::sse_encode(6, serializer);
+                <Vec<crate::api::layout::Part>>::sse_encode(heading, serializer);
+                <Vec<crate::api::layout::Part>>::sse_encode(parts, serializer);
+                <bool>::sse_encode(closed, serializer);
+            }
+            crate::api::layout::Part::Columns { columns, gap } => {
+                <i32>::sse_encode(7, serializer);
+                <Vec<crate::api::layout::PartColumn>>::sse_encode(columns, serializer);
+                <u32>::sse_encode(gap, serializer);
+            }
+            _ => {
+                unimplemented!("");
+            }
+        }
+    }
+}
+
+impl SseEncode for crate::api::layout::PartColumn {
+    // Codec=Sse (Serialization based), see doc to use other codecs
+    fn sse_encode(self, serializer: &mut flutter_rust_bridge::for_generated::SseSerializer) {
+        <Vec<crate::api::layout::Part>>::sse_encode(self.parts, serializer);
+        <u32>::sse_encode(self.gap, serializer);
+        <bool>::sse_encode(self.wide, serializer);
+    }
+}
+
+impl SseEncode for crate::api::layout::PartFact {
+    // Codec=Sse (Serialization based), see doc to use other codecs
+    fn sse_encode(self, serializer: &mut flutter_rust_bridge::for_generated::SseSerializer) {
+        <String>::sse_encode(self.label, serializer);
+        <Vec<crate::api::rows::RichBlock>>::sse_encode(self.value, serializer);
+        <bool>::sse_encode(self.short, serializer);
+        <Option<String>>::sse_encode(self.url, serializer);
+        <crate::api::integrations::ActionLook>::sse_encode(self.look, serializer);
+    }
+}
+
 impl SseEncode for crate::api::rows::PasswordProblem {
     // Codec=Sse (Serialization based), see doc to use other codecs
     fn sse_encode(self, serializer: &mut flutter_rust_bridge::for_generated::SseSerializer) {
@@ -23253,6 +23731,7 @@ impl SseEncode for crate::api::rows::PostRow {
         <Vec<crate::api::rows::ImageTile>>::sse_encode(self.images, serializer);
         <Vec<crate::api::rows::FileRow>>::sse_encode(self.files, serializer);
         <Vec<crate::api::rows::Card>>::sse_encode(self.cards, serializer);
+        <Vec<crate::api::layout::Part>>::sse_encode(self.parts, serializer);
         <Option<crate::api::rows::Meeting>>::sse_encode(self.meeting, serializer);
         <Option<crate::api::rows::Preview>>::sse_encode(self.preview, serializer);
         <i32>::sse_encode(self.replies, serializer);
@@ -23692,6 +24171,23 @@ impl SseEncode for crate::api::rows::ServerPages {
         <Option<String>>::sse_encode(self.help, serializer);
         <Option<String>>::sse_encode(self.terms, serializer);
         <Option<String>>::sse_encode(self.privacy, serializer);
+    }
+}
+
+impl SseEncode for crate::api::layout::Side {
+    // Codec=Sse (Serialization based), see doc to use other codecs
+    fn sse_encode(self, serializer: &mut flutter_rust_bridge::for_generated::SseSerializer) {
+        <i32>::sse_encode(
+            match self {
+                crate::api::layout::Side::Start => 0,
+                crate::api::layout::Side::Center => 1,
+                crate::api::layout::Side::End => 2,
+                _ => {
+                    unimplemented!("");
+                }
+            },
+            serializer,
+        );
     }
 }
 

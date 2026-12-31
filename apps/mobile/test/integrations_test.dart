@@ -432,6 +432,89 @@ void main() {
     expect(shows('Message Hiring'), isFalse);
   });
 
+  testWidgets('a message laid out in blocks works like one with cards', (tester) async {
+    Map<String, Object?> says(String text) => {'type': 'text', 'text': text};
+    await begin(tester);
+    server.say(
+      'bea',
+      'design',
+      'Release 7 is ready.',
+      props: {
+        'mm_blocks': [
+          {
+            'type': 'container',
+            'flow': 'horizontal',
+            'border': true,
+            'gap': 'small',
+            'content': [
+              {
+                'type': 'button',
+                'text': '**Promote**',
+                'action_id': 'promote',
+                'query': {'to': 'eu'},
+              },
+              {
+                'type': 'static_select',
+                'placeholder': 'Next step',
+                'action_id': 'next',
+                'options': [
+                  {'text': 'Wait a day', 'value': 'wait'},
+                ],
+              },
+            ],
+          },
+          {'type': 'something new'},
+          {
+            'type': 'collapsible',
+            'collapsed': true,
+            'header': [says('12 changes')],
+            'content': [says('Faster search')],
+          },
+          {
+            'type': 'container',
+            'max_height': 'small',
+            'content': [for (var line = 1; line < 20; line++) says('Line $line')],
+          },
+        ],
+      },
+    );
+    await enter(tester);
+    await tester.tap(find.text('Design'));
+    await waitFor(tester, () => shows('Promote'));
+    await toNewest(tester);
+
+    expect(shows('Faster search'), isFalse);
+    await tester.tap(find.text('12 changes'));
+    await tester.pumpAndSettle();
+    expect(shows('Faster search'), isTrue);
+    await tester.tap(find.text('12 changes'));
+    await tester.pumpAndSettle();
+    expect(shows('Faster search'), isFalse);
+
+    expect(find.text('Line 19').hitTestable(), findsNothing);
+    await tester.tap(find.text('Show more'));
+    await tester.pumpAndSettle();
+    expect(find.text('Line 19').hitTestable(), findsOneWidget);
+    expect(shows('Show more'), isFalse);
+
+    await tester.ensureVisible(find.text('Next step'));
+    await tester.pumpAndSettle();
+    await tester.tap(find.text('Next step'));
+    await tester.pumpAndSettle();
+    await tester.tap(find.text('Wait a day'));
+    await waitFor(tester, () => server.pressed.isNotEmpty && shows('Message Hiring'));
+    expect(server.pressed, ['next wait']);
+    await tester.pageBack();
+    await tester.pumpAndSettle();
+    await tester.ensureVisible(find.text('Promote'));
+    await tester.pumpAndSettle();
+    await tester.tap(find.text('Promote'));
+    await waitFor(tester, () => server.pressed.length == 2);
+    expect(server.pressed.last, 'promote {to: eu}');
+    await waitFor(tester, () => shows('Message Hiring'));
+    await tester.pumpAndSettle();
+  });
+
   test('what was entered stays when its form comes again', () {
     FormField asks(FieldKind kind) => FormField(
       name: 'it',

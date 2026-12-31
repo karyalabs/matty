@@ -35,6 +35,7 @@ use matty_model::acknowledgements::{UNDO_WINDOW_MS, acknowledged, not_acknowledg
 use matty_model::authors::{
     AUTO_REPLY, AiGenerated, ai_generated, from_webhook, webhook_icon, webhook_name,
 };
+use matty_model::blocks;
 use matty_model::colors;
 use matty_model::custom_status;
 use matty_model::ephemeral::{is_ephemeral, take_ephemeral, with_ephemeral, with_thread_ephemeral};
@@ -66,6 +67,7 @@ use crate::api::choices::{Aside, Noted};
 use crate::api::commands::{CommandRow, SendStep};
 use crate::api::details;
 use crate::api::integrations::{Choice, ChoiceSource, Filled, FormProblem};
+use crate::api::layout::Part;
 use crate::api::rows::{
     AccessToken, Acknowledgements, ActivityKind, ActivityRow, AdminNote, AuthorizedApp, AutoReply,
     BannerSettings, Bookmark, Bookmarks, Burn, Card, CardField, ChannelAbout, ChannelKind,
@@ -80,6 +82,7 @@ use crate::api::rows::{
 };
 use crate::display::{self, Settings};
 use crate::interactive::{self, Answer, Interactive};
+use crate::layout::Maker;
 use crate::notices::Notices;
 use crate::text;
 use crate::told::Told;
@@ -5145,7 +5148,8 @@ impl State {
                         && within_group(above.created_at, post.create_at)
                 });
             let files = self.files(post);
-            let preview = self.preview_under(post);
+            let parts = self.parts(post);
+            let preview = (parts.is_empty().then(|| self.preview_under(post))).flatten();
             let reactions = self.reactions(post);
             // What a copy of it would lose.
             let movable = post.root_id.is_empty()
@@ -5249,11 +5253,13 @@ impl State {
                         size: file.size,
                     })
                     .collect(),
-                cards: post
-                    .attachments()
-                    .iter()
-                    .map(|card| self.card(card, post))
-                    .collect(),
+                cards: if parts.is_empty() {
+                    let cards = post.attachments();
+                    cards.iter().map(|card| self.card(card, post)).collect()
+                } else {
+                    Vec::new()
+                },
+                parts,
                 meeting: (!system && !unsent)
                     .then(|| meetings::in_message(&post.message))
                     .flatten()
@@ -5451,6 +5457,17 @@ impl State {
             spans: text::one_line(blocks),
             files: post.metadata.files.len() as i32,
         })
+    }
+
+    /// What an integration laid out in `post`.
+    fn parts(&self, post: &Post) -> Vec<Part> {
+        let images = &post.metadata.images;
+        let maker = Maker {
+            read: &|text| self.blocks_in(post, text),
+            picture: &|url| LinkedPicture::new(url, images, (0, 0)).and_then(web_tile),
+            server: &self.server,
+        };
+        maker.all(blocks::blocks(post))
     }
 
     fn card(&self, card: &MessageAttachment, post: &Post) -> Card {
