@@ -35,7 +35,7 @@ General → Pull Requests:
 
 The organization is on the Free plan, which has no organization rulesets,
 so each repository gets its own copy. In matty, gpuicn, gpui-icons and
-.github (the ones with a `ci` check; homebrew-tap has none): Settings →
+.github (the ones with a required check; homebrew-tap has none): Settings →
 Rules → **Rulesets** → New ruleset → New branch ruleset:
 
 - Name `default branches`, enforcement Active, no bypass list.
@@ -44,7 +44,9 @@ Rules → **Rulesets** → New ruleset → New branch ruleset:
   Require status checks to pass, with the check `check` in Matty and
   gpuicn (`ci` in the others until they move to the same CI), source GitHub
   Actions, and "Require branches to be up to date" left off (after-merge
-  checks master instead). No merge queue ([CI.md](CI.md)).
+  checks master instead).
+- Merge queue: none in Matty and gpuicn ([CI.md](CI.md)). gpui-icons and
+  .github have one, and their `ci` workflows run on `merge_group`.
 
 Leave "Require a pull request before merging" off for now: the release
 workflows of gpuicn and gpui-icons push only tags. Pull requests merge by

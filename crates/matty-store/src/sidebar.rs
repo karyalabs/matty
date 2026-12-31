@@ -1191,7 +1191,7 @@ pub fn mark_viewed(
 }
 
 /// Sets the user's read position in a channel to what the server says, after
-/// marking a post unread.
+/// marking a post unread. That takes back a read kept for the server.
 pub fn set_read_state(
     conn: &Connection,
     channel_id: &str,
@@ -1213,7 +1213,7 @@ pub fn set_read_state(
         state.mention_count_root,
         state.urgent_mention_count
     ])?;
-    Ok(())
+    crate::unsent::forget(conn, crate::unsent::Read::Channel, channel_id)
 }
 
 /// Archives a channel (`channel_deleted`), or restores it with 0. Archived

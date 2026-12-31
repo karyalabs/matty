@@ -226,7 +226,7 @@ async fn the_last_of_several_folds_counts() {
     let dir = tempfile::tempdir().unwrap();
     let path = dir.path().join("account.sqlite");
     let server = Server::start(false).await;
-    let (sync, changes) = launch(&path, &server).await;
+    let (sync, _changes) = launch(&path, &server).await;
     server.kept().delay = 200;
     for want in [true, false, true] {
         fold(&sync, want);

@@ -427,6 +427,7 @@ fn open(
             open: HashMap::new(),
             roles: Roles::default(),
             notify_props: HashMap::new(),
+            changes_me: false,
             notices: Notices::default(),
             pinned: HashMap::new(),
             bookmarks: HashMap::new(),
@@ -942,6 +943,7 @@ impl Session {
             password: email.map(|_| password),
             ..ProfilePatch::default()
         };
+        lock(&self.state).changes_me = true;
         self.change_me(Request::UpdateProfile { patch }, |state| {
             state.me.name = own_name(&User {
                 username: profile.username.clone(),
@@ -1776,6 +1778,9 @@ struct State {
     roles: Roles,
     /// The user's own notification settings, by Mattermost's names.
     notify_props: HashMap<String, String>,
+    /// The user changed their profile, and a screen waits for the answer. That
+    /// can be who they were, as with an address that waits for its link.
+    changes_me: bool,
     /// What the phone notifies about by itself.
     notices: Notices,
     /// How many messages are pinned in each channel that was opened.
@@ -2278,13 +2283,27 @@ impl State {
                     for user in users.iter() {
                         if user.id == self.me.id {
                             self.know_me(user);
+                            if std::mem::take(&mut self.changes_me) {
+                                self.sent
+                                    .retain(|_, sent| !matches!(sent, CoreEvent::Me { .. }));
+                                home = true;
+                            }
                         }
                         self.know_names(user);
-                        let before = self.users.insert(user.id.clone(), user.clone());
-                        news |= before.as_ref() != Some(user);
+                        let mut user = user.clone();
+                        // Others' copy of the user leaves out what notifies
+                        // them, which has to be there when a change is refused.
+                        if user.notify_props.is_empty()
+                            && let Some(known) = self.users.get(&user.id)
+                        {
+                            user.notify_props.clone_from(&known.notify_props);
+                        }
+                        let id = user.id.clone();
+                        news |= self.users.get(&id) != Some(&user);
+                        self.users.insert(id.clone(), user);
                         // They may have a new picture.
-                        if self.avatars_asked.contains_key(&user.id) {
-                            self.ask_avatar(&user.id);
+                        if self.avatars_asked.contains_key(&id) {
+                            self.ask_avatar(&id);
                         }
                     }
                     // The same people as they were known, as when a channel is
