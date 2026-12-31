@@ -95,10 +95,21 @@ class _MattyAppState extends State<MattyApp> with WidgetsBindingObserver {
       WidgetsBinding.instance.addPostFrameCallback((_) => _arrive(link));
     }
     _failures = _core.failures.stream.listen(
-      (message) => _messenger.currentState!
+      (message) => _speaker
         ..hideCurrentSnackBar()
         ..showSnackBar(SnackBar(content: Text(message))),
     );
+  }
+
+  /// Where a failure shows. On a tablet held upright the list has one of its
+  /// own, unless a screen is over all of it.
+  ScaffoldMessengerState get _speaker {
+    var covered = false;
+    _navigator.currentState!.popUntil((route) {
+      covered |= route is PageRoute && !route.isFirst;
+      return true;
+    });
+    return (covered ? null : _core.pane?.listAlone) ?? _messenger.currentState!;
   }
 
   void _arrive(String link) => unawaited(

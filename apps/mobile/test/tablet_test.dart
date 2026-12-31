@@ -18,6 +18,15 @@ void main() {
     await tester.pumpAndSettle();
   }
 
+  /// What went wrong shows, whichever part is there to say it.
+  Future<void> fails(WidgetTester tester) async {
+    core.failures.add('That did not work.');
+    await tester.pumpAndSettle();
+    expect(find.text('That did not work.').hitTestable(), findsOneWidget);
+    await tester.pumpAndSettle(const Duration(seconds: 5));
+    expect(find.text('That did not work.'), findsNothing);
+  }
+
   final name = find.descendant(
     of: find.byType(EditChannelScreen),
     matching: find.byType(TextField),
@@ -60,6 +69,7 @@ void main() {
       await tester.pumpAndSettle();
     }
     expect(find.byType(EditChannelScreen), findsNothing);
+    await fails(tester);
     expect(find.byType(Conversation).hitTestable(), findsOneWidget);
     await tester.binding.handlePopRoute();
     await tester.pumpAndSettle();
@@ -78,7 +88,9 @@ void main() {
     await tester.pumpAndSettle();
     expect(find.byType(Conversation), findsNothing);
     expect(list.hitTestable(), findsWidgets);
+    await fails(tester);
     await turn(tester, lying);
+    await fails(tester);
     expect(shows('Pick a conversation to read it here.'), isTrue);
     await stop(tester);
   });

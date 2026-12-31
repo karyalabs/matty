@@ -54,6 +54,11 @@ class Pane(final MattyCore _core) {
     navigator?.pushAndRemoveUntil(route, (route) => route.isFirst);
   }
 
+  /// Where the list says something, when it is all there is to see.
+  final _list = GlobalKey<ScaffoldMessengerState>();
+  ScaffoldMessengerState? get listAlone =>
+      _covers.value && !_shows.value ? _list.currentState : null;
+
   /// Android's back closes what is over the conversation, then what is over
   /// the list, and goes Home before it leaves the app. A conversation that
   /// covers the list closes too.
@@ -222,7 +227,7 @@ class _SideBySideState extends State<SideBySide> {
                       .removePadding(removeRight: wide)
                       .copyWith(size: Size(list, media.size.height)),
                   // What it says shows on its own side.
-                  child: ScaffoldMessenger(child: _Screens(_list, child, _core)),
+                  child: ScaffoldMessenger(key: pane._list, child: _Screens(_list, child, _core)),
                 ),
               ),
             ),
