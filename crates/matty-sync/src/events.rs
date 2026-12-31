@@ -374,6 +374,14 @@ pub(crate) fn apply(
                 match sidebar::category_sort_order(conn, &category.id)? {
                     Some(order) => {
                         sidebar::upsert_category(conn, &category.team_id, &category, order)?;
+                        // Any change to a category names its fold too, so one
+                        // the server lacks stays. One it has is over: what
+                        // comes next is newer.
+                        if let Some(fold) = sidebar::keep_fold(conn, &category.id)?
+                            && fold.collapsed == category.collapsed
+                        {
+                            sidebar::forget_fold(conn, &fold)?;
+                        }
                         dirty.teams.insert(category.team_id);
                     }
                     None => fetches.push(Fetch::Categories(category.team_id)),
