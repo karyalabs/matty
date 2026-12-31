@@ -903,7 +903,7 @@ mod tests {
                     .await;
             }
             for again in [false, true] {
-                let client = Client::new(&server.uri()).unwrap().with_token("t");
+                let client = Client::new(server.uri()).unwrap().with_token("t");
                 let (results, mut loaded) = tokio::sync::mpsc::unbounded_channel();
                 let id = "s1".to_owned();
                 run(
