@@ -50,7 +50,7 @@ class const ServersScreen({super.key}) extends StatelessWidget {
         ),
       ],
       last: ('Sign out', () => _leave(screen, account)),
-      lastIcon: LucideIcons.logOut,
+      lastIcon: LucideIcons.logOutDir,
     );
   }
 
@@ -67,7 +67,7 @@ class const ServersScreen({super.key}) extends StatelessWidget {
           for (final account in accounts.all)
             ListTile(
               minTileHeight: 60,
-              contentPadding: const .only(left: 16, right: 4),
+              contentPadding: const .directional(start: 16, end: 4),
               leading: const Icon(LucideIcons.server, size: 20),
               title: Semantics(
                 value: core.isUnread(account) ? 'Unread' : null,

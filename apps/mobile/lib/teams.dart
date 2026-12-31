@@ -7,6 +7,7 @@ import 'package:material_ui/material_ui.dart';
 
 import 'channels.dart';
 import 'core.dart';
+import 'direction.dart';
 import 'files.dart';
 import 'form.dart';
 import 'groups.dart';
@@ -58,8 +59,8 @@ class _TeamBarState extends State<TeamBar> {
     for (final TeamTab(:id, :unread, :mentions) in Core.read(context).teams) {
       if (!unread && mentions == 0) continue;
       if (_tabs[id]?.currentContext?.findRenderObject() case final RenderBox tab when tab.hasSize) {
-        // Its mark is on its icon.
-        final mark = tab.localToGlobal(const Offset(_TeamTab.iconEnd, 0), ancestor: bar).dx;
+        // Its mark is on its icon. This is how far it is from where the bar begins.
+        final mark = _fromStart(tab, bar) + _TeamTab.iconEnd;
         if (mark < 24) before = (id, mentions > 0);
         if (mark > bar.size.width + 4) after ??= (id, mentions > 0);
       }
@@ -72,18 +73,25 @@ class _TeamBarState extends State<TeamBar> {
     }
   }
 
+  /// How far from where the bar begins [tab] does, which is on the right in a
+  /// language written from there.
+  double _fromStart(RenderBox tab, RenderBox bar) {
+    final left = tab.localToGlobal(Offset.zero, ancestor: bar).dx;
+    return Directionality.of(context) == .rtl ? bar.size.width - left - tab.size.width : left;
+  }
+
   /// Brings a team in sight, with some of the next one. One that is in sight
   /// already stays where it is.
   void _show(String? id, {bool still = false}) {
     final tab = _tabs[id]?.currentContext?.findRenderObject();
     final bar = context.findRenderObject();
     if (tab is! RenderBox || bar is! RenderBox) return;
-    final left = tab.localToGlobal(Offset.zero, ancestor: bar).dx - 48;
-    final right = left + tab.size.width + 96 - bar.size.width;
-    final by = left < 0
-        ? left
-        : right > 0
-        ? right
+    final start = _fromStart(tab, bar) - 48;
+    final end = start + tab.size.width + 96 - bar.size.width;
+    final by = start < 0
+        ? start
+        : end > 0
+        ? end
         : 0.0;
     final place = _scroll.position;
     final to = clampDouble(place.pixels + by, place.minScrollExtent, place.maxScrollExtent);
@@ -125,23 +133,26 @@ class _TeamBarState extends State<TeamBar> {
           ),
         ),
         if (_before case (final id, final mentions))
-          Positioned(left: 0, child: _More(mentions, left: true, onTap: () => _show(id))),
+          PositionedDirectional(
+            start: 0,
+            child: _More(mentions, back: true, onTap: () => _show(id)),
+          ),
         if (_after case (final id, final mentions))
-          Positioned(right: 0, child: _More(mentions, onTap: () => _show(id))),
+          PositionedDirectional(end: 0, child: _More(mentions, onTap: () => _show(id))),
       ],
     );
   }
 }
 
 /// Leads to a team past the end of the bar with something unread.
-class const _More(final bool mentions, {final bool left = false, required final VoidCallback onTap})
+class const _More(final bool mentions, {final bool back = false, required final VoidCallback onTap})
     extends StatelessWidget {
   @override
   Widget build(BuildContext context) {
     final colors = ColorScheme.of(context);
-    final (end, start) = left
-        ? (Alignment.centerLeft, Alignment.centerRight)
-        : (Alignment.centerRight, Alignment.centerLeft);
+    final (end, start) = back
+        ? (AlignmentDirectional.centerStart, AlignmentDirectional.centerEnd)
+        : (AlignmentDirectional.centerEnd, AlignmentDirectional.centerStart);
     return Semantics(
       button: true,
       label: 'More unread teams',
@@ -165,7 +176,7 @@ class const _More(final bool mentions, {final bool left = false, required final 
             smallSize: 8,
             backgroundColor: mentions ? colors.error : colors.primary,
             child: Icon(
-              left ? LucideIcons.chevronLeft : LucideIcons.chevronRight,
+              back ? LucideIcons.chevronLeftDir : LucideIcons.chevronRightDir,
               size: 16,
               color: colors.onSurfaceVariant,
             ),
@@ -220,9 +231,9 @@ class const _TeamTab(
                     TeamTile(id, name, size: _icon),
                     // Its channels are below, with marks of their own.
                     if (!chosen && strong)
-                      Positioned(
+                      PositionedDirectional(
                         top: -6,
-                        right: -6,
+                        end: -6,
                         child: Container(
                           padding: const .all(2),
                           decoration: ShapeDecoration(color: behind, shape: const StadiumBorder()),
@@ -296,7 +307,7 @@ Future<void> showTeamMenu(BuildContext context) => showSheet(context, (sheet, cl
         SheetAction(icon, label, onTap: () => close(act)),
       if (rights.leave)
         SheetAction(
-          LucideIcons.logOut,
+          LucideIcons.logOutDir,
           'Leave team',
           danger: true,
           onTap: () => close(() => _leave(context, team)),
@@ -321,7 +332,7 @@ Future<void> _readAll(BuildContext context, TeamTab team) async {
 Future<void> _leave(BuildContext context, TeamTab team) async {
   final sure = await confirm(
     context,
-    title: 'Leave ${team.name}?',
+    title: 'Leave ${isolated(team.name)}?',
     text: "You'll leave all of its channels. To come back, join it again or ask for an invite.",
     action: 'Leave team',
   );
@@ -847,7 +858,7 @@ class _TeamPeopleScreenState extends State<TeamPeopleScreen> with Waits {
   Future<void> _remove(PersonRow person) async {
     final sure = await confirm(
       context,
-      title: 'Remove ${person.name}?',
+      title: 'Remove ${isolated(person.name)}?',
       text: 'They leave ${widget.team.name} and all of its channels.',
       action: 'Remove',
     );
@@ -1118,7 +1129,7 @@ class _InviteByEmailScreenState extends State<InviteByEmailScreen> with Waits, F
             child: ChoiceBox(
               [for (final channel in _channels) channel.name].join(', '),
               hint: 'Choose channels',
-              icon: LucideIcons.chevronRight,
+              icon: LucideIcons.chevronRightDir,
               onTap: _choose,
             ),
           ),

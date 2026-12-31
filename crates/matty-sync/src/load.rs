@@ -223,6 +223,10 @@ pub(crate) enum Loaded {
         channel: Box<Channel>,
         member: Option<Box<ChannelMember>>,
     },
+    /// The user's membership of a channel, asked for by itself.
+    Membership(Box<ChannelMember>),
+    /// The membership of this channel, asked for by itself, did not come.
+    NoMembership(String),
     /// A team the user joined; its channels follow as [`Loaded::Team`].
     TeamInfo(Box<Team>),
     /// A team's sidebar categories, reloaded.
@@ -425,6 +429,14 @@ pub(crate) async fn fetch(
                 };
                 Ok(Loaded::channel(channel, member))
             }
+            Fetch::Membership(channel_id) => match client.my_channel_member(channel_id).await {
+                Ok(member) => Ok(Loaded::Membership(Box::new(member))),
+                // The engine waits for this answer before it asks again.
+                Err(error) => {
+                    tracing::warn!(%error, "could not load a channel's membership");
+                    Ok(Loaded::NoMembership(channel_id.clone()))
+                }
+            },
             Fetch::Team(team_id) => {
                 let teams = client.my_teams().await?;
                 let Some(joined) = teams.into_iter().find(|t| &t.id == team_id) else {

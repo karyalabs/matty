@@ -10,7 +10,10 @@
 //! window that have no name. What a screen reader then says on each
 //! platform still takes a manual pass: `docs/journeys/m2-screen-readers.md`.
 
-use crate::common::{self, Drive};
+use crate::common::{
+    self, Drive,
+    reader::{self, Tree},
+};
 use gpui_kit::{Action, AppContext as _, VisualTestContext};
 use matty_app::actions;
 
@@ -38,8 +41,30 @@ fn audit(cx: &mut VisualTestContext, surface: &str, expected: &str, failures: &m
             .unwrap();
         shown |= labels.iter().any(|label| label == expected);
         failures.extend(unnamed.into_iter().map(|path| format!("{surface}: {path}")));
+        let mut cx = VisualTestContext::from_window(window, cx);
+        let tree = reader::tree(&mut cx);
+        failures.extend(unusable(&tree).map(|what| format!("{surface}: {what}")));
     }
     assert!(shown, "{surface} did not open: nothing drew {expected:?}");
+}
+
+/// What a screen reader can't use of `tree`, the tree the platform is given:
+/// a control or a dialog with no name in it, and a control it can't press.
+fn unusable(tree: &Tree) -> impl Iterator<Item = String> {
+    let nodes = tree.reached().into_iter();
+    nodes.filter_map(|node| {
+        let pressed = match node.role() {
+            "Dialog" | "AlertDialog" => return node.label().is_empty().then(|| node.text()),
+            "Button" | "CheckBox" | "Link" | "ListBoxOption" | "MenuItem" | "MenuItemCheckBox"
+            | "MenuItemRadio" | "RadioButton" | "Switch" | "Tab" => node.does("Click"),
+            "ComboBox" | "MultilineTextInput" | "PasswordInput" | "TextInput" => {
+                node.does("SetValue") || node.does("Click")
+            }
+            _ => return None,
+        };
+        let pressed = pressed || node.is("disabled") || node.is_chosen_radio();
+        (node.label().is_empty() || !pressed).then(|| node.text())
+    })
 }
 
 #[gpui_kit::test]
@@ -130,8 +155,16 @@ fn the_new_surfaces_have_no_unnamed_controls(cx: &mut gpui_kit::TestAppContext) 
             "Leave channel",
             Box::new(actions::ChannelInfo),
         ),
-        ("Recent mentions", "Jump", Box::new(actions::RecentMentions)),
-        ("Saved messages", "Jump", Box::new(actions::SavedMessages)),
+        (
+            "Recent mentions",
+            "No bots",
+            Box::new(actions::RecentMentions),
+        ),
+        (
+            "Saved messages",
+            "Copy as checklist",
+            Box::new(actions::SavedMessages),
+        ),
         (
             "Settings",
             "Search settings",

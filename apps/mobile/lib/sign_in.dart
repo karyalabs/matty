@@ -9,6 +9,7 @@ import 'package:url_launcher/url_launcher.dart';
 
 import 'accounts.dart';
 import 'core.dart';
+import 'direction.dart';
 import 'form.dart';
 import 'parts.dart';
 import 'src/rust/api/account.dart' as rust;
@@ -566,7 +567,7 @@ class const SignOutRow({super.key}) extends StatelessWidget {
     final color = ColorScheme.of(context).error;
     return ListTile(
       onTap: () => signOut(context),
-      leading: Icon(LucideIcons.logOut, size: 20, color: color),
+      leading: Icon(LucideIcons.logOutDir, size: 20, color: color),
       title: const Text('Sign out'),
       textColor: color,
     );
@@ -658,7 +659,7 @@ class _CodeFieldState extends State<_CodeField> {
                 keyboardType: .number,
                 autofillHints: const [AutofillHints.oneTimeCode],
                 inputFormatters: [
-                  FilteringTextInputFormatter.digitsOnly,
+                  const DigitsFormatter(),
                   LengthLimitingTextInputFormatter(_digits),
                 ],
                 onChanged: (code) {

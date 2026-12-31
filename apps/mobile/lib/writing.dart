@@ -9,9 +9,9 @@ const textFormats = [
   (rust.TextFormat.italic, 'Italic', LucideIcons.italic),
   (rust.TextFormat.strikethrough, 'Strikethrough', LucideIcons.strikethrough),
   (rust.TextFormat.code, 'Code', LucideIcons.code),
-  (rust.TextFormat.quote, 'Quote', LucideIcons.textQuote),
-  (rust.TextFormat.bullets, 'Bulleted list', LucideIcons.list),
-  (rust.TextFormat.numbers, 'Numbered list', LucideIcons.listOrdered),
+  (rust.TextFormat.quote, 'Quote', LucideIcons.textQuoteDir),
+  (rust.TextFormat.bullets, 'Bulleted list', LucideIcons.listDir),
+  (rust.TextFormat.numbers, 'Numbered list', LucideIcons.listOrderedDir),
 ];
 
 /// The phone's own menu over a text box, with formats for what is selected.

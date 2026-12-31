@@ -116,7 +116,13 @@ pub(crate) fn start(cx: &mut App) {
 /// on, nothing outside Matty turns it off ([`blocked_by`]), and the notice showed at
 /// least `usage::GRACE` ago.
 fn due(settings: &Settings, now: u64) -> Option<Ping> {
-    if !settings.usage_count || blocked_by().is_some() {
+    due_unless(blocked_by().is_some(), settings, now)
+}
+
+/// [`due`] with what is outside Matty passed in, so that a test does not
+/// depend on the environment it runs in.
+fn due_unless(blocked: bool, settings: &Settings, now: u64) -> Option<Ping> {
+    if !settings.usage_count || blocked {
         return None;
     }
     let (new, week, month) = settings.usage.due(now)?;
@@ -155,11 +161,18 @@ mod tests {
         let mut settings = Settings::default();
         settings.usage.launched(false);
         settings.usage.told(shown);
+        // Not `due`: MATTY_NO_USAGE_COUNT or DO_NOT_TRACK in the
+        // environment of whoever runs the tests would answer for it.
+        let due = |settings: &Settings, now| due_unless(false, settings, now);
         assert!(
             due(&settings, shown + 300).is_none(),
             "a restart in the hour"
         );
         assert!(due(&settings, shown + usage::GRACE).is_some());
+        assert!(
+            due_unless(true, &settings, shown + usage::GRACE).is_none(),
+            "turned off from outside Matty"
+        );
         settings.usage_count = false;
         assert!(due(&settings, shown + usage::GRACE).is_none());
         assert!(due(&settings, shown + 3 * 86_400).is_none());

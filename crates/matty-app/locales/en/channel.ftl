@@ -311,6 +311,8 @@ chan-download-all = Download all { $count } files
 ## The header
 
 chan-menu = Channel menu
+# For screen readers: which channel, or whose conversation.
+chan-menu-label = Channel menu, { $name }
 chan-menu-notifications = Notifications…
 chan-menu-find = Find in here
 chan-menu-view = View and alerts

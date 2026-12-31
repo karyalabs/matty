@@ -72,7 +72,7 @@ class _OwnEmojiScreenState extends State<OwnEmojiScreen> with ForAccount {
                             final emoji = found[index];
                             return ListTile(
                               key: ValueKey(emoji.id),
-                              contentPadding: const .only(left: 16, right: 4),
+                              contentPadding: const .directional(start: 16, end: 4),
                               leading: SizedBox.square(
                                 dimension: 24,
                                 child: Core.of(context).customEmoji.containsKey(emoji.name)
