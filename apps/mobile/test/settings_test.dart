@@ -10,6 +10,7 @@ import 'package:material_ui/material_ui.dart';
 import 'package:matty/about.dart';
 import 'package:matty/parts.dart';
 import 'package:matty/sign_in.dart';
+import 'package:matty/src/rust/api/choices.dart' as rust;
 import 'package:url_launcher_platform_interface/url_launcher_platform_interface.dart';
 
 import 'support.dart';
@@ -23,6 +24,29 @@ Future<void> openDisplay(WidgetTester tester) async {
 
 void main() {
   setUpAll(loadRust);
+
+  testWidgets('a note made with no connection reaches the server after all', (tester) async {
+    await begin(tester);
+    await enter(tester, 'Town Square');
+    final account = core.accounts.current!.key;
+    String note() => rust.noteOn(what: .person, id: 'bea');
+    rust.setNote(account: account, what: .person, id: 'bea', note: 'Likes tea');
+    await waitFor(tester, () => server.preferences[('matty_user_notes', 'bea')] == 'Likes tea');
+    await stop(tester);
+
+    server.away = true;
+    await start(tester);
+    await waitFor(tester, () => shows('Town Square') && note() == 'Likes tea');
+    rust.setNote(account: account, what: .person, id: 'bea', note: 'Likes coffee');
+    await waitFor(tester, () => note() == 'Likes coffee');
+    await stop(tester);
+
+    server.away = false;
+    await start(tester);
+    await waitFor(tester, () => server.preferences[('matty_user_notes', 'bea')] == 'Likes coffee');
+    expect(note(), 'Likes coffee');
+    await stop(tester);
+  });
 
   testWidgets('a picture is changed and removed, and other people’s follow', (tester) async {
     await begin(tester);

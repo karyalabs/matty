@@ -34,7 +34,8 @@ Fixed, Removed.
 - What you typed in an integration's form stays when one of its fields makes the form change.
 - After you press a bot's button, Matty opens the page or channel the bot sends you to. Nothing happened before.
 - Opening a channel with more than 60 unread messages shows all of them. Matty showed the first 60 only and marked the channel read.
-- What you do without a connection now reaches the server once it is back: messages and threads you read, "Mark all as read" in Threads, sidebar categories you fold, drafts you write or clear, and private notes, saved replies and settings you change. Notes, replies and settings are lost if you quit Matty before it connects again.
+- What you do without a connection now reaches the server once it is back: messages and threads you read, "Mark all as read" in Threads, sidebar categories you fold, drafts you write or clear, and private notes, saved replies and settings you change. It waits through a restart too.
+- A message is no longer sent twice when the connection was lost while it was being sent and Matty was restarted before it was back.
 - **Send now** on a scheduled message no longer sends it a second time at its planned time when the connection drops just then.
 - Your first message to someone no longer sits under "Loading older messages" for good.
 - A draft sent from another tab or device no longer stays in the message box.

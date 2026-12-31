@@ -92,6 +92,9 @@ pub enum Command {
     /// sidebar from now on, for an app that shows the last message under
     /// each direct message.
     ShowPreviews,
+    /// Sends [`ChangeSet::AccountPreferences`](crate::ChangeSet::AccountPreferences)
+    /// with those the cache has, for an app that starts with no connection.
+    ShowPreferences,
     /// The channel the app will likely open once the sidebar is in: its
     /// posts are fetched as soon as the account has loaded, side by side
     /// with the teams, instead of a round trip after them. Send it after
@@ -939,6 +942,9 @@ pub(crate) struct Engine {
     /// category and name, and whether each was removed. They go again with
     /// the next connection.
     unsent_preferences: BTreeMap<(String, String), (Preference, bool)>,
+    /// Whether those an earlier run kept ([`unsent::kept_preferences`]) are
+    /// among them, as after the first load.
+    preferences_restored: bool,
     /// The preferences of closed conversations opened before the account has
     /// loaded, which show them again. The server does not have them yet.
     shown_early: Vec<Preference>,
@@ -1083,6 +1089,7 @@ impl Engine {
             resync_waits: false,
             changed_preferences: BTreeSet::new(),
             unsent_preferences: BTreeMap::new(),
+            preferences_restored: false,
             shown_early: Vec::new(),
             load_done: false,
             held_links: Vec::new(),
@@ -1410,6 +1417,12 @@ impl Engine {
                     publish_drafts(&tx, dirty)?;
                 }
                 Command::ShowPreviews => self.previews = true,
+                Command::ShowPreferences => {
+                    let kept = account_preferences(&all_preferences(&tx)?);
+                    if !kept.is_empty() {
+                        dirty.direct.push(ChangeSet::AccountPreferences(kept));
+                    }
+                }
                 Command::SignOut => {
                     // Nothing queued in this session may go out under the
                     // next, even if the cache outlives the sign out (#194).
@@ -1488,6 +1501,8 @@ impl Engine {
                         // closed shows it again: a new message had brought
                         // it back only until it is read.
                         (Some(channel), Some(me)) if is_closed(&tx, &channel, me)? => {
+                            let kept = shown(&channel, me, true);
+                            keep_preferences(&tx, self.demo, kept.as_slice(), false)?;
                             let shown = show_conversation(&tx, &channel, me, true)?;
                             dirty.all_teams = true;
                             // Before the account has loaded, the server hears
@@ -2098,14 +2113,17 @@ impl Engine {
                             name: "collapsed_reply_threads".into(),
                             value: if on { "on" } else { "off" }.into(),
                         };
-                        sidebar::upsert_preferences(&tx, std::slice::from_ref(&preference))?;
+                        let preferences = vec![preference];
+                        keep_preferences(&tx, self.demo, &preferences, false)?;
+                        sidebar::upsert_preferences(&tx, &preferences)?;
                         dirty.preferences = true;
-                        writes.push(Write::Preferences(vec![preference]));
+                        writes.push(Write::Preferences(preferences));
                     }
                 }
                 Command::SetPreferences { preferences } => {
                     if let Some(me) = &self.me {
                         let preferences = owned_by(me, preferences);
+                        keep_preferences(&tx, self.demo, &preferences, false)?;
                         sidebar::upsert_preferences(&tx, &preferences)?;
                         dirty.preferences = true;
                         writes.push(Write::Preferences(preferences));
@@ -2114,6 +2132,7 @@ impl Engine {
                 Command::DeletePreferences { preferences } => {
                     if let Some(me) = &self.me {
                         let preferences = owned_by(me, preferences);
+                        keep_preferences(&tx, self.demo, &preferences, true)?;
                         sidebar::delete_preferences(&tx, &preferences)?;
                         dirty.preferences = true;
                         writes.push(Write::DeletePreferences(preferences));
@@ -2135,8 +2154,11 @@ impl Engine {
                 Command::CloseDirect { channel_id } => {
                     if let Some(me) = &self.me
                         && let Some(channel) = sidebar::channel(&tx, &channel_id)?
-                        && let Some(preference) = show_conversation(&tx, &channel, me, false)?
+                        && let Some(preference) = shown(&channel, me, false)
                     {
+                        let closed = std::slice::from_ref(&preference);
+                        keep_preferences(&tx, self.demo, closed, false)?;
+                        sidebar::upsert_preferences(&tx, closed)?;
                         // An unread conversation shows although closed, so
                         // closing one reads it.
                         if let Some(member) = sidebar::channel_member(&tx, &channel_id, me)?
@@ -2736,8 +2758,11 @@ impl Engine {
                 return Ok(());
             }
             let since = outgoing.created_at - posts::CLOCK_AHEAD_MS;
+            // The socket can be up before the account has loaded, and only
+            // then does the session know its user.
+            let me = self.me.as_ref().unwrap_or(&session.user_id);
             Some(outbox::Earlier {
-                user_id: session.user_id.clone(),
+                user_id: me.clone(),
                 since,
                 not: posts::other_sends(conn, channel_id, since)?,
             })
@@ -3486,6 +3511,43 @@ impl Engine {
         Ok(())
     }
 
+    /// Holds what an earlier run could not tell the server, or whose answer
+    /// never came, unless another device changed it since. `preferences` is
+    /// what the server has. One changed in this run may still be on its way,
+    /// and stays as it is here.
+    fn restore_preferences(
+        &mut self,
+        me: &str,
+        preferences: &mut Vec<Preference>,
+    ) -> Result<(), StoreError> {
+        let first = !std::mem::replace(&mut self.preferences_restored, true);
+        for kept in unsent::kept_preferences(self.store.conn())? {
+            let (one, removed) = (kept.preference.clone(), kept.removed);
+            let key = (one.category.clone(), one.name.clone());
+            if self.unsent_preferences.contains_key(&key) {
+                continue;
+            }
+            let at = preferences
+                .iter()
+                .position(|theirs| theirs.category == one.category && theirs.name == one.name);
+            let theirs = at.map(|at| preferences[at].value.as_str());
+            let same = theirs == (!removed).then_some(one.value.as_str());
+            if one.user_id != me || (first && (same || !kept.is_newer_than(theirs))) {
+                unsent::forget_preference(self.store.conn(), &one, removed)?;
+            } else if first {
+                self.unsent_preferences.insert(key, (one, removed));
+            } else if kept.is_newer_than(theirs) {
+                if let Some(at) = at {
+                    preferences.remove(at);
+                }
+                if !removed {
+                    preferences.push(one);
+                }
+            }
+        }
+        Ok(())
+    }
+
     /// Keeps preferences for when the server can be reached, unless they
     /// changed again since.
     fn hold_preferences(
@@ -3498,6 +3560,8 @@ impl Engine {
             if now == (!removed).then(|| one.value.clone()) {
                 let key = (one.category.clone(), one.name.clone());
                 self.unsent_preferences.insert(key, (one, removed));
+            } else {
+                unsent::forget_preference(self.store.conn(), &one, removed)?;
             }
         }
         Ok(())
@@ -3511,8 +3575,13 @@ impl Engine {
         let mut held = std::mem::take(&mut self.unsent_preferences);
         // Another device may have changed one since.
         held.retain(|(category, name), (one, removed)| {
-            sidebar::preference(self.store.conn(), category, name)
-                .is_ok_and(|now| now == (!*removed).then(|| one.value.clone()))
+            let ours = sidebar::preference(self.store.conn(), category, name)
+                .is_ok_and(|now| now == (!*removed).then(|| one.value.clone()));
+            if !ours && let Err(error) = unsent::forget_preference(self.store.conn(), one, *removed)
+            {
+                tracing::error!(%error, "could not forget a kept preference");
+            }
+            ours
         });
         let (removed, set): (Vec<_>, Vec<_>) =
             held.into_values().partition(|(_, removed)| *removed);
@@ -4086,6 +4155,7 @@ impl Engine {
                 mut preferences,
                 teams,
             } => {
+                self.restore_preferences(&me.id, &mut preferences)?;
                 // What is still on its way there is newer than its answer.
                 preferences.retain(|one| {
                     let key = (one.category.clone(), one.name.clone());
@@ -5312,6 +5382,19 @@ impl Engine {
             Loaded::DeleteDue => {
                 self.send_held_deletes(dirty)?;
                 self.send_held_preferences(dirty);
+            }
+            Loaded::PreferencesSent {
+                preferences,
+                removed,
+                refused,
+            } => {
+                for one in &preferences {
+                    if refused {
+                        unsent::forget_preference(self.store.conn(), one, removed)?;
+                    } else {
+                        unsent::preference_sent(self.store.conn(), one, removed)?;
+                    }
+                }
             }
             Loaded::PreferencesUnsent {
                 preferences,
@@ -6619,6 +6702,18 @@ fn is_closed(conn: &Db, channel: &Channel, me: &str) -> Result<bool, StoreError>
     }
 }
 
+/// The preference that shows or closes a direct or group conversation;
+/// `None` for another channel.
+fn shown(channel: &Channel, me: &str, show: bool) -> Option<Preference> {
+    let (category, name) = sidebar::show_preference(&channel.kind, &channel.id, &channel.name, me)?;
+    Some(Preference {
+        user_id: me.to_owned(),
+        category: category.into(),
+        name,
+        value: show.to_string(),
+    })
+}
+
 /// Stores that a direct or group conversation is shown or closed, and
 /// returns the preference to save; `None` for another channel.
 fn show_conversation(
@@ -6627,19 +6722,25 @@ fn show_conversation(
     me: &str,
     show: bool,
 ) -> Result<Option<Preference>, StoreError> {
-    let Some((category, name)) =
-        sidebar::show_preference(&channel.kind, &channel.id, &channel.name, me)
-    else {
-        return Ok(None);
-    };
-    let preference = Preference {
-        user_id: me.to_owned(),
-        category: category.into(),
-        name,
-        value: show.to_string(),
-    };
-    sidebar::upsert_preferences(conn, std::slice::from_ref(&preference))?;
-    Ok(Some(preference))
+    let preference = shown(channel, me, show);
+    sidebar::upsert_preferences(conn, preference.as_slice())?;
+    Ok(preference)
+}
+
+/// Keeps changed preferences until the server has them, should Matty close
+/// before then. It runs before they are stored. The demo has no server.
+fn keep_preferences(
+    conn: &Db,
+    demo: bool,
+    preferences: &[Preference],
+    removed: bool,
+) -> Result<(), StoreError> {
+    if !demo && !commands::saved_post(preferences) {
+        for preference in preferences {
+            unsent::keep_preference(conn, preference, removed)?;
+        }
+    }
+    Ok(())
 }
 
 /// Where marking a cached reply unread leaves its thread: the team to send
@@ -7912,6 +8013,131 @@ mod tests {
         assert!(held(&engine).is_empty());
     }
 
+    /// What was changed offline goes to the server after Matty closed too,
+    /// and so does what was on its way when it did; another device's later
+    /// change wins over it.
+    #[tokio::test]
+    async fn preferences_kept_by_an_earlier_run_go_with_the_first_load() {
+        let note = |name: &str, value: &str| Preference {
+            user_id: "me".into(),
+            category: "matty_notes".into(),
+            name: name.into(),
+            value: value.into(),
+        };
+        let set = |one| Command::SetPreferences {
+            preferences: vec![one],
+        };
+        let old = || {
+            ["changed", "gone", "theirs", "arrived", "sent", "confirmed"]
+                .map(|name| note(name, "old"))
+                .to_vec()
+        };
+        let dir = tempfile::tempdir().unwrap();
+        let path = dir.path().join("account.sqlite");
+        let start = || {
+            let mut engine = Engine::new(Store::open(&path).unwrap());
+            let client = Client::new("http://localhost:8065").unwrap();
+            send(&mut engine, [Command::Connect { client }]);
+            engine
+        };
+        let values = |engine: &Engine| -> BTreeMap<String, String> {
+            let kept = all_preferences(engine.store.conn()).unwrap();
+            kept.into_iter().map(|one| (one.name, one.value)).collect()
+        };
+
+        let mut engine = start();
+        write(&mut engine, account(old()));
+        // On their way when Matty closes, and one the server answered for.
+        send(
+            &mut engine,
+            [
+                set(note("arrived", "new")),
+                set(note("sent", "new")),
+                set(note("confirmed", "new")),
+            ],
+        );
+        // An older answer does not undo them meanwhile.
+        write(&mut engine, account(old()));
+        assert_eq!(values(&engine)["sent"], "new");
+        write(
+            &mut engine,
+            Loaded::PreferencesSent {
+                preferences: vec![note("confirmed", "new")],
+                removed: false,
+                refused: false,
+            },
+        );
+        drop(engine);
+
+        // Offline: the account has not loaded.
+        let mut engine = start();
+        send(
+            &mut engine,
+            [
+                set(note("changed", "first")),
+                set(note("changed", "new")),
+                set(note("made", "new")),
+                set(note("theirs", "new")),
+                Command::DeletePreferences {
+                    preferences: vec![note("gone", "")],
+                },
+            ],
+        );
+        drop(engine);
+
+        let mut engine = start();
+        let server = vec![
+            note("changed", "old"),
+            note("gone", "old"),
+            note("theirs", "newer"),
+            note("arrived", "new"),
+            note("sent", "old"),
+            note("confirmed", "newer"),
+        ];
+        write(&mut engine, account(server));
+        let held: Vec<_> = engine
+            .unsent_preferences
+            .iter()
+            .map(|((_, name), (one, removed))| (name.as_str(), one.value.as_str(), *removed))
+            .collect();
+        assert_eq!(
+            held,
+            [
+                ("changed", "new", false),
+                ("gone", "", true),
+                ("made", "new", false),
+                ("sent", "new", false),
+            ]
+        );
+        let shown = values(&engine);
+        assert_eq!(shown["changed"], "new");
+        assert_eq!(shown["theirs"], "newer");
+        assert_eq!(shown["confirmed"], "newer");
+        assert!(!shown.contains_key("gone"));
+        // They are kept until the server answers.
+        write(&mut engine, Loaded::DeleteDue);
+        assert!(engine.unsent_preferences.is_empty());
+        let kept = |engine: &Engine| unsent::kept_preferences(engine.store.conn()).unwrap().len();
+        assert_eq!(kept(&engine), 4);
+        for (preferences, removed) in [
+            (
+                ["changed", "made", "sent"]
+                    .map(|name| note(name, "new"))
+                    .to_vec(),
+                false,
+            ),
+            (vec![note("gone", "")], true),
+        ] {
+            let sent = Loaded::PreferencesSent {
+                preferences,
+                removed,
+                refused: false,
+            };
+            write(&mut engine, sent);
+        }
+        assert_eq!(kept(&engine), 0);
+    }
+
     /// The server's copy of a message sent early goes even when the network is
     /// away just then, or it would send the message again.
     #[tokio::test]
@@ -8787,6 +9013,55 @@ mod tests {
     fn last_error(engine: &Engine, id: &str) -> Option<String> {
         let send = queue::get(engine.store.conn(), id).unwrap();
         send.and_then(|send| send.last_error)
+    }
+
+    /// The socket is often back before the account has loaded, and a message
+    /// whose answer was lost goes again then. It is known on the server by its
+    /// author, who the new session does not name yet.
+    #[tokio::test]
+    async fn a_lost_send_is_found_before_the_account_has_loaded() {
+        use wiremock::matchers::{method, path};
+        use wiremock::{Mock, MockServer, ResponseTemplate};
+
+        let server = MockServer::start().await;
+        let now = posts::now_ms();
+        let kept = serde_json::json!({
+            "id": "kept", "channel_id": "town", "user_id": "me", "message": "hello",
+            "create_at": now, "update_at": now
+        });
+        Mock::given(method("GET"))
+            .and(path("/api/v4/channels/town/posts"))
+            .respond_with(ResponseTemplate::new(200).set_body_json(serde_json::json!({
+                "order": ["kept"], "posts": {"kept": kept}
+            })))
+            .mount(&server)
+            .await;
+        let mut engine = Engine::new(Store::open_in_memory().unwrap());
+        engine.me = Some("me".into());
+        let mut inbox = engine.loaded_inbox.take().unwrap();
+        let send = Outgoing {
+            channel_id: "town".into(),
+            pending_post_id: "me:1".into(),
+            message: "hello".into(),
+            created_at: now,
+            attempts: 1,
+            ..Outgoing::default()
+        };
+        queue::push(engine.store.conn(), &send).unwrap();
+        let client = Client::new(server.uri()).unwrap();
+        self::send(&mut engine, [Command::Connect { client }]);
+        write(&mut engine, connected("session"));
+        let sent = async {
+            loop {
+                match inbox.recv().await.unwrap() {
+                    Loaded::Sent { post, .. } => return Some(post.id),
+                    Loaded::SendFailed { .. } => return None,
+                    _ => {}
+                }
+            }
+        };
+        let sent = tokio::time::timeout(Duration::from_secs(5), sent).await;
+        assert_eq!(sent.unwrap().as_deref(), Some("kept"));
     }
 
     #[tokio::test]

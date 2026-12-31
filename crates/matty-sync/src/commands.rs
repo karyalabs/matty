@@ -359,22 +359,34 @@ pub(crate) fn saved_post(preferences: &[matty_api::models::Preference]) -> bool 
     matches!(preferences, [one] if one.category == crate::engine::SAVED_CATEGORY)
 }
 
-/// What a change to preferences came to. One that did not reach the server
-/// goes again later, except Save, which the user is told about and does again.
+/// What a change to preferences came to. One that did not reach the server, or
+/// met it busy, goes again later, except Save, which the user is told about and does again.
 fn later(
     outcome: Result<(), ApiError>,
     preferences: Vec<matty_api::models::Preference>,
     removed: bool,
+    results: &UnboundedSender<Loaded>,
 ) -> Result<Option<Loaded>, ApiError> {
+    if saved_post(&preferences) {
+        return outcome.map(|()| None);
+    }
     match outcome {
-        Err(error) if unreachable(&error) && !saved_post(&preferences) => {
+        // After a sign-out they go with the next sign-in.
+        Err(error) if !refused(&error) => {
             tracing::warn!(%error, "preferences wait for the server");
             Ok(Some(Loaded::PreferencesUnsent {
                 preferences,
                 removed,
             }))
         }
-        outcome => outcome.map(|()| None),
+        outcome => {
+            let _ = results.send(Loaded::PreferencesSent {
+                preferences,
+                removed,
+                refused: outcome.is_err(),
+            });
+            outcome.map(|()| None)
+        }
     }
 }
 
@@ -825,11 +837,31 @@ pub(crate) async fn run(
             }
             Write::Preferences(preferences) => {
                 let saved = client.save_preferences(&user_id, &preferences).await;
-                later(saved, preferences, false)?
+                match saved {
+                    // What waited goes together, and one the server does not
+                    // take is no reason to lose the rest.
+                    Err(error) if refused(&error) && preferences.len() > 1 => {
+                        let mut refusal = None;
+                        for one in preferences {
+                            let one = vec![one];
+                            let saved = client.save_preferences(&user_id, &one).await;
+                            match later(saved, one, false, &results) {
+                                Ok(Some(unsent)) => drop(results.send(unsent)),
+                                Ok(None) => {}
+                                Err(error) => refusal = Some(error),
+                            }
+                        }
+                        match refusal {
+                            Some(error) => return Err(error),
+                            None => None,
+                        }
+                    }
+                    saved => later(saved, preferences, false, &results)?,
+                }
             }
             Write::DeletePreferences(preferences) => {
                 let removed = client.delete_preferences(&user_id, &preferences).await;
-                later(removed, preferences, true)?
+                later(removed, preferences, true, &results)?
             }
             Write::Listing(listing) => {
                 let found: Result<_, ApiError> = async {
